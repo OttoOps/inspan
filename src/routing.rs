@@ -190,6 +190,7 @@ pub fn fingerprint(v: &Value) -> Value {
                 m["running"],
                 m["limitedUntil"],
                 m["usageLeft"],
+                m["usageResetsAt"],
                 m["model"],
                 m["effort"]
             ])

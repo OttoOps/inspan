@@ -6,14 +6,14 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::clock::{iso, local_clock, parse_ts, plus_minutes};
+use crate::clock::{iso, local_clock, local_datetime, parse_ts, plus_minutes};
 use crate::config::Config;
 use crate::field::{self, invalid, within};
 use crate::store::{Limit, LimitStop, PickRecord};
 use crate::usage::{Usage, UsageSource};
 use crate::wf::{ACTIVE, Wf};
 
-pub const STRATEGIES: &[&str] = &["weighted", "priority", "cheapest"];
+pub const STRATEGIES: &[&str] = &["weighted", "priority", "cheapest", "headroom"];
 const EFFORT_IDS: &[&str] = &["effort", "reasoningEffort", "thinking_level", "thought_level"];
 const THREAD_PAGE: u64 = 200;
 const LIMIT_TITLE: &str = "Usage limit reached";
@@ -120,15 +120,6 @@ impl PoolConfig {
         }
         match self.strategy.as_str() {
             s if STRATEGIES.contains(&s) => {}
-            "headroom" => {
-                return fail(
-                    "strategy",
-                    format!(
-                        "strategy headroom needs a usage source, which t3cm does not have yet; use one of {}",
-                        STRATEGIES.join(", ")
-                    ),
-                );
-            }
             s => return fail("strategy", format!("unknown strategy {s:?}; use one of {}", STRATEGIES.join(", "))),
         }
         if self.members.is_empty() {
@@ -956,6 +947,8 @@ impl Wf {
                     "limitedUntilLocal": limit.map(|l| local_clock(&l.until)),
                     "limitReason": limit.and_then(|l| l.reason.clone()),
                     "usageLeft": left.map(|u| u.left),
+                    "usageResetsAt": left.and_then(|u| u.resets_at.clone()),
+                    "usageResetsAtLocal": left.and_then(|u| u.resets_at.as_deref()).and_then(parse_ts).map(local_datetime),
                     "running": running.as_ref().ok().map(|r| r.get(&m.instance_id).copied().unwrap_or(0)),
                     "picks": picks,
                     "lastPick": last,

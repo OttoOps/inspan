@@ -3,6 +3,7 @@ pub mod app;
 pub mod bench;
 pub mod board;
 pub mod catalog;
+pub mod claude_usage;
 pub mod clock;
 pub mod codehost;
 pub mod config;
