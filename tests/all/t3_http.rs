@@ -21,6 +21,9 @@ struct Fake {
     issued: Vec<String>,
     rejected: Vec<String>,
     mcp_headers: Vec<(String, Option<String>, Option<String>)>,
+    sent: Vec<String>,
+    stall: Option<&'static str>,
+    slow_initialize: Option<std::time::Duration>,
 }
 
 type S = Arc<Mutex<Fake>>;
@@ -62,6 +65,21 @@ async fn mcp(State(s): State<S>, headers: HeaderMap, Json(body): Json<Value>) ->
         let ver = headers.get("mcp-protocol-version").and_then(|v| v.to_str().ok()).map(String::from);
         st.mcp_headers.push((body["method"].as_str().unwrap_or("").into(), sid, ver));
     }
+    let stalled = {
+        let mut st = s.lock().unwrap();
+        let hit = st.stall.is_some_and(|m| body["method"] == m);
+        if hit {
+            st.stall = None;
+        }
+        hit
+    };
+    if stalled {
+        std::future::pending::<()>().await;
+    }
+    let slow = if body["method"] == "initialize" { s.lock().unwrap().slow_initialize.take() } else { None };
+    if let Some(d) = slow {
+        tokio::time::sleep(d).await;
+    }
     let Some(id) = body.get("id").cloned() else { return StatusCode::ACCEPTED.into_response() };
     match body["method"].as_str().unwrap() {
         "initialize" => (
@@ -74,6 +92,10 @@ async fn mcp(State(s): State<S>, headers: HeaderMap, Json(body): Json<Value>) ->
         }
         "tools/call" => {
             let name = body["params"]["name"].as_str().unwrap();
+            if name == "t3_thread_send" {
+                let to = body["params"]["arguments"]["threadId"].as_str().unwrap_or("").to_string();
+                s.lock().unwrap().sent.push(to);
+            }
             let result = match name {
                 "boom" => json!({"isError": true, "content": [{"type": "text", "text": format!("bad header {auth}")}]}),
                 "text" => json!({"content": [{"type": "text", "text": "{\"n\": 2}"}]}),
@@ -186,5 +208,189 @@ async fn oauth_session_calls_reauth_and_revoke() {
             assert!(!m.contains("tok-2"));
         }
         other => panic!("{other:?}"),
+    }
+}
+
+fn fake_t3(state: S) -> Router {
+    Router::new()
+        .route("/oauth/mcp/register", post(register))
+        .route("/oauth/mcp/decision", post(decision))
+        .route("/oauth/mcp/token", post(token))
+        .route("/mcp", post(mcp))
+        .with_state(state)
+}
+
+async fn t3_up(port: u16, state: S) -> tokio::runtime::Runtime {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let (bound, ready) = tokio::sync::oneshot::channel();
+    rt.spawn(async move {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_reuseaddr(true).unwrap();
+        socket.bind(([127, 0, 0, 1], port).into()).unwrap();
+        let listener = socket.listen(64).unwrap();
+        bound.send(()).unwrap();
+        axum::serve(listener, fake_t3(state)).await.unwrap();
+    });
+    ready.await.unwrap();
+    rt
+}
+
+async fn until(what: &str, deadline: std::time::Duration, mut ok: impl FnMut() -> bool) -> std::time::Duration {
+    let start = std::time::Instant::now();
+    while !ok() {
+        assert!(start.elapsed() < deadline, "{what} not reached in {deadline:?}");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    start.elapsed()
+}
+
+async fn in_child(test: &str) -> bool {
+    if std::env::var_os("T3CM_T3_HTTP_CHILD").is_some() {
+        return true;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let out = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env("T3CM_T3_HTTP_CHILD", "1")
+        .env("T3CODE_HOME", home.path())
+        .env("HOME", home.path())
+        .env_remove("T3CM_T3_ORIGIN")
+        .env_remove("T3CM_T3_BIN")
+        .output()
+        .await
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && stdout.contains("1 passed"), "{stdout}{stderr}");
+    false
+}
+
+fn t3_runtime_on_free_port() -> u16 {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let home = std::path::PathBuf::from(std::env::var_os("T3CODE_HOME").unwrap());
+    std::fs::create_dir_all(home.join("userdata")).unwrap();
+    std::fs::write(
+        home.join("userdata/server-runtime.json"),
+        json!({"origin": format!("http://127.0.0.1:{port}"), "pid": 999999999u64}).to_string(),
+    )
+    .unwrap();
+    port
+}
+
+fn signed_in_app() -> (u16, Arc<Store>, Arc<t3_codemode::app::App>) {
+    use t3_codemode::fake::{FakeDesktop, FakeGitHub, FakeGitLab, FakeRemotes, FakeTailscale};
+    use t3_codemode::store::StoredToken;
+
+    let port = t3_runtime_on_free_port();
+    let home = std::path::PathBuf::from(std::env::var_os("T3CODE_HOME").unwrap());
+    let store = Arc::new(Store::open(&home.join("state")).unwrap());
+    store
+        .token_set(&StoredToken {
+            access_token: "tok-1".into(),
+            client_id: "client-1".into(),
+            expires_at: "2099-01-01T00:00:00.000Z".into(),
+            obtained_at: "2026-11-28T00:00:00.000Z".into(),
+        })
+        .unwrap();
+    let app = t3_codemode::app::App::with_forges(
+        t3_codemode::config::Config::default(),
+        store.clone(),
+        Arc::new(HttpT3::new(store.clone(), Arc::new(SystemClock))),
+        Arc::new(SystemClock),
+        Arc::new(FakeRemotes::default()),
+        Arc::new(FakeGitHub::default()),
+        Arc::new(FakeGitLab::default()),
+        Arc::new(FakeDesktop::default()),
+        Arc::new(FakeTailscale::default()),
+    );
+    (port, store, app)
+}
+
+#[tokio::test]
+async fn reconnects_when_t3_starts_after_t3cm_and_restarts() {
+    use std::time::Duration;
+    use t3_codemode::connect::{self, Retry};
+
+    if !in_child("t3_http::reconnects_when_t3_starts_after_t3cm_and_restarts").await {
+        return;
+    }
+    let (port, store, app) = signed_in_app();
+    store.outbox_push("mcp:launch:1", "hello", "m1", "2026-11-28T00:00:00.000Z").unwrap();
+    let state: S = Arc::new(Mutex::new(Fake { issued: vec!["tok-1".into()], ..Fake::default() }));
+
+    let retry = Retry { first: Duration::from_millis(50), max: Duration::from_millis(250) };
+    t3_codemode::watcher::spawn(app.clone());
+    connect::spawn(app.clone(), retry);
+    let banner = || app.wf.service_view()["t3"].clone();
+
+    until("a failed first attempt", Duration::from_secs(5), || {
+        banner()["lastError"].as_str().is_some_and(|e| e.contains("T3 is unreachable"))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(banner()["connected"], false);
+    assert_eq!(store.outbox_all().unwrap().len(), 1, "the failed delivery stays queued");
+
+    let first = t3_up(port, state.clone()).await;
+    let took = until("reconnect", Duration::from_secs(5), || banner()["connected"] == true).await;
+    assert!(took < retry.max + Duration::from_millis(500), "reconnected after {took:?}");
+    assert_eq!(banner()["lastError"], Value::Null);
+    assert!(app.catalog().t3_names.iter().any(|n| n == "t3_thread_list"));
+    until("the queued delivery", Duration::from_secs(5), || store.outbox_all().unwrap().is_empty()).await;
+    assert!(state.lock().unwrap().sent.contains(&"mcp:launch:1".to_string()));
+
+    first.shutdown_background();
+    assert!(app.t3.call("t3_thread_read", json!({"threadId": "x"})).await.is_err());
+    assert_eq!(banner()["connected"], false);
+    store.outbox_push("mcp:launch:2", "again", "m2", "2026-11-28T00:00:00.000Z").unwrap();
+
+    let second = t3_up(port, state.clone()).await;
+    let took = until("reconnect after a T3 restart", Duration::from_secs(5), || banner()["connected"] == true).await;
+    assert!(took < retry.max * 2 + Duration::from_millis(500), "reconnected after {took:?}");
+    until("the delivery queued while T3 restarted", Duration::from_secs(5), || store.outbox_all().unwrap().is_empty())
+        .await;
+    assert!(state.lock().unwrap().sent.contains(&"mcp:launch:2".to_string()));
+
+    second.shutdown_background();
+    let moved = t3_up(t3_runtime_on_free_port(), state.clone()).await;
+    app.t3.call("t3_thread_read", json!({"threadId": "x"})).await.expect("the first call after T3 moves ports");
+    moved.shutdown_background();
+}
+
+async fn recovers_from_a_stalled(method: &'static str, slow_initialize: Option<std::time::Duration>) {
+    use std::time::Duration;
+    use t3_codemode::connect::{self, Retry};
+
+    let (port, store, app) = signed_in_app();
+    store.outbox_push("mcp:launch:1", "hello", "m1", "2026-11-28T00:00:00.000Z").unwrap();
+    let state: S = Arc::new(Mutex::new(Fake {
+        issued: vec!["tok-1".into()],
+        stall: Some(method),
+        slow_initialize,
+        ..Fake::default()
+    }));
+    let server = t3_up(port, state.clone()).await;
+    let retry = Retry { first: Duration::from_millis(50), max: Duration::from_millis(250) };
+    t3_codemode::watcher::spawn(app.clone());
+    connect::spawn(app.clone(), retry);
+
+    let took = until("recovery from a stalled handshake", Duration::from_secs(20), || app.t3.status().connected).await;
+    assert!(took < Duration::from_secs(10) + retry.max + Duration::from_secs(2), "recovered after {took:?}");
+    until("the queued delivery", Duration::from_secs(5), || store.outbox_all().unwrap().is_empty()).await;
+    assert!(state.lock().unwrap().sent.contains(&"mcp:launch:1".to_string()));
+    server.shutdown_background();
+}
+
+#[tokio::test]
+async fn recovers_when_t3_never_answers_initialize() {
+    if in_child("t3_http::recovers_when_t3_never_answers_initialize").await {
+        recovers_from_a_stalled("initialize", None).await;
+    }
+}
+
+#[tokio::test]
+async fn recovers_when_t3_never_answers_initialized() {
+    if in_child("t3_http::recovers_when_t3_never_answers_initialized").await {
+        recovers_from_a_stalled("notifications/initialized", Some(std::time::Duration::from_secs(6))).await;
     }
 }

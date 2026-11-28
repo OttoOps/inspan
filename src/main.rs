@@ -19,7 +19,9 @@ use t3_codemode::t3_http::HttpT3;
 use t3_codemode::tailscale::{self, ExposeOptions, TailscaleCli};
 use t3_codemode::usage::T3Usage;
 use t3_codemode::wf_slots::Reported;
-use t3_codemode::{agent_link, bench, doctor, editor, field, platform, server, setup, skills, steps, upgrade, watcher};
+use t3_codemode::{
+    agent_link, bench, connect, doctor, editor, field, platform, server, setup, skills, steps, upgrade, watcher,
+};
 
 #[derive(Parser)]
 #[command(
@@ -708,26 +710,13 @@ fn build(state: &StateArgs) -> Result<(Arc<App>, Arc<HttpT3>)> {
     Ok((app, t3))
 }
 
-async fn warm_up(app: Arc<App>, t3: Arc<HttpT3>) {
+async fn warm_up(app: Arc<App>) {
     let up = app.clone();
     tokio::spawn(async move {
         let listed = up.upstreams.tools().await;
         tracing::info!(upstreams = listed.len(), "upstream catalogs loaded");
     });
-    if let Err(e) = t3.ensure_token(false).await {
-        tracing::warn!("T3 auth not ready yet: {e}");
-        return;
-    }
-    match app.refresh_catalog().await {
-        Ok(n) => tracing::info!(tools = n, "T3 catalog loaded"),
-        Err(e) => tracing::warn!("T3 catalog not loaded yet: {e}"),
-    }
-    if let Err(e) = app.wf.check_pools().await {
-        tracing::error!(
-            "pools: {}; every pick from the pool fails until the config is fixed",
-            app.t3.redact(format!("{e:#}"))
-        );
-    }
+    connect::spawn(app, connect::Retry::default());
 }
 
 #[cfg(unix)]
@@ -1362,13 +1351,13 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             if log_file.is_some() {
                 release_own_console();
             }
-            let (app, t3) = build(&state)?;
+            let (app, _) = build(&state)?;
             app.wf.refresh_skills();
             app.wf.set_usage_source(Some(Arc::new(T3Usage::production())));
             let (listener, addr) =
                 server::bind(port.port).await.with_context(|| format!("binding 127.0.0.1:{}", port.port))?;
             tracing::info!(%addr, store = %app.store.path().display(), "t3-codemode serving MCP at /mcp");
-            tokio::spawn(warm_up(app.clone(), t3));
+            tokio::spawn(warm_up(app.clone()));
             spawn_release_checks(app.clone(), state_dir(&state));
             if !no_watcher {
                 watcher::spawn(app.clone());
@@ -1378,10 +1367,10 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         }
         Cmd::Stdio { state, watcher: with_watcher } => {
             init_logging(None)?;
-            let (app, t3) = build(&state)?;
+            let (app, _) = build(&state)?;
             app.wf.refresh_skills();
             app.wf.set_usage_source(Some(Arc::new(T3Usage::production())));
-            tokio::spawn(warm_up(app.clone(), t3));
+            tokio::spawn(warm_up(app.clone()));
             if with_watcher {
                 watcher::spawn(app.clone());
             }
