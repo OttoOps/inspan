@@ -584,9 +584,11 @@ t3cm restart.
 anything changes. It takes exactly one of `lane`, a lane name as the graph's
 node `track` gives it, or `epic`, as `owner/name#N` or a GitHub issue URL.
 `slots` is the run's own slot count and defaults to `flow.maxTickets`. A lane
-run leaves an epic to its sub-issues. An epic with more sub-issues than one
-GitHub read returns, which is 100, is refused, so a run never starts on part
-of an epic. It returns:
+run leaves an epic to its sub-issues. An epic run takes the open sub-issues of
+each nested epic in that epic's place, at any depth, and lists the nested epic
+under `skipped` with reason `epic`. An epic with more sub-issues than one
+GitHub read returns, which is 100, is refused, and so is an epic with such a
+nested epic, so a run never starts on part of an epic. It returns:
 
 | Field | Holds |
 |---|---|
@@ -606,8 +608,9 @@ what launches. Advisory `codeDep` edges never hold a run's issue, and a
 `start` and `wait` as the run's members, and runs a flow pick at once. It
 returns `{ run, preview, optIn, pick }`, where `run` has the run's `id`, such as
 `run-1`, its `members`, `optedIn` (the issues the run labelled itself),
-`slots` and `state`. It throws when `flow.launch` is `off` or when nothing in
-the lane or epic can run.
+`slots` and `state`. An epic run's `run` also has `nested`, the nested epics it
+runs through, which stay out of the other picks while the run is open. It
+throws when `flow.launch` is `off` or when nothing in the lane or epic can run.
 
 While a run is `active`, every flow pick launches its ready members first,
 within the run's slots, even when `flow.launch` is `ask`, and raises no launch
@@ -631,6 +634,58 @@ past the cap. Issues outside every run keep `flow.launch`.
   A member is `done` once it has no ticket and is no longer open in the flow.
   A run turns `done` once every member is. `wf.flow()` returns the same list
   in `runs`, and leaves `runs` out when there are none.
+
+#### An epic's own ticket
+
+A ticket on an epic does not take the epic's sub-issues itself. When
+`wf.launchTicket` launches a GitHub issue with open sub-issues, while the flow
+is on and `flow.launch` is not `off`, it previews an epic run first. A flow
+pick and a launch card take the same path, because both launch through
+`wf.launchTicket`.
+
+- With no open run over the epic, the result carries
+  `epicRun: { card, preview }`, where `preview` is what
+  `wf.flow.preview({ epic })` returns. The brief tells the ticket that the
+  epic runs as a flow run in place of a serial split. Once the ticket joins,
+  the board holds a gate card for it, with `run: { epic }` and the answers
+  "start run" and "split serially", and the ticket's link holds the
+  `epic_run` gate. `card` is the card's id, or `null` while the ticket has
+  not joined yet.
+- "start run" starts the run as `wf.flow.start({ epic })` does, with the
+  default slots. The card's **Preview run…** button opens the board's
+  preview instead, where the slots can change. "split serially" goes to the
+  ticket like any other answer.
+- With a run already open over the epic, `epicRun` is `{ run }`, and the
+  brief tells the ticket to take the watcher role. A run that starts after
+  the launch and before the ticket joins spends the offer: its start message
+  goes to the launched ticket, and the join raises no card.
+- An epic whose preview has nothing to start or wait on launches as a plain
+  ticket.
+
+While an epic run is active or paused, its members stay in the queue when the
+epic or a nested epic has a ticket of its own. A lane run still leaves out the
+sub-issues of an epic with a ticket, as `parentTicket`.
+
+An epic run finishes once every member is done and every sub-issue that
+already had a ticket when it started is closed on GitHub, so the finish
+message never reaches the watcher while one of them is still open. Each pick
+reads the state of those sub-issues, and of the skipped ones a nested epic
+waits on, in one GraphQL read.
+
+When an epic run starts, finishes or is cancelled, t3cm sends a `[t3cm reply]`
+to each open board ticket on the epic, its watcher, and the start resolves the
+epic's run card. A ticket with no issue identity counts when its label is the
+epic's, such as `widgets#10`, and its repository is the epic's or no other
+known repository shares its name. Once every run member under a nested epic
+is done, and every other sub-issue it had open at the start is closed, such as
+one that already had a ticket or one the run skipped as external, the watcher
+hears once that the nested epic can close. With no
+watcher yet, the notice waits for the first pick after one joins. Nested epics
+that come due together arrive in one message, deepest first, so an issue
+blocked by one can launch once it closes. `wf.flow.start` lists those tickets in `watchers`, and `wf.flow.runs()`
+lists an epic run's nested epics in `nested`. The
+watcher posts the split, picks up rulings and closes the epic once its last
+sub-issue closes, as the `t3-ticket` skill's "Epic runs" section says.
 
 ```js
 async () => {

@@ -97,7 +97,9 @@ For example:
 `t3-workflow` asks each role for one thing. This role's is:
 
 - **Resume step:** check `wf.board()` for this work's worker threads, and
-  re-show any action line the user has not acted on. While a watched
+  re-show any action line the user has not acted on. As an epic's watcher,
+  find its run in `wf.flow.runs()`: when it is `done` or `cancelled`, act
+  on it as [Epic runs](#epic-runs) items 6 and 7 say. While a watched
   delivery stage (`watch: true`, such as a deploy) runs, check
   `list_scheduled_tasks` for its deploy watch; when it is missing, create
   it again as "The deploy watch" says, with the original `Started` time.
@@ -217,6 +219,10 @@ three more rules hold:
   the ref has a URL), wait for the user's reply, and split from that text.
 - With `none`, the user's request is the work.
 
+An **epic** is a GitHub issue with open sub-issues. When the brief says the
+issue is an epic, or this thread's parent is the board and the issue has an
+open sub-issue, follow [Epic runs](#epic-runs) in place of the split below.
+
 Look up the delivery slot with `await wf.slot("delivery")` as
 [Looking up slots in a role](../t3-workflow/slots.md#looking-up-slots-in-a-role)
 says, and send any skip or no-config note it calls for. The result carries
@@ -311,6 +317,58 @@ repo names), skip `gh issue comment` and `gh issue edit`.
 Workers never write to the issue except through their commit trailers and
 `Refs` lines (`Refs #<n>` for `github-issues`, or `Refs <ticket ref>` such as
 `Refs PROJ-123` for a non-GitHub tracker).
+
+### Epic runs
+
+An epic's sub-issues run as a flow run: each one launches as its own board
+ticket once its blockers close. This thread is the epic's **watcher**. It
+takes none of the sub-issues and launches no workers.
+
+1. **The offer.** When the brief says the epic's sub-issues already run as
+   flow run `<id>`, go to item 3. When the brief says t3cm put a run card on
+   the board, the link already holds the `epic_run` gate: end the turn.
+   Otherwise, when `(await wf.flow()).launch` is `off`, write the split below
+   as for any issue. Otherwise preview the run with
+   `await wf.flow.preview({ epic: "<owner>/<repo>#<n>" })`. When it throws,
+   or its `start` and `wait` are both empty, write the split below. Otherwise
+   send the `epic_run` gate with the
+   action line `reply "start run" to run the <N> open sub-issues of <label>
+   as a flow run (<a> start now, <b> wait, <c> skipped), or "split
+   serially", here: <issue URL>`, with
+   `options: ["start run", "split serially"]`, and end the turn.
+2. **The answer.** `await wf.gate({ clear: true })`, then act on it:
+   - `Flow run <id> started for epic ...`, t3cm's own message: go to item 3.
+   - "start run" on this thread's own gate:
+     `await wf.flow.start({ epic: "<owner>/<repo>#<n>" })`. Its start
+     message follows; go to item 3 when it arrives.
+   - "split serially": write the split below.
+3. **Post the split.** Read the run from `await wf.flow.runs()`. Post it as
+   an issue comment through the Publishing section: the run id, each member
+   with its status and what it waits on, and the nested epics the run goes
+   through, its `nested`. Then do step 2's items 3
+   and 4 (assignee and in-progress label). Then
+   `await wf.gate({ open: "epic run <id>" })` and end the turn.
+4. **Rulings.** A decision the user gives about the epic, here or on the
+   board, such as a dropped sub-issue or a changed scope, goes on each
+   sub-issue it affects as an issue comment through Publishing, where that
+   sub-issue's ticket reads it. A sub-issue the user drops is closed with
+   that comment.
+5. **A nested epic done.** On `Every sub-issue of nested epic ... is
+   done`, take the nested epics it names in the order given, deepest first.
+   Close each one whose sub-issues are all closed on GitHub, with the
+   outcome as the comment through Publishing, so the issues it blocks can
+   launch. Leave the gate open.
+6. **The end.** On `Flow run <id> finished`, check every member and nested
+   epic on GitHub. Close each nested epic whose sub-issues are all closed,
+   then the epic, each with the outcome as the comment through Publishing,
+   and remove the in-progress label. When a sub-issue is still open, show
+   the user an action line naming it, and keep the gate open until they
+   rule. Then step 5 items 6 and 7.
+7. **A cancelled run.** On `Flow run <id> ... was cancelled`, show the user
+   an action line: `reply "split serially" to work the epic's open
+   sub-issues in this thread, "start run" to run them again, or "close" to
+   stop here`. "split serially" writes the split below, "start run" goes as
+   item 2 says, and "close" runs step 5 items 6 and 7.
 
 ## 3. Launch a worker
 

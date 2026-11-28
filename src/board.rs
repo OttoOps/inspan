@@ -13,6 +13,7 @@ use crate::config_edit::{Document, Edit};
 use crate::contexts::ProjectFilter;
 use crate::field;
 use crate::flow::FlowPick;
+use crate::flow_run::{EpicLaunch, RunArgs, RunCard, START_RUN};
 use crate::issues::issue_key;
 use crate::moves::Offer;
 use crate::pools::Picked;
@@ -621,6 +622,8 @@ pub struct Card {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flow: Option<FlowPick>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub run: Option<RunCard>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub worker: Option<CardWorker>,
 }
 
@@ -801,6 +804,21 @@ fn board_link(label: &str, id: &Identity) -> String {
 
 pub fn ticket_brief(url: &str, label: &str, id: &Identity) -> String {
     format!("Work {url} with the t3-ticket skill.\n\n{}", board_link(label, id))
+}
+
+fn epic_ticket_brief(url: &str, label: &str, id: &Identity, epic: &EpicLaunch) -> String {
+    let note = match epic {
+        EpicLaunch::Offer(_) => format!(
+            "{label} is an epic with open sub-issues. In place of a serial split, t3cm put a card on the board \
+             that previews a flow run over them. Follow the t3-ticket skill's \"Epic runs\" section: wait for \
+             the user's answer on that card before you split anything."
+        ),
+        EpicLaunch::Running(run) => format!(
+            "{label} is an epic whose sub-issues already run as flow run {run}. Follow the t3-ticket skill's \
+             \"Epic runs\" section: take the epic's watcher role and split nothing."
+        ),
+    };
+    format!("Work {url} with the t3-ticket skill.\n\n{note}\n\n{}", board_link(label, id))
 }
 
 fn unmapped_project_error(label: &str, issue: &Issue) -> String {
@@ -1712,6 +1730,7 @@ impl Wf {
                     pr: serde_json::from_value(d["pr"].clone()).ok().flatten(),
                     offer: serde_json::from_value(d["move"].clone()).ok().flatten(),
                     flow: serde_json::from_value(d["flow"].clone()).ok().flatten(),
+                    run: serde_json::from_value(d["run"].clone()).ok().flatten(),
                     worker: serde_json::from_value(d["worker"].clone()).ok().flatten(),
                 }
             })
@@ -1863,6 +1882,14 @@ impl Wf {
         }
         if let Some(offer) = card.offer.clone() {
             return self.answer_offer(&card, &offer, text).await;
+        }
+        if let Some(rc) = card.run.clone()
+            && text.eq_ignore_ascii_case(START_RUN)
+        {
+            drop(g);
+            let args = RunArgs { lane: None, epic: Some(rc.epic), slots: None };
+            let started = self.run_start_claiming(args, Some(card.seq)).await?;
+            return Ok(json!({"card": card.id, "started": started}));
         }
         let ticket = card
             .ticket
@@ -2636,11 +2663,32 @@ impl Wf {
                 None => label.clone(),
             },
         };
-        let message = ticket_brief(issue.reference(), &label, &identity);
-        let out = match self.launch_reserved(&label, &title, &project_id, message, &resolved).await? {
+        let epic = match issue.github_parts() {
+            Some((owner, repo, n)) if issue.tracker == Tracker::Github => {
+                Box::pin(self.epic_launch(&format!("{owner}/{repo}"), n)).await
+            }
+            _ => None,
+        };
+        let message = match &epic {
+            Some(e) => epic_ticket_brief(issue.reference(), &label, &identity, e),
+            None => ticket_brief(issue.reference(), &label, &identity),
+        };
+        let mut out = match self.launch_reserved(&label, &title, &project_id, message, &resolved).await? {
             Ok(out) => out,
             Err(failed) => return Ok(failed),
         };
+        match epic {
+            Some(EpicLaunch::Offer(preview)) => {
+                let thread = out["thread"].as_str().unwrap_or_default().to_string();
+                let url = issue.url().unwrap_or_else(|| issue.reference());
+                match self.offer_epic_run(&label, &thread, url, &preview).await {
+                    Ok(card) => out["epicRun"] = json!({"card": card, "preview": preview}),
+                    Err(e) => tracing::warn!("{label} launched, but offering its run preview failed: {e:#}"),
+                }
+            }
+            Some(EpicLaunch::Running(run)) => out["epicRun"] = json!({"run": run}),
+            None => {}
+        }
         if issue.tracker == Tracker::Github
             && let Err(e) = self.store.new_issue_remove(&issue_key(&issue))
         {

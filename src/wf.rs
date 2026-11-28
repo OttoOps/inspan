@@ -938,6 +938,9 @@ impl Wf {
             Bind::Kept(l) => return Ok(json!({"parent": l.parent, "label": l.label})),
             Bind::Saved(l) => l,
         };
+        if let Err(e) = self.epic_offer_on_join(&ln) {
+            tracing::warn!("{} joined, but raising its run preview card failed: {e:#}", ln.label);
+        }
         Ok(json!({
             "parent": ln.parent, "label": ln.label, "params": params,
             "message": format!("Joined. The watcher nudges this thread after {} idle minutes with no gate open; \

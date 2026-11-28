@@ -982,6 +982,16 @@ Start run sends `POST /api/flow/runs` with the lane or epic and the slots that
 the preview used. It also stays off when nothing in the preview can run, or
 when `flow.launch` is `off`.
 
+An epic's own ticket opens the same preview. When a ticket launches on an
+issue with open sub-issues, the board raises a card for it once the ticket
+joins, in place of a serial split: "start a flow run over the 2 open
+sub-issues of widgets#10 (1 start now, 1 wait, 0 skipped), or split it into
+serial PRs". **Preview run…** opens the preview above, **start run** starts
+the run with the default slots, and **split serially** goes to the ticket.
+Either way of starting the run answers the card, and the ticket then watches
+the epic while the run launches its sub-issues, as
+[An epic's own ticket](globals.md#an-epics-own-ticket) describes.
+
 The **Flow runs** panel sits above the Flow queue and lists every active or
 paused run, plus the 10 most recent finished runs, from `GET /api/flow`. Each
 row shows the run's state, its lane or epic and its slots, with a bar and
