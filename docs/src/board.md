@@ -698,6 +698,10 @@ the item does:
 - **Pull request row:** Inspect and Open PR.
 - **Ready queue row:** Inspect, Open on GitHub, Launch for an open issue with no
   ticket, and its linked issues.
+- **Dependency graph issue:** Inspect, Open on GitHub, Open T3 thread, Launch,
+  **Launch epic…** for an open epic, the dependency edits, Copy reference, its
+  links and its lane.
+- **Lane title:** **Launch lane…**, Go to first issue and Copy lane name.
 
 The arrow keys, Home, End and the first letter of an entry move through the
 menu, Enter or Space runs an entry, and `Esc` closes it and puts focus back on
@@ -946,6 +950,51 @@ finishes, when a launch card opens or closes, and once a minute while the tab
 is open. Refresh reads it again now. A GitHub error shows under the panel. The
 panel is gone while the config has no `flow` block, and the page then reads
 nothing for it.
+
+### Launching a lane or an epic
+
+A [flow run](globals.md#flow-runs) launches a whole lane, or the open
+sub-issues of an epic, in dependency order. While the config has a `flow`
+block, you start one from the dependency graph in Queue & Graph:
+
+- **Launch lane** sits at the right end of each lane heading that holds an
+  open issue, and the lane title's [context menu](#context-menus) has the same
+  action as **Launch lane…**.
+- **Launch epic…** is in the context menu of an open issue that has at least
+  one open sub-issue, and in [the inspector](#the-inspector) for that issue.
+
+Either one opens a preview, which changes nothing. The preview calls
+`POST /api/flow/runs/preview` and shows the four lists that call returns:
+
+- **Opted in** lists the issues that the run labels with `flow.optIn.label`.
+  The list is hidden when it is empty.
+- **Starts now** lists the issues that the run launches at once.
+- **Waits** lists the rest of the run, each with what it waits on, such as
+  "Waits on widgets#1" or a free run slot.
+- **Skipped** lists the issues that the run leaves out, each with the reason,
+  such as closed, external, already running, in a dependency cycle or held by
+  another open run.
+
+**Run slots** sets how many of the run's tickets run at once. It starts at
+`flow.maxTickets` and accepts no more than `maxTicketsTotal`. Each change runs
+the preview again, and **Start run** stays off until that preview returns.
+Start run sends `POST /api/flow/runs` with the lane or epic and the slots that
+the preview used. It also stays off when nothing in the preview can run, or
+when `flow.launch` is `off`.
+
+The **Flow runs** panel sits above the Flow queue and lists every active or
+paused run, plus the 10 most recent finished runs, from `GET /api/flow`. Each
+row shows the run's state, its lane or epic and its slots, with a bar and
+counts for its done, running, ready and waiting issues. The counts change as
+the run launches issues and their tickets finish. **Show issues** lists each
+issue with its status and the reason for it.
+
+- **Pause** stops the run's launches until you press **Resume**, which runs a
+  pick at once.
+- **Cancel…** asks you to confirm first. Cancelling stops further launches
+  from the run and leaves its running tickets alone. The run removes its
+  opt-in label from the issues it labelled. When GitHub refuses to remove a
+  label, the panel names the issue, and **Retry label removal** tries again.
 
 ### The dependency graph
 

@@ -10813,7 +10813,11 @@ return {{ right, escaped, keys, inspected, copied, launched, sub, subBack, laneM
     );
     assert_eq!(r["sub"]["focus"], 0, "{r}");
     assert_eq!(r["subBack"], true, "a link menu opened from a node returns focus to the node: {r}");
-    assert_eq!(r["laneMenu"], json!({"label": "Lane docs", "names": ["Go to first issue", "Copy lane name"]}), "{r}");
+    assert_eq!(
+        r["laneMenu"],
+        json!({"label": "Lane docs", "names": ["Launch lane…", "Go to first issue", "Copy lane name"]}),
+        "{r}"
+    );
     assert_eq!(r["laneGo"], json!({"hidden": true, "focus": "acme/a#3"}), "{r}");
     assert_eq!(r["shortcut"], json!([true, true, false]), "board shortcuts stay out of an open menu: {r}");
     assert_eq!(r["laneBack"], true, "{r}");
@@ -11376,4 +11380,185 @@ async fn a_new_issue_a_worker_already_covers_names_that_worker_and_pr() {
     let snap = h.app.wf.snapshot().unwrap();
     let issue = snap["newIssues"].as_array().unwrap().iter().find(|i| i["number"] == 282).unwrap().clone();
     assert_eq!(issue["coveredBy"][0]["kind"], "merged", "{issue}");
+}
+
+const RUN_GRAPH: &str = r##"
+const N = (n, extra) => ({ id: "acme/a#" + n, repo: "acme/a", number: n, label: "a#" + n, title: "Issue " + n, state: "open", tracked: true,
+  url: "https://github.com/acme/a/issues/" + n, track: "plan", trackBy: "epic", ...extra });
+const member = (n, status, why) => ({ id: "acme/a#" + n, repo: "acme/a", number: n, label: "a#" + n, url: "https://github.com/acme/a/issues/" + n,
+  title: "Issue " + n, status, why });
+const mkRun = (state) => ({ id: "run-2", target: { kind: "epic", epic: "acme/a#10" }, slots: 1, state, startedAt: "2026-11-28T10:00:00Z",
+  updatedAt: "2026-11-28T10:00:00Z", progress: { total: 2, running: 1, ready: 0, waiting: 1, skipped: 0, done: 0 },
+  members: [member(11, "running", "A ticket is running"), member(12, "waiting", "Waits on a#11")] });
+let view = { enabled: true, launch: "ask", maxTickets: 2, maxTicketsTotal: 3, free: 1, running: [], queue: [], blocked: [], skipped: [],
+  runs: [mkRun("active")],
+  graph: { nodes: [N(10, { title: "Epic ten", subIssues: ["acme/a#11", "acme/a#12"] }), N(11, { parent: "acme/a#10" }),
+    N(12, { parent: "acme/a#10", blockedBy: ["acme/a#11"] }), N(13, { title: "Closed epic", state: "closed", subIssues: ["acme/a#11"] })],
+    warnings: [], edges: [{ from: "acme/a#12", to: "acme/a#11", kind: "blockedBy", source: "github" }] } };
+const preview = { target: { kind: "epic", epic: "acme/a#10" }, slots: 2, free: 1, optIn: [],
+  start: [{ ...member(11, "start", "Starts now") }], wait: [{ ...member(12, "waiting", "Waits on a#11"), on: ["a#11"] }],
+  skipped: [{ ...member(14, "skipped", "Closed"), reason: "closed" }] };
+const runAnswers = { pause: { run: { id: "run-2", state: "paused" } }, resume: { run: { id: "run-2", state: "active" } },
+  cancel: { run: { id: "run-2", state: "cancelled" }, optOut: [{ issue: "acme/a#11", status: "refused", error: "A ticket is running for this issue" },
+    { issue: "acme/a#12", status: "error", error: "GitHub said no" }] } };
+const okReply = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+fetchReply = (url) => {
+  if (url === "/api/flow") return okReply(view);
+  if (url === "/api/flow/runs/preview") return okReply(preview);
+  const m = /^\/api\/flow\/runs\/run-2\/(\w+)$/.exec(url);
+  return m ? okReply(runAnswers[m[1]]) : new Promise(() => {});
+};
+emitState({ ...base, cards: [] });
+for (let i = 0; i < 8; i++) await Promise.resolve();
+const btn = (id) => q('.gnode[data-id="' + id + '"]');
+const row = () => q('#runs-l [data-run="run-2"]');
+const acts = () => row().querySelectorAll("[data-act]").map((b) => b.textContent);
+const act = (name) => row().querySelector('[data-act="' + name + '"]');
+const runPosts = () => fetches.filter((f) => f.url.startsWith("/api/flow/runs")).map((f) => [f.url, f.body && JSON.parse(f.body)]);
+"##;
+
+#[tokio::test]
+async fn an_epic_run_opens_from_its_node_menu_and_inspector_and_its_panel_pauses_resumes_and_cancels() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async_with(
+        &html,
+        r#"globalThis.__storage = { "t3board.view": "queue" };"#,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{MENU_KIT}
+{RUN_GRAPH}
+const dlg = q("#run-dlg");
+const b10 = btn("acme/a#10");
+fire("contextmenu", b10, {{ clientX: 4, clientY: 4 }});
+const epicMenu = names();
+key("Escape");
+fire("contextmenu", btn("acme/a#11"), {{ clientX: 4, clientY: 4 }});
+const subMenu = names();
+key("Escape");
+fire("contextmenu", btn("acme/a#13"), {{ clientX: 4, clientY: 4 }});
+const closedMenu = names();
+key("Escape");
+b10.focus();
+fire("keydown", b10, {{ key: "ContextMenu" }});
+pick("Launch epic…");
+await settle();
+const opened = {{ open: dlg.open, title: q("#run-h").textContent, sub: q("#run-sub").textContent.split(".")[0], slots: q("#run-slots").value,
+  max: q("#run-slots").getAttribute("max"), skip: dlg.querySelectorAll('[data-part="skip-l"] li').map((li) => [li.dataset.reason, li.querySelector(".why").textContent]),
+  optin: !dlg.querySelector('[data-part="optin"]').hidden, msg: q("#run-msg").textContent }};
+const input = q("#run-slots");
+input.value = "4";
+input.dispatch("input");
+advance(300);
+await settle();
+const tooMany = {{ msg: q("#run-msg").textContent, invalid: input.getAttribute("aria-invalid"), go: q("#run-go").getAttribute("aria-disabled"),
+  lists: dlg.querySelector('[data-part="start"]').hidden }};
+dlg.dispatch("keydown", {{ key: "Escape" }});
+const closed = {{ open: dlg.open, back: document.activeElement === b10 }};
+
+graphOpen(b10);
+const runBtn = q('#drawer [data-part="run"]');
+const inDrawer = {{ shown: !runBtn.hidden, text: runBtn.textContent, label: runBtn.getAttribute("aria-label") }};
+runBtn.click();
+await settle();
+const fromDrawer = {{ open: dlg.open, title: q("#run-h").textContent }};
+q("#run-close").click();
+const drawerBack = document.activeElement === runBtn;
+closeDrawer(false);
+
+const panel = {{ shown: !q("#p-runs").hidden, count: q("#n-runs").textContent, title: row().querySelector(".run-t").textContent, acts: acts(),
+  counts: row().querySelector("p.meta").textContent }};
+act("members").click();
+const members = {{ expanded: act("members").getAttribute("aria-expanded"), focus: document.activeElement === act("members"),
+  rows: row().querySelectorAll(".run-mem li").map((li) => [li.dataset.status, li.querySelector(".why").textContent]) }};
+act("pause").focus();
+act("pause").click();
+const busy = act("pause").getAttribute("aria-disabled");
+view = {{ ...view, runs: [mkRun("paused")] }};
+await settle();
+const paused = {{ acts: acts(), state: row().dataset.state, focus: document.activeElement === act("resume") }};
+act("resume").click();
+view = {{ ...view, runs: [mkRun("active")] }};
+await settle();
+const resumed = acts();
+act("cancel").click();
+const confirm = {{ text: row().querySelector(".run-confirm p").textContent, acts: acts(), focus: document.activeElement === act("cancel-no") }};
+act("cancel-no").click();
+const kept = {{ acts: acts(), focus: document.activeElement === act("cancel") }};
+act("cancel").click();
+act("cancel-yes").click();
+view = {{ ...view, runs: [mkRun("cancelled")] }};
+await settle();
+advance(100);
+const cancelled = {{ state: row().dataset.state, acts: acts(), count: q("#n-runs").textContent, meta: q("#runs-meta").textContent,
+  err: q("#runs-err").hidden ? null : q("#runs-err-text").textContent, live: q("#live").textContent }};
+return {{ epicMenu, subMenu, closedMenu, opened, tooMany, closed, inDrawer, fromDrawer, drawerBack, panel, members, busy, paused, resumed, confirm,
+  kept, cancelled, posts: runPosts() }};
+}}"##
+        ),
+    );
+    assert!(r["epicMenu"].as_array().unwrap().contains(&json!("Launch epic…")), "{r}");
+    assert!(!r["subMenu"].as_array().unwrap().contains(&json!("Launch epic…")), "a sub-issue is no epic: {r}");
+    assert!(!r["closedMenu"].as_array().unwrap().contains(&json!("Launch epic…")), "a closed epic cannot run: {r}");
+    assert_eq!(
+        r["opened"],
+        json!({"open": true, "title": "Launch epic a#10", "sub": "Epic ten", "slots": "2", "max": "3",
+            "skip": [["closed", "Closed"]], "optin": false, "msg": "Starts 1 now and 1 as it frees."}),
+        "{r}"
+    );
+    assert_eq!(
+        r["tooMany"],
+        json!({"msg": "Enter a whole number of run slots, from 1 to 3, the board's ticket cap.", "invalid": "true", "go": "true", "lists": true}),
+        "slots past the global cap are refused before any request: {r}"
+    );
+    assert_eq!(r["closed"], json!({"open": false, "back": true}), "{r}");
+    assert_eq!(
+        r["inDrawer"],
+        json!({"shown": true, "text": "Launch epic…", "label": "Launch epic a#10 as a flow run"}),
+        "{r}"
+    );
+    assert_eq!(r["fromDrawer"], json!({"open": true, "title": "Launch epic a#10"}), "{r}");
+    assert_eq!(r["drawerBack"], true, "{r}");
+    assert_eq!(
+        r["panel"],
+        json!({"shown": true, "count": "1", "title": "Epic a#10 Epic ten", "acts": ["Pause", "Cancel…", "Show issues"],
+            "counts": "0 of 2 done · 1 running · 0 ready · 1 waiting"}),
+        "{r}"
+    );
+    assert_eq!(
+        r["members"],
+        json!({"expanded": "true", "focus": true, "rows": [["running", "A ticket is running"], ["waiting", "Waits on a#11"]]}),
+        "{r}"
+    );
+    assert_eq!(r["busy"], "true", "{r}");
+    assert_eq!(
+        r["paused"],
+        json!({"acts": ["Resume", "Cancel…", "Hide issues"], "state": "paused", "focus": true}),
+        "{r}"
+    );
+    assert_eq!(r["resumed"], json!(["Pause", "Cancel…", "Hide issues"]), "{r}");
+    let text = r["confirm"]["text"].as_str().unwrap();
+    assert!(text.contains("stops further launches") && text.contains("Tickets already running are left alone"), "{r}");
+    assert_eq!(r["confirm"]["acts"], json!(["Pause", "Hide issues", "Cancel run", "Keep run"]), "{r}");
+    assert_eq!(r["confirm"]["focus"], true, "the confirm lands on the safe answer: {r}");
+    assert_eq!(r["kept"], json!({"acts": ["Pause", "Cancel…", "Hide issues"], "focus": true}), "{r}");
+    assert_eq!(
+        r["cancelled"],
+        json!({"state": "cancelled", "acts": ["Retry label removal", "Hide issues"], "count": "", "meta": "1 finished",
+            "err": "Cancelled flow run run-2 for epic a#10, but the opt-in label is still on acme/a#12: GitHub said no. Those issues stay out of the picks until Retry label removal takes it off.",
+            "live": "Cancelled flow run run-2 for epic a#10. It launches nothing more, and its running tickets carry on."}),
+        "{r}"
+    );
+    assert_eq!(
+        r["posts"],
+        json!([
+            ["/api/flow/runs/preview", {"epic": "acme/a#10", "slots": 2}],
+            ["/api/flow/runs/preview", {"epic": "acme/a#10", "slots": 2}],
+            ["/api/flow/runs/run-2/pause", {}],
+            ["/api/flow/runs/run-2/resume", {}],
+            ["/api/flow/runs/run-2/cancel", {}],
+        ]),
+        "{r}"
+    );
 }
