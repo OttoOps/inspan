@@ -21,6 +21,7 @@ use crate::clock::iso;
 use crate::config::{BoardRemoteConfig, RemoteMode, RemoteOrigin};
 use crate::config_edit::{Rejected, Stale};
 use crate::contexts::{ContextBody, ContextError};
+use crate::flow_run::{RunAction, RunArgs};
 use crate::flow_triage::{TriageApplyArgs, TriageDismissArgs, TriageRunning};
 use crate::issues::{FlowEdgeArgs, FlowIssueUpdateArgs, FlowOptInArgs};
 use crate::pairing::{self, CookieExtract};
@@ -738,7 +739,7 @@ fn body<T: DeserializeOwned>(raw: &Bytes) -> Result<T, String> {
 
 fn failed(app: &App, e: anyhow::Error) -> Response {
     let msg = app.t3.redact(format!("{e:#}"));
-    let missing = ["no open board card", "no board ticket", "no ask", "no new issue", "no triage"]
+    let missing = ["no open board card", "no board ticket", "no ask", "no new issue", "no triage", "no flow run"]
         .iter()
         .any(|p| msg.starts_with(p));
     let status = if missing { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST };
@@ -1295,6 +1296,61 @@ async fn post_flow_opt_in(State(web): State<Web>, raw: Bytes) -> Response {
     }
 }
 
+async fn get_flow_runs(State(web): State<Web>) -> Response {
+    match web.app.wf.run_list().await {
+        Ok(runs) => json_ok(StatusCode::OK, json!({"runs": runs})),
+        Err(e) => error(StatusCode::BAD_GATEWAY, web.app.t3.redact(format!("{e:#}"))),
+    }
+}
+
+async fn post_flow_run_preview(State(web): State<Web>, raw: Bytes) -> Response {
+    let b: RunArgs = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    match web.app.wf.run_preview(b).await {
+        Ok(res) => match serde_json::to_value(res) {
+            Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(v)),
+            Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, web.app.t3.redact(format!("{e:#}"))),
+        },
+        Err(e) => failed(&web.app, e),
+    }
+}
+
+async fn post_flow_run_start(State(web): State<Web>, raw: Bytes) -> Response {
+    let b: RunArgs = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    match web.app.wf.run_start(b).await {
+        Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(v)),
+        Err(e) => failed(&web.app, e),
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RunActionBody {}
+
+async fn post_flow_run_action(
+    State(web): State<Web>,
+    Path((id, action)): Path<(String, String)>,
+    raw: Bytes,
+) -> Response {
+    if !raw.is_empty()
+        && let Err(e) = body::<RunActionBody>(&raw)
+    {
+        return error(StatusCode::BAD_REQUEST, e);
+    }
+    let Some(action) = RunAction::parse(&action) else {
+        return error(StatusCode::NOT_FOUND, format!("no flow run action {action:?}; use pause, resume or cancel"));
+    };
+    match web.app.wf.run_set(&id, action).await {
+        Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(v)),
+        Err(e) => failed(&web.app, e),
+    }
+}
+
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct TriageStartBody {}
@@ -1551,6 +1607,9 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/flow/edge", post(post_flow_edge))
         .route("/api/flow/issue", post(post_flow_issue))
         .route("/api/flow/opt-in", post(post_flow_opt_in))
+        .route("/api/flow/runs", get(get_flow_runs).post(post_flow_run_start))
+        .route("/api/flow/runs/preview", post(post_flow_run_preview))
+        .route("/api/flow/runs/{id}/{action}", post(post_flow_run_action))
         .route("/api/flow/triage", post(post_flow_triage))
         .route("/api/flow/triage/{id}/apply", post(post_flow_triage_apply))
         .route("/api/flow/triage/{id}/dismiss", post(post_flow_triage_dismiss))

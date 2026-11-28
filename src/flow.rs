@@ -13,6 +13,7 @@ use crate::flow_git::{
     self, ActiveBranchLink, ActivePartLink, CodeDepEdge, FileConflictEdge, IssueFileInput, LiveConflictInput,
     LocalRepoInfo, OpenPr, PrStackEdge, RepoPrs, SourceControlInput, TargetPath,
 };
+use crate::flow_run::{FlowRun, RUN_DONE, RunTarget, RunViews, plan_active_runs};
 use crate::github::{FLOW_BRANCH_MERGED, FLOW_OPEN_PRS, FLOW_PR_FILES, errors};
 use crate::wf::Wf;
 
@@ -239,6 +240,10 @@ pub struct FlowView {
     pub queue: Vec<FlowIssue>,
     pub blocked: Vec<BlockedIssue>,
     pub skipped: Vec<FlowIssue>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<crate::flow_run::RunView>,
+    #[serde(skip)]
+    pub(crate) parent_held: HashSet<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub graph: Option<Graph>,
 }
@@ -401,6 +406,7 @@ impl CoveredRepos {
     }
 }
 
+#[derive(Clone)]
 struct Reads {
     reads: Vec<Read>,
     covered: CoveredRepos,
@@ -764,7 +770,7 @@ fn ticket_repo(covered: &CoveredRepos, t: &Ticket) -> Option<(String, u64)> {
     }
 }
 
-fn canonicalize_repo(aliases: &std::collections::HashMap<String, String>, repo: &str) -> String {
+pub(crate) fn canonicalize_repo(aliases: &std::collections::HashMap<String, String>, repo: &str) -> String {
     let mut cur = repo.to_string();
     for _ in 0..4 {
         let Some(next) = aliases.get(&cur.to_ascii_lowercase()) else { break };
@@ -1480,7 +1486,7 @@ fn graph(inputs: GraphInputs<'_>, reads: Vec<Read>) -> Graph {
     for r in reads {
         let key = node_key(&r.issue.repo, r.issue.number);
         if let Some(opt) = opt_in {
-            opt_in_reads.insert(key.clone(), (has_opt_in_label(opt, &r), matches_opt_in(Some(opt), &r)));
+            opt_in_reads.insert(key.clone(), (has_opt_in_label(opt, &r), matches_opt_in(Some(opt), &r, false)));
         }
         let list = lists.get(&key).copied();
         g.read(r, list, &tracked);
@@ -1615,6 +1621,13 @@ enum FlowMetaOp {
     DelSkip(String),
 }
 
+#[derive(Clone, Copy)]
+enum Build<'a> {
+    Read,
+    Write,
+    Forced(&'a HashSet<String>),
+}
+
 struct FlowPlan {
     view: FlowView,
     meta_ops: Vec<FlowMetaOp>,
@@ -1624,11 +1637,11 @@ fn has_opt_in_label(opt: &OptIn, r: &Read) -> bool {
     opt.label.as_deref().is_some_and(|label| r.labels.iter().any(|l| l.eq_ignore_ascii_case(label.trim())))
 }
 
-fn matches_opt_in(opt_in: Option<&OptIn>, r: &Read) -> bool {
+fn matches_opt_in(opt_in: Option<&OptIn>, r: &Read, label_forced: bool) -> bool {
     let Some(opt) = opt_in else {
         return true;
     };
-    if opt.label.is_some() && !has_opt_in_label(opt, r) {
+    if opt.label.is_some() && !label_forced && !has_opt_in_label(opt, r) {
         return false;
     }
     if let Some(milestone) = opt.milestone.as_deref() {
@@ -1649,6 +1662,7 @@ struct PlanInputs<'a> {
     write: bool,
     cap: usize,
     cap_free: usize,
+    forced: &'a HashSet<String>,
 }
 
 fn plan_flow(
@@ -1656,7 +1670,7 @@ fn plan_flow(
     inputs: PlanInputs<'_>,
     mut meta_get: impl FnMut(&str) -> Result<Option<String>>,
 ) -> Result<FlowPlan> {
-    let PlanInputs { reads: r, tickets, closed, done, sc, write, cap, cap_free } = inputs;
+    let PlanInputs { reads: r, tickets, closed, done, sc, write, cap, cap_free, forced } = inputs;
     let max_tickets = cfg.max_tickets.unwrap_or(0);
     let capacity_repos = r.capacity_repos();
     let aliases = &r.aliases;
@@ -1704,13 +1718,15 @@ fn plan_flow(
     let mut meta_ops = Vec::new();
     let mut skip_overlay: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut marked_held = HashSet::new();
+    let mut parent_held = HashSet::new();
     for r in r.reads {
         let has = |want: &str| r.labels.iter().any(|l| l.eq_ignore_ascii_case(want));
         let slug_key = node_key(&r.issue.repo, r.issue.number);
-        if !matches_opt_in(cfg.opt_in.as_ref(), &r) || open.contains(&slug_key) {
+        if !matches_opt_in(cfg.opt_in.as_ref(), &r, forced.contains(&slug_key)) || open.contains(&slug_key) {
             continue;
         }
         if r.issue.parent.as_ref().is_some_and(|p| open.contains(&node_key(&p.repo, p.number))) {
+            parent_held.insert(slug_key);
             continue;
         }
         let key = skip_key(&r.issue.repo, r.issue.number);
@@ -1807,6 +1823,8 @@ fn plan_flow(
         queue,
         blocked,
         skipped,
+        runs: Vec::new(),
+        parent_held,
         graph: None,
     };
     Ok(FlowPlan { view, meta_ops })
@@ -1818,7 +1836,7 @@ struct PickPlan {
     picks: Vec<FlowIssue>,
 }
 
-fn conflicts_with_any(
+pub(crate) fn conflicts_with_any(
     key: &str,
     chosen: &HashSet<String>,
     conflicts: Option<&BTreeMap<String, HashSet<String>>>,
@@ -3717,19 +3735,26 @@ impl Wf {
     }
 
     pub(crate) async fn flow_view(&self, with_graph: bool) -> Result<FlowView> {
-        Ok(self.flow_view_inner(with_graph, false).await?.0)
+        Ok(self.flow_view_inner(with_graph, false, None).await?.0)
     }
 
     pub(crate) async fn flow_triage_snapshot(&self) -> Result<TriageSnapshot> {
-        let (_, snap) = self.flow_view_inner(true, true).await?;
+        let (_, snap, _) = self.flow_view_inner(true, true, None).await?;
         snap.ok_or_else(|| anyhow!("flow graph unavailable"))
+    }
+
+    pub(crate) async fn flow_run_views(&self, target: &RunTarget) -> Result<(FlowView, RunViews)> {
+        let (view, _, run) = self.flow_view_inner(true, false, Some(target)).await?;
+        let run = run.ok_or_else(|| anyhow!("the flow is off: the config sets no flow.maxTickets"))?;
+        Ok((view, run))
     }
 
     async fn flow_view_inner(
         &self,
         with_graph: bool,
         capture_triage: bool,
-    ) -> Result<(FlowView, Option<TriageSnapshot>)> {
+        target: Option<&RunTarget>,
+    ) -> Result<(FlowView, Option<TriageSnapshot>, Option<RunViews>)> {
         let cfg = self.config().flow.clone();
         let queue_enabled = cfg.as_ref().is_some_and(FlowConfig::queue_enabled);
         if !queue_enabled && !with_graph {
@@ -3744,8 +3769,11 @@ impl Wf {
                     queue: Vec::new(),
                     blocked: Vec::new(),
                     skipped: Vec::new(),
+                    runs: Vec::new(),
+                    parent_held: HashSet::new(),
                     graph: None,
                 },
+                None,
                 None,
             ));
         }
@@ -3779,8 +3807,9 @@ impl Wf {
         } else {
             BTreeMap::new()
         };
+        let again = target.is_some().then(|| reads.clone());
         let mut view = match cfg.as_ref().filter(|c| c.queue_enabled()) {
-            Some(c) => self.flow_build(c, reads, tickets.clone(), &closed, &sc, false)?,
+            Some(c) => self.flow_build(c, reads, tickets.clone(), &closed, &sc, Build::Read)?,
             None => FlowView {
                 enabled: false,
                 launch: None,
@@ -3791,11 +3820,13 @@ impl Wf {
                 queue: Vec::new(),
                 blocked: Vec::new(),
                 skipped: Vec::new(),
+                runs: Vec::new(),
+                parent_held: HashSet::new(),
                 graph: None,
             },
         };
         if !with_graph {
-            return Ok((view, None));
+            return Ok((view, None, None));
         }
         let mut lists: BTreeMap<String, &'static str> = BTreeMap::new();
         for (name, list) in [("queue", &view.queue), ("skipped", &view.skipped)] {
@@ -3829,8 +3860,18 @@ impl Wf {
         } else {
             None
         };
+        let run = match (target, again, cfg.as_ref().filter(|c| c.queue_enabled())) {
+            (Some(target), Some(reads), Some(c)) => {
+                let (members, pre) = crate::flow_run::target_members(&g, target)?;
+                let forced: HashSet<String> = members.iter().map(|m| m.key()).collect();
+                let forced = self.flow_build(c, reads, tickets, &closed, &sc, Build::Forced(&forced))?;
+                let conflicts = c.serialize_file_conflicts.then(|| sc.conflict_adj());
+                Some(RunViews { members, pre, forced, conflicts })
+            }
+            _ => None,
+        };
         view.graph = Some(g);
-        Ok((view, triage))
+        Ok((view, triage, run))
     }
 
     async fn revalidate_live_file_conflicts(
@@ -3970,8 +4011,14 @@ impl Wf {
         tickets: Vec<Ticket>,
         closed: &HashSet<String>,
         sc: &SourceControlEdges,
-        write: bool,
+        build: Build<'_>,
     ) -> Result<FlowView> {
+        let none = HashSet::new();
+        let (write, forced) = match build {
+            Build::Read => (false, &none),
+            Build::Write => (true, &none),
+            Build::Forced(forced) => (false, forced),
+        };
         let mut done: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for l in self.store.children(BOARD, false)?.into_iter().filter(|l| l.closed) {
             let key = match l.identity.issue.as_deref() {
@@ -3986,10 +4033,11 @@ impl Wf {
         }
         let cap = self.config().max_tickets_total;
         let cap_free = cap.saturating_sub(self.open_ticket_count()?);
-        let plan =
-            plan_flow(cfg, PlanInputs { reads: r, tickets, closed, done: &done, sc, write, cap, cap_free }, |k| {
-                self.store.meta_get(k)
-            })?;
+        let plan = plan_flow(
+            cfg,
+            PlanInputs { reads: r, tickets, closed, done: &done, sc, write, cap, cap_free, forced },
+            |k| self.store.meta_get(k),
+        )?;
         if write {
             for op in plan.meta_ops {
                 match op {
@@ -4001,7 +4049,9 @@ impl Wf {
                 }
             }
         }
-        Ok(plan.view)
+        let mut view = plan.view;
+        view.runs = self.run_views(&view)?;
+        Ok(view)
     }
 
     fn flow_cards(&self) -> Result<Vec<(Card, FlowPick)>> {
@@ -4029,7 +4079,7 @@ impl Wf {
         Ok(id)
     }
 
-    fn flow_event(&self, body: &str) {
+    pub(crate) fn flow_event(&self, body: &str) {
         match self.store.msg_new(BOARD, BOARD, "event", body, &self.now()) {
             Ok(_) => {
                 self.changed();
@@ -4119,11 +4169,37 @@ impl Wf {
         let conflict_adj = cfg.serialize_file_conflicts.then(|| sc.conflict_adj());
         let g = self.lock.lock().await;
         let covered = reads.capacity_repos();
-        let view = self.flow_build(&cfg, reads, self.open_tickets()?, &closed, &sc, true)?;
+        let read_ok = reads.covered.clone();
+        let view = self.flow_build(&cfg, reads, self.open_tickets()?, &closed, &sc, Build::Write)?;
+        let runs = self.flow_runs()?;
+        let held: HashSet<String> = runs.iter().flat_map(FlowRun::held_keys).collect();
+        let cap_free = self.config().max_tickets_total.saturating_sub(self.open_ticket_count()?);
+        let mut chosen: HashSet<String> = HashSet::new();
+        let active =
+            plan_active_runs(&runs, &view, cap_free, most.unwrap_or(usize::MAX), conflict_adj.as_ref(), &mut chosen);
+        let mut run_picks: Vec<(FlowIssue, String)> = Vec::new();
+        for (run, plan) in active.plans {
+            if plan.entries.iter().all(|e| e.status == RUN_DONE && read_ok.contains(&e.issue.repo)) {
+                self.finish_run(run)?;
+                continue;
+            }
+            run_picks.extend(plan.start.into_iter().map(|i| (i, run.id())));
+        }
+        let queue: Vec<FlowIssue> = view
+            .queue
+            .iter()
+            .filter(|i| {
+                let k = node_key(&i.repo, i.number);
+                !held.contains(&k) && !conflicts_with_any(&k, &chosen, conflict_adj.as_ref())
+            })
+            .cloned()
+            .collect();
+        let free = view.free.saturating_sub(run_picks.len()).min(active.cap_free);
+        let most_left = active.most;
         let flow_cards = self.flow_cards()?;
         let card_refs: Vec<(String, FlowPick)> = flow_cards.iter().map(|(c, p)| (c.id.clone(), p.clone())).collect();
         let PickPlan { offered, retire, picks } =
-            plan_picks(cfg.launch, &view.queue, &card_refs, view.free, most, conflict_adj.as_ref());
+            plan_picks(cfg.launch, &queue, &card_refs, free, most.map(|_| most_left), conflict_adj.as_ref());
         let mut retired = Vec::new();
         for (idx, note) in retire {
             let (c, _) = &flow_cards[idx];
@@ -4134,11 +4210,11 @@ impl Wf {
         if !retired.is_empty() {
             self.changed();
         }
-        let mut out = json!({"launch": cfg.launch, "free": view.free, "retired": retired,
+        let mut out = json!({"launch": cfg.launch, "free": free, "retired": retired,
             "offered": offered.iter().map(|(p, id)| json!({"label": p.label, "card": id})).collect::<Vec<_>>()});
-        if picks.is_empty() {
+        if picks.is_empty() && run_picks.is_empty() {
             out["picked"] = json!([]);
-            out["reason"] = if view.free > offered.len() {
+            out["reason"] = if free > offered.len() {
                 json!("no ready issue to launch")
             } else if let Some(full) = self.ticket_cap_full()? {
                 json!(format!("no free ticket slot: {full}"))
@@ -4148,18 +4224,23 @@ impl Wf {
             return Ok(out);
         }
         let mut done = Vec::new();
+        let mut launches: Vec<(FlowIssue, Option<String>)> = run_picks.into_iter().map(|(i, r)| (i, Some(r))).collect();
         if cfg.launch == Launch::Ask {
             for i in &picks {
                 let mut v = picked(i);
                 v["card"] = json!(self.flow_card(i)?);
                 done.push(v);
             }
-            out["picked"] = json!(done);
-            return Ok(out);
+        } else {
+            launches.extend(picks.into_iter().map(|i| (i, None)));
         }
         drop(g);
-        for i in &picks {
+        for (i, run) in &launches {
             let mut v = picked(i);
+            if let Some(run) = run {
+                v["run"] = json!(run);
+            }
+            let by = run.as_ref().map_or_else(|| "Flow".to_string(), |r| format!("Flow run {r}"));
             if i.parent.is_some() || cfg.serialize_file_conflicts {
                 let open = self.open_tickets()?;
                 let open_keys: HashSet<String> = open
@@ -4200,19 +4281,19 @@ impl Wf {
             };
             match self.launch_unlocked(args).await {
                 Ok(r) if r["ok"] == true => {
-                    self.flow_event(&format!("Flow launched {} ({})", i.label, why(i)));
+                    self.flow_event(&format!("{by} launched {} ({})", i.label, why(i)));
                     v["launched"] = r;
                 }
                 Ok(r) if r["retryable"] == true || r["atCap"] == true => {
                     let e = r["error"].as_str().unwrap_or("transient launch failure");
-                    self.flow_event(&format!("Flow deferred {} for retry: {e}", i.label));
+                    self.flow_event(&format!("{by} deferred {} for retry: {e}", i.label));
                     v["launched"] = r;
                 }
                 Ok(r) => {
                     self.store.meta_set(&skip_key(&i.repo, i.number), &i.key)?;
                     let e = r["error"].as_str().unwrap_or("launch failed");
                     self.flow_event(&format!(
-                        "Flow could not launch {}, so it skips it until its labels or blockers change: {e}",
+                        "{by} could not launch {}, so it skips it until its labels or blockers change: {e}",
                         i.label
                     ));
                     v["launched"] = r;
@@ -4220,7 +4301,7 @@ impl Wf {
                 Err(e) => {
                     self.store.meta_set(&skip_key(&i.repo, i.number), &i.key)?;
                     self.flow_event(&format!(
-                        "Flow could not launch {}, so it skips it until its labels or blockers change: {e:#}",
+                        "{by} could not launch {}, so it skips it until its labels or blockers change: {e:#}",
                         i.label
                     ));
                     v["error"] = json!(format!("{e:#}"));
@@ -4272,11 +4353,13 @@ impl Wf {
             .and_then(|(c, (_, _, sc))| c.serialize_file_conflicts.then(|| sc.conflict_adj()));
         let view = match (&cfg, fresh) {
             (Some(c), Some((reads, closed, sc))) => {
-                Some(self.flow_build(c, reads, self.open_tickets()?, &closed, &sc, true)?)
+                Some(self.flow_build(c, reads, self.open_tickets()?, &closed, &sc, Build::Write)?)
             }
             _ => None,
         };
         let current = view.as_ref().and_then(|v| v.queue.iter().find(|i| same(pick, i))).cloned();
+        let pick_key = node_key(&pick.repo, pick.number);
+        let in_run = self.flow_runs()?.iter().flat_map(FlowRun::held_keys).any(|k| k == pick_key);
         let (holds, conflict_retired) = match (&cfg, &view) {
             (Some(c), Some(v)) => {
                 let flow_cards = self.flow_cards()?;
@@ -4299,6 +4382,7 @@ impl Wf {
             _ if word == SKIP => None,
             (None, _) => Some("the flow is off".to_string()),
             (_, None) => Some(format!("{} is no longer ready", pick.label)),
+            _ if in_run => Some(format!("{} belongs to a flow run, which launches it", pick.label)),
             _ if conflict_retired => Some(format!("{} conflicts with a higher-priority offered launch", pick.label)),
             _ if !holds => Some(match &at_cap {
                 Some(full) => format!("no ticket slot is free: {full}"),
@@ -4823,6 +4907,7 @@ mod prop_tests {
                     write,
                     cap: usize::MAX,
                     cap_free: usize::MAX,
+                    forced: &HashSet::new(),
                 },
                 |k| Ok(sc.stored_skips.get(k).cloned()),
             )
@@ -4856,6 +4941,7 @@ mod prop_tests {
                     write,
                     cap: usize::MAX,
                     cap_free: usize::MAX,
+                    forced: &HashSet::new(),
                 },
                 |k| Ok(sc.stored_skips.get(k).cloned()),
             )
@@ -4903,7 +4989,7 @@ mod prop_tests {
 
             for r in &sc.reads {
                 let nk = node_key(&r.issue.repo, r.issue.number);
-                let has_opt_in = matches_opt_in(sc.cfg.opt_in.as_ref(), r);
+                let has_opt_in = matches_opt_in(sc.cfg.opt_in.as_ref(), r, false);
                 let in_progress = open_set.contains(&nk);
                 let parent_in_progress =
                     r.issue.parent.as_ref().is_some_and(|p| open_set.contains(&node_key(&p.repo, p.number)));
@@ -4977,6 +5063,7 @@ mod prop_tests {
                     write: false,
                     cap,
                     cap_free: cap.saturating_sub(sc.tickets.len()),
+                    forced: &HashSet::new(),
                 },
                 |k| Ok(sc.stored_skips.get(k).cloned()),
             )

@@ -895,6 +895,12 @@ finished is skipped the same way, so a ticket that stopped short isn't
 relaunched on its own. Skipped issues show in `wf.flow()`'s `skipped` list, and
 the Launch tickets box still launches one by hand.
 
+A [flow run](globals.md#flow-runs) over a lane or an epic's sub-issues
+launches its members on each pick, ahead of the rest of the queue, within the
+run's own slots and whatever `flow.launch` says. Its members raise no launch
+cards while the run is active or paused, and every run launch counts against
+`maxTicketsTotal`.
+
 A ticket takes one slot, however many sub-issues or workers it runs. Picks,
 launch-card answers and every other ticket launch run one at a time, and a pick
 holds the board lock while it counts the open tickets and decides, so two
@@ -1816,11 +1822,15 @@ changes the ticket launch model with `PUT /api/models/ticket`, which writes
 | `POST /api/links/{thread}/pause`, `/resume` | [Pause](#pausing) an open ticket or worker link, or resume it; returns `{thread, paused}` (404 for a thread that is neither, 400 for a done one) |
 | `POST /api/asks/{id}/settle`, `/restore` | The same for a closed ask; `id` is `q<n>` |
 | `GET /api/new-issues` | `{issues, dismissed}`, newest first; an issue that has a board ticket is in neither |
-| `GET /api/flow` | What `wf.flow({ graph: true })` returns: `{enabled, launch, maxTickets, maxTicketsTotal, free, running, queue, blocked, skipped, graph}`, read-only ([The up-next panel](#the-up-next-panel), [the dependency graph](#the-dependency-graph)); 502 with `error` when GitHub fails |
+| `GET /api/flow` | What `wf.flow({ graph: true })` returns: `{enabled, launch, maxTickets, maxTicketsTotal, free, running, queue, blocked, skipped, runs?, graph}`, read-only ([The up-next panel](#the-up-next-panel), [the dependency graph](#the-dependency-graph)); 502 with `error` when GitHub fails |
 | `POST /api/flow/sync-links` | Write every current `source: "body"` `blockedBy` and `parent` edge in the dependency graph to GitHub through `addBlockedBy` and `addSubIssue` idempotently with `replaceParent: false`, refresh the graph, and return `{ok, total, synced, alreadyLinked, failed, results, errors, flow, refreshError?}` with per-link `permission`, `conflict` and `existingParent` fields; 400 on malformed JSON or unknown keys, 502 with `error` when GitHub cannot be read |
 | `POST /api/flow/edge` `{action, from, to, kind, replaceParent?}` | Edit one graph edge and refresh the graph: `action` is `add`, `remove`, `confirm`, `dismiss` or `restore`; `kind` is `blockedBy`, `parent`, `fileConflict` or `codeDep` (`add`/`remove` apply to `blockedBy` and `parent` only). `confirm` writes native GitHub links (promoting `fileConflict`/`codeDep` to `blockedBy` and hiding the advisory hint on success); `dismiss`/`restore` update `flow_dismissed_edges` in `store.db`. Returns `{ok, action, from, to, kind, status, error?, permission?, conflict?, existingParent?, flow, refreshError?}` (400 on invalid input or unknown keys) |
 | `POST /api/flow/issue` `{issue, track?, priority?}` | Set or clear (`null` / empty string) an issue's `track: <slug>` and/or `priority: <high\|medium\|low>` labels on GitHub (removing conflicting `track:`/`priority:` labels first without touching other labels), refresh the graph, and return `{ok, issue, track?, priority?, labels, errors, flow, refreshError?}` (400 when neither field is provided or on invalid input/unknown keys) |
 | `POST /api/flow/opt-in` `{issue, on}` | Add (`on: true`) or remove (`on: false`) the `flow.optIn.label` label on an open issue in a covered repository, refresh the graph, and return `{ok, issue, on, label, status, error?, permission?, labels, errors, flow, refreshError?}`. `status` is `added`, `removed`, `unchanged` (a repeat toggle, which writes nothing), `refused` (closed, external, running or uncovered, with the reason in `error`) or `error` (GitHub's message in `error`). 400 when `flow.optIn.label` is not set, or on invalid input or unknown keys |
+| `GET /api/flow/runs` | `{runs}`, the [flow runs](globals.md#flow-runs) with their progress, as `wf.flow.runs()` returns them; 502 with `error` when GitHub fails |
+| `POST /api/flow/runs/preview` `{lane?, epic?, slots?}` | What `wf.flow.preview` returns: the issues a run over the lane or epic would opt in, start, hold and skip. Changes nothing. 400 on invalid input or unknown keys, or when the flow is off or the lane or epic is not in the graph |
+| `POST /api/flow/runs` `{lane?, epic?, slots?}` | Start a run, as `wf.flow.start` does, and return `{run, preview, optIn, pick}`; 400 when `flow.launch` is `off`, nothing can run, or on invalid input |
+| `POST /api/flow/runs/{id}/pause`, `/resume`, `/cancel` | Pause, resume or cancel a run, as `wf.flow.pause`, `wf.flow.resume` and `wf.flow.cancel` do, and return `{run, pick?, optOut?}`; 404 for no such run or action, 400 when the run's state does not allow it |
 | `POST /api/flow/triage` `{}` | Start a read-only scratch thread over open issues and tracked repo files to propose missing `blockedBy`, `parent`, `track`, and `priority` changes; writes nothing to GitHub. Returns the triage view (`{id, status, issueCount, repos, ...}`), 409 if a triage run is already active, or 400 when no open issues exist or unknown keys are sent |
 | `POST /api/flow/triage/{id}/apply` `{changeIds?, all?, replaceParent?}` | Apply user-confirmed triage changes (`all: true` for all pending changes, or explicit `changeIds`) through GitHub mutations, update the triage row, refresh the graph, and return `{ok, applied, alreadySet, failed, results, triage, flow, refreshError?}` (404 for unknown `t<n>`, 400 while still running or on unknown keys/ids) |
 | `POST /api/flow/triage/{id}/dismiss` `{changeIds?, all?}` | Skip specific triage proposals (`changeIds`) or dismiss/cancel the entire triage run (archiving a running scratch thread) without writing to GitHub; returns `{ok, dismissed, id, triage}` (404 for unknown `t<n>`) |

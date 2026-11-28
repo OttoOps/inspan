@@ -79,7 +79,10 @@ const EXEC_PRELUDE: &str = r#"
     show: (handle) => call("wf.show", { handle }),
     launchTicket: m("launchTicket"), dispatch: m("dispatch"), cards: m("cards"), feed: m("feed"), merge: m("merge"), pr: m("pr"),
     pick: m("pick"), picked: m("picked"), pools: m("pools"), usageStats: m("usageStats"), issue: m("issue"), fileIssues: m("fileIssues"), status: m("status"),
-    flow: Object.freeze(Object.assign(m("flow"), { next: m("flow.next") })),
+    flow: Object.freeze(Object.assign(m("flow"), {
+      next: m("flow.next"), preview: m("flow.preview"), start: m("flow.start"), runs: m("flow.runs"),
+      pause: m("flow.pause"), resume: m("flow.resume"), cancel: m("flow.cancel"),
+    })),
     slot: (name, x) => call("wf.slot", Object.assign({}, input(x) || {}, { name })),
     slots: m("slots"), renewal: m("renewal"),
     answer: (id, text) => call("wf.answer", { id, text }),

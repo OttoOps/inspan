@@ -598,6 +598,8 @@ impl Wf {
                     | "usageStats"
                     | "status"
                     | "flow"
+                    | "flow.preview"
+                    | "flow.runs"
             )
         {
             self.changed();
@@ -642,6 +644,19 @@ impl Wf {
             "flow.next" => {
                 parse::<Empty>(method, args)?;
                 return self.flow_next().await;
+            }
+            "flow.preview" => {
+                return Ok(serde_json::to_value(self.run_preview(parse(method, args)?).await?)?);
+            }
+            "flow.start" => return self.run_start(parse(method, args)?).await,
+            "flow.runs" => {
+                parse::<Empty>(method, args)?;
+                return Ok(serde_json::to_value(self.run_list().await?)?);
+            }
+            "flow.pause" | "flow.resume" | "flow.cancel" => {
+                let a: crate::flow_run::RunIdArgs = parse(method, args)?;
+                let action = crate::flow_run::RunAction::parse(&method["flow.".len()..]).expect("listed run action");
+                return self.run_set(&a.run, action).await;
             }
             "status" => {
                 parse::<Empty>(method, args)?;

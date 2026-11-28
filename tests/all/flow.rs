@@ -7877,3 +7877,398 @@ return {{ marked, open5, toggled, denied, running, closed, reqs }};
         "{r}"
     );
 }
+
+const LANE: &str = "track: alpha";
+
+fn titles(h: &H) -> Vec<String> {
+    h.fake.launched().iter().map(|l| l["title"].as_str().unwrap().to_string()).collect()
+}
+
+fn diamond(h: &H) {
+    for n in 1..=4 {
+        issue(h, REPO, n, &[LANE], n as u32);
+    }
+    h.github.set_blockers(REPO, 2, &[(REPO, 1)]);
+    h.github.set_blockers(REPO, 3, &[(REPO, 1)]);
+    h.github.set_blockers(REPO, 4, &[(REPO, 2), (REPO, 3)]);
+}
+
+async fn finish(h: &H, n: u64) {
+    let launched = h.fake.launched();
+    let idx = launched
+        .iter()
+        .position(|l| l["title"].as_str().unwrap().starts_with(&format!("widgets#{n}:")))
+        .unwrap_or_else(|| panic!("widgets#{n} never launched: {launched:?}"));
+    let thread = format!("launch:{}", idx + 1);
+    h.wf(&thread, "join", json!({"parent": BOARD, "label": format!("widgets#{n}"), "role": "ticket"})).await;
+    h.github.close_issue(REPO, n);
+    h.wf(&thread, "send", json!({"kind": "handoff", "body": "merged"})).await;
+}
+
+fn entry_labels(list: &Value) -> Vec<String> {
+    labels(list)
+}
+
+#[tokio::test]
+async fn a_lane_run_launches_a_diamond_in_dependency_order_with_no_further_clicks() {
+    let h = flowing(2);
+    diamond(&h);
+
+    let p = result(&h.exec("async () => wf.flow.preview({ lane: 'alpha' })").await);
+    assert_eq!(p["slots"], 2);
+    assert_eq!(p["free"], 2);
+    assert_eq!(entry_labels(&p["optIn"]), ["widgets#1", "widgets#2", "widgets#3", "widgets#4"]);
+    assert_eq!(entry_labels(&p["start"]), ["widgets#1"]);
+    assert_eq!(entry_labels(&p["wait"]), ["widgets#2", "widgets#3", "widgets#4"]);
+    assert_eq!(p["wait"][2]["on"], json!(["widgets#2", "widgets#3"]));
+    assert_eq!(p["skipped"], json!([]));
+    assert!(h.fake.launched().is_empty());
+    assert!(gh_labels(&h, REPO, 1).iter().all(|l| l != FLOW));
+
+    let r = result(&h.exec("async () => wf.flow.start({ lane: 'alpha' })").await);
+    assert_eq!(r["run"]["id"], "run-1");
+    assert_eq!(r["run"]["state"], "active");
+    for n in 1..=4 {
+        assert!(gh_labels(&h, REPO, n).iter().any(|l| l == FLOW), "widgets#{n} was not opted in");
+    }
+    assert_eq!(titles(&h), ["widgets#1: Issue 1"]);
+    assert!(flow_cards(&h).is_empty(), "a run launches even with flow.launch ask");
+
+    finish(&h, 1).await;
+    assert_eq!(titles(&h), ["widgets#1: Issue 1", "widgets#2: Issue 2", "widgets#3: Issue 3"]);
+    finish(&h, 2).await;
+    assert_eq!(titles(&h).len(), 3, "widgets#4 still waits on widgets#3");
+    finish(&h, 3).await;
+    assert_eq!(titles(&h).last().unwrap(), "widgets#4: Issue 4");
+    assert!(flow_cards(&h).is_empty());
+
+    let f = flow(&h).await;
+    let run = &f["runs"][0];
+    assert_eq!(run["progress"], json!({"total": 4, "running": 1, "ready": 0, "waiting": 0, "skipped": 0, "done": 3}));
+    finish(&h, 4).await;
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["state"], "done");
+    assert_eq!(titles(&h).len(), 4);
+}
+
+#[tokio::test]
+async fn the_preview_lists_what_a_run_launches_and_what_it_skips() {
+    let h = flowing(3);
+    issue(&h, REPO, 1, &[LANE, "priority: low"], 1);
+    issue(&h, REPO, 2, &[LANE, FLOW, "priority: high"], 2);
+    issue(&h, REPO, 3, &[LANE], 3);
+    issue(&h, REPO, 4, &[LANE, "blocked: external"], 4);
+    issue(&h, REPO, 5, &[LANE], 5);
+    issue(&h, REPO, 6, &[LANE], 6);
+    issue(&h, REPO, 7, &[LANE], 7);
+    issue(&h, REPO, 8, &[LANE], 8);
+    issue(&h, REPO, 9, &["track: beta"], 9);
+    h.github.set_blockers(REPO, 5, &[(REPO, 6)]);
+    h.github.set_blockers(REPO, 6, &[(REPO, 5)]);
+    h.github.set_blockers(REPO, 8, &[(REPO, 9)]);
+    ticket(&h, "mcp:t7", "widgets#7").await;
+    ticket(&h, "mcp:other", "tools#40").await;
+
+    let p = result(&h.exec("async () => wf.flow.preview({ lane: 'alpha', slots: 2 })").await);
+
+    assert_eq!(p["slots"], 2);
+    assert_eq!(entry_labels(&p["start"]), ["widgets#2", "widgets#1"]);
+    assert_eq!(entry_labels(&p["wait"]), ["widgets#3", "widgets#8"]);
+    assert_eq!(p["wait"][0]["why"], "Waits for a free run slot");
+    assert_eq!(p["wait"][1]["on"], json!(["widgets#9"]));
+    assert_eq!(p["wait"][1]["why"], "Waits on widgets#9 (some outside this run)");
+    let skipped: Vec<(String, String)> = p["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["label"].as_str().unwrap().to_string(), e["reason"].as_str().unwrap().to_string()))
+        .collect();
+    assert_eq!(
+        skipped,
+        [
+            ("widgets#4".to_string(), "external".to_string()),
+            ("widgets#5".to_string(), "cycle".to_string()),
+            ("widgets#6".to_string(), "cycle".to_string()),
+            ("widgets#7".to_string(), "running".to_string()),
+        ]
+    );
+    assert_eq!(entry_labels(&p["optIn"]), ["widgets#1", "widgets#3", "widgets#8"]);
+
+    let r = result(&h.exec("async () => wf.flow.start({ lane: 'alpha', slots: 2 })").await);
+
+    let launched: Vec<String> =
+        r["pick"]["picked"].as_array().unwrap().iter().map(|v| v["label"].as_str().unwrap().to_string()).collect();
+    assert_eq!(launched, entry_labels(&p["start"]));
+    assert_eq!(titles(&h), ["widgets#2: Issue 2", "widgets#1: Issue 1"]);
+    assert_eq!(r["pick"]["picked"][0]["run"], "run-1");
+    let members: Vec<String> =
+        r["run"]["members"].as_array().unwrap().iter().map(|m| m["label"].as_str().unwrap().to_string()).collect();
+    assert_eq!(members, ["widgets#1", "widgets#2", "widgets#3", "widgets#8"]);
+    assert_eq!(r["run"]["optedIn"], json!(["acme/widgets#1", "acme/widgets#3", "acme/widgets#8"]));
+}
+
+#[tokio::test]
+async fn a_run_never_launches_past_the_global_ticket_cap() {
+    let h = capped(2, 2, "ask");
+    for n in 1..=3 {
+        issue(&h, REPO, n, &[LANE], n as u32);
+    }
+    ticket(&h, "mcp:other", "tools#40").await;
+
+    let p = result(&h.exec("async () => wf.flow.preview({ lane: 'alpha', slots: 3 })").await);
+    assert_eq!(p["free"], 1);
+    assert_eq!(entry_labels(&p["start"]), ["widgets#1"]);
+
+    result(&h.exec("async () => wf.flow.start({ lane: 'alpha', slots: 3 })").await);
+    assert_eq!(titles(&h), ["widgets#1: Issue 1"]);
+    reconcile(&h).await;
+    assert_eq!(titles(&h).len(), 1);
+}
+
+#[tokio::test]
+async fn an_epic_run_takes_the_epics_sub_issues() {
+    let h = flowing(2);
+    issue(&h, REPO, 10, &[], 1);
+    issue(&h, REPO, 11, &[], 2);
+    issue(&h, REPO, 12, &[], 3);
+    issue(&h, REPO, 13, &[], 4);
+    h.github.set_parent(REPO, 11, (REPO, 10));
+    h.github.set_parent(REPO, 12, (REPO, 10));
+    h.github.set_blockers(REPO, 12, &[(REPO, 11)]);
+
+    let p = result(&h.exec("async () => wf.flow.preview({ epic: 'acme/widgets#10' })").await);
+
+    assert_eq!(p["target"], json!({"kind": "epic", "epic": "acme/widgets#10"}));
+    assert_eq!(entry_labels(&p["start"]), ["widgets#11"]);
+    assert_eq!(entry_labels(&p["wait"]), ["widgets#12"]);
+    let lone = h.exec("async () => wf.flow.preview({ epic: 'acme/widgets#13' })").await;
+    assert!(err_text(&lone).contains("widgets#13 has no sub-issues to run"), "{}", err_text(&lone));
+    let both = h.exec("async () => wf.flow.preview({ epic: 'acme/widgets#10', lane: 'x' })").await;
+    assert!(err_text(&both).contains("exactly one of lane or epic"), "{}", err_text(&both));
+}
+
+#[tokio::test]
+async fn a_run_survives_a_restart() {
+    let mut h = flowing(1);
+    diamond(&h);
+    result(&h.exec("async () => wf.flow.start({ lane: 'alpha', slots: 1 })").await);
+    assert_eq!(titles(&h), ["widgets#1: Issue 1"]);
+
+    h.reopen();
+
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["id"], "run-1");
+    assert_eq!(runs[0]["state"], "active");
+    assert_eq!(runs[0]["target"], json!({"kind": "lane", "lane": "alpha"}));
+    finish(&h, 1).await;
+    assert_eq!(titles(&h), ["widgets#1: Issue 1", "widgets#2: Issue 2"]);
+    assert!(flow_cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn pausing_a_run_from_the_board_stops_launches_until_it_resumes() {
+    let h = flowing(1);
+    for n in 1..=2 {
+        issue(&h, REPO, n, &[LANE], n as u32);
+    }
+    let s = crate::board::start(h).await;
+    let csrf = s.csrf();
+    let post = |path: &'static str, body: Value| s.post(path, body, Some(&csrf), Some(&s.base));
+
+    let bad = post("/api/flow/runs/preview", json!({"lane": "alpha", "slot": 1})).await;
+    assert_eq!(bad.status(), 400);
+    let p: Value = post("/api/flow/runs/preview", json!({"lane": "alpha"})).await.json().await.unwrap();
+    assert_eq!(entry_labels(&p["start"]), ["widgets#1"]);
+    let started = post("/api/flow/runs", json!({"lane": "alpha"})).await;
+    assert_eq!(started.status(), 200);
+    assert_eq!(titles(&s.h), ["widgets#1: Issue 1"]);
+
+    let paused = post("/api/flow/runs/run-1/pause", json!({})).await;
+    assert_eq!(paused.status(), 200);
+    let paused: Value = paused.json().await.unwrap();
+    assert_eq!(paused["run"]["state"], "paused");
+    assert_eq!(post("/api/flow/runs/run-1/pause", json!({})).await.status(), 400);
+    assert_eq!(post("/api/flow/runs/run-9/pause", json!({})).await.status(), 404);
+    assert_eq!(post("/api/flow/runs/run-1/explode", json!({})).await.status(), 404);
+
+    finish(&s.h, 1).await;
+    reconcile(&s.h).await;
+    assert_eq!(titles(&s.h).len(), 1, "a paused run launches nothing");
+    assert!(flow_cards(&s.h).is_empty(), "a paused run's issues raise no launch cards");
+    let runs = s.get("/api/flow/runs").await;
+    assert_eq!(runs["runs"][0]["state"], "paused");
+    assert_eq!(runs["runs"][0]["progress"]["ready"], 1);
+
+    let resumed: Value = post("/api/flow/runs/run-1/resume", json!({})).await.json().await.unwrap();
+    assert_eq!(resumed["run"]["state"], "active");
+    assert_eq!(titles(&s.h), ["widgets#1: Issue 1", "widgets#2: Issue 2"]);
+    assert_eq!(s.get("/api/flow").await["runs"][0]["id"], "run-1");
+}
+
+#[tokio::test]
+async fn cancelling_a_run_opts_its_waiting_issues_back_out_and_leaves_tickets_alone() {
+    let h = flowing_with(1, "auto");
+    for n in 1..=2 {
+        issue(&h, REPO, n, &[LANE], n as u32);
+    }
+    result(&h.exec("async () => wf.flow.start({ lane: 'alpha' })").await);
+    assert_eq!(titles(&h), ["widgets#1: Issue 1"]);
+    h.wf("launch:1", "join", json!({"parent": BOARD, "label": "widgets#1", "role": "ticket"})).await;
+
+    let r = result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+
+    assert_eq!(r["run"]["state"], "cancelled");
+    let out: Vec<(String, String)> = r["optOut"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| (o["issue"].as_str().unwrap().to_string(), o["status"].as_str().unwrap().to_string()))
+        .collect();
+    assert_eq!(
+        out,
+        [("acme/widgets#1".to_string(), "refused".to_string()), ("acme/widgets#2".to_string(), "removed".to_string())]
+    );
+    assert!(gh_labels(&h, REPO, 1).iter().any(|l| l == FLOW));
+    assert!(gh_labels(&h, REPO, 2).iter().all(|l| l != FLOW));
+    finish(&h, 1).await;
+    assert_eq!(titles(&h).len(), 1, "a cancelled run launches nothing more");
+    let again = h.exec("async () => wf.flow.resume({ run: 'run-1' })").await;
+    assert!(err_text(&again).contains("run-1 is cancelled, so it cannot be resumed"), "{}", err_text(&again));
+}
+
+#[tokio::test]
+async fn a_preview_counts_the_slots_an_older_run_takes_first() {
+    let h = capped(2, 2, "ask");
+    issue(&h, REPO, 1, &[LANE], 1);
+    issue(&h, REPO, 2, &[LANE], 2);
+    issue(&h, REPO, 3, &["track: other"], 3);
+    issue(&h, REPO, 5, &["track: beta"], 5);
+    h.github.set_blockers(REPO, 2, &[(REPO, 3)]);
+    result(&h.exec("async () => wf.flow.start({ lane: 'alpha' })").await);
+    assert_eq!(titles(&h), ["widgets#1: Issue 1"]);
+    h.github.close_issue(REPO, 3);
+
+    let p = result(&h.exec("async () => wf.flow.preview({ lane: 'beta' })").await);
+
+    assert_eq!(p["free"], 0);
+    assert_eq!(p["start"], json!([]));
+    assert_eq!(entry_labels(&p["wait"]), ["widgets#5"]);
+    let r = result(&h.exec("async () => wf.flow.start({ lane: 'beta' })").await);
+    assert_eq!(r["pick"]["picked"][0]["run"], "run-1");
+    assert_eq!(titles(&h), ["widgets#1: Issue 1", "widgets#2: Issue 2"]);
+}
+
+#[tokio::test]
+async fn cancel_removes_the_runs_own_label_after_the_config_drops_it() {
+    let mut h = flowing(1);
+    issue(&h, REPO, 1, &[LANE], 1);
+    issue(&h, REPO, 2, &[LANE], 2);
+    issue(&h, REPO, 9, &["track: beta"], 9);
+    h.github.set_blockers(REPO, 2, &[(REPO, 9)]);
+    result(&h.exec("async () => wf.flow.start({ lane: 'alpha' })").await);
+    assert!(gh_labels(&h, REPO, 2).iter().any(|l| l == FLOW));
+    h.config = Config::from_value(json!({
+        "flow": {"repos": [REPO, TOOLS], "optIn": {"milestone": "v1"}, "maxTickets": 1, "launch": "ask"},
+    }))
+    .unwrap();
+    h.reopen();
+
+    let r = result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+
+    assert!(gh_labels(&h, REPO, 2).iter().all(|l| l != FLOW), "{r}");
+    assert!(gh_labels(&h, REPO, 1).iter().any(|l| l == FLOW), "widgets#1 has a launch, so its label stays");
+    assert_eq!(r["run"]["optedIn"], json!([]));
+}
+
+#[tokio::test]
+async fn a_crash_at_any_write_of_a_start_leaves_every_label_it_added_removable() {
+    use futures_util::FutureExt;
+    let clean = flowing(1);
+    diamond(&clean);
+    let before = clean.app.store.writes();
+    clean.app.wf.dispatch("flow.start", None, json!({"lane": "alpha"})).await.unwrap();
+    let writes = clean.app.store.writes() - before;
+    assert!(writes > 4, "a start writes {writes} times");
+
+    for k in 1..=writes {
+        let mut h = flowing(1);
+        diamond(&h);
+        h.app.store.set_fault(Some(h.app.store.writes() + k));
+        let start = h.app.wf.dispatch("flow.start", None, json!({"lane": "alpha"}));
+        assert!(
+            std::panic::AssertUnwindSafe(start).catch_unwind().await.is_err(),
+            "write {k} of {writes} did not crash"
+        );
+        h.reopen();
+        let runs = h.app.wf.dispatch("flow.runs", None, json!({})).await.unwrap();
+        if runs[0]["state"] == "paused" {
+            let launched = h.fake.launched().len();
+            reconcile(&h).await;
+            assert_eq!(h.fake.launched().len(), launched, "a start cut short at write {k} launched a member");
+        }
+        if runs.as_array().is_some_and(|r| !r.is_empty()) {
+            let _ = h.app.wf.dispatch("flow.cancel", None, json!({"run": "run-1"})).await;
+        }
+        let tickets = labels(&flow(&h).await["running"]);
+        for n in 1..=4 {
+            let label = format!("widgets#{n}");
+            let flagged = gh_labels(&h, REPO, n).iter().any(|l| l == FLOW);
+            assert!(
+                !flagged || tickets.contains(&label),
+                "a crash at start write {k} of {writes} left {label} labelled"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_paused_run_still_holds_its_issues_after_the_repo_is_renamed() {
+    let h = flowing_with(1, "auto");
+    for n in 1..=2 {
+        issue(&h, REPO, n, &[LANE], n as u32);
+    }
+    result(&h.exec("async () => wf.flow.start({ lane: 'alpha' })").await);
+    result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
+    finish(&h, 1).await;
+    let renamed = "acme/gizmos";
+    h.github.add_repo(renamed);
+    h.github.set_issue(renamed, h.github.issue(REPO, 2).unwrap());
+    h.github.alias_repo(REPO, renamed);
+
+    reconcile(&h).await;
+
+    assert_eq!(titles(&h), ["widgets#1: Issue 1"], "a paused run's issue launched after the rename");
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["members"][1]["repo"], renamed);
+    assert_eq!(runs[0]["members"][1]["status"], "ready");
+}
+
+#[tokio::test]
+async fn an_epic_run_refuses_an_epic_with_more_sub_issues_than_one_read() {
+    let h = flowing(1);
+    issue(&h, REPO, 1000, &[], 1);
+    for n in 1..=101 {
+        issue(&h, REPO, n, &[], 2);
+        h.github.set_parent(REPO, n, (REPO, 1000));
+    }
+
+    let p = h.exec("async () => wf.flow.preview({ epic: 'acme/widgets#1000' })").await;
+
+    assert!(err_text(&p).contains("widgets#1000 has more sub-issues than one GitHub read returns"), "{}", err_text(&p));
+}
+
+#[tokio::test]
+async fn a_label_add_whose_response_was_lost_stays_owned_by_the_run() {
+    let h = flowing(1);
+    for n in 1..=2 {
+        issue(&h, REPO, n, &[LANE], n as u32);
+    }
+    h.github.fault(Rule::on("addLabelsToLabelable").call(1).fail_after_effect(Failure::down("connection reset")));
+
+    let r = result(&h.exec("async () => wf.flow.start({ lane: 'alpha' })").await);
+
+    assert_eq!(r["run"]["optedIn"], json!(["acme/widgets#1", "acme/widgets#2"]), "{r}");
+    assert_eq!(r["run"]["members"].as_array().unwrap().len(), 2);
+    let c = result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+    assert!(gh_labels(&h, REPO, 2).iter().all(|l| l != FLOW), "{c}");
+}
