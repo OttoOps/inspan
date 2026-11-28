@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0](https://github.com/OttoOps/t3-codemode/compare/v0.16.1...v0.17.0) - 2026-11-28
+
+### Added
+
+- read Claude usage for pool headroom
+
+### Other
+
+- record the Claude usage source
+
 ## [0.16.1](https://github.com/OttoOps/t3-codemode/compare/v0.16.0...v0.16.1) - 2026-11-28
 
 ### Fixed
