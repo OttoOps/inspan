@@ -595,8 +595,8 @@ leaves the flow queue and launching off.
 | `excludeRepos` | `[]` | `owner/name` repositories removed from the covered list, taking precedence over `repos`, discovery and `includeRepos`. |
 | `optIn.label` | unset | Optional label filter for the launch queue. When set, only open issues with this label enter `queue`, `blocked` or `skipped`. Other open issues still appear in the dependency graph so transitive blocker chains stay intact. |
 | `optIn.milestone` | unset | Optional milestone title filter for the launch queue, matched ignoring case. When both `optIn.label` and `optIn.milestone` are set, an issue must match both. When `optIn` is omitted, any open issue in a covered repo can enter the queue. |
-| `maxTickets` | unset | Enables the launch queue and caps how many flow tickets can be open on the board at once, from 1 to [`maxTicketsTotal`](#the-ticket-cap). Required when `launch` is `ask` or `auto`. Omit it for graph-only repository overrides. |
-| `launch` | `ask` when `maxTickets` is set, else `off` | How a free slot launches the next ready issue: `ask` raises a launch card, `auto` launches it, and `off` launches nothing. |
+| `maxTickets` | unset | Enables the launch queue and caps how many flow tickets can be open on the board at once, from 1 to [`maxTicketsTotal`](#the-ticket-cap). Required when `launch` is `ask` or `auto`. Omit it for graph-only repository overrides. It is also the default slot count of a [flow run](globals.md#flow-runs). |
+| `launch` | `ask` when `maxTickets` is set, else `off` | How a free slot launches the next ready issue: `ask` raises a launch card, `auto` launches it, and `off` launches nothing. A [flow run](globals.md#flow-runs)'s members launch on their own under `ask` too, and nothing launches under `off`. |
 | `serializeFileConflicts` | `false` | When `true`, serializes `fileConflict` pairs: holds an issue out of `queue` while a conflicting ticket is running, and prevents colliding ready issues from launching or being offered at the same time (keeping the higher-priority issue in queue order). |
 
 When `maxTickets` is set, an issue is ready when all of these hold:

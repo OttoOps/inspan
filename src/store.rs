@@ -75,6 +75,7 @@ CREATE INDEX IF NOT EXISTS board_sessions_expires ON board_sessions (expires_at)
 CREATE TABLE IF NOT EXISTS flow_dismissed_edges (
   from_key TEXT NOT NULL, kind TEXT NOT NULL, to_key TEXT NOT NULL, at TEXT NOT NULL,
   PRIMARY KEY (from_key, kind, to_key));
+CREATE TABLE IF NOT EXISTS flow_runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
 "#;
 
 const KEEP_MESSAGES: i64 = 5000;
@@ -1809,6 +1810,24 @@ impl Store {
                 Ok(DismissedEdgeRow { from_key: r.get(0)?, kind: r.get(1)?, to_key: r.get(2)?, at: r.get(3)? })
             })?
             .collect()
+        })
+    }
+
+    pub fn flow_run_add(&self, data: &str) -> Result<i64> {
+        self.with(|c| {
+            c.execute("INSERT INTO flow_runs (data) VALUES (?1)", [data])?;
+            Ok(c.last_insert_rowid())
+        })
+    }
+
+    pub fn flow_run_update(&self, seq: i64, data: &str) -> Result<bool> {
+        Ok(self.with(|c| c.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, data]))? > 0)
+    }
+
+    pub fn flow_runs(&self) -> Result<Vec<(i64, String)>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT seq, data FROM flow_runs ORDER BY seq")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
         })
     }
 

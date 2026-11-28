@@ -1273,13 +1273,14 @@ fn full_issue_node(st: &GhState, i: &Value) -> Value {
         })
         .collect();
     subs.sort_by_key(|c| c["number"].as_u64());
+    let total = subs.len();
     let subs: Vec<Value> =
-        subs.into_iter().map(|c| issue_node(st, &json!([c["nameWithOwner"], c["number"]]))).collect();
+        subs.into_iter().take(100).map(|c| issue_node(st, &json!([c["nameWithOwner"], c["number"]]))).collect();
     json!({"number": number, "title": i["title"], "body": i.get("body").cloned().unwrap_or_else(|| json!("")),
            "url": format!("https://github.com/{name}/issues/{number}"),
            "createdAt": i["createdAt"], "state": i["state"], "labels": i["labels"], "milestone": i["milestone"],
            "parent": parent, "blockedBy": {"totalCount": blockers.len(), "nodes": blockers},
-           "subIssues": {"totalCount": subs.len(), "nodes": subs}})
+           "subIssues": {"totalCount": total, "nodes": subs}})
 }
 
 fn pr_file_nodes(pr: &Value) -> Vec<Value> {

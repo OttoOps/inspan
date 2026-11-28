@@ -258,7 +258,10 @@ parent and a child, and the service keeps every link and message in its store.
   thread's waiting list.
 - `wf.flow()` returns the [flow](config.md#flow)'s ready queue, the flow
   tickets running, and the free slots. `wf.flow.next()` runs one pick by hand.
-  See [wf.flow](#wfflow).
+  `wf.flow.preview`, `wf.flow.start`, `wf.flow.runs`, `wf.flow.pause`,
+  `wf.flow.resume` and `wf.flow.cancel` run a whole lane or an epic's
+  sub-issues in dependency order. See [wf.flow](#wfflow) and
+  [Flow runs](#flow-runs).
 - `wf.pr({event, repo, pr, head, publishing?, checks?, body?})` is how a
   worker reports its pull request: `opened`, `updated` or `ready`. Under a
   board ticket the service checks the description, records the head, or
@@ -567,6 +570,73 @@ nothing and launches nothing. It returns:
 
 ```js
 async () => (await wf.flow.next()).picked
+```
+
+### Flow runs
+
+A flow run launches a whole lane of the dependency graph, or an epic's open
+sub-issues, in dependency order. Its ready issues start at once, and each of
+the rest starts when its blockers close and a slot frees, with no further
+clicks. The service stores each run in `store.db`, so a run carries on after a
+t3cm restart.
+
+`wf.flow.preview({ lane?, epic?, slots? })` shows what a run would do before
+anything changes. It takes exactly one of `lane`, a lane name as the graph's
+node `track` gives it, or `epic`, as `owner/name#N` or a GitHub issue URL.
+`slots` is the run's own slot count and defaults to `flow.maxTickets`. A lane
+run leaves an epic to its sub-issues. An epic with more sub-issues than one
+GitHub read returns, which is 100, is refused, so a run never starts on part
+of an epic. It returns:
+
+| Field | Holds |
+|---|---|
+| `target` | `{ kind: "lane", lane }` or `{ kind: "epic", epic }`. |
+| `slots`, `free` | The run's slots, and how many issues it can start now: `slots`, never more than `maxTicketsTotal` minus every open board ticket. |
+| `optIn` | The issues the run would label with `flow.optIn.label`, through the same per-issue opt-in as the board's toggle. Empty when `flow.optIn` sets no label. |
+| `start` | The issues it launches at once, in queue order. |
+| `wait` | The rest of the run, each with `why` and `on`, the open blockers it waits on. An issue waiting only for a slot has no `on`. |
+| `skipped` | The issues the run leaves out, each with `reason` and `why`. `reason` is `closed`, `external`, `running` (it has a ticket), `cycle`, `skipped` (on a launch card), `inRun` (another open run holds it), `parentTicket`, `uncovered`, `unread`, `outside` (it fails the `flow.optIn.milestone` filter) or `epic`. |
+
+Each entry has `id`, `repo`, `number`, `label`, `url`, `title` and `status`.
+The preview and the launches use the same planning code, so `start` names
+what launches. Advisory `codeDep` edges never hold a run's issue, and a
+`fileConflict` edge holds one only when `flow.serializeFileConflicts` is on.
+
+`wf.flow.start` takes the same input. It opts in the `optIn` issues, records
+`start` and `wait` as the run's members, and runs a flow pick at once. It
+returns `{ run, preview, optIn, pick }`, where `run` has the run's `id`, such as
+`run-1`, its `members`, `optedIn` (the issues the run labelled itself),
+`slots` and `state`. It throws when `flow.launch` is `off` or when nothing in
+the lane or epic can run.
+
+While a run is `active`, every flow pick launches its ready members first,
+within the run's slots, even when `flow.launch` is `ask`, and raises no launch
+card for them. Each such pick carries `run` and posts "Flow run run-1
+launched widgets#2 (priority: none)" to the feed. Every launch counts against
+`maxTicketsTotal` with every other ticket, so a run never takes the board
+past the cap. Issues outside every run keep `flow.launch`.
+
+- `wf.flow.pause({ run })` stops a run's launches until
+  `wf.flow.resume({ run })`, which runs a pick at once. A paused run's members
+  raise no launch cards either.
+- `wf.flow.cancel({ run })` stops the run for good. It removes
+  `flow.optIn.label` from the issues the run opted in itself, except those
+  with a running ticket, and returns each outcome in `optOut`. An issue whose
+  label the cancel cannot remove, because GitHub failed or the issue closed or
+  turned external, stays out of the picks, and cancelling the run again retries it. The run's other members go back to `flow.launch`. Running
+  tickets carry on in every case.
+- `wf.flow.runs()` lists every active or paused run and the 10 most recent
+  finished ones, with `progress` counts and each member's `status`:
+  `running`, `ready` (queued for a run slot), `waiting`, `skipped` or `done`.
+  A member is `done` once it has no ticket and is no longer open in the flow.
+  A run turns `done` once every member is. `wf.flow()` returns the same list
+  in `runs`, and leaves `runs` out when there are none.
+
+```js
+async () => {
+  const p = await wf.flow.preview({ lane: "board-ux" });
+  return { start: p.start.map(i => i.label), wait: p.wait.map(i => `${i.label}: ${i.why}`) };
+}
 ```
 
 ### wf.fileIssues

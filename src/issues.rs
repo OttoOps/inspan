@@ -283,12 +283,12 @@ pub struct FlowOptInResponse {
     pub refresh_error: Option<String>,
 }
 
-struct OptInOutcome {
-    issue: String,
-    status: &'static str,
-    refused: Option<&'static str>,
-    labels: Vec<LabelReport>,
-    errors: Vec<WiringError>,
+pub(crate) struct OptInOutcome {
+    pub(crate) issue: String,
+    pub(crate) status: &'static str,
+    pub(crate) refused: Option<&'static str>,
+    pub(crate) labels: Vec<LabelReport>,
+    pub(crate) errors: Vec<WiringError>,
 }
 
 impl OptInOutcome {
@@ -2023,7 +2023,7 @@ impl Wf {
         let outcome = {
             let _pick = self.flow_lock.lock().await;
             let _issue_guard = self.issue_edit_lock(&full_repo, number).lock_owned().await;
-            self.toggle_opt_in_label(&full_repo, number, &label, args.on).await?
+            self.toggle_opt_in_label(&full_repo, number, &label, args.on, None).await?
         };
 
         let (flow, refresh_error) = match self.flow_view(true).await {
@@ -2046,7 +2046,20 @@ impl Wf {
         })
     }
 
-    async fn toggle_opt_in_label(&self, repo: &str, number: u64, label: &str, on: bool) -> Result<OptInOutcome> {
+    pub(crate) async fn issue_has_label(&self, repo: &str, number: u64, label: &str) -> Result<bool> {
+        let node =
+            self.resolve_issue_cached(&mut WireCaches::new(), repo, number).await.map_err(|e| anyhow!(e.message))?;
+        Ok(node.labels.iter().any(|l| l.name.eq_ignore_ascii_case(label)))
+    }
+
+    pub(crate) async fn toggle_opt_in_label(
+        &self,
+        repo: &str,
+        number: u64,
+        label: &str,
+        on: bool,
+        seen: Option<&crate::flow::FlowView>,
+    ) -> Result<OptInOutcome> {
         let mut caches = WireCaches::new();
         let node = match self.resolve_issue_cached(&mut caches, repo, number).await {
             Ok(node) => node,
@@ -2062,21 +2075,29 @@ impl Wf {
         if node.closed {
             return Ok(OptInOutcome::refused(canon, crate::flow::OPT_IN_CLOSED));
         }
-        let view = match self.flow_view(true).await {
-            Ok(view) => view,
-            Err(e) => {
-                let target = canon.clone();
-                return Ok(OptInOutcome::failed(
-                    canon,
-                    WiringError { op: "readFlow", target, message: format!("{e:#}"), permission: false },
-                ));
-            }
+        let read;
+        let view = match seen {
+            Some(view) => view,
+            None => match self.flow_view(true).await {
+                Ok(view) => {
+                    read = view;
+                    &read
+                }
+                Err(e) => {
+                    let target = canon.clone();
+                    return Ok(OptInOutcome::failed(
+                        canon,
+                        WiringError { op: "readFlow", target, message: format!("{e:#}"), permission: false },
+                    ));
+                }
+            },
         };
         let locked = view
             .graph
             .as_ref()
             .and_then(|g| g.nodes.iter().find(|n| n.repo.eq_ignore_ascii_case(&node.repo) && n.number == node.number))
-            .map_or(Some(crate::flow::OPT_IN_UNCOVERED), |n| n.opt_in.as_ref().and_then(|o| o.locked));
+            .map_or(Some(crate::flow::OPT_IN_UNCOVERED), |n| n.opt_in.as_ref().and_then(|o| o.locked))
+            .filter(|why| *why != crate::flow::OPT_IN_NO_LABEL);
         if let Some(why) = locked {
             return Ok(OptInOutcome::refused(canon, why));
         }

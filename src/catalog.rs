@@ -39,6 +39,12 @@ const GRAPH_NODE: &str = "{ id: string; repo: string; number: number; label: str
 const PR_STACK_BLOCK: &str = "{ repo: string; number: number; label: string; url: string; branch?: string; baseBranch?: string; pr?: number; basePr?: number; part?: string }";
 const FILE_CONFLICT_BLOCK: &str = "{ repo: string; number: number; label: string; url: string; files: string[] }";
 const GRAPH_EDGE: &str = "{ from: string; to: string; kind: \"blockedBy\" | \"parent\" | \"prStack\" | \"fileConflict\" | \"codeDep\"; source: \"github\" | \"body\" | \"git\" | \"code\"; branch?: string; baseBranch?: string; pr?: number; basePr?: number; part?: string; files?: string[]; modules?: string[]; symbols?: string[] }";
+const RUN_TARGET: &str = "{ kind: \"lane\"; lane: string } | { kind: \"epic\"; epic: string }";
+const RUN_ISSUE: &str = "{ id: string; repo: string; number: number; label: string; url: string; title: string }";
+const RUN_ENTRY: &str = "{ id: string; repo: string; number: number; label: string; url: string; title: string; status: \"running\" | \"start\" | \"ready\" | \"waiting\" | \"skipped\" | \"done\"; reason?: \"closed\" | \"external\" | \"running\" | \"cycle\" | \"skipped\" | \"inRun\" | \"parentTicket\" | \"uncovered\" | \"unread\" | \"outside\" | \"epic\"; on?: string[]; why: string }";
+const RUN_STATE: &str = "\"active\" | \"paused\" | \"cancelled\" | \"done\"";
+const RUN_ARGS: &str = "{ lane?: string; epic?: string; slots?: number }";
+
 const FLOW_TICKET: &str =
     "{ label: string; repo: string; number: number; url: string; thread: string | null; link: string | null }";
 
@@ -55,6 +61,19 @@ fn builtin(name: &str, kind: &'static str, description: &str, sig: &str, input: 
 
 fn obj(props: Value, required: &[&str]) -> Value {
     json!({"type": "object", "properties": props, "required": required, "additionalProperties": false})
+}
+
+fn run_args() -> Value {
+    obj(
+        json!({"lane": {"type": "string", "description": "a graph lane name (a node's track)"},
+               "epic": {"type": "string", "description": "an epic, as owner/name#N or a GitHub issue URL"},
+               "slots": {"type": "integer", "minimum": 1, "description": "the run's own slot count; default flow.maxTickets"}}),
+        &[],
+    )
+}
+
+fn run_id() -> Value {
+    obj(json!({"run": {"type": "string", "description": "the run id, such as run-1"}}), &["run"])
 }
 
 fn with_identity(mut props: Value) -> Value {
@@ -408,18 +427,66 @@ pub fn builtins() -> Vec<Entry> {
         builtin(
             "wf.flow",
             "wf",
-            "The project flow's ready queue and dependency graph, read live from GitHub across the covered repositories (explicit flow.repos, or discovered from active T3 projects' GitHub remotes with optional flow.includeRepos and flow.excludeRepos overrides). When flow launch settings (flow.maxTickets) are configured, queue lists each covered repo's open issues matching the optional flow.optIn filter (label and/or milestone) that have no open blocker (native GitHub blocked-by links, parsed issue-body dependencies from ## Flow blocks and prose directives such as Depends on, Blocked by and After, or hard prStack dependencies from stacked open PRs, local worktree branch ancestry, or active t3-ticket part: n/N chains), have no unresolved blocker reference, are not labelled \"blocked\" or \"blocked: external\", have no open board ticket, are not sub-issues of an issue with an open board ticket, and (when flow.serializeFileConflicts is true) do not overlap files with an actively running ticket, in launch order: priority label (priority: high, medium, low, then none), then milestone due date (none last), then oldest. blocked lists the matching issues held by an open blocker, a prStack edge (in prStack), a serialized file conflict against a running ticket (in fileConflicts), an unresolved blocker reference, a plain \"blocked\" label, or \"blocked: external\", each with its open blockers. skipped lists the ready issues someone skipped on a launch card; each stays out of queue until its labels or blockers change. running is the open board tickets for issues in covered repos, leaving out a ticket whose issue is closed; free is maxTickets minus running, and never more than maxTicketsTotal (the global cap, default 8, which flow.maxTickets may not exceed) minus every open board ticket, whatever launched it. Without flow.maxTickets, enabled is false and the queue lists are empty (wf.flow() with graph omitted reads nothing from GitHub). With graph: true it also returns graph, the dependency graph the board reads from GET /api/flow even with no flow block: a node for each open issue across the covered repos and each active board ticket (tracked: true), plus a node for each issue they point at (a closed blocker, an uncovered-repo blocker or parent), an edge for each blocked-by, parent, prStack (source \"git\", with branch/baseBranch/pr/basePr/part metadata), fileConflict (source \"code\", carrying overlapping repo-relative files from open PRs, local worktrees, Touches:, and verified issue-body paths) and advisory codeDep (source \"code\", carrying static module/workspace/import edges in modules and referenced symbol definitions in symbols from the local checkout; strictly advisory, never holds readiness or launches, never raises cycle warnings, and skipped on queue-only reads) link, and warnings for dependency or parent cycles, unresolved dependency references, and plain \"blocked\" labels with no open blocker linked. Each node lists blockedBy, unlocks (the reverse of blockedBy), parent and subIssues by node id (\"owner/name#N\"), its flowList, ready (in queue), external (labelled \"blocked: external\", or every open hard blocker is outside the covered repos), its track and trackBy (\"label\" from track:<name>, *-track, area:<name> or ## Flow Track:; else \"epic\" from its parent epic; else \"milestone\"; else \"component\" when its connected component has at least 2 nodes; else \"independent\" in a shared per-repo lane), its board ticket, its warnings, and (when flow.optIn is set) optIn: on (carries flow.optIn.label), inFlow (matches the whole filter) and locked (why the board cannot toggle it). Read-only; throws when gh cannot read a covered repo.",
+            "The project flow's ready queue and dependency graph, read live from GitHub across the covered repositories (explicit flow.repos, or discovered from active T3 projects' GitHub remotes with optional flow.includeRepos and flow.excludeRepos overrides). When flow launch settings (flow.maxTickets) are configured, queue lists each covered repo's open issues matching the optional flow.optIn filter (label and/or milestone) that have no open blocker (native GitHub blocked-by links, parsed issue-body dependencies from ## Flow blocks and prose directives such as Depends on, Blocked by and After, or hard prStack dependencies from stacked open PRs, local worktree branch ancestry, or active t3-ticket part: n/N chains), have no unresolved blocker reference, are not labelled \"blocked\" or \"blocked: external\", have no open board ticket, are not sub-issues of an issue with an open board ticket, and (when flow.serializeFileConflicts is true) do not overlap files with an actively running ticket, in launch order: priority label (priority: high, medium, low, then none), then milestone due date (none last), then oldest. blocked lists the matching issues held by an open blocker, a prStack edge (in prStack), a serialized file conflict against a running ticket (in fileConflicts), an unresolved blocker reference, a plain \"blocked\" label, or \"blocked: external\", each with its open blockers. skipped lists the ready issues someone skipped on a launch card; each stays out of queue until its labels or blockers change. running is the open board tickets for issues in covered repos, leaving out a ticket whose issue is closed; free is maxTickets minus running, and never more than maxTicketsTotal (the global cap, default 8, which flow.maxTickets may not exceed) minus every open board ticket, whatever launched it. Without flow.maxTickets, enabled is false and the queue lists are empty (wf.flow() with graph omitted reads nothing from GitHub). With graph: true it also returns graph, the dependency graph the board reads from GET /api/flow even with no flow block: a node for each open issue across the covered repos and each active board ticket (tracked: true), plus a node for each issue they point at (a closed blocker, an uncovered-repo blocker or parent), an edge for each blocked-by, parent, prStack (source \"git\", with branch/baseBranch/pr/basePr/part metadata), fileConflict (source \"code\", carrying overlapping repo-relative files from open PRs, local worktrees, Touches:, and verified issue-body paths) and advisory codeDep (source \"code\", carrying static module/workspace/import edges in modules and referenced symbol definitions in symbols from the local checkout; strictly advisory, never holds readiness or launches, never raises cycle warnings, and skipped on queue-only reads) link, and warnings for dependency or parent cycles, unresolved dependency references, and plain \"blocked\" labels with no open blocker linked. Each node lists blockedBy, unlocks (the reverse of blockedBy), parent and subIssues by node id (\"owner/name#N\"), its flowList, ready (in queue), external (labelled \"blocked: external\", or every open hard blocker is outside the covered repos), its track and trackBy (\"label\" from track:<name>, *-track, area:<name> or ## Flow Track:; else \"epic\" from its parent epic; else \"milestone\"; else \"component\" when its connected component has at least 2 nodes; else \"independent\" in a shared per-repo lane), its board ticket, its warnings, and (when flow.optIn is set) optIn: on (carries flow.optIn.label), inFlow (matches the whole filter) and locked (why the board cannot toggle it). runs lists the flow runs, as wf.flow.runs() does, and is left out when there are none. Read-only; throws when gh cannot read a covered repo.",
             &format!(
-                "wf.flow(input?: {{ graph?: boolean }}): Promise<{{ enabled: boolean; launch: \"ask\" | \"auto\" | \"off\" | null; maxTickets: number; maxTicketsTotal: number; free: number; running: {FLOW_TICKET}[]; queue: {FLOW_ISSUE}[]; blocked: ({FLOW_ISSUE} & {{ blockers: {ISSUE_REF}[]; moreBlockers: boolean; external: boolean; blockedLabel?: boolean; unresolved?: string[]; prStack?: {PR_STACK_BLOCK}[]; fileConflicts?: {FILE_CONFLICT_BLOCK}[] }})[]; skipped: {FLOW_ISSUE}[]; graph?: {{ nodes: {GRAPH_NODE}[]; edges: {GRAPH_EDGE}[]; warnings: {{ kind: \"cycle\" | \"unresolved\" | \"blockedLabel\"; message: string; nodes: string[]; raw?: string }}[] }} }}>;"
+                "wf.flow(input?: {{ graph?: boolean }}): Promise<{{ enabled: boolean; launch: \"ask\" | \"auto\" | \"off\" | null; maxTickets: number; maxTicketsTotal: number; free: number; running: {FLOW_TICKET}[]; queue: {FLOW_ISSUE}[]; blocked: ({FLOW_ISSUE} & {{ blockers: {ISSUE_REF}[]; moreBlockers: boolean; external: boolean; blockedLabel?: boolean; unresolved?: string[]; prStack?: {PR_STACK_BLOCK}[]; fileConflicts?: {FILE_CONFLICT_BLOCK}[] }})[]; skipped: {FLOW_ISSUE}[]; runs?: {{ id: string; target: {RUN_TARGET}; slots: number; state: {RUN_STATE}; startedAt: string; updatedAt: string; progress: {{ total: number; running: number; ready: number; waiting: number; skipped: number; done: number }}; members: {RUN_ENTRY}[] }}[]; graph?: {{ nodes: {GRAPH_NODE}[]; edges: {GRAPH_EDGE}[]; warnings: {{ kind: \"cycle\" | \"unresolved\" | \"blockedLabel\"; message: string; nodes: string[]; raw?: string }}[] }} }}>;"
             ),
             obj(json!({"graph": {"type": "boolean"}}), &[]),
         ),
         builtin(
             "wf.flow.next",
             "wf",
-            "Run one flow pick by hand, under the rules the board applies when a slot opens. With launch \"ask\" it raises a board card \"Launch <label> next? (priority: X, unblocked by #N)\" with launch and skip buttons for the first ready issue that has no card yet; with \"auto\" it launches that issue through wf.launchTicket and posts a feed event; with \"off\", or no flow.maxTickets, it reads nothing and launches nothing. An open launch card holds its slot, so nothing is picked when every free slot already has a card; free also stops at the maxTicketsTotal cap on open board tickets, so the queue holds at the cap and picks again when a ticket closes; reason says why picked is empty. offered lists the launch cards still open, and retired the cards this pick closed because their issue is no longer ready or no slot is free. An auto launch that fails leaves its error card and skips the issue until its labels or blockers change, except a launch refused at the cap, which stays queued. Throws when gh cannot read a covered repo.",
-            "wf.flow.next(): Promise<{ launch: \"ask\" | \"auto\" | \"off\" | null; free: number; picked: { label: string; url: string; title: string; priority: \"high\" | \"medium\" | \"low\" | null; why: string; card?: string; launched?: object; error?: string }[]; offered: { label: string; card: string }[]; retired?: string[]; reason?: string }>;",
+            "Run one flow pick by hand, under the rules the board applies when a slot opens. With launch \"ask\" it raises a board card \"Launch <label> next? (priority: X, unblocked by #N)\" with launch and skip buttons for the first ready issue that has no card yet; with \"auto\" it launches that issue through wf.launchTicket and posts a feed event; with \"off\", or no flow.maxTickets, it reads nothing and launches nothing. An open launch card holds its slot, so nothing is picked when every free slot already has a card; free also stops at the maxTicketsTotal cap on open board tickets, so the queue holds at the cap and picks again when a ticket closes; reason says why picked is empty. offered lists the launch cards still open, and retired the cards this pick closed because their issue is no longer ready or no slot is free. An auto launch that fails leaves its error card and skips the issue until its labels or blockers change, except a launch refused at the cap, which stays queued. Members of an active flow run (wf.flow.start) launch first, within their run's slots and whatever flow.launch says, and each such pick carries run; members of an active or paused run raise no launch card. Throws when gh cannot read a covered repo.",
+            "wf.flow.next(): Promise<{ launch: \"ask\" | \"auto\" | \"off\" | null; free: number; picked: { label: string; url: string; title: string; priority: \"high\" | \"medium\" | \"low\" | null; why: string; card?: string; run?: string; launched?: object; error?: string; reason?: string }[]; offered: { label: string; card: string }[]; retired?: string[]; reason?: string }>;",
             obj(json!({}), &[]),
+        ),
+        builtin(
+            "wf.flow.preview",
+            "wf",
+            "Preview a flow run before anything changes: what launching a lane (a graph lane name, as each node's track) or an epic (its open sub-issues, as owner/name#N or a GitHub issue URL) would do. optIn lists the issues the run would label with flow.optIn.label; start lists the issues it launches at once, in queue order, up to free (the run's slots, default flow.maxTickets, never more than the maxTicketsTotal cap minus every open board ticket); wait lists the rest with why and on (the open blockers each waits on, or a free slot); skipped lists the issues it leaves out, with reason: closed, external, running (has a ticket), cycle, skipped (on a launch card), inRun (another open run holds it), parentTicket, uncovered, unread, outside (the flow.optIn milestone filter) or epic (a lane run leaves an epic to its sub-issues). wf.flow.start plans with the same code, so the preview names what launches. Advisory codeDep edges never hold an issue; fileConflict edges hold one only with flow.serializeFileConflicts. Read-only; throws when the flow is off, the lane or epic is not in the graph, or the epic has more sub-issues than one GitHub read returns (100).",
+            &format!(
+                "wf.flow.preview(input: {RUN_ARGS}): Promise<{{ target: {RUN_TARGET}; slots: number; free: number; optIn: {RUN_ISSUE}[]; start: {RUN_ENTRY}[]; wait: {RUN_ENTRY}[]; skipped: {RUN_ENTRY}[] }}>;"
+            ),
+            run_args(),
+        ),
+        builtin(
+            "wf.flow.start",
+            "wf",
+            "Start a flow run over a lane or an epic's sub-issues: opt in each issue the preview lists in optIn through the board's per-issue opt-in, record the start and wait issues as the run's members (stored, so the run survives a restart), and run a flow pick at once. While the run is active, the flow pick launches its members as their blockers close and its slots free, even when flow.launch is ask, and raises no launch card for them; issues outside every run keep flow.launch. Every launch counts against maxTicketsTotal with every other ticket. Returns the run, the preview it started from, each opt-in's outcome and the pick. Throws when flow.launch is off, or when nothing in the lane or epic can run.",
+            &format!(
+                "wf.flow.start(input: {RUN_ARGS}): Promise<{{ run: {{ id: string; target: {RUN_TARGET}; members: {RUN_ISSUE}[]; optedIn: string[]; slots: number; state: {RUN_STATE}; startedAt: string; updatedAt: string }}; preview: object; optIn: {{ issue: string; status: string; error: string | null }}[]; pick: object }}>;"
+            ),
+            run_args(),
+        ),
+        builtin(
+            "wf.flow.runs",
+            "wf",
+            "The flow runs with their progress: every active or paused run and the 10 most recent finished ones, oldest first. Each member's status is running (has a ticket), ready (queued for a run slot), waiting (on a blocker), skipped (external, or skipped on a launch card) or done (no ticket, and no longer open in the flow). A run turns done once every member is. Reads the flow from GitHub; wf.flow() and GET /api/flow return the same list in runs.",
+            &format!(
+                "wf.flow.runs(): Promise<{{ id: string; target: {RUN_TARGET}; slots: number; state: {RUN_STATE}; startedAt: string; updatedAt: string; progress: {{ total: number; running: number; ready: number; waiting: number; skipped: number; done: number }}; members: {RUN_ENTRY}[] }}[]>;"
+            ),
+            obj(json!({}), &[]),
+        ),
+        builtin(
+            "wf.flow.pause",
+            "wf",
+            "Pause an active flow run: it launches nothing until wf.flow.resume, and its members raise no launch cards meanwhile. Running tickets carry on. Throws when the run is not active.",
+            "wf.flow.pause(input: { run: string }): Promise<{ run: object }>;",
+            run_id(),
+        ),
+        builtin(
+            "wf.flow.resume",
+            "wf",
+            "Resume a paused flow run and run a flow pick at once. Throws when the run is not paused.",
+            "wf.flow.resume(input: { run: string }): Promise<{ run: object; pick: object }>;",
+            run_id(),
+        ),
+        builtin(
+            "wf.flow.cancel",
+            "wf",
+            "Cancel an active or paused flow run: it launches nothing more, and the issues the run opted in itself lose the flow.optIn.label again, except those with a running ticket (optOut lists each outcome). An issue whose label stays on (GitHub failed, or the issue closed or turned external) stays out of the picks, and cancelling again retries it. Running tickets carry on. The run's other issues go back to flow.launch. Throws when the run is done, or cancelled already with nothing left to retry.",
+            "wf.flow.cancel(input: { run: string }): Promise<{ run: object; optOut?: { issue: string; status: string; error: string | null }[] }>;",
+            run_id(),
         ),
         builtin(
             "wf.merge",

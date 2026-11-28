@@ -1,0 +1,731 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use anyhow::{Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::board::parse_github_issue_only;
+use crate::config::{FlowConfig, Launch};
+use crate::flow::{
+    FlowIssue, FlowView, Graph, GraphNode, OPT_IN_EXTERNAL, OPT_IN_RUNNING, OPT_IN_UNCOVERED, OPT_IN_UNREAD,
+    WARN_CYCLE, canonicalize_repo, conflicts_with_any, node_key,
+};
+use crate::wf::Wf;
+
+pub const RUN_RUNNING: &str = "running";
+pub const RUN_START: &str = "start";
+pub const RUN_READY: &str = "ready";
+pub const RUN_WAITING: &str = "waiting";
+pub const RUN_SKIPPED: &str = "skipped";
+pub const RUN_DONE: &str = "done";
+const FLOW_OFF: &str = "the flow is off: the config sets no flow.maxTickets";
+const KEEP_FINISHED: usize = 10;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunState {
+    Active,
+    Paused,
+    Cancelled,
+    Done,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum RunTarget {
+    Lane { lane: String },
+    Epic { epic: String },
+}
+
+impl std::fmt::Display for RunTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RunTarget::Lane { lane } => write!(f, "lane {lane}"),
+            RunTarget::Epic { epic } => write!(f, "epic {epic}"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunIssue {
+    pub id: String,
+    pub repo: String,
+    pub number: u64,
+    pub label: String,
+    pub url: String,
+    pub title: String,
+}
+
+impl RunIssue {
+    fn of(n: &GraphNode) -> Self {
+        RunIssue {
+            id: n.id.clone(),
+            repo: n.repo.clone(),
+            number: n.number,
+            label: n.label.clone(),
+            url: n.url.clone(),
+            title: n.title.clone().unwrap_or_default(),
+        }
+    }
+
+    pub fn key(&self) -> String {
+        node_key(&self.repo, self.number)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowRun {
+    #[serde(skip)]
+    pub seq: i64,
+    pub target: RunTarget,
+    pub members: Vec<RunIssue>,
+    #[serde(default)]
+    pub opted_in: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub slots: usize,
+    pub state: RunState,
+    pub started_at: String,
+    pub updated_at: String,
+}
+
+impl FlowRun {
+    pub fn id(&self) -> String {
+        format!("run-{}", self.seq)
+    }
+
+    pub fn holds(&self) -> bool {
+        matches!(self.state, RunState::Active | RunState::Paused)
+    }
+
+    pub(crate) fn held_keys(&self) -> Vec<String> {
+        let pending =
+            |m: &&RunIssue| self.holds() || (self.state == RunState::Cancelled && self.opted_in.contains(&m.id));
+        self.members.iter().filter(pending).map(RunIssue::key).collect()
+    }
+
+    fn summary(&self) -> Value {
+        let mut v = serde_json::to_value(self).unwrap_or(Value::Null);
+        v["id"] = json!(self.id());
+        v
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunEntry {
+    #[serde(flatten)]
+    pub issue: RunIssue,
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub on: Vec<String>,
+    pub why: String,
+}
+
+impl RunEntry {
+    fn new(issue: RunIssue, status: &'static str, why: impl Into<String>) -> Self {
+        RunEntry { issue, status, reason: None, on: Vec::new(), why: why.into() }
+    }
+
+    fn skipped(issue: RunIssue, reason: &'static str, why: impl Into<String>) -> Self {
+        RunEntry { reason: Some(reason), ..RunEntry::new(issue, RUN_SKIPPED, why) }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunProgress {
+    pub total: usize,
+    pub running: usize,
+    pub ready: usize,
+    pub waiting: usize,
+    pub skipped: usize,
+    pub done: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunView {
+    pub id: String,
+    pub target: RunTarget,
+    pub slots: usize,
+    pub state: RunState,
+    pub started_at: String,
+    pub updated_at: String,
+    pub progress: RunProgress,
+    pub members: Vec<RunEntry>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunPreview {
+    pub target: RunTarget,
+    pub slots: usize,
+    pub free: usize,
+    pub opt_in: Vec<RunIssue>,
+    pub start: Vec<RunEntry>,
+    pub wait: Vec<RunEntry>,
+    pub skipped: Vec<RunEntry>,
+}
+
+pub(crate) struct RunViews {
+    pub members: Vec<RunIssue>,
+    pub pre: Vec<RunEntry>,
+    pub forced: FlowView,
+    pub conflicts: Option<BTreeMap<String, HashSet<String>>>,
+}
+
+pub(crate) struct RunPlanInputs<'a> {
+    pub view: &'a FlowView,
+    pub graph: Option<&'a Graph>,
+    pub slots: usize,
+    pub cap_free: usize,
+    pub most: usize,
+    pub conflicts: Option<&'a BTreeMap<String, HashSet<String>>>,
+    pub elsewhere: &'a HashSet<String>,
+}
+
+pub(crate) struct RunPlan {
+    pub entries: Vec<RunEntry>,
+    pub start: Vec<FlowIssue>,
+}
+
+pub(crate) struct ActiveRuns<'a> {
+    pub plans: Vec<(&'a FlowRun, RunPlan)>,
+    pub cap_free: usize,
+    pub most: usize,
+}
+
+pub(crate) fn plan_active_runs<'a>(
+    runs: &'a [FlowRun],
+    view: &FlowView,
+    mut cap_free: usize,
+    mut most: usize,
+    conflicts: Option<&BTreeMap<String, HashSet<String>>>,
+    chosen: &mut HashSet<String>,
+) -> ActiveRuns<'a> {
+    let none = HashSet::new();
+    let mut plans = Vec::new();
+    for run in runs.iter().filter(|r| r.state == RunState::Active) {
+        let plan = plan_run(
+            &run.members,
+            RunPlanInputs { view, graph: None, slots: run.slots, cap_free, most, conflicts, elsewhere: &none },
+            chosen,
+        );
+        cap_free = cap_free.saturating_sub(plan.start.len());
+        most = most.saturating_sub(plan.start.len());
+        plans.push((run, plan));
+    }
+    ActiveRuns { plans, cap_free, most }
+}
+
+fn is_epic(n: &GraphNode, nodes: &HashMap<String, &GraphNode>) -> bool {
+    n.sub_issues.iter().any(|s| nodes.get(&s.to_ascii_lowercase()).is_some_and(|sub| sub.state != Some("closed")))
+}
+
+fn lane_of(n: &GraphNode) -> &str {
+    let t = n.track.trim();
+    if t.is_empty() { &n.label } else { t }
+}
+
+pub(crate) fn target_members(g: &Graph, target: &RunTarget) -> Result<(Vec<RunIssue>, Vec<RunEntry>)> {
+    let nodes: HashMap<String, &GraphNode> = g.nodes.iter().map(|n| (node_key(&n.repo, n.number), n)).collect();
+    let picked: Vec<&GraphNode> = match target {
+        RunTarget::Lane { lane } => {
+            let want = lane.trim();
+            let found: Vec<&GraphNode> = g.nodes.iter().filter(|n| lane_of(n) == want).collect();
+            if found.is_empty() {
+                bail!("no lane named {want:?} in the flow graph");
+            }
+            found
+        }
+        RunTarget::Epic { epic } => {
+            let key = epic_key(epic)?;
+            let node = nodes.get(&key).ok_or_else(|| anyhow!("{epic} is not in the flow graph"))?;
+            if node.sub_issues.is_empty() {
+                bail!("{} has no sub-issues to run", node.label);
+            }
+            if node.more_sub_issues {
+                bail!("{} has more sub-issues than one GitHub read returns, so a run would miss some", node.label);
+            }
+            node.sub_issues.iter().filter_map(|s| nodes.get(&s.to_ascii_lowercase()).copied()).collect()
+        }
+    };
+    let (mut members, mut pre) = (Vec::new(), Vec::new());
+    for n in picked {
+        if is_epic(n, &nodes) {
+            pre.push(RunEntry::skipped(RunIssue::of(n), "epic", "An epic runs through its sub-issues"));
+        } else {
+            members.push(RunIssue::of(n));
+        }
+    }
+    Ok((members, pre))
+}
+
+fn epic_key(epic: &str) -> Result<String> {
+    let parsed = parse_github_issue_only(epic.trim())
+        .ok_or_else(|| anyhow!("epic {epic:?} is not a GitHub issue; use <owner>/<repo>#<n> or a GitHub issue URL"))?;
+    let (owner, repo, number) = parsed.github_parts().ok_or_else(|| anyhow!("epic {epic:?} is not a GitHub issue"))?;
+    Ok(node_key(&format!("{owner}/{repo}"), number))
+}
+
+fn not_listed(issue: RunIssue, graph: Option<&Graph>, nodes: &HashMap<String, &GraphNode>) -> RunEntry {
+    if graph.is_none() {
+        return RunEntry::new(issue, RUN_DONE, "No open ticket and no longer open in the flow");
+    }
+    let Some(n) = nodes.get(&issue.key()) else {
+        return RunEntry::skipped(issue, "unread", OPT_IN_UNREAD);
+    };
+    let parent_ticket =
+        n.parent.as_ref().and_then(|p| nodes.get(&p.to_ascii_lowercase())).filter(|p| p.ticket.is_some());
+    let locked = n.opt_in.as_ref().and_then(|o| o.locked);
+    if n.state == Some("closed") {
+        RunEntry::skipped(issue, "closed", "Closed")
+    } else if n.ticket.is_some() {
+        RunEntry::skipped(issue, "running", OPT_IN_RUNNING)
+    } else if n.external {
+        RunEntry::skipped(issue, "external", OPT_IN_EXTERNAL)
+    } else if let Some(p) = parent_ticket {
+        let why = format!("Its epic {} has a ticket running", p.label);
+        RunEntry::skipped(issue, "parentTicket", why)
+    } else if locked == Some(OPT_IN_UNCOVERED) {
+        RunEntry::skipped(issue, "uncovered", OPT_IN_UNCOVERED)
+    } else {
+        RunEntry::skipped(issue, "outside", "Outside the flow.optIn filter")
+    }
+}
+
+pub(crate) fn plan_run(members: &[RunIssue], inputs: RunPlanInputs<'_>, chosen: &mut HashSet<String>) -> RunPlan {
+    let RunPlanInputs { view, graph, slots, cap_free, most, conflicts, elsewhere } = inputs;
+    let preview = graph.is_some();
+    let nodes: HashMap<String, &GraphNode> =
+        graph.map(|g| g.nodes.iter().map(|n| (node_key(&n.repo, n.number), n)).collect()).unwrap_or_default();
+    let running: HashSet<String> = view.running.iter().map(|t| node_key(&t.repo, t.number)).collect();
+    let busy = if preview { 0 } else { members.iter().filter(|m| running.contains(&m.key())).count() };
+    let room = slots.saturating_sub(busy).min(cap_free).min(most);
+    let mut status: HashMap<String, RunEntry> = HashMap::new();
+    let mut start = Vec::new();
+    let by_key: HashMap<String, &RunIssue> = members.iter().map(|m| (m.key(), m)).collect();
+    for i in &view.queue {
+        let k = node_key(&i.repo, i.number);
+        let Some(m) = by_key.get(&k) else { continue };
+        if elsewhere.contains(&k) {
+            continue;
+        }
+        let entry = if start.len() >= room {
+            RunEntry::new((*m).clone(), RUN_READY, "Waits for a free run slot")
+        } else if conflicts_with_any(&k, chosen, conflicts) {
+            RunEntry::new((*m).clone(), RUN_READY, "Waits for a launch that changes the same files")
+        } else {
+            chosen.insert(k.clone());
+            start.push(i.clone());
+            RunEntry::new((*m).clone(), RUN_START, "Starts now")
+        };
+        status.insert(k, entry);
+    }
+    for b in &view.blocked {
+        let k = node_key(&b.issue.repo, b.issue.number);
+        let Some(m) = by_key.get(&k) else { continue };
+        let node = nodes.get(&k);
+        let entry = if b.external || node.is_some_and(|n| n.external) {
+            RunEntry::skipped((*m).clone(), "external", OPT_IN_EXTERNAL)
+        } else if node.is_some_and(|n| n.warnings.iter().any(|w| w.kind == WARN_CYCLE)) {
+            RunEntry::skipped((*m).clone(), "cycle", "In a dependency cycle")
+        } else {
+            let mut on: Vec<String> = b.blockers.iter().map(|r| r.label.clone()).collect();
+            for p in &b.pr_stack {
+                if !on.contains(&p.label) {
+                    on.push(p.label.clone());
+                }
+            }
+            for c in &b.file_conflicts {
+                if !on.contains(&c.label) {
+                    on.push(c.label.clone());
+                }
+            }
+            on.extend(b.unresolved.iter().cloned());
+            let why = if !on.is_empty() {
+                let inside = on.iter().filter(|l| members.iter().any(|m| &m.label == *l)).count();
+                let scope = if inside == on.len() { "" } else { " (some outside this run)" };
+                format!("Waits on {}{scope}", on.join(", "))
+            } else if b.blocked_label {
+                "Labelled blocked".to_string()
+            } else {
+                "Waits on a blocker".to_string()
+            };
+            RunEntry { on, ..RunEntry::new((*m).clone(), RUN_WAITING, why) }
+        };
+        status.insert(k, entry);
+    }
+    for i in &view.skipped {
+        let k = node_key(&i.repo, i.number);
+        if let Some(m) = by_key.get(&k) {
+            status.insert(k, RunEntry::skipped((*m).clone(), "skipped", "Skipped on a launch card"));
+        }
+    }
+    let entries = members
+        .iter()
+        .map(|m| {
+            let k = m.key();
+            if preview && elsewhere.contains(&k) {
+                RunEntry::skipped(m.clone(), "inRun", "Already in another open run")
+            } else if running.contains(&k) {
+                if preview {
+                    RunEntry::skipped(m.clone(), "running", OPT_IN_RUNNING)
+                } else {
+                    RunEntry::new(m.clone(), RUN_RUNNING, "A ticket is running")
+                }
+            } else if let Some(e) = status.remove(&k) {
+                e
+            } else if !preview && view.parent_held.contains(&k) {
+                RunEntry::new(m.clone(), RUN_WAITING, "Waits for its parent's ticket to finish")
+            } else {
+                not_listed(m.clone(), graph, &nodes)
+            }
+        })
+        .collect();
+    RunPlan { entries, start }
+}
+
+fn progress(entries: &[RunEntry]) -> RunProgress {
+    let mut p = RunProgress { total: entries.len(), ..RunProgress::default() };
+    for e in entries {
+        match e.status {
+            RUN_RUNNING => p.running += 1,
+            RUN_START | RUN_READY => p.ready += 1,
+            RUN_WAITING => p.waiting += 1,
+            RUN_SKIPPED => p.skipped += 1,
+            _ => p.done += 1,
+        }
+    }
+    p
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunArgs {
+    #[serde(default)]
+    pub lane: Option<String>,
+    #[serde(default)]
+    pub epic: Option<String>,
+    #[serde(default)]
+    pub slots: Option<usize>,
+}
+
+impl RunArgs {
+    pub fn target(&self) -> Result<RunTarget> {
+        let lane = self.lane.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let epic = self.epic.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        match (lane, epic) {
+            (Some(lane), None) => Ok(RunTarget::Lane { lane: lane.to_string() }),
+            (None, Some(epic)) => Ok(RunTarget::Epic { epic: epic.to_string() }),
+            _ => bail!("a flow run takes exactly one of lane or epic"),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunIdArgs {
+    pub run: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunAction {
+    Pause,
+    Resume,
+    Cancel,
+}
+
+impl RunAction {
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "pause" => Some(RunAction::Pause),
+            "resume" => Some(RunAction::Resume),
+            "cancel" => Some(RunAction::Cancel),
+            _ => None,
+        }
+    }
+}
+
+impl Wf {
+    pub(crate) fn flow_runs(&self) -> Result<Vec<FlowRun>> {
+        let aliases = self.repo_aliases_snapshot();
+        let mut out = Vec::new();
+        for (seq, data) in self.store.flow_runs()? {
+            match serde_json::from_str::<FlowRun>(&data) {
+                Ok(mut run) => {
+                    run.seq = seq;
+                    for m in &mut run.members {
+                        m.repo = canonicalize_repo(&aliases, &m.repo);
+                    }
+                    out.push(run);
+                }
+                Err(e) => tracing::warn!("flow: run-{seq} is unreadable: {e:#}"),
+            }
+        }
+        Ok(out)
+    }
+
+    fn save_run(&self, run: &FlowRun) -> Result<()> {
+        self.store.flow_run_update(run.seq, &serde_json::to_string(run)?)?;
+        self.changed();
+        Ok(())
+    }
+
+    fn find_run(&self, id: &str) -> Result<FlowRun> {
+        let want = id.trim();
+        self.flow_runs()?.into_iter().find(|r| r.id() == want).ok_or_else(|| anyhow!("no flow run {want:?}"))
+    }
+
+    pub(crate) fn run_views(&self, view: &FlowView) -> Result<Vec<RunView>> {
+        let runs = self.flow_runs()?;
+        let finished = runs.iter().filter(|r| !r.holds()).count();
+        let none = HashSet::new();
+        let mut out = Vec::new();
+        let mut seen_finished = 0usize;
+        for run in &runs {
+            if !run.holds() {
+                seen_finished += 1;
+                if finished - seen_finished >= KEEP_FINISHED {
+                    continue;
+                }
+            }
+            let plan = plan_run(
+                &run.members,
+                RunPlanInputs {
+                    view,
+                    graph: None,
+                    slots: run.slots,
+                    cap_free: 0,
+                    most: 0,
+                    conflicts: None,
+                    elsewhere: &none,
+                },
+                &mut HashSet::new(),
+            );
+            out.push(RunView {
+                id: run.id(),
+                target: run.target.clone(),
+                slots: run.slots,
+                state: run.state,
+                started_at: run.started_at.clone(),
+                updated_at: run.updated_at.clone(),
+                progress: progress(&plan.entries),
+                members: plan.entries,
+            });
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn finish_run(&self, run: &FlowRun) -> Result<()> {
+        let mut run = run.clone();
+        run.state = RunState::Done;
+        run.updated_at = self.now();
+        self.save_run(&run)?;
+        self.flow_event(&format!("Flow run {} finished: nothing in {} is left to launch", run.id(), run.target));
+        Ok(())
+    }
+
+    async fn run_preview_locked(
+        &self,
+        cfg: &FlowConfig,
+        target: RunTarget,
+        slots: Option<usize>,
+    ) -> Result<(RunPreview, FlowView)> {
+        let slots = slots.or(cfg.max_tickets).unwrap_or(1);
+        if slots == 0 {
+            bail!("a flow run needs at least 1 slot");
+        }
+        let (view, rv) = self.flow_run_views(&target).await?;
+        let graph = view.graph.as_ref().ok_or_else(|| anyhow!("flow graph unavailable"))?;
+        let runs = self.flow_runs()?;
+        let elsewhere: HashSet<String> = runs.iter().flat_map(FlowRun::held_keys).collect();
+        let cap_free = self.config().max_tickets_total.saturating_sub(self.open_ticket_count()?);
+        let mut chosen = HashSet::new();
+        let older = plan_active_runs(&runs, &view, cap_free, usize::MAX, rv.conflicts.as_ref(), &mut chosen);
+        let cap_free = older.cap_free;
+        let plan = plan_run(
+            &rv.members,
+            RunPlanInputs {
+                view: &rv.forced,
+                graph: Some(graph),
+                slots,
+                cap_free,
+                most: usize::MAX,
+                conflicts: rv.conflicts.as_ref(),
+                elsewhere: &elsewhere,
+            },
+            &mut chosen,
+        );
+        let nodes: HashMap<String, &GraphNode> = graph.nodes.iter().map(|n| (node_key(&n.repo, n.number), n)).collect();
+        let mut by_key: HashMap<String, RunEntry> = HashMap::new();
+        let (mut wait, mut skipped) = (Vec::new(), Vec::new());
+        for e in plan.entries {
+            match e.status {
+                RUN_START => {
+                    by_key.insert(e.issue.key(), e);
+                }
+                RUN_READY | RUN_WAITING => wait.push(e),
+                _ => skipped.push(e),
+            }
+        }
+        skipped.extend(rv.pre);
+        let start: Vec<RunEntry> =
+            plan.start.iter().filter_map(|i| by_key.remove(&node_key(&i.repo, i.number))).collect();
+        let labelled = cfg.opt_in.as_ref().is_some_and(|o| o.label.is_some());
+        let opt_in = start
+            .iter()
+            .chain(&wait)
+            .filter(|e| labelled && nodes.get(&e.issue.key()).is_some_and(|n| n.opt_in.as_ref().is_some_and(|o| !o.on)))
+            .map(|e| e.issue.clone())
+            .collect();
+        let preview = RunPreview { target, slots, free: slots.min(cap_free), opt_in, start, wait, skipped };
+        Ok((preview, view))
+    }
+
+    fn run_config(&self) -> Result<FlowConfig> {
+        self.config().flow.clone().filter(FlowConfig::queue_enabled).ok_or_else(|| anyhow!(FLOW_OFF))
+    }
+
+    pub async fn run_preview(&self, args: RunArgs) -> Result<RunPreview> {
+        let cfg = self.run_config()?;
+        let target = args.target()?;
+        let _pick = self.flow_lock.lock().await;
+        Ok(self.run_preview_locked(&cfg, target, args.slots).await?.0)
+    }
+
+    pub async fn run_start(&self, args: RunArgs) -> Result<Value> {
+        let cfg = self.run_config()?;
+        if cfg.launch == Launch::Off {
+            bail!("flow.launch is off, so a run would launch nothing");
+        }
+        let target = args.target()?;
+        let held = self.flow_lock.lock().await;
+        let (preview, view) = self.run_preview_locked(&cfg, target.clone(), args.slots).await?;
+        let mut members: Vec<RunIssue> = preview.start.iter().chain(&preview.wait).map(|e| e.issue.clone()).collect();
+        if members.is_empty() {
+            bail!("nothing to run: every issue in {target} is skipped");
+        }
+        members.sort_by(|a, b| {
+            a.repo.to_ascii_lowercase().cmp(&b.repo.to_ascii_lowercase()).then(a.number.cmp(&b.number))
+        });
+        let label = cfg.opt_in.as_ref().and_then(|o| o.label.as_deref()).map(str::trim).map(String::from);
+        let now = self.now();
+        let mut run = FlowRun {
+            seq: 0,
+            target,
+            members,
+            opted_in: Vec::new(),
+            label: label.clone(),
+            slots: preview.slots,
+            state: RunState::Paused,
+            started_at: now.clone(),
+            updated_at: now,
+        };
+        run.seq = self.store.flow_run_add(&serde_json::to_string(&run)?)?;
+        let (mut outcomes, mut failed) = (Vec::new(), HashSet::new());
+        if let Some(label) = &label {
+            for i in &preview.opt_in {
+                let _edit = self.issue_edit_lock(&i.repo, i.number).lock_owned().await;
+                run.opted_in.push(i.id.clone());
+                self.save_run(&run)?;
+                let (issue, mut status, error, unknown) =
+                    match self.toggle_opt_in_label(&i.repo, i.number, label, true, Some(&view)).await {
+                        Ok(o) => {
+                            let unknown = !o.errors.is_empty();
+                            let error = o.errors.first().map(|e| e.message.clone()).or(o.refused.map(String::from));
+                            (o.issue, o.status, error, unknown)
+                        }
+                        Err(e) => (i.id.clone(), "error", Some(format!("{e:#}")), true),
+                    };
+                if unknown && self.issue_has_label(&i.repo, i.number, label).await.unwrap_or(true) {
+                    status = "added";
+                }
+                outcomes.push(json!({"issue": issue, "status": status, "error": error}));
+                if status != "added" {
+                    failed.insert(i.key());
+                    run.opted_in.retain(|id| id != &i.id);
+                }
+            }
+        }
+        run.members.retain(|m| !failed.contains(&m.key()));
+        run.state = if run.members.is_empty() { RunState::Cancelled } else { RunState::Active };
+        self.save_run(&run)?;
+        if run.members.is_empty() {
+            bail!("nothing to run: no issue in {} could be opted in: {}", run.target, json!(outcomes));
+        }
+        drop(held);
+        self.flow_event(&format!("Flow run {} started for {}: {} issues", run.id(), run.target, run.members.len()));
+        let pick = match self.flow_pick(None).await {
+            Ok(v) => v,
+            Err(e) => json!({"error": format!("{e:#}")}),
+        };
+        Ok(json!({"run": run.summary(), "preview": preview, "optIn": outcomes, "pick": pick}))
+    }
+
+    pub async fn run_set(&self, id: &str, action: RunAction) -> Result<Value> {
+        let held = self.flow_lock.lock().await;
+        let mut run = self.find_run(id)?;
+        let (from, to, word) = match action {
+            RunAction::Pause => (&[RunState::Active][..], RunState::Paused, "paused"),
+            RunAction::Resume => (&[RunState::Paused][..], RunState::Active, "resumed"),
+            RunAction::Cancel => (&[RunState::Active, RunState::Paused][..], RunState::Cancelled, "cancelled"),
+        };
+        let retry = action == RunAction::Cancel && run.state == RunState::Cancelled && !run.opted_in.is_empty();
+        if !from.contains(&run.state) && !retry {
+            bail!("flow run {} is {}, so it cannot be {word}", run.id(), json!(run.state).as_str().unwrap_or("?"));
+        }
+        run.state = to;
+        run.updated_at = self.now();
+        self.save_run(&run)?;
+        let mut opt_out = None;
+        if action == RunAction::Cancel && !run.opted_in.is_empty() {
+            let (outcomes, pending) = self.run_opt_out(&run).await?;
+            run.opted_in = pending;
+            self.save_run(&run)?;
+            opt_out = Some(outcomes);
+        }
+        let mut out = json!({"run": run.summary()});
+        if let Some(outcomes) = opt_out {
+            out["optOut"] = json!(outcomes);
+        }
+        drop(held);
+        self.flow_event(&format!("Flow run {} {word} for {}", run.id(), run.target));
+        if action == RunAction::Resume {
+            out["pick"] = match self.flow_pick(None).await {
+                Ok(v) => v,
+                Err(e) => json!({"error": format!("{e:#}")}),
+            };
+        }
+        Ok(out)
+    }
+
+    async fn run_opt_out(&self, run: &FlowRun) -> Result<(Vec<Value>, Vec<String>)> {
+        let configured = || self.config().flow.as_ref().and_then(|f| f.opt_in.as_ref()).and_then(|o| o.label.clone());
+        let Some(label) = run.label.clone().or_else(configured) else {
+            return Ok((Vec::new(), Vec::new()));
+        };
+        let view = self.flow_view(true).await?;
+        let (mut out, mut pending) = (Vec::new(), Vec::new());
+        for m in run.members.iter().filter(|m| run.opted_in.contains(&m.id)) {
+            let _edit = self.issue_edit_lock(&m.repo, m.number).lock_owned().await;
+            let o = self.toggle_opt_in_label(&m.repo, m.number, label.trim(), false, Some(&view)).await?;
+            let error = o.errors.first().map(|e| e.message.clone()).or(o.refused.map(String::from));
+            let settled = o.refused == Some(OPT_IN_RUNNING);
+            if !o.errors.is_empty() || (o.refused.is_some() && !settled) {
+                pending.push(m.id.clone());
+            }
+            out.push(json!({"issue": o.issue, "status": o.status, "error": error}));
+        }
+        Ok((out, pending))
+    }
+
+    pub async fn run_list(&self) -> Result<Vec<RunView>> {
+        Ok(self.flow_view(false).await?.runs)
+    }
+}
