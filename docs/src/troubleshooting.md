@@ -50,9 +50,15 @@ are.
   CLI it uses to mint pairing codes. Set `T3CM_T3_BIN` to its path.
 - `` `t3 ...` failed: ``: the `t3` CLI ran and failed. The rest of the message
   is its stderr.
+- `T3 is unreachable: ...`: T3 Code is not answering on its origin, or a
+  request to it timed out. The service keeps retrying, at least every 15
+  seconds, so once T3 answers, `t3.connected` turns true and the board banner
+  clears without a restart. This covers T3 Code starting after t3cm, as after
+  a reboot, and T3 Code restarting while t3cm runs. Wakes that failed while
+  T3 was down stay queued and go out once it is back.
 
-If `lastError` is empty, the service log has the reason: a failed sign-in at
-start goes to the log as `T3 auth not ready yet`. After fixing the cause, run
+If `lastError` is empty, the service log has the reason: a failed attempt goes
+to the log as `T3 not reachable, retrying`. After fixing the cause, run
 `t3cm auth` to sign in from your shell, with the service's `--state-dir` or
 `T3CM_STATE_DIR` if it uses one, then restart the service. It loads the saved
 token from that state directory, or signs in again on its own. See

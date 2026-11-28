@@ -18,6 +18,9 @@ pub const LABEL: &str = "t3-codemode";
 const REDIRECT: &str = "http://127.0.0.1/callback";
 const SCOPES: &[&str] = &["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"];
 const REFRESH_MINUTES: f64 = 3.0 * 24.0 * 60.0;
+const QUICK_TIMEOUT: Duration = Duration::from_secs(10);
+const CALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const CLI_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub fn t3_home() -> PathBuf {
     std::env::var("T3CODE_HOME").map(PathBuf::from).unwrap_or_else(|_| home().join(".t3"))
@@ -87,11 +90,11 @@ fn json_from_cli(out: &str) -> Option<Value> {
 }
 
 async fn run_t3(bin: &PathBuf, args: &[&str]) -> Result<String, T3Error> {
-    let out = tokio::process::Command::new(bin)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .output()
+    let run =
+        tokio::process::Command::new(bin).args(args).stdin(std::process::Stdio::null()).kill_on_drop(true).output();
+    let out = tokio::time::timeout(CLI_TIMEOUT, run)
         .await
+        .map_err(|_| T3Error::Unavailable(format!("`t3 {}` did not finish in {CLI_TIMEOUT:?}", args[..2].join(" "))))?
         .map_err(|e| T3Error::Unavailable(format!("could not run {}: {e}", bin.display())))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
@@ -233,6 +236,7 @@ impl HttpT3 {
         let resp = self
             .http
             .post(format!("{origin}/oauth/mcp/token"))
+            .timeout(QUICK_TIMEOUT)
             .form(&[
                 ("grant_type", "authorization_code"),
                 ("code", auth_code.as_str()),
@@ -272,8 +276,14 @@ impl HttpT3 {
     }
 
     async fn post_json(&self, url: &str, body: &Value) -> Result<Value, T3Error> {
-        let resp =
-            self.http.post(url).json(body).send().await.map_err(|e| T3Error::Unavailable(format!("{url}: {e}")))?;
+        let resp = self
+            .http
+            .post(url)
+            .timeout(QUICK_TIMEOUT)
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| T3Error::Unavailable(format!("{url}: {e}")))?;
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
         if !status.is_success() {
@@ -288,10 +298,12 @@ impl HttpT3 {
         token: &str,
         sid: Option<&str>,
         body: &Value,
+        timeout: Duration,
     ) -> Result<(Option<String>, Value), PostError> {
         let mut req = self
             .http
             .post(format!("{origin}/mcp"))
+            .timeout(timeout)
             .bearer_auth(token)
             .header("Accept", "application/json, text/event-stream")
             .header("MCP-Protocol-Version", PROTOCOL_VERSION)
@@ -312,15 +324,17 @@ impl HttpT3 {
     }
 
     async fn session(&self, token: &StoredToken) -> Result<(String, Option<String>), PostError> {
+        let origin = runtime().map_err(|e| PostError::Transport(e.to_string()))?.origin;
         let mut guard = self.session.lock().await;
-        if let Some(s) = guard.as_ref().filter(|s| s.token == token.access_token) {
+        if let Some(s) = guard.as_ref().filter(|s| s.token == token.access_token && s.origin == origin) {
             return Ok((s.origin.clone(), s.id.clone()));
         }
-        let origin = runtime().map_err(|e| PostError::Transport(e.to_string()))?.origin;
+        let deadline = tokio::time::Instant::now() + QUICK_TIMEOUT;
+        let left = || deadline.saturating_duration_since(tokio::time::Instant::now());
         let init = json!({"jsonrpc": "2.0", "id": self.next_id.fetch_add(1, Ordering::Relaxed), "method": "initialize",
             "params": {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
                        "clientInfo": {"name": LABEL, "version": env!("CARGO_PKG_VERSION")}}});
-        let (sid, res) = self.post_mcp(&origin, &token.access_token, None, &init).await?;
+        let (sid, res) = self.post_mcp(&origin, &token.access_token, None, &init, left()).await?;
         if res.get("result").is_none() {
             return Err(PostError::Transport(format!(
                 "MCP initialize failed: {}",
@@ -328,13 +342,16 @@ impl HttpT3 {
             )));
         }
         let note = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
-        self.post_mcp(&origin, &token.access_token, sid.as_deref(), &note).await?;
+        self.post_mcp(&origin, &token.access_token, sid.as_deref(), &note, left()).await?;
         *guard = Some(Session { origin: origin.clone(), token: token.access_token.clone(), id: sid.clone() });
         Ok((origin, sid))
     }
 
     fn note_status(&self, err: Option<&str>) {
         let mut st = self.status.lock().unwrap();
+        if err.is_none() && !st.connected {
+            st.reconnects += 1;
+        }
         st.connected = err.is_none();
         st.last_error = err.map(|e| self.redact(e.to_string()));
     }
@@ -342,6 +359,7 @@ impl HttpT3 {
     async fn rpc(&self, method: &str, params: Value) -> Result<Value, T3Error> {
         let mut reauthed = false;
         let mut reinit = false;
+        let timeout = if method == "tools/call" { CALL_TIMEOUT } else { QUICK_TIMEOUT };
         loop {
             let token = match self.ensure_token(false).await {
                 Ok(t) => t,
@@ -353,7 +371,7 @@ impl HttpT3 {
             let attempt = async {
                 let (origin, sid) = self.session(&token).await?;
                 let body = json!({"jsonrpc": "2.0", "id": self.next_id.fetch_add(1, Ordering::Relaxed), "method": method, "params": params.clone()});
-                self.post_mcp(&origin, &token.access_token, sid.as_deref(), &body).await.map(|(_, v)| v)
+                self.post_mcp(&origin, &token.access_token, sid.as_deref(), &body, timeout).await.map(|(_, v)| v)
             };
             match attempt.await {
                 Ok(v) => {

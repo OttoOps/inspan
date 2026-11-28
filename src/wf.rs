@@ -333,6 +333,7 @@ pub struct Wf {
     pub(crate) triage_lock: tokio::sync::Mutex<()>,
     pub(crate) issue_edit_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub(crate) flow_due: std::sync::atomic::AtomicBool,
+    pub(crate) watcher_kick: tokio::sync::Notify,
     pub(crate) usage: Mutex<Option<Arc<dyn UsageSource>>>,
     pub(crate) tokens: Mutex<Arc<dyn TokenSource>>,
     pub(crate) ids: Mutex<Arc<dyn crate::board::IdSource>>,
@@ -416,6 +417,7 @@ impl Wf {
             triage_lock: tokio::sync::Mutex::new(()),
             issue_edit_locks: Mutex::new(HashMap::new()),
             flow_due: std::sync::atomic::AtomicBool::new(false),
+            watcher_kick: tokio::sync::Notify::new(),
             usage: Mutex::new(None),
             tokens: Mutex::new(Arc::new(T3Tokens)),
             ids: Mutex::new(Arc::new(crate::board::RandomIds)),
@@ -480,6 +482,14 @@ impl Wf {
 
     pub(crate) fn mins(&self, s: Option<&str>) -> Option<f64> {
         minutes_since(&*self.clock, s)
+    }
+
+    pub fn kick_watcher(&self) {
+        self.watcher_kick.notify_one();
+    }
+
+    pub async fn watcher_kicked(&self) {
+        self.watcher_kick.notified().await;
     }
 
     pub fn watcher_alive(&self) -> bool {

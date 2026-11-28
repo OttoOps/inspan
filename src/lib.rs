@@ -9,6 +9,7 @@ pub mod codehost;
 pub mod config;
 pub mod config_edit;
 pub mod config_reload;
+pub mod connect;
 pub mod contexts;
 pub mod desktop;
 pub mod doctor;

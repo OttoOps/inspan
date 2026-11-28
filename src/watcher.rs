@@ -26,6 +26,7 @@ pub fn spawn(app: Arc<App>) -> tokio::task::JoinHandle<()> {
         loop {
             tokio::select! {
                 _ = ticker.tick() => {}
+                () = app.wf.watcher_kicked() => {}
                 Ok(()) = changes.changed() => {
                     let next = period(&changes.borrow_and_update());
                     if next != every {

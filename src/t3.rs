@@ -39,6 +39,8 @@ pub struct T3Status {
     pub origin: Option<String>,
     pub token_expires_at: Option<String>,
     pub last_error: Option<String>,
+    #[serde(skip)]
+    pub reconnects: u64,
 }
 
 pub trait T3Client: Send + Sync {
