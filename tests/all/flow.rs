@@ -7307,7 +7307,7 @@ function sampleSvgPath(d) {
 function verifyGraphEdges() {
   const svg = q("#gscroll svg");
   const w = +svg.getAttribute("width"), h = +svg.getAttribute("height");
-  const rects = Object.fromEntries(document.querySelectorAll("foreignObject").map((f) => {
+  const rects = Object.fromEntries(document.querySelectorAll("foreignObject").filter((f) => f.querySelector(".gnode")).map((f) => {
     const id = f.querySelector(".gnode").dataset.id;
     return [id, { x: +f.getAttribute("x"), y: +f.getAttribute("y"), w: +f.getAttribute("width"), h: +f.getAttribute("height") }];
   }));
@@ -8271,4 +8271,125 @@ async fn a_label_add_whose_response_was_lost_stays_owned_by_the_run() {
     assert_eq!(r["run"]["members"].as_array().unwrap().len(), 2);
     let c = result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
     assert!(gh_labels(&h, REPO, 2).iter().all(|l| l != FLOW), "{c}");
+}
+
+fn run_counts(p: &Value) -> String {
+    let c = |k: &str| p[k].as_u64().unwrap_or(0);
+    let skipped = if c("skipped") > 0 { format!(" · {} skipped", c("skipped")) } else { String::new() };
+    format!(
+        "{} of {} done · {} running · {} ready · {} waiting{skipped}",
+        c("done"),
+        c("total"),
+        c("running"),
+        c("ready"),
+        c("waiting")
+    )
+}
+
+#[tokio::test]
+async fn the_board_previews_starts_and_follows_a_lane_run_with_the_apis_own_answers() {
+    let h = flowing(2);
+    diamond(&h);
+    let s = crate::board::start(h).await;
+    let csrf = s.csrf();
+    let post = |path: &'static str, body: Value| s.post(path, body, Some(&csrf), Some(&s.base));
+    let html = s.http.get(format!("{}/", s.base)).send().await.unwrap().text().await.unwrap();
+    let st = s.get("/api/state").await;
+    let before = s.get("/api/flow").await;
+    let two: Value = post("/api/flow/runs/preview", json!({"lane": "alpha", "slots": 2})).await.json().await.unwrap();
+    let one: Value = post("/api/flow/runs/preview", json!({"lane": "alpha", "slots": 1})).await.json().await.unwrap();
+    let started: Value = post("/api/flow/runs", json!({"lane": "alpha", "slots": 1})).await.json().await.unwrap();
+    let after = s.get("/api/flow").await;
+    finish(&s.h, 1).await;
+    reconcile(&s.h).await;
+    let later = s.get("/api/flow").await;
+    assert_ne!(after["runs"][0]["progress"], later["runs"][0]["progress"], "the run moved on: {later}");
+
+    let r = crate::board::run_page_async_with(
+        &html,
+        r#"globalThis.__storage = { "t3board.view": "queue" };"#,
+        &format!(
+            r##"async () => {{
+{PANEL}
+const base = {st};
+let cur = {before};
+const previews = {{ 2: {two}, 1: {one} }};
+const started = {started};
+fetchReply = (url, opts) => {{
+  if (url === "/api/flow") return reply(200, cur);
+  if (url === "/api/flow/runs/preview") return reply(200, previews[JSON.parse(opts.body).slots]);
+  if (url === "/api/flow/runs") {{ cur = {after}; return reply(200, started); }}
+  return new Promise(() => {{}});
+}};
+emitState(base);
+await tick();
+const dlg = q("#run-dlg");
+const list = (k) => dlg.querySelectorAll('[data-part="' + k + '-l"] li').map((li) => li.querySelector(".tl").textContent);
+const why = (k) => dlg.querySelectorAll('[data-part="' + k + '-l"] li').map((li) => (li.querySelector(".why") || {{ textContent: null }}).textContent);
+const shown = (k) => !dlg.querySelector('[data-part="' + k + '"]').hidden;
+const lane = document.querySelectorAll(".glrun").find((b) => b.getAttribute("aria-label") === "Launch lane alpha as a flow run");
+lane.click();
+await tick();
+const first = {{ open: dlg.open, title: q("#run-h").textContent, slots: q("#run-slots").value, focus: document.activeElement.id,
+  optin: list("optin"), start: list("start"), wait: list("wait"), waitWhy: why("wait"), skip: shown("skip") && list("skip"),
+  go: q("#run-go").getAttribute("aria-disabled"), msg: q("#run-msg").textContent }};
+const input = q("#run-slots");
+input.value = "1";
+input.dispatch("input");
+const typing = q("#run-go").getAttribute("aria-disabled");
+advance(300);
+await tick();
+const second = {{ start: list("start"), wait: list("wait"), note: q("#run-slots-note").textContent, go: q("#run-go").getAttribute("aria-disabled") }};
+q("#run-go").click();
+await tick();
+advance(100);
+await tick();
+const row = () => q('#runs-l [data-run="run-1"]');
+const panel = {{ open: dlg.open, focus: document.activeElement === lane, live: q("#live").textContent, shown: !q("#p-runs").hidden,
+  state: row().getAttribute("data-state"), title: row().querySelector(".run-t").textContent, counts: row().querySelector("p.meta").textContent,
+  bar: row().querySelector(".run-bar").getAttribute("aria-label"), acts: row().querySelectorAll("[data-act]").map((b) => b.textContent) }};
+cur = {later};
+loadFlow();
+await tick();
+const posts = fetches.filter((f) => f.url.startsWith("/api/flow/runs")).map((f) => [f.url, JSON.parse(f.body)]);
+return {{ first, typing, second, panel, progressed: row().querySelector("p.meta").textContent, posts }};
+}}"##
+        ),
+    );
+
+    assert_eq!(r["first"]["open"], true, "{r}");
+    assert_eq!(r["first"]["title"], "Launch lane alpha", "{r}");
+    assert_eq!(r["first"]["slots"], "2", "the slots default to flow.maxTickets: {r}");
+    assert_eq!(r["first"]["focus"], "run-slots", "{r}");
+    assert_eq!(r["first"]["optin"], json!(labels(&two["optIn"])), "{r}");
+    assert_eq!(r["first"]["start"], json!(labels(&two["start"])), "{r}");
+    assert_eq!(r["first"]["wait"], json!(labels(&two["wait"])), "{r}");
+    let whys: Vec<Value> = two["wait"].as_array().unwrap().iter().map(|e| e["why"].clone()).collect();
+    assert_eq!(r["first"]["waitWhy"], json!(whys), "each waiting issue says what it waits on: {r}");
+    assert_eq!(r["first"]["skip"], json!([]), "{r}");
+    assert_eq!(r["first"]["go"], Value::Null, "{r}");
+    assert_eq!(r["typing"], "true", "Start waits for the preview of the slots typed: {r}");
+    assert_eq!(r["second"]["start"], json!(labels(&one["start"])), "{r}");
+    assert_eq!(r["second"]["wait"], json!(labels(&one["wait"])), "{r}");
+    assert!(r["second"]["note"].as_str().unwrap().contains(&format!("{} slot is free now", one["free"])), "{r}");
+    assert_eq!(r["second"]["go"], Value::Null, "{r}");
+    assert_eq!(
+        r["posts"],
+        json!([
+            ["/api/flow/runs/preview", {"lane": "alpha", "slots": 2}],
+            ["/api/flow/runs/preview", {"lane": "alpha", "slots": 1}],
+            ["/api/flow/runs", {"lane": "alpha", "slots": 1}],
+        ]),
+        "the confirm starts the run with the inputs it previewed: {r}"
+    );
+    assert_eq!(r["panel"]["open"], false, "{r}");
+    assert_eq!(r["panel"]["focus"], true, "focus goes back to the lane's control: {r}");
+    assert_eq!(r["panel"]["live"], "Started flow run run-1 for lane alpha with 4 issues.", "{r}");
+    assert_eq!(r["panel"]["shown"], true, "{r}");
+    assert_eq!(r["panel"]["state"], "active", "{r}");
+    assert_eq!(r["panel"]["title"], "Lane alpha", "{r}");
+    assert_eq!(r["panel"]["counts"], run_counts(&after["runs"][0]["progress"]), "{r}");
+    assert_eq!(r["panel"]["bar"], run_counts(&after["runs"][0]["progress"]), "{r}");
+    assert_eq!(r["panel"]["acts"], json!(["Pause", "Cancel…", "Show issues"]), "{r}");
+    assert_eq!(r["progressed"], run_counts(&later["runs"][0]["progress"]), "progress follows the launches: {r}");
 }
