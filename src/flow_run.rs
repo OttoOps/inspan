@@ -4,12 +4,13 @@ use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::board::parse_github_issue_only;
+use crate::board::{BOARD, Card, card_text, parse_github_issue_only};
 use crate::config::{FlowConfig, Launch};
 use crate::flow::{
     FlowIssue, FlowView, Graph, GraphNode, OPT_IN_EXTERNAL, OPT_IN_RUNNING, OPT_IN_UNCOVERED, OPT_IN_UNREAD,
     WARN_CYCLE, canonicalize_repo, conflicts_with_any, node_key,
 };
+use crate::store::Link;
 use crate::wf::Wf;
 
 pub const RUN_RUNNING: &str = "running";
@@ -20,6 +21,9 @@ pub const RUN_SKIPPED: &str = "skipped";
 pub const RUN_DONE: &str = "done";
 const FLOW_OFF: &str = "the flow is off: the config sets no flow.maxTickets";
 const KEEP_FINISHED: usize = 10;
+pub const START_RUN: &str = "start run";
+pub const SPLIT_SERIALLY: &str = "split serially";
+const NESTED_EPIC: &str = "Its own sub-issues run in this run";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -85,6 +89,14 @@ pub struct FlowRun {
     pub opted_in: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nested: Vec<RunIssue>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub within: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub told: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub running: Vec<String>,
     pub slots: usize,
     pub state: RunState,
     pub started_at: String,
@@ -103,11 +115,24 @@ impl FlowRun {
     pub(crate) fn held_keys(&self) -> Vec<String> {
         let pending =
             |m: &&RunIssue| self.holds() || (self.state == RunState::Cancelled && self.opted_in.contains(&m.id));
-        self.members.iter().filter(pending).map(RunIssue::key).collect()
+        let nested = self.nested.iter().filter(|_| self.holds());
+        self.members.iter().filter(pending).chain(nested).map(RunIssue::key).collect()
+    }
+
+    pub fn epic(&self) -> Option<&str> {
+        match &self.target {
+            RunTarget::Epic { epic } => Some(epic),
+            RunTarget::Lane { .. } => None,
+        }
     }
 
     fn summary(&self) -> Value {
         let mut v = serde_json::to_value(self).unwrap_or(Value::Null);
+        if let Some(o) = v.as_object_mut() {
+            o.remove("within");
+            o.remove("told");
+            o.remove("running");
+        }
         v["id"] = json!(self.id());
         v
     }
@@ -158,6 +183,8 @@ pub struct RunView {
     pub updated_at: String,
     pub progress: RunProgress,
     pub members: Vec<RunEntry>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub nested: Vec<RunIssue>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -200,6 +227,72 @@ pub(crate) struct ActiveRuns<'a> {
     pub most: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunCard {
+    pub epic: String,
+}
+
+const EPIC_OFFER: &str = "flow_epic_offer:";
+const EPIC_GATE: &str = "epic_run";
+
+#[derive(Serialize, Deserialize)]
+struct EpicOffer {
+    epic: String,
+    body: String,
+}
+
+pub(crate) enum EpicLaunch {
+    Offer(Box<RunPreview>),
+    Running(String),
+}
+
+fn key_done(k: &str, entries: &[RunEntry], closed: &HashSet<String>, read_ok: &impl Fn(&str) -> bool) -> bool {
+    match entries.iter().find(|e| e.issue.key() == k) {
+        Some(e) => e.status == RUN_DONE && read_ok(&e.issue.repo),
+        None => closed.contains(k),
+    }
+}
+
+fn canon_key(aliases: &HashMap<String, String>, k: &str) -> String {
+    match k.rsplit_once('#').and_then(|(r, n)| Some((r, n.parse().ok()?))) {
+        Some((r, n)) => node_key(&canonicalize_repo(aliases, r), n),
+        None => k.to_string(),
+    }
+}
+
+pub(crate) fn confirm_keys(runs: &[FlowRun]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for run in runs.iter().filter(|r| r.holds() && r.epic().is_some()) {
+        let members: HashSet<String> = run.members.iter().map(RunIssue::key).collect();
+        let untold = run.within.iter().filter(|(n, _)| !run.told.contains(n)).flat_map(|(_, ks)| ks);
+        for k in untold.chain(&run.running) {
+            if !members.contains(k) && !out.contains(k) {
+                out.push(k.clone());
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn unheld_keys(runs: &[FlowRun]) -> HashSet<String> {
+    runs.iter().filter(|r| r.holds() && r.epic().is_some()).flat_map(|r| r.members.iter().map(RunIssue::key)).collect()
+}
+
+fn started_body(run: &FlowRun) -> String {
+    let labels: Vec<&str> = run.members.iter().map(|m| m.label.as_str()).collect();
+    format!(
+        "Flow run {} started for epic {} over {} sub-issues: {}. Each one launches as its own board ticket once \
+         its blockers close, so take none of them yourself. Stay on as the epic's watcher, as the t3-ticket \
+         skill's \"Epic runs\" section says: post the split, pick up rulings, and close the epic once its last \
+         sub-issue closes.",
+        run.id(),
+        run.epic().unwrap_or_default(),
+        run.members.len(),
+        labels.join(", ")
+    )
+}
+
 pub(crate) fn plan_active_runs<'a>(
     runs: &'a [FlowRun],
     view: &FlowView,
@@ -234,14 +327,21 @@ fn lane_of(n: &GraphNode) -> &str {
 
 pub(crate) fn target_members(g: &Graph, target: &RunTarget) -> Result<(Vec<RunIssue>, Vec<RunEntry>)> {
     let nodes: HashMap<String, &GraphNode> = g.nodes.iter().map(|n| (node_key(&n.repo, n.number), n)).collect();
-    let picked: Vec<&GraphNode> = match target {
+    let (mut members, mut pre) = (Vec::new(), Vec::new());
+    match target {
         RunTarget::Lane { lane } => {
             let want = lane.trim();
             let found: Vec<&GraphNode> = g.nodes.iter().filter(|n| lane_of(n) == want).collect();
             if found.is_empty() {
                 bail!("no lane named {want:?} in the flow graph");
             }
-            found
+            for n in found {
+                if is_epic(n, &nodes) {
+                    pre.push(RunEntry::skipped(RunIssue::of(n), "epic", "An epic runs through its sub-issues"));
+                } else {
+                    members.push(RunIssue::of(n));
+                }
+            }
         }
         RunTarget::Epic { epic } => {
             let key = epic_key(epic)?;
@@ -249,21 +349,54 @@ pub(crate) fn target_members(g: &Graph, target: &RunTarget) -> Result<(Vec<RunIs
             if node.sub_issues.is_empty() {
                 bail!("{} has no sub-issues to run", node.label);
             }
-            if node.more_sub_issues {
-                bail!("{} has more sub-issues than one GitHub read returns, so a run would miss some", node.label);
+            let mut seen = HashSet::from([key]);
+            let mut stack = vec![*node];
+            while let Some(n) = stack.pop() {
+                if n.more_sub_issues {
+                    bail!("{} has more sub-issues than one GitHub read returns, so a run would miss some", n.label);
+                }
+                let subs: Vec<&GraphNode> =
+                    n.sub_issues.iter().filter_map(|s| nodes.get(&s.to_ascii_lowercase()).copied()).collect();
+                for sub in subs.into_iter().rev() {
+                    if !seen.insert(node_key(&sub.repo, sub.number)) {
+                        continue;
+                    }
+                    if is_epic(sub, &nodes) {
+                        pre.push(RunEntry::skipped(RunIssue::of(sub), "epic", NESTED_EPIC));
+                        stack.push(sub);
+                    } else {
+                        members.push(RunIssue::of(sub));
+                    }
+                }
             }
-            node.sub_issues.iter().filter_map(|s| nodes.get(&s.to_ascii_lowercase()).copied()).collect()
-        }
-    };
-    let (mut members, mut pre) = (Vec::new(), Vec::new());
-    for n in picked {
-        if is_epic(n, &nodes) {
-            pre.push(RunEntry::skipped(RunIssue::of(n), "epic", "An epic runs through its sub-issues"));
-        } else {
-            members.push(RunIssue::of(n));
         }
     }
     Ok((members, pre))
+}
+
+fn nested_within(g: &Graph, nested: &[RunIssue], members: &[RunIssue]) -> BTreeMap<String, Vec<String>> {
+    let nodes: HashMap<String, &GraphNode> = g.nodes.iter().map(|n| (node_key(&n.repo, n.number), n)).collect();
+    let keys: HashSet<String> = members.iter().map(RunIssue::key).collect();
+    let mut out = BTreeMap::new();
+    for epic in nested.iter().map(RunIssue::key) {
+        let (mut seen, mut stack, mut found) = (HashSet::from([epic.clone()]), vec![epic.clone()], Vec::new());
+        while let Some(k) = stack.pop() {
+            for s in nodes.get(&k).map(|n| n.sub_issues.as_slice()).unwrap_or_default() {
+                let s = s.to_ascii_lowercase();
+                if seen.insert(s.clone()) {
+                    if keys.contains(&s) {
+                        found.push(s.clone());
+                    }
+                    stack.push(s);
+                }
+            }
+        }
+        if !found.is_empty() {
+            found.sort();
+            out.insert(epic, found);
+        }
+    }
+    out
 }
 
 fn epic_key(epic: &str) -> Result<String> {
@@ -273,15 +406,23 @@ fn epic_key(epic: &str) -> Result<String> {
     Ok(node_key(&format!("{owner}/{repo}"), number))
 }
 
-fn not_listed(issue: RunIssue, graph: Option<&Graph>, nodes: &HashMap<String, &GraphNode>) -> RunEntry {
+fn not_listed(
+    issue: RunIssue,
+    view: &FlowView,
+    graph: Option<&Graph>,
+    nodes: &HashMap<String, &GraphNode>,
+) -> RunEntry {
     if graph.is_none() {
         return RunEntry::new(issue, RUN_DONE, "No open ticket and no longer open in the flow");
     }
     let Some(n) = nodes.get(&issue.key()) else {
         return RunEntry::skipped(issue, "unread", OPT_IN_UNREAD);
     };
-    let parent_ticket =
-        n.parent.as_ref().and_then(|p| nodes.get(&p.to_ascii_lowercase())).filter(|p| p.ticket.is_some());
+    let parent_ticket = n
+        .parent
+        .as_ref()
+        .and_then(|p| nodes.get(&p.to_ascii_lowercase()))
+        .filter(|p| p.ticket.is_some() && view.parent_held.contains(&issue.key()));
     let locked = n.opt_in.as_ref().and_then(|o| o.locked);
     if n.state == Some("closed") {
         RunEntry::skipped(issue, "closed", "Closed")
@@ -384,7 +525,7 @@ pub(crate) fn plan_run(members: &[RunIssue], inputs: RunPlanInputs<'_>, chosen: 
             } else if !preview && view.parent_held.contains(&k) {
                 RunEntry::new(m.clone(), RUN_WAITING, "Waits for its parent's ticket to finish")
             } else {
-                not_listed(m.clone(), graph, &nodes)
+                not_listed(m.clone(), view, graph, &nodes)
             }
         })
         .collect();
@@ -460,9 +601,13 @@ impl Wf {
             match serde_json::from_str::<FlowRun>(&data) {
                 Ok(mut run) => {
                     run.seq = seq;
-                    for m in &mut run.members {
+                    for m in run.members.iter_mut().chain(run.nested.iter_mut()) {
                         m.repo = canonicalize_repo(&aliases, &m.repo);
                     }
+                    let canon = |k: &String| canon_key(&aliases, k);
+                    run.within = run.within.iter().map(|(k, v)| (canon(k), v.iter().map(canon).collect())).collect();
+                    run.told = run.told.iter().map(canon).collect();
+                    run.running = run.running.iter().map(canon).collect();
                     out.push(run);
                 }
                 Err(e) => tracing::warn!("flow: run-{seq} is unreadable: {e:#}"),
@@ -517,18 +662,226 @@ impl Wf {
                 updated_at: run.updated_at.clone(),
                 progress: progress(&plan.entries),
                 members: plan.entries,
+                nested: run.nested.clone(),
             });
         }
         Ok(out)
     }
 
-    pub(crate) fn finish_run(&self, run: &FlowRun) -> Result<()> {
+    pub(crate) fn run_finished(
+        run: &FlowRun,
+        entries: &[RunEntry],
+        closed: &HashSet<String>,
+        read_ok: impl Fn(&str) -> bool,
+    ) -> bool {
+        entries.iter().all(|e| e.status == RUN_DONE && read_ok(&e.issue.repo))
+            && run.running.iter().all(|k| key_done(k, entries, closed, &read_ok))
+    }
+
+    pub(crate) async fn finish_run(&self, run: &FlowRun) -> Result<()> {
         let mut run = run.clone();
         run.state = RunState::Done;
         run.updated_at = self.now();
         self.save_run(&run)?;
         self.flow_event(&format!("Flow run {} finished: nothing in {} is left to launch", run.id(), run.target));
+        if let Some(epic) = run.epic() {
+            let body = format!(
+                "Flow run {} finished: nothing in epic {epic} is left to launch. As its watcher, close each nested \
+                 epic and then the epic once every sub-issue is closed, as the t3-ticket skill's \"Epic runs\" \
+                 section says.",
+                run.id()
+            );
+            self.tell_epic_watchers(epic, &body, Some("the run finished")).await?;
+        }
         Ok(())
+    }
+
+    pub(crate) async fn nested_done(
+        &self,
+        run: &FlowRun,
+        entries: &[RunEntry],
+        closed: &HashSet<String>,
+        read_ok: impl Fn(&str) -> bool,
+    ) -> Result<()> {
+        let Some(epic) = run.epic() else { return Ok(()) };
+        let done = |k: &String| key_done(k, entries, closed, &read_ok);
+        let mut ready: Vec<(&RunIssue, usize)> = run
+            .nested
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| !run.told.contains(&n.key()))
+            .filter(|(_, n)| run.within.get(&n.key()).is_some_and(|ks| ks.iter().all(done)))
+            .map(|(i, n)| (n, i))
+            .collect();
+        if ready.is_empty() {
+            return Ok(());
+        }
+        ready.sort_by_key(|(_, i)| std::cmp::Reverse(*i));
+        if self.epic_watchers(epic)?.0.is_empty() {
+            return Ok(());
+        }
+        let labels: Vec<&str> = ready.iter().map(|(n, _)| n.label.as_str()).collect();
+        let body = match labels.as_slice() {
+            [one] => format!(
+                "Every sub-issue of nested epic {one} in flow run {} is done. As the watcher of epic {epic}, close \
+                 {one} once all its sub-issues are closed, so the issues it blocks can launch.",
+                run.id()
+            ),
+            many => format!(
+                "Every sub-issue of nested epics {} in flow run {} is done. As the watcher of epic {epic}, close \
+                 them in that order, each once all its sub-issues are closed, so the issues they block can launch.",
+                many.join(", then "),
+                run.id()
+            ),
+        };
+        self.tell_epic_watchers(epic, &body, None).await?;
+        let mut saved = run.clone();
+        saved.told.extend(ready.iter().map(|(n, _)| n.key()));
+        saved.updated_at = self.now();
+        self.save_run(&saved)
+    }
+
+    fn epic_watchers(&self, epic: &str) -> Result<(Vec<String>, Vec<Card>)> {
+        let cards: Vec<Card> = self
+            .cards()?
+            .into_iter()
+            .filter(|c| c.run.as_ref().is_some_and(|r| self.same_issue_slug(&r.epic, epic)))
+            .collect();
+        let mut tickets: Vec<String> = cards.iter().filter_map(|c| c.ticket.clone()).collect();
+        let parsed =
+            parse_github_issue_only(epic).and_then(|i| i.github_parts().map(|(o, r, n)| (format!("{o}/{r}"), n)));
+        if let Some((repo, n)) = parsed {
+            for t in self.epic_ticket_threads(&repo, n)? {
+                if !tickets.contains(&t) {
+                    tickets.push(t);
+                }
+            }
+        }
+        Ok((tickets, cards))
+    }
+
+    async fn tell_epic_watchers(&self, epic: &str, body: &str, note: Option<&str>) -> Result<Vec<String>> {
+        let (tickets, cards) = self.epic_watchers(epic)?;
+        for c in cards.iter().filter(|_| note.is_some()) {
+            self.store.waiting_resolve_seq(BOARD, c.seq, note, &self.now())?;
+        }
+        for t in &tickets {
+            let handle = self.store.msg_new(BOARD, t, "reply", body, &self.now())?;
+            let msg = format!(
+                "{}\n{}",
+                crate::wf::header("reply", BOARD, &handle, None),
+                crate::wf::capped(body, &handle, self.config().reply_cap)
+            );
+            if let Err(e) = self.send_wake(t, &msg, &handle).await {
+                tracing::warn!("flow: telling {t} about {epic}'s run failed: {e:#}");
+            }
+        }
+        if !cards.is_empty() || !tickets.is_empty() {
+            self.changed();
+        }
+        Ok(tickets)
+    }
+
+    pub(crate) async fn offer_epic_run(
+        &self,
+        label: &str,
+        thread: &str,
+        url: &str,
+        p: &RunPreview,
+    ) -> Result<Option<String>> {
+        let RunTarget::Epic { epic } = &p.target else { bail!("a run card needs an epic") };
+        let total = p.start.len() + p.wait.len();
+        let body = format!(
+            "**ACTION NEEDED:** start a flow run over the {total} open sub-issues of {label} ({} start now, {} wait, \
+             {} skipped), or split it into serial PRs, here: {url}",
+            p.start.len(),
+            p.wait.len(),
+            p.skipped.len()
+        );
+        let offer = EpicOffer { epic: epic.clone(), body };
+        let _g = self.lock.lock().await;
+        self.store.meta_set(&format!("{EPIC_OFFER}{thread}"), &serde_json::to_string(&offer)?)?;
+        match self.store.link_get(thread)?.filter(|l| !l.closed && l.parent == BOARD) {
+            Some(ln) => {
+                self.epic_offer_on_join(&ln)?;
+                let card = self.cards()?.into_iter().find(|c| c.run.is_some() && c.ticket.as_deref() == Some(thread));
+                Ok(card.map(|c| c.id))
+            }
+            None => Ok(None),
+        }
+    }
+
+    fn epic_canon_key(&self, epic: &str) -> Result<String> {
+        Ok(canon_key(&self.repo_aliases_snapshot(), &epic_key(epic)?))
+    }
+
+    fn run_on_epic(&self, run: &FlowRun, key: &str) -> bool {
+        run.epic().and_then(|e| self.epic_canon_key(e).ok()).is_some_and(|k| k == key)
+    }
+
+    pub(crate) fn epic_offer_on_join(&self, ln: &Link) -> Result<()> {
+        let key = format!("{EPIC_OFFER}{}", ln.child);
+        let Some(raw) = self.store.meta_get(&key)? else { return Ok(()) };
+        if ln.parent != BOARD || ln.closed {
+            self.store.meta_del(&key)?;
+            return Ok(());
+        }
+        let offer: EpicOffer = serde_json::from_str(&raw)?;
+        let want = self.epic_canon_key(&offer.epic)?;
+        let open = self.flow_runs()?.iter().any(|r| r.holds() && self.run_on_epic(r, &want));
+        let raised = self.cards()?.iter().any(|c| c.run.is_some() && c.ticket.as_deref() == Some(ln.child.as_str()));
+        if !open && !raised {
+            self.raise_epic_card(ln.clone(), &offer)?;
+        } else if !open && ln.gate.is_none() {
+            let mut gated = ln.clone();
+            gated.gate = Some(EPIC_GATE.to_string());
+            gated.gate_since = Some(self.now());
+            self.store.link_save(&gated)?;
+        }
+        self.store.meta_del(&key)?;
+        Ok(())
+    }
+
+    fn raise_epic_card(&self, mut ln: Link, offer: &EpicOffer) -> Result<String> {
+        let data = json!({"kind": "gate", "ticket": ln.child, "handle": null, "options": [START_RUN, SPLIT_SERIALLY],
+                          "pr": null, "run": RunCard { epic: offer.epic.clone() }});
+        let id =
+            self.alloc_waiting(BOARD, &card_text(&offer.body), Some(ln.label.clone()), ln.link.clone(), Some(&data))?;
+        ln.gate = Some(EPIC_GATE.to_string());
+        ln.gate_since = Some(self.now());
+        self.store.link_save(&ln)?;
+        self.changed();
+        Ok(id)
+    }
+
+    pub(crate) async fn epic_launch(&self, repo: &str, number: u64) -> Option<EpicLaunch> {
+        let cfg = self.config().flow.clone().filter(|c| c.queue_enabled() && c.launch != Launch::Off)?;
+        let epic = format!("{repo}#{number}");
+        let key = canon_key(&self.repo_aliases_snapshot(), &node_key(repo, number));
+        match self.flow_runs() {
+            Ok(runs) => {
+                if let Some(r) = runs.iter().find(|r| r.holds() && self.run_on_epic(r, &key)) {
+                    return Some(EpicLaunch::Running(r.id()));
+                }
+            }
+            Err(e) => tracing::warn!("flow: reading the runs for {epic} failed: {e:#}"),
+        }
+        match self.open_sub_issues(repo, number).await {
+            Ok(0) => return None,
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!("flow: reading {epic}'s sub-issues failed, so it launches as a plain ticket: {e:#}");
+                return None;
+            }
+        }
+        match self.run_preview_locked(&cfg, RunTarget::Epic { epic: epic.clone() }, None).await {
+            Ok((p, _)) if !p.start.is_empty() || !p.wait.is_empty() => Some(EpicLaunch::Offer(Box::new(p))),
+            Ok(_) => None,
+            Err(e) => {
+                tracing::warn!("flow: previewing a run for {epic} failed, so it launches as a plain ticket: {e:#}");
+                None
+            }
+        }
     }
 
     async fn run_preview_locked(
@@ -600,6 +953,10 @@ impl Wf {
     }
 
     pub async fn run_start(&self, args: RunArgs) -> Result<Value> {
+        self.run_start_claiming(args, None).await
+    }
+
+    pub(crate) async fn run_start_claiming(&self, args: RunArgs, card: Option<i64>) -> Result<Value> {
         let cfg = self.run_config()?;
         if cfg.launch == Launch::Off {
             bail!("flow.launch is off, so a run would launch nothing");
@@ -615,6 +972,33 @@ impl Wf {
             a.repo.to_ascii_lowercase().cmp(&b.repo.to_ascii_lowercase()).then(a.number.cmp(&b.number))
         });
         let label = cfg.opt_in.as_ref().and_then(|o| o.label.as_deref()).map(str::trim).map(String::from);
+        let nested = match target {
+            RunTarget::Epic { .. } => {
+                preview.skipped.iter().filter(|e| e.reason == Some("epic")).map(|e| e.issue.clone()).collect()
+            }
+            RunTarget::Lane { .. } => Vec::new(),
+        };
+        let open_skips = |e: &&RunEntry| !matches!(e.reason, Some("epic" | "closed"));
+        let tracked: Vec<RunIssue> =
+            members.iter().cloned().chain(preview.skipped.iter().filter(open_skips).map(|e| e.issue.clone())).collect();
+        let ticketed: HashSet<String> = view.running.iter().map(|t| node_key(&t.repo, t.number)).collect();
+        let had_ticket = |e: &&RunEntry| match e.reason {
+            Some("running") => true,
+            Some("inRun") => ticketed.contains(&e.issue.key()),
+            _ => false,
+        };
+        let running: Vec<String> = match &target {
+            RunTarget::Epic { .. } => preview.skipped.iter().filter(had_ticket).map(|e| e.issue.key()).collect(),
+            RunTarget::Lane { .. } => Vec::new(),
+        };
+        let within = view.graph.as_ref().map(|g| nested_within(g, &nested, &tracked)).unwrap_or_default();
+        if let Some(seq) = card {
+            let _g = self.lock.lock().await;
+            if !self.store.waiting_resolve_seq(BOARD, seq, Some(&format!("answered: {START_RUN}")), &self.now())? {
+                bail!("the run card was already answered, so no run started");
+            }
+            self.changed();
+        }
         let now = self.now();
         let mut run = FlowRun {
             seq: 0,
@@ -622,6 +1006,10 @@ impl Wf {
             members,
             opted_in: Vec::new(),
             label: label.clone(),
+            nested,
+            within,
+            told: Vec::new(),
+            running,
             slots: preview.slots,
             state: RunState::Paused,
             started_at: now.clone(),
@@ -661,11 +1049,22 @@ impl Wf {
         }
         drop(held);
         self.flow_event(&format!("Flow run {} started for {}: {} issues", run.id(), run.target, run.members.len()));
+        let mut told = Vec::new();
+        if let Some(epic) = run.epic() {
+            let _g = self.lock.lock().await;
+            told = self
+                .tell_epic_watchers(epic, &started_body(&run), Some(&format!("answered: {START_RUN} ({})", run.id())))
+                .await?;
+        }
         let pick = match self.flow_pick(None).await {
             Ok(v) => v,
             Err(e) => json!({"error": format!("{e:#}")}),
         };
-        Ok(json!({"run": run.summary(), "preview": preview, "optIn": outcomes, "pick": pick}))
+        let mut out = json!({"run": run.summary(), "preview": preview, "optIn": outcomes, "pick": pick});
+        if !told.is_empty() {
+            out["watchers"] = json!(told);
+        }
+        Ok(out)
     }
 
     pub async fn run_set(&self, id: &str, action: RunAction) -> Result<Value> {
@@ -696,6 +1095,15 @@ impl Wf {
         }
         drop(held);
         self.flow_event(&format!("Flow run {} {word} for {}", run.id(), run.target));
+        if let (RunAction::Cancel, Some(epic)) = (action, run.epic()) {
+            let body = format!(
+                "Flow run {} for epic {epic} was cancelled: its waiting sub-issues left the flow, and running \
+                 tickets go on. Ask the user how to go on with the epic's open sub-issues.",
+                run.id()
+            );
+            let _g = self.lock.lock().await;
+            self.tell_epic_watchers(epic, &body, Some("the run was cancelled")).await?;
+        }
         if action == RunAction::Resume {
             out["pick"] = match self.flow_pick(None).await {
                 Ok(v) => v,

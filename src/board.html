@@ -3146,7 +3146,13 @@ function resetCard(card) {
 
 function answerable(c) { return !!(c.ticket || c.flow); }
 
-function optionsSig(c) { return JSON.stringify([c.options, answerable(c)]); }
+function optionsSig(c) { return JSON.stringify([c.options, answerable(c), c.run ? c.run.epic : null]); }
+
+function runCardButton(card, c) {
+  if (!c.run || !c.run.epic) return null;
+  return h("button", { class: "btn", type: "button", "data-part": "runbtn", "aria-label": "Preview the run over " + (c.label || "the epic") + "'s sub-issues",
+    onclick: (e) => { const r = card._card && card._card.run; if (r && !blocked(card)) openRun({ epic: r.epic }, e.currentTarget); else e.preventDefault(); } }, "Preview run…");
+}
 
 function patchCard(card, c) {
   if (card._card && inst(card._card) !== inst(c)) {
@@ -3205,7 +3211,7 @@ function patchCard(card, c) {
   const sig = optionsSig(c);
   if (opts.getAttribute("data-sig") !== sig) {
     setAttr(opts, "data-sig", sig);
-    opts.replaceChildren(...(answerable(c) ? c.options.map((o, i) => h("button", { class: "btn answer", type: "button", "data-opt": String(i + 1),
+    opts.replaceChildren(...[runCardButton(card, c)].filter(Boolean), ...(answerable(c) ? c.options.map((o, i) => h("button", { class: "btn answer", type: "button", "data-opt": String(i + 1),
       "aria-label": o + ", reply to " + cardLabel(c),
       onclick: (e) => { if (!blocked(card)) startSend(card._card, "answer", o); else e.preventDefault(); } }, o)) : []));
   }

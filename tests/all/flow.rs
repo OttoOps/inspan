@@ -8393,3 +8393,508 @@ return {{ first, typing, second, panel, progressed: row().querySelector("p.meta"
     assert_eq!(r["panel"]["acts"], json!(["Pause", "Cancel…", "Show issues"]), "{r}");
     assert_eq!(r["progressed"], run_counts(&later["runs"][0]["progress"]), "progress follows the launches: {r}");
 }
+
+fn epic(h: &H) {
+    issue(h, REPO, 10, &[], 1);
+    issue(h, REPO, 11, &[], 2);
+    issue(h, REPO, 12, &[], 3);
+    h.github.set_parent(REPO, 11, (REPO, 10));
+    h.github.set_parent(REPO, 12, (REPO, 10));
+    h.github.set_blockers(REPO, 12, &[(REPO, 11)]);
+}
+
+fn run_cards(h: &H) -> Vec<Value> {
+    h.app
+        .wf
+        .cards()
+        .unwrap()
+        .into_iter()
+        .map(|c| serde_json::to_value(c).unwrap())
+        .filter(|c| c["run"].is_object())
+        .collect()
+}
+
+fn told(h: &H, thread: &str) -> Vec<String> {
+    h.fake
+        .sent()
+        .iter()
+        .filter(|s| s["threadId"] == thread)
+        .map(|s| s["message"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+async fn join_launched(h: &H, n: u64) -> String {
+    let launched = h.fake.launched();
+    let idx = launched
+        .iter()
+        .position(|l| l["title"].as_str().unwrap().starts_with(&format!("widgets#{n}:")))
+        .unwrap_or_else(|| panic!("widgets#{n} never launched: {launched:?}"));
+    let thread = format!("launch:{}", idx + 1);
+    h.wf(&thread, "join", json!({"parent": BOARD, "label": format!("widgets#{n}"), "role": "ticket"})).await;
+    thread
+}
+
+#[tokio::test]
+async fn launching_an_epics_ticket_offers_a_run_preview_in_place_of_a_serial_split() {
+    let h = flowing(2);
+    epic(&h);
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(entry_labels(&r["epicRun"]["preview"]["start"]), ["widgets#11"], "{r}");
+    assert_eq!(entry_labels(&r["epicRun"]["preview"]["wait"]), ["widgets#12"], "{r}");
+    assert_eq!(titles(&h), ["widgets#10: https://github.com/acme/widgets/issues/10"], "only the epic's own ticket");
+    let brief = h.fake.launched()[0]["message"].as_str().unwrap().to_string();
+    assert!(brief.contains("widgets#10 is an epic with open sub-issues"), "{brief}");
+    assert!(brief.contains("\"Epic runs\""), "{brief}");
+    assert!(brief.find("\"Epic runs\"") < brief.find("## t3-codemode link"), "the link block stays last: {brief}");
+    assert_eq!(r["epicRun"]["card"], Value::Null, "the card waits for the ticket to join: {r}");
+    assert!(run_cards(&h).is_empty());
+    let watcher = join_launched(&h, 10).await;
+    let cards = run_cards(&h);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    let card = &cards[0];
+    assert_eq!(card["kind"], "gate");
+    assert_eq!(card["label"], "widgets#10");
+    assert_eq!(h.app.store.link_get(&watcher).unwrap().unwrap().gate.as_deref(), Some("epic_run"));
+    assert_eq!(card["run"], json!({"epic": "acme/widgets#10"}));
+    assert_eq!(card["options"], json!(["start run", "split serially"]));
+    assert_eq!(card["ticket"], "launch:1");
+    assert!(card["text"].as_str().unwrap().contains("2 open sub-issues of widgets#10 (1 start now, 1 wait"), "{card}");
+
+    let started = h.app.wf.answer(card["id"].as_str().unwrap(), "start run").await.unwrap();
+
+    assert_eq!(started["started"]["run"]["state"], "active", "{started}");
+    assert_eq!(started["started"]["watchers"], json!([watcher]), "{started}");
+    assert!(run_cards(&h).is_empty(), "starting the run answers the card");
+    assert_eq!(titles(&h)[1..], ["widgets#11: Issue 11"], "the epic's own ticket holds no sub-issue back");
+    let msgs = told(&h, &watcher);
+    assert!(msgs.iter().any(|m| m.contains("Flow run run-1 started for epic acme/widgets#10")), "{msgs:?}");
+    let f = flow(&h).await;
+    let members = &f["runs"][0]["members"];
+    assert_eq!(members[1]["label"], "widgets#12");
+    assert_eq!(members[1]["why"], "Waits on widgets#11", "{f}");
+
+    finish(&h, 11).await;
+    assert_eq!(titles(&h).last().unwrap(), "widgets#12: Issue 12");
+    finish(&h, 12).await;
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["state"], "done", "{runs}");
+    let msgs = told(&h, &watcher);
+    assert!(msgs.iter().any(|m| m.contains("Flow run run-1 finished")), "{msgs:?}");
+}
+
+#[tokio::test]
+async fn a_flow_launch_card_for_an_epic_raises_the_run_preview_and_a_split_reaches_the_ticket() {
+    let h = flowing(2);
+    epic(&h);
+    h.github.set_issue(REPO, github_issue(10, "Issue 10", &[FLOW], "2026-10-01T09:00:00Z"));
+    let id = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+
+    let r = h.app.wf.answer(&id, "launch").await.unwrap();
+
+    assert_eq!(r["launched"]["ok"], true, "{r}");
+    assert!(r["launched"]["epicRun"]["preview"]["start"].is_array(), "{r}");
+    let watcher = join_launched(&h, 10).await;
+    let card = run_cards(&h)[0]["id"].as_str().unwrap().to_string();
+
+    h.app.wf.answer(&card, "split serially").await.unwrap();
+
+    assert!(run_cards(&h).is_empty());
+    let msgs = told(&h, &watcher);
+    assert!(msgs.iter().any(|m| m.contains("The user says \"split serially\"")), "{msgs:?}");
+    assert!(result(&h.exec("async () => wf.flow.runs()").await).as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_epic_whose_run_is_already_open_launches_its_ticket_as_the_watcher() {
+    let h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+
+    assert_eq!(r["epicRun"], json!({"run": "run-1"}), "{r}");
+    assert!(run_cards(&h).is_empty());
+    let brief = h.fake.launched().last().unwrap()["message"].as_str().unwrap().to_string();
+    assert!(brief.contains("already run as flow run run-1"), "{brief}");
+    let watcher = join_launched(&h, 10).await;
+    finish(&h, 11).await;
+    assert_eq!(titles(&h).last().unwrap(), "widgets#12: Issue 12", "the watcher holds no sub-issue back");
+    let cancelled = result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+    assert_eq!(cancelled["run"]["state"], "cancelled");
+    assert!(told(&h, &watcher).iter().any(|m| m.contains("was cancelled")), "{:?}", told(&h, &watcher));
+}
+
+#[tokio::test]
+async fn a_plain_issue_launches_with_the_plain_brief() {
+    let h = flowing(2);
+    issue(&h, REPO, 13, &[], 1);
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#13' })").await);
+
+    assert!(r.get("epicRun").is_none(), "{r}");
+    assert!(run_cards(&h).is_empty());
+    assert!(!h.fake.launched()[0]["message"].as_str().unwrap().contains("Epic runs"));
+}
+
+#[tokio::test]
+async fn an_epic_run_takes_nested_epics_through_their_sub_issues() {
+    let h = flowing(4);
+    for n in 10..=14 {
+        issue(&h, REPO, n, &[], n as u32 - 9);
+    }
+    h.github.set_parent(REPO, 11, (REPO, 10));
+    h.github.set_parent(REPO, 14, (REPO, 10));
+    h.github.set_parent(REPO, 12, (REPO, 11));
+    h.github.set_parent(REPO, 13, (REPO, 11));
+
+    let p = result(&h.exec("async () => wf.flow.preview({ epic: 'acme/widgets#10' })").await);
+
+    let mut members = entry_labels(&p["start"]);
+    members.sort();
+    assert_eq!(members, ["widgets#12", "widgets#13", "widgets#14"], "{p}");
+    assert_eq!(p["skipped"][0]["label"], "widgets#11");
+    assert_eq!(p["skipped"][0]["reason"], "epic");
+    ticket(&h, "mcp:t11", "widgets#11").await;
+    ticket(&h, "mcp:t10", "widgets#10").await;
+
+    let r = result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+
+    assert_eq!(entry_labels(&r["run"]["nested"]), ["widgets#11"], "{r}");
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(entry_labels(&runs[0]["nested"]), ["widgets#11"], "{runs}");
+    let mut launched = titles(&h);
+    launched.sort();
+    assert_eq!(launched, ["widgets#12: Issue 12", "widgets#13: Issue 13", "widgets#14: Issue 14"]);
+}
+
+#[tokio::test]
+async fn a_lane_run_still_leaves_out_the_sub_issues_of_an_epic_with_a_ticket() {
+    let h = flowing(2);
+    issue(&h, REPO, 10, &[], 1);
+    issue(&h, REPO, 11, &[LANE], 2);
+    issue(&h, REPO, 12, &[LANE], 3);
+    h.github.set_parent(REPO, 11, (REPO, 10));
+    ticket(&h, "mcp:t10", "widgets#10").await;
+
+    let p = result(&h.exec("async () => wf.flow.preview({ lane: 'alpha' })").await);
+
+    assert_eq!(entry_labels(&p["start"]), ["widgets#12"], "{p}");
+    assert_eq!(p["skipped"][0]["label"], "widgets#11");
+    assert_eq!(p["skipped"][0]["reason"], "parentTicket", "{p}");
+}
+
+#[tokio::test]
+async fn the_epics_run_card_opens_the_boards_run_preview() {
+    let h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+    join_launched(&h, 10).await;
+    let s = crate::board::start(h).await;
+    let csrf = s.csrf();
+    let html = s.http.get(format!("{}/", s.base)).send().await.unwrap().text().await.unwrap();
+    let st = s.get("/api/state").await;
+    let fl = s.get("/api/flow").await;
+    let preview: Value = s
+        .post("/api/flow/runs/preview", json!({"epic": "acme/widgets#10", "slots": 2}), Some(&csrf), Some(&s.base))
+        .await
+        .json()
+        .await
+        .unwrap();
+
+    let r = crate::board::run_page_async_with(
+        &html,
+        "",
+        &format!(
+            r##"async () => {{
+{PANEL}
+fetchReply = (url) => {{
+  if (url === "/api/flow") return reply(200, {fl});
+  if (url === "/api/flow/runs/preview") return reply(200, {preview});
+  return new Promise(() => {{}});
+}};
+emitState({st});
+await tick();
+const card = document.querySelectorAll(".card").find((c) => c.getAttribute("data-kind") === "gate");
+const buttons = card.querySelectorAll('[data-part="opts"] button').map((b) => b.textContent);
+card.querySelector('[data-part="runbtn"]').click();
+await tick();
+const posts = fetches.filter((f) => f.url === "/api/flow/runs/preview").map((f) => JSON.parse(f.body));
+return {{ buttons, open: q("#run-dlg").open, title: q("#run-h").textContent, posts,
+  start: q("#run-dlg").querySelectorAll('[data-part="start-l"] li').map((li) => li.querySelector(".tl").textContent) }};
+}}"##
+        ),
+    );
+
+    assert_eq!(r["buttons"], json!(["Preview run…", "start run", "split serially"]), "{r}");
+    assert_eq!(r["open"], true, "{r}");
+    assert_eq!(r["title"], "Launch epic widgets#10", "{r}");
+    assert_eq!(r["posts"][0]["epic"], "acme/widgets#10", "{r}");
+    assert_eq!(r["start"], json!(labels(&preview["start"])), "{r}");
+}
+
+#[tokio::test]
+async fn a_run_started_before_the_epics_ticket_joins_tells_it_on_join_and_raises_no_card() {
+    let h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+    let started = result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    assert_eq!(
+        started["watchers"],
+        json!(["launch:1"]),
+        "a launched ticket hears of the run before it joins: {started}"
+    );
+
+    let watcher = join_launched(&h, 10).await;
+
+    assert!(run_cards(&h).is_empty(), "the run already started, so the offer is spent");
+    assert_eq!(h.app.store.link_get(&watcher).unwrap().unwrap().gate, None);
+    let msgs = told(&h, &watcher);
+    let starts = msgs.iter().filter(|m| m.contains("Flow run run-1 started for epic acme/widgets#10")).count();
+    assert_eq!(starts, 1, "the join adds no second start message: {msgs:?}");
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert!(runs[0].get("nested").is_none(), "{runs}");
+}
+
+#[tokio::test]
+async fn the_watcher_hears_when_a_nested_epics_sub_issues_are_done_so_its_dependents_can_launch() {
+    let h = flowing(4);
+    for n in 10..=14 {
+        issue(&h, REPO, n, &[], n as u32 - 9);
+    }
+    h.github.set_parent(REPO, 11, (REPO, 10));
+    h.github.set_parent(REPO, 14, (REPO, 10));
+    h.github.set_parent(REPO, 12, (REPO, 11));
+    h.github.set_parent(REPO, 13, (REPO, 11));
+    h.github.set_blockers(REPO, 14, &[(REPO, 11)]);
+    ticket(&h, "mcp:t10", "widgets#10").await;
+
+    let r = result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+
+    assert_eq!(r["watchers"], json!(["mcp:t10"]), "a ticket labelled widgets#10 with no issue identity watches: {r}");
+    assert!(r["run"].get("within").is_none(), "{r}");
+    let mut launched = titles(&h);
+    launched.sort();
+    assert_eq!(launched, ["widgets#12: Issue 12", "widgets#13: Issue 13"]);
+    finish(&h, 12).await;
+    assert!(!told(&h, "mcp:t10").iter().any(|m| m.contains("nested epic widgets#11")));
+    finish(&h, 13).await;
+    let notes: Vec<String> = told(&h, "mcp:t10").into_iter().filter(|m| m.contains("nested epic widgets#11")).collect();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("close widgets#11"), "{notes:?}");
+    h.github.close_issue(REPO, 11);
+    reconcile(&h).await;
+    assert_eq!(titles(&h).last().unwrap(), "widgets#14: Issue 14");
+    assert_eq!(told(&h, "mcp:t10").iter().filter(|m| m.contains("nested epic widgets#11")).count(), 1);
+}
+
+#[tokio::test]
+async fn a_nested_epics_notice_waits_for_a_sub_issue_that_was_already_running() {
+    let h = flowing(4);
+    for n in 10..=14 {
+        issue(&h, REPO, n, &[], n as u32 - 9);
+    }
+    h.github.set_parent(REPO, 11, (REPO, 10));
+    h.github.set_parent(REPO, 14, (REPO, 10));
+    h.github.set_parent(REPO, 12, (REPO, 11));
+    h.github.set_parent(REPO, 13, (REPO, 11));
+    h.github.set_blockers(REPO, 14, &[(REPO, 11)]);
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    ticket(&h, "mcp:t12", "widgets#12").await;
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    assert_eq!(titles(&h), ["widgets#13: Issue 13"]);
+
+    finish(&h, 13).await;
+
+    assert!(!told(&h, "mcp:t10").iter().any(|m| m.contains("nested epic widgets#11")), "widgets#12 still runs");
+    h.github.close_issue(REPO, 12);
+    h.wf("mcp:t12", "send", json!({"kind": "handoff", "body": "merged"})).await;
+    reconcile(&h).await;
+    let notes: Vec<String> = told(&h, "mcp:t10").into_iter().filter(|m| m.contains("nested epic widgets#11")).collect();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+}
+
+#[tokio::test]
+async fn an_epic_run_stays_open_until_a_sub_issue_that_was_already_running_is_done() {
+    let h = flowing(4);
+    epic(&h);
+    h.github.set_blockers(REPO, 12, &[]);
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    ticket(&h, "mcp:t12", "widgets#12").await;
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+
+    finish(&h, 11).await;
+
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["state"], "active", "widgets#12 still runs: {runs}");
+    assert!(!told(&h, "mcp:t10").iter().any(|m| m.contains("finished")));
+    h.wf("mcp:t12", "send", json!({"kind": "handoff", "body": "handing back"})).await;
+    reconcile(&h).await;
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["state"], "active", "widgets#12 is still open after its ticket left: {runs}");
+    h.github.close_issue(REPO, 12);
+    reconcile(&h).await;
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["state"], "done", "{runs}");
+    assert!(told(&h, "mcp:t10").iter().any(|m| m.contains("Flow run run-1 finished")));
+}
+
+#[tokio::test]
+async fn a_nested_epics_notice_waits_for_its_skipped_external_sub_issue_to_close() {
+    let h = flowing(4);
+    for n in [10, 11, 12, 14] {
+        issue(&h, REPO, n, &[], n as u32 - 9);
+    }
+    issue(&h, REPO, 13, &["blocked: external"], 4);
+    h.github.set_parent(REPO, 11, (REPO, 10));
+    h.github.set_parent(REPO, 14, (REPO, 10));
+    h.github.set_parent(REPO, 12, (REPO, 11));
+    h.github.set_parent(REPO, 13, (REPO, 11));
+    h.github.set_blockers(REPO, 14, &[(REPO, 11)]);
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    assert_eq!(titles(&h), ["widgets#12: Issue 12"]);
+
+    finish(&h, 12).await;
+
+    assert!(!told(&h, "mcp:t10").iter().any(|m| m.contains("nested epic widgets#11")), "widgets#13 is open");
+    h.github.close_issue(REPO, 13);
+    reconcile(&h).await;
+    let notes: Vec<String> = told(&h, "mcp:t10").into_iter().filter(|m| m.contains("nested epic widgets#11")).collect();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+}
+
+#[tokio::test]
+async fn an_epic_launched_under_its_renamed_repo_finds_its_open_run() {
+    let h = flowing(4);
+    epic(&h);
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    let renamed = "acme/gizmos";
+    h.github.add_repo(renamed);
+    h.github.alias_repo(REPO, renamed);
+    for n in 10..=12 {
+        issue(&h, renamed, n, &[], n as u32 - 9);
+    }
+    h.github.set_parent(renamed, 11, (renamed, 10));
+    h.github.set_parent(renamed, 12, (renamed, 10));
+    reconcile(&h).await;
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/gizmos#10' })").await);
+
+    assert_eq!(r["epicRun"]["run"], "run-1", "{r}");
+}
+
+#[tokio::test]
+async fn an_epic_run_stays_open_for_a_sub_issue_another_run_launched() {
+    let h = flowing(4);
+    issue(&h, REPO, 10, &[], 1);
+    issue(&h, REPO, 11, &[], 2);
+    issue(&h, REPO, 12, &[LANE], 3);
+    h.github.set_parent(REPO, 11, (REPO, 10));
+    h.github.set_parent(REPO, 12, (REPO, 10));
+    result(&h.exec("async () => wf.flow.start({ lane: 'alpha' })").await);
+    assert_eq!(titles(&h), ["widgets#12: Issue 12"]);
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    let r = result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    assert_eq!(r["preview"]["skipped"][0]["reason"], "inRun", "{r}");
+
+    finish(&h, 11).await;
+
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    let epic_run = runs.as_array().unwrap().iter().find(|r| r["target"]["epic"].is_string()).unwrap();
+    assert_eq!(epic_run["state"], "active", "widgets#12 still runs: {runs}");
+    finish(&h, 12).await;
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    let epic_run = runs.as_array().unwrap().iter().find(|r| r["target"]["epic"].is_string()).unwrap();
+    assert_eq!(epic_run["state"], "done", "{runs}");
+}
+
+#[tokio::test]
+async fn nested_epics_two_levels_deep_are_named_deepest_first_in_one_notice() {
+    let h = flowing(4);
+    for n in 10..=14 {
+        issue(&h, REPO, n, &[], n as u32 - 9);
+    }
+    h.github.set_parent(REPO, 11, (REPO, 10));
+    h.github.set_parent(REPO, 12, (REPO, 11));
+    h.github.set_parent(REPO, 13, (REPO, 12));
+    h.github.set_parent(REPO, 14, (REPO, 10));
+    h.github.set_blockers(REPO, 14, &[(REPO, 11)]);
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+
+    finish(&h, 13).await;
+
+    let notes: Vec<String> = told(&h, "mcp:t10").into_iter().filter(|m| m.contains("nested epics")).collect();
+    assert_eq!(notes.len(), 1, "{:?}", told(&h, "mcp:t10"));
+    assert!(notes[0].contains("nested epics widgets#12, then widgets#11"), "{notes:?}");
+    h.github.close_issue(REPO, 12);
+    h.github.close_issue(REPO, 11);
+    reconcile(&h).await;
+    assert_eq!(titles(&h).last().unwrap(), "widgets#14: Issue 14");
+}
+
+#[tokio::test]
+async fn a_short_label_ticket_does_not_watch_another_owners_epic_of_the_same_name() {
+    let h = flowing(2);
+    epic(&h);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-other", "/src/other")]);
+    h.remotes.set("/src/other", "git@github.com:other/widgets.git");
+    h.github.add_repo("other/widgets");
+    h.github.set_issue("other/widgets", github_issue(5, "Other 5", &[], "2026-10-01T09:00:00Z"));
+    result(&h.exec("async () => wf.launchTicket({ issue: 'other/widgets#5', project: 'p-other' })").await);
+    ticket(&h, "mcp:t10", "widgets#10").await;
+
+    let r = result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+
+    assert!(r.get("watchers").is_none(), "an ambiguous short label watches nothing: {r}");
+}
+
+#[tokio::test]
+async fn a_nested_epics_notice_waits_for_a_watcher_to_join() {
+    let h = flowing(4);
+    for n in 10..=14 {
+        issue(&h, REPO, n, &[], n as u32 - 9);
+    }
+    h.github.set_parent(REPO, 11, (REPO, 10));
+    h.github.set_parent(REPO, 14, (REPO, 10));
+    h.github.set_parent(REPO, 12, (REPO, 11));
+    h.github.set_parent(REPO, 13, (REPO, 11));
+    h.github.set_blockers(REPO, 14, &[(REPO, 11)]);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    finish(&h, 12).await;
+    finish(&h, 13).await;
+
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    reconcile(&h).await;
+
+    let notes: Vec<String> = told(&h, "mcp:t10").into_iter().filter(|m| m.contains("nested epic widgets#11")).collect();
+    assert_eq!(notes.len(), 1, "a watcher that joins later still hears it: {notes:?}");
+    reconcile(&h).await;
+    assert_eq!(told(&h, "mcp:t10").iter().filter(|m| m.contains("nested epic widgets#11")).count(), 1);
+}
+
+#[tokio::test]
+async fn a_short_label_ticket_still_watches_its_epic_after_the_repo_is_renamed() {
+    let h = flowing(2);
+    issue(&h, REPO, 5, &[], 1);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#5' })").await);
+    let mut t = t3_codemode::fake::thread("mcp:t10", "running", T0);
+    t["projectId"] = json!("p-widgets");
+    h.fake.put(t);
+    h.wf("mcp:t10", "join", json!({"parent": BOARD, "label": "widgets#10", "role": "ticket"})).await;
+    let renamed = "acme/gizmos";
+    h.github.add_repo(renamed);
+    h.github.alias_repo(REPO, renamed);
+    for n in 10..=11 {
+        issue(&h, renamed, n, &[], n as u32);
+    }
+    h.github.set_parent(renamed, 11, (renamed, 10));
+
+    let r = result(&h.exec("async () => wf.flow.start({ epic: 'acme/gizmos#10' })").await);
+
+    assert_eq!(r["watchers"], json!(["mcp:t10"]), "{r}");
+}

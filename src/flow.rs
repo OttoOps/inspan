@@ -13,7 +13,7 @@ use crate::flow_git::{
     self, ActiveBranchLink, ActivePartLink, CodeDepEdge, FileConflictEdge, IssueFileInput, LiveConflictInput,
     LocalRepoInfo, OpenPr, PrStackEdge, RepoPrs, SourceControlInput, TargetPath,
 };
-use crate::flow_run::{FlowRun, RUN_DONE, RunTarget, RunViews, plan_active_runs};
+use crate::flow_run::{FlowRun, RunTarget, RunViews, plan_active_runs};
 use crate::github::{FLOW_BRANCH_MERGED, FLOW_OPEN_PRS, FLOW_PR_FILES, errors};
 use crate::wf::Wf;
 
@@ -1625,7 +1625,7 @@ enum FlowMetaOp {
 enum Build<'a> {
     Read,
     Write,
-    Forced(&'a HashSet<String>),
+    Forced { keys: &'a HashSet<String>, epic: bool },
 }
 
 struct FlowPlan {
@@ -1663,6 +1663,7 @@ struct PlanInputs<'a> {
     cap: usize,
     cap_free: usize,
     forced: &'a HashSet<String>,
+    unheld: &'a HashSet<String>,
 }
 
 fn plan_flow(
@@ -1670,7 +1671,7 @@ fn plan_flow(
     inputs: PlanInputs<'_>,
     mut meta_get: impl FnMut(&str) -> Result<Option<String>>,
 ) -> Result<FlowPlan> {
-    let PlanInputs { reads: r, tickets, closed, done, sc, write, cap, cap_free, forced } = inputs;
+    let PlanInputs { reads: r, tickets, closed, done, sc, write, cap, cap_free, forced, unheld } = inputs;
     let max_tickets = cfg.max_tickets.unwrap_or(0);
     let capacity_repos = r.capacity_repos();
     let aliases = &r.aliases;
@@ -1725,7 +1726,9 @@ fn plan_flow(
         if !matches_opt_in(cfg.opt_in.as_ref(), &r, forced.contains(&slug_key)) || open.contains(&slug_key) {
             continue;
         }
-        if r.issue.parent.as_ref().is_some_and(|p| open.contains(&node_key(&p.repo, p.number))) {
+        if !unheld.contains(&slug_key)
+            && r.issue.parent.as_ref().is_some_and(|p| open.contains(&node_key(&p.repo, p.number)))
+        {
             parent_held.insert(slug_key);
             continue;
         }
@@ -3241,6 +3244,41 @@ impl Wf {
         }))
     }
 
+    fn short_name_unique(&self, repo: &str) -> bool {
+        let short = |r: &str| r.rsplit_once('/').map_or(r, |(_, n)| n).to_ascii_lowercase();
+        let cfg = self.config();
+        let flow = cfg.flow.as_ref();
+        let mut known: Vec<String> = flow.and_then(|f| f.repos.clone()).unwrap_or_default();
+        known.extend(flow.map(|f| f.include_repos.clone()).unwrap_or_default());
+        let projects = self.known_projects.lock().unwrap_or_else(|e| e.into_inner());
+        known.extend(projects.values().filter_map(|v| v["repo"].as_str().map(String::from)));
+        drop(projects);
+        !known.iter().any(|r| !r.eq_ignore_ascii_case(repo) && short(r) == short(repo))
+    }
+
+    pub(crate) fn epic_ticket_threads(&self, repo: &str, number: u64) -> Result<Vec<String>> {
+        let aliases = self.repo_aliases_snapshot();
+        let repo = canonicalize_repo(&aliases, repo);
+        let full = format!("{repo}#{number}");
+        let short = label_of(&repo, number);
+        let ours = |t: &Ticket| match t.issue.as_deref() {
+            Some(i) => self.same_issue_slug(i, &full),
+            None => match t.repo.as_deref() {
+                Some(r) if canonicalize_repo(&aliases, r).eq_ignore_ascii_case(&repo) => {
+                    [full.clone(), short.clone(), format!("{r}#{number}"), label_of(r, number)]
+                        .iter()
+                        .any(|l| t.label.eq_ignore_ascii_case(l))
+                }
+                Some(_) => t.label.eq_ignore_ascii_case(&full),
+                None => {
+                    t.label.eq_ignore_ascii_case(&full)
+                        || (t.label.eq_ignore_ascii_case(&short) && self.short_name_unique(&repo))
+                }
+            },
+        };
+        Ok(self.open_tickets()?.into_iter().filter(ours).filter_map(|t| t.thread).collect())
+    }
+
     fn open_tickets(&self) -> Result<Vec<Ticket>> {
         let mut out: Vec<Ticket> = self
             .store
@@ -3863,8 +3901,9 @@ impl Wf {
         let run = match (target, again, cfg.as_ref().filter(|c| c.queue_enabled())) {
             (Some(target), Some(reads), Some(c)) => {
                 let (members, pre) = crate::flow_run::target_members(&g, target)?;
-                let forced: HashSet<String> = members.iter().map(|m| m.key()).collect();
-                let forced = self.flow_build(c, reads, tickets, &closed, &sc, Build::Forced(&forced))?;
+                let keys: HashSet<String> = members.iter().map(|m| m.key()).collect();
+                let epic = matches!(target, RunTarget::Epic { .. });
+                let forced = self.flow_build(c, reads, tickets, &closed, &sc, Build::Forced { keys: &keys, epic })?;
                 let conflicts = c.serialize_file_conflicts.then(|| sc.conflict_adj());
                 Some(RunViews { members, pre, forced, conflicts })
             }
@@ -4017,8 +4056,12 @@ impl Wf {
         let (write, forced) = match build {
             Build::Read => (false, &none),
             Build::Write => (true, &none),
-            Build::Forced(forced) => (false, forced),
+            Build::Forced { keys, .. } => (false, keys),
         };
+        let mut unheld = crate::flow_run::unheld_keys(&self.flow_runs()?);
+        if let Build::Forced { keys, epic: true } = build {
+            unheld.extend(keys.iter().cloned());
+        }
         let mut done: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for l in self.store.children(BOARD, false)?.into_iter().filter(|l| l.closed) {
             let key = match l.identity.issue.as_deref() {
@@ -4035,7 +4078,7 @@ impl Wf {
         let cap_free = cap.saturating_sub(self.open_ticket_count()?);
         let plan = plan_flow(
             cfg,
-            PlanInputs { reads: r, tickets, closed, done: &done, sc, write, cap, cap_free, forced },
+            PlanInputs { reads: r, tickets, closed, done: &done, sc, write, cap, cap_free, forced, unheld: &unheld },
             |k| self.store.meta_get(k),
         )?;
         if write {
@@ -4052,6 +4095,42 @@ impl Wf {
         let mut view = plan.view;
         view.runs = self.run_views(&view)?;
         Ok(view)
+    }
+
+    async fn closed_keys(&self, keys: &[String]) -> HashSet<String> {
+        let mut closed = HashSet::new();
+        let asks: Vec<(String, u64)> = keys
+            .iter()
+            .filter_map(|k| k.rsplit_once('#').and_then(|(r, n)| Some((r.to_string(), n.parse().ok()?))))
+            .collect();
+        for chunk in asks.chunks(50) {
+            let (query, vars) = tickets_query(chunk, false);
+            let resp = match self.github.graphql(&query, vars).await {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::warn!("flow: reading tracked run issues failed: {e:#}");
+                    continue;
+                }
+            };
+            for (i, (repo, number)) in chunk.iter().enumerate() {
+                if resp["data"][format!("t{i}")]["issue"]["state"] == "CLOSED" {
+                    closed.insert(node_key(repo, *number));
+                }
+            }
+        }
+        closed
+    }
+
+    pub(crate) async fn open_sub_issues(&self, repo: &str, number: u64) -> Result<usize> {
+        let (query, vars) = tickets_query(&[(repo.to_string(), number)], true);
+        let resp = self.github.graphql(&query, vars).await?;
+        if !resp["data"].is_object() {
+            bail!("reading {repo}#{number}'s sub-issues failed: {}", errors(&resp).unwrap_or_else(|| "no data".into()));
+        }
+        let subs = &resp["data"]["t0"]["issue"]["subIssues"];
+        let open = subs["nodes"].as_array().map_or(0, |a| a.iter().filter(|n| n["state"] == "OPEN").count());
+        let more = subs["totalCount"].as_u64().unwrap_or(0) as usize > subs["nodes"].as_array().map_or(0, Vec::len);
+        Ok(if more { open.max(1) } else { open })
     }
 
     fn flow_cards(&self) -> Result<Vec<(Card, FlowPick)>> {
@@ -4167,22 +4246,25 @@ impl Wf {
         self.note_read_titles(reads.reads.iter().chain(&extra));
         let aliases = reads.aliases.clone();
         let conflict_adj = cfg.serialize_file_conflicts.then(|| sc.conflict_adj());
+        let closed_tracked = self.closed_keys(&crate::flow_run::confirm_keys(&self.flow_runs()?)).await;
         let g = self.lock.lock().await;
         let covered = reads.capacity_repos();
         let read_ok = reads.covered.clone();
         let view = self.flow_build(&cfg, reads, self.open_tickets()?, &closed, &sc, Build::Write)?;
         let runs = self.flow_runs()?;
         let held: HashSet<String> = runs.iter().flat_map(FlowRun::held_keys).collect();
+        let unheld = crate::flow_run::unheld_keys(&runs);
         let cap_free = self.config().max_tickets_total.saturating_sub(self.open_ticket_count()?);
         let mut chosen: HashSet<String> = HashSet::new();
         let active =
             plan_active_runs(&runs, &view, cap_free, most.unwrap_or(usize::MAX), conflict_adj.as_ref(), &mut chosen);
         let mut run_picks: Vec<(FlowIssue, String)> = Vec::new();
         for (run, plan) in active.plans {
-            if plan.entries.iter().all(|e| e.status == RUN_DONE && read_ok.contains(&e.issue.repo)) {
-                self.finish_run(run)?;
+            if Self::run_finished(run, &plan.entries, &closed_tracked, |r| read_ok.contains(r)) {
+                self.finish_run(run).await?;
                 continue;
             }
+            Box::pin(self.nested_done(run, &plan.entries, &closed_tracked, |r| read_ok.contains(r))).await?;
             run_picks.extend(plan.start.into_iter().map(|i| (i, run.id())));
         }
         let queue: Vec<FlowIssue> = view
@@ -4251,6 +4333,7 @@ impl Wf {
                     .collect();
                 if let Some(p) = &i.parent
                     && open_keys.contains(&node_key(&p.repo, p.number))
+                    && !unheld.contains(&node_key(&i.repo, i.number))
                 {
                     v["reason"] = json!(format!("its parent {} has a ticket now", p.label));
                     done.push(v);
@@ -4908,6 +4991,7 @@ mod prop_tests {
                     cap: usize::MAX,
                     cap_free: usize::MAX,
                     forced: &HashSet::new(),
+                    unheld: &HashSet::new(),
                 },
                 |k| Ok(sc.stored_skips.get(k).cloned()),
             )
@@ -4942,6 +5026,7 @@ mod prop_tests {
                     cap: usize::MAX,
                     cap_free: usize::MAX,
                     forced: &HashSet::new(),
+                    unheld: &HashSet::new(),
                 },
                 |k| Ok(sc.stored_skips.get(k).cloned()),
             )
@@ -5064,6 +5149,7 @@ mod prop_tests {
                     cap,
                     cap_free: cap.saturating_sub(sc.tickets.len()),
                     forced: &HashSet::new(),
+                    unheld: &HashSet::new(),
                 },
                 |k| Ok(sc.stored_skips.get(k).cloned()),
             )
