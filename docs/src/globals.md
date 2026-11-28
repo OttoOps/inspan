@@ -181,10 +181,12 @@ parent and a child, and the service keeps every link and message in its store.
   `model`, `effort`, `weight`, `reserve`, `cost`, `state` (`ready`, `limited`,
   `disabled`, `constrained`, `missing-model`, `missing-effort`, or `unknown`
   when T3 did not answer), `reason`, `limitedUntil`, `limitedUntilLocal`,
-  `limitReason`, `usageLeft`, `running` threads, `picks` and `lastPick`.
+  `limitReason`, `usageLeft`, `usageResetsAt`, `usageResetsAtLocal`,
+  `running` threads, `picks` and `lastPick`.
   `limitReason` names the thread whose limit stop set the mark and where its
-  reset time came from. `usageLeft` stays `null` until t3cm has a usage
-  source. The watcher sets and clears the marks, as
+  reset time came from. `usageLeft` is the share of the member's tightest
+  usage window left, 0-100, and `usageResetsAt` that window's reset, both
+  `null` when the member reports no [usage](config.md#usage). The watcher sets and clears the marks, as
   [Limits](config.md#limits) describes. Each pool also has `warnings`, which
   flags a member that is the only one that can run the pool's model, or in a
   mixed pool the only one of its driver that can run its model, as

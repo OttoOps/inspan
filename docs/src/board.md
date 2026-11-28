@@ -448,9 +448,10 @@ button. This browser remembers which range it shows.
   the configured weight.
 - **Members.** One row per member, largest share first. Each row has the state
   dot, the share and its bar, the state, picks, running threads, and usage
-  left once a usage source reports it. A limited member shows when its limit
+  left with its reset time when the member reports
+  [usage](config.md#usage). A limited member shows when its limit
   resets and why. Below that, the row counts the reasons picks chose the
-  member, which are weight, priority, cheapest, last resort and moved, and the
+  member, which are weight, priority, cheapest, headroom, last resort and moved, and the
   reasons picks passed it over, such as limited, at reserve and disabled.
 - **Picks over time.** 24 bars across the range, each stacked by member, with
   a key.
