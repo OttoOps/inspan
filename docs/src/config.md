@@ -312,7 +312,7 @@ it is [mixed](#mixed-pools).
 | `mixed` | `false` | `true` lets members be instances of any driver, each with its own model and effort. See [Mixed pools](#mixed-pools). |
 | `driver` | required | The driver every member must be, as `orchestrator_capabilities` reports it in `driverKind`. A mixed pool has none. |
 | `model`, `effort` | required, unset | Model and effort for every launch from the pool, so a thread gets the same model whichever account runs it. A mixed pool has none. |
-| `strategy` | `weighted` | `weighted` spreads launches by weight. `priority` fills members in order and moves to the next only when one is out. `cheapest` sends launches to the lowest-cost members that can run, by weight among them. `headroom` needs a usage source, so config load rejects it for now. |
+| `strategy` | `weighted` | `weighted` spreads launches by weight. `priority` fills members in order and moves to the next only when one is out. `cheapest` sends launches to the lowest-cost members that can run, by weight among them. `headroom` sends each launch to the member with the most [usage](#usage) left, by weight among ties, and runs by weight alone while no member reports usage. |
 | `moveOnLimit` | `ask` | What happens when a thread the pool launched stops on a usage limit: `ask` puts a move card on the board, `auto` moves the thread to a ready member without one, and `never` leaves the thread where it is. See [Moving a limited thread](#moving-a-limited-thread). |
 | `members[].instanceId` | required | A T3 provider instance |
 | `members[].weight` | `1` | The member's share of `weighted` launches. With weights 3 and 1, three of every four launches go to the first member. |
@@ -340,9 +340,10 @@ records the choice.
 A pick skips a member that T3 reports as disabled or constrained, a member
 that does not list its model or does not offer its effort, and a member
 marked limited until its reset time, as [Limits](#limits) describes. A member
-with a `reserve` is a last resort. t3cm has no usage source yet, so it cannot
-see how close an account is to its reserve, and the pool picks that member only
-when every member without a reserve is out. A launch that names the instance
+with a `reserve` takes picks while its [usage](#usage) left is above the
+reserve, and is held once it is at or below it. A member with a reserve that
+reports no usage is a last resort: the pool picks it only when every member
+without a reserve is out. A launch that names the instance
 directly ignores the reserve. When every member is out, the pick fails, nothing
 launches, and a board launch leaves an error card that names the pool.
 
@@ -372,10 +373,11 @@ the pool's `warnings` and suggests a reserve on it:
 only claude-b can run claude-opus-5-5, so the pool launches nothing while claude-b is out. Set a reserve on claude-b to keep room for the work only it can run.
 ```
 
-With a usage source, the reserve is a floor that keeps part of the account's
-usage for launches that name it directly. Until t3cm has one, a reserve only
-makes the member a last resort, as the pick rules above say, so in this pool,
-where nothing else can run the model, it changes no pick yet.
+When the member reports [usage](#usage), the reserve is a floor that keeps
+part of the account's usage for launches that name it directly. When it
+reports none, a reserve only makes the member a last resort, as the pick rules
+above say, so in this pool, where nothing else can run the model, it changes
+no pick.
 
 A member can run the model when T3 lists the model for it and offers the
 member's effort. Limits and usage do not count, so the warning does not come
@@ -469,6 +471,42 @@ The workflow skills do that for each launch when their `model worker` or
 `model ticket` slot names a pool, as `"worker": {"pool": "opus"}`; see
 [A pool on a model slot](https://github.com/OttoOps/t3-codemode/blob/main/skills/t3-workflow/slots.md#a-pool-on-a-model-slot).
 Pools are per T3 environment, since instance ids belong to one T3 server.
+
+#### Usage
+
+t3cm reads how much of each Claude account's usage window is left, so a
+reserve works as a floor and `headroom` has something to compare. For every
+pool member whose driver is `claudeAgent`, it finds the instance's Claude home
+the way T3 does: the instance's `homePath` in T3's settings, else
+`CLAUDE_CONFIG_DIR` from T3's environment, else `~/.claude`. t3cm can read
+T3's environment only on Linux, and only while T3 runs, so elsewhere a Claude
+instance without a `homePath` reports no usage, since guessing `~/.claude`
+could read the wrong account. It reads the account's OAuth token from `.credentials.json` there
+and asks `https://api.anthropic.com/api/oauth/usage` what the account has
+used. T3's settings come from `$T3CODE_HOME/userdata/settings.json`,
+`~/.t3` by default.
+
+Usage left is 100 minus the tighter of the 5-hour and 7-day windows, with
+that window's reset time. `wf.pools()` shows it as `usageLeft`, with
+`usageResetsAt` and `usageResetsAtLocal`, and the board shows it on each
+member. A member at 0% left is marked limited until its reset, as
+[Limits](#limits) describes.
+
+Each account is read at most once every 5 minutes, and a reading expires early
+at its window's reset. When the endpoint answers 429, t3cm waits for its
+`Retry-After`, from 5 to 60 minutes. t3cm never refreshes, writes or logs a
+token. When it cannot read a member's usage, because the credentials file is
+missing, the token has expired or was refused, or the endpoint answered with an
+error, that member reports no usage for the next 5 minutes, and the service
+logs a warning that says why. An expired token comes
+back once Claude Code runs on that account again.
+
+Members of other drivers report no usage, and neither does Claude Code on
+macOS, which keeps its token in the Keychain. Those members pick as they did
+before t3cm read usage: a reserve makes them a last resort, and only limit
+stops bench them.
+[ADR 0020](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0020-claude-usage-source.md)
+records why t3cm reads usage this way.
 
 #### Moving a limited thread
 
