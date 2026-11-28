@@ -240,6 +240,37 @@ impl UsageSource for FakeUsage {
 }
 
 #[derive(Default)]
+pub struct FakeUsageApi {
+    replies: Mutex<BTreeMap<String, crate::claude_usage::Reply>>,
+    calls: Mutex<Vec<String>>,
+}
+
+impl FakeUsageApi {
+    pub fn reply(&self, token: &str, status: u16, retry_after_secs: Option<u64>, body: Value) {
+        let r = crate::claude_usage::Reply { status, retry_after_secs, body };
+        self.replies.lock().unwrap().insert(token.into(), r);
+    }
+
+    pub fn windows(&self, token: &str, five_hour: Option<(f64, &str)>, seven_day: Option<(f64, &str)>) {
+        let w = |x: Option<(f64, &str)>| x.map_or(Value::Null, |(u, r)| json!({"utilization": u, "resets_at": r}));
+        self.reply(token, 200, None, json!({"five_hour": w(five_hour), "seven_day": w(seven_day)}));
+    }
+
+    pub fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl crate::claude_usage::UsageApi for FakeUsageApi {
+    fn get<'a>(&'a self, token: &'a str) -> BoxFut<'a, anyhow::Result<crate::claude_usage::Reply>> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push(token.into());
+            self.replies.lock().unwrap().get(token).cloned().ok_or_else(|| anyhow::anyhow!("connection refused (fake)"))
+        })
+    }
+}
+
+#[derive(Default)]
 pub struct FakeTokens {
     runs: Mutex<BTreeMap<String, RunTokens>>,
     reads: Mutex<Vec<String>>,

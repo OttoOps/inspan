@@ -230,6 +230,23 @@ pub fn process_exe(_pid: u32) -> Option<PathBuf> {
     None
 }
 
+#[cfg(target_os = "linux")]
+pub fn process_env(pid: u32, name: &str) -> anyhow::Result<Option<String>> {
+    use anyhow::Context;
+    let path = format!("/proc/{pid}/environ");
+    let raw = std::fs::read(&path).with_context(|| format!("could not read {path}"))?;
+    let prefix = format!("{name}=");
+    Ok(raw
+        .split(|b| *b == 0)
+        .find_map(|kv| kv.strip_prefix(prefix.as_bytes()))
+        .map(|v| String::from_utf8_lossy(v).into_owned()))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn process_env(_pid: u32, _name: &str) -> anyhow::Result<Option<String>> {
+    anyhow::bail!("t3cm cannot read another process's environment on this platform")
+}
+
 #[cfg(unix)]
 pub struct ProcessTree {
     pgid: i32,

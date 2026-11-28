@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::t3::BoxFut;
 
@@ -17,4 +20,71 @@ pub struct Usage {
 /// so t3cm drops it and treats the instance as reporting no usage.
 pub trait UsageSource: Send + Sync {
     fn usage<'a>(&'a self, instances: &'a [String]) -> BoxFut<'a, Result<BTreeMap<String, Usage>>>;
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Instance {
+    pub id: String,
+    pub driver: String,
+    pub config: Value,
+}
+
+/// Reports `None` when it cannot read the instance's usage, after logging why.
+pub trait DriverUsage: Send + Sync {
+    fn usage<'a>(&'a self, instance: &'a Instance) -> BoxFut<'a, Option<Usage>>;
+}
+
+pub struct T3Usage {
+    settings: PathBuf,
+    drivers: BTreeMap<String, Arc<dyn DriverUsage>>,
+}
+
+impl T3Usage {
+    pub fn new(settings: PathBuf) -> T3Usage {
+        T3Usage { settings, drivers: BTreeMap::new() }
+    }
+
+    pub fn with(mut self, driver: &str, source: Arc<dyn DriverUsage>) -> T3Usage {
+        self.drivers.insert(driver.into(), source);
+        self
+    }
+
+    pub fn production() -> T3Usage {
+        let settings = crate::t3_http::t3_home().join("userdata").join("settings.json");
+        T3Usage::new(settings)
+            .with(crate::claude_usage::DRIVER, Arc::new(crate::claude_usage::ClaudeUsage::production()))
+    }
+
+    fn instances(&self) -> Result<Value> {
+        match std::fs::read_to_string(&self.settings) {
+            Ok(raw) => serde_json::from_str::<Value>(&raw)
+                .map(|v| v["providerInstances"].clone())
+                .with_context(|| format!("{} is not JSON", self.settings.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
+            Err(e) => Err(e).with_context(|| format!("could not read {}", self.settings.display())),
+        }
+    }
+}
+
+pub fn resolve(instances: &Value, id: &str) -> Instance {
+    let entry = &instances[id];
+    let driver = entry["driver"].as_str().unwrap_or(id).to_string();
+    Instance { id: id.into(), driver, config: entry["config"].clone() }
+}
+
+impl UsageSource for T3Usage {
+    fn usage<'a>(&'a self, instances: &'a [String]) -> BoxFut<'a, Result<BTreeMap<String, Usage>>> {
+        Box::pin(async move {
+            let known = self.instances()?;
+            let mut out = BTreeMap::new();
+            for id in instances {
+                let instance = resolve(&known, id);
+                let Some(source) = self.drivers.get(&instance.driver) else { continue };
+                if let Some(u) = source.usage(&instance).await {
+                    out.insert(id.clone(), u);
+                }
+            }
+            Ok(out)
+        })
+    }
 }

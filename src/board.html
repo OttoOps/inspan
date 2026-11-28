@@ -7285,7 +7285,7 @@ function initRouting() {
 
 const RP_KEY = "t3board.routing.window";
 const RP_WINDOWS = ["1h", "24h", "7d", "all"];
-const RP_PICK = { weighted: "weight", priority: "priority", cheapest: "cheapest", "last-resort": "last resort", moved: "moved" };
+const RP_PICK = { weighted: "weight", priority: "priority", cheapest: "cheapest", headroom: "headroom", "last-resort": "last resort", moved: "moved" };
 const RP_SKIP = { limited: "limited", reserve: "at reserve", disabled: "disabled", constrained: "constrained", "missing-model": "missing model", "missing-effort": "missing effort", other: "other" };
 const rpanel = { open: false, win: "24h", want: "", seq: 0, data: null };
 
@@ -7402,7 +7402,7 @@ function rpMember(d, m) {
   const facts = [ROUTE_STATUS[m.status] || m.status];
   if (pool) facts.push(m.picks + (m.picks === 1 ? " pick" : " picks"));
   if (typeof m.running === "number") facts.push(m.running + " running");
-  if (typeof m.usageLeft === "number") facts.push(Math.round(m.usageLeft) + "% usage left");
+  if (typeof m.usageLeft === "number") facts.push(Math.round(m.usageLeft) + "% usage left" + (m.usageResetsAtLocal ? ", resets " + clock(m.usageResetsAtLocal) : ""));
   if (!pool) facts.push(...[m.model, m.effort && "effort " + m.effort].filter(Boolean));
   const until = m.limitedUntilLocal
     ? h("span", { class: "rp-until" }, "resets " + clock(m.limitedUntilLocal) + (m.limitReason ? " (" + m.limitReason + ")" : "")) : null;
@@ -11694,7 +11694,7 @@ function confPool(name) {
     }),
     confSelect(sec, [...path, "strategy"], {
       label: "Strategy", preset: "weighted", reset: false,
-      options: [["weighted", "Weighted"], ["priority", "Priority, in member order"], ["cheapest", "Cheapest"]],
+      options: [["weighted", "Weighted"], ["priority", "Priority, in member order"], ["cheapest", "Cheapest"], ["headroom", "Headroom, most usage left"]],
     }),
     confSelect(sec, [...path, "moveOnLimit"], {
       label: "On a usage limit", preset: "ask", reset: false,
@@ -11800,7 +11800,7 @@ function paintPoolStates() {
             m.reason ? word + ": " + m.reason : word,
             m.limitReason,
             typeof m.running === "number" ? m.running + " running" : "",
-            typeof m.usageLeft === "number" ? m.usageLeft + "% left" : "",
+            typeof m.usageLeft === "number" ? m.usageLeft + "% left" + (m.usageResetsAtLocal ? ", resets " + clock(m.usageResetsAtLocal) : "") : "",
           ].filter(Boolean).join(" · ");
         }
       }

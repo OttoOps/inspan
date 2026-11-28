@@ -46,15 +46,18 @@ fn runtime() -> Result<Runtime, T3Error> {
     Ok(Runtime { origin: origin.trim_end_matches('/').to_string(), pid: v["pid"].as_u64().map(|p| p as u32) })
 }
 
+pub fn t3_pid() -> Option<u32> {
+    let pid = runtime().ok()?.pid?;
+    let name = exe_name("t3");
+    process_exe(pid).filter(|real| real.file_name().is_some_and(|n| n.eq_ignore_ascii_case(&name))).map(|_| pid)
+}
+
 pub fn find_t3_binary() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("T3CM_T3_BIN") {
         return Some(PathBuf::from(p));
     }
     let name = exe_name("t3");
-    if let Some(pid) = runtime().ok().and_then(|r| r.pid)
-        && let Some(real) = process_exe(pid)
-        && real.file_name().is_some_and(|n| n.eq_ignore_ascii_case(&name))
-    {
+    if let Some(real) = t3_pid().and_then(process_exe) {
         return Some(real);
     }
     let home = t3_home();

@@ -388,9 +388,6 @@ fn config_load_rejects_bad_pools_by_name() {
     p["members"][0]["reserve"] = json!(-1);
     assert!(bad(p).contains("reserve must be between 0 and 100"));
     let mut p = base();
-    p["strategy"] = json!("headroom");
-    assert!(bad(p).contains("pool opus: strategy headroom needs a usage source"));
-    let mut p = base();
     p["members"] = json!([{"instanceId": "claude-a"}, {"instanceId": "claude-a"}]);
     assert!(bad(p).contains("member claude-a is listed twice"));
     let mut p = base();
@@ -1565,4 +1562,76 @@ async fn move_on_limit_auto_reports_a_fork_it_could_not_resume() {
     let full = result(&h.exec(&format!("async () => (await wf.show('{handle}')).body")).await);
     assert!(full.as_str().unwrap().contains("resuming the fork failed, so send it a message by hand"), "{full}");
     assert!(actions.iter().any(|a| a.ends_with(&format!("so reported it as {}", cards[0].id))), "{actions:?}");
+}
+
+struct Claude {
+    h: H,
+    api: Arc<t3_codemode::fake::FakeUsageApi>,
+}
+
+fn claude_pool() -> Claude {
+    let members = json!([{"instanceId": "claudeAgent", "reserve": 40}, {"instanceId": "claude-b", "weight": 2}]);
+    let h = pooled_on(config("weighted", members, true));
+    h.fake.set_providers(vec![
+        provider("claudeAgent", "claudeAgent", &[OPUS]),
+        provider("claude-b", "claudeAgent", &[OPUS]),
+        provider("codex", "codex", &["gpt-6-astra"]),
+    ]);
+    let root = h.dir.path().join("usage");
+    let second = root.join("claude-b-home");
+    let settings = json!({"providerInstances": {
+        "claude-b": {"driver": "claudeAgent", "config": {"homePath": second}},
+        "codex": {"driver": "codex", "config": {}},
+    }});
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("settings.json"), settings.to_string()).unwrap();
+    for (home, token) in [(root.join(".claude"), "tok-default"), (second, "tok-b")] {
+        std::fs::create_dir_all(&home).unwrap();
+        let creds = json!({"claudeAiOauth": {"accessToken": token, "expiresAt": 4_102_444_800_000_i64}});
+        std::fs::write(home.join(".credentials.json"), creds.to_string()).unwrap();
+    }
+    let api = Arc::new(t3_codemode::fake::FakeUsageApi::default());
+    let claude = t3_codemode::claude_usage::ClaudeUsage::new(api.clone(), h.clock.clone(), root.clone());
+    let source = t3_codemode::usage::T3Usage::new(root.join("settings.json"))
+        .with(t3_codemode::claude_usage::DRIVER, Arc::new(claude));
+    h.app.wf.set_usage_source(Some(Arc::new(source)));
+    Claude { h, api }
+}
+
+#[tokio::test]
+async fn claude_usage_feeds_the_pool_and_its_reserve() {
+    let Claude { h, api } = claude_pool();
+    let week = "2026-11-20T12:00:00Z";
+    api.windows("tok-default", Some((20.0, RESET)), Some((35.0, week)));
+    api.windows("tok-b", None, Some((10.0, week)));
+    let pools = result(&h.exec("async () => wf.pools()").await);
+    let members = &pools[0]["members"];
+    assert_eq!(members[0]["usageLeft"], 65.0, "{members}");
+    assert_eq!(members[0]["usageResetsAt"], week);
+    assert_eq!(members[0]["usageResetsAtLocal"], "2026-11-20 05:00 MST");
+    assert_eq!(members[1]["usageLeft"], 90.0);
+    let picks = launches(&h, 1, 6).await;
+    assert_eq!((tally(&picks, "claudeAgent"), tally(&picks, "claude-b")), (2, 4), "{picks:?}");
+    api.windows("tok-default", Some((60.0, RESET)), None);
+    h.clock.advance_minutes(5);
+    let r = pick(&h).await;
+    assert_eq!(r["instanceId"], "claude-b");
+    assert_eq!(r["skipped"], json!([{"instanceId": "claudeAgent", "reason": "held at its 40% reserve with 40% left"}]));
+    assert_eq!(api.calls().len(), 4, "one read per home per five minutes: {:?}", api.calls());
+}
+
+#[tokio::test]
+async fn an_unreadable_claude_home_reports_no_usage_and_keeps_picking() {
+    let Claude { h, api } = claude_pool();
+    api.windows("tok-b", None, Some((10.0, "2026-11-20T12:00:00Z")));
+    let pools = result(&h.exec("async () => wf.pools()").await);
+    assert_eq!(pools[0]["members"][0]["usageLeft"], Value::Null);
+    assert_eq!(pools[0]["members"][1]["usageLeft"], 90.0);
+    assert_eq!(pick(&h).await["instanceId"], "claude-b");
+}
+
+#[test]
+fn headroom_loads_now_that_usage_has_a_source() {
+    let c = config("headroom", two(1, 1), false);
+    assert_eq!(c.pools["opus"].strategy, "headroom");
 }
