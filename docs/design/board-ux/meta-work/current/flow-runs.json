@@ -1,0 +1,265 @@
+{
+  "runs": [
+    {
+      "id": "run-1",
+      "members": [
+        {
+          "id": "acme/widgets#101",
+          "label": "widgets#101",
+          "number": 101,
+          "repo": "acme/widgets",
+          "status": "running",
+          "title": "Add a sync cursor to the change log",
+          "url": "https://github.com/acme/widgets/issues/101",
+          "why": "A ticket is running"
+        },
+        {
+          "id": "acme/widgets#102",
+          "label": "widgets#102",
+          "number": 102,
+          "repo": "acme/widgets",
+          "status": "running",
+          "title": "Batch outbound sync writes",
+          "url": "https://github.com/acme/widgets/issues/102",
+          "why": "A ticket is running"
+        },
+        {
+          "id": "acme/widgets#103",
+          "label": "widgets#103",
+          "number": 103,
+          "repo": "acme/widgets",
+          "status": "running",
+          "title": "Migrate sync state to the v2 schema",
+          "url": "https://github.com/acme/widgets/issues/103",
+          "why": "A ticket is running"
+        },
+        {
+          "id": "acme/widgets#104",
+          "label": "widgets#104",
+          "number": 104,
+          "on": [
+            "widgets#103"
+          ],
+          "repo": "acme/widgets",
+          "status": "waiting",
+          "title": "Backfill cursors for existing tenants",
+          "url": "https://github.com/acme/widgets/issues/104",
+          "why": "Waits on widgets#103"
+        },
+        {
+          "id": "acme/widgets#105",
+          "label": "widgets#105",
+          "number": 105,
+          "on": [
+            "widgets#103",
+            "widgets#104"
+          ],
+          "repo": "acme/widgets",
+          "status": "waiting",
+          "title": "Drop the v1 sync tables",
+          "url": "https://github.com/acme/widgets/issues/105",
+          "why": "Waits on widgets#103, widgets#104"
+        },
+        {
+          "id": "acme/widgets#106",
+          "label": "widgets#106",
+          "number": 106,
+          "repo": "acme/widgets",
+          "status": "done",
+          "title": "Sync metrics dashboard",
+          "url": "https://github.com/acme/widgets/issues/106",
+          "why": "No open ticket and no longer open in the flow"
+        },
+        {
+          "id": "acme/widgets#107",
+          "label": "widgets#107",
+          "number": 107,
+          "on": [
+            "widgets#103"
+          ],
+          "repo": "acme/widgets",
+          "status": "waiting",
+          "title": "Resume sync after a crash",
+          "url": "https://github.com/acme/widgets/issues/107",
+          "why": "Waits on widgets#103"
+        },
+        {
+          "id": "acme/widgets#108",
+          "label": "widgets#108",
+          "number": 108,
+          "on": [
+            "widgets#105"
+          ],
+          "repo": "acme/widgets",
+          "status": "waiting",
+          "title": "Sync settings page",
+          "url": "https://github.com/acme/widgets/issues/108",
+          "why": "Waits on widgets#105"
+        },
+        {
+          "id": "acme/widgets#109",
+          "label": "widgets#109",
+          "number": 109,
+          "repo": "acme/widgets",
+          "status": "done",
+          "title": "Document the sync protocol",
+          "url": "https://github.com/acme/widgets/issues/109",
+          "why": "No open ticket and no longer open in the flow"
+        },
+        {
+          "id": "acme/widgets#111",
+          "label": "widgets#111",
+          "number": 111,
+          "repo": "acme/widgets",
+          "status": "running",
+          "title": "Detect concurrent edits",
+          "url": "https://github.com/acme/widgets/issues/111",
+          "why": "A ticket is running"
+        },
+        {
+          "id": "acme/widgets#112",
+          "label": "widgets#112",
+          "number": 112,
+          "on": [
+            "widgets#111"
+          ],
+          "repo": "acme/widgets",
+          "status": "waiting",
+          "title": "Last-writer-wins merge policy",
+          "url": "https://github.com/acme/widgets/issues/112",
+          "why": "Waits on widgets#111"
+        },
+        {
+          "id": "acme/widgets#114",
+          "label": "widgets#114",
+          "number": 114,
+          "on": [
+            "widgets#112"
+          ],
+          "repo": "acme/widgets",
+          "status": "waiting",
+          "title": "Show conflicts in the activity log",
+          "url": "https://github.com/acme/widgets/issues/114",
+          "why": "Waits on widgets#112"
+        }
+      ],
+      "nested": [
+        {
+          "id": "acme/widgets#110",
+          "label": "widgets#110",
+          "number": 110,
+          "repo": "acme/widgets",
+          "title": "Conflict resolution",
+          "url": "https://github.com/acme/widgets/issues/110"
+        }
+      ],
+      "progress": {
+        "done": 2,
+        "ready": 0,
+        "running": 4,
+        "skipped": 0,
+        "total": 12,
+        "waiting": 6
+      },
+      "slots": 4,
+      "startedAt": "2026-11-25T13:02:00Z",
+      "state": "active",
+      "target": {
+        "epic": "acme/widgets#100",
+        "kind": "epic"
+      },
+      "updatedAt": "2026-11-25T13:02:00Z"
+    },
+    {
+      "id": "run-2",
+      "members": [
+        {
+          "id": "acme/ledger#50",
+          "label": "ledger#50",
+          "number": 50,
+          "repo": "acme/ledger",
+          "status": "done",
+          "title": "Billing: invoice line items table",
+          "url": "https://github.com/acme/ledger/issues/50",
+          "why": "No open ticket and no longer open in the flow"
+        },
+        {
+          "id": "acme/ledger#51",
+          "label": "ledger#51",
+          "number": 51,
+          "repo": "acme/ledger",
+          "status": "running",
+          "title": "Billing: proration rules",
+          "url": "https://github.com/acme/ledger/issues/51",
+          "why": "A ticket is running"
+        },
+        {
+          "id": "acme/ledger#52",
+          "label": "ledger#52",
+          "number": 52,
+          "repo": "acme/ledger",
+          "status": "running",
+          "title": "Billing: tax lookup service",
+          "url": "https://github.com/acme/ledger/issues/52",
+          "why": "A ticket is running"
+        },
+        {
+          "id": "acme/ledger#53",
+          "label": "ledger#53",
+          "number": 53,
+          "on": [
+            "ledger#51",
+            "ledger#52"
+          ],
+          "repo": "acme/ledger",
+          "status": "waiting",
+          "title": "Billing: invoice PDF renderer",
+          "url": "https://github.com/acme/ledger/issues/53",
+          "why": "Waits on ledger#51, ledger#52"
+        },
+        {
+          "id": "acme/ledger#54",
+          "label": "ledger#54",
+          "number": 54,
+          "on": [
+            "ledger#53"
+          ],
+          "repo": "acme/ledger",
+          "status": "waiting",
+          "title": "Billing: dunning emails",
+          "url": "https://github.com/acme/ledger/issues/54",
+          "why": "Waits on ledger#53"
+        },
+        {
+          "id": "acme/ledger#58",
+          "label": "ledger#58",
+          "number": 58,
+          "on": [
+            "widgets#103"
+          ],
+          "repo": "acme/ledger",
+          "status": "waiting",
+          "title": "Billing: sync invoices to the widgets tenant",
+          "url": "https://github.com/acme/ledger/issues/58",
+          "why": "Waits on widgets#103 (some outside this run)"
+        }
+      ],
+      "progress": {
+        "done": 1,
+        "ready": 0,
+        "running": 2,
+        "skipped": 0,
+        "total": 6,
+        "waiting": 3
+      },
+      "slots": 2,
+      "startedAt": "2026-11-25T13:40:00Z",
+      "state": "active",
+      "target": {
+        "kind": "lane",
+        "lane": "billing"
+      },
+      "updatedAt": "2026-11-25T13:40:00Z"
+    }
+  ]
+}

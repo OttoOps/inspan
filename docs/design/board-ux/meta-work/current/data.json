@@ -1,0 +1,115 @@
+{
+ "openTickets": 13,
+ "maxTicketsTotal": 14,
+ "ticketsOpenInTree": 13,
+ "ticketsDone": 4,
+ "settled": 6,
+ "workers": 16,
+ "ticketsByRepo": {
+  "atlas": 2,
+  "gizmo": 2,
+  "ledger": 3,
+  "widgets": 6
+ },
+ "prs": 15,
+ "prsByVerdict": {
+  "checksPending": 2,
+  "draft": 2,
+  "failing": 1,
+  "merged": 5,
+  "ready": 3,
+  "review": 2
+ },
+ "cards": 4,
+ "cardsByKind": {
+  "blocker": 1,
+  "flow": 1,
+  "gate": 2
+ },
+ "newIssues": 16,
+ "feedRows": 33,
+ "graphNodes": 50,
+ "graphNodesOpen": 46,
+ "graphEdges": 38,
+ "edgesByKind": {
+  "blockedBy": 20,
+  "parent": 18
+ },
+ "tracks": {
+  "epic:offline": 4,
+  "epic:sync": 11,
+  "independent:acme/atlas: Independent": 4,
+  "independent:acme/ledger: Independent": 2,
+  "independent:acme/widgets: Independent": 3,
+  "label:billing": 8,
+  "label:ci": 2,
+  "label:ledger-v2": 2,
+  "label:offline": 3,
+  "label:sync": 5,
+  "milestone:v2.3": 2
+ },
+ "trackCount": 11,
+ "queue": [
+  "ledger#45",
+  "widgets#141",
+  "atlas#11",
+  "widgets#142",
+  "gizmo#30",
+  "gizmo#31",
+  "widgets#152",
+  "ledger#70",
+  "widgets#153",
+  "widgets#150",
+  "ledger#73",
+  "widgets#155",
+  "ledger#74"
+ ],
+ "blocked": 11,
+ "free": 1,
+ "runs": [
+  {
+   "id": "run-1",
+   "target": {
+    "epic": "acme/widgets#100",
+    "kind": "epic"
+   },
+   "state": "active",
+   "slots": 4,
+   "progress": {
+    "done": 2,
+    "ready": 0,
+    "running": 4,
+    "skipped": 0,
+    "total": 12,
+    "waiting": 6
+   }
+  },
+  {
+   "id": "run-2",
+   "target": {
+    "kind": "lane",
+    "lane": "billing"
+   },
+   "state": "active",
+   "slots": 2,
+   "progress": {
+    "done": 1,
+    "ready": 0,
+    "running": 2,
+    "skipped": 0,
+    "total": 6,
+    "waiting": 3
+   }
+  }
+ ],
+ "epicWatchers": [
+  "widgets#100"
+ ],
+ "directBlockers": {
+  "acme/widgets#103": 5,
+  "acme/gizmo#22": 2,
+  "acme/ledger#50": 2,
+  "acme/ledger#53": 2,
+  "acme/gizmo#21": 1
+ }
+}
