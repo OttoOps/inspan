@@ -4,9 +4,9 @@ import { test } from "node:test";
 
 import { hostAppend, pickSession, privacyFindings } from "../lib/capture.mjs";
 import { changedInputs, fingerprints } from "../lib/inputs.mjs";
-import { FakeServers, loadFixtures } from "../lib/mcp-server.mjs";
+import { FakeServers, loadFixtures, t3cmTools } from "../lib/mcp-server.mjs";
 import { grade, measure, parseStream } from "../lib/metrics.mjs";
-import { markdown, staticCost, summarize } from "../lib/report.mjs";
+import { compare, leaderboard, markdown, staticCost, summarize } from "../lib/report.mjs";
 import { prepare, render } from "../lib/sandbox.mjs";
 import { claudeArgs, substitute } from "../lib/session.mjs";
 import { World } from "../lib/world.mjs";
@@ -201,6 +201,35 @@ test("summaries carry static cost and per-category rows", () => {
   assert.equal(s.byCategory.multi.toolCalls, 4);
   assert.equal(s.static.total, staticCost(variant).total);
   assert.match(markdown(s), /\| multi \| 2\/2 \|/);
+});
+
+test("compare reads misroutes per run and shows errored sessions", () => {
+  const rec = { task: "a", category: "multi", variant: "baseline", toolCalls: 3, modelCalls: 4, wallMs: 2000, outputChars: 10, t3OutputChars: 10, loadedDefinitionChars: 5, contextTokensPeak: 100, costUsd: 0.2, success: true, misroutes: { directChain: 1 }, misrouteTotal: 1, denied: 0, sequence: ["x"], error: null };
+  const base = summarize([rec, rec, rec], { variant });
+  const cand = summarize([rec, rec, rec, rec, { ...rec, error: "boom" }], { variant: { ...variant, name: "cand" } });
+  const text = compare(base, cand);
+  assert.doesNotMatch(text, /more misroutes/);
+  assert.match(text, /3\/3 -> 4\/4 \(\+1 errored\)/);
+  assert.match(text, /more errors/);
+  assert.match(text, /1\.00 -> 1\.00 \(total 3 -> 4\)/);
+  const fewer = summarize([rec, { ...rec, misroutes: {}, misrouteTotal: 0 }], { variant });
+  assert.match(compare(fewer, base), /more misroutes/);
+  assert.equal(leaderboard([base, cand]).split("\n").filter((l) => l.startsWith("| baseline") || l.startsWith("| cand")).length, 2);
+});
+
+test("a variant can load t3cm's tools up front and resolve projects by name", async () => {
+  const tools = t3cmTools({ ...variant, alwaysLoad: ["execute"] });
+  assert.equal(tools.find((t) => t.name === "execute")._meta["anthropic/alwaysLoad"], true);
+  assert.equal(tools.find((t) => t.name === "search")._meta, undefined);
+  const world = new World({ cwd: "/home/user/src/acme/acme-web" });
+  const s = new FakeServers({ world, variant: { ...variant, projectByName: true }, fixtures });
+  const out = await execute(s, `async () => (await t3.thread_launch({ project: "ledger-api", title: "x", message: "go" })).projectId`);
+  assert.equal(JSON.parse(out.text).result, world.project("ledger-api").id);
+  const miss = await execute(s, `async () => t3.thread_launch({ project: "nope", title: "x" })`);
+  assert.equal(miss.isError, true);
+  assert.match(miss.text, /no project titled or at "nope"/);
+  const plain = await execute(servers(), `async () => (await t3.thread_launch({ project: "ledger-api", title: "x" })).projectId`);
+  assert.equal(JSON.parse(plain.text).result, world.project("acme-web").id);
 });
 
 test("captured fixtures hold no private paths or addresses", () => {

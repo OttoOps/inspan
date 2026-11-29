@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 
 import { capture } from "./lib/capture.mjs";
 import { loadFixtures } from "./lib/mcp-server.mjs";
-import { compare, markdown, staticCost, summarize } from "./lib/report.mjs";
+import { compare, leaderboard, markdown, staticCost, summarize } from "./lib/report.mjs";
 import { changedInputs, fingerprints } from "./lib/inputs.mjs";
 import { runOne, substitute } from "./lib/session.mjs";
 import { World } from "./lib/world.mjs";
@@ -30,6 +30,7 @@ const USAGE = `Usage: node run.mjs <command> [options]
              A rerun into the same --out skips the (task, run) pairs it already has.
   summarize  <out dir>               Rewrite summary.md and summary.json from results.jsonl.
   compare    <base dir> <cand dir>   Print the per-category and per-task deltas.
+  leaderboard <dir>...               Print one row per results folder, for a hill climb's table.
   static     [--variant <file>]      Print a variant's static cost.
   check      Validate tasks, variant and fixtures without calling a model.
   capture    Refresh fixtures/ and variants/baseline.json from a live T3 Code session.
@@ -183,6 +184,9 @@ async function main() {
   if (command === "compare") {
     const [a, b] = positionals.map((d) => readJson(path.join(path.resolve(d), "summary.json")));
     return console.log(compare(a, b));
+  }
+  if (command === "leaderboard") {
+    return console.log(leaderboard(positionals.map((d) => readJson(path.join(path.resolve(d), "summary.json")))));
   }
   if (command === "static") {
     return console.log(JSON.stringify(staticCost(loadVariant(path.resolve(values.variant ?? path.join(HERE, "variants/baseline.json")))), null, 1));
