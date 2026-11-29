@@ -191,6 +191,18 @@ put the 21k-character project list into context, as in #385. The schwab
 quote went through `search` and `execute` every time. The transcripts stay
 out of git.
 
+## The climb
+
+#385's hill climb ran from candidate A, one change at a time, with each
+variant's file in `variants/` and its results in `results/<name>/`.
+`node run.mjs leaderboard results/*` prints the whole table. The winner is
+`variants/W.json`: candidate C's text (the steer in the instructions and both
+descriptions, and the common T3 calls with their shapes in the `execute`
+description), `execute` loaded up front, and a line saying to load `search`
+through ToolSearch before its first call. It took every multi-call task in one
+`execute` call, 1.0 calls against the baseline's 3.7, with all 39 sessions
+passing.
+
 ## Refreshing the fixtures
 
 The fixtures are a snapshot of recent T3 Code sessions and the running
