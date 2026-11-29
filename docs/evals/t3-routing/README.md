@@ -201,7 +201,8 @@ descriptions, and the common T3 calls with their shapes in the `execute`
 description), `execute` loaded up front, and a line saying to load `search`
 through ToolSearch before its first call. It took every multi-call task in one
 `execute` call, 1.0 calls against the baseline's 3.7, with all 39 sessions
-passing.
+passing. t3cm ships that text, and `shipped_text_is_the_routing_eval_winner`
+in `tests/all/upstream_catalog.rs` fails if the two drift apart.
 
 ## Refreshing the fixtures
 

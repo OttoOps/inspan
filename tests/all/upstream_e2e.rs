@@ -189,8 +189,10 @@ async fn upstreams_end_to_end_over_http() {
     let init = s.rpc(init, None).await;
     assert_eq!(
         init["result"]["instructions"],
-        "T3 Code and these MCP servers, reached through `search` then `execute`: \
+        "T3 Code's tools (threads, projects, PRs, issues, schedules) and these MCP servers, reached through `search` then `execute`: \
          `fake` (Fake MCP server for t3cm tests.), `web` (Example web API). \
+         When a task takes more than one T3 call, chain them in one `execute` and return only what you need, \
+         instead of separate `mcp__t3-code__*` calls; background waits, delegate_task and previews stay direct. \
          Prefer these over the web or a browser for the same data."
     );
 

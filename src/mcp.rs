@@ -7,7 +7,7 @@ use crate::wf_slots::Reported;
 
 pub const SUPPORTED_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
-pub const SEARCH_DESCRIPTION: &str = r#"Search the API before you call `execute`: T3 Code tools, the tools of any configured MCP servers, and the built-ins. Write a JavaScript async arrow function; it runs in a sandbox whose only globals are `catalog` and `console`, and its return value comes back as JSON.
+pub const SEARCH_DESCRIPTION: &str = r#"Search the API before you call `execute`: T3 Code tools (threads, projects, launch, send, PRs, issues, schedules), the tools of any configured MCP servers, and the built-ins. Write a JavaScript async arrow function; it runs in a sandbox whose only globals are `catalog` and `console`, and its return value comes back as JSON.
 
 `catalog` is an array of { name, kind, server, description, signature, inputSchema }. `signature` is a TypeScript declaration with the input and result types. kind "t3": T3 Code tools, called in execute as t3.<name>(input). kind "mcp": a configured MCP server's tool, named "<server>.<tool>" and called as <server>.<tool>(input). kind "wf": the thread-workflow layer (wf.*). kind "mem": persistent memory (mem.*, vars). `server` is the namespace: "t3", the MCP server's name, "wf" or "mem".
 
@@ -17,7 +17,16 @@ async () => catalog.find(t => t.name === "t3_thread_send").signature
 async () => catalog.filter(t => t.kind === "mcp").map(t => t.name)
 async () => catalog.filter(t => t.server === "wf").map(t => t.signature).join("\n\n")"#;
 
-pub const EXECUTE_DESCRIPTION: &str = r#"Run JavaScript against T3 Code and any configured MCP servers. Use `search` first to find tool names and their TypeScript signatures; do not guess.
+pub const EXECUTE_DESCRIPTION: &str = r#"Run JavaScript against T3 Code (threads, projects, launch, send, PRs, issues, schedules) and any configured MCP servers. Two or more T3 calls go in one `execute`, not separate `mcp__t3-code__*` calls; return only what the answer needs.
+
+These T3 calls need no `search`:
+- t3.project_list() -> { projects: [{ id, title, workspaceRoot }] }
+- t3.thread_list({ projectId?, allProjects?, statuses?, limit? }) -> { threads: [{ threadId, projectId, title, status, link }] }
+- t3.thread_read({ threadId, limit? }) -> { thread, items: [{ type, text }] }, newest first
+- t3.thread_launch({ projectId, title, message }) -> { threadId, link }
+- t3.thread_send({ threadId, message }) -> { threadId, link, status }
+- t3.thread_update({ threadId, action: "rename", title })
+For anything else, load `mcp__t3cm__search` with ToolSearch, then search for tool names and signatures; do not guess.
 
 Write an async arrow function that returns a JSON-serializable value. TypeScript annotations are stripped. The ONLY globals are:
 - t3: every T3 Code tool by exact name, e.g. await t3.t3_thread_list({ allProjects: true }); also without the t3_ prefix, and t3.call(name, input).
@@ -38,7 +47,16 @@ async () => {
   return vars.idle.length;
 }"#;
 
-pub const DEFAULT_INSTRUCTIONS: &str = "T3 Code and the configured MCP servers in two tools: `search` the API catalog with code, then `execute` code against it.";
+macro_rules! chain_t3 {
+    () => {
+        "When a task takes more than one T3 call, chain them in one `execute` and return only what you need, instead of separate `mcp__t3-code__*` calls; background waits, delegate_task and previews stay direct."
+    };
+}
+
+pub const DEFAULT_INSTRUCTIONS: &str = concat!(
+    "T3 Code's tools (threads, projects, PRs, issues, schedules) and the configured MCP servers in two tools: `search` the API catalog with code, then `execute` code against it. ",
+    chain_t3!()
+);
 
 pub const MAX_INSTRUCTIONS_CHARS: usize = 2000;
 
@@ -61,7 +79,11 @@ fn server_list(servers: &[Described], described: usize, ticks: bool) -> String {
 
 fn render_instructions(servers: &[Described], described: usize) -> String {
     format!(
-        "T3 Code and these MCP servers, reached through `search` then `execute`: {}. Prefer these over the web or a browser for the same data.",
+        concat!(
+            "T3 Code's tools (threads, projects, PRs, issues, schedules) and these MCP servers, reached through `search` then `execute`: {}. ",
+            chain_t3!(),
+            " Prefer these over the web or a browser for the same data."
+        ),
         server_list(servers, described, true)
     )
 }
@@ -124,7 +146,8 @@ pub fn tools_with(servers: &[Described]) -> Value {
                 "required": ["code"],
                 "additionalProperties": false
             },
-            "annotations": {"title": "Run code against T3 Code and MCP servers", "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": true}
+            "annotations": {"title": "Run code against T3 Code and MCP servers", "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": true},
+            "_meta": {"anthropic/alwaysLoad": true}
         }
     ])
 }
