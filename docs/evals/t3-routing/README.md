@@ -42,6 +42,11 @@ checkout, because the fake t3cm reads its `execute` prelude from
 in `--config-dir`, which defaults to `CLAUDE_CONFIG_DIR` and then to
 `~/.claude`.
 
+`compare` reads misroutes per session that did not error, so folders with
+different run counts compare fairly, and it shows and flags errored sessions.
+`leaderboard <dir>...` prints one row per results folder, the table a hill
+climb records.
+
 `node docs/evals/t3-routing/run.mjs check` validates the tasks, the variant
 and the fixtures without a model call, and
 `node --test docs/evals/t3-routing/test/harness.test.mjs` tests the fake
@@ -169,6 +174,8 @@ edits variant files and leaves the runner alone:
 | `hiddenTools` | Optional. T3 tool names passed to `--disallowedTools`, which removes them from the session as a `permissions.deny` would (F2). |
 | `settings` | Optional. Settings JSON passed to `--settings`, such as a `PreToolUse` hook that refuses direct T3 calls (F3). |
 | `hostAppend` | Optional. Replaces T3's system prompt text, to try a change to T3 Code's guidance without a T3 Code build (F1). It does not count toward static cost. |
+| `alwaysLoad` | Optional. t3cm tool names, such as `["execute"]`, listed with `_meta["anthropic/alwaysLoad"]`, so Claude Code loads them up front instead of deferring them behind ToolSearch. |
+| `projectByName` | Optional. When true, a `t3.*` call in `execute` may pass `project`, a project title or workspace path, in place of `projectId`, and the fake t3cm resolves it (candidate D). |
 
 `variants/baseline.json` is t3cm 0.17.0's production text with the
 production upstreams configured.

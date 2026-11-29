@@ -24,6 +24,8 @@ const sanitize = (name) => {
   return out;
 };
 
+const eager = (variant, name) => ((variant.alwaysLoad ?? []).includes(name) ? { _meta: { "anthropic/alwaysLoad": true } } : {});
+
 export const t3cmTools = (variant) => [
   {
     name: "search",
@@ -38,6 +40,7 @@ export const t3cmTools = (variant) => [
       additionalProperties: false,
     },
     annotations: { title: "Search the Code Mode API", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    ...eager(variant, "search"),
   },
   {
     name: "execute",
@@ -55,6 +58,7 @@ export const t3cmTools = (variant) => [
       additionalProperties: false,
     },
     annotations: { title: "Run code against T3 Code and MCP servers", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    ...eager(variant, "execute"),
   },
 ];
 
@@ -98,7 +102,7 @@ export class FakeServers {
       if (ns === "t3") {
         const resolved = this.t3Names.includes(name) ? name : this.t3Names.includes(`t3_${name}`) ? `t3_${name}` : null;
         if (!resolved) throw new Error(`unknown T3 tool ${JSON.stringify(name)}; use the search tool to find the right name`);
-        return this.world.call(resolved, input);
+        return this.world.call(resolved, this.variant.projectByName ? this.byName(input) : input);
       }
       const up = this.upstreams.find(([n]) => n === ns);
       if (!up) throw new Error(`unknown namespace ${JSON.stringify(ns)}; namespaces are t3, ${NAMESPACES.join(", ")}`);
@@ -122,6 +126,15 @@ export class FakeServers {
     }
     if (space === "wf") throw new Error(`wf.${op.slice(3)}: this thread has no T3 workflow link`);
     throw new Error(`unknown host operation ${op}`);
+  }
+
+  byName(input) {
+    if (typeof input.project !== "string" || input.projectId) return input;
+    const want = input.project.trim();
+    const p = this.world.projects.find((x) => x.title === want || x.workspaceRoot === want) ?? this.world.projects.find((x) => x.title.toLowerCase() === want.toLowerCase());
+    if (!p) throw new Error(`no project titled or at ${JSON.stringify(want)}; t3.project_list() lists them`);
+    const { project, ...rest } = input;
+    return { ...rest, projectId: p.id };
   }
 
   async callT3cm(name, args) {
