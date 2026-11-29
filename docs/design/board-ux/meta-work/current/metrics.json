@@ -1,0 +1,1019 @@
+{
+ "initiativeOfTicket": {
+  "gizmo#21": "epic acme/gizmo#20",
+  "gizmo#22": "epic acme/gizmo#20",
+  "ledger#40": "track ledger-v2",
+  "widgets#100": "run-1 epic acme/widgets#100",
+  "widgets#103": "run-1 epic acme/widgets#100",
+  "widgets#111": "run-1 epic acme/widgets#100",
+  "atlas#7": "track v2.3",
+  "atlas#9": "ad hoc",
+  "widgets#140": "ad hoc",
+  "widgets#102": "run-1 epic acme/widgets#100",
+  "widgets#101": "run-1 epic acme/widgets#100",
+  "ledger#51": "run-2 lane billing",
+  "ledger#52": "run-2 lane billing"
+ },
+ "initiativeCount": 6,
+ "bottleneck": {
+  "issue": "acme/widgets#103",
+  "directUnlocks": [
+   "acme/ledger#58",
+   "acme/widgets#104",
+   "acme/widgets#105",
+   "acme/widgets#107",
+   "acme/widgets#151"
+  ],
+  "transitive": [
+   "acme/ledger#58",
+   "acme/widgets#104",
+   "acme/widgets#105",
+   "acme/widgets#107",
+   "acme/widgets#108",
+   "acme/widgets#151"
+  ]
+ },
+ "graph": {
+  "nodes": 50,
+  "lanes": [
+   "component:billing",
+   "epic:offline",
+   "epic:sync",
+   "independent:acme/atlas: Independent",
+   "independent:acme/ledger: Independent",
+   "independent:acme/widgets: Independent",
+   "label:billing",
+   "label:ci",
+   "label:ledger-v2",
+   "label:offline",
+   "label:sync",
+   "milestone:v2.3"
+  ],
+  "withUnlocks": 13
+ },
+ "runs": [
+  {
+   "id": "run-1",
+   "target": {
+    "epic": "acme/widgets#100",
+    "kind": "epic"
+   },
+   "slots": 4,
+   "progress": {
+    "done": 2,
+    "ready": 0,
+    "running": 4,
+    "skipped": 0,
+    "total": 12,
+    "waiting": 6
+   }
+  },
+  {
+   "id": "run-2",
+   "target": {
+    "kind": "lane",
+    "lane": "billing"
+   },
+   "slots": 2,
+   "progress": {
+    "done": 1,
+    "ready": 0,
+    "running": 2,
+    "skipped": 0,
+    "total": 6,
+    "waiting": 3
+   }
+  }
+ ],
+ "stateKeys": [
+  "asks",
+  "cards",
+  "contexts",
+  "counts",
+  "dismissedIssues",
+  "feed",
+  "flow",
+  "flowMaxTickets",
+  "flowTriage",
+  "maxTicketsTotal",
+  "newIssues",
+  "openTickets",
+  "rev",
+  "routing",
+  "service",
+  "settled",
+  "tree"
+ ],
+ "ticketKeys": [
+  "closedHow",
+  "done",
+  "gate",
+  "humanTitle",
+  "issue",
+  "issueTitle",
+  "joined",
+  "label",
+  "last",
+  "lastUp",
+  "link",
+  "parentIssue",
+  "part",
+  "paused",
+  "pausedAt",
+  "pr",
+  "progress",
+  "project",
+  "repo",
+  "status",
+  "step",
+  "t3Status",
+  "thread",
+  "ticket",
+  "title",
+  "upAt",
+  "workers"
+ ],
+ "views": {
+  "dispatch-dispatch-1440-light": {
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "pageScroll": false,
+   "sideways": false,
+   "tickets": {
+    "rows": 13,
+    "inView": 4,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "widgets#111",
+     "atlas#7",
+     "widgets#102",
+     "widgets#101",
+     "ledger#51",
+     "ledger#52",
+     "gizmo#21",
+     "widgets#100",
+     "widgets#140",
+     "gizmo#22"
+    ],
+    "groupDividersShown": 4,
+    "parentChipsShown": 0,
+    "parentChipsInDom": 6,
+    "workerChipsShown": 11,
+    "routeTracksShown": 1,
+    "initiativeSwitches": 10,
+    "repoSwitches": 9,
+    "piecesPerInitiative": {
+     "run-1 epic acme/widgets#100": 4,
+     "ad hoc": 2,
+     "track ledger-v2": 1,
+     "track v2.3": 1,
+     "run-2 lane billing": 1,
+     "epic acme/gizmo#20": 2
+    },
+    "epicRunPositions": [
+     0,
+     3,
+     5,
+     6,
+     10
+    ],
+    "watcherPosition": 10
+   },
+   "cards": {
+    "rows": 4,
+    "inView": 2
+   },
+   "prs": {
+    "rows": 10,
+    "inView": 4,
+    "order": [
+     "PR #44",
+     "PR #203",
+     "PR #61",
+     "PR #211",
+     "PR #62",
+     "PR #202",
+     "PR #201",
+     "PR #240",
+     "PR #12",
+     "PR #31"
+    ],
+    "initiativeSwitches": 8,
+    "piecesPerInitiative": {
+     "track ledger-v2": 1,
+     "run-1 epic acme/widgets#100": 3,
+     "run-2 lane billing": 2,
+     "ad hoc": 1,
+     "track v2.3": 1,
+     "epic acme/gizmo#20": 1
+    },
+    "parentSubtitles": [
+     "#40",
+     "#103",
+     "#51",
+     "#111",
+     "#52",
+     "#102",
+     "#101",
+     "#140",
+     "#7",
+     "#21"
+    ]
+   }
+  },
+  "dispatch-dispatch-1280-light": {
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "pageScroll": false,
+   "sideways": false,
+   "tickets": {
+    "rows": 13,
+    "inView": 3,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "widgets#111",
+     "atlas#7",
+     "widgets#102",
+     "widgets#101",
+     "ledger#51",
+     "ledger#52",
+     "gizmo#21",
+     "widgets#100",
+     "widgets#140",
+     "gizmo#22"
+    ],
+    "groupDividersShown": 4,
+    "parentChipsShown": 0,
+    "parentChipsInDom": 6,
+    "workerChipsShown": 11,
+    "routeTracksShown": 1,
+    "initiativeSwitches": 10,
+    "repoSwitches": 9,
+    "piecesPerInitiative": {
+     "run-1 epic acme/widgets#100": 4,
+     "ad hoc": 2,
+     "track ledger-v2": 1,
+     "track v2.3": 1,
+     "run-2 lane billing": 1,
+     "epic acme/gizmo#20": 2
+    },
+    "epicRunPositions": [
+     0,
+     3,
+     5,
+     6,
+     10
+    ],
+    "watcherPosition": 10
+   },
+   "cards": {
+    "rows": 4,
+    "inView": 2
+   },
+   "prs": {
+    "rows": 10,
+    "inView": 3,
+    "order": [
+     "PR #44",
+     "PR #203",
+     "PR #61",
+     "PR #211",
+     "PR #62",
+     "PR #202",
+     "PR #201",
+     "PR #240",
+     "PR #12",
+     "PR #31"
+    ],
+    "initiativeSwitches": 8,
+    "piecesPerInitiative": {
+     "track ledger-v2": 1,
+     "run-1 epic acme/widgets#100": 3,
+     "run-2 lane billing": 2,
+     "ad hoc": 1,
+     "track v2.3": 1,
+     "epic acme/gizmo#20": 1
+    },
+    "parentSubtitles": [
+     "#40",
+     "#103",
+     "#51",
+     "#111",
+     "#52",
+     "#102",
+     "#101",
+     "#140",
+     "#7",
+     "#21"
+    ]
+   }
+  },
+  "dispatch-dispatch-390-light": {
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "pageScroll": false,
+   "sideways": false,
+   "tickets": {
+    "rows": 13,
+    "inView": 0,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "widgets#111",
+     "atlas#7",
+     "widgets#102",
+     "widgets#101",
+     "ledger#51",
+     "ledger#52",
+     "gizmo#21",
+     "widgets#100",
+     "widgets#140",
+     "gizmo#22"
+    ],
+    "groupDividersShown": 4,
+    "parentChipsShown": 0,
+    "parentChipsInDom": 6,
+    "workerChipsShown": 11,
+    "routeTracksShown": 1,
+    "initiativeSwitches": 10,
+    "repoSwitches": 9,
+    "piecesPerInitiative": {
+     "run-1 epic acme/widgets#100": 4,
+     "ad hoc": 2,
+     "track ledger-v2": 1,
+     "track v2.3": 1,
+     "run-2 lane billing": 1,
+     "epic acme/gizmo#20": 2
+    },
+    "epicRunPositions": [
+     0,
+     3,
+     5,
+     6,
+     10
+    ],
+    "watcherPosition": 10
+   },
+   "cards": {
+    "rows": 4,
+    "inView": 2
+   },
+   "prs": {
+    "rows": 10,
+    "inView": 0,
+    "order": [
+     "PR #44",
+     "PR #203",
+     "PR #61",
+     "PR #211",
+     "PR #62",
+     "PR #202",
+     "PR #201",
+     "PR #240",
+     "PR #12",
+     "PR #31"
+    ],
+    "initiativeSwitches": 8,
+    "piecesPerInitiative": {
+     "track ledger-v2": 1,
+     "run-1 epic acme/widgets#100": 3,
+     "run-2 lane billing": 2,
+     "ad hoc": 1,
+     "track v2.3": 1,
+     "epic acme/gizmo#20": 1
+    },
+    "parentSubtitles": [
+     "#40",
+     "#103",
+     "#51",
+     "#111",
+     "#52",
+     "#102",
+     "#101",
+     "#140",
+     "#7",
+     "#21"
+    ]
+   }
+  },
+  "dispatch-issues-1440-light": {
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "pageScroll": false,
+   "sideways": false,
+   "newIssues": {
+    "rows": 16,
+    "inView": 11,
+    "repoSwitches": 9,
+    "repos": [
+     "atlas",
+     "gizmo",
+     "ledger",
+     "widgets"
+    ]
+   }
+  },
+  "dispatch-issues-1280-light": {
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "pageScroll": false,
+   "sideways": false,
+   "newIssues": {
+    "rows": 16,
+    "inView": 9,
+    "repoSwitches": 9,
+    "repos": [
+     "atlas",
+     "gizmo",
+     "ledger",
+     "widgets"
+    ]
+   }
+  },
+  "dispatch-issues-390-light": {
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "pageScroll": false,
+   "sideways": false,
+   "newIssues": {
+    "rows": 16,
+    "inView": 4,
+    "repoSwitches": 9,
+    "repos": [
+     "atlas",
+     "gizmo",
+     "ledger",
+     "widgets"
+    ]
+   }
+  },
+  "dispatch-queue-1440-light": {
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "pageScroll": false,
+   "sideways": false,
+   "runs": {
+    "rows": 2,
+    "inView": 2,
+    "text": [
+     "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+     "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+    ]
+   },
+   "graph": {
+    "nodes": 50,
+    "nodesInViewAtLoad": 0,
+    "lanes": 9,
+    "paneTop": 1294,
+    "canvas": [
+     1406,
+     1896
+    ],
+    "canvasScreens": 2.11
+   },
+   "queue": {
+    "ready": 13,
+    "blocked": 11
+   }
+  },
+  "dispatch-queue-1280-light": {
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "pageScroll": false,
+   "sideways": false,
+   "runs": {
+    "rows": 2,
+    "inView": 2,
+    "text": [
+     "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+     "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+    ]
+   },
+   "graph": {
+    "nodes": 50,
+    "nodesInViewAtLoad": 0,
+    "lanes": 9,
+    "paneTop": 1294,
+    "canvas": [
+     1246,
+     1896
+    ],
+    "canvasScreens": 2.37
+   },
+   "queue": {
+    "ready": 13,
+    "blocked": 11
+   }
+  },
+  "dispatch-queue-390-light": {
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "pageScroll": false,
+   "sideways": false,
+   "runs": {
+    "rows": 2,
+    "inView": 2,
+    "text": [
+     "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+     "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+    ]
+   },
+   "graph": {
+    "nodes": 50,
+    "nodesInViewAtLoad": 0,
+    "lanes": 9,
+    "paneTop": 2788,
+    "canvas": [
+     1018,
+     1896
+    ],
+    "canvasScreens": 2.25
+   },
+   "queue": {
+    "ready": 13,
+    "blocked": 11
+   }
+  },
+  "workspace-dispatch-1440-light": {
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "pageScroll": false,
+   "sideways": false,
+   "tickets": {
+    "rows": 13,
+    "inView": 5,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "widgets#111",
+     "atlas#7",
+     "widgets#102",
+     "widgets#101",
+     "ledger#51",
+     "ledger#52",
+     "gizmo#21",
+     "widgets#100",
+     "widgets#140",
+     "gizmo#22"
+    ],
+    "groupDividersShown": 0,
+    "parentChipsShown": 0,
+    "parentChipsInDom": 6,
+    "workerChipsShown": 0,
+    "routeTracksShown": 0,
+    "initiativeSwitches": 10,
+    "repoSwitches": 9,
+    "piecesPerInitiative": {
+     "run-1 epic acme/widgets#100": 4,
+     "ad hoc": 2,
+     "track ledger-v2": 1,
+     "track v2.3": 1,
+     "run-2 lane billing": 1,
+     "epic acme/gizmo#20": 2
+    },
+    "epicRunPositions": [
+     0,
+     3,
+     5,
+     6,
+     10
+    ],
+    "watcherPosition": 10
+   },
+   "cards": {
+    "rows": 4,
+    "inView": 4
+   },
+   "prs": {
+    "rows": 10,
+    "inView": 6,
+    "order": [
+     "PR #44",
+     "PR #203",
+     "PR #61",
+     "PR #211",
+     "PR #62",
+     "PR #202",
+     "PR #201",
+     "PR #240",
+     "PR #12",
+     "PR #31"
+    ],
+    "initiativeSwitches": 8,
+    "piecesPerInitiative": {
+     "track ledger-v2": 1,
+     "run-1 epic acme/widgets#100": 3,
+     "run-2 lane billing": 2,
+     "ad hoc": 1,
+     "track v2.3": 1,
+     "epic acme/gizmo#20": 1
+    },
+    "parentSubtitles": [
+     "#40",
+     "#103",
+     "#51",
+     "#111",
+     "#52",
+     "#102",
+     "#101",
+     "#140",
+     "#7",
+     "#21"
+    ]
+   }
+  },
+  "workspace-dispatch-1280-light": {
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "pageScroll": false,
+   "sideways": false,
+   "tickets": {
+    "rows": 13,
+    "inView": 4,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "widgets#111",
+     "atlas#7",
+     "widgets#102",
+     "widgets#101",
+     "ledger#51",
+     "ledger#52",
+     "gizmo#21",
+     "widgets#100",
+     "widgets#140",
+     "gizmo#22"
+    ],
+    "groupDividersShown": 0,
+    "parentChipsShown": 0,
+    "parentChipsInDom": 6,
+    "workerChipsShown": 0,
+    "routeTracksShown": 0,
+    "initiativeSwitches": 10,
+    "repoSwitches": 9,
+    "piecesPerInitiative": {
+     "run-1 epic acme/widgets#100": 4,
+     "ad hoc": 2,
+     "track ledger-v2": 1,
+     "track v2.3": 1,
+     "run-2 lane billing": 1,
+     "epic acme/gizmo#20": 2
+    },
+    "epicRunPositions": [
+     0,
+     3,
+     5,
+     6,
+     10
+    ],
+    "watcherPosition": 10
+   },
+   "cards": {
+    "rows": 4,
+    "inView": 4
+   },
+   "prs": {
+    "rows": 10,
+    "inView": 5,
+    "order": [
+     "PR #44",
+     "PR #203",
+     "PR #61",
+     "PR #211",
+     "PR #62",
+     "PR #202",
+     "PR #201",
+     "PR #240",
+     "PR #12",
+     "PR #31"
+    ],
+    "initiativeSwitches": 8,
+    "piecesPerInitiative": {
+     "track ledger-v2": 1,
+     "run-1 epic acme/widgets#100": 3,
+     "run-2 lane billing": 2,
+     "ad hoc": 1,
+     "track v2.3": 1,
+     "epic acme/gizmo#20": 1
+    },
+    "parentSubtitles": [
+     "#40",
+     "#103",
+     "#51",
+     "#111",
+     "#52",
+     "#102",
+     "#101",
+     "#140",
+     "#7",
+     "#21"
+    ]
+   }
+  },
+  "workspace-dispatch-390-light": {
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "pageScroll": false,
+   "sideways": false,
+   "tickets": {
+    "rows": 13,
+    "inView": 0,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "widgets#111",
+     "atlas#7",
+     "widgets#102",
+     "widgets#101",
+     "ledger#51",
+     "ledger#52",
+     "gizmo#21",
+     "widgets#100",
+     "widgets#140",
+     "gizmo#22"
+    ],
+    "groupDividersShown": 0,
+    "parentChipsShown": 0,
+    "parentChipsInDom": 6,
+    "workerChipsShown": 0,
+    "routeTracksShown": 0,
+    "initiativeSwitches": 10,
+    "repoSwitches": 9,
+    "piecesPerInitiative": {
+     "run-1 epic acme/widgets#100": 4,
+     "ad hoc": 2,
+     "track ledger-v2": 1,
+     "track v2.3": 1,
+     "run-2 lane billing": 1,
+     "epic acme/gizmo#20": 2
+    },
+    "epicRunPositions": [
+     0,
+     3,
+     5,
+     6,
+     10
+    ],
+    "watcherPosition": 10
+   },
+   "cards": {
+    "rows": 4,
+    "inView": 3
+   },
+   "prs": {
+    "rows": 10,
+    "inView": 0,
+    "order": [
+     "PR #44",
+     "PR #203",
+     "PR #61",
+     "PR #211",
+     "PR #62",
+     "PR #202",
+     "PR #201",
+     "PR #240",
+     "PR #12",
+     "PR #31"
+    ],
+    "initiativeSwitches": 8,
+    "piecesPerInitiative": {
+     "track ledger-v2": 1,
+     "run-1 epic acme/widgets#100": 3,
+     "run-2 lane billing": 2,
+     "ad hoc": 1,
+     "track v2.3": 1,
+     "epic acme/gizmo#20": 1
+    },
+    "parentSubtitles": [
+     "#40",
+     "#103",
+     "#51",
+     "#111",
+     "#52",
+     "#102",
+     "#101",
+     "#140",
+     "#7",
+     "#21"
+    ]
+   }
+  },
+  "workspace-issues-1440-light": {
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "pageScroll": false,
+   "sideways": false,
+   "newIssues": {
+    "rows": 16,
+    "inView": 11,
+    "repoSwitches": 9,
+    "repos": [
+     "atlas",
+     "gizmo",
+     "ledger",
+     "widgets"
+    ]
+   }
+  },
+  "workspace-issues-1280-light": {
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "pageScroll": false,
+   "sideways": false,
+   "newIssues": {
+    "rows": 16,
+    "inView": 10,
+    "repoSwitches": 9,
+    "repos": [
+     "atlas",
+     "gizmo",
+     "ledger",
+     "widgets"
+    ]
+   }
+  },
+  "workspace-issues-390-light": {
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "pageScroll": false,
+   "sideways": false,
+   "newIssues": {
+    "rows": 16,
+    "inView": 5,
+    "repoSwitches": 9,
+    "repos": [
+     "atlas",
+     "gizmo",
+     "ledger",
+     "widgets"
+    ]
+   }
+  },
+  "workspace-queue-1440-light": {
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "pageScroll": false,
+   "sideways": false,
+   "runs": {
+    "rows": 2,
+    "inView": 2,
+    "text": [
+     "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+     "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+    ]
+   },
+   "graph": {
+    "nodes": 50,
+    "nodesInViewAtLoad": 0,
+    "lanes": 9,
+    "paneTop": 1299,
+    "canvas": [
+     1158,
+     1896
+    ],
+    "canvasScreens": 2.11
+   },
+   "queue": {
+    "ready": 13,
+    "blocked": 11
+   }
+  },
+  "workspace-queue-1280-light": {
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "pageScroll": false,
+   "sideways": false,
+   "runs": {
+    "rows": 2,
+    "inView": 2,
+    "text": [
+     "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+     "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+    ]
+   },
+   "graph": {
+    "nodes": 50,
+    "nodesInViewAtLoad": 0,
+    "lanes": 9,
+    "paneTop": 1347,
+    "canvas": [
+     1018,
+     1896
+    ],
+    "canvasScreens": 2.37
+   },
+   "queue": {
+    "ready": 13,
+    "blocked": 11
+   }
+  },
+  "workspace-queue-390-light": {
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "pageScroll": false,
+   "sideways": false,
+   "runs": {
+    "rows": 2,
+    "inView": 2,
+    "text": [
+     "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+     "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+    ]
+   },
+   "graph": {
+    "nodes": 50,
+    "nodesInViewAtLoad": 0,
+    "lanes": 9,
+    "paneTop": 2795,
+    "canvas": [
+     1018,
+     1896
+    ],
+    "canvasScreens": 2.25
+   },
+   "queue": {
+    "ready": 13,
+    "blocked": 11
+   }
+  }
+ },
+ "probes": {
+  "ticket-drawer-widgets-103": [
+   {
+    "step": "click the widgets#103 row",
+    "open": true,
+    "title": "Migrate sync state to the v2 schema",
+    "sections": [
+     "Needs you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2",
+     "Latest noteretrying the migration test (2 of 2) failed again10:30",
+     "Workers1idlePR#203 failingPause",
+     "DependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxya"
+    ],
+    "mentionsRun": false
+   }
+  ],
+  "queue-runs-and-graph": [
+   {
+    "step": "open Queue & Graph",
+    "runs": [
+     "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+     "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+    ],
+    "runsTop": 115,
+    "graphTop": 1294,
+    "node103": [
+     235,
+     2158
+    ]
+   },
+   {
+    "step": "click the widgets#103 graph node",
+    "classes": [
+     "gnode",
+     "dim",
+     "down",
+     "optout",
+     "hot"
+    ],
+    "dimmed": 42,
+    "hot": [
+     "acme/widgets#103"
+    ],
+    "upstream": [],
+    "downstream": [
+     "acme/ledger#58",
+     "acme/widgets#104",
+     "acme/widgets#107",
+     "acme/widgets#151",
+     "acme/widgets#105",
+     "acme/widgets#108"
+    ]
+   }
+  ],
+  "run-1-members": [
+   {
+    "step": "Show issues on run-1",
+    "members": 12,
+    "rows": [
+     "runningwidgets#101 Add a sync cursor to the change logA ticket is running",
+     "runningwidgets#102 Batch outbound sync writesA ticket is running",
+     "runningwidgets#103 Migrate sync state to the v2 schemaA ticket is running",
+     "waitingwidgets#104 Backfill cursors for existing tenantsWaits on widgets#103",
+     "waitingwidgets#105 Drop the v1 sync tablesWaits on widgets#103, widgets#104",
+     "donewidgets#106 Sync metrics dashboardNo open ticket and no longer open in the flow",
+     "waitingwidgets#107 Resume sync after a crashWaits on widgets#103",
+     "waitingwidgets#108 Sync settings pageWaits on widgets#105",
+     "donewidgets#109 Document the sync protocolNo open ticket and no longer open in the flow",
+     "runningwidgets#111 Detect concurrent editsA ticket is running",
+     "waitingwidgets#112 Last-writer-wins merge policyWaits on widgets#111",
+     "waitingwidgets#114 Show conflicts in the activity logWaits on widgets#112"
+    ]
+   }
+  ],
+  "workspace-overview": [
+   {
+    "step": "workspace overview",
+    "nav": [
+     "Overview13",
+     "Needs you4",
+     "PRs10",
+     "New issues16",
+     "Graph13",
+     "Activity4"
+    ],
+    "groupsInDom": 4,
+    "groupsShown": 0
+   }
+  ]
+ }
+}

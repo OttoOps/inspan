@@ -1,0 +1,2841 @@
+{
+  "blocked": [
+    {
+      "blockers": [
+        {
+          "label": "ledger#51",
+          "number": 51,
+          "repo": "acme/ledger",
+          "title": "Billing: proration rules",
+          "url": "https://github.com/acme/ledger/issues/51"
+        },
+        {
+          "label": "ledger#52",
+          "number": 52,
+          "repo": "acme/ledger",
+          "title": "Billing: tax lookup service",
+          "url": "https://github.com/acme/ledger/issues/52"
+        }
+      ],
+      "createdAt": "2026-11-05T16:00:00Z",
+      "external": false,
+      "label": "ledger#53",
+      "milestone": null,
+      "moreBlockers": false,
+      "number": 53,
+      "parent": null,
+      "priority": null,
+      "repo": "acme/ledger",
+      "title": "Billing: invoice PDF renderer",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/ledger/issues/53"
+    },
+    {
+      "blockers": [
+        {
+          "label": "ledger#53",
+          "number": 53,
+          "repo": "acme/ledger",
+          "title": "Billing: invoice PDF renderer",
+          "url": "https://github.com/acme/ledger/issues/53"
+        }
+      ],
+      "createdAt": "2026-11-06T09:00:00Z",
+      "external": false,
+      "label": "ledger#54",
+      "milestone": null,
+      "moreBlockers": false,
+      "number": 54,
+      "parent": null,
+      "priority": null,
+      "repo": "acme/ledger",
+      "title": "Billing: dunning emails",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/ledger/issues/54"
+    },
+    {
+      "blockers": [
+        {
+          "label": "widgets#103",
+          "number": 103,
+          "repo": "acme/widgets",
+          "title": "Migrate sync state to the v2 schema",
+          "url": "https://github.com/acme/widgets/issues/103"
+        }
+      ],
+      "createdAt": "2026-11-07T10:00:00Z",
+      "external": false,
+      "label": "ledger#58",
+      "milestone": null,
+      "moreBlockers": false,
+      "number": 58,
+      "parent": null,
+      "priority": null,
+      "repo": "acme/ledger",
+      "title": "Billing: sync invoices to the widgets tenant",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/ledger/issues/58"
+    },
+    {
+      "blockers": [
+        {
+          "label": "widgets#103",
+          "number": 103,
+          "repo": "acme/widgets",
+          "title": "Migrate sync state to the v2 schema",
+          "url": "https://github.com/acme/widgets/issues/103"
+        }
+      ],
+      "createdAt": "2026-11-08T15:00:00Z",
+      "external": false,
+      "label": "widgets#104",
+      "milestone": null,
+      "moreBlockers": false,
+      "number": 104,
+      "parent": {
+        "label": "widgets#100",
+        "number": 100,
+        "repo": "acme/widgets",
+        "title": "Sync engine v2",
+        "url": "https://github.com/acme/widgets/issues/100"
+      },
+      "priority": null,
+      "repo": "acme/widgets",
+      "title": "Backfill cursors for existing tenants",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/widgets/issues/104"
+    },
+    {
+      "blockers": [
+        {
+          "label": "widgets#103",
+          "number": 103,
+          "repo": "acme/widgets",
+          "title": "Migrate sync state to the v2 schema",
+          "url": "https://github.com/acme/widgets/issues/103"
+        },
+        {
+          "label": "widgets#104",
+          "number": 104,
+          "repo": "acme/widgets",
+          "title": "Backfill cursors for existing tenants",
+          "url": "https://github.com/acme/widgets/issues/104"
+        }
+      ],
+      "createdAt": "2026-11-09T16:00:00Z",
+      "external": false,
+      "label": "widgets#105",
+      "milestone": null,
+      "moreBlockers": false,
+      "number": 105,
+      "parent": {
+        "label": "widgets#100",
+        "number": 100,
+        "repo": "acme/widgets",
+        "title": "Sync engine v2",
+        "url": "https://github.com/acme/widgets/issues/100"
+      },
+      "priority": null,
+      "repo": "acme/widgets",
+      "title": "Drop the v1 sync tables",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/widgets/issues/105"
+    },
+    {
+      "blockers": [
+        {
+          "label": "widgets#103",
+          "number": 103,
+          "repo": "acme/widgets",
+          "title": "Migrate sync state to the v2 schema",
+          "url": "https://github.com/acme/widgets/issues/103"
+        }
+      ],
+      "createdAt": "2026-11-10T09:00:00Z",
+      "external": false,
+      "label": "widgets#107",
+      "milestone": null,
+      "moreBlockers": false,
+      "number": 107,
+      "parent": {
+        "label": "widgets#100",
+        "number": 100,
+        "repo": "acme/widgets",
+        "title": "Sync engine v2",
+        "url": "https://github.com/acme/widgets/issues/100"
+      },
+      "priority": null,
+      "repo": "acme/widgets",
+      "title": "Resume sync after a crash",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/widgets/issues/107"
+    },
+    {
+      "blockers": [
+        {
+          "label": "widgets#105",
+          "number": 105,
+          "repo": "acme/widgets",
+          "title": "Drop the v1 sync tables",
+          "url": "https://github.com/acme/widgets/issues/105"
+        }
+      ],
+      "createdAt": "2026-11-11T10:00:00Z",
+      "external": false,
+      "label": "widgets#108",
+      "milestone": null,
+      "moreBlockers": false,
+      "number": 108,
+      "parent": {
+        "label": "widgets#100",
+        "number": 100,
+        "repo": "acme/widgets",
+        "title": "Sync engine v2",
+        "url": "https://github.com/acme/widgets/issues/100"
+      },
+      "priority": null,
+      "repo": "acme/widgets",
+      "title": "Sync settings page",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/widgets/issues/108"
+    },
+    {
+      "blockers": [
+        {
+          "label": "widgets#111",
+          "number": 111,
+          "repo": "acme/widgets",
+          "title": "Detect concurrent edits",
+          "url": "https://github.com/acme/widgets/issues/111"
+        }
+      ],
+      "createdAt": "2026-11-14T13:00:00Z",
+      "external": false,
+      "label": "widgets#112",
+      "milestone": null,
+      "moreBlockers": false,
+      "number": 112,
+      "parent": {
+        "label": "widgets#110",
+        "number": 110,
+        "repo": "acme/widgets",
+        "title": "Conflict resolution",
+        "url": "https://github.com/acme/widgets/issues/110"
+      },
+      "priority": null,
+      "repo": "acme/widgets",
+      "title": "Last-writer-wins merge policy",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/widgets/issues/112"
+    },
+    {
+      "blockers": [
+        {
+          "label": "widgets#112",
+          "number": 112,
+          "repo": "acme/widgets",
+          "title": "Last-writer-wins merge policy",
+          "url": "https://github.com/acme/widgets/issues/112"
+        }
+      ],
+      "createdAt": "2026-11-15T14:00:00Z",
+      "external": false,
+      "label": "widgets#114",
+      "milestone": null,
+      "moreBlockers": false,
+      "number": 114,
+      "parent": {
+        "label": "widgets#110",
+        "number": 110,
+        "repo": "acme/widgets",
+        "title": "Conflict resolution",
+        "url": "https://github.com/acme/widgets/issues/110"
+      },
+      "priority": null,
+      "repo": "acme/widgets",
+      "title": "Show conflicts in the activity log",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/widgets/issues/114"
+    },
+    {
+      "blockers": [
+        {
+          "label": "ledger#53",
+          "number": 53,
+          "repo": "acme/ledger",
+          "title": "Billing: invoice PDF renderer",
+          "url": "https://github.com/acme/ledger/issues/53"
+        }
+      ],
+      "createdAt": "2026-11-25T17:02:00Z",
+      "external": false,
+      "label": "ledger#71",
+      "milestone": null,
+      "moreBlockers": false,
+      "number": 71,
+      "parent": null,
+      "priority": null,
+      "repo": "acme/ledger",
+      "title": "Tax lookup needs a cache",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/ledger/issues/71"
+    },
+    {
+      "blockers": [
+        {
+          "label": "widgets#103",
+          "number": 103,
+          "repo": "acme/widgets",
+          "title": "Migrate sync state to the v2 schema",
+          "url": "https://github.com/acme/widgets/issues/103"
+        }
+      ],
+      "createdAt": "2026-11-25T17:21:00Z",
+      "external": false,
+      "label": "widgets#151",
+      "milestone": null,
+      "moreBlockers": false,
+      "number": 151,
+      "parent": null,
+      "priority": null,
+      "repo": "acme/widgets",
+      "title": "Add a dry-run flag to the sync migration",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/widgets/issues/151"
+    }
+  ],
+  "enabled": true,
+  "free": 1,
+  "graph": {
+    "edges": [
+      {
+        "from": "acme/gizmo#21",
+        "kind": "parent",
+        "source": "github",
+        "to": "acme/gizmo#20"
+      },
+      {
+        "from": "acme/gizmo#22",
+        "kind": "parent",
+        "source": "github",
+        "to": "acme/gizmo#20"
+      },
+      {
+        "from": "acme/gizmo#23",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/gizmo#22"
+      },
+      {
+        "from": "acme/gizmo#23",
+        "kind": "parent",
+        "source": "github",
+        "to": "acme/gizmo#20"
+      },
+      {
+        "from": "acme/gizmo#24",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/gizmo#21"
+      },
+      {
+        "from": "acme/gizmo#24",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/gizmo#22"
+      },
+      {
+        "from": "acme/gizmo#24",
+        "kind": "parent",
+        "source": "github",
+        "to": "acme/gizmo#20"
+      },
+      {
+        "from": "acme/ledger#51",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/ledger#50"
+      },
+      {
+        "from": "acme/ledger#52",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/ledger#50"
+      },
+      {
+        "from": "acme/ledger#53",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/ledger#51"
+      },
+      {
+        "from": "acme/ledger#53",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/ledger#52"
+      },
+      {
+        "from": "acme/ledger#54",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/ledger#53"
+      },
+      {
+        "from": "acme/ledger#58",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/widgets#103"
+      },
+      {
+        "from": "acme/ledger#71",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/ledger#53"
+      },
+      {
+        "from": "acme/widgets#101",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/widgets#109"
+      },
+      {
+        "from": "acme/widgets#101",
+        "kind": "parent",
+        "source": "github",
+        "to": "acme/widgets#100"
+      },
+      {
+        "from": "acme/widgets#102",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/widgets#106"
+      },
+      {
+        "from": "acme/widgets#102",
+        "kind": "parent",
+        "source": "github",
+        "to": "acme/widgets#100"
+      },
+      {
+        "from": "acme/widgets#103",
+        "kind": "parent",
+        "source": "github",
+        "to": "acme/widgets#100"
+      },
+      {
+        "from": "acme/widgets#104",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/widgets#103"
+      },
+      {
+        "from": "acme/widgets#104",
+        "kind": "parent",
+        "source": "github",
+        "to": "acme/widgets#100"
+      },
+      {
+        "from": "acme/widgets#105",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/widgets#103"
+      },
+      {
+        "from": "acme/widgets#105",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/widgets#104"
+      },
+      {
+        "from": "acme/widgets#105",
+        "kind": "parent",
+        "source": "github",
+        "to": "acme/widgets#100"
+      },
+      {
+        "from": "acme/widgets#106",
+        "kind": "parent",
+        "source": "github",
+        "to": "acme/widgets#100"
+      },
+      {
+        "from": "acme/widgets#107",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/widgets#103"
+      },
+      {
+        "from": "acme/widgets#107",
+        "kind": "parent",
+        "source": "github",
+        "to": "acme/widgets#100"
+      },
+      {
+        "from": "acme/widgets#108",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/widgets#105"
+      },
+      {
+        "from": "acme/widgets#108",
+        "kind": "parent",
+        "source": "github",
+        "to": "acme/widgets#100"
+      },
+      {
+        "from": "acme/widgets#109",
+        "kind": "parent",
+        "source": "github",
+        "to": "acme/widgets#100"
+      },
+      {
+        "from": "acme/widgets#110",
+        "kind": "parent",
+        "source": "github",
+        "to": "acme/widgets#100"
+      },
+      {
+        "from": "acme/widgets#111",
+        "kind": "parent",
+        "source": "github",
+        "to": "acme/widgets#110"
+      },
+      {
+        "from": "acme/widgets#112",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/widgets#111"
+      },
+      {
+        "from": "acme/widgets#112",
+        "kind": "parent",
+        "source": "github",
+        "to": "acme/widgets#110"
+      },
+      {
+        "from": "acme/widgets#113",
+        "kind": "parent",
+        "source": "github",
+        "to": "acme/widgets#110"
+      },
+      {
+        "from": "acme/widgets#114",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/widgets#112"
+      },
+      {
+        "from": "acme/widgets#114",
+        "kind": "parent",
+        "source": "github",
+        "to": "acme/widgets#110"
+      },
+      {
+        "from": "acme/widgets#151",
+        "kind": "blockedBy",
+        "source": "github",
+        "to": "acme/widgets#103"
+      }
+    ],
+    "nodes": [
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/atlas#7",
+        "label": "atlas#7",
+        "labels": [
+          "bug"
+        ],
+        "milestone": {
+          "dueOn": "2026-12-05T00:00:00Z",
+          "title": "v2.3"
+        },
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 7,
+        "optIn": {
+          "inFlow": false,
+          "locked": "A ticket is running for this issue",
+          "on": false
+        },
+        "parent": null,
+        "priority": null,
+        "ready": false,
+        "repo": "acme/atlas",
+        "state": "open",
+        "subIssues": [],
+        "ticket": {
+          "link": "https://t3/launch:17",
+          "status": "idle",
+          "thread": "launch:17"
+        },
+        "title": "Map tiles 404 behind the proxy",
+        "track": "v2.3",
+        "trackBy": "milestone",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/atlas/issues/7",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/atlas#9",
+        "label": "atlas#9",
+        "labels": [],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 9,
+        "optIn": {
+          "inFlow": false,
+          "locked": "A ticket is running for this issue",
+          "on": false
+        },
+        "parent": null,
+        "priority": null,
+        "ready": false,
+        "repo": "acme/atlas",
+        "state": "open",
+        "subIssues": [],
+        "ticket": {
+          "link": "https://t3/launch:18",
+          "status": "idle",
+          "thread": "launch:18"
+        },
+        "title": "Choose a default basemap for new projects",
+        "track": "acme/atlas: Independent",
+        "trackBy": "independent",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/atlas/issues/9",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": "queue",
+        "id": "acme/atlas#11",
+        "label": "atlas#11",
+        "labels": [
+          "flow"
+        ],
+        "milestone": {
+          "dueOn": "2026-12-05T00:00:00Z",
+          "title": "v2.3"
+        },
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 11,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": null,
+        "priority": null,
+        "ready": true,
+        "repo": "acme/atlas",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Upgrade the tile cache library",
+        "track": "v2.3",
+        "trackBy": "milestone",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/atlas/issues/11",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/atlas#20",
+        "label": "atlas#20",
+        "labels": [
+          "priority: high"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 20,
+        "optIn": {
+          "inFlow": false,
+          "on": false
+        },
+        "parent": null,
+        "priority": "high",
+        "ready": false,
+        "repo": "acme/atlas",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Proxy strips the tile auth header",
+        "track": "acme/atlas: Independent",
+        "trackBy": "independent",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/atlas/issues/20",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/atlas#21",
+        "label": "atlas#21",
+        "labels": [],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 21,
+        "optIn": {
+          "inFlow": false,
+          "on": false
+        },
+        "parent": null,
+        "priority": null,
+        "ready": false,
+        "repo": "acme/atlas",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Retry tiles with jittered backoff",
+        "track": "acme/atlas: Independent",
+        "trackBy": "independent",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/atlas/issues/21",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/atlas#22",
+        "label": "atlas#22",
+        "labels": [],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 22,
+        "optIn": {
+          "inFlow": false,
+          "on": false
+        },
+        "parent": null,
+        "priority": null,
+        "ready": false,
+        "repo": "acme/atlas",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Basemap picker needs a preview",
+        "track": "acme/atlas: Independent",
+        "trackBy": "independent",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/atlas/issues/22",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/gizmo#20",
+        "label": "gizmo#20",
+        "labels": [
+          "track: offline"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 20,
+        "optIn": {
+          "inFlow": false,
+          "on": false
+        },
+        "parent": null,
+        "priority": null,
+        "ready": false,
+        "repo": "acme/gizmo",
+        "state": "open",
+        "subIssues": [
+          "acme/gizmo#21",
+          "acme/gizmo#22",
+          "acme/gizmo#23",
+          "acme/gizmo#24"
+        ],
+        "ticket": null,
+        "title": "Offline mode",
+        "track": "offline",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/gizmo/issues/20",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/gizmo#21",
+        "label": "gizmo#21",
+        "labels": [],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 21,
+        "optIn": {
+          "inFlow": false,
+          "locked": "A ticket is running for this issue",
+          "on": false
+        },
+        "parent": "acme/gizmo#20",
+        "priority": null,
+        "ready": false,
+        "repo": "acme/gizmo",
+        "state": "open",
+        "subIssues": [],
+        "ticket": {
+          "link": "https://t3/launch:7",
+          "status": "idle",
+          "thread": "launch:7"
+        },
+        "title": "Cache API responses on the device",
+        "track": "offline",
+        "trackBy": "epic",
+        "tracked": true,
+        "unlocks": [
+          "acme/gizmo#24"
+        ],
+        "url": "https://github.com/acme/gizmo/issues/21",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/gizmo#22",
+        "label": "gizmo#22",
+        "labels": [],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 22,
+        "optIn": {
+          "inFlow": false,
+          "locked": "A ticket is running for this issue",
+          "on": false
+        },
+        "parent": "acme/gizmo#20",
+        "priority": null,
+        "ready": false,
+        "repo": "acme/gizmo",
+        "state": "open",
+        "subIssues": [],
+        "ticket": {
+          "link": "https://t3/launch:8",
+          "status": "paused",
+          "thread": "launch:8"
+        },
+        "title": "Queue writes while offline",
+        "track": "offline",
+        "trackBy": "epic",
+        "tracked": true,
+        "unlocks": [
+          "acme/gizmo#23",
+          "acme/gizmo#24"
+        ],
+        "url": "https://github.com/acme/gizmo/issues/22",
+        "warnings": []
+      },
+      {
+        "blockedBy": [
+          "acme/gizmo#22"
+        ],
+        "external": false,
+        "flowList": null,
+        "id": "acme/gizmo#23",
+        "label": "gizmo#23",
+        "labels": [],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 23,
+        "optIn": {
+          "inFlow": false,
+          "on": false
+        },
+        "parent": "acme/gizmo#20",
+        "priority": null,
+        "ready": false,
+        "repo": "acme/gizmo",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Conflict banner when back online",
+        "track": "offline",
+        "trackBy": "epic",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/gizmo/issues/23",
+        "warnings": []
+      },
+      {
+        "blockedBy": [
+          "acme/gizmo#21",
+          "acme/gizmo#22"
+        ],
+        "external": false,
+        "flowList": null,
+        "id": "acme/gizmo#24",
+        "label": "gizmo#24",
+        "labels": [],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 24,
+        "optIn": {
+          "inFlow": false,
+          "on": false
+        },
+        "parent": "acme/gizmo#20",
+        "priority": null,
+        "ready": false,
+        "repo": "acme/gizmo",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Offline end-to-end tests",
+        "track": "offline",
+        "trackBy": "epic",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/gizmo/issues/24",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": "queue",
+        "id": "acme/gizmo#30",
+        "label": "gizmo#30",
+        "labels": [
+          "track: offline",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 30,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": null,
+        "priority": null,
+        "ready": true,
+        "repo": "acme/gizmo",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Cache eviction ignores the size cap",
+        "track": "offline",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/gizmo/issues/30",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": "queue",
+        "id": "acme/gizmo#31",
+        "label": "gizmo#31",
+        "labels": [
+          "track: offline",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 31,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": null,
+        "priority": null,
+        "ready": true,
+        "repo": "acme/gizmo",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Write queue loses order on restart",
+        "track": "offline",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/gizmo/issues/31",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/ledger#40",
+        "label": "ledger#40",
+        "labels": [
+          "track: ledger-v2"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 40,
+        "optIn": {
+          "inFlow": false,
+          "locked": "A ticket is running for this issue",
+          "on": false
+        },
+        "parent": null,
+        "priority": null,
+        "ready": false,
+        "repo": "acme/ledger",
+        "state": "open",
+        "subIssues": [],
+        "ticket": {
+          "link": "https://t3/launch:9",
+          "status": "idle",
+          "thread": "launch:9"
+        },
+        "title": "Move invoices to the new ledger table",
+        "track": "ledger-v2",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/ledger/issues/40",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": "queue",
+        "id": "acme/ledger#45",
+        "label": "ledger#45",
+        "labels": [
+          "bug",
+          "priority: high",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 45,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": null,
+        "priority": "high",
+        "ready": true,
+        "repo": "acme/ledger",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Rounding error on multi-currency totals",
+        "track": "acme/ledger: Independent",
+        "trackBy": "independent",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/ledger/issues/45",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/ledger#50",
+        "label": "ledger#50",
+        "labels": [],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 50,
+        "optIn": {
+          "inFlow": false,
+          "locked": "Closed issues stay out of the flow",
+          "on": false
+        },
+        "parent": null,
+        "priority": null,
+        "ready": false,
+        "repo": "acme/ledger",
+        "state": "closed",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Billing: invoice line items table",
+        "track": "billing",
+        "trackBy": "component",
+        "tracked": false,
+        "unlocks": [
+          "acme/ledger#51",
+          "acme/ledger#52"
+        ],
+        "url": "https://github.com/acme/ledger/issues/50",
+        "warnings": []
+      },
+      {
+        "blockedBy": [
+          "acme/ledger#50"
+        ],
+        "external": false,
+        "flowList": null,
+        "id": "acme/ledger#51",
+        "label": "ledger#51",
+        "labels": [
+          "track: billing",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 51,
+        "optIn": {
+          "inFlow": true,
+          "locked": "A ticket is running for this issue",
+          "on": true
+        },
+        "parent": null,
+        "priority": null,
+        "ready": false,
+        "repo": "acme/ledger",
+        "state": "open",
+        "subIssues": [],
+        "ticket": {
+          "link": "https://t3/launch:22",
+          "status": "idle",
+          "thread": "launch:22"
+        },
+        "title": "Billing: proration rules",
+        "track": "billing",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [
+          "acme/ledger#53"
+        ],
+        "url": "https://github.com/acme/ledger/issues/51",
+        "warnings": []
+      },
+      {
+        "blockedBy": [
+          "acme/ledger#50"
+        ],
+        "external": false,
+        "flowList": null,
+        "id": "acme/ledger#52",
+        "label": "ledger#52",
+        "labels": [
+          "track: billing",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 52,
+        "optIn": {
+          "inFlow": true,
+          "locked": "A ticket is running for this issue",
+          "on": true
+        },
+        "parent": null,
+        "priority": null,
+        "ready": false,
+        "repo": "acme/ledger",
+        "state": "open",
+        "subIssues": [],
+        "ticket": {
+          "link": "https://t3/launch:23",
+          "status": "idle",
+          "thread": "launch:23"
+        },
+        "title": "Billing: tax lookup service",
+        "track": "billing",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [
+          "acme/ledger#53"
+        ],
+        "url": "https://github.com/acme/ledger/issues/52",
+        "warnings": []
+      },
+      {
+        "blockedBy": [
+          "acme/ledger#51",
+          "acme/ledger#52"
+        ],
+        "external": false,
+        "flowList": "blocked",
+        "id": "acme/ledger#53",
+        "label": "ledger#53",
+        "labels": [
+          "track: billing",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 53,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": null,
+        "priority": null,
+        "ready": false,
+        "repo": "acme/ledger",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Billing: invoice PDF renderer",
+        "track": "billing",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [
+          "acme/ledger#54",
+          "acme/ledger#71"
+        ],
+        "url": "https://github.com/acme/ledger/issues/53",
+        "warnings": []
+      },
+      {
+        "blockedBy": [
+          "acme/ledger#53"
+        ],
+        "external": false,
+        "flowList": "blocked",
+        "id": "acme/ledger#54",
+        "label": "ledger#54",
+        "labels": [
+          "track: billing",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 54,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": null,
+        "priority": null,
+        "ready": false,
+        "repo": "acme/ledger",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Billing: dunning emails",
+        "track": "billing",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/ledger/issues/54",
+        "warnings": []
+      },
+      {
+        "blockedBy": [
+          "acme/widgets#103"
+        ],
+        "external": false,
+        "flowList": "blocked",
+        "id": "acme/ledger#58",
+        "label": "ledger#58",
+        "labels": [
+          "track: billing",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 58,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": null,
+        "priority": null,
+        "ready": false,
+        "repo": "acme/ledger",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Billing: sync invoices to the widgets tenant",
+        "track": "billing",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/ledger/issues/58",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": "queue",
+        "id": "acme/ledger#70",
+        "label": "ledger#70",
+        "labels": [
+          "track: billing",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 70,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": null,
+        "priority": null,
+        "ready": true,
+        "repo": "acme/ledger",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Proration rounds half-cents down",
+        "track": "billing",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/ledger/issues/70",
+        "warnings": []
+      },
+      {
+        "blockedBy": [
+          "acme/ledger#53"
+        ],
+        "external": false,
+        "flowList": "blocked",
+        "id": "acme/ledger#71",
+        "label": "ledger#71",
+        "labels": [
+          "track: billing",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 71,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": null,
+        "priority": null,
+        "ready": false,
+        "repo": "acme/ledger",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Tax lookup needs a cache",
+        "track": "billing",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/ledger/issues/71",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/ledger#72",
+        "label": "ledger#72",
+        "labels": [
+          "priority: high"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 72,
+        "optIn": {
+          "inFlow": false,
+          "on": false
+        },
+        "parent": null,
+        "priority": "high",
+        "ready": false,
+        "repo": "acme/ledger",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Old invoice IDs collide after the move",
+        "track": "acme/ledger: Independent",
+        "trackBy": "independent",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/ledger/issues/72",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": "queue",
+        "id": "acme/ledger#73",
+        "label": "ledger#73",
+        "labels": [
+          "track: ledger-v2",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 73,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": null,
+        "priority": null,
+        "ready": true,
+        "repo": "acme/ledger",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Archive the legacy invoice table",
+        "track": "ledger-v2",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/ledger/issues/73",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": "queue",
+        "id": "acme/ledger#74",
+        "label": "ledger#74",
+        "labels": [
+          "track: billing",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 74,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": null,
+        "priority": null,
+        "ready": true,
+        "repo": "acme/ledger",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Credit notes skip proration",
+        "track": "billing",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/ledger/issues/74",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/widgets#100",
+        "label": "widgets#100",
+        "labels": [
+          "track: sync"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 100,
+        "optIn": {
+          "inFlow": false,
+          "locked": "A ticket is running for this issue",
+          "on": false
+        },
+        "parent": null,
+        "priority": null,
+        "ready": false,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [
+          "acme/widgets#101",
+          "acme/widgets#102",
+          "acme/widgets#103",
+          "acme/widgets#104",
+          "acme/widgets#105",
+          "acme/widgets#106",
+          "acme/widgets#107",
+          "acme/widgets#108",
+          "acme/widgets#109",
+          "acme/widgets#110"
+        ],
+        "ticket": {
+          "link": "https://t3/launch:10",
+          "status": "idle",
+          "thread": "launch:10"
+        },
+        "title": "Sync engine v2",
+        "track": "sync",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/widgets/issues/100",
+        "warnings": []
+      },
+      {
+        "blockedBy": [
+          "acme/widgets#109"
+        ],
+        "external": false,
+        "flowList": null,
+        "id": "acme/widgets#101",
+        "label": "widgets#101",
+        "labels": [
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 101,
+        "optIn": {
+          "inFlow": true,
+          "locked": "A ticket is running for this issue",
+          "on": true
+        },
+        "parent": "acme/widgets#100",
+        "priority": null,
+        "ready": false,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": {
+          "link": "https://t3/launch:21",
+          "status": "idle",
+          "thread": "launch:21"
+        },
+        "title": "Add a sync cursor to the change log",
+        "track": "sync",
+        "trackBy": "epic",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/widgets/issues/101",
+        "warnings": []
+      },
+      {
+        "blockedBy": [
+          "acme/widgets#106"
+        ],
+        "external": false,
+        "flowList": null,
+        "id": "acme/widgets#102",
+        "label": "widgets#102",
+        "labels": [
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 102,
+        "optIn": {
+          "inFlow": true,
+          "locked": "A ticket is running for this issue",
+          "on": true
+        },
+        "parent": "acme/widgets#100",
+        "priority": null,
+        "ready": false,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": {
+          "link": "https://t3/launch:20",
+          "status": "idle",
+          "thread": "launch:20"
+        },
+        "title": "Batch outbound sync writes",
+        "track": "sync",
+        "trackBy": "epic",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/widgets/issues/102",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/widgets#103",
+        "label": "widgets#103",
+        "labels": [
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 103,
+        "optIn": {
+          "inFlow": true,
+          "locked": "A ticket is running for this issue",
+          "on": true
+        },
+        "parent": "acme/widgets#100",
+        "priority": null,
+        "ready": false,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": {
+          "link": "https://t3/launch:11",
+          "status": "idle",
+          "thread": "launch:11"
+        },
+        "title": "Migrate sync state to the v2 schema",
+        "track": "sync",
+        "trackBy": "epic",
+        "tracked": true,
+        "unlocks": [
+          "acme/ledger#58",
+          "acme/widgets#104",
+          "acme/widgets#105",
+          "acme/widgets#107",
+          "acme/widgets#151"
+        ],
+        "url": "https://github.com/acme/widgets/issues/103",
+        "warnings": []
+      },
+      {
+        "blockedBy": [
+          "acme/widgets#103"
+        ],
+        "external": false,
+        "flowList": "blocked",
+        "id": "acme/widgets#104",
+        "label": "widgets#104",
+        "labels": [
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 104,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": "acme/widgets#100",
+        "priority": null,
+        "ready": false,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Backfill cursors for existing tenants",
+        "track": "sync",
+        "trackBy": "epic",
+        "tracked": true,
+        "unlocks": [
+          "acme/widgets#105"
+        ],
+        "url": "https://github.com/acme/widgets/issues/104",
+        "warnings": []
+      },
+      {
+        "blockedBy": [
+          "acme/widgets#103",
+          "acme/widgets#104"
+        ],
+        "external": false,
+        "flowList": "blocked",
+        "id": "acme/widgets#105",
+        "label": "widgets#105",
+        "labels": [
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 105,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": "acme/widgets#100",
+        "priority": null,
+        "ready": false,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Drop the v1 sync tables",
+        "track": "sync",
+        "trackBy": "epic",
+        "tracked": true,
+        "unlocks": [
+          "acme/widgets#108"
+        ],
+        "url": "https://github.com/acme/widgets/issues/105",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/widgets#106",
+        "label": "widgets#106",
+        "labels": [],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 106,
+        "optIn": {
+          "inFlow": false,
+          "locked": "Closed issues stay out of the flow",
+          "on": false
+        },
+        "parent": "acme/widgets#100",
+        "priority": null,
+        "ready": false,
+        "repo": "acme/widgets",
+        "state": "closed",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Sync metrics dashboard",
+        "track": "sync",
+        "trackBy": "epic",
+        "tracked": false,
+        "unlocks": [
+          "acme/widgets#102"
+        ],
+        "url": "https://github.com/acme/widgets/issues/106",
+        "warnings": []
+      },
+      {
+        "blockedBy": [
+          "acme/widgets#103"
+        ],
+        "external": false,
+        "flowList": "blocked",
+        "id": "acme/widgets#107",
+        "label": "widgets#107",
+        "labels": [
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 107,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": "acme/widgets#100",
+        "priority": null,
+        "ready": false,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Resume sync after a crash",
+        "track": "sync",
+        "trackBy": "epic",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/widgets/issues/107",
+        "warnings": []
+      },
+      {
+        "blockedBy": [
+          "acme/widgets#105"
+        ],
+        "external": false,
+        "flowList": "blocked",
+        "id": "acme/widgets#108",
+        "label": "widgets#108",
+        "labels": [
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 108,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": "acme/widgets#100",
+        "priority": null,
+        "ready": false,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Sync settings page",
+        "track": "sync",
+        "trackBy": "epic",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/widgets/issues/108",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/widgets#109",
+        "label": "widgets#109",
+        "labels": [],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 109,
+        "optIn": {
+          "inFlow": false,
+          "locked": "Closed issues stay out of the flow",
+          "on": false
+        },
+        "parent": "acme/widgets#100",
+        "priority": null,
+        "ready": false,
+        "repo": "acme/widgets",
+        "state": "closed",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Document the sync protocol",
+        "track": "sync",
+        "trackBy": "epic",
+        "tracked": false,
+        "unlocks": [
+          "acme/widgets#101"
+        ],
+        "url": "https://github.com/acme/widgets/issues/109",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/widgets#110",
+        "label": "widgets#110",
+        "labels": [],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 110,
+        "optIn": {
+          "inFlow": false,
+          "on": false
+        },
+        "parent": "acme/widgets#100",
+        "priority": null,
+        "ready": false,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [
+          "acme/widgets#111",
+          "acme/widgets#112",
+          "acme/widgets#113",
+          "acme/widgets#114"
+        ],
+        "ticket": null,
+        "title": "Conflict resolution",
+        "track": "sync",
+        "trackBy": "epic",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/widgets/issues/110",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/widgets#111",
+        "label": "widgets#111",
+        "labels": [
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 111,
+        "optIn": {
+          "inFlow": true,
+          "locked": "A ticket is running for this issue",
+          "on": true
+        },
+        "parent": "acme/widgets#110",
+        "priority": null,
+        "ready": false,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": {
+          "link": "https://t3/launch:14",
+          "status": "idle",
+          "thread": "launch:14"
+        },
+        "title": "Detect concurrent edits",
+        "track": "sync",
+        "trackBy": "epic",
+        "tracked": true,
+        "unlocks": [
+          "acme/widgets#112"
+        ],
+        "url": "https://github.com/acme/widgets/issues/111",
+        "warnings": []
+      },
+      {
+        "blockedBy": [
+          "acme/widgets#111"
+        ],
+        "external": false,
+        "flowList": "blocked",
+        "id": "acme/widgets#112",
+        "label": "widgets#112",
+        "labels": [
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 112,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": "acme/widgets#110",
+        "priority": null,
+        "ready": false,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Last-writer-wins merge policy",
+        "track": "sync",
+        "trackBy": "epic",
+        "tracked": true,
+        "unlocks": [
+          "acme/widgets#114"
+        ],
+        "url": "https://github.com/acme/widgets/issues/112",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/widgets#113",
+        "label": "widgets#113",
+        "labels": [],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 113,
+        "optIn": {
+          "inFlow": false,
+          "locked": "Closed issues stay out of the flow",
+          "on": false
+        },
+        "parent": "acme/widgets#110",
+        "priority": null,
+        "ready": false,
+        "repo": "acme/widgets",
+        "state": "closed",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Conflict audit trail",
+        "track": "sync",
+        "trackBy": "epic",
+        "tracked": false,
+        "unlocks": [],
+        "url": "https://github.com/acme/widgets/issues/113",
+        "warnings": []
+      },
+      {
+        "blockedBy": [
+          "acme/widgets#112"
+        ],
+        "external": false,
+        "flowList": "blocked",
+        "id": "acme/widgets#114",
+        "label": "widgets#114",
+        "labels": [
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 114,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": "acme/widgets#110",
+        "priority": null,
+        "ready": false,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Show conflicts in the activity log",
+        "track": "sync",
+        "trackBy": "epic",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/widgets/issues/114",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/widgets#140",
+        "label": "widgets#140",
+        "labels": [
+          "bug"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 140,
+        "optIn": {
+          "inFlow": false,
+          "locked": "A ticket is running for this issue",
+          "on": false
+        },
+        "parent": null,
+        "priority": null,
+        "ready": false,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": {
+          "link": "https://t3/launch:19",
+          "status": "idle",
+          "thread": "launch:19"
+        },
+        "title": "Crash when the export path has a trailing slash",
+        "track": "acme/widgets: Independent",
+        "trackBy": "independent",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/widgets/issues/140",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": "queue",
+        "id": "acme/widgets#141",
+        "label": "widgets#141",
+        "labels": [
+          "bug",
+          "priority: low",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 141,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": null,
+        "priority": "low",
+        "ready": true,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Typo in the CLI help for --since",
+        "track": "acme/widgets: Independent",
+        "trackBy": "independent",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/widgets/issues/141",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": "queue",
+        "id": "acme/widgets#142",
+        "label": "widgets#142",
+        "labels": [
+          "track: ci",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 142,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": null,
+        "priority": null,
+        "ready": true,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Flaky retry test on CI",
+        "track": "ci",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/widgets/issues/142",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": "queue",
+        "id": "acme/widgets#150",
+        "label": "widgets#150",
+        "labels": [
+          "track: sync",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 150,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": null,
+        "priority": null,
+        "ready": true,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Null cursors break the v2 migration",
+        "track": "sync",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/widgets/issues/150",
+        "warnings": []
+      },
+      {
+        "blockedBy": [
+          "acme/widgets#103"
+        ],
+        "external": false,
+        "flowList": "blocked",
+        "id": "acme/widgets#151",
+        "label": "widgets#151",
+        "labels": [
+          "track: sync",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 151,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": null,
+        "priority": null,
+        "ready": false,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Add a dry-run flag to the sync migration",
+        "track": "sync",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/widgets/issues/151",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": "queue",
+        "id": "acme/widgets#152",
+        "label": "widgets#152",
+        "labels": [
+          "track: sync",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 152,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": null,
+        "priority": null,
+        "ready": true,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Cursor column needs an index",
+        "track": "sync",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/widgets/issues/152",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": "queue",
+        "id": "acme/widgets#153",
+        "label": "widgets#153",
+        "labels": [
+          "track: ci",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 153,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": null,
+        "priority": null,
+        "ready": true,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Batch writer test leaks a tokio runtime",
+        "track": "ci",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/widgets/issues/153",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": null,
+        "id": "acme/widgets#154",
+        "label": "widgets#154",
+        "labels": [
+          "priority: low"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 154,
+        "optIn": {
+          "inFlow": false,
+          "on": false
+        },
+        "parent": null,
+        "priority": "low",
+        "ready": false,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Clock skew test is order dependent",
+        "track": "acme/widgets: Independent",
+        "trackBy": "independent",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/widgets/issues/154",
+        "warnings": []
+      },
+      {
+        "blockedBy": [],
+        "external": false,
+        "flowList": "queue",
+        "id": "acme/widgets#155",
+        "label": "widgets#155",
+        "labels": [
+          "track: sync",
+          "flow"
+        ],
+        "milestone": null,
+        "moreBlockers": false,
+        "moreSubIssues": false,
+        "number": 155,
+        "optIn": {
+          "inFlow": true,
+          "on": true
+        },
+        "parent": null,
+        "priority": null,
+        "ready": true,
+        "repo": "acme/widgets",
+        "state": "open",
+        "subIssues": [],
+        "ticket": null,
+        "title": "Sync engine v2 rollout checklist",
+        "track": "sync",
+        "trackBy": "label",
+        "tracked": true,
+        "unlocks": [],
+        "url": "https://github.com/acme/widgets/issues/155",
+        "warnings": []
+      }
+    ],
+    "warnings": []
+  },
+  "launch": "ask",
+  "maxTickets": 14,
+  "maxTicketsTotal": 14,
+  "queue": [
+    {
+      "createdAt": "2026-11-21T12:00:00Z",
+      "label": "ledger#45",
+      "milestone": null,
+      "number": 45,
+      "parent": null,
+      "priority": "high",
+      "repo": "acme/ledger",
+      "title": "Rounding error on multi-currency totals",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/ledger/issues/45"
+    },
+    {
+      "createdAt": "2026-11-18T09:00:00Z",
+      "label": "widgets#141",
+      "milestone": null,
+      "number": 141,
+      "parent": null,
+      "priority": "low",
+      "repo": "acme/widgets",
+      "title": "Typo in the CLI help for --since",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/widgets/issues/141"
+    },
+    {
+      "createdAt": "2026-11-16T11:00:00Z",
+      "label": "atlas#11",
+      "milestone": {
+        "dueOn": "2026-12-05T00:00:00Z",
+        "title": "v2.3"
+      },
+      "number": 11,
+      "parent": null,
+      "priority": null,
+      "repo": "acme/atlas",
+      "title": "Upgrade the tile cache library",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/atlas/issues/11"
+    },
+    {
+      "createdAt": "2026-11-19T10:00:00Z",
+      "label": "widgets#142",
+      "milestone": null,
+      "number": 142,
+      "parent": null,
+      "priority": null,
+      "repo": "acme/widgets",
+      "title": "Flaky retry test on CI",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/widgets/issues/142"
+    },
+    {
+      "createdAt": "2026-11-25T11:25:00Z",
+      "label": "gizmo#30",
+      "milestone": null,
+      "number": 30,
+      "parent": null,
+      "priority": null,
+      "repo": "acme/gizmo",
+      "title": "Cache eviction ignores the size cap",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/gizmo/issues/30"
+    },
+    {
+      "createdAt": "2026-11-25T11:40:00Z",
+      "label": "gizmo#31",
+      "milestone": null,
+      "number": 31,
+      "parent": null,
+      "priority": null,
+      "repo": "acme/gizmo",
+      "title": "Write queue loses order on restart",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/gizmo/issues/31"
+    },
+    {
+      "createdAt": "2026-11-25T16:24:00Z",
+      "label": "widgets#152",
+      "milestone": null,
+      "number": 152,
+      "parent": null,
+      "priority": null,
+      "repo": "acme/widgets",
+      "title": "Cursor column needs an index",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/widgets/issues/152"
+    },
+    {
+      "createdAt": "2026-11-25T16:56:00Z",
+      "label": "ledger#70",
+      "milestone": null,
+      "number": 70,
+      "parent": null,
+      "priority": null,
+      "repo": "acme/ledger",
+      "title": "Proration rounds half-cents down",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/ledger/issues/70"
+    },
+    {
+      "createdAt": "2026-11-25T17:16:00Z",
+      "label": "widgets#153",
+      "milestone": null,
+      "number": 153,
+      "parent": null,
+      "priority": null,
+      "repo": "acme/widgets",
+      "title": "Batch writer test leaks a tokio runtime",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/widgets/issues/153"
+    },
+    {
+      "createdAt": "2026-11-25T17:19:00Z",
+      "label": "widgets#150",
+      "milestone": null,
+      "number": 150,
+      "parent": null,
+      "priority": null,
+      "repo": "acme/widgets",
+      "title": "Null cursors break the v2 migration",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/widgets/issues/150"
+    },
+    {
+      "createdAt": "2026-11-25T17:44:00Z",
+      "label": "ledger#73",
+      "milestone": null,
+      "number": 73,
+      "parent": null,
+      "priority": null,
+      "repo": "acme/ledger",
+      "title": "Archive the legacy invoice table",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/ledger/issues/73"
+    },
+    {
+      "createdAt": "2026-11-25T17:48:00Z",
+      "label": "widgets#155",
+      "milestone": null,
+      "number": 155,
+      "parent": null,
+      "priority": null,
+      "repo": "acme/widgets",
+      "title": "Sync engine v2 rollout checklist",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/widgets/issues/155"
+    },
+    {
+      "createdAt": "2026-11-25T17:51:00Z",
+      "label": "ledger#74",
+      "milestone": null,
+      "number": 74,
+      "parent": null,
+      "priority": null,
+      "repo": "acme/ledger",
+      "title": "Credit notes skip proration",
+      "unblockedBy": [],
+      "url": "https://github.com/acme/ledger/issues/74"
+    }
+  ],
+  "running": [
+    {
+      "label": "gizmo#21",
+      "link": "https://t3/launch:7",
+      "number": 21,
+      "repo": "acme/gizmo",
+      "thread": "launch:7",
+      "url": "https://github.com/acme/gizmo/issues/21"
+    },
+    {
+      "label": "gizmo#22",
+      "link": "https://t3/launch:8",
+      "number": 22,
+      "repo": "acme/gizmo",
+      "thread": "launch:8",
+      "url": "https://github.com/acme/gizmo/issues/22"
+    },
+    {
+      "label": "ledger#40",
+      "link": "https://t3/launch:9",
+      "number": 40,
+      "repo": "acme/ledger",
+      "thread": "launch:9",
+      "url": "https://github.com/acme/ledger/issues/40"
+    },
+    {
+      "label": "widgets#100",
+      "link": "https://t3/launch:10",
+      "number": 100,
+      "repo": "acme/widgets",
+      "thread": "launch:10",
+      "url": "https://github.com/acme/widgets/issues/100"
+    },
+    {
+      "label": "widgets#103",
+      "link": "https://t3/launch:11",
+      "number": 103,
+      "repo": "acme/widgets",
+      "thread": "launch:11",
+      "url": "https://github.com/acme/widgets/issues/103"
+    },
+    {
+      "label": "widgets#111",
+      "link": "https://t3/launch:14",
+      "number": 111,
+      "repo": "acme/widgets",
+      "thread": "launch:14",
+      "url": "https://github.com/acme/widgets/issues/111"
+    },
+    {
+      "label": "atlas#7",
+      "link": "https://t3/launch:17",
+      "number": 7,
+      "repo": "acme/atlas",
+      "thread": "launch:17",
+      "url": "https://github.com/acme/atlas/issues/7"
+    },
+    {
+      "label": "atlas#9",
+      "link": "https://t3/launch:18",
+      "number": 9,
+      "repo": "acme/atlas",
+      "thread": "launch:18",
+      "url": "https://github.com/acme/atlas/issues/9"
+    },
+    {
+      "label": "widgets#140",
+      "link": "https://t3/launch:19",
+      "number": 140,
+      "repo": "acme/widgets",
+      "thread": "launch:19",
+      "url": "https://github.com/acme/widgets/issues/140"
+    },
+    {
+      "label": "widgets#102",
+      "link": "https://t3/launch:20",
+      "number": 102,
+      "repo": "acme/widgets",
+      "thread": "launch:20",
+      "url": "https://github.com/acme/widgets/issues/102"
+    },
+    {
+      "label": "widgets#101",
+      "link": "https://t3/launch:21",
+      "number": 101,
+      "repo": "acme/widgets",
+      "thread": "launch:21",
+      "url": "https://github.com/acme/widgets/issues/101"
+    },
+    {
+      "label": "ledger#51",
+      "link": "https://t3/launch:22",
+      "number": 51,
+      "repo": "acme/ledger",
+      "thread": "launch:22",
+      "url": "https://github.com/acme/ledger/issues/51"
+    },
+    {
+      "label": "ledger#52",
+      "link": "https://t3/launch:23",
+      "number": 52,
+      "repo": "acme/ledger",
+      "thread": "launch:23",
+      "url": "https://github.com/acme/ledger/issues/52"
+    }
+  ],
+  "runs": [
+    {
+      "id": "run-1",
+      "members": [
+        {
+          "id": "acme/widgets#101",
+          "label": "widgets#101",
+          "number": 101,
+          "repo": "acme/widgets",
+          "status": "running",
+          "title": "Add a sync cursor to the change log",
+          "url": "https://github.com/acme/widgets/issues/101",
+          "why": "A ticket is running"
+        },
+        {
+          "id": "acme/widgets#102",
+          "label": "widgets#102",
+          "number": 102,
+          "repo": "acme/widgets",
+          "status": "running",
+          "title": "Batch outbound sync writes",
+          "url": "https://github.com/acme/widgets/issues/102",
+          "why": "A ticket is running"
+        },
+        {
+          "id": "acme/widgets#103",
+          "label": "widgets#103",
+          "number": 103,
+          "repo": "acme/widgets",
+          "status": "running",
+          "title": "Migrate sync state to the v2 schema",
+          "url": "https://github.com/acme/widgets/issues/103",
+          "why": "A ticket is running"
+        },
+        {
+          "id": "acme/widgets#104",
+          "label": "widgets#104",
+          "number": 104,
+          "on": [
+            "widgets#103"
+          ],
+          "repo": "acme/widgets",
+          "status": "waiting",
+          "title": "Backfill cursors for existing tenants",
+          "url": "https://github.com/acme/widgets/issues/104",
+          "why": "Waits on widgets#103"
+        },
+        {
+          "id": "acme/widgets#105",
+          "label": "widgets#105",
+          "number": 105,
+          "on": [
+            "widgets#103",
+            "widgets#104"
+          ],
+          "repo": "acme/widgets",
+          "status": "waiting",
+          "title": "Drop the v1 sync tables",
+          "url": "https://github.com/acme/widgets/issues/105",
+          "why": "Waits on widgets#103, widgets#104"
+        },
+        {
+          "id": "acme/widgets#106",
+          "label": "widgets#106",
+          "number": 106,
+          "repo": "acme/widgets",
+          "status": "done",
+          "title": "Sync metrics dashboard",
+          "url": "https://github.com/acme/widgets/issues/106",
+          "why": "No open ticket and no longer open in the flow"
+        },
+        {
+          "id": "acme/widgets#107",
+          "label": "widgets#107",
+          "number": 107,
+          "on": [
+            "widgets#103"
+          ],
+          "repo": "acme/widgets",
+          "status": "waiting",
+          "title": "Resume sync after a crash",
+          "url": "https://github.com/acme/widgets/issues/107",
+          "why": "Waits on widgets#103"
+        },
+        {
+          "id": "acme/widgets#108",
+          "label": "widgets#108",
+          "number": 108,
+          "on": [
+            "widgets#105"
+          ],
+          "repo": "acme/widgets",
+          "status": "waiting",
+          "title": "Sync settings page",
+          "url": "https://github.com/acme/widgets/issues/108",
+          "why": "Waits on widgets#105"
+        },
+        {
+          "id": "acme/widgets#109",
+          "label": "widgets#109",
+          "number": 109,
+          "repo": "acme/widgets",
+          "status": "done",
+          "title": "Document the sync protocol",
+          "url": "https://github.com/acme/widgets/issues/109",
+          "why": "No open ticket and no longer open in the flow"
+        },
+        {
+          "id": "acme/widgets#111",
+          "label": "widgets#111",
+          "number": 111,
+          "repo": "acme/widgets",
+          "status": "running",
+          "title": "Detect concurrent edits",
+          "url": "https://github.com/acme/widgets/issues/111",
+          "why": "A ticket is running"
+        },
+        {
+          "id": "acme/widgets#112",
+          "label": "widgets#112",
+          "number": 112,
+          "on": [
+            "widgets#111"
+          ],
+          "repo": "acme/widgets",
+          "status": "waiting",
+          "title": "Last-writer-wins merge policy",
+          "url": "https://github.com/acme/widgets/issues/112",
+          "why": "Waits on widgets#111"
+        },
+        {
+          "id": "acme/widgets#114",
+          "label": "widgets#114",
+          "number": 114,
+          "on": [
+            "widgets#112"
+          ],
+          "repo": "acme/widgets",
+          "status": "waiting",
+          "title": "Show conflicts in the activity log",
+          "url": "https://github.com/acme/widgets/issues/114",
+          "why": "Waits on widgets#112"
+        }
+      ],
+      "nested": [
+        {
+          "id": "acme/widgets#110",
+          "label": "widgets#110",
+          "number": 110,
+          "repo": "acme/widgets",
+          "title": "Conflict resolution",
+          "url": "https://github.com/acme/widgets/issues/110"
+        }
+      ],
+      "progress": {
+        "done": 2,
+        "ready": 0,
+        "running": 4,
+        "skipped": 0,
+        "total": 12,
+        "waiting": 6
+      },
+      "slots": 4,
+      "startedAt": "2026-11-25T13:02:00Z",
+      "state": "active",
+      "target": {
+        "epic": "acme/widgets#100",
+        "kind": "epic"
+      },
+      "updatedAt": "2026-11-25T13:02:00Z"
+    },
+    {
+      "id": "run-2",
+      "members": [
+        {
+          "id": "acme/ledger#50",
+          "label": "ledger#50",
+          "number": 50,
+          "repo": "acme/ledger",
+          "status": "done",
+          "title": "Billing: invoice line items table",
+          "url": "https://github.com/acme/ledger/issues/50",
+          "why": "No open ticket and no longer open in the flow"
+        },
+        {
+          "id": "acme/ledger#51",
+          "label": "ledger#51",
+          "number": 51,
+          "repo": "acme/ledger",
+          "status": "running",
+          "title": "Billing: proration rules",
+          "url": "https://github.com/acme/ledger/issues/51",
+          "why": "A ticket is running"
+        },
+        {
+          "id": "acme/ledger#52",
+          "label": "ledger#52",
+          "number": 52,
+          "repo": "acme/ledger",
+          "status": "running",
+          "title": "Billing: tax lookup service",
+          "url": "https://github.com/acme/ledger/issues/52",
+          "why": "A ticket is running"
+        },
+        {
+          "id": "acme/ledger#53",
+          "label": "ledger#53",
+          "number": 53,
+          "on": [
+            "ledger#51",
+            "ledger#52"
+          ],
+          "repo": "acme/ledger",
+          "status": "waiting",
+          "title": "Billing: invoice PDF renderer",
+          "url": "https://github.com/acme/ledger/issues/53",
+          "why": "Waits on ledger#51, ledger#52"
+        },
+        {
+          "id": "acme/ledger#54",
+          "label": "ledger#54",
+          "number": 54,
+          "on": [
+            "ledger#53"
+          ],
+          "repo": "acme/ledger",
+          "status": "waiting",
+          "title": "Billing: dunning emails",
+          "url": "https://github.com/acme/ledger/issues/54",
+          "why": "Waits on ledger#53"
+        },
+        {
+          "id": "acme/ledger#58",
+          "label": "ledger#58",
+          "number": 58,
+          "on": [
+            "widgets#103"
+          ],
+          "repo": "acme/ledger",
+          "status": "waiting",
+          "title": "Billing: sync invoices to the widgets tenant",
+          "url": "https://github.com/acme/ledger/issues/58",
+          "why": "Waits on widgets#103 (some outside this run)"
+        }
+      ],
+      "progress": {
+        "done": 1,
+        "ready": 0,
+        "running": 2,
+        "skipped": 0,
+        "total": 6,
+        "waiting": 3
+      },
+      "slots": 2,
+      "startedAt": "2026-11-25T13:40:00Z",
+      "state": "active",
+      "target": {
+        "kind": "lane",
+        "lane": "billing"
+      },
+      "updatedAt": "2026-11-25T13:40:00Z"
+    }
+  ],
+  "skipped": []
+}

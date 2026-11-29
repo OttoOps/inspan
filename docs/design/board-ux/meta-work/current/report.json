@@ -1,0 +1,5375 @@
+{
+ "base": "http://127.0.0.1:47795/",
+ "now": "2026-11-25T18:00:00Z",
+ "stills": {
+  "dispatch-dispatch-1440-dark": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "view": "dispatch",
+   "wsnav": "overview",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    801,
+    801
+   ],
+   "panes": {
+    "p-dec": {
+     "x": 16,
+     "y": 115,
+     "w": 1408,
+     "h": 308
+    },
+    "p-tix": {
+     "x": 16,
+     "y": 439,
+     "w": 771,
+     "h": 445
+    },
+    "p-prs": {
+     "x": 803,
+     "y": 439,
+     "w": 621,
+     "h": 316
+    },
+    "p-merged": {
+     "x": 803,
+     "y": 771,
+     "w": 621,
+     "h": 113
+    },
+    "p-new": null,
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": null,
+    "views": {
+     "x": 141,
+     "y": 0,
+     "w": 623,
+     "h": 55
+    }
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": {
+    "rows": 4,
+    "inView": 2,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ],
+    "box": {
+     "x": 16,
+     "y": 161,
+     "w": 1408,
+     "h": 262
+    },
+    "scroll": [
+     523,
+     262
+    ]
+   },
+   "tickets": {
+    "rows": 13,
+    "inView": 4,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "widgets#111",
+     "atlas#7",
+     "widgets#102",
+     "widgets#101",
+     "ledger#51",
+     "ledger#52",
+     "gizmo#21",
+     "widgets#100",
+     "widgets#140",
+     "gizmo#22"
+    ],
+    "box": {
+     "x": 17,
+     "y": 486,
+     "w": 769,
+     "h": 397
+    },
+    "scroll": [
+     1132,
+     397
+    ]
+   },
+   "ticketGroups": {
+    "shown": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 11,
+   "routeTracks": 1,
+   "prs": {
+    "rows": 10,
+    "inView": 4,
+    "order": [
+     "PR #44",
+     "PR #203",
+     "PR #61",
+     "PR #211",
+     "PR #62",
+     "PR #202",
+     "PR #201",
+     "PR #240",
+     "PR #12",
+     "PR #31"
+    ],
+    "box": {
+     "x": 804,
+     "y": 486,
+     "w": 619,
+     "h": 268
+    },
+    "scroll": [
+     659,
+     268
+    ]
+   },
+   "prParents": [
+    "#40",
+    "#103",
+    "#51",
+    "#111",
+    "#52",
+    "#102",
+    "#101",
+    "#140",
+    "#7",
+    "#21"
+   ],
+   "merged": {
+    "rows": 1,
+    "inView": 1,
+    "order": [
+     "PR #41"
+    ],
+    "box": {
+     "x": 804,
+     "y": 818,
+     "w": 619,
+     "h": 65
+    },
+    "scroll": [
+     65,
+     65
+    ]
+   },
+   "newIssues": null,
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 0
+  },
+  "dispatch-dispatch-1440-light": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "view": "dispatch",
+   "wsnav": "overview",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    801,
+    801
+   ],
+   "panes": {
+    "p-dec": {
+     "x": 16,
+     "y": 115,
+     "w": 1408,
+     "h": 308
+    },
+    "p-tix": {
+     "x": 16,
+     "y": 439,
+     "w": 771,
+     "h": 445
+    },
+    "p-prs": {
+     "x": 803,
+     "y": 439,
+     "w": 621,
+     "h": 316
+    },
+    "p-merged": {
+     "x": 803,
+     "y": 771,
+     "w": 621,
+     "h": 113
+    },
+    "p-new": null,
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": null,
+    "views": {
+     "x": 141,
+     "y": 0,
+     "w": 623,
+     "h": 55
+    }
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": {
+    "rows": 4,
+    "inView": 2,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ],
+    "box": {
+     "x": 16,
+     "y": 161,
+     "w": 1408,
+     "h": 262
+    },
+    "scroll": [
+     523,
+     262
+    ]
+   },
+   "tickets": {
+    "rows": 13,
+    "inView": 4,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "widgets#111",
+     "atlas#7",
+     "widgets#102",
+     "widgets#101",
+     "ledger#51",
+     "ledger#52",
+     "gizmo#21",
+     "widgets#100",
+     "widgets#140",
+     "gizmo#22"
+    ],
+    "box": {
+     "x": 17,
+     "y": 486,
+     "w": 769,
+     "h": 397
+    },
+    "scroll": [
+     1132,
+     397
+    ]
+   },
+   "ticketGroups": {
+    "shown": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 11,
+   "routeTracks": 1,
+   "prs": {
+    "rows": 10,
+    "inView": 4,
+    "order": [
+     "PR #44",
+     "PR #203",
+     "PR #61",
+     "PR #211",
+     "PR #62",
+     "PR #202",
+     "PR #201",
+     "PR #240",
+     "PR #12",
+     "PR #31"
+    ],
+    "box": {
+     "x": 804,
+     "y": 486,
+     "w": 619,
+     "h": 268
+    },
+    "scroll": [
+     659,
+     268
+    ]
+   },
+   "prParents": [
+    "#40",
+    "#103",
+    "#51",
+    "#111",
+    "#52",
+    "#102",
+    "#101",
+    "#140",
+    "#7",
+    "#21"
+   ],
+   "merged": {
+    "rows": 1,
+    "inView": 1,
+    "order": [
+     "PR #41"
+    ],
+    "box": {
+     "x": 804,
+     "y": 818,
+     "w": 619,
+     "h": 65
+    },
+    "scroll": [
+     65,
+     65
+    ]
+   },
+   "newIssues": null,
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 0
+  },
+  "dispatch-dispatch-1280-dark": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "view": "dispatch",
+   "wsnav": "overview",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    701,
+    701
+   ],
+   "panes": {
+    "p-dec": {
+     "x": 16,
+     "y": 115,
+     "w": 1248,
+     "h": 268
+    },
+    "p-tix": {
+     "x": 16,
+     "y": 399,
+     "w": 682,
+     "h": 385
+    },
+    "p-prs": {
+     "x": 714,
+     "y": 399,
+     "w": 550,
+     "h": 256
+    },
+    "p-merged": {
+     "x": 714,
+     "y": 671,
+     "w": 550,
+     "h": 113
+    },
+    "p-new": null,
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": null,
+    "views": {
+     "x": 141,
+     "y": 0,
+     "w": 623,
+     "h": 55
+    }
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": {
+    "rows": 4,
+    "inView": 2,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ],
+    "box": {
+     "x": 16,
+     "y": 161,
+     "w": 1248,
+     "h": 222
+    },
+    "scroll": [
+     523,
+     222
+    ]
+   },
+   "tickets": {
+    "rows": 13,
+    "inView": 3,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "widgets#111",
+     "atlas#7",
+     "widgets#102",
+     "widgets#101",
+     "ledger#51",
+     "ledger#52",
+     "gizmo#21",
+     "widgets#100",
+     "widgets#140",
+     "gizmo#22"
+    ],
+    "box": {
+     "x": 17,
+     "y": 446,
+     "w": 680,
+     "h": 337
+    },
+    "scroll": [
+     1227,
+     337
+    ]
+   },
+   "ticketGroups": {
+    "shown": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 11,
+   "routeTracks": 1,
+   "prs": {
+    "rows": 10,
+    "inView": 3,
+    "order": [
+     "PR #44",
+     "PR #203",
+     "PR #61",
+     "PR #211",
+     "PR #62",
+     "PR #202",
+     "PR #201",
+     "PR #240",
+     "PR #12",
+     "PR #31"
+    ],
+    "box": {
+     "x": 715,
+     "y": 446,
+     "w": 548,
+     "h": 208
+    },
+    "scroll": [
+     678,
+     208
+    ]
+   },
+   "prParents": [
+    "#40",
+    "#103",
+    "#51",
+    "#111",
+    "#52",
+    "#102",
+    "#101",
+    "#140",
+    "#7",
+    "#21"
+   ],
+   "merged": {
+    "rows": 1,
+    "inView": 1,
+    "order": [
+     "PR #41"
+    ],
+    "box": {
+     "x": 715,
+     "y": 718,
+     "w": 548,
+     "h": 65
+    },
+    "scroll": [
+     65,
+     65
+    ]
+   },
+   "newIssues": null,
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 1
+  },
+  "dispatch-dispatch-1280-light": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "view": "dispatch",
+   "wsnav": "overview",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    701,
+    701
+   ],
+   "panes": {
+    "p-dec": {
+     "x": 16,
+     "y": 115,
+     "w": 1248,
+     "h": 268
+    },
+    "p-tix": {
+     "x": 16,
+     "y": 399,
+     "w": 682,
+     "h": 385
+    },
+    "p-prs": {
+     "x": 714,
+     "y": 399,
+     "w": 550,
+     "h": 256
+    },
+    "p-merged": {
+     "x": 714,
+     "y": 671,
+     "w": 550,
+     "h": 113
+    },
+    "p-new": null,
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": null,
+    "views": {
+     "x": 141,
+     "y": 0,
+     "w": 623,
+     "h": 55
+    }
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": {
+    "rows": 4,
+    "inView": 2,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ],
+    "box": {
+     "x": 16,
+     "y": 161,
+     "w": 1248,
+     "h": 222
+    },
+    "scroll": [
+     523,
+     222
+    ]
+   },
+   "tickets": {
+    "rows": 13,
+    "inView": 3,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "widgets#111",
+     "atlas#7",
+     "widgets#102",
+     "widgets#101",
+     "ledger#51",
+     "ledger#52",
+     "gizmo#21",
+     "widgets#100",
+     "widgets#140",
+     "gizmo#22"
+    ],
+    "box": {
+     "x": 17,
+     "y": 446,
+     "w": 680,
+     "h": 337
+    },
+    "scroll": [
+     1227,
+     337
+    ]
+   },
+   "ticketGroups": {
+    "shown": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 11,
+   "routeTracks": 1,
+   "prs": {
+    "rows": 10,
+    "inView": 3,
+    "order": [
+     "PR #44",
+     "PR #203",
+     "PR #61",
+     "PR #211",
+     "PR #62",
+     "PR #202",
+     "PR #201",
+     "PR #240",
+     "PR #12",
+     "PR #31"
+    ],
+    "box": {
+     "x": 715,
+     "y": 446,
+     "w": 548,
+     "h": 208
+    },
+    "scroll": [
+     678,
+     208
+    ]
+   },
+   "prParents": [
+    "#40",
+    "#103",
+    "#51",
+    "#111",
+    "#52",
+    "#102",
+    "#101",
+    "#140",
+    "#7",
+    "#21"
+   ],
+   "merged": {
+    "rows": 1,
+    "inView": 1,
+    "order": [
+     "PR #41"
+    ],
+    "box": {
+     "x": 715,
+     "y": 718,
+     "w": 548,
+     "h": 65
+    },
+    "scroll": [
+     65,
+     65
+    ]
+   },
+   "newIssues": null,
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 1
+  },
+  "dispatch-dispatch-390-dark": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "view": "dispatch",
+   "wsnav": "overview",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    4943,
+    617
+   ],
+   "panes": {
+    "p-dec": {
+     "x": 12,
+     "y": 239,
+     "w": 366,
+     "h": 1195
+    },
+    "p-tix": {
+     "x": 12,
+     "y": 1450,
+     "w": 366,
+     "h": 2480
+    },
+    "p-prs": {
+     "x": 12,
+     "y": 3946,
+     "w": 366,
+     "h": 1030
+    },
+    "p-merged": {
+     "x": 12,
+     "y": 4992,
+     "w": 366,
+     "h": 154
+    },
+    "p-new": null,
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": null,
+    "views": {
+     "x": 0,
+     "y": 48,
+     "w": 390,
+     "h": 45
+    }
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": {
+    "rows": 4,
+    "inView": 2,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ],
+    "box": {
+     "x": 12,
+     "y": 285,
+     "w": 366,
+     "h": 1149
+    },
+    "scroll": [
+     1149,
+     1149
+    ]
+   },
+   "tickets": {
+    "rows": 13,
+    "inView": 0,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "widgets#111",
+     "atlas#7",
+     "widgets#102",
+     "widgets#101",
+     "ledger#51",
+     "ledger#52",
+     "gizmo#21",
+     "widgets#100",
+     "widgets#140",
+     "gizmo#22"
+    ],
+    "box": {
+     "x": 13,
+     "y": 1497,
+     "w": 364,
+     "h": 2432
+    },
+    "scroll": [
+     2432,
+     2432
+    ]
+   },
+   "ticketGroups": {
+    "shown": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 11,
+   "routeTracks": 1,
+   "prs": {
+    "rows": 10,
+    "inView": 0,
+    "order": [
+     "PR #44",
+     "PR #203",
+     "PR #61",
+     "PR #211",
+     "PR #62",
+     "PR #202",
+     "PR #201",
+     "PR #240",
+     "PR #12",
+     "PR #31"
+    ],
+    "box": {
+     "x": 13,
+     "y": 4001,
+     "w": 364,
+     "h": 974
+    },
+    "scroll": [
+     974,
+     974
+    ]
+   },
+   "prParents": [
+    "#40",
+    "#103",
+    "#51",
+    "#111",
+    "#52",
+    "#102",
+    "#101",
+    "#140",
+    "#7",
+    "#21"
+   ],
+   "merged": {
+    "rows": 1,
+    "inView": 0,
+    "order": [
+     "PR #41"
+    ],
+    "box": {
+     "x": 13,
+     "y": 5039,
+     "w": 364,
+     "h": 106
+    },
+    "scroll": [
+     106,
+     106
+    ]
+   },
+   "newIssues": null,
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 0
+  },
+  "dispatch-dispatch-390-light": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "view": "dispatch",
+   "wsnav": "overview",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    4943,
+    617
+   ],
+   "panes": {
+    "p-dec": {
+     "x": 12,
+     "y": 239,
+     "w": 366,
+     "h": 1195
+    },
+    "p-tix": {
+     "x": 12,
+     "y": 1450,
+     "w": 366,
+     "h": 2480
+    },
+    "p-prs": {
+     "x": 12,
+     "y": 3946,
+     "w": 366,
+     "h": 1030
+    },
+    "p-merged": {
+     "x": 12,
+     "y": 4992,
+     "w": 366,
+     "h": 154
+    },
+    "p-new": null,
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": null,
+    "views": {
+     "x": 0,
+     "y": 48,
+     "w": 390,
+     "h": 45
+    }
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": {
+    "rows": 4,
+    "inView": 2,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ],
+    "box": {
+     "x": 12,
+     "y": 285,
+     "w": 366,
+     "h": 1149
+    },
+    "scroll": [
+     1149,
+     1149
+    ]
+   },
+   "tickets": {
+    "rows": 13,
+    "inView": 0,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "widgets#111",
+     "atlas#7",
+     "widgets#102",
+     "widgets#101",
+     "ledger#51",
+     "ledger#52",
+     "gizmo#21",
+     "widgets#100",
+     "widgets#140",
+     "gizmo#22"
+    ],
+    "box": {
+     "x": 13,
+     "y": 1497,
+     "w": 364,
+     "h": 2432
+    },
+    "scroll": [
+     2432,
+     2432
+    ]
+   },
+   "ticketGroups": {
+    "shown": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 11,
+   "routeTracks": 1,
+   "prs": {
+    "rows": 10,
+    "inView": 0,
+    "order": [
+     "PR #44",
+     "PR #203",
+     "PR #61",
+     "PR #211",
+     "PR #62",
+     "PR #202",
+     "PR #201",
+     "PR #240",
+     "PR #12",
+     "PR #31"
+    ],
+    "box": {
+     "x": 13,
+     "y": 4001,
+     "w": 364,
+     "h": 974
+    },
+    "scroll": [
+     974,
+     974
+    ]
+   },
+   "prParents": [
+    "#40",
+    "#103",
+    "#51",
+    "#111",
+    "#52",
+    "#102",
+    "#101",
+    "#140",
+    "#7",
+    "#21"
+   ],
+   "merged": {
+    "rows": 1,
+    "inView": 0,
+    "order": [
+     "PR #41"
+    ],
+    "box": {
+     "x": 13,
+     "y": 5039,
+     "w": 364,
+     "h": 106
+    },
+    "scroll": [
+     106,
+     106
+    ]
+   },
+   "newIssues": null,
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 0
+  },
+  "dispatch-issues-1440-dark": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "view": "issues",
+   "wsnav": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    801,
+    801
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": {
+     "x": 16,
+     "y": 115,
+     "w": 1408,
+     "h": 769
+    },
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": null,
+    "views": {
+     "x": 141,
+     "y": 0,
+     "w": 623,
+     "h": 55
+    }
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": {
+    "rows": 16,
+    "inView": 11,
+    "order": [
+     "atlas#22",
+     "ledger#74",
+     "widgets#155",
+     "ledger#73",
+     "ledger#72",
+     "widgets#154",
+     "atlas#21",
+     "atlas#20",
+     "widgets#151",
+     "widgets#150",
+     "widgets#153",
+     "ledger#71",
+     "ledger#70",
+     "widgets#152",
+     "gizmo#31",
+     "gizmo#30"
+    ],
+    "box": {
+     "x": 17,
+     "y": 162,
+     "w": 1406,
+     "h": 721
+    },
+    "scroll": [
+     1088,
+     721
+    ]
+   },
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 0
+  },
+  "dispatch-issues-1440-light": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "view": "issues",
+   "wsnav": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    801,
+    801
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": {
+     "x": 16,
+     "y": 115,
+     "w": 1408,
+     "h": 769
+    },
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": null,
+    "views": {
+     "x": 141,
+     "y": 0,
+     "w": 623,
+     "h": 55
+    }
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": {
+    "rows": 16,
+    "inView": 11,
+    "order": [
+     "atlas#22",
+     "ledger#74",
+     "widgets#155",
+     "ledger#73",
+     "ledger#72",
+     "widgets#154",
+     "atlas#21",
+     "atlas#20",
+     "widgets#151",
+     "widgets#150",
+     "widgets#153",
+     "ledger#71",
+     "ledger#70",
+     "widgets#152",
+     "gizmo#31",
+     "gizmo#30"
+    ],
+    "box": {
+     "x": 17,
+     "y": 162,
+     "w": 1406,
+     "h": 721
+    },
+    "scroll": [
+     1088,
+     721
+    ]
+   },
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 0
+  },
+  "dispatch-issues-1280-dark": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "view": "issues",
+   "wsnav": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    701,
+    701
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": {
+     "x": 16,
+     "y": 115,
+     "w": 1248,
+     "h": 669
+    },
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": null,
+    "views": {
+     "x": 141,
+     "y": 0,
+     "w": 623,
+     "h": 55
+    }
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": {
+    "rows": 16,
+    "inView": 9,
+    "order": [
+     "atlas#22",
+     "ledger#74",
+     "widgets#155",
+     "ledger#73",
+     "ledger#72",
+     "widgets#154",
+     "atlas#21",
+     "atlas#20",
+     "widgets#151",
+     "widgets#150",
+     "widgets#153",
+     "ledger#71",
+     "ledger#70",
+     "widgets#152",
+     "gizmo#31",
+     "gizmo#30"
+    ],
+    "box": {
+     "x": 17,
+     "y": 162,
+     "w": 1246,
+     "h": 621
+    },
+    "scroll": [
+     1088,
+     621
+    ]
+   },
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 0
+  },
+  "dispatch-issues-1280-light": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "view": "issues",
+   "wsnav": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    701,
+    701
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": {
+     "x": 16,
+     "y": 115,
+     "w": 1248,
+     "h": 669
+    },
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": null,
+    "views": {
+     "x": 141,
+     "y": 0,
+     "w": 623,
+     "h": 55
+    }
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": {
+    "rows": 16,
+    "inView": 9,
+    "order": [
+     "atlas#22",
+     "ledger#74",
+     "widgets#155",
+     "ledger#73",
+     "ledger#72",
+     "widgets#154",
+     "atlas#21",
+     "atlas#20",
+     "widgets#151",
+     "widgets#150",
+     "widgets#153",
+     "ledger#71",
+     "ledger#70",
+     "widgets#152",
+     "gizmo#31",
+     "gizmo#30"
+    ],
+    "box": {
+     "x": 17,
+     "y": 162,
+     "w": 1246,
+     "h": 621
+    },
+    "scroll": [
+     1088,
+     621
+    ]
+   },
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 0
+  },
+  "dispatch-issues-390-dark": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "view": "issues",
+   "wsnav": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    2320,
+    617
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": {
+     "x": 12,
+     "y": 239,
+     "w": 366,
+     "h": 2284
+    },
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": null,
+    "views": {
+     "x": 0,
+     "y": 48,
+     "w": 390,
+     "h": 45
+    }
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": {
+    "rows": 16,
+    "inView": 4,
+    "order": [
+     "atlas#22",
+     "ledger#74",
+     "widgets#155",
+     "ledger#73",
+     "ledger#72",
+     "widgets#154",
+     "atlas#21",
+     "atlas#20",
+     "widgets#151",
+     "widgets#150",
+     "widgets#153",
+     "ledger#71",
+     "ledger#70",
+     "widgets#152",
+     "gizmo#31",
+     "gizmo#30"
+    ],
+    "box": {
+     "x": 13,
+     "y": 286,
+     "w": 364,
+     "h": 2236
+    },
+    "scroll": [
+     2236,
+     2236
+    ]
+   },
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 0
+  },
+  "dispatch-issues-390-light": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "view": "issues",
+   "wsnav": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    2320,
+    617
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": {
+     "x": 12,
+     "y": 239,
+     "w": 366,
+     "h": 2284
+    },
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": null,
+    "views": {
+     "x": 0,
+     "y": 48,
+     "w": 390,
+     "h": 45
+    }
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": {
+    "rows": 16,
+    "inView": 4,
+    "order": [
+     "atlas#22",
+     "ledger#74",
+     "widgets#155",
+     "ledger#73",
+     "ledger#72",
+     "widgets#154",
+     "atlas#21",
+     "atlas#20",
+     "widgets#151",
+     "widgets#150",
+     "widgets#153",
+     "ledger#71",
+     "ledger#70",
+     "widgets#152",
+     "gizmo#31",
+     "gizmo#30"
+    ],
+    "box": {
+     "x": 13,
+     "y": 286,
+     "w": 364,
+     "h": 2236
+    },
+    "scroll": [
+     2236,
+     2236
+    ]
+   },
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 0
+  },
+  "dispatch-queue-1440-dark": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "view": "queue",
+   "wsnav": "graph",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    2076,
+    801
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": null,
+    "p-runs": {
+     "x": 16,
+     "y": 115,
+     "w": 1408,
+     "h": 282
+    },
+    "p-flow": {
+     "x": 16,
+     "y": 413,
+     "w": 1408,
+     "h": 865
+    },
+    "p-route": null,
+    "p-graph": {
+     "x": 16,
+     "y": 1294,
+     "w": 1408,
+     "h": 849
+    },
+    "wnav": null,
+    "views": {
+     "x": 141,
+     "y": 0,
+     "w": 623,
+     "h": 55
+    }
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": null,
+   "runs": {
+    "rows": 2,
+    "inView": 2,
+    "order": [
+     "Epic widgets#100 Sync engine v2",
+     "Lane billing"
+    ],
+    "box": {
+     "x": 17,
+     "y": 162,
+     "w": 1406,
+     "h": 234
+    },
+    "scroll": [
+     234,
+     234
+    ]
+   },
+   "runText": [
+    "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+    "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+   ],
+   "ready": {
+    "rows": 13,
+    "inView": 7,
+    "order": [
+     "ledger#45",
+     "widgets#141",
+     "atlas#11",
+     "widgets#142",
+     "gizmo#30",
+     "gizmo#31",
+     "widgets#152",
+     "ledger#70",
+     "widgets#153",
+     "widgets#150",
+     "ledger#73",
+     "widgets#155",
+     "ledger#74"
+    ],
+    "box": {
+     "x": 30,
+     "y": 511,
+     "w": 683,
+     "h": 753
+    },
+    "scroll": [
+     753,
+     753
+    ]
+   },
+   "blocked": {
+    "rows": 11,
+    "inView": 7,
+    "order": [
+     "ledger#53",
+     "ledger#54",
+     "ledger#58",
+     "widgets#104",
+     "widgets#105",
+     "widgets#107",
+     "widgets#108",
+     "widgets#112",
+     "widgets#114",
+     "ledger#71",
+     "widgets#151"
+    ],
+    "box": {
+     "x": 727,
+     "y": 511,
+     "w": 683,
+     "h": 626
+    },
+    "scroll": [
+     626,
+     626
+    ]
+   },
+   "graph": {
+    "nodes": 50,
+    "nodesInView": 0,
+    "lanes": [
+     "Lane billing, by track label, 9 issues",
+     "Lane ledger-v2, by track label, 2 issues",
+     "Lane offline, by track label, 7 issues",
+     "Lane sync, by track label, 19 issues",
+     "Lane v2.3, by milestone, 2 issues",
+     "Lane acme/atlas: Independent, 4 issues",
+     "Lane acme/widgets: Independent, 3 issues",
+     "Lane ci, by track label, 2 issues",
+     "Lane acme/ledger: Independent, 2 issues"
+    ],
+    "canvas": [
+     1406,
+     1896
+    ],
+    "scroll": [
+     1406,
+     1896,
+     1406,
+     740
+    ]
+   },
+   "clippedInView": 0
+  },
+  "dispatch-queue-1440-light": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "view": "queue",
+   "wsnav": "graph",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    2076,
+    801
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": null,
+    "p-runs": {
+     "x": 16,
+     "y": 115,
+     "w": 1408,
+     "h": 282
+    },
+    "p-flow": {
+     "x": 16,
+     "y": 413,
+     "w": 1408,
+     "h": 865
+    },
+    "p-route": null,
+    "p-graph": {
+     "x": 16,
+     "y": 1294,
+     "w": 1408,
+     "h": 849
+    },
+    "wnav": null,
+    "views": {
+     "x": 141,
+     "y": 0,
+     "w": 623,
+     "h": 55
+    }
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": null,
+   "runs": {
+    "rows": 2,
+    "inView": 2,
+    "order": [
+     "Epic widgets#100 Sync engine v2",
+     "Lane billing"
+    ],
+    "box": {
+     "x": 17,
+     "y": 162,
+     "w": 1406,
+     "h": 234
+    },
+    "scroll": [
+     234,
+     234
+    ]
+   },
+   "runText": [
+    "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+    "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+   ],
+   "ready": {
+    "rows": 13,
+    "inView": 7,
+    "order": [
+     "ledger#45",
+     "widgets#141",
+     "atlas#11",
+     "widgets#142",
+     "gizmo#30",
+     "gizmo#31",
+     "widgets#152",
+     "ledger#70",
+     "widgets#153",
+     "widgets#150",
+     "ledger#73",
+     "widgets#155",
+     "ledger#74"
+    ],
+    "box": {
+     "x": 30,
+     "y": 511,
+     "w": 683,
+     "h": 753
+    },
+    "scroll": [
+     753,
+     753
+    ]
+   },
+   "blocked": {
+    "rows": 11,
+    "inView": 7,
+    "order": [
+     "ledger#53",
+     "ledger#54",
+     "ledger#58",
+     "widgets#104",
+     "widgets#105",
+     "widgets#107",
+     "widgets#108",
+     "widgets#112",
+     "widgets#114",
+     "ledger#71",
+     "widgets#151"
+    ],
+    "box": {
+     "x": 727,
+     "y": 511,
+     "w": 683,
+     "h": 626
+    },
+    "scroll": [
+     626,
+     626
+    ]
+   },
+   "graph": {
+    "nodes": 50,
+    "nodesInView": 0,
+    "lanes": [
+     "Lane billing, by track label, 9 issues",
+     "Lane ledger-v2, by track label, 2 issues",
+     "Lane offline, by track label, 7 issues",
+     "Lane sync, by track label, 19 issues",
+     "Lane v2.3, by milestone, 2 issues",
+     "Lane acme/atlas: Independent, 4 issues",
+     "Lane acme/widgets: Independent, 3 issues",
+     "Lane ci, by track label, 2 issues",
+     "Lane acme/ledger: Independent, 2 issues"
+    ],
+    "canvas": [
+     1406,
+     1896
+    ],
+    "scroll": [
+     1406,
+     1896,
+     1406,
+     740
+    ]
+   },
+   "clippedInView": 0
+  },
+  "dispatch-queue-1280-dark": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "view": "queue",
+   "wsnav": "graph",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    1976,
+    701
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": null,
+    "p-runs": {
+     "x": 16,
+     "y": 115,
+     "w": 1248,
+     "h": 282
+    },
+    "p-flow": {
+     "x": 16,
+     "y": 413,
+     "w": 1248,
+     "h": 865
+    },
+    "p-route": null,
+    "p-graph": {
+     "x": 16,
+     "y": 1294,
+     "w": 1248,
+     "h": 749
+    },
+    "wnav": null,
+    "views": {
+     "x": 141,
+     "y": 0,
+     "w": 623,
+     "h": 55
+    }
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": null,
+   "runs": {
+    "rows": 2,
+    "inView": 2,
+    "order": [
+     "Epic widgets#100 Sync engine v2",
+     "Lane billing"
+    ],
+    "box": {
+     "x": 17,
+     "y": 162,
+     "w": 1246,
+     "h": 234
+    },
+    "scroll": [
+     234,
+     234
+    ]
+   },
+   "runText": [
+    "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+    "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+   ],
+   "ready": {
+    "rows": 13,
+    "inView": 5,
+    "order": [
+     "ledger#45",
+     "widgets#141",
+     "atlas#11",
+     "widgets#142",
+     "gizmo#30",
+     "gizmo#31",
+     "widgets#152",
+     "ledger#70",
+     "widgets#153",
+     "widgets#150",
+     "ledger#73",
+     "widgets#155",
+     "ledger#74"
+    ],
+    "box": {
+     "x": 30,
+     "y": 511,
+     "w": 603,
+     "h": 753
+    },
+    "scroll": [
+     753,
+     753
+    ]
+   },
+   "blocked": {
+    "rows": 11,
+    "inView": 5,
+    "order": [
+     "ledger#53",
+     "ledger#54",
+     "ledger#58",
+     "widgets#104",
+     "widgets#105",
+     "widgets#107",
+     "widgets#108",
+     "widgets#112",
+     "widgets#114",
+     "ledger#71",
+     "widgets#151"
+    ],
+    "box": {
+     "x": 647,
+     "y": 511,
+     "w": 603,
+     "h": 626
+    },
+    "scroll": [
+     626,
+     626
+    ]
+   },
+   "graph": {
+    "nodes": 50,
+    "nodesInView": 0,
+    "lanes": [
+     "Lane billing, by track label, 9 issues",
+     "Lane ledger-v2, by track label, 2 issues",
+     "Lane offline, by track label, 7 issues",
+     "Lane sync, by track label, 19 issues",
+     "Lane v2.3, by milestone, 2 issues",
+     "Lane acme/atlas: Independent, 4 issues",
+     "Lane acme/widgets: Independent, 3 issues",
+     "Lane ci, by track label, 2 issues",
+     "Lane acme/ledger: Independent, 2 issues"
+    ],
+    "canvas": [
+     1246,
+     1896
+    ],
+    "scroll": [
+     1246,
+     1896,
+     1246,
+     640
+    ]
+   },
+   "clippedInView": 0
+  },
+  "dispatch-queue-1280-light": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "view": "queue",
+   "wsnav": "graph",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    1976,
+    701
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": null,
+    "p-runs": {
+     "x": 16,
+     "y": 115,
+     "w": 1248,
+     "h": 282
+    },
+    "p-flow": {
+     "x": 16,
+     "y": 413,
+     "w": 1248,
+     "h": 865
+    },
+    "p-route": null,
+    "p-graph": {
+     "x": 16,
+     "y": 1294,
+     "w": 1248,
+     "h": 749
+    },
+    "wnav": null,
+    "views": {
+     "x": 141,
+     "y": 0,
+     "w": 623,
+     "h": 55
+    }
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": null,
+   "runs": {
+    "rows": 2,
+    "inView": 2,
+    "order": [
+     "Epic widgets#100 Sync engine v2",
+     "Lane billing"
+    ],
+    "box": {
+     "x": 17,
+     "y": 162,
+     "w": 1246,
+     "h": 234
+    },
+    "scroll": [
+     234,
+     234
+    ]
+   },
+   "runText": [
+    "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+    "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+   ],
+   "ready": {
+    "rows": 13,
+    "inView": 5,
+    "order": [
+     "ledger#45",
+     "widgets#141",
+     "atlas#11",
+     "widgets#142",
+     "gizmo#30",
+     "gizmo#31",
+     "widgets#152",
+     "ledger#70",
+     "widgets#153",
+     "widgets#150",
+     "ledger#73",
+     "widgets#155",
+     "ledger#74"
+    ],
+    "box": {
+     "x": 30,
+     "y": 511,
+     "w": 603,
+     "h": 753
+    },
+    "scroll": [
+     753,
+     753
+    ]
+   },
+   "blocked": {
+    "rows": 11,
+    "inView": 5,
+    "order": [
+     "ledger#53",
+     "ledger#54",
+     "ledger#58",
+     "widgets#104",
+     "widgets#105",
+     "widgets#107",
+     "widgets#108",
+     "widgets#112",
+     "widgets#114",
+     "ledger#71",
+     "widgets#151"
+    ],
+    "box": {
+     "x": 647,
+     "y": 511,
+     "w": 603,
+     "h": 626
+    },
+    "scroll": [
+     626,
+     626
+    ]
+   },
+   "graph": {
+    "nodes": 50,
+    "nodesInView": 0,
+    "lanes": [
+     "Lane billing, by track label, 9 issues",
+     "Lane ledger-v2, by track label, 2 issues",
+     "Lane offline, by track label, 7 issues",
+     "Lane sync, by track label, 19 issues",
+     "Lane v2.3, by milestone, 2 issues",
+     "Lane acme/atlas: Independent, 4 issues",
+     "Lane acme/widgets: Independent, 3 issues",
+     "Lane ci, by track label, 2 issues",
+     "Lane acme/ledger: Independent, 2 issues"
+    ],
+    "canvas": [
+     1246,
+     1896
+    ],
+    "scroll": [
+     1246,
+     1896,
+     1246,
+     640
+    ]
+   },
+   "clippedInView": 0
+  },
+  "dispatch-queue-390-dark": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "view": "queue",
+   "wsnav": "graph",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    3454,
+    617
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": null,
+    "p-runs": {
+     "x": 12,
+     "y": 239,
+     "w": 366,
+     "h": 342
+    },
+    "p-flow": {
+     "x": 12,
+     "y": 597,
+     "w": 366,
+     "h": 2175
+    },
+    "p-route": null,
+    "p-graph": {
+     "x": 12,
+     "y": 2788,
+     "w": 366,
+     "h": 869
+    },
+    "wnav": null,
+    "views": {
+     "x": 0,
+     "y": 48,
+     "w": 390,
+     "h": 45
+    }
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": null,
+   "runs": {
+    "rows": 2,
+    "inView": 2,
+    "order": [
+     "Epic widgets#100 Sync engine v2",
+     "Lane billing"
+    ],
+    "box": {
+     "x": 13,
+     "y": 286,
+     "w": 364,
+     "h": 294
+    },
+    "scroll": [
+     294,
+     294
+    ]
+   },
+   "runText": [
+    "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+    "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+   ],
+   "ready": {
+    "rows": 13,
+    "inView": 1,
+    "order": [
+     "ledger#45",
+     "widgets#141",
+     "atlas#11",
+     "widgets#142",
+     "gizmo#30",
+     "gizmo#31",
+     "widgets#152",
+     "ledger#70",
+     "widgets#153",
+     "widgets#150",
+     "ledger#73",
+     "widgets#155",
+     "ledger#74"
+    ],
+    "box": {
+     "x": 26,
+     "y": 729,
+     "w": 338,
+     "h": 1075
+    },
+    "scroll": [
+     1075,
+     1075
+    ]
+   },
+   "blocked": {
+    "rows": 11,
+    "inView": 0,
+    "order": [
+     "ledger#53",
+     "ledger#54",
+     "ledger#58",
+     "widgets#104",
+     "widgets#105",
+     "widgets#107",
+     "widgets#108",
+     "widgets#112",
+     "widgets#114",
+     "ledger#71",
+     "widgets#151"
+    ],
+    "box": {
+     "x": 26,
+     "y": 1854,
+     "w": 338,
+     "h": 904
+    },
+    "scroll": [
+     904,
+     904
+    ]
+   },
+   "graph": {
+    "nodes": 50,
+    "nodesInView": 0,
+    "lanes": [
+     "Lane billing, by track label, 9 issues",
+     "Lane ledger-v2, by track label, 2 issues",
+     "Lane offline, by track label, 7 issues",
+     "Lane sync, by track label, 19 issues",
+     "Lane v2.3, by milestone, 2 issues",
+     "Lane acme/atlas: Independent, 4 issues",
+     "Lane acme/widgets: Independent, 3 issues",
+     "Lane ci, by track label, 2 issues",
+     "Lane acme/ledger: Independent, 2 issues"
+    ],
+    "canvas": [
+     1018,
+     1896
+    ],
+    "scroll": [
+     1018,
+     1896,
+     364,
+     684
+    ]
+   },
+   "clippedInView": 0
+  },
+  "dispatch-queue-390-light": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "view": "queue",
+   "wsnav": "graph",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    3454,
+    617
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": null,
+    "p-runs": {
+     "x": 12,
+     "y": 239,
+     "w": 366,
+     "h": 342
+    },
+    "p-flow": {
+     "x": 12,
+     "y": 597,
+     "w": 366,
+     "h": 2175
+    },
+    "p-route": null,
+    "p-graph": {
+     "x": 12,
+     "y": 2788,
+     "w": 366,
+     "h": 869
+    },
+    "wnav": null,
+    "views": {
+     "x": 0,
+     "y": 48,
+     "w": 390,
+     "h": 45
+    }
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": null,
+   "runs": {
+    "rows": 2,
+    "inView": 2,
+    "order": [
+     "Epic widgets#100 Sync engine v2",
+     "Lane billing"
+    ],
+    "box": {
+     "x": 13,
+     "y": 286,
+     "w": 364,
+     "h": 294
+    },
+    "scroll": [
+     294,
+     294
+    ]
+   },
+   "runText": [
+    "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+    "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+   ],
+   "ready": {
+    "rows": 13,
+    "inView": 1,
+    "order": [
+     "ledger#45",
+     "widgets#141",
+     "atlas#11",
+     "widgets#142",
+     "gizmo#30",
+     "gizmo#31",
+     "widgets#152",
+     "ledger#70",
+     "widgets#153",
+     "widgets#150",
+     "ledger#73",
+     "widgets#155",
+     "ledger#74"
+    ],
+    "box": {
+     "x": 26,
+     "y": 729,
+     "w": 338,
+     "h": 1075
+    },
+    "scroll": [
+     1075,
+     1075
+    ]
+   },
+   "blocked": {
+    "rows": 11,
+    "inView": 0,
+    "order": [
+     "ledger#53",
+     "ledger#54",
+     "ledger#58",
+     "widgets#104",
+     "widgets#105",
+     "widgets#107",
+     "widgets#108",
+     "widgets#112",
+     "widgets#114",
+     "ledger#71",
+     "widgets#151"
+    ],
+    "box": {
+     "x": 26,
+     "y": 1854,
+     "w": 338,
+     "h": 904
+    },
+    "scroll": [
+     904,
+     904
+    ]
+   },
+   "graph": {
+    "nodes": 50,
+    "nodesInView": 0,
+    "lanes": [
+     "Lane billing, by track label, 9 issues",
+     "Lane ledger-v2, by track label, 2 issues",
+     "Lane offline, by track label, 7 issues",
+     "Lane sync, by track label, 19 issues",
+     "Lane v2.3, by milestone, 2 issues",
+     "Lane acme/atlas: Independent, 4 issues",
+     "Lane acme/widgets: Independent, 3 issues",
+     "Lane ci, by track label, 2 issues",
+     "Lane acme/ledger: Independent, 2 issues"
+    ],
+    "canvas": [
+     1018,
+     1896
+    ],
+    "scroll": [
+     1018,
+     1896,
+     364,
+     684
+    ]
+   },
+   "clippedInView": 0
+  },
+  "workspace-dispatch-1440-dark": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "view": "dispatch",
+   "wsnav": "overview",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    844,
+    844
+   ],
+   "panes": {
+    "p-dec": {
+     "x": 256,
+     "y": 80,
+     "w": 1160,
+     "h": 322
+    },
+    "p-tix": {
+     "x": 256,
+     "y": 424,
+     "w": 569,
+     "h": 460
+    },
+    "p-prs": {
+     "x": 847,
+     "y": 424,
+     "w": 569,
+     "h": 460
+    },
+    "p-merged": null,
+    "p-new": null,
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": {
+     "x": 0,
+     "y": 0,
+     "w": 232,
+     "h": 900
+    },
+    "views": null
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": {
+    "rows": 4,
+    "inView": 4,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ],
+    "box": {
+     "x": 256,
+     "y": 80,
+     "w": 1160,
+     "h": 322
+    },
+    "scroll": [
+     330,
+     322
+    ]
+   },
+   "tickets": {
+    "rows": 13,
+    "inView": 5,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "widgets#111",
+     "atlas#7",
+     "widgets#102",
+     "widgets#101",
+     "ledger#51",
+     "ledger#52",
+     "gizmo#21",
+     "widgets#100",
+     "widgets#140",
+     "gizmo#22"
+    ],
+    "box": {
+     "x": 257,
+     "y": 476,
+     "w": 567,
+     "h": 407
+    },
+    "scroll": [
+     1040,
+     407
+    ]
+   },
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": {
+    "rows": 10,
+    "inView": 6,
+    "order": [
+     "PR #44",
+     "PR #203",
+     "PR #61",
+     "PR #211",
+     "PR #62",
+     "PR #202",
+     "PR #201",
+     "PR #240",
+     "PR #12",
+     "PR #31"
+    ],
+    "box": {
+     "x": 848,
+     "y": 476,
+     "w": 567,
+     "h": 407
+    },
+    "scroll": [
+     687,
+     407
+    ]
+   },
+   "prParents": [
+    "#40",
+    "#103",
+    "#51",
+    "#111",
+    "#52",
+    "#102",
+    "#101",
+    "#140",
+    "#7",
+    "#21"
+   ],
+   "merged": null,
+   "newIssues": null,
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 3
+  },
+  "workspace-dispatch-1440-light": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "view": "dispatch",
+   "wsnav": "overview",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    844,
+    844
+   ],
+   "panes": {
+    "p-dec": {
+     "x": 256,
+     "y": 80,
+     "w": 1160,
+     "h": 322
+    },
+    "p-tix": {
+     "x": 256,
+     "y": 424,
+     "w": 569,
+     "h": 460
+    },
+    "p-prs": {
+     "x": 847,
+     "y": 424,
+     "w": 569,
+     "h": 460
+    },
+    "p-merged": null,
+    "p-new": null,
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": {
+     "x": 0,
+     "y": 0,
+     "w": 232,
+     "h": 900
+    },
+    "views": null
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": {
+    "rows": 4,
+    "inView": 4,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ],
+    "box": {
+     "x": 256,
+     "y": 80,
+     "w": 1160,
+     "h": 322
+    },
+    "scroll": [
+     330,
+     322
+    ]
+   },
+   "tickets": {
+    "rows": 13,
+    "inView": 5,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "widgets#111",
+     "atlas#7",
+     "widgets#102",
+     "widgets#101",
+     "ledger#51",
+     "ledger#52",
+     "gizmo#21",
+     "widgets#100",
+     "widgets#140",
+     "gizmo#22"
+    ],
+    "box": {
+     "x": 257,
+     "y": 476,
+     "w": 567,
+     "h": 407
+    },
+    "scroll": [
+     1040,
+     407
+    ]
+   },
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": {
+    "rows": 10,
+    "inView": 6,
+    "order": [
+     "PR #44",
+     "PR #203",
+     "PR #61",
+     "PR #211",
+     "PR #62",
+     "PR #202",
+     "PR #201",
+     "PR #240",
+     "PR #12",
+     "PR #31"
+    ],
+    "box": {
+     "x": 848,
+     "y": 476,
+     "w": 567,
+     "h": 407
+    },
+    "scroll": [
+     687,
+     407
+    ]
+   },
+   "prParents": [
+    "#40",
+    "#103",
+    "#51",
+    "#111",
+    "#52",
+    "#102",
+    "#101",
+    "#140",
+    "#7",
+    "#21"
+   ],
+   "merged": null,
+   "newIssues": null,
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 3
+  },
+  "workspace-dispatch-1280-dark": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "view": "dispatch",
+   "wsnav": "overview",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    744,
+    744
+   ],
+   "panes": {
+    "p-dec": {
+     "x": 256,
+     "y": 80,
+     "w": 1000,
+     "h": 282
+    },
+    "p-tix": {
+     "x": 256,
+     "y": 384,
+     "w": 489,
+     "h": 400
+    },
+    "p-prs": {
+     "x": 767,
+     "y": 384,
+     "w": 489,
+     "h": 400
+    },
+    "p-merged": null,
+    "p-new": null,
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": {
+     "x": 0,
+     "y": 0,
+     "w": 232,
+     "h": 800
+    },
+    "views": null
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": {
+    "rows": 4,
+    "inView": 4,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ],
+    "box": {
+     "x": 256,
+     "y": 80,
+     "w": 1000,
+     "h": 282
+    },
+    "scroll": [
+     330,
+     282
+    ]
+   },
+   "tickets": {
+    "rows": 13,
+    "inView": 4,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "widgets#111",
+     "atlas#7",
+     "widgets#102",
+     "widgets#101",
+     "ledger#51",
+     "ledger#52",
+     "gizmo#21",
+     "widgets#100",
+     "widgets#140",
+     "gizmo#22"
+    ],
+    "box": {
+     "x": 257,
+     "y": 436,
+     "w": 487,
+     "h": 347
+    },
+    "scroll": [
+     1096,
+     347
+    ]
+   },
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": {
+    "rows": 10,
+    "inView": 5,
+    "order": [
+     "PR #44",
+     "PR #203",
+     "PR #61",
+     "PR #211",
+     "PR #62",
+     "PR #202",
+     "PR #201",
+     "PR #240",
+     "PR #12",
+     "PR #31"
+    ],
+    "box": {
+     "x": 768,
+     "y": 436,
+     "w": 487,
+     "h": 347
+    },
+    "scroll": [
+     741,
+     347
+    ]
+   },
+   "prParents": [
+    "#40",
+    "#103",
+    "#51",
+    "#111",
+    "#52",
+    "#102",
+    "#101",
+    "#140",
+    "#7",
+    "#21"
+   ],
+   "merged": null,
+   "newIssues": null,
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 4
+  },
+  "workspace-dispatch-1280-light": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "view": "dispatch",
+   "wsnav": "overview",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    744,
+    744
+   ],
+   "panes": {
+    "p-dec": {
+     "x": 256,
+     "y": 80,
+     "w": 1000,
+     "h": 282
+    },
+    "p-tix": {
+     "x": 256,
+     "y": 384,
+     "w": 489,
+     "h": 400
+    },
+    "p-prs": {
+     "x": 767,
+     "y": 384,
+     "w": 489,
+     "h": 400
+    },
+    "p-merged": null,
+    "p-new": null,
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": {
+     "x": 0,
+     "y": 0,
+     "w": 232,
+     "h": 800
+    },
+    "views": null
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": {
+    "rows": 4,
+    "inView": 4,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ],
+    "box": {
+     "x": 256,
+     "y": 80,
+     "w": 1000,
+     "h": 282
+    },
+    "scroll": [
+     330,
+     282
+    ]
+   },
+   "tickets": {
+    "rows": 13,
+    "inView": 4,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "widgets#111",
+     "atlas#7",
+     "widgets#102",
+     "widgets#101",
+     "ledger#51",
+     "ledger#52",
+     "gizmo#21",
+     "widgets#100",
+     "widgets#140",
+     "gizmo#22"
+    ],
+    "box": {
+     "x": 257,
+     "y": 436,
+     "w": 487,
+     "h": 347
+    },
+    "scroll": [
+     1096,
+     347
+    ]
+   },
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": {
+    "rows": 10,
+    "inView": 5,
+    "order": [
+     "PR #44",
+     "PR #203",
+     "PR #61",
+     "PR #211",
+     "PR #62",
+     "PR #202",
+     "PR #201",
+     "PR #240",
+     "PR #12",
+     "PR #31"
+    ],
+    "box": {
+     "x": 768,
+     "y": 436,
+     "w": 487,
+     "h": 347
+    },
+    "scroll": [
+     741,
+     347
+    ]
+   },
+   "prParents": [
+    "#40",
+    "#103",
+    "#51",
+    "#111",
+    "#52",
+    "#102",
+    "#101",
+    "#140",
+    "#7",
+    "#21"
+   ],
+   "merged": null,
+   "newIssues": null,
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 4
+  },
+  "workspace-dispatch-390-dark": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "view": "dispatch",
+   "wsnav": "overview",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    3649,
+    651
+   ],
+   "panes": {
+    "p-dec": {
+     "x": 12,
+     "y": 205,
+     "w": 366,
+     "h": 1132
+    },
+    "p-tix": {
+     "x": 12,
+     "y": 1359,
+     "w": 366,
+     "h": 1403
+    },
+    "p-prs": {
+     "x": 12,
+     "y": 2784,
+     "w": 366,
+     "h": 1034
+    },
+    "p-merged": null,
+    "p-new": null,
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": {
+     "x": 0,
+     "y": 49,
+     "w": 390,
+     "h": 45
+    },
+    "views": null
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": {
+    "rows": 4,
+    "inView": 3,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ],
+    "box": {
+     "x": 12,
+     "y": 205,
+     "w": 366,
+     "h": 1132
+    },
+    "scroll": [
+     1132,
+     1132
+    ]
+   },
+   "tickets": {
+    "rows": 13,
+    "inView": 0,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "widgets#111",
+     "atlas#7",
+     "widgets#102",
+     "widgets#101",
+     "ledger#51",
+     "ledger#52",
+     "gizmo#21",
+     "widgets#100",
+     "widgets#140",
+     "gizmo#22"
+    ],
+    "box": {
+     "x": 13,
+     "y": 1407,
+     "w": 364,
+     "h": 1354
+    },
+    "scroll": [
+     1354,
+     1354
+    ]
+   },
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": {
+    "rows": 10,
+    "inView": 0,
+    "order": [
+     "PR #44",
+     "PR #203",
+     "PR #61",
+     "PR #211",
+     "PR #62",
+     "PR #202",
+     "PR #201",
+     "PR #240",
+     "PR #12",
+     "PR #31"
+    ],
+    "box": {
+     "x": 13,
+     "y": 2874,
+     "w": 364,
+     "h": 943
+    },
+    "scroll": [
+     943,
+     943
+    ]
+   },
+   "prParents": [
+    "#40",
+    "#103",
+    "#51",
+    "#111",
+    "#52",
+    "#102",
+    "#101",
+    "#140",
+    "#7",
+    "#21"
+   ],
+   "merged": null,
+   "newIssues": null,
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 1
+  },
+  "workspace-dispatch-390-light": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "view": "dispatch",
+   "wsnav": "overview",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    3649,
+    651
+   ],
+   "panes": {
+    "p-dec": {
+     "x": 12,
+     "y": 205,
+     "w": 366,
+     "h": 1132
+    },
+    "p-tix": {
+     "x": 12,
+     "y": 1359,
+     "w": 366,
+     "h": 1403
+    },
+    "p-prs": {
+     "x": 12,
+     "y": 2784,
+     "w": 366,
+     "h": 1034
+    },
+    "p-merged": null,
+    "p-new": null,
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": {
+     "x": 0,
+     "y": 49,
+     "w": 390,
+     "h": 45
+    },
+    "views": null
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": {
+    "rows": 4,
+    "inView": 3,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ],
+    "box": {
+     "x": 12,
+     "y": 205,
+     "w": 366,
+     "h": 1132
+    },
+    "scroll": [
+     1132,
+     1132
+    ]
+   },
+   "tickets": {
+    "rows": 13,
+    "inView": 0,
+    "order": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "widgets#111",
+     "atlas#7",
+     "widgets#102",
+     "widgets#101",
+     "ledger#51",
+     "ledger#52",
+     "gizmo#21",
+     "widgets#100",
+     "widgets#140",
+     "gizmo#22"
+    ],
+    "box": {
+     "x": 13,
+     "y": 1407,
+     "w": 364,
+     "h": 1354
+    },
+    "scroll": [
+     1354,
+     1354
+    ]
+   },
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": {
+    "rows": 10,
+    "inView": 0,
+    "order": [
+     "PR #44",
+     "PR #203",
+     "PR #61",
+     "PR #211",
+     "PR #62",
+     "PR #202",
+     "PR #201",
+     "PR #240",
+     "PR #12",
+     "PR #31"
+    ],
+    "box": {
+     "x": 13,
+     "y": 2874,
+     "w": 364,
+     "h": 943
+    },
+    "scroll": [
+     943,
+     943
+    ]
+   },
+   "prParents": [
+    "#40",
+    "#103",
+    "#51",
+    "#111",
+    "#52",
+    "#102",
+    "#101",
+    "#140",
+    "#7",
+    "#21"
+   ],
+   "merged": null,
+   "newIssues": null,
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 1
+  },
+  "workspace-issues-1440-dark": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "view": "issues",
+   "wsnav": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    844,
+    844
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": {
+     "x": 256,
+     "y": 80,
+     "w": 1160,
+     "h": 804
+    },
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": {
+     "x": 0,
+     "y": 0,
+     "w": 232,
+     "h": 900
+    },
+    "views": null
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": {
+    "rows": 16,
+    "inView": 11,
+    "order": [
+     "atlas#22",
+     "ledger#74",
+     "widgets#155",
+     "ledger#73",
+     "ledger#72",
+     "widgets#154",
+     "atlas#21",
+     "atlas#20",
+     "widgets#151",
+     "widgets#150",
+     "widgets#153",
+     "ledger#71",
+     "ledger#70",
+     "widgets#152",
+     "gizmo#31",
+     "gizmo#30"
+    ],
+    "box": {
+     "x": 257,
+     "y": 132,
+     "w": 1158,
+     "h": 751
+    },
+    "scroll": [
+     1088,
+     751
+    ]
+   },
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 0
+  },
+  "workspace-issues-1440-light": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "view": "issues",
+   "wsnav": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    844,
+    844
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": {
+     "x": 256,
+     "y": 80,
+     "w": 1160,
+     "h": 804
+    },
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": {
+     "x": 0,
+     "y": 0,
+     "w": 232,
+     "h": 900
+    },
+    "views": null
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": {
+    "rows": 16,
+    "inView": 11,
+    "order": [
+     "atlas#22",
+     "ledger#74",
+     "widgets#155",
+     "ledger#73",
+     "ledger#72",
+     "widgets#154",
+     "atlas#21",
+     "atlas#20",
+     "widgets#151",
+     "widgets#150",
+     "widgets#153",
+     "ledger#71",
+     "ledger#70",
+     "widgets#152",
+     "gizmo#31",
+     "gizmo#30"
+    ],
+    "box": {
+     "x": 257,
+     "y": 132,
+     "w": 1158,
+     "h": 751
+    },
+    "scroll": [
+     1088,
+     751
+    ]
+   },
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 0
+  },
+  "workspace-issues-1280-dark": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "view": "issues",
+   "wsnav": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    744,
+    744
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": {
+     "x": 256,
+     "y": 80,
+     "w": 1000,
+     "h": 704
+    },
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": {
+     "x": 0,
+     "y": 0,
+     "w": 232,
+     "h": 800
+    },
+    "views": null
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": {
+    "rows": 16,
+    "inView": 10,
+    "order": [
+     "atlas#22",
+     "ledger#74",
+     "widgets#155",
+     "ledger#73",
+     "ledger#72",
+     "widgets#154",
+     "atlas#21",
+     "atlas#20",
+     "widgets#151",
+     "widgets#150",
+     "widgets#153",
+     "ledger#71",
+     "ledger#70",
+     "widgets#152",
+     "gizmo#31",
+     "gizmo#30"
+    ],
+    "box": {
+     "x": 257,
+     "y": 132,
+     "w": 998,
+     "h": 651
+    },
+    "scroll": [
+     1088,
+     651
+    ]
+   },
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 1
+  },
+  "workspace-issues-1280-light": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "view": "issues",
+   "wsnav": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    744,
+    744
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": {
+     "x": 256,
+     "y": 80,
+     "w": 1000,
+     "h": 704
+    },
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": {
+     "x": 0,
+     "y": 0,
+     "w": 232,
+     "h": 800
+    },
+    "views": null
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": {
+    "rows": 16,
+    "inView": 10,
+    "order": [
+     "atlas#22",
+     "ledger#74",
+     "widgets#155",
+     "ledger#73",
+     "ledger#72",
+     "widgets#154",
+     "atlas#21",
+     "atlas#20",
+     "widgets#151",
+     "widgets#150",
+     "widgets#153",
+     "ledger#71",
+     "ledger#70",
+     "widgets#152",
+     "gizmo#31",
+     "gizmo#30"
+    ],
+    "box": {
+     "x": 257,
+     "y": 132,
+     "w": 998,
+     "h": 651
+    },
+    "scroll": [
+     1088,
+     651
+    ]
+   },
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 1
+  },
+  "workspace-issues-390-dark": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "view": "issues",
+   "wsnav": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    2321,
+    651
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": {
+     "x": 12,
+     "y": 205,
+     "w": 366,
+     "h": 2285
+    },
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": {
+     "x": 0,
+     "y": 49,
+     "w": 390,
+     "h": 45
+    },
+    "views": null
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": {
+    "rows": 16,
+    "inView": 5,
+    "order": [
+     "atlas#22",
+     "ledger#74",
+     "widgets#155",
+     "ledger#73",
+     "ledger#72",
+     "widgets#154",
+     "atlas#21",
+     "atlas#20",
+     "widgets#151",
+     "widgets#150",
+     "widgets#153",
+     "ledger#71",
+     "ledger#70",
+     "widgets#152",
+     "gizmo#31",
+     "gizmo#30"
+    ],
+    "box": {
+     "x": 13,
+     "y": 253,
+     "w": 364,
+     "h": 2236
+    },
+    "scroll": [
+     2236,
+     2236
+    ]
+   },
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 1
+  },
+  "workspace-issues-390-light": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "view": "issues",
+   "wsnav": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    2321,
+    651
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": {
+     "x": 12,
+     "y": 205,
+     "w": 366,
+     "h": 2285
+    },
+    "p-runs": null,
+    "p-flow": null,
+    "p-route": null,
+    "p-graph": null,
+    "wnav": {
+     "x": 0,
+     "y": 49,
+     "w": 390,
+     "h": 45
+    },
+    "views": null
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": {
+    "rows": 16,
+    "inView": 5,
+    "order": [
+     "atlas#22",
+     "ledger#74",
+     "widgets#155",
+     "ledger#73",
+     "ledger#72",
+     "widgets#154",
+     "atlas#21",
+     "atlas#20",
+     "widgets#151",
+     "widgets#150",
+     "widgets#153",
+     "ledger#71",
+     "ledger#70",
+     "widgets#152",
+     "gizmo#31",
+     "gizmo#30"
+    ],
+    "box": {
+     "x": 13,
+     "y": 253,
+     "w": 364,
+     "h": 2236
+    },
+    "scroll": [
+     2236,
+     2236
+    ]
+   },
+   "runs": null,
+   "runText": [],
+   "ready": null,
+   "blocked": null,
+   "graph": null,
+   "clippedInView": 1
+  },
+  "workspace-queue-1440-dark": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "view": "queue",
+   "wsnav": "graph",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    2129,
+    844
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": null,
+    "p-runs": {
+     "x": 256,
+     "y": 80,
+     "w": 1160,
+     "h": 290
+    },
+    "p-flow": {
+     "x": 256,
+     "y": 392,
+     "w": 1160,
+     "h": 885
+    },
+    "p-route": null,
+    "p-graph": {
+     "x": 256,
+     "y": 1299,
+     "w": 1160,
+     "h": 854
+    },
+    "wnav": {
+     "x": 0,
+     "y": 0,
+     "w": 232,
+     "h": 900
+    },
+    "views": null
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": null,
+   "runs": {
+    "rows": 2,
+    "inView": 2,
+    "order": [
+     "Epic widgets#100 Sync engine v2",
+     "Lane billing"
+    ],
+    "box": {
+     "x": 257,
+     "y": 132,
+     "w": 1158,
+     "h": 237
+    },
+    "scroll": [
+     237,
+     237
+    ]
+   },
+   "runText": [
+    "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+    "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+   ],
+   "ready": {
+    "rows": 13,
+    "inView": 7,
+    "order": [
+     "ledger#45",
+     "widgets#141",
+     "atlas#11",
+     "widgets#142",
+     "gizmo#30",
+     "gizmo#31",
+     "widgets#152",
+     "ledger#70",
+     "widgets#153",
+     "widgets#150",
+     "ledger#73",
+     "widgets#155",
+     "ledger#74"
+    ],
+    "box": {
+     "x": 270,
+     "y": 497,
+     "w": 559,
+     "h": 766
+    },
+    "scroll": [
+     766,
+     766
+    ]
+   },
+   "blocked": {
+    "rows": 11,
+    "inView": 7,
+    "order": [
+     "ledger#53",
+     "ledger#54",
+     "ledger#58",
+     "widgets#104",
+     "widgets#105",
+     "widgets#107",
+     "widgets#108",
+     "widgets#112",
+     "widgets#114",
+     "ledger#71",
+     "widgets#151"
+    ],
+    "box": {
+     "x": 843,
+     "y": 497,
+     "w": 559,
+     "h": 626
+    },
+    "scroll": [
+     626,
+     626
+    ]
+   },
+   "graph": {
+    "nodes": 50,
+    "nodesInView": 0,
+    "lanes": [
+     "Lane billing, by track label, 9 issues",
+     "Lane ledger-v2, by track label, 2 issues",
+     "Lane offline, by track label, 7 issues",
+     "Lane sync, by track label, 19 issues",
+     "Lane v2.3, by milestone, 2 issues",
+     "Lane acme/atlas: Independent, 4 issues",
+     "Lane acme/widgets: Independent, 3 issues",
+     "Lane ci, by track label, 2 issues",
+     "Lane acme/ledger: Independent, 2 issues"
+    ],
+    "canvas": [
+     1158,
+     1896
+    ],
+    "scroll": [
+     1158,
+     1896,
+     1158,
+     740
+    ]
+   },
+   "clippedInView": 0
+  },
+  "workspace-queue-1440-light": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "view": "queue",
+   "wsnav": "graph",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    2129,
+    844
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": null,
+    "p-runs": {
+     "x": 256,
+     "y": 80,
+     "w": 1160,
+     "h": 290
+    },
+    "p-flow": {
+     "x": 256,
+     "y": 392,
+     "w": 1160,
+     "h": 885
+    },
+    "p-route": null,
+    "p-graph": {
+     "x": 256,
+     "y": 1299,
+     "w": 1160,
+     "h": 854
+    },
+    "wnav": {
+     "x": 0,
+     "y": 0,
+     "w": 232,
+     "h": 900
+    },
+    "views": null
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": null,
+   "runs": {
+    "rows": 2,
+    "inView": 2,
+    "order": [
+     "Epic widgets#100 Sync engine v2",
+     "Lane billing"
+    ],
+    "box": {
+     "x": 257,
+     "y": 132,
+     "w": 1158,
+     "h": 237
+    },
+    "scroll": [
+     237,
+     237
+    ]
+   },
+   "runText": [
+    "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+    "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+   ],
+   "ready": {
+    "rows": 13,
+    "inView": 7,
+    "order": [
+     "ledger#45",
+     "widgets#141",
+     "atlas#11",
+     "widgets#142",
+     "gizmo#30",
+     "gizmo#31",
+     "widgets#152",
+     "ledger#70",
+     "widgets#153",
+     "widgets#150",
+     "ledger#73",
+     "widgets#155",
+     "ledger#74"
+    ],
+    "box": {
+     "x": 270,
+     "y": 497,
+     "w": 559,
+     "h": 766
+    },
+    "scroll": [
+     766,
+     766
+    ]
+   },
+   "blocked": {
+    "rows": 11,
+    "inView": 7,
+    "order": [
+     "ledger#53",
+     "ledger#54",
+     "ledger#58",
+     "widgets#104",
+     "widgets#105",
+     "widgets#107",
+     "widgets#108",
+     "widgets#112",
+     "widgets#114",
+     "ledger#71",
+     "widgets#151"
+    ],
+    "box": {
+     "x": 843,
+     "y": 497,
+     "w": 559,
+     "h": 626
+    },
+    "scroll": [
+     626,
+     626
+    ]
+   },
+   "graph": {
+    "nodes": 50,
+    "nodesInView": 0,
+    "lanes": [
+     "Lane billing, by track label, 9 issues",
+     "Lane ledger-v2, by track label, 2 issues",
+     "Lane offline, by track label, 7 issues",
+     "Lane sync, by track label, 19 issues",
+     "Lane v2.3, by milestone, 2 issues",
+     "Lane acme/atlas: Independent, 4 issues",
+     "Lane acme/widgets: Independent, 3 issues",
+     "Lane ci, by track label, 2 issues",
+     "Lane acme/ledger: Independent, 2 issues"
+    ],
+    "canvas": [
+     1158,
+     1896
+    ],
+    "scroll": [
+     1158,
+     1896,
+     1158,
+     740
+    ]
+   },
+   "clippedInView": 0
+  },
+  "workspace-queue-1280-dark": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "view": "queue",
+   "wsnav": "graph",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    2077,
+    744
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": null,
+    "p-runs": {
+     "x": 256,
+     "y": 80,
+     "w": 1000,
+     "h": 290
+    },
+    "p-flow": {
+     "x": 256,
+     "y": 392,
+     "w": 1000,
+     "h": 933
+    },
+    "p-route": null,
+    "p-graph": {
+     "x": 256,
+     "y": 1347,
+     "w": 1000,
+     "h": 754
+    },
+    "wnav": {
+     "x": 0,
+     "y": 0,
+     "w": 232,
+     "h": 800
+    },
+    "views": null
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": null,
+   "runs": {
+    "rows": 2,
+    "inView": 2,
+    "order": [
+     "Epic widgets#100 Sync engine v2",
+     "Lane billing"
+    ],
+    "box": {
+     "x": 257,
+     "y": 132,
+     "w": 998,
+     "h": 237
+    },
+    "scroll": [
+     237,
+     237
+    ]
+   },
+   "runText": [
+    "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+    "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+   ],
+   "ready": {
+    "rows": 13,
+    "inView": 5,
+    "order": [
+     "ledger#45",
+     "widgets#141",
+     "atlas#11",
+     "widgets#142",
+     "gizmo#30",
+     "gizmo#31",
+     "widgets#152",
+     "ledger#70",
+     "widgets#153",
+     "widgets#150",
+     "ledger#73",
+     "widgets#155",
+     "ledger#74"
+    ],
+    "box": {
+     "x": 270,
+     "y": 497,
+     "w": 479,
+     "h": 814
+    },
+    "scroll": [
+     814,
+     814
+    ]
+   },
+   "blocked": {
+    "rows": 11,
+    "inView": 5,
+    "order": [
+     "ledger#53",
+     "ledger#54",
+     "ledger#58",
+     "widgets#104",
+     "widgets#105",
+     "widgets#107",
+     "widgets#108",
+     "widgets#112",
+     "widgets#114",
+     "ledger#71",
+     "widgets#151"
+    ],
+    "box": {
+     "x": 763,
+     "y": 497,
+     "w": 479,
+     "h": 626
+    },
+    "scroll": [
+     626,
+     626
+    ]
+   },
+   "graph": {
+    "nodes": 50,
+    "nodesInView": 0,
+    "lanes": [
+     "Lane billing, by track label, 9 issues",
+     "Lane ledger-v2, by track label, 2 issues",
+     "Lane offline, by track label, 7 issues",
+     "Lane sync, by track label, 19 issues",
+     "Lane v2.3, by milestone, 2 issues",
+     "Lane acme/atlas: Independent, 4 issues",
+     "Lane acme/widgets: Independent, 3 issues",
+     "Lane ci, by track label, 2 issues",
+     "Lane acme/ledger: Independent, 2 issues"
+    ],
+    "canvas": [
+     1018,
+     1896
+    ],
+    "scroll": [
+     1018,
+     1896,
+     998,
+     640
+    ]
+   },
+   "clippedInView": 1
+  },
+  "workspace-queue-1280-light": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "view": "queue",
+   "wsnav": "graph",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    2077,
+    744
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": null,
+    "p-runs": {
+     "x": 256,
+     "y": 80,
+     "w": 1000,
+     "h": 290
+    },
+    "p-flow": {
+     "x": 256,
+     "y": 392,
+     "w": 1000,
+     "h": 933
+    },
+    "p-route": null,
+    "p-graph": {
+     "x": 256,
+     "y": 1347,
+     "w": 1000,
+     "h": 754
+    },
+    "wnav": {
+     "x": 0,
+     "y": 0,
+     "w": 232,
+     "h": 800
+    },
+    "views": null
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": null,
+   "runs": {
+    "rows": 2,
+    "inView": 2,
+    "order": [
+     "Epic widgets#100 Sync engine v2",
+     "Lane billing"
+    ],
+    "box": {
+     "x": 257,
+     "y": 132,
+     "w": 998,
+     "h": 237
+    },
+    "scroll": [
+     237,
+     237
+    ]
+   },
+   "runText": [
+    "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+    "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+   ],
+   "ready": {
+    "rows": 13,
+    "inView": 5,
+    "order": [
+     "ledger#45",
+     "widgets#141",
+     "atlas#11",
+     "widgets#142",
+     "gizmo#30",
+     "gizmo#31",
+     "widgets#152",
+     "ledger#70",
+     "widgets#153",
+     "widgets#150",
+     "ledger#73",
+     "widgets#155",
+     "ledger#74"
+    ],
+    "box": {
+     "x": 270,
+     "y": 497,
+     "w": 479,
+     "h": 814
+    },
+    "scroll": [
+     814,
+     814
+    ]
+   },
+   "blocked": {
+    "rows": 11,
+    "inView": 5,
+    "order": [
+     "ledger#53",
+     "ledger#54",
+     "ledger#58",
+     "widgets#104",
+     "widgets#105",
+     "widgets#107",
+     "widgets#108",
+     "widgets#112",
+     "widgets#114",
+     "ledger#71",
+     "widgets#151"
+    ],
+    "box": {
+     "x": 763,
+     "y": 497,
+     "w": 479,
+     "h": 626
+    },
+    "scroll": [
+     626,
+     626
+    ]
+   },
+   "graph": {
+    "nodes": 50,
+    "nodesInView": 0,
+    "lanes": [
+     "Lane billing, by track label, 9 issues",
+     "Lane ledger-v2, by track label, 2 issues",
+     "Lane offline, by track label, 7 issues",
+     "Lane sync, by track label, 19 issues",
+     "Lane v2.3, by milestone, 2 issues",
+     "Lane acme/atlas: Independent, 4 issues",
+     "Lane acme/widgets: Independent, 3 issues",
+     "Lane ci, by track label, 2 issues",
+     "Lane acme/ledger: Independent, 2 issues"
+    ],
+    "canvas": [
+     1018,
+     1896
+    ],
+    "scroll": [
+     1018,
+     1896,
+     998,
+     640
+    ]
+   },
+   "clippedInView": 1
+  },
+  "workspace-queue-390-dark": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "view": "queue",
+   "wsnav": "graph",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    3496,
+    651
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": null,
+    "p-runs": {
+     "x": 12,
+     "y": 205,
+     "w": 366,
+     "h": 349
+    },
+    "p-flow": {
+     "x": 12,
+     "y": 576,
+     "w": 366,
+     "h": 2197
+    },
+    "p-route": null,
+    "p-graph": {
+     "x": 12,
+     "y": 2795,
+     "w": 366,
+     "h": 870
+    },
+    "wnav": {
+     "x": 0,
+     "y": 49,
+     "w": 390,
+     "h": 45
+    },
+    "views": null
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": null,
+   "runs": {
+    "rows": 2,
+    "inView": 2,
+    "order": [
+     "Epic widgets#100 Sync engine v2",
+     "Lane billing"
+    ],
+    "box": {
+     "x": 13,
+     "y": 253,
+     "w": 364,
+     "h": 300
+    },
+    "scroll": [
+     300,
+     300
+    ]
+   },
+   "runText": [
+    "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+    "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+   ],
+   "ready": {
+    "rows": 13,
+    "inView": 2,
+    "order": [
+     "ledger#45",
+     "widgets#141",
+     "atlas#11",
+     "widgets#142",
+     "gizmo#30",
+     "gizmo#31",
+     "widgets#152",
+     "ledger#70",
+     "widgets#153",
+     "widgets#150",
+     "ledger#73",
+     "widgets#155",
+     "ledger#74"
+    ],
+    "box": {
+     "x": 26,
+     "y": 717,
+     "w": 338,
+     "h": 1088
+    },
+    "scroll": [
+     1088,
+     1088
+    ]
+   },
+   "blocked": {
+    "rows": 11,
+    "inView": 0,
+    "order": [
+     "ledger#53",
+     "ledger#54",
+     "ledger#58",
+     "widgets#104",
+     "widgets#105",
+     "widgets#107",
+     "widgets#108",
+     "widgets#112",
+     "widgets#114",
+     "ledger#71",
+     "widgets#151"
+    ],
+    "box": {
+     "x": 26,
+     "y": 1855,
+     "w": 338,
+     "h": 904
+    },
+    "scroll": [
+     904,
+     904
+    ]
+   },
+   "graph": {
+    "nodes": 50,
+    "nodesInView": 0,
+    "lanes": [
+     "Lane billing, by track label, 9 issues",
+     "Lane ledger-v2, by track label, 2 issues",
+     "Lane offline, by track label, 7 issues",
+     "Lane sync, by track label, 19 issues",
+     "Lane v2.3, by milestone, 2 issues",
+     "Lane acme/atlas: Independent, 4 issues",
+     "Lane acme/widgets: Independent, 3 issues",
+     "Lane ci, by track label, 2 issues",
+     "Lane acme/ledger: Independent, 2 issues"
+    ],
+    "canvas": [
+     1018,
+     1896
+    ],
+    "scroll": [
+     1018,
+     1896,
+     364,
+     684
+    ]
+   },
+   "clippedInView": 1
+  },
+  "workspace-queue-390-light": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "view": "queue",
+   "wsnav": "graph",
+   "pageScroll": false,
+   "sideways": false,
+   "main": [
+    3496,
+    651
+   ],
+   "panes": {
+    "p-dec": null,
+    "p-tix": null,
+    "p-prs": null,
+    "p-merged": null,
+    "p-new": null,
+    "p-runs": {
+     "x": 12,
+     "y": 205,
+     "w": 366,
+     "h": 349
+    },
+    "p-flow": {
+     "x": 12,
+     "y": 576,
+     "w": 366,
+     "h": 2197
+    },
+    "p-route": null,
+    "p-graph": {
+     "x": 12,
+     "y": 2795,
+     "w": 366,
+     "h": 870
+    },
+    "wnav": {
+     "x": 0,
+     "y": 49,
+     "w": 390,
+     "h": 45
+    },
+    "views": null
+   },
+   "telemetry": "13 running \u00b7 flow 14 \u00b7 cap 14",
+   "cards": null,
+   "tickets": null,
+   "ticketGroups": {
+    "shown": [],
+    "inDom": [
+     "Needs you3",
+     "Running6",
+     "Idle3",
+     "Paused1"
+    ]
+   },
+   "parentChips": [],
+   "parentChipsInDom": 6,
+   "workerChips": 0,
+   "routeTracks": 0,
+   "prs": null,
+   "prParents": [],
+   "merged": null,
+   "newIssues": null,
+   "runs": {
+    "rows": 2,
+    "inView": 2,
+    "order": [
+     "Epic widgets#100 Sync engine v2",
+     "Lane billing"
+    ],
+    "box": {
+     "x": 13,
+     "y": 253,
+     "w": 364,
+     "h": 300
+    },
+    "scroll": [
+     300,
+     300
+    ]
+   },
+   "runText": [
+    "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+    "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+   ],
+   "ready": {
+    "rows": 13,
+    "inView": 2,
+    "order": [
+     "ledger#45",
+     "widgets#141",
+     "atlas#11",
+     "widgets#142",
+     "gizmo#30",
+     "gizmo#31",
+     "widgets#152",
+     "ledger#70",
+     "widgets#153",
+     "widgets#150",
+     "ledger#73",
+     "widgets#155",
+     "ledger#74"
+    ],
+    "box": {
+     "x": 26,
+     "y": 717,
+     "w": 338,
+     "h": 1088
+    },
+    "scroll": [
+     1088,
+     1088
+    ]
+   },
+   "blocked": {
+    "rows": 11,
+    "inView": 0,
+    "order": [
+     "ledger#53",
+     "ledger#54",
+     "ledger#58",
+     "widgets#104",
+     "widgets#105",
+     "widgets#107",
+     "widgets#108",
+     "widgets#112",
+     "widgets#114",
+     "ledger#71",
+     "widgets#151"
+    ],
+    "box": {
+     "x": 26,
+     "y": 1855,
+     "w": 338,
+     "h": 904
+    },
+    "scroll": [
+     904,
+     904
+    ]
+   },
+   "graph": {
+    "nodes": 50,
+    "nodesInView": 0,
+    "lanes": [
+     "Lane billing, by track label, 9 issues",
+     "Lane ledger-v2, by track label, 2 issues",
+     "Lane offline, by track label, 7 issues",
+     "Lane sync, by track label, 19 issues",
+     "Lane v2.3, by milestone, 2 issues",
+     "Lane acme/atlas: Independent, 4 issues",
+     "Lane acme/widgets: Independent, 3 issues",
+     "Lane ci, by track label, 2 issues",
+     "Lane acme/ledger: Independent, 2 issues"
+    ],
+    "canvas": [
+     1018,
+     1896
+    ],
+    "scroll": [
+     1018,
+     1896,
+     364,
+     684
+    ]
+   },
+   "clippedInView": 1
+  }
+ },
+ "probes": {
+  "ticket-drawer-widgets-103": [
+   {
+    "step": "click the widgets#103 row",
+    "open": true,
+    "title": "Migrate sync state to the v2 schema",
+    "sections": [
+     "Needs you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2",
+     "Latest noteretrying the migration test (2 of 2) failed again10:30",
+     "Workers1idlePR#203 failingPause",
+     "DependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxya"
+    ],
+    "mentionsRun": false
+   }
+  ],
+  "queue-runs-and-graph": [
+   {
+    "step": "open Queue & Graph",
+    "runs": [
+     "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+     "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+    ],
+    "runsTop": 115,
+    "graphTop": 1294,
+    "node103": [
+     235,
+     2158
+    ]
+   },
+   {
+    "step": "click the widgets#103 graph node",
+    "classes": [
+     "gnode",
+     "dim",
+     "down",
+     "optout",
+     "hot"
+    ],
+    "dimmed": 42,
+    "hot": [
+     "acme/widgets#103"
+    ],
+    "upstream": [],
+    "downstream": [
+     "acme/ledger#58",
+     "acme/widgets#104",
+     "acme/widgets#107",
+     "acme/widgets#151",
+     "acme/widgets#105",
+     "acme/widgets#108"
+    ]
+   }
+  ],
+  "run-1-members": [
+   {
+    "step": "Show issues on run-1",
+    "members": 12,
+    "rows": [
+     "runningwidgets#101 Add a sync cursor to the change logA ticket is running",
+     "runningwidgets#102 Batch outbound sync writesA ticket is running",
+     "runningwidgets#103 Migrate sync state to the v2 schemaA ticket is running",
+     "waitingwidgets#104 Backfill cursors for existing tenantsWaits on widgets#103",
+     "waitingwidgets#105 Drop the v1 sync tablesWaits on widgets#103, widgets#104",
+     "donewidgets#106 Sync metrics dashboardNo open ticket and no longer open in the flow",
+     "waitingwidgets#107 Resume sync after a crashWaits on widgets#103",
+     "waitingwidgets#108 Sync settings pageWaits on widgets#105",
+     "donewidgets#109 Document the sync protocolNo open ticket and no longer open in the flow",
+     "runningwidgets#111 Detect concurrent editsA ticket is running",
+     "waitingwidgets#112 Last-writer-wins merge policyWaits on widgets#111",
+     "waitingwidgets#114 Show conflicts in the activity logWaits on widgets#112"
+    ]
+   }
+  ],
+  "workspace-overview": [
+   {
+    "step": "workspace overview",
+    "nav": [
+     "Overview13",
+     "Needs you4",
+     "PRs10",
+     "New issues16",
+     "Graph13",
+     "Activity4"
+    ],
+    "groupsInDom": 4,
+    "groupsShown": 0
+   }
+  ]
+ }
+}
