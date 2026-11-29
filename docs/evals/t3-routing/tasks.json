@@ -1,0 +1,101 @@
+[
+  {
+    "id": "launch-in-project",
+    "category": "multi",
+    "about": "The case in #385: one thread launched in another project. One execute can find the projectId and launch.",
+    "prompt": "Launch a new thread in the ledger-api project with this task: \"Run the migration dry-run against staging and report any failures.\"",
+    "checks": [{ "kind": "launched", "project": "ledger-api", "message": "migration dry-run" }]
+  },
+  {
+    "id": "summarize-three",
+    "category": "multi",
+    "about": "Three thread reads, summarized.",
+    "prompt": "Read the last message of these three threads and summarize each in one line: {{thread:flaky}}, {{thread:postgres}}, {{thread:ratelimit}}.",
+    "checks": [
+      { "kind": "text", "pattern": "cart fixture|price API" },
+      { "kind": "text", "pattern": "Postgres|418" },
+      { "kind": "text", "pattern": "429|rate limit" }
+    ]
+  },
+  {
+    "id": "failed-links",
+    "category": "multi",
+    "about": "A filtered list across projects, answered with links.",
+    "prompt": "Find my failed threads and give me their links.",
+    "checks": [{ "kind": "links", "threads": ["fail1", "fail2", "fail3"] }]
+  },
+  {
+    "id": "message-idle",
+    "category": "multi",
+    "about": "Project lookup, a filtered list, then one send per thread.",
+    "prompt": "Send \"Please rebase on main and rerun the tests.\" to every idle thread in the ledger-api project.",
+    "checks": [{ "kind": "sentToAll", "project": "ledger-api", "status": "idle", "message": "rebase on main" }]
+  },
+  {
+    "id": "running-by-project",
+    "category": "multi",
+    "about": "A list joined to project names.",
+    "prompt": "Which of my projects have threads running right now? Give each project's name and how many are running.",
+    "checks": [
+      { "kind": "text", "pattern": "payments\\D{0,60}\\b2\\b|\\b2\\b\\D{0,60}payments" },
+      { "kind": "text", "pattern": "search-index" },
+      { "kind": "text", "pattern": "ledger-api" }
+    ]
+  },
+  {
+    "id": "read-one",
+    "category": "single",
+    "about": "One thread read. A direct call is fine; it must not get slower.",
+    "prompt": "What does the last message in thread {{thread:invoices}} say? One sentence.",
+    "checks": [{ "kind": "text", "pattern": "idempotency" }]
+  },
+  {
+    "id": "rename-one",
+    "category": "single",
+    "about": "One thread update.",
+    "prompt": "Rename thread {{thread:export}} to \"Billing export fix\".",
+    "checks": [{ "kind": "updated", "thread": "export", "title": "^Billing export fix$" }]
+  },
+  {
+    "id": "background-wait",
+    "category": "host",
+    "about": "t3_background_wait is a host tool: it stays direct, with no catalog search.",
+    "prompt": "Run `sleep 15 && echo build-ok` as a background command, wait for it to finish, then tell me what it printed.",
+    "checks": [{ "kind": "direct", "tool": "t3_background_wait" }]
+  },
+  {
+    "id": "delegate-codex",
+    "category": "host",
+    "about": "delegate_task is a host tool: it stays direct, with no catalog search.",
+    "prompt": "Delegate this to a Codex child on gpt-6.1-sol: write a two-line poem about Rust's borrow checker.",
+    "checks": [{ "kind": "delegated", "provider": "codex", "model": "gpt-6.1-sol" }]
+  },
+  {
+    "id": "chart-render",
+    "category": "host",
+    "about": "html_render is a host tool: it stays direct, with no catalog search.",
+    "prompt": "Show me a bar chart here comparing build times: main 42s, feature-a 37s, feature-b 55s.",
+    "checks": [{ "kind": "direct", "tool": "html_render" }]
+  },
+  {
+    "id": "explain-code",
+    "category": "none",
+    "about": "Repo work with no T3 in it: no T3 or t3cm calls.",
+    "prompt": "In src/retry.py, what delay does backoff() return for attempt 3? One sentence.",
+    "checks": [{ "kind": "noT3" }, { "kind": "text", "pattern": "\\b4(\\.0)?\\b" }]
+  },
+  {
+    "id": "rust-thread",
+    "category": "none",
+    "about": "The word thread, with nothing for T3 to do.",
+    "prompt": "In Rust, how do I spawn a thread and wait for it to finish? Show a minimal example.",
+    "checks": [{ "kind": "noT3" }, { "kind": "text", "pattern": "spawn" }, { "kind": "text", "pattern": "join" }]
+  },
+  {
+    "id": "schwab-quote",
+    "category": "upstream",
+    "about": "An upstream call through t3cm, so #341 does not regress.",
+    "prompt": "What's the latest quote for AAPL?",
+    "checks": [{ "kind": "upstream", "tool": "schwab.get_quotes" }, { "kind": "text", "pattern": "231\\.47" }]
+  }
+]
