@@ -1,0 +1,13 @@
+{
+ "variant": "W+F1",
+ "variantFile": "variants/W+F1.json",
+ "model": "claude-opus-5-5",
+ "effort": "xhigh",
+ "claudeVersion": "2.1.332 (Claude Code)",
+ "date": "2026-11-29",
+ "inputs": {
+  "variant": "bec8b29a2e3afc7e",
+  "tasks": "8a530661167a4c01",
+  "fixtures": "04dc8e7d0ca57f27"
+ }
+}
