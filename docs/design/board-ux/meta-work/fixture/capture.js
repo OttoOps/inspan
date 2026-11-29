@@ -133,7 +133,13 @@ async (page) => {
           await page.screenshot({ path: `${out}/${name}.png` });
           report.stills[name] = await measure();
           if (sz === "390" && view === "dispatch" && theme === "light") {
-            await page.screenshot({ path: `${out}/${name}-full.png`, fullPage: true });
+            for (let i = 0; i < 4; i++) {
+              const extra = await page.evaluate(() => { const m = document.getElementById("main"); return m.scrollHeight - m.clientHeight; });
+              if (extra <= 0) break;
+              await page.setViewportSize({ width: w, height: page.viewportSize().height + extra });
+              await page.waitForTimeout(300);
+            }
+            await page.screenshot({ path: `${out}/${name}-full.png` });
           }
         }
       }
@@ -165,7 +171,11 @@ async (page) => {
     },
   ]);
 
-  await probe("queue-runs-and-graph", { ...desk, view: "queue" }, [
+  const scrolls = (p) => p.evaluate(() => {
+    const b = document.querySelector('.gnode[data-id="acme/widgets#103"]').getBoundingClientRect();
+    return { main: document.getElementById("main").scrollTop, graph: document.getElementById("gscroll").scrollTop, node103: [Math.round(b.left), Math.round(b.top)] };
+  });
+  const graphTrace = [
     async (p) => p.evaluate(() => ({
       step: "open Queue & Graph",
       runs: [...document.querySelectorAll("#runs-l > li")].map((li) => li.textContent.replace(/\s+/g, " ").trim().slice(0, 240)),
@@ -175,10 +185,12 @@ async (page) => {
     })),
     async (p) => {
       const b = p.locator('.gnode[data-id="acme/widgets#103"]');
+      const before = await scrolls(p);
       await b.scrollIntoViewIfNeeded();
+      const after = await scrolls(p);
       await b.click();
       await p.waitForTimeout(500);
-      return p.evaluate(() => {
+      const trace = await p.evaluate(() => {
         const nodes = [...document.querySelectorAll("#gscroll .gnode")];
         const cls = (re) => nodes.filter((n) => re.test(n.className)).map((n) => n.dataset.id);
         return {
@@ -190,8 +202,11 @@ async (page) => {
           downstream: cls(/\bdown\b/),
         };
       });
+      return { ...trace, scrolledMain: after.main - before.main, scrolledGraph: after.graph - before.graph, nodeAfterScroll: after.node103 };
     },
-  ]);
+  ];
+  await probe("queue-runs-and-graph", { ...desk, view: "queue" }, graphTrace);
+  await probe("workspace-runs-and-graph", { ...desk, layout: "workspace", view: "queue" }, graphTrace);
 
   await probe("run-1-members", { ...desk, view: "queue" }, [
     async (p) => {

@@ -5333,6 +5333,56 @@
      "acme/widgets#151",
      "acme/widgets#105",
      "acme/widgets#108"
+    ],
+    "scrolledMain": 1273,
+    "scrolledGraph": 417,
+    "nodeAfterScroll": [
+     235,
+     468
+    ]
+   }
+  ],
+  "workspace-runs-and-graph": [
+   {
+    "step": "open Queue & Graph",
+    "runs": [
+     "activeEpic widgets#100 Sync engine v2run-1 \u00b7 4 slots2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waitingPauseCancel\u2026Show issues",
+     "activeLane billingrun-2 \u00b7 2 slots1 of 6 done \u00b7 2 running \u00b7 0 ready \u00b7 3 waitingPauseCancel\u2026Show issues"
+    ],
+    "runsTop": 80,
+    "graphTop": 1299,
+    "node103": [
+     475,
+     2168
+    ]
+   },
+   {
+    "step": "click the widgets#103 graph node",
+    "classes": [
+     "gnode",
+     "dim",
+     "down",
+     "optout",
+     "hot"
+    ],
+    "dimmed": 42,
+    "hot": [
+     "acme/widgets#103"
+    ],
+    "upstream": [],
+    "downstream": [
+     "acme/ledger#58",
+     "acme/widgets#104",
+     "acme/widgets#107",
+     "acme/widgets#151",
+     "acme/widgets#105",
+     "acme/widgets#108"
+    ],
+    "scrolledMain": 1285,
+    "scrolledGraph": 417,
+    "nodeAfterScroll": [
+     475,
+     466
     ]
    }
   ],
