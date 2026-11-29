@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0](https://github.com/OttoOps/t3-codemode/compare/v0.17.0...v0.18.0) - 2026-11-29
+
+### Added
+
+- run an epic's sub-issues from its ticket
+- launch lanes and epics from the board
+- add flow runs for lanes and epics
+
+### Fixed
+
+- reconnect to T3 when it starts after t3cm
+
 ## [0.17.0](https://github.com/OttoOps/t3-codemode/compare/v0.16.1...v0.17.0) - 2026-11-28
 
 ### Added
