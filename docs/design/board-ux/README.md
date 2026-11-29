@@ -16,6 +16,10 @@ panels be moved, collapsed and resized at desktop widths. It adds a Dynamic
 layout axis to the rubric, references from apps with dynamic panels, and
 judges the board against them.
 
+[Issue #380](https://github.com/OttoOps/t3-codemode/issues/380) asks the
+board to organize concurrent work and show it from above. Its first phase
+surveys the products that do parts of that job.
+
 | Path | What it holds |
 | --- | --- |
 | [`review.md`](review.md) | The paired design review of the current board: verdict, findings by area with evidence, what must survive, the functionality inventory, and how the two reviewers settled their disagreements. |
@@ -28,6 +32,7 @@ judges the board against them.
 | [`judging/`](judging/README.md) | The blind-judging rounds for the redesign (1 to 7) issue #67's readability pass (8 to 10), and issue #93's dynamic layout (`layout-round-*`): each round's gates, judged scores with evidence, and letter key. |
 | [`critique.md`](critique.md) | Issue #67: the readability critique under the live load, the task-test baseline, and the proposed direction for the decision card, ticket row and Activity row. |
 | [`live/`](live/README.md) | Issue #67: an anonymized snapshot of the live board, a read-only replay server, the capture and glance scripts, and the before- and after-stills at 1920, 1366 and 390. |
+| [`meta-work/`](meta-work/cohorts.md) | Issue #380: the meta-work cohorts, the product-by-product analysis, the steal and avoid matrix, and the blind-judging anchors, with thirty reference screenshots in [`meta-work/references/`](meta-work/references/README.md). |
 | [`mockups/`](mockups/README.md) | Issue #67: a static mockup of the direction under the same load, a component sheet, and the after-stills. |
 | [`panels/`](panels/README.md) | Issue #93: the mockups filed with the issue, captured from the first candidate. |
 | [`references/panels/`](references/panels/README.md) | Issue #93: sixteen screenshots of apps whose panels move, collapse and resize (VS Code for the Web, Dockview, Golden Layout, Grafana, JetBrains IDEs), with sources and notes on the feedback each shows. |
