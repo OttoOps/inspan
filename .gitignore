@@ -4,3 +4,6 @@ docs/src/api.md
 __pycache__/
 mutants.out/
 mutants.out.old/
+
+# T3 routing eval transcripts (docs/evals/t3-routing/README.md)
+docs/evals/t3-routing/results/*/transcripts/
