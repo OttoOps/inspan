@@ -159,7 +159,7 @@ async fn tools_list_without_upstreams_still_reads_correctly() {
     for t in tools {
         let d = t["description"].as_str().unwrap();
         assert!(d.contains("No MCP servers are configured."), "{d}");
-        assert!(d.len() < 1600, "{} chars", d.len());
+        assert!(d.len() < 2400, "{} chars", d.len());
     }
 }
 
@@ -457,7 +457,7 @@ async fn tools_list_is_identical_for_every_caller() {
         let d = t["description"].as_str().unwrap();
         assert!(d.contains("MCP server namespaces: cbm."), "{d}");
         assert!(!d.contains("gh"), "{d}");
-        assert!(d.len() < 1600, "{} chars", d.len());
+        assert!(d.len() < 2400, "{} chars", d.len());
     }
     assert!(tools[0]["description"].as_str().unwrap().contains(r#"kind "mcp""#));
     assert!(tools[1]["description"].as_str().unwrap().contains(r#"tools.call("<namespace>.<tool>", input)"#));
@@ -608,7 +608,10 @@ fn instructions_name_each_upstream_with_its_description() {
     assert_eq!(mcp::instructions(&[]), mcp::DEFAULT_INSTRUCTIONS);
     assert_eq!(
         mcp::DEFAULT_INSTRUCTIONS,
-        "T3 Code and the configured MCP servers in two tools: `search` the API catalog with code, then `execute` code against it."
+        "T3 Code's tools (threads, projects, PRs, issues, schedules) and the configured MCP servers in two tools: \
+         `search` the API catalog with code, then `execute` code against it. \
+         When a task takes more than one T3 call, chain them in one `execute` and return only what you need, \
+         instead of separate `mcp__t3-code__*` calls; background waits, delegate_task and previews stay direct."
     );
     let text = mcp::instructions(&[
         described("quotes", Some("Example brokerage API: quotes, price history")),
@@ -617,9 +620,48 @@ fn instructions_name_each_upstream_with_its_description() {
     ]);
     assert_eq!(
         text,
-        "T3 Code and these MCP servers, reached through `search` then `execute`: \
+        "T3 Code's tools (threads, projects, PRs, issues, schedules) and these MCP servers, reached through `search` then `execute`: \
          `quotes` (Example brokerage API: quotes, price history), `kb` (internal documentation search), `browser`. \
+         When a task takes more than one T3 call, chain them in one `execute` and return only what you need, \
+         instead of separate `mcp__t3-code__*` calls; background waits, delegate_task and previews stay direct. \
          Prefer these over the web or a browser for the same data."
+    );
+}
+
+#[test]
+fn shipped_text_is_the_routing_eval_winner() {
+    let winner: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/docs/evals/t3-routing/variants/W.json"
+    )))
+    .unwrap();
+    let servers = [
+        described(
+            "docs_kb",
+            Some(
+                "Read-only search over an internal documentation corpus. Start with kb_index, \
+                 triage with kb_search (two or three phrasin...",
+            ),
+        ),
+        described("playwright", None),
+        described("schwab", None),
+    ];
+    let text = mcp::instructions(&servers);
+    assert_eq!(text, winner["instructions"].as_str().unwrap());
+    assert!(text.chars().count() <= mcp::MAX_INSTRUCTIONS_CHARS, "{} chars", text.chars().count());
+    let tools = mcp::tools_with(&servers);
+    assert_eq!(tools[0]["description"], winner["searchDescription"]);
+    assert_eq!(tools[1]["description"], winner["executeDescription"]);
+    let loaded: Vec<&str> = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["_meta"]["anthropic/alwaysLoad"] == json!(true))
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        loaded,
+        winner["alwaysLoad"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect::<Vec<_>>()
     );
 }
 

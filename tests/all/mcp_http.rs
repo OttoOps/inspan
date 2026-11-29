@@ -83,7 +83,10 @@ async fn initialize_list_and_call_over_http() {
     assert_eq!(init["result"]["serverInfo"]["name"], "t3-codemode");
     assert_eq!(
         init["result"]["instructions"],
-        "T3 Code and the configured MCP servers in two tools: `search` the API catalog with code, then `execute` code against it."
+        "T3 Code's tools (threads, projects, PRs, issues, schedules) and the configured MCP servers in two tools: \
+         `search` the API catalog with code, then `execute` code against it. \
+         When a task takes more than one T3 call, chain them in one `execute` and return only what you need, \
+         instead of separate `mcp__t3-code__*` calls; background waits, delegate_task and previews stay direct."
     );
 
     let r = s.rpc(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}), None).await;
@@ -111,7 +114,7 @@ async fn initialize_list_and_call_over_http() {
     for t in tools {
         let d = t["description"].as_str().unwrap();
         println!("{} description: {} chars (~{} tokens)", t["name"], d.len(), d.len() / 4);
-        assert!(d.len() / 4 < 400, "{} description too long", t["name"]);
+        assert!(d.len() / 4 < 600, "{} description too long", t["name"]);
     }
 
     let r = s.call("search", json!({"code": "async () => catalog.filter(t => t.kind === 't3').length"}), None).await;

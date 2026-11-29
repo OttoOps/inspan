@@ -78,10 +78,26 @@ model's system prompt, and t3cm names every enabled upstream there, so the
 model knows which servers it can reach through t3cm before it loads either
 tool. For example:
 
-> T3 Code and these MCP servers, reached through `search` then `execute`:
-> `quotes` (Example brokerage API: quotes, price history), `kb` (internal
-> documentation search), `browser`. Prefer these over the web or a browser for
-> the same data.
+> T3 Code's tools (threads, projects, PRs, issues, schedules) and these MCP
+> servers, reached through `search` then `execute`: `quotes` (Example
+> brokerage API: quotes, price history), `kb` (internal documentation search),
+> `browser`. When a task takes more than one T3 call, chain them in one
+> `execute` and return only what you need, instead of separate
+> `mcp__t3-code__*` calls; background waits, delegate_task and previews stay
+> direct. Prefer these over the web or a browser for the same data.
+
+The middle sentence steers T3 work into `execute`. T3 Code's own prompt points
+at its direct `mcp__t3-code__*` tools, so without it a model makes each T3
+call on its own and pays a round trip, and the result's full size in context,
+for every one. The host's own tools, such as `t3_background_wait`,
+`delegate_task`, `html_render` and the `preview_*` tools, are not in t3cm's
+catalog, so they stay direct. The `execute` description carries the same steer
+with the input and result shapes of the common T3 calls, so those need no
+`search` first, and t3cm lists `execute` with `_meta["anthropic/alwaysLoad"]`,
+so Claude Code loads it at session start instead of deferring it behind
+ToolSearch. `search` stays deferred. The eval in `docs/evals/t3-routing/`
+measured this text against the alternatives (#385): one `execute` per
+multi-call T3 task, against 3.7 calls on average before.
 
 Each upstream's description is its `about`. An upstream with no `about` gets
 the `serverInfo.title` from its last successful connect, or else the first
