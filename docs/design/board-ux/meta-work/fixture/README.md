@@ -22,8 +22,8 @@ tickets and carry PRs, the reconcile reads each PR's checks and review from
 the fake GitHub, and tickets send notes, gates and a blocker. The shipped code
 computes every number on the board from that seeded state.
 
-All names are made up: four `acme/*` repositories, thread links under
-`t3.example`, and no person, email or real repository.
+All names are made up: four `acme/*` repositories, fake thread links, and no
+person, email or real repository.
 
 | Initiative | Repo | What is running | Failure mode it carries |
 | --- | --- | --- | --- |
@@ -90,9 +90,9 @@ it with `META_FIXTURE_PORT` set. It serves until stopped.
 | --- | --- |
 | `state.json`, `flow.json`, `flow-runs.json` | `/api/state`, `/api/flow` and `/api/flow/runs` at the fixed clock, keys sorted. `service.modelsSession`, a random per-process id, is replaced with `fixture`. |
 | `data.json` | The load profile above, from `measure_data.py`. |
-| `<layout>-<view>-<width>-<theme>.webp` | 36 stills: Dispatch and Workspace layouts; Dispatch, New Issues and Queue & Graph views; 1440x900, 1280x800 and 390x844; dark and light. Two `-full` stills show the whole 390 px Dispatch page. |
-| `probe-*.webp` | The board after a scripted step: a ticket's drawer, a run's member list, the graph traced from `widgets#103`, and the Workspace overview. |
-| `report.json` | DOM and layout measurements for every still and probe, from `capture.js`: pane boxes, rows in each list and how many are in view, row order, group dividers, parent chips, graph nodes in view and canvas size. |
+| `<layout>-<view>-<width>-<theme>.webp` | 36 stills: Dispatch and Workspace layouts; Dispatch, New Issues and Queue & Graph views; 1440x900, 1280x800 and 390x844; dark and light. Two `-full` stills show the whole 390 px Dispatch view, one per layout, with the viewport grown until nothing scrolls. |
+| `probe-*.webp` | The board after a scripted step: a ticket's drawer, a run's member list, the graph traced from `widgets#103` in each layout, and the Workspace overview. |
+| `report.json` | DOM and layout measurements for every still and probe, from `capture.js`: pane boxes, rows in each list and how many are in view, row order, group dividers, parent chips, graph nodes in view, canvas size, and how far the main pane and the graph pane scroll to reach `widgets#103`. |
 | `metrics.json` | `analyze.py` over the three files above: each open ticket's initiative, derived from `/api/flow` alone, and how the rendered lists split each initiative. |
 
 Run twice, `state.json`, `flow.json`, `flow-runs.json` and `data.json` come
