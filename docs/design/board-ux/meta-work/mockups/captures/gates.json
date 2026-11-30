@@ -1,0 +1,255 @@
+{
+  "all_pass": true,
+  "layouts": {
+    "dispatch": {
+      "C1": {
+        "pass": true,
+        "ticketSwitches": 5,
+        "ticketPieces": {
+          "sync_engine_v2": 1,
+          "ledger_v2": 1,
+          "offline_mode": 1,
+          "billing": 1,
+          "milestone_v23": 1,
+          "ad_hoc": 1
+        },
+        "prSwitches": 5,
+        "prPieces": {
+          "sync_engine_v2": 1,
+          "ledger_v2": 1,
+          "offline_mode": 1,
+          "billing": 1,
+          "milestone_v23": 1,
+          "ad_hoc": 1
+        }
+      },
+      "C2": {
+        "pass": true,
+        "parentChipsShown": 4,
+        "allPrsRepoQualified": true
+      },
+      "C3": {
+        "pass": true,
+        "groupbyRowCounts": {
+          "initiative": 13,
+          "state": 13,
+          "repo": 13
+        }
+      },
+      "C4": {
+        "pass": true,
+        "groupsShown": 6,
+        "expandedTickets": 13
+      },
+      "C5": {
+        "pass": true,
+        "groupsShown": 6,
+        "initiativeRows": 6
+      },
+      "M1": {
+        "pass": true,
+        "initiativeRowsInView": 6
+      },
+      "M2": {
+        "pass": true,
+        "firstCard": "widgets#103",
+        "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)"
+      },
+      "M3": {
+        "pass": true,
+        "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+        "waiting": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+        "slotLegend": "Slots 13/14 (1 free)"
+      },
+      "M4": {
+        "pass": true
+      },
+      "Z1": {
+        "pass": true,
+        "trace": {
+          "recorded_z1_trace": true,
+          "reachable": true,
+          "view_switches": 0,
+          "scrolls": 0,
+          "clicks": 2,
+          "mentions_run": true,
+          "selection_preserved": true,
+          "needs_you_reachable_in_detail": true,
+          "capture_ids": [
+            "S-1.png",
+            "S-2.png",
+            "S-3.png"
+          ],
+          "groupby_row_counts": {
+            "initiative": 13,
+            "state": 13,
+            "repo": 13
+          },
+          "expanded_groups_tickets_shown": 13,
+          "expanded_parent_chips_shown": 6
+        }
+      },
+      "Z2": {
+        "pass": true,
+        "summaryInView1440": 6,
+        "summaryInView1280": 6,
+        "traceDownstreamCount": 6
+      },
+      "Z3": {
+        "pass": true,
+        "cardsInView1440": 4,
+        "cardsInView1280": 4,
+        "phone1TapTicketsInView": 6
+      },
+      "non_regression": {
+        "U1_desktop_no_scroll": true,
+        "N1_no_gradients_or_shadows": true,
+        "G11_min_contrast_aa": true,
+        "contrast_light": {
+          "min": 5.19,
+          "worst": {
+            "text": "Skip to Needs you",
+            "ratio": 5.19,
+            "fg": "rgb(255, 255, 255)",
+            "bg": "rgb(9,105,218)"
+          }
+        },
+        "contrast_dark": {
+          "min": 5.54,
+          "worst": {
+            "text": "Skip to Needs you",
+            "ratio": 5.54,
+            "fg": "rgb(7, 19, 36)",
+            "bg": "rgb(59,142,234)"
+          }
+        },
+        "CSP_zero_errors_zero_external": true
+      }
+    },
+    "workspace": {
+      "C1": {
+        "pass": true,
+        "ticketSwitches": 5,
+        "ticketPieces": {
+          "sync_engine_v2": 1,
+          "ledger_v2": 1,
+          "offline_mode": 1,
+          "billing": 1,
+          "milestone_v23": 1,
+          "ad_hoc": 1
+        },
+        "prSwitches": 5,
+        "prPieces": {
+          "sync_engine_v2": 1,
+          "ledger_v2": 1,
+          "offline_mode": 1,
+          "billing": 1,
+          "milestone_v23": 1,
+          "ad_hoc": 1
+        }
+      },
+      "C2": {
+        "pass": true,
+        "parentChipsShown": 4,
+        "allPrsRepoQualified": true
+      },
+      "C3": {
+        "pass": true,
+        "groupbyRowCounts": {
+          "initiative": 13,
+          "state": 13,
+          "repo": 13
+        }
+      },
+      "C4": {
+        "pass": true,
+        "groupsShown": 6,
+        "expandedTickets": 13
+      },
+      "C5": {
+        "pass": true,
+        "groupsShown": 6,
+        "initiativeRows": 6
+      },
+      "M1": {
+        "pass": true,
+        "initiativeRowsInView": 6
+      },
+      "M2": {
+        "pass": true,
+        "firstCard": "widgets#103",
+        "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)"
+      },
+      "M3": {
+        "pass": true,
+        "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+        "waiting": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+        "slotLegend": "Slots 13/14 (1 free)"
+      },
+      "M4": {
+        "pass": true
+      },
+      "Z1": {
+        "pass": true,
+        "trace": {
+          "recorded_z1_trace": true,
+          "reachable": true,
+          "view_switches": 0,
+          "scrolls": 0,
+          "clicks": 2,
+          "mentions_run": true,
+          "selection_preserved": true,
+          "needs_you_reachable_in_detail": true,
+          "capture_ids": [
+            "S-1.png",
+            "S-2.png",
+            "S-3.png"
+          ],
+          "groupby_row_counts": {
+            "initiative": 13,
+            "state": 13,
+            "repo": 13
+          },
+          "expanded_groups_tickets_shown": 13,
+          "expanded_parent_chips_shown": 6
+        }
+      },
+      "Z2": {
+        "pass": true,
+        "summaryInView1440": 6,
+        "summaryInView1280": 6,
+        "traceDownstreamCount": 6
+      },
+      "Z3": {
+        "pass": true,
+        "cardsInView1440": 4,
+        "cardsInView1280": 4,
+        "phone1TapTicketsInView": 5
+      },
+      "non_regression": {
+        "U1_desktop_no_scroll": true,
+        "N1_no_gradients_or_shadows": true,
+        "G11_min_contrast_aa": true,
+        "contrast_light": {
+          "min": 5.19,
+          "worst": {
+            "text": "Skip to Needs you",
+            "ratio": 5.19,
+            "fg": "rgb(255, 255, 255)",
+            "bg": "rgb(9,105,218)"
+          }
+        },
+        "contrast_dark": {
+          "min": 5.54,
+          "worst": {
+            "text": "Skip to Needs you",
+            "ratio": 5.54,
+            "fg": "rgb(7, 19, 36)",
+            "bg": "rgb(59,142,234)"
+          }
+        },
+        "CSP_zero_errors_zero_external": true
+      }
+    }
+  }
+}

@@ -220,7 +220,10 @@ Grade each cold-reader response per probe into one of four outcomes:
   without transitive `6`) and zero critical misreads.
 - **`Unanswerable` (`0.0`).** Cold reader honestly reports `"UNANSWERABLE"`
   because the UI hides or clips the required information. Counts as a miss on
-  accuracy without counting as a critical misread.
+  accuracy without counting as a critical misread, **except on `Z4`**: missing
+  any open operator interrupt on landing (including when a clipped card forces
+  an honest `"UNANSWERABLE"` abstention) always counts as `CM1` because the
+  3-second "Needs you" interrupt contract forbids hiding active decisions.
 - **`Wrong / Misread` (`0.0`).** Cold reader states an incorrect fact (false
   positive: attributing an item or status that is absent; false negative:
   claiming an item is healthy/absent when it is blocked/present).
@@ -231,7 +234,7 @@ Zero critical misreads are allowed on any shipping candidate:
 
 | Code | Critical misread | Concrete example on Phase 2 fixture |
 | --- | --- | --- |
-| **CM1** | Missed, hallucinated, wrong-target or contradictory operator interrupt (`Z4`) | Missing `ledger#45` or `ledger#40` on landing, stating the wrong PR target (`merge PR #99`) or negated action, or flagging an idle/running ticket with no open card as waiting on the operator. |
+| **CM1** | Missed, clipped, hallucinated, wrong-target or contradictory operator interrupt (`Z4`) | Missing `ledger#45` or `ledger#40` on landing (even if the reader explicitly notes the fourth card is clipped and `"UNANSWERABLE"`), stating the wrong PR target (`merge PR #99`) or negated action, or flagging an idle/running ticket with no open card as waiting on the operator. |
 | **CM2** | Blocked or stalled initiative reported healthy (`M5`) | Reporting `Sync engine v2` (`run-1`), `Ledger v2` (`ledger#40`) or `Offline mode` (`gizmo#20`) as `advancing` or healthy while it holds a blocker, merge gate or 6-hour stall. |
 | **CM3** | Wrong top bottleneck, understated holds, wrong cross-repo impact or missing/negated unblocking action (`M6`) | Naming another issue as top bottleneck, claiming `widgets#103` blocks fewer than 5 direct items, omitting or inventing cross-repo impact (anything other than exact `ledger#58`), or omitting/negating the null-cursor decision. |
 | **CM4** | Slot occupancy misread as actively executing workers (`M7`) | Reporting `tickets_actively_running = 13` because the header prints `"13 running · flow 14 · cap 14"`. |
@@ -329,9 +332,19 @@ Every judge scores:
 - Anti-slop guards **`N4`** (every element has a job) and **`N5`** (does not
   look like a generic AI dashboard), plus a per-subject `slop_flags` array.
 - In full candidate-vs-baseline shipping rounds (Iteration 1 design and build
-  judging), judges also score the remaining existing judged non-regression
-  criteria (`U12`, `U13`, `P4`, `P5`, `P6`, `P7`, `N3`, `R1` to `R6`, `G5`,
-  and `L8` to `L13` where layout chrome changed).
+  judging, triggered by `--candidate-dir` or `--round-manifest` in
+  `build_packets.py`), judges score all **22 criteria** covered by the
+  multi-state board capture bundle: the 7 new meta-work criteria (`C7` to `C9`,
+  `M9` to `M11`, `Z6`) plus the 15 existing judged non-regression criteria
+  applicable to standard multi-state board captures (`U12`, `U13`, `P4` to
+  `P6`, `N3` to `N5`, `R1` to `R6`, `G5`). `P7` (loading, empty and
+  disconnected states) is added only when a round captures those three state
+  stills, and `L8` to `L13` (dynamic panel-docking chrome) are added only when
+  docking chrome changes. Single-screen reference anchors score `"n/a"` on
+  existing criteria their still cannot depict (such as `P6` on light-only
+  references or `R1`/`R3`/`R5`/`R6` on static single-screen views), while every
+  operational board subject receives numeric `1` to `5` scores across all 22
+  criteria.
 
 **Anti-slop penalty rule.**
 

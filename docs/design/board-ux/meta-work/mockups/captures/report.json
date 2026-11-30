@@ -1,0 +1,4725 @@
+{
+ "base": "http://127.0.0.1:47797/board.html",
+ "cspErrors": [],
+ "consoleErrors": [],
+ "externalRequests": [],
+ "stills": {
+  "dispatch-dispatch-1440-dark": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "view": "dispatch",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 901,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 16,
+    "y": 8,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 4,
+    "inView": 4,
+    "labels": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ]
+   },
+   "initiatives": {
+    "rows": 6,
+    "inView": 6,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 7,
+    "inView": 7,
+    "groupsShown": 6,
+    "groupsInView": 6,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 4
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.54,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.54,
+     "fg": "rgb(7, 19, 36)",
+     "bg": "rgb(59,142,234)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "dispatch-dispatch-1440-light": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "view": "dispatch",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 901,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 16,
+    "y": 8,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 4,
+    "inView": 4,
+    "labels": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ]
+   },
+   "initiatives": {
+    "rows": 6,
+    "inView": 6,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 7,
+    "inView": 7,
+    "groupsShown": 6,
+    "groupsInView": 6,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 4
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.19,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.19,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(9,105,218)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "dispatch-dispatch-1280-dark": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "view": "dispatch",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 801,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 16,
+    "y": 8,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 4,
+    "inView": 4,
+    "labels": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ]
+   },
+   "initiatives": {
+    "rows": 6,
+    "inView": 6,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 7,
+    "inView": 6,
+    "groupsShown": 6,
+    "groupsInView": 3,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 4
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.54,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.54,
+     "fg": "rgb(7, 19, 36)",
+     "bg": "rgb(59,142,234)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "dispatch-dispatch-1280-light": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "view": "dispatch",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 801,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 16,
+    "y": 8,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 4,
+    "inView": 4,
+    "labels": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ]
+   },
+   "initiatives": {
+    "rows": 6,
+    "inView": 6,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 7,
+    "inView": 6,
+    "groupsShown": 6,
+    "groupsInView": 3,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 4
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.19,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.19,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(9,105,218)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "dispatch-dispatch-390-dark": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "view": "dispatch",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 845,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 10,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 4,
+    "inView": 4,
+    "labels": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ]
+   },
+   "initiatives": {
+    "rows": 6,
+    "inView": 2,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 7,
+    "inView": 0,
+    "groupsShown": 6,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 4
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.54,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.54,
+     "fg": "rgb(7, 19, 36)",
+     "bg": "rgb(59,142,234)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "dispatch-dispatch-390-light": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "view": "dispatch",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 845,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 10,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 4,
+    "inView": 4,
+    "labels": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ]
+   },
+   "initiatives": {
+    "rows": 6,
+    "inView": 2,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 7,
+    "inView": 0,
+    "groupsShown": 6,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 4
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.19,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.19,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(9,105,218)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "dispatch-issues-1440-dark": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "view": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 901,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 16,
+    "y": 8,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.54,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.54,
+     "fg": "rgb(7, 19, 36)",
+     "bg": "rgb(59,142,234)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "dispatch-issues-1440-light": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "view": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 901,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 16,
+    "y": 8,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.19,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.19,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(9,105,218)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "dispatch-issues-1280-dark": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "view": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 801,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 16,
+    "y": 8,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.54,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.54,
+     "fg": "rgb(7, 19, 36)",
+     "bg": "rgb(59,142,234)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "dispatch-issues-1280-light": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "view": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 801,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 16,
+    "y": 8,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.19,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.19,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(9,105,218)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "dispatch-issues-390-dark": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "view": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 845,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 10,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.54,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.54,
+     "fg": "rgb(7, 19, 36)",
+     "bg": "rgb(59,142,234)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "dispatch-issues-390-light": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "view": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 845,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 10,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.19,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.19,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(9,105,218)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "dispatch-queue-1440-dark": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "view": "queue",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 901,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 16,
+    "y": 8,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": {
+    "summaryNodes": 6,
+    "summaryInView": 6,
+    "allNodes": 6,
+    "allInView": 6,
+    "paneTop": 78
+   },
+   "contrast": {
+    "min": 5.54,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.54,
+     "fg": "rgb(7, 19, 36)",
+     "bg": "rgb(59,142,234)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "dispatch-queue-1440-light": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "view": "queue",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 901,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 16,
+    "y": 8,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": {
+    "summaryNodes": 6,
+    "summaryInView": 6,
+    "allNodes": 6,
+    "allInView": 6,
+    "paneTop": 78
+   },
+   "contrast": {
+    "min": 5.19,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.19,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(9,105,218)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "dispatch-queue-1280-dark": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "view": "queue",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 801,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 16,
+    "y": 8,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": {
+    "summaryNodes": 6,
+    "summaryInView": 6,
+    "allNodes": 6,
+    "allInView": 6,
+    "paneTop": 78
+   },
+   "contrast": {
+    "min": 5.54,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.54,
+     "fg": "rgb(7, 19, 36)",
+     "bg": "rgb(59,142,234)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "dispatch-queue-1280-light": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "view": "queue",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 801,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 16,
+    "y": 8,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": {
+    "summaryNodes": 6,
+    "summaryInView": 6,
+    "allNodes": 6,
+    "allInView": 6,
+    "paneTop": 78
+   },
+   "contrast": {
+    "min": 5.19,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.19,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(9,105,218)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "dispatch-queue-390-dark": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "view": "queue",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 845,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 10,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": {
+    "summaryNodes": 6,
+    "summaryInView": 0,
+    "allNodes": 6,
+    "allInView": 0,
+    "paneTop": 122
+   },
+   "contrast": {
+    "min": 5.54,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.54,
+     "fg": "rgb(7, 19, 36)",
+     "bg": "rgb(59,142,234)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "dispatch-queue-390-light": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "view": "queue",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 845,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 10,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": {
+    "summaryNodes": 6,
+    "summaryInView": 0,
+    "allNodes": 6,
+    "allInView": 0,
+    "paneTop": 122
+   },
+   "contrast": {
+    "min": 5.19,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.19,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(9,105,218)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "workspace-dispatch-1440-dark": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "view": "dispatch",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 901,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 12,
+    "w": 171,
+    "h": 40
+   },
+   "cards": {
+    "total": 4,
+    "inView": 4,
+    "labels": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ]
+   },
+   "initiatives": {
+    "rows": 6,
+    "inView": 6,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 7,
+    "inView": 7,
+    "groupsShown": 6,
+    "groupsInView": 6,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 4
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.54,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.54,
+     "fg": "rgb(7, 19, 36)",
+     "bg": "rgb(59,142,234)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "workspace-dispatch-1440-light": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "view": "dispatch",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 901,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 12,
+    "w": 171,
+    "h": 40
+   },
+   "cards": {
+    "total": 4,
+    "inView": 4,
+    "labels": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ]
+   },
+   "initiatives": {
+    "rows": 6,
+    "inView": 6,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 7,
+    "inView": 7,
+    "groupsShown": 6,
+    "groupsInView": 6,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 4
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.19,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.19,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(9,105,218)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "workspace-dispatch-1280-dark": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "view": "dispatch",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 801,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 12,
+    "w": 171,
+    "h": 40
+   },
+   "cards": {
+    "total": 4,
+    "inView": 4,
+    "labels": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ]
+   },
+   "initiatives": {
+    "rows": 6,
+    "inView": 6,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 7,
+    "inView": 6,
+    "groupsShown": 6,
+    "groupsInView": 3,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 4
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.54,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.54,
+     "fg": "rgb(7, 19, 36)",
+     "bg": "rgb(59,142,234)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "workspace-dispatch-1280-light": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "view": "dispatch",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 801,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 12,
+    "w": 171,
+    "h": 40
+   },
+   "cards": {
+    "total": 4,
+    "inView": 4,
+    "labels": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ]
+   },
+   "initiatives": {
+    "rows": 6,
+    "inView": 6,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 7,
+    "inView": 6,
+    "groupsShown": 6,
+    "groupsInView": 3,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 4
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.19,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.19,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(9,105,218)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "workspace-dispatch-390-dark": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "view": "dispatch",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 845,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 10,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 4,
+    "inView": 4,
+    "labels": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ]
+   },
+   "initiatives": {
+    "rows": 6,
+    "inView": 2,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 7,
+    "inView": 0,
+    "groupsShown": 6,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 4
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.54,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.54,
+     "fg": "rgb(7, 19, 36)",
+     "bg": "rgb(59,142,234)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "workspace-dispatch-390-light": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "view": "dispatch",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 845,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 10,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 4,
+    "inView": 4,
+    "labels": [
+     "widgets#103",
+     "atlas#9",
+     "ledger#40",
+     "ledger#45"
+    ]
+   },
+   "initiatives": {
+    "rows": 6,
+    "inView": 2,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 7,
+    "inView": 0,
+    "groupsShown": 6,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 4
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.19,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.19,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(9,105,218)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "workspace-issues-1440-dark": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "view": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 901,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 12,
+    "w": 171,
+    "h": 40
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.54,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.54,
+     "fg": "rgb(7, 19, 36)",
+     "bg": "rgb(59,142,234)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "workspace-issues-1440-light": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "view": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 901,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 12,
+    "w": 171,
+    "h": 40
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.19,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.19,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(9,105,218)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "workspace-issues-1280-dark": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "view": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 801,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 12,
+    "w": 171,
+    "h": 40
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.54,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.54,
+     "fg": "rgb(7, 19, 36)",
+     "bg": "rgb(59,142,234)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "workspace-issues-1280-light": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "view": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 801,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 12,
+    "w": 171,
+    "h": 40
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.19,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.19,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(9,105,218)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "workspace-issues-390-dark": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "view": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 845,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 10,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.54,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.54,
+     "fg": "rgb(7, 19, 36)",
+     "bg": "rgb(59,142,234)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "workspace-issues-390-light": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "view": "issues",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 845,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 10,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": null,
+   "contrast": {
+    "min": 5.19,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.19,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(9,105,218)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "workspace-queue-1440-dark": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "view": "queue",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 901,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 12,
+    "w": 171,
+    "h": 40
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": {
+    "summaryNodes": 6,
+    "summaryInView": 6,
+    "allNodes": 6,
+    "allInView": 6,
+    "paneTop": 80
+   },
+   "contrast": {
+    "min": 5.54,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.54,
+     "fg": "rgb(7, 19, 36)",
+     "bg": "rgb(59,142,234)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "workspace-queue-1440-light": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "view": "queue",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 901,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 12,
+    "w": 171,
+    "h": 40
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": {
+    "summaryNodes": 6,
+    "summaryInView": 6,
+    "allNodes": 6,
+    "allInView": 6,
+    "paneTop": 80
+   },
+   "contrast": {
+    "min": 5.19,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.19,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(9,105,218)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "workspace-queue-1280-dark": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "view": "queue",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 801,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 12,
+    "w": 171,
+    "h": 40
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": {
+    "summaryNodes": 6,
+    "summaryInView": 6,
+    "allNodes": 6,
+    "allInView": 6,
+    "paneTop": 80
+   },
+   "contrast": {
+    "min": 5.54,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.54,
+     "fg": "rgb(7, 19, 36)",
+     "bg": "rgb(59,142,234)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "workspace-queue-1280-light": {
+   "viewport": [
+    1280,
+    800
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "view": "queue",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 801,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 12,
+    "w": 171,
+    "h": 40
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": {
+    "summaryNodes": 6,
+    "summaryInView": 6,
+    "allNodes": 6,
+    "allInView": 6,
+    "paneTop": 80
+   },
+   "contrast": {
+    "min": 5.19,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.19,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(9,105,218)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "workspace-queue-390-dark": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "view": "queue",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 845,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 10,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": {
+    "summaryNodes": 6,
+    "summaryInView": 0,
+    "allNodes": 6,
+    "allInView": 0,
+    "paneTop": 122
+   },
+   "contrast": {
+    "min": 5.54,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.54,
+     "fg": "rgb(7, 19, 36)",
+     "bg": "rgb(59,142,234)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  },
+  "workspace-queue-390-light": {
+   "viewport": [
+    390,
+    844
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "view": "queue",
+   "pageScroll": false,
+   "sideways": false,
+   "scrollHeight": 845,
+   "telemetry": "13/14 slots (1 free) \u00b7 6 running",
+   "waitingText": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+   "bottleneckText": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+   "brandBox": {
+    "x": 10,
+    "y": 10,
+    "w": 98,
+    "h": 24
+   },
+   "cards": {
+    "total": 0,
+    "inView": 0,
+    "labels": []
+   },
+   "initiatives": {
+    "rows": 0,
+    "inView": 0,
+    "slotLegend": "Slots 13/14 (1 free)"
+   },
+   "tickets": {
+    "totalDom": 13,
+    "orderAll": [
+     "widgets#100",
+     "widgets#103",
+     "widgets#101",
+     "widgets#102",
+     "widgets#111",
+     "ledger#40",
+     "gizmo#21",
+     "gizmo#22",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "atlas#9",
+     "widgets#140"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc",
+     "ad_hoc"
+    ],
+    "shown": 0,
+    "inView": 0,
+    "groupsShown": 0,
+    "groupsInView": 0,
+    "parentChipsInDom": 6,
+    "parentChipsShown": 0
+   },
+   "prs": {
+    "totalDom": 10,
+    "orderAll": [
+     "PR #203",
+     "PR #211",
+     "PR #202",
+     "PR #201",
+     "PR #44",
+     "PR #31",
+     "PR #61",
+     "PR #62",
+     "PR #12",
+     "PR #240"
+    ],
+    "initOrderAll": [
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "sync_engine_v2",
+     "ledger_v2",
+     "offline_mode",
+     "billing",
+     "billing",
+     "milestone_v23",
+     "ad_hoc"
+    ],
+    "parentSubtitles": [
+     "widgets#103",
+     "widgets#111",
+     "widgets#102",
+     "widgets#101",
+     "ledger#40 \u00b7 Step 2/3",
+     "gizmo#21",
+     "ledger#51",
+     "ledger#52",
+     "atlas#7",
+     "widgets#140"
+    ],
+    "allRepoQualified": true
+   },
+   "graph": {
+    "summaryNodes": 6,
+    "summaryInView": 0,
+    "allNodes": 6,
+    "allInView": 0,
+    "paneTop": 122
+   },
+   "contrast": {
+    "min": 5.19,
+    "worst": {
+     "text": "Skip to Needs you",
+     "ratio": 5.19,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(9,105,218)"
+    }
+   },
+   "n1": {
+    "gradients": 0,
+    "shadows": 0
+   }
+  }
+ },
+ "probes": {
+  "z1-dispatch": {
+   "recorded_z1_trace": true,
+   "reachable": true,
+   "view_switches": 0,
+   "scrolls": 0,
+   "clicks": 2,
+   "mentions_run": true,
+   "selection_preserved": true,
+   "needs_you_reachable_in_detail": true,
+   "capture_ids": [
+    "S-1.png",
+    "S-2.png",
+    "S-3.png"
+   ],
+   "groupby_row_counts": {
+    "initiative": 13,
+    "state": 13,
+    "repo": 13
+   },
+   "expanded_groups_tickets_shown": 13,
+   "expanded_parent_chips_shown": 6
+  },
+  "graph-dispatch": {
+   "arrivalSummaryInView": 6,
+   "steps": [
+    {
+     "step": "open Queue & Graph",
+     "view_switches": 1,
+     "scrolls": 0,
+     "clicks": 0
+    },
+    {
+     "step": "click Sync engine v2 group node (expands + critical path)",
+     "view_switches": 0,
+     "scrolls": 0,
+     "clicks": 1
+    }
+   ],
+   "trace": {
+    "expandedVisible": true,
+    "hotNodes": [
+     "acme/widgets#103"
+    ],
+    "downstreamNodes": [
+     "acme/ledger#58",
+     "acme/widgets#104",
+     "acme/widgets#105",
+     "acme/widgets#107",
+     "acme/widgets#151",
+     "acme/widgets#108"
+    ]
+   }
+  },
+  "phone-issues-dispatch": {
+   "taps": 1,
+   "ticketsInView": 6,
+   "groupsInView": 3,
+   "sideways": false
+  },
+  "z1-workspace": {
+   "recorded_z1_trace": true,
+   "reachable": true,
+   "view_switches": 0,
+   "scrolls": 0,
+   "clicks": 2,
+   "mentions_run": true,
+   "selection_preserved": true,
+   "needs_you_reachable_in_detail": true,
+   "capture_ids": [
+    "S-1.png",
+    "S-2.png",
+    "S-3.png"
+   ],
+   "groupby_row_counts": {
+    "initiative": 13,
+    "state": 13,
+    "repo": 13
+   },
+   "expanded_groups_tickets_shown": 13,
+   "expanded_parent_chips_shown": 6
+  },
+  "graph-workspace": {
+   "arrivalSummaryInView": 6,
+   "steps": [
+    {
+     "step": "open Queue & Graph",
+     "view_switches": 1,
+     "scrolls": 0,
+     "clicks": 0
+    },
+    {
+     "step": "click Sync engine v2 group node (expands + critical path)",
+     "view_switches": 0,
+     "scrolls": 0,
+     "clicks": 1
+    }
+   ],
+   "trace": {
+    "expandedVisible": true,
+    "hotNodes": [
+     "acme/widgets#103"
+    ],
+    "downstreamNodes": [
+     "acme/ledger#58",
+     "acme/widgets#104",
+     "acme/widgets#105",
+     "acme/widgets#107",
+     "acme/widgets#151",
+     "acme/widgets#108"
+    ]
+   }
+  },
+  "phone-issues-workspace": {
+   "taps": 1,
+   "ticketsInView": 5,
+   "groupsInView": 1,
+   "sideways": false
+  }
+ },
+ "gates": {}
+}

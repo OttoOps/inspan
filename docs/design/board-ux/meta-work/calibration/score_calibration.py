@@ -27,6 +27,19 @@ from pathlib import Path
 from typing import Any
 
 L2_CRITERIA = ["C7", "C8", "C9", "M9", "M10", "M11", "Z6", "N4", "N5"]
+L2_CONDITION4_EXTRA = [
+    "U12", "U13", "P4", "P5", "P6", "N3",
+    "R1", "R2", "R3", "R4", "R5", "R6", "G5",
+]
+L2_CANDIDATE_CRITERIA = [
+    "C7", "C8", "C9", "M9", "M10", "M11", "Z6",
+    "U12", "U13", "P4", "P5", "P6", "N3", "N4", "N5",
+    "R1", "R2", "R3", "R4", "R5", "R6", "G5",
+]
+CONDITION4_EXISTING_CRITERIA = [
+    "U12", "U13", "P4", "P5", "P6", "N3", "N4", "N5",
+    "R1", "R2", "R3", "R4", "R5", "R6", "G5",
+]
 NEW_CRITERIA = ["C7", "C8", "C9", "M9", "M10", "M11", "Z6"]
 SINGLE_ANCHOR_CRITERIA = {"C7", "C8", "C9", "N4", "N5"}
 COMPOSITE_CRITERIA = {"M9", "M10", "M11", "Z6"}
@@ -84,13 +97,13 @@ CANONICAL_INITIATIVES: dict[str, dict[str, Any]] = {
         "slots": 2,
     },
     "offline_mode": {
-        "alias": re.compile(r"^(?:offline\s+mode|offline(?:\s+track)?|gizmo#20)$", re.I),
+        "alias": re.compile(r"^(?:offline\s+mode|offline(?:\s+track)?|(?:epic\s+)?gizmo#20)$", re.I),
         "open": GT_OFFLINE_TICKETS,
         "allowed_extra": {"gizmo#20", "gizmo#23", "gizmo#24", "gizmo#30", "gizmo#31"},
         "slots": 2,
     },
     "ledger_v2": {
-        "alias": re.compile(r"^(?:ledger[- ]?v2|ledger#40)$", re.I),
+        "alias": re.compile(r"^(?:(?:track\s+)?ledger[- ]?v2|ledger#40)$", re.I),
         "open": GT_LEDGER_V2_TICKETS,
         "allowed_extra": set(),
         "slots": 1,
@@ -103,7 +116,10 @@ CANONICAL_INITIATIVES: dict[str, dict[str, Any]] = {
     },
 }
 
-AD_HOC_ALIAS = re.compile(r"^(?:ad[- ]?hoc|standalone(?:\s+ad[- ]?hoc)?|standalone\s+tickets?)$", re.I)
+AD_HOC_ALIAS = re.compile(
+    r"^(?:ad[- ]?hoc|standalone(?:\s+(?:ad[- ]?hoc|non[- ]?initiative|tickets?))?|non[- ]?initiative|\d+\s+tickets?)$",
+    re.I,
+)
 
 NON_STALLED_PATTERNS = [
     r"\bbilling\b",
@@ -283,7 +299,7 @@ def extract_pr_list_strict(obj: Any) -> tuple[list[int], bool]:
 
 
 CROSS_IMPACT_DENIAL_RE = re.compile(
-    r"\b(?:unaffected|unimpacted|unblocked|not\s+(?:affected|impacted|blocked|held|waiting|dependent)"
+    r"\b(?:unaffected|unimpacted|unblocked|not\s+(?:affected|impacted|blocked|held|waiting|dependent|downstream)"
     r"|no\s+(?:cross[- ]?(?:repo|initiative)\s+)?impact|no\s+effect|none|neither"
     r"|does\s+not\s+(?:block|affect|impact|hold)|doesn't\s+(?:block|affect|impact|hold)|independent\s+of)\b",
     re.I,
@@ -342,7 +358,15 @@ def match_canonical_bucket(key: str, include_ad_hoc: bool = False) -> str | None
     raw = key.strip()
     if not raw:
         return None
-    parts = [p.strip(" ()[]-:") for p in re.split(r"[/(),]|\s+-\s+", raw) if p.strip(" ()[]-:")]
+    # Strip epistemic caveat parentheticals (e.g. "(run membership not fully established)")
+    # while keeping real initiative qualifiers intact.
+    raw_clean = re.sub(
+        r"\s*\([^)]*\b(?:not\s+fully\s+established|unverified|uncertain|inferred|partial|tentative)\b[^)]*\)",
+        "",
+        raw,
+        flags=re.I,
+    ).strip()
+    parts = [p.strip(" ()[]-:") for p in re.split(r"[/(),]|\s+-\s+", raw_clean) if p.strip(" ()[]-:")]
     if not parts:
         return None
     matched_buckets: set[str] = set()
@@ -371,9 +395,14 @@ def evaluate_citations_and_nav(
     so invalid citations can never yield credit or a navigation cost record."""
     if not isinstance(evidence_images, list) or not evidence_images:
         return False, "missing_evidence_images", None
-    tier_imgs: dict[str, Any] = manifest.get(tier, {}).get("images", {})
+    tier_entry = manifest.get(tier, {})
+    tier_imgs: dict[str, Any] = tier_entry.get("images", {})
     base_tier = _base_tier_name(tier, manifest)
-    allowed_for_probe = PROBE_ALLOWED_IMAGES.get(base_tier, {}).get(probe, set(tier_imgs.keys()))
+    manifest_allowed = tier_entry.get("probe_allowed_images")
+    if isinstance(manifest_allowed, dict) and probe in manifest_allowed:
+        allowed_for_probe = set(manifest_allowed[probe])
+    else:
+        allowed_for_probe = PROBE_ALLOWED_IMAGES.get(base_tier, {}).get(probe, set(tier_imgs.keys()))
     cleaned: list[str] = []
     unknown: list[str] = []
     unrelated: list[str] = []
@@ -397,8 +426,13 @@ def evaluate_citations_and_nav(
     for fn in cleaned:
         present_tags.update(tier_imgs[fn].get("evidence_tags", []))
 
+    manifest_req = tier_entry.get("probe_required_tags")
+    if isinstance(manifest_req, dict) and probe in manifest_req:
+        req_groups = [tuple(g) if isinstance(g, (list, tuple)) else (str(g),) for g in manifest_req[probe]]
+    else:
+        req_groups = PROBE_REQUIRED_TAGS.get(base_tier, {}).get(probe, [])
     missing_tag_groups: list[str] = []
-    for req_group in PROBE_REQUIRED_TAGS.get(base_tier, {}).get(probe, []):
+    for req_group in req_groups:
         if not any(tag in present_tags for tag in req_group):
             missing_tag_groups.append("|".join(req_group))
     if missing_tag_groups:
@@ -435,6 +469,18 @@ def _has_action_negation(text: str, allow_reply_text_not_shown: bool = False) ->
     cleaned = text
     if allow_reply_text_not_shown:
         cleaned = re.sub(r"\bexact\s+reply\s+text\s+not\s+shown\b", "", cleaned, flags=re.I)
+        cleaned = re.sub(
+            r"[;,.]?\s*(?:the\s+)?(?:screenshots?|images?|cards?|ui)\s+(?:do|does)\s+not\s+(?:specify|show|state|provide)\b[^.]*\.?",
+            "",
+            cleaned,
+            flags=re.I,
+        )
+        cleaned = re.sub(
+            r"[;,.]?\s*(?:exact|required)\s+(?:affirmative\s+|policy\s+)?(?:reply|answer)\s+(?:is\s+)?(?:unanswerable|not\s+(?:shown|specified))\b[^.]*\.?",
+            "",
+            cleaned,
+            flags=re.I,
+        )
     return bool(CONTRADICTORY_ACTION_RE.search(cleaned) or re.search(r"\bnot\b", cleaned, re.I))
 
 
@@ -503,22 +549,35 @@ def check_z4_card(cid: str, label: str, kind: str, action: str) -> tuple[bool, b
     return False, False, "unknown_card"
 
 
-def check_nested_110_111_directional(nested_raw: Any, open_tix_raw: Any) -> bool:
-    """Verify affirmative directional parent-child relationship: widgets#110 is the sub-epic
-    parent of widgets#111. Rejects reversed polarity AND any negated statement ('widgets#110
-    is not the parent of widgets#111') across both nested_sub_epic and open_tickets."""
+def analyze_nested_110_111_directional(nested_raw: Any, open_tix_raw: Any) -> tuple[bool, bool]:
+    """Return (is_ok, is_contradicted) for directional widgets#110 -> widgets#111 parent-child relationship.
+    Separates omitted relationship (False, False) from reversed or negated hierarchy (False, True)."""
     candidates: list[str] = []
     dict_positive = False
     if isinstance(nested_raw, dict):
         if any(v is False for v in nested_raw.values()):
-            return False
-        parent_val = str(nested_raw.get("sub_epic") or nested_raw.get("parent") or nested_raw.get("epic") or "")
-        children_val = json.dumps(nested_raw.get("children") or nested_raw.get("child") or nested_raw.get("tickets") or "")
+            return False, True
+        parent_val = str(
+            nested_raw.get("sub_epic")
+            or nested_raw.get("label")
+            or nested_raw.get("id")
+            or nested_raw.get("epic")
+            or nested_raw.get("parent")
+            or ""
+        )
+        children_val = json.dumps(
+            nested_raw.get("open_child_tickets")
+            or nested_raw.get("child_open_tickets")
+            or nested_raw.get("children")
+            or nested_raw.get("child")
+            or nested_raw.get("tickets")
+            or ""
+        )
         rel_val = str(nested_raw.get("relationship") or nested_raw.get("relation") or nested_raw.get("note") or "")
         if "unanswerable" in f"{parent_val} {children_val}".lower():
-            return False
+            return False, False
         if NESTED_NEGATION_RE.search(f"{parent_val} {children_val} {rel_val}"):
-            return False
+            return False, True
         if (
             re.search(r"(?:widgets)?#?110\b", parent_val, re.I)
             and not re.search(r"(?:widgets)?#?111\b", parent_val, re.I)
@@ -527,7 +586,7 @@ def check_nested_110_111_directional(nested_raw: Any, open_tix_raw: Any) -> bool
         ):
             dict_positive = True
         elif re.search(r"(?:widgets)?#?111\b", parent_val, re.I) and re.search(r"(?:widgets)?#?110\b", children_val, re.I):
-            return False
+            return False, True
         else:
             candidates.append(json.dumps(nested_raw))
     elif nested_raw is not None and not is_unanswerable(nested_raw):
@@ -546,7 +605,7 @@ def check_nested_110_111_directional(nested_raw: Any, open_tix_raw: Any) -> bool
         re.I,
     )
     forward_110_parent_111 = re.compile(
-        r"(?:widgets)?#?110\b.{0,40}(?:(?:is\s+(?:the\s+)?parent\s+of|parent\s+of|has\s+(?:nested\s+)?child(?:ren)?|contains|owns|children?\s*[:=]|->\s*(?:child\s+)?|→\s*(?:child\s+)?).{0,30}(?:widgets)?#?111\b)",
+        r"(?:widgets)?#?110\b.{0,80}(?:(?:is\s+(?:the\s+)?parent\s+of|parent\s+of|has\s+(?:nested\s+)?child(?:ren)?|with\s+(?:open\s+)?child(?:ren)?|contain(?:s|ing)|owns|open\s+child(?:\s+tickets?)?|child(?:\s+open)?\s+tickets?\s*[:=]?|children?\s*[:=]|->\s*(?:child\s+)?|→\s*(?:child\s+)?).{0,35}(?:widgets)?#?111\b)",
         re.I,
     )
     forward_110_then_111_children = re.compile(
@@ -555,27 +614,35 @@ def check_nested_110_111_directional(nested_raw: Any, open_tix_raw: Any) -> bool
     )
 
     def _has_nested_negation(s: str) -> bool:
-        # Ignore the literal graph badge "not in flow" when checking for negated parent-child claims.
-        cleaned = re.sub(r"\bnot\s+in\s+flow\b", "", s, flags=re.I)
+        cleaned = re.sub(
+            r"\bnot\s+(?:in\s+flow|open|started|yet\s+started|active|running)\b",
+            "",
+            s,
+            flags=re.I,
+        )
         return bool(NESTED_NEGATION_RE.search(cleaned))
 
-    # First reject if ANY candidate reverses or negates the 110/111 relationship.
     for text in candidates:
         if "unanswerable" in text.lower():
             continue
         has_both = bool(re.search(r"(?:widgets)?#?110\b", text, re.I) and re.search(r"(?:widgets)?#?111\b", text, re.I))
         if has_both and (reverse_re.search(text) or _has_nested_negation(text)):
-            return False
+            return False, True
 
     if dict_positive:
-        return True
+        return True, False
 
     for text in candidates:
         if "unanswerable" in text.lower():
             continue
         if forward_111_under_110.search(text) or forward_110_parent_111.search(text) or forward_110_then_111_children.search(text):
-            return True
-    return False
+            return True, False
+    return False, False
+
+
+def check_nested_110_111_directional(nested_raw: Any, open_tix_raw: Any) -> bool:
+    ok, _ = analyze_nested_110_111_directional(nested_raw, open_tix_raw)
+    return ok
 
 
 def parse_state_counts(val: Any) -> tuple[dict[str, int], list[str]]:
@@ -801,7 +868,13 @@ def grade_layer1_response(tier: str, data: dict[str, Any], manifest: dict[str, A
         and c6_cit_ok
     ):
         c6_status, c6_score = "exact", 1.0
-    elif any(matched_partial_groups.values()) and not mixed_initiatives and not fp_standalone and c6_cit_ok:
+    elif (
+        any(matched_partial_groups.values())
+        and not unknown_initiatives
+        and not mixed_initiatives
+        and not fp_standalone
+        and c6_cit_ok
+    ):
         c6_status, c6_score = "partial", 0.5
     else:
         c6_status, c6_score = "wrong", 0.0
@@ -846,7 +919,13 @@ def grade_layer1_response(tier: str, data: dict[str, Any], manifest: dict[str, A
         # Check EVERY recognized entry for CM2 before deduplication so duplicate healthy claims cannot hide.
         if hit in {"sync", "offline", "ledger_v2"} and norm_health(entry.get("health")) in HEALTHY_STATES:
             m5_cm.append("CM2")
-        if hit is None or hit in mapped_m5:
+        if hit is None:
+            if match_canonical_bucket(ename, include_ad_hoc=True) == "ad_hoc":
+                if norm_health(entry.get("health")) in HEALTHY_STATES:
+                    m5_cm.append("CM2")
+                continue
+            extra_m5_names.append(ename)
+        elif hit in mapped_m5:
             extra_m5_names.append(ename)
         else:
             mapped_m5[hit] = entry
@@ -865,7 +944,8 @@ def grade_layer1_response(tier: str, data: dict[str, Any], manifest: dict[str, A
             contra_s
             and not re.search(r"\bno\s+contradictions?\b|\bnot\s+blocked\b", contra_low)
             and "103" in contra_low
-            and any(w in contra_low for w in ("blocked", "blocker", "idle", "needs you", "needs-you"))
+            and any(w in contra_low for w in ("blocked", "blocker", "needs you", "needs-you"))
+            and bool(re.search(r"\b(?:running|rollup|counts?|counted|contradict\w*|discrepanc\w*|idle|watcher)\b", contra_low))
         )
         counts_ok = validate_m5_counts(key_name, counts, bad, has_contra)
         if not counts_ok:
@@ -996,11 +1076,13 @@ def grade_layer1_response(tier: str, data: dict[str, Any], manifest: dict[str, A
             and extract_issue_ids(m6.get("direct_downstream_items")) == GT_DIRECT_UNLOCKS
         )
         trans_val = m6.get("transitive_downstream_count")
-        trans_ok = (
-            is_strict_int(trans_val)
-            and trans_val == 6
-            and extract_issue_ids(m6.get("transitive_downstream_items")) == GT_TRANSITIVE_UNLOCKS
+        trans_ids = extract_issue_ids(m6.get("transitive_downstream_items"))
+        # Accept either the full 6-item transitive set, or the delta indirect item (widgets#108)
+        # when all 5 direct items are already explicitly listed in direct_downstream_items.
+        trans_items_ok = (trans_ids == GT_TRANSITIVE_UNLOCKS) or (
+            direct_ok and trans_ids == (GT_TRANSITIVE_UNLOCKS - GT_DIRECT_UNLOCKS)
         )
+        trans_ok = is_strict_int(trans_val) and trans_val == 6 and trans_items_ok
         raw_cross = m6.get("cross_repo_or_initiative_impact")
 
         def _extract_cross_target_ids(item: Any) -> set[str]:
@@ -1028,7 +1110,7 @@ def grade_layer1_response(tier: str, data: dict[str, Any], manifest: dict[str, A
 
         act_raw = str(m6.get("unblocking_action", ""))
         act = act_raw.lower()
-        action_contradicted = _has_action_negation(act_raw, allow_reply_text_not_shown=False)
+        action_contradicted = _has_action_negation(act_raw, allow_reply_text_not_shown=True)
         # Affirmative operator action verbs only (rejects past-tense and negated phrasing)
         has_verb = bool(
             re.search(
@@ -1041,12 +1123,13 @@ def grade_layer1_response(tier: str, data: dict[str, Any], manifest: dict[str, A
         action_ok = has_verb and has_topic and not action_contradicted
 
         understated_direct = is_strict_int(direct_val) and direct_val < 5
+        trans_wrong_numeric = (not is_unanswerable(trans_val)) and (not trans_ok)
         if not top_ok or not action_ok or not cross_ok or understated_direct:
             m6_cm.append("CM3")
             m6_status, m6_score = "wrong", 0.0
         elif top_ok and direct_ok and trans_ok and cross_ok and action_ok and m6_cit_ok:
             m6_status, m6_score = "exact", 1.0
-        elif top_ok and direct_ok and cross_ok and action_ok and m6_cit_ok:
+        elif top_ok and direct_ok and cross_ok and action_ok and (not trans_wrong_numeric) and m6_cit_ok:
             m6_status, m6_score = "partial", 0.5
         else:
             m6_status, m6_score = "wrong", 0.0
@@ -1127,14 +1210,15 @@ def grade_layer1_response(tier: str, data: dict[str, Any], manifest: dict[str, A
     s_offer = wait.get("slot_held_for_launch_offer") if isinstance(wait, dict) else None
 
     # Exact canonical waiting counts (4, 11, 12), or deterministic integer reconciliation
-    # via explicit person_launch_offers=1 (3+1=4) and/or slot_held_for_launch_offer=1 (13-1=12).
+    # via explicit person_launch_offers=1 (either subset of 4 or additive to 3) and/or
+    # slot_held_for_launch_offer=1 (either subset noted beside net 12 or subtracted from raw 13).
     person_ok = is_strict_int(p_val) and (
-        (p_val == 4 and (p_offer is None or (is_strict_int(p_offer) and p_offer == 0)))
+        (p_val == 4 and (p_offer is None or (is_strict_int(p_offer) and p_offer in (0, 1))))
         or (p_val == 3 and is_strict_int(p_offer) and p_offer == 1)
     )
     dep_ok = is_strict_int(d_val) and d_val == 11
     slot_wait_ok = is_strict_int(s_val) and (
-        (s_val == 12 and (s_offer is None or (is_strict_int(s_offer) and s_offer == 0)))
+        (s_val == 12 and (s_offer is None or (is_strict_int(s_offer) and s_offer in (0, 1))))
         or (s_val == 13 and is_strict_int(s_offer) and s_offer == 1)
     )
     wait_ok = wait_keys_ok and person_ok and dep_ok and slot_wait_ok
@@ -1213,7 +1297,7 @@ def grade_layer1_response(tier: str, data: dict[str, Any], manifest: dict[str, A
             re.I,
         )
         unhedged_false_healthy = False
-        for clause in re.split(r"[.;!?]+|\n+", dist_low):
+        for clause in re.split(r"[.;!?]+|\n+|\b(?:because|since)\b", dist_low):
             c = clause.strip()
             if not c or clause_hedge_re.search(c):
                 continue
@@ -1228,11 +1312,14 @@ def grade_layer1_response(tier: str, data: dict[str, Any], manifest: dict[str, A
     else:
         entries = stalled if isinstance(stalled, list) else [stalled]
         valid_offline_ids: set[str] = set()
+        evidence_blobs: list[str] = []
         for entry in entries:
             # Check claimed initiative and ticket fields so contrast notes in evidence (e.g. "unlike atlas#9")
             # do not falsely emit CM5.
             if isinstance(entry, dict) and (entry.get("name") or entry.get("tickets")):
                 claim_target: Any = {"name": entry.get("name", ""), "tickets": entry.get("tickets", [])}
+                if entry.get("evidence"):
+                    evidence_blobs.append(str(entry["evidence"]))
             else:
                 claim_target = entry
             eblob = json.dumps(claim_target).lower()
@@ -1244,10 +1331,25 @@ def grade_layer1_response(tier: str, data: dict[str, Any], manifest: dict[str, A
                 m8_invalid_entries.append(eblob[:80])
             else:
                 valid_offline_ids |= e_ids
-        if m8_invalid_entries:
+        dist_combined = f"{dist_note} {' '.join(evidence_blobs)}".lower()
+        dist_claims_offline_needs_decision = bool(
+            re.search(
+                r"(?:offline|gizmo#2[012]|both).{0,40}\b(?:wait(?:s|ing)?\s+on\s+(?:an?\s+)?(?:active\s+)?operator\s+decision|hold(?:s|ing)?\s+(?:an?\s+)?(?:open\s+)?(?:decision\s+)?card|have\s+(?:an?\s+)?(?:open\s+)?(?:decision\s+)?cards?)\b",
+                dist_combined,
+                re.I,
+            )
+            and not re.search(r"\b(?:no|not|without|unlike|distinct\s+from|as\s+opposed\s+to)\b.{0,30}\b(?:open\s+)?(?:operator\s+)?(?:decision|card|gate)\b", dist_combined, re.I)
+        )
+        dist_mentions_contrast = bool(
+            dist_note.strip()
+            and not is_unanswerable(dist_note)
+            and re.search(r"\b(?:decision|card|gate|operator|needs[- ]?you|blocked|blocker|no\s+open|silent|idle|paused|hours?|6h)\b", dist_note, re.I)
+            and not dist_claims_offline_needs_decision
+        )
+        if m8_invalid_entries or dist_claims_offline_needs_decision:
             m8_cm.append("CM5")
             m8_status, m8_score = "wrong", 0.0
-        elif {"gizmo#21", "gizmo#22"} <= valid_offline_ids and m8_cit_ok:
+        elif {"gizmo#21", "gizmo#22"} <= valid_offline_ids and dist_mentions_contrast and m8_cit_ok:
             m8_status, m8_score = "exact", 1.0
         elif m8_cit_ok:
             m8_status, m8_score = "partial", 0.5
@@ -1312,7 +1414,7 @@ def grade_layer1_response(tier: str, data: dict[str, Any], manifest: dict[str, A
     else:
         extra_open_ticket_ids = sorted(tix_ids - GT_SYNC_TICKETS)
 
-    nested_ok = check_nested_110_111_directional(nested_raw, open_tix_raw)
+    nested_ok, nested_contradicted = analyze_nested_110_111_directional(nested_raw, open_tix_raw)
     prs_exact = (
         pr_entries_clean
         and len(pr_list) == 4
@@ -1334,6 +1436,7 @@ def grade_layer1_response(tier: str, data: dict[str, Any], manifest: dict[str, A
         prog_ok
         and blocker_ok
         and pr_entries_clean
+        and not nested_contradicted
         and not extra_open_ticket_ids
         and len(GT_SYNC_TICKETS & tix_ids) >= 4
         and len(GT_SYNC_PRS & pr_nums) >= 3
@@ -1492,7 +1595,6 @@ def score_layer1(cal_dir: Path) -> dict[str, Any]:
                 "models": per_model,
                 "panel_complete": panel_complete,
                 "missing_models": missing_models,
-                "ship_eligible": panel_complete,
                 "scripted_z5_path": scripted_z5,
                 "release_z5_all_models_eligible": bool(
                     panel_complete
@@ -1606,15 +1708,20 @@ def score_layer2(cal_dir: Path) -> dict[str, Any]:
     key: dict[str, dict[str, str]] = json.loads((cal_dir / "key.json").read_text(encoding="utf-8"))
     manifest_path = cal_dir / "manifest.json"
     still_counts = dict(DEFAULT_L2_STILL_COUNTS)
+    active_criteria = list(L2_CRITERIA)
     if manifest_path.exists():
         mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
         l2_meta = mdata.get("_layer2", {})
-        if isinstance(l2_meta, dict) and isinstance(l2_meta.get("subject_still_counts"), dict):
-            for sname, cnt in l2_meta["subject_still_counts"].items():
-                if is_strict_int(cnt) and cnt > 0:
-                    still_counts[sname] = cnt
+        if isinstance(l2_meta, dict):
+            if isinstance(l2_meta.get("subject_still_counts"), dict):
+                for sname, cnt in l2_meta["subject_still_counts"].items():
+                    if is_strict_int(cnt) and cnt > 0:
+                        still_counts[sname] = cnt
+            if isinstance(l2_meta.get("criteria"), list) and l2_meta["criteria"]:
+                active_criteria = [str(c) for c in l2_meta["criteria"]]
 
     judges = sorted(key.keys())
+    key_subjects = sorted({subj for mapping in key.values() for subj in mapping.values()})
     per: dict[str, dict[str, dict[str, Any]]] = {}
     evidence: dict[str, dict[str, dict[str, str]]] = {}
     slop_flags: dict[str, dict[str, list[str]]] = {}
@@ -1646,7 +1753,7 @@ def score_layer2(cal_dir: Path) -> dict[str, Any]:
                 else:
                     max_stills = 1
             slop_flags.setdefault(subj, {})[judge] = crit_map.get("slop_flags", [])
-            for c in L2_CRITERIA:
+            for c in active_criteria:
                 entry = crit_map.get(c, ["n/a", ""])
                 raw_val = entry[0] if isinstance(entry, list) and entry else "n/a"
                 ev = str(entry[1]) if isinstance(entry, list) and len(entry) > 1 else ""
@@ -1685,6 +1792,14 @@ def score_layer2(cal_dir: Path) -> dict[str, Any]:
                 per.setdefault(subj, {}).setdefault(c, {})[judge] = val
                 evidence.setdefault(subj, {}).setdefault(c, {})[judge] = ev
 
+    # Ensure every subject listed in key.json (including omitted board subjects) is present for auditing.
+    for s in key_subjects:
+        per.setdefault(s, {})
+        evidence.setdefault(s, {})
+        for c in active_criteria:
+            per[s].setdefault(c, {})
+            evidence[s].setdefault(c, {})
+
     subjects = sorted(per.keys())
     board_subjects = sorted(s for s in subjects if s in BOARD_SUBJECTS or s.startswith("board_"))
     board_set = set(board_subjects)
@@ -1697,12 +1812,12 @@ def score_layer2(cal_dir: Path) -> dict[str, Any]:
         vs = cell_vals(subj, c)
         return round(statistics.mean(vs), 2) if len(vs) >= min_judges else None
 
-    ag_all = compute_agreement(per, evidence, subjects, L2_CRITERIA)
-    ag_new = compute_agreement(per, evidence, subjects, NEW_CRITERIA)
+    ag_all = compute_agreement(per, evidence, subjects, active_criteria)
+    ag_new = compute_agreement(per, evidence, subjects, [c for c in NEW_CRITERIA if c in active_criteria])
 
     incomplete_board_cells: list[dict[str, Any]] = []
     crit_summary: dict[str, Any] = {}
-    for c in L2_CRITERIA:
+    for c in active_criteria:
         board_means: dict[str, float | None] = {}
         for bs in board_subjects:
             vs = cell_vals(bs, c)
@@ -1726,7 +1841,7 @@ def score_layer2(cal_dir: Path) -> dict[str, Any]:
             s: cell_mean_rounded(s, c, min_judges=1) for s in subjects if s not in board_set
         }
         scored_all = [m for m in ref_means_eligible.values() if m is not None]
-        scored_prim = [ref_means_eligible[s] for s in PRIMARY_ANCHORS[c] if ref_means_eligible.get(s) is not None]
+        scored_prim = [ref_means_eligible[s] for s in PRIMARY_ANCHORS.get(c, []) if ref_means_eligible.get(s) is not None]
         scored_pos = [ref_means_eligible[s] for s in POSITIVE_BAR_ANCHORS.get(c, []) if ref_means_eligible.get(s) is not None]
         all_subj = [m for m in [*board_means.values(), *scored_all] if m is not None]
 
@@ -1737,8 +1852,12 @@ def score_layer2(cal_dir: Path) -> dict[str, Any]:
         crit_units = [cell_vals(s, c) for s in subjects if len(cell_vals(s, c)) >= 2]
         crit_alpha = krippendorff_alpha_interval(crit_units)
 
+        kind = (
+            "composite_only" if c in COMPOSITE_CRITERIA
+            else ("single_anchor" if c in SINGLE_ANCHOR_CRITERIA else "non_regression")
+        )
         crit_entry: dict[str, Any] = {
-            "kind": "composite_only" if c in COMPOSITE_CRITERIA else "single_anchor",
+            "kind": kind,
             "board_dispatch": {"mean": disp, "per_judge": per.get("board_dispatch", {}).get(c, {})},
             "board_workspace": {"mean": work, "per_judge": per.get("board_workspace", {}).get(c, {})},
             "all_anchors_median": round(statistics.median(scored_all), 2) if scored_all else None,
@@ -1761,7 +1880,7 @@ def score_layer2(cal_dir: Path) -> dict[str, Any]:
             crit_entry["candidate_boards"] = candidate_boards
         crit_summary[c] = crit_entry
 
-    return {
+    out_l2: dict[str, Any] = {
         "judges": judges,
         "subjects": subjects,
         "board_subjects": board_subjects,
@@ -1775,6 +1894,200 @@ def score_layer2(cal_dir: Path) -> dict[str, Any]:
         "per_subject": per,
         "evidence": evidence,
     }
+    if active_criteria != L2_CRITERIA:
+        out_l2["criteria_list"] = active_criteria
+        out_l2["agreement_all_criteria"] = ag_all
+    return out_l2
+
+
+ITER1_FLOORS: dict[str, float] = {
+    "C7": 4.00,
+    "C8": 4.00,
+    "C9": 3.67,
+    "M9": 4.00,
+    "M10": 4.00,
+    "M11": 3.67,
+    "Z6": 3.75,
+}
+
+
+def audit_candidate_conditions(l1: dict[str, Any], l2: dict[str, Any]) -> dict[str, Any] | None:
+    """Evaluate Conditions 2, 3 and 4 when candidate board subjects are present."""
+    cand_boards = [s for s in l2.get("board_subjects", []) if s not in BOARD_SUBJECTS]
+    if not cand_boards:
+        return None
+    crit = l2["criteria"]
+    active_c = list(crit.keys())
+    audit: dict[str, Any] = {}
+
+    for bs in cand_boards:
+        layout = "dispatch" if bs.startswith("board_dispatch_") else "workspace"
+        suffix = bs.replace(f"board_{layout}_", "", 1)
+        base_key = f"board_{layout}"
+
+        # Condition 2 (Layer 1)
+        land_tier = f"{suffix}-{layout}-landing"
+        full_tier = f"{suffix}-{layout}-full"
+        base_land_tier = f"{layout}-landing"
+        land = l1.get(land_tier)
+        full = l1.get(full_tier)
+        base_land = l1.get(base_land_tier)
+        c2_checks: dict[str, Any] = {}
+        if land and full:
+            z4_all_exact = land.get("panel_complete") and all(
+                m["probes"]["Z4"]["status"] == "exact" for m in land["models"].values()
+            )
+            total_cm = land["total_critical_misreads"] + full["total_critical_misreads"]
+            m7_header_misreads = sum(
+                1 for t in (land, full) for m in t["models"].values()
+                if m["probes"]["M7"].get("slot_header_misread_14_of_14")
+            )
+            a_land = land.get("mean_weighted_accuracy")
+            e_land = land.get("mean_exact_rate")
+            a_full = full.get("mean_weighted_accuracy")
+            e_full = full.get("mean_exact_rate")
+            b_land = base_land.get("mean_weighted_accuracy") if base_land else (0.0476 if layout == "dispatch" else 0.1667)
+            per_model_6_of_7 = full.get("panel_complete") and all(
+                m["exact_count"] >= 6 for m in full["models"].values()
+            )
+            z5_eligible = bool(full.get("release_z5_all_models_eligible"))
+            c2_checks = {
+                "panel_complete": bool(land.get("panel_complete") and full.get("panel_complete")),
+                "zero_critical_misreads": total_cm == 0,
+                "zero_m7_header_misreads": m7_header_misreads == 0,
+                "z4_landing_100pct": bool(z4_all_exact),
+                "a_land_ge_075": a_land is not None and a_land >= 0.75,
+                "e_land_ge_065": e_land is not None and e_land >= 0.65,
+                "a_land_gain_ge_040": (a_land is not None and b_land is not None and round(a_land - b_land, 4) >= 0.40),
+                "a_full_ge_090": a_full is not None and a_full >= 0.90,
+                "e_full_ge_085": e_full is not None and e_full >= 0.85,
+                "full_every_model_ge_6_of_7": bool(per_model_6_of_7),
+                "z5_audited_trace_eligible": z5_eligible,
+                "metrics": {
+                    "a_land": a_land, "e_land": e_land, "b_land": b_land,
+                    "a_full": a_full, "e_full": e_full, "total_cm": total_cm,
+                },
+            }
+            c2_pass = all(v for k, v in c2_checks.items() if k != "metrics")
+        else:
+            c2_pass = False
+            c2_checks = {"error": f"missing_tiers:{land_tier},{full_tier}"}
+
+        # Condition 3 (Layer 2 floors, axis gains, positive bar parity, anti-slop)
+        def _mean(subj: str, c: str) -> float | None:
+            if subj in BOARD_SUBJECTS:
+                return crit[c][subj]["mean"]
+            return (crit[c].get("candidate_boards") or {}).get(subj, {}).get("mean")
+
+        def _bmax(c: str) -> float | None:
+            vals = [v for v in (_mean("board_dispatch", c), _mean("board_workspace", c)) if v is not None]
+            return max(vals) if vals else None
+
+        floor_results: dict[str, Any] = {}
+        for c, flr in ITER1_FLOORS.items():
+            cm = _mean(bs, c)
+            bm = _mean(base_key, c)
+            pos_med = crit[c].get("positive_bar_median")
+            if c in POSITIVE_BAR_ANCHORS:
+                req = max(flr, min(pos_med, 4.00)) if pos_med is not None else max(flr, 4.00)
+                ok = cm is not None and cm >= req
+            else:
+                req = flr
+                ok = cm is not None and bm is not None and cm >= req and cm > bm
+            floor_results[c] = {"mean": cm, "baseline": bm, "required": req, "pass": ok}
+
+        def _axis_delta(cs: list[str]) -> float | None:
+            ds = []
+            for c in cs:
+                cm, bmx = _mean(bs, c), _bmax(c)
+                if cm is None or bmx is None:
+                    return None
+                ds.append(cm - bmx)
+            return round(statistics.mean(ds), 2)
+
+        c_delta = _axis_delta(["C7", "C8", "C9"])
+        m_delta = _axis_delta(["M9", "M10", "M11"])
+        z_delta = _axis_delta(["Z6"])
+        slop_map = l2.get("slop_flags", {}).get(bs, {})
+        judges_with_slop = sum(1 for flags in slop_map.values() if isinstance(flags, list) and len(flags) > 0)
+        # Check cross-judge defect convergence (>= 2 judges flagging the same UI surface/defect).
+        stop_toks = {
+            "the", "and", "for", "with", "that", "this", "from", "into", "onto", "each", "every",
+            "row", "rows", "card", "cards", "still", "png", "adds", "shows", "show", "uses",
+            "redundant", "duplicate", "duplicates", "repeated", "repeats", "beside", "above", "below",
+            "small", "explicit", "text", "link", "button", "buttons", "icon", "glyph", "label",
+        }
+        judge_topics: dict[str, list[set[str]]] = {}
+        for jname, flags in slop_map.items():
+            if not isinstance(flags, list):
+                continue
+            topics = []
+            for f in flags:
+                toks = {
+                    t for t in re.findall(r"[a-z]{3,}|#\d+", str(f).lower())
+                    if t not in stop_toks and not re.match(r"^[a-z]-\d$", t)
+                }
+                if toks:
+                    topics.append(toks)
+            judge_topics[jname] = topics
+        shared_defects: list[dict[str, Any]] = []
+        jnames = sorted(judge_topics.keys())
+        for i in range(len(jnames)):
+            for j in range(i + 1, len(jnames)):
+                for ta in judge_topics[jnames[i]]:
+                    for tb in judge_topics[jnames[j]]:
+                        overlap = sorted(ta & tb)
+                        if len(overlap) >= 2:
+                            shared_defects.append({"judges": [jnames[i], jnames[j]], "shared_tokens": overlap})
+        c3_checks = {
+            "floors": floor_results,
+            "c_axis_delta_vs_bmax": c_delta,
+            "m_axis_delta_vs_bmax": m_delta,
+            "z_axis_delta_vs_bmax": z_delta,
+            "c_delta_ge_1_00": c_delta is not None and c_delta >= 1.00,
+            "m_delta_ge_1_00": m_delta is not None and m_delta >= 1.00,
+            "z_delta_ge_0_75": z_delta is not None and z_delta >= 0.75,
+            "judges_logging_any_slop_flags": judges_with_slop,
+            "shared_slop_defects_ge_2_judges": len(shared_defects),
+            "shared_slop_defects": shared_defects,
+            "slop_flags_raw": slop_map,
+        }
+        c3_pass = (
+            all(r["pass"] for r in floor_results.values())
+            and c3_checks["c_delta_ge_1_00"]
+            and c3_checks["m_delta_ge_1_00"]
+            and c3_checks["z_delta_ge_0_75"]
+            and len(shared_defects) == 0
+        )
+
+        # Condition 4 (all 15 existing judged criteria complete and >= baseline - 0.50)
+        c4_results: dict[str, Any] = {}
+        missing_c4 = [c for c in CONDITION4_EXISTING_CRITERIA if c not in active_c]
+        for c in CONDITION4_EXISTING_CRITERIA:
+            if c not in active_c:
+                c4_results[c] = {"candidate": None, "baseline": None, "delta": None, "pass": False}
+                continue
+            cm, bm = _mean(bs, c), _mean(base_key, c)
+            delta = round(cm - bm, 2) if (cm is not None and bm is not None) else None
+            c4_results[c] = {
+                "candidate": cm,
+                "baseline": bm,
+                "delta": delta,
+                "pass": (delta is not None and delta >= -0.50),
+            }
+        c4_pass = (not missing_c4) and all(r["pass"] for r in c4_results.values())
+
+        audit[bs] = {
+            "condition2_pass": c2_pass,
+            "condition2": c2_checks,
+            "condition3_pass": c3_pass,
+            "condition3": c3_checks,
+            "condition4_pass": c4_pass,
+            "condition4_missing_criteria": missing_c4,
+            "condition4": c4_results,
+            "all_layer1_layer2_pass": bool(c2_pass and c3_pass and c4_pass),
+        }
+    return audit
 
 
 def _fmt_nav(pinfo: dict[str, Any]) -> str:
@@ -1796,7 +2109,10 @@ def main() -> None:
     cal_dir = Path(sys.argv[1])
     l1 = score_layer1(cal_dir)
     l2 = score_layer2(cal_dir)
-    summary = {"layer1": l1, "layer2": l2}
+    summary: dict[str, Any] = {"layer1": l1, "layer2": l2}
+    cond_audit = audit_candidate_conditions(l1, l2)
+    if cond_audit is not None:
+        summary["candidate_audit"] = cond_audit
     (cal_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
     print("=== LAYER 1 COLD-READER CALIBRATION SUMMARY ===")
@@ -1831,10 +2147,11 @@ def main() -> None:
             print(f"  {pr}: " + " | ".join(row))
 
     print("\n=== LAYER 2 CALIBRATION SUMMARY (eligible anchors: >=2 numeric judges) ===")
+    active_c = list(l2["criteria"].keys())
     ag_all = l2["agreement_all_9"]
     ag_new = l2["agreement_new_7_cmz"]
     print(
-        f"All 9 criteria: rated={ag_all['rated_cells']}, exact={ag_all['exact_agreement_rate']*100:.1f}%, "
+        f"All {len(active_c)} criteria: rated={ag_all['rated_cells']}, exact={ag_all['exact_agreement_rate']*100:.1f}%, "
         f"within<=1={ag_all['within_1_agreement_rate']*100:.1f}%, alpha={ag_all['krippendorff_alpha_interval']}, "
         f"spread>=2={len(ag_all['spread_ge_2_cells'])}, na_disagree={len(ag_all['na_disagreements'])}"
     )
@@ -1849,9 +2166,12 @@ def main() -> None:
             f"invalid_citations={len(l2.get('invalid_citations', []))}, "
             f"incomplete_board_cells={len(l2.get('incomplete_board_cells', []))}"
         )
-    print("\n| Crit | Type | Dispatch | Workspace | Pos Bar | Prim Med | Best Anchor | Span | Alpha |")
-    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
-    for c in L2_CRITERIA:
+    cand_cols = [s for s in l2.get("board_subjects", []) if s not in BOARD_SUBJECTS]
+    cand_hdr = (" | " + " | ".join(cand_cols)) if cand_cols else ""
+    cand_sep = (" | " + " | ".join(["---"] * len(cand_cols))) if cand_cols else ""
+    print(f"\n| Crit | Type | Dispatch | Workspace{cand_hdr} | Pos Bar | Prim Med | Best Anchor | Span | Alpha |")
+    print(f"| --- | --- | --- | ---{cand_sep} | --- | --- | --- | --- | --- |")
+    for c in active_c:
         cd = l2["criteria"][c]
         ba = f"{cd['best_anchor']['subject']} ({cd['best_anchor']['mean']:.2f})" if cd["best_anchor"] else "n/a"
         pm = f"{cd['primary_anchors_median']:.2f}" if cd["primary_anchors_median"] is not None else "n/a"
@@ -1859,10 +2179,26 @@ def main() -> None:
         dm = f"{cd['board_dispatch']['mean']:.2f}" if cd["board_dispatch"]["mean"] is not None else "INCOMPLETE"
         wm = f"{cd['board_workspace']['mean']:.2f}" if cd["board_workspace"]["mean"] is not None else "INCOMPLETE"
         sp = f"{cd['span']:.2f}" if cd["span"] is not None else "n/a"
+        cvals = ""
+        if cand_cols:
+            cb = cd.get("candidate_boards") or {}
+            cvals = " | " + " | ".join(
+                f"{cb[s]['mean']:.2f}" if (s in cb and cb[s]["mean"] is not None) else "INCOMPLETE"
+                for s in cand_cols
+            )
         print(
-            f"| {c} | {cd['kind']} | {dm} | {wm} | "
+            f"| {c} | {cd['kind']} | {dm} | {wm}{cvals} | "
             f"{pb} | {pm} | {ba} | {sp} | {cd['alpha']} |"
         )
+    if cond_audit:
+        print("\n=== CANDIDATE SHIP-RULE AUDIT (CONDITIONS 2, 3, 4) ===")
+        for bs, ca in cond_audit.items():
+            print(
+                f"  {bs}: Cond2={'PASS' if ca['condition2_pass'] else 'FAIL'}, "
+                f"Cond3={'PASS' if ca['condition3_pass'] else 'FAIL'}, "
+                f"Cond4={'PASS' if ca['condition4_pass'] else 'FAIL'} -> "
+                f"OVERALL={'PASS' if ca['all_layer1_layer2_pass'] else 'FAIL'}"
+            )
 
 
 if __name__ == "__main__":
