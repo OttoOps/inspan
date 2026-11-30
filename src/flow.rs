@@ -246,6 +246,8 @@ pub struct FlowView {
     pub(crate) parent_held: HashSet<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub graph: Option<Graph>,
+    #[serde(flatten)]
+    pub rollups: crate::flow_rollup::FlowRollups,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -348,6 +350,8 @@ pub struct GraphNode {
     pub warnings: Vec<NodeWarning>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opt_in: Option<NodeOptIn>,
+    #[serde(flatten)]
+    pub reach: crate::flow_rollup::NodeReach,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1000,6 +1004,7 @@ impl GraphBuild {
             ticket: None,
             warnings: Vec::new(),
             opt_in: None,
+            reach: Default::default(),
         });
         n.title = n.title.take().or_else(|| r.title.clone());
         n.state = n.state.or(state);
@@ -1829,6 +1834,7 @@ fn plan_flow(
         runs: Vec::new(),
         parent_held,
         graph: None,
+        rollups: Default::default(),
     };
     Ok(FlowPlan { view, meta_ops })
 }
@@ -3810,6 +3816,7 @@ impl Wf {
                     runs: Vec::new(),
                     parent_held: HashSet::new(),
                     graph: None,
+                    rollups: Default::default(),
                 },
                 None,
                 None,
@@ -3861,6 +3868,7 @@ impl Wf {
                 runs: Vec::new(),
                 parent_held: HashSet::new(),
                 graph: None,
+                rollups: Default::default(),
             },
         };
         if !with_graph {

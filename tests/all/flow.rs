@@ -1092,7 +1092,24 @@ async fn the_board_route_returns_the_queue_wf_flow_returns() {
 
     let got = s.get("/api/flow").await;
 
-    assert_eq!(got, want);
+    let mut base = got.clone();
+    for k in ["initiatives", "topBottleneck", "waitingByCause", "syncedAt", "stale"] {
+        assert!(base.as_object_mut().unwrap().remove(k).is_some() || k == "topBottleneck", "{k}: {got}");
+    }
+    for n in base["graph"]["nodes"].as_array_mut().unwrap() {
+        let n = n.as_object_mut().unwrap();
+        for k in [
+            "rootEpic",
+            "initiativeId",
+            "directUnlocksCount",
+            "transitiveUnlocksCount",
+            "transitiveUnlocks",
+            "crossScopeUnlocks",
+        ] {
+            n.remove(k);
+        }
+    }
+    assert_eq!(base, want);
     assert!(lean.get("graph").is_none(), "{lean}");
     assert!(got["graph"]["nodes"].as_array().is_some_and(|n| !n.is_empty()), "{got}");
     assert_eq!(labels(&got["queue"]), ["widgets#7", "widgets#2"]);
@@ -1260,6 +1277,36 @@ return { off, failed, gone: { hidden: q("#p-flow").hidden, err: q("#flow-err").h
         "{r}"
     );
     assert_eq!(r["gone"], json!({"hidden": true, "err": true}), "{r}");
+}
+
+#[tokio::test]
+async fn the_up_next_panel_says_when_it_shows_a_stale_flow() {
+    let h = flowing(1);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    let (html, st, view) = panel_page(h).await;
+
+    let r = panel(
+        &html,
+        &st,
+        &view,
+        r##"
+fetchReply = (url) => url === "/api/flow" ? reply(200, { ...view, stale: true }) : new Promise(() => {});
+emitState({ ...base, flow: true });
+await tick();
+const stale = { hidden: q("#p-flow").hidden, err: q("#flow-err").hidden, text: q("#flow-err-text").textContent };
+fetchReply = (url) => url === "/api/flow" ? reply(200, { ...view, stale: false }) : new Promise(() => {});
+await loadFlow();
+await tick();
+return { stale, fresh: { err: q("#flow-err").hidden } };
+"##,
+    );
+
+    assert_eq!(
+        r["stale"],
+        json!({"hidden": false, "err": false, "text": "Could not read the flow queue from GitHub, so this is the last read."}),
+        "{r}"
+    );
+    assert_eq!(r["fresh"], json!({"err": true}), "{r}");
 }
 
 #[tokio::test]
@@ -8941,4 +8988,32 @@ async fn a_run_counts_a_member_whose_ticket_waits_on_a_person_as_blocked() {
     h.app.wf.answer(blocker["id"].as_str().unwrap(), "go ahead").await.unwrap();
     let p = flow(&h).await["runs"][0]["progress"].clone();
     assert_eq!((p["running"].clone(), p["blocked"].clone()), (json!(2), json!(1)), "an answered card frees it: {p}");
+}
+
+#[tokio::test]
+async fn the_board_flow_serves_the_last_good_view_as_stale_when_github_fails() {
+    let cold = flowing(2);
+    cold.github.fault(Rule::on("flowIssues").fail(Failure::refused("GitHub is down")));
+    assert!(cold.app.wf.flow_board().await.is_err(), "no cached view to fall back on");
+
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    let fresh = h.app.wf.flow_board().await.unwrap();
+    assert_eq!(fresh["stale"], false, "{fresh}");
+    let synced = fresh["syncedAt"].clone();
+    assert!(synced.is_string(), "{fresh}");
+    assert_eq!(labels(&fresh["queue"]), ["widgets#1"]);
+    assert!(fresh["initiatives"].is_array() && fresh["waitingByCause"]["slot"] == 1, "{fresh}");
+
+    h.clock.advance_minutes(30);
+    h.github.fault(Rule::on("flowIssues").fail(Failure::refused("GitHub is down")));
+    let cached = h.app.wf.flow_board().await.unwrap();
+    assert_eq!(cached["stale"], true, "{cached}");
+    assert_eq!(cached["syncedAt"], synced);
+    assert_eq!(labels(&cached["queue"]), ["widgets#1"]);
+
+    h.github.clear_faults();
+    let again = h.app.wf.flow_board().await.unwrap();
+    assert_eq!(again["stale"], false);
+    assert_ne!(again["syncedAt"], synced);
 }

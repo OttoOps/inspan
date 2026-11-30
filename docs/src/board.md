@@ -1336,7 +1336,83 @@ While `/api/flow` is loading or failing, or when no GitHub repositories are
 discovered from T3 projects, the tab draws the open tickets with no links, one
 lane per repository and a **Tickets** lane for those the board has not placed,
 and says so above the graph. When a refresh fails after a good read, the tab
-keeps the last graph it read and says so.
+keeps the last graph it read and says so. It says so too when `/api/flow`
+answers with `stale: true`.
+
+### Initiatives, bottlenecks and waiting causes
+
+`GET /api/flow` also groups the board's open tickets into initiatives and
+ranks the issues that hold up the most other work. Every field below is
+additive: an older client ignores it, and the flow route leaves it out when it
+does not apply.
+
+Each open ticket belongs to exactly one initiative, picked by the first rule
+that matches:
+
+1. **An active or paused flow run** whose epic, members or nested epics hold
+   the ticket's issue: `run:<run id>`, kind `epic_run` or `lane_run`.
+2. **A root epic** reached by walking the issue's parents: `epic:<epic id>`,
+   kind `epic`. A ticket with no graph node, such as a Jira or GitLab one,
+   uses its `parentIssue` as the epic key.
+3. **A `track:` label**: `track:<slug>`, kind `track`.
+4. **A milestone**: `milestone:<title>`, kind `milestone`.
+5. **None of these**: `ad_hoc`, the Standalone row.
+
+A `track:` label shared with a run's lane, a run's epic or a single epic folds
+into that initiative, so an issue filed later on the same track joins it.
+
+Graph nodes gain:
+
+- `rootEpic`: the top-most epic above the issue, or the issue itself when it
+  has sub-issues and no parent.
+- `initiativeId`: the initiative key the rules above give the issue. Every
+  open issue's key has a row in `initiatives`.
+- `directUnlocksCount`: the length of `unlocks`.
+- `transitiveUnlocksCount` and `transitiveUnlocks`: every issue reachable
+  through `unlocks`, walked with a visited set so a cycle ends the walk.
+- `crossScopeUnlocks`: the reachable issues in another repository or another
+  initiative.
+
+The top level gains:
+
+- `initiatives`: one row per initiative that holds an open ticket or an open
+  issue, with `id`, `name`, `kind`, `repo`, `runId`, `epicId`, `dueOn`,
+  `progress`, `slots`, `health`, `nestedEpics`, `topBottleneckIssueId` and
+  `crossGroupEdgesOut`.
+  - `progress` counts `done`, `running`, `blocked`, `needsYou`, `idle`,
+    `paused`, `waiting` and `ready`. A run counts its members, an epic its
+    sub-issue tree, and a track or milestone its open issues. Only runs and
+    epics carry `total`, and only while the flow is on, because the graph
+    does not read every closed issue on a track or milestone. A ticket with
+    an open blocker card is `blocked`, never `running`. A ticket with any
+    other open card is `needsYou`.
+  - `slots.used` and `slots.activeWorkers` sum across the rows to
+    `capacity.slotsUsed` and `capacity.activeRunningWorkers` in
+    `/api/state`. A row with no open ticket has zero slots.
+    `slots.includesWatcher` is `true` when the row holds an epic's own ticket.
+  - `health.state` is `blocked_on_operator` with an open blocker card,
+    `needs_you` with any other open card or a launch offer for one of its
+    issues, `advancing` with a running worker, `stalled` when every ticket has
+    been silent for at least `stallThresholdMins`, and otherwise `idle`. A
+    stalled row carries `stalledMins`, the shortest silence among its tickets. `health.reason` says why in a few
+    words.
+- `topBottleneck`: the open issue that holds up the most work. An issue whose
+  ticket holds a blocker card ranks first, then one with any other card, then
+  one with none. Ties go to the higher transitive count, then the higher
+  direct count, then the older card. It carries
+  `issueId`, `cardId`, `initiativeId`, the direct and transitive issues with
+  their counts, and `crossScopeIssues` with each issue's `repo` and
+  `initiativeId`. The route leaves it out while the flow is off.
+- `waitingByCause`: `personOpenTickets` and `personLaunchOffers` as
+  `capacity` splits them, `dependency` and `slot`. `dependency` counts the
+  `blocked` issues that wait on other work, leaving out those held only by a
+  blocked label. `slot` is the queue less the launch offers. The route leaves
+  `waitingByCause` out while the flow is off.
+- `syncedAt`: when t3cm last read the flow from GitHub.
+- `stale`: `true` when GitHub failed and the route served the last view it
+  read. The initiative rows still use the live tickets and cards, so slot and
+  health counts stay current while the dependency and queue counts are as of
+  `syncedAt`.
 
 ## GitHub reconcile
 
@@ -1987,7 +2063,7 @@ with another key, or a value the checks refuse is a 400 that writes nothing.
 | `POST /api/links/{thread}/pause`, `/resume` | [Pause](#pausing) an open ticket or worker link, or resume it; returns `{thread, paused}` (404 for a thread that is neither, 400 for a done one) |
 | `POST /api/asks/{id}/settle`, `/restore` | The same for a closed ask; `id` is `q<n>` |
 | `GET /api/new-issues` | `{issues, dismissed}`, newest first; an issue that has a board ticket is in neither |
-| `GET /api/flow` | What `wf.flow({ graph: true })` returns: `{enabled, launch, maxTickets, maxTicketsTotal, free, running, queue, blocked, skipped, runs?, graph}`, read-only ([The up-next panel](#the-up-next-panel), [the dependency graph](#the-dependency-graph)); 502 with `error` when GitHub fails |
+| `GET /api/flow` | What `wf.flow({ graph: true })` returns, `{enabled, launch, maxTickets, maxTicketsTotal, free, running, queue, blocked, skipped, runs?, graph}`, plus `initiatives`, `topBottleneck`, `waitingByCause`, `syncedAt` and `stale`, read-only ([The up-next panel](#the-up-next-panel), [the dependency graph](#the-dependency-graph), [initiatives](#initiatives-bottlenecks-and-waiting-causes)). When GitHub fails after a good read, it serves that read with `stale: true`; with no earlier read, 502 with `error` |
 | `POST /api/flow/sync-links` | Write every current `source: "body"` `blockedBy` and `parent` edge in the dependency graph to GitHub through `addBlockedBy` and `addSubIssue` idempotently with `replaceParent: false`, refresh the graph, and return `{ok, total, synced, alreadyLinked, failed, results, errors, flow, refreshError?}` with per-link `permission`, `conflict` and `existingParent` fields; 400 on malformed JSON or unknown keys, 502 with `error` when GitHub cannot be read |
 | `POST /api/flow/edge` `{action, from, to, kind, replaceParent?}` | Edit one graph edge and refresh the graph: `action` is `add`, `remove`, `confirm`, `dismiss` or `restore`; `kind` is `blockedBy`, `parent`, `fileConflict` or `codeDep` (`add`/`remove` apply to `blockedBy` and `parent` only). `confirm` writes native GitHub links (promoting `fileConflict`/`codeDep` to `blockedBy` and hiding the advisory hint on success); `dismiss`/`restore` update `flow_dismissed_edges` in `store.db`. Returns `{ok, action, from, to, kind, status, error?, permission?, conflict?, existingParent?, flow, refreshError?}` (400 on invalid input or unknown keys) |
 | `POST /api/flow/issue` `{issue, track?, priority?}` | Set or clear (`null` / empty string) an issue's `track: <slug>` and/or `priority: <high\|medium\|low>` labels on GitHub (removing conflicting `track:`/`priority:` labels first without touching other labels), refresh the graph, and return `{ok, issue, track?, priority?, labels, errors, flow, refreshError?}` (400 when neither field is provided or on invalid input/unknown keys) |
