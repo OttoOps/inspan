@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the #p-tix, #p-prs and #p-new gates (C1-C5, U1, N1, G11, strict CSP) on the built board's report.json."""
+"""Check the built board's report.json: grouped-list gates (C1-C5, U1, N1, G11, strict CSP), the 390 px phone gate (Z3) and the keyboard contract."""
 
 from __future__ import annotations
 
@@ -224,6 +224,115 @@ def page_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
     }
 
 
+PHONE_TABS = ["all", "issues", "prs", "graph"]
+GROUP_WORD = {"initiative": "initiative", "state": "state", "repo": "repository"}
+SKIPS = ["Skip to Needs you", "Skip to Issues in progress", "Skip to PRs in progress"]
+
+
+def phone_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
+    ph = report["phone"][layout]
+    land, iss, prs = ph["landing"], ph["issues"], ph["prs"]
+    bar = land["bar"]
+    tabs = [t["key"] for t in land["tabs"]]
+    init_tab = "initiatives" in tabs
+    selected = lambda s: [t["key"] for t in s["tabs"] if t["selected"] == "true"]
+    vh = land["viewport"][1]
+    rows_ok = bool(iss["tixRows"]) and all(r["titleWhole"] and r.get("second") and r.get("ageRight") and r.get("ageBelow") for r in iss["tixRows"])
+    prs_ok = bool(prs["prRows"]) and all(r.get("second") and r.get("ageRight") and r["statusOnLine2"] for r in prs["prRows"])
+    checks = {
+        "bar": bar is not None and bar["height"] == 44 and abs(bar["top"] - land["header"]["bottom"]) <= 1 and bar["role"] == "tablist"
+        and all(k in tabs for k in PHONE_TABS) and tabs.index("all") < tabs.index("issues") < tabs.index("prs") < tabs.index("graph")
+        and (not init_tab or tabs.index("all") < tabs.index("initiatives") < tabs.index("issues"))
+        and all(t["height"] >= 44 for t in land["tabs"]) and not land["viewTabs"] and not land["wnav"],
+        "cardsAboveFold": len(land["cards"]) == 4 and all(c["bottom"] <= vh for c in land["cards"]),
+        "tapTargets": bool(land["cardButtons"]) and all(30 <= h <= 36 for h in land["cardButtons"]),
+        "oneTapIssues": iss["panes"] == {"dec": False, "tix": True, "prs": False} and 0 <= iss["tixTop"] < vh // 3 and selected(iss) == ["issues"],
+        "prsTab": prs["panes"] == {"dec": False, "tix": False, "prs": True} and selected(prs) == ["prs"],
+        "allTab": ph["all"]["panes"] == {"dec": True, "tix": True, "prs": True} and selected(ph["all"]) == ["all"],
+        "noSideways": not any(s["sideways"] or s["wide"] for s in (land, iss, prs, ph["all"])),
+        "stackedRows": rows_ok and prs_ok,
+        "headersWrap": bool(iss["phTix"] and iss["phTix"]["titleAbove"] and prs["phPrs"] and prs["phPrs"]["titleAbove"]),
+    }
+    return {
+        "Z3": {
+            "pass": all(checks.values()),
+            "checks": checks,
+            "tabs": [t["text"] for t in land["tabs"]],
+            "cardBottoms": [c["bottom"] for c in land["cards"]],
+            "cardButtons": sorted(set(land["cardButtons"])),
+            "issuesTop": iss["tixTop"],
+            "wide": [s["wide"] for s in (land, iss, prs)],
+            "badRows": [r for r in iss["tixRows"] if not (r["titleWhole"] and r.get("second") and r.get("ageRight") and r.get("ageBelow"))]
+            + [r for r in prs["prRows"] if not (r.get("second") and r.get("ageRight") and r["statusOnLine2"])],
+        },
+    }
+
+
+def key_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
+    k = report["keys"][layout]
+    walk = k["jk"]["walk"]
+    shown_skips = [s["text"] for s in k["skip"] if not s["hidden"]]
+    init = next((s for s in k["skip"] if s["href"] == "#p-init"), None)
+    dr = k["drawer"]
+    lm = k["landmarks"]
+    return {
+        "skip": {
+            "pass": shown_skips == SKIPS and init is not None and init["hidden"] == (not init["target"])
+            and all(s["target"] for s in k["skip"] if not s["hidden"])
+            and k["skipFocus"]["text"] == SKIPS[0] and k["skipFocus"]["visible"]
+            and k["skipTo"]["needs"]["list"] == "cards" and k["skipTo"]["tix"]["list"] == "open" and k["skipTo"]["prs"]["list"] == "prs",
+            "skip": k["skip"],
+            "focus": k["skipFocus"],
+            "lands": {n: f["list"] for n, f in k["skipTo"].items()},
+        },
+        "jk": {
+            "pass": walk == k["jk"]["expected"] and any(w[0] == "head" for w in walk) and any(w[0] == "row" for w in walk)
+            and [k["jk"]["back"]["kind"], k["jk"]["back"]["key"]] == walk[-2]
+            and k["jk"]["outlines"] == ["solid 2px"],
+            "walk": walk,
+            "expected": k["jk"]["expected"],
+            "outlines": k["jk"]["outlines"],
+        },
+        "toggle": {
+            "pass": k["toggle"]["head"]["kind"] == "head" and k["toggle"]["head"]["expanded"] == "true"
+            and k["toggle"]["folded"]["kind"] == "head" and k["toggle"]["folded"]["expanded"] == "false"
+            and k["toggle"]["unfolded"]["expanded"] == "true" and k["toggle"]["folded"]["key"] == k["toggle"]["head"]["key"]
+            and k["toggle"]["said"].endswith("collapsed."),
+            "toggle": k["toggle"],
+        },
+        "drawer": {
+            "pass": dr["row"]["kind"] == "row" and dr["opened"]["open"] and dr["opened"]["focus"] == "dr-title"
+            and dr["openSaid"].startswith("Details opened")
+            and not dr["closed"]["open"] and [dr["closed"]["kind"], dr["closed"]["key"]] == [dr["row"]["kind"], dr["row"]["key"]]
+            and dr["closed"]["scroll"] == dr["scroll0"] and dr["spaceOpen"] and [dr["afterSpace"]["kind"], dr["afterSpace"]["key"]] == [dr["row"]["kind"], dr["row"]["key"]],
+            "drawer": dr,
+        },
+        "groupBy": {
+            "pass": all(v["pressed"] == [by] and v["said"] == f"Issues in progress grouped by {GROUP_WORD[by]}." for by, v in k["groupBy"].items()),
+            "groupBy": k["groupBy"],
+        },
+        "shortcuts": {
+            "pass": k["search"]["search"]["key"] == "filter-q" and k["search"]["typed"] == {"focus": "filter-q", "value": "j"}
+            and k["views"] == {"2": "issues", "3": "queue", "4": "activity", "1": "dispatch"}
+            and {t for t, _ in k["theme"]} == {"light", "dark"} and len({said for _, said in k["theme"]}) == 3
+            and all(said.startswith("Theme: ") for _, said in k["theme"]),
+            "search": k["search"],
+            "views": k["views"],
+            "theme": k["theme"],
+        },
+        "rescue": {"pass": k["rescue"]["before"] and k["rescue"]["hidden"] and k["rescue"]["focus"] == ["head", "run:run-1"], "rescue": k["rescue"]},
+        "a11y": {
+            "pass": k["motion"]["reduce"] == "0s" and k["motion"]["normal"] != "0s" and k["glyphs"]["marks"] > 0 and not k["glyphs"]["bare"]
+            and lm["header"] and lm["views"] == ["NAV", "tablist", "Board views"] and lm["wnav"][:2] == ["NAV", "Board sections"] and lm["wnav"][2] == ["page"]
+            and lm["main"] == "MAIN" and lm["drawer"] == ["ASIDE", "dialog", "true", "dr-title"] and lm["live"] == ["polite", "true"]
+            and lm["heads"] and all(r == "group" and p for r, p in lm["segs"]),
+            "motion": k["motion"],
+            "glyphs": k["glyphs"],
+            "landmarks": lm,
+        },
+    }
+
+
 def parity(report: dict[str, Any]) -> dict[str, Any]:
     d, w = report["stills"]["dispatch-1440-light"], report["stills"]["workspace-1440-light"]
     pd, pw = report["probes"]["dispatch"], report["probes"]["workspace"]
@@ -249,7 +358,14 @@ def main() -> None:
     result: dict[str, Any] = {"layouts": {}}
     ok = True
     for layout in ("dispatch", "workspace"):
-        g = {"tix": layout_gates(report, layout), "prs": pr_gates(report, layout), "new": new_gates(report, layout), "page": page_gates(report, layout)}
+        g = {
+            "tix": layout_gates(report, layout),
+            "prs": pr_gates(report, layout),
+            "new": new_gates(report, layout),
+            "page": page_gates(report, layout),
+            "phone": phone_gates(report, layout),
+            "keys": key_gates(report, layout),
+        }
         result["layouts"][layout] = g
         ok = ok and all(v["pass"] for pane in g.values() for v in pane.values())
     result["C5"] = parity(report)

@@ -478,6 +478,422 @@
             }
           ]
         }
+      },
+      "phone": {
+        "Z3": {
+          "pass": true,
+          "checks": {
+            "bar": true,
+            "cardsAboveFold": true,
+            "tapTargets": true,
+            "oneTapIssues": true,
+            "prsTab": true,
+            "allTab": true,
+            "noSideways": true,
+            "stackedRows": true,
+            "headersWrap": true
+          },
+          "tabs": [
+            "All4",
+            "Issues13",
+            "PRs10",
+            "Graph",
+            "New16",
+            "Activity4"
+          ],
+          "cardBottoms": [
+            419,
+            563,
+            709,
+            834
+          ],
+          "cardButtons": [
+            32
+          ],
+          "issuesTop": 237,
+          "wide": [
+            [],
+            [],
+            []
+          ],
+          "badRows": []
+        }
+      },
+      "keys": {
+        "skip": {
+          "pass": true,
+          "skip": [
+            {
+              "text": "Skip to Needs you",
+              "hidden": false,
+              "href": "#cards",
+              "target": true
+            },
+            {
+              "text": "Skip to Initiatives",
+              "hidden": true,
+              "href": "#p-init",
+              "target": false
+            },
+            {
+              "text": "Skip to Issues in progress",
+              "hidden": false,
+              "href": "#open",
+              "target": true
+            },
+            {
+              "text": "Skip to PRs in progress",
+              "hidden": false,
+              "href": "#prs",
+              "target": true
+            }
+          ],
+          "focus": {
+            "text": "Skip to Needs you",
+            "visible": true
+          },
+          "lands": {
+            "needs": "cards",
+            "tix": "open",
+            "prs": "prs"
+          }
+        },
+        "jk": {
+          "pass": true,
+          "walk": [
+            [
+              "head",
+              "run:run-1"
+            ],
+            [
+              "row",
+              "launch:10"
+            ],
+            [
+              "row",
+              "launch:11"
+            ],
+            [
+              "row",
+              "launch:14"
+            ],
+            [
+              "row",
+              "launch:20"
+            ],
+            [
+              "row",
+              "launch:21"
+            ],
+            [
+              "head",
+              "track:ledger-v2"
+            ],
+            [
+              "row",
+              "launch:9"
+            ],
+            [
+              "head",
+              "epic:acme/gizmo#20"
+            ],
+            [
+              "head",
+              "run:run-2"
+            ],
+            [
+              "head",
+              "milestone:v2.3"
+            ],
+            [
+              "head",
+              "ad_hoc"
+            ],
+            [
+              "row",
+              "launch:18"
+            ],
+            [
+              "head",
+              "ad_hoc"
+            ]
+          ],
+          "expected": [
+            [
+              "head",
+              "run:run-1"
+            ],
+            [
+              "row",
+              "launch:10"
+            ],
+            [
+              "row",
+              "launch:11"
+            ],
+            [
+              "row",
+              "launch:14"
+            ],
+            [
+              "row",
+              "launch:20"
+            ],
+            [
+              "row",
+              "launch:21"
+            ],
+            [
+              "head",
+              "track:ledger-v2"
+            ],
+            [
+              "row",
+              "launch:9"
+            ],
+            [
+              "head",
+              "epic:acme/gizmo#20"
+            ],
+            [
+              "head",
+              "run:run-2"
+            ],
+            [
+              "head",
+              "milestone:v2.3"
+            ],
+            [
+              "head",
+              "ad_hoc"
+            ],
+            [
+              "row",
+              "launch:18"
+            ],
+            [
+              "head",
+              "ad_hoc"
+            ]
+          ],
+          "outlines": [
+            "solid 2px"
+          ]
+        },
+        "toggle": {
+          "pass": true,
+          "toggle": {
+            "head": {
+              "list": "open",
+              "kind": "head",
+              "key": "ad_hoc",
+              "text": "▸Standalone2 tickets · 1 needs you · 1 i",
+              "outline": [
+                "solid",
+                "2px"
+              ],
+              "expanded": "true"
+            },
+            "folded": {
+              "list": "open",
+              "kind": "head",
+              "key": "ad_hoc",
+              "text": "▸Standalone(atlas#9, widgets#140)2 ticke",
+              "outline": [
+                "solid",
+                "2px"
+              ],
+              "expanded": "false"
+            },
+            "unfolded": {
+              "list": "open",
+              "kind": "head",
+              "key": "ad_hoc",
+              "text": "▸Standalone2 tickets · 1 needs you · 1 i",
+              "outline": [
+                "solid",
+                "2px"
+              ],
+              "expanded": "true"
+            },
+            "said": "Standalone collapsed."
+          }
+        },
+        "drawer": {
+          "pass": true,
+          "drawer": {
+            "row": {
+              "list": "open",
+              "kind": "row",
+              "key": "launch:10",
+              "text": "widgets#100Sync engine v2#100not joined ",
+              "outline": [
+                "solid",
+                "2px"
+              ],
+              "expanded": null
+            },
+            "opened": {
+              "open": true,
+              "focus": "dr-title",
+              "dialog": "dialog",
+              "modal": "true"
+            },
+            "openSaid": "Details opened: Sync engine v2.",
+            "closed": {
+              "list": "open",
+              "kind": "row",
+              "key": "launch:10",
+              "text": "widgets#100Sync engine v2#100not joined ",
+              "outline": [
+                "solid",
+                "2px"
+              ],
+              "expanded": null,
+              "open": false,
+              "scroll": 0
+            },
+            "scroll0": 0,
+            "spaceOpen": true,
+            "afterSpace": {
+              "list": "open",
+              "kind": "row",
+              "key": "launch:10",
+              "text": "widgets#100Sync engine v2#100not joined ",
+              "outline": [
+                "solid",
+                "2px"
+              ],
+              "expanded": null
+            }
+          }
+        },
+        "groupBy": {
+          "pass": true,
+          "groupBy": {
+            "state": {
+              "pressed": [
+                "state"
+              ],
+              "said": "Issues in progress grouped by state."
+            },
+            "repo": {
+              "pressed": [
+                "repo"
+              ],
+              "said": "Issues in progress grouped by repository."
+            },
+            "initiative": {
+              "pressed": [
+                "initiative"
+              ],
+              "said": "Issues in progress grouped by initiative."
+            }
+          }
+        },
+        "shortcuts": {
+          "pass": true,
+          "search": {
+            "search": {
+              "list": null,
+              "kind": "input",
+              "key": "filter-q",
+              "text": "",
+              "outline": [
+                "solid",
+                "2px"
+              ],
+              "expanded": null
+            },
+            "typed": {
+              "focus": "filter-q",
+              "value": "j"
+            }
+          },
+          "views": {
+            "1": "dispatch",
+            "2": "issues",
+            "3": "queue",
+            "4": "activity"
+          },
+          "theme": [
+            [
+              "light",
+              "Theme: System."
+            ],
+            [
+              "dark",
+              "Theme: Dark."
+            ],
+            [
+              "light",
+              "Theme: Light."
+            ]
+          ]
+        },
+        "rescue": {
+          "pass": true,
+          "rescue": {
+            "before": true,
+            "hidden": true,
+            "focus": [
+              "head",
+              "run:run-1"
+            ]
+          }
+        },
+        "a11y": {
+          "pass": true,
+          "motion": {
+            "normal": "0.12s",
+            "reduce": "0s"
+          },
+          "glyphs": {
+            "marks": 17,
+            "bare": []
+          },
+          "landmarks": {
+            "header": true,
+            "views": [
+              "NAV",
+              "tablist",
+              "Board views"
+            ],
+            "wnav": [
+              "NAV",
+              "Board sections",
+              [
+                "page"
+              ]
+            ],
+            "main": "MAIN",
+            "drawer": [
+              "ASIDE",
+              "dialog",
+              "true",
+              "dr-title"
+            ],
+            "live": [
+              "polite",
+              "true"
+            ],
+            "heads": true,
+            "segs": [
+              [
+                "group",
+                true
+              ],
+              [
+                "group",
+                true
+              ],
+              [
+                "group",
+                true
+              ]
+            ]
+          }
+        }
       }
     },
     "workspace": {
@@ -957,6 +1373,422 @@
               "shadows": 0
             }
           ]
+        }
+      },
+      "phone": {
+        "Z3": {
+          "pass": true,
+          "checks": {
+            "bar": true,
+            "cardsAboveFold": true,
+            "tapTargets": true,
+            "oneTapIssues": true,
+            "prsTab": true,
+            "allTab": true,
+            "noSideways": true,
+            "stackedRows": true,
+            "headersWrap": true
+          },
+          "tabs": [
+            "All4",
+            "Issues13",
+            "PRs10",
+            "Graph",
+            "New16",
+            "Activity4"
+          ],
+          "cardBottoms": [
+            345,
+            493,
+            645,
+            774
+          ],
+          "cardButtons": [
+            32
+          ],
+          "issuesTop": 203,
+          "wide": [
+            [],
+            [],
+            []
+          ],
+          "badRows": []
+        }
+      },
+      "keys": {
+        "skip": {
+          "pass": true,
+          "skip": [
+            {
+              "text": "Skip to Needs you",
+              "hidden": false,
+              "href": "#cards",
+              "target": true
+            },
+            {
+              "text": "Skip to Initiatives",
+              "hidden": true,
+              "href": "#p-init",
+              "target": false
+            },
+            {
+              "text": "Skip to Issues in progress",
+              "hidden": false,
+              "href": "#open",
+              "target": true
+            },
+            {
+              "text": "Skip to PRs in progress",
+              "hidden": false,
+              "href": "#prs",
+              "target": true
+            }
+          ],
+          "focus": {
+            "text": "Skip to Needs you",
+            "visible": true
+          },
+          "lands": {
+            "needs": "cards",
+            "tix": "open",
+            "prs": "prs"
+          }
+        },
+        "jk": {
+          "pass": true,
+          "walk": [
+            [
+              "head",
+              "run:run-1"
+            ],
+            [
+              "row",
+              "launch:10"
+            ],
+            [
+              "row",
+              "launch:11"
+            ],
+            [
+              "row",
+              "launch:14"
+            ],
+            [
+              "row",
+              "launch:20"
+            ],
+            [
+              "row",
+              "launch:21"
+            ],
+            [
+              "head",
+              "track:ledger-v2"
+            ],
+            [
+              "row",
+              "launch:9"
+            ],
+            [
+              "head",
+              "epic:acme/gizmo#20"
+            ],
+            [
+              "head",
+              "run:run-2"
+            ],
+            [
+              "head",
+              "milestone:v2.3"
+            ],
+            [
+              "head",
+              "ad_hoc"
+            ],
+            [
+              "row",
+              "launch:18"
+            ],
+            [
+              "head",
+              "ad_hoc"
+            ]
+          ],
+          "expected": [
+            [
+              "head",
+              "run:run-1"
+            ],
+            [
+              "row",
+              "launch:10"
+            ],
+            [
+              "row",
+              "launch:11"
+            ],
+            [
+              "row",
+              "launch:14"
+            ],
+            [
+              "row",
+              "launch:20"
+            ],
+            [
+              "row",
+              "launch:21"
+            ],
+            [
+              "head",
+              "track:ledger-v2"
+            ],
+            [
+              "row",
+              "launch:9"
+            ],
+            [
+              "head",
+              "epic:acme/gizmo#20"
+            ],
+            [
+              "head",
+              "run:run-2"
+            ],
+            [
+              "head",
+              "milestone:v2.3"
+            ],
+            [
+              "head",
+              "ad_hoc"
+            ],
+            [
+              "row",
+              "launch:18"
+            ],
+            [
+              "head",
+              "ad_hoc"
+            ]
+          ],
+          "outlines": [
+            "solid 2px"
+          ]
+        },
+        "toggle": {
+          "pass": true,
+          "toggle": {
+            "head": {
+              "list": "open",
+              "kind": "head",
+              "key": "ad_hoc",
+              "text": "▸Standalone2 tickets · 1 needs you · 1 i",
+              "outline": [
+                "solid",
+                "2px"
+              ],
+              "expanded": "true"
+            },
+            "folded": {
+              "list": "open",
+              "kind": "head",
+              "key": "ad_hoc",
+              "text": "▸Standalone(atlas#9, widgets#140)2 ticke",
+              "outline": [
+                "solid",
+                "2px"
+              ],
+              "expanded": "false"
+            },
+            "unfolded": {
+              "list": "open",
+              "kind": "head",
+              "key": "ad_hoc",
+              "text": "▸Standalone2 tickets · 1 needs you · 1 i",
+              "outline": [
+                "solid",
+                "2px"
+              ],
+              "expanded": "true"
+            },
+            "said": "Standalone collapsed."
+          }
+        },
+        "drawer": {
+          "pass": true,
+          "drawer": {
+            "row": {
+              "list": "open",
+              "kind": "row",
+              "key": "launch:10",
+              "text": "widgets#100Sync engine v2#100not joined ",
+              "outline": [
+                "solid",
+                "2px"
+              ],
+              "expanded": null
+            },
+            "opened": {
+              "open": true,
+              "focus": "dr-title",
+              "dialog": "dialog",
+              "modal": "true"
+            },
+            "openSaid": "Details opened: Sync engine v2.",
+            "closed": {
+              "list": "open",
+              "kind": "row",
+              "key": "launch:10",
+              "text": "widgets#100Sync engine v2#100not joined ",
+              "outline": [
+                "solid",
+                "2px"
+              ],
+              "expanded": null,
+              "open": false,
+              "scroll": 0
+            },
+            "scroll0": 0,
+            "spaceOpen": true,
+            "afterSpace": {
+              "list": "open",
+              "kind": "row",
+              "key": "launch:10",
+              "text": "widgets#100Sync engine v2#100not joined ",
+              "outline": [
+                "solid",
+                "2px"
+              ],
+              "expanded": null
+            }
+          }
+        },
+        "groupBy": {
+          "pass": true,
+          "groupBy": {
+            "state": {
+              "pressed": [
+                "state"
+              ],
+              "said": "Issues in progress grouped by state."
+            },
+            "repo": {
+              "pressed": [
+                "repo"
+              ],
+              "said": "Issues in progress grouped by repository."
+            },
+            "initiative": {
+              "pressed": [
+                "initiative"
+              ],
+              "said": "Issues in progress grouped by initiative."
+            }
+          }
+        },
+        "shortcuts": {
+          "pass": true,
+          "search": {
+            "search": {
+              "list": null,
+              "kind": "input",
+              "key": "filter-q",
+              "text": "",
+              "outline": [
+                "solid",
+                "2px"
+              ],
+              "expanded": null
+            },
+            "typed": {
+              "focus": "filter-q",
+              "value": "j"
+            }
+          },
+          "views": {
+            "1": "dispatch",
+            "2": "issues",
+            "3": "queue",
+            "4": "activity"
+          },
+          "theme": [
+            [
+              "light",
+              "Theme: System."
+            ],
+            [
+              "dark",
+              "Theme: Dark."
+            ],
+            [
+              "light",
+              "Theme: Light."
+            ]
+          ]
+        },
+        "rescue": {
+          "pass": true,
+          "rescue": {
+            "before": true,
+            "hidden": true,
+            "focus": [
+              "head",
+              "run:run-1"
+            ]
+          }
+        },
+        "a11y": {
+          "pass": true,
+          "motion": {
+            "normal": "0.12s",
+            "reduce": "0s"
+          },
+          "glyphs": {
+            "marks": 11,
+            "bare": []
+          },
+          "landmarks": {
+            "header": true,
+            "views": [
+              "NAV",
+              "tablist",
+              "Board views"
+            ],
+            "wnav": [
+              "NAV",
+              "Board sections",
+              [
+                "page"
+              ]
+            ],
+            "main": "MAIN",
+            "drawer": [
+              "ASIDE",
+              "dialog",
+              "true",
+              "dr-title"
+            ],
+            "live": [
+              "polite",
+              "true"
+            ],
+            "heads": true,
+            "segs": [
+              [
+                "group",
+                true
+              ],
+              [
+                "group",
+                true
+              ],
+              [
+                "group",
+                true
+              ]
+            ]
+          }
         }
       }
     }

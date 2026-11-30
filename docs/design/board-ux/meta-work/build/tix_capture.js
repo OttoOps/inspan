@@ -2,7 +2,7 @@ async (page) => {
   const base = "__BOARD_URL__";
   const out = "__CAPTURE_DIR__";
   const now = "2026-11-25T18:00:00Z";
-  const report = { base, now, consoleErrors: [], externalRequests: [], stills: {}, probes: {} };
+  const report = { base, now, consoleErrors: [], externalRequests: [], stills: {}, probes: {}, phone: {}, keys: {} };
 
   page.on("console", (msg) => { if (msg.type() === "error" && page.url().startsWith(base)) report.consoleErrors.push(msg.text()); });
   page.on("pageerror", (err) => report.consoleErrors.push(String(err)));
@@ -179,6 +179,169 @@ async (page) => {
     await page.mouse.move(0, 0);
   };
 
+  const phone = () => page.evaluate(() => {
+    const vw = innerWidth, vh = innerHeight;
+    const shown = (el) => {
+      if (!el || el.closest("[hidden]")) return false;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    };
+    const txt = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+    const box = (el) => { const r = el.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), height: Math.round(r.height) }; };
+    const bar = document.getElementById("phone-bar");
+    const main = document.getElementById("main");
+    const stacked = (row, first, second, age) => {
+      const a = row.querySelector(first), b = row.querySelector(second), g = row.querySelector(age);
+      if (!a || !b || !g || !shown(a) || !shown(b) || !shown(g)) return null;
+      const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect(), rg = g.getBoundingClientRect(), rr = row.getBoundingClientRect();
+      return { second: rb.top >= ra.bottom - 2, ageRight: rr.right - rg.right <= 16, ageBelow: rg.top >= ra.bottom - 2 };
+    };
+    const tixRows = [...document.querySelectorAll("#open > .tk")].filter(shown).map((r) => ({
+      label: txt(r.querySelector('[data-part="label"]')),
+      titleWhole: (() => { const t = r.querySelector('[data-part="title"]'); const cs = getComputedStyle(t); return cs.whiteSpace !== "nowrap" && cs.textOverflow !== "ellipsis" && cs.webkitLineClamp === "none"; })(),
+      ...stacked(r, '[data-part="label"]', ['[data-part="stp"]', '[data-part="wstep"]', '[data-part="parent"]'].find((q) => r.querySelector(q) && shown(r.querySelector(q))) || '[data-part="stp"]', '[data-part="tm"]'),
+    }));
+    const prRows = [...document.querySelectorAll("#prs > .prow")].filter(shown).map((r) => ({
+      pr: txt(r.querySelector('[data-part="pb"]')),
+      ...stacked(r, '[data-part="pt"]', '[data-part="pp"]', '[data-part="age"]'),
+      statusOnLine2: (() => { const v = r.querySelector('[data-part="pv"]'), pp = r.querySelector('[data-part="pp"]'); return Math.abs(v.getBoundingClientRect().top - pp.getBoundingClientRect().top) <= 6; })(),
+    }));
+    const wide = [...main.querySelectorAll("*")].filter((el) => shown(el) && el.getBoundingClientRect().right > vw + 1 && !el.closest(".pbar")).map((el) => el.className || el.tagName).slice(0, 5);
+    const ph = (id, ctl) => { const p = document.getElementById(id); const h = p.querySelector(".ph h2"), c = p.querySelector(ctl); return shown(p) ? { titleAbove: c.getBoundingClientRect().top >= h.getBoundingClientRect().bottom - 2 } : null; };
+    return {
+      viewport: [vw, vh],
+      sideways: document.scrollingElement.scrollWidth > vw + 1 || main.scrollWidth > main.clientWidth + 1,
+      wide,
+      header: box(document.querySelector("header.top")),
+      bar: shown(bar) ? { ...box(bar), role: bar.getAttribute("role"), label: bar.getAttribute("aria-label") } : null,
+      tabs: [...bar.querySelectorAll("[data-ptab]")].filter(shown).map((b) => ({ key: b.dataset.ptab, text: txt(b), selected: b.getAttribute("aria-selected"), height: Math.round(b.getBoundingClientRect().height) })),
+      viewTabs: shown(document.getElementById("views")),
+      wnav: shown(document.getElementById("wnav")),
+      panes: { dec: shown(document.getElementById("p-dec")), tix: shown(document.getElementById("p-tix")), prs: shown(document.getElementById("p-prs")) },
+      tixTop: Math.round(document.getElementById("p-tix").getBoundingClientRect().top),
+      prsTop: Math.round(document.getElementById("p-prs").getBoundingClientRect().top),
+      cards: [...document.querySelectorAll("#cards .card")].filter(shown).map((c) => ({ id: c.dataset.id, ...box(c) })),
+      cardButtons: [...document.querySelectorAll("#cards .card .act .btn")].filter(shown).map((b) => Math.round(b.getBoundingClientRect().height)),
+      tixRows, prRows,
+      phTix: ph("p-tix", "#tix-by"), phPrs: ph("p-prs", "#pr-filter"),
+    };
+  });
+
+  const keys = async (layout) => {
+    const k = {};
+    const focus = () => page.evaluate(() => {
+      const a = document.activeElement;
+      const cs = a ? getComputedStyle(a) : null;
+      const list = a && a.closest ? a.closest("#open, #prs, #nis, #cards") : null;
+      const row = a && a.dataset && a.dataset.key ? a : null;
+      const head = a && a.closest && a.closest(".tgroup, .tquiet, .ngroup");
+      return {
+        list: list ? list.id : null,
+        kind: row ? "row" : head ? "head" : a ? a.tagName.toLowerCase() : null,
+        key: row ? row.dataset.key : head ? head.dataset.group || null : a ? a.id || null : null,
+        text: a ? a.textContent.replace(/\s+/g, " ").trim().slice(0, 40) : "",
+        outline: cs ? [cs.outlineStyle, cs.outlineWidth] : null,
+        expanded: a && a.getAttribute ? a.getAttribute("aria-expanded") : null,
+      };
+    });
+    const live = () => page.evaluate(() => document.getElementById("live").textContent);
+    const press = async (key) => { await page.keyboard.press(key); await page.waitForTimeout(150); };
+    await open({ layout, theme: "light", w: 1440, h: 900 });
+    k.skip = await page.evaluate(() => [...document.querySelectorAll(".skip a")].map((a) => ({ text: a.textContent, hidden: a.hidden, href: a.getAttribute("href"), target: !!document.querySelector(a.getAttribute("href")) })));
+    await press("Tab");
+    k.skipFocus = await page.evaluate(() => { const a = document.activeElement; const r = a.getBoundingClientRect(); return { text: a.textContent, visible: r.width > 0 && r.left >= 0 && r.top >= 0 }; });
+    const viaSkip = async (text) => {
+      await page.evaluate(() => document.activeElement && document.activeElement.blur());
+      await page.evaluate((t) => [...document.querySelectorAll(".skip a")].find((a) => a.textContent === t).focus(), text);
+      await press("Enter");
+      return focus();
+    };
+    k.skipTo = { needs: await viaSkip("Skip to Needs you"), tix: await viaSkip("Skip to Issues in progress"), prs: await viaSkip("Skip to PRs in progress") };
+    await viaSkip("Skip to Issues in progress");
+    await press("k");
+    const walk = [await focus()];
+    const expected = await page.evaluate(() => [...document.getElementById("open").children].filter((el) => !el.hidden && el.getAttribute("aria-hidden") !== "true")
+      .map((el) => (el.dataset.key ? ["row", el.dataset.key] : ["head", el.dataset.group || null])));
+    for (let i = 1; i < expected.length; i++) { await press("j"); walk.push(await focus()); }
+    await press("k");
+    k.jk = { expected, walk: walk.map((f) => [f.kind, f.key]), back: await focus(), outlines: [...new Set(walk.map((f) => f.outline.join(" ")))] };
+    await viaSkip("Skip to Issues in progress");
+    await press("k");
+    const head = await focus();
+    await press("Space");
+    const folded = await focus();
+    const foldSaid = await live();
+    await press("Enter");
+    k.toggle = { head, folded, unfolded: await focus(), said: foldSaid };
+    await viaSkip("Skip to Issues in progress");
+    const row = await focus();
+    const scroll0 = await page.evaluate(() => document.getElementById("main").scrollTop);
+    await press("Enter");
+    const opened = await page.evaluate(() => ({ open: document.getElementById("drawer").classList.contains("open"), focus: document.activeElement.id, dialog: document.getElementById("drawer").getAttribute("role"), modal: document.getElementById("drawer").getAttribute("aria-modal") }));
+    const openSaid = await live();
+    await press("Escape");
+    const closed = { ...(await focus()), open: await page.evaluate(() => document.getElementById("drawer").classList.contains("open")), scroll: await page.evaluate(() => document.getElementById("main").scrollTop) };
+    await press("Space");
+    const spaceOpen = await page.evaluate(() => document.getElementById("drawer").classList.contains("open"));
+    await press("Escape");
+    k.drawer = { row, opened, openSaid, closed, scroll0, spaceOpen, afterSpace: await focus() };
+    const by = {};
+    for (const [key, want] of [["s", "state"], ["r", "repo"], ["i", "initiative"]]) {
+      await press("g");
+      await press(key);
+      by[want] = { pressed: await page.evaluate(() => [...document.querySelectorAll("#tix-by [data-by]")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.by)), said: await live() };
+    }
+    k.groupBy = by;
+    await press("/");
+    const search = await focus();
+    await press("j");
+    const typed = await page.evaluate(() => ({ focus: document.activeElement.id, value: document.getElementById("filter-q").value }));
+    await page.evaluate(() => { const q = document.getElementById("filter-q"); q.value = ""; q.dispatchEvent(new Event("input")); q.blur(); });
+    k.search = { search, typed };
+    const views = {};
+    for (const n of ["2", "3", "4", "1"]) { await press(n); views[n] = await page.evaluate(() => document.getElementById("app").dataset.view); }
+    k.views = views;
+    k.theme = [];
+    for (let i = 0; i < 3; i++) {
+      await press("t");
+      k.theme.push([await page.evaluate(() => document.documentElement.dataset.theme), await live()]);
+    }
+    await open({ layout, theme: "light", w: 1440, h: 900 });
+    k.rescue = await page.evaluate(() => {
+      const row = [...document.querySelectorAll("#prs > .prow")].find((r) => !r.hidden && r.dataset.init === "run:run-1");
+      row.focus();
+      const before = document.activeElement === row;
+      togglePrGroup("run:run-1");
+      const a = document.activeElement;
+      const g = a.closest && a.closest(".tgroup");
+      return { before, hidden: row.hidden, focus: g ? ["head", g.dataset.group] : [a.tagName, a.id] };
+    });
+    await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
+    k.motion = { normal: await page.evaluate(() => getComputedStyle(document.querySelector("#open .grp-hd .chev")).transitionDuration) };
+    await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+    k.motion.reduce = await page.evaluate(() => getComputedStyle(document.querySelector("#open .grp-hd .chev")).transitionDuration);
+    k.glyphs = await page.evaluate(() => {
+      const shown = (el) => !el.closest("[hidden]") && el.getClientRects().length > 0 && getComputedStyle(el).display !== "none";
+      const marks = [...document.querySelectorAll("#main .spill.mark")].filter((el) => shown(el) && el.textContent.trim());
+      const glyph = (el) => { const b = getComputedStyle(el, "::before"); return b.content !== "none" && b.display !== "none" && parseFloat(b.width) >= 8; };
+      const bare = marks.filter((el) => !glyph(el) && !(el.querySelector(".w") && glyph(el.querySelector(".w"))));
+      return { marks: marks.length, bare: bare.map((el) => el.textContent.trim()).slice(0, 10) };
+    });
+    k.landmarks = await page.evaluate(() => ({
+      header: !!document.querySelector("header.top"),
+      views: [document.getElementById("views").tagName, document.getElementById("views").getAttribute("role"), document.getElementById("views").getAttribute("aria-label")],
+      wnav: [document.getElementById("wnav").tagName, document.getElementById("wnav").getAttribute("aria-label"), [...document.querySelectorAll("#wnav [aria-current]")].map((b) => b.getAttribute("aria-current"))],
+      main: document.getElementById("main").tagName,
+      drawer: [document.getElementById("drawer").tagName, document.getElementById("drawer").getAttribute("role"), document.getElementById("drawer").getAttribute("aria-modal"), document.getElementById("drawer").getAttribute("aria-labelledby")],
+      live: [document.getElementById("live").getAttribute("aria-live"), document.getElementById("live").getAttribute("aria-atomic")],
+      heads: [...document.querySelectorAll("#open .grp-hd, #prs .grp-hd")].every((b) => b.tagName === "BUTTON" && b.hasAttribute("aria-expanded")),
+      segs: ["tix-by", "pr-filter", "new-by"].map((id) => [document.getElementById(id).getAttribute("role"), [...document.getElementById(id).querySelectorAll("button")].every((b) => b.hasAttribute("aria-pressed"))]),
+    }));
+    return k;
+  };
+
   for (const layout of ["dispatch", "workspace"]) {
     for (const theme of ["light", "dark"]) {
       const name = `${layout}-1440-${theme}`;
@@ -228,6 +391,22 @@ async (page) => {
     await page.waitForTimeout(300);
     steps["new-dark"] = await measure();
     report.probes[layout] = steps;
+    const ph = {};
+    await open({ layout, theme: "light", w: 390, h: 844 });
+    ph.landing = await phone();
+    await page.screenshot({ path: `${out}/${layout}-390-light.png` });
+    await page.click('#phone-bar [data-ptab="issues"]');
+    await page.waitForTimeout(200);
+    ph.issues = await phone();
+    await page.screenshot({ path: `${out}/${layout}-390-issues.png` });
+    await page.click('#phone-bar [data-ptab="prs"]');
+    await page.waitForTimeout(200);
+    ph.prs = await phone();
+    await page.click('#phone-bar [data-ptab="all"]');
+    await page.waitForTimeout(200);
+    ph.all = await phone();
+    report.phone[layout] = ph;
+    report.keys[layout] = await keys(layout);
   }
   return report;
 }
