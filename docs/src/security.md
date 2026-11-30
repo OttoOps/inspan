@@ -235,7 +235,8 @@ every other board route, so the browser never holds a T3 credential:
   for the loopback client or remote session that minted it.
 - For each stream, t3cm mints its own T3 media ticket and connects
   to `/ws/voice` at the T3 origin it already uses for MCP, and only over
-  `http://`. While the stream is
+  loopback `http://`. t3cm sends no voice request, bearer or audio to a T3
+  origin that is neither loopback nor `https://`. While the stream is
   open, t3cm re-checks a remote session every second, as `/api/events` does,
   and closes the stream when the session is revoked or expires. A write to
   either side that stalls for 10 seconds also ends the stream.

@@ -19,6 +19,7 @@ use crate::clock::iso;
 use crate::pairing;
 use crate::server::RequestKind;
 use crate::t3::{T3Error, VoiceSession, truncate_chars};
+use crate::upstream::is_loopback_host;
 
 pub(super) const TRANSCRIBE_BODY_LIMIT: usize = 20 * 1024 * 1024;
 const TICKET_TTL: SignedDuration = SignedDuration::from_secs(30);
@@ -74,6 +75,7 @@ impl StreamTicket {
 
 enum Failure {
     Session(T3Error),
+    Cleartext,
     Unreachable(String),
 }
 
@@ -81,6 +83,7 @@ impl Failure {
     fn message(&self) -> String {
         match self {
             Failure::Session(e) => format!("t3cm has no T3 Code voice session: {e}"),
+            Failure::Cleartext => "t3cm sends voice only to a loopback or https:// T3 Code".into(),
             Failure::Unreachable(e) => format!("T3 Code is unreachable: {e}"),
         }
     }
@@ -108,11 +111,22 @@ async fn attempt<F>(web: &Web, build: &F, session: &VoiceSession) -> Result<reqw
 where
     F: Fn(&reqwest::Client, &str) -> reqwest::RequestBuilder,
 {
+    if !private_origin(&session.origin) {
+        return Err(Failure::Cleartext);
+    }
     build(&web.voice.http, &session.origin)
         .bearer_auth(&session.token)
         .send()
         .await
         .map_err(|e| Failure::Unreachable(e.without_url().to_string()))
+}
+
+fn private_origin(origin: &str) -> bool {
+    reqwest::Url::parse(origin).is_ok_and(|u| match u.scheme() {
+        "https" => true,
+        "http" => is_loopback_host(u.host_str().unwrap_or_default()),
+        _ => false,
+    })
 }
 
 async fn relay(web: &Web, resp: reqwest::Response) -> Response {
