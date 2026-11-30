@@ -239,13 +239,15 @@ exactly one project matches, Launch turns the line into that project's issue
 reference (`acme/widgets#380`, `gitlab.acme.example/team/api#380`, or
 `PROJ-380` for a Jira key) and launches it the same way as a typed
 reference, with no model involved. A bare number (`issue 380`, `#380` or
-`380`) launches in the one T3 project that has a git remote. A project with
-no git remote is not launched.
+`380`) launches in the one T3 project that has a git remote or a
+[`trackers.jira`](config.md#trackers) key. A project with neither is not
+launched.
 
 Launch asks when a line could mean more than one project. A shorthand name
 that matches several projects, or a bare number with several projects to
 choose from, launches nothing. Its row in Launch results asks which project
-you mean, with one button for each project that could fit. A button launches
+you mean, with one button for each project that could fit, labelled with
+the project and the issue it would launch. A button launches
 that project's issue without retyping it. You can also answer in your own
 words in the box under the question, such as `the twin repo`, or dismiss the
 question.
@@ -255,7 +257,8 @@ Any other line goes to the board's model, the same model the
 `askModel` and `askEffort`). A line whose project name matches no T3 project
 goes there too. Lines that resolve without it launch at once, and the rest go
 to the model together in one read-only scratch thread. The scratch thread
-gets the lines, your T3 projects with their repositories, and your
+gets the lines, your T3 projects with the form of their issue references,
+and your
 [`trackers`](config.md#trackers) mappings, and runs no tools. While it works,
 the line's row reads `Resolving the login bug with the board model...`. When
 the model names the issue, the row turns into the usual `Launched ...` line,

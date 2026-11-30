@@ -869,7 +869,7 @@ fn dispatch_topic(request: &str) -> String {
     truncate_chars(&words.join(" "), DISPATCH_TOPIC)
 }
 
-pub(crate) fn format_ask_projects(projects: Option<&[Value]>) -> String {
+fn format_ask_projects(projects: Option<&[Value]>) -> String {
     let listed: Vec<String> = projects
         .unwrap_or_default()
         .iter()

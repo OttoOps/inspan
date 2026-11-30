@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::board::{
-    LaunchArgs, Origin, ProjectGithubRepo, Remote, format_ask_projects, identity_repo, parse_issue, parse_remote,
-    pick_project, project_identity_github_repo, random_id,
+    LaunchArgs, Origin, ProjectGithubRepo, Remote, identity_repo, parse_issue, parse_remote, pick_project,
+    project_identity_github_repo, random_id,
 };
 use crate::config::TrackersConfig;
 use crate::flow_triage::extract_json_object;
@@ -154,15 +154,23 @@ impl Wf {
     }
 
     async fn any_project(&self, n: u64) -> Result<LaunchLine> {
+        let projects = self.projects().await?;
         let mut options = Vec::new();
-        for p in self.projects().await? {
-            if let Some(remote) = self.project_remote(&p).await {
+        for p in &projects {
+            if let Some(remote) = self.project_remote(p).await {
                 let project = p["id"].as_str().unwrap_or_default().to_string();
-                options.push(LaunchOption { project, title: project_name(&p), issue: issue_ref(&remote, n) });
+                options.push(LaunchOption { project, title: project_name(p), issue: issue_ref(&remote, n) });
+            }
+        }
+        for (key, target) in &self.config().trackers.jira {
+            if let Some(p) = pick_project(projects.clone(), target.trim()) {
+                let project = p["id"].as_str().unwrap_or_default().to_string();
+                let issue = format!("{}-{n}", key.to_ascii_uppercase());
+                options.push(LaunchOption { project, title: project_name(&p), issue });
             }
         }
         Ok(match options.len() {
-            0 => LaunchLine::Unresolved("no T3 project has a git remote to take issue numbers from".into()),
+            0 => LaunchLine::Unresolved("no T3 project has a git remote or Jira key to take issue numbers from".into()),
             1 => {
                 let o = options.remove(0);
                 LaunchLine::Resolved { issue: o.issue, project: o.project }
@@ -223,9 +231,20 @@ fn format_trackers(trackers: &TrackersConfig) -> String {
     if listed.is_empty() { "- (none)".to_string() } else { listed.join("\n") }
 }
 
+fn format_launch_projects(projects: &[Value]) -> String {
+    let listed: Vec<String> = projects
+        .iter()
+        .map(|p| match p["issue41"].as_str() {
+            Some(i) => format!("- id {}, title {}, its issue 41 is {i}", json!(p["id"]), json!(p["title"])),
+            None => format!("- id {}, title {}, no git remote", json!(p["id"]), json!(p["title"])),
+        })
+        .collect();
+    if listed.is_empty() { "- (none: T3 listed no projects)".to_string() } else { listed.join("\n") }
+}
+
 pub fn launch_resolve_brief(
     lines: &[(String, Option<String>)],
-    projects: Option<&[Value]>,
+    projects: &[Value],
     trackers: &TrackersConfig,
 ) -> String {
     let numbered: Vec<String> = lines
@@ -255,14 +274,14 @@ pub fn launch_resolve_brief(
          ]}}\n\n\
          Rules:\n\
          - An issue is owner/repo#N for GitHub, a GitLab issue URL (https://<host>/<group>/<project>/-/issues/N), or a Jira key PROJ-N.\n\
-         - Build a GitHub issue from the project's repository: repository acme/widgets and issue 41 give acme/widgets#41. \
+         - Build a project's issue from the form its line shows for issue 41: for acme/widgets#41, issue 380 is acme/widgets#380. \
          Build a Jira key from the tracker mappings.\n\
          - Resolve a line only when it names exactly one project and its issue numbers. One line may name several issues.\n\
          - When more than one project could fit, ask: a short question, and one option per project that could fit.\n\
          - When the line names no issue number, or no project fits, give a short error.\n\
          - Never invent an issue number or a project id.",
         numbered.join("\n"),
-        format_ask_projects(projects),
+        format_launch_projects(projects),
         format_trackers(trackers),
     )
 }
@@ -284,7 +303,8 @@ fn line_outcome(entry: Option<&Value>, titles: &BTreeMap<String, String>) -> std
             Some(p) => Err(format!("the board model named T3 project {p:?}, which T3 did not list")),
         }
     };
-    if let Some(issues) = entry["issues"].as_array().filter(|a| !a.is_empty()) {
+    let asked = entry["question"].as_str().is_some_and(|q| !q.trim().is_empty());
+    if let Some(issues) = entry["issues"].as_array().filter(|a| !a.is_empty() && !asked) {
         let mut refs = Vec::new();
         for i in issues.iter().take(MAX_LINE_ISSUES) {
             let issue = i["issue"].as_str().map(str::trim).unwrap_or_default();
@@ -381,8 +401,12 @@ fn views(seq: i64, data: &Value) -> Vec<Value> {
 impl Wf {
     pub async fn start_launch_resolve(&self, lines: Vec<(String, Option<String>)>) -> Result<(i64, Vec<Value>)> {
         let resolved = self.resolve_ask_model().await?;
-        let projects = self.ask_projects().await;
-        let brief = launch_resolve_brief(&lines, projects.as_deref(), &self.config().trackers);
+        let mut projects = Vec::new();
+        for p in self.projects().await? {
+            let issue41 = self.project_remote(&p).await.map(|r| issue_ref(&r, 41));
+            projects.push(json!({"id": p["id"], "title": project_name(&p), "issue41": issue41}));
+        }
+        let brief = launch_resolve_brief(&lines, &projects, &self.config().trackers);
         let first = lines.first().map(|(l, _)| l.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
         let input = json!({
             "scratch": true,
@@ -394,11 +418,7 @@ impl Wf {
         });
         let r = self.t3.call("t3_thread_launch", input).await?;
         let thread = r["threadId"].as_str().ok_or_else(|| anyhow!("t3_thread_launch returned no threadId"))?;
-        let listed: Vec<Value> = projects
-            .unwrap_or_default()
-            .iter()
-            .map(|p| json!({"id": p["id"], "title": p["title"].as_str().filter(|t| !t.trim().is_empty()).or(p["id"].as_str())}))
-            .collect();
+        let listed: Vec<Value> = projects.iter().map(|p| json!({"id": p["id"], "title": p["title"]})).collect();
         let now = self.now();
         let mut data = json!({
             "kind": LAUNCH_RESOLVE_KIND,

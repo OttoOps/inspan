@@ -1710,8 +1710,8 @@ impl Store {
         self.with(|c| {
             c.query_row(
                 &format!(
-                    "SELECT EXISTS (SELECT 1 FROM asks WHERE {TRIAGE_ASK} AND \
-                     (open = 1 OR COALESCE(json_extract(data, '$.threadStopped'), 0) = 0))"
+                    "SELECT EXISTS (SELECT 1 FROM asks WHERE ({TRIAGE_ASK} AND \
+                     (open = 1 OR COALESCE(json_extract(data, '$.threadStopped'), 0) = 0)) OR ({LAUNCH_ASK} AND open = 1))"
                 ),
                 [],
                 |r| r.get(0),

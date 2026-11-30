@@ -14488,7 +14488,7 @@ function clarifyRow(x) {
     }
   };
   const picks = (x.options || []).map((o) => h("button", { class: "btn", type: "button", "data-part": "pick",
-    "aria-label": "Launch " + o.issue + " in " + (o.title || o.project), onclick: () => answer({ issue: o.issue, project: o.project }) }, o.title || o.project));
+    "aria-label": "Launch " + o.issue + " in " + (o.title || o.project), onclick: () => answer({ issue: o.issue, project: o.project }) }, (o.title || o.project) + " (" + o.issue + ")"));
   const form = h("form", { onsubmit: (e) => {
       e.preventDefault();
       const v = input.value.trim();
