@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Extension, Path, State};
+use axum::extract::{DefaultBodyLimit, Extension, Path, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -29,6 +29,8 @@ use crate::launch_line::{self, LaunchLine};
 use crate::pairing::{self, CookieExtract};
 use crate::server::{RequestKind, SingleHeader, classify_request, is_own_loopback_host_str, single_header};
 use crate::settings::SettingsBody;
+
+mod voice;
 
 pub const CSRF_HEADER: &str = "x-t3cm-csrf";
 const PAGE: &str = include_str!("board.html");
@@ -357,6 +359,7 @@ struct Web {
     app: Arc<App>,
     port: u16,
     remote: Option<(BoardRemoteConfig, RemoteOrigin)>,
+    voice: Arc<voice::VoiceProxy>,
 }
 
 fn error(status: StatusCode, msg: impl Into<String>) -> Response {
@@ -1681,7 +1684,7 @@ async fn get_settings_pools(State(web): State<Web>) -> Response {
 
 pub fn routes(app: Arc<App>, port: u16) -> Router {
     let remote = app.config().board.active_remote_config().map(|(cfg, origin)| (cfg.clone(), origin));
-    let web = Web { app, port, remote };
+    let web = Web { app, port, remote, voice: Arc::new(voice::VoiceProxy::new()) };
     let settings = Router::new()
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/settings/pools", get(get_settings_pools))
@@ -1733,6 +1736,14 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/open", post(open_link))
         .route("/api/contexts", get(list_contexts))
         .route("/api/contexts/{id}", put(put_context).delete(delete_context))
+        .route("/api/voice/status", get(voice::status))
+        .route("/api/voice/stream-ticket", post(voice::stream_ticket))
+        .route("/api/voice/stream", get(voice::stream))
+        .route(
+            "/api/voice/transcribe",
+            post(voice::transcribe).layer(DefaultBodyLimit::max(voice::TRANSCRIBE_BODY_LIMIT)),
+        )
+        .route("/api/voice/post-process", post(voice::post_process))
         .merge(settings)
         .route_layer(axum::middleware::from_fn_with_state(web.clone(), board_guard))
         .with_state(web.clone());

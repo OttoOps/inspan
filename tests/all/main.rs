@@ -43,4 +43,5 @@ mod upstream_catalog;
 mod upstream_client;
 mod upstream_e2e;
 mod upstream_manager;
+mod voice;
 mod wf;
