@@ -168,7 +168,8 @@ parent and a child, and the service keeps every link and message in its store.
   write fails, the result is `{ set: false, issue, reason, message }` with a
   `reason` of `noStatuses`, `unknownStatus` (with the `available` names), or
   `failed` (with `permission`). Only an issue ref that is not a GitHub issue,
-  or an empty `status`, throws.
+  or an empty `status`, throws. The service also moves Status by itself at
+  points of the ticket lifecycle, as [Issue Status](#issue-status) describes.
 - `wf.fileIssues({ repo?, parent?, track?, priority?, labels?, queue?, report?, sync?, issues })`
   creates a batch of GitHub issues forming a dependency DAG in one call. See
   [wf.fileIssues](#wffileissues).
@@ -711,6 +712,29 @@ async () => {
 }
 ```
 
+### Issue Status
+
+When a GitHub repository has planning statuses, the service moves each
+issue's native Status at the points of the ticket lifecycle it already acts
+on:
+
+| Event | Status |
+|---|---|
+| `wf.issue` reports a newly filed issue | Backlog |
+| `wf.fileIssues` creates an issue | Backlog, or Todo when `queue` is `true` |
+| `wf.launchTicket`, a board launch, or a flow auto-launch starts the ticket | In progress |
+| A worker's `wf.pr` reports `opened` | In review, on the worker link's `issue` |
+| A worker's PR merges while parts of its split remain (`part` n/N with n < N) | In progress |
+
+Filing never moves an issue back: Backlog and Todo apply only to an issue with
+no Status yet, or one at Backlog. Each move is best effort and never fails or
+holds up its caller. The caller's result carries it as `issueStatus`, in the
+shape [`wf.issueStatus`](#wf) returns, with `reason: "kept"` when filing left
+a further-along Status alone. A flow auto-launch whose move fails also posts a
+feed event, and a merge's move reaches the ticket as a "handled for you" line.
+A repository with no planning statuses gets no `issueStatus` field and no
+write, and `sync: false` on `wf.issue` or `wf.fileIssues` skips the move.
+
 ### wf.fileIssues
 
 `wf.fileIssues` creates a multi-issue dependency plan on GitHub in topological
@@ -748,12 +772,15 @@ For each item in topological order, `wf.fileIssues`:
    errors in each item's `wiring` object and in top-level `errors`.
 4. When called from a thread with `report` omitted or `true`, records each
    created issue on the board's new-issues list.
+5. Unless `sync` is `false`, sets the issue's Status to Backlog, or to Todo
+   when `queue` is `true`, as [Issue Status](#issue-status) describes.
 
 The result holds `{ ok, order, issues, byId, errors }`. The `issues` array
 follows creation order and gives each issue's `id`, `inputIndex`, `repo`,
 `number`, `label`, `url`, `title`, `body`, resolved `parent` and `blockedBy`,
-applied `labels`, `reported`, and `wiring`. The `byId` map indexes each
-symbolic local `id` to `{ repo, number, label, url }`.
+applied `labels`, `reported`, and `wiring`, plus `issueStatus` when the
+repository has planning statuses. The `byId` map indexes each symbolic local
+`id` to `{ repo, number, label, url }`.
 
 ```js
 async () => wf.fileIssues({

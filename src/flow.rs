@@ -4230,7 +4230,7 @@ impl Wf {
             return Ok(json!({"launch": null, "free": 0, "picked": [], "offered": [],
                              "reason": "the flow is off: the config has no flow launch settings"}));
         };
-        let _pick = self.flow_lock.lock().await;
+        let flow_held = self.flow_lock.lock().await;
         if cfg.launch == Launch::Off {
             let _g = self.lock.lock().await;
             self.retire_all_flow_cards("flow.launch is off")?;
@@ -4314,6 +4314,7 @@ impl Wf {
             return Ok(out);
         }
         let mut done = Vec::new();
+        let mut moves = Vec::new();
         let mut launches: Vec<(FlowIssue, Option<String>)> = run_picks.into_iter().map(|(i, r)| (i, Some(r))).collect();
         if cfg.launch == Launch::Ask {
             for i in &picks {
@@ -4371,16 +4372,17 @@ impl Wf {
                 effort: None,
             };
             match self.launch_unlocked(args).await {
-                Ok(r) if r["ok"] == true => {
+                Ok((r, moved)) if r["ok"] == true => {
                     self.flow_event(&format!("{by} launched {} ({})", i.label, why(i)));
                     v["launched"] = r;
+                    moves.push((done.len(), format!("{by} launched {}", i.label), moved));
                 }
-                Ok(r) if r["retryable"] == true || r["atCap"] == true => {
+                Ok((r, _)) if r["retryable"] == true || r["atCap"] == true => {
                     let e = r["error"].as_str().unwrap_or("transient launch failure");
                     self.flow_event(&format!("{by} deferred {} for retry: {e}", i.label));
                     v["launched"] = r;
                 }
-                Ok(r) => {
+                Ok((r, _)) => {
                     self.store.meta_set(&skip_key(&i.repo, i.number), &i.key)?;
                     let e = r["error"].as_str().unwrap_or("launch failed");
                     self.flow_event(&format!(
@@ -4399,6 +4401,15 @@ impl Wf {
                 }
             }
             done.push(v);
+        }
+        drop(flow_held);
+        for (at, launched, moved) in moves {
+            self.move_launched_status(&mut done[at]["launched"], moved).await;
+            if done[at]["launched"]["issueStatus"]["set"] == false
+                && let Some(m) = done[at]["launched"]["issueStatus"]["message"].as_str()
+            {
+                self.flow_event(&format!("{launched}, but its Status did not move: {m}"));
+            }
         }
         out["picked"] = json!(done);
         Ok(out)
@@ -4507,7 +4518,9 @@ impl Wf {
                 model: None,
                 effort: None,
             };
-            let launched = self.launch_unlocked(args).await?;
+            let (mut launched, moved) = self.launch_unlocked(args).await?;
+            drop(held);
+            self.move_launched_status(&mut launched, moved).await;
             return Ok(json!({"card": card.id, "launched": launched}));
         }
         let key = seen.as_deref().unwrap_or(&pick.key);

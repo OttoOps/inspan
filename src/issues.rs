@@ -2202,6 +2202,7 @@ impl Wf {
         let labels = desired_labels(track.as_deref(), priority, None, &[]);
         let has_wiring = !blocked_by.is_empty() || parent.is_some() || !labels.is_empty();
         let should_sync = a.sync.unwrap_or(has_wiring) && has_wiring;
+        let move_status = a.sync != Some(false);
         if should_sync && (number == 0 || number > MAX_GRAPHQL_ISSUE_NUMBER) {
             bail!("wf.issue: issue number #{number} is out of range for GitHub GraphQL");
         }
@@ -2231,6 +2232,13 @@ impl Wf {
             }
             out["wiring"] = serde_json::to_value(&report)?;
         }
+        if move_status
+            && out["added"] == true
+            && let Some(v) =
+                self.move_issue_status(&format!("{full_repo}#{number}"), STATUS_BACKLOG, Some(&[STATUS_BACKLOG])).await
+        {
+            out["issueStatus"] = v;
+        }
         Ok(out)
     }
 
@@ -2246,27 +2254,24 @@ impl Wf {
             bail!("wf.issueStatus: status must not be empty");
         }
         let (owner, repo, number) = issue.github_parts().expect("GitHub issue has owner, repo and number");
-        let slug = format!("{owner}/{repo}#{number}");
-        Ok(match github::set_issue_status(&*self.github, owner, repo, number, status).await {
-            Ok(IssueStatusOutcome::Set { status, previous }) => {
-                json!({"set": true, "changed": true, "issue": slug, "status": status, "previous": previous})
-            }
-            Ok(IssueStatusOutcome::Unchanged { status }) => {
-                json!({"set": true, "changed": false, "issue": slug, "status": status, "previous": status})
-            }
-            Ok(IssueStatusOutcome::NoStatuses) => json!({
-                "set": false, "issue": slug, "reason": "noStatuses",
-                "message": format!("{owner}/{repo} has no planning statuses; {slug} was left as is"),
-            }),
-            Ok(IssueStatusOutcome::UnknownStatus { available }) => json!({
-                "set": false, "issue": slug, "reason": "unknownStatus", "available": available,
-                "message": format!("{owner}/{repo} has no planning status named {status:?}; {slug} was left as is"),
-            }),
-            Err(e) => json!({
-                "set": false, "issue": slug, "reason": "failed", "permission": e.permission,
-                "message": format!("setting {slug} to {status:?} failed: {}", e.message),
-            }),
-        })
+        let outcome = github::set_issue_status(&*self.github, owner, repo, number, status).await;
+        Ok(status_view(owner, repo, number, status, outcome))
+    }
+
+    pub(crate) async fn move_issue_status(
+        &self,
+        issue: &str,
+        status: &str,
+        only_from: Option<&[&str]>,
+    ) -> Option<Value> {
+        let issue = parse_github_issue_only(issue)?;
+        let (owner, repo, number) = issue.github_parts()?;
+        let outcome = github::set_issue_status_from(&*self.github, owner, repo, number, status, only_from).await;
+        if let Err(e) = &outcome {
+            tracing::warn!("setting {owner}/{repo}#{number} to {status:?} failed: {}", e.message);
+        }
+        (!matches!(outcome, Ok(IssueStatusOutcome::NoStatuses)))
+            .then(|| status_view(owner, repo, number, status, outcome))
     }
 
     pub async fn file_issues(&self, caller: Option<&str>, a: FileIssuesArgs) -> Result<Value> {
@@ -2475,6 +2480,13 @@ impl Wf {
                 None
             };
 
+            let issue_status = if sync {
+                let status = if item.queue { STATUS_TODO } else { STATUS_BACKLOG };
+                self.move_issue_status(&created.url, status, Some(&[STATUS_BACKLOG])).await
+            } else {
+                None
+            };
+
             let short_label = {
                 let name = created.repo.rsplit_once('/').map_or(created.repo.as_str(), |(_, n)| n);
                 format!("{name}#{}", created.number)
@@ -2531,7 +2543,7 @@ impl Wf {
                 out_order.push(short_label.clone());
             }
 
-            out_issues.push(json!({
+            let mut view = json!({
                 "id": item.id,
                 "inputIndex": item.input_index,
                 "repo": created.repo,
@@ -2545,7 +2557,11 @@ impl Wf {
                 "labels": applied_labels,
                 "reported": reported,
                 "wiring": wiring,
-            }));
+            });
+            if let Some(v) = issue_status {
+                view["issueStatus"] = v;
+            }
+            out_issues.push(view);
 
             created_by_idx.insert(idx, created);
         }
@@ -2657,6 +2673,45 @@ impl Wf {
         self.store.new_issue_update(seq, &i)?;
         self.changed();
         Ok(json!({"id": id, "dismissed": false}))
+    }
+}
+
+pub(crate) const STATUS_BACKLOG: &str = "Backlog";
+pub(crate) const STATUS_TODO: &str = "Todo";
+pub(crate) const STATUS_IN_PROGRESS: &str = "In progress";
+pub(crate) const STATUS_IN_REVIEW: &str = "In review";
+
+fn status_view(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    status: &str,
+    outcome: std::result::Result<IssueStatusOutcome, GraphQlError>,
+) -> Value {
+    let slug = format!("{owner}/{repo}#{number}");
+    match outcome {
+        Ok(IssueStatusOutcome::Set { status, previous }) => {
+            json!({"set": true, "changed": true, "issue": slug, "status": status, "previous": previous})
+        }
+        Ok(IssueStatusOutcome::Unchanged { status }) => {
+            json!({"set": true, "changed": false, "issue": slug, "status": status, "previous": status})
+        }
+        Ok(IssueStatusOutcome::Kept { status: current }) => json!({
+            "set": false, "issue": slug, "reason": "kept", "status": current,
+            "message": format!("{slug} is already at {current:?}, so it was not moved to {status:?}"),
+        }),
+        Ok(IssueStatusOutcome::NoStatuses) => json!({
+            "set": false, "issue": slug, "reason": "noStatuses",
+            "message": format!("{owner}/{repo} has no planning statuses; {slug} was left as is"),
+        }),
+        Ok(IssueStatusOutcome::UnknownStatus { available }) => json!({
+            "set": false, "issue": slug, "reason": "unknownStatus", "available": available,
+            "message": format!("{owner}/{repo} has no planning status named {status:?}; {slug} was left as is"),
+        }),
+        Err(e) => json!({
+            "set": false, "issue": slug, "reason": "failed", "permission": e.permission,
+            "message": format!("setting {slug} to {status:?} failed: {}", e.message),
+        }),
     }
 }
 

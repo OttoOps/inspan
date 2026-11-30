@@ -405,6 +405,7 @@ pub enum EnsureLabelOutcome {
 pub enum IssueStatusOutcome {
     Set { status: String, previous: Option<String> },
     Unchanged { status: String },
+    Kept { status: String },
     NoStatuses,
     UnknownStatus { available: Vec<String> },
 }
@@ -701,6 +702,17 @@ pub async fn set_issue_status(
     number: u64,
     status: &str,
 ) -> std::result::Result<IssueStatusOutcome, GraphQlError> {
+    set_issue_status_from(gh, owner, name, number, status, None).await
+}
+
+pub async fn set_issue_status_from(
+    gh: &dyn GitHub,
+    owner: &str,
+    name: &str,
+    number: u64,
+    status: &str,
+    only_from: Option<&[&str]>,
+) -> std::result::Result<IssueStatusOutcome, GraphQlError> {
     if number == 0 || number > i32::MAX as u64 {
         return Err(GraphQlError::new(format!("invalid GitHub issue number #{number}"), false));
     }
@@ -738,6 +750,11 @@ pub async fn set_issue_status(
         return Ok(IssueStatusOutcome::Unchanged { status: status_name.to_string() });
     }
     let previous = issue["status"]["name"].as_str().map(String::from);
+    if let (Some(from), Some(current)) = (only_from, previous.as_deref())
+        && !from.iter().any(|f| f.trim().eq_ignore_ascii_case(current.trim()))
+    {
+        return Ok(IssueStatusOutcome::Kept { status: current.to_string() });
+    }
     let resp = gh
         .graphql(SET_ISSUE_STATUS, json!({"issueId": issue_id, "statusId": status_id}))
         .await

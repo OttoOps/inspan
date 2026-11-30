@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 use crate::board::{BOARD, Card, NewCard, Tracker, checked_options, gh_name, parse_issue_only};
 use crate::codehost::{ChangeRef, CodeHost, Detail, Forge, State, Viewed};
 use crate::config::{Forges, gitlab_cli};
+use crate::flow_git::parse_part;
+use crate::issues::{STATUS_IN_PROGRESS, STATUS_IN_REVIEW};
 use crate::merge::{CheckState, check_state};
 use crate::reach::ReachPoint;
 use crate::reconcile::{CardPr, CardStage, change_refs, gl_name};
@@ -548,6 +550,70 @@ enum ReadySource {
 
 impl Wf {
     pub(crate) async fn pr_call(&self, caller: Option<&str>, rep: &Reported, args: Value) -> Result<Value> {
+        let opened = args["event"] == "opened";
+        let mut out = self.pr_event(caller, rep, args).await?;
+        if opened
+            && out.is_object()
+            && out["status"] != "superseded"
+            && let Some(me) = caller
+            && let Some(issue) = self
+                .store
+                .link_get(me)
+                .ok()
+                .flatten()
+                .filter(|l| l.role == "worker" && !l.closed)
+                .and_then(|l| l.identity.issue)
+            && let Some(v) = self.move_issue_status(&issue, STATUS_IN_REVIEW, None).await
+        {
+            out["issueStatus"] = v;
+        }
+        Ok(out)
+    }
+
+    pub(crate) async fn merged_part_status(&self, repo: &str, number: u64) {
+        if let Err(e) = self.move_merged_part(repo, number).await {
+            tracing::warn!("moving the Status after {repo}#{number} merged failed: {e:#}");
+        }
+    }
+
+    async fn move_merged_part(&self, repo: &str, number: u64) -> Result<()> {
+        let workers: Vec<Link> = self.store.links_all()?.into_iter().filter(|l| l.role == "worker").collect();
+        let Some(wl) = workers.iter().find(|l| {
+            l.pr.as_ref().is_some_and(|p| {
+                (p.repo == repo && p.number == number) || p.followups.iter().any(|(r, n)| r == repo && *n == number)
+            })
+        }) else {
+            return Ok(());
+        };
+        let Some((n, total)) = wl.identity.part.as_deref().and_then(parse_part) else { return Ok(()) };
+        let Some(issue) = wl.identity.issue.as_deref().filter(|_| n < total) else { return Ok(()) };
+        let later_opened = workers.iter().any(|l| {
+            l.pr.is_some()
+                && l.parent == wl.parent
+                && l.identity.issue.as_deref().is_some_and(|i| i.eq_ignore_ascii_case(issue))
+                && l.identity.part.as_deref().and_then(parse_part).is_some_and(|(m, _)| m > n)
+        });
+        if later_opened {
+            return Ok(());
+        }
+        let Some(v) = self.move_issue_status(issue, STATUS_IN_PROGRESS, None).await else {
+            return Ok(());
+        };
+        let note = match (v["set"] == true, v["changed"] == true, v["message"].as_str()) {
+            (true, true, _) => format!("{} merged PR {n}/{total}, so t3cm moved {issue} back to In progress", wl.label),
+            (true, false, _) => return Ok(()),
+            (false, _, Some(m)) => {
+                format!("{} merged PR {n}/{total}, but {issue}'s Status did not move: {m}", wl.label)
+            }
+            (false, _, None) => return Ok(()),
+        };
+        let _g = self.lock.lock().await;
+        self.handled(&wl.child, &wl.parent, &note)?;
+        self.changed();
+        Ok(())
+    }
+
+    async fn pr_event(&self, caller: Option<&str>, rep: &Reported, args: Value) -> Result<Value> {
         let me = caller.filter(|c| !c.is_empty()).ok_or_else(|| anyhow!(NO_CALLER))?;
         let args = if args.is_null() { json!({}) } else { args };
         let a: PrArgs = serde_json::from_value(args).map_err(|e| anyhow!("wf.pr: {e}"))?;
