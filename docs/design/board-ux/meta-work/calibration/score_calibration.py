@@ -1946,13 +1946,15 @@ def audit_candidate_conditions(l1: dict[str, Any], l2: dict[str, Any]) -> dict[s
             e_land = land.get("mean_exact_rate")
             a_full = full.get("mean_weighted_accuracy")
             e_full = full.get("mean_exact_rate")
-            b_land = base_land.get("mean_weighted_accuracy") if base_land else (0.0476 if layout == "dispatch" else 0.1667)
+            base_land_complete = bool(base_land and base_land.get("panel_complete"))
+            b_land = base_land.get("mean_weighted_accuracy") if base_land_complete else None
             per_model_6_of_7 = full.get("panel_complete") and all(
                 m["exact_count"] >= 6 for m in full["models"].values()
             )
             z5_eligible = bool(full.get("release_z5_all_models_eligible"))
             c2_checks = {
                 "panel_complete": bool(land.get("panel_complete") and full.get("panel_complete")),
+                "baseline_landing_panel_complete": base_land_complete,
                 "zero_critical_misreads": total_cm == 0,
                 "zero_m7_header_misreads": m7_header_misreads == 0,
                 "z4_landing_100pct": bool(z4_all_exact),

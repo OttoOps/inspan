@@ -38,6 +38,24 @@ async (page) => {
       }
       return bottom - top >= Math.min(r.height, 20) - 1;
     };
+    const fullyInView = (el) => {
+      if (!shown(el)) return false;
+      const r = el.getBoundingClientRect();
+      let top = 0, bottom = vh, left = 0, right = vw;
+      for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+        const cs = getComputedStyle(a);
+        const c = a.getBoundingClientRect();
+        if (cs.overflowY !== "visible") {
+          top = Math.max(top, c.top);
+          bottom = Math.min(bottom, c.bottom);
+        }
+        if (cs.overflowX !== "visible") {
+          left = Math.max(left, c.left);
+          right = Math.min(right, c.right);
+        }
+      }
+      return r.top >= top - 1 && r.bottom <= bottom + 1 && r.left >= left - 1 && r.right <= right + 1;
+    };
     const txt = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
     const rect = (el) => {
       if (!shown(el)) return null;
@@ -109,6 +127,10 @@ async (page) => {
       ? rect(document.querySelector(".wnav .wlogo"))
       : rect(document.querySelector(".top .brand"));
 
+    const offlineRow = document.querySelector('#init-rows tr[data-init-row="offline_mode"]');
+    const offlineCells = offlineRow ? [...offlineRow.querySelectorAll("td")].map(txt) : [];
+    const cardLabels = cards.map((c) => c.dataset.label);
+
     return {
       viewport: [vw, vh],
       layout: document.documentElement.dataset.layout,
@@ -123,13 +145,22 @@ async (page) => {
       brandBox,
       cards: {
         total: cards.length,
-        inView: cards.filter(inView).length,
-        labels: cards.map((c) => c.dataset.label),
+        inView: cards.filter(fullyInView).length,
+        labels: cardLabels,
       },
       initiatives: {
         rows: initRows.length,
         inView: initRows.filter(inView).length,
         slotLegend: txt(document.getElementById("slot-legend")),
+        offlineMode: offlineRow ? {
+          shown: shown(offlineRow),
+          inView: fullyInView(offlineRow),
+          nameText: offlineCells[0] || "",
+          healthText: offlineCells[1] || "",
+          progressText: offlineCells[2] || "",
+          attentionText: offlineCells[4] || "",
+          hasOpenCard: cardLabels.some((l) => /^gizmo#2[012]$/.test(l || "")),
+        } : null,
       },
       tickets: {
         totalDom: trowsAll.length,
@@ -194,6 +225,25 @@ async (page) => {
     await page.screenshot({ path: `${out}/probe-${layout}-expanded.png` });
     const expState = await measure();
 
+    // Verify Fold healthy restores defaults (keeps interrupt groups open, collapses healthy/silent)
+    await page.click("#btn-expand-all");
+    await page.waitForTimeout(80);
+    const foldHealthyState = await page.evaluate(() => {
+      const states = {};
+      for (const b of document.querySelectorAll("#open [data-toggle-grp]")) {
+        states[b.getAttribute("data-toggle-grp")] = b.getAttribute("aria-expanded") === "true";
+      }
+      return states;
+    });
+    const foldHealthyOk = (
+      foldHealthyState.sync_engine_v2 === true
+      && foldHealthyState.ledger_v2 === true
+      && foldHealthyState.ad_hoc === true
+      && foldHealthyState.billing === false
+      && foldHealthyState.milestone_v23 === false
+      && foldHealthyState.offline_mode === false
+    );
+
     // Test group-by switching C3 (Initiative -> State -> Repo -> Initiative)
     const gbCounts = {};
     for (const gb of ["initiative", "state", "repo", "initiative"]) {
@@ -251,20 +301,31 @@ async (page) => {
     }));
     const selectionPreserved = afterBack.drawerHidden && afterBack.view === viewBefore && afterBack.scrollTop === beforeScroll;
 
-    report.probes[`z1-${layout}`] = {
-      recorded_z1_trace: true,
-      reachable: true,
-      view_switches: (focusInfo.view === viewBefore && drawerInfo.view === viewBefore) ? 0 : 1,
-      scrolls: 0,
-      clicks: 2,
-      mentions_run: focusInfo.mentionsRun && drawerInfo.mentionsRun,
-      selection_preserved: selectionPreserved,
-      needs_you_reachable_in_detail: focusInfo.needsYouVisible,
-      capture_ids: ["S-1.png", "S-2.png", "S-3.png"],
-      groupby_row_counts: gbCounts,
-      expanded_groups_tickets_shown: expState.tickets.shown,
-      expanded_parent_chips_shown: expState.tickets.parentChipsShown,
+    // Verify drawer Needs you jump works from landing, Queue & Graph, and phone Issues tab
+    const verifyNeedsYouJump = async () => {
+      await page.click("#dr-need-jump");
+      await page.waitForTimeout(120);
+      const after = await measure();
+      const extra = await page.evaluate(() => {
+        const firstCard = document.querySelector("#cards .card");
+        return {
+          drawerHidden: document.getElementById("drawer").hidden,
+          view: document.getElementById("app").dataset.view,
+          ptab: document.getElementById("app").dataset.ptab || "overview",
+          focusedFirstCard: !!firstCard && document.activeElement === firstCard,
+        };
+      });
+      return {
+        ...extra,
+        cardsInView: after.cards.inView,
+        ok: extra.drawerHidden && extra.view === "dispatch" && extra.ptab === "overview" && extra.focusedFirstCard && after.cards.inView === 4,
+      };
     };
+
+    // Jump from landing drawer
+    await page.click('button[data-open-init="sync_engine_v2"]');
+    await page.waitForSelector("#drawer:not([hidden])");
+    const jumpFromLanding = await verifyNeedsYouJump();
 
     // Graph expanded + Critical Path trace (1 view switch + 1 click, 0 scrolls)
     await openUrl(`layout=${layout}&view=queue&theme=light`, 1440, 900, "light");
@@ -278,6 +339,11 @@ async (page) => {
       hotNodes: [...document.querySelectorAll("#gscroll .gnode.hot")].map((n) => n.dataset.id),
       downstreamNodes: [...document.querySelectorAll("#gscroll .gnode.down")].map((n) => n.dataset.id),
     }));
+    // Jump from drawer opened on Queue & Graph
+    await page.click('#g-sync-exp .gnode[data-id="acme/widgets#103"]');
+    await page.waitForSelector("#drawer:not([hidden])");
+    const jumpFromQueue = await verifyNeedsYouJump();
+
     report.probes[`graph-${layout}`] = {
       arrivalSummaryInView: graphArrival.graph?.summaryInView || 0,
       steps: [
@@ -293,6 +359,33 @@ async (page) => {
     await page.waitForTimeout(150);
     await page.screenshot({ path: `${out}/probe-${layout}-phone-issues.png` });
     const phoneIssues = await measure();
+    // Jump from drawer opened on phone Issues tab
+    await page.click('#open .trow[data-ticket="widgets#103"]');
+    await page.waitForSelector("#drawer:not([hidden])");
+    const jumpFromPhoneIssues = await verifyNeedsYouJump();
+
+    report.probes[`z1-${layout}`] = {
+      recorded_z1_trace: true,
+      reachable: true,
+      view_switches: (focusInfo.view === viewBefore && drawerInfo.view === viewBefore) ? 0 : 1,
+      scrolls: 0,
+      clicks: 2,
+      mentions_run: focusInfo.mentionsRun && drawerInfo.mentionsRun,
+      selection_preserved: selectionPreserved,
+      needs_you_reachable_in_detail: focusInfo.needsYouVisible && jumpFromLanding.ok && jumpFromQueue.ok && jumpFromPhoneIssues.ok,
+      needs_you_jumps: {
+        from_landing: jumpFromLanding,
+        from_queue: jumpFromQueue,
+        from_phone_issues: jumpFromPhoneIssues,
+      },
+      capture_ids: ["S-1.png", "S-2.png", "S-3.png"],
+      groupby_row_counts: gbCounts,
+      expanded_groups_tickets_shown: expState.tickets.shown,
+      expanded_parent_chips_shown: expState.tickets.parentChipsShown,
+      fold_healthy_preserves_interrupt_groups: foldHealthyOk,
+      fold_healthy_states: foldHealthyState,
+    };
+
     report.probes[`phone-issues-${layout}`] = {
       taps: 1,
       ticketsInView: phoneIssues.tickets.inView,

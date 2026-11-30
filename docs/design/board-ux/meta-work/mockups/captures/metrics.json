@@ -9,6 +9,32 @@
       "mentions_run": true,
       "selection_preserved": true,
       "needs_you_reachable_in_detail": true,
+      "needs_you_jumps": {
+        "from_landing": {
+          "drawerHidden": true,
+          "view": "dispatch",
+          "ptab": "overview",
+          "focusedFirstCard": true,
+          "cardsInView": 4,
+          "ok": true
+        },
+        "from_queue": {
+          "drawerHidden": true,
+          "view": "dispatch",
+          "ptab": "overview",
+          "focusedFirstCard": true,
+          "cardsInView": 4,
+          "ok": true
+        },
+        "from_phone_issues": {
+          "drawerHidden": true,
+          "view": "dispatch",
+          "ptab": "overview",
+          "focusedFirstCard": true,
+          "cardsInView": 4,
+          "ok": true
+        }
+      },
       "capture_ids": [
         "S-1.png",
         "S-2.png",
@@ -20,7 +46,16 @@
         "repo": 13
       },
       "expanded_groups_tickets_shown": 13,
-      "expanded_parent_chips_shown": 6
+      "expanded_parent_chips_shown": 6,
+      "fold_healthy_preserves_interrupt_groups": true,
+      "fold_healthy_states": {
+        "sync_engine_v2": true,
+        "ledger_v2": true,
+        "offline_mode": false,
+        "billing": false,
+        "milestone_v23": false,
+        "ad_hoc": true
+      }
     },
     "z1-workspace": {
       "recorded_z1_trace": true,
@@ -31,6 +66,32 @@
       "mentions_run": true,
       "selection_preserved": true,
       "needs_you_reachable_in_detail": true,
+      "needs_you_jumps": {
+        "from_landing": {
+          "drawerHidden": true,
+          "view": "dispatch",
+          "ptab": "overview",
+          "focusedFirstCard": true,
+          "cardsInView": 4,
+          "ok": true
+        },
+        "from_queue": {
+          "drawerHidden": true,
+          "view": "dispatch",
+          "ptab": "overview",
+          "focusedFirstCard": true,
+          "cardsInView": 4,
+          "ok": true
+        },
+        "from_phone_issues": {
+          "drawerHidden": true,
+          "view": "dispatch",
+          "ptab": "overview",
+          "focusedFirstCard": true,
+          "cardsInView": 4,
+          "ok": true
+        }
+      },
       "capture_ids": [
         "S-1.png",
         "S-2.png",
@@ -42,7 +103,16 @@
         "repo": 13
       },
       "expanded_groups_tickets_shown": 13,
-      "expanded_parent_chips_shown": 6
+      "expanded_parent_chips_shown": 6,
+      "fold_healthy_preserves_interrupt_groups": true,
+      "fold_healthy_states": {
+        "sync_engine_v2": true,
+        "ledger_v2": true,
+        "offline_mode": false,
+        "billing": false,
+        "milestone_v23": false,
+        "ad_hoc": true
+      }
     },
     "queue-runs-and-graph": [
       {

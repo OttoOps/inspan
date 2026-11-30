@@ -12394,6 +12394,7 @@
       "condition2_pass": true,
       "condition2": {
         "panel_complete": true,
+        "baseline_landing_panel_complete": true,
         "zero_critical_misreads": true,
         "zero_m7_header_misreads": true,
         "z4_landing_100pct": true,
@@ -12580,6 +12581,7 @@
       "condition2_pass": true,
       "condition2": {
         "panel_complete": true,
+        "baseline_landing_panel_complete": true,
         "zero_critical_misreads": true,
         "zero_m7_header_misreads": true,
         "z4_landing_100pct": true,

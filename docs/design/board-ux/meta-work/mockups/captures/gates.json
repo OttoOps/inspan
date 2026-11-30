@@ -62,7 +62,16 @@
         "slotLegend": "Slots 13/14 (1 free)"
       },
       "M4": {
-        "pass": true
+        "pass": true,
+        "offlineMode": {
+          "shown": true,
+          "inView": true,
+          "nameText": "Offline modeepic gizmo#20 \u00b7 no run",
+          "healthText": "Stalled 6h",
+          "progressText": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
+          "attentionText": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+          "hasOpenCard": false
+        }
       },
       "Z1": {
         "pass": true,
@@ -75,6 +84,32 @@
           "mentions_run": true,
           "selection_preserved": true,
           "needs_you_reachable_in_detail": true,
+          "needs_you_jumps": {
+            "from_landing": {
+              "drawerHidden": true,
+              "view": "dispatch",
+              "ptab": "overview",
+              "focusedFirstCard": true,
+              "cardsInView": 4,
+              "ok": true
+            },
+            "from_queue": {
+              "drawerHidden": true,
+              "view": "dispatch",
+              "ptab": "overview",
+              "focusedFirstCard": true,
+              "cardsInView": 4,
+              "ok": true
+            },
+            "from_phone_issues": {
+              "drawerHidden": true,
+              "view": "dispatch",
+              "ptab": "overview",
+              "focusedFirstCard": true,
+              "cardsInView": 4,
+              "ok": true
+            }
+          },
           "capture_ids": [
             "S-1.png",
             "S-2.png",
@@ -86,7 +121,16 @@
             "repo": 13
           },
           "expanded_groups_tickets_shown": 13,
-          "expanded_parent_chips_shown": 6
+          "expanded_parent_chips_shown": 6,
+          "fold_healthy_preserves_interrupt_groups": true,
+          "fold_healthy_states": {
+            "sync_engine_v2": true,
+            "ledger_v2": true,
+            "offline_mode": false,
+            "billing": false,
+            "milestone_v23": false,
+            "ad_hoc": true
+          }
         }
       },
       "Z2": {
@@ -99,7 +143,34 @@
         "pass": true,
         "cardsInView1440": 4,
         "cardsInView1280": 4,
-        "phone1TapTicketsInView": 6
+        "cardsInView390": 4,
+        "phone1TapTicketsInView": 6,
+        "needsYouJumps": {
+          "from_landing": {
+            "drawerHidden": true,
+            "view": "dispatch",
+            "ptab": "overview",
+            "focusedFirstCard": true,
+            "cardsInView": 4,
+            "ok": true
+          },
+          "from_queue": {
+            "drawerHidden": true,
+            "view": "dispatch",
+            "ptab": "overview",
+            "focusedFirstCard": true,
+            "cardsInView": 4,
+            "ok": true
+          },
+          "from_phone_issues": {
+            "drawerHidden": true,
+            "view": "dispatch",
+            "ptab": "overview",
+            "focusedFirstCard": true,
+            "cardsInView": 4,
+            "ok": true
+          }
+        }
       },
       "non_regression": {
         "U1_desktop_no_scroll": true,
@@ -187,7 +258,16 @@
         "slotLegend": "Slots 13/14 (1 free)"
       },
       "M4": {
-        "pass": true
+        "pass": true,
+        "offlineMode": {
+          "shown": true,
+          "inView": true,
+          "nameText": "Offline modeepic gizmo#20 \u00b7 no run",
+          "healthText": "Stalled 6h",
+          "progressText": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
+          "attentionText": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+          "hasOpenCard": false
+        }
       },
       "Z1": {
         "pass": true,
@@ -200,6 +280,32 @@
           "mentions_run": true,
           "selection_preserved": true,
           "needs_you_reachable_in_detail": true,
+          "needs_you_jumps": {
+            "from_landing": {
+              "drawerHidden": true,
+              "view": "dispatch",
+              "ptab": "overview",
+              "focusedFirstCard": true,
+              "cardsInView": 4,
+              "ok": true
+            },
+            "from_queue": {
+              "drawerHidden": true,
+              "view": "dispatch",
+              "ptab": "overview",
+              "focusedFirstCard": true,
+              "cardsInView": 4,
+              "ok": true
+            },
+            "from_phone_issues": {
+              "drawerHidden": true,
+              "view": "dispatch",
+              "ptab": "overview",
+              "focusedFirstCard": true,
+              "cardsInView": 4,
+              "ok": true
+            }
+          },
           "capture_ids": [
             "S-1.png",
             "S-2.png",
@@ -211,7 +317,16 @@
             "repo": 13
           },
           "expanded_groups_tickets_shown": 13,
-          "expanded_parent_chips_shown": 6
+          "expanded_parent_chips_shown": 6,
+          "fold_healthy_preserves_interrupt_groups": true,
+          "fold_healthy_states": {
+            "sync_engine_v2": true,
+            "ledger_v2": true,
+            "offline_mode": false,
+            "billing": false,
+            "milestone_v23": false,
+            "ad_hoc": true
+          }
         }
       },
       "Z2": {
@@ -224,7 +339,34 @@
         "pass": true,
         "cardsInView1440": 4,
         "cardsInView1280": 4,
-        "phone1TapTicketsInView": 5
+        "cardsInView390": 4,
+        "phone1TapTicketsInView": 5,
+        "needsYouJumps": {
+          "from_landing": {
+            "drawerHidden": true,
+            "view": "dispatch",
+            "ptab": "overview",
+            "focusedFirstCard": true,
+            "cardsInView": 4,
+            "ok": true
+          },
+          "from_queue": {
+            "drawerHidden": true,
+            "view": "dispatch",
+            "ptab": "overview",
+            "focusedFirstCard": true,
+            "cardsInView": 4,
+            "ok": true
+          },
+          "from_phone_issues": {
+            "drawerHidden": true,
+            "view": "dispatch",
+            "ptab": "overview",
+            "focusedFirstCard": true,
+            "cardsInView": 4,
+            "ok": true
+          }
+        }
       },
       "non_regression": {
         "U1_desktop_no_scroll": true,
