@@ -304,6 +304,19 @@ pub fn builtins() -> Vec<Entry> {
             ),
         ),
         builtin(
+            "wf.issueStatus",
+            "wf",
+            "Set a GitHub issue's native Status (its planning status, such as Backlog, Todo, In progress, In review, Done, Not planned) by name, matched case-insensitively against the repository's planningStatuses, through the setIssueStatus mutation. Needs no caller thread or link. Never throws on GitHub's side: a repository with no planning statuses, a status name the repository lacks, or a failed read or write comes back as set: false with a reason (noStatuses, unknownStatus, failed) and a message, so a caller never blocks on it. An issue already at that status is not written again (changed: false). Only a malformed issue ref or an empty status throws.",
+            "wf.issueStatus(input: { url: string; status: string }): Promise<{ set: true; changed: boolean; issue: string; status: string; previous: string | null } | { set: false; issue: string; reason: \"noStatuses\" | \"unknownStatus\" | \"failed\"; message: string; available?: string[]; permission?: boolean }>;",
+            obj(
+                json!({
+                    "url": {"type": "string", "description": "https://github.com/<owner>/<repo>/issues/<n> or <owner>/<repo>#<n>"},
+                    "status": {"type": "string", "description": "Planning status name, such as \"In progress\" (case-insensitive)"}
+                }),
+                &["url", "status"],
+            ),
+        ),
+        builtin(
             "wf.fileIssues",
             "wf",
             "Create a batch of GitHub issues forming a dependency DAG in one call. Items may carry symbolic local ids (for example \"P0\", \"P1\") referenced by other items' blockedBy and parent fields alongside external GitHub issue refs (#N, owner/repo#N, or URL). Validates every item, topologically sorts the batch across both parent and blockedBy edges, and rejects cycles or invalid references before making any GitHub write. Creates issues in topological order so real #N numbers are known, writes the canonical ## Flow block (Parent, Blocked by, Track, Priority, Touches) with resolved #N (or owner/repo#N across repos) into each issue body, wires native GitHub addBlockedBy, addSubIssue, and labels (track:, priority:, queue opt-in label from flow.optIn.label when queue is true, plus custom labels) when sync is not false, and reports created issues to the board's new-issues list when called from a thread (unless report is false). Permission or wiring errors are reported in each item's wiring and top-level errors without being swallowed.",

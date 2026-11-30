@@ -10,8 +10,8 @@ use crate::clock::local_clock;
 use crate::flow::{BLOCKED_BY, CODE_DEP, FILE_CONFLICT, PARENT, SOURCE_BODY, canonical_dismissed_edge_key};
 use crate::flow_body;
 use crate::github::{
-    self, EnsureLabelOutcome, GraphQlError, IssueNode, IssueNodeRef, LabelNode, LabelSpec, LinkOutcome, RepoNode,
-    UnlinkOutcome,
+    self, EnsureLabelOutcome, GraphQlError, IssueNode, IssueNodeRef, IssueStatusOutcome, LabelNode, LabelSpec,
+    LinkOutcome, RepoNode, UnlinkOutcome,
 };
 use crate::store::NewIssue;
 use crate::wf::{NO_CALLER, Wf};
@@ -40,6 +40,13 @@ pub struct IssueArgs {
     pub track: Option<String>,
     pub priority: Option<String>,
     pub sync: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IssueStatusArgs {
+    pub url: String,
+    pub status: String,
 }
 
 #[derive(Deserialize)]
@@ -2225,6 +2232,41 @@ impl Wf {
             out["wiring"] = serde_json::to_value(&report)?;
         }
         Ok(out)
+    }
+
+    pub async fn issue_status(&self, a: IssueStatusArgs) -> Result<Value> {
+        let issue = parse_github_issue_only(&a.url).ok_or_else(|| {
+            anyhow!(
+                "wf.issueStatus: {:?} is not a GitHub issue; use https://github.com/<owner>/<repo>/issues/<n> or <owner>/<repo>#<n>",
+                a.url
+            )
+        })?;
+        let status = a.status.trim();
+        if status.is_empty() {
+            bail!("wf.issueStatus: status must not be empty");
+        }
+        let (owner, repo, number) = issue.github_parts().expect("GitHub issue has owner, repo and number");
+        let slug = format!("{owner}/{repo}#{number}");
+        Ok(match github::set_issue_status(&*self.github, owner, repo, number, status).await {
+            Ok(IssueStatusOutcome::Set { status, previous }) => {
+                json!({"set": true, "changed": true, "issue": slug, "status": status, "previous": previous})
+            }
+            Ok(IssueStatusOutcome::Unchanged { status }) => {
+                json!({"set": true, "changed": false, "issue": slug, "status": status, "previous": status})
+            }
+            Ok(IssueStatusOutcome::NoStatuses) => json!({
+                "set": false, "issue": slug, "reason": "noStatuses",
+                "message": format!("{owner}/{repo} has no planning statuses; {slug} was left as is"),
+            }),
+            Ok(IssueStatusOutcome::UnknownStatus { available }) => json!({
+                "set": false, "issue": slug, "reason": "unknownStatus", "available": available,
+                "message": format!("{owner}/{repo} has no planning status named {status:?}; {slug} was left as is"),
+            }),
+            Err(e) => json!({
+                "set": false, "issue": slug, "reason": "failed", "permission": e.permission,
+                "message": format!("setting {slug} to {status:?} failed: {}", e.message),
+            }),
+        })
     }
 
     pub async fn file_issues(&self, caller: Option<&str>, a: FileIssuesArgs) -> Result<Value> {

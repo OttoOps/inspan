@@ -78,7 +78,7 @@ const EXEC_PRELUDE: &str = r#"
     gate: m("gate"), close: m("close"), inbox: m("inbox"), board: m("board"), adopt: m("adopt"), sweep: m("sweep"),
     show: (handle) => call("wf.show", { handle }),
     launchTicket: m("launchTicket"), dispatch: m("dispatch"), cards: m("cards"), feed: m("feed"), merge: m("merge"), pr: m("pr"),
-    pick: m("pick"), picked: m("picked"), pools: m("pools"), usageStats: m("usageStats"), issue: m("issue"), fileIssues: m("fileIssues"), status: m("status"),
+    pick: m("pick"), picked: m("picked"), pools: m("pools"), usageStats: m("usageStats"), issue: m("issue"), issueStatus: m("issueStatus"), fileIssues: m("fileIssues"), status: m("status"),
     flow: Object.freeze(Object.assign(m("flow"), {
       next: m("flow.next"), preview: m("flow.preview"), start: m("flow.start"), runs: m("flow.runs"),
       pause: m("flow.pause"), resume: m("flow.resume"), cancel: m("flow.cancel"),

@@ -711,6 +711,7 @@ struct GhState {
     repo_aliases: BTreeMap<String, String>,
     default_branches: BTreeMap<String, String>,
     repo_labels: BTreeMap<String, Vec<(String, String, String)>>,
+    planning_statuses: BTreeMap<String, Vec<(String, String)>>,
     prs: BTreeMap<(String, u64), Value>,
     issues: BTreeMap<(String, u64), Value>,
     issue_page: usize,
@@ -1112,6 +1113,19 @@ impl FakeGitHub {
         self.update_issue(repo, number, json!({"state": "CLOSED"}));
     }
 
+    pub fn set_planning_statuses(&self, repo: &str, names: &[&str]) {
+        let mut st = self.st();
+        let key = repo.to_ascii_lowercase();
+        st.repos.entry(key.clone()).or_insert_with(|| json!({"viewerDefaultMergeMethod": "MERGE"}));
+        st.repo_names.entry(key.clone()).or_insert_with(|| repo.to_string());
+        let statuses = names.iter().enumerate().map(|(i, n)| (format!("IS_{key}_{i}"), (*n).to_string())).collect();
+        st.planning_statuses.insert(key, statuses);
+    }
+
+    pub fn issue_status(&self, repo: &str, number: u64) -> Option<String> {
+        self.st().issues.get(&issue_key(repo, number)).and_then(|i| i["status"]["name"].as_str().map(String::from))
+    }
+
     pub fn set_issue_page(&self, size: usize) {
         self.st().issue_page = size;
     }
@@ -1213,6 +1227,9 @@ fn operation(query: &str) -> &'static str {
     if query.starts_with("query RepoLabel(") {
         return "repoLabel";
     }
+    if query.starts_with("query IssueStatus(") {
+        return "issueStatus";
+    }
     if query.starts_with("query FlowIssues(") {
         return "flowIssues";
     }
@@ -1241,6 +1258,7 @@ fn operation(query: &str) -> &'static str {
         "addSubIssue",
         "removeSubIssue",
         "createIssue",
+        "setIssueStatus",
     ] {
         if query.contains(op) {
             return op;
@@ -1641,6 +1659,45 @@ fn issue_node_query(st: &mut GhState, variables: &Value) -> Value {
     })
 }
 
+fn issue_status_query(st: &GhState, variables: &Value) -> Value {
+    let (owner, name) = (variables["owner"].as_str().unwrap(), variables["name"].as_str().unwrap());
+    let number = variables["number"].as_u64().unwrap();
+    let Some((lookup, _)) = resolve_repo_lookup(st, owner, name) else {
+        return gh_typed_error(
+            "NOT_FOUND",
+            &format!("Could not resolve to a Repository with the name '{owner}/{name}'."),
+        );
+    };
+    let nodes: Vec<Value> =
+        st.planning_statuses.get(&lookup).into_iter().flatten().map(|(id, n)| json!({"id": id, "name": n})).collect();
+    let issue = st.issues.get(&(lookup.clone(), number)).map(
+        |i| json!({"id": issue_node_id(&lookup, number), "status": i.get("status").cloned().unwrap_or(Value::Null)}),
+    );
+    let mut out = json!({"data": {"repository": {"planningStatuses": {"nodes": nodes}, "issue": issue}}});
+    if issue.is_none() {
+        out["errors"] = json!([{"type": "NOT_FOUND", "message": format!("Could not resolve to an Issue with the number of {number}.")}]);
+    }
+    out
+}
+
+fn set_issue_status_mut(st: &mut GhState, variables: &Value) -> Value {
+    let Some((repo, num)) = parse_issue_node_id(variables["issueId"].as_str().unwrap_or_default()) else {
+        return gh_typed_error("NOT_FOUND", "Could not resolve to a node");
+    };
+    let status_id = variables["statusId"].as_str().unwrap_or_default();
+    let Some((_, status_name)) =
+        st.planning_statuses.get(&repo).and_then(|list| list.iter().find(|(id, _)| id == status_id)).cloned()
+    else {
+        return gh_typed_error("NOT_FOUND", &format!("Could not resolve to a PlanningStatus {status_id}"));
+    };
+    let Some(issue) = st.issues.get_mut(&(repo.clone(), num)) else {
+        return gh_typed_error("NOT_FOUND", "Could not resolve to an Issue");
+    };
+    let status = json!({"id": status_id, "name": status_name});
+    issue["status"] = status.clone();
+    json!({"data": {"setIssueStatus": {"issue": {"id": issue_node_id(&repo, num), "status": status}}}})
+}
+
 fn repo_label_query(st: &GhState, variables: &Value) -> Value {
     let (owner, name) = (variables["owner"].as_str().unwrap(), variables["name"].as_str().unwrap());
     let wanted = variables["label"].as_str().unwrap();
@@ -1994,6 +2051,12 @@ impl FakeGitHub {
         }
         if op == "createIssue" {
             return Ok(create_issue_mut(&mut st, variables));
+        }
+        if op == "issueStatus" {
+            return Ok(issue_status_query(&st, variables));
+        }
+        if op == "setIssueStatus" {
+            return Ok(set_issue_status_mut(&mut st, variables));
         }
         if op == "flowIssues" {
             return Ok(flow_issues(&st, query, variables));
