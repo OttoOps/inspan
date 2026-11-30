@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::clock::{Clock, iso, plus_minutes};
 
-use crate::t3::{BoxFut, T3Client, T3Error};
+use crate::t3::{BoxFut, T3Client, T3Error, VoiceSession};
 use crate::tokens::{RunTokens, TokenSource};
 use crate::usage::{Usage, UsageSource};
 
@@ -36,6 +36,9 @@ use fault::{Faults, Hit};
 
 #[derive(Default)]
 struct State {
+    voice_origin: Option<String>,
+    voice_tokens: Vec<String>,
+    voice_rejected: Vec<String>,
     threads: BTreeMap<String, Value>,
     items: BTreeMap<String, Vec<Value>>,
     runs: BTreeMap<String, Vec<Value>>,
@@ -439,6 +442,26 @@ impl FakeT3 {
         self.st().projects = projects;
     }
 
+    /// Serve voice sessions for `origin`: `tokens[0]` first, and the next
+    /// token each time the current one is reported rejected.
+    pub fn set_voice(&self, origin: &str, tokens: &[&str]) {
+        let mut st = self.st();
+        st.voice_origin = Some(origin.into());
+        st.voice_tokens = tokens.iter().map(|t| t.to_string()).collect();
+    }
+
+    pub fn voice_rejected(&self) -> Vec<String> {
+        self.st().voice_rejected.clone()
+    }
+
+    fn voice_now(&self) -> Result<VoiceSession, T3Error> {
+        let st = self.st();
+        match (&st.voice_origin, st.voice_tokens.first()) {
+            (Some(origin), Some(token)) => Ok(VoiceSession { origin: origin.clone(), token: token.clone() }),
+            _ => Err(T3Error::Unavailable("fake T3 has no voice session".into())),
+        }
+    }
+
     pub fn set_providers(&self, providers: Vec<Value>) {
         self.st().providers = providers;
     }
@@ -700,6 +723,28 @@ impl T3Client for FakeT3 {
 
     fn list_tools(&self) -> BoxFut<'_, Result<Vec<Value>, T3Error>> {
         Box::pin(async move { Ok(self.tools.clone()) })
+    }
+
+    fn redact(&self, text: String) -> String {
+        let st = self.st();
+        st.voice_tokens.iter().chain(&st.voice_rejected).fold(text, |t, s| t.replace(s.as_str(), "[redacted]"))
+    }
+
+    fn voice_session(&self) -> BoxFut<'_, Result<VoiceSession, T3Error>> {
+        Box::pin(async move { self.voice_now() })
+    }
+
+    fn voice_session_rejected<'a>(&'a self, token: &'a str) -> BoxFut<'a, Result<VoiceSession, T3Error>> {
+        Box::pin(async move {
+            {
+                let mut st = self.st();
+                if st.voice_tokens.first().is_some_and(|t| t == token) {
+                    let gone = st.voice_tokens.remove(0);
+                    st.voice_rejected.push(gone);
+                }
+            }
+            self.voice_now()
+        })
     }
 }
 
