@@ -18,6 +18,9 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS token (
   id INTEGER PRIMARY KEY CHECK (id = 1), access_token TEXT NOT NULL, client_id TEXT NOT NULL,
   expires_at TEXT NOT NULL, obtained_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS voice_token (
+  id INTEGER PRIMARY KEY CHECK (id = 1), access_token TEXT NOT NULL, session_id TEXT NOT NULL,
+  expires_at TEXT NOT NULL, obtained_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS nodes (thread TEXT PRIMARY KEY, role TEXT NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS links (
   child TEXT PRIMARY KEY, parent TEXT NOT NULL, closed INTEGER NOT NULL, data TEXT NOT NULL);
@@ -521,6 +524,14 @@ pub struct StoredToken {
     pub obtained_at: String,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredVoiceToken {
+    pub access_token: String,
+    pub session_id: String,
+    pub expires_at: String,
+    pub obtained_at: String,
+}
+
 pub struct Rebind<'a> {
     pub old: &'a str,
     pub new: &'a str,
@@ -873,6 +884,41 @@ impl Store {
 
     pub fn token_clear(&self) -> Result<()> {
         self.with(|c| c.execute("DELETE FROM token", []))?;
+        Ok(())
+    }
+
+    pub fn voice_token_get(&self) -> Result<Option<StoredVoiceToken>> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT access_token, session_id, expires_at, obtained_at FROM voice_token WHERE id = 1",
+                [],
+                |r| {
+                    Ok(StoredVoiceToken {
+                        access_token: r.get(0)?,
+                        session_id: r.get(1)?,
+                        expires_at: r.get(2)?,
+                        obtained_at: r.get(3)?,
+                    })
+                },
+            )
+            .optional()
+        })
+    }
+
+    pub fn voice_token_set(&self, t: &StoredVoiceToken) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO voice_token (id, access_token, session_id, expires_at, obtained_at) VALUES (1, ?1, ?2, ?3, ?4)
+                 ON CONFLICT (id) DO UPDATE SET access_token = excluded.access_token, session_id = excluded.session_id,
+                 expires_at = excluded.expires_at, obtained_at = excluded.obtained_at",
+                params![t.access_token, t.session_id, t.expires_at, t.obtained_at],
+            )
+        })?;
+        Ok(())
+    }
+
+    pub fn voice_token_drop(&self, access_token: &str) -> Result<()> {
+        self.with(|c| c.execute("DELETE FROM voice_token WHERE access_token = ?1", [access_token]))?;
         Ok(())
     }
 
@@ -2292,6 +2338,31 @@ mod tests {
                 st.query_map([], |r| r.get(0))?.collect()
             })
             .unwrap()
+    }
+
+    #[test]
+    fn voice_token_is_kept_apart_from_the_mcp_token() {
+        let store = Store::open_memory().unwrap();
+        let mcp = StoredToken {
+            access_token: "mcp".into(),
+            client_id: "client-1".into(),
+            expires_at: "2026-12-31T00:00:00.000Z".into(),
+            obtained_at: "2026-12-01T00:00:00.000Z".into(),
+        };
+        store.token_set(&mcp).unwrap();
+        assert_eq!(store.voice_token_get().unwrap(), None);
+        let mut voice = StoredVoiceToken {
+            access_token: "voice-1".into(),
+            session_id: "s1".into(),
+            expires_at: "2026-12-31T00:00:00.000Z".into(),
+            obtained_at: "2026-12-01T00:00:00.000Z".into(),
+        };
+        store.voice_token_set(&voice).unwrap();
+        voice.access_token = "voice-2".into();
+        voice.session_id = "s2".into();
+        store.voice_token_set(&voice).unwrap();
+        assert_eq!(store.voice_token_get().unwrap(), Some(voice));
+        assert_eq!(store.token_get().unwrap(), Some(mcp));
     }
 
     #[test]

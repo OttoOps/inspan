@@ -8,13 +8,17 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::clock::{Clock, iso, minutes_since, parse_ts};
+use crate::clock::{Clock, iso, minutes_since, parse_ts, plus_minutes};
 use crate::platform::{exe_name, home, process_exe};
-use crate::store::{Store, StoredToken};
-use crate::t3::{BoxFut, T3Client, T3Error, T3Status, truncate_chars, unwrap_tool_result};
+use crate::store::{Store, StoredToken, StoredVoiceToken};
+use crate::t3::{BoxFut, T3Client, T3Error, T3Status, VoiceSession, truncate_chars, unwrap_tool_result};
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 pub const LABEL: &str = "t3-codemode";
+pub const VOICE_LABEL: &str = "t3-codemode-voice";
+const VOICE_SCOPE: &str = "orchestration:operate";
+const VOICE_TTL: &str = "30d";
+const VOICE_TTL_MINUTES: f64 = 30.0 * 24.0 * 60.0;
 const REDIRECT: &str = "http://127.0.0.1/callback";
 const SCOPES: &[&str] = &["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"];
 const REFRESH_MINUTES: f64 = 3.0 * 24.0 * 60.0;
@@ -128,6 +132,9 @@ pub struct HttpT3 {
     next_id: AtomicU64,
     status: Mutex<T3Status>,
     label: String,
+    voice_acquiring: tokio::sync::Mutex<()>,
+    voice: RwLock<Option<StoredVoiceToken>>,
+    voice_label: String,
 }
 
 fn parse_body(content_type: &str, raw: &str) -> Result<Value, String> {
@@ -149,7 +156,9 @@ impl HttpT3 {
         let http =
             reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).no_proxy().build().expect("http client");
         let token = store.token_get().ok().flatten();
+        let voice = store.voice_token_get().ok().flatten();
         let label = instance_label(store.path());
+        let voice_label = voice_label(store.path());
         HttpT3 {
             http,
             store,
@@ -160,11 +169,18 @@ impl HttpT3 {
             next_id: AtomicU64::new(1),
             status: Mutex::new(T3Status::default()),
             label,
+            voice_acquiring: tokio::sync::Mutex::new(()),
+            voice: RwLock::new(voice),
+            voice_label,
         }
     }
 
     fn token_fresh(&self, t: &StoredToken) -> bool {
-        minutes_since(&*self.clock, Some(&t.expires_at)).is_some_and(|m| -m > REFRESH_MINUTES)
+        self.fresh(&t.expires_at)
+    }
+
+    fn fresh(&self, expires_at: &str) -> bool {
+        minutes_since(&*self.clock, Some(expires_at)).is_some_and(|m| -m > REFRESH_MINUTES)
     }
 
     pub async fn ensure_token(&self, force: bool) -> Result<StoredToken, T3Error> {
@@ -411,6 +427,82 @@ impl HttpT3 {
         }
     }
 
+    pub async fn ensure_voice_token(&self, rejected: Option<&str>) -> Result<StoredVoiceToken, T3Error> {
+        let usable = |t: &StoredVoiceToken| Some(t.access_token.as_str()) != rejected && self.fresh(&t.expires_at);
+        if let Some(t) = self.voice.read().unwrap().clone().filter(usable) {
+            return Ok(t);
+        }
+        let _g = self.voice_acquiring.lock().await;
+        if let Some(t) = self.voice.read().unwrap().clone().filter(usable) {
+            return Ok(t);
+        }
+        if let Some(t) = self.store.voice_token_get().ok().flatten().filter(usable) {
+            *self.voice.write().unwrap() = Some(t.clone());
+            return Ok(t);
+        }
+        if let Some(r) = rejected {
+            let mut held = self.voice.write().unwrap();
+            if held.as_ref().is_some_and(|t| t.access_token == r) {
+                *held = None;
+            }
+            drop(held);
+            let _ = self.store.voice_token_drop(r);
+        }
+        self.acquire_voice().await
+    }
+
+    async fn acquire_voice(&self) -> Result<StoredVoiceToken, T3Error> {
+        let bin = find_t3_binary().ok_or_else(|| T3Error::Unavailable("no t3 binary found; set T3CM_T3_BIN".into()))?;
+        let args = [
+            "auth",
+            "session",
+            "issue",
+            "--scope",
+            VOICE_SCOPE,
+            "--label",
+            self.voice_label.as_str(),
+            "--ttl",
+            VOICE_TTL,
+            "--json",
+        ];
+        let out = run_t3(&bin, &args).await?;
+        let issued = json_from_cli(&out).ok_or_else(|| T3Error::Unavailable("session issue: no JSON output".into()))?;
+        let access = issued["token"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .ok_or_else(|| T3Error::Unavailable("session issue: no token in its output".into()))?;
+        let session_id = issued["sessionId"]
+            .as_str()
+            .ok_or_else(|| T3Error::Unavailable("session issue: no sessionId in its output".into()))?;
+        let now = self.clock.now();
+        let expires_at =
+            issued["expiresAt"].as_str().and_then(parse_ts).unwrap_or_else(|| plus_minutes(now, VOICE_TTL_MINUTES));
+        let token = StoredVoiceToken {
+            access_token: access.to_string(),
+            session_id: session_id.to_string(),
+            expires_at: iso(expires_at),
+            obtained_at: iso(now),
+        };
+        self.store.voice_token_set(&token).map_err(|e| T3Error::Unavailable(format!("store: {e}")))?;
+        *self.voice.write().unwrap() = Some(token.clone());
+        match revoke_sessions(&bin, &self.voice_label, Some(&token.session_id)).await {
+            Ok(ids) if !ids.is_empty() => tracing::info!(revoked = ?ids, "revoked older t3-codemode voice sessions"),
+            Ok(_) => {}
+            Err(e) => tracing::warn!("could not revoke older t3-codemode voice sessions: {e}"),
+        }
+        tracing::info!(expires_at = %token.expires_at, "acquired a T3 voice session");
+        Ok(token)
+    }
+
+    async fn voice_session_for(&self, rejected: Option<&str>) -> Result<VoiceSession, T3Error> {
+        let origin = runtime()?.origin;
+        let token = self
+            .ensure_voice_token(rejected)
+            .await
+            .map_err(|e| T3Error::Unavailable(self.redact(e.message().to_string())))?;
+        Ok(VoiceSession { origin, token: token.access_token })
+    }
+
     pub fn token_expiry(&self) -> Option<String> {
         self.token.read().unwrap().as_ref().map(|t| t.expires_at.clone())
     }
@@ -421,9 +513,16 @@ impl HttpT3 {
 }
 
 pub fn instance_label(store_path: &Path) -> String {
+    format!("{LABEL}@{}", store_hash(store_path))
+}
+
+pub fn voice_label(store_path: &Path) -> String {
+    format!("{VOICE_LABEL}@{}", store_hash(store_path))
+}
+
+fn store_hash(store_path: &Path) -> String {
     let canon = std::fs::canonicalize(store_path).unwrap_or_else(|_| store_path.to_path_buf());
-    let digest = Sha256::digest(canon.to_string_lossy().as_bytes());
-    format!("{LABEL}@{}", hex8(&digest))
+    hex8(&Sha256::digest(canon.to_string_lossy().as_bytes()))
 }
 
 fn hex8(bytes: &[u8]) -> String {
@@ -431,6 +530,10 @@ fn hex8(bytes: &[u8]) -> String {
 }
 
 pub async fn revoke_older_sessions(bin: &PathBuf, label: &str) -> Result<Vec<String>, T3Error> {
+    revoke_sessions(bin, label, None).await
+}
+
+async fn revoke_sessions(bin: &PathBuf, label: &str, keep: Option<&str>) -> Result<Vec<String>, T3Error> {
     let out = run_t3(bin, &["auth", "session", "list", "--json"]).await?;
     let list = json_from_cli(&out).ok_or_else(|| T3Error::Unavailable("session list: no JSON output".into()))?;
     let items = match &list {
@@ -447,7 +550,12 @@ pub async fn revoke_older_sessions(bin: &PathBuf, label: &str) -> Result<Vec<Str
         .filter_map(|s| Some((s["issuedAt"].as_str().unwrap_or("").to_string(), s["sessionId"].as_str()?.to_string())))
         .collect();
     ours.sort_by_key(|(at, _)| parse_ts(at).map(|t| t.as_second()).unwrap_or(0));
-    ours.pop();
+    match keep {
+        Some(k) => ours.retain(|(_, id)| id != k),
+        None => {
+            ours.pop();
+        }
+    }
     let mut revoked = Vec::new();
     for (_, id) in ours {
         if run_t3(bin, &["auth", "session", "revoke", &id]).await.is_ok() {
@@ -499,11 +607,23 @@ impl T3Client for HttpT3 {
     }
 
     fn redact(&self, text: String) -> String {
-        match self.token.read().unwrap().as_ref() {
-            Some(t) if !t.access_token.is_empty() && text.contains(&t.access_token) => {
-                text.replace(&t.access_token, "[redacted]")
-            }
-            _ => text,
-        }
+        let mcp = self.token.read().unwrap().as_ref().map(|t| t.access_token.clone());
+        let voice = self.voice.read().unwrap().as_ref().map(|t| t.access_token.clone());
+        let mut secrets: Vec<String> = [mcp, voice].into_iter().flatten().filter(|s| !s.is_empty()).collect();
+        secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        secrets.into_iter().fold(
+            text,
+            |text, secret| {
+                if text.contains(&secret) { text.replace(&secret, "[redacted]") } else { text }
+            },
+        )
+    }
+
+    fn voice_session(&self) -> BoxFut<'_, Result<VoiceSession, T3Error>> {
+        Box::pin(self.voice_session_for(None))
+    }
+
+    fn voice_session_rejected<'a>(&'a self, token: &'a str) -> BoxFut<'a, Result<VoiceSession, T3Error>> {
+        Box::pin(self.voice_session_for(Some(token)))
     }
 }
