@@ -236,7 +236,7 @@ pub(crate) fn format_triage_context(snap: &TriageSnapshot) -> (String, Vec<Triag
     (lines.join("\n"), snapshot_nodes)
 }
 
-fn extract_json_object(raw: &str) -> Option<Value> {
+pub(crate) fn extract_json_object(raw: &str) -> Option<Value> {
     let trimmed = raw.trim();
     if let Ok(v) = serde_json::from_str::<Value>(trimmed)
         && v.is_object()

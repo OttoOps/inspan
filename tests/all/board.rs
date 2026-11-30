@@ -12839,6 +12839,13 @@ fn launch_shorthand_takes_a_project_name_and_an_issue_number() {
     ] {
         assert_eq!(shorthand(bad), None, "{bad}");
     }
+    use t3_codemode::launch_line::bare_number;
+    for (line, n) in [("issue 380", 380), ("Issue #380", 380), ("issue#7", 7), ("#5", 5), ("42", 42)] {
+        assert_eq!(bare_number(line), Some(n), "{line}");
+    }
+    for bad in ["issues 3", "issue", "#0", "issue 07", "widgets 380", "380 widgets"] {
+        assert_eq!(bare_number(bad), None, "{bad}");
+    }
 }
 
 async fn shorthand_board(trackers: Value) -> Srv {
@@ -12909,8 +12916,7 @@ async fn launch_resolves_project_shorthand_through_launch_ticket() {
     );
 }
 
-#[tokio::test]
-async fn unresolved_launch_lines_get_one_short_error_each() {
+async fn twin_board() -> Srv {
     let s = shorthand_board(json!({})).await;
     s.h.fake.set_projects(vec![
         project("p-widgets", "/src/widgets"),
@@ -12918,38 +12924,172 @@ async fn unresolved_launch_lines_get_one_short_error_each() {
         project("p-twin", "/src/twin"),
     ]);
     s.h.remotes.set("/src/twin", "git@github.com:other/widgets.git");
-    let issues = ["t3-codemode issue 380", "issue 380", "widgets#4", "p-scratch#2", "not a ref at all"];
+    s
+}
+
+async fn launch(s: &Srv, issues: Value) -> Vec<Value> {
     let r = s.post("/api/launch", json!({ "issues": issues }), Some(&s.csrf()), None).await;
     assert_eq!(r.status(), 200);
     let body: Value = r.json().await.unwrap();
-    let got: Vec<(Value, Value, Value)> = body["results"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|x| (x["issue"].clone(), x["resolution"].clone(), x["error"].clone()))
-        .collect();
+    body["results"].as_array().unwrap().clone()
+}
+
+#[tokio::test]
+async fn ambiguous_launch_lines_ask_which_project_and_launch_nothing() {
+    let s = twin_board().await;
+    let got = launch(&s, json!(["issue 380", "widgets#4", "p-scratch#2"])).await;
+    let options = |n: u64| {
+        json!([
+            {"project": "p-widgets", "title": "p-widgets", "issue": format!("acme/widgets#{n}")},
+            {"project": "p-twin", "title": "p-twin", "issue": format!("other/widgets#{n}")},
+        ])
+    };
     assert_eq!(
         got,
         [
-            (json!("t3-codemode issue 380"), json!("unresolved"), json!("no T3 project named \"t3-codemode\"")),
-            (json!("issue 380"), json!("unresolved"), json!("not an issue reference or a project shorthand")),
-            (
-                json!("widgets#4"),
-                json!("unresolved"),
-                json!("\"widgets\" matches several T3 projects: p-twin, p-widgets")
-            ),
-            (
-                json!("p-scratch#2"),
-                json!("unresolved"),
-                json!("T3 project \"p-scratch\" has no git remote to take issue numbers from")
-            ),
-            (json!("not a ref at all"), json!("unresolved"), json!("not an issue reference or a project shorthand")),
-        ],
-        "{body}"
+            json!({"ok": false, "issue": "issue 380", "resolution": "clarify",
+                   "question": "Which project is issue 380 in?", "options": options(380)}),
+            json!({"ok": false, "issue": "widgets#4", "resolution": "clarify",
+                   "question": "\"widgets\" matches several T3 projects. Which one is #4 in?",
+                   "options": [options(4)[1].clone(), options(4)[0].clone()]}),
+            json!({"ok": false, "issue": "p-scratch#2", "resolution": "unresolved",
+                   "error": "T3 project \"p-scratch\" has no git remote to take issue numbers from"}),
+        ]
     );
-    assert!(body["results"].as_array().unwrap().iter().all(|x| x["ok"] == false && x["card"].is_null()), "{body}");
     assert!(s.h.fake.launched().is_empty());
     assert!(cards(&s.h).is_empty());
+}
+
+#[tokio::test]
+async fn a_clarified_launch_line_completes_without_retyping() {
+    let s = twin_board().await;
+    let asked = launch(&s, json!(["issue 380"])).await;
+    let pick = &asked[0]["options"][1];
+    let picked = launch(&s, json!([{ "issue": pick["issue"], "project": pick["project"] }])).await;
+    assert_eq!((&picked[0]["ok"], &picked[0]["label"]), (&json!(true), &json!("widgets#380")), "{picked:?}");
+    let answered = launch(&s, json!([{ "issue": "issue 381", "answer": "p-widgets" }])).await;
+    assert_eq!(
+        (&answered[0]["ok"], &answered[0]["resolution"], &answered[0]["resolved"]),
+        (&json!(true), &json!("shorthand"), &json!("acme/widgets#381")),
+        "{answered:?}"
+    );
+    let placed: Vec<(Value, Value)> =
+        s.h.fake.launched().iter().map(|l| (l["title"].clone(), l["projectId"].clone())).collect();
+    assert_eq!(
+        placed,
+        [
+            (json!("widgets#380: https://github.com/other/widgets/issues/380"), json!("p-twin")),
+            (json!("widgets#381: https://github.com/acme/widgets/issues/381"), json!("p-widgets")),
+        ]
+    );
+}
+
+fn answer_scratch(s: &Srv, thread: &str, text: &str) {
+    s.h.fake.update(thread, json!({"status": "completed"}));
+    s.h.fake.set_items(thread, vec![json!({"type": "assistant_message", "position": 1, "text": text})]);
+}
+
+#[tokio::test]
+async fn a_mixed_launch_batch_resolves_its_free_text_lines_with_the_board_model() {
+    let s = twin_board().await;
+    let lines = ["acme/widgets#1", "the login bug, widgets issue 12", "t3-codemode issue 380"];
+    let got = launch(&s, json!(lines)).await;
+    assert_eq!((&got[0]["ok"], &got[0]["resolution"]), (&json!(true), &json!("ref")), "{got:?}");
+    for (slot, x) in got[1..].iter().enumerate() {
+        assert_eq!(
+            x,
+            &json!({"ok": false, "pending": true, "issue": lines[slot + 1], "resolution": "model",
+                    "resolve": "l1", "slot": slot})
+        );
+    }
+    let launched = s.h.fake.launched();
+    assert_eq!(launched.len(), 2, "{launched:?}");
+    assert_eq!(launched[0]["projectId"], "p-widgets", "the mechanical line launches before the model answers");
+    let scratch = &launched[1];
+    assert_eq!((&scratch["scratch"], &scratch["interactionMode"]), (&json!(true), &json!("plan")));
+    assert_eq!(scratch["runtimeMode"], "approval-required");
+    assert!(scratch.get("message").is_none(), "{scratch}");
+    let brief = s.h.fake.sent()[0]["message"].as_str().unwrap().to_string();
+    for want in
+        ["1. \"the login bug, widgets issue 12\"", "2. \"t3-codemode issue 380\"", "\"other/widgets\"", "STRICT RULE"]
+    {
+        assert!(brief.contains(want), "{want} not in {brief}");
+    }
+    let blocked = s.h.exec_as("launch:2", "async () => wf.launchTicket({ issue: 'acme/widgets#9' })").await;
+    assert!(blocked.is_error && blocked.text.contains("read-only"), "{}", blocked.text);
+    let status: Value = s.get("/api/launch/l1").await;
+    assert_eq!(status["done"], false, "{status}");
+    assert_eq!(s.get("/api/state").await["asks"], json!([]));
+
+    answer_scratch(
+        &s,
+        "launch:2",
+        r#"```json
+{"lines": [
+  {"line": 1, "issues": [{"issue": "acme/widgets#12", "project": "p-widgets"}]},
+  {"line": 2, "question": "Which project holds issue 380?", "options": [
+    {"project": "p-twin", "issue": "other/widgets#380"},
+    {"project": "p-ghost", "issue": "ghost/repo#380"}
+  ]}
+]}
+```"#,
+    );
+    assert!(!s.h.app.wf.check_asks(None).await.unwrap());
+    let launched = s.h.fake.launched();
+    assert_eq!(
+        (&launched[2]["title"], &launched[2]["projectId"]),
+        (&json!("widgets#12: https://github.com/acme/widgets/issues/12"), &json!("p-widgets"))
+    );
+    let status: Value = s.get("/api/launch/l1").await;
+    assert_eq!(status["done"], true, "{status}");
+    let resolved = &status["results"][0];
+    assert_eq!((&resolved["ok"], &resolved["resolution"]), (&json!(true), &json!("model")), "{status}");
+    let one = &resolved["launches"][0];
+    assert_eq!(
+        (&one["ok"], &one["label"], &one["resolved"], &one["issue"]),
+        (&json!(true), &json!("widgets#12"), &json!("acme/widgets#12"), &json!(lines[1])),
+        "{status}"
+    );
+    assert_eq!(
+        status["results"][1],
+        json!({"ok": false, "issue": lines[2], "resolution": "clarify", "question": "Which project holds issue 380?",
+               "options": [{"project": "p-twin", "title": "p-twin", "issue": "other/widgets#380"}]})
+    );
+    assert!(s.h.fake.organized().contains(&json!({"threadId": "launch:2", "action": "archive"})));
+    assert_eq!(s.get("/api/state").await["asks"], json!([]));
+}
+
+#[tokio::test]
+async fn launch_lines_the_board_model_cannot_resolve_fail_one_by_one() {
+    let s = twin_board().await;
+    let got = launch(&s, json!(["something vague", "widgets bug 7", "the big one"])).await;
+    assert!(got.iter().all(|x| x["pending"] == true), "{got:?}");
+    answer_scratch(
+        &s,
+        "launch:1",
+        r#"{"lines": [{"line": 1, "error": "No issue number."}, {"line": 2, "issues": [{"issue": "acme/widgets#7", "project": "p-ghost"}]}]}"#,
+    );
+    s.h.app.wf.check_asks(None).await.unwrap();
+    let status: Value = s.get("/api/launch/l1").await;
+    let errors: Vec<&Value> = status["results"].as_array().unwrap().iter().map(|x| &x["error"]).collect();
+    assert_eq!(
+        errors,
+        [
+            &json!("No issue number."),
+            &json!("the board model named T3 project \"p-ghost\", which T3 did not list"),
+            &json!("the board model gave no answer for this line"),
+        ],
+        "{status}"
+    );
+    assert_eq!(s.h.fake.launched().len(), 1);
+
+    launch(&s, json!(["another vague line"])).await;
+    answer_scratch(&s, "launch:2", "I could not work it out.");
+    s.h.app.wf.check_asks(None).await.unwrap();
+    let status: Value = s.get("/api/launch/l2").await;
+    assert_eq!(status["results"][0]["error"], "the board model did not answer with the JSON it was asked for");
+    let missing = s.http.get(format!("{}/api/launch/l99", s.base)).send().await.unwrap();
+    assert_eq!(missing.status(), 404);
 }
 
 #[tokio::test]
@@ -13028,4 +13168,95 @@ return {{ post, rows, live }};
     let live = r["live"].as_str().unwrap();
     assert!(live.contains("Not launched: some words here: not an issue reference or a project shorthand; acme/widgets#4 not-a-ref: not an issue reference or a project shorthand."), "{r}");
     assert!(!live.contains("is not a supported issue reference"), "{r}");
+}
+
+#[tokio::test]
+async fn the_launch_drawer_resolves_and_clarifies_lines_in_place() {
+    let s = start(H::new()).await;
+    let html = s.http.get(format!("{}/", s.base)).send().await.unwrap().text().await.unwrap();
+    let st: Value = s.get("/api/state").await;
+    let r = run_page_async_with(
+        &html,
+        "",
+        &format!(
+            r##"async () => {{
+const base = {st};
+const tick = async () => {{ for (let i = 0; i < 8; i++) await Promise.resolve(); }};
+const reply = (v) => Promise.resolve({{ ok: true, json: async () => v }});
+const opts = (n) => [{{ project: "p-widgets", title: "widgets", issue: "acme/widgets#" + n }}, {{ project: "p-twin", title: "twin", issue: "other/widgets#" + n }}];
+const ask = (issue, n) => ({{ ok: false, issue, resolution: "clarify", question: "Which project is issue " + n + " in?", options: opts(n) }});
+const posts = [];
+fetchReply = (url, o) => {{
+  const m = (o && o.method) || "GET";
+  if (url === "/api/launch" && m === "POST") {{
+    const body = JSON.parse(o.body);
+    posts.push(body);
+    const item = body.issues[0];
+    if (posts.length === 1) return reply({{ results: [
+      {{ ok: true, issue: "acme/widgets#1", resolution: "ref", label: "widgets#1", link: "https://t3/launch:1" }},
+      {{ ok: false, pending: true, issue: "the login bug", resolution: "model", resolve: "l1", slot: 0 }},
+      ask("issue 380", 380), ask("issue 381", 381), ask("issue 382", 382),
+    ] }});
+    if (item.project) return reply({{ results: [{{ ok: true, issue: item.issue, resolution: "ref", label: "widgets#380", link: "https://t3/launch:3" }}] }});
+    return reply({{ results: [{{ ok: true, issue: item.issue, resolution: "shorthand", resolved: "other/widgets#381", label: "widgets#381", link: "https://t3/launch:4" }}] }});
+  }}
+  if (url === "/api/launch/l1") return reply({{ id: "l1", done: true, results: [
+    {{ ok: true, issue: "the login bug", resolution: "model", launches: [{{ ok: true, issue: "the login bug", resolved: "acme/widgets#12", label: "widgets#12", link: "https://t3/launch:2" }}] }},
+  ] }});
+  return reply({{}});
+}};
+emitState(base);
+const ta = document.getElementById("issues");
+ta.value = "acme/widgets#1\nthe login bug\nissue 380\nissue 381\nissue 382";
+ta.dispatch("input");
+document.getElementById("launch").dispatch("submit");
+await tick();
+const out = document.getElementById("launch-out");
+const rows = () => [...out.children].map((li) => [li.getAttribute("class"), li.textContent]);
+const first = rows();
+const polledEarly = fetches.filter((f) => f.url === "/api/launch/l1").length;
+advance(2000);
+await tick();
+const resolved = rows();
+const asks = out.querySelectorAll("li.clarify");
+asks[0].querySelectorAll('button[data-part="pick"]')[0].click();
+await tick();
+const answer = asks[1].querySelector('input[data-part="answer"]');
+answer.value = "twin";
+asks[1].querySelector("form").dispatch("submit");
+await tick();
+asks[2].querySelector('button[data-part="dismiss"]').click();
+advance(4000);
+await tick();
+return {{ first, polledEarly, resolved, last: rows(), posts: posts.slice(1), polls: fetches.filter((f) => f.url === "/api/launch/l1").length }};
+}}"##
+        ),
+    );
+    let first = r["first"].as_array().unwrap();
+    assert_eq!(first[1], json!(["good", "Launched widgets#1thread"]), "{r}");
+    assert_eq!(first[2], json!(["wait", "Resolving the login bug with the board model..."]), "{r}");
+    assert_eq!(first[3][0], "clarify", "{r}");
+    assert!(first[3][1].as_str().unwrap().starts_with("issue 380: Which project is issue 380 in?widgetstwin"), "{r}");
+    assert_eq!(r["polledEarly"], 0, "{r}");
+    assert_eq!(r["resolved"][2], json!(["good", "Launched widgets#12 from the login bugthread"]), "{r}");
+    assert_eq!(
+        r["posts"],
+        json!([
+            {"issues": [{"issue": "acme/widgets#380", "project": "p-widgets"}]},
+            {"issues": [{"issue": "issue 381", "answer": "twin"}]},
+        ]),
+        "{r}"
+    );
+    assert_eq!(
+        r["last"],
+        json!([
+            ["oh", "Launch results"],
+            ["good", "Launched widgets#1thread"],
+            ["good", "Launched widgets#12 from the login bugthread"],
+            ["good", "Launched widgets#380 from issue 380thread"],
+            ["good", "Launched widgets#381 from issue 381thread"],
+        ]),
+        "{r}"
+    );
+    assert_eq!(r["polls"], 1, "polling stops once no row waits: {r}");
 }

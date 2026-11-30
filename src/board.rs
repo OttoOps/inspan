@@ -869,7 +869,7 @@ fn dispatch_topic(request: &str) -> String {
     truncate_chars(&words.join(" "), DISPATCH_TOPIC)
 }
 
-fn format_ask_projects(projects: Option<&[Value]>) -> String {
+pub(crate) fn format_ask_projects(projects: Option<&[Value]>) -> String {
     let listed: Vec<String> = projects
         .unwrap_or_default()
         .iter()
@@ -3059,6 +3059,14 @@ impl Wf {
     }
 
     pub async fn check_asks(&self, only: Option<i64>) -> Result<bool> {
+        let open = self.check_open_asks(only).await?;
+        if let Err(e) = self.launch_resolved().await {
+            tracing::warn!("launching resolved Launch lines failed: {e:#}");
+        }
+        Ok(open)
+    }
+
+    async fn check_open_asks(&self, only: Option<i64>) -> Result<bool> {
         let _g = self.asks_lock.lock().await;
         let mut still_open = false;
         for (seq, mut data) in self.store.asks_open()? {
@@ -3066,44 +3074,53 @@ impl Wf {
                 continue;
             }
             let is_triage = data["kind"].as_str() == Some(crate::flow_triage::TRIAGE_KIND);
+            let is_launch = data["kind"].as_str() == Some(crate::launch_line::LAUNCH_RESOLVE_KIND);
             let thread = data["thread"].as_str().unwrap_or_default().to_string();
             let age = self.mins(data["at"].as_str()).unwrap_or(0.0);
-            let (th, answer) = match self.last_answer(&thread, if is_triage { 20_000 } else { 6_000 }).await {
-                Ok(x) => x,
-                Err(e) if e.downcast_ref::<crate::t3::T3Error>().is_some_and(|t| t.is_not_found()) => {
-                    data["status"] = json!("gone");
-                    if is_triage {
-                        data["threadStopped"] = json!(true);
-                        data["error"] = json!("triage scratch thread is no longer present");
-                        data["finishedAt"] = json!(self.now());
-                    }
-                    if self.store.ask_update_if_open_unsettled(seq, false, &data)? {
-                        self.changed();
-                    }
-                    continue;
-                }
-                Err(_) => {
-                    if is_triage && age >= self.config().board.ask_timeout_minutes as f64 {
-                        if self.store.ask_is_open_unsettled(seq)? {
-                            let (stopped, archived) = self.stop_triage_thread(&thread, "triage timed out").await;
-                            data["status"] = json!("timed out");
-                            data["threadStopped"] = json!(stopped);
-                            data["archived"] = json!(archived);
-                            data["error"] = json!("triage thread timed out");
-                            data["finishedAt"] = json!(self.now());
-                            if self.store.ask_update_if_open_unsettled(seq, false, &data)? {
-                                self.changed();
-                            }
-                            if !stopped {
-                                still_open = true;
-                            }
+            let (th, answer) =
+                match self.last_answer(&thread, if is_triage || is_launch { 20_000 } else { 6_000 }).await {
+                    Ok(x) => x,
+                    Err(e) if e.downcast_ref::<crate::t3::T3Error>().is_some_and(|t| t.is_not_found()) => {
+                        data["status"] = json!("gone");
+                        if is_launch {
+                            crate::launch_line::fail_launch_lines(
+                                &mut data,
+                                "the board model's thread is gone",
+                                &self.now(),
+                            );
                         }
-                    } else if self.store.ask_is_open_unsettled(seq)? {
-                        still_open = true;
+                        if is_triage {
+                            data["threadStopped"] = json!(true);
+                            data["error"] = json!("triage scratch thread is no longer present");
+                            data["finishedAt"] = json!(self.now());
+                        }
+                        if self.store.ask_update_if_open_unsettled(seq, false, &data)? {
+                            self.changed();
+                        }
+                        continue;
                     }
-                    continue;
-                }
-            };
+                    Err(_) => {
+                        if is_triage && age >= self.config().board.ask_timeout_minutes as f64 {
+                            if self.store.ask_is_open_unsettled(seq)? {
+                                let (stopped, archived) = self.stop_triage_thread(&thread, "triage timed out").await;
+                                data["status"] = json!("timed out");
+                                data["threadStopped"] = json!(stopped);
+                                data["archived"] = json!(archived);
+                                data["error"] = json!("triage thread timed out");
+                                data["finishedAt"] = json!(self.now());
+                                if self.store.ask_update_if_open_unsettled(seq, false, &data)? {
+                                    self.changed();
+                                }
+                                if !stopped {
+                                    still_open = true;
+                                }
+                            }
+                        } else if self.store.ask_is_open_unsettled(seq)? {
+                            still_open = true;
+                        }
+                        continue;
+                    }
+                };
             if !self.store.ask_is_open_unsettled(seq)? {
                 continue;
             }
@@ -3115,6 +3132,10 @@ impl Wf {
                     if is_triage {
                         crate::flow_triage::finalize_triage_answer(&mut data, text, &self.now());
                         data["threadStopped"] = json!(true);
+                    } else if is_launch {
+                        crate::launch_line::finish_launch_answer(&mut data, text, &self.now());
+                        data["status"] = json!("answered");
+                        data["answeredAt"] = json!(self.now());
                     } else {
                         data["status"] = json!("answered");
                         data["answer"] = json!(truncate_chars(text, ANSWER_CAP));
@@ -3177,6 +3198,14 @@ impl Wf {
                     false
                 }
             };
+            if close && is_launch {
+                let why = if data["status"] == "timed out" {
+                    "the board model did not answer in time"
+                } else {
+                    "the board model ended without an answer"
+                };
+                crate::launch_line::fail_launch_lines(&mut data, why, &self.now());
+            }
             if close {
                 if self.store.ask_update_if_open_unsettled(seq, false, &data)? {
                     self.changed();

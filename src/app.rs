@@ -570,6 +570,15 @@ impl App {
         Ok(v)
     }
 
+    pub async fn resolve_launch_lines(
+        self: &Arc<Self>,
+        lines: Vec<(String, Option<String>)>,
+    ) -> anyhow::Result<Vec<Value>> {
+        let (seq, pending) = self.wf.start_launch_resolve(lines).await?;
+        self.spawn_ask_poll(seq);
+        Ok(pending)
+    }
+
     pub async fn start_flow_triage(self: &Arc<Self>) -> anyhow::Result<Value> {
         let v = self.wf.start_flow_triage().await?;
         if let Some(seq) = v["seq"].as_i64() {
@@ -748,7 +757,7 @@ impl App {
         let store_err = |e: anyhow::Error| format!("store: {e}");
         let caller = caller.filter(|c| !c.is_empty());
         if let Some(c) = caller
-            && self.store.triage_thread(c).map_err(store_err)?
+            && self.store.read_only_thread(c).map_err(store_err)?
         {
             return Ok(true);
         }
@@ -779,9 +788,12 @@ impl App {
             "wf.status",
         ];
         if let Some(c) = caller
-            && self.store.triage_thread(c).map_err(store_err)?
+            && self.store.read_only_thread(c).map_err(store_err)?
         {
-            return Err("triage scratch threads are read-only; no t3cm tool or wf operations are allowed".into());
+            return Err(
+                "triage and launch resolver scratch threads are read-only; no t3cm tool or wf operations are allowed"
+                    .into(),
+            );
         }
         if ctx.caller_from_arg && self.store.triage_live().map_err(store_err)? {
             return Err(
