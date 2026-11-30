@@ -325,6 +325,13 @@ in `store.db`, so a run of launches from the same state picks the same
 members, and a restart carries on where it stopped. When two members are
 level, the one with fewer running threads wins, then the one listed first.
 
+The pick history and the weighted credit are kept by pool name. A pool you
+rename leaves both under its old name and starts again with what the new name
+holds, which is nothing unless a pool had that name before, because a saved
+file can't tell a rename from a removed pool plus a new one. The
+[Settings dialog](board.md#settings) renames a pool together with the
+settings that name it.
+
 `cheapest` looks at the members a pick has not skipped, takes those with the
 lowest `cost`, and spreads launches across them by the same weighted round
 robin. It moves to the next cost only when every cheaper member is out. Give a

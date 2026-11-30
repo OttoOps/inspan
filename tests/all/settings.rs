@@ -1798,3 +1798,150 @@ async fn the_flow_section_clears_optional_keys_and_surfaces_validation_errors() 
         assert!(r["note"].as_str().unwrap().contains("t3cm config edit"), "{before}: {r}");
     }
 }
+
+fn opus_pool() -> Value {
+    json!({"driver": "claudeAgent", "model": "claude-opus-5-5", "members": [{"instanceId": "claude-a"}]})
+}
+
+fn workflow_config(b: &Board) -> PathBuf {
+    t3_codemode::slots::Folders::under(&b.h.dir.path().join("home"), None).config
+}
+
+fn write_workflow_models(b: &Board, models: Value) {
+    let path = workflow_config(b);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, json!({"version": 1, "models": models}).to_string()).unwrap();
+}
+
+fn workflow_models(b: &Board) -> Value {
+    serde_json::from_str::<Value>(&std::fs::read_to_string(workflow_config(b)).unwrap()).unwrap()["models"].clone()
+}
+
+#[tokio::test]
+async fn renaming_a_pool_moves_its_ticket_and_ask_references_in_one_save() {
+    let before =
+        json!({"board": {"askPool": "opus", "pool": "opus"}, "pools": {"opus": opus_pool(), "spare": opus_pool()}});
+    let (b, r) = drive(
+        &before,
+        r#"await open();
+  showSection("pools");
+  field("op:pools.opus:rename-open").click();
+  const box = field("op:pools.opus:rename");
+  type(box, " spare ");
+  box.closest("form").dispatch("submit");
+  const taken = $(box.getAttribute("aria-describedby")).textContent;
+  type(box, "  ");
+  box.closest("form").dispatch("submit");
+  const empty = $(box.getAttribute("aria-describedby")).textContent;
+  type(box, " fast ");
+  await saveSettings();
+  const shown = field("op:pools.opus:rename");
+  const held = { puts: puts().length, said: $(shown.getAttribute("aria-describedby")).textContent, value: shown.value };
+  shown.closest("form").dispatch("submit");
+  const draft = copyJson(conf.draft);
+  const order = Object.keys(conf.draft.pools);
+  const heading = conf.panels.get("pools").body.querySelector("h4").textContent;
+  await saveSettings();
+  return { taken, empty, held, draft, order, heading, puts: puts() };"#,
+    )
+    .await;
+    assert_eq!(r["taken"], "A pool with that name exists.", "{r}");
+    assert_eq!(r["empty"], "Give the pool a name.", "{r}");
+    assert_eq!(r["held"]["puts"], 0, "an unfinished rename holds save: {r}");
+    assert!(r["held"]["said"].as_str().unwrap().contains("Rename the pool"), "{r}");
+    assert_eq!(r["held"]["value"], " fast ", "the typed name survives the repaint: {r}");
+    assert_eq!(r["order"], json!(["fast", "spare"]), "the pool keeps its place: {r}");
+    assert_eq!(r["heading"], "fast", "{r}");
+    let want =
+        json!({"board": {"askPool": "fast", "pool": "fast"}, "pools": {"fast": opus_pool(), "spare": opus_pool()}});
+    assert_eq!(r["draft"], want, "{r}");
+    let puts = r["puts"].as_array().unwrap();
+    assert_eq!(puts.len(), 1, "{r}");
+    assert_eq!(puts[0]["file"], want, "{r}");
+    assert_eq!(puts[0]["renames"], json!({"opus": "fast"}), "{r}");
+
+    b.h.fake.set_providers(vec![provider("claude-a", "claudeAgent", &["claude-opus-5-5"])]);
+    write_workflow_models(&b, json!({"ticket": {"pool": "opus"}, "worker": {"pool": "spare"}}));
+    let (status, body) = b.put(&puts[0]).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["warnings"], json!([]), "{body}");
+    assert_eq!(Document::read(&b.file()).unwrap().value().unwrap(), want);
+    assert_eq!(workflow_models(&b), json!({"ticket": {"pool": "fast"}, "worker": {"pool": "spare"}}));
+    let running = b.h.app.wf.config();
+    assert_eq!(running.board.ask_pool.as_deref(), Some("fast"));
+    assert_eq!(running.board.pool.as_deref(), Some("fast"));
+    assert!(running.pools.contains_key("fast") && !running.pools.contains_key("opus"));
+}
+
+#[tokio::test]
+async fn discarding_a_rename_brings_back_the_old_name_and_references() {
+    let before = json!({"board": {"askPool": "opus"}, "pools": {"opus": opus_pool()}});
+    let (_, r) = drive(
+        &before,
+        r#"await open();
+  showSection("pools");
+  field("op:pools.opus:rename-open").click();
+  const note = () => field("op:pools.opus:rename").closest("form").querySelectorAll("p.meta")[1];
+  const before = note().hidden;
+  modelsState.data = { repoOverrides: [{ mode: "pool", pool: "opus", title: "widgets" }, { mode: "pool", pool: "x", title: "other" }] };
+  settingsModelsChanged();
+  const late = note().textContent;
+  type(field("op:pools.opus:rename"), "fast");
+  field("op:pools.opus:rename").closest("form").dispatch("submit");
+  field("op:pools.fast:rename-open").click();
+  type(field("op:pools.fast:rename"), "faster");
+  field("op:pools.fast:rename").closest("form").dispatch("submit");
+  const chained = [...conf.renames];
+  confRepaintPools(() => confSet(["pools", "spare"], copyJson(conf.draft.pools.faster)));
+  field("op:pools.spare:rename-open").click();
+  type(field("op:pools.spare:rename"), "tmp");
+  field("op:pools.spare:rename").closest("form").dispatch("submit");
+  field("op:pools.faster:rename-open").click();
+  type(field("op:pools.faster:rename"), "spare");
+  field("op:pools.faster:rename").closest("form").dispatch("submit");
+  field("op:pools.tmp:rename-open").click();
+  type(field("op:pools.tmp:rename"), "faster");
+  field("op:pools.tmp:rename").closest("form").dispatch("submit");
+  const swapped = confRenameSent(conf.draft);
+  const renamed = copyJson(conf.draft);
+  discardSettings();
+  return { before, late, chained, swapped, renamed, draft: conf.draft, renames: conf.renames.size, dirty: confDirty(),
+    heading: conf.panels.get("pools").body.querySelector("h4").textContent };"#,
+    )
+    .await;
+    assert_eq!(r["before"], true, "{r}");
+    assert!(r["late"].as_str().unwrap().ends_with(": widgets."), "a late model snapshot names the repo: {r}");
+    assert_eq!(r["chained"], json!([["faster", "opus"]]), "two renames send one: {r}");
+    assert_eq!(r["swapped"], json!({"opus": "spare"}), "a new pool is not a rename: {r}");
+    assert_eq!(r["renamed"]["board"]["askPool"], "spare", "the ask pool follows every rename: {r}");
+    assert_eq!(r["draft"], before, "{r}");
+    assert_eq!((&r["renames"], &r["dirty"], &r["heading"]), (&json!(0), &json!(false), &json!("opus")), "{r}");
+}
+
+#[tokio::test]
+async fn a_rename_the_file_does_not_hold_is_refused() {
+    let b = Board::start(H::new()).await;
+    b.h.fake.set_providers(vec![provider("claude-a", "claudeAgent", &["claude-opus-5-5"])]);
+    write_workflow_models(&b, json!({"ticket": {"pool": "opus"}}));
+    let file = json!({"pools": {"opus": opus_pool(), "fast": opus_pool()}});
+    let revision = b.settings().await["revision"].clone();
+    let (status, body) = b.put(&json!({"revision": revision, "file": file, "renames": {"opus": "fast"}})).await;
+    assert_eq!((status, &body["errors"][0]["field"]), (422, &json!("pools.fast")), "no file yet: {body}");
+    assert_eq!(b.text(), None, "nothing is written");
+
+    let saved = json!({"pools": {"opus": opus_pool(), "fast": opus_pool()}}).to_string();
+    b.write(&saved);
+    let revision = b.settings().await["revision"].clone();
+    for (renames, field) in [(json!({"opus": "fast"}), "pools.fast"), (json!({"gone": "slow"}), "pools.slow")] {
+        let (status, body) = b.put(&json!({"revision": revision, "file": file, "renames": renames})).await;
+        assert_eq!(status, 422, "{body}");
+        assert_eq!(body["errors"][0]["field"], field, "{body}");
+        assert_eq!(b.text().unwrap(), saved, "nothing is written");
+    }
+    assert_eq!(workflow_models(&b), json!({"ticket": {"pool": "opus"}}));
+
+    let swap = json!({"revision": revision, "file": file, "renames": {"opus": "fast", "fast": "opus"}});
+    let (status, body) = b.put(&swap).await;
+    assert_eq!(status, 200, "two pools can trade names: {body}");
+    assert_eq!(workflow_models(&b), json!({"ticket": {"pool": "fast"}}));
+}
