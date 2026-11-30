@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0](https://github.com/OttoOps/t3-codemode/compare/v0.20.0...v0.21.0) - 2026-11-30
+
+### Added
+
+- *(flow)* add initiative rollups and bottlenecks
+- *(board)* edit instance reserves in Settings
+- *(pools)* inherit instance default reserves
+- rename pools in Settings > Pools
+- *(board)* add stall, capacity, blocked fields
+
+### Other
+
+- skip CodeRabbit on release-bot PRs
+- add macos-26 to the CI matrix
+
 ## [0.20.0](https://github.com/OttoOps/t3-codemode/compare/v0.19.0...v0.20.0) - 2026-11-30
 
 ### Added
