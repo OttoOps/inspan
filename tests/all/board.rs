@@ -2759,7 +2759,7 @@ const rt = [
 ];
 emitState({{ ...base, cards: [], tree: rt }});
 setFilter({{ q: "indexing" }});
-const keys = [...document.getElementById("prs").children].filter((e) => !e.classList.contains("gone")).map((e) => e.dataset.key);
+const keys = [...document.getElementById("prs").children].filter((e) => e.dataset.key && !e.classList.contains("gone") && !e.hidden).map((e) => e.dataset.key);
 setFilter({{}});
 selectView("activity");
 selectTab("done");
@@ -3106,7 +3106,7 @@ await flush();
 const full = {{ body: dp("latest-b").textContent, loads: fetches.filter((f) => f.url === "/api/msg/m9").length, meta: dp("latest-m").textContent }};
 dp("needs-l").firstChild.querySelector('[data-part="go"]').dispatch("click");
 const jumped = document.activeElement === card(cid);
-click(document.getElementById("nis").firstChild.querySelector('[data-part="title"]'));
+click(q("#nis .nrow").querySelector('[data-part="title"]'));
 const issue = {{ ...view(), note: dp("note-b").textContent, meta: dp("note-m").textContent, launch: shown("launch"), flip: shown("nisflip"),
   t3: dp("t3").textContent, workers: dp("workers").hidden }};
 dp("launch").dispatch("click");
@@ -3458,7 +3458,7 @@ return {{ text: needs.textContent, hidden: needs.hidden, toCard, back: document.
 "##
         ),
     );
-    assert_eq!(r["text"], "Needs you · a1", "{r}");
+    assert_eq!(r["text"], "Merge gate · a1", "a merge gate reads the same on the row as on its card: {r}");
     assert_eq!(r["hidden"], false, "{r}");
     assert_eq!(r["toCard"], "a1", "{r}");
     assert_eq!(r["back"], TICKET, "{r}");
@@ -5592,7 +5592,7 @@ return {{
         json!([
             ["run:run-1", "Sync engine v2", "true"],
             ["epic:acme/g#20", "Offline mode", "false"],
-            ["epic:PROJ-1", "PROJ-1", "false"],
+            ["epic:proj-1", "PROJ-1", "false"],
             ["ad_hoc", "Standalone", "true"]
         ]),
         "blocked work first, then the stalled epic, with a Jira epic grouped from its parent key: {r}"
@@ -5617,7 +5617,7 @@ return {{
         json!(["of w#110 → #100", "tk is-nested", null]),
         "only a blocked row shows what it holds: {r}"
     );
-    assert_eq!(r["jira"], json!(["of PROJ-1", "epic:PROJ-1"]), "{r}");
+    assert_eq!(r["jira"], json!(["of PROJ-1", "epic:proj-1"]), "{r}");
     assert_eq!(
         r["tally"], "3 tickets · 1 blocked · 1 running · 2/12 done",
         "the watcher counts as a ticket but not in the tally: {r}"
@@ -5625,6 +5625,131 @@ return {{
     assert_eq!(r["sub1"], "run-1 · epic w#100", "{r}");
     assert_eq!(r["stall"], " · Stalled 6h", "{r}");
     assert_eq!(r["receded"], true, "{r}");
+}
+
+#[tokio::test]
+async fn prs_group_by_the_ticket_initiatives_with_repo_qualified_parents_and_a_merged_footer() {
+    let (html, st) = two_gate_page().await;
+    for needle in [
+        r#"<div class="seg" role="group" aria-label="Which pull requests" id="pr-filter">"#,
+        r#"data-prf="active" aria-pressed="true">Active<span class="n num" data-part="prn"></span>"#,
+        r#"<div class="mfoot" id="p-merged" hidden>"#,
+    ] {
+        assert!(html.contains(needle), "missing {needle}");
+    }
+    assert!(!html.contains(r#":root[data-layout="workspace"] #p-merged"#), "Workspace keeps Recently merged");
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{ROWS}
+const pr = (n, repo, extra) => ({{ number: n, url: "https://github.com/" + repo + "/pull/" + n, state: "open", ...extra }});
+const merge = {{ ...base.cards[0], id: "a8", kind: "gate", ticket: "t-acme/l#40", label: "acme/l#40", text: '**ACTION NEEDED:** reply "merge" to merge #44, here: https://github.com/acme/l/pull/44' }};
+const blocker = {{ ...base.cards[1], id: "a7", kind: "blocker", ticket: "t-acme/w#103", label: "acme/w#103", text: "decide the cursor rule" }};
+const tree = [
+  T("acme/g#21", {{ repo: "acme/g", issue: "acme/g#21", parentIssue: "acme/g#20", workers: [W("#21 PR", "idle", {{ pr: pr(31, "acme/g", {{ verdict: "draft" }}) }})] }}),
+  T("acme/l#40", {{ repo: "acme/l", issue: "acme/l#40", progress: {{ step: 2, of: 3, merged: 1 }}, workers: [
+    W("#40 PR 1/3", "done", {{ step: {{ n: 1, of: 3 }}, pr: pr(41, "acme/l", {{ state: "merged", verdict: "merged" }}) }}),
+    W("#40 PR 2/3", "idle", {{ step: {{ n: 2, of: 3 }}, pr: pr(44, "acme/l", {{ verdict: "ready" }}) }}),
+  ] }}),
+  T("acme/w#101", {{ repo: "acme/w", issue: "acme/w#101", parentIssue: "Acme/W#100", workers: [W("#101 PR", "running", {{ pr: pr(201, "acme/w", {{ verdict: "review" }}) }})] }}),
+  T("acme/w#103", {{ repo: "acme/w", issue: "acme/w#103", parentIssue: "acme/w#100", workers: [W("#103 PR", "idle", {{ pr: pr(203, "acme/w", {{ verdict: "failing" }}) }})] }}),
+  T("acme/w#100", {{ repo: "acme/w", issue: "Acme/W#100", isEpicWatcher: true, gate: "epic_run" }}),
+];
+emitState({{ ...base, cards: [blocker, merge], tree }});
+const prs = () => [...document.getElementById("prs").children];
+const heads = () => prs().filter((e) => e.classList.contains("tgroup")).map((g) => [g.dataset.group, g.firstChild.getAttribute("aria-expanded"),
+  g.querySelector('[data-part="gkeys"]').textContent, g.querySelector('[data-part="gtally"]').textContent]);
+const rws = () => prs().filter((e) => e.dataset.key).map((e) => [e.querySelector('[data-part="pb"]').textContent, e.dataset.init, e.hidden ? "hidden" : "shown",
+  e.querySelector('[data-part="pp"]').textContent, e.querySelector('[data-part="pv"]').textContent]);
+const foot = () => [q("#p-merged").hidden, q("#merged-hd").getAttribute("aria-expanded"), q("#merged-keys").textContent, q("#n-merged").textContent, q("#merged").hidden];
+const landing = {{ heads: heads(), rows: rws(), foot: foot(), tix: [row("acme/l#40").dataset.init, row("acme/w#101").dataset.init],
+  jump: row("acme/l#40").querySelector('[data-part="needs"]').textContent }};
+prs().find((e) => e.dataset.group === "epic:acme/g#20").firstChild.dispatch("click");
+q("#merged-hd").dispatch("click");
+const opened = {{ heads: heads(), draft: rws().find((x) => x[0] === "PR #31")[2], foot: foot(), merged: [...q("#merged").children].map((e) => e.querySelector('[data-part="pp"]').textContent) }};
+setPrFilter("merged");
+const merged = {{ heads: heads(), rows: rws().map((x) => x[0]) }};
+setPrFilter("all");
+const all = {{ heads: heads().map((x) => [x[0], x[1]]), rows: rws().map((x) => x[0]), foot: foot()[0] }};
+setPrFilter("active");
+const tixHeads = () => [...document.getElementById("open").children].filter((e) => e.classList.contains("tgroup")).map((g) => g.dataset.group);
+const ask = {{ ...base.cards[1], id: "a9", kind: "gate", ticket: "t-acme/a#3", label: "acme/a#3", text: "pick a name" }};
+const block = {{ ...blocker, ticket: "t-acme/b#1", label: "acme/b#1" }};
+emitState({{ ...base, cards: [block, ask], tree: [
+  T("acme/b#1", {{ repo: "acme/b", issue: "acme/b#1", parentIssue: "acme/b#9" }}),
+  T("acme/b#2", {{ repo: "acme/b", issue: "acme/b#2", parentIssue: "acme/b#9", title: "acme/b#2: keep cache", workers: [W("#2 PR", "running", {{ pr: pr(2, "acme/b", {{ verdict: "review" }}) }})] }}),
+  T("acme/a#3", {{ repo: "acme/a", issue: "acme/a#3", parentIssue: "acme/a#8", title: "acme/a#3: keep names", workers: [W("#3 PR", "idle", {{ pr: pr(3, "acme/a", {{ verdict: "ready" }}) }})] }}),
+  T("acme/c#4", {{ repo: "acme/c", issue: "acme/c#4", workers: [W("#4 PR", "running")] }}),
+] }});
+const wip = heads().find((x) => x[0] === "repo:acme/c");
+const flip = () => prs().find((e) => e.dataset.group === "epic:acme/b#9").firstChild.dispatch("click");
+flip();
+flip();
+const folded = heads().find((x) => x[0] === "epic:acme/b#9")[1];
+setFilter({{ q: "keep" }});
+const filtered = {{ tix: tixHeads(), prs: heads().map((x) => [x[0], x[1]]), hidden: rws().filter((x) => x[2] === "hidden").length }};
+flip();
+const foldedInSearch = heads().find((x) => x[0] === "epic:acme/b#9")[1];
+setFilter({{ q: "cache" }});
+const newSearch = heads().find((x) => x[0] === "epic:acme/b#9")[1];
+setFilter({{}});
+const unfiltered = heads().find((x) => x[0] === "epic:acme/b#9")[1];
+return {{ landing, opened, merged, all, wip, folded, filtered, unfiltered, search: [foldedInSearch, newSearch] }};
+"##
+        ),
+    );
+    assert_eq!(
+        r["landing"]["heads"],
+        json!([
+            ["epic:acme/w#100", "true", "", "2 PRs · 1 failing · 1 in review"],
+            ["repo:acme/l", "true", "", "1 PR · merge gate"],
+            ["epic:acme/g#20", "false", "PR #31 (g#21)", "1 PR · draft"]
+        ]),
+        "PR groups follow the ticket initiative order, and a quiet draft folds with its key: {r}"
+    );
+    assert_eq!(
+        r["landing"]["rows"],
+        json!([
+            ["PR #203", "epic:acme/w#100", "shown", "w#103", "Failing"],
+            ["PR #201", "epic:acme/w#100", "shown", "w#101", "In review"],
+            ["PR #44", "repo:acme/l", "shown", "l#40 · Step 2/3", "Merge gate"],
+            ["PR #31", "epic:acme/g#20", "hidden", "g#21", "Draft"]
+        ]),
+        "an epic key in another case still lands in one group: {r}"
+    );
+    assert_eq!(r["landing"]["tix"], json!(["repo:acme/l", "epic:acme/w#100"]), "{r}");
+    assert_eq!(r["landing"]["jump"], "Merge gate · a8", "{r}");
+    assert_eq!(r["landing"]["foot"], json!([false, "false", "PR #41 (l#40)", "1", true]), "{r}");
+    assert_eq!(r["opened"]["draft"], "shown", "{r}");
+    assert_eq!(r["opened"]["heads"][2][1], "true", "{r}");
+    assert_eq!(r["opened"]["foot"], json!([false, "true", "", "1", false]), "{r}");
+    assert_eq!(r["opened"]["merged"], json!(["l#40 · Step 1/3"]), "{r}");
+    assert_eq!(r["merged"]["heads"], json!([["repo:acme/l", "true", "", "1 PR · merged"]]), "{r}");
+    assert_eq!(r["merged"]["rows"], json!(["PR #41"]), "{r}");
+    assert_eq!(
+        r["all"]["heads"],
+        json!([["epic:acme/w#100", "true"], ["repo:acme/l", "true"], ["epic:acme/g#20", "true"]]),
+        "{r}"
+    );
+    assert_eq!(r["all"]["rows"], json!(["PR #203", "PR #201", "PR #44", "PR #41", "PR #31"]), "{r}");
+    assert_eq!(r["all"]["foot"], true, "the merged footer only joins the Active list: {r}");
+    assert_eq!(r["wip"][1], "true", "a worker still building keeps its group open: {r}");
+    assert_eq!(
+        r["filtered"],
+        json!({"tix": ["epic:acme/a#8", "epic:acme/b#9"], "prs": [["epic:acme/a#8", "true"], ["epic:acme/b#9", "true"]], "hidden": 0}),
+        "under a filter the PR groups keep the ticket order and every match shows, even in a group folded by hand: {r}"
+    );
+    assert_eq!(
+        (&r["folded"], &r["unfiltered"]),
+        (&json!("false"), &json!("false")),
+        "clearing the filter keeps the hand fold: {r}"
+    );
+    assert_eq!(
+        r["search"],
+        json!(["false", "true"]),
+        "a fold made in one search does not hide the next search's matches: {r}"
+    );
 }
 
 #[tokio::test]
@@ -5677,7 +5802,7 @@ const p = (id, part) => card(id).querySelector('[data-part="' + part + '"]');
 const out = {
   order: ids(),
   ask: [p("a1", "ask").textContent, p("a2", "ask").textContent],
-  word: [p("a1", "kw").hidden, p("a2", "kw").textContent],
+  word: [p("a1", "kw").textContent, p("a2", "kw").textContent],
   detail: p("a1", "detail").textContent,
   review: p("a1", "rev").textContent,
   open: p("a2", "rev").textContent,
@@ -5705,7 +5830,7 @@ return out;
     );
     assert_eq!(r["order"], json!(["a2", "a1"]), "{r}");
     assert_eq!(r["ask"], json!(["Merge #64", "Worker cannot reach the registry; fix the token"]), "{r}");
-    assert_eq!(r["word"], json!([true, "Blocked"]), "{r}");
+    assert_eq!(r["word"], json!(["Merge gate", "Blocked"]), "a merge gate card names its kind: {r}");
     assert_eq!(r["detail"], "Verified: approved at 905fcaa.", "{r}");
     assert_eq!((&r["review"], &r["open"]), (&json!("Review #64"), &json!("Open link")), "{r}");
     assert_eq!(r["cls"], "card k-fail", "{r}");
@@ -5884,7 +6009,7 @@ async fn new_issue_page() -> (String, Value) {
 
 const NEW_HELPERS: &str = r##"
 const row = (id) => q('#nis [data-key="' + id + '"]');
-const rows = () => [...document.getElementById("nis").children].map((r) => r.dataset.key);
+const rows = () => [...document.getElementById("nis").children].filter((r) => r.dataset.key).map((r) => r.dataset.key);
 const btn = (id, p) => row(id).querySelector('[data-part="' + p + '"]');
 const posts = () => fetches.filter((f) => f.method === "POST").map((f) => f.url);
 const sec = () => document.getElementById("p-new");
@@ -5894,6 +6019,39 @@ const answer = (body) => async () => ({ ok: true, json: async () => body });
 
 fn new_scenario(html: &str, st: &Value, body: &str) -> Value {
     run_page_async(html, &format!("async () => {{\n{PAGE_HELPERS}\n{NEW_HELPERS}\nconst base = {st};\n{body}\n}}"))
+}
+
+#[tokio::test]
+async fn new_issues_group_by_repository_filing_thread_or_newest_without_dropping_rows() {
+    let (html, st) = new_issue_page().await;
+    assert!(html.contains(r#"<div class="seg" role="group" aria-label="Group new issues by" id="new-by">"#));
+    let r = new_scenario(
+        &html,
+        &st,
+        r##"
+const mk = (id, repo, n, thread, at) => ({ ...base.newIssues[0], id, repo, number: n, label: repo.split("/")[1] + "#" + n, thread,
+  threadTitle: "Thread " + thread, at, url: "https://github.com/" + repo + "/issues/" + n });
+const list = [mk("x1", "acme/a", 1, "t1", "2026-11-17T10:00:00Z"), mk("x2", "acme/b", 2, "t2", "2026-11-17T11:00:00Z"),
+  mk("x3", "acme/a", 3, "t2", "2026-11-17T12:00:00Z"), mk("x4", "acme/c", 4, "t1", "2026-11-17T09:00:00Z")];
+emitState({ ...base, newIssues: list });
+const view = () => [...document.getElementById("nis").children].map((e) => e.dataset.key || "[" + e.textContent + "]");
+const repo = view();
+setNewBy("thread");
+const thread = view();
+setNewBy("newest");
+const newest = view();
+setNewBy("repo");
+return { repo, thread, newest, back: view() };
+"##,
+    );
+    assert_eq!(
+        r["repo"],
+        json!(["[acme/a2]", "x3", "x1", "[acme/b1]", "x2", "[acme/c1]", "x4"]),
+        "the busiest repository leads and each group lists its newest first: {r}"
+    );
+    assert_eq!(r["thread"], json!(["[Thread t22]", "x3", "x2", "[Thread t12]", "x1", "x4"]), "{r}");
+    assert_eq!(r["newest"], json!(["x3", "x2", "x1", "x4"]), "{r}");
+    assert_eq!(r["back"], r["repo"], "{r}");
 }
 
 #[tokio::test]

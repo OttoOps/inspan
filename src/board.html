@@ -576,6 +576,8 @@ a:hover > .spill, a:focus-visible > .spill { border-color: currentColor; }
 #p-new .ph .btn { height: 28px; font-size: 13px; }
 #p-new .ph .btn .n, #dismissed-open .n { color: var(--fg-2); font-weight: 500; margin-left: 4px; }
 #p-new[data-view="dismissed"] .ph h2 { color: var(--fg-2); }
+#p-new .newslot { margin-left: 0; }
+#p-new .newslot:has(.off) { display: none; }
 #p-new .body > .empty, #nis-none { position: static; }
 #p-flow .ph .btn { height: 28px; font-size: 13px; }
 #p-flow .ph .meta { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -823,6 +825,15 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .pchip[hidden] { display: none; }
 .holds { flex: none; padding: 0 6px; border: 1px solid var(--red-bd); border-radius: 3px; background: var(--red-bg); color: var(--red-text); font: 700 11px/18px var(--mono); white-space: nowrap; }
 .holds[hidden] { display: none; }
+.seg .btn .n { margin-left: 5px; color: var(--fg-2); font-weight: 500; }
+.seg .btn .n:empty { display: none; }
+.mfoot { flex: none; display: flex; flex-direction: column; min-height: 0; max-height: 45%; border-top: 1px solid var(--border); background: var(--surface-2); }
+.mfoot[hidden], .mfoot > [hidden] { display: none; }
+.mfoot > .grp-hd { padding: 6px 16px; font-size: 13px; line-height: 18px; }
+.mfoot > .rows { border-top: 1px solid var(--border); background: var(--surface); }
+.ngroup { display: flex; align-items: baseline; gap: 8px; padding: 4px 16px; border-bottom: 1px solid var(--border); background: var(--surface-2); font-size: 12px; line-height: 16px; }
+.ngroup .grp-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ngroup .num { color: var(--fg-2); font-weight: 500; }
 .tix-ctl { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .tix-ctl .seg { margin-left: 0; }
 #p-tix .newslot { margin-left: 0; }
@@ -1095,17 +1106,15 @@ kbd { font-family: var(--mono); font-size: 12px; }
   #p-dec { flex: 0 1 auto; max-height: 40%; min-height: 0; }
   #view-dispatch > .dgrid, #view-activity > .agrid, #p-new { flex: 1 1 0; min-height: 0; }
   .dgrid, .agrid { grid-template-rows: minmax(0, 1fr); align-items: stretch; }
-  #p-tix, #p-prs, #p-merged, #p-act, #p-arch { min-height: 0; }
+  #p-tix, #p-prs, #p-act, #p-arch { min-height: 0; }
   .rstack { display: flex; flex-direction: column; min-height: 0; }
   #p-prs { flex: 1 1 0; }
-  #p-merged { flex: 0 1 auto; max-height: 45%; }
 }
 @media (min-width: 641px) and (max-width: 1120px) and (min-height: 700px) {
   #p-dec { max-height: 30%; }
   .dgrid { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
   .agrid { grid-template-rows: minmax(0, 2fr) minmax(0, 3fr); }
   .rstack { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-  #p-merged { max-height: none; }
 }
 
 @media (max-width: 1180px) {
@@ -1596,10 +1605,10 @@ kbd { font-family: var(--mono); font-size: 12px; }
 :root[data-layout="workspace"] .ph { min-height: 0; padding: 12px 18px; border-bottom: 1px solid var(--border); }
 :root[data-layout="workspace"] .ph h2 { font-size: 18px; line-height: 26px; font-weight: 700; }
 :root[data-layout="workspace"] .ph h2 .n { font: 400 13px/18px var(--sans); }
-:root[data-layout="workspace"] #p-merged { display: none; }
 :root[data-layout="workspace"] .tgroup { background: var(--surface); }
 :root[data-layout="workspace"] .tgroup[data-kind="ad_hoc"] { background: var(--surface-receded); }
 :root[data-layout="workspace"] .grp-hd, :root[data-layout="workspace"] .tquiet button { padding: 6px 18px; font-size: 13px; line-height: 18px; }
+:root[data-layout="workspace"] .ngroup { padding: 6px 18px; background: var(--surface); font-size: 13px; line-height: 18px; }
 :root[data-layout="workspace"] .tsub { padding-left: 44px; }
 :root[data-layout="workspace"] .tk.is-child > .tr { padding-left: 36px; }
 :root[data-layout="workspace"] .tk.is-nested > .tr { padding-left: 52px; }
@@ -1881,19 +1890,23 @@ kbd { font-family: var(--mono); font-size: 12px; }
           <div class="ph">
             <h2 id="h-prs">PRs in progress<span class="n num" id="n-prs"></span></h2>
             <div class="seg" role="group" aria-label="Which pull requests" id="pr-filter">
-              <button class="btn" type="button" data-prf="active" aria-pressed="true">Active</button>
-              <button class="btn" type="button" data-prf="merged" aria-pressed="false">Merged</button>
-              <button class="btn" type="button" data-prf="all" aria-pressed="false">All</button>
+              <button class="btn" type="button" data-prf="active" aria-pressed="true">Active<span class="n num" data-part="prn"></span></button>
+              <button class="btn" type="button" data-prf="merged" aria-pressed="false">Merged<span class="n num" data-part="prn"></span></button>
+              <button class="btn" type="button" data-prf="all" aria-pressed="false">All<span class="n num" data-part="prn"></span></button>
             </div>
           </div>
           <div class="body">
             <div class="scroll rows" id="prs" role="list" aria-label="Pull requests"></div>
             <p class="empty" id="prs-empty" hidden></p>
+            <div class="mfoot" id="p-merged" hidden>
+              <button class="grp-hd" type="button" id="merged-hd" aria-expanded="false" aria-controls="merged">
+                <span class="chev" aria-hidden="true">▸</span>
+                <span class="grp-l"><span class="grp-t" id="h-merged">Recently merged</span><span class="grp-keys" id="merged-keys"></span></span>
+                <span class="grp-r num" id="n-merged"></span>
+              </button>
+              <div class="scroll rows" id="merged" role="list" aria-label="Recently merged pull requests" hidden></div>
+            </div>
           </div>
-        </section>
-        <section class="pane" id="p-merged" aria-labelledby="h-merged" hidden>
-          <div class="ph"><h2 id="h-merged">Recently merged<span class="n num" id="n-merged"></span></h2></div>
-          <div class="body"><div class="scroll rows" id="merged" role="list" aria-label="Recently merged pull requests"></div></div>
         </section>
       </div>
     </div>
@@ -1902,6 +1915,11 @@ kbd { font-family: var(--mono); font-size: 12px; }
     <section class="pane nis" id="p-new" aria-labelledby="h-new" data-view="open" data-empty="">
       <div class="ph">
         <h2 id="h-new"><span id="h-new-t">New issues</span><span class="pill num" id="n-new"></span></h2>
+        <div class="seg" role="group" aria-label="Group new issues by" id="new-by">
+          <button class="btn" type="button" data-nby="repo" aria-pressed="true">Repository</button>
+          <button class="btn" type="button" data-nby="thread" aria-pressed="false">Filing thread</button>
+          <button class="btn" type="button" data-nby="newest" aria-pressed="false">Newest</button>
+        </div>
         <button class="btn quiet" type="button" id="new-view" aria-pressed="false" hidden><span id="new-view-t">Show dismissed</span><span class="n num" id="n-dismissed"></span></button>
         <span class="newslot"><button class="newbtn off" type="button" id="new-nis" tabindex="-1" aria-hidden="true"></button></span>
       </div>
@@ -2761,6 +2779,7 @@ function announce(text, urgent) {
 const KIND_RANK = { blocker: 0, error: 0, escalate: 0, gate: 1, report: 2 };
 const FAIL_KINDS = new Set(["blocker", "error", "escalate"]);
 const KIND_WORD = { blocker: "Blocked", error: "Error", escalate: "Escalated", report: "Report" };
+const MERGE_GATE = "Merge gate";
 const WORDS = { need: "needs you", fail: "failed", run: "running", wait: "waiting", idle: "idle", pause: "paused", done: "done" };
 const GROUPS = { need: "Needs you", fail: "Failed", run: "Running", wait: "Waiting", idle: "Idle", pause: "Paused", done: "Done" };
 const ORDER = ["need", "fail", "run", "wait", "idle", "pause", "done"];
@@ -3258,9 +3277,9 @@ function patchCard(card, c) {
   paintAge(ag, c.at, c.atLocal);
   const p = parseAsk(c);
   const kw = part(card, "kw");
-  const word = KIND_WORD[c.kind];
+  const word = cardWord(c);
   kw.hidden = !word;
-  if (word) setStatusPill(kw, fail ? "fail" : "report", word, "kw");
+  if (word) setStatusPill(kw, fail ? "fail" : isMergeGate(c) ? "need" : "report", word, "kw");
   const head = gateHeadline(c, p.ask);
   if (head !== p.ask) p.detail = [p.ask.replace(/:\s*reply .*$/i, ""), p.detail].filter(Boolean).join(". ");
   setText(part(card, "ask"), head);
@@ -4339,6 +4358,7 @@ function needsLink(cards) {
   const c = cards[0];
   const more = cards.length > 1 ? " +" + (cards.length - 1) : "";
   if (FAIL_KINDS.has(c.kind)) return { text: "Blocked · " + c.id + more, cls: " r-fail" };
+  if (isMergeGate(c)) return { text: MERGE_GATE + " · " + c.id + more, cls: "" };
   if (c.kind === "report") return { text: "Needs you · " + c.id + more, cls: " r-report" };
   return { text: "Needs you · " + c.id + more, cls: "" };
 }
@@ -4547,15 +4567,15 @@ function initiativeOf(t, fx, n, parents, rootOf) {
     const p = t.parentIssue ? flow.nodes.get(refKey(t.parentIssue)) : null;
     if (p && fx.inits.has(p.initiativeId)) return p.initiativeId;
   }
-  if (t.parentIssue) return "epic:" + rootOf(t.parentIssue);
-  if (t.issue && (isWatcher(t) || parents.has(refKey(t.issue)))) return "epic:" + t.issue;
+  if (t.parentIssue) return "epic:" + refKey(rootOf(t.parentIssue));
+  if (t.issue && (isWatcher(t) || parents.has(refKey(t.issue)))) return "epic:" + refKey(t.issue);
   const place = t.repo || (t.project && t.project.title);
   return place ? "repo:" + place : AD_HOC;
 }
 
-function groupInfo(id, fx, open) {
-  if (tix.by === "state") return { name: TIX_STATE[id], kind: "state", sub: "", init: null };
-  if (tix.by === "repo") return { name: id || "No repository", kind: "repo", sub: "", init: null };
+function groupInfo(id, fx, open, by, names) {
+  if (by === "state") return { name: TIX_STATE[id], kind: "state", sub: "", init: null };
+  if (by === "repo") return { name: id || "No repository", kind: "repo", sub: "", init: null };
   const i = fx.inits.get(id);
   if (i) {
     const sub = [];
@@ -4569,7 +4589,7 @@ function groupInfo(id, fx, open) {
   }
   if (id === AD_HOC) return { name: "Standalone", kind: AD_HOC, sub: "", init: null };
   if (id.startsWith("epic:")) {
-    const ref = id.slice(5);
+    const ref = names.get(id.slice(5)) || id.slice(5);
     const e = open.find((t) => refKey(t.issue) === refKey(ref));
     return { name: (e && titleOf(e)) || shortRef(ref), kind: "epic", sub: "epic " + shortRef(ref), init: null };
   }
@@ -4596,9 +4616,11 @@ function inherited(rows) {
   return ["idle", "Idle"];
 }
 
-function tixLayout(open, needs, cardRank, every) {
+function tixLayout(open, needs, cardRank, every, by = tix.by) {
   const fx = flowIndex();
   const parents = new Set(every.map((t) => refKey(t.parentIssue)).filter(Boolean));
+  const names = new Map();
+  for (const t of every) for (const r of [t.issue, t.parentIssue]) if (r && !names.has(refKey(r))) names.set(refKey(r), r);
   const up = new Map(every.filter((t) => t.issue && t.parentIssue).map((t) => [refKey(t.issue), t.parentIssue]));
   const rootOf = (p) => {
     const seen = new Set();
@@ -4615,19 +4637,19 @@ function tixLayout(open, needs, cardRank, every) {
   const cmp = (a, b) => (TIX_RANK[a.st] - TIX_RANK[b.st]) || (a.st === "blocked" ? holdsOf(b) - holdsOf(a) : 0) || (a.cr - b.cr) || (a.i - b.i);
   const byId = new Map();
   for (const r of rows) {
-    const id = tix.by === "state" ? r.st : tix.by === "repo" ? r.t.repo || (r.t.project && r.t.project.title) || "" : initiativeOf(r.t, fx, r.n, parents, rootOf);
+    const id = by === "state" ? r.st : by === "repo" ? r.t.repo || (r.t.project && r.t.project.title) || "" : initiativeOf(r.t, fx, r.n, parents, rootOf);
     if (!byId.has(id)) byId.set(id, { id, rows: [] });
     byId.get(id).rows.push(r);
   }
   const deco = new Map();
   const groups = [...byId.values()].map((g) => {
-    Object.assign(g, groupInfo(g.id, fx, every));
+    Object.assign(g, groupInfo(g.id, fx, every, by, names));
     g.attention = g.rows.some((r) => r.st === "blocked" || r.st === "fail" || r.st === "need");
-    g.stall = tix.by === "initiative" && !g.attention ? groupStall(g) : null;
-    g.items = arrangeGroup(g, cmp, rootOf, up);
+    g.stall = by === "initiative" && !g.attention ? groupStall(g) : null;
+    g.items = arrangeGroup(g, cmp, rootOf, up, by);
     g.quiet = g.items.filter((x) => x.r && x.r.quiet).map((x) => x.r);
-    const o = tix.open.get(tix.by + ":" + g.id);
-    g.open = o && o.att === g.attention ? o.open : tix.by !== "initiative" || g.attention;
+    const o = tix.open.get(by + ":" + g.id);
+    g.open = o && o.att === g.attention ? o.open : by !== "initiative" || g.attention;
     g.quietOpen = !!tix.quiet.get(g.id);
     const lead = g.items.find((x) => x.r && x.r.watcher);
     for (const x of g.items) {
@@ -4636,12 +4658,12 @@ function tixLayout(open, needs, cardRank, every) {
       const blocked = r.st === "blocked" || r.st === "fail";
       deco.set(r.key, {
         gid: g.id,
-        cls: [r.watcher && tix.by === "initiative" ? "is-watcher" : "", r.rel === "child" ? "is-child" : r.rel === "nested" ? "is-nested" : ""].filter(Boolean).join(" "),
-        receded: tix.by === "initiative" && g.kind === AD_HOC,
+        cls: [r.watcher && by === "initiative" ? "is-watcher" : "", r.rel === "child" ? "is-child" : r.rel === "nested" ? "is-nested" : ""].filter(Boolean).join(" "),
+        receded: by === "initiative" && g.kind === AD_HOC,
         chip: r.chip || (r.t.parentIssue ? "of " + shortRef(r.t.parentIssue) : null),
         chipTip: r.t.parentIssue ? "Sub-issue of " + r.t.parentIssue : null,
         watch: r.watcher ? "epic watcher" + (g.init && g.init.runId ? " · " + g.init.runId : "") : null,
-        inherit: r === (lead && lead.r) && !r.cards.length && tix.by === "initiative" ? inherited(g.rows) : null,
+        inherit: r === (lead && lead.r) && !r.cards.length && by === "initiative" ? inherited(g.rows) : null,
         holds: blocked && holdsOf(r) > 0 ? [r.n.directUnlocksCount || 0, holdsOf(r)] : null,
       });
     }
@@ -4652,8 +4674,8 @@ function tixLayout(open, needs, cardRank, every) {
   const most = (g) => Math.max(0, ...g.rows.filter((r) => r.st === "blocked" || r.st === "fail").map(holdsOf));
   const slots = (g) => g.init && g.init.slots ? g.init.slots.used : g.rows.length;
   const due = (g) => (g.init && g.init.dueOn) || "9999";
-  groups.sort(tix.by === "state" ? (a, b) => TIX_RANK[a.id] - TIX_RANK[b.id]
-    : tix.by === "repo" ? (a, b) => (!a.id - !b.id) || a.name.localeCompare(b.name)
+  groups.sort(by === "state" ? (a, b) => TIX_RANK[a.id] - TIX_RANK[b.id]
+    : by === "repo" ? (a, b) => (!a.id - !b.id) || a.name.localeCompare(b.name)
     : (a, b) => (tier(a) - tier(b)) || (tier(a) === 0 ? most(b) - most(a) : 0) || (tier(a) === 3 ? (slots(b) - slots(a)) || due(a).localeCompare(due(b)) : 0)
       || String(a.name).localeCompare(String(b.name)));
   const order = groups.flatMap((g) => g.items.filter((x) => x.r).map((x) => x.r.t));
@@ -4661,10 +4683,10 @@ function tixLayout(open, needs, cardRank, every) {
   return { groups, order, deco, allOpen };
 }
 
-function arrangeGroup(g, cmp, chainRoot, up) {
+function arrangeGroup(g, cmp, chainRoot, up, by) {
   const sorted = [...g.rows].sort(cmp);
   for (const r of sorted) { r.rel = null; r.chip = null; r.quiet = false; }
-  if (tix.by !== "initiative") return sorted.map((r) => ({ r }));
+  if (by !== "initiative") return sorted.map((r) => ({ r }));
   const lead = sorted.filter((r) => r.watcher);
   const epics = new Set(lead.map((r) => refKey(r.t.issue)));
   if (g.init && g.init.epicId) epics.add(refKey(g.init.epicId));
@@ -4718,7 +4740,9 @@ function arrangeGroup(g, cmp, chainRoot, up) {
   return [...out, ...direct.filter((r) => r.quiet).map((r) => ({ r }))];
 }
 
-function makeTixHead() {
+function makeTixHead() { return makeGroupHead(toggleTixGroup); }
+
+function makeGroupHead(toggle) {
   const b = h("button", { class: "grp-hd", type: "button", "aria-expanded": "false" },
     h("span", { class: "chev", "aria-hidden": "true" }, "▸"),
     h("span", { class: "grp-l" },
@@ -4727,7 +4751,7 @@ function makeTixHead() {
       h("span", { class: "grp-keys", "data-part": "gkeys" })),
     h("span", { class: "grp-r num" }, h("span", { "data-part": "gtally" }), h("span", { class: "stall", "data-part": "gstall" })));
   const el = h("div", { class: "tgroup", role: "listitem" }, b);
-  b.addEventListener("click", () => toggleTixGroup(el.dataset.group));
+  b.addEventListener("click", () => toggle(el.dataset.group));
   return el;
 }
 
@@ -4790,7 +4814,7 @@ function patchTixSub(el, s) {
   el.replaceChildren("└─ Sub-epic ", h("b", {}, shortRef(s.ref)), (s.title ? " " + s.title : "") + (s.parent ? " (of " + shortRef(s.parent) + ")" : ""));
 }
 
-function detachTix(list) {
+function detachGroups(list) {
   for (const el of (list._extra || new Map()).values()) el.remove();
 }
 
@@ -4913,15 +4937,19 @@ function goneTicket(el, msg) {
   setAttr(el, "aria-label", msg(label));
 }
 
-function syncTickets(tree, cards, all) {
-  const needs = needsOf(cards);
-  const cardRank = new Map(sortCards(cards).map((c, i) => [c.id, i]));
+function openByRank(tree, needs, cardRank) {
   const rank = (t) => {
     const cs = needs.get(t.thread) || [];
     return [ORDER.indexOf(ticketState(t, cs)), cs.length ? Math.min(...cs.map((c) => cardRank.get(c.id))) : 0];
   };
-  const open = tree.filter((t) => !t.done).map((t, i) => [t, i, rank(t)])
+  return tree.filter((t) => !t.done).map((t, i) => [t, i, rank(t)])
     .sort((a, b) => (a[2][0] - b[2][0]) || (a[2][1] - b[2][1]) || (a[1] - b[1])).map((x) => x[0]);
+}
+
+function syncTickets(tree, cards, all) {
+  const needs = needsOf(cards);
+  const cardRank = new Map(sortCards(cards).map((c, i) => [c.id, i]));
+  const open = openByRank(tree, needs, cardRank);
   const find = archiveFind();
   const done = tree.filter((t) => t.done && find(t.label, titleOf(t), t.repo, t.link));
   const allOpen = all.filter((t) => !t.done);
@@ -4937,7 +4965,7 @@ function syncTickets(tree, cards, all) {
   const L = tixLayout(open, needs, cardRank, allOpen);
   tix.layout = L;
   const focused = document.activeElement;
-  if (lo) detachTix(ol);
+  if (lo) detachGroups(ol);
   const heldOpen = sync($("open"), L.order, {
     key: tixKey,
     make: makeTicket,
@@ -5007,6 +5035,14 @@ function prRepo(pr) {
   return String(pr.repository || (ref ? ref[0] : "")).toLowerCase();
 }
 
+function isMergeGate(c) {
+  return c.kind === "gate" && /\bmerge\b/i.test(c.text || "") && (prRefs(c.text).length > 0 || /#\d+\b/.test(c.text || ""));
+}
+
+function cardWord(c) {
+  return KIND_WORD[c.kind] || (isMergeGate(c) ? MERGE_GATE : null);
+}
+
 function gateFor(pr, t, cards) {
   if (!pr || !pr.number) return null;
   const re = new RegExp("#" + pr.number + "\\b");
@@ -5015,14 +5051,14 @@ function gateFor(pr, t, cards) {
     const refs = prRefs(c.text);
     return refs.length ? refs.some(([r, n]) => n === Number(pr.number) && (!repo || r === repo)) : re.test(c.text || "");
   };
-  return cards.find((c) => c.kind === "gate" && (!t || !c.ticket || c.ticket === t.thread) && /\bmerge\b/i.test(c.text || "") && mine(c)) || null;
+  return cards.find((c) => isMergeGate(c) && (!t || !c.ticket || c.ticket === t.thread) && mine(c)) || null;
 }
 
 function stationOf(w, t, cards) {
   const pr = livePr(w.pr);
   if (pr) {
     const v = prVerdict(pr);
-    if (v !== "merged" && v !== "closed" && gateFor(pr, t, cards)) return { kind: "gate", mk: "need", word: "merge gate" };
+    if (v !== "merged" && v !== "closed" && gateFor(pr, t, cards)) return { kind: "gate", mk: "need", word: MERGE_GATE };
     const [kind, mk, word] = PR_KIND[v];
     return { kind, mk, word };
   }
@@ -5095,7 +5131,7 @@ function prTitle(r) {
 function makePr(cls) {
   return h("div", { class: cls, role: "listitem" },
     h("div", { class: "p1" }, h("span", { class: "pb", "data-part": "pb" }), h("span", { class: "pt", "data-part": "pt" }), h("span", { class: "pv", "data-part": "pv" })),
-    h("div", { class: "p2" }, h("span", { class: "pp", "data-part": "pp" }), h("span", { class: "mono", "data-part": "step" }), h("span", { class: "age num", "data-part": "age" })));
+    h("div", { class: "p2" }, h("span", { class: "pp", "data-part": "pp" }), h("span", { class: "age num", "data-part": "age" })));
 }
 
 function patchPr(el, r) {
@@ -5109,18 +5145,27 @@ function patchPr(el, r) {
   const title = prTitle(r);
   setText(part(el, "pt"), title);
   const pv = part(el, "pv");
+  const word = r.s.word.charAt(0).toUpperCase() + r.s.word.slice(1);
   if (pv) {
-    if (!pv.firstChild) pv.append(statusPill(r.s.mk, r.s.word));
-    else setStatusPill(pv.firstChild, r.s.mk, r.s.word);
+    if (!pv.firstChild) pv.append(statusPill(r.s.mk, word));
+    else setStatusPill(pv.firstChild, r.s.mk, word);
   }
-  const n = (ghIssue(r.t.issue) || {}).n || (/#(\d+)/.exec(String(r.t.label)) || [])[1];
-  const parent = n ? "#" + n : String(r.t.label);
+  const parent = prParent(r);
   const pt = titleOf(r.t);
-  setText(part(el, "pp"), parent + (pt && pt !== title ? " " + pt : ""));
-  setText(part(el, "step"), stepText(r.w, r.of));
+  const pp = part(el, "pp");
+  setText(pp, parent + (pt && pt !== title ? " " + pt : ""));
+  setAttr(pp, "title", r.t.issue || r.t.label);
   const src = r.w || r.t;
   paintAge(part(el, "age"), src.upAt, src.lastUp);
-  setAttr(el, "aria-label", badge + ": " + title + ", " + r.s.word + (parent ? ", of " + r.t.label : ""));
+  setAttr(el, "aria-label", badge + ": " + title + ", " + r.s.word + ", of " + parent);
+}
+
+function prKey(t) {
+  return t.issue ? shortRef(t.issue) : String(t.label);
+}
+
+function prParent(r) {
+  return [prKey(r.t), stepText(r.w, r.of)].filter(Boolean).join(" · ");
 }
 
 function setPrFilter(mode) {
@@ -5137,6 +5182,108 @@ function prDesc(r, ctx) {
   return { ...d, text: [...d.text, w.label, w.title, w.humanTitle, w.issueTitle, r.pr && r.pr.number && "#" + r.pr.number] };
 }
 
+const prg = { open: new Map(), mergedOpen: false, layout: [] };
+
+function prGroups(rows, s) {
+  const open = s.tree.filter((t) => !t.done);
+  const needs = needsOf(s.cards);
+  const cardRank = new Map(sortCards(s.cards).map((c, i) => [c.id, i]));
+  const lay = (list) => tixLayout(list, needs, cardRank, open, "initiative");
+  const L = lay(open);
+  const F = lay(openByRank(filtering() ? visible(s).tree : s.tree, needs, cardRank));
+  const at = new Map(F.groups.map((g, i) => [g.id, i]));
+  L.groups.forEach((g, i) => { if (!at.has(g.id)) at.set(g.id, F.groups.length + i); });
+  const byId = new Map();
+  for (const r of rows) {
+    const d = L.deco.get(tixKey(r.t));
+    const id = d ? d.gid : AD_HOC;
+    if (!byId.has(id)) {
+      const g = L.groups.find((x) => x.id === id);
+      byId.set(id, { id, name: g ? g.name : "Standalone", kind: g ? g.kind : AD_HOC, sub: g ? g.sub : "", rows: [] });
+    }
+    byId.get(id).rows.push(r);
+  }
+  const rank = (g) => at.has(g.id) ? at.get(g.id) : L.groups.length;
+  const groups = [...byId.values()].sort((a, b) => rank(a) - rank(b));
+  for (const g of groups) {
+    g.attention = g.rows.some((r) => r.s.kind === "gate" || r.s.kind === "blocked");
+    const quiet = !g.attention && g.rows.every((r) => r.pr) && (g.rows.length === 1 || g.rows.every((r) => prVerdict(r.pr) === "draft"));
+    const o = prg.open.get(prFoldKey(g.id));
+    g.open = o && o.att === g.attention ? o.open : prf.mode !== "active" || !quiet || filtering();
+  }
+  return groups;
+}
+
+function prTally(g) {
+  const c = new Map();
+  for (const r of g.rows) c.set(r.s.word, (c.get(r.s.word) || 0) + 1);
+  const n = g.rows.length;
+  return [n + (n === 1 ? " PR" : " PRs"), ...[...c].map(([w, k]) => (n === 1 ? "" : k + " ") + w.toLowerCase())].join(" · ");
+}
+
+function prKeys(rows) {
+  return rows.map((r) => (r.pr ? "PR #" + r.pr.number : "WIP") + " (" + prKey(r.t) + ")").join(", ");
+}
+
+function patchPrHead(el, g) {
+  setAttr(el, "data-group", g.id);
+  setAttr(el, "data-kind", g.kind);
+  const b = el.firstChild;
+  setAttr(b, "aria-expanded", g.open ? "true" : "false");
+  setText(part(el, "gname"), g.name);
+  setText(part(el, "gsub"), g.sub);
+  const keys = g.open ? "" : prKeys(g.rows);
+  setText(part(el, "gkeys"), keys);
+  setText(part(el, "gtally"), prTally(g));
+  setText(part(el, "gstall"), "");
+  setAttr(b, "aria-label", g.name + ", " + prTally(g) + (g.open ? "" : ", collapsed: " + keys));
+}
+
+function paintGroups(list, groups, o) {
+  const els = new Map(items(list).map((el) => [el.dataset.key, el]));
+  const extra = list._extra || (list._extra = new Map());
+  const used = new Set();
+  for (const g of groups) {
+    const rows = g.rows.filter((r) => els.has(o.key(r)));
+    if (!rows.length || !o.head) continue;
+    const k = "g:" + g.id;
+    let el = extra.get(k);
+    if (!el) { el = o.make(); extra.set(k, el); }
+    used.add(k);
+    const before = els.get(o.key(rows[0]));
+    if (el.parentNode !== list || el.nextSibling !== before) list.insertBefore(el, before);
+    o.patch(el, g);
+  }
+  for (const g of groups) {
+    for (const r of g.rows) {
+      const el = els.get(o.key(r));
+      if (!el) continue;
+      el.hidden = g.open === false;
+      if (o.attr) setAttr(el, o.attr, g.id);
+    }
+  }
+  for (const [k, el] of extra) if (!used.has(k)) { el.remove(); extra.delete(k); }
+  if (o.focused && o.focused !== document.activeElement && o.focused.isConnected && list.contains(o.focused)) o.focused.focus({ preventScroll: true });
+  rove(list);
+}
+
+function prFoldKey(id) {
+  const f = filtering() ? "?" + JSON.stringify([[...filter.projects].sort(), [...filter.statuses].sort(), [...filter.kinds].sort(), filter.q.trim().toLowerCase()]) : "";
+  return prf.mode + f + ":" + id;
+}
+
+function togglePrGroup(id) {
+  const g = prg.layout.find((x) => x.id === id);
+  if (!g) return;
+  prg.open.set(prFoldKey(id), { open: !g.open, att: g.attention });
+  if (state) syncPrs(state);
+}
+
+function toggleMerged() {
+  prg.mergedOpen = !prg.mergedOpen;
+  if (state) syncPrs(state);
+}
+
 function syncPrs(s) {
   const all = prRows(s.tree, s.cards);
   const ctx = filtering() ? filterCtx(s) : null;
@@ -5144,16 +5291,34 @@ function syncPrs(s) {
   const active = rows.filter((r) => !r.merged && !r.closed);
   const merged = rows.filter((r) => r.merged).sort((a, b) => b.at - a.at);
   const shownRows = prf.mode === "active" ? active : prf.mode === "merged" ? merged : rows;
-  sync($("prs"), shownRows, { key: (r) => r.key, make: () => makePr("prow"), patch: patchPr, live: true, quiet: true });
+  const groups = prGroups(shownRows, s);
+  prg.layout = groups;
+  const list = $("prs");
+  const focused = document.activeElement;
+  detachGroups(list);
+  sync(list, groups.flatMap((g) => g.rows), { key: (r) => r.key, make: () => makePr("prow"), patch: patchPr, live: true, quiet: true });
+  paintGroups(list, groups, { key: (r) => r.key, head: true, make: () => makeGroupHead(togglePrGroup), patch: patchPrHead, attr: "data-init", focused });
   const pick = (list) => prf.mode === "active" ? list.filter((r) => !r.merged && !r.closed) : prf.mode === "merged" ? list.filter((r) => r.merged) : list;
   setText($("n-prs"), shown(shownRows.length, pick(all).length, true));
+  const counts = { active: active.length, merged: merged.length, all: rows.length };
+  for (const b of $("pr-filter").querySelectorAll("[data-prf]")) {
+    setText(part(b, "prn"), String(counts[b.dataset.prf]));
+    setAttr(b, "aria-label", b.firstChild.textContent + ", " + counts[b.dataset.prf] + " pull " + (counts[b.dataset.prf] === 1 ? "request" : "requests"));
+  }
   const e = $("prs-empty");
   e.hidden = shownRows.length > 0;
   setText(e, prf.mode === "merged" ? "No merged pull requests on open tickets." : rows.length ? "No pull requests in this filter." : "No pull requests in progress.");
   const recent = prf.mode === "active" ? merged.slice(0, 5) : [];
   $("p-merged").hidden = !recent.length;
   sync($("merged"), recent, { key: (r) => r.key, make: () => makePr("mrow recent-row"), patch: patchPr, live: true, quiet: true });
-  setText($("n-merged"), recent.length && merged.length > recent.length ? recent.length + " of " + merged.length : "");
+  $("merged").hidden = !prg.mergedOpen;
+  const mh = $("merged-hd");
+  setAttr(mh, "aria-expanded", prg.mergedOpen ? "true" : "false");
+  const mkeys = prg.mergedOpen ? "" : prKeys(recent);
+  setText($("merged-keys"), mkeys);
+  const mcount = recent.length && merged.length > recent.length ? recent.length + " of " + merged.length : String(recent.length);
+  setText($("n-merged"), mcount);
+  setAttr(mh, "aria-label", "Recently merged, " + mcount + (prg.mergedOpen ? "" : ", collapsed: " + mkeys));
   prs.merged = all.filter((r) => r.merged).length;
   prs.active = all.filter((r) => !r.merged && !r.closed).length;
 }
@@ -5354,7 +5519,52 @@ function syncSettled(s, force) {
   setText($("n-settled"), shown(list.length, s.counts.settled, true));
 }
 
-const newView = { dismissed: false, changed: false, colPointer: false, hover: null };
+const newView = { dismissed: false, changed: false, colPointer: false, hover: null, by: "repo" };
+const NEW_BY_KEY = "t3board.newBy";
+const NEW_BY = ["repo", "thread", "newest"];
+try { const v = localStorage.getItem(NEW_BY_KEY); if (NEW_BY.includes(v)) newView.by = v; } catch (_) {}
+
+function newAt(i) {
+  return Date.parse(i.dismissed ? i.dismissedAt : i.at) || 0;
+}
+
+function newGroups(list) {
+  const sorted = [...list].sort((a, b) => newAt(b) - newAt(a));
+  if (newView.by === "newest") return [{ id: "newest", name: "", rows: sorted }];
+  const repo = newView.by === "repo";
+  const byId = new Map();
+  for (const i of sorted) {
+    const id = repo ? i.repo || "" : i.thread || i.threadTitle || "";
+    if (!byId.has(id)) byId.set(id, { id, name: repo ? i.repo || "No repository" : i.threadTitle || "Thread unknown", rows: [] });
+    byId.get(id).rows.push(i);
+  }
+  const groups = [...byId.values()];
+  return repo ? groups.sort((a, b) => (b.rows.length - a.rows.length) || a.name.localeCompare(b.name)) : groups;
+}
+
+function makeNewHead() {
+  return h("div", { class: "ngroup", role: "listitem" }, h("span", { class: "grp-t", "data-part": "gname" }), h("span", { class: "num", "data-part": "gtally" }));
+}
+
+function patchNewHead(el, g) {
+  setAttr(el, "data-group", g.id);
+  setText(part(el, "gname"), g.name);
+  setText(part(el, "gtally"), String(g.rows.length));
+  setAttr(el, "aria-label", g.name + ", " + g.rows.length + (g.rows.length === 1 ? " issue" : " issues"));
+}
+
+function setNewBy(by) {
+  if (!NEW_BY.includes(by) || by === newView.by) return;
+  newView.by = by;
+  try { localStorage.setItem(NEW_BY_KEY, by); } catch (_) {}
+  newView.changed = true;
+  paintNewBy();
+  if (state) syncNew(state);
+}
+
+function paintNewBy() {
+  for (const b of $("new-by").querySelectorAll("[data-nby]")) setAttr(b, "aria-pressed", b.dataset.nby === newView.by ? "true" : "false");
+}
 
 function newDesc(i) {
   return { place: placeOf(i), phase: null, text: [i.label, i.repo, i.title, i.note, i.threadTitle] };
@@ -5514,8 +5724,14 @@ function syncNew(s) {
   const live = newLive(p);
   const quiet = firstState || refiltering || newView.changed;
   newView.changed = false;
-  const held = sync($("nis"), list, { key: (i) => i.id, make: makeNew, patch: patchNew, live, quiet, flash: true,
+  const groups = newGroups(list);
+  const nis = $("nis");
+  const focused = document.activeElement;
+  if (live) detachGroups(nis);
+  const held = sync(nis, groups.flatMap((g) => g.rows), { key: (i) => i.id, make: makeNew, patch: patchNew, live, quiet, flash: true,
     gone: (el) => goneRow(el, "nrow gone meta", el._gone || (part(el, "label") || el).textContent + (newView.dismissed ? " restored" : " gone")) });
+  if (live) paintGroups(nis, groups, { key: (i) => i.id, head: newView.by !== "newest", make: makeNewHead, patch: patchNewHead, focused });
+  paintNewBy();
   showHeld(p, held, null);
   if (newView.dismissed && !gone.length && !items($("nis")).length) {
     newView.dismissed = false;
@@ -5551,6 +5767,7 @@ function flipNewView() {
   newView.changed = true;
   const list = $("nis");
   for (const el of items(list)) el.remove();
+  detachGroups(list);
   if (state) syncNew(state);
   if (had && !focusInside($("p-new"))) {
     const v = $("new-view");
@@ -9335,7 +9552,7 @@ function drMeta(meta, word, iso, local, said) {
 function drCard(c) {
   const p = parseAsk(c);
   const fail = FAIL_KINDS.has(c.kind);
-  return { p, mk: fail ? "fail" : c.kind === "report" ? "report" : "need", word: KIND_WORD[c.kind] || "Decision" };
+  return { p, mk: fail ? "fail" : c.kind === "report" ? "report" : "need", word: cardWord(c) || "Decision" };
 }
 
 function makeDrCard() {
@@ -10788,6 +11005,8 @@ function wire() {
   document.addEventListener("focusin", keepFocusIn);
   $("t-slots").addEventListener("click", () => jump("queue"));
   for (const b of $("pr-filter").querySelectorAll("[data-prf]")) b.addEventListener("click", () => setPrFilter(b.dataset.prf));
+  $("merged-hd").addEventListener("click", toggleMerged);
+  for (const b of $("new-by").querySelectorAll("[data-nby]")) b.addEventListener("click", () => setNewBy(b.dataset.nby));
   const dq = darkQuery();
   if (dq && dq.addEventListener) dq.addEventListener("change", applyTheme);
   applyLayout();
