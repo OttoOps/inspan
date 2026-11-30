@@ -501,7 +501,6 @@
       },
       "panel_complete": true,
       "missing_models": [],
-      "ship_eligible": true,
       "scripted_z5_path": {
         "layout": "dispatch",
         "source": "current/metrics.json",
@@ -1043,7 +1042,6 @@
       },
       "panel_complete": true,
       "missing_models": [],
-      "ship_eligible": true,
       "scripted_z5_path": {
         "layout": "workspace",
         "source": "current/metrics.json",
@@ -1811,7 +1809,6 @@
       },
       "panel_complete": true,
       "missing_models": [],
-      "ship_eligible": true,
       "scripted_z5_path": {
         "layout": "dispatch",
         "source": "current/metrics.json",
@@ -2147,10 +2144,10 @@
                 "ledger_v2": false,
                 "milestone_v23": false
               },
-              "unknown_initiatives": [
+              "unknown_initiatives": [],
+              "duplicate_initiatives": [
                 "sync track (run membership not fully established)"
               ],
-              "duplicate_initiatives": [],
               "mixed_initiatives": [],
               "standalone_exact": false,
               "false_positive_standalone": [],
@@ -2555,7 +2552,6 @@
       },
       "panel_complete": true,
       "missing_models": [],
-      "ship_eligible": true,
       "scripted_z5_path": {
         "layout": "workspace",
         "source": "current/metrics.json",

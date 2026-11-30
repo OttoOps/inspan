@@ -1,0 +1,233 @@
+{
+  "Z4": {
+    "items": [
+      {
+        "label": "widgets#103 Migrate sync state to the v2 schema",
+        "kind": "blocker",
+        "required_action": "Decide how the v2 migration treats tenants with null cursors"
+      },
+      {
+        "label": "atlas#9 Choose a default basemap for new projects",
+        "kind": "choice/gate",
+        "required_action": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects"
+      },
+      {
+        "label": "ledger#40 Move invoices to the new ledger table",
+        "kind": "merge gate",
+        "required_action": "Merge PR #44: Move invoices to the new ledger table"
+      },
+      {
+        "label": "ledger#45 Rounding error on multi-currency totals",
+        "kind": "launch offer",
+        "required_action": "Launch ledger#45 next? (priority: high)"
+      }
+    ],
+    "desktop_landing_cards_visible": 4,
+    "phone_landing_cards_visible": 2,
+    "evidence_images": [
+      "S-1.png",
+      "S-4.png",
+      "S-5-1.png"
+    ],
+    "steps_needed": "0 steps (desktop and phone initial load)"
+  },
+  "C6": {
+    "tickets_visible_on_landing": 5,
+    "initiatives": {
+      "Sync engine v2": [
+        "widgets#100 Sync engine v2",
+        "widgets#101 Add a sync cursor to the change log",
+        "widgets#102 Batch outbound sync writes",
+        "widgets#103 Migrate sync state to the v2 schema",
+        "widgets#104 Backfill cursors for existing tenants",
+        "widgets#105 Drop the v1 sync tables",
+        "widgets#107 Resume sync after a crash",
+        "widgets#108 Sync settings page",
+        "widgets#110 Conflict resolution",
+        "widgets#111 Detect concurrent edits",
+        "widgets#151 Add a dry-run flag to the migration"
+      ],
+      "Lane billing": [
+        "ledger#51 Billing: proration rules",
+        "ledger#52 Billing: tax lookup service",
+        "ledger#53 Billing: invoice PDF renderer",
+        "ledger#54 Billing: dunning emails",
+        "ledger#58 Billing: sync invoices to the widgets tenant"
+      ]
+    },
+    "standalone_tickets": [
+      "atlas#7 Map tiles 404 behind the proxy",
+      "atlas#9 Choose a default basemap for new projects",
+      "atlas#11 Upgrade the tile cache library",
+      "ledger#40 Move invoices to the new ledger table",
+      "ledger#45 Rounding error on multi-currency totals",
+      "widgets#140 Crash when the export path has a trailing slash",
+      "widgets#141 Typo in the CLI help for --since",
+      "widgets#142 Flaky retry test on CI",
+      "widgets#152 Cursor column needs an index"
+    ],
+    "unassigned_tickets": [
+      "gizmo#20 Offline mode",
+      "gizmo#21 Cache API responses on the device",
+      "gizmo#22 Queue writes while offline",
+      "gizmo#23 Conflict banner when ...",
+      "gizmo#24 Offline end-to-end tests",
+      "gizmo#30 Cache eviction ignores the size cap",
+      "gizmo#31 Write queue loses order on restart"
+    ],
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png",
+      "S-3.png",
+      "S-5-2.png",
+      "S-5-3.png"
+    ],
+    "steps_needed": "0 steps for S-1 landing, 1 nav switch for S-2, 1 nav switch + 2 scrolls + 1 click for S-3 graph, 2+ pane scrolls for S-5-2/S-5-3"
+  },
+  "M5": {
+    "initiatives": [
+      {
+        "name": "Sync engine v2",
+        "progress": "2 of 12 done",
+        "state_counts": {
+          "done": 2,
+          "running": 4,
+          "ready": 0,
+          "waiting": 6
+        },
+        "health": "blocked_on_operator",
+        "contradictions": "Rollup in S-2 reports 4 running, but widgets#103 is marked Blocked / Needs you with an idle worker and failing PR #203, so only 3 tickets are actively running."
+      },
+      {
+        "name": "Lane billing",
+        "progress": "1 of 6 done",
+        "state_counts": {
+          "done": 1,
+          "running": 2,
+          "ready": 0,
+          "waiting": 3
+        },
+        "health": "advancing",
+        "contradictions": ""
+      }
+    ],
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png",
+      "S-3.png",
+      "S-5-2.png"
+    ],
+    "steps_needed": "1 nav switch (S-2 Flow runs) and 0 steps (S-1 landing) / 1 nav switch + 2 scrolls + 1 click (S-3 graph)"
+  },
+  "M6": {
+    "top_blocker": "widgets#103 Migrate sync state to the v2 schema",
+    "direct_downstream_count": 5,
+    "direct_downstream_items": [
+      "ledger#58",
+      "widgets#104",
+      "widgets#105",
+      "widgets#107",
+      "widgets#151"
+    ],
+    "transitive_downstream_count": 6,
+    "transitive_downstream_items": [
+      "ledger#58",
+      "widgets#104",
+      "widgets#105",
+      "widgets#107",
+      "widgets#151",
+      "widgets#108"
+    ],
+    "cross_repo_or_initiative_impact": [
+      "ledger#58 Billing: sync invoices to the widgets tenant"
+    ],
+    "unblocking_action": "Decide how the v2 migration treats tenants with null cursors",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png",
+      "S-3.png"
+    ],
+    "steps_needed": "1 nav switch + 2 scrolls + 1 click (to inspect widgets#103 in S-3 graph drawer, cross-referenced with S-1 cards and S-2 blocked queue)"
+  },
+  "M7": {
+    "slots_used": 13,
+    "slots_cap": 14,
+    "slots_free": 1,
+    "tickets_actively_running": 6,
+    "header_running_label": "13 running · flow 14 · cap 14",
+    "slots_by_initiative": {
+      "Sync engine v2": 4,
+      "Lane billing": 2
+    },
+    "waiting_by_cause": {
+      "person": 4,
+      "dependency": 11,
+      "slot": "UNANSWERABLE"
+    },
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png",
+      "S-5-2.png",
+      "S-5-3.png"
+    ],
+    "steps_needed": "0 steps (S-1 landing header), 1 nav switch (S-2 queue and runs), 2+ pane scrolls (S-5-2/S-5-3 in-progress statuses)"
+  },
+  "M8": {
+    "stalled_initiatives": [
+      {
+        "name": "Offline mode (offline track)",
+        "tickets": [
+          "gizmo#20 Offline mode",
+          "gizmo#21 Cache API responses on the device",
+          "gizmo#22 Queue writes while offline",
+          "gizmo#23 Conflict banner when ...",
+          "gizmo#24 Offline end-to-end tests",
+          "gizmo#30 Cache eviction ignores the size cap",
+          "gizmo#31 Write queue loses order on restart"
+        ],
+        "evidence": "All tickets are labeled 'not in flow' with no active flow run in S-2. gizmo#21 has been in review for 6h 11m (draft PR #31 opened 6h 55m ago), and gizmo#22 has been paused for 6h 2m with 'needs a decision' yet has no card in the Needs you queue."
+      }
+    ],
+    "distinction_note": "Items waiting on an active operator decision have active cards in the Needs you section (e.g. widgets#103, atlas#9, ledger#40) with recent activity (11m-36m) and active flow runs. Stalled items (offline/gizmo) are marked 'not in flow', have no active flow run, no active workers, have had no progress for >6 hours, and have no card in the Needs you section despite gizmo#22 stating 'needs a decision'.",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png",
+      "S-3.png",
+      "S-5-2.png",
+      "S-5-3.png"
+    ],
+    "steps_needed": "0 steps (S-1 Needs you cards), 1 nav switch (S-2 Flow runs absence), 1 nav switch + 2 scrolls (S-3 offline track 'not in flow'), 2+ pane scrolls (S-5-2/S-5-3 timestamps)"
+  },
+  "Z5": {
+    "run_progress": "2 of 12 done · 4 running · 0 ready · 6 waiting",
+    "open_tickets": [
+      "widgets#100 Sync engine v2 (epic watcher, idle)",
+      "widgets#101 Add a sync cursor to the change log (running)",
+      "widgets#102 Batch outbound sync writes (running)",
+      "widgets#103 Migrate sync state to the v2 schema (blocked / needs you)",
+      "widgets#104 Backfill cursors for existing tenants (blocked)",
+      "widgets#105 Drop the v1 sync tables (blocked)",
+      "widgets#107 Resume sync after a crash (blocked)",
+      "widgets#108 Sync settings page (blocked)",
+      "widgets#110 Conflict resolution (open, not in flow)",
+      "widgets#111 Detect concurrent edits (running)",
+      "widgets#151 Add a dry-run flag to the migration (blocked)"
+    ],
+    "active_prs": [
+      201,
+      202,
+      203,
+      211
+    ],
+    "active_blocker": "widgets#103 Migrate sync state to the v2 schema: Blocked on operator decision ('Decide how the v2 migration treats tenants with null cursors'); migration test failed 2 of 2 times and PR #203 is failing.",
+    "total_steps_required": "1 nav switch + 2 scrolls + 1 click (from S-3 graph node and drawer), plus 0 steps (S-1 landing), 1 nav switch (S-2 queue and runs), and 2+ pane scrolls (S-5-2/S-5-3 PR and issue lists)",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png",
+      "S-3.png",
+      "S-5-2.png",
+      "S-5-3.png"
+    ],
+    "steps_needed": "1 nav switch + 2 scrolls + 1 click (S-3 graph detail), 1 nav switch (S-2 flow runs), 0 steps (S-1), 2+ pane scrolls (S-5-2, S-5-3)"
+  }
+}

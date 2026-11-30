@@ -1,0 +1,114 @@
+{
+  "Z4": {
+    "items": [
+      {
+        "label": "widgets#103: Migrate sync state to the v2 schema",
+        "kind": "blocker",
+        "required_action": "Decide how the v2 migration treats tenants with null cursors"
+      },
+      {
+        "label": "atlas#9: Choose a default basemap for new projects",
+        "kind": "choice/gate",
+        "required_action": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects"
+      },
+      {
+        "label": "ledger#40: Move invoices to the new ledger table",
+        "kind": "merge gate",
+        "required_action": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a"
+      }
+    ],
+    "desktop_landing_cards_visible": 2,
+    "phone_landing_cards_visible": 2,
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps (initial load)"
+  },
+  "C6": {
+    "tickets_visible_on_landing": 4,
+    "initiatives": {},
+    "standalone_tickets": [],
+    "unassigned_tickets": [
+      "widgets#103: Migrate sync state to the v2 schema",
+      "atlas#9: Choose a default basemap for new projects",
+      "ledger#40: Move invoices to the new ledger table",
+      "widgets#111: Detect concurrent edits"
+    ],
+    "evidence_images": [
+      "S-1.png"
+    ],
+    "steps_needed": "0 steps (initial load)"
+  },
+  "M5": {
+    "initiatives": [
+      {
+        "name": "ledger#40: Move invoices to the new ledger table",
+        "progress": "Step 2 of 3 · 1 merged (33% landed)",
+        "state_counts": {
+          "merged": 1,
+          "waiting_operator": 1,
+          "remaining": 1
+        },
+        "health": "blocked_on_operator",
+        "contradictions": "Header rollup reports '13 running', but Issues in progress shows only 6 Running and 3 Needs you (3 + 6 = 9 visible in sections), and ledger#40 is waiting on an operator merge gate rather than running."
+      }
+    ],
+    "evidence_images": [
+      "S-1.png"
+    ],
+    "steps_needed": "0 steps (initial load)"
+  },
+  "M6": {
+    "top_blocker": "UNANSWERABLE",
+    "direct_downstream_count": "UNANSWERABLE",
+    "direct_downstream_items": [],
+    "transitive_downstream_count": "UNANSWERABLE",
+    "transitive_downstream_items": [],
+    "cross_repo_or_initiative_impact": "UNANSWERABLE",
+    "unblocking_action": "UNANSWERABLE",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps (initial load)"
+  },
+  "M7": {
+    "slots_used": 14,
+    "slots_cap": 14,
+    "slots_free": 0,
+    "tickets_actively_running": 6,
+    "header_running_label": "13 running",
+    "slots_by_initiative": "UNANSWERABLE",
+    "waiting_by_cause": {
+      "person": "UNANSWERABLE",
+      "dependency": "UNANSWERABLE",
+      "slot": "UNANSWERABLE"
+    },
+    "evidence_images": [
+      "S-1.png"
+    ],
+    "steps_needed": "0 steps (initial load)"
+  },
+  "M8": {
+    "stalled_initiatives": [],
+    "distinction_note": "No initiatives are shown on the landing view, and no tickets are labeled as stalled. Items waiting on active operator decisions are explicitly isolated in the 'Needs you' section with action-required badges ([X BLOCKED], [NEEDS YOU], [MERGE GATE]) and prompt cards requiring specific input. Active items are under 'Running 6'. There are no stalled or stuck items indicated on this view.",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps (initial load)"
+  },
+  "Z5": {
+    "run_progress": "UNANSWERABLE",
+    "open_tickets": [],
+    "active_prs": [],
+    "active_blocker": "UNANSWERABLE",
+    "total_steps_required": "UNANSWERABLE from landing images alone (S-1.png and S-2.png are 0 steps, initial load). The initiative 'Sync engine v2' (widgets#100 / run-1) is not visible on the landing view; reaching it requires navigating away from Dispatch (e.g. to Queue & Graph or Issues).",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps (initial load)"
+  }
+}

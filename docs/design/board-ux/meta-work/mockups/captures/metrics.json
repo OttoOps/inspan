@@ -1,0 +1,76 @@
+{
+  "probes": {
+    "z1-dispatch": {
+      "recorded_z1_trace": true,
+      "reachable": true,
+      "view_switches": 0,
+      "scrolls": 0,
+      "clicks": 2,
+      "mentions_run": true,
+      "selection_preserved": true,
+      "needs_you_reachable_in_detail": true,
+      "capture_ids": [
+        "S-1.png",
+        "S-2.png",
+        "S-3.png"
+      ],
+      "groupby_row_counts": {
+        "initiative": 13,
+        "state": 13,
+        "repo": 13
+      },
+      "expanded_groups_tickets_shown": 13,
+      "expanded_parent_chips_shown": 6
+    },
+    "z1-workspace": {
+      "recorded_z1_trace": true,
+      "reachable": true,
+      "view_switches": 0,
+      "scrolls": 0,
+      "clicks": 2,
+      "mentions_run": true,
+      "selection_preserved": true,
+      "needs_you_reachable_in_detail": true,
+      "capture_ids": [
+        "S-1.png",
+        "S-2.png",
+        "S-3.png"
+      ],
+      "groupby_row_counts": {
+        "initiative": 13,
+        "state": 13,
+        "repo": 13
+      },
+      "expanded_groups_tickets_shown": 13,
+      "expanded_parent_chips_shown": 6
+    },
+    "queue-runs-and-graph": [
+      {
+        "step": "open Queue & Graph",
+        "view_switches": 1,
+        "scrolls": 0,
+        "clicks": 0
+      },
+      {
+        "step": "click Sync engine v2 group node (expands + critical path)",
+        "view_switches": 0,
+        "scrolls": 0,
+        "clicks": 1
+      }
+    ],
+    "workspace-runs-and-graph": [
+      {
+        "step": "open Queue & Graph",
+        "view_switches": 1,
+        "scrolls": 0,
+        "clicks": 0
+      },
+      {
+        "step": "click Sync engine v2 group node (expands + critical path)",
+        "view_switches": 0,
+        "scrolls": 0,
+        "clicks": 1
+      }
+    ]
+  }
+}

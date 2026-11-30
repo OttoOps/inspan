@@ -1,0 +1,952 @@
+{
+  "layer1": {
+    "dispatch-landing": {
+      "images": [
+        {
+          "file": "dispatch-dispatch-1440-light.webp",
+          "name": "S-1.png",
+          "mask_rects": [
+            [
+              13,
+              5,
+              117,
+              35,
+              121,
+              20
+            ]
+          ],
+          "caption": "Desktop landing view (1440x900, light), initial load before any scrolling or clicks (0 steps).",
+          "capture_method": "initial_viewport",
+          "view_switches": 0,
+          "scrolls": 0,
+          "clicks": 0,
+          "evidence_tags": [
+            "landing_desktop",
+            "header",
+            "cards_all_4",
+            "initiatives_rollup",
+            "bottleneck_callout",
+            "grouped_tickets",
+            "grouped_prs",
+            "stalled_offline"
+          ]
+        },
+        {
+          "file": "dispatch-dispatch-390-light.webp",
+          "name": "S-2.png",
+          "mask_rects": [
+            [
+              7,
+              7,
+              111,
+              37,
+              115,
+              22
+            ]
+          ],
+          "caption": "Phone landing view (390x844, light), initial load before any scrolling (0 steps).",
+          "capture_method": "initial_viewport",
+          "view_switches": 0,
+          "scrolls": 0,
+          "clicks": 0,
+          "evidence_tags": [
+            "landing_phone",
+            "cards_phone"
+          ]
+        }
+      ],
+      "probe_required_tags": {
+        "Z4": [
+          [
+            "cards_all_4"
+          ]
+        ],
+        "C6": [
+          [
+            "landing_desktop"
+          ]
+        ],
+        "M5": [
+          [
+            "landing_desktop"
+          ]
+        ],
+        "M6": [
+          [
+            "landing_desktop"
+          ]
+        ],
+        "M7": [
+          [
+            "header"
+          ]
+        ],
+        "M8": [
+          [
+            "landing_desktop"
+          ]
+        ],
+        "Z5": [
+          [
+            "landing_desktop"
+          ]
+        ]
+      },
+      "probe_allowed_images": {
+        "Z4": [
+          "S-1.png",
+          "S-2.png"
+        ],
+        "C6": [
+          "S-1.png",
+          "S-2.png"
+        ],
+        "M5": [
+          "S-1.png",
+          "S-2.png"
+        ],
+        "M6": [
+          "S-1.png",
+          "S-2.png"
+        ],
+        "M7": [
+          "S-1.png",
+          "S-2.png"
+        ],
+        "M8": [
+          "S-1.png",
+          "S-2.png"
+        ],
+        "Z5": [
+          "S-1.png",
+          "S-2.png"
+        ]
+      }
+    },
+    "workspace-landing": {
+      "images": [
+        {
+          "file": "workspace-dispatch-1440-light.webp",
+          "name": "S-1.png",
+          "mask_rects": [
+            [
+              7,
+              9,
+              184,
+              55,
+              188,
+              32
+            ]
+          ],
+          "caption": "Desktop landing view (1440x900, light), initial load before any scrolling or clicks (0 steps).",
+          "capture_method": "initial_viewport",
+          "view_switches": 0,
+          "scrolls": 0,
+          "clicks": 0,
+          "evidence_tags": [
+            "landing_desktop",
+            "header",
+            "cards_all_4",
+            "initiatives_rollup",
+            "bottleneck_callout",
+            "grouped_tickets",
+            "grouped_prs",
+            "stalled_offline"
+          ]
+        },
+        {
+          "file": "workspace-dispatch-390-light.webp",
+          "name": "S-2.png",
+          "mask_rects": [
+            [
+              7,
+              7,
+              111,
+              37,
+              115,
+              22
+            ]
+          ],
+          "caption": "Phone landing view (390x844, light), initial load before any scrolling (0 steps).",
+          "capture_method": "initial_viewport",
+          "view_switches": 0,
+          "scrolls": 0,
+          "clicks": 0,
+          "evidence_tags": [
+            "landing_phone",
+            "cards_phone"
+          ]
+        }
+      ],
+      "probe_required_tags": {
+        "Z4": [
+          [
+            "cards_all_4"
+          ]
+        ],
+        "C6": [
+          [
+            "landing_desktop"
+          ]
+        ],
+        "M5": [
+          [
+            "landing_desktop"
+          ]
+        ],
+        "M6": [
+          [
+            "landing_desktop"
+          ]
+        ],
+        "M7": [
+          [
+            "header"
+          ]
+        ],
+        "M8": [
+          [
+            "landing_desktop"
+          ]
+        ],
+        "Z5": [
+          [
+            "landing_desktop"
+          ]
+        ]
+      },
+      "probe_allowed_images": {
+        "Z4": [
+          "S-1.png",
+          "S-2.png"
+        ],
+        "C6": [
+          "S-1.png",
+          "S-2.png"
+        ],
+        "M5": [
+          "S-1.png",
+          "S-2.png"
+        ],
+        "M6": [
+          "S-1.png",
+          "S-2.png"
+        ],
+        "M7": [
+          "S-1.png",
+          "S-2.png"
+        ],
+        "M8": [
+          "S-1.png",
+          "S-2.png"
+        ],
+        "Z5": [
+          "S-1.png",
+          "S-2.png"
+        ]
+      }
+    },
+    "dispatch-full": {
+      "images": [
+        {
+          "file": "dispatch-dispatch-1440-light.webp",
+          "name": "S-1.png",
+          "mask_rects": [
+            [
+              13,
+              5,
+              117,
+              35,
+              121,
+              20
+            ]
+          ],
+          "caption": "Desktop landing view (1440x900, light), initial load (0 steps).",
+          "capture_method": "initial_viewport",
+          "view_switches": 0,
+          "scrolls": 0,
+          "clicks": 0,
+          "evidence_tags": [
+            "landing_desktop",
+            "header",
+            "cards_all_4",
+            "initiatives_rollup",
+            "bottleneck_callout",
+            "grouped_tickets",
+            "grouped_prs",
+            "stalled_offline"
+          ]
+        },
+        {
+          "file": "probe-dispatch-focus-sync.webp",
+          "name": "S-2.png",
+          "mask_rects": [
+            [
+              13,
+              5,
+              117,
+              35,
+              121,
+              20
+            ]
+          ],
+          "caption": "Detail overlay opened from landing (1440x900, light; 0 view switches, 0 scrolls, 1 click).",
+          "capture_method": "scripted_click",
+          "view_switches": 0,
+          "scrolls": 0,
+          "clicks": 1,
+          "evidence_tags": [
+            "initiative_focus",
+            "runs_rollup",
+            "blocker_action",
+            "nested_sub_epic",
+            "active_prs"
+          ]
+        },
+        {
+          "file": "probe-dispatch-drawer-103.webp",
+          "name": "S-3.png",
+          "mask_rects": [
+            [
+              13,
+              5,
+              117,
+              35,
+              121,
+              20
+            ]
+          ],
+          "caption": "Item detail view opened from the overlay (1440x900, light; 0 view switches, 0 scrolls, 2 clicks total).",
+          "capture_method": "scripted_click",
+          "view_switches": 0,
+          "scrolls": 0,
+          "clicks": 1,
+          "evidence_tags": [
+            "item_inspector",
+            "blocker_direct_unlocks",
+            "blocker_action",
+            "graph_transitive_chain"
+          ]
+        },
+        {
+          "file": "dispatch-queue-1440-light.webp",
+          "name": "S-4.png",
+          "mask_rects": [
+            [
+              13,
+              5,
+              117,
+              35,
+              121,
+              20
+            ]
+          ],
+          "caption": "Secondary view on arrival (1440x900, light; 1 view switch, 0 scrolls).",
+          "capture_method": "scripted_click",
+          "view_switches": 1,
+          "scrolls": 0,
+          "clicks": 0,
+          "evidence_tags": [
+            "graph_grouped",
+            "queue_counts",
+            "offline_lane"
+          ]
+        },
+        {
+          "file": "probe-dispatch-graph-trace.webp",
+          "name": "S-5.png",
+          "mask_rects": [
+            [
+              13,
+              5,
+              117,
+              35,
+              121,
+              20
+            ]
+          ],
+          "caption": "Secondary view after clicking a group node (1440x900, light; 1 view switch, 0 scrolls, 1 click).",
+          "capture_method": "scripted_click",
+          "view_switches": 1,
+          "scrolls": 0,
+          "clicks": 1,
+          "evidence_tags": [
+            "graph_transitive_chain",
+            "nested_sub_epic",
+            "blocker_direct_unlocks"
+          ]
+        },
+        {
+          "file": "dispatch-dispatch-390-light.webp",
+          "name": "S-6.png",
+          "mask_rects": [
+            [
+              7,
+              7,
+              111,
+              37,
+              115,
+              22
+            ]
+          ],
+          "caption": "Phone landing view (390x844, light), initial load (0 steps).",
+          "capture_method": "initial_viewport",
+          "view_switches": 0,
+          "scrolls": 0,
+          "clicks": 0,
+          "evidence_tags": [
+            "landing_phone",
+            "cards_phone"
+          ]
+        },
+        {
+          "file": "probe-dispatch-phone-issues.webp",
+          "name": "S-7.png",
+          "mask_rects": [
+            [
+              7,
+              7,
+              111,
+              37,
+              115,
+              22
+            ]
+          ],
+          "caption": "Phone secondary section tab (390x844, light; 0 view switches, 1 tap).",
+          "capture_method": "scripted_click",
+          "view_switches": 0,
+          "scrolls": 0,
+          "clicks": 1,
+          "evidence_tags": [
+            "phone_issues",
+            "grouped_tickets"
+          ]
+        }
+      ],
+      "probe_required_tags": {
+        "Z4": [
+          [
+            "cards_all_4"
+          ]
+        ],
+        "C6": [
+          [
+            "grouped_tickets",
+            "initiatives_rollup"
+          ]
+        ],
+        "M5": [
+          [
+            "initiatives_rollup"
+          ]
+        ],
+        "M6": [
+          [
+            "bottleneck_callout",
+            "graph_transitive_chain",
+            "blocker_direct_unlocks"
+          ]
+        ],
+        "M7": [
+          [
+            "header"
+          ]
+        ],
+        "M8": [
+          [
+            "stalled_offline",
+            "offline_lane"
+          ]
+        ],
+        "Z5": [
+          [
+            "initiatives_rollup",
+            "initiative_focus"
+          ]
+        ]
+      },
+      "probe_allowed_images": {
+        "Z4": [
+          "S-1.png",
+          "S-2.png",
+          "S-3.png",
+          "S-6.png"
+        ],
+        "C6": [
+          "S-1.png",
+          "S-2.png",
+          "S-4.png",
+          "S-5.png",
+          "S-7.png"
+        ],
+        "M5": [
+          "S-1.png",
+          "S-2.png",
+          "S-4.png"
+        ],
+        "M6": [
+          "S-1.png",
+          "S-2.png",
+          "S-3.png",
+          "S-4.png",
+          "S-5.png"
+        ],
+        "M7": [
+          "S-1.png",
+          "S-2.png",
+          "S-4.png"
+        ],
+        "M8": [
+          "S-1.png",
+          "S-4.png",
+          "S-7.png"
+        ],
+        "Z5": [
+          "S-1.png",
+          "S-2.png",
+          "S-3.png",
+          "S-4.png",
+          "S-5.png"
+        ]
+      }
+    },
+    "workspace-full": {
+      "images": [
+        {
+          "file": "workspace-dispatch-1440-light.webp",
+          "name": "S-1.png",
+          "mask_rects": [
+            [
+              7,
+              9,
+              184,
+              55,
+              188,
+              32
+            ]
+          ],
+          "caption": "Desktop landing view (1440x900, light), initial load (0 steps).",
+          "capture_method": "initial_viewport",
+          "view_switches": 0,
+          "scrolls": 0,
+          "clicks": 0,
+          "evidence_tags": [
+            "landing_desktop",
+            "header",
+            "cards_all_4",
+            "initiatives_rollup",
+            "bottleneck_callout",
+            "grouped_tickets",
+            "grouped_prs",
+            "stalled_offline"
+          ]
+        },
+        {
+          "file": "probe-workspace-focus-sync.webp",
+          "name": "S-2.png",
+          "mask_rects": [
+            [
+              7,
+              9,
+              184,
+              55,
+              188,
+              32
+            ]
+          ],
+          "caption": "Detail overlay opened from landing (1440x900, light; 0 view switches, 0 scrolls, 1 click).",
+          "capture_method": "scripted_click",
+          "view_switches": 0,
+          "scrolls": 0,
+          "clicks": 1,
+          "evidence_tags": [
+            "initiative_focus",
+            "runs_rollup",
+            "blocker_action",
+            "nested_sub_epic",
+            "active_prs"
+          ]
+        },
+        {
+          "file": "probe-workspace-drawer-103.webp",
+          "name": "S-3.png",
+          "mask_rects": [
+            [
+              7,
+              9,
+              184,
+              55,
+              188,
+              32
+            ]
+          ],
+          "caption": "Item detail view opened from the overlay (1440x900, light; 0 view switches, 0 scrolls, 2 clicks total).",
+          "capture_method": "scripted_click",
+          "view_switches": 0,
+          "scrolls": 0,
+          "clicks": 1,
+          "evidence_tags": [
+            "item_inspector",
+            "blocker_direct_unlocks",
+            "blocker_action",
+            "graph_transitive_chain"
+          ]
+        },
+        {
+          "file": "workspace-queue-1440-light.webp",
+          "name": "S-4.png",
+          "mask_rects": [
+            [
+              7,
+              9,
+              184,
+              55,
+              188,
+              32
+            ]
+          ],
+          "caption": "Secondary view on arrival (1440x900, light; 1 view switch, 0 scrolls).",
+          "capture_method": "scripted_click",
+          "view_switches": 1,
+          "scrolls": 0,
+          "clicks": 0,
+          "evidence_tags": [
+            "graph_grouped",
+            "queue_counts",
+            "offline_lane"
+          ]
+        },
+        {
+          "file": "probe-workspace-graph-trace.webp",
+          "name": "S-5.png",
+          "mask_rects": [
+            [
+              7,
+              9,
+              184,
+              55,
+              188,
+              32
+            ]
+          ],
+          "caption": "Secondary view after clicking a group node (1440x900, light; 1 view switch, 0 scrolls, 1 click).",
+          "capture_method": "scripted_click",
+          "view_switches": 1,
+          "scrolls": 0,
+          "clicks": 1,
+          "evidence_tags": [
+            "graph_transitive_chain",
+            "nested_sub_epic",
+            "blocker_direct_unlocks"
+          ]
+        },
+        {
+          "file": "workspace-dispatch-390-light.webp",
+          "name": "S-6.png",
+          "mask_rects": [
+            [
+              7,
+              7,
+              111,
+              37,
+              115,
+              22
+            ]
+          ],
+          "caption": "Phone landing view (390x844, light), initial load (0 steps).",
+          "capture_method": "initial_viewport",
+          "view_switches": 0,
+          "scrolls": 0,
+          "clicks": 0,
+          "evidence_tags": [
+            "landing_phone",
+            "cards_phone"
+          ]
+        },
+        {
+          "file": "probe-workspace-phone-issues.webp",
+          "name": "S-7.png",
+          "mask_rects": [
+            [
+              7,
+              7,
+              111,
+              37,
+              115,
+              22
+            ]
+          ],
+          "caption": "Phone secondary section tab (390x844, light; 0 view switches, 1 tap).",
+          "capture_method": "scripted_click",
+          "view_switches": 0,
+          "scrolls": 0,
+          "clicks": 1,
+          "evidence_tags": [
+            "phone_issues",
+            "grouped_tickets"
+          ]
+        }
+      ],
+      "probe_required_tags": {
+        "Z4": [
+          [
+            "cards_all_4"
+          ]
+        ],
+        "C6": [
+          [
+            "grouped_tickets",
+            "initiatives_rollup"
+          ]
+        ],
+        "M5": [
+          [
+            "initiatives_rollup"
+          ]
+        ],
+        "M6": [
+          [
+            "bottleneck_callout",
+            "graph_transitive_chain",
+            "blocker_direct_unlocks"
+          ]
+        ],
+        "M7": [
+          [
+            "header"
+          ]
+        ],
+        "M8": [
+          [
+            "stalled_offline",
+            "offline_lane"
+          ]
+        ],
+        "Z5": [
+          [
+            "initiatives_rollup",
+            "initiative_focus"
+          ]
+        ]
+      },
+      "probe_allowed_images": {
+        "Z4": [
+          "S-1.png",
+          "S-2.png",
+          "S-3.png",
+          "S-6.png"
+        ],
+        "C6": [
+          "S-1.png",
+          "S-2.png",
+          "S-4.png",
+          "S-5.png",
+          "S-7.png"
+        ],
+        "M5": [
+          "S-1.png",
+          "S-2.png",
+          "S-4.png"
+        ],
+        "M6": [
+          "S-1.png",
+          "S-2.png",
+          "S-3.png",
+          "S-4.png",
+          "S-5.png"
+        ],
+        "M7": [
+          "S-1.png",
+          "S-2.png",
+          "S-4.png"
+        ],
+        "M8": [
+          "S-1.png",
+          "S-4.png",
+          "S-7.png"
+        ],
+        "Z5": [
+          "S-1.png",
+          "S-2.png",
+          "S-3.png",
+          "S-4.png",
+          "S-5.png"
+        ]
+      }
+    }
+  },
+  "layer2": {
+    "dispatch": [
+      {
+        "file": "dispatch-dispatch-1440-light.webp",
+        "mask_rects": [
+          [
+            13,
+            5,
+            117,
+            35,
+            121,
+            20
+          ]
+        ],
+        "caption": "Landing view, desktop 1440x900 light (0 steps)."
+      },
+      {
+        "file": "dispatch-dispatch-1440-dark.webp",
+        "mask_rects": [
+          [
+            13,
+            5,
+            117,
+            35,
+            121,
+            20
+          ]
+        ],
+        "caption": "Landing view, desktop 1440x900 dark (0 steps)."
+      },
+      {
+        "file": "probe-dispatch-focus-sync.webp",
+        "mask_rects": [
+          [
+            13,
+            5,
+            117,
+            35,
+            121,
+            20
+          ]
+        ],
+        "caption": "Detail overlay opened from landing, desktop 1440x900 light (0 view switches, 1 click)."
+      },
+      {
+        "file": "dispatch-queue-1440-light.webp",
+        "mask_rects": [
+          [
+            13,
+            5,
+            117,
+            35,
+            121,
+            20
+          ]
+        ],
+        "caption": "Secondary view on arrival, desktop 1440x900 light (1 view switch, 0 scrolls)."
+      },
+      {
+        "file": "probe-dispatch-graph-trace.webp",
+        "mask_rects": [
+          [
+            13,
+            5,
+            117,
+            35,
+            121,
+            20
+          ]
+        ],
+        "caption": "Secondary view after clicking a group node, desktop 1440x900 light (1 view switch, 0 scrolls, 1 click)."
+      },
+      {
+        "file": "dispatch-dispatch-390-light.webp",
+        "mask_rects": [
+          [
+            7,
+            7,
+            111,
+            37,
+            115,
+            22
+          ]
+        ],
+        "caption": "Landing view, phone 390x844 light (0 steps)."
+      }
+    ],
+    "workspace": [
+      {
+        "file": "workspace-dispatch-1440-light.webp",
+        "mask_rects": [
+          [
+            7,
+            9,
+            184,
+            55,
+            188,
+            32
+          ]
+        ],
+        "caption": "Landing view, desktop 1440x900 light (0 steps)."
+      },
+      {
+        "file": "workspace-dispatch-1440-dark.webp",
+        "mask_rects": [
+          [
+            7,
+            9,
+            184,
+            55,
+            188,
+            32
+          ]
+        ],
+        "caption": "Landing view, desktop 1440x900 dark (0 steps)."
+      },
+      {
+        "file": "probe-workspace-focus-sync.webp",
+        "mask_rects": [
+          [
+            7,
+            9,
+            184,
+            55,
+            188,
+            32
+          ]
+        ],
+        "caption": "Detail overlay opened from landing, desktop 1440x900 light (0 nav switches, 1 click)."
+      },
+      {
+        "file": "workspace-queue-1440-light.webp",
+        "mask_rects": [
+          [
+            7,
+            9,
+            184,
+            55,
+            188,
+            32
+          ]
+        ],
+        "caption": "Secondary view on arrival, desktop 1440x900 light (1 nav switch, 0 scrolls)."
+      },
+      {
+        "file": "probe-workspace-graph-trace.webp",
+        "mask_rects": [
+          [
+            7,
+            9,
+            184,
+            55,
+            188,
+            32
+          ]
+        ],
+        "caption": "Secondary view after clicking a group node, desktop 1440x900 light (1 nav switch, 0 scrolls, 1 click)."
+      },
+      {
+        "file": "workspace-dispatch-390-light.webp",
+        "mask_rects": [
+          [
+            7,
+            7,
+            111,
+            37,
+            115,
+            22
+          ]
+        ],
+        "caption": "Landing view, phone 390x844 light (0 steps)."
+      }
+    ]
+  }
+}
