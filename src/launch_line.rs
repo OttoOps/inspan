@@ -114,7 +114,10 @@ fn option_named(o: &LaunchOption, name: &str) -> bool {
     let key = o.issue.rsplit_once('-').map(|(k, _)| k).filter(|k| !k.contains('/'));
     same(&o.project)
         || same(o.title.trim())
-        || repo.is_some_and(|r| same(r) || r.rsplit('/').next().is_some_and(same))
+        || repo.is_some_and(|r| {
+            let (r, name) = (r.to_ascii_lowercase(), name.to_ascii_lowercase());
+            r == name || r.ends_with(&format!("/{name}"))
+        })
         || key.is_some_and(same)
 }
 
