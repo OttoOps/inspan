@@ -1,0 +1,332 @@
+{
+  "layouts": {
+    "dispatch": {
+      "C1": {
+        "pass": true,
+        "switches": 5,
+        "pieces": {
+          "run:run-1": 1,
+          "track:ledger-v2": 1,
+          "epic:acme/gizmo#20": 1,
+          "run:run-2": 1,
+          "milestone:v2.3": 1,
+          "ad_hoc": 1
+        }
+      },
+      "C2": {
+        "pass": true,
+        "chipsShownLanding": 4,
+        "chipsShownExpanded": 6,
+        "chips": {
+          "widgets#103": "of widgets#100",
+          "widgets#111": "of widgets#110 → #100",
+          "widgets#102": "of widgets#100",
+          "widgets#101": "of widgets#100",
+          "gizmo#22": "of gizmo#20",
+          "gizmo#21": "of gizmo#20"
+        },
+        "lead": {
+          "label": "widgets#100",
+          "init": "run:run-1",
+          "cls": "tk is-watcher",
+          "shown": true,
+          "chip": null,
+          "watch": "epic watcher · run-1",
+          "pill": "Blocked on you",
+          "jump": null,
+          "note": "run-1: 2 done, 4 running, 6 waiting",
+          "holds": null,
+          "step": null,
+          "dots": 0
+        },
+        "subs": [
+          "└─ Sub-epic widgets#110 Conflict resolution (of widgets#100)"
+        ]
+      },
+      "C3": {
+        "pass": true,
+        "rows": {
+          "initiative": 13,
+          "state": 13,
+          "repo": 13
+        },
+        "groups": {
+          "initiative": [
+            "Sync engine v2",
+            "Ledger v2",
+            "Offline mode",
+            "Billing",
+            "Milestone v2.3",
+            "Standalone"
+          ],
+          "state": [
+            "Blocked",
+            "Needs you",
+            "Running",
+            "Paused",
+            "Idle"
+          ],
+          "repo": [
+            "acme/atlas",
+            "acme/gizmo",
+            "acme/ledger",
+            "acme/widgets"
+          ]
+        }
+      },
+      "C4": {
+        "pass": true,
+        "order": [
+          "Sync engine v2",
+          "Ledger v2",
+          "Offline mode",
+          "Billing",
+          "Milestone v2.3",
+          "Standalone"
+        ],
+        "expandedOnLanding": [
+          "ad_hoc",
+          "run:run-1",
+          "track:ledger-v2"
+        ],
+        "expandedAfterFold": [
+          "ad_hoc",
+          "run:run-1",
+          "track:ledger-v2"
+        ],
+        "headers": [
+          "▸Sync engine v2run-1 · epic widgets#1005 tickets · 1 blocked · 3 running · 2/12 done",
+          "▸Ledger v2track ledger-v21 ticket · 1 needs you",
+          "▸Offline modeepic gizmo#20 · no run(gizmo#21 Idle 6h, gizmo#22 Paused 6h)2 tickets · 1 paused · 1 idle · 0/4 done · Stalled 6h",
+          "▸Billingrun-2 · lane billing(ledger#51, ledger#52)2 tickets · 2 running · 1/6 done",
+          "▸Milestone v2.3milestone · due 2026-12-05(atlas#7)1 ticket · 1 running",
+          "▸Standalone2 tickets · 1 needs you · 1 idle"
+        ],
+        "quiet": [
+          "▸1 idle · widgets#140: Crash when the export path has a trailing slashShow"
+        ]
+      },
+      "rows": {
+        "pass": true,
+        "jumps": {
+          "widgets#103": "Blocked · a2",
+          "ledger#40": "Needs you · a4",
+          "atlas#9": "Needs you · a3"
+        },
+        "holds": {
+          "widgets#103": "Holds 5/6"
+        },
+        "jumpFocus": {
+          "focusedCard": true,
+          "key": "a2"
+        }
+      },
+      "G11": {
+        "pass": true,
+        "tixLight": {
+          "min": 5.49,
+          "worst": {
+            "text": "Needs you",
+            "ratio": 5.49,
+            "fg": "rgb(148, 82, 4)",
+            "bg": "rgb(241,244,247)"
+          }
+        },
+        "tixDark": {
+          "min": 7.05,
+          "worst": {
+            "text": "epic watcher · run-1",
+            "ratio": 7.05,
+            "fg": "rgb(163, 179, 201)",
+            "bg": "rgb(28,39,56)"
+          }
+        },
+        "pageLight": {
+          "min": 5.49,
+          "worst": {
+            "text": "Needs you",
+            "ratio": 5.49,
+            "fg": "rgb(148, 82, 4)",
+            "bg": "rgb(241,244,247)"
+          }
+        },
+        "pageDark": {
+          "min": 7.05,
+          "worst": {
+            "text": "epic watcher · run-1",
+            "ratio": 7.05,
+            "fg": "rgb(163, 179, 201)",
+            "bg": "rgb(28,39,56)"
+          }
+        }
+      }
+    },
+    "workspace": {
+      "C1": {
+        "pass": true,
+        "switches": 5,
+        "pieces": {
+          "run:run-1": 1,
+          "track:ledger-v2": 1,
+          "epic:acme/gizmo#20": 1,
+          "run:run-2": 1,
+          "milestone:v2.3": 1,
+          "ad_hoc": 1
+        }
+      },
+      "C2": {
+        "pass": true,
+        "chipsShownLanding": 4,
+        "chipsShownExpanded": 6,
+        "chips": {
+          "widgets#103": "of widgets#100",
+          "widgets#111": "of widgets#110 → #100",
+          "widgets#102": "of widgets#100",
+          "widgets#101": "of widgets#100",
+          "gizmo#22": "of gizmo#20",
+          "gizmo#21": "of gizmo#20"
+        },
+        "lead": {
+          "label": "widgets#100",
+          "init": "run:run-1",
+          "cls": "tk is-watcher",
+          "shown": true,
+          "chip": null,
+          "watch": "epic watcher · run-1",
+          "pill": "Blocked on you",
+          "jump": null,
+          "note": "run-1: 2 done, 4 running, 6 waiting",
+          "holds": null,
+          "step": null,
+          "dots": 0
+        },
+        "subs": [
+          "└─ Sub-epic widgets#110 Conflict resolution (of widgets#100)"
+        ]
+      },
+      "C3": {
+        "pass": true,
+        "rows": {
+          "initiative": 13,
+          "state": 13,
+          "repo": 13
+        },
+        "groups": {
+          "initiative": [
+            "Sync engine v2",
+            "Ledger v2",
+            "Offline mode",
+            "Billing",
+            "Milestone v2.3",
+            "Standalone"
+          ],
+          "state": [
+            "Blocked",
+            "Needs you",
+            "Running",
+            "Paused",
+            "Idle"
+          ],
+          "repo": [
+            "acme/atlas",
+            "acme/gizmo",
+            "acme/ledger",
+            "acme/widgets"
+          ]
+        }
+      },
+      "C4": {
+        "pass": true,
+        "order": [
+          "Sync engine v2",
+          "Ledger v2",
+          "Offline mode",
+          "Billing",
+          "Milestone v2.3",
+          "Standalone"
+        ],
+        "expandedOnLanding": [
+          "ad_hoc",
+          "run:run-1",
+          "track:ledger-v2"
+        ],
+        "expandedAfterFold": [
+          "ad_hoc",
+          "run:run-1",
+          "track:ledger-v2"
+        ],
+        "headers": [
+          "▸Sync engine v2run-1 · epic widgets#1005 tickets · 1 blocked · 3 running · 2/12 done",
+          "▸Ledger v2track ledger-v21 ticket · 1 needs you",
+          "▸Offline modeepic gizmo#20 · no run(gizmo#21 Idle 6h, gizmo#22 Paused 6h)2 tickets · 1 paused · 1 idle · 0/4 done · Stalled 6h",
+          "▸Billingrun-2 · lane billing(ledger#51, ledger#52)2 tickets · 2 running · 1/6 done",
+          "▸Milestone v2.3milestone · due 2026-12-05(atlas#7)1 ticket · 1 running",
+          "▸Standalone2 tickets · 1 needs you · 1 idle"
+        ],
+        "quiet": [
+          "▸1 idle · widgets#140: Crash when the export path has a trailing slashShow"
+        ]
+      },
+      "rows": {
+        "pass": true,
+        "jumps": {
+          "widgets#103": "Blocked · a2",
+          "ledger#40": "Needs you · a4",
+          "atlas#9": "Needs you · a3"
+        },
+        "holds": {
+          "widgets#103": "Holds 5/6"
+        },
+        "jumpFocus": {
+          "focusedCard": true,
+          "key": "a2"
+        }
+      },
+      "G11": {
+        "pass": true,
+        "tixLight": {
+          "min": 4.56,
+          "worst": {
+            "text": "Pause",
+            "ratio": 4.56,
+            "fg": "rgb(9, 105, 218)",
+            "bg": "rgb(221,244,255)"
+          }
+        },
+        "tixDark": {
+          "min": 4.95,
+          "worst": {
+            "text": "epic watcher · run-1",
+            "ratio": 4.95,
+            "fg": "rgb(139, 148, 158)",
+            "bg": "rgb(33,38,45)"
+          }
+        },
+        "pageLight": {
+          "min": 4.53,
+          "worst": {
+            "text": "Review #203",
+            "ratio": 4.53,
+            "fg": "rgb(9, 105, 218)",
+            "bg": "rgb(255,235,233)"
+          }
+        },
+        "pageDark": {
+          "min": 4.63,
+          "worst": {
+            "text": "Launch",
+            "ratio": 4.63,
+            "fg": "rgb(255, 255, 255)",
+            "bg": "rgb(31,111,235)"
+          }
+        }
+      }
+    }
+  },
+  "CSP": {
+    "pass": true,
+    "consoleErrors": [],
+    "externalRequests": []
+  },
+  "all_pass": true
+}
