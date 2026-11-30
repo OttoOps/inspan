@@ -12961,6 +12961,16 @@ async fn ambiguous_launch_lines_ask_which_project_and_launch_nothing() {
 }
 
 #[tokio::test]
+async fn a_bare_issue_number_counts_jira_mapped_projects_as_candidates() {
+    let s = shorthand_board(json!({ "jira": { "MAPPED": "p-scratch" } })).await;
+    s.h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-scratch", "/src/scratch")]);
+    let got = launch(&s, json!(["issue 380"])).await;
+    let issues: Vec<&Value> = got[0]["options"].as_array().unwrap().iter().map(|o| &o["issue"]).collect();
+    assert_eq!(issues, [&json!("acme/widgets#380"), &json!("MAPPED-380")], "{got:?}");
+    assert!(s.h.fake.launched().is_empty());
+}
+
+#[tokio::test]
 async fn a_clarified_launch_line_completes_without_retyping() {
     let s = twin_board().await;
     let asked = launch(&s, json!(["issue 380"])).await;
@@ -13010,9 +13020,13 @@ async fn a_mixed_launch_batch_resolves_its_free_text_lines_with_the_board_model(
     assert_eq!(scratch["runtimeMode"], "approval-required");
     assert!(scratch.get("message").is_none(), "{scratch}");
     let brief = s.h.fake.sent()[0]["message"].as_str().unwrap().to_string();
-    for want in
-        ["1. \"the login bug, widgets issue 12\"", "2. \"t3-codemode issue 380\"", "\"other/widgets\"", "STRICT RULE"]
-    {
+    for want in [
+        "1. \"the login bug, widgets issue 12\"",
+        "2. \"t3-codemode issue 380\"",
+        "id \"p-twin\", title \"p-twin\", its issue 41 is other/widgets#41",
+        "id \"p-scratch\", title \"p-scratch\", no git remote",
+        "STRICT RULE",
+    ] {
         assert!(brief.contains(want), "{want} not in {brief}");
     }
     let blocked = s.h.exec_as("launch:2", "async () => wf.launchTicket({ issue: 'acme/widgets#9' })").await;
@@ -13062,12 +13076,13 @@ async fn a_mixed_launch_batch_resolves_its_free_text_lines_with_the_board_model(
 #[tokio::test]
 async fn launch_lines_the_board_model_cannot_resolve_fail_one_by_one() {
     let s = twin_board().await;
-    let got = launch(&s, json!(["something vague", "widgets bug 7", "the big one"])).await;
+    let got = launch(&s, json!(["something vague", "widgets bug 7", "the big one", "maybe eight"])).await;
     assert!(got.iter().all(|x| x["pending"] == true), "{got:?}");
     answer_scratch(
         &s,
         "launch:1",
-        r#"{"lines": [{"line": 1, "error": "No issue number."}, {"line": 2, "issues": [{"issue": "acme/widgets#7", "project": "p-ghost"}]}]}"#,
+        r#"{"lines": [{"line": 1, "error": "No issue number."}, {"line": 2, "issues": [{"issue": "acme/widgets#7", "project": "p-ghost"}]},
+            {"line": 4, "issues": [{"issue": "acme/widgets#8"}], "question": "Is it #8?", "options": []}]}"#,
     );
     s.h.app.wf.check_asks(None).await.unwrap();
     let status: Value = s.get("/api/launch/l1").await;
@@ -13078,12 +13093,16 @@ async fn launch_lines_the_board_model_cannot_resolve_fail_one_by_one() {
             &json!("No issue number."),
             &json!("the board model named T3 project \"p-ghost\", which T3 did not list"),
             &json!("the board model gave no answer for this line"),
+            &Value::Null,
         ],
         "{status}"
     );
+    assert_eq!(status["results"][3]["resolution"], "clarify", "a question wins over issues: {status}");
     assert_eq!(s.h.fake.launched().len(), 1);
 
     launch(&s, json!(["another vague line"])).await;
+    let held = s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await;
+    assert!(held.is_error && held.text.contains("launch resolver is running"), "{}", held.text);
     answer_scratch(&s, "launch:2", "I could not work it out.");
     s.h.app.wf.check_asks(None).await.unwrap();
     let status: Value = s.get("/api/launch/l2").await;
@@ -13236,7 +13255,13 @@ return {{ first, polledEarly, resolved, last: rows(), posts: posts.slice(1), pol
     assert_eq!(first[1], json!(["good", "Launched widgets#1thread"]), "{r}");
     assert_eq!(first[2], json!(["wait", "Resolving the login bug with the board model..."]), "{r}");
     assert_eq!(first[3][0], "clarify", "{r}");
-    assert!(first[3][1].as_str().unwrap().starts_with("issue 380: Which project is issue 380 in?widgetstwin"), "{r}");
+    assert!(
+        first[3][1]
+            .as_str()
+            .unwrap()
+            .starts_with("issue 380: Which project is issue 380 in?widgets (acme/widgets#380)twin (other/widgets#380)"),
+        "{r}"
+    );
     assert_eq!(r["polledEarly"], 0, "{r}");
     assert_eq!(r["resolved"][2], json!(["good", "Launched widgets#12 from the login bugthread"]), "{r}");
     assert_eq!(

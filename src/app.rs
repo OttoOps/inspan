@@ -454,7 +454,7 @@ impl App {
             match self.store.triage_live() {
                 Ok(true) => {
                     return error_output(
-                        "X-T3-Thread header is required instead of the `thread` argument while a read-only DAG triage is running",
+                        "X-T3-Thread header is required instead of the `thread` argument while a read-only DAG triage or launch resolver is running",
                         Vec::new(),
                         &globals,
                     );
@@ -797,13 +797,13 @@ impl App {
         }
         if ctx.caller_from_arg && self.store.triage_live().map_err(store_err)? {
             return Err(
-                "X-T3-Thread header is required instead of the `thread` argument while a read-only DAG triage is running"
+                "X-T3-Thread header is required instead of the `thread` argument while a read-only DAG triage or launch resolver is running"
                     .into(),
             );
         }
         if caller.is_none() && !TRIAGE_ANON_READ_ONLY.contains(&op) && self.store.triage_live().map_err(store_err)? {
             return Err(
-                "caller thread id is required for tool and write operations while a read-only DAG triage is running"
+                "caller thread id is required for tool and write operations while a read-only DAG triage or launch resolver is running"
                     .into(),
             );
         }
