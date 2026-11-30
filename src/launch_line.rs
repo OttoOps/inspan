@@ -17,7 +17,7 @@ pub const LAUNCH_RESOLVE_KIND: &str = "launchResolve";
 const MAX_QUESTION_CHARS: usize = 300;
 const MAX_ERROR_CHARS: usize = 200;
 const MAX_LINE_ISSUES: usize = 10;
-const STALE_LAUNCH_MINS: f64 = 30.0;
+const STALE_LAUNCH_MINS: f64 = 5.0;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum LaunchLine {
@@ -515,38 +515,41 @@ impl Wf {
         Ok(json!({"id": id, "done": done, "results": results}))
     }
 
-    pub(crate) async fn launch_resolved(&self) -> Result<()> {
-        let claimed = {
-            let _g = self.asks_lock.lock().await;
-            let mut claimed = Vec::new();
-            for (seq, mut data) in self.store.launch_resolves_unsettled()? {
-                let mut changed = false;
-                let now = self.now();
-                for (slot, l) in data["lines"].as_array_mut().into_iter().flatten().enumerate() {
-                    if l["state"] == "launch" {
-                        l["state"] = json!("launching");
-                        l["claimedAt"] = json!(now);
-                        claimed.push((seq, slot, l["line"].clone(), l["refs"].clone()));
-                        changed = true;
-                    } else if l["state"] == "launching"
-                        && self.mins(l["claimedAt"].as_str()).is_some_and(|m| m >= STALE_LAUNCH_MINS)
-                    {
-                        l["state"] = json!("done");
-                        l["result"] =
-                            failed("the launch was interrupted, so check the board before launching it again");
-                        changed = true;
-                    }
+    async fn claim_launch_line(&self) -> Result<Option<(i64, usize, Value, Value)>> {
+        let _g = self.asks_lock.lock().await;
+        let now = self.now();
+        let mut claimed = None;
+        for (seq, mut data) in self.store.launch_resolves_unsettled()? {
+            let mut changed = false;
+            for (slot, l) in data["lines"].as_array_mut().into_iter().flatten().enumerate() {
+                if l["state"] == "launch" && claimed.is_none() {
+                    l["state"] = json!("launching");
+                    l["claimedAt"] = json!(now);
+                    claimed = Some((seq, slot, l["line"].clone(), l["refs"].clone()));
+                    changed = true;
+                } else if l["state"] == "launching"
+                    && self.mins(l["claimedAt"].as_str()).is_some_and(|m| m >= STALE_LAUNCH_MINS)
+                {
+                    l["state"] = json!("done");
+                    l["result"] = failed("the launch was interrupted, so check the board before launching it again");
+                    changed = true;
                 }
-                if changed {
-                    settle_if_done(&mut data, &now);
-                }
-                if changed && let Some((open, _)) = self.store.ask_get(seq)? {
+            }
+            if changed {
+                settle_if_done(&mut data, &now);
+                if let Some((open, _)) = self.store.ask_get(seq)? {
                     self.store.ask_update(seq, open, &data)?;
                 }
             }
-            claimed
-        };
-        for (seq, slot, line, refs) in claimed {
+            if claimed.is_some() {
+                break;
+            }
+        }
+        Ok(claimed)
+    }
+
+    pub(crate) async fn launch_resolved(&self) -> Result<()> {
+        while let Some((seq, slot, line, refs)) = self.claim_launch_line().await? {
             let mut launches = Vec::new();
             for r in refs.as_array().into_iter().flatten() {
                 let issue = r["issue"].as_str().unwrap_or_default().to_string();
