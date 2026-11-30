@@ -41,9 +41,8 @@ Dispatch, New Issues and Activity & Settled fill the window as fixed panes
 when it is wider than 1120 px and at least 600 px tall, or at least 641 px
 wide and 700 px tall. The page then never scrolls, and each pane scrolls its
 own list under the pointer. Needs you takes at most 40% of the height, or
-30% once the columns stack at 1120 px and below, where PRs in progress and
-Recently merged sit side by side. A smaller window scrolls the view as one
-page, so every list keeps enough height to read.
+30% once the columns stack at 1120 px and below. A smaller window scrolls the
+view as one page, so every list keeps enough height to read.
 
 **Dispatch** is the first view, with three sections:
 
@@ -52,7 +51,8 @@ page, so every list keeps enough height to read.
   a red one for a blocker. A card opens with the ask itself. A merge gate whose
   pull request belongs to a worker on the board reads as that pull request and
   its title, such as "Merge PR #283: feat: sync parsed links", with the head
-  commit on the line below. Then come the ticket, its issue title and how long
+  commit on the line below. A gate that asks to merge a pull request carries
+  a `Merge gate` tag, the word its ticket row and pull request row use too. Then come the ticket, its issue title and how long
   the card has waited. When nothing waits, the section shrinks to one green
   "All clear" line, and when a filter hides every card it says so instead.
   Its answers are the filled buttons, as [Reply buttons](#reply-buttons)
@@ -124,8 +124,8 @@ page, so every list keeps enough height to read.
   tickets read `of widgets#110 → #100`. A blocked or failed ticket that holds
   other issues shows `Holds 5/6`: the issues it blocks directly, then in all.
 
-  A ticket with an open card shows `Blocked · a2` or `Needs you · a4` in place
-  of the card's question, and selecting it moves focus to that card. Other
+  A ticket with an open card shows `Blocked · a2`, `Merge gate · a4` or
+  `Needs you · a3` in place of the card's question, and selecting it moves focus to that card. Other
   rows show the last message, and a gate already answered reads "Answered:
   ...", or "Dismissed: ..." when you dismissed its card. The workers sit at
   the end of
@@ -146,17 +146,33 @@ page, so every list keeps enough height to read.
 - **PRs in progress.** One row per pull request on an open ticket, and one per
   worker still building with no pull request yet, keyed by the pull request's
   URL so two repositories never share a row. A row shows `PR #283` or
-  `WIP 4/5`, a title, a pill from its `verdict`, the parent issue and its
-  title, the step, and its age. The title is the worker's `humanTitle` or
+  `WIP 4/5`, a title, a pill from its `verdict`, the parent issue with its
+  repository and step, such as `ledger#40 · Step 2/3`, its title when it
+  differs, and its age. The title is the worker's `humanTitle` or
   `issueTitle`, else the ticket's, so it names the issue the pull request
-  closes. Gates sort first, then failing, ready, in review and building.
-  Active, Merged and All pick which rows show, and the heading counts the rows
-  in the one picked.
-  Under Active, **Recently merged** lists the last five merged pull requests,
-  each on two lines so the title never cuts mid-word.
+  closes. A pull request waiting on a merge gate reads `Merge gate`.
+
+  Rows group under the same initiatives, in the same order, as Issues in
+  progress, whatever that pane is grouped by. Inside a group, gates sort
+  first, then failing, ready, in review and building. A group with a merge
+  gate or a failing pull request starts open, and so does any other group
+  with more than one pull request. A group with one quiet pull request, or
+  only drafts, starts folded, and its header names each one with its parent,
+  such as `PR #31 (gizmo#21)`. Click a header to open or fold it.
+
+  Active, Merged and All pick which rows show, each button with its count,
+  and the heading counts the rows in the one picked. Merged and All open
+  every group. Under Active, the **Recently merged** bar at the bottom of the
+  pane folds the last five merged pull requests into one line that names
+  them; click it to list them, each on two lines so the title never cuts
+  mid-word.
 
 **New Issues** is a full-width triage list of the issues threads have filed
-and reported with `wf.issue` that have no ticket yet, newest first. Each row
+and reported with `wf.issue` that have no ticket yet. Repository, the
+default, groups the rows under each repository, the one with the most
+first; Filing thread groups them under the thread that filed them; Newest
+lists them in one run. Every grouping keeps every row, newest first inside a
+group, and the board remembers the pick. Each row
 shows the issue's `repo#n` as a code badge linked to GitHub, its title, how
 long ago it was filed and the thread that filed it. When a worker already
 covers the issue, the row says so before you launch a duplicate: Fixed by PR
@@ -256,7 +272,8 @@ nothing when none wait. Issues in progress and PRs in progress follow, side by
 side above 1180 px, each row with its full title, one muted line and one
 pill, `Step n/m` for a ticket with more than one pull request. Issues in
 progress keeps the same initiative groups, parent chips and watcher rows as
-Dispatch, in calmer chrome. Both layouts
+Dispatch, and PRs in progress the same groups, parents and Recently merged
+bar, in calmer chrome. Both layouts
 render the same state and send the same answers, with the same undo, so
 switching loses nothing. Needs you shows only the cards waiting on you, each
 with its full question and detail, and says so when none wait. PRs shows only
