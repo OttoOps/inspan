@@ -1,0 +1,1258 @@
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+
+use anyhow::Result;
+use jiff::Timestamp;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::board::{Card, STALL_THRESHOLD_MINS};
+use crate::clock::parse_ts;
+use crate::flow::{BlockedIssue, FlowView, GraphNode, node_key};
+use crate::flow_run::{RUN_READY, RUN_RUNNING, RUN_SKIPPED, RUN_START, RUN_WAITING, RunState, RunTarget, RunView};
+use crate::wf::Wf;
+
+pub const AD_HOC: &str = "ad_hoc";
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeReach {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root_epic: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub initiative_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direct_unlocks_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transitive_unlocks_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transitive_unlocks: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cross_scope_unlocks: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowRollups {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub initiatives: Option<Vec<InitiativeRollup>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_bottleneck: Option<TopBottleneck>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_by_cause: Option<WaitingByCause>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub synced_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InitiativeRollup {
+    pub id: String,
+    pub name: String,
+    pub kind: &'static str,
+    pub repo: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub epic_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_on: Option<String>,
+    pub progress: InitiativeProgress,
+    pub slots: InitiativeSlots,
+    pub health: InitiativeHealth,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nested_epics: Option<Vec<NestedEpic>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_bottleneck_issue_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cross_group_edges_out: Option<Vec<CrossGroupEdge>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InitiativeProgress {
+    pub done: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<usize>,
+    pub running: usize,
+    pub blocked: usize,
+    pub needs_you: usize,
+    pub idle: usize,
+    pub paused: usize,
+    pub waiting: usize,
+    pub ready: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub more_sub_issues: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InitiativeSlots {
+    pub used: usize,
+    pub active_workers: usize,
+    pub includes_watcher: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InitiativeHealth {
+    pub state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stalled_mins: Option<u64>,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NestedEpic {
+    pub id: String,
+    pub title: String,
+    pub parent_id: String,
+    pub open_child_tickets: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrossGroupEdge {
+    pub to_initiative_id: String,
+    pub from_issue: String,
+    pub to_issue: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopBottleneck {
+    pub issue_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card_id: Option<String>,
+    pub initiative_id: String,
+    pub direct_count: usize,
+    pub direct_issues: Vec<String>,
+    pub transitive_count: usize,
+    pub transitive_issues: Vec<String>,
+    pub cross_scope_issues: Vec<CrossScopeIssue>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrossScopeIssue {
+    pub issue_id: String,
+    pub repo: String,
+    pub initiative_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitingByCause {
+    pub person_open_tickets: usize,
+    pub person_launch_offers: usize,
+    pub dependency: usize,
+    pub slot: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TicketState {
+    Blocked,
+    NeedsYou,
+    Running,
+    Paused,
+    Idle,
+}
+
+struct OpenTicket {
+    thread: Option<String>,
+    label: String,
+    issue: Option<String>,
+    node: Option<String>,
+    parent_issue: Option<String>,
+    repo: Option<String>,
+    state: TicketState,
+    running: bool,
+    watcher: bool,
+    last: Option<Timestamp>,
+}
+
+impl OpenTicket {
+    fn id(&self) -> String {
+        self.issue.clone().unwrap_or_else(|| self.label.clone())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum CardRank {
+    Blocker,
+    Other,
+    None,
+}
+
+struct CardsOn<'a> {
+    by_thread: HashMap<&'a str, Vec<&'a Card>>,
+    offers: Vec<(&'a Card, String)>,
+    person: usize,
+}
+
+impl<'a> CardsOn<'a> {
+    fn of(cards: &'a [Card]) -> Self {
+        let mut by_thread: HashMap<&str, Vec<&Card>> = HashMap::new();
+        let mut offers = Vec::new();
+        let mut person = 0;
+        for c in cards.iter().filter(|c| c.resolved.is_none()) {
+            match &c.flow {
+                Some(pick) => offers.push((c, node_key(&pick.repo, pick.number))),
+                None => {
+                    person += 1;
+                    if let Some(t) = c.ticket.as_deref() {
+                        by_thread.entry(t).or_default().push(c);
+                    }
+                }
+            }
+        }
+        for list in by_thread.values_mut() {
+            list.sort_by_key(|c| (c.kind != "blocker", parse_ts(&c.at), c.id.clone()));
+        }
+        CardsOn { by_thread, offers, person }
+    }
+
+    fn first(&self, thread: Option<&str>) -> Option<&'a Card> {
+        thread.and_then(|t| self.by_thread.get(t)).and_then(|l| l.first().copied())
+    }
+
+    fn rank(&self, thread: Option<&str>) -> (CardRank, Option<&'a Card>) {
+        match self.first(thread) {
+            Some(c) if c.kind == "blocker" => (CardRank::Blocker, Some(c)),
+            Some(c) => (CardRank::Other, Some(c)),
+            None => (CardRank::None, None),
+        }
+    }
+}
+
+fn humanize(slug: &str) -> String {
+    let words = slug.replace(['-', '_'], " ");
+    let mut chars = words.trim().chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().chain(chars).collect(),
+        None => slug.to_string(),
+    }
+}
+
+fn short(id: &str) -> &str {
+    id.rsplit_once('/').map_or(id, |(_, rest)| rest)
+}
+
+fn span(mins: u64) -> String {
+    if mins >= 60 { format!("{}h", mins / 60) } else { format!("{mins}m") }
+}
+
+fn issue_key(issue: &str) -> Option<String> {
+    let (repo, n) = issue.rsplit_once('#')?;
+    repo.contains('/').then_some(())?;
+    Some(node_key(repo, n.parse().ok()?))
+}
+
+fn open_tickets(tree: &[Value], cards: &CardsOn<'_>, by_thread: &HashMap<String, String>) -> Vec<OpenTicket> {
+    let s = |v: &Value| v.as_str().map(String::from);
+    tree.iter()
+        .filter(|t| t["done"] == false)
+        .map(|t| {
+            let thread = s(&t["ticket"]);
+            let running = t["workers"].as_array().is_some_and(|w| w.iter().any(|w| w["status"] == "running"));
+            let state = match cards.rank(thread.as_deref()).0 {
+                CardRank::Blocker => TicketState::Blocked,
+                CardRank::Other => TicketState::NeedsYou,
+                CardRank::None if running => TicketState::Running,
+                CardRank::None if t["paused"] == true => TicketState::Paused,
+                CardRank::None => TicketState::Idle,
+            };
+            let issue = s(&t["issue"]);
+            let node = thread
+                .as_ref()
+                .and_then(|th| by_thread.get(th).cloned())
+                .or_else(|| issue.as_deref().and_then(issue_key));
+            OpenTicket {
+                label: s(&t["label"]).unwrap_or_default(),
+                node,
+                parent_issue: s(&t["parentIssue"]),
+                repo: s(&t["repo"]).or_else(|| s(&t["project"])),
+                state,
+                running,
+                watcher: t["isEpicWatcher"] == true,
+                last: t["lastProgressAt"].as_str().and_then(parse_ts),
+                issue,
+                thread,
+            }
+        })
+        .collect()
+}
+
+struct Graphed<'a> {
+    nodes: BTreeMap<String, &'a GraphNode>,
+    by_id: HashMap<&'a str, String>,
+}
+
+impl<'a> Graphed<'a> {
+    fn of(nodes: &'a [GraphNode]) -> Self {
+        let mut map = BTreeMap::new();
+        let mut by_id = HashMap::new();
+        for n in nodes {
+            let k = node_key(&n.repo, n.number);
+            by_id.insert(n.id.as_str(), k.clone());
+            map.insert(k, n);
+        }
+        Graphed { nodes: map, by_id }
+    }
+
+    fn key(&self, id: &str) -> Option<String> {
+        self.by_id.get(id).cloned().or_else(|| issue_key(id).filter(|k| self.nodes.contains_key(k)))
+    }
+
+    fn open(&self, k: &str) -> bool {
+        self.nodes.get(k).is_some_and(|n| n.state != Some("closed"))
+    }
+
+    fn root_epic(&self, k: &str) -> Option<String> {
+        let n = self.nodes.get(k)?;
+        if n.parent.is_none() {
+            return (!n.sub_issues.is_empty()).then(|| k.to_string());
+        }
+        let mut seen = HashSet::from([k.to_string()]);
+        let mut cur = k.to_string();
+        while let Some(p) = self.nodes.get(&cur).and_then(|n| n.parent.as_deref()).and_then(|p| self.key(p)) {
+            if !seen.insert(p.clone()) {
+                break;
+            }
+            cur = p;
+        }
+        Some(cur)
+    }
+
+    fn descendants(&self, root: &str) -> Vec<String> {
+        let mut seen = HashSet::from([root.to_string()]);
+        let mut out = Vec::new();
+        let mut q = VecDeque::from([root.to_string()]);
+        while let Some(k) = q.pop_front() {
+            let Some(n) = self.nodes.get(&k) else { continue };
+            for s in &n.sub_issues {
+                if let Some(sk) = self.key(s)
+                    && seen.insert(sk.clone())
+                {
+                    out.push(sk.clone());
+                    q.push_back(sk);
+                }
+            }
+        }
+        out
+    }
+
+    fn reachable(&self, k: &str) -> BTreeSet<String> {
+        let mut seen = BTreeSet::new();
+        let mut q = VecDeque::from([k.to_string()]);
+        while let Some(cur) = q.pop_front() {
+            let Some(n) = self.nodes.get(&cur) else { continue };
+            for u in &n.unlocks {
+                let uk = self.key(u).unwrap_or_else(|| u.to_ascii_lowercase());
+                if uk != k && seen.insert(uk.clone()) {
+                    q.push_back(uk);
+                }
+            }
+        }
+        seen
+    }
+
+    fn id_of(&self, k: &str) -> String {
+        self.nodes.get(k).map_or_else(|| k.to_string(), |n| n.id.clone())
+    }
+
+    fn repo_of(&self, k: &str) -> String {
+        self.nodes.get(k).map_or_else(|| k.rsplit_once('#').map_or("", |(r, _)| r).to_string(), |n| n.repo.clone())
+    }
+}
+
+struct Membership {
+    runs: Vec<usize>,
+    run_of: HashMap<String, usize>,
+    run_epic: HashMap<String, usize>,
+    track_alias: HashMap<String, String>,
+}
+
+impl Membership {
+    fn of(runs: &[RunView], g: &Graphed<'_>) -> Self {
+        let active: Vec<usize> =
+            (0..runs.len()).filter(|&i| matches!(runs[i].state, RunState::Active | RunState::Paused)).collect();
+        let mut run_of = HashMap::new();
+        let mut run_epic = HashMap::new();
+        let mut track_alias: HashMap<String, String> = HashMap::new();
+        for &i in &active {
+            let run = &runs[i];
+            let id = format!("run:{}", run.id);
+            for m in run.members.iter().map(|e| &e.issue).chain(run.nested.iter()) {
+                run_of.entry(node_key(&m.repo, m.number)).or_insert(i);
+            }
+            match &run.target {
+                RunTarget::Epic { epic } => {
+                    let k = g.key(epic).or_else(|| issue_key(epic)).unwrap_or_else(|| epic.to_ascii_lowercase());
+                    if let Some(n) = g.nodes.get(&k).filter(|n| n.track_by == "label") {
+                        track_alias.entry(n.track.clone()).or_insert_with(|| id.clone());
+                    }
+                    run_of.entry(k.clone()).or_insert(i);
+                    run_epic.entry(k).or_insert(i);
+                }
+                RunTarget::Lane { lane } => {
+                    track_alias.entry(lane.clone()).or_insert(id);
+                }
+            }
+        }
+        let mut epic_tracks: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (k, n) in &g.nodes {
+            if n.parent.is_none() && !n.sub_issues.is_empty() && n.track_by == "label" && !run_epic.contains_key(k) {
+                epic_tracks.entry(n.track.as_str()).or_default().push(n.id.as_str());
+            }
+        }
+        for (track, epics) in epic_tracks {
+            if let [only] = epics.as_slice() {
+                track_alias.entry(track.to_string()).or_insert_with(|| format!("epic:{only}"));
+            }
+        }
+        Membership { runs: active, run_of, run_epic, track_alias }
+    }
+
+    fn node_initiative(&self, runs: &[RunView], g: &Graphed<'_>, k: &str) -> String {
+        if let Some(&i) = self.run_of.get(k) {
+            return format!("run:{}", runs[i].id);
+        }
+        if let Some(root) = g.root_epic(k) {
+            return match self.run_epic.get(&root) {
+                Some(&i) => format!("run:{}", runs[i].id),
+                None => format!("epic:{}", g.id_of(&root)),
+            };
+        }
+        let Some(n) = g.nodes.get(k) else { return AD_HOC.to_string() };
+        if n.track_by == "label" {
+            return self.track_alias.get(&n.track).cloned().unwrap_or_else(|| format!("track:{}", n.track));
+        }
+        match &n.milestone {
+            Some(m) => format!("milestone:{}", m.title),
+            None => AD_HOC.to_string(),
+        }
+    }
+}
+
+fn ticket_initiative(
+    t: &OpenTicket,
+    node_init: &HashMap<String, String>,
+    g: &Graphed<'_>,
+    m: &Membership,
+    runs: &[RunView],
+    epic_issues: &HashSet<String>,
+) -> String {
+    if let Some(i) = t.node.as_ref().and_then(|k| node_init.get(k)) {
+        return i.clone();
+    }
+    if let Some(&i) = t.node.as_ref().and_then(|k| m.run_of.get(k)) {
+        return format!("run:{}", runs[i].id);
+    }
+    if let Some(p) = t.parent_issue.as_deref() {
+        if let Some(i) = g.key(p).and_then(|k| node_init.get(&k)) {
+            return i.clone();
+        }
+        return format!("epic:{p}");
+    }
+    match t.issue.as_deref() {
+        Some(i) if epic_issues.contains(i) => format!("epic:{i}"),
+        _ => AD_HOC.to_string(),
+    }
+}
+
+fn kind_rank<'a>(id: &'a str, runs: &[RunView]) -> (u8, &'a str) {
+    let rank = match id.split_once(':').map(|(p, _)| p) {
+        Some("run") => match runs.iter().find(|r| format!("run:{}", r.id) == id).map(|r| &r.target) {
+            Some(RunTarget::Lane { .. }) => 1,
+            _ => 0,
+        },
+        Some("epic") => 2,
+        Some("track") => 3,
+        Some("milestone") => 4,
+        _ => 5,
+    };
+    (rank, id)
+}
+
+struct Ctx<'a> {
+    runs: &'a [RunView],
+    g: &'a Graphed<'a>,
+    m: &'a Membership,
+    cards: &'a CardsOn<'a>,
+    node_init: &'a HashMap<String, String>,
+    reach: &'a HashMap<String, BTreeSet<String>>,
+    live_threads: &'a HashMap<String, String>,
+    now: Timestamp,
+}
+
+impl Ctx<'_> {
+    fn thread_of(&self, k: &str) -> Option<&str> {
+        self.live_threads
+            .get(k)
+            .map(String::as_str)
+            .or_else(|| self.g.nodes.get(k).and_then(|n| n.ticket.as_ref()).and_then(|t| t.thread.as_deref()))
+    }
+
+    fn bottleneck_rank(&self, k: &str) -> (CardRank, Reverse<usize>, Reverse<usize>, Option<Timestamp>, String) {
+        let (rank, card) = self.cards.rank(self.thread_of(k));
+        let direct = self.g.nodes.get(k).map_or(0, |n| n.unlocks.len());
+        let trans = self.reach.get(k).map_or(0, BTreeSet::len);
+        (rank, Reverse(trans), Reverse(direct), card.and_then(|c| parse_ts(&c.at)), k.to_string())
+    }
+
+    fn top_of<'k>(&self, keys: impl Iterator<Item = &'k String>) -> Option<String> {
+        keys.filter(|k| self.g.open(k) && self.reach.get(*k).is_some_and(|r| !r.is_empty()))
+            .min_by_key(|k| self.bottleneck_rank(k))
+            .cloned()
+    }
+
+    fn state_of(&self, k: &str, tickets: &HashMap<&str, &OpenTicket>) -> Option<TicketState> {
+        tickets.get(k).map(|t| t.state)
+    }
+
+    fn count(&self, p: &mut InitiativeProgress, k: &str, tickets: &HashMap<&str, &OpenTicket>) {
+        let Some(n) = self.g.nodes.get(k) else { return };
+        if n.state == Some("closed") {
+            p.done += 1;
+            return;
+        }
+        match self.state_of(k, tickets) {
+            Some(s) => tally(p, s),
+            None if n.flow_list == Some("queue") => p.ready += 1,
+            None => p.waiting += 1,
+        }
+    }
+
+    fn rollup(&self, id: &str, tickets: &[&OpenTicket]) -> InitiativeRollup {
+        let g = self.g;
+        let by_node: HashMap<&str, &OpenTicket> =
+            tickets.iter().filter_map(|t| Some((t.node.as_deref()?, *t))).collect();
+        let mut p = InitiativeProgress::default();
+        let mut counted: HashSet<String> = HashSet::new();
+        let mut members: Vec<String> =
+            self.node_init.iter().filter(|(_, i)| *i == id).map(|(k, _)| k.clone()).collect();
+        members.sort();
+        let mut repos: BTreeSet<String> = tickets.iter().filter_map(|t| t.repo.clone()).collect();
+        let (prefix, rest) = id.split_once(':').unwrap_or((id, ""));
+        let mut r = InitiativeRollup {
+            id: id.to_string(),
+            name: "Standalone".to_string(),
+            kind: AD_HOC,
+            repo: String::new(),
+            run_id: None,
+            epic_id: None,
+            due_on: None,
+            progress: InitiativeProgress::default(),
+            slots: InitiativeSlots {
+                used: tickets.len(),
+                active_workers: tickets.iter().filter(|t| t.running).count(),
+                includes_watcher: tickets.iter().any(|t| t.watcher),
+            },
+            health: self.health(id, tickets),
+            nested_epics: None,
+            top_bottleneck_issue_id: None,
+            cross_group_edges_out: None,
+        };
+        let mut nested: Vec<NestedEpic> = Vec::new();
+        let nested_of = |nk: &str| {
+            let node = g.nodes.get(nk);
+            let nid = g.id_of(nk);
+            NestedEpic {
+                id: nid.clone(),
+                title: node.and_then(|n| n.title.clone()).unwrap_or_else(|| short(&nid).to_string()),
+                parent_id: node.and_then(|n| n.parent.clone()).unwrap_or_default(),
+                open_child_tickets: tickets
+                    .iter()
+                    .filter(|t| {
+                        t.node.as_deref().and_then(|k| g.nodes.get(k)).and_then(|n| n.parent.as_deref())
+                            == Some(nid.as_str())
+                    })
+                    .map(|t| t.id())
+                    .collect(),
+            }
+        };
+        match prefix {
+            "run" => {
+                if let Some(run) = self.m.runs.iter().map(|&i| &self.runs[i]).find(|r| r.id == rest) {
+                    r.run_id = Some(run.id.clone());
+                    p.total = Some(run.members.len());
+                    for e in &run.members {
+                        let k = node_key(&e.issue.repo, e.issue.number);
+                        repos.insert(e.issue.repo.clone());
+                        match (self.state_of(&k, &by_node), e.status) {
+                            (Some(live), _) => tally(&mut p, live),
+                            (None, RUN_RUNNING) => p.waiting += 1,
+                            (None, RUN_START | RUN_READY) => p.ready += 1,
+                            (None, RUN_WAITING | RUN_SKIPPED) => p.waiting += 1,
+                            _ => p.done += 1,
+                        }
+                        counted.insert(k);
+                    }
+                    match &run.target {
+                        RunTarget::Epic { epic } => {
+                            r.kind = "epic_run";
+                            let k = g.key(epic);
+                            r.name = k
+                                .as_deref()
+                                .and_then(|k| g.nodes.get(k))
+                                .and_then(|n| n.title.clone())
+                                .unwrap_or_else(|| short(epic).to_string());
+                            r.epic_id = Some(k.as_deref().map_or_else(|| epic.clone(), |k| g.id_of(k)));
+                            let nested_keys = run.nested.iter().map(|n| node_key(&n.repo, n.number));
+                            let more = k
+                                .iter()
+                                .cloned()
+                                .chain(nested_keys)
+                                .any(|k| g.nodes.get(&k).is_some_and(|n| n.more_sub_issues));
+                            p.more_sub_issues = more.then_some(true);
+                            if let Some(k) = k {
+                                counted.insert(k);
+                            }
+                        }
+                        RunTarget::Lane { lane } => {
+                            r.kind = "lane_run";
+                            r.name = humanize(lane);
+                        }
+                    }
+                    for n in &run.nested {
+                        nested.push(nested_of(&node_key(&n.repo, n.number)));
+                    }
+                }
+            }
+            "epic" => {
+                r.kind = "epic";
+                r.epic_id = Some(rest.to_string());
+                match g.key(rest) {
+                    Some(root) => {
+                        let root_node = g.nodes[&root];
+                        r.name = root_node.title.clone().unwrap_or_else(|| short(rest).to_string());
+                        repos.insert(root_node.repo.clone());
+                        let desc = g.descendants(&root);
+                        p.total = Some(desc.len());
+                        let more = root_node.more_sub_issues
+                            || desc.iter().any(|k| g.nodes.get(k).is_some_and(|n| n.more_sub_issues));
+                        p.more_sub_issues = more.then_some(true);
+                        for k in &desc {
+                            self.count(&mut p, k, &by_node);
+                            if g.nodes.get(k).is_some_and(|n| !n.sub_issues.is_empty()) {
+                                nested.push(nested_of(k));
+                            }
+                        }
+                        counted.extend(desc);
+                        counted.insert(root);
+                    }
+                    None => r.name = short(rest).to_string(),
+                }
+            }
+            "track" | "milestone" => {
+                r.kind = if prefix == "track" { "track" } else { "milestone" };
+                r.name = if prefix == "track" { humanize(rest) } else { format!("Milestone {rest}") };
+                for k in &members {
+                    if let Some(n) = g.nodes.get(k) {
+                        repos.insert(n.repo.clone());
+                        let due =
+                            n.milestone.as_ref().and_then(|m| m.due_on.as_deref()).map(|d| d.get(..10).unwrap_or(d));
+                        if let Some(d) = due
+                            && r.due_on.as_deref().is_none_or(|cur| d < cur)
+                        {
+                            r.due_on = Some(d.to_string());
+                        }
+                    }
+                    if g.open(k) {
+                        self.count(&mut p, k, &by_node);
+                        counted.insert(k.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+        if p.total.is_none() {
+            for t in tickets.iter().filter(|t| !t.node.as_ref().is_some_and(|k| counted.contains(k))) {
+                tally(&mut p, t.state);
+            }
+        }
+        r.repo = repos.into_iter().collect::<Vec<_>>().join(", ");
+        r.progress = p;
+        r.nested_epics = (!nested.is_empty()).then_some(nested);
+        r.top_bottleneck_issue_id = self.top_of(members.iter()).map(|k| g.id_of(&k));
+        let mut edges = Vec::new();
+        for k in members.iter().filter(|k| g.open(k)) {
+            for u in &g.nodes[k.as_str()].unlocks {
+                let uk = g.key(u).unwrap_or_else(|| u.to_ascii_lowercase());
+                let to = self.node_init.get(&uk).cloned().unwrap_or_else(|| AD_HOC.to_string());
+                if to != id {
+                    edges.push(CrossGroupEdge { to_initiative_id: to, from_issue: g.id_of(k), to_issue: g.id_of(&uk) });
+                }
+            }
+        }
+        edges.sort_by(|a, b| (&a.from_issue, &a.to_issue).cmp(&(&b.from_issue, &b.to_issue)));
+        r.cross_group_edges_out = (!edges.is_empty()).then_some(edges);
+        r
+    }
+
+    fn health(&self, id: &str, tickets: &[&OpenTicket]) -> InitiativeHealth {
+        let blocker = tickets.iter().find(|t| t.state == TicketState::Blocked);
+        let needs = tickets.iter().find(|t| t.state == TicketState::NeedsYou);
+        let offer = self.cards.offers.iter().find(|(_, k)| self.node_init.get(k).is_some_and(|i| i == id));
+        let running = tickets.iter().filter(|t| t.running).count();
+        let silent = tickets
+            .iter()
+            .filter_map(|t| t.last)
+            .map(|at| self.now.duration_since(at).as_secs().max(0) as u64 / 60)
+            .min();
+        let h = |state, reason: String| InitiativeHealth { state, stalled_mins: None, reason };
+        if let Some(t) = blocker {
+            return h("blocked_on_operator", format!("Blocker card on {}", t.label));
+        }
+        if let Some(t) = needs {
+            return h("needs_you", format!("Card on {} waits for you", t.label));
+        }
+        if let Some((c, _)) = offer {
+            return h("needs_you", format!("Launch offer for {}", c.label.as_deref().unwrap_or("an issue")));
+        }
+        if running > 0 {
+            return h("advancing", format!("{running} running"));
+        }
+        match silent {
+            Some(m) if m >= STALL_THRESHOLD_MINS => InitiativeHealth {
+                state: "stalled",
+                stalled_mins: Some(m),
+                reason: format!("Silent {} · no open card", span(m)),
+            },
+            Some(m) => h("idle", format!("Idle {}", span(m))),
+            None => h("idle", "No open ticket".to_string()),
+        }
+    }
+}
+
+fn holds_on_work(b: &BlockedIssue) -> bool {
+    b.external
+        || b.more_blockers
+        || !b.blockers.is_empty()
+        || !b.unresolved.is_empty()
+        || !b.pr_stack.is_empty()
+        || !b.file_conflicts.is_empty()
+}
+
+fn tally(p: &mut InitiativeProgress, s: TicketState) {
+    match s {
+        TicketState::Blocked => p.blocked += 1,
+        TicketState::NeedsYou => p.needs_you += 1,
+        TicketState::Running => p.running += 1,
+        TicketState::Paused => p.paused += 1,
+        TicketState::Idle => p.idle += 1,
+    }
+}
+
+pub(crate) fn annotate(view: &mut FlowView, tree: &[Value], cards: &[Card], now: Timestamp) {
+    let cards = CardsOn::of(cards);
+    let mut graph = view.graph.take();
+    let empty = Vec::new();
+    let nodes = graph.as_ref().map_or(&empty, |g| &g.nodes);
+    let g = Graphed::of(nodes);
+    let m = Membership::of(&view.runs, &g);
+    let by_thread: HashMap<String, String> =
+        g.nodes.iter().filter_map(|(k, n)| Some((n.ticket.as_ref()?.thread.clone()?, k.clone()))).collect();
+    let tickets = open_tickets(tree, &cards, &by_thread);
+    let node_init: HashMap<String, String> =
+        g.nodes.keys().map(|k| (k.clone(), m.node_initiative(&view.runs, &g, k))).collect();
+    let reach: HashMap<String, BTreeSet<String>> = g.nodes.keys().map(|k| (k.clone(), g.reachable(k))).collect();
+    let epic_issues: HashSet<String> = tickets.iter().filter_map(|t| t.parent_issue.clone()).collect();
+    let mut groups: BTreeMap<String, Vec<&OpenTicket>> = BTreeMap::new();
+    for t in &tickets {
+        groups.entry(ticket_initiative(t, &node_init, &g, &m, &view.runs, &epic_issues)).or_default().push(t);
+    }
+    let live_threads: HashMap<String, String> =
+        tickets.iter().filter_map(|t| Some((t.node.clone()?, t.thread.clone()?))).collect();
+    let ctx = Ctx {
+        runs: &view.runs,
+        g: &g,
+        m: &m,
+        cards: &cards,
+        node_init: &node_init,
+        reach: &reach,
+        live_threads: &live_threads,
+        now,
+    };
+    for (k, i) in &node_init {
+        if g.open(k) {
+            groups.entry(i.clone()).or_default();
+        }
+    }
+    let mut ids: Vec<&String> = groups.keys().collect();
+    ids.sort_by(|a, b| kind_rank(a, &view.runs).cmp(&kind_rank(b, &view.runs)));
+    let mut initiatives: Vec<InitiativeRollup> = ids.into_iter().map(|id| ctx.rollup(id, &groups[id])).collect();
+    if !view.enabled {
+        for i in &mut initiatives {
+            i.progress.total = None;
+        }
+    }
+    let cross_scope = |k: &str| -> Vec<String> {
+        let repo = g.repo_of(k);
+        let init = node_init.get(k);
+        reach[k]
+            .iter()
+            .filter(|v| !g.repo_of(v).eq_ignore_ascii_case(&repo) || node_init.get(*v) != init)
+            .cloned()
+            .collect()
+    };
+    let top = ctx.top_of(g.nodes.keys().filter(|_| view.enabled)).map(|k| {
+        let n = g.nodes[&k];
+        let thread = ctx.thread_of(&k);
+        let trans: Vec<String> = reach[&k].iter().map(|v| g.id_of(v)).collect();
+        TopBottleneck {
+            issue_id: n.id.clone(),
+            card_id: cards.first(thread).map(|c| c.id.clone()),
+            initiative_id: node_init[&k].clone(),
+            direct_count: n.unlocks.len(),
+            direct_issues: n.unlocks.clone(),
+            transitive_count: trans.len(),
+            transitive_issues: trans,
+            cross_scope_issues: cross_scope(&k)
+                .iter()
+                .map(|v| CrossScopeIssue {
+                    issue_id: g.id_of(v),
+                    repo: g.repo_of(v),
+                    initiative_id: node_init.get(v).cloned().unwrap_or_else(|| AD_HOC.to_string()),
+                })
+                .collect(),
+        }
+    });
+    let reaches: HashMap<String, NodeReach> = g
+        .nodes
+        .iter()
+        .map(|(k, n)| {
+            let trans: Vec<String> = reach[k].iter().map(|v| g.id_of(v)).collect();
+            let cross: Vec<String> = cross_scope(k).iter().map(|v| g.id_of(v)).collect();
+            let r = NodeReach {
+                root_epic: g.root_epic(k).map(|r| g.id_of(&r)),
+                initiative_id: Some(node_init[k].clone()),
+                direct_unlocks_count: Some(n.unlocks.len()),
+                transitive_unlocks_count: Some(trans.len()),
+                transitive_unlocks: (!trans.is_empty()).then_some(trans),
+                cross_scope_unlocks: (!cross.is_empty()).then_some(cross),
+            };
+            (k.clone(), r)
+        })
+        .collect();
+    if let Some(graph) = graph.as_mut() {
+        for n in &mut graph.nodes {
+            if let Some(r) = reaches.get(&node_key(&n.repo, n.number)) {
+                n.reach = r.clone();
+            }
+        }
+    }
+    view.graph = graph;
+    view.rollups.initiatives = Some(initiatives);
+    view.rollups.top_bottleneck = top;
+    view.rollups.waiting_by_cause = view.enabled.then(|| WaitingByCause {
+        person_open_tickets: cards.person,
+        person_launch_offers: cards.offers.len(),
+        dependency: view.blocked.iter().filter(|b| holds_on_work(b)).count(),
+        slot: view.queue.len().saturating_sub(cards.offers.len()),
+    });
+}
+
+impl Wf {
+    pub async fn flow_board(&self) -> Result<Value> {
+        let (mut view, synced_at, stale) = match self.flow_view(true).await {
+            Ok(view) => {
+                let at = self.now();
+                *self.flow_last.lock().unwrap_or_else(|e| e.into_inner()) = Some((view.clone(), at.clone()));
+                (view, at, false)
+            }
+            Err(e) => match self.flow_last.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+                Some((view, at)) => {
+                    tracing::warn!("flow: serving the last good view from {at}: {e:#}");
+                    (view, at, true)
+                }
+                None => return Err(e),
+            },
+        };
+        let tree = self.tree()?;
+        let cards = self.cards()?;
+        annotate(&mut view, &tree, &cards, self.clock.now());
+        view.rollups.synced_at = Some(synced_at);
+        view.rollups.stale = Some(stale);
+        Ok(serde_json::to_value(view)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::flow::{FlowPick, GraphTicket};
+    use crate::flow_run::{RUN_DONE, RunEntry, RunIssue, RunProgress};
+
+    const NOW: &str = "2026-11-25T18:00:00Z";
+
+    fn node(id: &str) -> GraphNode {
+        let (repo, n) = id.rsplit_once('#').unwrap();
+        let number: u64 = n.parse().unwrap();
+        GraphNode {
+            id: id.to_string(),
+            repo: repo.to_string(),
+            number,
+            label: short(id).to_string(),
+            url: format!("https://github.com/{repo}/issues/{number}"),
+            title: Some(format!("Title {id}")),
+            state: Some("open"),
+            tracked: true,
+            labels: Vec::new(),
+            priority: None,
+            milestone: None,
+            track: String::new(),
+            track_by: "independent",
+            parent: None,
+            sub_issues: Vec::new(),
+            more_sub_issues: false,
+            blocked_by: Vec::new(),
+            more_blockers: false,
+            unlocks: Vec::new(),
+            flow_list: None,
+            ready: false,
+            external: false,
+            ticket: None,
+            warnings: Vec::new(),
+            opt_in: None,
+            reach: NodeReach::default(),
+        }
+    }
+
+    fn unlocks(mut n: GraphNode, to: &[&str]) -> GraphNode {
+        n.unlocks = to.iter().map(|s| s.to_string()).collect();
+        n
+    }
+
+    fn ticketed(mut n: GraphNode, thread: &str) -> GraphNode {
+        n.ticket = Some(GraphTicket { thread: Some(thread.into()), link: None, status: "idle".into() });
+        n
+    }
+
+    fn view(enabled: bool, nodes: Option<Vec<GraphNode>>) -> FlowView {
+        FlowView {
+            enabled,
+            launch: None,
+            max_tickets: 4,
+            max_tickets_total: 4,
+            free: 0,
+            running: Vec::new(),
+            queue: Vec::new(),
+            blocked: Vec::new(),
+            skipped: Vec::new(),
+            runs: Vec::new(),
+            parent_held: HashSet::new(),
+            graph: nodes.map(|nodes| crate::flow::Graph {
+                nodes,
+                edges: Vec::new(),
+                warnings: Vec::new(),
+                dismissed_edges: Vec::new(),
+            }),
+            rollups: FlowRollups::default(),
+        }
+    }
+
+    fn ticket(thread: &str, issue: Option<&str>, parent: Option<&str>, worker: &str, last: &str) -> Value {
+        json!({
+            "ticket": thread, "label": issue.map_or(thread, short), "issue": issue, "parentIssue": parent,
+            "repo": issue.and_then(|i| i.rsplit_once('#')).map(|(r, _)| r), "done": false, "paused": false,
+            "lastProgressAt": last, "workers": [{"status": worker}],
+        })
+    }
+
+    fn card(id: &str, kind: &str, thread: Option<&str>, flow: Option<(&str, u64)>) -> Card {
+        Card {
+            id: id.into(),
+            kind: kind.into(),
+            label: thread.map(String::from),
+            ticket: thread.map(String::from),
+            link: None,
+            text: String::new(),
+            handle: None,
+            options: Vec::new(),
+            at: NOW.into(),
+            at_local: String::new(),
+            resolved: None,
+            resolution: None,
+            token: String::new(),
+            approval: None,
+            seq: 0,
+            pr: None,
+            offer: None,
+            flow: flow.map(|(repo, number)| FlowPick {
+                repo: repo.into(),
+                number,
+                label: short(repo).to_string(),
+                url: String::new(),
+                title: String::new(),
+                key: String::new(),
+            }),
+            run: None,
+            worker: None,
+        }
+    }
+
+    fn now() -> Timestamp {
+        NOW.parse().unwrap()
+    }
+
+    fn init<'a>(v: &'a FlowView, id: &str) -> &'a InitiativeRollup {
+        v.rollups.initiatives.as_ref().unwrap().iter().find(|i| i.id == id).unwrap()
+    }
+
+    fn reach_of<'a>(v: &'a FlowView, id: &str) -> &'a NodeReach {
+        &v.graph.as_ref().unwrap().nodes.iter().find(|n| n.id == id).unwrap().reach
+    }
+
+    #[test]
+    fn transitive_walks_stop_on_unlock_and_parent_cycles() {
+        let mut a = unlocks(node("acme/w#1"), &["acme/w#2"]);
+        let mut b = unlocks(node("acme/w#2"), &["acme/w#3"]);
+        let c = unlocks(node("acme/w#3"), &["acme/w#1", "acme/w#2"]);
+        a.parent = Some("acme/w#2".into());
+        b.parent = Some("acme/w#1".into());
+        let mut v = view(true, Some(vec![a, b, c]));
+        annotate(&mut v, &[], &[], now());
+        for id in ["acme/w#1", "acme/w#2", "acme/w#3"] {
+            let r = reach_of(&v, id);
+            assert_eq!(r.transitive_unlocks_count, Some(2), "{id}: {r:?}");
+            assert!(!r.transitive_unlocks.as_ref().unwrap().contains(&id.to_string()), "{id}: {r:?}");
+        }
+        assert_eq!(reach_of(&v, "acme/w#3").direct_unlocks_count, Some(2));
+        assert!(reach_of(&v, "acme/w#1").root_epic.is_some());
+    }
+
+    #[test]
+    fn the_top_bottleneck_ranks_a_blocker_card_first_and_tags_cross_scope_unlocks() {
+        let mut epic = node("acme/w#100");
+        epic.sub_issues = vec!["acme/w#1".into(), "acme/w#2".into(), "acme/w#3".into()];
+        let child = |id: &str| {
+            let mut n = node(id);
+            n.parent = Some("acme/w#100".into());
+            n
+        };
+        let blocker = ticketed(unlocks(child("acme/w#1"), &["acme/w#2", "acme/l#9"]), "t1");
+        let wide = unlocks(child("acme/w#3"), &["acme/w#4", "acme/w#5", "acme/w#6"]);
+        let mut v = view(
+            true,
+            Some(vec![
+                epic,
+                blocker,
+                unlocks(child("acme/w#2"), &["acme/w#7"]),
+                wide,
+                node("acme/w#4"),
+                node("acme/w#5"),
+                node("acme/w#6"),
+                node("acme/w#7"),
+                node("acme/l#9"),
+            ]),
+        );
+        let tree = [ticket("t1", Some("acme/w#1"), Some("acme/w#100"), "idle", NOW)];
+        annotate(&mut v, &tree, &[card("c1", "blocker", Some("t1"), None)], now());
+        let top = v.rollups.top_bottleneck.as_ref().unwrap();
+        assert_eq!(top.issue_id, "acme/w#1");
+        assert_eq!(top.card_id.as_deref(), Some("c1"));
+        assert_eq!((top.direct_count, top.transitive_count), (2, 3));
+        assert_eq!(
+            top.cross_scope_issues.iter().map(|c| c.issue_id.as_str()).collect::<Vec<_>>(),
+            ["acme/l#9", "acme/w#7"]
+        );
+        let epic = init(&v, "epic:acme/w#100");
+        assert_eq!(epic.health.state, "blocked_on_operator");
+        assert_eq!(epic.progress.blocked, 1);
+        assert_eq!(epic.progress.total, Some(3));
+        assert_eq!(reach_of(&v, "acme/w#2").root_epic.as_deref(), Some("acme/w#100"));
+        let rows: Vec<&str> = v.rollups.initiatives.as_ref().unwrap().iter().map(|i| i.id.as_str()).collect();
+        for n in &v.graph.as_ref().unwrap().nodes {
+            assert!(rows.contains(&n.reach.initiative_id.as_deref().unwrap()), "{n:?} not in {rows:?}");
+        }
+        assert_eq!(init(&v, AD_HOC).slots, InitiativeSlots::default());
+    }
+
+    #[test]
+    fn the_top_bottleneck_sees_a_ticket_the_cached_graph_does_not_know() {
+        let mut v = view(true, Some(vec![unlocks(node("acme/w#1"), &["acme/w#2"]), node("acme/w#2")]));
+        let tree = [ticket("t9", Some("acme/w#1"), None, "idle", NOW)];
+        annotate(&mut v, &tree, &[card("c9", "blocker", Some("t9"), None)], now());
+        let top = v.rollups.top_bottleneck.as_ref().unwrap();
+        assert_eq!((top.issue_id.as_str(), top.card_id.as_deref()), ("acme/w#1", Some("c9")));
+    }
+
+    #[test]
+    fn flow_off_with_a_graph_hides_the_bottleneck_and_github_totals() {
+        let mut epic = node("acme/w#100");
+        epic.sub_issues = vec!["acme/w#1".into()];
+        let mut child = ticketed(unlocks(node("acme/w#1"), &["acme/w#2"]), "t1");
+        child.parent = Some("acme/w#100".into());
+        let mut v = view(false, Some(vec![epic, child, node("acme/w#2")]));
+        let tree = [ticket("t1", Some("acme/w#1"), Some("acme/w#100"), "running", NOW)];
+        annotate(&mut v, &tree, &[], now());
+        assert!(v.rollups.top_bottleneck.is_none());
+        assert!(v.rollups.waiting_by_cause.is_none());
+        let epic = init(&v, "epic:acme/w#100");
+        assert_eq!((epic.progress.total, epic.progress.running, epic.slots.used), (None, 1, 1));
+        assert_eq!(reach_of(&v, "acme/w#1").transitive_unlocks_count, Some(1));
+    }
+
+    #[test]
+    fn dependency_waits_leave_out_label_only_holds() {
+        let held = |n: u64, label_only: bool| {
+            let blockers = if label_only {
+                Vec::new()
+            } else {
+                vec![crate::flow::IssueRef {
+                    repo: "acme/w".into(),
+                    number: 1,
+                    label: "w#1".into(),
+                    url: String::new(),
+                    title: None,
+                }]
+            };
+            BlockedIssue {
+                issue: crate::flow::FlowIssue {
+                    repo: "acme/w".into(),
+                    number: n,
+                    label: format!("w#{n}"),
+                    url: String::new(),
+                    title: String::new(),
+                    priority: None,
+                    milestone: None,
+                    created_at: NOW.into(),
+                    parent: None,
+                    unblocked_by: Vec::new(),
+                    key: String::new(),
+                },
+                blockers,
+                more_blockers: false,
+                external: false,
+                blocked_label: label_only,
+                unresolved: Vec::new(),
+                pr_stack: Vec::new(),
+                file_conflicts: Vec::new(),
+            }
+        };
+        let mut v = view(true, None);
+        v.blocked = vec![held(2, false), held(3, true)];
+        annotate(&mut v, &[], &[], now());
+        assert_eq!(v.rollups.waiting_by_cause.as_ref().unwrap().dependency, 1);
+    }
+
+    #[test]
+    fn flow_off_still_groups_tickets_and_derives_stalled_health() {
+        let mut v = view(false, None);
+        let old = "2026-11-25T14:00:00Z";
+        let tree = [
+            ticket("t1", Some("acme/g#21"), Some("acme/g#20"), "idle", old),
+            ticket("t2", Some("acme/g#22"), Some("acme/g#20"), "idle", "2026-11-25T15:00:00Z"),
+            ticket("t3", Some("acme/g#20"), None, "idle", old),
+            ticket("t4", Some("acme/w#9"), None, "running", NOW),
+        ];
+        annotate(&mut v, &tree, &[card("f1", "flow", None, Some(("acme/w", 12)))], now());
+        let epic = init(&v, "epic:acme/g#20");
+        assert_eq!(epic.slots.used, 3);
+        assert_eq!(epic.progress.total, None);
+        assert_eq!(epic.health.state, "stalled");
+        assert_eq!(epic.health.stalled_mins, Some(180));
+        assert_eq!(init(&v, AD_HOC).health.state, "advancing");
+        let used: usize = v.rollups.initiatives.as_ref().unwrap().iter().map(|i| i.slots.used).sum();
+        assert_eq!(used, 4);
+        assert!(v.rollups.waiting_by_cause.is_none());
+        assert!(v.rollups.top_bottleneck.is_none());
+        let json = serde_json::to_value(&v).unwrap();
+        assert!(json.get("waitingByCause").is_none() && json.get("graph").is_none(), "{json}");
+    }
+
+    #[test]
+    fn jira_and_gitlab_tickets_keep_slots_without_github_totals() {
+        let mut v = view(true, Some(vec![ticketed(node("acme/w#1"), "t3")]));
+        let mut jira = ticket("t1", Some("PROJ-123"), Some("PROJ-10"), "running", NOW);
+        jira["repo"] = json!(null);
+        jira["project"] = json!("payments");
+        let tree = [
+            jira,
+            ticket("t2", Some("gitlab.example/grp/proj#42"), None, "idle", NOW),
+            ticket("t3", Some("acme/w#1"), None, "idle", NOW),
+        ];
+        annotate(&mut v, &tree, &[card("c1", "gate", Some("t2"), None)], now());
+        let proj = init(&v, "epic:PROJ-10");
+        assert_eq!((proj.kind, proj.name.as_str(), proj.repo.as_str()), ("epic", "PROJ-10", "payments"));
+        assert_eq!(proj.progress.total, None);
+        assert_eq!(proj.progress.running, 1);
+        assert_eq!(proj.slots.active_workers, 1);
+        let adhoc = init(&v, AD_HOC);
+        assert_eq!(adhoc.slots.used, 2);
+        assert_eq!(adhoc.health.state, "needs_you");
+        assert_eq!(adhoc.progress.needs_you, 1);
+        let w = v.rollups.waiting_by_cause.as_ref().unwrap();
+        assert_eq!((w.person_open_tickets, w.person_launch_offers), (1, 0));
+    }
+
+    #[test]
+    fn run_rollups_mirror_run_members_and_fold_the_lane_track() {
+        let issue = |id: &str| {
+            let n = node(id);
+            RunIssue {
+                id: n.id.clone(),
+                repo: n.repo.clone(),
+                number: n.number,
+                label: n.label.clone(),
+                url: n.url.clone(),
+                title: String::new(),
+            }
+        };
+        let entry = |id: &str, status: &'static str| RunEntry {
+            issue: issue(id),
+            status,
+            reason: None,
+            on: Vec::new(),
+            why: String::new(),
+        };
+        let mut a = ticketed(unlocks(node("acme/l#1"), &["acme/l#2"]), "t1");
+        a.track = "billing".into();
+        a.track_by = "label";
+        let mut extra = node("acme/l#3");
+        extra.track = "billing".into();
+        extra.track_by = "label";
+        extra.flow_list = Some("queue");
+        let mut v = view(true, Some(vec![a, node("acme/l#2"), extra]));
+        v.runs.push(RunView {
+            id: "run-2".into(),
+            target: RunTarget::Lane { lane: "billing".into() },
+            slots: 2,
+            state: RunState::Active,
+            started_at: NOW.into(),
+            updated_at: NOW.into(),
+            progress: RunProgress::default(),
+            members: vec![
+                entry("acme/l#0", RUN_DONE),
+                entry("acme/l#1", RUN_RUNNING),
+                entry("acme/l#2", RUN_WAITING),
+                entry("acme/l#4", RUN_RUNNING),
+            ],
+            nested: Vec::new(),
+        });
+        let tree = [
+            ticket("t1", Some("acme/l#1"), None, "running", NOW),
+            ticket("t3", Some("acme/l#3"), None, "running", NOW),
+        ];
+        annotate(&mut v, &tree, &[], now());
+        let run = init(&v, "run:run-2");
+        assert_eq!((run.slots.used, run.slots.active_workers), (2, 2));
+        assert_eq!((run.kind, run.name.as_str()), ("lane_run", "Billing"));
+        assert_eq!(
+            run.progress,
+            InitiativeProgress { done: 1, total: Some(4), running: 1, waiting: 2, ..InitiativeProgress::default() }
+        );
+        assert_eq!(reach_of(&v, "acme/l#3").initiative_id.as_deref(), Some("run:run-2"));
+        assert_eq!(run.top_bottleneck_issue_id.as_deref(), Some("acme/l#1"));
+        assert!(run.cross_group_edges_out.is_none());
+    }
+}

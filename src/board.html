@@ -5238,8 +5238,13 @@ async function loadFlow() {
     if (seq !== flow.seq || graph.syncing || graph.editing) return;
     if (!r.ok || !data) throw new Error((data && data.error) || "HTTP " + r.status);
     if (!state || !flowNeeded(state)) return;
-    $("flow-err").hidden = true;
-    flow.failed = false;
+    flow.failed = data.stale === true;
+    $("flow-err").hidden = !(flow.failed && state.flow);
+    if (!$("flow-err").hidden) {
+      errFrom.set("flow-err", btn);
+      setText($("flow-err-text"), "Could not read the flow queue from GitHub, so this is the last read.");
+      flowShow(true);
+    }
     paintFlow(data);
     paintGraph();
   } catch (e) {
