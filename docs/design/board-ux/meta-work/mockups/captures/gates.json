@@ -83,6 +83,21 @@
           "clicks": 2,
           "mentions_run": true,
           "selection_preserved": true,
+          "restore_probe": {
+            "before": {
+              "view": "dispatch",
+              "openScrollTop": 48,
+              "prsScrollTop": 48,
+              "triggerFocused": true
+            },
+            "after": {
+              "drawerHidden": true,
+              "view": "dispatch",
+              "openScrollTop": 48,
+              "prsScrollTop": 48,
+              "focusRestored": true
+            }
+          },
           "needs_you_reachable_in_detail": true,
           "needs_you_jumps": {
             "from_landing": {
@@ -280,6 +295,21 @@
           "clicks": 2,
           "mentions_run": true,
           "selection_preserved": true,
+          "restore_probe": {
+            "before": {
+              "view": "dispatch",
+              "openScrollTop": 48,
+              "prsScrollTop": 48,
+              "triggerFocused": true
+            },
+            "after": {
+              "drawerHidden": true,
+              "view": "dispatch",
+              "openScrollTop": 48,
+              "prsScrollTop": 48,
+              "focusRestored": true
+            }
+          },
           "needs_you_reachable_in_detail": true,
           "needs_you_jumps": {
             "from_landing": {

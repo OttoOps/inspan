@@ -547,7 +547,23 @@ def build_projection(state: dict[str, Any], flow: dict[str, Any]) -> dict[str, A
             "ageMins": mins_since(ni.get("at")),
         })
 
-    # Queue ready & blocked
+    # Queue blocked & ready (reconciled by full issue ID so blocked issues never show as slot-waiting)
+    blocked_raw = flow.get("blocked", [])
+    blocked_ids = {f"{b['repo']}#{b['number']}" for b in blocked_raw}
+    blocked_queue = [
+        {
+            "label": b["label"],
+            "repo": b["repo"],
+            "title": b["title"],
+            "initiativeId": initiative_id_of_issue(f"{b['repo']}#{b['number']}"),
+            "blockers": [blk["label"] for blk in b.get("blockers", [])],
+        }
+        for b in blocked_raw
+    ]
+    ready_filtered = [
+        q for q in flow.get("queue", [])
+        if f"{q['repo']}#{q['number']}" not in blocked_ids
+    ]
     ready_queue = [
         {
             "rank": idx + 1,
@@ -559,17 +575,7 @@ def build_projection(state: dict[str, Any], flow: dict[str, Any]) -> dict[str, A
             "dueOn": q["milestone"]["dueOn"][:10] if q.get("milestone") and q["milestone"].get("dueOn") else None,
             "offered": q["label"] == "ledger#45",
         }
-        for idx, q in enumerate(flow.get("queue", []))
-    ]
-    blocked_queue = [
-        {
-            "label": b["label"],
-            "repo": b["repo"],
-            "title": b["title"],
-            "initiativeId": initiative_id_of_issue(f"{b['repo']}#{b['number']}"),
-            "blockers": [blk["label"] for blk in b.get("blockers", [])],
-        }
-        for b in flow.get("blocked", [])
+        for idx, q in enumerate(ready_filtered)
     ]
 
     return {
@@ -584,7 +590,7 @@ def build_projection(state: dict[str, Any], flow: dict[str, Any]) -> dict[str, A
             "waitingPersonOpenTickets": sum(1 for c in enriched_cards if c["kind"] != "flow"),
             "waitingPersonLaunchOffers": sum(1 for c in enriched_cards if c["kind"] == "flow"),
             "waitingDependency": len(blocked_queue),
-            "waitingSlot": len(ready_queue) - sum(1 for c in enriched_cards if c["kind"] == "flow"),
+            "waitingSlot": sum(1 for q in ready_queue if not q["offered"]),
             "readyTotal": len(ready_queue),
         },
         "topBottleneck": {
@@ -1703,6 +1709,8 @@ const ui = {
   criticalPath: false,
   drawer: null, // null | { kind: "initiative", id } | { kind: "ticket", label, fromInit }
   savedScroll: { open: 0, prs: 0 },
+  savedFocus: null,
+  savedFocusSelector: null,
   phoneTab: "overview"
 };
 
@@ -2304,25 +2312,40 @@ function syncGraphControls() {
   cpBtn.setAttribute("aria-pressed", ui.criticalPath ? "true" : "false");
 }
 
-function openInitiativeDrawer(initId) {
+function focusSelectorOf(el) {
+  if (!el || el === document.body) return null;
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  const openInit = el.getAttribute("data-open-init");
+  if (openInit) return `button[data-open-init="${CSS.escape(openInit)}"]`;
+  const initRow = el.getAttribute("data-init-row");
+  if (initRow) return `tr[data-init-row="${CSS.escape(initRow)}"]`;
+  const tkt = el.getAttribute("data-ticket");
+  if (tkt) return `#open .trow[data-ticket="${CSS.escape(tkt)}"]`;
+  const pr = el.getAttribute("data-pr");
+  if (pr) return `#prs .prow[data-pr="${CSS.escape(pr)}"]`;
+  const gid = el.getAttribute("data-id");
+  if (gid) return `.gnode[data-id="${CSS.escape(gid)}"]`;
+  return null;
+}
+
+function captureDrawerReturnState() {
   const openEl = document.getElementById("open");
   const prsEl = document.getElementById("prs");
-  if (!ui.drawer) {
-    ui.savedScroll.open = openEl ? openEl.scrollTop : 0;
-    ui.savedScroll.prs = prsEl ? prsEl.scrollTop : 0;
-  }
+  ui.savedScroll.open = openEl ? openEl.scrollTop : 0;
+  ui.savedScroll.prs = prsEl ? prsEl.scrollTop : 0;
+  ui.savedFocus = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+  ui.savedFocusSelector = focusSelectorOf(ui.savedFocus);
+}
+
+function openInitiativeDrawer(initId) {
+  if (!ui.drawer) captureDrawerReturnState();
   ui.drawer = { kind: "initiative", id: initId };
   renderDrawer();
   renderInitiatives();
 }
 
 function openTicketDrawer(label, fromInit) {
-  const openEl = document.getElementById("open");
-  const prsEl = document.getElementById("prs");
-  if (!ui.drawer) {
-    ui.savedScroll.open = openEl ? openEl.scrollTop : 0;
-    ui.savedScroll.prs = prsEl ? prsEl.scrollTop : 0;
-  }
+  if (!ui.drawer) captureDrawerReturnState();
   ui.drawer = { kind: "ticket", label, fromInit: fromInit || (ticketByLabel(label)?.initiativeId || null) };
   renderDrawer();
 }
@@ -2332,11 +2355,17 @@ function closeDrawer() {
   document.getElementById("drawer").hidden = true;
   document.getElementById("backdrop").hidden = true;
   document.getElementById("top-need-jump").hidden = true;
+  renderInitiatives();
   const openEl = document.getElementById("open");
   const prsEl = document.getElementById("prs");
   if (openEl) openEl.scrollTop = ui.savedScroll.open;
   if (prsEl) prsEl.scrollTop = ui.savedScroll.prs;
-  renderInitiatives();
+  const focusTarget = (ui.savedFocus && ui.savedFocus.isConnected)
+    ? ui.savedFocus
+    : (ui.savedFocusSelector ? document.querySelector(ui.savedFocusSelector) : null);
+  if (focusTarget && typeof focusTarget.focus === "function") focusTarget.focus();
+  ui.savedFocus = null;
+  ui.savedFocusSelector = null;
 }
 
 function renderDrawer() {
