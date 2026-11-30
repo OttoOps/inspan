@@ -4,6 +4,7 @@ use t3_codemode::board::BOARD;
 use t3_codemode::config::{Config, FlowConfig, OptIn};
 use t3_codemode::fake::{Failure, FakeGitHub, Gate, Nth, Rule, github_issue, project};
 use t3_codemode::github::{self, EnsureLabelOutcome, LabelSpec, LinkOutcome, UnlinkOutcome};
+use t3_codemode::reach::ReachPoint;
 use t3_codemode::server;
 
 const REPORT: &str = "async () => wf.issue({ url: 'https://github.com/Acme/widgets/issues/41', title: 'Fix the grader', note: 'found while testing' })";
@@ -1129,18 +1130,25 @@ async fn a_launch_during_filing_keeps_in_progress_over_backlog() {
     let gate = Gate::new();
     h.github.fault(Rule::on("issueStatus").call(1).gate(&gate));
 
-    let (filed, launched, ()) = tokio::join!(
-        h.exec_as(WORKER, "async () => wf.issue({ url: 'Acme/widgets#41' })"),
-        async {
-            gate.arrived().await;
-            h.exec("async () => wf.launchTicket({ issue: 'Acme/widgets#41' })").await
-        },
-        async {
-            gate.arrived().await;
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-            gate.release();
-        },
-    );
+    let scenario = async {
+        tokio::join!(
+            h.exec_as(WORKER, "async () => wf.issue({ url: 'Acme/widgets#41' })"),
+            async {
+                gate.arrived().await;
+                h.exec("async () => wf.launchTicket({ issue: 'Acme/widgets#41' })").await
+            },
+            async {
+                gate.arrived().await;
+                while h.app.wf.reach().count(ReachPoint::StatusWriteWaited) == 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+                gate.release();
+            },
+        )
+    };
+    let (filed, launched, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), scenario)
+        .await
+        .expect("filing never read the Status, or the launch never waited on its Status write");
 
     assert_eq!(result(&filed)["issueStatus"]["status"], "Backlog");
     assert_eq!(result(&launched)["issueStatus"]["status"], "In progress");

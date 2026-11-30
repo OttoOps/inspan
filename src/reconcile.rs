@@ -574,8 +574,6 @@ impl Wf {
             let wait = self.wait(t)?;
             let sent = wait.as_ref().filter(|w| w.status == WaitStatus::Sent).map(|w| w.at.clone());
             let prev = self.store.pr_seen_get(&t.repo, t.number)?;
-            let newly_merged =
-                o.state == State::Merged && prev.as_ref().is_none_or(|p| p.state != State::Merged.as_str());
             let live_tickets = self.live_tickets(t, &cards, wait.as_ref(), prev.as_ref(), floor)?;
             if self.reach.take_adopted(&t.repo, t.number, &live_tickets) {
                 self.reach.hit(ReachPoint::ReconcileAdoptedPr);
@@ -587,6 +585,11 @@ impl Wf {
                 .filter(|s| !s.is_empty())
                 .min()
                 .unwrap_or(t.since.as_str());
+            let newly_merged = o.state == State::Merged
+                && match &prev {
+                    Some(p) => p.state != State::Merged.as_str(),
+                    None => later(&o.ended.clone().unwrap_or_else(|| self.now()), since),
+                };
             let mut left = if o.state != State::Open || o.queued {
                 None
             } else if prev.as_ref().is_some_and(|p| p.queued) {
@@ -656,14 +659,14 @@ impl Wf {
             }
             (advance, merged, newly_merged)
         };
+        if newly_merged {
+            self.merged_part_status(&t.repo, t.number).await;
+        }
         if let Some(rec) = merged {
             if self.merge_unfinished(&rec)? {
                 self.reach.hit(ReachPoint::InCodeMergeResumed);
             }
             pass.woken.extend(self.after_merge(&rec, o.commit()).await?);
-        }
-        if newly_merged {
-            self.merged_part_status(&t.repo, t.number).await;
         }
         match advance {
             Some(w) => self.advance(t, &o, w, read_at, pass).await,

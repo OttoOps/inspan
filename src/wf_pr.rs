@@ -4,7 +4,9 @@ use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::board::{BOARD, Card, NewCard, Tracker, checked_options, gh_name, parse_issue_only};
+use crate::board::{
+    BOARD, Card, NewCard, Tracker, checked_options, gh_name, parse_github_issue_only, parse_issue_only,
+};
 use crate::codehost::{ChangeRef, CodeHost, Detail, Forge, State, Viewed};
 use crate::config::{Forges, gitlab_cli};
 use crate::flow_git::parse_part;
@@ -577,26 +579,16 @@ impl Wf {
     }
 
     async fn move_merged_part(&self, repo: &str, number: u64) -> Result<()> {
-        let workers: Vec<Link> = self.store.links_all()?.into_iter().filter(|l| l.role == "worker").collect();
-        let Some(wl) = workers.iter().find(|l| {
-            l.pr.as_ref().is_some_and(|p| {
-                (p.repo == repo && p.number == number) || p.followups.iter().any(|(r, n)| r == repo && *n == number)
-            })
+        let Some((_, issue, _, _)) = self.merged_part(repo, number)? else { return Ok(()) };
+        let Some((owner, name, issue_number)) = parse_github_issue_only(&issue).and_then(|i| {
+            let (o, r, n) = i.github_parts()?;
+            Some((o.to_string(), r.to_string(), n))
         }) else {
             return Ok(());
         };
-        let Some((n, total)) = wl.identity.part.as_deref().and_then(parse_part) else { return Ok(()) };
-        let Some(issue) = wl.identity.issue.as_deref().filter(|_| n < total) else { return Ok(()) };
-        let later_opened = workers.iter().any(|l| {
-            l.pr.is_some()
-                && l.parent == wl.parent
-                && l.identity.issue.as_deref().is_some_and(|i| i.eq_ignore_ascii_case(issue))
-                && l.identity.part.as_deref().and_then(parse_part).is_some_and(|(m, _)| m > n)
-        });
-        if later_opened {
-            return Ok(());
-        }
-        let Some(v) = self.move_issue_status(issue, STATUS_IN_PROGRESS, None).await else {
+        let _status = self.issue_status_guard(&format!("{owner}/{name}"), issue_number).await;
+        let Some((wl, issue, n, total)) = self.merged_part(repo, number)? else { return Ok(()) };
+        let Some(v) = self.move_issue_status_held(&issue, STATUS_IN_PROGRESS, None).await else {
             return Ok(());
         };
         let note = match (v["set"] == true, v["changed"] == true, v["message"].as_str()) {
@@ -611,6 +603,26 @@ impl Wf {
         self.handled(&wl.child, &wl.parent, &note)?;
         self.changed();
         Ok(())
+    }
+
+    fn merged_part(&self, repo: &str, number: u64) -> Result<Option<(Link, String, u32, u32)>> {
+        let workers: Vec<Link> = self.store.links_all()?.into_iter().filter(|l| l.role == "worker").collect();
+        let Some(wl) = workers.iter().find(|l| {
+            l.pr.as_ref().is_some_and(|p| {
+                (p.repo == repo && p.number == number) || p.followups.iter().any(|(r, n)| r == repo && *n == number)
+            })
+        }) else {
+            return Ok(None);
+        };
+        let Some((n, total)) = wl.identity.part.as_deref().and_then(parse_part) else { return Ok(None) };
+        let Some(issue) = wl.identity.issue.as_deref().filter(|_| n < total) else { return Ok(None) };
+        let later_opened = workers.iter().any(|l| {
+            l.pr.is_some()
+                && l.parent == wl.parent
+                && l.identity.issue.as_deref().is_some_and(|i| i.eq_ignore_ascii_case(issue))
+                && l.identity.part.as_deref().and_then(parse_part).is_some_and(|(m, _)| m > n)
+        });
+        Ok((!later_opened).then(|| (wl.clone(), issue.to_string(), n, total)))
     }
 
     async fn pr_event(&self, caller: Option<&str>, rep: &Reported, args: Value) -> Result<Value> {

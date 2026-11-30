@@ -249,8 +249,8 @@ impl Wf {
         match status.as_str() {
             "merged" => {
                 let commit = out["commit"].as_str().unwrap_or_default().to_string();
-                let woken = self.after_merge(&rec, &commit).await?;
                 self.merged_part_status(&rec.repo, rec.pr).await;
+                let woken = self.after_merge(&rec, &commit).await?;
                 for t in woken {
                     self.flush_to(&t).await?;
                 }
