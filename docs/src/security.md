@@ -111,7 +111,8 @@ code cannot call the route directly.
   board request must satisfy all of the following on both read routes (`/`,
   `/manifest.webmanifest`, `/icon.svg`, `/icon-192.png`, `/icon-512.png`,
   `/api/state`, `/api/events`, `/api/msg/*`, `/api/contexts`,
-  `/api/new-issues`, `/api/flow`, `/api/usage-stats`) and mutating routes:
+  `/api/new-issues`, `/api/flow`, `/api/usage-stats`, `/api/voice/status`,
+  `/api/voice/stream`) and mutating routes:
   - `X-Forwarded-Proto`, when present, must be `https`.
   - `Host` must match the configured `origin`, or `Host` must be the service's
     own loopback host while `X-Forwarded-Host` matches the configured `origin`.
@@ -211,6 +212,33 @@ they approved.
 
 The token lives only in the store and in memory. It never enters the sandbox,
 tool output or logs, and the service redacts any error text that contains it.
+
+## The voice session
+
+Board dictation uses a second T3 bearer session with only the
+`orchestration:operate` scope, which t3cm mints with the `t3` CLI the first
+time a voice route is used. t3cm keeps and redacts it the same way as the MCP
+token, and
+[ADR 0022](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0022-voice-gets-its-own-t3-session.md)
+records why. The board's
+`/api/voice/*` routes proxy T3 Code's Voice API behind the same board guard as
+every other board route, so the browser never holds a T3 credential:
+
+- T3 Code's replies, errors and stream frames pass through the redaction
+  filter before they reach the browser. When T3 Code refuses the session
+  with 401, t3cm mints a new one and retries once. A transcription or cleanup
+  that T3 Code still refuses with 401 or 403 reaches the browser as a 502.
+- A WebSocket request cannot carry the `X-T3CM-CSRF` header, so the stream
+  takes a ticket from `POST /api/voice/stream-ticket`, which does need it.
+  The ticket keeps the permanent CSRF token out of the stream URL. It is
+  random, held only in memory, single-use, and good for 30 seconds, and only
+  for the loopback client or remote session that minted it.
+- For each stream, t3cm mints its own T3 media ticket and connects
+  to `/ws/voice` at the T3 origin it already uses for MCP, and only over
+  `http://`. While the stream is
+  open, t3cm re-checks a remote session every second, as `/api/events` does,
+  and closes the stream when the session is revoked or expires. A write to
+  either side that stalls for 10 seconds also ends the stream.
 
 ## T3 sign-in
 
