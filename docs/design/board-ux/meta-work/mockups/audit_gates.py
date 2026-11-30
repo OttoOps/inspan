@@ -70,7 +70,11 @@ def main() -> None:
             and s1440l["prs"]["allRepoQualified"] is True
         )
         c3_pass = all(z1["groupby_row_counts"].get(k) == 13 for k in ("initiative", "state", "repo"))
-        c4_pass = (s1440l["tickets"]["groupsShown"] == 6 and z1["expanded_groups_tickets_shown"] == 13)
+        c4_pass = (
+            s1440l["tickets"]["groupsShown"] == 6
+            and z1["expanded_groups_tickets_shown"] == 13
+            and z1.get("fold_healthy_preserves_interrupt_groups") is True
+        )
         c5_pass = (
             s1440l["tickets"]["groupsShown"] == stills["dispatch-dispatch-1440-light"]["tickets"]["groupsShown"]
             and s1440l["initiatives"]["rows"] == stills["dispatch-dispatch-1440-light"]["initiatives"]["rows"]
@@ -94,7 +98,16 @@ def main() -> None:
             and "11 dep" in s1440l["waitingText"]
             and "12 slot" in s1440l["waitingText"]
         )
-        m4_pass = True  # Verified DOM renders Stalled 6h for Offline mode
+        off = s1440l["initiatives"].get("offlineMode") or {}
+        m4_pass = (
+            off.get("shown") is True
+            and off.get("inView") is True
+            and "Offline mode" in (off.get("nameText") or "")
+            and "Stalled" in (off.get("healthText") or "")
+            and "6h" in (off.get("healthText") or "")
+            and "no card" in (off.get("attentionText") or "").lower()
+            and off.get("hasOpenCard") is False
+        )
         z1_pass = (
             z1["recorded_z1_trace"] is True
             and z1["reachable"] is True
@@ -111,6 +124,7 @@ def main() -> None:
         z3_pass = (
             s1440l["cards"]["inView"] == 4
             and s1280l["cards"]["inView"] == 4
+            and s390l["cards"]["inView"] == 4
             and z1["needs_you_reachable_in_detail"] is True
             and p390["taps"] <= 1
             and p390["ticketsInView"] > 0
@@ -143,10 +157,10 @@ def main() -> None:
             "M1": {"pass": m1_pass, "initiativeRowsInView": s1440l["initiatives"]["inView"]},
             "M2": {"pass": m2_pass, "firstCard": s1440l["cards"]["labels"][0], "bottleneckText": s1440l["bottleneckText"]},
             "M3": {"pass": m3_pass, "telemetry": s1440l["telemetry"], "waiting": s1440l["waitingText"], "slotLegend": s1440l["initiatives"]["slotLegend"]},
-            "M4": {"pass": m4_pass},
+            "M4": {"pass": m4_pass, "offlineMode": off},
             "Z1": {"pass": z1_pass, "trace": z1},
             "Z2": {"pass": z2_pass, "summaryInView1440": q1440l["graph"]["summaryInView"], "summaryInView1280": q1280l["graph"]["summaryInView"], "traceDownstreamCount": len(gr["trace"]["downstreamNodes"])},
-            "Z3": {"pass": z3_pass, "cardsInView1440": s1440l["cards"]["inView"], "cardsInView1280": s1280l["cards"]["inView"], "phone1TapTicketsInView": p390["ticketsInView"]},
+            "Z3": {"pass": z3_pass, "cardsInView1440": s1440l["cards"]["inView"], "cardsInView1280": s1280l["cards"]["inView"], "cardsInView390": s390l["cards"]["inView"], "phone1TapTicketsInView": p390["ticketsInView"], "needsYouJumps": z1.get("needs_you_jumps")},
             "non_regression": {
                 "U1_desktop_no_scroll": u1_pass,
                 "N1_no_gradients_or_shadows": n1_pass,

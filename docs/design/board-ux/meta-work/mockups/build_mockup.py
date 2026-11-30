@@ -1665,6 +1665,15 @@ const ICONS = {
   chev: '<svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.2L6 7.8l3.5-3.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 };
 
+const DEFAULT_EXPANDED_GROUPS = {
+  sync_engine_v2: true,
+  ledger_v2: true,
+  offline_mode: false,
+  ad_hoc: true,
+  billing: false,
+  milestone_v23: false
+};
+
 const ui = {
   view: "dispatch",
   layout: "dispatch",
@@ -1673,14 +1682,7 @@ const ui = {
   prFilter: "active",
   niGroupBy: "repo",
   initCollapsed: false,
-  expandedGroups: {
-    sync_engine_v2: true,
-    ledger_v2: true,
-    offline_mode: false,
-    ad_hoc: true,
-    billing: false,
-    milestone_v23: false
-  },
+  expandedGroups: { ...DEFAULT_EXPANDED_GROUPS },
   expandedPrGroups: {
     sync_engine_v2: true,
     ledger_v2: true,
@@ -1749,7 +1751,7 @@ function renderCards() {
           <button class="btn mini quiet" type="button" id="bn-trace" style="color:var(--red-text);font-weight:700">Inspect</button>
         </div>`
       : "";
-    return `<article class="card ${isBlk ? "k-blocker" : ""}" role="listitem" data-card="${esc(c.id)}" data-label="${esc(c.label)}">
+    return `<article class="card ${isBlk ? "k-blocker" : ""}" role="listitem" tabindex="-1" data-card="${esc(c.id)}" data-label="${esc(c.label)}">
       <div class="card-row">
         <div class="card-main">
           <span class="ckind">${isBlk ? ICONS.blocked : ICONS.need}<span>${esc(c.kindLabel)}</span></span>
@@ -2483,7 +2485,21 @@ function renderDrawer() {
     </section>`;
 
     const jc = document.getElementById("dr-jump-card");
-    if (jc) jc.onclick = () => closeDrawer();
+    if (jc) jc.onclick = () => jumpToNeedsYou(card.id);
+  }
+}
+
+function jumpToNeedsYou(cardId) {
+  if (ui.drawer) closeDrawer();
+  setPhoneTab("overview");
+  const dec = document.getElementById("p-dec");
+  if (dec) dec.scrollIntoView({ block: "start" });
+  const target = cardId
+    ? document.querySelector(`.card[data-card="${cardId}"]`)
+    : document.querySelector("#cards .card");
+  if (target) {
+    target.scrollIntoView({ block: "nearest" });
+    target.focus();
   }
 }
 
@@ -2543,10 +2559,16 @@ function wireEvents() {
     renderTickets();
   }));
   document.getElementById("btn-expand-all").addEventListener("click", (e) => {
-    const anyClosed = Object.values(ui.expandedGroups).some(v => !v);
-    for (const k of Object.keys(ui.expandedGroups)) ui.expandedGroups[k] = anyClosed;
-    ui.expandedQuietIdle = anyClosed;
-    e.currentTarget.textContent = anyClosed ? "Fold healthy" : "Expand all";
+    const anyClosed = Object.values(ui.expandedGroups).some(v => !v) || !ui.expandedQuietIdle;
+    if (anyClosed) {
+      for (const k of Object.keys(ui.expandedGroups)) ui.expandedGroups[k] = true;
+      ui.expandedQuietIdle = true;
+      e.currentTarget.textContent = "Fold healthy";
+    } else {
+      Object.assign(ui.expandedGroups, DEFAULT_EXPANDED_GROUPS);
+      ui.expandedQuietIdle = false;
+      e.currentTarget.textContent = "Expand all";
+    }
     renderTickets();
   });
   document.querySelectorAll("#pr-seg button").forEach(b => b.addEventListener("click", () => {
@@ -2572,8 +2594,8 @@ function wireEvents() {
   });
   document.getElementById("dr-close").addEventListener("click", closeDrawer);
   document.getElementById("backdrop").addEventListener("click", closeDrawer);
-  document.getElementById("dr-need-jump").addEventListener("click", closeDrawer);
-  document.getElementById("top-need-jump").addEventListener("click", closeDrawer);
+  document.getElementById("dr-need-jump").addEventListener("click", () => jumpToNeedsYou(null));
+  document.getElementById("top-need-jump").addEventListener("click", () => jumpToNeedsYou(null));
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && ui.drawer) closeDrawer();
   });
