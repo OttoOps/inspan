@@ -3857,6 +3857,34 @@ impl Wf {
         })
     }
 
+    async fn inspect_default_worker(&self, caps_base: Option<&mut Value>, caps_err: Option<&str>) -> Value {
+        let provider_default = json!({
+            "mode": "default",
+            "source": "default",
+            "provider": Value::Null,
+            "instanceId": Value::Null,
+            "model": Value::Null,
+            "effort": Value::Null,
+            "pool": Value::Null,
+            "error": Value::Null,
+        });
+        let Some(base) = caps_base else { return provider_default };
+        if slots::default_model_needs_search(base)
+            && let Ok(extra) = self.t3.call("orchestrator_capabilities", json!({"search": slots::DEFAULT_MODEL})).await
+        {
+            slots::merge_caps(base, &extra);
+        }
+        if slots::model_offers(base, slots::DEFAULT_MODEL, Some(slots::DEFAULT_PROVIDER)).is_empty() {
+            return provider_default;
+        }
+        if let Some(problem) = slots::check_default_model(base) {
+            let mut out = provider_default;
+            out["error"] = json!(format!("{problem}; workers launch on the provider default"));
+            return out;
+        }
+        self.inspect_default_ticket(Some(base), caps_err).await
+    }
+
     pub(crate) async fn inspect_base_spec(
         &self,
         config: &Config,
@@ -3909,7 +3937,7 @@ impl Wf {
                     .get("pool")
                     .and_then(Value::as_str)
                     .filter(|p| !p.trim().is_empty())
-                    .ok_or_else(|| format!("models.ticket ({}) names an empty pool", slot.source))?;
+                    .ok_or_else(|| format!("models.{} ({}) names an empty pool", slot.role, slot.source))?;
                 Ok(BaseSpec::Pool { pool: pool.to_string(), source: slot.source.clone() })
             }
             Some(s) => {
@@ -3917,7 +3945,7 @@ impl Wf {
                     .get("model")
                     .and_then(Value::as_str)
                     .filter(|m| !m.trim().is_empty())
-                    .ok_or_else(|| format!("models.ticket ({}) names no model", slot.source))?;
+                    .ok_or_else(|| format!("models.{} ({}) names no model", slot.role, slot.source))?;
                 let provider =
                     s.get("provider").and_then(Value::as_str).filter(|p| !p.trim().is_empty()).map(String::from);
                 let effort = s.get("effort").and_then(Value::as_str).filter(|e| !e.trim().is_empty()).map(String::from);
@@ -3929,8 +3957,63 @@ impl Wf {
                     source: slot.source.clone(),
                 })
             }
-            None => Err(format!("models.ticket ({}) names no model or pool", slot.source)),
+            None => Err(format!("models.{} ({}) names no model or pool", slot.role, slot.source)),
         }
+    }
+
+    async fn repo_model_override(
+        &self,
+        config: &Config,
+        resolved: &slots::Resolved,
+        role: &str,
+        caps_base: Option<&mut Value>,
+        caps_err: Option<&str>,
+    ) -> Option<Value> {
+        let repo_json_problems: Vec<&str> =
+            resolved.repo_problems.iter().filter(|msg| msg.contains(REPO_CONFIG_FILE)).map(String::as_str).collect();
+        if !repo_json_problems.is_empty() {
+            return Some(model_error(
+                REPO_CONFIG_FILE,
+                format!("repo workflow config problem: {}", repo_json_problems.join("; ")),
+            ));
+        }
+        let role_key = format!("models.{role}");
+        let model_repo_problems: Vec<&str> = resolved
+            .repo_problems
+            .iter()
+            .filter(|msg| msg.contains(&role_key) || msg.contains(".models:") || msg.contains("AGENTS.md models:"))
+            .map(String::as_str)
+            .collect();
+        if !model_repo_problems.is_empty() {
+            return Some(model_error("AGENTS.md", model_repo_problems.join("; ")));
+        }
+        let slot = resolved
+            .models
+            .iter()
+            .find(|m| m.role == role && matches!(m.source.as_str(), "AGENTS.md" | REPO_CONFIG_FILE))?;
+        Some(match Self::base_spec_from_slot(slot) {
+            Ok(b) => self.inspect_base_spec(config, b, caps_base, caps_err).await,
+            Err(err) => model_error(&slot.source, err),
+        })
+    }
+
+    fn project_repo(
+        &self,
+        p: &Value,
+        pid: &str,
+        origins: &std::collections::HashMap<String, Option<String>>,
+    ) -> Option<String> {
+        if let Some(r) = identity_repo(p) {
+            return Some(r);
+        }
+        if let Some(r) = self.known_project(pid).and_then(|k| k["repo"].as_str().map(String::from)) {
+            return Some(r);
+        }
+        let r = origins.get(pid).and_then(|o| o.as_deref()).and_then(parse_remote).map(|r| r.path);
+        if r.is_some() {
+            self.remember_project(pid, &p["title"], r.clone());
+        }
+        r
     }
 
     fn legacy_ticket_base(config: &Config) -> BaseSpec {
@@ -4051,121 +4134,55 @@ impl Wf {
                 .collect();
             let mut ticket = match Self::user_ticket_base(&config, &user_resolved) {
                 Ok(b) => self.inspect_base_spec(&config, b, caps_base.as_mut(), caps_err.as_deref()).await,
-                Err((src, err)) => json!({
-                    "mode": "model",
-                    "source": src,
-                    "provider": Value::Null,
-                    "instanceId": Value::Null,
-                    "model": Value::Null,
-                    "effort": Value::Null,
-                    "pool": Value::Null,
-                    "error": err,
-                }),
+                Err((src, err)) => model_error(&src, err),
             };
             ticket["userConfigPath"] = json!(folders.config.to_string_lossy());
 
+            let mut worker = if !user_resolved.config_problems.is_empty() {
+                model_error("user", format!("workflow config problem: {}", user_resolved.config_problems.join("; ")))
+            } else {
+                match user_resolved.models.iter().find(|m| m.role == "worker") {
+                    Some(slot) if slot.source != "default" => match Self::base_spec_from_slot(slot) {
+                        Ok(b) => self.inspect_base_spec(&config, b, caps_base.as_mut(), caps_err.as_deref()).await,
+                        Err(err) => model_error(&slot.source, err),
+                    },
+                    _ => self.inspect_default_worker(caps_base.as_mut(), caps_err.as_deref()).await,
+                }
+            };
+            worker["userConfigPath"] = json!(folders.config.to_string_lossy());
+
             let mut repo_overrides = Vec::new();
+            let mut worker_repo_overrides = Vec::new();
             if let Some(projects) = &projects_list {
                 for p in projects {
                     let Some(root) = p["workspaceRoot"].as_str().filter(|s| !s.is_empty()) else { continue };
                     let pid = p["id"].as_str().unwrap_or_default().to_string();
                     let title = p["title"].as_str().filter(|s| !s.is_empty()).unwrap_or(&pid).to_string();
                     let Ok(resolved) = self.resolve_project_slots(Some(root)).await else { continue };
-                    let repo_json_problems: Vec<&str> = resolved
-                        .repo_problems
-                        .iter()
-                        .filter(|msg| msg.contains(REPO_CONFIG_FILE))
-                        .map(String::as_str)
-                        .collect();
-                    let model_repo_problems: Vec<&str> = resolved
-                        .repo_problems
-                        .iter()
-                        .filter(|msg| {
-                            msg.contains("models.ticket")
-                                || msg.contains(".models:")
-                                || msg.contains("AGENTS.md models:")
-                        })
-                        .map(String::as_str)
-                        .collect();
-                    let ticket_slot = resolved.models.iter().find(|m| m.role == "ticket");
-                    let is_repo_override =
-                        ticket_slot.is_some_and(|s| matches!(s.source.as_str(), "AGENTS.md" | REPO_CONFIG_FILE));
-                    if !is_repo_override && repo_json_problems.is_empty() && model_repo_problems.is_empty() {
-                        continue;
+                    let mut repo: Option<Option<String>> = None;
+                    for (role, out) in [("ticket", &mut repo_overrides), ("worker", &mut worker_repo_overrides)] {
+                        let Some(mut entry) = self
+                            .repo_model_override(&config, &resolved, role, caps_base.as_mut(), caps_err.as_deref())
+                            .await
+                        else {
+                            continue;
+                        };
+                        let repo = repo.get_or_insert_with(|| self.project_repo(p, &pid, &project_origins)).clone();
+                        entry["projectId"] = json!(pid);
+                        entry["title"] = json!(title);
+                        entry["repo"] = json!(repo);
+                        out.push(entry);
                     }
-                    let repo = match identity_repo(p) {
-                        Some(r) => Some(r),
-                        None => match self.known_project(&pid).and_then(|k| k["repo"].as_str().map(String::from)) {
-                            Some(r) => Some(r),
-                            None => {
-                                let r = project_origins
-                                    .get(&pid)
-                                    .and_then(|o| o.as_deref())
-                                    .and_then(parse_remote)
-                                    .map(|r| r.path);
-                                if r.is_some() {
-                                    self.remember_project(&pid, &p["title"], r.clone());
-                                }
-                                r
-                            }
-                        },
-                    };
-                    let mut entry = if !repo_json_problems.is_empty() {
-                        json!({
-                            "mode": "model",
-                            "source": REPO_CONFIG_FILE,
-                            "provider": Value::Null,
-                            "instanceId": Value::Null,
-                            "model": Value::Null,
-                            "effort": Value::Null,
-                            "pool": Value::Null,
-                            "error": format!("repo workflow config problem: {}", repo_json_problems.join("; ")),
-                        })
-                    } else if !model_repo_problems.is_empty() {
-                        json!({
-                            "mode": "model",
-                            "source": "AGENTS.md",
-                            "provider": Value::Null,
-                            "instanceId": Value::Null,
-                            "model": Value::Null,
-                            "effort": Value::Null,
-                            "pool": Value::Null,
-                            "error": model_repo_problems.join("; "),
-                        })
-                    } else if let Some(slot) = ticket_slot {
-                        match Self::base_spec_from_slot(slot) {
-                            Ok(b) => self.inspect_base_spec(&config, b, caps_base.as_mut(), caps_err.as_deref()).await,
-                            Err(err) => json!({
-                                "mode": "model",
-                                "source": slot.source,
-                                "provider": Value::Null,
-                                "instanceId": Value::Null,
-                                "model": Value::Null,
-                                "effort": Value::Null,
-                                "pool": Value::Null,
-                                "error": err,
-                            }),
-                        }
-                    } else {
-                        continue;
-                    };
-                    entry["projectId"] = json!(pid);
-                    entry["title"] = json!(title);
-                    entry["repo"] = json!(repo);
-                    repo_overrides.push(entry);
                 }
             }
-            repo_overrides.sort_by(|a, b| {
-                let ka = (
-                    a["title"].as_str().unwrap_or_default().to_lowercase(),
-                    a["projectId"].as_str().unwrap_or_default().to_string(),
-                );
-                let kb = (
-                    b["title"].as_str().unwrap_or_default().to_lowercase(),
-                    b["projectId"].as_str().unwrap_or_default().to_string(),
-                );
-                ka.cmp(&kb)
-            });
+            for list in [&mut repo_overrides, &mut worker_repo_overrides] {
+                list.sort_by_key(|e| {
+                    (
+                        e["title"].as_str().unwrap_or_default().to_lowercase(),
+                        e["projectId"].as_str().unwrap_or_default().to_string(),
+                    )
+                });
+            }
 
             let ask = if let Some(pool) = &ask_cfg.pool {
                 self.inspect_pool(caps_base.as_ref(), pool, "board")
@@ -4203,12 +4220,14 @@ impl Wf {
             let providers = Self::providers_from_caps(caps_base.as_ref());
             return Ok(json!({
                 "ticket": ticket,
+                "worker": worker,
                 "ask": ask,
                 "providers": providers,
                 "pools": pools,
                 "projects": projects_out,
                 "trackers": config.trackers,
                 "repoOverrides": repo_overrides,
+                "workerRepoOverrides": worker_repo_overrides,
                 "capabilitiesError": caps_err,
                 "projectsError": projects_err,
                 "modelsRev": rev,
@@ -4217,7 +4236,7 @@ impl Wf {
         }
     }
 
-    pub async fn set_ticket_model(&self, body: ModelSettingBody) -> Result<Value> {
+    pub async fn set_model_slot(&self, role: &str, body: ModelSettingBody) -> Result<Value> {
         let validated = self.validate_model_setting(body).await?;
         let spec = match validated {
             ValidatedModelSetting::Model { provider, model, effort } => {
@@ -4231,12 +4250,37 @@ impl Wf {
             }
             ValidatedModelSetting::Pool { pool } => json!({"pool": pool}),
         };
+        self.write_workflow_slot(&format!("models.{role}"), Some(spec)).await?;
+        self.models_view().await
+    }
+
+    pub async fn clear_model_slot(&self, role: &str) -> Result<Value> {
+        self.write_workflow_slot(&format!("models.{role}"), None).await?;
+        self.models_view().await
+    }
+
+    pub(crate) async fn write_workflow_slot(&self, key: &str, value: Option<Value>) -> Result<()> {
+        let (slot, role) = match key.split_once('.') {
+            Some((s, r)) => (s, Some(r)),
+            None => (key, None),
+        };
+        let known = match role {
+            Some(r) => slot == "models" && slots::MODEL_ROLES.contains(&r),
+            None => slots::SLOTS.contains(&slot),
+        };
+        if !known {
+            bail!(
+                "{key:?} is not a workflow slot; name one of {} or models.{}",
+                slots::SLOTS.join(", "),
+                slots::MODEL_ROLES.join(" or models.")
+            );
+        }
         {
             let _g = self.config_lock.lock().await;
             let folders = self.base_folders()?;
             let path = crate::steps::real(&folders.config);
-            let old = slots::load_user_config(&path).map_err(|e| anyhow!("{e}"))?;
-            if let Some(v) = old.get("version")
+            let mut merged = slots::load_user_config(&path).map_err(|e| anyhow!("{e}"))?;
+            if let Some(v) = merged.get("version")
                 && v.as_u64() != Some(slots::CONFIG_VERSION)
             {
                 bail!(
@@ -4246,21 +4290,40 @@ impl Wf {
                     slots::CONFIG_VERSION
                 );
             }
-            let mut merged = old;
-            let models_obj = match merged.get("models") {
-                None => serde_json::Map::new(),
-                Some(Value::Object(o)) => o.clone(),
-                Some(_) => bail!("{}: models must be a JSON object", path.display()),
-            };
-            let mut models_obj = models_obj;
-            models_obj.insert("ticket".into(), spec);
-            merged.insert("models".into(), Value::Object(models_obj));
-            merged.remove("version");
+            match (role, value) {
+                (Some(r), value) => {
+                    let models = match merged.get_mut("models") {
+                        None => None,
+                        Some(Value::Object(o)) => Some(o),
+                        Some(_) => bail!("{}: models must be a JSON object", path.display()),
+                    };
+                    match (models, value) {
+                        (Some(m), Some(v)) => {
+                            m.insert(r.into(), v);
+                        }
+                        (None, Some(v)) => {
+                            merged.insert("models".into(), json!({ r: v }));
+                        }
+                        (Some(m), None) => {
+                            m.shift_remove(r);
+                            if m.is_empty() {
+                                merged.shift_remove("models");
+                            }
+                        }
+                        (None, None) => {}
+                    }
+                }
+                (None, Some(v)) => {
+                    merged.insert(slot.into(), v);
+                }
+                (None, None) => {
+                    merged.shift_remove(slot);
+                }
+            }
+            merged.shift_remove("version");
             let mut cfg = serde_json::Map::new();
             cfg.insert("version".into(), json!(slots::CONFIG_VERSION));
-            for (k, v) in merged {
-                cfg.insert(k, v);
-            }
+            cfg.extend(merged);
             let problems = slots::validate_config(&cfg, "config.json");
             if !problems.is_empty() {
                 bail!("workflow config invalid: {}", problems.join("; "));
@@ -4272,7 +4335,7 @@ impl Wf {
         }
         self.refresh_skills();
         self.changed();
-        self.models_view().await
+        Ok(())
     }
 
     pub async fn set_ask_model(&self, body: ModelSettingBody) -> Result<Value> {
@@ -4338,6 +4401,19 @@ impl Wf {
         }
         Ok(v)
     }
+}
+
+fn model_error(source: &str, error: impl Into<String>) -> Value {
+    json!({
+        "mode": "model",
+        "source": source,
+        "provider": Value::Null,
+        "instanceId": Value::Null,
+        "model": Value::Null,
+        "effort": Value::Null,
+        "pool": Value::Null,
+        "error": error.into(),
+    })
 }
 
 fn local_clock_date(s: &str) -> String {

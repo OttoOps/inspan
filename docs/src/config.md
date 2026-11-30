@@ -464,8 +464,11 @@ passed to `wf.launchTicket` takes precedence over the slot and legacy board
 keys; passing `effort` alone over a mixed pool fails because members run
 different models. `board.askPool` covers the ask box, running the picked
 member's model in place of `askInstanceId`, `askModel` and `askEffort`. Changes
-to ticket or ask model modes made from the board UI persist to their config
-files and take effect without a restart. Skills pick from a pool with
+to ticket, worker or ask model modes made from the board UI persist to their
+config files and take effect without a restart. The board's worker picker
+writes and clears the user-config layer of `models.worker`, the model a ticket
+launches its workers with; a repo's `.t3-workflow.json` or `AGENTS.md` still
+overrides it ([Settings](board.md#settings)). Skills pick from a pool with
 [`wf.pick`](globals.md#wf).
 The workflow skills do that for each launch when their `model worker` or
 `model ticket` slot names a pool, as `"worker": {"pool": "opus"}`; see

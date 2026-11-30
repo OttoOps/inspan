@@ -1510,7 +1510,25 @@ async fn put_ticket_model(State(web): State<Web>, raw: Bytes) -> Response {
         Ok(b) => b,
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
     };
-    match web.app.wf.set_ticket_model(b).await {
+    match web.app.wf.set_model_slot("ticket", b).await {
+        Ok(v) => json_ok(StatusCode::OK, v),
+        Err(e) => failed(&web.app, e),
+    }
+}
+
+async fn put_worker_model(State(web): State<Web>, raw: Bytes) -> Response {
+    let b: ModelSettingBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    match web.app.wf.set_model_slot("worker", b).await {
+        Ok(v) => json_ok(StatusCode::OK, v),
+        Err(e) => failed(&web.app, e),
+    }
+}
+
+async fn delete_worker_model(State(web): State<Web>) -> Response {
+    match web.app.wf.clear_model_slot("worker").await {
         Ok(v) => json_ok(StatusCode::OK, v),
         Err(e) => failed(&web.app, e),
     }
@@ -1589,6 +1607,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/models", get(get_models))
         .route("/api/usage-stats", get(get_usage_stats))
         .route("/api/models/ticket", put(put_ticket_model))
+        .route("/api/models/worker", put(put_worker_model).delete(delete_worker_model))
         .route("/api/models/ask", put(put_ask_model))
         .route("/api/tickets/{thread}/close", post(close_ticket))
         .route("/api/tickets/{thread}/settle", post(settle_ticket))

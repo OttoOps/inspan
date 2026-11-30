@@ -2131,6 +2131,49 @@ kbd { font-family: var(--mono); font-size: 12px; }
         <span class="md-msg" id="tm-msg" aria-live="polite"></span>
       </div>
     </section>
+    <section class="md-sec" id="md-sec-worker" aria-labelledby="md-worker-h">
+      <div class="md-sec-h">
+        <h3 id="md-worker-h">Worker launches</h3>
+        <span class="md-cur" id="md-worker-cur"></span>
+      </div>
+      <p class="meta">Writes the user-config layer of <code class="mono">models.worker</code>, the model a ticket launches its PR workers with. Clear removes it, so workers get the workflow default again; a repo override below still wins for its project. Takes effect on the next worker launch with no restart.</p>
+      <div class="md-modes" role="group" aria-label="Worker launch mode">
+        <button class="btn" type="button" id="wm-mode-model" aria-pressed="true">Specific model</button>
+        <button class="btn" type="button" id="wm-mode-pool" aria-pressed="false">Pool</button>
+      </div>
+      <div class="md-fields" id="wm-model-fields">
+        <div class="md-field">
+          <label for="wm-provider">Instance</label>
+          <select id="wm-provider"></select>
+        </div>
+        <div class="md-grid">
+          <div class="md-field">
+            <label for="wm-model">Model</label>
+            <select id="wm-model"></select>
+          </div>
+          <div class="md-field">
+            <label for="wm-effort">Effort</label>
+            <select id="wm-effort"></select>
+          </div>
+        </div>
+      </div>
+      <div class="md-fields" id="wm-pool-fields" hidden>
+        <div class="md-field">
+          <label for="wm-pool">Pool</label>
+          <select id="wm-pool"></select>
+        </div>
+        <p class="meta" id="wm-pool-info"></p>
+      </div>
+      <div class="md-ovr" id="md-worker-overrides" hidden>
+        <p class="meta">Repo overrides take precedence over the user setting above for those projects:</p>
+        <ul id="md-worker-list"></ul>
+      </div>
+      <div class="md-acts">
+        <button class="btn go" type="button" id="wm-save">Save worker model</button>
+        <button class="btn" type="button" id="wm-clear">Clear</button>
+        <span class="md-msg" id="wm-msg" aria-live="polite"></span>
+      </div>
+    </section>
     <section class="md-sec" id="md-sec-ask" aria-labelledby="md-ask-h">
       <div class="md-sec-h">
         <h3 id="md-ask-h">Ask box</h3>
@@ -10428,9 +10471,10 @@ const modelsState = {
   t3Seen: false,
   t3WasConnected: false,
   ticket: { mode: "model" },
+  worker: { mode: "model" },
   ask: { mode: "model" },
-  dirty: { ticket: false, ask: false },
-  busy: { ticket: false, ask: false },
+  dirty: { ticket: false, worker: false, ask: false },
+  busy: { ticket: false, worker: false, ask: false },
 };
 
 function sourceLabel(src) {
@@ -10442,6 +10486,7 @@ function sourceLabel(src) {
 
 function formatModelChoice(m) {
   if (!m) return "unset";
+  if (m.mode === "default") return "provider default";
   if (m.mode === "pool") {
     const base = "pool " + (m.pool || "?");
     if (m.mixed) return base + " (mixed)";
@@ -10881,7 +10926,9 @@ function paintAskModelLine() {
   el.replaceChildren(...kids);
 }
 
-function pickerPrefix(which) { return which === "ticket" ? "tm" : "am"; }
+const PICKERS = { ticket: ["tm", "Ticket launch"], worker: ["wm", "Worker launch"], ask: ["am", "Ask"] };
+
+function pickerPrefix(which) { return PICKERS[which][0]; }
 
 function setPickerMode(which, mode, markDirty) {
   const p = pickerPrefix(which);
@@ -10970,6 +11017,8 @@ function updateSaveEnabled(which) {
   const d = modelsState.data;
   const mode = modelsState[which].mode;
   const btn = $(p + "-save");
+  const clear = $(p + "-clear");
+  if (clear) clear.disabled = !d || modelsState.busy[which] || !d[which] || d[which].source !== "user";
   if (!d || modelsState.busy[which] || (which === "ask" && askHeld())) { btn.disabled = true; return; }
   if (mode === "pool") {
     btn.disabled = !(d.pools && d.pools.length && $(p + "-pool").value);
@@ -11026,11 +11075,11 @@ function syncPickerSection(which, force) {
   setPickerMode(which, mode === "pool" ? "pool" : "model", false);
 }
 
-function paintRepoOverrides() {
+function paintRepoOverrides(boxId, listId, key) {
   const d = modelsState.data;
-  const box = $("md-repo-overrides");
-  const list = $("md-repo-list");
-  const ovrs = (d && d.repoOverrides) || [];
+  const box = $(boxId);
+  const list = $(listId);
+  const ovrs = (d && d[key]) || [];
   box.hidden = !ovrs.length;
   if (!ovrs.length) { list.replaceChildren(); return; }
   list.replaceChildren(...ovrs.map((o) => {
@@ -11055,8 +11104,10 @@ function paintModels(forceForm) {
   capErr.hidden = !errs.length;
   setText(capErr, errs.join(" · "));
   syncPickerSection("ticket", forceForm);
+  syncPickerSection("worker", forceForm);
   syncPickerSection("ask", forceForm);
-  paintRepoOverrides();
+  paintRepoOverrides("md-repo-overrides", "md-repo-list", "repoOverrides");
+  paintRepoOverrides("md-worker-overrides", "md-worker-list", "workerRepoOverrides");
   settingsModelsChanged();
 }
 
@@ -11170,7 +11221,7 @@ async function saveModelSection(which) {
     applyModelsSnapshot(updated, seq, false);
     setText(msg, "Saved.");
     msg.className = "md-msg good";
-    announce((which === "ticket" ? "Ticket launch" : "Ask") + " model saved: " + formatModelChoice(updated[which]) + ".");
+    announce(PICKERS[which][1] + " model saved: " + formatModelChoice(updated[which]) + ".");
   } catch (err) {
     setText(msg, err.message);
     msg.className = "md-msg bad";
@@ -11182,12 +11233,36 @@ async function saveModelSection(which) {
   }
 }
 
+async function clearModelSection(which) {
+  const msg = $(pickerPrefix(which) + "-msg");
+  const seq = ++modelsState.reqSeq;
+  modelsState.busy[which] = true;
+  updateSaveEnabled(which);
+  setText(msg, "Clearing...");
+  msg.className = "md-msg";
+  try {
+    const updated = await send("DELETE", "/api/models/" + which);
+    modelsState.dirty[which] = false;
+    applyModelsSnapshot(updated, seq, false);
+    setText(msg, "Cleared.");
+    msg.className = "md-msg good";
+    announce(PICKERS[which][1] + " model cleared: " + formatModelChoice(updated[which]) + ".");
+  } catch (err) {
+    setText(msg, err.message);
+    msg.className = "md-msg bad";
+    announce(err.message, true);
+  } finally {
+    modelsState.busy[which] = false;
+    updateSaveEnabled(which);
+  }
+}
+
 function startPickers() {
-  modelsState.dirty.ticket = false;
-  modelsState.dirty.ask = false;
+  for (const which of Object.keys(PICKERS)) {
+    modelsState.dirty[which] = false;
+    setText($(pickerPrefix(which) + "-msg"), "");
+  }
   modelsState.retryCount = 0;
-  setText($("tm-msg"), "");
-  setText($("am-msg"), "");
   if (modelsState.data) paintModels(true);
   refreshModels(false);
 }
@@ -11201,7 +11276,8 @@ function initModels() {
   $("launch-model-edit").addEventListener("click", () => openSettings("ticket"));
   $("ask-model-edit").addEventListener("click", () => openSettings("ask"));
   $("issues").addEventListener("input", launchDraftChanged);
-  for (const which of ["ticket", "ask"]) {
+  $("wm-clear").addEventListener("click", () => clearModelSection("worker"));
+  for (const which of Object.keys(PICKERS)) {
     const p = pickerPrefix(which);
     $(p + "-mode-model").addEventListener("click", () => setPickerMode(which, "model", true));
     $(p + "-mode-pool").addEventListener("click", () => setPickerMode(which, "pool", true));
@@ -12675,7 +12751,7 @@ function showSection(sec) {
 }
 
 function placePickers(home) {
-  for (const id of ["models-cap-err", "md-sec-ticket", "md-sec-ask"]) {
+  for (const id of ["models-cap-err", "md-sec-ticket", "md-sec-worker", "md-sec-ask"]) {
     const el = $(id);
     if (el.parentNode !== home) home.append(el);
   }
@@ -12792,7 +12868,7 @@ function buildSettingsDialog() {
     const panel = h("section", { class: "conf-panel", id: "conf-panel-" + sec, role: "tabpanel", "aria-labelledby": "conf-tab-" + sec, hidden: true },
       h("h3", {}, label),
       sec === "launches" ? [
-        h("p", { class: "meta" }, "The ticket and ask models save on their own, with their own Save buttons."),
+        h("p", { class: "meta" }, "The ticket, worker and ask models save on their own, with their own Save buttons."),
         h("p", { class: "meta", id: "settings-ask-hold", hidden: true }, "Save or discard your other changes before you save the ask model."),
         h("div", { id: "settings-pickers" }),
       ] : [],
