@@ -233,6 +233,7 @@ The board is structured as a full-bleed operational shell paired with a `1640px`
   - `<= 1180px`: Telemetry strip wraps gracefully (`padding: 8px 18px`).
   - `<= 1120px`: `.dispatch-grid` and `.act-grid` collapse into a single column (`minmax(0, 1fr)`).
   - `<= 820px`: `.topbar` drops `.main-nav` onto a full-width second row (`order: 3`), hides text labels on secondary header buttons, expands DAG cards to `100%`, keeps triage action buttons permanently visible (`opacity: 1`), and tightens workspace padding to `14px`.
+  - `<= 720px`: Phone section bar. A fixed `44px` `#phone-bar` (`role="tablist"`) replaces the view tabs and the Workspace section nav directly below a `48px` header, in both layouts: `All N | Initiatives N | Issues N | PRs N | Graph`, then `New` and `Activity`, scrolling sideways inside the bar when they do not fit. `Issues in progress` is one tap away. `Initiatives` stays hidden until its `#p-init` pane exists. Needs you cards compact to a 2-line question, a 1-line context and one action row with `32px` tap targets, where Reply and Dismiss become labelled icon buttons, so all four fixture cards sit above the fold at `390x844`. `.tk` and `.prow` rows stack onto 2 lines: key and full title, then parent chip, status pill and a right-aligned age. Row Pause and Close move to the long-press menu.
   - `<= 640px`: Phone layout (`390px` target) abbreviates tab labels (`Issues`, `Graph`, `Activity`), hides secondary telemetry separators and desktop-only shortcut triggers, increases touch targets (`38px` header buttons, `36px` inputs and selects, full-width `38px` primary gate actions), and wraps issue and PR titles cleanly beneath their badges and pills.
 
 ## Elevation & Depth
@@ -292,7 +293,13 @@ Geometry stays crisp, rectilinear, and engineered for dense information grids.
 ### Slide-Over Drawers, Popovers & Dialogs
 - **Detail Inspector & Launch/Ask Drawers (`.drawer`):** `460px` (`max-width: 100vw`) right-aligned surfaces sliding in over `200ms` (`cubic-bezier(0.16, 1, 0.3, 1)`), with `panel-elevated` headers, scrolling sections, external GitHub/T3 links, and automatic focus return on `Esc` or close.
 - **Routing Popover (`.popover`):** `360px` floating telemetry panel showing pool member share bars (`#2da46e` ready, `#e29524` reserve) and a 24-hour picks bar chart (`#46a0e6` active buckets).
-- **Shortcuts Dialog (`<dialog>`):** Centered `440px` modal documenting all single-key dispatch bindings (`1-4`, `/`, `l`, `a`, `t`, `d`, `j/k`, `Enter`, `Esc`, `?`).
+- **Shortcuts Dialog (`<dialog>`):** Centered `440px` modal documenting all single-key dispatch bindings (`1-4`, `/`, `l`, `a`, `t`, `d`, `j/k`, `g i/s/r`, `Enter`/`Space`, `Esc`, `?`).
+
+### Keyboard and Screen Readers
+- Four skip links lead the DOM and show on `:focus`: `Skip to Needs you`, `Skip to Initiatives` (hidden until `#p-init` exists), `Skip to Issues in progress` and `Skip to PRs in progress`.
+- `j`/`k` walk one roving list at a time, stopping on rows and on the group headers that `#open`, `#prs` and `#nis` carry. `Enter` or `Space` folds a focused header in `#open` or `#prs`, or opens a focused row in the inspector. The New issues headers are labels with no fold. `g i`, `g s` and `g r` group Issues in progress by Initiative, State or Repo.
+- A polite `aria-live` region announces group-by switches, folds and the inspector opening or closing. When a repaint hides a focused row, focus moves to its group header.
+- Every status pill carries its glyph beside its label in both layouts, never color alone.
 
 ## Do's and Don'ts
 

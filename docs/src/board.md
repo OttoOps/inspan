@@ -316,15 +316,37 @@ update or skills button shows. The buttons drop their labels at 1023 px and
 below, or at 1080 px and below while either of those buttons shows. At 940 px
 and below the view tabs move to their own row.
 
-Single-key shortcuts work while no field has focus: `/` focuses search, `a`
-opens Ask, `l` opens Launch, `t` switches the theme, `d` switches the density,
-`g` then `d`, `t`, `i`, `q` or `a` goes to Needs you, Issues in progress, New
-Issues, Queue & Graph or Activity, `j` and `k` move between cards and rows, and
-`?` lists the rest. The list has a switch that turns them off. `j` and `k`
-also move through the Recently merged rows and the flow queue's rows. Enter on
-a focused card or row, a flow queue row included, opens it in
-[the inspector](#the-inspector). While a drawer is open, the single-key
-shortcuts stay off, except the `g` jumps, which close it first.
+Single-key shortcuts work while no field has focus and no modifier key is
+held: `/` focuses search, `a` opens Ask, `l` opens Launch, `t` switches the
+theme, `d` switches the density, `1` to `4` open Dispatch, New Issues, Queue &
+Graph and Activity, `g` then `d`, `t`, `p`, `n`, `q` or `a` goes to Needs you,
+Issues in progress, PRs in progress, New Issues, Queue & Graph or Activity, `g`
+then `i`, `s` or `r` groups Issues in progress by Initiative, State or Repo, `j`
+and `k` move between cards and rows, and `?` lists the rest. The list has a
+switch that turns them off. In Issues in progress, PRs in progress and New
+issues, `j` and `k` also stop on each group header. In Issues in progress and
+PRs in progress, Enter or Space on a header folds or opens its group. `j` and
+`k` also move through the Recently merged rows and
+the flow queue's rows. Enter or Space on a focused card or row, a flow queue
+row included, opens it in [the inspector](#the-inspector), and Escape closes it
+and puts focus back on that row. While a card has focus, `1` to `9` pick its
+options instead of switching views. While a drawer is open, the single-key
+shortcuts stay off, except the `g` keys, which close it first.
+
+Four skip links lead the page and show when focused: Needs you, Issues in
+progress, PRs in progress and, once the board has an Initiatives pane,
+Initiatives. A screen reader hears each group-by switch, each fold and the
+inspector opening and closing. When a live update folds a group whose row has
+focus, focus moves to that group's header.
+
+At 720 px and below, a bar of section tabs replaces the view tabs and the
+Workspace section nav in both layouts: All, Issues, PRs and Graph, then New and
+Activity. All shows Needs you, Issues in progress and PRs in progress; Issues
+and PRs show only that list, one tap from the top. The Needs you cards
+compact so all four fit on a 390x844 screen, with Reply and Dismiss as icon
+buttons, and each issue and pull request row stacks on two lines: its key and
+full title, then its parent, status and age. On a phone, a row's Pause and
+Close are in its long-press menu, and Pause is also in the inspector.
 
 The gear button in the header opens [Settings](#settings). What it shows
 depends on who opened the board.
