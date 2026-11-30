@@ -704,6 +704,27 @@ async fn a_merge_seen_by_the_reconcile_moves_an_earlier_part_back_to_in_progress
 }
 
 #[tokio::test]
+async fn a_part_merged_before_its_first_reconcile_moves_back_to_in_progress() {
+    let h = setup(merge_only());
+    with_statuses(&h).await;
+    ticket_and_worker(&h, "1/3", Some("rebase")).await;
+    open_pr(&h, false);
+    opened(&h).await;
+    ready_card(&h).await;
+    assert!(h.app.store.pr_seen_get(REPO, 7).unwrap().is_none());
+    assert_eq!(h.github.issue_status(REPO, 41).as_deref(), Some("In review"));
+
+    h.github.update_pr(
+        REPO,
+        7,
+        json!({"state": "MERGED", "mergeCommit": {"oid": MOVED}, "mergedAt": at(5), "headRef": null}),
+    );
+    h.app.wf.reconcile().await.unwrap();
+
+    assert_eq!(h.github.issue_status(REPO, 41).as_deref(), Some("In progress"));
+}
+
+#[tokio::test]
 async fn the_last_part_merging_leaves_the_status_in_review() {
     let h = setup(merge_only());
     with_statuses(&h).await;

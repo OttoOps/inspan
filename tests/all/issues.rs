@@ -1121,6 +1121,33 @@ async fn a_launched_ticket_moves_its_issue_to_in_progress_and_reports_a_failed_w
 }
 
 #[tokio::test]
+async fn a_launch_during_filing_keeps_in_progress_over_backlog() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    let gate = Gate::new();
+    h.github.fault(Rule::on("issueStatus").call(1).gate(&gate));
+
+    let (filed, launched, ()) = tokio::join!(
+        h.exec_as(WORKER, "async () => wf.issue({ url: 'Acme/widgets#41' })"),
+        async {
+            gate.arrived().await;
+            h.exec("async () => wf.launchTicket({ issue: 'Acme/widgets#41' })").await
+        },
+        async {
+            gate.arrived().await;
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            gate.release();
+        },
+    );
+
+    assert_eq!(result(&filed)["issueStatus"]["status"], "Backlog");
+    assert_eq!(result(&launched)["issueStatus"]["status"], "In progress");
+    assert_eq!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("In progress"));
+}
+
+#[tokio::test]
 async fn a_slow_status_write_does_not_hold_the_flow_lock_against_the_next_launch() {
     let h = H::new();
     map_widgets(&h);
