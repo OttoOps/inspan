@@ -1,0 +1,47 @@
+{
+  "claude_opus": {
+    "H": "github_copilot",
+    "Z": "dagster",
+    "W": "devin",
+    "S": "board_dispatch",
+    "F": "github_projects",
+    "C": "board_workspace",
+    "Q": "linear",
+    "J": "datadog",
+    "G": "jira_plans",
+    "X": "airflow",
+    "D": "paradev",
+    "M": "plane",
+    "V": "buildkite"
+  },
+  "gpt_sol": {
+    "F": "jira_plans",
+    "P": "datadog",
+    "M": "devin",
+    "J": "paradev",
+    "D": "linear",
+    "B": "github_projects",
+    "R": "airflow",
+    "T": "board_workspace",
+    "W": "buildkite",
+    "Z": "plane",
+    "V": "github_copilot",
+    "C": "dagster",
+    "X": "board_dispatch"
+  },
+  "gemini_carbon": {
+    "T": "jira_plans",
+    "Z": "paradev",
+    "K": "datadog",
+    "R": "board_workspace",
+    "H": "github_copilot",
+    "Q": "dagster",
+    "G": "plane",
+    "D": "github_projects",
+    "X": "buildkite",
+    "P": "airflow",
+    "N": "linear",
+    "C": "board_dispatch",
+    "M": "devin"
+  }
+}

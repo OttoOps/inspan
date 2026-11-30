@@ -1,0 +1,218 @@
+{
+  "Z4": {
+    "items": [
+      {
+        "label": "widgets#103: Migrate sync state to the v2 schema",
+        "kind": "blocker",
+        "required_action": "Decide how the v2 migration treats tenants with null cursors"
+      },
+      {
+        "label": "atlas#9: Choose a default basemap for new projects",
+        "kind": "choice/gate",
+        "required_action": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects"
+      },
+      {
+        "label": "ledger#40: Move invoices to the new ledger table",
+        "kind": "merge gate",
+        "required_action": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a; hold is also offered"
+      },
+      {
+        "label": "ledger#45",
+        "kind": "launch offer",
+        "required_action": "Launch ledger#45 next? (priority: high); choose launch or skip"
+      }
+    ],
+    "desktop_landing_cards_visible": 2,
+    "phone_landing_cards_visible": 2,
+    "evidence_images": [
+      "S-1.png",
+      "S-6.png",
+      "S-7-1.png",
+      "S-7-2.png"
+    ],
+    "steps_needed": "0 steps for initial counts; 2+ pane scrolls for all four cards."
+  },
+  "C6": {
+    "tickets_visible_on_landing": 4,
+    "initiatives": {
+      "Sync engine v2": [
+        "widgets#100 (idle epic watcher)",
+        "widgets#101",
+        "widgets#102",
+        "widgets#103",
+        "widgets#111"
+      ],
+      "Lane billing": [
+        "ledger#51",
+        "ledger#52"
+      ],
+      "offline": [
+        "gizmo#21",
+        "gizmo#22"
+      ]
+    },
+    "standalone_tickets": [],
+    "unassigned_tickets": [
+      "atlas#9",
+      "ledger#40",
+      "atlas#7",
+      "widgets#140"
+    ],
+    "evidence_images": [
+      "S-1.png",
+      "S-4.png",
+      "S-5.png",
+      "S-7-2.png",
+      "S-7-3.png",
+      "S-7-4.png"
+    ],
+    "steps_needed": "Landing count: 0 steps. Full ticket list: 2+ pane scrolls. Run members: 1 view switch + 1 click. Offline lane: 1 view switch + 2 scrolls + 1 click. Standalone status of unassigned tickets is not explicitly shown."
+  },
+  "M5": {
+    "initiatives": [
+      {
+        "name": "Sync engine v2",
+        "progress": "2 of 12 done",
+        "state_counts": {
+          "running": 4,
+          "ready": 0,
+          "waiting": 6
+        },
+        "health": "blocked_on_operator",
+        "contradictions": "The run counts widgets#103 as running and says a ticket is running, while its detail shows an idle worker and an operator blocker. Three other run members have running workers."
+      },
+      {
+        "name": "Lane billing",
+        "progress": "1 of 6 done",
+        "state_counts": {
+          "running": 2,
+          "ready": 0,
+          "waiting": 3
+        },
+        "health": "advancing",
+        "contradictions": ""
+      },
+      {
+        "name": "offline",
+        "progress": "UNANSWERABLE",
+        "state_counts": "UNANSWERABLE",
+        "health": "stalled",
+        "contradictions": ""
+      }
+    ],
+    "evidence_images": [
+      "S-2.png",
+      "S-3.png",
+      "S-4.png",
+      "S-5.png",
+      "S-7-3.png",
+      "S-7-4.png"
+    ],
+    "steps_needed": "1 view switch for run rollups; 1 click from landing for blocked worker; 1 view switch + 1 click for members; 2+ landing pane scrolls for idle/paused tickets; 1 view switch + 2 scrolls + 1 click for offline grouping."
+  },
+  "M6": {
+    "top_blocker": "widgets#103: Migrate sync state to the v2 schema",
+    "direct_downstream_count": 5,
+    "direct_downstream_items": [
+      "ledger#58",
+      "widgets#104",
+      "widgets#105",
+      "widgets#107",
+      "widgets#151"
+    ],
+    "transitive_downstream_count": 6,
+    "transitive_downstream_items": [
+      "ledger#58",
+      "widgets#104",
+      "widgets#105",
+      "widgets#107",
+      "widgets#151",
+      "widgets#108"
+    ],
+    "cross_repo_or_initiative_impact": [
+      "ledger#58: Billing: sync invoices to the widgets tenant"
+    ],
+    "unblocking_action": "Decide how the v2 migration treats tenants with null cursors",
+    "evidence_images": [
+      "S-2.png",
+      "S-3.png",
+      "S-5.png"
+    ],
+    "steps_needed": "1 click from landing shows five direct unlocks; 1 view switch shows widgets#108 waits on #105; 1 view switch + 2 scrolls + 1 click shows traced graph. Counts describe the visible chain."
+  },
+  "M7": {
+    "slots_used": 13,
+    "slots_cap": 14,
+    "slots_free": 1,
+    "tickets_actively_running": 6,
+    "header_running_label": "13 running \u00b7 flow 14 \u00b7 cap 14",
+    "slots_by_initiative": {
+      "Sync engine v2": 4,
+      "Lane billing": 2
+    },
+    "waiting_by_cause": {
+      "person": 3,
+      "dependency": 11,
+      "slot": "UNANSWERABLE"
+    },
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png",
+      "S-7-2.png",
+      "S-7-3.png",
+      "S-7-4.png"
+    ],
+    "steps_needed": "0 steps for header; 1 view switch for free slots, per-run slots and blocked queue count; 2+ pane scrolls for all running/idle/paused groups. Person count is the Needs you ticket group; the fourth decision card is a launch offer. Paused gizmo#22 separately mentions a decision, so a comprehensive person-wait count beyond the explicit group is UNANSWERABLE."
+  },
+  "M8": {
+    "stalled_initiatives": [
+      {
+        "name": "offline",
+        "tickets": [
+          "gizmo#21",
+          "gizmo#22"
+        ],
+        "evidence": "gizmo#21 is idle/in review for 6h 11m with a draft PR waiting on device test feedback (text truncated); gizmo#22 is paused for 6h 2m and needs a decision on queue persistence. The graph groups both under offline."
+      }
+    ],
+    "distinction_note": "Offline has old idle/paused tickets and no running worker visible. Sync has a current Needs you card on #103 and other running workers. Offline stalling is inferred from these ages and states; no explicit last-progress timestamp is shown. The paused offline ticket also needs a decision, but it is absent from the active Needs you cards.",
+    "evidence_images": [
+      "S-5.png",
+      "S-7-3.png",
+      "S-7-4.png",
+      "S-1.png"
+    ],
+    "steps_needed": "2+ landing pane scrolls for idle/paused ages; 1 view switch + 2 scrolls + 1 click for offline lane membership."
+  },
+  "Z5": {
+    "run_progress": "run-1: 2 of 12 done \u00b7 4 running \u00b7 0 ready \u00b7 6 waiting; 4 slots",
+    "open_tickets": [
+      "widgets#100: Sync engine v2 (idle epic watcher)",
+      "widgets#101: Add a sync cursor to the change log",
+      "widgets#102: Batch outbound sync writes",
+      "widgets#103: Migrate sync state to the v2 schema",
+      "widgets#111: Detect concurrent edits",
+      "Run waiting issues, without visible open worker tickets: widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114",
+      "widgets#110: Conflict resolution (open nested sub-epic, not in flow); widgets#111, widgets#112, widgets#114 appear as its children in the graph",
+      "widgets#151: Add a dry-run flag to t... (blocked graph issue, title truncated; no open worker ticket shown)"
+    ],
+    "active_prs": [
+      201,
+      202,
+      203,
+      211
+    ],
+    "active_blocker": "widgets#103: Decide how the v2 migration treats tenants with null cursors. PR #203 failing; latest note: retrying the migration test (2 of 2) failed again. Worker idle.",
+    "total_steps_required": "1 view switch + 1 click for expanded run members; 1 view switch + 2 scrolls + 1 click for traced graph and blocker drawer; 2+ landing pane scrolls for epic watcher and all active PRs. Captions do not establish one exact cumulative navigation total.",
+    "evidence_images": [
+      "S-2.png",
+      "S-3.png",
+      "S-4.png",
+      "S-5.png",
+      "S-7-2.png",
+      "S-7-3.png",
+      "S-7-4.png"
+    ],
+    "steps_needed": "Run: 1 view switch + 1 click. Graph/drawer: 1 view switch + 2 scrolls + 1 click. Landing strips: 2+ pane scrolls."
+  }
+}

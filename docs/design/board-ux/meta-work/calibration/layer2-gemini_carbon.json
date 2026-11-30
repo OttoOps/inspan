@@ -1,0 +1,186 @@
+{
+  "scores": {
+    "T": {
+      "C7": [3, "T-1.png groups seven issue cards under collapsible team swimlanes ('J. Peterman and Assoc.', 'Junior Mints', 'The Mandelbaums') and sprint columns ('#1' through '#6') with 'WRAP UP/QA' pills rather than initiative containment."],
+      "C8": [2, "T-1.png devotes most of the viewport to thirteen empty '0 / 400 hours (0 issues)' sprint cells and uniform full-height issue cards repeating identical 'WRAP UP/QA' badges."],
+      "C9": [3, "T-1.png keeps consistent 'ADR-37' through 'ADR-43' keys and collapsible team headers across the unscheduled sidebar and sprint board, but omits per-sprint hour and issue counts on 'J. Peterman and Assoc.' columns."],
+      "M9": ["n/a", "T-1.png depicts a team-by-sprint capacity scheduling grid ('0 / 400 hours') with no initiative or portfolio rollup."],
+      "M10": ["n/a", "T-1.png shows unscheduled backlog cards and sprint buckets without visible dependency edges, blocker labels, or critical-path ranking."],
+      "M11": [1, "T-1.png represents capacity solely as static sprint hour budgets ('0 / 400 hours', '5 / 400 hours') per team with no live worker slot counts or waiting-cause breakdown."],
+      "Z6": ["n/a", "T-1.png is a single program-board screen with all visible team lanes expanded and no multi-level zoom, dependency graph, or detail pane."],
+      "N4": [2, "T-1.png repeats '0 / 400 hours (0 issues)' across thirteen empty sprint cells and places an identical 'WRAP UP/QA' pill on every visible card alongside numbered callout overlays."],
+      "N5": [3, "T-1.png presents a conventional, utilitarian sprint-planning matrix with light borders and standard filter dropdowns rather than a generic AI dashboard."],
+      "slop_flags": [
+        "Thirteen empty sprint buckets repeat '0 / 400 hours (0 issues)' across T-1.png",
+        "Every visible issue card in T-1.png repeats an identical 'WRAP UP/QA' badge"
+      ]
+    },
+    "Z": {
+      "C7": [2, "Z-1.png groups workspaces only by state ('WORKING 2', 'NEEDS REVIEW 9', 'IDLE 44') with right-aligned 'Superset' and 'Session' tags, mixing unrelated tasks without initiative containment and truncating titles to 'Add ...' and 'feat(...'."],
+      "C8": [3, "Z-1.png separates 'WORKING 2' and 'NEEDS REVIEW 9' above 'IDLE 44' in compact single-line rows, but keeps 'IDLE 44' expanded at full row height beside active work while wide middle whitespace truncates titles."],
+      "C9": ["n/a", "Z-1.png shows a single-width flat workspace list with one level of state headers and no alternate views or multi-level work hierarchy."],
+      "M9": ["n/a", "Z-1.png depicts a flat status-grouped workspace list with no portfolio or initiative rollup."],
+      "M10": ["n/a", "Z-1.png lists individual branches and PR check badges ('#6019') without depicting dependencies, blockers, or critical-path ranking."],
+      "M11": ["n/a", "Z-1.png counts 'WORKING 2', 'NEEDS REVIEW 9', and 'IDLE 44' workspaces on 'This device' without depicting slot caps, queues, or resource allocation."],
+      "Z6": ["n/a", "Z-1.png is a single flat status-grouped workspace list with no multi-level zoom, dependency graph, or detail drawer."],
+      "N4": [3, "Z-1.png packs useful diff stats, branch names, and recency per row, though wide empty middle columns truncate item titles while repeating identical agent icons down the list."],
+      "N5": [4, "Z-1.png uses a restrained dark tabular layout with crisp diff telemetry ('+1575 -30') and zero decorative summary widgets or soft-shadow card grids."],
+      "slop_flags": []
+    },
+    "K": {
+      "C7": [3, "K-2.png nests twelve job spans under colored stage bars ('build', 'test', 'publish_image', 'deploy') for pipeline '#50048126', while K-1.png lists flat CI jobs and stages for a single filtered repository."],
+      "C8": [4, "K-1.png ranks critical-path jobs with compact inline proportion bars, and K-2.png highlights the 'Critical path 8' spans in yellow and orange while muting non-critical parallel spans."],
+      "C9": [3, "K-1.png and K-2.png preserve critical-path focus from aggregate repository tables to a single pipeline flame graph with '1/8' stepping, but K-1.png uses flat ungrouped job tables and K-2.png truncates span names like 'publish_backend_...'."],
+      "M9": ["n/a", "K-1.png and K-2.png depict pure CI critical-path job timings and a single pipeline execution trace with no initiative or portfolio rollup."],
+      "M10": [4, "K-1.png quantitatively ranks bottleneck CI jobs across 143 runs by 'TOTAL EXCLUSIVE TIME ON CRITICAL PATH' ('metrics 3.55 hr') and critical-path rate, and K-2.png traces the '1/8' critical-path spans, though neither shows cross-initiative held work or an unblock action."],
+      "M11": ["n/a", "K-1.png and K-2.png report CI job durations and span latencies without depicting live worker slot capacity, queues, or resource allocation."],
+      "Z6": [3, "K-1.png and K-2.png connect aggregate critical-path distributions ('143 jobs') to a zoomable single-pipeline flame graph, but K-2.png opens without surrounding portfolio context or human-interrupt tracking."],
+      "N4": [4, "Every histogram bar, percentile stat, and span duration in K-1.png and K-2.png carries operational telemetry, aside from K-1.png repeating 'gitlab.com/shopist/cart-tracking' on every row while already filtered to that repository."],
+      "N5": [4, "K-1.png and K-2.png deliver dense, purpose-built engineering telemetry with a time-ruling flame graph, percentile markers, and restrained chrome."],
+      "slop_flags": []
+    },
+    "R": {
+      "C7": [2, "R-1.png presents 'Issues in progress 13' and 'PRs in progress 10' as flat ungrouped lists mixing 'widgets', 'atlas', and 'ledger' items with no parent epic labels, burying 'Epic widgets#100' and track lanes in R-3.png and R-4.png."],
+      "C8": [2, "R-1.png stacks four full-width 'Needs you' banners across the upper viewport and immediately repeats three of them with duplicate prompt text in 'Issues in progress 13', while R-4.png keeps 'closed' and 'idle' nodes at full card height."],
+      "C9": [2, "Switching from R-1.png to R-3.png and R-4.png shifts from flat lists to 'Flow runs 2' and nine track lanes, 'PRs in progress 10' in R-1.png uses bare '#103' and '#40' across multiple repos, and R-5.png clips navigation tabs on phone."],
+      "M9": [2, "R-1.png shows zero portfolio initiative rows on landing, while 'Flow runs 2' buried on R-3.png covers only two runs without derived health signaling and counts blocked 'widgets#103' inside '4 running'."],
+      "M10": [3, "R-4.png highlights blue downstream edges and lists five direct 'Unlocks' (including cross-repo 'ledger#58') for 'widgets#103', but R-1.png shows no downstream hold count on the 'Blocked' action banner and R-3.png leaves 'Blocked 11' unranked."],
+      "M11": [3, "R-1.png labels all 13 occupied slots as '13 running · flow 14 · cap 14' even though 'widgets#103' has an 'idle' worker in R-4.png, and R-3.png accounts for only 6 partial run slots ('4 slots' plus '2 slots') out of 13 occupied."],
+      "Z6": [2, "Clicking 'Graph 13' in R-3.png leaves all graph nodes off-screen below 'Flow runs' and 'Flow queue' (requiring two scrolls to R-4.png where the drawer clips 'widgets#105'), and R-5.png pushes all active running issues below the phone fold."],
+      "N4": [3, "R-1.png duplicates 'Needs you' card titles, ages, and prompts in 'Issues in progress 13', R-3.png repeats an identical 'ready' pill on every row under 'Ready 13', and R-4.png repeats '#103' right beside 'widgets#103'."],
+      "N5": [3, "R-1.png and R-2.png use clean, utilitarian cards and pastel status pills without decorative KPI widgets, reading as a neutral web dashboard rather than a high-craft dispatch console."],
+      "slop_flags": [
+        "Every row under 'Ready 13' in R-3.png repeats an identical 'ready' badge",
+        "Top 'Needs you' banners in R-1.png repeat their titles, ages, and prompt text in 'Issues in progress 13' directly below",
+        "Detail drawer header in R-4.png repeats '#103' immediately beside 'widgets#103'"
+      ]
+    },
+    "H": {
+      "C7": [3, "H-1.png groups nine items inside the single 'Atlas' project pane by state ('Needs input 0', 'Open 7', 'Working 2', 'Done 0') without sub-initiative grouping and clips long titles at the right edge."],
+      "C8": [3, "H-1.png keeps 'Needs input 0' and 'Done 0' compact while showing step progress ('4/6', '1/5') under 'Working 2', but renders all seven 'Open' items at full two-line height above active work with clipped right-hand text."],
+      "C9": ["n/a", "H-1.png depicts a single narrow project-overview pane with flat status headers, no item identifiers, and no alternate views or multi-level hierarchy."],
+      "M9": [3, "H-1.png surfaces live state counts ('Needs input 0', 'Open 7', 'Working 2', 'Done 0') and subtask progress for the single 'Atlas' project, without a multi-initiative portfolio rollup or derived stall indicator."],
+      "M10": ["n/a", "H-1.png shows 'Needs input 0' alongside open and working project items with no visible dependencies, blockers, or critical-path ranking."],
+      "M11": ["n/a", "H-1.png reports 'Working 2' and 'Open 7' item counts for one project without depicting agent slot caps, queues, or resource allocation."],
+      "Z6": ["n/a", "H-1.png is a single project summary list pane with no alternate views, collapsed-to-expanded work hierarchy, or dependency graph."],
+      "N4": [3, "H-1.png is mostly lean, but includes conversational status prose ('Heads down for now'), an empty-state subtitle under 'Needs input 0', and repeated 'Atlas:' prefixes on five rows."],
+      "N5": [3, "H-1.png uses a restrained dark list layout free of KPI card clutter, though unellipsized text clipping on the right margin and chatty assistant copy undercut operational rigor."],
+      "slop_flags": [
+        "Conversational subtitle ('Heads down for now') in H-1.png adds persona filler rather than operational state"
+      ]
+    },
+    "Q": {
+      "C7": [3, "Q-1.png folds 51 assets into lineage group boxes alongside a collapsible folder sidebar and Q-2.png prefixes six rows with 'ANALYTICS /', but Q-1.png displays four separate group boxes ambiguously labeled 'default'."],
+      "C8": [3, "Q-1.png collapses 51 assets into 14 group nodes and Q-2.png orders 'Degraded (4)' above 'Healthy (2)', but Q-1.png hides degraded status on folded group nodes and Q-2.png keeps 'Healthy (2)' expanded at full row height."],
+      "C9": [2, "Q-2.png keeps group counts ('Degraded (4)', 'Healthy (2)') and 'ANALYTICS /' prefixes, whereas Q-1.png omits item and health counts on every collapsed folder and group node and repeats bare 'default' labels four times."],
+      "M9": ["n/a", "Q-1.png and Q-2.png depict data-asset lineage groups and a single team's asset catalog with no engineering initiative or portfolio rollup."],
+      "M10": [2, "Q-1.png draws directed upstream-to-downstream edges through 'ANALYTICS' into 'MARKETING', 'BI', and 'FORECASTING', but omits the 'Degraded (4)' health state from Q-2.png, hold counts, and blocker ranking."],
+      "M11": ["n/a", "Q-1.png and Q-2.png show asset lineage definitions and materialization history without depicting live worker slot capacity, queues, or resource allocation."],
+      "Z6": [3, "Q-1.png and Q-2.png support group-to-catalog drill-down for 'ANALYTICS', but collapsed nodes in Q-1.png omit status counts and switching to Q-2.png drops the lineage graph context."],
+      "N4": [3, "Q-1.png and Q-2.png keep controls functional, though Q-2.png repeats 'ANALYTICS /' on every row under an active 'group:\"ANALYTICS\"' filter and duplicates red/green health icons beside each 5-bar status strip."],
+      "N5": [3, "Q-1.png and Q-2.png present a clean, neutral data-catalog table and lineage canvas with utilitarian light chrome."],
+      "slop_flags": [
+        "Each row in Q-2.png repeats a separate red or green health icon adjacent to both the health-group header and the 5-bar run strip"
+      ]
+    },
+    "G": {
+      "C7": ["n/a", "G-1.png is a single-initiative prose and properties overview page ('Faster onboarding for new teams') rather than a multi-item work list, hierarchy, or graph."],
+      "C8": ["n/a", "G-1.png depicts a single-initiative overview document with summary counters rather than concurrent multi-item work rows."],
+      "C9": ["n/a", "G-1.png shows a single desktop overview screen with no alternate views, narrow widths, or collapsible work-item hierarchy headers."],
+      "M9": [3, "G-1.png displays a five-state 'Progress' bar ('Backlog 17', 'Unstarted 22', 'Started 15', 'Completed 48', 'Cancelled 2') and '3 On track / 1 Off track' pills for one initiative, without a multi-initiative landing rollup or blocked/attention counts."],
+      "M10": ["n/a", "G-1.png shows initiative goals, dates, and aggregate state totals without depicting dependencies, blockers, or critical-path ranking."],
+      "M11": ["n/a", "G-1.png displays static project and work-item counts in 'Properties' without depicting live worker slot capacity, queues, or resource allocation."],
+      "Z6": ["n/a", "G-1.png is a single initiative summary page with a collapsed 'Projects 2' bar and no multi-level zoom, detail drawer, or dependency graph."],
+      "N4": [3, "G-1.png duplicates the '47%' progress ring in both the header and 'Scope breakdown', includes emoji reaction chips, and shows conflicting counts ('2 projects' and '7 Work items' vs '3 On track / 1 Off track' and 104 progress items)."],
+      "N5": [3, "G-1.png looks like a clean, document-style product planning page with generous whitespace and neutral chrome rather than an AI dashboard."],
+      "slop_flags": [
+        "Duplicate '47%' completion rings and emoji reaction chips in G-1.png add decorative repetition, while '2 projects' and '7 Work items' in Properties conflict with '3 On track / 1 Off track' and 104 Progress items"
+      ]
+    },
+    "D": {
+      "C7": [4, "D-1.png nests Epics ('#32', '#33', '#31'), Features ('#64' through '#73'), and Tasks ('#145', '#146', '#186') under 'Mobile team 3' with sub-issue counts, slightly truncating only '#65' and omitting linked PRs."],
+      "C8": [3, "D-1.png folds 'done' Epic '#32' ('8 / 8 100%') and 'on track' Epic '#31' while opening 'at risk' Epic '#33', but keeps completed Features '#71' and '#73' and unstarted Tasks expanded at full row height inside '#33'."],
+      "C9": [4, "D-1.png preserves 'Sub-issues progress' counts across collapsed ('#32', '#31') and expanded ('#33', '#64') hierarchy rows, though item numbers ('#33', '#64', '#145') are bare single-project IDs in one desktop view."],
+      "M9": [2, "D-1.png lists epics with 'Sub-issues progress' bars ('8 / 8 100%', '2 / 7 28%', '6 / 20 30%') and 'Trending' badges, but relies on done-only percentages and manual 'Trending' dropdown cells with no running or blocked split."],
+      "M10": ["n/a", "D-1.png displays an epic-feature-task hierarchy and 'at risk' badge without depicting dependency links, blockers, or critical-path ranking."],
+      "M11": ["n/a", "D-1.png shows sub-issue totals and a redacted 'Assignees' column without depicting live worker slot capacity, queues, or resource allocation."],
+      "Z6": [3, "D-1.png enables in-place hierarchy expansion from 'Mobile team 3' down to leaf Tasks ('#145' through '#186') with preserved parent progress bars, but shows no dependency graph, gate detail pane, or 'Needs you' interrupts."],
+      "N4": [4, "Nearly every cell in D-1.png conveys hierarchy, progress, or target dates, with minor clutter from ten empty 'Trending' cells still rendering dropdown chevrons."],
+      "N5": [4, "D-1.png is a disciplined dark engineering table with crisp tree indentation, segmented progress bars, and restrained status accents."],
+      "slop_flags": []
+    },
+    "X": {
+      "C7": [3, "X-1.png contains build and test steps inside platform boxes with counts ('x64-musl-baseline 5/5', 'x64-baseline 6/6') for single build '#42036', while X-2.png aggregates host-queue totals with no initiative or pipeline grouping."],
+      "C8": [4, "Under the 'State is Failed' filter in X-1.png, 'aarch64 0/4' folds to a compact pill and passed upstream steps fade to muted green outlines so the nine red failing leaf steps scan immediately."],
+      "C9": [3, "X-1.png preserves step counts on folded ('0/4') and expanded ('6/6') group boxes, but switching to X-2.png ('Queues > hosted') presents aggregate queue counters with no shared identifiers linking back to pipelines."],
+      "M9": ["n/a", "X-1.png depicts a pure CI build step graph and X-2.png depicts host-queue metrics with no initiative or portfolio rollup."],
+      "M10": [2, "X-1.png shows build-to-test prerequisite edges into failed CI steps and X-2.png counts 'Waiting on dependency 885', but neither ranks blockers by downstream hold impact nor exposes an unblock action."],
+      "M11": [4, "X-2.png reconciles '953 Connected' agents ('In use 949', 'Idle 4') with '949 On agents' and splits waiting jobs into '17 Scheduled (needs agent)', 'Waiting on user input 3900', and 'Waiting on dependency 885', while omitting per-initiative allocation and concurrency-capped counts."],
+      "Z6": [3, "X-1.png provides canvas zoom ('62%') with folded-vs-expanded step groups and X-2.png offers search links per queue bucket, but the build canvas and queue dashboard remain separate with no reachable human-input cards."],
+      "N4": [4, "Metrics, wait percentiles ('p50 2s', 'p95 12s', 'p99 33s'), and the 2-hour activity chart in X-1.png and X-2.png earn their space, aside from an unlabeled blue ring icon beside '953 Connected' in X-2.png."],
+      "N5": [4, "X-1.png and X-2.png look like purpose-built CI and queue operations views with disciplined density, crisp hierarchy, and zero generic AI chrome."],
+      "slop_flags": [
+        "Unlabeled blue ring graphic beside '953 Connected' in X-2.png duplicates the 'In use 949 / Idle 4' breakdown directly below it"
+      ]
+    },
+    "P": {
+      "C7": [3, "P-1.png arranges nine task nodes inside a single workflow run ('example_hitl_operator') with operator type labels ('HITLOperator', 'ApprovalOperator', '@task'), without multi-run or initiative containment."],
+      "C8": [3, "P-1.png distinguishes four green 'success' nodes, one purple 'deferred' gate, and four grey downstream nodes, though all nine nodes occupy full card height alongside a large duplicate minimap."],
+      "C9": ["n/a", "P-1.png shows a single desktop DAG-run split screen with flat task nodes and no alternate views, narrow widths, or collapsible hierarchy headers."],
+      "M9": ["n/a", "P-1.png depicts a single workflow DAG run and task approval pane with no initiative or portfolio rollup."],
+      "M10": [3, "P-1.png connects the purple 'deferred' gate ('valid_input_and_options') to downstream 'choose_a_branch_to_run' and 'task_1' through 'task_3' right beside the 'Approve' and 'Reject' buttons, but covers only one small run with uncounted cross-item impact."],
+      "M11": ["n/a", "P-1.png shows one 'Deferred' task instance without depicting worker slot supply, caps, queues, or resource allocation."],
+      "Z6": [4, "P-1.png pairs the live dependency graph directly beside the 'Required Action (1)' approval pane with 'Dag / Dag Run / Task' breadcrumbs and zoom controls, lacking only higher portfolio rollup and mobile views."],
+      "N4": [3, "P-1.png includes a large bottom-right minimap duplicating all nine already-visible nodes and repeats 'Deferred' and '2025-09-17 19:56:25' across the node, header badge, and metadata row."],
+      "N5": [3, "P-1.png is a clean, utilitarian workflow-orchestrator split view with functional tabs and clear node borders."],
+      "slop_flags": [
+        "Bottom-right minimap in P-1.png duplicates a nine-node graph that already fits completely inside the left canvas"
+      ]
+    },
+    "N": {
+      "C7": [4, "N-1.png indents sub-initiatives cleanly under 'Core product' and 'APAC Expansion' with project ratios ('51 / 205') and full titles, though ticket/PR rows are absent and N-2.png omits parent initiative labels."],
+      "C8": [4, "N-1.png distinguishes 'Off track' ('Vehicle intelligence') and 'At risk' ('Autonomous systems') rows with color and '-' stalled activity dashes across nine calm hierarchical rows, though 'On track' branches remain expanded."],
+      "C9": [3, "N-1.png maintains clean tree connectors and 'Projects' ratios across three hierarchy levels, while N-2.png drops parent context, column headers, and qualified project identifiers."],
+      "M9": [4, "N-1.png places active initiatives in a scannable landing hierarchy with 'Health' ('On track', 'At risk', 'Off track'), 'Projects' ratios, three-color active-project counts, and 'Activity' momentum/stall indicators, lacking only explicit blocked/waiting and live attention counts."],
+      "M10": [2, "N-2.png draws dashed dependency curves from 'Blocking project' to 'Blocked project #1' and 'Blocked project #2', but N-1.png hides blockers on landing and N-2.png omits hold counts, ranking, and clearing actions."],
+      "M11": ["n/a", "N-1.png and N-2.png display initiative project ratios and timeline bars without depicting live worker slot capacity, queues, or resource allocation."],
+      "Z6": [2, "N-1.png and N-2.png show separate portfolio-tree and project-timeline views with no visible drill-down path to tickets/gates, no 'Needs you' interrupts, and a bottom fade-out clipping 'APAC Expansion' in N-1.png."],
+      "N4": [3, "N-1.png dims 'APAC Expansion' rows under a decorative bottom fade gradient, and N-2.png repeats 'Blocking project' and 'Blocked project #1/#2' above timeline bars on the very same rows alongside four unlabeled icon columns."],
+      "N5": [4, "N-1.png and N-2.png exhibit restrained dark-mode typography, subtle tree geometry, and zero generic card-grid or KPI-tile clutter."],
+      "slop_flags": [
+        "Bottom vignette gradient in N-1.png dims 'APAC Expansion', 'Japan Launch', and 'Localization efforts' into near-illegibility",
+        "Timeline bars in N-2.png repeat the exact project names already listed on the left of the same rows"
+      ]
+    },
+    "C": {
+      "C7": [3, "C-1.png groups 'Issues in progress 13' only by state ('Needs you 3', 'Running 6') while embedding inline PR links ('#41', '#44', '#203'), burying 'Epic widgets#100' and track containment in the secondary 'Queue & Graph' view (C-3.png through C-5.png)."],
+      "C8": [3, "C-1.png separates 'Needs you 3' above 'Running 6', but duplicates the top 'Needs you' prompt text without folding and C-4.png and C-5.png keep 'done' and 'closed' items ('widgets#106', 'widgets#109') expanded at full height beside active work."],
+      "C9": [3, "C-1.png and C-6.png keep repo-qualified issue IDs ('widgets#103', 'ledger#40') and C-4.png preserves epic counts when expanded, but 'PRs in progress 10' in C-1.png reverts to a flat list with bare '#103' and '#40' across repos and C-4.png marks blocked 'widgets#103' as 'running'."],
+      "M9": [2, "C-1.png omits portfolio-level initiative rows on landing (showing only single-issue PR steps on 'ledger#40'), while 'Flow runs 2' buried on C-3.png and C-4.png lacks derived health signaling and counts blocked 'widgets#103' inside '4 running'."],
+      "M10": [3, "C-5.png traces a two-hop blue chain ('widgets#103' to 'widgets#105' to 'widgets#108') beside five listed 'Unlocks' including 'ledger#58', but C-1.png omits downstream hold counts on the 'Blocked' card and C-3.png leaves 'Blocked 11' unranked."],
+      "M11": [3, "C-1.png labels all 13 occupied slots as '13 running · flow 14 · cap 14' despite 'Needs you 3' and 'widgets#103' showing an 'idle' worker in C-5.png, and C-3.png reconciles only 6 partial run slots ('4 slots' plus '2 slots') out of 13 occupied."],
+      "Z6": [3, "C-1.png embeds a 3-PR stack on 'ledger#40', C-4.png expands epic issues inline, and C-5.png fits the traced graph beside the drawer, but C-1.png clips two of four 'Needs you' cards, C-3.png opens with graph nodes off-screen, and C-6.png pushes active work below the phone fold."],
+      "N4": [3, "C-3.png repeats an identical 'ready' pill on every row of 'Ready 13', C-4.png repeats 'A ticket is running' beside every 'running' badge, and C-5.png repeats '#103' immediately beside 'widgets#103'."],
+      "N5": [4, "C-1.png through C-6.png pair a high-contrast dispatch bar, tabular repo-qualified IDs, geometric state glyphs, and inline PR-stack timelines into a purpose-built operational console."],
+      "slop_flags": [
+        "Every row under 'Ready 13' in C-3.png repeats an identical 'ready' badge",
+        "Expanded running rows in C-4.png repeat boilerplate 'A ticket is running' subtitles beside each 'running' badge",
+        "Detail drawer header in C-5.png repeats '#103' immediately beside 'widgets#103'"
+      ]
+    },
+    "M": {
+      "C7": [3, "M-1.png groups sixteen session rows under five bot headers ('Release Captain 4', 'Oncall Triage 3', 'Docs Keeper 3', 'PR Reviewer 4', 'Dependency Bumper 2') with no repository or initiative labels."],
+      "C8": [3, "M-1.png marks human prompts in right-aligned orange text ('Approve the release branch') and active rows with spinners, but keeps all eight completed or idle rows expanded at full height across all five bot groups."],
+      "C9": ["n/a", "M-1.png depicts a single desktop list with non-collapsible bot headers, no item or repo identifiers, and no hierarchy levels."],
+      "M9": ["n/a", "M-1.png lists individual bot sessions grouped by bot persona with no initiative or portfolio rollup."],
+      "M10": ["n/a", "M-1.png shows standalone bot prompts ('Pick which alert to fix first') without depicting cross-item dependencies, blockers, or critical-path ranking."],
+      "M11": ["n/a", "M-1.png shows 'Personal 5' bots and five 'Working' session labels without depicting slot caps, queues, or resource allocation."],
+      "Z6": ["n/a", "M-1.png is a single flat bot-grouped session list with no multi-level zoom, detail pane, or dependency graph."],
+      "N4": [3, "M-1.png's left 'Bots' sidebar with large cartoon robot icons duplicates the exact same five bot names already rendered as section headers in the adjacent 'All bots' list."],
+      "N5": [3, "M-1.png uses a clean, sparse light list free of fake KPI widgets, though whimsical robot avatars give it a consumer chat-inbox feel rather than operational craft."],
+      "slop_flags": [
+        "Left 'Bots' sidebar with oversized cartoon robot avatars in M-1.png duplicates the exact five bot group headers visible in the adjacent 'All bots' pane"
+      ]
+    }
+  }
+}

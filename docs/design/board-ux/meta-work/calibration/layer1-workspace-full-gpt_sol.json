@@ -1,0 +1,227 @@
+{
+  "Z4": {
+    "items": [
+      {
+        "label": "widgets#103",
+        "kind": "blocker",
+        "required_action": "Decide how the v2 migration treats tenants with null cursors"
+      },
+      {
+        "label": "atlas#9",
+        "kind": "choice/gate",
+        "required_action": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects"
+      },
+      {
+        "label": "ledger#40 / PR #44",
+        "kind": "merge gate",
+        "required_action": "Reply \"merge\" to merge #44, or choose \"hold\""
+      },
+      {
+        "label": "ledger#45",
+        "kind": "launch offer",
+        "required_action": "Choose \"launch\" or \"skip\" for ledger#45 (priority: high)"
+      }
+    ],
+    "desktop_landing_cards_visible": 4,
+    "phone_landing_cards_visible": 3,
+    "evidence_images": [
+      "S-1.png",
+      "S-4.png",
+      "S-5-1.png"
+    ],
+    "steps_needed": "0 steps; the third phone card and fourth desktop card are partially visible. S-5-1 shows all cards after 2+ pane scrolls."
+  },
+  "C6": {
+    "tickets_visible_on_landing": 5,
+    "initiatives": {
+      "Sync engine v2 / widgets#100 / run-1": [
+        "widgets#100 (idle epic watcher)",
+        "widgets#103"
+      ],
+      "sync track (run membership not fully established)": [
+        "widgets#101",
+        "widgets#102",
+        "widgets#104",
+        "widgets#105",
+        "widgets#107",
+        "widgets#108",
+        "widgets#110 (nested Conflict resolution sub-epic)",
+        "widgets#111",
+        "widgets#151"
+      ],
+      "Lane billing / run-2": [
+        "ledger#51",
+        "ledger#52",
+        "ledger#53",
+        "ledger#54"
+      ],
+      "offline track": [
+        "gizmo#20",
+        "gizmo#21",
+        "gizmo#22",
+        "gizmo#23",
+        "gizmo#24",
+        "gizmo#30",
+        "gizmo#31"
+      ]
+    },
+    "standalone_tickets": [],
+    "unassigned_tickets": [
+      "atlas#9",
+      "ledger#40",
+      "atlas#7",
+      "widgets#140",
+      "ledger#45",
+      "widgets#141",
+      "atlas#11",
+      "widgets#142",
+      "widgets#152",
+      "ledger#58"
+    ],
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png",
+      "S-3.png",
+      "S-5-2.png",
+      "S-5-3.png"
+    ],
+    "steps_needed": "Landing: 0 steps. Queue: 1 nav switch. Graph trace: 1 nav switch + 2 scrolls + 1 click. Full landing list: 2+ pane scrolls. Track grouping is visible, but exact flow membership and standalone status are not established for every ticket."
+  },
+  "M5": {
+    "initiatives": [
+      {
+        "name": "Sync engine v2 / run-1",
+        "progress": "2 of 12 done",
+        "state_counts": {
+          "running": 4,
+          "ready": 0,
+          "waiting": 6
+        },
+        "health": "blocked_on_operator",
+        "contradictions": "Rollup says 4 running; widgets#103 is in flow with a running ticket but its worker is idle and needs you. The screenshots do not establish whether the rollup counts that worker."
+      },
+      {
+        "name": "Lane billing / run-2",
+        "progress": "1 of 6 done",
+        "state_counts": {
+          "running": 2,
+          "ready": 0,
+          "waiting": 3
+        },
+        "health": "UNANSWERABLE",
+        "contradictions": ""
+      },
+      {
+        "name": "offline track",
+        "progress": "UNANSWERABLE",
+        "state_counts": "UNANSWERABLE",
+        "health": "UNANSWERABLE",
+        "contradictions": ""
+      },
+      {
+        "name": "Conflict resolution / widgets#110",
+        "progress": "UNANSWERABLE",
+        "state_counts": "UNANSWERABLE",
+        "health": "UNANSWERABLE",
+        "contradictions": ""
+      }
+    ],
+    "evidence_images": [
+      "S-2.png",
+      "S-3.png",
+      "S-5-2.png"
+    ],
+    "steps_needed": "1 nav switch for rollups; 1 nav switch + 2 scrolls + 1 click for worker detail; 2+ pane scrolls for full landing list."
+  },
+  "M6": {
+    "top_blocker": "widgets#103 - Migrate sync state to the v2 schema",
+    "direct_downstream_count": 5,
+    "direct_downstream_items": [
+      "ledger#58",
+      "widgets#104",
+      "widgets#105",
+      "widgets#107",
+      "widgets#151"
+    ],
+    "transitive_downstream_count": "UNANSWERABLE",
+    "transitive_downstream_items": [
+      "ledger#58",
+      "widgets#104",
+      "widgets#105",
+      "widgets#107",
+      "widgets#151",
+      "widgets#108 (via widgets#105)"
+    ],
+    "cross_repo_or_initiative_impact": [
+      "ledger#58 - Billing: sync invoices to the widgets tenant"
+    ],
+    "unblocking_action": "Decide how the v2 migration treats tenants with null cursors",
+    "evidence_images": [
+      "S-2.png",
+      "S-3.png"
+    ],
+    "steps_needed": "1 nav switch + 2 scrolls + 1 click. Six downstream issues are identifiable across the images, but the complete transitive chain and a global maximum are not established."
+  },
+  "M7": {
+    "slots_used": 13,
+    "slots_cap": 14,
+    "slots_free": 1,
+    "tickets_actively_running": "UNANSWERABLE",
+    "header_running_label": "13 running · flow 14 · cap 14",
+    "slots_by_initiative": {
+      "Sync engine v2 / run-1": 4,
+      "Lane billing / run-2": 2
+    },
+    "waiting_by_cause": {
+      "person": "UNANSWERABLE",
+      "dependency": "UNANSWERABLE",
+      "slot": "UNANSWERABLE"
+    },
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png",
+      "S-3.png",
+      "S-5-2.png",
+      "S-5-3.png"
+    ],
+    "steps_needed": "0 steps for header; 1 nav switch for free slots and run slot allocations; 2+ pane scrolls for all ticket statuses; 1 nav switch + 2 scrolls + 1 click shows widgets#103 worker idle. Running ticket labels do not establish active worker counts or a complete waiting-cause breakdown."
+  },
+  "M8": {
+    "stalled_initiatives": "UNANSWERABLE",
+    "distinction_note": "Offline-track tickets include gizmo#21 in review with a draft PR aged 6h 55m and gizmo#22 paused for 6h 2m with a truncated decision note. These suggest inactivity, but no last-progress history or complete reason proves the group stalled. widgets#103 explicitly waits on an active operator decision and atlas#9 explicitly requests a choice.",
+    "evidence_images": [
+      "S-3.png",
+      "S-5-2.png",
+      "S-5-3.png"
+    ],
+    "steps_needed": "2+ pane scrolls for aged tickets and PRs; 1 nav switch + 2 scrolls + 1 click for graph and explicit operator blocker."
+  },
+  "Z5": {
+    "run_progress": "2 of 12 done · 4 running · 0 ready · 6 waiting; run-1 · 4 slots",
+    "open_tickets": [
+      "widgets#100 - Sync engine v2 (idle epic watcher)",
+      "widgets#103 - Migrate sync state to the v2 schema (parent widgets#100)",
+      "widgets#101 - Add a sync cursor to the change log (sync lane; exact run membership UNANSWERABLE)",
+      "widgets#102 - Batch outbound sync writes (sync lane; exact run membership UNANSWERABLE)",
+      "widgets#110 - Conflict resolution (nested sub-epic visible; complete child membership UNANSWERABLE)",
+      "widgets#111 - Detect concurrent edits (sync lane; exact run membership UNANSWERABLE)",
+      "widgets#104, widgets#105, widgets#107, widgets#108, widgets#151 - blocked sync work; exact open-ticket/run membership UNANSWERABLE"
+    ],
+    "active_prs": [
+      201,
+      202,
+      203,
+      211
+    ],
+    "active_blocker": "widgets#103: Decide how the v2 migration treats tenants with null cursors. PR #203 failing; latest note: retrying the migration test (2 of 2) failed again. Worker idle.",
+    "total_steps_required": "1 nav switch + 2 graph scrolls + 1 node click, plus 2+ landing pane scrolls to collect full ticket and PR lists. Exact combined navigation total is UNANSWERABLE from captions.",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png",
+      "S-3.png",
+      "S-5-2.png",
+      "S-5-3.png"
+    ],
+    "steps_needed": "1 nav switch + 2 scrolls + 1 click for traced detail; 2+ pane scrolls for full landing lists."
+  }
+}

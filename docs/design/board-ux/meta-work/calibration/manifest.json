@@ -1,0 +1,542 @@
+{
+  "dispatch-landing": {
+    "images": {
+      "S-1.png": {
+        "source": "dispatch-dispatch-1440-light.webp",
+        "dimensions": [
+          1440,
+          900
+        ],
+        "capture_method": "initial_viewport",
+        "view_switches": 0,
+        "scrolls": 0,
+        "clicks": 0,
+        "evidence_tags": [
+          "landing_desktop",
+          "header",
+          "cards_1_2",
+          "ticket_running_header"
+        ]
+      },
+      "S-2.png": {
+        "source": "dispatch-dispatch-390-light.webp",
+        "dimensions": [
+          390,
+          844
+        ],
+        "capture_method": "initial_viewport",
+        "view_switches": 0,
+        "scrolls": 0,
+        "clicks": 0,
+        "evidence_tags": [
+          "landing_phone",
+          "cards_1_2"
+        ]
+      }
+    },
+    "scripted_z5_path": {
+      "layout": "dispatch",
+      "source": "current/metrics.json",
+      "recorded_z1_trace": false,
+      "reachable": false,
+      "view_switches": null,
+      "scrolls": null,
+      "clicks": null,
+      "mentions_run": null,
+      "selection_preserved": null,
+      "capture_ids": null,
+      "unverified_fields": [
+        "recorded_z1_trace",
+        "view_switches",
+        "scrolls",
+        "clicks",
+        "mentions_run",
+        "selection_preserved",
+        "capture_ids"
+      ],
+      "passes_z5_path_gate": false
+    }
+  },
+  "workspace-landing": {
+    "images": {
+      "S-1.png": {
+        "source": "workspace-dispatch-1440-light.webp",
+        "dimensions": [
+          1440,
+          900
+        ],
+        "capture_method": "initial_viewport",
+        "view_switches": 0,
+        "scrolls": 0,
+        "clicks": 0,
+        "evidence_tags": [
+          "landing_desktop",
+          "header",
+          "cards_all_4"
+        ]
+      },
+      "S-2.png": {
+        "source": "workspace-dispatch-390-light.webp",
+        "dimensions": [
+          390,
+          844
+        ],
+        "capture_method": "initial_viewport",
+        "view_switches": 0,
+        "scrolls": 0,
+        "clicks": 0,
+        "evidence_tags": [
+          "landing_phone",
+          "cards_1_2"
+        ]
+      }
+    },
+    "scripted_z5_path": {
+      "layout": "workspace",
+      "source": "current/metrics.json",
+      "recorded_z1_trace": false,
+      "reachable": false,
+      "view_switches": null,
+      "scrolls": null,
+      "clicks": null,
+      "mentions_run": null,
+      "selection_preserved": null,
+      "capture_ids": null,
+      "unverified_fields": [
+        "recorded_z1_trace",
+        "view_switches",
+        "scrolls",
+        "clicks",
+        "mentions_run",
+        "selection_preserved",
+        "capture_ids"
+      ],
+      "passes_z5_path_gate": false
+    }
+  },
+  "dispatch-full": {
+    "images": {
+      "S-1.png": {
+        "source": "dispatch-dispatch-1440-light.webp",
+        "dimensions": [
+          1440,
+          900
+        ],
+        "capture_method": "initial_viewport",
+        "view_switches": 0,
+        "scrolls": 0,
+        "clicks": 0,
+        "evidence_tags": [
+          "landing_desktop",
+          "header",
+          "cards_1_2",
+          "ticket_running_header"
+        ]
+      },
+      "S-2.png": {
+        "source": "dispatch-queue-1440-light.webp",
+        "dimensions": [
+          1440,
+          900
+        ],
+        "capture_method": "scripted_click",
+        "view_switches": 1,
+        "scrolls": 0,
+        "clicks": 0,
+        "evidence_tags": [
+          "runs_rollup",
+          "queue_counts"
+        ]
+      },
+      "S-3.png": {
+        "source": "probe-ticket-drawer-widgets-103.webp",
+        "dimensions": [
+          1440,
+          900
+        ],
+        "capture_method": "scripted_click",
+        "view_switches": 0,
+        "scrolls": 0,
+        "clicks": 1,
+        "evidence_tags": [
+          "blocker_direct_unlocks",
+          "blocker_action"
+        ]
+      },
+      "S-4.png": {
+        "source": "probe-run-1-members.webp",
+        "dimensions": [
+          1440,
+          900
+        ],
+        "capture_method": "scripted_click",
+        "view_switches": 1,
+        "scrolls": 0,
+        "clicks": 1,
+        "evidence_tags": [
+          "runs_rollup",
+          "run_members"
+        ]
+      },
+      "S-5.png": {
+        "source": "probe-queue-runs-and-graph.webp",
+        "dimensions": [
+          1440,
+          900
+        ],
+        "capture_method": "scripted_scroll_and_click",
+        "view_switches": 1,
+        "scrolls": 2,
+        "clicks": 1,
+        "evidence_tags": [
+          "graph_transitive_chain",
+          "blocker_direct_unlocks",
+          "blocker_action",
+          "offline_lane",
+          "nested_sub_epic"
+        ]
+      },
+      "S-6.png": {
+        "source": "dispatch-dispatch-390-light.webp",
+        "dimensions": [
+          390,
+          844
+        ],
+        "capture_method": "initial_viewport",
+        "view_switches": 0,
+        "scrolls": 0,
+        "clicks": 0,
+        "evidence_tags": [
+          "landing_phone",
+          "cards_1_2"
+        ]
+      },
+      "S-7-1.png": {
+        "source": "dispatch-dispatch-390-light-full.webp",
+        "y_bounds": [
+          0,
+          1350
+        ],
+        "full_height": 5170,
+        "viewport": [
+          390,
+          844
+        ],
+        "capture_method": "fullpage_slice_lower_bound",
+        "view_switches": 0,
+        "scroll_lower_bound": 1,
+        "clicks": 0,
+        "evidence_tags": [
+          "cards_1_2",
+          "card_3_merge",
+          "card_4_launch"
+        ]
+      },
+      "S-7-2.png": {
+        "source": "dispatch-dispatch-390-light-full.webp",
+        "y_bounds": [
+          1230,
+          2580
+        ],
+        "full_height": 5170,
+        "viewport": [
+          390,
+          844
+        ],
+        "capture_method": "fullpage_slice_lower_bound",
+        "view_switches": 0,
+        "scroll_lower_bound": 2,
+        "clicks": 0,
+        "evidence_tags": [
+          "card_4_launch",
+          "full_ticket_list",
+          "active_tickets_running"
+        ]
+      },
+      "S-7-3.png": {
+        "source": "dispatch-dispatch-390-light-full.webp",
+        "y_bounds": [
+          2460,
+          3810
+        ],
+        "full_height": 5170,
+        "viewport": [
+          390,
+          844
+        ],
+        "capture_method": "fullpage_slice_lower_bound",
+        "view_switches": 0,
+        "scroll_lower_bound": 3,
+        "clicks": 0,
+        "evidence_tags": [
+          "full_ticket_list",
+          "aged_idle_paused_tickets",
+          "epic_watcher_100"
+        ]
+      },
+      "S-7-4.png": {
+        "source": "dispatch-dispatch-390-light-full.webp",
+        "y_bounds": [
+          3690,
+          5040
+        ],
+        "full_height": 5170,
+        "viewport": [
+          390,
+          844
+        ],
+        "capture_method": "fullpage_slice_lower_bound",
+        "view_switches": 0,
+        "scroll_lower_bound": 5,
+        "clicks": 0,
+        "evidence_tags": [
+          "aged_idle_paused_tickets",
+          "active_prs"
+        ]
+      },
+      "S-7-5.png": {
+        "source": "dispatch-dispatch-390-light-full.webp",
+        "y_bounds": [
+          4920,
+          5170
+        ],
+        "full_height": 5170,
+        "viewport": [
+          390,
+          844
+        ],
+        "capture_method": "fullpage_slice_lower_bound",
+        "view_switches": 0,
+        "scroll_lower_bound": 6,
+        "clicks": 0,
+        "evidence_tags": [
+          "active_prs"
+        ]
+      }
+    },
+    "scripted_z5_path": {
+      "layout": "dispatch",
+      "source": "current/metrics.json",
+      "recorded_z1_trace": false,
+      "reachable": true,
+      "view_switches": null,
+      "scrolls": null,
+      "clicks": null,
+      "observed_probe_lower_bounds": {
+        "view_switches": 1,
+        "scroll_containers": 2,
+        "clicks": 3,
+        "scrolled_main_px": 1273,
+        "scrolled_graph_px": 417
+      },
+      "mentions_run": false,
+      "selection_preserved": null,
+      "capture_ids": null,
+      "unverified_fields": [
+        "recorded_z1_trace",
+        "view_switches",
+        "scrolls",
+        "clicks",
+        "selection_preserved",
+        "capture_ids"
+      ],
+      "passes_z5_path_gate": false
+    }
+  },
+  "workspace-full": {
+    "images": {
+      "S-1.png": {
+        "source": "workspace-dispatch-1440-light.webp",
+        "dimensions": [
+          1440,
+          900
+        ],
+        "capture_method": "initial_viewport",
+        "view_switches": 0,
+        "scrolls": 0,
+        "clicks": 0,
+        "evidence_tags": [
+          "landing_desktop",
+          "header",
+          "cards_all_4"
+        ]
+      },
+      "S-2.png": {
+        "source": "workspace-queue-1440-light.webp",
+        "dimensions": [
+          1440,
+          900
+        ],
+        "capture_method": "scripted_click",
+        "view_switches": 1,
+        "scrolls": 0,
+        "clicks": 0,
+        "evidence_tags": [
+          "runs_rollup",
+          "queue_counts"
+        ]
+      },
+      "S-3.png": {
+        "source": "probe-workspace-runs-and-graph.webp",
+        "dimensions": [
+          1440,
+          900
+        ],
+        "capture_method": "scripted_scroll_and_click",
+        "view_switches": 1,
+        "scrolls": 2,
+        "clicks": 1,
+        "evidence_tags": [
+          "graph_transitive_chain",
+          "blocker_direct_unlocks",
+          "blocker_action",
+          "offline_lane",
+          "nested_sub_epic"
+        ]
+      },
+      "S-4.png": {
+        "source": "workspace-dispatch-390-light.webp",
+        "dimensions": [
+          390,
+          844
+        ],
+        "capture_method": "initial_viewport",
+        "view_switches": 0,
+        "scrolls": 0,
+        "clicks": 0,
+        "evidence_tags": [
+          "landing_phone",
+          "cards_1_2"
+        ]
+      },
+      "S-5-1.png": {
+        "source": "workspace-dispatch-390-light-full.webp",
+        "y_bounds": [
+          0,
+          1350
+        ],
+        "full_height": 3842,
+        "viewport": [
+          390,
+          844
+        ],
+        "capture_method": "fullpage_slice_lower_bound",
+        "view_switches": 0,
+        "scroll_lower_bound": 1,
+        "clicks": 0,
+        "evidence_tags": [
+          "cards_all_4",
+          "card_3_merge",
+          "card_4_launch"
+        ]
+      },
+      "S-5-2.png": {
+        "source": "workspace-dispatch-390-light-full.webp",
+        "y_bounds": [
+          1230,
+          2580
+        ],
+        "full_height": 3842,
+        "viewport": [
+          390,
+          844
+        ],
+        "capture_method": "fullpage_slice_lower_bound",
+        "view_switches": 0,
+        "scroll_lower_bound": 2,
+        "clicks": 0,
+        "evidence_tags": [
+          "full_ticket_list",
+          "active_tickets_running",
+          "aged_idle_paused_tickets",
+          "epic_watcher_100"
+        ]
+      },
+      "S-5-3.png": {
+        "source": "workspace-dispatch-390-light-full.webp",
+        "y_bounds": [
+          2460,
+          3810
+        ],
+        "full_height": 3842,
+        "viewport": [
+          390,
+          844
+        ],
+        "capture_method": "fullpage_slice_lower_bound",
+        "view_switches": 0,
+        "scroll_lower_bound": 3,
+        "clicks": 0,
+        "evidence_tags": [
+          "aged_idle_paused_tickets",
+          "active_prs"
+        ]
+      },
+      "S-5-4.png": {
+        "source": "workspace-dispatch-390-light-full.webp",
+        "y_bounds": [
+          3690,
+          3842
+        ],
+        "full_height": 3842,
+        "viewport": [
+          390,
+          844
+        ],
+        "capture_method": "fullpage_slice_lower_bound",
+        "view_switches": 0,
+        "scroll_lower_bound": 4,
+        "clicks": 0,
+        "evidence_tags": [
+          "active_prs"
+        ]
+      }
+    },
+    "scripted_z5_path": {
+      "layout": "workspace",
+      "source": "current/metrics.json",
+      "recorded_z1_trace": false,
+      "reachable": true,
+      "view_switches": null,
+      "scrolls": null,
+      "clicks": null,
+      "observed_probe_lower_bounds": {
+        "view_switches": 1,
+        "scroll_containers": 2,
+        "clicks": 1,
+        "scrolled_main_px": 1285,
+        "scrolled_graph_px": 417
+      },
+      "mentions_run": null,
+      "selection_preserved": null,
+      "capture_ids": null,
+      "unverified_fields": [
+        "recorded_z1_trace",
+        "view_switches",
+        "scrolls",
+        "clicks",
+        "mentions_run",
+        "selection_preserved",
+        "capture_ids"
+      ],
+      "passes_z5_path_gate": false
+    }
+  },
+  "_layer2": {
+    "subject_still_counts": {
+      "board_dispatch": 6,
+      "board_workspace": 5,
+      "github_projects": 1,
+      "paradev": 1,
+      "devin": 1,
+      "buildkite": 2,
+      "linear": 2,
+      "plane": 1,
+      "github_copilot": 1,
+      "datadog": 2,
+      "jira_plans": 1,
+      "airflow": 1,
+      "dagster": 2
+    }
+  }
+}
