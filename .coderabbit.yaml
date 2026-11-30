@@ -11,6 +11,9 @@ reviews:
     enabled: true
     drafts: false
     auto_pause_after_reviewed_commits: 2
+    ignore_usernames:
+      - ottoops-release-bot[bot]
+      - ottoops-release-bot
   high_level_summary_in_walkthrough: true
   review_status: false
   in_progress_fortune: false
