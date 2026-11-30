@@ -8,7 +8,7 @@ use t3_codemode::config::Config;
 
 use t3_codemode::app::App;
 use t3_codemode::fake::{FakeUsage, disabled_provider, project, provider, thread, usage_limit_item};
-use t3_codemode::pools::{Inputs, PoolConfig, PoolMember, choose};
+use t3_codemode::pools::{Inputs, PoolConfig, PoolMember, Reserve, choose};
 use t3_codemode::store::{Limit, Store};
 use t3_codemode::usage::Usage;
 
@@ -614,7 +614,7 @@ fn headroom_choice(usage: &[(&str, f64)], credits: &BTreeMap<String, i64>) -> (S
             .map(|id| PoolMember {
                 instance_id: id.to_string(),
                 weight: 1,
-                reserve: 0.0,
+                reserve: None,
                 cost: 1.0,
                 model: None,
                 effort: None,
@@ -630,6 +630,7 @@ fn headroom_choice(usage: &[(&str, f64)], credits: &BTreeMap<String, i64>) -> (S
         name: "opus",
         pool: &pool,
         caps: &caps,
+        instances: &BTreeMap::new(),
         running: &BTreeMap::new(),
         limits: &BTreeMap::new(),
         usage: &usage,
@@ -812,7 +813,7 @@ fn cheapest_choice(
             .map(|(id, cost)| PoolMember {
                 instance_id: id.to_string(),
                 weight: 1,
-                reserve: 0.0,
+                reserve: None,
                 cost: *cost,
                 model: None,
                 effort: None,
@@ -831,6 +832,7 @@ fn cheapest_choice(
         name: "opus",
         pool: &pool,
         caps: &caps,
+        instances: &BTreeMap::new(),
         running: &BTreeMap::new(),
         limits: &limits,
         usage: &BTreeMap::new(),
@@ -1634,4 +1636,124 @@ async fn an_unreadable_claude_home_reports_no_usage_and_keeps_picking() {
 fn headroom_loads_now_that_usage_has_a_source() {
     let c = config("headroom", two(1, 1), false);
     assert_eq!(c.pools["opus"].strategy, "headroom");
+}
+
+fn reserve_of(m: &Value) -> (f64, bool) {
+    (m["reserve"].as_f64().unwrap(), m["reserveInherited"].as_bool().unwrap())
+}
+
+fn with_instances(members: Value, instances: Value) -> H {
+    let mut c = json!({"pools": {"opus": {"driver": "claudeAgent", "model": OPUS, "effort": "high",
+                                          "members": members}},
+                       "board": {"pool": "opus", "askPool": "opus"}});
+    c["instances"] = instances;
+    pooled_on(Config::from_value(c).unwrap())
+}
+
+#[test]
+fn config_load_checks_instance_reserves_and_keeps_numeric_member_reserves() {
+    let bad = |instances: Value| format!("{:#}", Config::from_value(json!({"instances": instances})).unwrap_err());
+    assert!(
+        bad(json!({"claude-a": {"reserve": 101}})).contains("instance claude-a: reserve must be between 0 and 100")
+    );
+    assert!(bad(json!({"claude-a": {"reserve": -1}})).contains("reserve must be between 0 and 100"));
+    assert!(bad(json!({"claude-a": {"reserve": f64::INFINITY}})).contains("instances.claude-a.reserve"));
+    assert!(bad(json!({" ": {"reserve": 5}})).contains("an instance needs an id"));
+    assert!(bad(json!({"claude-a": {"reserv": 5}})).contains("unknown field `reserv`"));
+    let c = Config::from_value(json!({
+        "instances": {"claude-a": {"reserve": 40}, "claude-b": {}},
+        "pools": {"opus": {"driver": "claudeAgent", "model": OPUS,
+                           "members": [{"instanceId": "claude-a", "reserve": 30}, {"instanceId": "claude-b"},
+                                       {"instanceId": "claude-c", "reserve": 0}]}}
+    }))
+    .unwrap();
+    let m = &c.pools["opus"].members;
+    assert_eq!((m[0].reserve, m[1].reserve, m[2].reserve), (Some(30.0), None, Some(0.0)));
+    assert_eq!(m[0].reserve_in(&c.instances), Reserve { percent: 30.0, inherited: false });
+    assert_eq!(m[1].reserve_in(&c.instances), Reserve { percent: 0.0, inherited: true });
+    assert_eq!(c.instances["claude-b"].reserve, 0.0);
+    assert!(Config::default().instances.is_empty());
+}
+
+#[tokio::test]
+async fn a_member_without_a_reserve_inherits_its_instances_default() {
+    let h = with_instances(
+        json!([{"instanceId": "claude-a", "weight": 5}, {"instanceId": "claude-b"}]),
+        json!({"claude-a": {"reserve": 30}}),
+    );
+    assert_eq!(launches(&h, 1, 3).await, ["claude-b"; 3]);
+    let u = usage(&h);
+    u.set("claude-a", 20.0, None);
+    let r = pick(&h).await;
+    assert_eq!(r["skipped"], json!([{"instanceId": "claude-a", "reason": "held at its 30% reserve with 20% left"}]));
+    u.set("claude-a", 50.0, None);
+    assert_eq!(pick(&h).await["instanceId"], "claude-a");
+    let pools = result(&h.exec("async () => wf.pools()").await);
+    let m = &pools[0]["members"];
+    assert_eq!(reserve_of(&m[0]), (30.0, true));
+    assert_eq!(reserve_of(&m[1]), (0.0, true));
+}
+
+#[tokio::test]
+async fn a_reserve_inherited_without_usage_makes_a_last_resort() {
+    let h = with_instances(
+        json!([{"instanceId": "claude-a", "weight": 5}, {"instanceId": "claude-b"}]),
+        json!({"claude-a": {"reserve": 30}}),
+    );
+    limit(&h, "claude-b", "2026-11-17T21:00:00Z");
+    let r = pick(&h).await;
+    assert_eq!(r["instanceId"], "claude-a");
+    assert!(r["reason"].as_str().unwrap().contains("last resort: claude-a holds a 30% reserve"), "{r}");
+}
+
+#[tokio::test]
+async fn an_explicit_member_reserve_overrides_the_instance_default() {
+    let h = with_instances(
+        json!([{"instanceId": "claude-a", "reserve": 0}, {"instanceId": "claude-b", "reserve": 10}]),
+        json!({"claude-a": {"reserve": 30}, "claude-b": {"reserve": 50}}),
+    );
+    let u = usage(&h);
+    u.set("claude-a", 20.0, None);
+    u.set("claude-b", 20.0, None);
+    let picks = launches(&h, 1, 4).await;
+    assert_eq!((tally(&picks, "claude-a"), tally(&picks, "claude-b")), (2, 2), "{picks:?}");
+    u.set("claude-b", 5.0, None);
+    let r = pick(&h).await;
+    assert_eq!(r["skipped"], json!([{"instanceId": "claude-b", "reason": "held at its 10% reserve with 5% left"}]));
+    let pools = result(&h.exec("async () => wf.pools()").await);
+    let m = &pools[0]["members"];
+    assert_eq!(reserve_of(&m[0]), (0.0, false));
+    assert_eq!(reserve_of(&m[1]), (10.0, false));
+}
+
+#[tokio::test]
+async fn a_sole_member_with_an_inherited_reserve_drops_the_suggestion() {
+    let h = with_instances(
+        json!([{"instanceId": "claude-b"}, {"instanceId": "claude-off"}]),
+        json!({"claude-b": {"reserve": 20}}),
+    );
+    assert_eq!(
+        warnings(&h).await,
+        [format!("only claude-b can run {OPUS}, so the pool launches nothing while claude-b is out.")]
+    );
+    let h = with_instances(
+        json!([{"instanceId": "claude-b", "reserve": 0}, {"instanceId": "claude-off"}]),
+        json!({"claude-b": {"reserve": 20}}),
+    );
+    assert!(warnings(&h).await[0].ends_with("Set a reserve on claude-b to keep room for the work only it can run."));
+}
+
+#[tokio::test]
+async fn usage_stats_holds_a_member_at_its_inherited_reserve() {
+    let h = with_instances(
+        json!([{"instanceId": "claude-a"}, {"instanceId": "claude-b"}]),
+        json!({"claude-a": {"reserve": 30}}),
+    );
+    let u = usage(&h);
+    u.set("claude-a", 20.0, None);
+    let v = result(&h.exec("async () => wf.usageStats()").await);
+    let m = &v["members"];
+    assert_eq!(m[0]["status"], "reserve");
+    assert_eq!(reserve_of(&m[0]), (30.0, true));
+    assert_eq!(m[1]["status"], "ready");
 }

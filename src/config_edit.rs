@@ -245,6 +245,7 @@ pub fn effective(config: &Config) -> Value {
         for (i, member) in pool.members.iter().enumerate() {
             shown["members"][i]["model"] = json!(member.model);
             shown["members"][i]["effort"] = json!(member.effort);
+            shown["members"][i]["reserve"] = json!(member.reserve);
         }
     }
     out

@@ -316,7 +316,7 @@ it is [mixed](#mixed-pools).
 | `moveOnLimit` | `ask` | What happens when a thread the pool launched stops on a usage limit: `ask` puts a move card on the board, `auto` moves the thread to a ready member without one, and `never` leaves the thread where it is. See [Moving a limited thread](#moving-a-limited-thread). |
 | `members[].instanceId` | required | A T3 provider instance |
 | `members[].weight` | `1` | The member's share of `weighted` launches. With weights 3 and 1, three of every four launches go to the first member. |
-| `members[].reserve` | `0` | A share of the account's usage window, 0-100, held for work that names the instance directly |
+| `members[].reserve` | the instance's | A share of the account's usage window, 0-100, held for work that names the instance directly. Unset, the member takes its instance's default from [`instances`](#instance-reserves); any value, `0` included, overrides it for this pool. |
 | `members[].cost` | `1` | What a launch on the member costs, a number of 0 or more. Only its order against the other members counts, and only `cheapest` reads it. |
 | `members[].model`, `members[].effort` | required, unset | Only in a mixed pool: the model and effort for launches on this member |
 
@@ -361,6 +361,41 @@ T3 answers at start, the service also logs a bad pool then.
 The pick's reason starts with the driver, model and effort it chose, such as
 `claudeAgent claude-opus-5-5, effort high; weighted: weight 1 of 4`, and
 `wf.pick` returns them as `driver`, `model` and `effort`.
+
+#### Instance reserves
+
+`instances` sets a default reserve per T3 provider instance, so an account
+that needs headroom keeps it in every pool it is in without repeating the
+reserve on each member:
+
+```json
+{
+  "instances": { "claude-prime": { "reserve": 40 } },
+  "pools": {
+    "opus": {
+      "driver": "claudeAgent",
+      "model": "claude-opus-5-5",
+      "members": [
+        { "instanceId": "claude-prime" },
+        { "instanceId": "claude-b" }
+      ]
+    }
+  }
+}
+```
+
+| Key | Default | Does |
+|---|---|---|
+| `instances.<instanceId>.reserve` | `0` | The reserve, 0-100, of every pool member on that instance that sets no `reserve` of its own |
+
+A member's effective reserve is its own `reserve` when it sets one, `0`
+included, else its instance's default, else `0`. Picks, `warnings` and
+`wf.pools()` all use the effective reserve, and `wf.pools()` reports it with
+`reserveInherited`, `true` when the member sets none. At load, an instance
+reserve must be from 0 to 100. Set and clear one with
+`t3cm config set instances.claude-prime.reserve 40` and
+`t3cm config unset instances.claude-prime.reserve`; `t3cm config unset
+pools.opus.members.0.reserve` returns a member to its instance's default.
 
 #### Sole members
 

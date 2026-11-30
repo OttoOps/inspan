@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use t3_codemode::config::Config;
 use t3_codemode::config_edit::{Document, Edit, Rejected, Stale, effective, lookup};
 use t3_codemode::fake::{FakeTailscale, provider};
+use t3_codemode::pools::Reserve;
 use t3_codemode::tailscale::{ExposeOptions, expose_tailscale, unexpose_board};
 use t3_codemode::{field, server};
 
@@ -129,6 +130,8 @@ pub(crate) fn every_kind_of_key() -> Vec<(&'static str, Value)> {
         ("pools.\"gpt-6.1\".members.1.cost", json!(2.0)),
         ("pools.tier", json!({"mixed": true, "members": [{"instanceId": "claude-a", "model": "claude-opus-5-5"}]})),
         ("pools.tier.members.0.effort", json!("high")),
+        ("instances.\"codex-a\"", json!({"reserve": 40.0})),
+        ("instances.\"codex-a\".reserve", json!(35.5)),
         ("board.instanceId", json!("claude-a")),
         ("board.pool", json!("gpt-6.1")),
         ("board.ticketModel", json!("claude-sonnet-5-5")),
@@ -246,6 +249,8 @@ fn optional_keys_read_as_their_defaults() {
     assert_eq!(c.get("pools.p.moveOnLimit"), json!("ask"));
     assert_eq!(c.get("pools.p.members.0.weight"), json!(1));
     assert_eq!(c.get("pools.p.members.0.model"), Value::Null);
+    assert_eq!(c.get("pools.p.members.0.reserve"), Value::Null);
+    assert_eq!(c.get("instances"), json!({}));
     let fc = Cfg::with(r#"{"flow": {"repos": ["acme/widgets"], "maxTickets": 2}}"#);
     assert_eq!(fc.get("flow.serializeFileConflicts"), json!(false));
     assert_eq!(fc.get("flow.includeRepos"), json!([]));
@@ -313,6 +318,13 @@ fn an_invalid_edit_names_its_field() {
         (set("pools.\"gpt-6.1\".members.1.instanceId", json!("a")), "pools.\"gpt-6.1\".members.1.instanceId"),
         (set("pools.\"gpt-6.1\".members.1.model", json!("n")), "pools.\"gpt-6.1\".members.1.model"),
         (set("pools.\"gpt-6.1\".members.7", json!({})), "pools.\"gpt-6.1\".members.7"),
+        (set("pools.\"gpt-6.1\".members.1.reserve", json!(-1)), "pools.\"gpt-6.1\".members.1.reserve"),
+        (set("pools.\"gpt-6.1\".members.1.reserve", json!("x")), "pools.\"gpt-6.1\".members.1.reserve"),
+        (set("instances.a.reserve", json!(101)), "instances.a.reserve"),
+        (set("instances.a.reserve", json!(-0.5)), "instances.a.reserve"),
+        (set("instances.a.reserve", json!("x")), "instances.a.reserve"),
+        (set("instances.a.typo", json!(1)), "instances.a.typo"),
+        (set("instances", json!([])), "instances"),
         (set("upstreams.0.name", json!("wf")), "upstreams.0.name"),
         (set("upstreams.0.allow", json!(["*", ""])), "upstreams.0.allow.1"),
         (set("upstreams.0.stdio.env", json!({"API.TOKEN": "literal"})), "upstreams.0.stdio.env.\"API.TOKEN\""),
@@ -606,6 +618,36 @@ fn a_save_keeps_a_symlink_and_the_files_mode() {
 
     std::fs::remove_file(&target).unwrap();
     assert!(Document::read(&c.file).unwrap_err().to_string().contains("symlink"));
+}
+
+#[test]
+fn instance_reserves_set_and_clear_and_a_member_override_clears_to_inherit() {
+    let c = Cfg::with(
+        r#"{"pools": {"p": {"driver": "codex", "model": "m", "members": [{"instanceId": "a", "reserve": 10}]}}}"#,
+    );
+    let reserve = || {
+        let cfg = Config::load(&c.file).unwrap();
+        cfg.pools["p"].members[0].reserve_in(&cfg.instances)
+    };
+    apply(&c.file, set("instances.a.reserve", json!(40)));
+    assert_eq!(c.get("instances.a.reserve"), json!(40.0));
+    assert_eq!(reserve(), Reserve { percent: 10.0, inherited: false });
+    apply(&c.file, unset("pools.p.members.0.reserve"));
+    assert_eq!(c.get("pools.p.members.0.reserve"), Value::Null);
+    assert_eq!(reserve(), Reserve { percent: 40.0, inherited: true });
+    apply(&c.file, unset("pools.p.members.0.reserve"));
+    apply(&c.file, set("pools.p.members.0.reserve", json!(0)));
+    assert_eq!(reserve(), Reserve { percent: 0.0, inherited: false });
+    apply(&c.file, unset("pools.p.members.0.reserve"));
+    apply(&c.file, unset("instances.a.reserve"));
+    assert_eq!(c.get("instances.a.reserve"), json!(0.0));
+    assert_eq!(reserve(), Reserve { percent: 0.0, inherited: true });
+    apply(&c.file, unset("instances.a"));
+    assert_eq!(c.get("instances"), json!({}));
+    c.ok(&["set", "instances.a.reserve", "25"]);
+    assert_eq!(reserve(), Reserve { percent: 25.0, inherited: true });
+    c.ok(&["unset", "instances.a.reserve"]);
+    assert_eq!(reserve(), Reserve { percent: 0.0, inherited: true });
 }
 
 #[test]

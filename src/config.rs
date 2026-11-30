@@ -337,6 +337,8 @@ pub struct Config {
     pub upstreams: Vec<UpstreamConfig>,
     #[serde(default)]
     pub pools: BTreeMap<String, PoolConfig>,
+    #[serde(default)]
+    pub instances: Instances,
     pub limit_hold_minutes: u64,
     pub update_check: bool,
     #[serde(default)]
@@ -348,6 +350,32 @@ pub struct Config {
 }
 
 pub type Forges = BTreeMap<String, ForgeConfig>;
+
+pub type Instances = BTreeMap<String, InstanceConfig>;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InstanceConfig {
+    #[serde(default)]
+    pub reserve: f64,
+}
+
+fn validate_instances(instances: &Instances) -> Result<()> {
+    for (id, instance) in instances {
+        let at = field::display(&["instances", id]);
+        if id.trim().is_empty() {
+            return Err(invalid(at, "an instance needs an id"));
+        }
+        let r = instance.reserve;
+        if !r.is_finite() || !(0.0..=100.0).contains(&r) {
+            return Err(invalid(
+                field::display(&["instances", id, "reserve"]),
+                format!("instance {id}: reserve must be between 0 and 100, got {r}"),
+            ));
+        }
+    }
+    Ok(())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -777,6 +805,7 @@ impl Config {
                 format!("limitHoldMinutes must be between 1 and {MAX_LIMIT_HOLD_MINUTES} (a week)"),
             ));
         }
+        validate_instances(&self.instances)?;
         for (name, pool) in &self.pools {
             let at = field::display(&["pools", name]);
             if name.trim().is_empty() {
