@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0](https://github.com/OttoOps/t3-codemode/compare/v0.18.0...v0.19.0) - 2026-11-30
+
+### Added
+
+- steer multi-call T3 work into execute
+
+### Other
+
+- record F levers stacked on variant W
+- record routing variant E
+- record routing variant D
+- record routing variants S and F4
+- record routing variants W and F3
+- record routing variants L2 and F2
+- record routing variants L and F1
+- record routing variant C
+- record routing variants A and B
+- compare routing misroutes per run
+- qualify the audit's rollup rows
+- correct the audit's gap classes
+- score the board on the cohort matrix
+- audit the board under multi-initiative load
+- add the multi-initiative board fixture
+- record the T3 routing eval baseline
+- add T3 routing eval suite
+- map meta-work cohorts and judging anchors
+- capture meta-work reference UIs
+
 ## [0.18.0](https://github.com/OttoOps/t3-codemode/compare/v0.17.0...v0.18.0) - 2026-11-29
 
 ### Added
