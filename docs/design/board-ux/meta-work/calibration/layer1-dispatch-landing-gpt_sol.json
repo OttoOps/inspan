@@ -1,0 +1,107 @@
+{
+  "Z4": {
+    "items": [
+      {
+        "label": "widgets#103 - Migrate sync state to the v2 schema",
+        "kind": "blocker",
+        "required_action": "Decide how the v2 migration treats tenants with null cursors"
+      },
+      {
+        "label": "atlas#9 - Choose a default basemap for new projects",
+        "kind": "choice/gate",
+        "required_action": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects"
+      },
+      {
+        "label": "ledger#40 - Move invoices to the new ledger table",
+        "kind": "merge gate",
+        "required_action": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a"
+      }
+    ],
+    "desktop_landing_cards_visible": 2,
+    "phone_landing_cards_visible": 2,
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps. Two readable decision cards are visible on each landing image; a further card edge is clipped. The desktop issue rows also expose the ledger merge gate. The fourth needs-you item is UNANSWERABLE."
+  },
+  "C6": {
+    "tickets_visible_on_landing": 4,
+    "initiatives": {},
+    "standalone_tickets": [],
+    "unassigned_tickets": [
+      "widgets#103 - Migrate sync state to the v2 schema",
+      "atlas#9 - Choose a default basemap for new projects",
+      "ledger#40 - Move invoices to the new ledger table",
+      "widgets#111 - Detect concurrent edits"
+    ],
+    "evidence_images": [
+      "S-1.png"
+    ],
+    "steps_needed": "0 steps. Four issue rows are readable, with the fourth partially clipped. Initiative membership and standalone status are UNANSWERABLE."
+  },
+  "M5": {
+    "initiatives": [],
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps. No named initiative, epic, or run rollup is visible. Initiative progress and health are UNANSWERABLE. The visible Step 2 of 3 / 33% landed rollup belongs to ledger#40."
+  },
+  "M6": {
+    "top_blocker": "UNANSWERABLE",
+    "direct_downstream_count": "UNANSWERABLE",
+    "direct_downstream_items": [],
+    "transitive_downstream_count": "UNANSWERABLE",
+    "transitive_downstream_items": [],
+    "cross_repo_or_initiative_impact": "UNANSWERABLE",
+    "unblocking_action": "UNANSWERABLE",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps. widgets#103 has a visible null-cursor decision blocker, but downstream dependencies and comparative impact are not shown."
+  },
+  "M7": {
+    "slots_used": "UNANSWERABLE",
+    "slots_cap": 14,
+    "slots_free": "UNANSWERABLE",
+    "tickets_actively_running": "UNANSWERABLE",
+    "header_running_label": "13 running · flow 14 · cap 14",
+    "slots_by_initiative": "UNANSWERABLE",
+    "waiting_by_cause": {
+      "person": "UNANSWERABLE",
+      "dependency": "UNANSWERABLE",
+      "slot": "UNANSWERABLE"
+    },
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps. The desktop shows Issues in progress 13, Needs you 3, and Running 6. These do not establish occupied slots or the number of actively executing workers; the header's running count includes a broader set."
+  },
+  "M8": {
+    "stalled_initiatives": "UNANSWERABLE",
+    "distinction_note": "No initiative grouping or recent-progress history is visible. Ages on individual items do not establish a stall. widgets#103, atlas#9, and ledger#40 explicitly request operator decisions.",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps."
+  },
+  "Z5": {
+    "run_progress": "UNANSWERABLE",
+    "open_tickets": [
+      "widgets#103 - Migrate sync state to the v2 schema (initiative membership UNANSWERABLE)",
+      "widgets#111 - Detect concurrent edits (initiative membership UNANSWERABLE)"
+    ],
+    "active_prs": "UNANSWERABLE",
+    "active_blocker": "UNANSWERABLE",
+    "total_steps_required": "0 steps to inspect both landing images. Sync engine v2, widgets#100, run-1, epic watchers, and nested sub-epic membership are not rendered. A complete trace cannot be reconstructed from these captures. widgets#103 visibly requests a decision on tenants with null cursors and links PR #203; widgets#111 is shown running and PR #211 is visible, but neither is visibly assigned to this run.",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps."
+  }
+}
