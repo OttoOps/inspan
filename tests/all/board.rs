@@ -12379,3 +12379,51 @@ return out;
         "{r}"
     );
 }
+
+#[tokio::test]
+async fn state_reports_capacity_and_each_links_stall_fields() {
+    let h = H::new();
+    for t in ["mcp:t1", "mcp:t2", "mcp:t3", "mcp:w1"] {
+        h.fake.put(thread(t, "idle", &at(0)));
+    }
+    h.tick(0).await;
+    for (t, label, issue) in [
+        ("mcp:t1", "widgets#1", "acme/widgets#1"),
+        ("mcp:t2", "PROJ-12", "PROJ-12"),
+        ("mcp:t3", "widgets#41", "gitlab.acme.example/team/widgets#41"),
+    ] {
+        h.wf(t, "join", json!({"parent": BOARD, "label": label, "role": "ticket", "issue": issue})).await;
+    }
+    h.tick(5).await;
+    h.wf("mcp:w1", "join", json!({"parent": "mcp:t1", "label": "widgets#1 PR", "role": "worker"})).await;
+    h.fake.update("mcp:w1", json!({"status": "running"}));
+    h.tick(10).await;
+    h.wf("mcp:t2", "send", json!({"kind": "blocker", "body": "**ACTION NEEDED:** pick a schema"})).await;
+    h.tick(15).await;
+    h.wf("mcp:t3", "send", json!({"kind": "gate", "gate": "scope", "body": "**ACTION NEEDED:** settle the scope"}))
+        .await;
+
+    let st = snapshot(&h);
+    let cap = st["maxTicketsTotal"].as_u64().unwrap();
+    assert_eq!(
+        st["capacity"],
+        json!({"slotsUsed": 3, "slotsCap": cap, "slotsFree": cap - 3, "activeRunningWorkers": 1,
+               "waitingPersonOpenTickets": 2, "waitingPersonLaunchOffers": 0}),
+        "{st}"
+    );
+    assert_eq!(st["stallThresholdMins"], 120);
+    let node = |label: &str| st["tree"].as_array().unwrap().iter().find(|t| t["label"] == label).unwrap().clone();
+    let (t1, t2, t3) = (node("widgets#1"), node("PROJ-12"), node("widgets#41"));
+    assert_eq!([&t1["tracker"], &t2["tracker"], &t3["tracker"]], [&json!("github"), &json!("jira"), &json!("gitlab")]);
+    assert_eq!(t1["upAt"], at(0));
+    assert_eq!(t1["lastProgressAt"], at(5), "a worker's later activity counts: {t1}");
+    let w1 = &t1["workers"][0];
+    assert_eq!((w1["busySince"].clone(), w1["lastProgressAt"].clone()), (json!(at(10)), json!(at(5))), "{w1}");
+    assert_eq!(t2["lastProgressAt"], at(10), "{t2}");
+    assert_eq!((t3["gate"].clone(), t3["gateSince"].clone()), (json!("scope"), json!(at(15))), "{t3}");
+    for t in [&t1, &t2, &t3] {
+        assert_eq!((t["nudges"].clone(), t["escalated"].clone()), (json!(0), json!(false)), "{t}");
+        assert!(t.get("isEpicWatcher").is_none(), "{t}");
+    }
+    assert!(t1.get("gateSince").is_none() && t1.get("busySince").is_none(), "{t1}");
+}

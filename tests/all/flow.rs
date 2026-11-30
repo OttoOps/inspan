@@ -7944,7 +7944,10 @@ async fn a_lane_run_launches_a_diamond_in_dependency_order_with_no_further_click
 
     let f = flow(&h).await;
     let run = &f["runs"][0];
-    assert_eq!(run["progress"], json!({"total": 4, "running": 1, "ready": 0, "waiting": 0, "skipped": 0, "done": 3}));
+    assert_eq!(
+        run["progress"],
+        json!({"total": 4, "running": 1, "blocked": 0, "ready": 0, "waiting": 0, "skipped": 0, "done": 3})
+    );
     finish(&h, 4).await;
     let runs = result(&h.exec("async () => wf.flow.runs()").await);
     assert_eq!(runs[0]["state"], "done");
@@ -8352,7 +8355,12 @@ cur = {later};
 loadFlow();
 await tick();
 const posts = fetches.filter((f) => f.url.startsWith("/api/flow/runs")).map((f) => [f.url, JSON.parse(f.body)]);
-return {{ first, typing, second, panel, progressed: row().querySelector("p.meta").textContent, posts }};
+const reads = () => fetches.filter((f) => f.url === "/api/flow").length;
+const readsBefore = reads();
+emitState({{ ...base, cards: [...base.cards, {{ id: "b1", kind: "blocker", ticket: "launch:2", text: "pick", options: [] }}] }});
+await tick();
+const heldRefetch = reads() > readsBefore;
+return {{ first, typing, second, panel, progressed: row().querySelector("p.meta").textContent, posts, heldRefetch }};
 }}"##
         ),
     );
@@ -8392,6 +8400,7 @@ return {{ first, typing, second, panel, progressed: row().querySelector("p.meta"
     assert_eq!(r["panel"]["bar"], run_counts(&after["runs"][0]["progress"]), "{r}");
     assert_eq!(r["panel"]["acts"], json!(["Pause", "Cancel…", "Show issues"]), "{r}");
     assert_eq!(r["progressed"], run_counts(&later["runs"][0]["progress"]), "progress follows the launches: {r}");
+    assert_eq!(r["heldRefetch"], true, "a new blocker card refreshes the run's blocked count: {r}");
 }
 
 fn epic(h: &H) {
@@ -8458,6 +8467,7 @@ async fn launching_an_epics_ticket_offers_a_run_preview_in_place_of_a_serial_spl
     assert_eq!(card["kind"], "gate");
     assert_eq!(card["label"], "widgets#10");
     assert_eq!(h.app.store.link_get(&watcher).unwrap().unwrap().gate.as_deref(), Some("epic_run"));
+    assert_eq!(h.app.wf.tree().unwrap()[0]["isEpicWatcher"], true);
     assert_eq!(card["run"], json!({"epic": "acme/widgets#10"}));
     assert_eq!(card["options"], json!(["start run", "split serially"]));
     assert_eq!(card["ticket"], "launch:1");
@@ -8897,4 +8907,38 @@ async fn a_short_label_ticket_still_watches_its_epic_after_the_repo_is_renamed()
     let r = result(&h.exec("async () => wf.flow.start({ epic: 'acme/gizmos#10' })").await);
 
     assert_eq!(r["watchers"], json!(["mcp:t10"]), "{r}");
+}
+
+#[tokio::test]
+async fn a_run_counts_a_member_whose_ticket_waits_on_a_person_as_blocked() {
+    let h = flowing(4);
+    for n in 1..=3 {
+        issue(&h, REPO, n, &[LANE], n as u32);
+    }
+    issue(&h, REPO, 5, &[FLOW], 5);
+    let r = result(&h.exec("async () => wf.flow.start({ lane: 'alpha', slots: 3 })").await);
+    assert_eq!(r["run"]["state"], "active", "{r}");
+    let mut threads = Vec::new();
+    for n in 1..=3 {
+        threads.push(join_launched(&h, n).await);
+    }
+    h.wf(&threads[1], "send", json!({"kind": "blocker", "body": "**ACTION NEEDED:** pick a schema"})).await;
+    h.wf(&threads[2], "send", json!({"kind": "gate", "gate": "scope", "body": "**ACTION NEEDED:** settle the scope"}))
+        .await;
+    reconcile(&h).await;
+
+    let f = flow(&h).await;
+    let p = &f["runs"][0]["progress"];
+    assert_eq!(p, &json!({"total": 3, "running": 1, "blocked": 2, "ready": 0, "waiting": 0, "skipped": 0, "done": 0}));
+    let statuses: Vec<&Value> = f["runs"][0]["members"].as_array().unwrap().iter().map(|m| &m["status"]).collect();
+    assert!(statuses.iter().all(|s| *s == "running"), "member statuses keep their meaning: {statuses:?}");
+    let st = h.app.wf.snapshot().unwrap();
+    assert_eq!(st["capacity"]["waitingPersonOpenTickets"], 2, "{st}");
+    assert_eq!(st["capacity"]["waitingPersonLaunchOffers"], flow_cards(&h).len(), "{st}");
+    assert_eq!(flow_cards(&h).len(), 1, "widgets#5 is offered for the free slot");
+
+    let blocker = st["cards"].as_array().unwrap().iter().find(|c| c["kind"] == "blocker").unwrap();
+    h.app.wf.answer(blocker["id"].as_str().unwrap(), "go ahead").await.unwrap();
+    let p = flow(&h).await["runs"][0]["progress"].clone();
+    assert_eq!((p["running"].clone(), p["blocked"].clone()), (json!(2), json!(1)), "an answered card frees it: {p}");
 }
