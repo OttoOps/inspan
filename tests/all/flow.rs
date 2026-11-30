@@ -9017,3 +9017,36 @@ async fn the_board_flow_serves_the_last_good_view_as_stale_when_github_fails() {
     assert_eq!(again["stale"], false);
     assert_ne!(again["syncedAt"], synced);
 }
+
+#[tokio::test]
+async fn an_auto_launch_moves_the_issue_to_in_progress() {
+    let h = flowing_with(1, "auto");
+    h.github.set_planning_statuses(REPO, &["Backlog", "Todo", "In progress", "In review", "Done"]);
+    issue(&h, REPO, 2, &[FLOW], 2);
+    result(&h.exec("async () => wf.issueStatus({ url: 'acme/widgets#2', status: 'Todo' })").await);
+
+    let r = next(&h).await;
+
+    assert_eq!(r["picked"][0]["launched"]["ok"], true, "{r}");
+    assert_eq!(r["picked"][0]["launched"]["issueStatus"]["status"], "In progress", "{r}");
+    assert_eq!(h.github.issue_status(REPO, 2).as_deref(), Some("In progress"));
+}
+
+#[tokio::test]
+async fn an_auto_launch_whose_status_write_fails_still_launches_and_says_so() {
+    let h = flowing_with(1, "auto");
+    h.github.set_planning_statuses(REPO, &["Backlog", "In progress"]);
+    issue(&h, REPO, 2, &[FLOW], 2);
+    h.github.fault(Rule::on("setIssueStatus").fail(Failure::typed("FORBIDDEN", "Resource not accessible")));
+
+    let r = next(&h).await;
+
+    assert_eq!(r["picked"][0]["launched"]["ok"], true, "{r}");
+    assert_eq!(h.fake.launched().len(), 1);
+    let feed = h.app.wf.feed(10).unwrap();
+    assert!(
+        feed.iter()
+            .any(|m| m["head"].as_str().is_some_and(|t| t.contains("launched widgets#2, but its Status did not move"))),
+        "{feed:?}"
+    );
+}

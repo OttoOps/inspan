@@ -631,7 +631,7 @@ async fn run_deterministic_isolation_phase(counters: &mut ScenarioCounters) {
     h.app.wf.board_tick().await.unwrap();
     let gh_ops_mid = h.github.operations();
     assert!(
-        gh_ops_mid[gh_ops_before..].iter().all(|op| op == "flowIssues" || op == "flowTickets"),
+        gh_ops_mid[gh_ops_before..].iter().all(|op| op == "flowIssues" || op == "flowTickets" || op == "issueStatus"),
         "expected only flow_if_due queries (no reconcile_if_due) in board_tick, got {:?}",
         &gh_ops_mid[gh_ops_before..]
     );

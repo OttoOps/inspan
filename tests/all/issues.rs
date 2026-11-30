@@ -2,7 +2,7 @@ use crate::common::*;
 use serde_json::{Value, json};
 use t3_codemode::board::BOARD;
 use t3_codemode::config::{Config, FlowConfig, OptIn};
-use t3_codemode::fake::{Failure, FakeGitHub, Nth, Rule, github_issue, project};
+use t3_codemode::fake::{Failure, FakeGitHub, Gate, Nth, Rule, github_issue, project};
 use t3_codemode::github::{self, EnsureLabelOutcome, LabelSpec, LinkOutcome, UnlinkOutcome};
 use t3_codemode::server;
 
@@ -1012,4 +1012,138 @@ async fn wf_issue_status_rejects_a_malformed_issue_or_empty_status() {
     let out = h.exec("async () => wf.issueStatus({ url: 'Acme/widgets#7', status: '  ' })").await;
     assert!(err_text(&out).contains("wf.issueStatus: status must not be empty"), "{}", out.text);
     assert!(h.github.operations().is_empty());
+}
+
+#[tokio::test]
+async fn wf_issue_files_into_backlog_and_never_moves_a_worked_issue_back() {
+    let h = H::new();
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(7, "Grader", &[], T0));
+    h.github.set_issue("Acme/widgets", github_issue(8, "Rubric", &[], T0));
+
+    let r = result(&h.exec_as(WORKER, "async () => wf.issue({ url: 'Acme/widgets#7' })").await);
+    assert_eq!(r["added"], true, "{r}");
+    assert_eq!(
+        r["issueStatus"],
+        json!({"set": true, "changed": true, "issue": "Acme/widgets#7", "status": "Backlog", "previous": null})
+    );
+    assert_eq!(h.github.issue_status("Acme/widgets", 7).as_deref(), Some("Backlog"));
+
+    result(&h.exec("async () => wf.issueStatus({ url: 'Acme/widgets#8', status: 'In progress' })").await);
+    let r = result(&h.exec_as(WORKER, "async () => wf.issue({ url: 'Acme/widgets#8' })").await);
+    assert_eq!(r["issueStatus"]["set"], false, "{r}");
+    assert_eq!(r["issueStatus"]["reason"], "kept");
+    assert_eq!(h.github.issue_status("Acme/widgets", 8).as_deref(), Some("In progress"));
+
+    let calls = h.github.calls().len();
+    let r = result(&h.exec_as(WORKER, "async () => wf.issue({ url: 'Acme/widgets#7', sync: false })").await);
+    assert!(r.get("issueStatus").is_none(), "{r}");
+    assert_eq!(h.github.calls().len(), calls, "sync: false makes no GitHub call");
+}
+
+#[tokio::test]
+async fn wf_file_issues_sets_backlog_or_todo_for_a_queued_issue() {
+    let cfg = Config {
+        flow: Some(FlowConfig {
+            repos: Some(vec!["Acme/widgets".into()]),
+            opt_in: Some(OptIn { label: Some("flow".into()), milestone: None }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let h = H::build(Vec::new(), cfg);
+    h.github.add_repo("Acme/widgets");
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+
+    let r = result(
+        &h.exec_as(
+            WORKER,
+            r#"async () => wf.fileIssues({ repo: "Acme/widgets", issues: [
+                { id: "A", title: "Later" },
+                { id: "B", title: "Next", queue: true },
+            ] })"#,
+        )
+        .await,
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    let (a, b) = (r["byId"]["A"]["number"].as_u64().unwrap(), r["byId"]["B"]["number"].as_u64().unwrap());
+    assert_eq!(h.github.issue_status("Acme/widgets", a).as_deref(), Some("Backlog"));
+    assert_eq!(h.github.issue_status("Acme/widgets", b).as_deref(), Some("Todo"));
+    let statuses: Vec<&Value> = r["issues"].as_array().unwrap().iter().map(|i| &i["issueStatus"]["status"]).collect();
+    assert_eq!(statuses, [&json!("Backlog"), &json!("Todo")]);
+}
+
+#[tokio::test]
+async fn filing_and_launching_in_a_repo_without_planning_statuses_behave_as_before() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.add_repo("Acme/widgets");
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+
+    let r = result(&h.exec_as(WORKER, REPORT).await);
+    assert_eq!(r["added"], true, "{r}");
+    assert!(r.get("issueStatus").is_none(), "{r}");
+
+    let r = result(
+        &h.exec_as(WORKER, r#"async () => wf.fileIssues({ repo: "Acme/widgets", issues: [{ title: "More" }] })"#).await,
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(r["issues"][0].get("issueStatus").is_none(), "{r}");
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'Acme/widgets#41' })").await);
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(r.get("issueStatus").is_none(), "{r}");
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()));
+}
+
+#[tokio::test]
+async fn a_launched_ticket_moves_its_issue_to_in_progress_and_reports_a_failed_write() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    h.github.set_issue("Acme/widgets", github_issue(42, "Fix the rubric", &[], T0));
+    result(&h.exec_as(WORKER, REPORT).await);
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'Acme/widgets#41' })").await);
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["issueStatus"]["status"], "In progress", "{r}");
+    assert_eq!(r["issueStatus"]["previous"], "Backlog", "{r}");
+    assert_eq!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("In progress"));
+
+    h.github
+        .fault(Rule::on("setIssueStatus").fail(Failure::typed("FORBIDDEN", "Resource not accessible by integration")));
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'Acme/widgets#42' })").await);
+    assert_eq!(r["ok"], true, "a failed Status write does not hold up the launch: {r}");
+    assert_eq!(r["issueStatus"]["set"], false, "{r}");
+    assert_eq!(r["issueStatus"]["reason"], "failed");
+    assert_eq!(h.github.issue_status("Acme/widgets", 42), None);
+}
+
+#[tokio::test]
+async fn a_slow_status_write_does_not_hold_the_flow_lock_against_the_next_launch() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    h.github.set_issue("Acme/widgets", github_issue(42, "Fix the rubric", &[], T0));
+    let gate = Gate::new();
+    h.github.fault(Rule::on("setIssueStatus").call(1).gate(&gate));
+
+    let (first, ()) = tokio::join!(h.exec("async () => wf.launchTicket({ issue: 'Acme/widgets#41' })"), async {
+        gate.arrived().await;
+        let next = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            h.exec("async () => wf.launchTicket({ issue: 'Acme/widgets#42' })"),
+        )
+        .await
+        .expect("the second launch waited on the first launch's Status write");
+        let next = result(&next);
+        assert_eq!(next["issueStatus"]["status"], "In progress", "{next}");
+        gate.release();
+    });
+
+    let first = result(&first);
+    assert_eq!(first["issueStatus"]["status"], "In progress", "{first}");
+    assert_eq!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("In progress"));
 }

@@ -2,7 +2,7 @@ use crate::common::*;
 use serde_json::{Value, json};
 use t3_codemode::board::BOARD;
 use t3_codemode::config::Config;
-use t3_codemode::fake::{check_run, github_pr, project, thread};
+use t3_codemode::fake::{check_run, github_pr, project, pull_request, thread};
 
 const REPO: &str = "acme/widgets";
 const HEAD: &str = "1111111111111111111111111111111111111111";
@@ -83,7 +83,7 @@ fn cards(h: &H) -> Vec<Value> {
 }
 
 fn mutations(h: &H) -> Vec<String> {
-    h.github.operations().into_iter().filter(|op| op != "read" && op != "reconcile").collect()
+    h.github.operations().into_iter().filter(|op| op != "read" && op != "reconcile" && op != "issueStatus").collect()
 }
 
 fn merge_methods(h: &H) -> Vec<String> {
@@ -642,4 +642,142 @@ async fn a_crash_after_an_answered_merge_lands_still_tells_the_ticket_and_drops_
         assert!(cards(&h).is_empty(), "write {k}: {:?}", cards(&h));
     }
     assert!(landed > 0, "no crash point landed after the merge");
+}
+
+const STATUSES: &[&str] = &["Backlog", "Todo", "In progress", "In review", "Done", "Not planned"];
+
+async fn with_statuses(h: &H) {
+    h.github.set_planning_statuses(REPO, STATUSES);
+    h.github.set_issue(REPO, t3_codemode::fake::github_issue(41, "Grader", &[], T0));
+    result(&h.exec("async () => wf.issueStatus({ url: 'acme/widgets#41', status: 'In progress' })").await);
+}
+
+async fn opened(h: &H) -> Value {
+    let publishing = "Publishing: pr skill; passes: none configured";
+    h.wf(WORKER, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD, "publishing": publishing})).await
+}
+
+#[tokio::test]
+async fn a_split_goes_to_in_review_on_open_and_back_to_in_progress_when_an_earlier_pr_merges() {
+    let h = setup(merge_only());
+    with_statuses(&h).await;
+    ticket_and_worker(&h, "1/2", Some("rebase")).await;
+    open_pr(&h, false);
+
+    let r = opened(&h).await;
+    assert_eq!(r["issueStatus"]["status"], "In review", "{r}");
+    assert_eq!(r["issueStatus"]["previous"], "In progress", "{r}");
+    assert_eq!(h.github.issue_status(REPO, 41).as_deref(), Some("In review"));
+
+    let card = ready_card(&h).await;
+    let out = h.app.wf.answer(&card, "merge").await.unwrap();
+    assert_eq!(out["merge"]["status"], "merged", "{out}");
+    assert_eq!(h.github.issue_status(REPO, 41).as_deref(), Some("In progress"));
+    let handled = digest(&h).await;
+    assert!(
+        handled
+            .iter()
+            .any(|l| l.contains("#41 PR 1/2 merged PR 1/2, so t3cm moved acme/widgets#41 back to In progress")),
+        "{handled:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_merge_seen_by_the_reconcile_moves_an_earlier_part_back_to_in_progress() {
+    let h = setup(merge_only());
+    with_statuses(&h).await;
+    ticket_and_worker(&h, "1/3", Some("rebase")).await;
+    open_pr(&h, false);
+    opened(&h).await;
+    ready_card(&h).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(h.github.issue_status(REPO, 41).as_deref(), Some("In review"));
+
+    h.github.update_pr(
+        REPO,
+        7,
+        json!({"state": "MERGED", "mergeCommit": {"oid": MOVED}, "mergedAt": at(5), "headRef": null}),
+    );
+    h.app.wf.reconcile().await.unwrap();
+
+    assert_eq!(h.github.issue_status(REPO, 41).as_deref(), Some("In progress"));
+}
+
+#[tokio::test]
+async fn the_last_part_merging_leaves_the_status_in_review() {
+    let h = setup(merge_only());
+    with_statuses(&h).await;
+    ticket_and_worker(&h, "2/2", Some("rebase")).await;
+    open_pr(&h, false);
+    opened(&h).await;
+
+    let card = ready_card(&h).await;
+    h.app.wf.answer(&card, "merge").await.unwrap();
+    h.app.wf.reconcile().await.unwrap();
+
+    assert_eq!(h.github.issue_status(REPO, 41).as_deref(), Some("In review"));
+}
+
+#[tokio::test]
+async fn a_merge_seen_after_the_next_part_opened_leaves_it_in_review() {
+    let h = setup(merge_only());
+    with_statuses(&h).await;
+    ticket_and_worker(&h, "1/2", Some("rebase")).await;
+    open_pr(&h, false);
+    opened(&h).await;
+    ready_card(&h).await;
+    h.app.wf.reconcile().await.unwrap();
+
+    let next = "mcp:w2";
+    let mut th = thread(next, "idle", T0);
+    th["projectId"] = json!("proj:widgets");
+    h.fake.put(th);
+    h.wf(TICKET, "openChild", json!({"role": "worker", "label": "#41 PR 2/2", "issue": "acme/widgets#41", "part": "2/2", "pr": {"format": "pr"}}))
+        .await;
+    h.wf(next, "join", json!({"parent": TICKET, "label": "#41 PR 2/2", "role": "worker"})).await;
+    let mut pr = github_pr(MOVED, "CLEAN", false);
+    pr["body"] = json!(GOOD);
+    h.github.set_pr(REPO, 8, pr);
+    let publishing = "Publishing: pr skill; passes: none configured";
+    let r = h
+        .wf(next, "pr", json!({"event": "opened", "repo": REPO, "pr": 8, "head": MOVED, "publishing": publishing}))
+        .await;
+    assert_eq!(r["issueStatus"]["status"], "In review", "{r}");
+
+    h.github.update_pr(
+        REPO,
+        7,
+        json!({"state": "MERGED", "mergeCommit": {"oid": MOVED}, "mergedAt": at(5), "headRef": null}),
+    );
+    h.app.wf.reconcile().await.unwrap();
+
+    assert_eq!(h.github.issue_status(REPO, 41).as_deref(), Some("In review"));
+}
+
+#[tokio::test]
+async fn a_merged_follow_up_pr_of_an_earlier_part_moves_back_to_in_progress() {
+    let h = setup(merge_only());
+    with_statuses(&h).await;
+    ticket_and_worker(&h, "1/2", Some("rebase")).await;
+    open_pr(&h, false);
+    opened(&h).await;
+    let mut pr = github_pr(MOVED, "CLEAN", false);
+    pr["body"] = json!(GOOD);
+    h.github.set_pr(REPO, 9, pr);
+    let publishing = "Publishing: pr skill; passes: none configured";
+    h.wf(WORKER, "pr", json!({"event": "opened", "repo": REPO, "pr": 9, "head": MOVED, "publishing": publishing}))
+        .await;
+    h.fake.set_prs(WORKER, vec![pull_request(REPO, 7, "merged"), pull_request(REPO, 9, "open")]);
+    h.tick(1).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(h.github.issue_status(REPO, 41).as_deref(), Some("In review"));
+
+    h.github.update_pr(
+        REPO,
+        9,
+        json!({"state": "MERGED", "mergeCommit": {"oid": HEAD}, "mergedAt": at(5), "headRef": null}),
+    );
+    h.app.wf.reconcile().await.unwrap();
+
+    assert_eq!(h.github.issue_status(REPO, 41).as_deref(), Some("In progress"));
 }

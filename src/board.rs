@@ -2629,11 +2629,23 @@ impl Wf {
     }
 
     pub async fn launch_ticket(&self, a: LaunchArgs) -> Result<Value> {
-        let _flow = self.flow_lock.lock().await;
-        self.launch_unlocked(a).await
+        let (mut out, moved) = {
+            let _flow = self.flow_lock.lock().await;
+            self.launch_unlocked(a).await?
+        };
+        self.move_launched_status(&mut out, moved).await;
+        Ok(out)
     }
 
-    pub(crate) async fn launch_unlocked(&self, a: LaunchArgs) -> Result<Value> {
+    pub(crate) async fn move_launched_status(&self, out: &mut Value, issue: Option<String>) {
+        if let Some(issue) = issue
+            && let Some(v) = self.move_issue_status(&issue, crate::issues::STATUS_IN_PROGRESS, None).await
+        {
+            out["issueStatus"] = v;
+        }
+    }
+
+    pub(crate) async fn launch_unlocked(&self, a: LaunchArgs) -> Result<(Value, Option<String>)> {
         let issue = parse_issue(&a.issue).ok_or_else(|| {
             anyhow!(
                 "{:?} is not a supported issue reference; use a GitHub issue (<owner>/<repo>#<n> or URL), a GitLab issue URL (https://<host>/<group>/<project>/-/issues/<n>), or a Jira key/URL (PROJ-123 or https://<host>/browse/PROJ-123)",
@@ -2647,28 +2659,33 @@ impl Wf {
         self.ensure_not_on_board(&issue.label(), identity.issue.as_deref())?;
         let err_label = if self.open_labels()?.contains(&issue.label()) { issue.slug() } else { issue.label() };
         if let Some(full) = self.ticket_cap_full()? {
-            return self.at_ticket_cap(&err_label, &full);
+            return self.at_ticket_cap(&err_label, &full).map(|v| (v, None));
         }
         let wanted = nonempty(a.project);
         let model_arg = nonempty(a.model);
         let effort_arg = nonempty(a.effort);
         let found = match self.find_project(&issue, wanted.as_deref()).await {
             Ok(found) => found,
-            Err(e) => return self.launch_failed(&err_label, &format!("Cannot launch {err_label}: {e:#}")),
+            Err(e) => {
+                return self.launch_failed(&err_label, &format!("Cannot launch {err_label}: {e:#}")).map(|v| (v, None));
+            }
         };
         let project = match found {
             ProjectMatch::Found(p) => p,
             ProjectMatch::Missing => {
                 let text = unmapped_project_error(&err_label, &issue);
-                return self.launch_failed(&err_label, &text);
+                return self.launch_failed(&err_label, &text).map(|v| (v, None));
             }
             ProjectMatch::OriginUnavailable => {
-                return Ok(json!({
-                    "ok": false,
-                    "retryable": true,
-                    "label": err_label,
-                    "error": format!("Cannot launch {err_label}: verifying a T3 project's git repository failed, so retry once it responds"),
-                }));
+                return Ok((
+                    json!({
+                        "ok": false,
+                        "retryable": true,
+                        "label": err_label,
+                        "error": format!("Cannot launch {err_label}: verifying a T3 project's git repository failed, so retry once it responds"),
+                    }),
+                    None,
+                ));
             }
         };
         let project_id = project["id"].as_str().unwrap_or_default().to_string();
@@ -2681,14 +2698,18 @@ impl Wf {
         if let Some(repo) = repo {
             self.remember_project(&project_id, &project["title"], Some(repo));
         }
-        let resolved =
-            match self.resolve_ticket_model(workspace_root, model_arg.as_deref(), effort_arg.as_deref()).await {
-                Ok(r) => r,
-                Err(e) => return self.launch_failed(&err_label, &format!("Cannot launch {err_label}: {e:#}")),
-            };
+        let resolved = match self
+            .resolve_ticket_model(workspace_root, model_arg.as_deref(), effort_arg.as_deref())
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                return self.launch_failed(&err_label, &format!("Cannot launch {err_label}: {e:#}")).map(|v| (v, None));
+            }
+        };
         let label = match self.reserve_label(&issue.label(), false, Some(&project_id), Some(&issue), &identity).await? {
             Ok(label) => label,
-            Err(full) => return self.at_ticket_cap(&err_label, &full),
+            Err(full) => return self.at_ticket_cap(&err_label, &full).map(|v| (v, None)),
         };
         let title = match nonempty(a.title) {
             Some(t) => {
@@ -2714,7 +2735,7 @@ impl Wf {
         };
         let mut out = match self.launch_reserved(&label, &title, &project_id, message, &resolved).await? {
             Ok(out) => out,
-            Err(failed) => return Ok(failed),
+            Err(failed) => return Ok((failed, None)),
         };
         match epic {
             Some(EpicLaunch::Offer(preview)) => {
@@ -2733,7 +2754,11 @@ impl Wf {
         {
             tracing::warn!("{label} launched, but taking it off the new issues failed: {e:#}");
         }
-        Ok(out)
+        let moved = match issue.github_parts() {
+            Some((owner, repo, n)) if issue.tracker == Tracker::Github => Some(format!("{owner}/{repo}#{n}")),
+            _ => None,
+        };
+        Ok((out, moved))
     }
 
     pub async fn dispatch_request(&self, caller: Option<&str>, a: DispatchArgs) -> Result<Value> {
