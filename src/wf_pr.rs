@@ -579,15 +579,25 @@ impl Wf {
     }
 
     async fn move_merged_part(&self, repo: &str, number: u64) -> Result<()> {
-        let Some((_, issue, _, _)) = self.merged_part(repo, number)? else { return Ok(()) };
-        let Some((owner, name, issue_number)) = parse_github_issue_only(&issue).and_then(|i| {
-            let (o, r, n) = i.github_parts()?;
-            Some((o.to_string(), r.to_string(), n))
-        }) else {
-            return Ok(());
+        let key = |issue: &str| {
+            let (o, r, n) =
+                parse_github_issue_only(issue)?.github_parts().map(|(o, r, n)| (o.to_string(), r.to_string(), n))?;
+            Some((self.canonical_github_repo(&format!("{o}/{r}")).to_ascii_lowercase(), n))
         };
-        let _status = self.issue_status_guard(&format!("{owner}/{name}"), issue_number).await;
-        let Some((wl, issue, n, total)) = self.merged_part(repo, number)? else { return Ok(()) };
+        let mut found = self.merged_part(repo, number)?;
+        let mut locked = None;
+        for _ in 0..3 {
+            let Some((repo_key, issue_number)) = found.as_ref().and_then(|(_, issue, _, _)| key(issue)) else {
+                return Ok(());
+            };
+            let guard = self.issue_status_guard(&repo_key, issue_number).await;
+            found = self.merged_part(repo, number)?;
+            if found.as_ref().and_then(|(_, issue, _, _)| key(issue)) == Some((repo_key, issue_number)) {
+                locked = Some(guard);
+                break;
+            }
+        }
+        let (Some(_status), Some((wl, issue, n, total))) = (locked, found) else { return Ok(()) };
         let Some(v) = self.move_issue_status_held(&issue, STATUS_IN_PROGRESS, None).await else {
             return Ok(());
         };
