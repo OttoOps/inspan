@@ -220,6 +220,10 @@ organization comments `@coderabbitai full review`. While it is paused,
 `@coderabbitai review` reviews the latest commit and `@coderabbitai resume`
 turns automatic reviews back on.
 
+CodeRabbit skips the release pull requests that `ottoops-release-bot`
+opens. Their changes were reviewed before they merged, so a maintainer
+approves the release pull request.
+
 Changes to the CodeRabbit configuration and to `.github/`, which holds the
 CI workflows and `CODEOWNERS`, also need approval from a code owner listed
 in `.github/CODEOWNERS`. CodeRabbit's approval does not count for those
