@@ -910,3 +910,106 @@ async fn wf_file_issues_reports_board_store_failure_without_hiding_created_githu
     assert_eq!(r["errors"][0]["op"], "reportBoard");
     assert_eq!(r["errors"][0]["issue"], "Acme/widgets#2");
 }
+
+const STATUSES: &[&str] = &["Backlog", "Todo", "In progress", "In review", "Done", "Not planned"];
+
+#[tokio::test]
+async fn wf_issue_status_sets_the_status_named_case_insensitively() {
+    let h = H::new();
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(7, "Grader", &[], T0));
+
+    let r = result(&h.exec("async () => wf.issueStatus({ url: 'Acme/widgets#7', status: 'in PROGRESS' })").await);
+    assert_eq!(
+        r,
+        json!({"set": true, "changed": true, "issue": "Acme/widgets#7", "status": "In progress", "previous": null})
+    );
+    assert_eq!(h.github.issue_status("Acme/widgets", 7).as_deref(), Some("In progress"));
+
+    let r = result(
+        &h.exec_as(
+            WORKER,
+            "async () => wf.issueStatus({ url: 'https://github.com/Acme/widgets/issues/7', status: 'In review' })",
+        )
+        .await,
+    );
+    assert_eq!(r["changed"], true, "{r}");
+    assert_eq!(r["previous"], "In progress");
+    assert_eq!(h.github.issue_status("Acme/widgets", 7).as_deref(), Some("In review"));
+
+    let writes = h.github.operations().iter().filter(|o| *o == "setIssueStatus").count();
+    let r = result(&h.exec("async () => wf.issueStatus({ url: 'Acme/widgets#7', status: 'in review' })").await);
+    assert_eq!(
+        r,
+        json!({"set": true, "changed": false, "issue": "Acme/widgets#7", "status": "In review", "previous": "In review"})
+    );
+    assert_eq!(
+        h.github.operations().iter().filter(|o| *o == "setIssueStatus").count(),
+        writes,
+        "an issue already at the status is not written again"
+    );
+}
+
+#[tokio::test]
+async fn wf_issue_status_is_a_no_op_when_the_repo_has_no_planning_statuses() {
+    let h = H::new();
+    h.github.set_issue("Acme/widgets", github_issue(7, "Grader", &[], T0));
+
+    let r = result(&h.exec("async () => wf.issueStatus({ url: 'Acme/widgets#7', status: 'In progress' })").await);
+    assert_eq!(r["set"], false, "{r}");
+    assert_eq!(r["reason"], "noStatuses");
+    assert_eq!(r["message"], "Acme/widgets has no planning statuses; Acme/widgets#7 was left as is");
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()));
+    assert_eq!(h.github.issue_status("Acme/widgets", 7), None);
+}
+
+#[tokio::test]
+async fn wf_issue_status_is_a_no_op_when_the_status_name_is_missing() {
+    let h = H::new();
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(7, "Grader", &[], T0));
+
+    let r = result(&h.exec("async () => wf.issueStatus({ url: 'Acme/widgets#7', status: 'Shipped' })").await);
+    assert_eq!(r["set"], false, "{r}");
+    assert_eq!(r["reason"], "unknownStatus");
+    assert_eq!(r["available"], json!(STATUSES));
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()));
+    assert_eq!(h.github.issue_status("Acme/widgets", 7), None);
+}
+
+#[tokio::test]
+async fn wf_issue_status_reports_a_failed_write_without_throwing() {
+    let h = H::new();
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(7, "Grader", &[], T0));
+    h.github
+        .fault(Rule::on("setIssueStatus").fail(Failure::typed("FORBIDDEN", "Resource not accessible by integration")));
+
+    let r = result(&h.exec("async () => wf.issueStatus({ url: 'Acme/widgets#7', status: 'Done' })").await);
+    assert_eq!(r["set"], false, "{r}");
+    assert_eq!(r["reason"], "failed");
+    assert_eq!(r["permission"], true);
+    assert_eq!(r["message"], "setting Acme/widgets#7 to \"Done\" failed: Resource not accessible by integration");
+    assert_eq!(h.github.issue_status("Acme/widgets", 7), None);
+
+    h.github.clear_faults();
+    h.github.unreachable();
+    let r = result(&h.exec("async () => wf.issueStatus({ url: 'Acme/widgets#7', status: 'Done' })").await);
+    assert_eq!(r["set"], false, "{r}");
+    assert_eq!(r["reason"], "failed");
+
+    h.github.clear_faults();
+    let r = result(&h.exec("async () => wf.issueStatus({ url: 'Acme/widgets#99', status: 'Done' })").await);
+    assert_eq!(r["set"], false, "{r}");
+    assert_eq!(r["reason"], "failed");
+}
+
+#[tokio::test]
+async fn wf_issue_status_rejects_a_malformed_issue_or_empty_status() {
+    let h = H::new();
+    let out = h.exec("async () => wf.issueStatus({ url: 'PROJ-12', status: 'Done' })").await;
+    assert!(err_text(&out).contains("wf.issueStatus: \"PROJ-12\" is not a GitHub issue"), "{}", out.text);
+    let out = h.exec("async () => wf.issueStatus({ url: 'Acme/widgets#7', status: '  ' })").await;
+    assert!(err_text(&out).contains("wf.issueStatus: status must not be empty"), "{}", out.text);
+    assert!(h.github.operations().is_empty());
+}

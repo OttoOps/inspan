@@ -157,6 +157,18 @@ parent and a child, and the service keeps every link and message in its store.
   `POST /api/flow/issue`), toggle an issue's flow opt-in label
   (`POST /api/flow/opt-in`), or run read-only **Triage DAG** proposals
   (`POST /api/flow/triage`) before confirming writes.
+- `wf.issueStatus({ url, status })` sets a GitHub issue's native Status, such
+  as `"In progress"` or `"Done"`, through `setIssueStatus`. The service matches
+  `status` against the repository's planning statuses without regard to case,
+  and needs no caller thread or link. It returns
+  `{ set: true, changed, issue, status, previous }`, where `changed` is `false`
+  when the issue already had that status and nothing was written. It never
+  throws on GitHub's side, so a caller never blocks a ticket on it. When the
+  repository has no planning statuses, lacks the named one, or the read or
+  write fails, the result is `{ set: false, issue, reason, message }` with a
+  `reason` of `noStatuses`, `unknownStatus` (with the `available` names), or
+  `failed` (with `permission`). Only an issue ref that is not a GitHub issue,
+  or an empty `status`, throws.
 - `wf.fileIssues({ repo?, parent?, track?, priority?, labels?, queue?, report?, sync?, issues })`
   creates a batch of GitHub issues forming a dependency DAG in one call. See
   [wf.fileIssues](#wffileissues).

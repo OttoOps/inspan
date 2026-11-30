@@ -100,6 +100,22 @@ pub const CREATE_ISSUE: &str = "mutation CreateIssue($repoId: ID!, $title: Strin
   }
 }";
 
+pub const ISSUE_STATUS: &str = "query IssueStatus($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    planningStatuses(first: 100) { nodes { id name } }
+    issue(number: $number) {
+      id
+      status { id name }
+    }
+  }
+}";
+
+pub const SET_ISSUE_STATUS: &str = "mutation SetIssueStatus($issueId: ID!, $statusId: ID!) {
+  setIssueStatus(input: { issueId: $issueId, statusId: $statusId }) {
+    issue { id status { id name } }
+  }
+}";
+
 pub const FLOW_OPEN_PRS: &str =
     "query FlowOpenPrs($owner: String!, $name: String!, $after: String, $withPrFiles: Boolean!) {
   repository(owner: $owner, name: $name) {
@@ -385,6 +401,14 @@ pub enum EnsureLabelOutcome {
     Created(LabelNode),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IssueStatusOutcome {
+    Set { status: String, previous: Option<String> },
+    Unchanged { status: String },
+    NoStatuses,
+    UnknownStatus { available: Vec<String> },
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct LabelSpec<'a> {
     pub name: &'a str,
@@ -668,6 +692,60 @@ pub async fn create_issue(
         .map_or_else(|| format!("https://github.com/{}/issues/{number}", repo.name_with_owner), String::from);
     let out_title = issue["title"].as_str().unwrap_or(title).to_string();
     Ok(CreatedIssue { id, repo: repo.name_with_owner.clone(), number, url, title: out_title })
+}
+
+pub async fn set_issue_status(
+    gh: &dyn GitHub,
+    owner: &str,
+    name: &str,
+    number: u64,
+    status: &str,
+) -> std::result::Result<IssueStatusOutcome, GraphQlError> {
+    if number == 0 || number > i32::MAX as u64 {
+        return Err(GraphQlError::new(format!("invalid GitHub issue number #{number}"), false));
+    }
+    let resp = gh
+        .graphql(ISSUE_STATUS, json!({"owner": owner, "name": name, "number": number}))
+        .await
+        .map_err(GraphQlError::from_transport)?;
+    if let Some(err) = graphql_error(&resp) {
+        return Err(err);
+    }
+    let repo = &resp["data"]["repository"];
+    if repo.is_null() {
+        return Err(GraphQlError::new(format!("repository {owner}/{name} was not found"), false));
+    }
+    let statuses: Vec<(&str, &str)> = repo["planningStatuses"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| Some((n["id"].as_str()?, n["name"].as_str()?)))
+        .collect();
+    if statuses.is_empty() {
+        return Ok(IssueStatusOutcome::NoStatuses);
+    }
+    let wanted = status.trim();
+    let Some(&(status_id, status_name)) = statuses.iter().find(|(_, n)| n.trim().eq_ignore_ascii_case(wanted)) else {
+        return Ok(IssueStatusOutcome::UnknownStatus {
+            available: statuses.iter().map(|(_, n)| (*n).to_string()).collect(),
+        });
+    };
+    let issue = &repo["issue"];
+    let issue_id = issue["id"]
+        .as_str()
+        .ok_or_else(|| GraphQlError::new(format!("{owner}/{name}#{number} was not found"), false))?;
+    if issue["status"]["id"].as_str() == Some(status_id) {
+        return Ok(IssueStatusOutcome::Unchanged { status: status_name.to_string() });
+    }
+    let previous = issue["status"]["name"].as_str().map(String::from);
+    let resp = gh
+        .graphql(SET_ISSUE_STATUS, json!({"issueId": issue_id, "statusId": status_id}))
+        .await
+        .map_err(GraphQlError::from_transport)?;
+    if let Some(err) = graphql_error(&resp) {
+        return Err(err);
+    }
+    Ok(IssueStatusOutcome::Set { status: status_name.to_string(), previous })
 }
 
 #[cfg(test)]
