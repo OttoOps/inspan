@@ -17,6 +17,7 @@ pub const LAUNCH_RESOLVE_KIND: &str = "launchResolve";
 const MAX_QUESTION_CHARS: usize = 300;
 const MAX_ERROR_CHARS: usize = 200;
 const MAX_LINE_ISSUES: usize = 10;
+const STALE_LAUNCH_MINS: f64 = 30.0;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum LaunchLine {
@@ -208,11 +209,26 @@ impl Wf {
         if let Some(n) = bare_number(line) {
             return self.any_project(n, answer).await;
         }
-        if answer.is_some() {
-            return Ok(LaunchLine::Model);
-        }
         let Some((name, n)) = shorthand(line) else { return Ok(LaunchLine::Model) };
         let mut found = self.projects_named(&name, n).await?;
+        if let Some(reply) = answer {
+            let mut options: Vec<LaunchOption> = found
+                .into_iter()
+                .filter_map(|(project, title, issue)| Some(LaunchOption { project, title, issue: issue? }))
+                .filter(|o| option_named(o, reply))
+                .collect();
+            return Ok(match options.len() {
+                0 => LaunchLine::Model,
+                1 => {
+                    let o = options.remove(0);
+                    LaunchLine::Resolved { issue: o.issue, project: o.project }
+                }
+                _ => LaunchLine::Clarify {
+                    question: format!("{name:?} matches several T3 projects. Which one is #{n} in?"),
+                    options,
+                },
+            });
+        }
         Ok(match found.len() {
             0 => LaunchLine::Model,
             1 => match found.remove(0) {
@@ -505,12 +521,24 @@ impl Wf {
             let mut claimed = Vec::new();
             for (seq, mut data) in self.store.launch_resolves_unsettled()? {
                 let mut changed = false;
+                let now = self.now();
                 for (slot, l) in data["lines"].as_array_mut().into_iter().flatten().enumerate() {
                     if l["state"] == "launch" {
                         l["state"] = json!("launching");
+                        l["claimedAt"] = json!(now);
                         claimed.push((seq, slot, l["line"].clone(), l["refs"].clone()));
                         changed = true;
+                    } else if l["state"] == "launching"
+                        && self.mins(l["claimedAt"].as_str()).is_some_and(|m| m >= STALE_LAUNCH_MINS)
+                    {
+                        l["state"] = json!("done");
+                        l["result"] =
+                            failed("the launch was interrupted, so check the board before launching it again");
+                        changed = true;
                     }
+                }
+                if changed {
+                    settle_if_done(&mut data, &now);
                 }
                 if changed && let Some((open, _)) = self.store.ask_get(seq)? {
                     self.store.ask_update(seq, open, &data)?;
