@@ -2254,7 +2254,7 @@ impl Wf {
             bail!("wf.issueStatus: status must not be empty");
         }
         let (owner, repo, number) = issue.github_parts().expect("GitHub issue has owner, repo and number");
-        let _edit = self.issue_edit_lock(&format!("{owner}/{repo}"), number).lock_owned().await;
+        let _status = self.issue_status_guard(&format!("{owner}/{repo}"), number).await;
         let outcome = github::set_issue_status(&*self.github, owner, repo, number, status).await;
         Ok(status_view(owner, repo, number, status, outcome))
     }
@@ -2265,9 +2265,35 @@ impl Wf {
         status: &str,
         only_from: Option<&[&str]>,
     ) -> Option<Value> {
+        let parsed = parse_github_issue_only(issue)?;
+        let (owner, repo, number) = parsed.github_parts()?;
+        let _status = self.issue_status_guard(&format!("{owner}/{repo}"), number).await;
+        self.move_issue_status_held(issue, status, only_from).await
+    }
+
+    pub(crate) async fn issue_status_guard(&self, repo: &str, number: u64) -> tokio::sync::OwnedMutexGuard<()> {
+        let key = format!("{}#{number}", self.canonical_github_repo(repo).to_ascii_lowercase());
+        let lock = {
+            let mut map = self.issue_status_locks.lock().unwrap_or_else(|e| e.into_inner());
+            map.entry(key).or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(()))).clone()
+        };
+        match lock.clone().try_lock_owned() {
+            Ok(guard) => guard,
+            Err(_) => {
+                self.reach.hit(crate::reach::ReachPoint::StatusWriteWaited);
+                lock.lock_owned().await
+            }
+        }
+    }
+
+    pub(crate) async fn move_issue_status_held(
+        &self,
+        issue: &str,
+        status: &str,
+        only_from: Option<&[&str]>,
+    ) -> Option<Value> {
         let issue = parse_github_issue_only(issue)?;
         let (owner, repo, number) = issue.github_parts()?;
-        let _edit = self.issue_edit_lock(&format!("{owner}/{repo}"), number).lock_owned().await;
         let outcome = github::set_issue_status_from(&*self.github, owner, repo, number, status, only_from).await;
         if let Err(e) = &outcome {
             tracing::warn!("setting {owner}/{repo}#{number} to {status:?} failed: {}", e.message);

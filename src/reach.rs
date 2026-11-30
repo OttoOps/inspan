@@ -102,6 +102,8 @@ pub enum ReachPoint {
     ReconcilePrReadFailed,
     /// `reconcile` finished an in-code merge's handoff that the answer that merged it never completed.
     InCodeMergeResumed,
+    /// An issue Status write waited for another Status write on the same issue.
+    StatusWriteWaited,
 }
 
 impl ReachPoint {
@@ -146,6 +148,7 @@ impl ReachPoint {
         Self::LandedAfterError,
         Self::ReconcilePrReadFailed,
         Self::InCodeMergeResumed,
+        Self::StatusWriteWaited,
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -192,6 +195,7 @@ impl ReachPoint {
             Self::LandedAfterError => "landed_after_error",
             Self::ReconcilePrReadFailed => "reconcile_pr_read_failed",
             Self::InCodeMergeResumed => "in_code_merge_resumed",
+            Self::StatusWriteWaited => "status_write_waited",
         }
     }
 
@@ -207,7 +211,8 @@ impl ReachPoint {
             | Self::OutboxSendFailed
             | Self::LandedAfterError
             | Self::ReconcilePrReadFailed
-            | Self::InCodeMergeResumed => ReachTier::Tier2,
+            | Self::InCodeMergeResumed
+            | Self::StatusWriteWaited => ReachTier::Tier2,
             _ => ReachTier::Tier1,
         }
     }
