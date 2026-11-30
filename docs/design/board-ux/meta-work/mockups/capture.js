@@ -262,15 +262,8 @@ async (page) => {
       gbCounts[gb] = await page.evaluate(() => document.querySelectorAll("#open .trow").length);
     }
 
-    // Unified Z1 scripted navigation trace:
-    // Start fresh on landing -> scroll #open slightly -> 1 click Inspect Sync engine v2 -> capture S-2 ->
-    // 2nd click widgets#103 inside drawer -> capture S-3 -> Escape back -> verify scroll & selection preserved!
+    // Unified Z1 scripted navigation trace (captures S-2 and S-3 stills):
     await openUrl(`layout=${layout}&view=dispatch&theme=light`, 1440, 900, "light");
-    const beforeScroll = await page.evaluate(() => {
-      const el = document.getElementById("open");
-      el.scrollTop = 48;
-      return el.scrollTop;
-    });
     const viewBefore = await page.evaluate(() => document.getElementById("app").dataset.view);
     // Click 1: Inspect Sync engine v2
     await page.click('button[data-open-init="sync_engine_v2"]');
@@ -301,15 +294,56 @@ async (page) => {
         hasTransitive6: /6 transitive/i.test(d.textContent),
       };
     });
-    // Close back to landing and verify scroll & context preserved
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(100);
+
+    // Separate Z1 restoration probe with nonzero scroll offsets on both #open and #prs plus focus return
+    await openUrl(`layout=${layout}&view=dispatch&theme=light`, 1440, 900, "light");
+    await page.click("#btn-expand-all");
+    await page.evaluate(() => {
+      for (const b of document.querySelectorAll('#prs [data-toggle-prgrp][aria-expanded="false"]')) b.click();
+    });
+    await page.waitForTimeout(80);
+    const beforeRestore = await page.evaluate(() => {
+      const openEl = document.getElementById("open");
+      const prsEl = document.getElementById("prs");
+      openEl.scrollTop = 48;
+      prsEl.scrollTop = 48;
+      const trigger = document.querySelector('button[data-open-init="sync_engine_v2"]');
+      trigger.focus();
+      return {
+        view: document.getElementById("app").dataset.view,
+        openScrollTop: openEl.scrollTop,
+        prsScrollTop: prsEl.scrollTop,
+        triggerFocused: document.activeElement === trigger,
+      };
+    });
+    await page.click('button[data-open-init="sync_engine_v2"]');
+    await page.waitForSelector("#drawer:not([hidden])");
+    await page.click("#dr-open-103");
+    await page.waitForTimeout(80);
     await page.keyboard.press("Escape");
     await page.waitForTimeout(120);
-    const afterBack = await page.evaluate(() => ({
-      drawerHidden: document.getElementById("drawer").hidden,
-      view: document.getElementById("app").dataset.view,
-      scrollTop: document.getElementById("open").scrollTop,
-    }));
-    const selectionPreserved = afterBack.drawerHidden && afterBack.view === viewBefore && afterBack.scrollTop === beforeScroll;
+    const afterBack = await page.evaluate(() => {
+      const trigger = document.querySelector('button[data-open-init="sync_engine_v2"]');
+      return {
+        drawerHidden: document.getElementById("drawer").hidden,
+        view: document.getElementById("app").dataset.view,
+        openScrollTop: document.getElementById("open").scrollTop,
+        prsScrollTop: document.getElementById("prs").scrollTop,
+        focusRestored: !!trigger && document.activeElement === trigger,
+      };
+    });
+    const selectionPreserved = (
+      beforeRestore.openScrollTop > 0
+      && beforeRestore.prsScrollTop > 0
+      && beforeRestore.triggerFocused
+      && afterBack.drawerHidden
+      && afterBack.view === beforeRestore.view
+      && afterBack.openScrollTop === beforeRestore.openScrollTop
+      && afterBack.prsScrollTop === beforeRestore.prsScrollTop
+      && afterBack.focusRestored
+    );
 
     // Verify drawer Needs you jump works from landing, Queue & Graph, and phone Issues tab
     const verifyNeedsYouJump = async () => {
@@ -382,6 +416,7 @@ async (page) => {
       clicks: 2,
       mentions_run: focusInfo.mentionsRun && drawerInfo.mentionsRun,
       selection_preserved: selectionPreserved,
+      restore_probe: { before: beforeRestore, after: afterBack },
       needs_you_reachable_in_detail: focusInfo.needsYouVisible && jumpFromLanding.ok && jumpFromQueue.ok && jumpFromPhoneIssues.ok,
       needs_you_jumps: {
         from_landing: jumpFromLanding,
