@@ -1,0 +1,269 @@
+use std::collections::HashMap;
+use std::sync::atomic::Ordering;
+
+use anyhow::{Result, bail};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use crate::slots::{self, Folders, REPO_CONFIG_FILE, Resolved, Resolver, Skill};
+use crate::wf::Wf;
+
+pub const WORKFLOW_SLOTS: &[&str] = &["review", "passes", "credentials", "delivery"];
+const REPO_SOURCES: &[&str] = &["AGENTS.md", REPO_CONFIG_FILE];
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowSlotBody {
+    pub value: Value,
+}
+
+fn check_slot(slot: &str) -> Result<()> {
+    if !WORKFLOW_SLOTS.contains(&slot) {
+        bail!("{slot:?} is not a workflow slot the board edits; name one of {}", WORKFLOW_SLOTS.join(", "));
+    }
+    Ok(())
+}
+
+fn slot_value_problems(folders: &Folders, slot: &str, value: &Value) -> Vec<String> {
+    let mut one = Map::new();
+    one.insert(slot.to_string(), value.clone());
+    let mut problems = slots::validate_slots(&one, "config.json");
+    if slot == "delivery"
+        && value.get("mode").and_then(Value::as_str) == Some("tag-deploy")
+        && value.get("skill").and_then(Value::as_str).is_none_or(str::is_empty)
+    {
+        problems.push("config.json.delivery: tag-deploy needs a deploy skill".into());
+    }
+    if !problems.is_empty() {
+        return vec![format!("workflow config invalid: {}", problems.join("; "))];
+    }
+    let resolver = Resolver::from_disk(slots::user_skills(folders), &[]);
+    crate::setup::skill_refs(&one)
+        .into_iter()
+        .filter_map(|(at, reference)| {
+            let hit = resolver.resolve(&reference);
+            match hit["status"].as_str() {
+                Some("missing") => Some(format!("{at}: skill {reference} is not installed")),
+                Some("ambiguous") => {
+                    let others: Vec<&str> =
+                        hit["others"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                    Some(format!(
+                        "{at}: {reference} matches {} and {}; choose one full name",
+                        hit["name"].as_str().unwrap_or_default(),
+                        others.join(", ")
+                    ))
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn skill_list(skills: &[Skill]) -> Vec<Value> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<&Skill> = skills.iter().filter(|s| seen.insert(s.name.clone())).collect();
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.name.cmp(&b.name)));
+    out.into_iter().map(|s| json!({"name": s.name, "where": s.at, "inline": s.inline})).collect()
+}
+
+fn effective(r: &Resolved) -> Value {
+    json!({"review": r.review, "passes": r.passes, "credentials": r.credentials, "delivery": r.delivery})
+}
+
+fn slot_entry(raw: &Map<String, Value>, eff: &Value, slot: &str) -> Value {
+    let mut entry = json!({
+        "set": raw.contains_key(slot),
+        "value": raw.get(slot).cloned().unwrap_or(Value::Null),
+        "effective": eff[slot],
+        "line": slots::slot_line(eff, slot).join("; "),
+    });
+    if slot == "delivery" {
+        let steps = raw
+            .get("delivery")
+            .and_then(Value::as_object)
+            .is_some_and(|d| d.contains_key("steps") || d.contains_key("closeAfter"));
+        entry["form"] = json!(if steps { "steps" } else { "mode" });
+    }
+    entry
+}
+
+fn problem_slot(problem: &str) -> Option<&'static str> {
+    if problem.contains("AGENTS.md Credential renewal") {
+        return Some("credentials");
+    }
+    WORKFLOW_SLOTS.iter().copied().find(|slot| {
+        [format!(".{slot}"), format!("AGENTS.md {slot}")].iter().any(|pat| {
+            problem.match_indices(pat.as_str()).any(|(i, _)| {
+                problem[i + pat.len()..].chars().next().is_none_or(|c| matches!(c, ':' | '[' | '.' | ' '))
+            })
+        })
+    })
+}
+
+fn repo_entries(r: &Resolved) -> Vec<Value> {
+    let mut out = Vec::new();
+    for p in &r.repo_problems {
+        let slot = problem_slot(p);
+        if p.contains(REPO_CONFIG_FILE) {
+            out.push(json!({"slot": slot, "source": REPO_CONFIG_FILE, "error": p}));
+        } else if let Some(slot) = slot {
+            out.push(json!({"slot": slot, "source": "AGENTS.md", "error": p}));
+        }
+    }
+    let eff = effective(r);
+    for slot in WORKFLOW_SLOTS {
+        let source = eff[*slot]["source"].as_str().unwrap_or_default();
+        if REPO_SOURCES.contains(&source) {
+            out.push(json!({
+                "slot": slot,
+                "source": source,
+                "line": slots::slot_line(&eff, slot).join("; "),
+            }));
+        }
+    }
+    out
+}
+
+impl Wf {
+    async fn check_repo_deploy_skills(&self, proposed: Option<&Value>) -> Result<()> {
+        let folders = self.base_folders()?;
+        let current = slots::load_user_config(&crate::steps::real(&folders.config))
+            .map_err(|e| anyhow::anyhow!("{e}"))?
+            .get("delivery")
+            .cloned();
+        let mut broken = Vec::new();
+        let projects = self.projects().await.map_err(|e| {
+            anyhow::anyhow!(
+                "not saved: T3 could not list projects to check which ones take their deploy skill from the user config: {}",
+                self.t3.redact(e.to_string())
+            )
+        })?;
+        for p in projects {
+            let Some(root) = p["workspaceRoot"].as_str().filter(|s| !s.is_empty()) else { continue };
+            let root = std::path::PathBuf::from(root);
+            let (before, after) = (current.clone(), proposed.cloned());
+            let breaks = tokio::task::spawn_blocking(move || {
+                !slots::repo_delivery_lacks_skill(&root, before.as_ref())
+                    && slots::repo_delivery_lacks_skill(&root, after.as_ref())
+            })
+            .await?;
+            if breaks {
+                broken.push(p["title"].as_str().or(p["id"].as_str()).unwrap_or_default().to_string());
+            }
+        }
+        if !broken.is_empty() {
+            bail!(
+                "workflow config invalid: {} set delivery to tag-deploy and take the deploy skill from the user config, so this change would leave them with no deploy skill; give them a Deploy skill of their own first",
+                broken.join(", ")
+            );
+        }
+        Ok(())
+    }
+
+    pub async fn workflow_view(&self) -> Result<Value> {
+        let (projects, projects_err) = match self.projects().await {
+            Ok(ps) => (ps, None),
+            Err(e) => (Vec::new(), Some(self.t3.redact(e.to_string()))),
+        };
+        let (rev, folders, raw, config_error, resolved, skills) = {
+            let _g = self.config_lock.lock().await;
+            let rev = self.models_rev.load(Ordering::Acquire);
+            let folders = self.base_folders()?;
+            let f = folders.clone();
+            let (raw, config_error, resolved, skills) = tokio::task::spawn_blocking(move || {
+                let skills = slots::user_skills(&f);
+                let (raw, err) = match slots::load_user_config(&crate::steps::real(&f.config)) {
+                    Ok(m) => (m, None),
+                    Err(e) => (Map::new(), Some(e)),
+                };
+                let resolved = Resolved::build_user_with(&f, skills.clone());
+                (raw, err, resolved, skills)
+            })
+            .await?;
+            (rev, folders, raw, config_error, resolved, skills)
+        };
+        let eff = effective(&resolved);
+        let mut slots_out = Map::new();
+        for slot in WORKFLOW_SLOTS {
+            slots_out.insert((*slot).to_string(), slot_entry(&raw, &eff, slot));
+        }
+
+        let mut overrides = Vec::new();
+        for p in &projects {
+            let Some(root) = p["workspaceRoot"].as_str().filter(|s| !s.is_empty()) else { continue };
+            let pid = p["id"].as_str().unwrap_or_default().to_string();
+            let title = p["title"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or(&pid).to_string();
+            let Ok(r) = self.resolve_project_slots(Some(root)).await else { continue };
+            let entries = repo_entries(&r);
+            if entries.is_empty() {
+                continue;
+            }
+            let origins = HashMap::from([(pid.clone(), self.remotes.origin(root).await)]);
+            let repo = self.project_repo(p, &pid, &origins);
+            for mut e in entries {
+                e["projectId"] = json!(pid);
+                e["title"] = json!(title);
+                e["repo"] = json!(repo);
+                overrides.push(e);
+            }
+        }
+        overrides.sort_by_key(|e| {
+            (
+                e["title"].as_str().unwrap_or_default().to_lowercase(),
+                e["projectId"].as_str().unwrap_or_default().to_string(),
+                e["slot"].as_str().and_then(|s| WORKFLOW_SLOTS.iter().position(|x| *x == s)).unwrap_or(usize::MAX),
+            )
+        });
+
+        Ok(json!({
+            "configPath": folders.config.to_string_lossy(),
+            "configError": config_error,
+            "configProblems": resolved.config_problems,
+            "slots": slots_out,
+            "skills": skill_list(&skills),
+            "repoOverrides": overrides,
+            "projectsError": projects_err,
+            "modelsRev": rev,
+            "modelsSession": self.models_session,
+        }))
+    }
+
+    pub async fn set_workflow_slot(&self, slot: &str, value: Value) -> Result<Value> {
+        check_slot(slot)?;
+        let folders = self.base_folders()?;
+        let (s, v) = (slot.to_string(), value.clone());
+        let problems = tokio::task::spawn_blocking(move || slot_value_problems(&folders, &s, &v)).await?;
+        if !problems.is_empty() {
+            bail!("{}", problems.join("; "));
+        }
+        if slot == "delivery" {
+            self.check_repo_deploy_skills(Some(&value)).await?;
+        }
+        self.write_workflow_slot(slot, Some(value)).await?;
+        self.workflow_view().await
+    }
+
+    pub async fn clear_workflow_slot(&self, slot: &str) -> Result<Value> {
+        check_slot(slot)?;
+        if slot == "delivery" {
+            self.check_repo_deploy_skills(None).await?;
+        }
+        self.write_workflow_slot(slot, None).await?;
+        self.workflow_view().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::problem_slot;
+
+    #[test]
+    fn problem_slot_names_the_slot_a_repo_problem_is_about() {
+        assert_eq!(problem_slot(".t3-workflow.json.delivery: cannot mix"), Some("delivery"));
+        assert_eq!(problem_slot("AGENTS.md passes[0]: 'x y' is not a skill name"), Some("passes"));
+        assert_eq!(problem_slot("AGENTS.md review: bad"), Some("review"));
+        assert_eq!(problem_slot("AGENTS.md Credential renewal: 'x' is not `match` -> `skill`"), Some("credentials"));
+        assert_eq!(problem_slot(".t3-workflow.json.models.worker: bad"), None);
+        assert_eq!(problem_slot(".t3-workflow.json.reviewers: bad"), None);
+    }
+}

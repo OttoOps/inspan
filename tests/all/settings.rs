@@ -20,6 +20,10 @@ const ROUTES: &[(&str, &str)] = &[
     ("PUT", "/api/settings"),
     ("GET", "/api/settings/pools"),
     ("HEAD", "/api/settings/pools"),
+    ("GET", "/api/settings/workflow"),
+    ("HEAD", "/api/settings/workflow"),
+    ("PUT", "/api/settings/workflow/review"),
+    ("DELETE", "/api/settings/workflow/review"),
 ];
 
 struct Board {
@@ -197,7 +201,7 @@ impl Remote {
             assert_eq!(opened["gear"], true, "the owner's board shows the gear: {opened}");
             assert_eq!(opened["modelsOnly"], false, "the owner's Settings shows every section: {opened}");
             assert!(opened["sections"].as_u64().unwrap() > 0, "{opened}");
-            for (method, path) in ROUTES.iter().filter(|(m, _)| *m != "PUT") {
+            for (method, path) in ROUTES.iter().filter(|(m, _)| !matches!(*m, "PUT" | "DELETE")) {
                 let r = self.send(&route, method, path).send().await.unwrap();
                 assert_eq!(r.status(), 200, "{method} {path}");
             }
@@ -211,6 +215,9 @@ impl Remote {
             assert_eq!(saved.status(), 200);
             assert_eq!(self.b.h.app.config().board.feed, 33);
             std::fs::remove_file(self.b.file()).unwrap();
+            let clear = || self.send(&route, "DELETE", "/api/settings/workflow/review");
+            assert_eq!(clear().send().await.unwrap().status(), 403, "no CSRF token");
+            assert_eq!(clear().header("X-T3CM-CSRF", &self.b.h.app.csrf).send().await.unwrap().status(), 200);
         }
     }
 }

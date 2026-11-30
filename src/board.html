@@ -401,6 +401,13 @@ a:hover > .spill, a:focus-visible > .spill { border-color: currentColor; }
 .md-msg { font-size: 12px; line-height: 16px; color: var(--fg-2); }
 .md-msg.bad { color: var(--fail); }
 .md-msg.good { color: var(--done); }
+.wf-box { display: grid; gap: 12px; min-width: 0; }
+.wf-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.wf-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.wf-name { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.wf-cred { display: grid; gap: 4px; min-width: 0; }
+.wf-row input[type=text] { flex: 2 1 200px; min-width: 0; }
+.wf-row select { flex: 1 1 160px; min-width: 0; }
 @media (max-width: 540px) { .md-grid { grid-template-columns: minmax(0, 1fr); } }
 
 #settings-btn, #theme-btn { flex: none; }
@@ -11304,8 +11311,379 @@ function initModels() {
   }
 }
 
+const WF_SLOTS = ["review", "passes", "credentials", "delivery"];
+const WF_TITLES = { review: "Review", passes: "Passes", credentials: "Credential renewal", delivery: "Delivery" };
+const WF_NONE = "\u0000none";
+const wfState = { data: null, reqSeq: 0, appliedSeq: 0, loadErr: "", draft: {}, dirty: {}, busy: {}, msg: {}, rowErr: {} };
+
+function wfEntry(slot) {
+  return (wfState.data && wfState.data.slots && wfState.data.slots[slot]) || null;
+}
+
+function wfSkillNames() {
+  return ((wfState.data && wfState.data.skills) || []).map((s) => s.name);
+}
+
+function wfStepsSeed(mode, skill) {
+  const steps = [{ id: "merge", kind: "builtin", gate: "always", scope: "pr" }];
+  if (mode === "tag-deploy") steps.push({ id: "deploy", kind: "skill", skill: skill || "", gate: "chain", scope: "pr", watch: true });
+  return { steps, closeAfter: "ticket" };
+}
+
+function wfDraftFrom(slot) {
+  const entry = wfEntry(slot);
+  const v = entry && entry.set ? entry.value : undefined;
+  if (slot === "review") return v === undefined ? "" : v === null ? WF_NONE : String(v);
+  if (slot === "passes") return Array.isArray(v) ? v.map(String) : [];
+  if (slot === "credentials") {
+    return Array.isArray(v) ? v.map((c) => ({ match: String((c && c.match) || ""), skill: String((c && c.skill) || "") })) : [];
+  }
+  const raw = v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  const form = entry && entry.form === "steps" ? "steps" : "mode";
+  const mode = raw.mode === "tag-deploy" ? "tag-deploy" : "merge";
+  const skill = typeof raw.skill === "string" ? raw.skill : "";
+  const json = JSON.stringify(form === "steps" ? raw : wfStepsSeed(mode, skill), null, 2);
+  return { form, mode, skill, json, jsonEdited: form === "steps" };
+}
+
+function wfJsonProblem(text) {
+  let v;
+  try { v = JSON.parse(text); } catch (err) { return "Not valid JSON: " + err.message; }
+  if (!v || typeof v !== "object" || Array.isArray(v)) return "The delivery block must be a JSON object.";
+  return "";
+}
+
+function wfPayload(slot) {
+  const d = wfState.draft[slot];
+  if (slot === "review") return d === WF_NONE ? null : d;
+  if (slot === "passes") return d.slice();
+  if (slot === "credentials") return d.map((c) => ({ match: c.match, skill: c.skill }));
+  if (d.form === "steps") return JSON.parse(d.json);
+  return d.mode === "tag-deploy" ? { mode: "tag-deploy", skill: d.skill } : { mode: "merge" };
+}
+
+function wfDraftProblem(slot) {
+  const d = wfState.draft[slot];
+  if (slot === "review") return d ? "" : "Choose a reviewer, or none.";
+  if (slot === "credentials") {
+    const i = d.findIndex((c) => !c.match || !c.skill);
+    return i < 0 ? "" : "Give row " + (i + 1) + " a pattern and a skill.";
+  }
+  if (slot === "delivery") {
+    if (d.form === "steps") return wfJsonProblem(d.json);
+    if (d.mode === "tag-deploy" && !d.skill) return "Choose the deploy skill.";
+  }
+  return "";
+}
+
+function wfOptions(names, current, lead) {
+  const opts = (lead || []).concat(names.map((n) => ({ value: n, label: n })));
+  if (current && current !== WF_NONE && !names.includes(current)) opts.push({ value: current, label: current + " (not installed)" });
+  return opts.map((o) => h("option", { value: o.value }, o.label));
+}
+
+function wfSelect(id, label, opts, value, onchange) {
+  const sel = h("select", { id, "aria-label": label, onchange }, opts);
+  sel.value = value;
+  return sel;
+}
+
+function wfEdit(slot, change, repaint) {
+  change(wfState.draft[slot]);
+  const shown = !!wfState.msg[slot] || Object.keys(wfState.rowErr[slot] || {}).length > 0;
+  wfState.dirty[slot] = true;
+  wfState.rowErr[slot] = {};
+  wfState.msg[slot] = null;
+  if (repaint || shown) paintWorkflow();
+  else wfPaintActs(slot);
+}
+
+function wfReview() {
+  const d = wfState.draft.review;
+  const lead = [{ value: "", label: "Choose a reviewer" }, { value: WF_NONE, label: "None: no review before the PR opens" }];
+  return h("div", { class: "md-field" },
+    h("label", { for: "wf-review" }, "Reviewer"),
+    wfSelect("wf-review", null, wfOptions(wfSkillNames(), d, lead), d, (e) => wfEdit("review", () => { wfState.draft.review = e.target.value; }, false)));
+}
+
+function wfPasses() {
+  const list = wfState.draft.passes;
+  const names = wfSkillNames();
+  const rows = list.map((name, i) => h("li", { class: "wf-row" },
+    h("span", { class: "wf-name mono" }, name + (names.includes(name) ? "" : " (not installed)")),
+    h("button", { class: "btn", type: "button", id: "wf-passes-up-" + i, "aria-label": "Move " + name + " up", disabled: i === 0,
+      onclick: () => wfEdit("passes", (l) => l.splice(i - 1, 0, l.splice(i, 1)[0]), true) }, "Up"),
+    h("button", { class: "btn", type: "button", id: "wf-passes-down-" + i, "aria-label": "Move " + name + " down", disabled: i === list.length - 1,
+      onclick: () => wfEdit("passes", (l) => l.splice(i + 1, 0, l.splice(i, 1)[0]), true) }, "Down"),
+    h("button", { class: "btn", type: "button", id: "wf-passes-remove-" + i, "aria-label": "Remove " + name,
+      onclick: () => wfEdit("passes", (l) => l.splice(i, 1), true) }, "Remove")));
+  const free = names.filter((n) => !list.includes(n));
+  const add = wfSelect("wf-passes-add", "Pass to add", wfOptions(free, "", [{ value: "", label: free.length ? "Choose a skill" : "No other skills installed" }]), "", () => {
+    $("wf-passes-add-btn").disabled = !$("wf-passes-add").value;
+  });
+  return [
+    list.length ? h("ol", { class: "wf-list", id: "wf-passes-list" }, rows)
+      : h("p", { class: "meta", id: "wf-passes-list" }, "No passes. Saving an empty list turns passes off; Clear returns to the default."),
+    h("div", { class: "wf-row" }, add,
+      h("button", { class: "btn", type: "button", id: "wf-passes-add-btn", disabled: true, onclick: () => {
+        const name = $("wf-passes-add").value;
+        if (name) wfEdit("passes", (l) => l.push(name), true);
+      } }, "Add pass")),
+  ];
+}
+
+function wfCredentials() {
+  const rows = wfState.draft.credentials;
+  const errs = wfState.rowErr.credentials || {};
+  const names = wfSkillNames();
+  const items = rows.map((c, i) => h("li", { class: "wf-cred" },
+    h("div", { class: "wf-row" },
+      h("input", { type: "text", class: "mono", id: "wf-cred-match-" + i, "aria-label": "Pattern " + (i + 1), placeholder: "Regular expression",
+        spellcheck: "false", autocomplete: "off", value: c.match, "aria-invalid": errs[i] ? "true" : null,
+        "aria-describedby": errs[i] ? "wf-cred-err-" + i : null,
+        oninput: (e) => wfEdit("credentials", (l) => { l[i].match = e.target.value; }, false) }),
+      wfSelect("wf-cred-skill-" + i, "Renewal skill " + (i + 1), wfOptions(names, c.skill, [{ value: "", label: "Choose a skill" }]), c.skill,
+        (e) => wfEdit("credentials", (l) => { l[i].skill = e.target.value; }, false)),
+      h("button", { class: "btn", type: "button", id: "wf-cred-remove-" + i, "aria-label": "Remove row " + (i + 1),
+        onclick: () => wfEdit("credentials", (l) => l.splice(i, 1), true) }, "Remove")),
+    errs[i] ? h("p", { class: "conf-err", id: "wf-cred-err-" + i }, errs[i]) : null));
+  return [
+    rows.length ? h("ol", { class: "wf-list", id: "wf-cred-list" }, items)
+      : h("p", { class: "meta", id: "wf-cred-list" }, "No renewals. Saving an empty list turns renewal off; Clear returns to the default."),
+    h("div", { class: "wf-row" },
+      h("button", { class: "btn", type: "button", id: "wf-cred-add", onclick: () => wfEdit("credentials", (l) => l.push({ match: "", skill: "" }), true) }, "Add row")),
+  ];
+}
+
+function wfTextarea(text, err) {
+  const ta = h("textarea", { id: "wf-delivery-json", class: "conf-json", spellcheck: "false", "aria-invalid": err ? "true" : null,
+    "aria-describedby": "wf-delivery-json-err",
+    oninput: (e) => wfEdit("delivery", (x) => { x.json = e.target.value; x.jsonEdited = true; }, false) });
+  ta.value = text;
+  return ta;
+}
+
+function wfDelivery() {
+  const d = wfState.draft.delivery;
+  const setForm = (form) => wfEdit("delivery", (x) => {
+    if (form === x.form) return;
+    if (form === "steps" && !x.jsonEdited) x.json = JSON.stringify(wfStepsSeed(x.mode, x.skill), null, 2);
+    x.form = form;
+  }, true);
+  const jsonErr = d.form === "steps" ? wfJsonProblem(d.json) : "";
+  const names = wfSkillNames();
+  return [
+    h("div", { class: "md-modes", role: "group", "aria-label": "Delivery form" },
+      h("button", { class: "btn", type: "button", id: "wf-delivery-form-mode", "aria-pressed": d.form === "mode" ? "true" : "false", onclick: () => setForm("mode") }, "Mode"),
+      h("button", { class: "btn", type: "button", id: "wf-delivery-form-steps", "aria-pressed": d.form === "steps" ? "true" : "false", onclick: () => setForm("steps") }, "Steps (JSON)")),
+    d.form === "mode" ? h("div", { class: "md-grid" },
+      h("div", { class: "md-field" },
+        h("label", { for: "wf-delivery-mode" }, "Mode"),
+        wfSelect("wf-delivery-mode", null, [h("option", { value: "merge" }, "merge"), h("option", { value: "tag-deploy" }, "tag-deploy")], d.mode,
+          (e) => wfEdit("delivery", (x) => { x.mode = e.target.value; }, true))),
+      d.mode === "tag-deploy" ? h("div", { class: "md-field" },
+        h("label", { for: "wf-delivery-skill" }, "Deploy skill"),
+        wfSelect("wf-delivery-skill", null, wfOptions(names, d.skill, [{ value: "", label: "Choose a skill" }]), d.skill,
+          (e) => wfEdit("delivery", (x) => { x.skill = e.target.value; }, false))) : null)
+      : h("div", { class: "md-field conf-field" },
+        h("label", { for: "wf-delivery-json" }, "The delivery block"),
+        wfTextarea(d.json, jsonErr),
+        h("p", { class: "conf-err", id: "wf-delivery-json-err" }, jsonErr)),
+  ];
+}
+
+function wfCurrent(slot) {
+  const e = wfEntry(slot);
+  if (!e) return "";
+  return String(e.line || "").replace(/^[a-z]+: /, "");
+}
+
+function wfOverrides(slot) {
+  const all = ((wfState.data && wfState.data.repoOverrides) || []).filter((o) => o.slot === slot || o.slot === null);
+  if (!all.length) return null;
+  return h("div", { class: "md-ovr", id: "wf-" + slot + "-ovr" },
+    h("p", { class: "meta" }, "Repo overrides take precedence over the user setting above for those projects:"),
+    h("ul", { id: "wf-" + slot + "-ovr-list" }, all.map((o) => {
+      const label = o.repo ? o.title + " (" + o.repo + ")" : o.title;
+      return o.error
+        ? h("li", { class: "bad" }, label + ": " + sourceLabel(o.source) + " - " + o.error)
+        : h("li", {}, label + ": " + sourceLabel(o.source) + " sets " + String(o.line || "").replace(/^[a-z]+: /, ""));
+    })));
+}
+
+const WF_HELP = {
+  review: "The skill a worker runs on its branch before it opens the PR. None turns the review off; Clear returns to the default reviewer.",
+  passes: "Skills a worker runs, in this order, on its finished work and on text it publishes.",
+  credentials: "When a command fails with output that matches a pattern, the worker runs that skill to renew the credential. Patterns use Rust regex syntax.",
+  delivery: "How a merged PR is delivered. Mode covers merge and tag-deploy. A config with steps or closeAfter is edited as JSON.",
+};
+const WF_BUILD = { review: wfReview, passes: wfPasses, credentials: wfCredentials, delivery: wfDelivery };
+
+function wfSection(slot) {
+  const msg = wfState.msg[slot];
+  const lower = WF_TITLES[slot].toLowerCase();
+  return h("section", { class: "md-sec", id: "wf-sec-" + slot, "aria-labelledby": "wf-" + slot + "-h" },
+    h("div", { class: "md-sec-h" },
+      h("h3", { id: "wf-" + slot + "-h" }, WF_TITLES[slot]),
+      h("span", { class: "md-cur", id: "wf-" + slot + "-cur" }, wfCurrent(slot))),
+    h("p", { class: "meta" }, WF_HELP[slot]),
+    h("div", { class: "md-fields", inert: wfState.busy[slot] ? true : null }, WF_BUILD[slot]()),
+    wfOverrides(slot),
+    h("div", { class: "md-acts" },
+      h("button", { class: "btn go", type: "button", id: "wf-" + slot + "-save", onclick: () => saveWorkflowSlot(slot) }, "Save " + lower),
+      h("button", { class: "btn", type: "button", id: "wf-" + slot + "-clear", onclick: () => clearWorkflowSlot(slot) }, "Clear"),
+      h("span", { class: "md-msg" + (msg && msg.bad ? " bad" : msg && msg.good ? " good" : ""), id: "wf-" + slot + "-msg", role: "status" }, msg ? msg.text : "")));
+}
+
+function wfPaintActs(slot) {
+  const save = $("wf-" + slot + "-save");
+  const clear = $("wf-" + slot + "-clear");
+  if (!save || !clear) return;
+  const entry = wfEntry(slot);
+  const busy = !!wfState.busy[slot];
+  save.disabled = !wfState.data || busy || !!wfDraftProblem(slot);
+  clear.disabled = !entry || busy || !entry.set;
+  if (slot === "delivery" && wfState.draft.delivery.form === "steps") {
+    const err = wfJsonProblem(wfState.draft.delivery.json);
+    setText($("wf-delivery-json-err"), err);
+    setAttr($("wf-delivery-json"), "aria-invalid", err ? "true" : null);
+  }
+}
+
+function paintWorkflow() {
+  const box = $("settings-workflow");
+  if (!box || !box.isConnected) return;
+  const active = document.activeElement;
+  const keep = active && box.contains(active) && active.id ? active.id : "";
+  const sel = keep && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
+  const d = wfState.data;
+  const problems = d ? [d.configError, ...(d.configProblems || [])].filter(Boolean) : [];
+  const errs = [wfState.loadErr, d && d.projectsError ? "Projects: " + d.projectsError : ""].filter(Boolean);
+  const kids = [
+    h("p", { class: "meta" }, "Writes the user layer of ", h("code", { class: "mono", id: "wf-path" }, d ? d.configPath : "the T3 workflow config"),
+      ". Each section saves on its own; Save settings below does not include them. Changes apply to the next role that looks the slot up."),
+    errs.length ? h("p", { class: "md-msg bad", id: "wf-load-err" }, errs.join(" · ")) : null,
+    problems.length ? h("p", { class: "md-msg bad", id: "wf-config-err" }, "The workflow config has problems, and the roles ignore it until they are fixed: " + problems.join("; ")) : null,
+  ];
+  if (d) for (const slot of WF_SLOTS) kids.push(wfSection(slot));
+  else if (!wfState.loadErr) kids.push(h("p", { class: "meta" }, "Loading the workflow config..."));
+  box.replaceChildren(...kids);
+  if (d) for (const slot of WF_SLOTS) wfPaintActs(slot);
+  if (keep) {
+    const el = $(keep);
+    if (el && el.isConnected) {
+      el.focus();
+      if (sel && el.setSelectionRange) el.setSelectionRange(sel[0], sel[1]);
+    }
+  }
+}
+
+function wfSnapshotIsOlder(d, seq) {
+  const old = wfState.data;
+  if (!old || d.modelsSession !== old.modelsSession) return seq < wfState.appliedSeq;
+  if (d.modelsRev !== old.modelsRev) return d.modelsRev < old.modelsRev;
+  return seq < wfState.appliedSeq;
+}
+
+function applyWorkflowSnapshot(d, seq) {
+  if (!d || typeof d !== "object" || wfSnapshotIsOlder(d, seq)) return false;
+  wfState.data = d;
+  wfState.appliedSeq = Math.max(seq, wfState.appliedSeq);
+  wfState.loadErr = "";
+  for (const slot of WF_SLOTS) if (!wfState.dirty[slot] || !wfState.draft[slot]) wfState.draft[slot] = wfDraftFrom(slot);
+  paintWorkflow();
+  return true;
+}
+
+async function refreshWorkflow() {
+  if (authBlocked) return false;
+  const seq = ++wfState.reqSeq;
+  try {
+    const d = await send("GET", "/api/settings/workflow");
+    return applyWorkflowSnapshot(d, seq);
+  } catch (err) {
+    if (seq >= wfState.appliedSeq) {
+      wfState.loadErr = "Could not load the workflow config: " + err.message;
+      paintWorkflow();
+    }
+    return false;
+  }
+}
+
+function wfRowErrors(slot, message) {
+  const out = {};
+  if (slot !== "credentials") return out;
+  const text = String(message);
+  const heads = [...text.matchAll(/(?:config\.json\.)?credentials\[(\d+)\](?:\.(?:match|skill))?: /g)];
+  heads.forEach((m, k) => {
+    const end = k + 1 < heads.length ? heads[k + 1].index : text.length;
+    const said = text.slice(m.index + m[0].length, end).replace(/; $/, "");
+    const i = Number(m[1]);
+    out[i] = out[i] ? out[i] + "; " + said : said;
+  });
+  return out;
+}
+
+async function wfWrite(slot, method) {
+  if (wfState.busy[slot]) return;
+  let body;
+  if (method === "PUT") {
+    const problem = wfDraftProblem(slot);
+    if (problem) {
+      wfState.msg[slot] = { text: problem, bad: true };
+      paintWorkflow();
+      return;
+    }
+    body = { value: wfPayload(slot) };
+  }
+  const seq = ++wfState.reqSeq;
+  const verb = method === "PUT" ? "saved" : "cleared";
+  wfState.busy[slot] = true;
+  wfState.msg[slot] = { text: method === "PUT" ? "Saving..." : "Clearing..." };
+  paintWorkflow();
+  try {
+    const updated = await send(method, "/api/settings/workflow/" + slot, body);
+    wfState.dirty[slot] = false;
+    wfState.draft[slot] = null;
+    wfState.rowErr[slot] = {};
+    wfState.busy[slot] = false;
+    wfState.msg[slot] = { text: method === "PUT" ? "Saved." : "Cleared.", good: true };
+    if (!applyWorkflowSnapshot(updated, seq)) {
+      wfState.draft[slot] = wfDraftFrom(slot);
+      paintWorkflow();
+    }
+    announce(WF_TITLES[slot] + " " + verb + ": " + wfCurrent(slot) + ".");
+  } catch (err) {
+    wfState.busy[slot] = false;
+    wfState.rowErr[slot] = wfRowErrors(slot, err.message);
+    wfState.msg[slot] = { text: err.message, bad: true };
+    paintWorkflow();
+    announce(err.message, true);
+  }
+}
+
+function saveWorkflowSlot(slot) { return wfWrite(slot, "PUT"); }
+
+function clearWorkflowSlot(slot) { return wfWrite(slot, "DELETE"); }
+
+function resetWorkflow() {
+  for (const slot of WF_SLOTS) {
+    wfState.dirty[slot] = false;
+    wfState.msg[slot] = null;
+    wfState.rowErr[slot] = {};
+    wfState.draft[slot] = wfState.data ? wfDraftFrom(slot) : null;
+  }
+}
+
+function startWorkflow() {
+  for (const slot of WF_SLOTS) if (wfState.data && !wfState.draft[slot]) wfState.draft[slot] = wfDraftFrom(slot);
+  paintWorkflow();
+  refreshWorkflow();
+}
+
 const CONF_SECTIONS = [
   ["launches", "Launches"],
+  ["workflow", "Workflow"],
   ["pools", "Pools"],
   ["board", "Board"],
   ["flow", "Flow"],
@@ -12382,6 +12760,7 @@ async function refreshPoolStates() {
 
 const CONF_BUILD = {
   launches: confLaunches,
+  workflow: () => [],
   pools: confPools,
   board: confBoard,
   flow: confFlow,
@@ -12399,7 +12778,7 @@ function buildSection(sec) {
   const top = box.scrollTop;
   conf.fields.set(sec, []);
   if (sec === "flow") conf.flowNote = null;
-  const kids = conf.draft
+  const kids = sec === "workflow" ? [] : conf.draft
     ? CONF_BUILD[sec]().flat().filter(Boolean)
     : [h("p", { class: "meta" }, conf.data ? "This file can't be edited here." : "Loading settings...")];
   panel.body.replaceChildren(...kids);
@@ -12748,6 +13127,7 @@ function showSection(sec) {
   buildSection(sec);
   paintSettings();
   if (sec === "pools") refreshPoolStates();
+  if (sec === "workflow") startWorkflow();
 }
 
 function placePickers(home) {
@@ -12768,6 +13148,7 @@ function openSettings(picker) {
     }
     conf.saveError = "";
     if (picker) conf.tab = "launches";
+    resetWorkflow();
     buildSettings();
   }
   if (dlg.showModal) dlg.showModal();
@@ -12871,7 +13252,7 @@ function buildSettingsDialog() {
         h("p", { class: "meta" }, "The ticket, worker and ask models save on their own, with their own Save buttons."),
         h("p", { class: "meta", id: "settings-ask-hold", hidden: true }, "Save or discard your other changes before you save the ask model."),
         h("div", { id: "settings-pickers" }),
-      ] : [],
+      ] : sec === "workflow" ? [h("div", { class: "wf-box", id: "settings-workflow" })] : [],
       body);
     tabs.append(tab);
     pick.append(option);

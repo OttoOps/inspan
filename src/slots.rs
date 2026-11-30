@@ -1316,6 +1316,25 @@ pub fn parse_agent_workflow(text: &str) -> (Map<String, Value>, Vec<String>) {
     (cfg, problems)
 }
 
+pub fn repo_delivery_lacks_skill(root: &Path, user_delivery: Option<&Value>) -> bool {
+    let (block, _) = repo_override(root);
+    let repo_path = root.join(REPO_CONFIG_FILE);
+    let repo_json = std::fs::read(&repo_path)
+        .ok()
+        .and_then(|raw| parse_user_config(&repo_path, &raw).ok())
+        .filter(|c| validate_config(c, REPO_CONFIG_FILE).is_empty())
+        .unwrap_or_default();
+    let mut d: Map<String, Value> = [("mode".to_string(), json!("merge"))].into_iter().collect();
+    for layer in [user_delivery, block.get("delivery"), repo_json.get("delivery")] {
+        if let Some(next) = layer.and_then(Value::as_object).and_then(|l| merge_delivery_layer(&d, l)) {
+            d = next;
+        }
+    }
+    !d.contains_key("steps")
+        && d.get("mode").and_then(Value::as_str) == Some("tag-deploy")
+        && !d.get("skill").is_some_and(truthy)
+}
+
 pub fn repo_override(root: &Path) -> (Map<String, Value>, Vec<String>) {
     let path = root.join("AGENTS.md");
     match std::fs::read(&path) {
@@ -1638,6 +1657,17 @@ pub fn installed_skills(roots: &[SearchRoot]) -> Vec<Skill> {
         }
     }
     found
+}
+
+pub fn user_skills(folders: &Folders) -> Vec<Skill> {
+    let settings = std::fs::read(folders.claude.join("settings.json")).ok();
+    let enabled = Enabled::from_raw_files(&[settings.as_deref()]);
+    let no_project = Path::new("");
+    let roots: Vec<SearchRoot> = search_roots(folders, no_project, &enabled)
+        .into_iter()
+        .filter(|r| r.label != "project .claude/skills")
+        .collect();
+    installed_skills(&roots)
 }
 
 pub fn bare(reference: &str) -> &str {
@@ -2058,6 +2088,10 @@ impl Resolved {
     }
 
     pub fn build_user_only(folders: &Folders) -> Resolved {
+        Resolved::build_user_with(folders, Vec::new())
+    }
+
+    pub fn build_user_with(folders: &Folders, skills: Vec<Skill>) -> Resolved {
         let config_raw = read_optional(&folders.config);
         let config_exists = !matches!(config_raw, Ok(None));
         let snap = Snapshot {
@@ -2070,7 +2104,7 @@ impl Resolved {
             agents_md_raw: Ok(None),
             repo_config_exists: false,
             repo_config_raw: Ok(None),
-            skills: Vec::new(),
+            skills,
         };
         Resolved::build_from_snapshot(&snap)
     }

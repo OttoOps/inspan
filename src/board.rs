@@ -2102,7 +2102,7 @@ impl Wf {
         Ok(())
     }
 
-    async fn projects(&self) -> Result<Vec<Value>> {
+    pub(crate) async fn projects(&self) -> Result<Vec<Value>> {
         let all = self.project_list().await?;
         Ok(all.into_iter().filter(|p| p["deletedAt"].is_null() && p["archivedAt"].is_null()).collect())
     }
@@ -3997,7 +3997,7 @@ impl Wf {
         })
     }
 
-    fn project_repo(
+    pub(crate) fn project_repo(
         &self,
         p: &Value,
         pid: &str,

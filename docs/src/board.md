@@ -296,6 +296,7 @@ read returns.
 | Section | Holds |
 |---|---|
 | Launches | The ticket, worker and ask model pickers, and `board.runtimeMode` |
+| Workflow | The `review`, `passes`, `credentials` and `delivery` slots of the T3 workflow config, each with its own Save and Clear |
 | Pools | Each [pool](config.md#pools) and its members, with each member's live state |
 | Board | The other `board` keys, such as `feed`, the GitHub check intervals, `openLinks`, `layout` and `remote` |
 | Flow | Launch mode, `maxTickets`, the ticket cap `maxTicketsTotal`, repository discovery (`repos`, `includeRepos`, `excludeRepos`), queue opt-in filter (`optIn.label`, `optIn.milestone`), and `serializeFileConflicts` |
@@ -332,6 +333,42 @@ the picker, the board lists each project whose `.t3-workflow.json` or
 that project. A save keeps every other key in the workflow config as it was.
 When the workflow config fails its checks, or names a version other than 1,
 the save writes nothing and shows the checker's message.
+
+**Workflow** edits the user-config layer of four
+[slots](getting-started.md#slots) in the T3 workflow config,
+`~/.config/t3-workflow/config.json`, the same file the worker picker writes.
+Each slot has its own section, Save and Clear, and Save settings does not
+include them. A section's heading shows the slot in effect and its layer:
+`[user]`, or `[default]` when the user config leaves it unset.
+
+| Section | Edits |
+|---|---|
+| Review | `review`: one installed skill, or **None**, which saves `null` and turns the review off |
+| Passes | `passes`: an ordered list of installed skills. **Add pass**, **Up**, **Down** and **Remove** change the list, and an empty list turns passes off. |
+| Credential renewal | `credentials`: rows of a `match` pattern and the skill that renews it. Patterns use Rust regex syntax, so a pattern the checks refuse shows its error under its row. |
+| Delivery | `delivery`. **Mode** picks `merge`, or `tag-deploy` and its deploy skill. **Steps (JSON)** edits the whole block as JSON, for `steps` and `closeAfter`. A config that already uses `steps` or `closeAfter` opens in Steps. Switching from Mode to Steps fills in the steps that mode stands for. |
+
+The skill lists hold the skills installed for your user, under
+`~/.claude/skills`, `~/.agents/skills`, `~/.codex/skills`,
+`~/.gemini/config/skills` and enabled plugins. **Clear** takes the key out of
+the file, so the slot's default applies again, as
+`printf '{}\n' | t3cm setup write --unset <slot>` does. Under each section,
+the board lists each project whose `.t3-workflow.json` or `AGENTS.md` sets
+that slot, which wins over the user setting for that project, along with any
+problem in that file's setting.
+
+A save writes nothing and shows the checker's message when the value fails the
+workflow config checks: a pattern that is not a regular expression, a name
+that is not a skill name, `tag-deploy` with no deploy skill, or a `delivery`
+block that mixes `mode` or `skill` with `steps` or `closeAfter`. It also
+refuses a skill that is not installed, or a bare name that matches more than
+one installed skill. A project whose `AGENTS.md` or `.t3-workflow.json` says
+`tag-deploy` but names no deploy skill takes the skill from the user config,
+so a `delivery` change that would leave such a project with no deploy skill is
+refused too, and names the project. That way `t3cm doctor` still passes after
+the save. A save keeps every other key in the file as it was, and it fails when another part of
+the file fails its checks; clearing the broken slot fixes that. The roles pick
+up a change the next time they look the slot up, with no restart.
 
 **Save settings** writes every section at once and pauses editing until it
 finishes. It then [reloads](config.md#reload) the service, which also applies
@@ -1870,6 +1907,26 @@ changes the ticket launch model with `PUT /api/models/ticket`, which writes
 `models.ticket` and leaves the legacy `board` ticket keys alone, and the worker
 model with `PUT` and `DELETE /api/models/worker`.
 
+`/api/settings/workflow` reads and writes the `review`, `passes`,
+`credentials` and `delivery` slots of the user workflow config for the
+[Workflow](#settings) section, with the same access rules as
+`/api/settings`. `GET` returns these fields:
+
+| Field | Holds |
+|---|---|
+| `configPath` | The user workflow config |
+| `configError`, `configProblems` | Why the file cannot be read, and the checks it fails. The roles ignore the file while either is set. |
+| `slots` | For each of the four slots: `set` (whether the file sets the key), `value` (the key as the file has it, or `null`), `effective` (the slot as `wf.slot` resolves it from the user layer), `line` (the `t3cm slots` line), and for `delivery`, `form`: `steps` when the block uses `steps` or `closeAfter`, else `mode` |
+| `skills` | Each installed skill as `{name, where, inline}`, sorted by name |
+| `repoOverrides` | Each project whose `AGENTS.md` or `.t3-workflow.json` sets one of the slots, as `{projectId, title, repo, slot, source, line}`, or with `error` in place of `line` for a setting the checks refuse. `slot` is `null` for a problem with the whole `.t3-workflow.json`. |
+| `projectsError` | Why T3 could not list projects, or `null` |
+| `modelsRev`, `modelsSession` | The same counters as `GET /api/models`, which every workflow config write moves |
+
+`PUT /api/settings/workflow/<slot>` with `{"value": ...}` sets the slot to
+`value`, and `DELETE /api/settings/workflow/<slot>` drops it. Both need the
+`X-T3CM-CSRF` token and return the updated view. Any other slot name, a body
+with another key, or a value the checks refuse is a 400 that writes nothing.
+
 ## HTTP routes
 
 | Route | Does |
@@ -1893,6 +1950,9 @@ model with `PUT` and `DELETE /api/models/worker`.
 | `DELETE /api/models/worker` | Drop `models.worker` from the user workflow config (and an emptied `models` block), so the default applies to worker launches; returns the updated `/api/models` view |
 | `PUT /api/models/ask` `{mode, ...}` | Persist the ask box mode to t3cm's `config.json` (`board.askInstanceId`/`askModel`/`askEffort` or `board.askPool`) and apply it live with no restart; returns the updated `/api/models` view |
 | `GET /api/settings` | Loopback or the Tailscale owner: the config file, its revision, the saved, default and running values, the keys that need a restart, and any errors. See [Settings API](#settings-api) |
+| `GET /api/settings/workflow` | Loopback or the Tailscale owner: the `review`, `passes`, `credentials` and `delivery` slots of the user workflow config, the installed skills, and per-project repo overrides. See [Settings API](#settings-api) |
+| `PUT /api/settings/workflow/<slot>` `{value}` | Loopback or the Tailscale owner: set one of those slots in the user workflow config after the workflow config checks and an installed-skill check; keeps every other key; returns the updated view |
+| `DELETE /api/settings/workflow/<slot>` | Loopback or the Tailscale owner: drop one of those slots from the user workflow config, so its default applies; returns the updated view |
 | `PUT /api/settings` `{revision, file}` | Loopback or the Tailscale owner: check and save the whole config, then reload it; returns `{revision, restart, warnings}` (409 for a stale revision, 422 with per-field `errors` for an invalid result) |
 | `GET /api/settings/pools` | Loopback or the Tailscale owner: `{pools}`, each pool's live member state as `wf.pools()` reports it |
 | `POST /api/tickets/{thread}/close` `{notify?}` | Close an idle, paused or failed open ticket's link, resolve its open cards, and move it to Done; with `notify: true`, also message the thread (404 if not a board ticket, 400 if running, waiting or already done, 503 if T3 cannot verify the thread) |

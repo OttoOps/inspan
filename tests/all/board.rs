@@ -11906,3 +11906,476 @@ return {{ epicMenu, subMenu, closedMenu, opened, tooMany, closed, inDrawer, from
         "{r}"
     );
 }
+
+async fn workflow_server() -> Srv {
+    let s = worker_model_server().await;
+    let skills = s.h.dir.path().join("home/.claude/skills");
+    for name in ["sol-loop", "unslop", "pr", "aws-renew", "deploy-prod"] {
+        let d = skills.join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("SKILL.md"), format!("---\nname: {name}\ndescription: test\n---\n\nBody.\n")).unwrap();
+    }
+    let home = s.h.dir.path().join("home");
+    let mut installed = json!({"version": 2, "plugins": {}});
+    for (plugin, record) in [
+        ("userok", json!({"scope": "user"})),
+        ("homeonly", json!({"scope": "local", "projectPath": home.to_string_lossy()})),
+    ] {
+        let root = home.join(".claude/plugins/cache/acme").join(plugin).join("1.0.0");
+        let d = root.join("skills").join(format!("{plugin}-skill"));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("SKILL.md"), format!("---\nname: {plugin}-skill\ndescription: test\n---\n\nBody.\n"))
+            .unwrap();
+        let mut record = record;
+        record["installPath"] = json!(root.to_string_lossy());
+        installed["plugins"][format!("{plugin}@acme")] = json!([record]);
+    }
+    std::fs::write(home.join(".claude/plugins/installed_plugins.json"), installed.to_string()).unwrap();
+    s
+}
+
+fn workflow_doctor_problems(h: &H) -> Vec<String> {
+    use t3_codemode::slots::{Caps, Enabled, Folders, Inputs, Resolved, doctor};
+    let folders = Folders::under(&h.dir.path().join("home"), None);
+    let root = h.dir.path().join("docs");
+    let enabled = Enabled::load(&folders.claude, &root);
+    let r = Resolved::build(&Inputs { folders: &folders, root: &root, listed: &[], enabled: &enabled });
+    doctor(&r, &Caps::Unchecked).0
+}
+
+const WORKFLOW_BASE: &str = r#"{
+  "version": 1,
+  "writtenBy": "0.19.0",
+  "review": "sol-loop",
+  "passes": ["unslop"],
+  "credentials": [{"match": "token expired", "skill": "aws-renew"}],
+  "delivery": {"mode": "merge"},
+  "models": {"worker": {"pool": "opus"}},
+  "steps": ["slot:review"]
+}"#;
+
+#[tokio::test]
+async fn board_workflow_route_sets_clears_and_preserves_each_slot() {
+    let s = workflow_server().await;
+    let base: Value = serde_json::from_str(WORKFLOW_BASE).unwrap();
+    write_workflow_config(&s.h, base.clone());
+
+    let view = s.get("/api/settings/workflow").await;
+    let skills: Vec<&str> = view["skills"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        skills,
+        ["aws-renew", "deploy-prod", "pr", "sol-loop", "unslop", "userok:userok-skill"],
+        "a plugin installed only for one project root stays out of the user list: {view}"
+    );
+    assert_eq!(view["slots"]["review"]["set"], true);
+    assert_eq!(view["slots"]["review"]["value"], "sol-loop");
+    assert_eq!(view["slots"]["review"]["effective"]["skill"]["status"], "ok");
+    assert_eq!(view["slots"]["passes"]["value"], json!(["unslop"]));
+    assert_eq!(view["slots"]["delivery"]["form"], "mode");
+    assert_eq!(view["configProblems"], json!([]));
+
+    let cases = [
+        ("review", json!(null)),
+        ("review", json!("pr")),
+        ("passes", json!(["pr", "unslop"])),
+        ("passes", json!([])),
+        ("credentials", json!([{"match": "(?i)expired", "skill": "aws-renew"}, {"match": "denied", "skill": "pr"}])),
+        ("credentials", json!([])),
+        ("delivery", json!({"mode": "tag-deploy", "skill": "deploy-prod"})),
+        (
+            "delivery",
+            json!({"steps": [
+                {"id": "merge", "kind": "builtin", "gate": "always", "scope": "pr"},
+                {"id": "deploy", "kind": "skill", "skill": "deploy-prod", "gate": "chain", "scope": "pr", "watch": true}
+            ], "closeAfter": "pr"}),
+        ),
+    ];
+    let mut rev = 0;
+    for (slot, value) in cases {
+        write_workflow_config(&s.h, base.clone());
+        let r = s.put(&format!("/api/settings/workflow/{slot}"), json!({"value": value}), Some(&s.csrf())).await;
+        assert_eq!(r.status(), 200, "{slot} {value}");
+        rev += 1;
+        let view: Value = r.json().await.unwrap();
+        assert_eq!(view["slots"][slot]["set"], true, "{view}");
+        assert_eq!(view["slots"][slot]["value"], value, "{view}");
+        assert_eq!(view["modelsRev"], rev);
+        let on_disk = read_workflow_config(&s.h);
+        let mut want = base.clone();
+        want[slot] = value.clone();
+        assert_eq!(on_disk, want, "{slot}: only that key changes");
+        assert_eq!(
+            on_disk.as_object().unwrap().keys().collect::<Vec<_>>(),
+            base.as_object().unwrap().keys().collect::<Vec<_>>(),
+            "key order is kept"
+        );
+        assert_eq!(workflow_doctor_problems(&s.h), Vec::<String>::new(), "doctor after setting {slot} {value}");
+
+        let r = s.delete(&format!("/api/settings/workflow/{slot}"), Some(&s.csrf())).await;
+        assert_eq!(r.status(), 200, "clear {slot}");
+        rev += 1;
+        let view: Value = r.json().await.unwrap();
+        assert_eq!(view["slots"][slot]["set"], false, "{view}");
+        assert_eq!(view["slots"][slot]["effective"]["source"], "default", "{view}");
+        let on_disk = read_workflow_config(&s.h);
+        let mut want = base.clone();
+        want.as_object_mut().unwrap().shift_remove(slot);
+        assert_eq!(on_disk, want, "{slot}: clear drops only that key");
+        assert_eq!(workflow_doctor_problems(&s.h), Vec::<String>::new(), "doctor after clearing {slot}");
+    }
+
+    let view = s.get("/api/settings/workflow").await;
+    assert_eq!(view["slots"]["delivery"]["form"], "mode");
+    write_workflow_config(&s.h, json!({"version": 1, "delivery": {"steps": [{"id": "merge"}], "closeAfter": "pr"}}));
+    let view = s.get("/api/settings/workflow").await;
+    assert_eq!(view["slots"]["delivery"]["form"], "steps", "{view}");
+
+    let docs = s.h.dir.path().join("docs");
+    write_workflow_config(&s.h, json!({"version": 1}));
+    let r = s.put("/api/settings/workflow/passes", json!({"value": ["pr"]}), Some(&s.csrf())).await;
+    assert_eq!(r.status(), 200);
+    let slot = s.h.exec(&format!("async () => (await wf.slot('passes', {{ repo: {:?} }}))", docs)).await;
+    let slot: Value = serde_json::from_str(&slot.text).unwrap();
+    assert_eq!(slot["result"]["source"], "user", "{slot}");
+    assert_eq!(slot["result"]["skills"][0]["name"], "pr", "{slot}");
+
+    std::fs::remove_file(workflow_config_path(&s.h)).unwrap();
+    let r = s.put("/api/settings/workflow/review", json!({"value": "sol-loop"}), Some(&s.csrf())).await;
+    assert_eq!(r.status(), 200, "a missing file is created");
+    assert_eq!(read_workflow_config(&s.h), json!({"version": 1, "review": "sol-loop"}));
+    let r = s.delete("/api/settings/workflow/review", Some(&s.csrf())).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(read_workflow_config(&s.h), json!({"version": 1}));
+    let r = s.delete("/api/settings/workflow/review", Some(&s.csrf())).await;
+    assert_eq!(r.status(), 200, "clearing an unset slot succeeds");
+}
+
+#[tokio::test]
+async fn board_workflow_route_rejects_invalid_input_and_leaves_the_file_as_it_was() {
+    let s = workflow_server().await;
+    write_workflow_config(&s.h, serde_json::from_str(WORKFLOW_BASE).unwrap());
+    let before = std::fs::read(workflow_config_path(&s.h)).unwrap();
+
+    let cases: Vec<(&str, Value, &str)> = vec![
+        ("review", json!("not a skill!"), "config.json.review: 'not a skill!' is not a skill name"),
+        ("review", json!(5), "config.json.review: 5 is not a skill name"),
+        ("review", json!("ghost"), "review: skill ghost is not installed"),
+        ("passes", json!("pr"), "config.json.passes: must be a list of skill names"),
+        ("passes", json!(["pr", "ghost"]), "passes[1]: skill ghost is not installed"),
+        (
+            "credentials",
+            json!([{"match": "ok", "skill": "aws-renew"}, {"match": "(", "skill": "aws-renew"}]),
+            "workflow config invalid: config.json.credentials[1].match: not a regular expression",
+        ),
+        ("credentials", json!([{"match": "x"}]), "config.json.credentials[0]: needs exactly the keys match and skill"),
+        ("credentials", json!([{"match": "x", "skill": "ghost"}]), "credentials[0]: skill ghost is not installed"),
+        (
+            "delivery",
+            json!({"mode": "merge", "steps": [{"id": "merge"}]}),
+            "config.json.delivery: cannot mix steps/closeAfter with legacy mode/skill",
+        ),
+        ("delivery", json!({"mode": "tag-deploy"}), "config.json.delivery: tag-deploy needs a deploy skill"),
+        ("delivery", json!({"mode": "ship"}), "config.json.delivery.mode: 'ship' is not one of merge, tag-deploy"),
+        (
+            "delivery",
+            json!({"steps": [{"id": "deploy", "kind": "skill", "skill": "ghost", "gate": "always", "scope": "pr"}]}),
+            "delivery.deploy: skill ghost is not installed",
+        ),
+    ];
+    for (slot, value, want) in cases {
+        let r = s.put(&format!("/api/settings/workflow/{slot}"), json!({"value": value}), Some(&s.csrf())).await;
+        assert_eq!(r.status(), 400, "{slot} {value}");
+        let err: Value = r.json().await.unwrap();
+        let msg = err["error"].as_str().unwrap();
+        assert!(msg.contains(want), "{slot} {value}: {msg}");
+        assert_eq!(std::fs::read(workflow_config_path(&s.h)).unwrap(), before, "{slot} {value} changed the file");
+    }
+
+    for (method, path, body) in [
+        ("PUT", "/api/settings/workflow/models", json!({"value": {"worker": {"pool": "opus"}}})),
+        ("PUT", "/api/settings/workflow/bogus", json!({"value": 1})),
+        ("PUT", "/api/settings/workflow/review", json!({"skill": "pr"})),
+        ("PUT", "/api/settings/workflow/review", json!({"value": "pr", "extra": 1})),
+        ("DELETE", "/api/settings/workflow/models", Value::Null),
+    ] {
+        let r = if method == "PUT" {
+            s.put(path, body.clone(), Some(&s.csrf())).await
+        } else {
+            s.delete(path, Some(&s.csrf())).await
+        };
+        assert_eq!(r.status(), 400, "{method} {path} {body}");
+        assert_eq!(std::fs::read(workflow_config_path(&s.h)).unwrap(), before, "{method} {path} changed the file");
+    }
+    assert_eq!(s.put("/api/settings/workflow/review", json!({"value": "pr"}), Some("wrong")).await.status(), 403);
+    assert_eq!(s.delete("/api/settings/workflow/review", Some("wrong")).await.status(), 403);
+    assert_eq!(std::fs::read(workflow_config_path(&s.h)).unwrap(), before);
+
+    std::fs::write(s.h.dir.path().join("lms/AGENTS.md"), "## Agent workflow\n\n- Delivery: tag-deploy\n").unwrap();
+    write_workflow_config(&s.h, json!({"version": 1, "delivery": {"mode": "tag-deploy", "skill": "deploy-prod"}}));
+    let before = std::fs::read(workflow_config_path(&s.h)).unwrap();
+    let r = s.put("/api/settings/workflow/delivery", json!({"value": {"mode": "merge"}}), Some(&s.csrf())).await;
+    assert_eq!(r.status(), 400);
+    let err: Value = r.json().await.unwrap();
+    assert!(err["error"].as_str().unwrap().contains("p-lms set delivery to tag-deploy"), "{err}");
+    assert_eq!(std::fs::read(workflow_config_path(&s.h)).unwrap(), before);
+    let r = s.delete("/api/settings/workflow/delivery", Some(&s.csrf())).await;
+    assert_eq!(r.status(), 400, "clearing would strand the repo's tag-deploy too");
+    assert_eq!(std::fs::read(workflow_config_path(&s.h)).unwrap(), before);
+    let r = s
+        .put(
+            "/api/settings/workflow/delivery",
+            json!({"value": {"mode": "tag-deploy", "skill": "pr"}}),
+            Some(&s.csrf()),
+        )
+        .await;
+    assert_eq!(r.status(), 200, "a change that keeps a deploy skill saves");
+    assert_eq!(workflow_doctor_problems(&s.h), Vec::<String>::new());
+    s.h.fake.fail_tool("t3_project_list");
+    let before = std::fs::read(workflow_config_path(&s.h)).unwrap();
+    let r = s.put("/api/settings/workflow/delivery", json!({"value": {"mode": "merge"}}), Some(&s.csrf())).await;
+    assert_eq!(r.status(), 400, "an unchecked delivery change is refused when T3 cannot list projects");
+    let err: Value = r.json().await.unwrap();
+    assert!(err["error"].as_str().unwrap().starts_with("not saved: T3 could not list projects"), "{err}");
+    assert_eq!(s.delete("/api/settings/workflow/delivery", Some(&s.csrf())).await.status(), 400);
+    assert_eq!(std::fs::read(workflow_config_path(&s.h)).unwrap(), before);
+    s.h.fake.clear_faults_on("t3_project_list");
+    std::fs::write(s.h.dir.path().join("lms/AGENTS.md"), "").unwrap();
+
+    write_workflow_config(&s.h, json!({"version": 1, "credentials": [{"match": "(", "skill": "aws-renew"}]}));
+    let before = std::fs::read(workflow_config_path(&s.h)).unwrap();
+    let view = s.get("/api/settings/workflow").await;
+    assert!(
+        view["configProblems"][0].as_str().unwrap().contains("credentials[0].match: not a regular expression"),
+        "{view}"
+    );
+    let r = s.put("/api/settings/workflow/review", json!({"value": "pr"}), Some(&s.csrf())).await;
+    assert_eq!(r.status(), 400, "a save keeps the rest of the file valid");
+    assert_eq!(std::fs::read(workflow_config_path(&s.h)).unwrap(), before);
+    let r = s.delete("/api/settings/workflow/credentials", Some(&s.csrf())).await;
+    assert_eq!(r.status(), 200, "clearing the broken slot fixes the file");
+    assert_eq!(read_workflow_config(&s.h), json!({"version": 1}));
+}
+
+#[tokio::test]
+async fn board_workflow_view_shows_repo_overrides_per_project() {
+    let s = workflow_server().await;
+    let lms = s.h.dir.path().join("lms");
+    let widgets = s.h.dir.path().join("widgets");
+    std::fs::write(
+        lms.join("AGENTS.md"),
+        "## Agent workflow\n\n- Review: pr\n- Worker passes: unslop, pr\n- Credential renewal: no arrow here\n",
+    )
+    .unwrap();
+    std::fs::write(
+        widgets.join(".t3-workflow.json"),
+        r#"{"version": 1, "delivery": {"mode": "tag-deploy", "skill": "deploy-prod"}, "models": {"worker": {"pool": "opus"}}}"#,
+    )
+    .unwrap();
+    write_workflow_config(&s.h, json!({"version": 1, "review": "sol-loop"}));
+
+    let view = s.get("/api/settings/workflow").await;
+    let ovr: Vec<Value> = view["repoOverrides"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| json!([o["title"], o["repo"], o["slot"], o["source"], o.get("error").is_some()]))
+        .collect();
+    assert_eq!(
+        ovr,
+        vec![
+            json!(["p-lms", "acme/lms", "review", "AGENTS.md", false]),
+            json!(["p-lms", "acme/lms", "passes", "AGENTS.md", false]),
+            json!(["p-lms", "acme/lms", "credentials", "AGENTS.md", true]),
+            json!(["p-lms", "acme/lms", "credentials", "AGENTS.md", false]),
+            json!(["p-widgets", "acme/widgets", "delivery", ".t3-workflow.json", false]),
+        ],
+        "{view}"
+    );
+    let lines: Vec<&str> =
+        view["repoOverrides"].as_array().unwrap().iter().filter_map(|o| o["line"].as_str()).collect();
+    assert!(lines[0].starts_with("review: pr"), "{lines:?}");
+    assert!(lines[1].starts_with("passes: unslop") && lines[1].contains("pr"), "{lines:?}");
+    assert_eq!(lines[2], "credentials: none [AGENTS.md]", "{lines:?}");
+    assert!(lines[3].contains("deploy-prod"), "{lines:?}");
+    assert_eq!(view["slots"]["review"]["effective"]["source"], "user", "repo overrides stay out of the user view");
+}
+
+#[tokio::test]
+async fn board_page_workflow_tab_edits_saves_and_clears_each_slot() {
+    let (html, st) = two_gate_page().await;
+    let skills: Vec<Value> = ["aws-renew", "deploy-prod", "pr", "sol-loop", "unslop"]
+        .iter()
+        .map(|n| json!({"name": n, "where": "~/.claude/skills", "inline": false}))
+        .collect();
+    let view = json!({
+        "configPath": "~/.config/t3-workflow/config.json",
+        "configError": null,
+        "configProblems": [],
+        "slots": {
+            "review": {"set": true, "value": "sol-loop", "effective": {"source": "user"}, "line": "review: sol-loop (Skill tool) [user]"},
+            "passes": {"set": true, "value": ["unslop"], "effective": {"source": "user"}, "line": "passes: unslop (Skill tool) [user]"},
+            "credentials": {"set": true, "value": [{"match": "token expired", "skill": "aws-renew"}], "effective": {"source": "user"}, "line": "credentials: /token expired/ -> aws-renew (Skill tool) [user]"},
+            "delivery": {"set": false, "value": null, "effective": {"source": "default"}, "line": "delivery: merge [default]", "form": "mode"}
+        },
+        "skills": skills,
+        "repoOverrides": [
+            {"projectId": "p-lms", "title": "lms", "repo": "acme/lms", "slot": "review", "source": "AGENTS.md", "line": "review: pr (Skill tool) [AGENTS.md]"}
+        ],
+        "projectsError": null,
+        "modelsRev": 0,
+        "modelsSession": "s1"
+    });
+    let r = run_page_async(
+        &html,
+        &format!(
+            "async () => {{\n{PAGE_HELPERS}\nconst base = {st};\nconst view = {view};\n{}\n}}",
+            r##"
+const tick = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+let cur = JSON.parse(JSON.stringify(view));
+const regexErr = "workflow config invalid: config.json.credentials[1].match: not a regular expression: regex parse error:\n    (a; b\n    ^\nerror: unclosed group";
+fetchReply = (url, opts) => {
+  const m = (opts && opts.method) || "GET";
+  const reply = (code, data) => Promise.resolve({ ok: code < 300, status: code, json: async () => JSON.parse(JSON.stringify(data)) });
+  if (url === "/api/settings/workflow" && m === "GET") return reply(200, cur);
+  const hit = /^\/api\/settings\/workflow\/(\w+)$/.exec(url);
+  if (hit && m === "PUT") {
+    const value = JSON.parse(opts.body).value;
+    if (hit[1] === "credentials" && value.some((c) => c.match === "(a; b")) return reply(400, { error: regexErr });
+    cur.slots[hit[1]] = { ...cur.slots[hit[1]], set: true, value, line: hit[1] + ": saved [user]", form: value && value.steps ? "steps" : "mode" };
+    cur.modelsRev++;
+    return reply(200, cur);
+  }
+  if (hit && m === "DELETE") {
+    cur.slots[hit[1]] = { ...cur.slots[hit[1]], set: false, value: null, line: hit[1] + ": cleared [default]", form: "mode" };
+    cur.modelsRev++;
+    return reply(200, cur);
+  }
+  if (url === "/api/models") return reply(200, {});
+  return new Promise(() => {});
+};
+const $$ = (id) => document.getElementById(id);
+const pick = (id, value) => { $$(id).value = value; $$(id).dispatch("change"); };
+const type = (id, text) => { $$(id).value = text; $$(id).dispatch("input"); };
+emitState(base);
+openSettings();
+showSection("workflow");
+await tick();
+const out = {};
+out.tab = $$("conf-tab-workflow").textContent;
+out.reviewCur = $$("wf-review-cur").textContent;
+out.reviewValue = $$("wf-review").value;
+out.reviewOvr = $$("wf-review-ovr-list").textContent;
+out.passesOvr = !!document.querySelector("#wf-passes-ovr");
+out.deliveryClearOff = $$("wf-delivery-clear").disabled;
+
+pick("wf-passes-add", "pr");
+$$("wf-passes-add-btn").dispatch("click");
+$$("wf-passes-up-1").dispatch("click");
+out.passesList = $$("wf-passes-list").textContent;
+$$("wf-passes-save").dispatch("click");
+await tick();
+out.passesMsg = $$("wf-passes-msg").textContent;
+out.passesCur = $$("wf-passes-cur").textContent;
+
+$$("wf-cred-add").dispatch("click");
+type("wf-cred-match-1", "(a; b");
+out.credSaveOffWithoutSkill = $$("wf-credentials-save").disabled;
+pick("wf-cred-skill-1", "pr");
+out.credSaveOn = !$$("wf-credentials-save").disabled;
+$$("wf-credentials-save").dispatch("click");
+await tick();
+out.credRowErr = $$("wf-cred-err-1").textContent;
+out.credInvalid = $$("wf-cred-match-1").getAttribute("aria-invalid");
+out.credRow0Err = !!document.querySelector("#wf-cred-err-0");
+out.credKept = $$("wf-cred-match-1").value;
+$$("wf-cred-match-1").focus();
+type("wf-cred-match-1", "denied");
+out.credErrGone = !document.querySelector("#wf-cred-err-1") && $$("wf-cred-match-1").getAttribute("aria-invalid") === null;
+out.credMsgGone = $$("wf-credentials-msg").textContent;
+out.credFocus = document.activeElement.id;
+$$("wf-credentials-save").dispatch("click");
+await tick();
+out.credMsg = $$("wf-credentials-msg").textContent;
+
+pick("wf-review", "\u0000none");
+$$("wf-review-save").dispatch("click");
+await tick();
+
+pick("wf-delivery-mode", "tag-deploy");
+pick("wf-delivery-skill", "deploy-prod");
+$$("wf-delivery-form-steps").dispatch("click");
+out.seed =JSON.parse($$("wf-delivery-json").value);
+type("wf-delivery-json", "{ not json");
+out.jsonErr = $$("wf-delivery-json-err").textContent;
+out.jsonSaveOff = $$("wf-delivery-save").disabled;
+type("wf-delivery-json", JSON.stringify({ steps: [{ id: "merge", kind: "builtin", gate: "always", scope: "pr" }], closeAfter: "pr" }));
+out.jsonSaveOn = !$$("wf-delivery-save").disabled;
+$$("wf-delivery-save").dispatch("click");
+await tick();
+out.deliveryForm = $$("wf-delivery-form-steps").getAttribute("aria-pressed");
+$$("wf-delivery-clear").dispatch("click");
+await tick();
+out.deliveryAfterClear = $$("wf-delivery-form-mode").getAttribute("aria-pressed");
+out.deliveryMsg = $$("wf-delivery-msg").textContent;
+const newer = { ...cur, modelsRev: cur.modelsRev + 2, configPath: "newer" };
+const older = { ...cur, modelsRev: cur.modelsRev + 1, configPath: "older" };
+applyWorkflowSnapshot(newer, 1000);
+out.olderKept = applyWorkflowSnapshot(older, 1001);
+out.pathAfterRace = $$("wf-path").textContent;
+out.sent =fetches.filter((f) => f.url.startsWith("/api/settings/workflow/")).map((f) => [f.method, f.url, f.body ? JSON.parse(f.body) : null]);
+return out;
+"##
+        ),
+    );
+    assert_eq!(r.get("error"), None, "{r}");
+    assert_eq!(r["tab"], "Workflow", "{r}");
+    assert_eq!(r["reviewCur"], "sol-loop (Skill tool) [user]", "{r}");
+    assert_eq!(r["reviewValue"], "sol-loop", "{r}");
+    assert_eq!(r["reviewOvr"], "lms (acme/lms): AGENTS.md sets pr (Skill tool) [AGENTS.md]", "{r}");
+    assert_eq!(r["passesOvr"], false, "{r}");
+    assert_eq!(r["deliveryClearOff"], true, "an unset slot has nothing to clear: {r}");
+    assert!(r["passesList"].as_str().unwrap().starts_with("prUp"), "{r}");
+    assert_eq!(r["passesMsg"], "Saved.", "{r}");
+    assert_eq!(r["passesCur"], "saved [user]", "{r}");
+    assert_eq!(r["credSaveOffWithoutSkill"], true, "{r}");
+    assert_eq!(r["credSaveOn"], true, "{r}");
+    assert_eq!(
+        r["credRowErr"], "not a regular expression: regex parse error:\n    (a; b\n    ^\nerror: unclosed group",
+        "{r}"
+    );
+    assert_eq!(r["credInvalid"], "true", "{r}");
+    assert_eq!(r["credRow0Err"], false, "{r}");
+    assert_eq!(r["credKept"], "(a; b", "a rejected save keeps the draft: {r}");
+    assert_eq!(r["credErrGone"], true, "an edit clears the row error: {r}");
+    assert_eq!(r["credMsgGone"], "", "{r}");
+    assert_eq!(r["credFocus"], "wf-cred-match-1", "{r}");
+    assert_eq!(r["credMsg"], "Saved.", "{r}");
+    assert_eq!(
+        r["seed"],
+        json!({"steps": [
+            {"id": "merge", "kind": "builtin", "gate": "always", "scope": "pr"},
+            {"id": "deploy", "kind": "skill", "skill": "deploy-prod", "gate": "chain", "scope": "pr", "watch": true}
+        ], "closeAfter": "ticket"}),
+        "switching to Steps carries the picked mode: {r}"
+    );
+    assert_eq!(r["olderKept"], false, "a lower revision never replaces a higher one: {r}");
+    assert_eq!(r["pathAfterRace"], "newer", "{r}");
+    assert!(r["jsonErr"].as_str().unwrap().starts_with("Not valid JSON"), "{r}");
+    assert_eq!(r["jsonSaveOff"], true, "{r}");
+    assert_eq!(r["jsonSaveOn"], true, "{r}");
+    assert_eq!(r["deliveryForm"], "true", "{r}");
+    assert_eq!(r["deliveryAfterClear"], "true", "{r}");
+    assert_eq!(r["deliveryMsg"], "Cleared.", "{r}");
+    assert_eq!(
+        r["sent"],
+        json!([
+            ["PUT", "/api/settings/workflow/passes", {"value": ["pr", "unslop"]}],
+            ["PUT", "/api/settings/workflow/credentials", {"value": [{"match": "token expired", "skill": "aws-renew"}, {"match": "(a; b", "skill": "pr"}]}],
+            ["PUT", "/api/settings/workflow/credentials", {"value": [{"match": "token expired", "skill": "aws-renew"}, {"match": "denied", "skill": "pr"}]}],
+            ["PUT", "/api/settings/workflow/review", {"value": null}],
+            ["PUT", "/api/settings/workflow/delivery", {"value": {"steps": [{"id": "merge", "kind": "builtin", "gate": "always", "scope": "pr"}], "closeAfter": "pr"}}],
+            ["DELETE", "/api/settings/workflow/delivery", {}]
+        ]),
+        "{r}"
+    );
+}
