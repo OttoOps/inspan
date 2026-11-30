@@ -288,14 +288,14 @@ of these:
 
 Any other remote board, including a pairing-mode session and an allowed
 Tailscale user who is not a settings user, gets 403 from the
-[settings API](#settings-api). Its gear opens Settings with only the ticket
-and ask model pickers, which save as usual. See
+[settings API](#settings-api). Its gear opens Settings with only the ticket,
+worker and ask model pickers, which save as usual. See
 [Board settings](security.md#board-settings) for why, and for what a remote
 read returns.
 
 | Section | Holds |
 |---|---|
-| Launches | The ticket and ask model pickers, and `board.runtimeMode` |
+| Launches | The ticket, worker and ask model pickers, and `board.runtimeMode` |
 | Pools | Each [pool](config.md#pools) and its members, with each member's live state |
 | Board | The other `board` keys, such as `feed`, the GitHub check intervals, `openLinks`, `layout` and `remote` |
 | Flow | Launch mode, `maxTickets`, the ticket cap `maxTicketsTotal`, repository discovery (`repos`, `includeRepos`, `excludeRepos`), queue opt-in filter (`optIn.label`, `optIn.milestone`), and `serializeFileConflicts` |
@@ -313,10 +313,25 @@ member can fill in the pool's driver, and turning **Mixed** on or off moves the
 model and effort between the pool and its members. Each field shows the value
 that Save will write.
 
-The two model pickers save on their own. The ticket picker writes
-`models.ticket` in the workflow config, which is a different file. The ask
-picker writes `config.json`, so its Save is off while you have other unsaved
-changes. The other fields wait while it saves.
+The three model pickers save on their own. The ticket and worker pickers write
+`models.ticket` and `models.worker` in the workflow config, which is a
+different file. The ask picker writes `config.json`, so its Save is off while
+you have other unsaved changes. The other fields wait while it saves.
+
+**Worker launches** sets the model a ticket launches its pull request workers
+with, as a specific model or a pool, like the ticket picker. Its heading shows
+the value in effect and where it comes from: `user config`, or `default` when
+`models.worker` is unset. The default is the same one `wf.slot("models")`
+gives workers: `claude-opus-5-5` at high effort when T3 offers it on Claude,
+and otherwise the provider's default model, which the heading shows as
+"provider default". **Clear** takes `models.worker` out of the user config, as
+`printf '{}\n' | t3cm setup write --unset models.worker` does, so the default
+applies again. Under
+the picker, the board lists each project whose `.t3-workflow.json` or
+`AGENTS.md` overrides `models.worker`, which wins over the user setting for
+that project. A save keeps every other key in the workflow config as it was.
+When the workflow config fails its checks, or names a version other than 1,
+the save writes nothing and shows the checker's message.
 
 **Save settings** writes every section at once and pauses editing until it
 finishes. It then [reloads](config.md#reload) the service, which also applies
@@ -1852,7 +1867,8 @@ load while T3 is down.
 
 `GET /api/models` supplies the instance, model and effort choices. A client
 changes the ticket launch model with `PUT /api/models/ticket`, which writes
-`models.ticket` and leaves the legacy `board` ticket keys alone.
+`models.ticket` and leaves the legacy `board` ticket keys alone, and the worker
+model with `PUT` and `DELETE /api/models/worker`.
 
 ## HTTP routes
 
@@ -1871,8 +1887,10 @@ changes the ticket launch model with `PUT /api/models/ticket`, which writes
 | `POST /api/launch` `{issues: [...]}` | `wf.launchTicket` for each (at most 20); each entry is an issue reference string or `{issue, project?}` with an explicit T3 project id or title. An entry refused at the [ticket cap](config.md#the-ticket-cap) comes back with `ok: false`, `atCap: true` and the error card |
 | `POST /api/ask` `{question}` | Ask a scratch thread about the board, or for work it launches with `wf.dispatch`, using `board.askPool` or `board.askInstanceId`/`askModel`/`askEffort`; returns the ask view with `instanceId`, `model`, `effort`, `modelSource` (and `pool`, `reason` for pools) |
 | `GET /api/usage-stats?window=` | The `wf.usageStats({ window })` view of [launch routing](#launch-routing), computed fresh, which the [routing panel](#the-routing-panel) reads. `window` is optional: `all`, or a count of `m`, `h` or `d` such as `24h` (the default), and may be percent-encoded. Any other query parameter, a repeated `window`, or a bad duration is a 400 |
-| `GET /api/models` | Current ticket and ask model resolution (`ticket`, `ask`), enabled providers/models/efforts from `orchestrator_capabilities` (`providers`), configured pools (`pools`), active T3 projects with parsed origin remotes (`projects`), `trackers` mappings (`trackers`), and per-project repo overrides (`repoOverrides`) |
+| `GET /api/models` | Current ticket, worker and ask model resolution (`ticket`, `worker`, `ask`; an unset `models.worker` shows the workflow default, or `worker.mode: "default"` when workers fall back to the provider default), enabled providers/models/efforts from `orchestrator_capabilities` (`providers`), configured pools (`pools`), active T3 projects with parsed origin remotes (`projects`), `trackers` mappings (`trackers`), and per-project repo overrides of `models.ticket` (`repoOverrides`) and `models.worker` (`workerRepoOverrides`) |
 | `PUT /api/models/ticket` `{mode, ...}` | Persist `models.ticket` to the user workflow config (`mode: "model"` with `provider`, `model`, `effort?`, or `mode: "pool"` with `pool`) after validating against live capabilities or configured pools; returns the updated `/api/models` view |
+| `PUT /api/models/worker` `{mode, ...}` | Persist `models.worker` to the user workflow config, with the same body and checks as `PUT /api/models/ticket`; keeps every other key in the file, and writes nothing when the result fails the workflow config checks; returns the updated `/api/models` view |
+| `DELETE /api/models/worker` | Drop `models.worker` from the user workflow config (and an emptied `models` block), so the default applies to worker launches; returns the updated `/api/models` view |
 | `PUT /api/models/ask` `{mode, ...}` | Persist the ask box mode to t3cm's `config.json` (`board.askInstanceId`/`askModel`/`askEffort` or `board.askPool`) and apply it live with no restart; returns the updated `/api/models` view |
 | `GET /api/settings` | Loopback or the Tailscale owner: the config file, its revision, the saved, default and running values, the keys that need a restart, and any errors. See [Settings API](#settings-api) |
 | `PUT /api/settings` `{revision, file}` | Loopback or the Tailscale owner: check and save the whole config, then reload it; returns `{revision, restart, warnings}` (409 for a stale revision, 422 with per-field `errors` for an invalid result) |

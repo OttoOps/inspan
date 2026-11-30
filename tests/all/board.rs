@@ -737,6 +737,14 @@ impl Srv {
         req.send().await.unwrap()
     }
 
+    async fn delete(&self, path: &str, csrf: Option<&str>) -> reqwest::Response {
+        let mut req = self.http.delete(format!("{}{path}", self.base));
+        if let Some(c) = csrf {
+            req = req.header("X-T3CM-CSRF", c);
+        }
+        req.send().await.unwrap()
+    }
+
     pub(crate) fn csrf(&self) -> String {
         self.h.app.csrf.clone()
     }
@@ -7055,6 +7063,245 @@ async fn board_ask_model_picker_persists_both_modes_and_ignores_legacy_board_ins
     assert_eq!(cards(&s.h)[0]["kind"], "error");
 }
 
+async fn worker_model_server() -> Srv {
+    use t3_codemode::fake::{disabled_provider, provider};
+
+    let cfg = Config::from_value(json!({
+        "pools": {
+            "opus": {
+                "driver": "claudeAgent",
+                "model": "claude-opus-5-5",
+                "effort": "high",
+                "members": [{"instanceId": "claudeAgent"}, {"instanceId": "claude-2"}]
+            }
+        }
+    }))
+    .unwrap();
+    let s = start(H::build(Vec::new(), cfg)).await;
+    let widgets = s.h.dir.path().join("widgets");
+    let lms = s.h.dir.path().join("lms");
+    let docs = s.h.dir.path().join("docs");
+    for d in [&widgets, &lms, &docs] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(lms.join("AGENTS.md"), "## Agent workflow\n\n- Worker model: claude-opus-5-5, low effort\n")
+        .unwrap();
+    std::fs::write(widgets.join(".t3-workflow.json"), r#"{"version": 1, "models": {"worker": {"pool": "opus"}}}"#)
+        .unwrap();
+    s.h.fake.set_projects(vec![
+        project("p-widgets", &widgets.to_string_lossy()),
+        project("p-lms", &lms.to_string_lossy()),
+        project("p-docs", &docs.to_string_lossy()),
+    ]);
+    s.h.remotes.set(&widgets.to_string_lossy(), "git@github.com:acme/widgets.git");
+    s.h.remotes.set(&lms.to_string_lossy(), "git@github.com:acme/lms.git");
+    s.h.remotes.set(&docs.to_string_lossy(), "git@github.com:acme/docs.git");
+    s.h.fake.set_providers(vec![
+        provider("claudeAgent", "claudeAgent", &["claude-opus-5-5"]),
+        provider("claude-2", "claudeAgent", &["claude-opus-5-5"]),
+        disabled_provider("claude-off", "claudeAgent"),
+        codex_provider("codex", &["gpt-6.2-sol"]),
+    ]);
+    s
+}
+
+fn workflow_config_path(h: &H) -> std::path::PathBuf {
+    h.dir.path().join("home/.config/t3-workflow/config.json")
+}
+
+fn read_workflow_config(h: &H) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(workflow_config_path(h)).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn board_worker_model_route_sets_clears_and_keeps_unrelated_keys() {
+    let s = worker_model_server().await;
+    write_workflow_config(
+        &s.h,
+        json!({
+            "version": 1,
+            "writtenBy": "0.19.0",
+            "review": "cbrip:sol-loop",
+            "passes": ["unslop", "pr"],
+            "delivery": {"mode": "merge"},
+            "models": {"ticket": {"provider": "claude-2", "model": "claude-opus-5-5", "effort": "high"}},
+            "steps": ["slot:review", "slot:models"]
+        }),
+    );
+    let kept = |on_disk: &Value| {
+        assert_eq!(on_disk["version"], 1);
+        assert_eq!(on_disk["writtenBy"], "0.19.0");
+        assert_eq!(on_disk["review"], "cbrip:sol-loop");
+        assert_eq!(on_disk["passes"], json!(["unslop", "pr"]));
+        assert_eq!(on_disk["delivery"], json!({"mode": "merge"}));
+        assert_eq!(on_disk["steps"], json!(["slot:review", "slot:models"]));
+        assert_eq!(
+            on_disk["models"]["ticket"],
+            json!({"provider": "claude-2", "model": "claude-opus-5-5", "effort": "high"})
+        );
+    };
+
+    let body = s.get("/api/models").await;
+    assert_eq!(body["worker"]["mode"], "model", "{body}");
+    assert_eq!(body["worker"]["source"], "default");
+    assert_eq!(body["worker"]["instanceId"], "claudeAgent");
+    assert_eq!(body["worker"]["model"], "claude-opus-5-5");
+    assert_eq!(body["worker"]["effort"], "high");
+    assert_eq!(body["worker"]["error"], Value::Null);
+    let overrides = body["workerRepoOverrides"].as_array().unwrap();
+    assert_eq!(overrides.len(), 2, "{body}");
+    assert_eq!(overrides[0]["projectId"], "p-lms");
+    assert_eq!(overrides[0]["repo"], "acme/lms");
+    assert_eq!(overrides[0]["source"], "AGENTS.md");
+    assert_eq!(overrides[0]["model"], "claude-opus-5-5");
+    assert_eq!(overrides[0]["effort"], "low");
+    assert_eq!(overrides[1]["projectId"], "p-widgets");
+    assert_eq!(overrides[1]["source"], ".t3-workflow.json");
+    assert_eq!(overrides[1]["mode"], "pool");
+    assert_eq!(overrides[1]["pool"], "opus");
+    assert_eq!(body["repoOverrides"], json!([]), "worker overrides stay out of the ticket list");
+
+    let set = json!({"mode": "model", "provider": "codex", "model": "gpt-6.2-sol", "effort": "xhigh"});
+    assert_eq!(s.put("/api/models/worker", set.clone(), Some("wrong")).await.status(), 403);
+    assert_eq!(s.delete("/api/models/worker", Some("wrong")).await.status(), 403);
+
+    let r = s.put("/api/models/worker", set, Some(&s.csrf())).await;
+    assert_eq!(r.status(), 200);
+    let models: Value = r.json().await.unwrap();
+    assert_eq!(models["worker"]["mode"], "model");
+    assert_eq!(models["worker"]["source"], "user");
+    assert_eq!(models["worker"]["instanceId"], "codex");
+    assert_eq!(models["worker"]["model"], "gpt-6.2-sol");
+    assert_eq!(models["worker"]["effort"], "xhigh");
+    assert_eq!(models["ticket"]["source"], "user");
+    assert_eq!(models["ticket"]["instanceId"], "claude-2");
+    assert_eq!(models["modelsRev"], 1);
+    let on_disk = read_workflow_config(&s.h);
+    kept(&on_disk);
+    assert_eq!(on_disk["models"]["worker"], json!({"provider": "codex", "model": "gpt-6.2-sol", "effort": "xhigh"}));
+
+    let docs = s.h.dir.path().join("docs");
+    let slot = s.h.exec(&format!("async () => (await wf.slot('models', {{ repo: {:?} }})).worker", docs)).await;
+    let slot: Value = serde_json::from_str(&slot.text).unwrap();
+    assert_eq!(slot["result"]["source"], "user");
+    assert_eq!(slot["result"]["modelSelection"]["instanceId"], "codex");
+    assert_eq!(slot["result"]["modelSelection"]["model"], "gpt-6.2-sol");
+
+    let r = s.put("/api/models/worker", json!({"mode": "pool", "pool": "opus"}), Some(&s.csrf())).await;
+    assert_eq!(r.status(), 200);
+    let models: Value = r.json().await.unwrap();
+    assert_eq!(models["worker"]["mode"], "pool");
+    assert_eq!(models["worker"]["pool"], "opus");
+    assert_eq!(models["worker"]["source"], "user");
+    let on_disk = read_workflow_config(&s.h);
+    kept(&on_disk);
+    assert_eq!(on_disk["models"]["worker"], json!({"pool": "opus"}));
+
+    let r = s.delete("/api/models/worker", Some(&s.csrf())).await;
+    assert_eq!(r.status(), 200);
+    let models: Value = r.json().await.unwrap();
+    assert_eq!(models["worker"]["source"], "default");
+    assert_eq!(models["modelsRev"], 3);
+    let slot = s.h.exec(&format!("async () => (await wf.slot('models', {{ repo: {:?} }})).worker", docs)).await;
+    let slot: Value = serde_json::from_str(&slot.text).unwrap();
+    assert_eq!(slot["result"]["source"], "default");
+    assert_eq!(models["worker"]["instanceId"], slot["result"]["modelSelection"]["instanceId"], "{slot}");
+    assert_eq!(models["worker"]["model"], slot["result"]["modelSelection"]["model"], "{slot}");
+    assert_eq!(models["worker"]["effort"], slot["result"]["spec"]["effort"], "{slot}");
+    let on_disk = read_workflow_config(&s.h);
+    kept(&on_disk);
+    assert!(on_disk["models"].get("worker").is_none(), "{on_disk}");
+
+    let r = s.delete("/api/models/worker", Some(&s.csrf())).await;
+    assert_eq!(r.status(), 200, "clearing an unset slot succeeds");
+    kept(&read_workflow_config(&s.h));
+}
+
+#[tokio::test]
+async fn board_worker_model_clear_drops_an_emptied_models_block() {
+    let s = worker_model_server().await;
+    write_workflow_config(&s.h, json!({"version": 1, "models": {"worker": {"pool": "opus"}}, "review": null}));
+    let body = s.get("/api/models").await;
+    assert_eq!(body["worker"]["source"], "user");
+    assert_eq!(body["worker"]["pool"], "opus");
+
+    let r = s.delete("/api/models/worker", Some(&s.csrf())).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(read_workflow_config(&s.h), json!({"version": 1, "review": null}));
+}
+
+#[tokio::test]
+async fn board_worker_model_default_is_the_provider_default_without_claude() {
+    let s = worker_model_server().await;
+    s.h.fake.set_providers(vec![codex_provider("codex", &["gpt-6.2-sol"])]);
+    let body = s.get("/api/models").await;
+    assert_eq!(body["worker"]["mode"], "default", "{body}");
+    assert_eq!(body["worker"]["source"], "default");
+    assert_eq!(body["worker"]["model"], Value::Null);
+    assert_eq!(body["worker"]["error"], Value::Null);
+
+    let mut no_high = t3_codemode::fake::provider("claudeAgent", "claudeAgent", &["claude-opus-5-5"]);
+    no_high["models"][0]["options"] = json!([{"id": "effort", "values": ["low", "medium"], "default": "medium"}]);
+    s.h.fake.set_providers(vec![no_high]);
+    let body = s.get("/api/models").await;
+    assert_eq!(body["worker"]["mode"], "default", "{body}");
+    assert!(body["worker"]["error"].as_str().unwrap().ends_with("; workers launch on the provider default"), "{body}");
+    let docs = s.h.dir.path().join("docs");
+    let slot = s.h.exec(&format!("async () => (await wf.slot('models', {{ repo: {:?} }})).worker", docs)).await;
+    let slot: Value = serde_json::from_str(&slot.text).unwrap();
+    assert_eq!(slot["result"]["modelSelection"], Value::Null, "{slot}");
+    assert!(slot["result"]["problem"].is_string(), "{slot}");
+}
+
+#[tokio::test]
+async fn board_worker_model_rejects_invalid_input_and_leaves_the_file_as_it_was() {
+    let s = worker_model_server().await;
+    write_workflow_config(
+        &s.h,
+        json!({"version": 1, "passes": ["pr"], "models": {"worker": {"provider": "claude-2", "model": "claude-opus-5-5"}}}),
+    );
+    let before = std::fs::read(workflow_config_path(&s.h)).unwrap();
+
+    for bad in [
+        json!({"mode": "t3-default"}),
+        json!({"mode": "model", "provider": "claude-off", "model": "claude-opus-5-5"}),
+        json!({"mode": "model", "provider": "claudeAgent", "model": "claude-opus-5-5", "effort": "max"}),
+        json!({"mode": "pool", "pool": "ghost"}),
+        json!({"mode": "pool", "pool": "opus", "model": "claude-opus-5-5"}),
+        json!({"mode": "model", "provider": "claudeAgent", "model": "claude-opus-5-5", "extra": 1}),
+    ] {
+        let r = s.put("/api/models/worker", bad.clone(), Some(&s.csrf())).await;
+        assert_eq!(r.status(), 400, "expected 400 for {bad}");
+        assert_eq!(std::fs::read(workflow_config_path(&s.h)).unwrap(), before, "{bad} changed the file");
+    }
+
+    write_workflow_config(
+        &s.h,
+        json!({"version": 1, "credentials": [{"match": "(", "skill": "renew"}], "models": {"worker": {"pool": "opus"}}}),
+    );
+    let before = std::fs::read(workflow_config_path(&s.h)).unwrap();
+    let r = s.put("/api/models/worker", json!({"mode": "pool", "pool": "opus"}), Some(&s.csrf())).await;
+    assert_eq!(r.status(), 400);
+    let err: Value = r.json().await.unwrap();
+    let msg = err["error"].as_str().unwrap();
+    assert!(
+        msg.starts_with("workflow config invalid: config.json.credentials[0].match: not a regular expression"),
+        "{msg}"
+    );
+    assert_eq!(std::fs::read(workflow_config_path(&s.h)).unwrap(), before);
+    let r = s.delete("/api/models/worker", Some(&s.csrf())).await;
+    assert_eq!(r.status(), 400);
+    assert_eq!(std::fs::read(workflow_config_path(&s.h)).unwrap(), before);
+
+    write_workflow_config(&s.h, json!({"version": 2, "models": {"worker": {"pool": "opus"}}}));
+    let before = std::fs::read(workflow_config_path(&s.h)).unwrap();
+    let r = s.delete("/api/models/worker", Some(&s.csrf())).await;
+    assert_eq!(r.status(), 400);
+    let err: Value = r.json().await.unwrap();
+    assert!(err["error"].as_str().unwrap().contains("expected version 1"), "{err}");
+    assert_eq!(std::fs::read(workflow_config_path(&s.h)).unwrap(), before);
+}
+
 #[tokio::test]
 async fn board_page_shows_launch_model_repo_overrides_and_saves_picker_modes() {
     let (html, st) = two_gate_page().await;
@@ -7167,6 +7414,103 @@ return { beforeLaunch, beforeAsk, withOverride, ovrList, afterTicketLine, afterA
             ["/api/models/ticket", {"mode": "pool", "pool": "opus"}],
             ["/api/models/ask", {"mode": "pool", "pool": "opus"}]
         ])
+    );
+}
+
+#[tokio::test]
+async fn board_page_worker_section_shows_source_and_overrides_and_saves_and_clears() {
+    let (html, st) = two_gate_page().await;
+    let user_worker = json!({"mode": "model", "source": "user", "provider": "claude-2", "instanceId": "claude-2", "model": "claude-opus-5-5", "effort": "high", "pool": null, "error": null});
+    let default_worker = json!({"mode": "default", "source": "default", "provider": null, "instanceId": null, "model": null, "effort": null, "pool": null, "error": null});
+    let initial = json!({
+        "ticket": {"mode": "model", "source": "default", "provider": "claudeAgent", "instanceId": "claudeAgent", "model": "claude-opus-5-5", "effort": "high", "pool": null, "error": null},
+        "worker": user_worker,
+        "ask": {"mode": "model", "source": "default", "provider": "claudeAgent", "instanceId": "claudeAgent", "model": "claude-haiku-5-5", "effort": null, "pool": null, "error": null},
+        "providers": [
+            {"id": "claudeAgent", "driver": "claudeAgent", "name": "Claude Prime", "models": [
+                {"id": "claude-opus-5-5", "efforts": ["low", "medium", "high"], "defaultEffort": "medium"}
+            ]},
+            {"id": "claude-2", "driver": "claudeAgent", "name": "Claude 2", "models": [
+                {"id": "claude-opus-5-5", "efforts": ["low", "medium", "high"], "defaultEffort": "medium"}
+            ]}
+        ],
+        "pools": [
+            {"name": "opus", "mixed": false, "driver": "claudeAgent", "model": "claude-opus-5-5", "effort": "high", "strategy": "weighted", "members": [{"instanceId": "claudeAgent", "model": "claude-opus-5-5", "effort": "high"}]}
+        ],
+        "repoOverrides": [],
+        "workerRepoOverrides": [
+            {"projectId": "p-widgets", "title": "widgets", "repo": "acme/widgets", "mode": "pool", "source": ".t3-workflow.json", "provider": null, "instanceId": null, "model": "claude-opus-5-5", "effort": "high", "pool": "opus", "mixed": false, "error": null}
+        ],
+        "capabilitiesError": null,
+        "projectsError": null,
+        "modelsRev": 0
+    });
+    let mut after_save = initial.clone();
+    after_save["worker"] = json!({"mode": "pool", "source": "user", "provider": null, "instanceId": null, "model": "claude-opus-5-5", "effort": "high", "pool": "opus", "mixed": false, "error": null});
+    after_save["modelsRev"] = json!(1);
+    let mut after_clear = initial.clone();
+    after_clear["worker"] = default_worker;
+    after_clear["modelsRev"] = json!(2);
+    let r = run_page_async(
+        &html,
+        &format!(
+            "async () => {{\n{PAGE_HELPERS}\nconst base = {st};\nconst initial = {initial};\nconst afterSave = {after_save};\nconst afterClear = {after_clear};\n{}\n}}",
+            r##"
+const tick = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+let curModels = initial;
+fetchReply = (url, opts) => {
+  const m = (opts && opts.method) || "GET";
+  if (url === "/api/models" && m === "GET") return Promise.resolve({ ok: true, json: async () => curModels });
+  if (url === "/api/models/worker" && m === "PUT") { curModels = afterSave; return Promise.resolve({ ok: true, json: async () => afterSave }); }
+  if (url === "/api/models/worker" && m === "DELETE") { curModels = afterClear; return Promise.resolve({ ok: true, json: async () => afterClear }); }
+  return Promise.resolve({ ok: true, json: async () => ({}) });
+};
+emitState(base);
+await refreshModels(true);
+document.getElementById("launch-model-edit").dispatch("click");
+await tick();
+const cur = () => document.getElementById("md-worker-cur").textContent;
+const before = cur();
+const provider = document.getElementById("wm-provider").value;
+const ovr = document.getElementById("md-worker-list").textContent;
+const ovrHidden = document.getElementById("md-worker-overrides").hidden;
+const ticketOvrHidden = document.getElementById("md-repo-overrides").hidden;
+const clearOn = !document.getElementById("wm-clear").disabled;
+document.getElementById("wm-mode-pool").dispatch("click");
+document.getElementById("wm-save").dispatch("click");
+await tick();
+const saved = cur();
+const savedMsg = document.getElementById("wm-msg").textContent;
+document.getElementById("wm-clear").dispatch("click");
+await tick();
+const cleared = cur();
+const clearedMsg = document.getElementById("wm-msg").textContent;
+const clearOff = document.getElementById("wm-clear").disabled;
+const sent = fetches.filter((f) => f.method === "PUT" || f.method === "DELETE").map((f) => [f.method, f.url, f.method === "PUT" ? JSON.parse(f.body) : null]);
+return { before, provider, ovr, ovrHidden, ticketOvrHidden, clearOn, saved, savedMsg, cleared, clearedMsg, clearOff, sent };
+"##
+        ),
+    );
+    assert_eq!(r["before"], "claude-2 · claude-opus-5-5 · high · user config", "{r}");
+    assert_eq!(r["provider"], "claude-2", "{r}");
+    assert_eq!(r["ovrHidden"], false, "{r}");
+    assert_eq!(r["ticketOvrHidden"], true, "{r}");
+    assert!(
+        r["ovr"]
+            .as_str()
+            .unwrap()
+            .contains("widgets (acme/widgets): .t3-workflow.json sets pool opus (claude-opus-5-5 · high)"),
+        "{r}"
+    );
+    assert_eq!(r["clearOn"], true, "{r}");
+    assert_eq!(r["saved"], "pool opus (claude-opus-5-5 · high) · user config", "{r}");
+    assert_eq!(r["savedMsg"], "Saved.", "{r}");
+    assert_eq!(r["cleared"], "provider default · default", "{r}");
+    assert_eq!(r["clearedMsg"], "Cleared.", "{r}");
+    assert_eq!(r["clearOff"], true, "{r}");
+    assert_eq!(
+        r["sent"],
+        json!([["PUT", "/api/models/worker", {"mode": "pool", "pool": "opus"}], ["DELETE", "/api/models/worker", null]])
     );
 }
 
