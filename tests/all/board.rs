@@ -12991,6 +12991,8 @@ async fn a_clarified_launch_line_completes_without_retyping() {
         (&json!(true), &json!("shorthand"), &json!("acme/widgets#381")),
         "{answered:?}"
     );
+    let named = launch(&s, json!([{ "issue": "widgets#4", "answer": "p-twin" }])).await;
+    assert_eq!(named[0]["resolved"], "other/widgets#4", "a reply picks from the named line's options: {named:?}");
     let placed: Vec<(Value, Value)> =
         s.h.fake.launched().iter().map(|l| (l["title"].clone(), l["projectId"].clone())).collect();
     assert_eq!(
@@ -12998,6 +13000,7 @@ async fn a_clarified_launch_line_completes_without_retyping() {
         [
             (json!("widgets#380: https://github.com/other/widgets/issues/380"), json!("p-twin")),
             (json!("widgets#381: https://github.com/acme/widgets/issues/381"), json!("p-widgets")),
+            (json!("widgets#4: https://github.com/other/widgets/issues/4"), json!("p-twin")),
         ]
     );
 }
@@ -13318,4 +13321,25 @@ async fn a_timed_out_launch_resolver_holds_anonymous_writes_until_it_stops() {
     assert!(s.h.fake.interrupted().iter().any(|v| v["threadId"] == "launch:1" && v["stop"] == true));
     let free = s.h.exec("async () => tools.call('t3.t3_thread_list', {})").await;
     assert!(!free.is_error, "{}", free.text);
+}
+
+#[tokio::test]
+async fn a_launch_claim_left_by_a_restart_reports_its_outcome_unknown() {
+    let s = twin_board().await;
+    launch(&s, json!(["the login bug"])).await;
+    let (open, mut data) = s.h.app.store.ask_get(1).unwrap().unwrap();
+    data["lines"][0]["state"] = json!("launching");
+    data["lines"][0]["claimedAt"] = json!(at(0));
+    data["lines"][0]["refs"] = json!([{"issue": "acme/widgets#12", "project": "p-widgets"}]);
+    s.h.app.store.ask_update(1, open, &data).unwrap();
+    s.h.app.wf.check_asks(None).await.unwrap();
+    assert_eq!(s.get("/api/launch/l1").await["done"], false, "a fresh claim is still in flight");
+    s.h.clock.set(&at(40));
+    s.h.app.wf.check_asks(None).await.unwrap();
+    let status: Value = s.get("/api/launch/l1").await;
+    assert_eq!(
+        status["results"][0]["error"], "the launch was interrupted, so check the board before launching it again",
+        "{status}"
+    );
+    assert_eq!(s.h.fake.launched().len(), 1, "an interrupted claim is never retried");
 }
