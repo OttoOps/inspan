@@ -4326,82 +4326,87 @@ impl Wf {
             launches.extend(picks.into_iter().map(|i| (i, None)));
         }
         drop(g);
-        for (i, run) in &launches {
-            let mut v = picked(i);
-            if let Some(run) = run {
-                v["run"] = json!(run);
-            }
-            let by = run.as_ref().map_or_else(|| "Flow".to_string(), |r| format!("Flow run {r}"));
-            if i.parent.is_some() || cfg.serialize_file_conflicts {
-                let open = self.open_tickets()?;
-                let open_keys: HashSet<String> = open
-                    .iter()
-                    .filter_map(|t| ticket_repo_canonical(&covered, &aliases, t))
-                    .map(|(r, n)| node_key(&r, n))
-                    .filter(|k| !closed.contains(k))
-                    .collect();
-                if let Some(p) = &i.parent
-                    && open_keys.contains(&node_key(&p.repo, p.number))
-                    && !unheld.contains(&node_key(&i.repo, i.number))
-                {
-                    v["reason"] = json!(format!("its parent {} has a ticket now", p.label));
-                    done.push(v);
-                    continue;
+        let looped: Result<()> = async {
+            for (i, run) in &launches {
+                let mut v = picked(i);
+                if let Some(run) = run {
+                    v["run"] = json!(run);
                 }
-                if cfg.serialize_file_conflicts {
-                    let holds = self.revalidate_live_file_conflicts(i, &covered, &aliases, &closed, &open, &sc).await?;
-                    if let Some(first) = holds.first() {
-                        v["reason"] = json!(format!(
-                            "conflicts with running ticket {} on {}",
-                            first.label,
-                            first.files.join(", ")
-                        ));
+                let by = run.as_ref().map_or_else(|| "Flow".to_string(), |r| format!("Flow run {r}"));
+                if i.parent.is_some() || cfg.serialize_file_conflicts {
+                    let open = self.open_tickets()?;
+                    let open_keys: HashSet<String> = open
+                        .iter()
+                        .filter_map(|t| ticket_repo_canonical(&covered, &aliases, t))
+                        .map(|(r, n)| node_key(&r, n))
+                        .filter(|k| !closed.contains(k))
+                        .collect();
+                    if let Some(p) = &i.parent
+                        && open_keys.contains(&node_key(&p.repo, p.number))
+                        && !unheld.contains(&node_key(&i.repo, i.number))
+                    {
+                        v["reason"] = json!(format!("its parent {} has a ticket now", p.label));
                         done.push(v);
                         continue;
                     }
+                    if cfg.serialize_file_conflicts {
+                        let holds =
+                            self.revalidate_live_file_conflicts(i, &covered, &aliases, &closed, &open, &sc).await?;
+                        if let Some(first) = holds.first() {
+                            v["reason"] = json!(format!(
+                                "conflicts with running ticket {} on {}",
+                                first.label,
+                                first.files.join(", ")
+                            ));
+                            done.push(v);
+                            continue;
+                        }
+                    }
                 }
+                let title = Some(i.title.clone()).filter(|t| !t.trim().is_empty());
+                let args = LaunchArgs {
+                    issue: i.url.clone(),
+                    parent_issue: i.parent.as_ref().map(|p| p.url.clone()),
+                    part: None,
+                    project: None,
+                    title,
+                    model: None,
+                    effort: None,
+                };
+                match self.launch_unlocked(args).await {
+                    Ok((r, moved)) if r["ok"] == true => {
+                        self.flow_event(&format!("{by} launched {} ({})", i.label, why(i)));
+                        v["launched"] = r;
+                        moves.push((done.len(), format!("{by} launched {}", i.label), moved));
+                    }
+                    Ok((r, _)) if r["retryable"] == true || r["atCap"] == true => {
+                        let e = r["error"].as_str().unwrap_or("transient launch failure");
+                        self.flow_event(&format!("{by} deferred {} for retry: {e}", i.label));
+                        v["launched"] = r;
+                    }
+                    Ok((r, _)) => {
+                        self.store.meta_set(&skip_key(&i.repo, i.number), &i.key)?;
+                        let e = r["error"].as_str().unwrap_or("launch failed");
+                        self.flow_event(&format!(
+                            "{by} could not launch {}, so it skips it until its labels or blockers change: {e}",
+                            i.label
+                        ));
+                        v["launched"] = r;
+                    }
+                    Err(e) => {
+                        self.store.meta_set(&skip_key(&i.repo, i.number), &i.key)?;
+                        self.flow_event(&format!(
+                            "{by} could not launch {}, so it skips it until its labels or blockers change: {e:#}",
+                            i.label
+                        ));
+                        v["error"] = json!(format!("{e:#}"));
+                    }
+                }
+                done.push(v);
             }
-            let title = Some(i.title.clone()).filter(|t| !t.trim().is_empty());
-            let args = LaunchArgs {
-                issue: i.url.clone(),
-                parent_issue: i.parent.as_ref().map(|p| p.url.clone()),
-                part: None,
-                project: None,
-                title,
-                model: None,
-                effort: None,
-            };
-            match self.launch_unlocked(args).await {
-                Ok((r, moved)) if r["ok"] == true => {
-                    self.flow_event(&format!("{by} launched {} ({})", i.label, why(i)));
-                    v["launched"] = r;
-                    moves.push((done.len(), format!("{by} launched {}", i.label), moved));
-                }
-                Ok((r, _)) if r["retryable"] == true || r["atCap"] == true => {
-                    let e = r["error"].as_str().unwrap_or("transient launch failure");
-                    self.flow_event(&format!("{by} deferred {} for retry: {e}", i.label));
-                    v["launched"] = r;
-                }
-                Ok((r, _)) => {
-                    self.store.meta_set(&skip_key(&i.repo, i.number), &i.key)?;
-                    let e = r["error"].as_str().unwrap_or("launch failed");
-                    self.flow_event(&format!(
-                        "{by} could not launch {}, so it skips it until its labels or blockers change: {e}",
-                        i.label
-                    ));
-                    v["launched"] = r;
-                }
-                Err(e) => {
-                    self.store.meta_set(&skip_key(&i.repo, i.number), &i.key)?;
-                    self.flow_event(&format!(
-                        "{by} could not launch {}, so it skips it until its labels or blockers change: {e:#}",
-                        i.label
-                    ));
-                    v["error"] = json!(format!("{e:#}"));
-                }
-            }
-            done.push(v);
+            Ok(())
         }
+        .await;
         drop(flow_held);
         for (at, launched, moved) in moves {
             self.move_launched_status(&mut done[at]["launched"], moved).await;
@@ -4411,6 +4416,7 @@ impl Wf {
                 self.flow_event(&format!("{launched}, but its Status did not move: {m}"));
             }
         }
+        looped?;
         out["picked"] = json!(done);
         Ok(out)
     }

@@ -575,7 +575,7 @@ impl Wf {
             let sent = wait.as_ref().filter(|w| w.status == WaitStatus::Sent).map(|w| w.at.clone());
             let prev = self.store.pr_seen_get(&t.repo, t.number)?;
             let newly_merged =
-                o.state == State::Merged && prev.as_ref().is_some_and(|p| p.state != State::Merged.as_str());
+                o.state == State::Merged && prev.as_ref().is_none_or(|p| p.state != State::Merged.as_str());
             let live_tickets = self.live_tickets(t, &cards, wait.as_ref(), prev.as_ref(), floor)?;
             if self.reach.take_adopted(&t.repo, t.number, &live_tickets) {
                 self.reach.hit(ReachPoint::ReconcileAdoptedPr);

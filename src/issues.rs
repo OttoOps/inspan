@@ -2254,6 +2254,7 @@ impl Wf {
             bail!("wf.issueStatus: status must not be empty");
         }
         let (owner, repo, number) = issue.github_parts().expect("GitHub issue has owner, repo and number");
+        let _edit = self.issue_edit_lock(&format!("{owner}/{repo}"), number).lock_owned().await;
         let outcome = github::set_issue_status(&*self.github, owner, repo, number, status).await;
         Ok(status_view(owner, repo, number, status, outcome))
     }
@@ -2266,6 +2267,7 @@ impl Wf {
     ) -> Option<Value> {
         let issue = parse_github_issue_only(issue)?;
         let (owner, repo, number) = issue.github_parts()?;
+        let _edit = self.issue_edit_lock(&format!("{owner}/{repo}"), number).lock_owned().await;
         let outcome = github::set_issue_status_from(&*self.github, owner, repo, number, status, only_from).await;
         if let Err(e) = &outcome {
             tracing::warn!("setting {owner}/{repo}#{number} to {status:?} failed: {}", e.message);
