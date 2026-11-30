@@ -274,9 +274,10 @@ Geometry stays crisp, rectilinear, and engineered for dense information grids.
 - Clicking any answer replaces the card body in place with a DOM-stable 5-second `.undo-bar` countdown (`100ms` interval updates on `.undo-fill` and remaining seconds without re-rendering or stealing keyboard focus from the `Undo` button) before committing and emitting a `.toast`.
 - When zero decisions wait, `.needs-zone` renders `.all-clear` (`#0f1d16` fill, `#224f3a` border, `#6ee0a8` ink).
 
-### Swiss Railway PR Route Track
-- `.route-wrap` sits inset inside each active issue row on `panel-elevated` (`#161e2b`) with a `1px` hairline border. Its `.route-header` reports step progress (`Step 4 of 10 · 3 merged`) alongside a tabular right-aligned percentage (`30% landed`).
-- `.route-track` lays out equal-flex `.station` buttons connected by `2px` horizontal pseudo-element rails (`#2c3b52` default, turning `#2da46e` emerald between consecutive merged stations). Each interactive stop displays its `.st-dot`, monospace `.st-code` (`#283`), and `.st-state` (`merge gate`), scales `1.16x` on hover, and opens that exact PR inside the slide-over Detail Inspector on click. Unstarted future steps compress into one non-interactive dashed `.is-remaining` destination stop (`5..10 · 6 left`).
+### Issue Groups
+- `Issues in progress` groups rows under full-width `.tgroup` header buttons on `panel-elevated` (`#161e2b`): a chevron, the initiative name, quiet metadata (`run-1 · epic widgets#100`), and a right-aligned tabular tally (`5 tickets · 1 blocked · 3 running · 2/12 done`). A folded header keeps its monospace member keys and a violet `Stalled 6h` when the initiative is silent. `Standalone` work and its one-line `.tquiet` fold sit on the receded `--surface-receded` ground, always last.
+- An epic watcher leads its group on a faint `blue-surface` tint with an `epic watcher · run-1` chip. Sub-issue rows indent beside a `1px` `control-border` tree rail with low-contrast `of widgets#100` chips on `code-slate`; a nested epic gets a one-line `.tsub` header. A blocked row that holds other work adds a vermilion `Holds 5/6` badge, the only red on a healthy group.
+- A ticket split into pull requests reads `Step 3/4` in a blue text pill in both layouts, with the merged count in its tooltip, instead of a station track.
 
 ### Inputs & Filters
 - `.search-box` houses a `30px`-tall (`36px` mobile) input with left magnifier icon, `0 28px 0 32px` padding, `#e29524` text caret, `/` focus shortcut, and conditional clear button.

@@ -82,24 +82,8 @@ page, so every list keeps enough height to read.
   `humanTitle` in `/api/state`, beside its label as a code badge, and a status
   pill read from its workers: Needs you, Blocked, Paused, Failed, Running,
   Ready, Attention, In review, Waiting or Idle. Pause and Close sit beside the
-  pill. A ticket split into pull requests shows its route as a line of
-  stations, one per worker in step order and one for the steps not started,
-  with "Step 4 of 10 · 3 merged" and the share landed above it:
-
-  | Station | Means |
-  |---|---|
-  | filled green, joined by a green line | merged |
-  | amber ring | waiting at a merge gate on the board, or a worker that needs you |
-  | green ring | ready to merge or queued |
-  | blue ring | in review or CI, or a worker still building |
-  | red square ring | failing checks, a conflict, changes requested or a failed worker |
-  | filled grey | a finished worker with no pull request |
-  | dashed ring | not started, or the steps left |
-
-  Each station is an equal share of the row, so a ten-step route still fits
-  on a 390 px phone. Selecting a station opens that worker in
-  [the inspector](#the-inspector). Rows group by state, with the most urgent
-  first:
+  pill. A ticket split into pull requests shows `Step 3/4` beside the pill,
+  and its tooltip adds how many have merged. The row's mark repeats its state:
 
   | Mark | State |
   |---|---|
@@ -111,9 +95,40 @@ page, so every list keeps enough height to read.
   | two bars, violet | paused ([pausing](#pausing)) |
   | check | done |
 
-  A ticket that needs you shows a `Reply "merge"` link to its card. Other rows
-  show the last message, and a gate already answered reads "Answered: ...", or
-  "Dismissed: ..." when you dismissed its card. The workers sit at the end of
+  Rows group by initiative, the same initiatives as
+  [the flow's rollups](#initiatives-bottlenecks-and-waiting-causes): a flow
+  run, then a root epic, then a `track:` label, then a milestone, with
+  Standalone last on a receded background. While the flow is off, or for a
+  Jira or GitLab ticket the flow does not cover, a ticket groups under its
+  `parentIssue` epic, then its repository or project, then Standalone. The
+  Initiative, State and Repo buttons in the pane header regroup every row
+  without dropping any, and the board remembers the pick.
+
+  Groups that hold a blocker come first, the one holding the most work
+  downstream leading, then groups with another open card, then stalled
+  initiatives, then healthy ones by slots used and nearest due date. Inside a
+  group, rows sort blocked, needs you, failed, running, waiting, paused, idle.
+  A group with an open card or a failed ticket starts open. Healthy and quiet
+  groups start folded, and a folded header still names the initiative, its
+  ticket count, the state tally, done of total when the flow knows it,
+  `Stalled 6h` for a silent initiative, and the tickets it holds. Click a
+  header to open or fold it. Expand all opens every group; Fold healthy puts
+  the defaults back. An idle Standalone ticket with no card folds into a
+  one-line `1 idle` row that opens in place.
+
+  An epic's watcher ticket, the one that watches its run, leads its group with
+  an `epic watcher · run-1` chip, and its pill takes the most urgent state of
+  the epic's tickets: Blocked on you, Needs you, Running, Paused, then Idle.
+  The epic's sub-issue tickets sit indented under it with an `of widgets#100`
+  chip. A nested epic gets a one-line `Sub-epic widgets#110` header, and its
+  tickets read `of widgets#110 → #100`. A blocked or failed ticket that holds
+  other issues shows `Holds 5/6`: the issues it blocks directly, then in all.
+
+  A ticket with an open card shows `Blocked · a2` or `Needs you · a4` in place
+  of the card's question, and selecting it moves focus to that card. Other
+  rows show the last message, and a gate already answered reads "Answered:
+  ...", or "Dismissed: ..." when you dismissed its card. The workers sit at
+  the end of
   the row, with finished ones folded into a count that expands. A pull request
   shows as an outlined pill with its number, and on the ticket's own row its
   state: open, queued, merged or closed. Once a
@@ -239,7 +254,9 @@ and launch-routing line, and Launch. Its Overview opens with one banner per
 card waiting on you, each with its options, Reply and Dismiss, and shows
 nothing when none wait. Issues in progress and PRs in progress follow, side by
 side above 1180 px, each row with its full title, one muted line and one
-pill, `Step n/m` for a ticket with more than one pull request. Both layouts
+pill, `Step n/m` for a ticket with more than one pull request. Issues in
+progress keeps the same initiative groups, parent chips and watcher rows as
+Dispatch, in calmer chrome. Both layouts
 render the same state and send the same answers, with the same undo, so
 switching loses nothing. Needs you shows only the cards waiting on you, each
 with its full question and detail, and says so when none wait. PRs shows only
@@ -695,7 +712,7 @@ inside it. A card outside it still counts toward "N hidden".
 
 ## The inspector
 
-Click a ticket row, a worker, a route station, a pull request row or pill, a
+Click a ticket row, a worker, a pull request row or pill, a
 card's ask or ticket line, a New issues row, a Settled ticket or an issue in
 the [dependency graph](#the-queue--graph-view), or press Enter on a focused
 card, row or issue, or a flow queue row,
