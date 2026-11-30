@@ -310,6 +310,20 @@ async fn voice_status_is_cleanly_unavailable_when_t3_cannot_serve_it() {
 }
 
 #[tokio::test]
+async fn voice_goes_only_to_a_loopback_or_https_t3() {
+    let s = start(H::new()).await;
+    s.h.fake.set_voice("http://t3.acme.example:3773", &[TOKEN]);
+    let refused = "t3cm sends voice only to a loopback or https:// T3 Code";
+    let (code, body) = s.voice_get("/api/voice/status").await;
+    assert_eq!((code, body), (200, json!({"available": false, "reason": refused})));
+    let (code, body) = s.voice_post("/api/voice/post-process", b"{}".to_vec(), true).await;
+    assert_eq!((code, &body["error"]), (503, &json!(refused)), "{body}");
+    let ticket = s.stream_ticket().await;
+    let mut ws = open(&s.stream_url(Some(&ticket)), &[]).await.unwrap();
+    assert_eq!(next_json(&mut ws).await, json!({"type": "error", "message": refused}));
+}
+
+#[tokio::test]
 async fn a_rejected_voice_bearer_is_replaced_once_and_retried() {
     let (s, v) = board_with_voice(Some(ready()), &[OLD, TOKEN]).await;
     let (code, body) = s.voice_get("/api/voice/status").await;
