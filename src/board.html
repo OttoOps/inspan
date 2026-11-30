@@ -43,6 +43,7 @@
   --surface: #121822;
   --surface-2: #161e2b;
   --surface-hover: #1b2434;
+  --surface-receded: #0f141c;
   --border: #233044;
   --border-strong: #4c6282;
   --rule-top: #3a5378;
@@ -91,6 +92,7 @@
   --surface: #ffffff;
   --surface-2: #f7f9fb;
   --surface-hover: #eef2f7;
+  --surface-receded: #f1f4f7;
   --border: #d5dce5;
   --border-strong: #7f8a9b;
   --rule-top: #182232;
@@ -175,7 +177,7 @@ ol, ul { list-style: none; }
   position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; top: 0; left: 0;
 }
-.num, .age, .tm, .when, .n, .pill, .spill, .chip, .vn, .st-code { font-variant-numeric: tabular-nums; }
+.num, .age, .tm, .when, .n, .pill, .spill, .chip, .vn { font-variant-numeric: tabular-nums; }
 .mono { font-family: var(--mono); font-size: 12px; }
 .meta { color: var(--fg-2); font-size: 13px; line-height: 18px; }
 .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -786,11 +788,48 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .tk { border-bottom: 1px solid var(--border); }
 .tk:last-child, .prow:last-child, .mrow:last-child { border-bottom: 0; }
 .tk:focus, .prow:focus, .mrow:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
-.tgroup {
-  display: flex; align-items: center; gap: 8px; padding: 4px 16px; font-size: 12px; line-height: 16px; font-weight: 600;
-  color: var(--fg); background: var(--surface-2);
-}
+.tgroup { background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.tgroup[data-kind="ad_hoc"], .tquiet, .tsub { background: var(--surface-receded); }
 .tgroup .num { color: var(--fg-2); font-weight: 500; }
+.grp-hd, .tquiet button {
+  display: flex; align-items: baseline; gap: 4px 8px; width: 100%; min-width: 0; padding: 4px 16px; border: 0; background: transparent;
+  color: var(--fg); font: inherit; font-size: 12px; line-height: 16px; text-align: left; cursor: pointer;
+}
+.grp-hd:hover, .tquiet button:hover { background: var(--surface-hover); }
+.grp-hd:focus-visible, .tquiet button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.chev { flex: none; width: 10px; color: var(--fg-2); transition: transform 120ms; }
+.grp-hd[aria-expanded="true"] .chev, .tquiet button[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.grp-l { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.grp-t { font-weight: 700; }
+.grp-sub, .grp-r { color: var(--fg-2); font-weight: 500; }
+.grp-keys { color: var(--fg-2); font: 500 11.5px/16px var(--mono); overflow-wrap: anywhere; }
+.grp-keys:empty { display: none; }
+.grp-r { flex: none; max-width: 55%; text-align: right; }
+.grp-r .stall { color: var(--violet); font-weight: 600; }
+.tquiet { border-bottom: 1px solid var(--border); }
+.tquiet button { color: var(--fg-2); }
+.tquiet .qt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tquiet .mono { font-family: var(--mono); color: var(--fg); }
+.tsub { position: relative; padding: 2px 16px 2px 40px; border-bottom: 1px solid var(--border); color: var(--fg-2); font-size: 12px; line-height: 16px; }
+.tsub b { color: var(--fg); font: 600 11.5px/16px var(--mono); }
+.tk.is-watcher { background: var(--blue-bg); }
+.tk.is-child, .tk.is-nested { position: relative; }
+.tk.is-child > .tr { padding-left: 32px; }
+.tk.is-nested > .tr { padding-left: 48px; }
+.tk.is-child::before, .tk.is-nested::before, .tsub::before { content: ""; position: absolute; left: 20px; top: 0; bottom: 0; width: 1px; background: var(--border-strong); }
+.tk.is-nested::before { left: 36px; }
+.tk[data-receded] { background: var(--surface-receded); }
+.pchip { flex: none; padding: 0 5px; border-radius: 3px; background: var(--code-bg); color: var(--fg-2); font: 500 11px/16px var(--mono); white-space: nowrap; }
+.pchip[hidden] { display: none; }
+.holds { flex: none; padding: 0 6px; border: 1px solid var(--red-bd); border-radius: 3px; background: var(--red-bg); color: var(--red-text); font: 700 11px/18px var(--mono); white-space: nowrap; }
+.holds[hidden] { display: none; }
+.tix-ctl { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tix-ctl .seg { margin-left: 0; }
+#p-tix .newslot { margin-left: 0; }
+#p-tix .newslot:has(.off) { display: none; }
+#tix-fold { height: 26px; padding: 0 10px; font-size: 12px; }
+.tr .side .wstep { display: inline-flex; order: -2; color: var(--blue-text); white-space: nowrap; }
+.tr .side .wstep[hidden] { display: none; }
 .tr {
   display: grid; column-gap: 10px; row-gap: 4px; padding: var(--row-pad) 16px; align-items: baseline;
   grid-template-columns: 16px minmax(0, 1fr) auto;
@@ -834,38 +873,7 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .tr .side { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; justify-content: flex-end; }
 .tr .side .stp { order: -1; }
 .tr .side [data-part="paused"] { display: none; }
-.stp .w, .pv .w, .st-state { font-family: var(--mono); font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; font-size: 11px; }
-.route-wrap { display: grid; gap: 4px; padding: 0 16px var(--row-pad) 42px; min-width: 0; }
-.route-wrap[hidden] { display: none; }
-.route-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; font-size: 12px; line-height: 16px; color: var(--fg-2); }
-.route-head b { color: var(--fg); font-weight: 700; }
-.route-head .num { font-family: var(--mono); font-weight: 700; }
-.route-track { display: flex; align-items: flex-start; width: 100%; min-width: 0; padding: 4px 0 2px; }
-.station {
-  position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 5px;
-  padding: 2px 2px 4px; border: 0; border-radius: 3px; background: transparent; color: var(--fg); cursor: pointer; font: inherit;
-}
-.station:hover { background: var(--surface-hover); }
-.station:not(:first-child)::before, .station:not(:last-child)::after {
-  content: ""; position: absolute; top: 9px; height: 2px; z-index: 1; background: var(--track-line); pointer-events: none;
-}
-.station:not(:first-child)::before { left: 0; right: 50%; }
-.station:not(:last-child)::after { left: 50%; right: 0; }
-.station[data-seg-l="merged"]::before, .station[data-seg-r="merged"]::after { background: var(--emerald); }
-.st-dot { width: 14px; height: 14px; border-radius: 50%; position: relative; z-index: 2; border: 2px solid var(--border-strong); background: var(--surface-2); }
-.st-dot.merged { background: var(--emerald); border-color: var(--emerald); }
-.st-dot.gate, .st-dot.running, .st-dot.review, .st-dot.ready, .st-dot.blocked { width: 16px; height: 16px; margin: -1px 0; border-width: 3.5px; background: var(--surface); }
-.st-dot.gate { border-color: var(--ochre); }
-.st-dot.ready { border-color: var(--emerald); }
-.st-dot.running, .st-dot.review { border-color: var(--blue); }
-.st-dot.blocked { border-color: var(--red); border-radius: 3px; }
-.st-dot.remaining { border-style: dashed; border-color: var(--fg-3); }
-.st-dot.done { background: var(--fg-3); border-color: var(--fg-3); }
-.st-dot.paused { border-color: var(--violet); }
-.st-code { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 11.5px/14px var(--mono); }
-.st-state { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px; color: var(--fg-2); text-transform: uppercase; letter-spacing: 0.03em; }
-.station[data-inspected] { background: var(--surface-hover); }
-.station[data-inspected] .st-code { text-decoration: underline; text-underline-offset: 3px; }
+.stp .w, .pv .w { font-family: var(--mono); font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; font-size: 11px; }
 .prow, .mrow { display: grid; gap: 4px; padding: var(--row-pad) 16px; border-bottom: 1px solid var(--border); min-width: 0; cursor: pointer; }
 .prow .p1, .mrow .p1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
 .prow .pt, .mrow .pt { flex: 1 1 200px; min-width: 0; font-weight: 700; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
@@ -1168,7 +1176,6 @@ kbd { font-family: var(--mono); font-size: 12px; }
   .tr { padding: var(--row-pad) 12px; column-gap: 8px; }
   .tr .ttl { flex-basis: 100%; }
   .tr .note { flex-basis: 100%; }
-  .route-wrap { padding: 0 12px var(--row-pad) 12px; }
   .prow, .mrow { padding: var(--row-pad) 12px; }
   .search { flex: 1 1 100%; }
   .fbar #filter-q { height: 38px; font-size: 16px; }
@@ -1444,7 +1451,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
   .nrow.arrive, .tk.arrive { background-color: var(--flash); }
 }
-.wnav, .tr .side .wstep { display: none; }
+.wnav { display: none; }
 :root[data-layout="workspace"]:not([data-theme="light"]) {
   color-scheme: dark;
   --bg: #0d1117;
@@ -1456,6 +1463,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
   --surface: #161b22;
   --surface-2: #161b22;
   --surface-hover: #21262d;
+  --surface-receded: #0d1117;
   --border: #30363d;
   --border-strong: #484f58;
   --rule-top: #30363d;
@@ -1500,6 +1508,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
   --surface: #ffffff;
   --surface-2: #f6f8fa;
   --surface-hover: #f3f5f7;
+  --surface-receded: #f6f8fa;
   --border: #d1d9e0;
   --border-strong: #8c959f;
   --rule-top: #d1d9e0;
@@ -1587,7 +1596,13 @@ kbd { font-family: var(--mono); font-size: 12px; }
 :root[data-layout="workspace"] .ph { min-height: 0; padding: 12px 18px; border-bottom: 1px solid var(--border); }
 :root[data-layout="workspace"] .ph h2 { font-size: 18px; line-height: 26px; font-weight: 700; }
 :root[data-layout="workspace"] .ph h2 .n { font: 400 13px/18px var(--sans); }
-:root[data-layout="workspace"] #p-merged, :root[data-layout="workspace"] .tgroup { display: none; }
+:root[data-layout="workspace"] #p-merged { display: none; }
+:root[data-layout="workspace"] .tgroup { background: var(--surface); }
+:root[data-layout="workspace"] .tgroup[data-kind="ad_hoc"] { background: var(--surface-receded); }
+:root[data-layout="workspace"] .grp-hd, :root[data-layout="workspace"] .tquiet button { padding: 6px 18px; font-size: 13px; line-height: 18px; }
+:root[data-layout="workspace"] .tsub { padding-left: 44px; }
+:root[data-layout="workspace"] .tk.is-child > .tr { padding-left: 36px; }
+:root[data-layout="workspace"] .tk.is-nested > .tr { padding-left: 52px; }
 :root[data-layout="workspace"] #p-dec > .ph { min-height: 0; padding: 0 0 8px; border: 0; }
 :root[data-layout="workspace"] .app:not([data-wsnav="needs"]) #p-dec > .ph h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 :root[data-layout="workspace"] .app:not([data-wsnav="needs"]) #p-dec > .ph:not(:has(.newbtn:not(.off))) { display: none; }
@@ -1615,7 +1630,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
 :root[data-layout="workspace"] .undo-fill { background: var(--go); }
 :root[data-layout="workspace"] .tr { grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; row-gap: 2px; align-items: center; padding: var(--row-pad) 18px; }
 :root[data-layout="workspace"] .tr .mk, :root[data-layout="workspace"] .tr .ids, :root[data-layout="workspace"] .tr .pr,
-:root[data-layout="workspace"] .tr .ws, :root[data-layout="workspace"] .route-wrap { display: none; }
+:root[data-layout="workspace"] .tr .ws { display: none; }
 :root[data-layout="workspace"] .tr .t1 { display: block; grid-column: 1; grid-row: 1; }
 :root[data-layout="workspace"] .tr .t1 > :not(.ids) { display: inline; }
 :root[data-layout="workspace"] .tr .t1 > [hidden] { display: none; }
@@ -1631,8 +1646,6 @@ kbd { font-family: var(--mono); font-size: 12px; }
 :root[data-layout="workspace"] .tr .ttl.clip { overflow: visible; white-space: normal; -webkit-line-clamp: none; overflow-wrap: anywhere; }
 :root[data-layout="workspace"] .tr .tm { min-width: 0; font-size: 12px; }
 :root[data-layout="workspace"] .tk[data-step] .stp { display: none; }
-:root[data-layout="workspace"] .tr .side .wstep { display: inline-flex; order: -2; color: var(--blue-text); white-space: nowrap; }
-:root[data-layout="workspace"] .tr .side .wstep[hidden] { display: none; }
 :root[data-layout="workspace"] .prow { gap: 2px; padding: var(--row-pad) 18px; }
 :root[data-layout="workspace"] .prow .pb { color: var(--fg); }
 :root[data-layout="workspace"] .prow .pt { font-size: 15px; line-height: 20px; font-weight: 600; }
@@ -1845,7 +1858,15 @@ kbd { font-family: var(--mono); font-size: 12px; }
       <section class="pane" id="p-tix" aria-labelledby="h-tix">
         <div class="ph">
           <h2 id="h-tix">Issues in progress<span class="n num" id="n-open"></span></h2>
-          <span class="newslot"><button class="newbtn off" type="button" id="new-tix" tabindex="-1" aria-hidden="true"></button></span>
+          <div class="tix-ctl">
+            <div class="seg" role="group" aria-label="Group issues by" id="tix-by">
+              <button class="btn" type="button" data-by="initiative" aria-pressed="true">Initiative</button>
+              <button class="btn" type="button" data-by="state" aria-pressed="false">State</button>
+              <button class="btn" type="button" data-by="repo" aria-pressed="false">Repo</button>
+            </div>
+            <button class="btn quiet" type="button" id="tix-fold">Expand all</button>
+            <span class="newslot"><button class="newbtn off" type="button" id="new-tix" tabindex="-1" aria-hidden="true"></button></span>
+          </div>
         </div>
         <div class="body">
           <div class="tp" id="tp-open">
@@ -4251,10 +4272,7 @@ function makeTicket() {
         h("span", { class: "wl", "data-part": "workers" }),
         h("button", { class: "linkish wmore", type: "button", "data-part": "wmore", "aria-expanded": "false", hidden: true }),
         h("button", { class: "linkish wdone", type: "button", "data-part": "wdone", "aria-expanded": "false", hidden: true }, mark("done"), h("span", {})))));
-  const el = h("div", { class: "tk", role: "listitem" }, row,
-    h("div", { class: "route-wrap", "data-part": "route", hidden: true },
-      h("div", { class: "route-head", "data-part": "rhead" }),
-      h("div", { class: "route-track", role: "group", "data-part": "track" })));
+  const el = h("div", { class: "tk", role: "listitem" }, row);
   const more = part(el, "wmore");
   const done = part(el, "wdone");
   const flip = (btn, other) => {
@@ -4320,11 +4338,9 @@ function setPause(host, x, label, pillPart, btnPart) {
 function needsLink(cards) {
   const c = cards[0];
   const more = cards.length > 1 ? " +" + (cards.length - 1) : "";
-  if (FAIL_KINDS.has(c.kind)) return { text: "Blocked" + more, cls: " r-fail" };
-  if (c.kind === "report") return { text: "Report" + more, cls: " r-report" };
-  const opts = c.options || [];
-  const word = !c.ticket ? "Open" : opts.length === 1 ? "Reply " + quote(opts[0]) : opts.length > 1 ? "Choose" : "Reply";
-  return { text: word + more, cls: "" };
+  if (FAIL_KINDS.has(c.kind)) return { text: "Blocked · " + c.id + more, cls: " r-fail" };
+  if (c.kind === "report") return { text: "Needs you · " + c.id + more, cls: " r-report" };
+  return { text: "Needs you · " + c.id + more, cls: "" };
 }
 
 function noteOf(t) {
@@ -4338,14 +4354,20 @@ const WORKERS_SHOWN = 1;
 function patchTicket(el, t, ctx) {
   const cards = ctx.needs.get(t.thread) || [];
   const st = ticketState(t, cards);
+  const d = (ctx.deco && ctx.deco.get(tixKey(t))) || null;
   el._t = t;
   el._ctx = ctx;
-  setAttr(el, "class", "tk" + (el._wopen ? " wopen" : "") + (el.classList.contains("arrive") ? " arrive" : ""));
+  setAttr(el, "class", "tk" + (el._wopen ? " wopen" : "") + (el.classList.contains("arrive") ? " arrive" : "") + (d && d.cls ? " " + d.cls : ""));
   setAttr(el, "data-thread", t.thread || null);
   setAttr(el, "data-state", st);
-  setAttr(el, "aria-label", t.label + ", " + WORDS[st]);
+  setAttr(el, "data-init", d ? d.gid : null);
+  setAttr(el, "data-receded", d && d.receded ? "" : null);
+  setAttr(el, "aria-label", t.label + ", " + (d && d.inherit ? "epic watcher, " + d.inherit[1].toLowerCase() : WORDS[st]));
   const row = el.querySelector(".tr");
   patchRow(row, t, cards, st);
+  if (d && d.inherit) setMark(row.querySelector(".mk").firstChild, d.inherit[0]);
+  patchChip(row, "parent", d && d.chip, d && d.chipTip);
+  patchChip(row, "wchip", d && d.watch, null);
   const needs = part(el, "needs");
   const note = part(el, "note");
   const line = note.parentNode;
@@ -4358,11 +4380,12 @@ function patchTicket(el, t, ctx) {
       setAttr(needs, "class", "linkish needs" + nl.cls);
       setAttr(needs, "aria-label", nl.text + ": go to card " + cards[0].id + " for " + t.label);
       needs.onclick = () => jumpToCard(cards[0].id);
-      const ask = parseAsk(cards[0]).ask;
-      setText(note, ask);
-      setAttr(note, "title", ask);
+      note.hidden = true;
+      setText(note, "");
+      setAttr(note, "title", null);
     } else {
       needs.hidden = true;
+      note.hidden = false;
       setText(note, noteOf(t));
       setAttr(note, "title", t.last ? plain(t.last.head) : null);
     }
@@ -4408,15 +4431,28 @@ function patchTicket(el, t, ctx) {
   if (!stp && !ctx.done) { stp = statusPill("idle", "Idle", { class: "stp", "data-part": "stp" }); side.prepend(stp); }
   if (stp) {
     stp.hidden = !!ctx.done;
-    const [mk, word] = ticketPill(t, cards, st);
+    const [mk, word] = d && d.inherit ? d.inherit : ticketPill(t, cards, st);
     setStatusPill(stp, mk, word, "stp");
   }
-  const route = patchRoute(el, t, ctx.done ? [] : cards);
+  let hb = part(side, "holds");
+  const hold = !ctx.done && d && d.holds;
+  if (!hb && hold) { hb = h("span", { class: "holds num", "data-part": "holds" }); side.prepend(hb); }
+  if (hb) {
+    hb.hidden = !hold;
+    if (hold) {
+      setText(hb, "Holds " + hold[0] + "/" + hold[1]);
+      setAttr(hb, "title", t.label + " holds " + hold[0] + " issues directly and " + hold[1] + " in all");
+    }
+  }
+  const route = ctx.done ? null : routeOf(t);
   let sp = part(side, "wstep");
   if (!sp && route) { sp = h("span", { class: "spill wstep", "data-part": "wstep" }, h("span", { class: "w" })); side.prepend(sp); }
   if (sp) {
     sp.hidden = !route;
-    if (route) setText(sp.firstChild, "Step " + route.step + "/" + route.of);
+    if (route) {
+      setText(sp.firstChild, "Step " + route.step + "/" + route.of);
+      setAttr(sp, "title", "Step " + route.step + " of " + route.of + " · " + route.merged + " merged");
+    }
   }
   setAttr(el, "data-step", route ? "" : null);
   setPause(side, ctx.done ? null : t, t.label, "paused", "pause");
@@ -4444,22 +4480,423 @@ function patchTicket(el, t, ctx) {
   }
 }
 
-function dropGroups(list) {
-  for (const g of list.querySelectorAll(".tgroup")) g.remove();
+function patchChip(row, name, text, tip) {
+  let c = part(row, name);
+  if (!c) {
+    if (!text) return;
+    c = h("span", { class: "pchip", "data-part": name });
+    row.querySelector(".tn").insertBefore(c, part(row, "needs"));
+  }
+  c.hidden = !text;
+  if (text) {
+    setText(c, text);
+    setAttr(c, "title", tip || null);
+  }
 }
 
-function paintGroups(list) {
-  dropGroups(list);
-  const all = items(list).filter((el) => !el.classList.contains("gone") && el.dataset.state);
-  const n = {};
-  for (const el of all) n[el.dataset.state] = (n[el.dataset.state] || 0) + 1;
-  let prev = null;
-  for (const el of all) {
-    const st = el.dataset.state;
-    if (st === prev) continue;
-    prev = st;
-    list.insertBefore(h("div", { class: "tgroup", "aria-hidden": "true" }, mark(st), GROUPS[st], h("span", { class: "num" }, String(n[st]))), el);
+const TIX_BY_KEY = "t3board.tixBy";
+const TIX_BY = ["initiative", "state", "repo"];
+const TIX_RANK = { blocked: 0, need: 1, fail: 2, run: 3, wait: 4, pause: 5, idle: 6 };
+const TIX_STATE = { blocked: "Blocked", need: "Needs you", fail: "Failed", run: "Running", wait: "Waiting", pause: "Paused", idle: "Idle" };
+const TIX_TALLY = { blocked: "blocked", need: "needs you", fail: "failed", run: "running", wait: "waiting", pause: "paused", idle: "idle" };
+const AD_HOC = "ad_hoc";
+const tix = { by: "initiative", open: new Map(), quiet: new Map(), layout: null };
+try { const v = localStorage.getItem(TIX_BY_KEY); if (TIX_BY.includes(v)) tix.by = v; } catch (_) {}
+
+function tixKey(t) { return t.thread || "pending:" + t.label; }
+function refKey(ref) { return String(ref || "").toLowerCase(); }
+
+function shortRef(ref) {
+  const m = /([^/\s]+)#(\d+)$/.exec(String(ref || ""));
+  return m ? m[1] + "#" + m[2] : String(ref || "");
+}
+
+function rootTail(p, root) {
+  const a = /^(.*)#(\d+)$/.exec(String(p)), b = /^(.*)#(\d+)$/.exec(String(root));
+  return a && b && a[1].toLowerCase() === b[1].toLowerCase() ? "#" + b[2] : shortRef(root);
+}
+
+function isWatcher(t) { return t.isEpicWatcher === true || t.gate === "epic_run"; }
+
+function rowState(t, cards) {
+  const st = ticketState(t, cards);
+  return st === "need" && cards.some((c) => FAIL_KINDS.has(c.kind)) ? "blocked" : st;
+}
+
+function minsText(m) { return m >= 60 ? Math.floor(m / 60) + "h" : Math.max(0, m) + "m"; }
+
+function sinceMins(t) {
+  const at = Date.parse(t.lastProgressAt || t.upAt);
+  return at ? Math.floor((Date.now() - at) / 60000) : null;
+}
+
+function flowIndex() {
+  const v = flow.view;
+  if (flow.idx && flow.idx.v === v && flow.idx.nodes === flow.nodes) return flow.idx;
+  const byThread = new Map();
+  for (const n of flow.nodes.values()) if (n.ticket && n.ticket.thread) byThread.set(n.ticket.thread, n);
+  const inits = new Map(v && Array.isArray(v.initiatives) ? v.initiatives.map((i) => [i.id, i]) : []);
+  const lanes = new Map(((v && v.runs) || []).map((r) => [r.id, r.target && r.target.lane]));
+  flow.idx = { v, nodes: flow.nodes, byThread, inits, lanes };
+  return flow.idx;
+}
+
+function initiativeOf(t, fx, n, parents, rootOf) {
+  if (fx.inits.size) {
+    if (n && fx.inits.has(n.initiativeId)) return n.initiativeId;
+    const p = t.parentIssue ? flow.nodes.get(refKey(t.parentIssue)) : null;
+    if (p && fx.inits.has(p.initiativeId)) return p.initiativeId;
   }
+  if (t.parentIssue) return "epic:" + rootOf(t.parentIssue);
+  if (t.issue && (isWatcher(t) || parents.has(refKey(t.issue)))) return "epic:" + t.issue;
+  const place = t.repo || (t.project && t.project.title);
+  return place ? "repo:" + place : AD_HOC;
+}
+
+function groupInfo(id, fx, open) {
+  if (tix.by === "state") return { name: TIX_STATE[id], kind: "state", sub: "", init: null };
+  if (tix.by === "repo") return { name: id || "No repository", kind: "repo", sub: "", init: null };
+  const i = fx.inits.get(id);
+  if (i) {
+    const sub = [];
+    if (i.runId) sub.push(i.runId);
+    if (i.kind === "epic_run") sub.push("epic " + shortRef(i.epicId));
+    if (i.kind === "epic") sub.push("epic " + shortRef(i.epicId) + " · no run");
+    if (i.kind === "lane_run") sub.push("lane " + (fx.lanes.get(i.runId) || i.name));
+    if (i.kind === "track") sub.push("track " + id.replace(/^track:/, ""));
+    if (i.kind === "milestone") sub.push("milestone" + (i.dueOn ? " · due " + i.dueOn : ""));
+    return { name: i.name, kind: i.kind, sub: sub.join(" · "), init: i };
+  }
+  if (id === AD_HOC) return { name: "Standalone", kind: AD_HOC, sub: "", init: null };
+  if (id.startsWith("epic:")) {
+    const ref = id.slice(5);
+    const e = open.find((t) => refKey(t.issue) === refKey(ref));
+    return { name: (e && titleOf(e)) || shortRef(ref), kind: "epic", sub: "epic " + shortRef(ref), init: null };
+  }
+  return { name: id.slice(5), kind: "repo", sub: "repo", init: null };
+}
+
+function groupStall(g) {
+  if (g.init) return g.init.health && g.init.health.state === "stalled" ? g.init.health.stalledMins || 0 : null;
+  const lim = (state && state.stallThresholdMins) || 0;
+  if (!lim || g.rows.some((r) => r.st !== "idle" && r.st !== "pause")) return null;
+  const ms = g.rows.map((r) => sinceMins(r.t)).filter((m) => m !== null);
+  if (!ms.length) return null;
+  const m = Math.min(...ms);
+  return m >= lim ? m : null;
+}
+
+function inherited(rows) {
+  const has = (k) => rows.some((r) => !r.watcher && r.st === k);
+  if (has("blocked")) return ["fail", "Blocked on you"];
+  if (has("fail")) return ["fail", "Failed"];
+  if (has("need")) return ["need", "Needs you"];
+  if (has("run") || has("wait")) return ["run", "Running"];
+  if (has("pause")) return ["pause", "Paused"];
+  return ["idle", "Idle"];
+}
+
+function tixLayout(open, needs, cardRank, every) {
+  const fx = flowIndex();
+  const parents = new Set(every.map((t) => refKey(t.parentIssue)).filter(Boolean));
+  const up = new Map(every.filter((t) => t.issue && t.parentIssue).map((t) => [refKey(t.issue), t.parentIssue]));
+  const rootOf = (p) => {
+    const seen = new Set();
+    while (up.has(refKey(p)) && !seen.has(refKey(p))) { seen.add(refKey(p)); p = up.get(refKey(p)); }
+    return p;
+  };
+  const rows = open.map((t, i) => {
+    const cards = needs.get(t.thread) || [];
+    const n = (t.thread && fx.byThread.get(t.thread)) || flow.nodes.get(refKey(t.issue)) || null;
+    return { t, i, cards, n, key: tixKey(t), st: rowState(t, cards), watcher: isWatcher(t),
+      cr: cards.length ? Math.min(...cards.map((c) => cardRank.get(c.id) || 0)) : 0 };
+  });
+  const holdsOf = (r) => (r.n && r.n.transitiveUnlocksCount) || 0;
+  const cmp = (a, b) => (TIX_RANK[a.st] - TIX_RANK[b.st]) || (a.st === "blocked" ? holdsOf(b) - holdsOf(a) : 0) || (a.cr - b.cr) || (a.i - b.i);
+  const byId = new Map();
+  for (const r of rows) {
+    const id = tix.by === "state" ? r.st : tix.by === "repo" ? r.t.repo || (r.t.project && r.t.project.title) || "" : initiativeOf(r.t, fx, r.n, parents, rootOf);
+    if (!byId.has(id)) byId.set(id, { id, rows: [] });
+    byId.get(id).rows.push(r);
+  }
+  const deco = new Map();
+  const groups = [...byId.values()].map((g) => {
+    Object.assign(g, groupInfo(g.id, fx, every));
+    g.attention = g.rows.some((r) => r.st === "blocked" || r.st === "fail" || r.st === "need");
+    g.stall = tix.by === "initiative" && !g.attention ? groupStall(g) : null;
+    g.items = arrangeGroup(g, cmp, rootOf, up);
+    g.quiet = g.items.filter((x) => x.r && x.r.quiet).map((x) => x.r);
+    const o = tix.open.get(tix.by + ":" + g.id);
+    g.open = o && o.att === g.attention ? o.open : tix.by !== "initiative" || g.attention;
+    g.quietOpen = !!tix.quiet.get(g.id);
+    const lead = g.items.find((x) => x.r && x.r.watcher);
+    for (const x of g.items) {
+      if (!x.r) continue;
+      const r = x.r;
+      const blocked = r.st === "blocked" || r.st === "fail";
+      deco.set(r.key, {
+        gid: g.id,
+        cls: [r.watcher && tix.by === "initiative" ? "is-watcher" : "", r.rel === "child" ? "is-child" : r.rel === "nested" ? "is-nested" : ""].filter(Boolean).join(" "),
+        receded: tix.by === "initiative" && g.kind === AD_HOC,
+        chip: r.chip || (r.t.parentIssue ? "of " + shortRef(r.t.parentIssue) : null),
+        chipTip: r.t.parentIssue ? "Sub-issue of " + r.t.parentIssue : null,
+        watch: r.watcher ? "epic watcher" + (g.init && g.init.runId ? " · " + g.init.runId : "") : null,
+        inherit: r === (lead && lead.r) && !r.cards.length && tix.by === "initiative" ? inherited(g.rows) : null,
+        holds: blocked && holdsOf(r) > 0 ? [r.n.directUnlocksCount || 0, holdsOf(r)] : null,
+      });
+    }
+    return g;
+  });
+  const tier = (g) => g.kind === AD_HOC ? 5 : g.rows.some((r) => r.st === "blocked" || r.st === "fail") ? 0
+    : g.attention ? 1 : g.stall !== null ? 2 : g.rows.some((r) => r.st === "run" || r.st === "wait") ? 3 : 4;
+  const most = (g) => Math.max(0, ...g.rows.filter((r) => r.st === "blocked" || r.st === "fail").map(holdsOf));
+  const slots = (g) => g.init && g.init.slots ? g.init.slots.used : g.rows.length;
+  const due = (g) => (g.init && g.init.dueOn) || "9999";
+  groups.sort(tix.by === "state" ? (a, b) => TIX_RANK[a.id] - TIX_RANK[b.id]
+    : tix.by === "repo" ? (a, b) => (!a.id - !b.id) || a.name.localeCompare(b.name)
+    : (a, b) => (tier(a) - tier(b)) || (tier(a) === 0 ? most(b) - most(a) : 0) || (tier(a) === 3 ? (slots(b) - slots(a)) || due(a).localeCompare(due(b)) : 0)
+      || String(a.name).localeCompare(String(b.name)));
+  const order = groups.flatMap((g) => g.items.filter((x) => x.r).map((x) => x.r.t));
+  const allOpen = groups.every((g) => g.open && (!g.quiet.length || g.quietOpen));
+  return { groups, order, deco, allOpen };
+}
+
+function arrangeGroup(g, cmp, chainRoot, up) {
+  const sorted = [...g.rows].sort(cmp);
+  for (const r of sorted) { r.rel = null; r.chip = null; r.quiet = false; }
+  if (tix.by !== "initiative") return sorted.map((r) => ({ r }));
+  const lead = sorted.filter((r) => r.watcher);
+  const epics = new Set(lead.map((r) => refKey(r.t.issue)));
+  if (g.init && g.init.epicId) epics.add(refKey(g.init.epicId));
+  if (!g.init && g.id.startsWith("epic:")) epics.add(refKey(g.id.slice(5)));
+  const nested = (g.init && g.init.nestedEpics) || [];
+  const rootOf = (p) => {
+    const n = flow.nodes.get(refKey(p));
+    if (n && n.rootEpic) return n.rootEpic;
+    const e = nested.find((x) => refKey(x.id) === refKey(p));
+    if (e) return e.parentId;
+    const r = chainRoot(p);
+    return refKey(r) === refKey(p) ? null : r;
+  };
+  const direct = [];
+  const subs = new Map();
+  for (const r of sorted) {
+    if (r.watcher) continue;
+    const p = r.t.parentIssue;
+    if (p && epics.has(refKey(p))) {
+      r.rel = "child";
+      r.chip = "of " + shortRef(p);
+      direct.push(r);
+      continue;
+    }
+    const root = p ? rootOf(p) : null;
+    if (root && epics.has(refKey(root))) {
+      r.rel = "nested";
+      r.chip = "of " + shortRef(p) + " → " + rootTail(p, root);
+      if (!subs.has(refKey(p))) {
+        const e = nested.find((x) => refKey(x.id) === refKey(p));
+        const n = flow.nodes.get(refKey(p));
+        subs.set(refKey(p), { ref: p, title: (e && e.title) || (n && n.title) || "", parent: (e && e.parentId) || (n && n.parent) || up.get(refKey(p)) || root, rows: [] });
+      }
+      subs.get(refKey(p)).rows.push(r);
+      continue;
+    }
+    direct.push(r);
+  }
+  if (g.kind === AD_HOC) for (const r of direct) r.quiet = r.st === "idle" && !r.cards.length;
+  const out = lead.map((r) => ({ r }));
+  const placed = new Set();
+  for (const r of sorted) {
+    if (r.watcher || r.quiet) continue;
+    const s = r.rel === "nested" ? subs.get(refKey(r.t.parentIssue)) : null;
+    if (!s) out.push({ r });
+    else if (!placed.has(s)) {
+      placed.add(s);
+      out.push({ sub: s }, ...s.rows.map((x) => ({ r: x })));
+    }
+  }
+  return [...out, ...direct.filter((r) => r.quiet).map((r) => ({ r }))];
+}
+
+function makeTixHead() {
+  const b = h("button", { class: "grp-hd", type: "button", "aria-expanded": "false" },
+    h("span", { class: "chev", "aria-hidden": "true" }, "▸"),
+    h("span", { class: "grp-l" },
+      h("span", { class: "grp-t", "data-part": "gname" }),
+      h("span", { class: "grp-sub", "data-part": "gsub" }),
+      h("span", { class: "grp-keys", "data-part": "gkeys" })),
+    h("span", { class: "grp-r num" }, h("span", { "data-part": "gtally" }), h("span", { class: "stall", "data-part": "gstall" })));
+  const el = h("div", { class: "tgroup", role: "listitem" }, b);
+  b.addEventListener("click", () => toggleTixGroup(el.dataset.group));
+  return el;
+}
+
+function tixTally(g) {
+  const n = g.rows.length;
+  const out = [n + (n === 1 ? " ticket" : " tickets")];
+  const c = {};
+  for (const r of g.rows) if (!(r.watcher && tix.by === "initiative")) c[r.st] = (c[r.st] || 0) + 1;
+  if (tix.by !== "state") for (const k of Object.keys(TIX_RANK)) if (c[k]) out.push(c[k] + " " + TIX_TALLY[k]);
+  const p = g.init && g.init.progress;
+  if (p && typeof p.total === "number") out.push(p.done + "/" + p.total + " done");
+  return out.join(" · ");
+}
+
+function patchTixHead(el, g) {
+  setAttr(el, "data-group", g.id);
+  setAttr(el, "data-kind", g.kind);
+  const b = el.firstChild;
+  setAttr(b, "aria-expanded", g.open ? "true" : "false");
+  setText(part(el, "gname"), g.name);
+  setText(part(el, "gsub"), g.sub);
+  const keys = g.open ? "" : "(" + g.rows.map((r) => {
+    const m = g.stall !== null && (r.st === "idle" || r.st === "pause") ? sinceMins(r.t) : null;
+    return r.t.label + (m !== null ? " " + TIX_STATE[r.st] + " " + minsText(m) : "");
+  }).join(", ") + ")";
+  setText(part(el, "gkeys"), keys);
+  setText(part(el, "gtally"), tixTally(g));
+  setText(part(el, "gstall"), g.stall !== null ? " · Stalled " + minsText(g.stall) : "");
+  setAttr(b, "aria-label", g.name + ", " + tixTally(g) + (g.stall !== null ? ", stalled " + minsText(g.stall) : "") + (g.open ? "" : ", collapsed " + keys));
+}
+
+function makeTixQuiet() {
+  const b = h("button", { type: "button", "aria-expanded": "false" },
+    h("span", { class: "chev", "aria-hidden": "true" }, "▸"), h("span", { class: "qt", "data-part": "qtext" }), h("span", { "data-part": "qact" }));
+  const el = h("div", { class: "tquiet", role: "listitem" }, b);
+  b.addEventListener("click", () => toggleTixQuiet(el.dataset.group));
+  return el;
+}
+
+function patchTixQuiet(el, g) {
+  setAttr(el, "data-group", g.id);
+  const b = el.firstChild;
+  setAttr(b, "aria-expanded", g.quietOpen ? "true" : "false");
+  const q = g.quiet;
+  const sig = JSON.stringify(q.map((r) => [r.t.label, titleOf(r.t)]));
+  const txt = part(el, "qtext");
+  if (txt._sig !== sig) {
+    txt._sig = sig;
+    const one = q.length === 1 ? q[0].t : null;
+    txt.replaceChildren(q.length + " idle · ", h("span", { class: "mono" }, q.map((r) => r.t.label).join(", ")), one && titleOf(one) ? ": " + titleOf(one) : "");
+  }
+  setText(part(el, "qact"), g.quietOpen ? "Fold" : "Show");
+  setAttr(b, "aria-label", (g.quietOpen ? "Fold " : "Show ") + q.length + " idle " + (q.length === 1 ? "ticket" : "tickets") + ": " + q.map((r) => r.t.label).join(", "));
+}
+
+function patchTixSub(el, s) {
+  const sig = JSON.stringify([s.ref, s.title, s.parent]);
+  if (el._sig === sig) return;
+  el._sig = sig;
+  el.replaceChildren("└─ Sub-epic ", h("b", {}, shortRef(s.ref)), (s.title ? " " + s.title : "") + (s.parent ? " (of " + shortRef(s.parent) + ")" : ""));
+}
+
+function detachTix(list) {
+  for (const el of (list._extra || new Map()).values()) el.remove();
+}
+
+function paintTix(list, L, a) {
+  const els = new Map(items(list).map((el) => [el.dataset.key, el]));
+  const extra = list._extra || (list._extra = new Map());
+  const used = new Set();
+  const put = (k, make, before) => {
+    let el = extra.get(k);
+    if (!el) { el = make(); extra.set(k, el); }
+    used.add(k);
+    if (el.parentNode !== list || el.nextSibling !== before) list.insertBefore(el, before);
+    return el;
+  };
+  for (const g of L.groups) {
+    const rows = g.items.filter((x) => x.r && els.has(x.r.key));
+    if (!rows.length) continue;
+    patchTixHead(put("g:" + g.id, makeTixHead, els.get(rows[0].r.key)), g);
+    g.items.forEach((x, i) => {
+      const next = g.items[i + 1];
+      if (!x.sub || !next || !next.r || !els.has(next.r.key)) return;
+      const el = put("s:" + g.id + ":" + refKey(x.sub.ref), () => h("div", { class: "tsub", "aria-hidden": "true" }), els.get(next.r.key));
+      patchTixSub(el, x.sub);
+      el.hidden = !g.open;
+    });
+    const q = g.quiet.find((r) => els.has(r.key));
+    if (q) {
+      const el = put("q:" + g.id, makeTixQuiet, els.get(q.key));
+      patchTixQuiet(el, g);
+      el.hidden = !g.open;
+    }
+    for (const x of rows) els.get(x.r.key).hidden = !g.open || (x.r.quiet && !g.quietOpen);
+  }
+  for (const [k, el] of extra) if (!used.has(k)) { el.remove(); extra.delete(k); }
+  if (a && a !== document.activeElement && a.isConnected && list.contains(a)) a.focus({ preventScroll: true });
+  rove(list);
+  paintTixCtl(L);
+}
+
+function paintTixCtl(L) {
+  for (const b of $("tix-by").querySelectorAll("[data-by]")) setAttr(b, "aria-pressed", b.dataset.by === tix.by ? "true" : "false");
+  const f = $("tix-fold");
+  f.hidden = !L || !L.groups.length;
+  setText(f, L && L.allOpen ? "Fold healthy" : "Expand all");
+  setAttr(f, "aria-label", L && L.allOpen ? "Fold healthy groups in Issues in progress" : "Expand every group in Issues in progress");
+}
+
+function repaintTix() {
+  if (!state) return;
+  const p = panels.open;
+  p.force = true;
+  try {
+    const v = visible(state);
+    syncTickets(v.tree, state.cards, state.tree);
+    showTicketsHeld();
+  } finally { p.force = false; }
+}
+
+function revealTicket(thread) {
+  const el = $("open").querySelector('[data-thread="' + CSS.escape(thread) + '"]');
+  const g = el && el.hidden ? tixGroup(el.dataset.init) : null;
+  if (!g) return;
+  if (!g.open) tix.open.set(tix.by + ":" + g.id, { open: true, att: g.attention });
+  if (g.quiet.some((r) => r.t.thread === thread)) tix.quiet.set(g.id, true);
+  repaintTix();
+}
+
+function tixGroup(id) {
+  return tix.layout ? tix.layout.groups.find((g) => g.id === id) || null : null;
+}
+
+function toggleTixGroup(id) {
+  const g = tixGroup(id);
+  if (!g) return;
+  tix.open.set(tix.by + ":" + id, { open: !g.open, att: g.attention });
+  repaintTix();
+}
+
+function toggleTixQuiet(id) {
+  const g = tixGroup(id);
+  if (!g) return;
+  tix.quiet.set(id, !g.quietOpen);
+  repaintTix();
+}
+
+function setTixBy(by) {
+  if (!TIX_BY.includes(by) || by === tix.by) return;
+  tix.by = by;
+  try { localStorage.setItem(TIX_BY_KEY, by); } catch (_) {}
+  repaintTix();
+  paintTixCtl(tix.layout);
+}
+
+function tixFold() {
+  const L = tix.layout;
+  if (!L) return;
+  const pre = tix.by + ":";
+  for (const k of [...tix.open.keys()]) if (k.startsWith(pre)) tix.open.delete(k);
+  tix.quiet.clear();
+  for (const g of L.groups) {
+    if (!L.allOpen) {
+      tix.open.set(pre + g.id, { open: true, att: g.attention });
+      if (g.quiet.length) tix.quiet.set(g.id, true);
+    } else if (tix.by !== "initiative") tix.open.set(pre + g.id, { open: g.attention, att: g.attention });
+  }
+  repaintTix();
 }
 
 function goneRow(el, cls, text) {
@@ -4497,11 +4934,14 @@ function syncTickets(tree, cards, all) {
     if (was && !ol.querySelector('[data-key="' + CSS.escape(t.thread) + '"]')) setAttr(was, "data-key", t.thread);
   }
   const lo = firstState || isLive(po);
-  if (lo) dropGroups(ol);
-  const heldOpen = sync($("open"), open, {
-    key: (t) => t.thread || "pending:" + t.label,
+  const L = tixLayout(open, needs, cardRank, allOpen);
+  tix.layout = L;
+  const focused = document.activeElement;
+  if (lo) detachTix(ol);
+  const heldOpen = sync($("open"), L.order, {
+    key: tixKey,
     make: makeTicket,
-    patch: (el, t) => patchTicket(el, t, { needs, live: lo, done: false }),
+    patch: (el, t) => patchTicket(el, t, { needs, live: lo, done: false, deco: L.deco }),
     gone: (el) => goneTicket(el, (l) => {
       if (allDone.some((t) => t.label === l)) return l + " finished and moved to Done";
       return allOpen.some((t) => t.label === l) ? l + " hidden by the filter" : l + " left the board";
@@ -4520,7 +4960,7 @@ function syncTickets(tree, cards, all) {
     quiet: firstState || refiltering,
     flash: true,
   });
-  if (lo) paintGroups($("open"));
+  if (lo) paintTix(ol, L, focused);
   po.heldList = heldOpen;
   pd.heldList = heldDone;
   emptyState("open-empty", !open.length && !items($("open")).length, allOpen.length ? "No open tickets match the filter." : null);
@@ -4600,67 +5040,14 @@ function stepText(x, of) {
   return st && st.n ? "Step " + st.n + "/" + (of || st.of || st.n) : "";
 }
 
-function routeOf(t, cards) {
-  const ws = (t.workers || []).map((w, i) => [w, i]);
+function routeOf(t) {
+  const ws = t.workers || [];
   const prog = t.progress || null;
   if (!prog && ws.length < 2) return null;
-  ws.sort((a, b) => ((a[0].step && a[0].step.n) || 1e6 + a[1]) - ((b[0].step && b[0].step.n) || 1e6 + b[1]) || a[1] - b[1]);
   const of = Math.max(prog ? prog.of || 0 : 0, ws.length);
-  const out = ws.map(([w]) => {
-    const pr = livePr(w.pr);
-    const s = stationOf(w, t, cards);
-    const code = pr ? "#" + pr.number : w.step && w.step.n ? "PR " + w.step.n + "/" + of : "WIP";
-    const name = w.humanTitle || shortLabel(w, t) || w.label;
-    return { key: w.thread || w.label, code, kind: s.kind, word: s.word, tip: code + ": " + name + " (" + s.word + ")" };
-  });
-  const top = ws.reduce((m, [w]) => Math.max(m, (w.step && w.step.n) || 0), 0) || ws.length;
-  if (of > top) {
-    const left = of - top;
-    out.push({ key: null, code: top + 1 === of ? of + "/" + of : (top + 1) + ".." + of, kind: "remaining", word: left + " left",
-      tip: left + (left === 1 ? " planned pull request" : " planned pull requests") + " left for " + t.label });
-  }
-  const merged = prog ? prog.merged : ws.filter(([w]) => w.pr && prVerdict(w.pr) === "merged").length;
-  const step = prog && prog.step ? prog.step : Math.min(top, of);
-  return { stations: out, of, merged, step };
-}
-
-function patchRoute(el, t, cards) {
-  const box = part(el, "route");
-  const r = t.done ? null : routeOf(t, cards);
-  box.hidden = !r;
-  if (!r) return null;
-  const head = part(box, "rhead");
-  const said = "Step " + r.step + " of " + r.of + " · " + r.merged + " merged";
-  const pct = Math.round((r.merged / Math.max(1, r.of)) * 100) + "% landed";
-  if (head.getAttribute("data-sig") !== said + pct) {
-    setAttr(head, "data-sig", said + pct);
-    head.replaceChildren(h("span", {}, h("b", {}, "Step " + r.step + " of " + r.of), " · " + r.merged + " merged"), h("span", { class: "num" }, pct));
-  }
-  const track = part(box, "track");
-  setAttr(track, "aria-label", "Pull request route for " + t.label + ": " + said);
-  const kids = track.children;
-  while (kids.length > r.stations.length) kids[kids.length - 1].remove();
-  r.stations.forEach((st, i) => {
-    let b = kids[i];
-    const tag = st.key ? "BUTTON" : "SPAN";
-    if (!b || b.tagName !== tag) {
-      const fresh = h(st.key ? "button" : "span", st.key ? { type: "button" } : {},
-        h("span", { class: "st-dot", "aria-hidden": "true" }), h("span", { class: "st-code" }), h("span", { class: "st-state" }));
-      if (b) { track.insertBefore(fresh, b); b.remove(); } else track.append(fresh);
-      b = fresh;
-    }
-    const prev = r.stations[i - 1], next = r.stations[i + 1];
-    setAttr(b, "class", "station is-" + st.kind);
-    setAttr(b, "data-worker", st.key);
-    setAttr(b, "data-seg-l", prev && prev.kind === "merged" && st.kind === "merged" ? "merged" : null);
-    setAttr(b, "data-seg-r", next && next.kind === "merged" && st.kind === "merged" ? "merged" : null);
-    setAttr(b, "title", st.tip);
-    setAttr(b, "aria-label", st.key ? "Inspect " + st.tip : st.tip);
-    setAttr(b.children[0], "class", "st-dot " + st.kind);
-    setText(b.children[1], st.code);
-    setText(b.children[2], st.word);
-  });
-  return r;
+  const top = ws.reduce((m, w) => Math.max(m, (w.step && w.step.n) || 0), 0) || ws.length;
+  const merged = prog ? prog.merged : ws.filter((w) => w.pr && prVerdict(w.pr) === "merged").length;
+  return { of, merged, step: prog && prog.step ? prog.step : Math.min(top, of) };
 }
 
 function ticketPill(t, cards, st) {
@@ -5173,14 +5560,17 @@ function flipNewView() {
 
 const FLOW_POLL_MS = 60000;
 const flow = { sig: null, busy: false, again: false, shown: null, failed: false, open: { blocked: true, skipped: true },
-  view: null, nodes: new Map(), ext: new Set(), ready: 0, waiting: 0, seq: 0 };
+  view: null, nodes: new Map(), ext: new Set(), ready: 0, waiting: 0, seq: 0, gsig: "[null,[]]", idx: null };
 
 function flowGraph(v) {
   const nodes = (v && v.graph && v.graph.nodes) || [];
   const ext = new Set(nodes.filter((n) => n.external && n.ticket && n.ticket.thread).map((n) => n.ticket.thread));
   const ready = v && v.enabled ? nodes.filter((n) => n.ready).length : 0;
   const waiting = v && v.enabled ? nodes.filter((n) => n.external && n.flowList === "blocked").length : 0;
-  const same = ready === flow.ready && waiting === flow.waiting && ext.size === flow.ext.size && [...ext].every((x) => flow.ext.has(x));
+  const gsig = JSON.stringify([(v && v.initiatives) || null, nodes.filter((n) => n.ticket || (n.subIssues && n.subIssues.length))
+    .map((n) => [n.id, n.initiativeId, n.rootEpic, n.parent, n.directUnlocksCount, n.transitiveUnlocksCount, n.ticket && n.ticket.thread])]);
+  const same = ready === flow.ready && waiting === flow.waiting && ext.size === flow.ext.size && [...ext].every((x) => flow.ext.has(x)) && gsig === flow.gsig;
+  flow.gsig = gsig;
   flow.waiting = waiting;
   flow.nodes = new Map(nodes.map((n) => [String(n.id).toLowerCase(), n]));
   flow.ext = ext;
@@ -8622,12 +9012,14 @@ function jumpToCard(id) {
 function jumpToTicket(thread) {
   if (!thread) return;
   closeModals();
+  revealTicket(thread);
   for (const tab of ["open", "done"]) {
     const el = $(tab).querySelector('[data-thread="' + CSS.escape(thread) + '"]');
     if (el && !el.classList.contains("gone")) { selectTab(tab); focusItem($(tab), el); return; }
   }
   if (panels.open.heldList && panels.open.heldList.length) {
     applyHeld(panels.open);
+    revealTicket(thread);
     const el = $("open").querySelector('[data-thread="' + CSS.escape(thread) + '"]');
     if (el) { selectTab("open"); focusItem($("open"), el); }
   }
@@ -8680,7 +9072,7 @@ function subjectOf(el) {
   const tk = el.closest(".tk");
   if (tk) {
     if (tk.classList.contains("gone") || !tk.dataset.thread) return null;
-    const wi = el.closest(".wi, .station");
+    const wi = el.closest(".wi");
     return { kind: "ticket", key: tk.dataset.thread, worker: wi && !wi.classList.contains("gone") ? wi.dataset.key || wi.dataset.worker || null : null, item: tk };
   }
   const pr = el.closest(".prow, .mrow");
@@ -9747,8 +10139,6 @@ function markInspected() {
       want.push(r);
       const w = s.worker ? [...r.querySelectorAll(".wi")].find((x) => x.dataset.key === s.worker) : null;
       if (w) want.push(w);
-      const sta = s.worker ? [...r.querySelectorAll(".station")].find((x) => x.dataset.worker === s.worker) : null;
-      if (sta) want.push(sta);
     }
     for (const id of ["prs", "merged"]) {
       for (const r of $(id).children) if (r.dataset.thread === s.key && (!s.worker || r.dataset.worker === s.worker)) want.push(r);
@@ -9772,8 +10162,8 @@ function markInspected() {
 function inspectClick(e) {
   if (e.defaultPrevented || (e.button || 0) !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
   const t = e.target;
-  if (!t || !t.closest || t.closest("#drawer, #composer, .ph, .tgroup")) return;
-  const pr = t.closest("a.prl, button.station");
+  if (!t || !t.closest || t.closest("#drawer, #composer, .ph, .tgroup, .tquiet, .tsub")) return;
+  const pr = t.closest("a.prl");
   if (!pr) {
     if (t.closest("a, button, input, textarea, select, label, summary, .act, .reply, .fullbox, .sending")) return;
     if (t.closest(".card") && !t.closest(".q, .ctx, .detail")) return;
@@ -10348,6 +10738,9 @@ function wire() {
   document.addEventListener("visibilitychange", () => { if (!document.hidden) sweepGone(); });
   track("cards", $("cards"), $("new-cards"));
   track("open", $("open"), $("new-tix"));
+  for (const b of $("tix-by").querySelectorAll("[data-by]")) b.addEventListener("click", () => setTixBy(b.dataset.by));
+  $("tix-fold").addEventListener("click", tixFold);
+  paintTixCtl(null);
   track("done", $("done"), $("new-done"));
   track("settled", $("settled"), null);
   track("newIssues", $("nis"), $("new-nis"));

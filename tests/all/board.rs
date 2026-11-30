@@ -2539,7 +2539,7 @@ const look = () => ({{
   wpill: !wi().querySelector('[data-part="wpaused"]').hidden,
   aria: tk().getAttribute("aria-label"),
   wtitle: wi().getAttribute("title"),
-  group: q("#open .tgroup") && q("#open .tgroup").textContent,
+  group: q('#open .tgroup [data-part="gtally"]').textContent,
 }});
 emitState(base);
 const before = look();
@@ -2560,13 +2560,13 @@ return {{ before, after, posts: fetches.filter((f) => f.method === "POST").map((
     assert_eq!(
         r["before"],
         json!({"btn": "Pause", "label": "Pause widgets#41", "pill": null, "wbtn": "Pause", "wpill": false,
-            "aria": "widgets#41, idle", "wtitle": "#41 PR 1/1, idle", "group": "Idle1"}),
+            "aria": "widgets#41, idle", "wtitle": "#41 PR 1/1, idle", "group": "1 ticket · 1 idle"}),
         "{r}"
     );
     assert_eq!(
         r["after"],
         json!({"btn": "Resume", "label": "Resume widgets#41", "pill": "paused", "wbtn": "Resume", "wpill": true,
-            "aria": "widgets#41, paused", "wtitle": "#41 PR 1/1, paused", "group": "Paused1"}),
+            "aria": "widgets#41, paused", "wtitle": "#41 PR 1/1, paused", "group": "1 ticket · 1 paused"}),
         "{r}"
     );
     assert_eq!(
@@ -2703,7 +2703,7 @@ const statusBtn = () => q('[data-facet="statuses"] [data-part="fbtn"]').textCont
 "##;
 
 #[tokio::test]
-async fn the_route_marks_merge_gates_only_and_keeps_unmerged_finished_workers_grey() {
+async fn a_split_ticket_shows_its_step_and_only_merge_gates_mark_its_prs() {
     let (html, st) = two_gate_page().await;
     let r = page_scenario(
         &html,
@@ -2727,18 +2727,20 @@ emitState({{ ...base, tree: rt, cards: [
   gate("g2", "**ACTION NEEDED:** decide each open review finding on #14"),
   {{ ...gate("g3", '**ACTION NEEDED:** reply "merge" to merge #13, here: https://github.com/acme/other/pull/13'), ticket: "t-acme/q#2", label: "acme/q#2" }},
 ] }});
-const st = (label) => [...row(label).querySelectorAll(".station")].map((b) => [b.children[1].textContent, b.children[0].className, b.children[2].textContent, b.getAttribute("data-seg-r")]);
-return {{ r: st("acme/r#1"), q: st("acme/q#2").slice(0, 2).map((x) => x[2]) }};
+const pill = row("acme/r#1").querySelector('[data-part="wstep"]');
+const kinds = [...document.getElementById("prs").children].filter((e) => e.dataset.key)
+  .map((e) => [e.dataset.key.replace("pr:https://github.com/", ""), e.dataset.kind]);
+return {{ step: [pill.textContent, pill.getAttribute("title")], kinds, dots: document.querySelectorAll("#open .st-dot").length }};
 "##
         ),
     );
-    let st = &r["r"];
-    assert_eq!(st[0], json!(["#11", "st-dot merged", "merged", null]), "{r}");
-    assert_eq!((&st[1][1], &st[1][2], &st[1][3]), (&json!("st-dot done"), &json!("done"), &Value::Null), "{r}");
-    assert_eq!(st[2], json!(["#13", "st-dot gate", "merge gate", null]), "{r}");
-    assert_eq!(st[3][0], "#14", "{r}");
-    assert_ne!(st[3][2], "merge gate", "{r}");
-    assert_eq!(r["q"], json!(["open", "merge gate"]), "{r}");
+    assert_eq!(r["step"], json!(["Step 3/4", "Step 3 of 4 · 1 merged"]), "{r}");
+    assert_eq!(r["dots"], 0, "the route reads as text, with no station dots: {r}");
+    assert_eq!(
+        r["kinds"],
+        json!([["acme/a/pull/13", "gate"], ["acme/other/pull/13", "gate"], ["acme/a/pull/14", "review"]]),
+        "only a merge gate for that exact PR marks it: {r}"
+    );
 }
 
 #[tokio::test]
@@ -2823,6 +2825,7 @@ return {{
 }
 
 const DRAWER: &str = r##"
+tix.by = "state";
 const dr = () => document.getElementById("drawer");
 const dp = (name) => dr().querySelector('[data-part="' + name + '"]');
 const shown = (name) => dp(name).hidden ? null : dp(name).textContent;
@@ -3455,7 +3458,7 @@ return {{ text: needs.textContent, hidden: needs.hidden, toCard, back: document.
 "##
         ),
     );
-    assert_eq!(r["text"], "Choose", "{r}");
+    assert_eq!(r["text"], "Needs you · a1", "{r}");
     assert_eq!(r["hidden"], false, "{r}");
     assert_eq!(r["toCard"], "a1", "{r}");
     assert_eq!(r["back"], TICKET, "{r}");
@@ -4121,7 +4124,11 @@ return {{ loaded, cards, ws, back, noStore }};
     let boot = &html[..html.find("</script>").unwrap()];
     assert!(boot.contains(r#"localStorage.getItem("t3board.layout")"#), "the head script sets the layout before paint");
     assert!(html.contains(r#":root[data-layout="workspace"] .wnav {"#));
-    assert!(html.contains(".wnav, .tr .side .wstep { display: none; }"), "Dispatch never shows the Workspace parts");
+    assert!(html.contains(".wnav { display: none; }"), "Dispatch never shows the Workspace nav");
+    assert!(
+        html.contains(".tr .side .wstep { display: inline-flex;"),
+        "both layouts show a split ticket's step as text"
+    );
 }
 
 #[tokio::test]
@@ -5379,6 +5386,7 @@ const tree = [
   T("acme/a#1", {{ gate: "merge", workers: [W("#1 PR 1/1", "idle", {{ gate: "merge" }})] }}),
   T("acme/e#5", {{ workers: [W("#5 PR 1/1", "waiting")] }}),
 ];
+setTixBy("state");
 emitState({{ ...base, cards: [c1], tree, counts: {{ ...base.counts, cards: 1, running: 0 }} }});
 const keys = [...document.getElementById("open").children].filter((e) => e.dataset.key).map((e) => e.dataset.key);
 return {{
@@ -5398,11 +5406,225 @@ return {{
     );
     assert_eq!(r["keys"], json!(["t-acme/a#1", "t-acme/c#3", "t-acme/b#2", "t-acme/e#5", "t-acme/d#4"]), "{r}");
     assert_eq!(r["states"], json!(["need", "fail", "run", "wait", "idle"]), "{r}");
-    assert_eq!(r["lead"], "Blocked +1", "a newer blocker leads the row like it leads the cards: {r}");
-    assert_eq!(r["groups"], json!(["Needs you1", "Failed1", "Running1", "Waiting1", "Idle1"]), "{r}");
+    assert_eq!(r["lead"], "Blocked · a9 +1", "a newer blocker leads the row like it leads the cards: {r}");
+    assert_eq!(
+        r["groups"],
+        json!(["▸Needs you1 ticket", "▸Failed1 ticket", "▸Running1 ticket", "▸Waiting1 ticket", "▸Idle1 ticket"]),
+        "{r}"
+    );
     assert_eq!(r["marks"], json!(["mark s-need", "mark s-run"]), "{r}");
     assert_eq!(r["worker"], "mark s-need", "{r}");
     assert_eq!((&r["running"], &r["need"]), (&json!("1"), &json!("1")), "{r}");
+}
+
+const TIX: &str = r##"
+const kids = () => [...document.getElementById("open").children];
+const heads = () => kids().filter((e) => e.classList.contains("tgroup"))
+  .map((g) => [g.dataset.group, g.querySelector('[data-part="gname"]').textContent, g.firstChild.getAttribute("aria-expanded")]);
+const rows = () => kids().filter((e) => e.dataset.key).map((e) => [e.dataset.key.replace(/^t-/, ""), e.hidden ? "hidden" : "shown"]);
+const bit = (label, name) => { const el = row(label).querySelector('[data-part="' + name + '"]'); return el && !el.hidden ? el.textContent : null; };
+const head = (id) => kids().find((e) => e.classList.contains("tgroup") && e.dataset.group === id);
+const headBit = (id, name) => head(id).querySelector('[data-part="' + name + '"]').textContent;
+"##;
+
+#[tokio::test]
+async fn without_a_flow_open_tickets_group_by_epic_then_repo_with_the_watcher_leading() {
+    let (html, st) = two_gate_page().await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{ROWS}
+{TIX}
+const blocker = {{ ...base.cards[0], id: "a7", kind: "blocker", ticket: "t-acme/w#103", label: "acme/w#103" }};
+const gate = {{ ...base.cards[1], id: "a8", ticket: "t-loose#2", label: "loose#2" }};
+const tree = [
+  T("acme/l#5", {{ repo: "acme/l", issue: "acme/l#5", workers: [W("#5 PR 1/1", "running")] }}),
+  T("loose#1", {{}}),
+  T("acme/w#111", {{ repo: "acme/w", issue: "acme/w#111", parentIssue: "acme/w#110", workers: [W("#111 PR 1/1", "running")] }}),
+  T("acme/w#101", {{ repo: "acme/w", issue: "acme/w#101", parentIssue: "acme/w#100", workers: [W("#101 PR 1/1", "running")] }}),
+  T("acme/w#110", {{ repo: "acme/w", issue: "acme/w#110", parentIssue: "acme/w#100" }}),
+  T("loose#2", {{ gate: "scope" }}),
+  T("acme/w#100", {{ repo: "acme/w", issue: "acme/w#100", title: "acme/w#100: Sync engine", isEpicWatcher: true, gate: "epic_run" }}),
+  T("acme/w#103", {{ repo: "acme/w", issue: "acme/w#103", parentIssue: "acme/w#100" }}),
+];
+emitState({{ ...base, cards: [blocker, gate], tree }});
+const landing = {{
+  heads: heads(), rows: rows(), fold: q("#tix-fold").textContent,
+  watcher: [bit("acme/w#100", "stp"), bit("acme/w#100", "wchip"), row("acme/w#100").className],
+  child: [bit("acme/w#103", "parent"), bit("acme/w#103", "needs"), bit("acme/w#103", "note"), row("acme/w#103").className],
+  keys: headBit("repo:acme/l", "gkeys"), tally: headBit("epic:acme/w#100", "gtally"),
+  quiet: kids().filter((e) => e.classList.contains("tquiet")).map((e) => e.textContent),
+  nested: [bit("acme/w#111", "parent"), kids().filter((e) => e.classList.contains("tsub")).map((e) => e.textContent)],
+}};
+tixFold();
+const expanded = {{ rows: rows().filter(([, s]) => s === "hidden").length, fold: q("#tix-fold").textContent }};
+tixFold();
+const folded = {{ rows: rows(), fold: q("#tix-fold").textContent }};
+setFilter({{ statuses: ["running"] }});
+const filtered = [row("acme/w#111").dataset.init, bit("acme/w#111", "parent")];
+setFilter({{}});
+setTixBy("repo");
+const byRepo = {{ heads: heads(), rows: rows().length, chip: bit("acme/w#103", "parent") }};
+return {{ landing, expanded, folded, filtered, byRepo }};
+"##
+        ),
+    );
+    assert_eq!(
+        r["landing"]["heads"],
+        json!([
+            ["epic:acme/w#100", "Sync engine", "true"],
+            ["repo:acme/l", "acme/l", "false"],
+            ["ad_hoc", "Standalone", "true"]
+        ]),
+        "the blocked epic leads, the healthy repo folds and standalone work comes last: {r}"
+    );
+    assert_eq!(
+        r["landing"]["rows"],
+        json!([
+            ["acme/w#100", "shown"],
+            ["acme/w#103", "shown"],
+            ["acme/w#111", "shown"],
+            ["acme/w#101", "shown"],
+            ["acme/w#110", "shown"],
+            ["acme/l#5", "hidden"],
+            ["loose#2", "shown"],
+            ["loose#1", "hidden"]
+        ]),
+        "{r}"
+    );
+    assert_eq!(r["landing"]["watcher"], json!(["Blocked on you", "epic watcher", "tk is-watcher"]), "{r}");
+    assert_eq!(
+        r["landing"]["child"],
+        json!(["of w#100", "Blocked · a7", null, "tk is-child"]),
+        "a row with a card jumps to it instead of repeating its question: {r}"
+    );
+    assert_eq!(r["landing"]["keys"], "(acme/l#5)", "a folded group still names its tickets: {r}");
+    assert_eq!(r["landing"]["tally"], "5 tickets · 1 blocked · 2 running · 1 idle", "{r}");
+    assert_eq!(
+        r["landing"]["nested"],
+        json!(["of w#110 → #100", ["└─ Sub-epic w#110 (of w#100)"]]),
+        "with the flow off a nested epic still joins its root, and its sub-header sits by urgency: {r}"
+    );
+    assert_eq!(r["landing"]["quiet"], json!(["▸1 idle · loose#1Show"]), "{r}");
+    assert_eq!(r["landing"]["fold"], "Expand all", "{r}");
+    assert_eq!(r["expanded"], json!({"rows": 0, "fold": "Fold healthy"}), "{r}");
+    assert_eq!(r["folded"]["rows"], r["landing"]["rows"], "Fold healthy goes back to the defaults: {r}");
+    assert_eq!(r["folded"]["fold"], "Expand all", "{r}");
+    assert_eq!(
+        r["filtered"],
+        json!(["epic:acme/w#100", "of w#110 → #100"]),
+        "a filter that hides the sub-epic's own ticket keeps its child under the root: {r}"
+    );
+    assert_eq!(
+        r["byRepo"],
+        json!({"heads": [["acme/l", "acme/l", "true"], ["acme/w", "acme/w", "true"], ["", "No repository", "true"]], "rows": 8, "chip": "of w#100"}),
+        "switching the grouping keeps every row: {r}"
+    );
+}
+
+#[tokio::test]
+async fn flow_initiatives_group_open_tickets_and_nest_sub_epics_under_the_watcher() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{TIX}
+const node = (id, extra) => ({{ id, repo: id.split("#")[0], number: +id.split("#")[1], label: id.split("/")[1], url: "https://github.com/" + id.replace("#", "/issues/"),
+  title: "Title " + id, state: "open", tracked: true, labels: [], track: "", trackBy: "independent", parent: null, subIssues: [], blockedBy: [], unlocks: [],
+  warnings: [], ...extra }});
+const progress = (o) => ({{ done: 0, running: 0, blocked: 0, needsYou: 0, idle: 0, paused: 0, waiting: 0, ready: 0, ...o }});
+const slots = (used) => ({{ used, activeWorkers: 0, includesWatcher: false }});
+const view = {{
+  enabled: true, launch: "ask", maxTickets: 4, maxTicketsTotal: 4, free: 0, running: [], queue: [], blocked: [], skipped: [],
+  runs: [{{ id: "run-1", target: {{ kind: "epic", epic: "acme/w#100" }} }}],
+  initiatives: [
+    {{ id: "run:run-1", name: "Sync engine v2", kind: "epic_run", repo: "acme/w", runId: "run-1", epicId: "acme/w#100",
+      progress: progress({{ done: 2, total: 12, running: 1, blocked: 1 }}), slots: slots(3), health: {{ state: "blocked_on_operator", reason: "" }},
+      nestedEpics: [{{ id: "acme/w#110", title: "Conflict resolution", parentId: "acme/w#100", openChildTickets: ["acme/w#111"] }}] }},
+    {{ id: "epic:acme/g#20", name: "Offline mode", kind: "epic", repo: "acme/g", epicId: "acme/g#20", progress: progress({{ total: 4, idle: 1 }}),
+      slots: slots(1), health: {{ state: "stalled", stalledMins: 362, reason: "Silent 6h" }} }},
+    {{ id: "ad_hoc", name: "Standalone", kind: "ad_hoc", repo: "acme/a", progress: progress({{ needsYou: 1 }}), slots: slots(1),
+      health: {{ state: "needs_you", reason: "" }} }},
+  ],
+  graph: {{ edges: [], warnings: [], nodes: [
+    node("acme/w#100", {{ initiativeId: "run:run-1", rootEpic: "acme/w#100", subIssues: ["acme/w#103", "acme/w#110"], ticket: {{ thread: "t-acme/w#100" }} }}),
+    node("acme/w#103", {{ parent: "acme/w#100", initiativeId: "run:run-1", rootEpic: "acme/w#100", directUnlocksCount: 5, transitiveUnlocksCount: 6,
+      ticket: {{ thread: "t-acme/w#103" }} }}),
+    node("acme/w#110", {{ parent: "acme/w#100", initiativeId: "run:run-1", rootEpic: "acme/w#100", subIssues: ["acme/w#111"] }}),
+    node("acme/w#111", {{ parent: "acme/w#110", initiativeId: "run:run-1", rootEpic: "acme/w#100", ticket: {{ thread: "t-acme/w#111" }} }}),
+    node("acme/g#21", {{ parent: "acme/g#20", initiativeId: "epic:acme/g#20", rootEpic: "acme/g#20", ticket: {{ thread: "t-acme/g#21" }} }}),
+    node("acme/a#9", {{ initiativeId: "ad_hoc", ticket: {{ thread: "t-acme/a#9" }} }}),
+  ] }},
+}};
+fetchReply = async (url) => url === "/api/flow" ? {{ ok: true, status: 200, json: async () => view }} : {{ ok: true, status: 200, json: async () => ({{}}) }};
+const blocker = {{ ...base.cards[0], id: "a7", kind: "blocker", ticket: "t-acme/w#103", label: "acme/w#103" }};
+const gate = {{ ...base.cards[1], id: "a8", ticket: "t-acme/a#9", label: "acme/a#9" }};
+const tree = [
+  T("acme/a#9", {{ repo: "acme/a", issue: "acme/a#9", gate: "scope" }}),
+  T("PROJ-7", {{ tracker: "jira", issue: "PROJ-7", parentIssue: "PROJ-1", project: {{ title: "Payments" }} }}),
+  T("acme/g#21", {{ repo: "acme/g", issue: "acme/g#21", parentIssue: "acme/g#20" }}),
+  T("acme/w#111", {{ repo: "acme/w", issue: "acme/w#111", parentIssue: "acme/w#110", workers: [W("#111 PR 1/1", "running")] }}),
+  T("acme/w#103", {{ repo: "acme/w", issue: "acme/w#103", parentIssue: "acme/w#100" }}),
+  T("acme/w#100", {{ repo: "acme/w", issue: "acme/w#100", isEpicWatcher: true, gate: "epic_run" }}),
+];
+emitState({{ ...base, flow: true, cards: [blocker, gate], tree }});
+for (let i = 0; i < 20; i++) await Promise.resolve();
+return {{
+  heads: heads(), rows: rows(),
+  sub: kids().filter((e) => e.classList.contains("tsub")).map((e) => e.textContent),
+  watch: bit("acme/w#100", "wchip"),
+  blocked: [bit("acme/w#103", "parent"), bit("acme/w#103", "holds"), bit("acme/w#103", "needs")],
+  nested: [bit("acme/w#111", "parent"), row("acme/w#111").className, bit("acme/w#111", "holds")],
+  jira: [bit("PROJ-7", "parent"), row("PROJ-7").dataset.init],
+  tally: headBit("run:run-1", "gtally"), sub1: headBit("run:run-1", "gsub"),
+  stall: headBit("epic:acme/g#20", "gstall"), receded: row("acme/a#9").hasAttribute("data-receded"),
+}};
+}}"##
+        ),
+    );
+    assert_eq!(
+        r["heads"],
+        json!([
+            ["run:run-1", "Sync engine v2", "true"],
+            ["epic:acme/g#20", "Offline mode", "false"],
+            ["epic:PROJ-1", "PROJ-1", "false"],
+            ["ad_hoc", "Standalone", "true"]
+        ]),
+        "blocked work first, then the stalled epic, with a Jira epic grouped from its parent key: {r}"
+    );
+    assert_eq!(
+        r["rows"],
+        json!([
+            ["acme/w#100", "shown"],
+            ["acme/w#103", "shown"],
+            ["acme/w#111", "shown"],
+            ["acme/g#21", "hidden"],
+            ["PROJ-7", "hidden"],
+            ["acme/a#9", "shown"]
+        ]),
+        "{r}"
+    );
+    assert_eq!(r["sub"], json!(["└─ Sub-epic w#110 Conflict resolution (of w#100)"]), "{r}");
+    assert_eq!(r["watch"], "epic watcher · run-1", "{r}");
+    assert_eq!(r["blocked"], json!(["of w#100", "Holds 5/6", "Blocked · a7"]), "{r}");
+    assert_eq!(
+        r["nested"],
+        json!(["of w#110 → #100", "tk is-nested", null]),
+        "only a blocked row shows what it holds: {r}"
+    );
+    assert_eq!(r["jira"], json!(["of PROJ-1", "epic:PROJ-1"]), "{r}");
+    assert_eq!(
+        r["tally"], "3 tickets · 1 blocked · 1 running · 2/12 done",
+        "the watcher counts as a ticket but not in the tally: {r}"
+    );
+    assert_eq!(r["sub1"], "run-1 · epic w#100", "{r}");
+    assert_eq!(r["stall"], " · Stalled 6h", "{r}");
+    assert_eq!(r["receded"], true, "{r}");
 }
 
 #[tokio::test]
@@ -5607,7 +5829,11 @@ return {{ before, held, live: shape() }};
         ),
     );
     assert_eq!(r["held"], r["before"], "{r}");
-    assert_eq!(r["live"], json!(["Needs you1", "t-acme/a#1", "Running1", "t-acme/b#2"]), "{r}");
+    assert_eq!(
+        r["live"],
+        json!(["▸Standalone2 tickets · 1 needs you · 1 running", "t-acme/a#1", "t-acme/b#2"]),
+        "the tally moves only once the list is live again: {r}"
+    );
 }
 
 #[tokio::test]
@@ -10822,7 +11048,7 @@ return {{ loading, emptyFlow, filtered, clicked, afterJoinOpenDrawer, restoredFo
     );
     assert_eq!(r["loading"]["nOpen"], "3", "{r}");
     assert_eq!(r["loading"]["nGraph"], "3", "{r}");
-    assert_eq!(r["loading"]["openKeys"], json!(["pending:acme/a#9", "pending:loose#10", "t-acme/a#1"]), "{r}");
+    assert_eq!(r["loading"]["openKeys"], json!(["pending:acme/a#9", "t-acme/a#1", "pending:loose#10"]), "{r}");
     assert_eq!(
         r["loading"]["nodes"],
         json!([["t:t-acme/a#1", "paused"], ["pending:acme/a#9", "launching"], ["pending:loose#10", "launching"]]),
