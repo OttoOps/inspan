@@ -3100,14 +3100,23 @@ impl Wf {
                         continue;
                     }
                     Err(_) => {
-                        if is_triage && age >= self.config().board.ask_timeout_minutes as f64 {
+                        if (is_triage || is_launch) && age >= self.config().board.ask_timeout_minutes as f64 {
                             if self.store.ask_is_open_unsettled(seq)? {
-                                let (stopped, archived) = self.stop_triage_thread(&thread, "triage timed out").await;
+                                let why = if is_triage { "triage timed out" } else { "launch resolver timed out" };
+                                let (stopped, archived) = self.stop_triage_thread(&thread, why).await;
                                 data["status"] = json!("timed out");
                                 data["threadStopped"] = json!(stopped);
                                 data["archived"] = json!(archived);
-                                data["error"] = json!("triage thread timed out");
-                                data["finishedAt"] = json!(self.now());
+                                if is_triage {
+                                    data["error"] = json!("triage thread timed out");
+                                    data["finishedAt"] = json!(self.now());
+                                } else {
+                                    crate::launch_line::fail_launch_lines(
+                                        &mut data,
+                                        "the board model did not answer in time",
+                                        &self.now(),
+                                    );
+                                }
                                 if self.store.ask_update_if_open_unsettled(seq, false, &data)? {
                                     self.changed();
                                 }

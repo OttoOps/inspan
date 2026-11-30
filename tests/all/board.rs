@@ -13182,6 +13182,9 @@ async fn a_bare_issue_number_counts_jira_mapped_projects_as_candidates() {
     let done = launch(&s, json!([{ "issue": "issue 380", "answer": "wid" }])).await;
     assert_eq!((&done[0]["ok"], &done[0]["resolved"]), (&json!(true), &json!("WID-380")), "{done:?}");
     assert_eq!(s.h.fake.launched().len(), 1);
+    s.h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-lab", "/src/lab")]);
+    let lab = launch(&s, json!([{ "issue": "issue 2", "answer": "team/lab" }])).await;
+    assert_eq!(lab[0]["resolved"], "http://gitlab.lab.example:8080/team/lab/-/issues/2", "{lab:?}");
 }
 
 #[tokio::test]
@@ -13507,9 +13510,14 @@ async fn a_timed_out_launch_resolver_holds_anonymous_writes_until_it_stops() {
     let s = twin_board().await;
     launch(&s, json!(["something vague"])).await;
     s.h.fake.update("launch:1", json!({"status": "running", "latestRunId": "run:1"}));
+    s.h.fake.fail_tool("t3_thread_read");
+    s.h.clock.set(&at(10));
+    assert!(s.h.app.wf.check_asks(None).await.unwrap(), "a failed read before the timeout keeps waiting");
+    assert_eq!(s.get("/api/launch/l1").await["done"], false);
     s.h.fake.fail_tool("t3_thread_interrupt");
     s.h.clock.set(&at(120));
     assert!(s.h.app.wf.check_asks(None).await.unwrap(), "an unstopped resolver keeps polling");
+    s.h.fake.clear_faults_on("t3_thread_read");
     let status: Value = s.get("/api/launch/l1").await;
     assert_eq!(status["results"][0]["error"], "the board model did not answer in time", "{status}");
     let held = s.h.exec("async () => tools.call('t3.t3_thread_list', {})").await;
