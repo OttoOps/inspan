@@ -798,7 +798,7 @@ async fn the_dialog_has_a_control_or_an_editor_for_every_key() {
     let b = Board::start(H::new()).await;
     let every = json!({
         "pools": {
-            "one": {"driver": "claudeAgent", "model": "m", "effort": "high", "moveOnLimit": "auto", "members": [{"instanceId": "claudeAgent"}]},
+            "one": {"driver": "claudeAgent", "model": "m", "effort": "high", "moveOnLimit": "auto", "members": [{"instanceId": "claudeAgent", "reserve": 0}]},
             "tier": {"mixed": true, "members": [{"instanceId": "claudeAgent", "model": "m", "effort": "low"}]},
         },
         "board": {"remote": {"mode": "tailscale", "origin": "https://board.acme.example", "allowUsers": ["alice@acme.example"], "requirePairing": true, "settingsUsers": ["alice@acme.example"]}},
@@ -811,6 +811,7 @@ async fn the_dialog_has_a_control_or_an_editor_for_every_key() {
             "launch": "ask",
             "serializeFileConflicts": true,
         },
+        "instances": {"claudeAgent": {"reserve": 40}},
         "maxConcurrentRuns": 4,
         "upstreams": [{"name": "docs", "transport": "stdio", "stdio": {"command": "docs-mcp"}}],
     });
@@ -846,7 +847,6 @@ async fn the_dialog_has_a_control_or_an_editor_for_every_key() {
             "board.ticketEffort",
             "board.ticketModel",
             "forges",
-            "instances",
             "trackers.hosts",
             "trackers.jira",
         ],
@@ -1945,4 +1945,176 @@ async fn a_rename_the_file_does_not_hold_is_refused() {
     let (status, body) = b.put(&swap).await;
     assert_eq!(status, 200, "two pools can trade names: {body}");
     assert_eq!(workflow_models(&b), json!({"ticket": {"pool": "fast"}}));
+}
+
+fn reserve_providers() -> Vec<Value> {
+    ["claude-a", "claude-b"].map(|id| provider(id, "claudeAgent", &["claude-opus-5-5"])).to_vec()
+}
+
+fn reserve_pool(members: Value) -> Value {
+    json!({"driver": "claudeAgent", "model": "claude-opus-5-5", "members": members})
+}
+
+const RESERVE_HELPERS: &str = r#"
+const reserve = (key) => {
+  const el = field(key);
+  const help = $(el.id + "-help");
+  const box = el.closest(".conf-field");
+  const preset = box.querySelector(".conf-default");
+  const reset = box.querySelector("button");
+  return {
+    value: el.value, placeholder: el.getAttribute("placeholder"), help: help ? help.textContent : null,
+    label: [preset, reset].filter((el) => !el.hidden).map((el) => el.textContent).join(" | "),
+  };
+};
+const inherit = (key) => field(key).closest(".conf-field").querySelector("button").click();"#;
+
+#[tokio::test]
+async fn a_member_without_a_reserve_shows_its_instance_default() {
+    let members =
+        json!([{"instanceId": "claude-a"}, {"instanceId": "claude-b"}, {"instanceId": "claude-a", "reserve": 10}]);
+    let before = json!({"instances": {"claude-a": {"reserve": 40}}, "pools": {"opus": reserve_pool(members)}});
+    let (_, r) = drive(
+        &before,
+        &format!(
+            r#"{RESERVE_HELPERS}
+  await open();
+  showSection("pools");
+  const shown = [0, 1, 2].map((i) => reserve("pools.opus.members." + i + ".reserve"));
+  type(field("instances.claude-a.reserve"), "55");
+  const after = reserve("pools.opus.members.0.reserve");
+  pick(field("pools.opus.members.1.instanceId"), "claude-a");
+  const moved = reserve("pools.opus.members.1.reserve");
+  return {{ shown, after, moved, instance: reserve("instances.claude-a.reserve") }};"#
+        ),
+    )
+    .await;
+    let shown = &r["shown"];
+    assert_eq!((&shown[0]["value"], &shown[0]["placeholder"]), (&json!(""), &json!("40")), "{r}");
+    assert!(shown[0]["help"].as_str().unwrap().ends_with("Unset, so it inherits 40% from instance claude-a."), "{r}");
+    assert_eq!(shown[0]["label"], "Inherited", "{r}");
+    assert_eq!((&shown[1]["value"], &shown[1]["placeholder"]), (&json!(""), &json!("0")), "{r}");
+    assert!(shown[1]["help"].as_str().unwrap().contains("inherits 0%, as no instance default is set"), "{r}");
+    assert_eq!((&shown[2]["value"], &shown[2]["label"]), (&json!("10"), &json!("Inherit")), "{r}");
+    assert!(shown[2]["help"].as_str().unwrap().contains("Overrides 40% from instance claude-a."), "{r}");
+    assert_eq!(r["after"]["placeholder"], "55", "an unsaved instance edit shows at once: {r}");
+    assert_eq!(r["moved"]["placeholder"], "55", "the hint follows the member's instance: {r}");
+    assert_eq!((&r["instance"]["value"], &r["instance"]["label"]), (&json!("55"), &json!("Reset")), "{r}");
+}
+
+#[tokio::test]
+async fn an_explicit_zero_reserve_overrides_and_saves() {
+    let before = json!({"instances": {"claude-a": {"reserve": 40}}, "pools": {"opus": reserve_pool(json!([{"instanceId": "claude-a"}]))}});
+    let (b, r) = drive(
+        &before,
+        &format!(
+            r#"{RESERVE_HELPERS}
+  await open();
+  showSection("pools");
+  type(field("pools.opus.members.0.reserve"), "0");
+  const shown = reserve("pools.opus.members.0.reserve");
+  await saveSettings();
+  return {{ shown, puts: puts() }};"#
+        ),
+    )
+    .await;
+    assert_eq!((&r["shown"]["value"], &r["shown"]["label"]), (&json!("0"), &json!("Inherit")), "{r}");
+    assert!(r["shown"]["help"].as_str().unwrap().contains("Overrides 40%"), "{r}");
+    let puts = r["puts"].as_array().unwrap();
+    assert_eq!(puts.len(), 1, "{r}");
+    let mut want = before;
+    want["pools"]["opus"]["members"][0]["reserve"] = json!(0);
+    assert_eq!(puts[0]["file"], want, "{r}");
+    b.h.fake.set_providers(reserve_providers());
+    let (status, body) = b.put(&puts[0]).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(Document::read(&b.file()).unwrap().value().unwrap(), want);
+    let running = b.h.app.wf.config();
+    let member = &running.pools["opus"].members[0];
+    assert_eq!((member.reserve, member.reserve_in(&running.instances).inherited), (Some(0.0), false));
+}
+
+#[tokio::test]
+async fn clearing_a_member_reserve_returns_it_to_its_instance_default() {
+    let members = json!([{"instanceId": "claude-a", "reserve": 0}, {"instanceId": "claude-b", "reserve": 20}]);
+    let instances = json!({"claude-a": {"reserve": 40}, "claude-b": {"reserve": 25}});
+    let before = json!({"instances": instances, "pools": {"opus": reserve_pool(members)}});
+    let (b, r) = drive(
+        &before,
+        &format!(
+            r#"{RESERVE_HELPERS}
+  await open();
+  showSection("pools");
+  inherit("pools.opus.members.0.reserve");
+  type(field("pools.opus.members.1.reserve"), "");
+  const shown = [0, 1].map((i) => reserve("pools.opus.members." + i + ".reserve"));
+  await saveSettings();
+  return {{ shown, puts: puts() }};"#
+        ),
+    )
+    .await;
+    for (shown, inherited) in r["shown"].as_array().unwrap().iter().zip(["40", "25"]) {
+        assert_eq!(
+            (&shown["value"], &shown["placeholder"], &shown["label"]),
+            (&json!(""), &json!(inherited), &json!("Inherited")),
+            "{r}"
+        );
+    }
+    let cleared = reserve_pool(json!([{"instanceId": "claude-a"}, {"instanceId": "claude-b"}]));
+    let want = json!({"instances": instances, "pools": {"opus": cleared}});
+    let puts = r["puts"].as_array().unwrap();
+    assert_eq!(puts.len(), 1, "{r}");
+    assert_eq!(puts[0]["file"], want, "{r}");
+    b.h.fake.set_providers(reserve_providers());
+    let (status, body) = b.put(&puts[0]).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(Document::read(&b.file()).unwrap().value().unwrap(), want);
+    let running = b.h.app.wf.config();
+    for (member, percent) in running.pools["opus"].members.iter().zip([40.0, 25.0]) {
+        assert_eq!(member.reserve, None);
+        let effective = member.reserve_in(&running.instances);
+        assert_eq!((effective.percent, effective.inherited), (percent, true));
+    }
+}
+
+#[tokio::test]
+async fn instance_reserves_are_set_and_cleared_in_pools() {
+    let before = json!({"instances": {"claude-a": {"reserve": 40}}, "pools": {"opus": reserve_pool(json!([{"instanceId": "claude-b"}]))}});
+    let (b, r) = drive(
+        &before,
+        &format!(
+            r#"{RESERVE_HELPERS}
+  await open();
+  showSection("pools");
+  const before = field("instances.claude-b.reserve") ? "shown" : "absent";
+  modelsState.data = {{ providers: [{{ id: "claude-b", name: "Claude B", driver: "claudeAgent", models: [] }}] }};
+  settingsModelsChanged();
+  const label = field("instances.claude-b.reserve").closest(".conf-field").querySelector("label").textContent;
+  const unset = reserve("instances.claude-b.reserve");
+  const members = reserve("pools.opus.members.0.reserve");
+  type(field("instances.claude-b.reserve"), "35");
+  const member = reserve("pools.opus.members.0.reserve");
+  field("instances.claude-a.reserve").closest(".conf-field").querySelector("button").click();
+  await saveSettings();
+  return {{ before, label, unset, members, member, ids: conf.instanceIds, puts: puts() }};"#
+        ),
+    )
+    .await;
+    assert_eq!(r["before"], "absent", "only listed or saved instances show: {r}");
+    assert_eq!(r["ids"], json!(["claude-b", "claude-a"]), "{r}");
+    assert_eq!(r["label"], "Claude B (claude-b)", "{r}");
+    assert_eq!((&r["unset"]["value"], &r["unset"]["label"]), (&json!("0"), &json!("Default")), "{r}");
+    assert_eq!(r["members"]["label"], "Inherited", "a rebuild repaints the reset labels: {r}");
+    assert_eq!(r["member"]["placeholder"], "35", "{r}");
+    let want = json!({"instances": {"claude-b": {"reserve": 35}}, "pools": {"opus": reserve_pool(json!([{"instanceId": "claude-b"}]))}});
+    let puts = r["puts"].as_array().unwrap();
+    assert_eq!(puts.len(), 1, "{r}");
+    assert_eq!(puts[0]["file"], want, "{r}");
+    b.h.fake.set_providers(reserve_providers());
+    let (status, body) = b.put(&puts[0]).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(Document::read(&b.file()).unwrap().value().unwrap(), want);
+    let running = b.h.app.wf.config();
+    assert_eq!(running.instances.keys().collect::<Vec<_>>(), ["claude-b"]);
+    assert_eq!(running.instances["claude-b"].reserve, 35.0);
 }

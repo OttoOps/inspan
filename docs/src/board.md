@@ -297,7 +297,7 @@ read returns.
 |---|---|
 | Launches | The ticket, worker and ask model pickers, and `board.runtimeMode` |
 | Workflow | The `review`, `passes`, `credentials` and `delivery` slots of the T3 workflow config, each with its own Save and Clear |
-| Pools | Each [pool](config.md#pools) and its members, with each member's live state |
+| Pools | Each [pool](config.md#pools) and its members, with each member's live state, and the [instance reserves](config.md#instance-reserves) |
 | Board | The other `board` keys, such as `feed`, the GitHub check intervals, `openLinks`, `layout` and `remote` |
 | Flow | Launch mode, `maxTickets`, the ticket cap `maxTicketsTotal`, repository discovery (`repos`, `includeRepos`, `excludeRepos`), queue opt-in filter (`optIn.label`, `optIn.milestone`), and `serializeFileConflicts` |
 | Workflow links | `link`, `wake`, the body and reply caps, `digestLines`, and a JSON editor for `roles` |
@@ -400,6 +400,13 @@ missing, such as when T3 is down or leaves a model off its short list. The
 states beside the members describe the pool the service runs, so they change
 after you save. They refresh every 20 seconds while Pools is open. Member order
 matters to the `priority` strategy, so each member has Up and Down buttons.
+
+**Instance reserves**, below the pools, lists each instance T3 offers and each
+one `instances` already names, with its default reserve. A member's
+**Reserve** left blank shows the reserve it inherits from its instance, or
+`0` when the instance has none. Any number typed there, `0` included,
+overrides it for that pool, and **Inherit** clears the override so the member
+takes its instance's reserve again.
 
 **Rename** on a pool card takes a new name, which is trimmed and must not
 match another pool. The rename also moves `board.askPool` and legacy

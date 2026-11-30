@@ -11743,6 +11743,7 @@ const conf = {
   liveSeq: 0,
   liveBusy: false,
   newPool: "",
+  instanceIds: [],
   renames: new Map(),
   renaming: null,
   renameText: "",
@@ -11893,7 +11894,9 @@ function confUnset(path) {
     for (let n = start; n > 0; n--) {
       const at = path.slice(0, n);
       const v = getAt(conf.draft, at);
-      if (!isObj(v) || Object.keys(v).length || getAt(conf.base, at) !== undefined) break;
+      const was = getAt(conf.base, at);
+      const emptied = path[0] === "instances" && isObj(was) && Object.keys(was).length > 0;
+      if (!isObj(v) || Object.keys(v).length || (was !== undefined && !emptied)) break;
       delete getAt(conf.draft, at.slice(0, -1))[path[n - 1]];
     }
   }
@@ -11920,7 +11923,7 @@ function confField(sec, path, o, make) {
   const err = h("p", { class: "conf-err", id: id + "-err", hidden: true });
   const described = [o.unit ? id + "-unit" : "", help ? id + "-help" : "", id + "-err"].filter(Boolean).join(" ");
   const field = { key, sec, err };
-  const made = make({ id, described, field });
+  const made = make({ id, described, field, help });
   field.ctl = made.ctl;
   field.sync = made.sync;
   setAttr(made.ctl, "data-conf", key);
@@ -11928,9 +11931,9 @@ function confField(sec, path, o, make) {
     ? h("span", { class: "conf-name", id: id + "-name" }, o.label)
     : h("label", { for: id }, o.label);
   const resets = o.reset === false ? null : [
-    (field.preset = h("span", { class: "conf-default" }, "Default")),
-    (field.reset = h("button", { class: "linkish", type: "button", "aria-label": "Reset " + o.label + " to default",
-      onclick: () => { confUnset(path); field.sync(); field.ctl.focus(); } }, "Reset")),
+    (field.preset = h("span", { class: "conf-default" }, o.presetText || "Default")),
+    (field.reset = h("button", { class: "linkish", type: "button", "aria-label": o.resetLabel || "Reset " + o.label + " to default",
+      onclick: () => { confUnset(path); field.sync(); field.ctl.focus(); } }, o.resetText || "Reset")),
   ];
   field.path = path;
   conf.fields.get(sec).push(field);
@@ -11941,7 +11944,7 @@ function confField(sec, path, o, make) {
 }
 
 function confNumber(sec, path, o) {
-  return confField(sec, path, o, ({ id, described }) => {
+  return confField(sec, path, o, ({ id, described, field, help }) => {
     const ctl = h("input", { type: "number", id, min: o.min, max: o.max, step: o.step || 1, placeholder: o.placeholder, "aria-describedby": described, autocomplete: "off" });
     let refused = null;
     let wasBad = false;
@@ -11998,6 +12001,14 @@ function confNumber(sec, path, o) {
     ctl.addEventListener("change", () => {
       if (ctl.value === "" && !conf.bad.has(pathKey(path))) sync();
     });
+    if (o.inherit) {
+      field.hint = () => {
+        const { placeholder, note } = o.inherit();
+        setAttr(ctl, "placeholder", placeholder);
+        if (help) setText(help, o.help + " " + note);
+      };
+      field.hint();
+    }
     sync();
     return { ctl, sync };
   });
@@ -12482,6 +12493,53 @@ function confEfforts(providers, model) {
   return confUnique(providers.flatMap((p) => (p.models || []).filter((m) => m.id === model).flatMap((m) => m.efforts || [])));
 }
 
+function confInstanceReserve(id) {
+  const v = typeof id === "string" && id ? getAt(conf.draft, ["instances", id, "reserve"]) : undefined;
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+function confInheritedReserve(id, overridden) {
+  const v = confInstanceReserve(id);
+  const from = v === null ? "0%, as no instance default is set" : v + "% from instance " + id;
+  return { placeholder: String(v === null ? 0 : v), note: (overridden ? "Overrides " : "Unset, so it inherits ") + from + "." };
+}
+
+function confInstanceIds() {
+  const keys = (file) => {
+    const all = getAt(file, ["instances"]);
+    return isObj(all) ? Object.keys(all) : [];
+  };
+  const draft = getAt(conf.draft, ["instances"]);
+  if (draft !== undefined && !isObj(draft)) return [];
+  return [...new Set([...confProviders().map((p) => p.id), ...keys(conf.base), ...keys(conf.draft)])]
+    .filter((id) => typeof id === "string" && id);
+}
+
+function confInstances() {
+  const sec = "pools";
+  const all = getAt(conf.draft, ["instances"]);
+  const group = (...kids) => h("div", { class: "conf-group" },
+    h("h4", {}, "Instance reserves"),
+    h("p", { class: "meta" }, "The share of each instance's usage, from 0 to 100, that pool launches leave for work that names the instance directly. " +
+      "A pool member on the instance inherits it unless the member sets its own reserve."),
+    confSlot(sec, [["instances"]]),
+    ...kids);
+  conf.instanceIds = confInstanceIds();
+  if (all !== undefined && !isObj(all)) return group(h("p", { class: "meta" }, "instances is not an object. Fix it under All keys (JSON)."));
+  if (!conf.instanceIds.length) return group(h("p", { class: "meta" }, "No instances yet. The instances T3 lists show here."));
+  const names = new Map(confProviders().map((p) => [p.id, p.name]));
+  return group(h("div", { class: "conf-grid" }, conf.instanceIds.map((id) => {
+    const name = names.get(id);
+    const label = name && name !== id ? name + " (" + id + ")" : id;
+    const entry = getAt(all, [id]);
+    if (entry !== undefined && !isObj(entry)) {
+      return h("div", { class: "conf-field" }, h("span", { class: "conf-name" }, label), confSlot(sec, [["instances", id]]),
+        h("p", { class: "meta" }, "This instance's entry is not an object. Fix it under All keys (JSON)."));
+    }
+    return confNumber(sec, ["instances", id, "reserve"], { label, unit: "%", min: 0, max: 100, step: "any", preset: 0 });
+  })));
+}
+
 function confRenameHeld() {
   return conf.renaming !== null && conf.renameText.trim() !== conf.renaming;
 }
@@ -12666,7 +12724,11 @@ function confMember(name, pool, member, i, count) {
       list: () => confEfforts(provider(), getAt(conf.draft, at("model"))),
     }) : null,
     confNumber(sec, at("weight"), { label: "Weight", min: 1, preset: 1, reset: false, help: "Share of launches. 1 or more." }),
-    confNumber(sec, at("reserve"), { label: "Reserve", unit: "%", min: 0, max: 100, step: "any", preset: 0, reset: false, help: "Held for direct work. From 0 to 100." }),
+    confNumber(sec, at("reserve"), {
+      label: "Reserve", unit: "%", min: 0, max: 100, step: "any", help: "Held for direct work. From 0 to 100.",
+      presetText: "Inherited", resetText: "Inherit", resetLabel: "Clear the reserve of " + who + " so it inherits its instance's",
+      inherit: () => confInheritedReserve(getAt(conf.draft, at("instanceId")), getAt(conf.draft, at("reserve")) !== undefined),
+    }),
     confNumber(sec, at("cost"), { label: "Cost", min: 0, step: "any", preset: 1, reset: false, help: "Read by cheapest. 0 or more." })));
 }
 
@@ -12800,6 +12862,7 @@ function confPools() {
       h("div", { class: "conf-field" }, h("label", { class: "conf-name", for: "conf-pool-name" }, "New pool name"), input),
       h("button", { class: "btn", type: "submit" }, "Add pool")),
     msg,
+    confInstances(),
   ];
 }
 
@@ -12982,6 +13045,7 @@ function paintFields() {
       setText(f.err, own.map(({ field, message }) =>
         field && field !== f.key && !message.startsWith(field) ? field + ": " + message : message).join(" "));
       if (f.ctl !== f.err) setAttr(f.ctl, "aria-invalid", own.length ? "true" : null);
+      if (f.hint) f.hint();
       if (!f.reset) continue;
       const set = getAt(conf.draft, f.path) !== undefined || conf.bad.has(f.key);
       if (!set && document.activeElement === f.reset) f.ctl.focus();
@@ -13328,6 +13392,10 @@ function closeSettings() {
 
 function settingsModelsChanged() {
   if (!SETTINGS || !$("settings-dlg").open) return;
+  if (conf.draft && !sameJson(conf.instanceIds, confInstanceIds())) {
+    buildSection("pools");
+    paintFields();
+  }
   for (const f of conf.fields.get("pools") || []) if (f.choices) f.choices();
   paintPoolStates();
   paintFlowReposNote();
