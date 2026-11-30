@@ -1647,7 +1647,12 @@ kbd { font-family: var(--mono); font-size: 12px; }
 :root[data-layout="workspace"] .tr .tn { grid-column: 1; grid-row: 2; flex-wrap: nowrap; }
 :root[data-layout="workspace"] .tr .side { grid-column: 2; grid-row: 1 / span 2; max-width: 136px; gap: 4px 8px; }
 :root[data-layout="workspace"] .tr .side > .spill { flex: 1 0 100%; justify-content: flex-end; background: none; padding: 0; }
-:root[data-layout="workspace"] .tr .side > .spill .w { padding: 0 10px; border-radius: 11px; background: color-mix(in srgb, currentColor 15%, transparent); line-height: 22px; }
+:root[data-layout="workspace"] .tr .side > .spill .w { display: inline-flex; align-items: center; gap: 4px; padding: 0 10px; border-radius: 11px; background: color-mix(in srgb, currentColor 15%, transparent); line-height: 22px; }
+:root[data-layout="workspace"] .tr .side > .spill.mark::before { display: none; }
+:root[data-layout="workspace"] .tr .side > .spill.mark .w::before {
+  content: ""; width: 12px; height: 12px; flex: none; background: currentColor;
+  -webkit-mask: var(--shape) center / contain no-repeat; mask: var(--shape) center / contain no-repeat;
+}
 :root[data-layout="workspace"] .tr .tl, :root[data-layout="workspace"] .prow .pb {
   padding: 0; background: none; color: var(--fg-2); font: 600 15px/20px var(--sans); letter-spacing: 0;
 }
@@ -1662,13 +1667,14 @@ kbd { font-family: var(--mono); font-size: 12px; }
 :root[data-layout="workspace"] .prow .p2 { font-size: 13px; line-height: 18px; }
 :root[data-layout="workspace"] .prow .mono { font-family: var(--sans); font-size: 13px; font-weight: 400; }
 :root[data-layout="workspace"] .spill { height: 22px; padding: 0 10px; border: 0; border-radius: 11px; background: color-mix(in srgb, currentColor 15%, transparent); }
-:root[data-layout="workspace"] .spill::before { display: none; }
 :root[data-layout="workspace"] .stp .w, :root[data-layout="workspace"] .pv .w, :root[data-layout="workspace"] .wstep .w { font-family: var(--sans); font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0; }
 :root[data-layout="workspace"] .spill.s-run { color: var(--emerald-text); }
 :root[data-layout="workspace"] .spill.s-wait, :root[data-layout="workspace"] .spill.s-idle, :root[data-layout="workspace"] .spill.s-pr-open { color: var(--fg-2); }
-:root[data-layout="workspace"] .app[data-wsnav="needs"] .dgrid,
-:root[data-layout="workspace"] .app[data-wsnav="prs"] #p-dec,
-:root[data-layout="workspace"] .app[data-wsnav="prs"] #p-tix { display: none; }
+@media (min-width: 721px) {
+  :root[data-layout="workspace"] .app[data-wsnav="needs"] .dgrid,
+  :root[data-layout="workspace"] .app[data-wsnav="prs"] #p-dec,
+  :root[data-layout="workspace"] .app[data-wsnav="prs"] #p-tix { display: none; }
+}
 :root[data-layout="workspace"] .app[data-wsnav="needs"] #p-dec { flex: 1 1 auto; max-height: none; }
 :root[data-layout="workspace"] .app[data-wsnav="needs"] #p-dec > .ph { min-height: 0; padding: 0 0 4px; }
 :root[data-layout="workspace"] .app[data-wsnav="needs"] .card > .detail { display: block; grid-column: 1; }
@@ -1715,15 +1721,98 @@ kbd { font-family: var(--mono); font-size: 12px; }
   :root[data-layout="workspace"] .tr, :root[data-layout="workspace"] .prow { padding: var(--row-pad) 12px; }
   :root[data-layout="workspace"] .ph { padding: 10px 12px; }
 }
+.pbar { display: none; }
+@media (max-width: 720px) {
+  .app, :root[data-layout="workspace"] .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 44px auto minmax(0, 1fr); }
+  .views, :root[data-layout="workspace"] .wnav { display: none; }
+  .top, :root[data-layout="workspace"] .top { grid-column: 1; grid-row: 1; height: 48px; flex-wrap: nowrap; padding: 0 12px; }
+  .brand { height: 48px; }
+  .pbar {
+    display: flex; grid-column: 1; grid-row: 2; height: 44px; gap: 0; padding: 0 4px; overflow-x: auto; overflow-y: hidden;
+    background: var(--header-bg); border-bottom: 1px solid var(--header-border); scrollbar-width: none;
+  }
+  .pbar::-webkit-scrollbar { display: none; }
+  .pbtab {
+    flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 44px; padding: 0 6px;
+    border: 0; border-top: 3px solid transparent; border-bottom: 3px solid transparent; background: none; cursor: pointer;
+    color: var(--header-muted); font-size: 12.5px; line-height: 18px; font-weight: 600; white-space: nowrap;
+  }
+  .pbtab[aria-selected="true"] { color: var(--header-fg); border-bottom-color: var(--ochre); }
+  .pbtab:focus-visible { outline: 2px solid #7cc4fa; outline-offset: -4px; }
+  .pbn {
+    min-width: 18px; height: 18px; padding: 0 5px; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center;
+    font: 700 11px/16px var(--mono); background: rgb(255 255 255 / 0.1); color: var(--header-fg);
+  }
+  .pbn:empty { display: none; }
+  .pbn.on { background: var(--ochre); color: var(--ochre-ink); }
+  :root[data-layout="workspace"] .pbar { background: var(--bg); border-bottom-color: var(--border); }
+  :root[data-layout="workspace"] .pbtab { color: var(--fg-2); }
+  :root[data-layout="workspace"] .pbtab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--go); }
+  :root[data-layout="workspace"] .pbtab:focus-visible { outline-color: var(--accent); }
+  :root[data-layout="workspace"] .pbn { border-radius: 9px; background: var(--border); color: var(--fg); font: 500 12px/16px var(--sans); }
+  :root[data-layout="workspace"] .pbn.on { background: var(--ochre-bg); color: var(--ochre-text); font-weight: 600; }
+  .tele, :root[data-layout="workspace"] .tele { grid-column: 1; grid-row: 3; }
+  .views-main, :root[data-layout="workspace"] .views-main { grid-column: 1; grid-row: 4; }
+  .app[data-ptab="issues"] #p-dec, .app[data-ptab="issues"] .rstack,
+  .app[data-ptab="prs"] #p-dec, .app[data-ptab="prs"] #p-tix,
+  .app[data-ptab="initiatives"] #p-dec, .app[data-ptab="initiatives"] .dgrid { display: none !important; }
+  .card, :root[data-layout="workspace"] .card { padding: 8px 10px; gap: 4px; }
+  .q, :root[data-layout="workspace"] .q, :root[data-layout="workspace"] .app[data-wsnav="needs"] .q { font-size: 14px; line-height: 19px; -webkit-line-clamp: 2; }
+  .q .kw { margin-right: 6px; }
+  .card > .detail, :root[data-layout="workspace"] .app[data-wsnav="needs"] .card > .detail { display: none; }
+  .ctx { flex-wrap: nowrap; gap: 8px; font-size: 12.5px; line-height: 17px; }
+  .ctx .ttl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .act, :root[data-layout="workspace"] .act { margin-top: 2px; gap: 6px; min-height: 0; flex-wrap: wrap; justify-content: flex-start; }
+  .act .opts, :root[data-layout="workspace"] .act .opts { flex: 0 1 auto; gap: 6px; }
+  .act .opts .btn.answer:first-child { flex: 0 1 auto; }
+  .act .tail, :root[data-layout="workspace"] .act .tail { flex: 0 0 auto; display: flex; margin-left: auto; }
+  .card .act .btn, .card .act .btn.answer { height: auto; min-height: 32px; padding: 0 10px; font-size: 13px; }
+  .card .act .btn.ic { width: 32px; padding: 0; }
+  .card .act .tail { gap: 0; }
+  .card .act [data-part="replybtn"], .card .act [data-part="dismiss"] { width: 32px; padding: 0; font-size: 0; }
+  .card .act [data-part="replybtn"]::before, .card .act [data-part="dismiss"]::before {
+    content: ""; width: 16px; height: 16px; background: currentColor;
+    -webkit-mask: var(--ico) center / contain no-repeat; mask: var(--ico) center / contain no-repeat;
+  }
+  .card .act [data-part="replybtn"] { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 3.5h11v7.5h-6l-3 2.5V11h-2z'/%3E%3C/svg%3E"); }
+  .card .act [data-part="dismiss"] { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 4l8 8M12 4l-8 8' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round'/%3E%3C/svg%3E"); }
+  .tr, :root[data-layout="workspace"] .tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 12px; }
+  .tk.is-child > .tr, :root[data-layout="workspace"] .tk.is-child > .tr { padding-left: 28px; }
+  .tk.is-nested > .tr, :root[data-layout="workspace"] .tk.is-nested > .tr { padding-left: 40px; }
+  .tk.is-child::before, .tsub::before { left: 16px; }
+  .tk.is-nested::before { left: 28px; }
+  .tr .mk, .tr .ids, .tr .ws, .tr .note, .tr [data-part="pause"], .tr [data-part="close"] { display: none !important; }
+  .tr .t1, :root[data-layout="workspace"] .tr .t1 { display: block; flex: 1 1 100%; min-width: 0; line-height: 20px; }
+  .tr .t1 > *, :root[data-layout="workspace"] .tr .t1 > * { display: inline; }
+  .tr .t1 > [hidden], :root[data-layout="workspace"] .tr .t1 > [hidden] { display: none; }
+  .tr .tl { margin-right: 6px; }
+  .tr .ttl, .tr .ttl.clip, :root[data-layout="workspace"] .tr .ttl.clip { display: inline; white-space: normal; overflow: visible; -webkit-line-clamp: none; text-overflow: clip; overflow-wrap: anywhere; font-size: 14px; line-height: 20px; }
+  .tr .side, .tr .tn, :root[data-layout="workspace"] .tr .side, :root[data-layout="workspace"] .tr .tn { display: contents; }
+  .tr .side .spill, .tr .side .stp, .tr .side .wstep, :root[data-layout="workspace"] .tr .side > .spill { flex: none; order: 2; }
+  .tr .pchip, .tr [data-part="wchip"] { order: 1; }
+  .tr .holds { order: 3; }
+  .tr .pr { order: 4; }
+  .tr .needs { order: 5; }
+  .tr .tm, :root[data-layout="workspace"] .tr .tm { order: 9; margin-left: auto; min-width: 0; }
+  .prow, .mrow, :root[data-layout="workspace"] .prow {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "pb pt pt" "pp pv age";
+    gap: 3px 8px; align-items: baseline; padding: 8px 12px;
+  }
+  .prow .p1, .prow .p2, .mrow .p1, .mrow .p2 { display: contents; }
+  .prow .pb, .mrow .pb { grid-area: pb; justify-self: start; }
+  .prow .pt, .mrow .pt, :root[data-layout="workspace"] .prow .pt { grid-area: pt; font-size: 14px; line-height: 20px; }
+  .prow .pv, :root[data-layout="workspace"] .prow .pv { grid-area: pv; justify-self: start; margin-left: 0; }
+  .prow .p2 .pp, .mrow .p2 .pp { grid-area: pp; max-width: 100%; }
+  .prow .p2 .age, .mrow .p2 .age { grid-area: age; margin-left: 0; }
+}
 </style>
 </head>
 <body>
 <nav class="skip" aria-label="Skip links">
   <a href="#cards" data-jump="decisions">Skip to Needs you</a>
-  <a href="#issues" data-jump="launch">Skip to Launch</a>
-  <a href="#question" data-jump="ask">Skip to Ask</a>
-  <a href="#open" data-jump="tickets">Skip to Tickets</a>
-  <a href="#feed" data-jump="activity">Skip to Activity</a>
+  <a href="#p-init" data-jump="initiatives" id="skip-init" hidden>Skip to Initiatives</a>
+  <a href="#open" data-jump="tickets">Skip to Issues in progress</a>
+  <a href="#prs" data-jump="prs">Skip to PRs in progress</a>
 </nav>
 <div class="app" id="app" data-view="dispatch" data-panel="decisions" data-tab="done" data-pr="active">
 <nav class="wnav" id="wnav" aria-label="Board sections">
@@ -1776,6 +1865,15 @@ kbd { font-family: var(--mono); font-size: 12px; }
     <button class="btn ib" type="button" id="keys-btn" aria-haspopup="dialog" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="4" width="13" height="8" rx="1.5"/><path d="M4.5 7h1M7.5 7h1M10.5 7h1M5 9.5h6"/></svg></button>
   </span>
 </header>
+<nav class="pbar" id="phone-bar" role="tablist" aria-label="Sections">
+  <button class="pbtab" role="tab" type="button" data-ptab="all" aria-controls="view-dispatch" aria-selected="true" tabindex="0"><span>All</span><span class="pbn num" id="pn-all"></span></button>
+  <button class="pbtab" role="tab" type="button" data-ptab="initiatives" aria-controls="view-dispatch" aria-selected="false" tabindex="-1" hidden><span>Initiatives</span><span class="pbn num" id="pn-initiatives"></span></button>
+  <button class="pbtab" role="tab" type="button" data-ptab="issues" aria-controls="view-dispatch" aria-selected="false" tabindex="-1"><span>Issues</span><span class="pbn num" id="pn-issues"></span></button>
+  <button class="pbtab" role="tab" type="button" data-ptab="prs" aria-controls="view-dispatch" aria-selected="false" tabindex="-1"><span>PRs</span><span class="pbn num" id="pn-prs"></span></button>
+  <button class="pbtab" role="tab" type="button" data-ptab="graph" aria-controls="view-queue" aria-selected="false" tabindex="-1"><span>Graph</span></button>
+  <button class="pbtab" role="tab" type="button" data-ptab="new" aria-controls="view-issues" aria-selected="false" tabindex="-1"><span>New</span><span class="pbn num" id="pn-new"></span></button>
+  <button class="pbtab" role="tab" type="button" data-ptab="activity" aria-controls="view-activity" aria-selected="false" tabindex="-1"><span>Activity</span><span class="pbn num" id="pn-activity"></span></button>
+</nav>
 <section class="tele" id="tele" aria-label="Live status and filters">
   <div class="t-group">
     <span class="conn" id="svc" aria-label="Connection">
@@ -2103,9 +2201,11 @@ kbd { font-family: var(--mono); font-size: 12px; }
 <dialog id="keys" aria-labelledby="keys-h">
   <h2 id="keys-h">Keyboard shortcuts</h2>
   <dl>
-    <dt>j / k</dt><dd>Next or previous card, row or graph issue</dd>
-    <dt>g d, g t</dt><dd>Go to Needs you, Issues in progress</dd>
-    <dt>g i, g q, g a</dt><dd>Go to New issues, Queue and graph, Activity</dd>
+    <dt>j / k</dt><dd>Next or previous card, row, group header or graph issue</dd>
+    <dt>1 to 4</dt><dd>Dispatch, New issues, Queue and graph, Activity</dd>
+    <dt>g d, g t, g p</dt><dd>Go to Needs you, Issues in progress, PRs in progress</dd>
+    <dt>g n, g q, g a</dt><dd>Go to New issues, Queue and graph, Activity</dd>
+    <dt>g i, g s, g r</dt><dd>Group Issues in progress by Initiative, State or Repo</dd>
     <dt>Arrows</dt><dd>Move between the view tabs once one has focus</dd>
     <dt>l</dt><dd>Open Launch</dd>
     <dt>a</dt><dd>Open Ask</dd>
@@ -2113,8 +2213,8 @@ kbd { font-family: var(--mono); font-size: 12px; }
     <dt>d</dt><dd>Compact or comfortable rows</dd>
     <dt>/</dt><dd>Focus search; Esc clears it</dd>
     <dt>r</dt><dd>Reply to the focused card</dd>
-    <dt>1 to 9</dt><dd>Focus that option; Enter sends it</dd>
-    <dt>Enter</dt><dd>Open the focused card's or row's details</dd>
+    <dt>1 to 9 on a card</dt><dd>Focus that option; Enter sends it</dd>
+    <dt>Enter, Space</dt><dd>Open the focused card's or row's details, or fold the focused group</dd>
     <dt>Shift+F10</dt><dd>Actions for the focused card, row or graph issue</dd>
     <dt>Esc</dt><dd>Close details, back to the panel, then clear search</dd>
     <dt>?</dt><dd>This list</dd>
@@ -2720,7 +2820,65 @@ function paintWsNav() {
   }
 }
 
+const ptab = { on: "all" };
+const PT_VIEW = { graph: "queue", new: "issues", activity: "activity" };
+const PT_SHOWS = { all: null, initiatives: ["p-init"], issues: ["open", "p-tix"], prs: ["prs", "merged", "p-prs"] };
+const PT_LISTS = ["cards", "open", "prs", "merged", "p-init", "p-tix", "p-prs", "p-dec"];
+
+function initPane() { return document.querySelector("#p-init"); }
+
+function ptTab(key) { return $("phone-bar").querySelector('[data-ptab="' + key + '"]'); }
+
+function ptReveal(el) {
+  const shows = PT_SHOWS[ptab.on];
+  if (!shows || !viewIs("dispatch") || shows.includes(el.id) || !PT_LISTS.includes(el.id)) return;
+  ptab.on = "all";
+  paintPhoneBar();
+}
+
+function setPhoneTab(key, focus) {
+  if (!(key in PT_VIEW) && !(key in PT_SHOWS)) return;
+  closeModals();
+  const main = $("main");
+  if (PT_VIEW[key]) selectView(PT_VIEW[key]);
+  else {
+    ptab.on = key;
+    layout.nav = "overview";
+    selectView("dispatch");
+    main.scrollTop = 0;
+  }
+  paintPhoneBar();
+  saveHash();
+  const b = ptTab(key);
+  if (b && focus) b.focus();
+  if (b) announce(b.firstChild.textContent + ".");
+}
+
+function paintPhoneBar() {
+  const view = $("app").dataset.view;
+  const init = !!initPane();
+  if (ptab.on === "initiatives" && !init) ptab.on = "all";
+  const sel = view === "dispatch" ? ptab.on : Object.keys(PT_VIEW).find((k) => PT_VIEW[k] === view) || "";
+  setAttr($("app"), "data-ptab", view === "dispatch" ? ptab.on : null);
+  for (const b of $("phone-bar").querySelectorAll("[data-ptab]")) {
+    const on = b.dataset.ptab === sel;
+    if (b.dataset.ptab === "initiatives") setAttr(b, "hidden", !init);
+    setAttr(b, "aria-selected", on ? "true" : "false");
+    setAttr(b, "tabindex", on ? "0" : "-1");
+  }
+  setAttr($("skip-init"), "hidden", !init);
+}
+
+function phoneCount(key, n, label) {
+  const el = $("pn-" + key);
+  setText(el, n ? String(n) : "");
+  el.classList.toggle("on", key === "all" && n > 0);
+  const b = ptTab(key);
+  if (b) setAttr(b, "aria-label", b.firstChild.textContent + (n ? ", " + n + " " + label : ""));
+}
+
 function wsReveal(list) {
+  ptReveal(list);
   if (layout.pref !== "workspace" || !viewIs("dispatch")) return;
   const shows = WS_LISTS[layout.nav];
   if (!shows || shows.includes(list.id) || !WS_LISTS.overview.includes(list.id)) return;
@@ -3154,13 +3312,76 @@ function focusItem(list, el) {
   if (el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
 }
 
+const GROUPED = new Set(["open", "prs", "nis"]);
+
+function headStop(el) {
+  if (el.dataset.key || el.hidden || el.getAttribute("aria-hidden") === "true") return null;
+  const b = el.firstChild;
+  return b && b.tagName === "BUTTON" ? b : el;
+}
+
+function stops(list) {
+  const out = [];
+  for (const el of list.children) {
+    if (el.hidden || el.classList.contains("gone")) continue;
+    if (el.dataset.key) out.push(el);
+    else if (GROUPED.has(list.id)) {
+      const s = headStop(el);
+      if (s) out.push(s);
+    }
+  }
+  return out;
+}
+
+function headOf(list, el) {
+  if (!el || !GROUPED.has(list.id)) return null;
+  const box = el.parentNode === list ? el : el.parentNode && el.parentNode.parentNode === list ? el.parentNode : null;
+  return box && headStop(box) === el ? el : null;
+}
+
+function focusStop(list, el) {
+  if (el.parentNode === list && el.dataset.key) return focusItem(list, el);
+  wsReveal(list);
+  if (el.tagName !== "BUTTON") setAttr(el, "tabindex", "-1");
+  el.focus();
+  if (el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
+}
+
 function moveIn(list, delta) {
-  const all = items(list).filter((el) => !el.classList.contains("gone") && !el.hidden);
+  const all = stops(list);
   if (!all.length) return;
-  const cur = itemOf(list, document.activeElement) || list._active;
+  const a = document.activeElement;
+  const cur = all.includes(a) ? a : itemOf(list, a) || list._active;
   let i = all.indexOf(cur);
   i = i < 0 ? 0 : Math.max(0, Math.min(all.length - 1, i + delta));
-  focusItem(list, all[i]);
+  focusStop(list, all[i]);
+}
+
+function focusMark(list) {
+  const a = document.activeElement;
+  if (!a || !list.contains(a)) return null;
+  const all = stops(list);
+  const s = all.includes(a) ? a : itemOf(list, a);
+  return { a, at: s ? all.indexOf(s) : -1 };
+}
+
+function keepFocus(list, m) {
+  if (!m || !list.isConnected) return;
+  const a = m.a;
+  const inList = a.isConnected && list.contains(a);
+  if (inList && !a.closest("[hidden]")) return;
+  if (!inList && document.activeElement !== document.body && document.activeElement !== null) return;
+  let to = null;
+  const row = inList ? itemOf(list, a) : null;
+  for (let n = row && row.previousElementSibling; n && !to; n = n.previousElementSibling) {
+    if (!n.dataset.key && !n.hidden && n.firstChild && n.firstChild.tagName === "BUTTON") to = n.firstChild;
+  }
+  if (!to) {
+    const all = stops(list);
+    to = all.length ? all[Math.min(Math.max(m.at, 0), all.length - 1)] : null;
+  }
+  if (to) focusStop(list, to);
+  else { setAttr(list, "tabindex", "-1"); list.focus(); }
 }
 
 function cardLabel(c) {
@@ -4516,6 +4737,7 @@ function patchChip(row, name, text, tip) {
 
 const TIX_BY_KEY = "t3board.tixBy";
 const TIX_BY = ["initiative", "state", "repo"];
+const TIX_BY_WORD = { initiative: "initiative", state: "state", repo: "repository" };
 const TIX_RANK = { blocked: 0, need: 1, fail: 2, run: 3, wait: 4, pause: 5, idle: 6 };
 const TIX_STATE = { blocked: "Blocked", need: "Needs you", fail: "Failed", run: "Running", wait: "Waiting", pause: "Paused", idle: "Idle" };
 const TIX_TALLY = { blocked: "blocked", need: "needs you", fail: "failed", run: "running", wait: "waiting", pause: "paused", idle: "idle" };
@@ -4891,6 +5113,7 @@ function toggleTixGroup(id) {
   if (!g) return;
   tix.open.set(tix.by + ":" + id, { open: !g.open, att: g.attention });
   repaintTix();
+  announce(g.name + (g.open ? " collapsed." : " expanded."));
 }
 
 function toggleTixQuiet(id) {
@@ -4898,6 +5121,7 @@ function toggleTixQuiet(id) {
   if (!g) return;
   tix.quiet.set(id, !g.quietOpen);
   repaintTix();
+  announce(g.quietOpen ? "Idle tickets folded." : "Idle tickets shown.");
 }
 
 function setTixBy(by) {
@@ -4906,6 +5130,7 @@ function setTixBy(by) {
   try { localStorage.setItem(TIX_BY_KEY, by); } catch (_) {}
   repaintTix();
   paintTixCtl(tix.layout);
+  announce("Issues in progress grouped by " + TIX_BY_WORD[by] + ".");
 }
 
 function tixFold() {
@@ -4921,6 +5146,7 @@ function tixFold() {
     } else if (tix.by !== "initiative") tix.open.set(pre + g.id, { open: g.attention, att: g.attention });
   }
   repaintTix();
+  announce(L.allOpen ? "Healthy groups folded in Issues in progress." : "Every group expanded in Issues in progress.");
 }
 
 function goneRow(el, cls, text) {
@@ -4965,6 +5191,7 @@ function syncTickets(tree, cards, all) {
   const L = tixLayout(open, needs, cardRank, allOpen);
   tix.layout = L;
   const focused = document.activeElement;
+  const fm = lo ? focusMark(ol) : null;
   if (lo) detachGroups(ol);
   const heldOpen = sync($("open"), L.order, {
     key: tixKey,
@@ -4988,7 +5215,7 @@ function syncTickets(tree, cards, all) {
     quiet: firstState || refiltering,
     flash: true,
   });
-  if (lo) paintTix(ol, L, focused);
+  if (lo) { paintTix(ol, L, focused); keepFocus(ol, fm); }
   po.heldList = heldOpen;
   pd.heldList = heldDone;
   emptyState("open-empty", !open.length && !items($("open")).length, allOpen.length ? "No open tickets match the filter." : null);
@@ -5277,11 +5504,13 @@ function togglePrGroup(id) {
   if (!g) return;
   prg.open.set(prFoldKey(id), { open: !g.open, att: g.attention });
   if (state) syncPrs(state);
+  announce(g.name + (g.open ? " collapsed." : " expanded."));
 }
 
 function toggleMerged() {
   prg.mergedOpen = !prg.mergedOpen;
   if (state) syncPrs(state);
+  announce(prg.mergedOpen ? "Recently merged expanded." : "Recently merged collapsed.");
 }
 
 function syncPrs(s) {
@@ -5295,9 +5524,11 @@ function syncPrs(s) {
   prg.layout = groups;
   const list = $("prs");
   const focused = document.activeElement;
+  const fm = focusMark(list);
   detachGroups(list);
   sync(list, groups.flatMap((g) => g.rows), { key: (r) => r.key, make: () => makePr("prow"), patch: patchPr, live: true, quiet: true });
   paintGroups(list, groups, { key: (r) => r.key, head: true, make: () => makeGroupHead(togglePrGroup), patch: patchPrHead, attr: "data-init", focused });
+  keepFocus(list, fm);
   const pick = (list) => prf.mode === "active" ? list.filter((r) => !r.merged && !r.closed) : prf.mode === "merged" ? list.filter((r) => r.merged) : list;
   setText($("n-prs"), shown(shownRows.length, pick(all).length, true));
   const counts = { active: active.length, merged: merged.length, all: rows.length };
@@ -5345,6 +5576,11 @@ function paintViews(s, v) {
   wsCount("issues", (s.newIssues || []).length, "new");
   wsCount("graph", flow.view && flow.view.enabled ? flow.ready : 0, "ready to launch");
   wsCount("activity", s.tree.filter((t) => t.done).length, "to settle");
+  phoneCount("all", s.cards.length, "waiting on you");
+  phoneCount("issues", s.tree.filter((t) => !t.done).length, "in progress");
+  phoneCount("prs", prs.active, "in progress");
+  phoneCount("new", (s.newIssues || []).length, "new");
+  phoneCount("activity", s.tree.filter((t) => t.done).length, "to settle");
 }
 
 function paintTele(s) {
@@ -5522,6 +5758,7 @@ function syncSettled(s, force) {
 const newView = { dismissed: false, changed: false, colPointer: false, hover: null, by: "repo" };
 const NEW_BY_KEY = "t3board.newBy";
 const NEW_BY = ["repo", "thread", "newest"];
+const NEW_BY_WORD = { repo: "repository", thread: "filing thread", newest: "newest first" };
 try { const v = localStorage.getItem(NEW_BY_KEY); if (NEW_BY.includes(v)) newView.by = v; } catch (_) {}
 
 function newAt(i) {
@@ -5560,6 +5797,7 @@ function setNewBy(by) {
   newView.changed = true;
   paintNewBy();
   if (state) syncNew(state);
+  announce("New issues grouped by " + NEW_BY_WORD[by] + ".");
 }
 
 function paintNewBy() {
@@ -5727,10 +5965,11 @@ function syncNew(s) {
   const groups = newGroups(list);
   const nis = $("nis");
   const focused = document.activeElement;
+  const fm = live ? focusMark(nis) : null;
   if (live) detachGroups(nis);
   const held = sync(nis, groups.flatMap((g) => g.rows), { key: (i) => i.id, make: makeNew, patch: patchNew, live, quiet, flash: true,
     gone: (el) => goneRow(el, "nrow gone meta", el._gone || (part(el, "label") || el).textContent + (newView.dismissed ? " restored" : " gone")) });
-  if (live) paintGroups(nis, groups, { key: (i) => i.id, head: newView.by !== "newest", make: makeNewHead, patch: patchNewHead, focused });
+  if (live) { paintGroups(nis, groups, { key: (i) => i.id, head: newView.by !== "newest", make: makeNewHead, patch: patchNewHead, focused }); keepFocus(nis, fm); }
   paintNewBy();
   showHeld(p, held, null);
   if (newView.dismissed && !gone.length && !items($("nis")).length) {
@@ -9007,6 +9246,7 @@ function selectView(view, focus) {
   try { localStorage.setItem(VIEW_KEY, view); } catch (_) {}
   saveHash();
   paintWsNav();
+  paintPhoneBar();
 }
 
 function selectTab(tab, focus) {
@@ -9198,9 +9438,17 @@ function jump(where) {
     openComposer(where);
     return;
   }
-  if (["decisions", "tickets", "issues", "queue", "activity"].includes(where)) closeModals();
+  if (["decisions", "initiatives", "tickets", "prs", "issues", "queue", "activity"].includes(where)) closeModals();
   if (where === "decisions") { layout.nav = "needs"; selectView("dispatch"); focusList($("cards")); }
-  else if (where === "tickets") { layout.nav = "overview"; selectView("dispatch"); focusList($("open")); }
+  else if (where === "initiatives") {
+    const p = initPane();
+    if (!p) return;
+    selectView("dispatch");
+    ptReveal(p);
+    setAttr(p, "tabindex", "-1");
+    p.focus();
+  } else if (where === "tickets") { layout.nav = "overview"; selectView("dispatch"); focusList($("open")); }
+  else if (where === "prs") { selectView("dispatch"); focusList($("prs")); }
   else if (where === "issues") { selectView("issues"); focusList($("nis")); }
   else if (where === "queue") {
     selectView("queue");
@@ -9332,6 +9580,7 @@ function openDrawer(sub, from) {
   if (fresh) $("dr-err").hidden = true;
   paintDrawer();
   if (pending) announce((hit.n.label || hit.n.id) + " is launching; the thread has not joined yet.");
+  else if (fresh) announce("Details opened: " + (drPart("title").textContent || sub.key) + ".");
   if (fresh) {
     drPart("body").scrollTop = 0;
     const w = drPart("workers-l").querySelector("[data-inspected]");
@@ -9372,6 +9621,7 @@ function closeDrawer(restore) {
   const f = dr.from;
   dr.from = null;
   if (restore) restoreFrom(f);
+  announce("Details closed.");
 }
 
 function subjectEl(sub) {
@@ -10904,8 +11154,8 @@ document.addEventListener("keydown", (e) => {
   if (dlgOpen()) { gPending = false; return; }
   if (field || e.ctrlKey || e.metaKey || e.altKey) return;
   const list = listOf(t);
-  if (list && itemOf(list, t) === t) {
-    if (e.key === "Enter") {
+  if (list && (itemOf(list, t) === t || headOf(list, t)) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+    if ((e.key === "Enter" || e.key === " ") && itemOf(list, t) === t) {
       const sub = subjectOf(t);
       if (sub) { e.preventDefault(); return openDrawer(sub, { el: t, item: t }); }
     }
@@ -10917,7 +11167,9 @@ document.addEventListener("keydown", (e) => {
   if (!prefs.keys) return;
   if (gPending) {
     gPending = false;
-    const to = { d: "decisions", t: "tickets", a: "activity", i: "issues", q: "queue" }[e.key];
+    const by = { i: "initiative", s: "state", r: "repo" }[e.key];
+    if (by) { e.preventDefault(); return groupTixBy(by); }
+    const to = { d: "decisions", t: "tickets", p: "prs", a: "activity", n: "issues", q: "queue" }[e.key];
     if (to) { e.preventDefault(); jump(to); }
     return;
   }
@@ -10932,14 +11184,32 @@ document.addEventListener("keydown", (e) => {
   if (key === "/") { e.preventDefault(); return $("filter-q").focus(); }
   if (key === "j" || key === "k") { e.preventDefault(); return moveIn(list || $("cards"), key === "j" ? 1 : -1); }
   const card = t && t.closest ? t.closest(".card") : null;
-  const target = card && !card.classList.contains("gone") ? card : $("cards")._active;
+  const inCard = !!card && !card.classList.contains("gone") && !!card._card;
+  if (/^[1-9]$/.test(key)) {
+    const b = inCard ? card.querySelector('[data-opt="' + key + '"]') : null;
+    if (b) { e.preventDefault(); b.focus(); }
+    else if (!inCard && key <= "4") { e.preventDefault(); goView(VIEWS[+key - 1]); }
+    return;
+  }
+  const target = inCard ? card : $("cards")._active;
   if (!target || !target._card) return;
   if (key === "r") { e.preventDefault(); return openReply(target); }
-  if (/^[1-9]$/.test(key)) {
-    const b = target.querySelector('[data-opt="' + key + '"]');
-    if (b) { e.preventDefault(); b.focus(); }
-  }
 });
+
+function goView(view) {
+  closeModals();
+  if (view === "dispatch") { layout.nav = "overview"; ptab.on = "all"; }
+  selectView(view);
+  announce(VIEW_NAMES[view] + ".");
+}
+
+function groupTixBy(by) {
+  closeModals();
+  if (!viewIs("dispatch")) selectView("dispatch");
+  wsReveal($("open"));
+  ptReveal($("open"));
+  setTixBy(by);
+}
 
 function openKeys() {
   const d = $("keys");
@@ -10987,6 +11257,7 @@ function wire() {
   }
   tabKeys($("tix-tabs"), "tab", selectTab);
   tabKeys($("views"), "view", selectView);
+  tabKeys($("phone-bar"), "ptab", setPhoneTab);
   for (const a of document.querySelectorAll(".skip a")) {
     a.addEventListener("click", (e) => { e.preventDefault(); jump(a.dataset.jump); });
   }

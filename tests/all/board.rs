@@ -1758,11 +1758,10 @@ async fn the_page_is_a_fixed_shell_with_view_tabs_and_skip_links() {
         r#"id="new-feed""#,
         r#"aria-live="polite""#,
         r#"role="alert""#,
-        "Skip to Needs you",
-        "Skip to Launch",
-        "Skip to Ask",
-        "Skip to Tickets",
-        "Skip to Activity",
+        r##"<a href="#cards" data-jump="decisions">Skip to Needs you</a>"##,
+        r##"<a href="#p-init" data-jump="initiatives" id="skip-init" hidden>Skip to Initiatives</a>"##,
+        r##"<a href="#open" data-jump="tickets">Skip to Issues in progress</a>"##,
+        r##"<a href="#prs" data-jump="prs">Skip to PRs in progress</a>"##,
         r#"<aside id="composer" class="drawer cdr" role="dialog" aria-modal="true" aria-labelledby="composer-h""#,
         r#"<div class="scrim" id="scrim" hidden></div>"#,
         ".top .tools > * { flex-shrink: 0; }",
@@ -1772,8 +1771,10 @@ async fn the_page_is_a_fixed_shell_with_view_tabs_and_skip_links() {
     ] {
         assert!(html.contains(needle), "missing {needle}");
     }
-    assert!(html.find("Skip to Needs you").unwrap() < html.find("Skip to Launch").unwrap());
-    assert!(html.find("Skip to Ask").unwrap() < html.find("Skip to Tickets").unwrap());
+    assert!(html.find("Skip to Needs you").unwrap() < html.find("Skip to Initiatives").unwrap());
+    assert!(html.find("Skip to Initiatives").unwrap() < html.find("Skip to Issues in progress").unwrap());
+    assert!(html.find("Skip to Issues in progress").unwrap() < html.find("Skip to PRs in progress").unwrap());
+    assert!(!html.contains("Skip to Launch"), "the skip links are the four board sections");
     for banned in ["gradient", "btn primary", "backdrop-filter", "requestPermission();\n}, { once: true }"] {
         assert!(!html.contains(banned), "found {banned}");
     }
@@ -3145,7 +3146,7 @@ async fn the_inspector_is_a_modal_slide_over_documented_on_the_board_page() {
         "width: 460px; max-width: 100vw;",
         "transform: translateX(100%); visibility: hidden;",
         r#"role: "dialog", "aria-modal": "true", "aria-labelledby": "dr-title""#,
-        "<dt>Enter</dt><dd>Open the focused card's or row's details</dd>",
+        "<dt>Enter, Space</dt><dd>Open the focused card's or row's details, or fold the focused group</dd>",
     ] {
         assert!(html.contains(needle), "missing {needle:?}");
     }
@@ -5750,6 +5751,214 @@ return {{ landing, opened, merged, all, wip, folded, filtered, unfiltered, searc
         json!(["false", "true"]),
         "a fold made in one search does not hide the next search's matches: {r}"
     );
+}
+
+#[tokio::test]
+async fn keys_walk_group_headers_switch_grouping_and_views_and_open_rows() {
+    let (html, st) = two_gate_page().await;
+    for needle in [
+        "<dt>g i, g s, g r</dt><dd>Group Issues in progress by Initiative, State or Repo</dd>",
+        "<dt>1 to 4</dt><dd>Dispatch, New issues, Queue and graph, Activity</dd>",
+        "<dt>Enter, Space</dt>",
+    ] {
+        assert!(html.contains(needle), "missing {needle}");
+    }
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{ROWS}
+const press = (key, mods) => {{ const ev = {{ key, target: document.activeElement, preventDefault() {{}}, ...mods }}; for (const f of document.listeners.keydown) f(ev); advance(100); }};
+const tree = [
+  T("acme/w#101", {{ repo: "acme/w", issue: "acme/w#101", parentIssue: "acme/w#100", status: "running" }}),
+  T("acme/w#102", {{ repo: "acme/w", issue: "acme/w#102", parentIssue: "acme/w#100", status: "running" }}),
+  T("acme/l#40", {{ repo: "acme/l", issue: "acme/l#40", status: "running" }}),
+];
+emitState({{ ...base, cards: [], tree }});
+tixFold();
+const open = document.getElementById("open");
+const at = () => {{
+  const a = document.activeElement;
+  if (a.dataset && a.dataset.key) return ["row", a.dataset.thread];
+  const g = a.closest(".tgroup");
+  return g ? ["head", g.dataset.group] : [a.tagName, a.id || ""];
+}};
+const stops = () => [...open.children].filter((e) => !e.hidden && e.getAttribute("aria-hidden") !== "true").map((e) => e.dataset.key ? ["row", e.dataset.thread] : ["head", e.dataset.group]);
+jump("tickets");
+const first = at();
+press("k");
+const walk = [at()];
+for (let i = 1; i < stops().length; i++) {{ press("j"); walk.push(at()); }}
+press("k");
+const back = at();
+press("ArrowUp");
+const arrow = at();
+press("Home");
+const head = document.activeElement;
+head.click();
+advance(100);
+const folded = {{ at: at(), expanded: head.getAttribute("aria-expanded"), said: document.getElementById("live").textContent }};
+head.click();
+advance(100);
+jump("tickets");
+const before = at();
+press(" ", {{ shiftKey: true }});
+press("ArrowDown", {{ shiftKey: true }});
+const shifted = {{ open: document.getElementById("drawer").classList.contains("open"), at: at() }};
+press(" ");
+const space = {{ open: document.getElementById("drawer").classList.contains("open"), said: document.getElementById("live").textContent }};
+press("Escape");
+const escaped = {{ open: document.getElementById("drawer").classList.contains("open"), at: at(), said: document.getElementById("live").textContent }};
+const by = {{}};
+for (const k of ["s", "r", "i"]) {{ press("g"); press(k); by[k] = [tix.by, document.getElementById("live").textContent]; }}
+const views = {{}};
+for (const k of ["2", "3", "4", "1"]) {{ press(k); views[k] = document.getElementById("app").dataset.view; }}
+document.getElementById("filter-q").focus();
+press("2");
+const typing = document.getElementById("app").dataset.view;
+setNewBy("thread");
+advance(100);
+const newBy = document.getElementById("live").textContent;
+return {{ first, walk, stops: stops(), back, arrow, folded, before, shifted, newBy, space, escaped, by, views, typing }};
+"##
+        ),
+    );
+    assert_eq!(r["first"], json!(["row", "t-acme/w#101"]), "{r}");
+    assert_eq!(r["walk"], r["stops"], "j walks every row and group header in order: {r}");
+    assert_eq!(
+        r["stops"],
+        json!([
+            ["head", "epic:acme/w#100"],
+            ["row", "t-acme/w#101"],
+            ["row", "t-acme/w#102"],
+            ["head", "repo:acme/l"],
+            ["row", "t-acme/l#40"]
+        ]),
+        "{r}"
+    );
+    assert_eq!(r["back"], json!(["head", "repo:acme/l"]), "k steps back onto a header: {r}");
+    assert_eq!(r["arrow"], json!(["row", "t-acme/w#102"]), "the arrows walk headers too: {r}");
+    assert_eq!(r["folded"]["at"], json!(["head", "epic:acme/w#100"]), "a fold keeps focus on its header: {r}");
+    assert_eq!(r["folded"]["expanded"], "false", "{r}");
+    assert!(r["folded"]["said"].as_str().unwrap().ends_with("collapsed."), "{r}");
+    assert_eq!(r["shifted"]["open"], false, "Shift+Space is not a shortcut: {r}");
+    assert_eq!(r["shifted"]["at"], r["before"], "Shift+ArrowDown does not move the row focus: {r}");
+    assert_eq!(r["newBy"], "New issues grouped by filing thread.", "{r}");
+    assert_eq!(r["space"]["open"], true, "Space on a row opens its details: {r}");
+    assert!(r["space"]["said"].as_str().unwrap().starts_with("Details opened"), "{r}");
+    assert_eq!(r["escaped"]["open"], false, "{r}");
+    assert_eq!(r["escaped"]["at"], r["before"], "Escape returns focus to the row: {r}");
+    assert_eq!(r["escaped"]["said"], "Details closed.", "{r}");
+    assert_eq!(
+        r["by"],
+        json!({
+            "s": ["state", "Issues in progress grouped by state."],
+            "r": ["repo", "Issues in progress grouped by repository."],
+            "i": ["initiative", "Issues in progress grouped by initiative."]
+        }),
+        "{r}"
+    );
+    assert_eq!(r["views"], json!({"2": "issues", "3": "queue", "4": "activity", "1": "dispatch"}), "{r}");
+    assert_eq!(r["typing"], "dispatch", "no shortcut fires while typing in a field: {r}");
+}
+
+#[tokio::test]
+async fn an_automatic_fold_moves_focus_from_a_hidden_row_to_its_header() {
+    let (html, st) = two_gate_page().await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{ROWS}
+const pr = (n, repo, extra) => ({{ number: n, url: "https://github.com/" + repo + "/pull/" + n, state: "open", ...extra }});
+const tree = [
+  T("acme/w#101", {{ repo: "acme/w", issue: "acme/w#101", parentIssue: "acme/w#100", workers: [W("#101 PR", "running", {{ pr: pr(201, "acme/w", {{ verdict: "review" }}) }})] }}),
+  T("acme/l#40", {{ repo: "acme/l", issue: "acme/l#40", workers: [W("#40 PR", "running", {{ pr: pr(44, "acme/l", {{ verdict: "review" }}) }})] }}),
+];
+const cards = [{{ ...base.cards[0], ticket: "t-acme/l#40", label: "acme/l#40" }}, {{ ...base.cards[1], ticket: "t-acme/w#101", label: "acme/w#101" }}];
+emitState({{ ...base, cards, tree }});
+const list = document.getElementById("prs");
+const rowOf = (n) => [...list.children].find((e) => e.dataset.key && e.querySelector('[data-part="pb"]').textContent === "PR #" + n);
+const group = rowOf(44).dataset.init;
+if (rowOf(44).hidden) togglePrGroup(group);
+const r44 = rowOf(44);
+r44.focus();
+const focused = document.activeElement === r44;
+togglePrGroup(group);
+const a = document.activeElement;
+const g = a.closest(".tgroup");
+const after = {{ hidden: r44.hidden, head: g ? g.dataset.group : null, button: a.tagName }};
+const w101 = row("acme/w#101");
+w101.focus();
+toggleTixGroup(w101.dataset.init);
+const t = document.activeElement;
+const tg = t.closest(".tgroup");
+return {{ focused, group, after, tix: {{ hidden: w101.hidden, head: tg ? tg.dataset.group : null, init: w101.dataset.init }} }};
+"##
+        ),
+    );
+    assert_eq!(r["focused"], true, "{r}");
+    assert_eq!(r["after"]["hidden"], true, "{r}");
+    assert_eq!(r["after"]["head"], r["group"], "focus lands on the folded group's header: {r}");
+    assert_eq!(r["after"]["button"], "BUTTON", "{r}");
+    assert_eq!(r["tix"]["hidden"], true, "{r}");
+    assert_eq!(r["tix"]["head"], r["tix"]["init"], "{r}");
+}
+
+#[tokio::test]
+async fn the_phone_bar_reaches_each_section_in_one_tap() {
+    let (html, st) = two_gate_page().await;
+    for needle in [
+        r#"<nav class="pbar" id="phone-bar" role="tablist" aria-label="Sections">"#,
+        r#"data-ptab="issues" aria-controls="view-dispatch" aria-selected="false" tabindex="-1"><span>Issues</span><span class="pbn num" id="pn-issues"></span>"#,
+        r#"data-ptab="initiatives" aria-controls="view-dispatch" aria-selected="false" tabindex="-1" hidden>"#,
+        "@media (max-width: 720px) {",
+        r#".app[data-ptab="issues"] #p-dec, .app[data-ptab="issues"] .rstack,"#,
+        "grid-template-areas: \"pb pt pt\" \"pp pv age\";",
+        ".tr .side, .tr .tn, :root[data-layout=\"workspace\"] .tr .side, :root[data-layout=\"workspace\"] .tr .tn { display: contents; }",
+    ] {
+        assert!(html.contains(needle), "missing {needle}");
+    }
+    assert!(
+        !html.contains(r#":root[data-layout="workspace"] .spill::before { display: none; }"#),
+        "Workspace status pills keep their glyph"
+    );
+    let r = page_scenario(
+        &html,
+        &st,
+        r##"
+emitState(base);
+const app = document.getElementById("app");
+const now = () => [app.dataset.view, app.getAttribute("data-ptab")];
+const landing = now();
+const count = document.getElementById("pn-all").textContent;
+setPhoneTab("issues");
+const issues = [...now(), document.getElementById("live").textContent];
+advance(100);
+const said = document.getElementById("live").textContent;
+jump("decisions");
+const back = now();
+setPhoneTab("prs");
+const prs = now();
+setPhoneTab("graph");
+const graph = now();
+setPhoneTab("new");
+const fresh = now();
+setPhoneTab("all");
+const all = now();
+return { landing, count, issues, back, prs, graph, fresh, all, skipInit: document.getElementById("skip-init").hasAttribute("hidden") };
+"##,
+    );
+    assert_eq!(r["landing"], json!(["dispatch", "all"]), "{r}");
+    assert_eq!(r["count"], "2", "All counts the cards waiting on you: {r}");
+    assert_eq!(r["issues"][0], "dispatch", "{r}");
+    assert_eq!(r["issues"][1], "issues", "{r}");
+    assert_eq!(r["back"], json!(["dispatch", "all"]), "a jump to a list the tab hides shows every section again: {r}");
+    assert_eq!(r["prs"], json!(["dispatch", "prs"]), "{r}");
+    assert_eq!(r["graph"], json!(["queue", null]), "{r}");
+    assert_eq!(r["fresh"], json!(["issues", null]), "{r}");
+    assert_eq!(r["all"], json!(["dispatch", "all"]), "{r}");
+    assert_eq!(r["skipInit"], true, "Initiatives stays hidden until its pane exists: {r}");
 }
 
 #[tokio::test]
