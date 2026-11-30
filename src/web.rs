@@ -25,7 +25,7 @@ use crate::contexts::{ContextBody, ContextError};
 use crate::flow_run::{RunAction, RunArgs};
 use crate::flow_triage::{TriageApplyArgs, TriageDismissArgs, TriageRunning};
 use crate::issues::{FlowEdgeArgs, FlowIssueUpdateArgs, FlowOptInArgs};
-use crate::launch_line::LaunchLine;
+use crate::launch_line::{self, LaunchLine};
 use crate::pairing::{self, CookieExtract};
 use crate::server::{RequestKind, SingleHeader, classify_request, is_own_loopback_host_str, single_header};
 use crate::settings::SettingsBody;
@@ -741,9 +741,10 @@ fn body<T: DeserializeOwned>(raw: &Bytes) -> Result<T, String> {
 
 fn failed(app: &App, e: anyhow::Error) -> Response {
     let msg = app.t3.redact(format!("{e:#}"));
-    let missing = ["no open board card", "no board ticket", "no ask", "no new issue", "no triage", "no flow run"]
-        .iter()
-        .any(|p| msg.starts_with(p));
+    let missing =
+        ["no open board card", "no board ticket", "no ask", "no new issue", "no triage", "no flow run", "no launch"]
+            .iter()
+            .any(|p| msg.starts_with(p));
     let status = if missing { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST };
     error(status, msg)
 }
@@ -999,6 +1000,8 @@ struct LaunchItemObj {
     issue: String,
     #[serde(default)]
     project: Option<String>,
+    #[serde(default)]
+    answer: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1006,55 +1009,89 @@ struct LaunchBody {
     issues: Vec<LaunchItem>,
 }
 
+struct LaunchEntry {
+    issue: String,
+    project: Option<String>,
+    answer: Option<String>,
+}
+
+fn nonblank(s: Option<String>) -> Option<String> {
+    s.map(|p| p.trim().to_string()).filter(|p| !p.is_empty())
+}
+
 async fn launch(State(web): State<Web>, raw: Bytes) -> Response {
     let b: LaunchBody = match body(&raw) {
         Ok(b) => b,
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
     };
-    let issues: Vec<(String, Option<String>)> = b
+    let entries: Vec<LaunchEntry> = b
         .issues
         .into_iter()
         .filter_map(|item| {
-            let (issue, project) = match item {
-                LaunchItem::Ref(issue) => (issue, None),
-                LaunchItem::WithProject(LaunchItemObj { issue, project }) => (issue, project),
+            let (issue, project, answer) = match item {
+                LaunchItem::Ref(issue) => (issue, None, None),
+                LaunchItem::WithProject(LaunchItemObj { issue, project, answer }) => (issue, project, answer),
             };
             let issue = issue.trim().to_string();
-            if issue.is_empty() {
-                return None;
-            }
-            let project = project.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
-            Some((issue, project))
+            (!issue.is_empty()).then(|| LaunchEntry { issue, project: nonblank(project), answer: nonblank(answer) })
         })
         .collect();
-    if issues.is_empty() {
+    if entries.is_empty() {
         return error(StatusCode::BAD_REQUEST, "no issues given");
     }
-    if issues.len() > MAX_LAUNCH {
+    if entries.len() > MAX_LAUNCH {
         return error(StatusCode::BAD_REQUEST, format!("at most {MAX_LAUNCH} issues at a time"));
     }
     let mut results = Vec::new();
-    for (issue, project) in issues {
-        let mut r = launch_line(&web, &issue, project).await;
-        r["issue"] = json!(issue);
+    let mut to_model = Vec::new();
+    for e in entries {
+        let r = match launch_line(&web, &e).await {
+            Some(mut r) => {
+                r["issue"] = json!(e.issue);
+                r
+            }
+            None => {
+                to_model.push((results.len(), e.issue, e.answer));
+                Value::Null
+            }
+        };
         results.push(r);
+    }
+    if !to_model.is_empty() {
+        let lines: Vec<(String, Option<String>)> = to_model.iter().map(|(_, l, a)| (l.clone(), a.clone())).collect();
+        match web.app.resolve_launch_lines(lines).await {
+            Ok(pending) => {
+                for ((i, _, _), r) in to_model.iter().zip(pending) {
+                    results[*i] = r;
+                }
+            }
+            Err(e) => {
+                let why = web.app.t3.redact(format!("the board model could not take this line: {e:#}"));
+                for (i, line, _) in &to_model {
+                    results[*i] = json!({"ok": false, "issue": line, "resolution": "unresolved", "error": why});
+                }
+            }
+        }
     }
     json_ok(StatusCode::OK, json!({"results": results}))
 }
 
-async fn launch_line(web: &Web, line: &str, project: Option<String>) -> Value {
+async fn launch_line(web: &Web, e: &LaunchEntry) -> Option<Value> {
     let wf = &web.app.wf;
-    let (issue, project, resolution) = if project.is_some() || parse_issue(line).is_some() {
-        (line.to_string(), project, "ref")
+    let line = e.issue.as_str();
+    let (issue, project, resolution) = if e.project.is_some() || (e.answer.is_none() && parse_issue(line).is_some()) {
+        (line.to_string(), e.project.clone(), "ref")
     } else {
-        match wf.resolve_launch_line(line).await {
+        match wf.resolve_launch_line(line, e.answer.as_deref()).await {
             Ok(LaunchLine::Resolved { issue, project }) => (issue, Some(project), "shorthand"),
+            Ok(LaunchLine::Clarify { question, options }) => return Some(launch_line::clarify(&question, &options)),
+            Ok(LaunchLine::Model) => return None,
             Ok(LaunchLine::Unresolved(reason)) => {
-                return json!({"ok": false, "resolution": "unresolved", "error": reason});
+                return Some(json!({"ok": false, "resolution": "unresolved", "error": reason}));
             }
             Err(e) => {
                 let error = web.app.t3.redact(format!("could not list T3 projects: {e:#}"));
-                return json!({"ok": false, "resolution": "unresolved", "error": error});
+                return Some(json!({"ok": false, "resolution": "unresolved", "error": error}));
             }
         }
     };
@@ -1075,7 +1112,14 @@ async fn launch_line(web: &Web, line: &str, project: Option<String>) -> Value {
     if resolution == "shorthand" {
         r["resolved"] = json!(issue);
     }
-    r
+    Some(r)
+}
+
+async fn launch_status(State(web): State<Web>, Path(id): Path<String>) -> Response {
+    match web.app.wf.launch_resolve_view(&id) {
+        Ok(v) => json_ok(StatusCode::OK, v),
+        Err(e) => failed(&web.app, e),
+    }
 }
 
 #[derive(Deserialize)]
@@ -1656,6 +1700,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/cards/{id}/answer", post(answer))
         .route("/api/cards/{id}/dismiss", post(dismiss))
         .route("/api/launch", post(launch))
+        .route("/api/launch/{id}", get(launch_status))
         .route("/api/ask", post(ask))
         .route("/api/models", get(get_models))
         .route("/api/usage-stats", get(get_usage_stats))

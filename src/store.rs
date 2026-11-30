@@ -84,7 +84,9 @@ CREATE TABLE IF NOT EXISTS flow_runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, dat
 const KEEP_MESSAGES: i64 = 5000;
 pub const KEEP_PICKS: i64 = 2000;
 const UNSETTLED: &str = "json_extract(data, '$.settledAt') IS NULL";
-const REGULAR_ASK: &str = "COALESCE(json_extract(data, '$.kind'), '') != 'triageDag'";
+const REGULAR_ASK: &str = "COALESCE(json_extract(data, '$.kind'), '') NOT IN ('triageDag', 'launchResolve')";
+const READ_ONLY_ASK: &str = "json_extract(data, '$.kind') IN ('triageDag', 'launchResolve')";
+const LAUNCH_ASK: &str = "json_extract(data, '$.kind') = 'launchResolve'";
 const TRIAGE_ASK: &str = "json_extract(data, '$.kind') = 'triageDag'";
 
 pub type WaitingRow = (WaitingItem, Option<Value>, Option<(String, Option<String>)>, i64);
@@ -1690,10 +1692,14 @@ impl Store {
         })
     }
 
-    pub fn triage_thread(&self, thread: &str) -> Result<bool> {
+    pub fn launch_resolves_unsettled(&self) -> Result<Vec<(i64, Value)>> {
+        self.asks_where(&format!("WHERE {LAUNCH_ASK} AND {UNSETTLED} ORDER BY seq"))
+    }
+
+    pub fn read_only_thread(&self, thread: &str) -> Result<bool> {
         self.with(|c| {
             c.query_row(
-                &format!("SELECT EXISTS (SELECT 1 FROM asks WHERE thread = ?1 AND {TRIAGE_ASK})"),
+                &format!("SELECT EXISTS (SELECT 1 FROM asks WHERE thread = ?1 AND {READ_ONLY_ASK})"),
                 params![thread],
                 |r| r.get(0),
             )

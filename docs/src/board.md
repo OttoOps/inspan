@@ -238,15 +238,38 @@ and against the keys under [`trackers.jira`](config.md#trackers). When
 exactly one project matches, Launch turns the line into that project's issue
 reference (`acme/widgets#380`, `gitlab.acme.example/team/api#380`, or
 `PROJ-380` for a Jira key) and launches it the same way as a typed
-reference, with no model involved. A line that matches no project, or several,
-or a project with no git remote, is not launched.
+reference, with no model involved. A bare number (`issue 380`, `#380` or
+`380`) launches in the one T3 project that has a git remote. A project with
+no git remote is not launched.
+
+Launch asks when a line could mean more than one project. A shorthand name
+that matches several projects, or a bare number with several projects to
+choose from, launches nothing. Its row in Launch results asks which project
+you mean, with one button for each project that could fit. A button launches
+that project's issue without retyping it. You can also answer in your own
+words in the box under the question, such as `the twin repo`, or dismiss the
+question.
+
+Any other line goes to the board's model, the same model the
+[Ask box](#settings) uses (`board.askPool`, or `board.askInstanceId`,
+`askModel` and `askEffort`). A line whose project name matches no T3 project
+goes there too. Lines that resolve without it launch at once, and the rest go
+to the model together in one read-only scratch thread. The scratch thread
+gets the lines, your T3 projects with their repositories, and your
+[`trackers`](config.md#trackers) mappings, and runs no tools. While it works,
+the line's row reads `Resolving the login bug with the board model...`. When
+the model names the issue, the row turns into the usual `Launched ...` line,
+and the ticket launches the same way as a typed reference, with the same
+ticket cap, model and pool. A line the model cannot place exactly becomes a
+question, as above, or a short error.
 
 Launch results shows one line per entry: the entry as you typed it, then why
-it was not launched, such as `issue 380: not an issue reference or a project
-shorthand`. A ticket launched from shorthand reads `Launched widgets#380 from
-widgets issue 380`. When an entry could not be read, a single note under the
-results lists the forms Launch takes. The screen reader announcement gives
-the same short reasons in one sentence.
+it was not launched, such as `p-scratch#2: T3 project "p-scratch" has no git
+remote to take issue numbers from`. A ticket launched from shorthand or by
+the model reads `Launched widgets#380 from widgets issue 380`. When an entry
+could not be read, a single note under the results lists the forms Launch
+takes. The screen reader announcement gives the same short reasons in one
+sentence.
 
   Before you launch, the board shows which model
   and source (`.t3-workflow.json`, `AGENTS.md`, `user config`, `board setting`,
@@ -2124,7 +2147,8 @@ with another key, or a value the checks refuse is a 400 that writes nothing.
 | `GET /api/msg/{handle}` | One stored message in full |
 | `POST /api/cards/{id}/answer` `{text}` | Reply to the card's ticket and resolve it; a flow launch card takes `launch` or `skip` instead ([The flow](#the-flow)) |
 | `POST /api/cards/{id}/dismiss` | Resolve without messaging |
-| `POST /api/launch` `{issues: [...]}` | `wf.launchTicket` for each (at most 20); each entry is an issue reference string or `{issue, project?}` with an explicit T3 project id or title. A string that is not an issue reference is read as [project shorthand](#what-the-page-shows) (`widgets issue 380`). Each result echoes the entry as `issue` and adds `resolution`: `ref` for a reference, `shorthand` with the reference it became under `resolved`, or `unresolved` with `ok: false` and a short `error` when nothing was launched. An entry refused at the [ticket cap](config.md#the-ticket-cap) comes back with `ok: false`, `atCap: true` and the error card |
+| `POST /api/launch` `{issues: [...]}` | `wf.launchTicket` for each (at most 20); each entry is an issue reference string or `{issue, project?, answer?}` with an explicit T3 project id or title, or `answer`, your reply to a question about that line. A string that is not an issue reference is read as [project shorthand](#what-the-page-shows) (`widgets issue 380`), and the rest go to the board's model. Each result echoes the entry as `issue` and adds `resolution`: `ref` for a reference, `shorthand` with the reference it became under `resolved`, `clarify` with `ok: false`, a `question` and `options` (`{project, title, issue}`, each launchable as `{issue, project}`), `model` with `pending: true`, `resolve` and `slot` while the model works, or `unresolved` with `ok: false` and a short `error` when nothing was launched. An entry refused at the [ticket cap](config.md#the-ticket-cap) comes back with `ok: false`, `atCap: true` and the error card |
+| `GET /api/launch/{id}` | The lines that `POST /api/launch` gave the board's model under `resolve` `id` (404 for no such id): `{id, done, results}`, one result per line in `slot` order. A line still waiting keeps `pending: true`. A launched line has `resolution: "model"` and `launches`, one launch result per issue the model named, each with `resolved`. A line the model could not place is `clarify` or carries an `error` |
 | `POST /api/ask` `{question}` | Ask a scratch thread about the board, or for work it launches with `wf.dispatch`, using `board.askPool` or `board.askInstanceId`/`askModel`/`askEffort`; returns the ask view with `instanceId`, `model`, `effort`, `modelSource` (and `pool`, `reason` for pools) |
 | `GET /api/usage-stats?window=` | The `wf.usageStats({ window })` view of [launch routing](#launch-routing), computed fresh, which the [routing panel](#the-routing-panel) reads. `window` is optional: `all`, or a count of `m`, `h` or `d` such as `24h` (the default), and may be percent-encoded. Any other query parameter, a repeated `window`, or a bad duration is a 400 |
 | `GET /api/models` | Current ticket, worker and ask model resolution (`ticket`, `worker`, `ask`; an unset `models.worker` shows the workflow default, or `worker.mode: "default"` when workers fall back to the provider default), enabled providers/models/efforts from `orchestrator_capabilities` (`providers`), configured pools (`pools`), active T3 projects with parsed origin remotes (`projects`), `trackers` mappings (`trackers`), and per-project repo overrides of `models.ticket` (`repoOverrides`) and `models.worker` (`workerRepoOverrides`) |

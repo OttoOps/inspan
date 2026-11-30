@@ -956,6 +956,14 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 #launch-out .bad { color: var(--fail); }
 #launch-out .good { color: var(--done); }
 #launch-out .note { font-size: 12px; line-height: 16px; color: var(--fg-2); }
+#launch-out .wait { color: var(--fg-2); }
+#launch-out .clarify { display: grid; gap: 6px; color: var(--fg); }
+#launch-out .clarify .lq { font-weight: 600; overflow-wrap: anywhere; }
+#launch-out .clarify .lopts { display: flex; flex-wrap: wrap; gap: 6px; }
+#launch-out .clarify .btn { height: 28px; }
+#launch-out .clarify form { display: flex; gap: 6px; min-width: 0; }
+#launch-out .clarify input { flex: 1; min-width: 0; height: 28px; }
+#launch-out .clarify .err { color: var(--fail); font-size: 12px; line-height: 16px; }
 #asks { display: grid; gap: 4px; }
 .ask { display: grid; gap: 0; padding: 4px 0; border-top: 1px solid var(--border); }
 .ask:first-child { border-top: 0; }
@@ -14412,6 +14420,113 @@ function launchFailure(x) {
   return x.issue + ": " + String(x.error || "failed").replace(/\.$/, "");
 }
 
+const LAUNCH_POLL_MS = 2000;
+const LAUNCH_POLL_TRIES = 300;
+let launchGen = 0;
+
+function launchDone(x) {
+  return Array.isArray(x.launches) && x.launches.length ? x.launches : [x];
+}
+
+function launchedRow(x) {
+  if (!x.ok) return h("li", { class: "bad" }, h("span", {}, launchFailure(x) + (x.card ? " (card " + x.card + ")" : "")));
+  const via = [x.instanceId, x.model, x.effort].filter(Boolean).join(" · ");
+  const tail = via ? " (" + via + (x.modelSource ? ", " + sourceLabel(x.modelSource) : "") + ")" : "";
+  const from = x.resolved ? " from " + x.issue : "";
+  return h("li", { class: "good" }, h("span", {}, "Launched " + x.label + from + tail), threadLink(x.link, "thread", "Open thread for " + x.label));
+}
+
+function launchRows(x) {
+  if (x.pending) {
+    return [h("li", { class: "wait", "data-resolve": x.resolve, "data-slot": String(x.slot), "data-line": x.issue },
+      h("span", {}, "Resolving " + x.issue + " with the board model..."))];
+  }
+  if (x.resolution === "clarify") return [clarifyRow(x)];
+  return launchDone(x).map((y) => launchedRow({ ...y, issue: x.issue, error: y.error || x.error }));
+}
+
+function swapLaunchRow(li, x) {
+  const parent = li.parentNode;
+  if (!parent) return;
+  const rows = launchRows(x);
+  for (const r of rows) parent.insertBefore(r, li);
+  li.remove();
+  if (x.pending) pollLaunch(x.resolve, launchGen);
+  announceLaunch(x);
+  paintOut();
+}
+
+function announceLaunch(x) {
+  if (x.pending) return;
+  if (x.resolution === "clarify") { announce(x.issue + ": " + x.question); return; }
+  const all = launchDone(x).map((y) => ({ ...y, issue: x.issue, error: y.error || x.error }));
+  const ok = all.filter((y) => y.ok);
+  const bad = all.filter((y) => !y.ok);
+  if (ok.length) announce("Launched " + ok.map((y) => y.label).join(", ") + ".");
+  if (bad.length) announce("Not launched: " + bad.map(launchFailure).join("; ") + ".", true);
+}
+
+function clarifyRow(x) {
+  const err = h("p", { class: "err", hidden: true });
+  const input = h("input", { type: "text", autocomplete: "off", "data-part": "answer", placeholder: "Or answer in your own words",
+    "aria-label": "Answer for " + x.issue });
+  const li = h("li", { class: "clarify", "data-line": x.issue });
+  const answer = async (item) => {
+    const controls = li.querySelectorAll("button, input");
+    for (const c of controls) c.disabled = true;
+    err.hidden = true;
+    try {
+      const r = await post("/api/launch", { issues: [item] });
+      const y = { ...r.results[0], issue: x.issue };
+      if (item.project && !y.resolved) y.resolved = item.issue;
+      swapLaunchRow(li, y);
+    } catch (e) {
+      for (const c of controls) c.disabled = false;
+      setText(err, e.message);
+      err.hidden = false;
+      announce("Launch failed: " + e.message, true);
+    }
+  };
+  const picks = (x.options || []).map((o) => h("button", { class: "btn", type: "button", "data-part": "pick",
+    "aria-label": "Launch " + o.issue + " in " + (o.title || o.project), onclick: () => answer({ issue: o.issue, project: o.project }) }, o.title || o.project));
+  const form = h("form", { onsubmit: (e) => {
+      e.preventDefault();
+      const v = input.value.trim();
+      if (v) answer({ issue: x.issue, answer: v });
+    } },
+    input,
+    h("button", { class: "btn", type: "submit", "data-part": "send" }, "Send"),
+    h("button", { class: "btn quiet", type: "button", "data-part": "dismiss", onclick: () => {
+      li.remove();
+      announce("Dismissed " + x.issue + ".");
+      paintOut();
+    } }, "Dismiss"));
+  li.append(h("span", { class: "lq" }, x.issue + ": " + x.question), picks.length ? h("div", { class: "lopts" }, ...picks) : null, form, err);
+  return li;
+}
+
+function pollLaunch(id, gen) {
+  let tries = 0;
+  const tick = async () => {
+    if (gen !== launchGen) return;
+    const waiting = () => $("launch-out").querySelectorAll('li[data-resolve="' + id + '"]');
+    if (!waiting().length) return;
+    if (++tries > LAUNCH_POLL_TRIES) {
+      for (const li of waiting()) swapLaunchRow(li, { ok: false, issue: li.dataset.line, error: "the board model has not answered yet" });
+      return;
+    }
+    let r = null;
+    try { r = await send("GET", "/api/launch/" + encodeURIComponent(id)); } catch (_) { r = null; }
+    if (gen !== launchGen) return;
+    for (const li of waiting()) {
+      const y = r && r.results && r.results[Number(li.dataset.slot)];
+      if (y && !y.pending) swapLaunchRow(li, y);
+    }
+    if (waiting().length) setTimeout(tick, LAUNCH_POLL_MS);
+  };
+  setTimeout(tick, LAUNCH_POLL_MS);
+}
+
 async function onLaunch(e) {
   e.preventDefault();
   const ta = $("issues");
@@ -14460,17 +14575,23 @@ async function onLaunch(e) {
   $("dock").classList.add("show-out");
   try {
     const r = await post("/api/launch", { issues: payload });
+    const gen = ++launchGen;
     const unresolved = r.results.some((x) => !x.ok && x.resolution === "unresolved");
-    out.replaceChildren(h("li", { class: "oh" }, "Launch results"), ...r.results.map((x) => {
-      if (!x.ok) return h("li", { class: "bad" }, h("span", {}, launchFailure(x) + (x.card ? " (card " + x.card + ")" : "")));
-      const via = [x.instanceId, x.model, x.effort].filter(Boolean).join(" · ");
-      const tail = via ? " (" + via + (x.modelSource ? ", " + sourceLabel(x.modelSource) : "") + ")" : "";
-      const from = x.resolved ? " from " + x.issue : "";
-      return h("li", { class: "good" }, h("span", {}, "Launched " + x.label + from + tail), threadLink(x.link, "thread", "Open thread for " + x.label));
-    }), ...(unresolved ? [h("li", { class: "note" }, LAUNCH_FORMS)] : []));
-    const ok = r.results.filter((x) => x.ok);
-    const bad = r.results.filter((x) => !x.ok);
-    if (ok.length) announce("Launched " + ok.map((x) => x.label).join(", ") + ".");
+    out.replaceChildren(h("li", { class: "oh" }, "Launch results"), ...r.results.flatMap(launchRows),
+      ...(unresolved ? [h("li", { class: "note" }, LAUNCH_FORMS)] : []));
+    for (const id of new Set(r.results.filter((x) => x.pending).map((x) => x.resolve))) pollLaunch(id, gen);
+    const settled = r.results.filter((x) => !x.pending && x.resolution !== "clarify")
+      .flatMap((x) => launchDone(x).map((y) => ({ ...y, issue: x.issue, error: y.error || x.error })));
+    const ok = settled.filter((x) => x.ok);
+    const bad = settled.filter((x) => !x.ok);
+    const asked = r.results.filter((x) => x.resolution === "clarify");
+    const resolving = r.results.filter((x) => x.pending);
+    const said = [
+      ok.length ? "Launched " + ok.map((x) => x.label).join(", ") + "." : "",
+      resolving.length ? "Resolving " + resolving.map((x) => x.issue).join(", ") + " with the board model." : "",
+      ...asked.map((x) => x.issue + ": " + x.question),
+    ].filter(Boolean).join(" ");
+    if (said) announce(said);
     if (bad.length) announce("Not launched: " + bad.map(launchFailure).join("; ") + ".", true);
     if (!bad.length && ta.value === draft) {
       ta.value = "";
@@ -14484,6 +14605,7 @@ async function onLaunch(e) {
     paintLaunchProjects();
     paintLaunchModelLine();
   } catch (err) {
+    launchGen++;
     out.replaceChildren(h("li", { class: "oh" }, "Launch results"), h("li", { class: "bad" }, err.message));
     announce("Launch failed: " + err.message, true);
   } finally {
