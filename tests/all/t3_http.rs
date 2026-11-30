@@ -394,3 +394,118 @@ async fn recovers_when_t3_never_answers_initialized() {
         recovers_from_a_stalled("notifications/initialized", Some(std::time::Duration::from_secs(6))).await;
     }
 }
+
+#[tokio::test]
+async fn voice_session_is_lazy_stored_refreshed_rotated_and_redacted() {
+    use t3_codemode::clock::FakeClock;
+
+    if std::env::var_os("T3CM_T3_HTTP_CHILD").is_none() {
+        let home = tempfile::tempdir().unwrap();
+        let store = Store::open(&home.path().join("state")).unwrap();
+        let mcp_label = t3_codemode::t3_http::instance_label(store.path());
+        let voice_label = t3_codemode::t3_http::voice_label(store.path());
+        drop(store);
+        let list = json!([
+            {"sessionId": "voice-stale", "client": {"label": voice_label}, "issuedAt": "2026-11-01T00:00:00.000Z"},
+            {"sessionId": "mcp-mine", "client": {"label": mcp_label}, "issuedAt": "2026-11-02T00:00:00.000Z"},
+            {"sessionId": "voice-sibling", "client": {"label": "t3-codemode-voice@deadbeef"}, "issuedAt": "2026-11-03T00:00:00.000Z"}
+        ]);
+        let out = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "t3_http::voice_session_is_lazy_stored_refreshed_rotated_and_redacted", "--nocapture"])
+            .env("T3CM_T3_HTTP_CHILD", "1")
+            .env("FAKE_T3_LOG", home.path().join("t3.log"))
+            .env("FAKE_T3_SESSIONS", list.to_string())
+            .env("T3CODE_HOME", home.path())
+            .env("T3CM_T3_BIN", env!("CARGO_BIN_EXE_t3cm-fake-mcp"))
+            .env_remove("T3CM_T3_ORIGIN")
+            .output()
+            .await
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && stdout.contains("1 passed"), "{stdout}{stderr}");
+        return;
+    }
+
+    let state: S = Arc::new(Mutex::new(Fake::default()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let router = fake_t3(state.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let origin = format!("http://127.0.0.1:{port}");
+    let home = std::path::PathBuf::from(std::env::var_os("T3CODE_HOME").unwrap());
+    let log = std::path::PathBuf::from(std::env::var_os("FAKE_T3_LOG").unwrap());
+    std::fs::create_dir_all(home.join("userdata")).unwrap();
+    std::fs::write(
+        home.join("userdata/server-runtime.json"),
+        json!({"origin": origin, "pid": 999999999u64}).to_string(),
+    )
+    .unwrap();
+    let store = Arc::new(Store::open(&home.join("state")).unwrap());
+    let voice_label = t3_codemode::t3_http::voice_label(store.path());
+    let clock = Arc::new(FakeClock::at("2026-12-01T00:00:00.000Z"));
+    let calls = || std::fs::read_to_string(&log).unwrap_or_default();
+    let issues = || calls().lines().filter(|l| l.starts_with("auth session issue")).count();
+
+    let t3 = HttpT3::new(store.clone(), clock.clone());
+    t3.call("echo", json!({})).await.unwrap();
+    assert_eq!(issues(), 0, "MCP use mints no voice session: {}", calls());
+    assert_eq!(store.voice_token_get().unwrap(), None);
+
+    let v = t3.voice_session().await.unwrap();
+    assert_eq!((v.origin.as_str(), v.token.as_str()), (origin.as_str(), "vtok-1"));
+    assert!(!format!("{v:?}").contains("vtok-1"));
+    assert!(
+        calls().contains(&format!(
+            "auth session issue --scope orchestration:operate --label {voice_label} --ttl 30d --json"
+        )),
+        "{}",
+        calls()
+    );
+    let stored = store.voice_token_get().unwrap().unwrap();
+    assert_eq!((stored.access_token.as_str(), stored.session_id.as_str()), ("vtok-1", "voice-1"));
+    assert!(stored.expires_at.starts_with("2026-12-31T00:00:00"), "{}", stored.expires_at);
+    let revoked = |id: &str| calls().lines().any(|l| l == format!("auth session revoke {id}"));
+    assert!(revoked("voice-stale"), "{}", calls());
+    assert!(!revoked("voice-1") && !revoked("mcp-mine") && !revoked("voice-sibling"), "{}", calls());
+
+    assert_eq!(t3.voice_session().await.unwrap().token, "vtok-1");
+    let again = HttpT3::new(store.clone(), clock.clone());
+    assert_eq!(again.voice_session().await.unwrap().token, "vtok-1");
+    assert_eq!(issues(), 1, "a fresh stored voice session is reused");
+
+    let app = t3_codemode::app::App::new(
+        t3_codemode::config::Config::default(),
+        store.clone(),
+        Arc::new(HttpT3::new(store.clone(), clock.clone())),
+        clock.clone(),
+    );
+    assert_eq!(app.redact("voice vtok-1 mcp tok-1".into()), "voice [redacted] mcp [redacted]");
+
+    let refreshed = t3.voice_session_rejected("vtok-1").await.unwrap();
+    assert_eq!(refreshed.token, "vtok-2");
+    assert!(revoked("voice-1"), "{}", calls());
+    assert_eq!(store.voice_token_get().unwrap().unwrap().access_token, "vtok-2");
+    assert_eq!(t3.voice_session_rejected("vtok-1").await.unwrap().token, "vtok-2");
+    assert_eq!(again.voice_session_rejected("vtok-1").await.unwrap().token, "vtok-2");
+    assert_eq!(issues(), 2, "a stale 401 reuses the session another caller refreshed");
+    assert_eq!(t3.redact("vtok-2".into()), "[redacted]");
+
+    clock.set("2026-12-29T00:00:00.000Z");
+    assert_eq!(t3.voice_session().await.unwrap().token, "vtok-3");
+    assert!(store.voice_token_get().unwrap().unwrap().expires_at.starts_with("2026-12-31"));
+    assert!(revoked("voice-2"), "{}", calls());
+    assert!(!revoked("voice-3") && !revoked("mcp-mine"), "{}", calls());
+
+    let fail = std::path::PathBuf::from(format!("{}.fail", log.display()));
+    std::fs::write(&fail, "").unwrap();
+    assert!(t3.voice_session_rejected("vtok-3").await.is_err());
+    assert_eq!(store.voice_token_get().unwrap(), None, "a rejected token is dropped even when the mint fails");
+    assert!(t3.voice_session().await.is_err(), "a rejected token is never handed out again");
+    std::fs::remove_file(&fail).unwrap();
+    assert_eq!(t3.voice_session().await.unwrap().token, format!("vtok-{}", issues()));
+
+    assert_eq!(store.token_get().unwrap().unwrap().access_token, "tok-1");
+    assert_eq!(state.lock().unwrap().issued, ["tok-1"], "the MCP token is never re-minted for voice");
+    t3.call("echo", json!({})).await.unwrap();
+}

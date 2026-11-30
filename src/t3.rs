@@ -43,6 +43,18 @@ pub struct T3Status {
     pub reconnects: u64,
 }
 
+#[derive(Clone, PartialEq)]
+pub struct VoiceSession {
+    pub origin: String,
+    pub token: String,
+}
+
+impl std::fmt::Debug for VoiceSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VoiceSession").field("origin", &self.origin).field("token", &"[redacted]").finish()
+    }
+}
+
 pub trait T3Client: Send + Sync {
     fn call<'a>(&'a self, tool: &'a str, args: Value) -> BoxFut<'a, Result<Value, T3Error>>;
 
@@ -54,6 +66,14 @@ pub trait T3Client: Send + Sync {
 
     fn redact(&self, text: String) -> String {
         text
+    }
+
+    fn voice_session(&self) -> BoxFut<'_, Result<VoiceSession, T3Error>> {
+        Box::pin(async { Err(T3Error::Unavailable("this T3 client has no voice session".into())) })
+    }
+
+    fn voice_session_rejected<'a>(&'a self, _token: &'a str) -> BoxFut<'a, Result<VoiceSession, T3Error>> {
+        self.voice_session()
     }
 }
 

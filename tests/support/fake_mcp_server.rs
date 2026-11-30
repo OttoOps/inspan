@@ -192,10 +192,46 @@ fn fake_t3_cli(log: &str) -> ! {
             println!("Pairing created");
             println!("{}", json!({"credential": "PAIR-CODE"}));
         }
-        ["auth", "session", "list"] => println!("{}", std::env::var("FAKE_T3_SESSIONS").unwrap_or_default()),
+        ["auth", "session", "list"] => {
+            let listed = std::env::var("FAKE_T3_SESSIONS").ok().and_then(|s| serde_json::from_str::<Value>(&s).ok());
+            let mut all = listed.and_then(|v| v.as_array().cloned()).unwrap_or_default();
+            all.extend(issued_sessions(log));
+            println!("{}", Value::Array(all));
+        }
+        ["auth", "session", "issue"] if std::path::Path::new(&format!("{log}.fail")).exists() => {
+            eprintln!("issue refused");
+            std::process::exit(1)
+        }
+        ["auth", "session", "issue"] => {
+            let n =
+                std::fs::read_to_string(log).unwrap().lines().filter(|l| l.starts_with("auth session issue")).count();
+            let expires = std::env::var("FAKE_T3_VOICE_EXPIRES").unwrap_or_else(|_| "2026-12-31T00:00:00.000Z".into());
+            println!("Issued");
+            println!(
+                "{}",
+                json!({"sessionId": format!("voice-{n}"), "token": format!("vtok-{n}"), "expiresAt": expires})
+            );
+        }
         _ => {}
     }
     std::process::exit(0)
+}
+
+fn issued_sessions(log: &str) -> Vec<Value> {
+    let text = std::fs::read_to_string(log).unwrap_or_default();
+    let revoked: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("auth session revoke ")).collect();
+    text.lines()
+        .filter(|l| l.starts_with("auth session issue"))
+        .enumerate()
+        .filter_map(|(i, l)| {
+            let id = format!("voice-{}", i + 1);
+            let words: Vec<&str> = l.split(' ').collect();
+            let label = words.iter().position(|w| *w == "--label").and_then(|p| words.get(p + 1))?;
+            (!revoked.contains(&id.as_str())).then(|| {
+                json!({"sessionId": id, "client": {"label": label}, "issuedAt": format!("2026-11-{:02}T00:00:00.000Z", 20 + i)})
+            })
+        })
+        .collect()
 }
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
