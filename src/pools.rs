@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::clock::{iso, local_clock, local_datetime, parse_ts, plus_minutes};
-use crate::config::Config;
+use crate::config::{Config, Instances};
 use crate::field::{self, invalid, within};
 use crate::store::{Limit, LimitStop, PickRecord};
 use crate::usage::{Usage, UsageSource};
@@ -72,14 +72,29 @@ pub struct PoolMember {
     pub instance_id: String,
     #[serde(default = "one")]
     pub weight: u32,
-    #[serde(default)]
-    pub reserve: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserve: Option<f64>,
     #[serde(default = "unit_cost")]
     pub cost: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reserve {
+    pub percent: f64,
+    pub inherited: bool,
+}
+
+impl PoolMember {
+    pub fn reserve_in(&self, instances: &Instances) -> Reserve {
+        match self.reserve {
+            Some(percent) => Reserve { percent, inherited: false },
+            None => Reserve { percent: instances.get(&self.instance_id).map_or(0.0, |i| i.reserve), inherited: true },
+        }
+    }
 }
 
 fn blank(v: &Option<String>) -> bool {
@@ -137,8 +152,10 @@ impl PoolConfig {
             if m.weight == 0 {
                 return fail("weight", format!("member {id}: weight must be at least 1"));
             }
-            if !(0.0..=100.0).contains(&m.reserve) {
-                return fail("reserve", format!("member {id}: reserve must be between 0 and 100, got {}", m.reserve));
+            if let Some(r) = m.reserve
+                && (!r.is_finite() || !(0.0..=100.0).contains(&r))
+            {
+                return fail("reserve", format!("member {id}: reserve must be between 0 and 100, got {r}"));
             }
             if !m.cost.is_finite() || m.cost < 0.0 {
                 return fail("cost", format!("member {id}: cost must be a finite number of 0 or more, got {}", m.cost));
@@ -232,15 +249,15 @@ fn can_run(pool: &PoolConfig, m: &PoolMember, p: &Value) -> bool {
     lists_model(p, model) && effort_options(model, pool.effort_of(m), p).is_some()
 }
 
-fn reserve_hint(m: &PoolMember) -> String {
-    if m.reserve > 0.0 {
+fn reserve_hint(m: &PoolMember, instances: &Instances) -> String {
+    if m.reserve_in(instances).percent > 0.0 {
         String::new()
     } else {
         format!(" Set a reserve on {} to keep room for the work only it can run.", m.instance_id)
     }
 }
 
-pub fn sole_warnings(pool: &PoolConfig, caps: &Value) -> Vec<String> {
+pub fn sole_warnings(pool: &PoolConfig, instances: &Instances, caps: &Value) -> Vec<String> {
     let mut groups: BTreeMap<&str, Vec<&PoolMember>> = BTreeMap::new();
     for m in &pool.members {
         let Some(p) = provider(caps, &m.instance_id).filter(|p| can_run(pool, m, p)) else { continue };
@@ -254,12 +271,12 @@ pub fn sole_warnings(pool: &PoolConfig, caps: &Value) -> Vec<String> {
                 "{id} is the only {key} member that can run its model, {model}, so the pool runs no {key} launch while {id} is out.{hint}",
                 id = m.instance_id,
                 model = pool.model_of(m),
-                hint = reserve_hint(m)
+                hint = reserve_hint(m, instances)
             )),
             [m] => Some(format!(
                 "only {id} can run {key}, so the pool launches nothing while {id} is out.{hint}",
                 id = m.instance_id,
-                hint = reserve_hint(m)
+                hint = reserve_hint(m, instances)
             )),
             _ => None,
         })
@@ -376,6 +393,7 @@ pub struct Inputs<'a> {
     pub name: &'a str,
     pub pool: &'a PoolConfig,
     pub caps: &'a Value,
+    pub instances: &'a Instances,
     pub running: &'a BTreeMap<String, u64>,
     pub limits: &'a BTreeMap<String, Limit>,
     pub usage: &'a BTreeMap<String, Usage>,
@@ -417,7 +435,8 @@ fn by_weight(
 }
 
 pub fn choose(inp: &Inputs) -> Result<Choice> {
-    let Inputs { name, pool, caps, running, limits, usage, credits, now } = *inp;
+    let Inputs { name, pool, caps, instances, running, limits, usage, credits, now } = *inp;
+    let reserve = |m: &PoolMember| m.reserve_in(instances).percent;
     check_members(name, pool, caps)?;
     let mut skipped = Vec::new();
     let mut open = Vec::new();
@@ -430,12 +449,13 @@ pub fn choose(inp: &Inputs) -> Result<Choice> {
             skipped.push(Skipped { instance_id: m.instance_id.clone(), reason: why });
             continue;
         }
+        let floor = reserve(m);
         match left {
-            _ if m.reserve <= 0.0 => open.push(i),
-            Some(u) if u.left > m.reserve => open.push(i),
+            _ if floor <= 0.0 => open.push(i),
+            Some(u) if u.left > floor => open.push(i),
             Some(u) => skipped.push(Skipped {
                 instance_id: m.instance_id.clone(),
-                reason: format!("held at its {}% reserve with {} left", m.reserve, pct(u.left)),
+                reason: format!("held at its {floor}% reserve with {} left", pct(u.left)),
             }),
             None => held.push(i),
         }
@@ -451,7 +471,7 @@ pub fn choose(inp: &Inputs) -> Result<Choice> {
             let m = &pool.members[i];
             skipped.push(Skipped {
                 instance_id: m.instance_id.clone(),
-                reason: format!("held at its {}% reserve until every other member is out", m.reserve),
+                reason: format!("held at its {}% reserve until every other member is out", reserve(m)),
             });
         }
     }
@@ -487,7 +507,7 @@ pub fn choose(inp: &Inputs) -> Result<Choice> {
     };
     let m = &pool.members[chosen];
     let base = if last_resort {
-        format!("last resort: {} holds a {}% reserve and every other member is out; {base}", m.instance_id, m.reserve)
+        format!("last resort: {} holds a {}% reserve and every other member is out; {base}", m.instance_id, reserve(m))
     } else {
         base
     };
@@ -702,10 +722,12 @@ impl Wf {
         let credits = self.store.pool_credits(name)?;
         let now = self.clock.now();
         let usage = current(usage, now);
+        let config = self.config();
         let c = choose(&Inputs {
             name,
             pool,
             caps: &caps,
+            instances: &config.instances,
             running: &running,
             limits: &limits,
             usage: &usage,
@@ -914,8 +936,9 @@ impl Wf {
             Ok(c) => check_members(name, pool, c).err().map(|e| format!("{e:#}")),
             Err(e) => Some(format!("T3 did not answer: {e:#}")),
         };
+        let config = self.config();
         let warnings = match (&caps, &error) {
-            (Ok(c), None) => sole_warnings(pool, c),
+            (Ok(c), None) => sole_warnings(pool, &config.instances, c),
             _ => Vec::new(),
         };
         let stats = self.store.pick_stats(name)?;
@@ -933,13 +956,15 @@ impl Wf {
                 };
                 let (picks, last) = stats.get(&m.instance_id).cloned().unwrap_or((0, None));
                 let driver = p.and_then(|p| p["driverKind"].as_str()).or(pool.driver.as_deref());
+                let reserve = m.reserve_in(&config.instances);
                 json!({
                     "instanceId": m.instance_id,
                     "driver": driver,
                     "model": pool.model_of(m),
                     "effort": pool.effort_of(m),
                     "weight": m.weight,
-                    "reserve": m.reserve,
+                    "reserve": reserve.percent,
+                    "reserveInherited": reserve.inherited,
                     "cost": m.cost,
                     "state": state.as_ref().map_or("unknown", State::name),
                     "reason": state.as_ref().and_then(|s| s.why(pool, m)),
@@ -974,6 +999,7 @@ impl Wf {
 #[cfg(test)]
 mod prop_tests {
     use super::*;
+    use crate::config::InstanceConfig;
     use arbitrary::Unstructured;
     use arbtest::arbtest;
 
@@ -1006,6 +1032,7 @@ mod prop_tests {
     struct Scenario {
         pool: PoolConfig,
         caps: Value,
+        instances: Instances,
         running: BTreeMap<String, u64>,
         limits: BTreeMap<String, Limit>,
         usage: BTreeMap<String, Usage>,
@@ -1018,6 +1045,7 @@ mod prop_tests {
                 name: "test-pool",
                 pool: &self.pool,
                 caps: &self.caps,
+                instances: &self.instances,
                 running: &self.running,
                 limits: &self.limits,
                 usage: &self.usage,
@@ -1065,6 +1093,7 @@ mod prop_tests {
         let mut limits = BTreeMap::new();
         let mut usage = BTreeMap::new();
         let mut credits = BTreeMap::new();
+        let mut instances = Instances::new();
 
         let seed_credits = u.arbitrary::<bool>()?;
         if seed_credits && u.arbitrary::<bool>()? {
@@ -1171,6 +1200,17 @@ mod prop_tests {
                 credits.insert(id.clone(), u.int_in_range(-200..=200)?);
             }
 
+            let reserve = match u.int_in_range(0..=2u8)? {
+                0 => Some(reserve),
+                1 => {
+                    instances.insert(id.clone(), InstanceConfig { reserve });
+                    None
+                }
+                _ => {
+                    instances.insert(id.clone(), InstanceConfig { reserve: *u.choose(RESERVES)? });
+                    Some(reserve)
+                }
+            };
             members.push(PoolMember { instance_id: id, weight, reserve, cost, model: m_model, effort: m_effort });
         }
 
@@ -1183,7 +1223,11 @@ mod prop_tests {
             move_on_limit: MoveOnLimit::Ask,
             members,
         };
-        Ok(Scenario { pool, caps: json!({ "providers": providers_vec }), running, limits, usage, credits })
+        Ok(Scenario { pool, caps: json!({ "providers": providers_vec }), instances, running, limits, usage, credits })
+    }
+
+    fn floor(sc: &Scenario, m: &PoolMember) -> f64 {
+        m.reserve.unwrap_or_else(|| sc.instances.get(&m.instance_id).map_or(0.0, |i| i.reserve))
     }
 
     fn classify_members(sc: &Scenario) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
@@ -1205,9 +1249,10 @@ mod prop_tests {
                 hard_skipped.push(i);
                 continue;
             }
+            let reserve = floor(sc, m);
             match u_obs {
-                _ if m.reserve <= 0.0 => open.push(i),
-                Some(u) if u.left > m.reserve => open.push(i),
+                _ if reserve <= 0.0 => open.push(i),
+                Some(u) if u.left > reserve => open.push(i),
                 Some(_) => hard_skipped.push(i),
                 None => held.push(i),
             }
@@ -1278,8 +1323,9 @@ mod prop_tests {
             assert!(active_limit(&sc.limits, &m.instance_id, now()).is_none());
             if let Some(obs) = sc.usage.get(&m.instance_id) {
                 assert!(obs.left > 0.0, "chose exhausted member: {obs:?}");
-                if m.reserve > 0.0 {
-                    assert!(obs.left > m.reserve, "chose member below reserve: {obs:?} <= {}", m.reserve);
+                let reserve = floor(&sc, m);
+                if reserve > 0.0 {
+                    assert!(obs.left > reserve, "chose member below reserve: {obs:?} <= {reserve}");
                 }
             }
             let p = provider(&sc.caps, &m.instance_id).unwrap();
@@ -1597,17 +1643,18 @@ mod prop_tests {
 
             for (i, m) in sc.pool.members.iter_mut().enumerate() {
                 if i < held_count {
-                    m.reserve = *u.choose(&[10.0, 25.0, 50.0, 100.0])?;
+                    m.reserve = Some(*u.choose(&[10.0, 25.0, 50.0, 100.0])?);
                     held_ids.insert(m.instance_id.clone());
                 } else if u.arbitrary::<bool>()? {
                     // Usage at or below reserve floor: must never be picked, even as last resort.
-                    m.reserve = *u.choose(&[20.0, 40.0, 60.0])?;
-                    let left = *u.choose(&[m.reserve, (m.reserve - 5.0).max(1.0)])?;
+                    let reserve = *u.choose(&[20.0, 40.0, 60.0])?;
+                    m.reserve = Some(reserve);
+                    let left = *u.choose(&[reserve, (reserve - 5.0).max(1.0)])?;
                     sc.usage.insert(m.instance_id.clone(), Usage { left, resets_at: None });
                     floor_ids.insert(m.instance_id.clone());
                 } else {
                     // Open member that we saturate via limit/exhaustion/disabled.
-                    m.reserve = 0.0;
+                    m.reserve = Some(0.0);
                     open_candidate.get_or_insert(i);
                     match u.int_in_range(0..=2u8)? {
                         0 => {
@@ -1678,7 +1725,7 @@ mod prop_tests {
                         ex.usage.insert(m.instance_id.clone(), Usage { left: 0.0, resets_at });
                     }
                     2 => {
-                        m.reserve = 30.0;
+                        m.reserve = Some(30.0);
                         ex.usage.insert(m.instance_id.clone(), Usage { left: 20.0, resets_at: None });
                     }
                     3 => {

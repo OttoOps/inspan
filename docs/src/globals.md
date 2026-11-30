@@ -178,7 +178,9 @@ parent and a child, and the service keeps every link and message in its store.
   thread.
 - `wf.pools()` lists each pool, with `mixed` and the pool's `driver`, `model`
   and `effort` (`null` in a mixed pool), and its members with their `driver`,
-  `model`, `effort`, `weight`, `reserve`, `cost`, `state` (`ready`, `limited`,
+  `model`, `effort`, `weight`, `reserve` (the member's own, else its
+  [instance's default](config.md#instance-reserves)), `reserveInherited`
+  (`true` when the member sets none), `cost`, `state` (`ready`, `limited`,
   `disabled`, `constrained`, `missing-model`, `missing-effort`, or `unknown`
   when T3 did not answer), `reason`, `limitedUntil`, `limitedUntilLocal`,
   `limitReason`, `usageLeft`, `usageResetsAt`, `usageResetsAtLocal`,
