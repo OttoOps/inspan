@@ -31,9 +31,9 @@ for the split trust boundary and reverse-proxy trust assumptions.
 A config write can loosen `deny` immediately. It can also add a stdio upstream,
 which is a command the service runs after a restart, or change who may reach
 the remote board after a restart. The board's
-[settings routes](board.md#settings-api), `/api/settings` and
-`/api/settings/pools`, therefore answer only two kinds of request, for reads
-and writes alike:
+[settings routes](board.md#settings-api), `/api/settings`,
+`/api/settings/pools` and `/api/settings/workflow`, therefore answer only two
+kinds of request, for reads and writes alike:
 
 - a direct loopback request;
 - a remote request in `board.remote.mode: "tailscale"` that passed the
@@ -42,7 +42,9 @@ and writes alike:
   is empty, is the host's own Tailscale login.
 
 Every other remote request gets 403, including a pairing-mode session and an
-allowed Tailscale user who is not a settings user. A page served to a remote
+allowed Tailscale user who is not a settings user. The workflow routes sit
+behind the same limit because a workflow slot names the skills that every
+worker runs. A page served to a remote
 request shows Settings only after its own `GET /api/settings` answers 200. The
 routes enforce the limit. A save also needs the CSRF token, and the service
 logs each remote save at info level with the login and the dotted paths of

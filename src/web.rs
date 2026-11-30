@@ -17,6 +17,7 @@ use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 use crate::app::App;
 use crate::board::{CardRef, LaunchArgs, ModelSettingBody, T3Unreachable};
+use crate::board_workflow::WorkflowSlotBody;
 use crate::clock::iso;
 use crate::config::{BoardRemoteConfig, RemoteMode, RemoteOrigin};
 use crate::config_edit::{Rejected, Stale};
@@ -1577,6 +1578,31 @@ async fn put_settings(State(web): State<Web>, remote: Option<Extension<SettingsL
     }
 }
 
+async fn get_workflow(State(web): State<Web>) -> Response {
+    match web.app.wf.workflow_view().await {
+        Ok(v) => json_ok(StatusCode::OK, v),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, web.app.redact(format!("{e:#}"))),
+    }
+}
+
+async fn put_workflow_slot(State(web): State<Web>, Path(slot): Path<String>, raw: Bytes) -> Response {
+    let b: WorkflowSlotBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    match web.app.wf.set_workflow_slot(&slot, b.value).await {
+        Ok(v) => json_ok(StatusCode::OK, v),
+        Err(e) => failed(&web.app, e),
+    }
+}
+
+async fn delete_workflow_slot(State(web): State<Web>, Path(slot): Path<String>) -> Response {
+    match web.app.wf.clear_workflow_slot(&slot).await {
+        Ok(v) => json_ok(StatusCode::OK, v),
+        Err(e) => failed(&web.app, e),
+    }
+}
+
 async fn get_settings_pools(State(web): State<Web>) -> Response {
     match web.app.wf.pools().await {
         Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(json!({"pools": v}))),
@@ -1590,6 +1616,8 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
     let settings = Router::new()
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/settings/pools", get(get_settings_pools))
+        .route("/api/settings/workflow", get(get_workflow))
+        .route("/api/settings/workflow/{slot}", put(put_workflow_slot).delete(delete_workflow_slot))
         .route_layer(axum::middleware::from_fn_with_state(web.clone(), settings_guard));
     let board = Router::new()
         .route("/", get(page))

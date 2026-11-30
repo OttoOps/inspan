@@ -468,7 +468,9 @@ to ticket, worker or ask model modes made from the board UI persist to their
 config files and take effect without a restart. The board's worker picker
 writes and clears the user-config layer of `models.worker`, the model a ticket
 launches its workers with; a repo's `.t3-workflow.json` or `AGENTS.md` still
-overrides it ([Settings](board.md#settings)). Skills pick from a pool with
+overrides it ([Settings](board.md#settings)). The Workflow section of the
+board's Settings does the same for `review`, `passes`, `credentials` and
+`delivery`. Skills pick from a pool with
 [`wf.pick`](globals.md#wf).
 The workflow skills do that for each launch when their `model worker` or
 `model ticket` slot names a pool, as `"worker": {"pool": "opus"}`; see

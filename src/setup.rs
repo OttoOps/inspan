@@ -446,7 +446,7 @@ pub fn detect_json(i: &DetectInputs) -> Result<Value> {
     }))
 }
 
-fn skill_refs(cfg: &Map<String, Value>) -> Vec<(String, String)> {
+pub(crate) fn skill_refs(cfg: &Map<String, Value>) -> Vec<(String, String)> {
     let mut refs = Vec::new();
     if let Some(r) = cfg.get("review").and_then(Value::as_str) {
         refs.push(("review".into(), r.to_string()));
