@@ -32,6 +32,7 @@ pub mod gitlab_host;
 pub mod issues;
 pub mod js;
 mod json_patch;
+pub mod launch_line;
 pub mod mcp;
 pub mod merge;
 mod merge_answer;

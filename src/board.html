@@ -944,6 +944,7 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 #launch-out li { font-size: 13px; line-height: 18px; display: flex; gap: 8px; min-width: 0; }
 #launch-out .bad { color: var(--fail); }
 #launch-out .good { color: var(--done); }
+#launch-out .note { font-size: 12px; line-height: 16px; color: var(--fg-2); }
 #asks { display: grid; gap: 4px; }
 .ask { display: grid; gap: 0; padding: 4px 0; border-top: 1px solid var(--border); }
 .ask:first-child { border-top: 0; }
@@ -1812,7 +1813,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
         <div class="ph"><h2 id="h-launch">Launch tickets</h2></div>
         <label class="sr" for="issues">Issues to launch, one per line</label>
         <div class="row">
-          <textarea id="issues" placeholder="owner/repo#41, PROJ-123, or an issue URL" aria-describedby="launch-hint"></textarea>
+          <textarea id="issues" placeholder="One per line: owner/repo#41, PROJ-123, an issue URL, or project issue 41" aria-describedby="launch-hint"></textarea>
           <button class="btn go" type="submit" id="launch-btn">Launch</button>
           <span class="meta hint" id="launch-hint">Ctrl+Enter launches.</span>
         </div>
@@ -11086,8 +11087,22 @@ function launchRef(ref) {
   $("launch-btn").focus();
 }
 
+const LAUNCH_FORMS = "Launch takes owner/repo#41, a GitHub or GitLab issue URL, PROJ-123 or a Jira URL, or a T3 project name with an issue number, such as widgets issue 41 or widgets#41.";
+
+function launchEntries(text) {
+  const out = [];
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    const line = raw.trim().replace(/\s+/g, " ");
+    if (!line) continue;
+    const tokens = line.split(/[\s,]+/).filter(Boolean);
+    if (tokens.length > 1 && tokens.every((t) => parseIssueRef(t))) out.push(...tokens);
+    else out.push(line.replace(/,+$/, ""));
+  }
+  return out;
+}
+
 function typedLaunchRefs() {
-  return ($("issues").value || "").split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+  return launchEntries($("issues").value);
 }
 
 function unresolvedLaunchRefs(d) {
@@ -13903,13 +13918,17 @@ function buildSettingsDialog() {
   }, CONF_POOL_POLL_MS);
 }
 
+function launchFailure(x) {
+  return x.issue + ": " + String(x.error || "failed").replace(/\.$/, "");
+}
+
 async function onLaunch(e) {
   e.preventDefault();
   const ta = $("issues");
   const out = $("launch-out");
   const btn = $("launch-btn");
   const draft = ta.value;
-  const issues = draft.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+  const issues = launchEntries(draft);
   if (!issues.length || btn.disabled) return;
   const hasNonGithub = issues.some((ref) => {
     const p = parseIssueRef(ref);
@@ -13951,16 +13970,18 @@ async function onLaunch(e) {
   $("dock").classList.add("show-out");
   try {
     const r = await post("/api/launch", { issues: payload });
+    const unresolved = r.results.some((x) => !x.ok && x.resolution === "unresolved");
     out.replaceChildren(h("li", { class: "oh" }, "Launch results"), ...r.results.map((x) => {
-      if (!x.ok) return h("li", { class: "bad" }, h("span", {}, x.issue + ": " + x.error + (x.card ? " (card " + x.card + ")" : "")));
+      if (!x.ok) return h("li", { class: "bad" }, h("span", {}, launchFailure(x) + (x.card ? " (card " + x.card + ")" : "")));
       const via = [x.instanceId, x.model, x.effort].filter(Boolean).join(" · ");
       const tail = via ? " (" + via + (x.modelSource ? ", " + sourceLabel(x.modelSource) : "") + ")" : "";
-      return h("li", { class: "good" }, h("span", {}, "Launched " + x.label + tail), threadLink(x.link, "thread", "Open thread for " + x.label));
-    }));
+      const from = x.resolved ? " from " + x.issue : "";
+      return h("li", { class: "good" }, h("span", {}, "Launched " + x.label + from + tail), threadLink(x.link, "thread", "Open thread for " + x.label));
+    }), ...(unresolved ? [h("li", { class: "note" }, LAUNCH_FORMS)] : []));
     const ok = r.results.filter((x) => x.ok);
     const bad = r.results.filter((x) => !x.ok);
     if (ok.length) announce("Launched " + ok.map((x) => x.label).join(", ") + ".");
-    if (bad.length) announce(bad.map((x) => x.issue + ": " + x.error).join(". "), true);
+    if (bad.length) announce("Not launched: " + bad.map(launchFailure).join("; ") + ".", true);
     if (!bad.length && ta.value === draft) {
       ta.value = "";
       launchProjectPicks.clear();

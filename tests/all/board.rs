@@ -12653,3 +12653,221 @@ async fn state_reports_capacity_and_each_links_stall_fields() {
     }
     assert!(t1.get("gateSince").is_none() && t1.get("busySince").is_none(), "{t1}");
 }
+
+#[test]
+fn launch_shorthand_takes_a_project_name_and_an_issue_number() {
+    use t3_codemode::launch_line::shorthand;
+    let named = |name: &str, n: u64| Some((name.to_string(), n));
+    assert_eq!(shorthand("widgets#380"), named("widgets", 380));
+    assert_eq!(shorthand("widgets issue 380"), named("widgets", 380));
+    assert_eq!(shorthand("Widgets Issue #380"), named("Widgets", 380));
+    assert_eq!(shorthand("widgets #380"), named("widgets", 380));
+    assert_eq!(shorthand("acme/widgets issue 7"), named("acme/widgets", 7));
+    assert_eq!(shorthand("Gadget  Shop issue 5"), named("Gadget Shop", 5));
+    assert_eq!(shorthand("Gadget Shop#5"), named("Gadget Shop", 5));
+    assert_eq!(shorthand("Support Issue#380"), named("Support Issue", 380));
+    assert_eq!(shorthand("Support issue #380"), named("Support", 380));
+    for bad in [
+        "widgets",
+        "issue 380",
+        "issue #380",
+        "widgets 380",
+        "widgets#0",
+        "widgets#07",
+        "#5",
+        "a b c d",
+        "widgets issue x",
+        "https://example.com/x#5",
+    ] {
+        assert_eq!(shorthand(bad), None, "{bad}");
+    }
+}
+
+async fn shorthand_board(trackers: Value) -> Srv {
+    let h = H::build(Vec::new(), Config::from_value(json!({ "trackers": trackers })).unwrap());
+    let s = start(h).await;
+    let mut gadgets = project("p-gadgets", "/src/gadgets");
+    gadgets["title"] = json!("Gadget Shop");
+    s.h.fake.set_projects(vec![
+        project("p-widgets", "/src/widgets"),
+        gadgets,
+        project("p-api", "/src/api"),
+        project("p-scratch", "/src/scratch"),
+        project("p-fork", "/src/fork"),
+        project("p-lab", "/src/lab"),
+    ]);
+    s.h.remotes.set("/src/lab", "http://token@gitlab.lab.example:8080/team/lab.git");
+    s.h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    s.h.remotes.set("/src/gadgets", "git@github.com:acme/gadgets.git");
+    s.h.remotes.set("/src/api", "git@gitlab.acme.example:team/api.git");
+    s.h.remotes.set("/src/fork", "git@github.com:other/gizmo.git");
+    s
+}
+
+#[tokio::test]
+async fn launch_resolves_project_shorthand_through_launch_ticket() {
+    let s = shorthand_board(json!({ "jira": { "MAPPED": "p-api" } })).await;
+    let issues = ["p-widgets issue 380", "Gadget Shop #5", "gadgets#6", "api#9", "mapped#4", "lab#2", "acme/widgets#1"];
+    let r = s.post("/api/launch", json!({ "issues": issues }), Some(&s.csrf()), None).await;
+    assert_eq!(r.status(), 200);
+    let body: Value = r.json().await.unwrap();
+    let got: Vec<(Value, Value, Value, Value)> = body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| (x["ok"].clone(), x["issue"].clone(), x["resolution"].clone(), x["resolved"].clone()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (json!(true), json!("p-widgets issue 380"), json!("shorthand"), json!("acme/widgets#380")),
+            (json!(true), json!("Gadget Shop #5"), json!("shorthand"), json!("acme/gadgets#5")),
+            (json!(true), json!("gadgets#6"), json!("shorthand"), json!("acme/gadgets#6")),
+            (json!(true), json!("api#9"), json!("shorthand"), json!("gitlab.acme.example/team/api#9")),
+            (json!(true), json!("mapped#4"), json!("shorthand"), json!("MAPPED-4")),
+            (
+                json!(true),
+                json!("lab#2"),
+                json!("shorthand"),
+                json!("http://gitlab.lab.example:8080/team/lab/-/issues/2")
+            ),
+            (json!(true), json!("acme/widgets#1"), json!("ref"), Value::Null),
+        ],
+        "{body}"
+    );
+    let launched = s.h.fake.launched();
+    let placed: Vec<(Value, Value)> = launched.iter().map(|l| (l["title"].clone(), l["projectId"].clone())).collect();
+    assert_eq!(
+        placed,
+        [
+            (json!("widgets#380: https://github.com/acme/widgets/issues/380"), json!("p-widgets")),
+            (json!("gadgets#5: https://github.com/acme/gadgets/issues/5"), json!("p-gadgets")),
+            (json!("gadgets#6: https://github.com/acme/gadgets/issues/6"), json!("p-gadgets")),
+            (json!("api#9: https://gitlab.acme.example/team/api/-/issues/9"), json!("p-api")),
+            (json!("MAPPED-4"), json!("p-api")),
+            (json!("lab#2: http://gitlab.lab.example:8080/team/lab/-/issues/2"), json!("p-lab")),
+            (json!("widgets#1: https://github.com/acme/widgets/issues/1"), json!("p-widgets")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn unresolved_launch_lines_get_one_short_error_each() {
+    let s = shorthand_board(json!({})).await;
+    s.h.fake.set_projects(vec![
+        project("p-widgets", "/src/widgets"),
+        project("p-scratch", "/src/scratch"),
+        project("p-twin", "/src/twin"),
+    ]);
+    s.h.remotes.set("/src/twin", "git@github.com:other/widgets.git");
+    let issues = ["t3-codemode issue 380", "issue 380", "widgets#4", "p-scratch#2", "not a ref at all"];
+    let r = s.post("/api/launch", json!({ "issues": issues }), Some(&s.csrf()), None).await;
+    assert_eq!(r.status(), 200);
+    let body: Value = r.json().await.unwrap();
+    let got: Vec<(Value, Value, Value)> = body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| (x["issue"].clone(), x["resolution"].clone(), x["error"].clone()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (json!("t3-codemode issue 380"), json!("unresolved"), json!("no T3 project named \"t3-codemode\"")),
+            (json!("issue 380"), json!("unresolved"), json!("not an issue reference or a project shorthand")),
+            (
+                json!("widgets#4"),
+                json!("unresolved"),
+                json!("\"widgets\" matches several T3 projects: p-twin, p-widgets")
+            ),
+            (
+                json!("p-scratch#2"),
+                json!("unresolved"),
+                json!("T3 project \"p-scratch\" has no git remote to take issue numbers from")
+            ),
+            (json!("not a ref at all"), json!("unresolved"), json!("not an issue reference or a project shorthand")),
+        ],
+        "{body}"
+    );
+    assert!(body["results"].as_array().unwrap().iter().all(|x| x["ok"] == false && x["card"].is_null()), "{body}");
+    assert!(s.h.fake.launched().is_empty());
+    assert!(cards(&s.h).is_empty());
+}
+
+#[tokio::test]
+async fn launch_splits_lines_and_shows_one_message_per_entry() {
+    let s = start(H::new()).await;
+    let html = s.http.get(format!("{}/", s.base)).send().await.unwrap().text().await.unwrap();
+    let st: Value = s.get("/api/state").await;
+    let r = run_page_async_with(
+        &html,
+        "",
+        &format!(
+            r##"async () => {{
+const base = {st};
+const tick = async () => {{ for (let i = 0; i < 8; i++) await Promise.resolve(); }};
+fetchReply = (url, opts) => {{
+  const m = (opts && opts.method) || "GET";
+  if (url === "/api/launch" && m === "POST") {{
+    const body = JSON.parse(opts.body);
+    return Promise.resolve({{
+      ok: true,
+      json: async () => ({{
+        results: body.issues.map((item, i) => {{
+          const issue = typeof item === "string" ? item : item.issue;
+          if (issue === "widgets issue 380") return {{ ok: true, issue, resolution: "shorthand", resolved: "acme/widgets#380", label: "widgets#380", link: "https://t3/launch:" + i }};
+          if (!/\s/.test(issue)) return {{ ok: true, issue, resolution: "ref", label: issue, link: "https://t3/launch:" + i }};
+          return {{ ok: false, issue, resolution: "unresolved", error: "not an issue reference or a project shorthand" }};
+        }})
+      }})
+    }});
+  }}
+  return Promise.resolve({{ ok: true, json: async () => ({{}}) }});
+}};
+emitState(base);
+const ta = document.getElementById("issues");
+ta.value = "acme/widgets#1 acme/widgets#2, https://github.com/acme/widgets/issues/3\nwidgets issue 380\n\n  some   words here  \nacme/widgets#4 not-a-ref";
+ta.dispatch("input");
+document.getElementById("launch").dispatch("submit");
+await tick();
+advance(100);
+const post = JSON.parse(fetches.filter((f) => f.url === "/api/launch")[0].body);
+const rows = [...document.getElementById("launch-out").children].map((li) => [li.getAttribute("class"), li.textContent]);
+const live = document.getElementById("alert").textContent;
+return {{ post, rows, live }};
+}}"##
+        ),
+    );
+    assert_eq!(
+        r["post"],
+        json!({"issues": [
+            "acme/widgets#1",
+            "acme/widgets#2",
+            "https://github.com/acme/widgets/issues/3",
+            "widgets issue 380",
+            "some words here",
+            "acme/widgets#4 not-a-ref",
+        ]}),
+        "{r}"
+    );
+    let rows = r["rows"].as_array().unwrap();
+    assert!(
+        rows.iter().any(|x| x[1].as_str().unwrap().starts_with("Launched widgets#380 from widgets issue 380")),
+        "{r}"
+    );
+    let bad: Vec<&str> = rows.iter().filter(|x| x[0] == "bad").map(|x| x[1].as_str().unwrap()).collect();
+    assert_eq!(
+        bad,
+        [
+            "some words here: not an issue reference or a project shorthand",
+            "acme/widgets#4 not-a-ref: not an issue reference or a project shorthand",
+        ],
+        "{r}"
+    );
+    let notes: Vec<&Value> = rows.iter().filter(|x| x[0] == "note").collect();
+    assert_eq!(notes.len(), 1, "{r}");
+    assert!(notes[0][1].as_str().unwrap().contains("widgets issue 41"), "{r}");
+    let live = r["live"].as_str().unwrap();
+    assert!(live.contains("Not launched: some words here: not an issue reference or a project shorthand; acme/widgets#4 not-a-ref: not an issue reference or a project shorthand."), "{r}");
+    assert!(!live.contains("is not a supported issue reference"), "{r}");
+}
