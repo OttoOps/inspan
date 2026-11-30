@@ -4341,65 +4341,97 @@ impl Wf {
         }
         {
             let _g = self.config_lock.lock().await;
-            let folders = self.base_folders()?;
-            let path = crate::steps::real(&folders.config);
-            let mut merged = slots::load_user_config(&path).map_err(|e| anyhow!("{e}"))?;
-            if let Some(v) = merged.get("version")
-                && v.as_u64() != Some(slots::CONFIG_VERSION)
-            {
-                bail!(
-                    "{} is config version {}; expected version {}",
-                    path.display(),
-                    slots::py_repr(v),
-                    slots::CONFIG_VERSION
-                );
-            }
-            match (role, value) {
-                (Some(r), value) => {
-                    let models = match merged.get_mut("models") {
-                        None => None,
-                        Some(Value::Object(o)) => Some(o),
-                        Some(_) => bail!("{}: models must be a JSON object", path.display()),
-                    };
-                    match (models, value) {
-                        (Some(m), Some(v)) => {
-                            m.insert(r.into(), v);
-                        }
-                        (None, Some(v)) => {
-                            merged.insert("models".into(), json!({ r: v }));
-                        }
-                        (Some(m), None) => {
-                            m.shift_remove(r);
-                            if m.is_empty() {
-                                merged.shift_remove("models");
+            self.edit_workflow_config_locked(|path, merged| {
+                match (role, value) {
+                    (Some(r), value) => {
+                        let models = match merged.get_mut("models") {
+                            None => None,
+                            Some(Value::Object(o)) => Some(o),
+                            Some(_) => bail!("{}: models must be a JSON object", path.display()),
+                        };
+                        match (models, value) {
+                            (Some(m), Some(v)) => {
+                                m.insert(r.into(), v);
                             }
+                            (None, Some(v)) => {
+                                merged.insert("models".into(), json!({ r: v }));
+                            }
+                            (Some(m), None) => {
+                                m.shift_remove(r);
+                                if m.is_empty() {
+                                    merged.shift_remove("models");
+                                }
+                            }
+                            (None, None) => {}
                         }
-                        (None, None) => {}
+                    }
+                    (None, Some(v)) => {
+                        merged.insert(slot.into(), v);
+                    }
+                    (None, None) => {
+                        merged.shift_remove(slot);
                     }
                 }
-                (None, Some(v)) => {
-                    merged.insert(slot.into(), v);
-                }
-                (None, None) => {
-                    merged.shift_remove(slot);
-                }
-            }
-            merged.shift_remove("version");
-            let mut cfg = serde_json::Map::new();
-            cfg.insert("version".into(), json!(slots::CONFIG_VERSION));
-            cfg.extend(merged);
-            let problems = slots::validate_config(&cfg, "config.json");
-            if !problems.is_empty() {
-                bail!("workflow config invalid: {}", problems.join("; "));
-            }
-            let mut text = serde_json::to_string_pretty(&Value::Object(cfg))?;
-            text.push('\n');
-            crate::skills::write_atomic(&path, text.as_bytes())?;
-            self.models_rev.fetch_add(1, Ordering::AcqRel);
+                Ok(true)
+            })?;
         }
         self.refresh_skills();
         self.changed();
         Ok(())
+    }
+
+    fn edit_workflow_config_locked(
+        &self,
+        edit: impl FnOnce(&std::path::Path, &mut serde_json::Map<String, Value>) -> Result<bool>,
+    ) -> Result<bool> {
+        let folders = self.base_folders()?;
+        let path = crate::steps::real(&folders.config);
+        let mut merged = slots::load_user_config(&path).map_err(|e| anyhow!("{e}"))?;
+        if let Some(v) = merged.get("version")
+            && v.as_u64() != Some(slots::CONFIG_VERSION)
+        {
+            bail!(
+                "{} is config version {}; expected version {}",
+                path.display(),
+                slots::py_repr(v),
+                slots::CONFIG_VERSION
+            );
+        }
+        if !edit(&path, &mut merged)? {
+            return Ok(false);
+        }
+        merged.shift_remove("version");
+        let mut cfg = serde_json::Map::new();
+        cfg.insert("version".into(), json!(slots::CONFIG_VERSION));
+        cfg.extend(merged);
+        let problems = slots::validate_config(&cfg, "config.json");
+        if !problems.is_empty() {
+            bail!("workflow config invalid: {}", problems.join("; "));
+        }
+        let mut text = serde_json::to_string_pretty(&Value::Object(cfg))?;
+        text.push('\n');
+        crate::skills::write_atomic(&path, text.as_bytes())?;
+        self.models_rev.fetch_add(1, Ordering::AcqRel);
+        Ok(true)
+    }
+
+    pub(crate) fn rename_slot_pools_locked(
+        &self,
+        renames: &std::collections::BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        let mut moved = Vec::new();
+        self.edit_workflow_config_locked(|_, merged| {
+            let Some(Value::Object(models)) = merged.get_mut("models") else { return Ok(false) };
+            for (role, spec) in models.iter_mut() {
+                let Some(to) = spec.get("pool").and_then(Value::as_str).and_then(|from| renames.get(from)) else {
+                    continue;
+                };
+                spec["pool"] = json!(to);
+                moved.push(format!("models.{role}"));
+            }
+            Ok(!moved.is_empty())
+        })?;
+        Ok(moved)
     }
 
     pub async fn set_ask_model(&self, body: ModelSettingBody) -> Result<Value> {

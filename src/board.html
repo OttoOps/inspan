@@ -11743,6 +11743,10 @@ const conf = {
   liveSeq: 0,
   liveBusy: false,
   newPool: "",
+  renames: new Map(),
+  renaming: null,
+  renameText: "",
+  renameNote: null,
   unmixed: new Map(),
   confirmFrom: null,
   noteKey: "",
@@ -11813,7 +11817,7 @@ function confShown(path, fallback) {
 }
 
 function confDirty() {
-  return !!conf.draft && (conf.bad.size > 0 || !!conf.newPool.trim() || !sameJson(conf.base, conf.draft));
+  return !!conf.draft && (conf.bad.size > 0 || !!conf.newPool.trim() || confRenameHeld() || !sameJson(conf.base, conf.draft));
 }
 
 function confOtherBad() {
@@ -12478,6 +12482,97 @@ function confEfforts(providers, model) {
   return confUnique(providers.flatMap((p) => (p.models || []).filter((m) => m.id === model).flatMap((m) => m.efforts || [])));
 }
 
+function confRenameHeld() {
+  return conf.renaming !== null && conf.renameText.trim() !== conf.renaming;
+}
+
+function confPoolOrigin(name) {
+  return conf.renames.has(name) ? conf.renames.get(name) : name;
+}
+
+function confRenamePool(from, to) {
+  const moved = {};
+  for (const [key, value] of Object.entries(getAt(conf.draft, ["pools"]))) putOwn(moved, key === from ? to : key, value);
+  putOwn(conf.draft, "pools", moved);
+  const board = getAt(conf.draft, ["board"]);
+  const refs = ["askPool", "pool"].filter((key) => isObj(board) && board[key] === from);
+  for (const key of refs) board[key] = to;
+  const was = pathKey(["pools", from]);
+  const now = pathKey(["pools", to]);
+  for (const [key, bad] of [...conf.bad]) {
+    if (!within(key, was)) continue;
+    conf.bad.delete(key);
+    conf.bad.set(now + key.slice(was.length), bad);
+  }
+  if (conf.unmixed.has(from)) {
+    conf.unmixed.set(to, conf.unmixed.get(from));
+    conf.unmixed.delete(from);
+  }
+  const origin = confPoolOrigin(from);
+  conf.renames.delete(from);
+  if (origin !== to) conf.renames.set(to, origin);
+  conf.errors = conf.errors.filter((e) => !within(e.field, was));
+  for (const key of refs) confEdited(["board", key]);
+  confEdited(["pools", to]);
+  conf.said = "Pool " + from + " renamed to " + to + ". Save to apply, or discard changes to bring the old name back.";
+}
+
+function confRenameSent(sent) {
+  const before = getAt(conf.base, ["pools"]);
+  const after = getAt(sent, ["pools"]);
+  const out = {};
+  for (const [to, from] of conf.renames) {
+    if (hasOwn(before, from) && hasOwn(after, to) && (!hasOwn(after, from) || conf.renames.has(from))) putOwn(out, from, to);
+  }
+  return out;
+}
+
+function confRenameForm(name, pools) {
+  const path = ["pools", name];
+  const key = "op:" + pathKey(path) + ":rename";
+  const errId = "conf-pool-rename-err-" + (++conf.uid);
+  const msg = h("p", { class: "conf-err", id: errId, role: "alert" });
+  const input = h("input", {
+    type: "text", "data-conf": key, "aria-describedby": errId, "aria-label": "New name for pool " + name, autocomplete: "off", spellcheck: "false",
+  });
+  input.value = conf.renameText;
+  input.addEventListener("input", () => {
+    conf.renameText = input.value;
+    conf.said = "";
+    setText(msg, "");
+    setAttr(input, "aria-invalid", null);
+    paintSettings();
+  });
+  const done = (change, focusKey) => confRepaintPools(() => {
+    conf.renaming = null;
+    conf.renameText = "";
+    change();
+  }, focusKey);
+  const submit = (e) => {
+    e.preventDefault();
+    const to = input.value.trim();
+    const why = !to ? "Give the pool a name." : to !== name && hasOwn(pools, to) ? "A pool with that name exists." : "";
+    if (why) {
+      setText(msg, why);
+      setAttr(input, "aria-invalid", "true");
+      return input.focus();
+    }
+    if (to === name) return done(() => {}, "op:" + pathKey(path) + ":rename-open");
+    done(() => confRenamePool(name, to), "op:" + pathKey(["pools", to]) + ":rename-open");
+  };
+  const repos = h("p", { class: "meta" });
+  conf.renameNote = { el: repos, name };
+  return h("form", { class: "conf-add conf-group", onsubmit: submit },
+    h("div", { class: "conf-field" },
+      h("span", { class: "conf-name" }, "New name"), input,
+      h("p", { class: "meta" }, "The ticket, worker and ask settings that use this pool move to the new name when you save. " +
+        "Pick history starts again under the new name."),
+      repos,
+      msg),
+    h("button", { class: "btn", type: "submit" }, "Rename"),
+    h("button", { class: "btn quiet", type: "button", onclick: () => done(() => {}, "op:" + pathKey(path) + ":rename-open") }, "Cancel"));
+}
+
 function confRepaintPools(change, focusKey) {
   change();
   buildSection("pools");
@@ -12581,21 +12676,34 @@ function confPool(name) {
   const pool = getAt(conf.draft, path);
   const id = "conf-pool-" + (++conf.uid);
   const d = modelsState.data || {};
+  const origin = confPoolOrigin(name);
   const used = [["ticket", "Ticket launches use this pool"], ["ask", "The ask box uses this pool"]]
-    .filter(([which]) => d[which] && d[which].mode === "pool" && d[which].pool === name);
+    .filter(([which]) => d[which] && d[which].mode === "pool" && d[which].pool === origin);
+  const pools = getAt(conf.draft, ["pools"]);
+  const renaming = conf.renaming === name;
   const el = h("section", { class: "conf-pool", "aria-labelledby": id },
     h("div", { class: "conf-pool-head" },
       h("h4", { id }, name),
       used.map(([, label]) => h("span", { class: "meta" }, label)),
+      renaming ? null : h("button", {
+        class: "btn quiet", type: "button", "data-conf": "op:" + pathKey(path) + ":rename-open", "aria-label": "Rename pool " + name,
+        onclick: () => confRepaintPools(() => {
+          conf.renaming = name;
+          conf.renameText = name;
+        }, "op:" + pathKey(path) + ":rename"),
+      }, "Rename"),
       h("button", {
         class: "btn quiet", type: "button", "aria-label": "Remove pool " + name,
         onclick: () => confRepaintPools(() => {
           for (const key of conf.bad.keys()) if (within(key, pathKey(path))) conf.bad.delete(key);
           conf.unmixed.delete(name);
+          conf.renames.delete(name);
+          if (renaming) { conf.renaming = null; conf.renameText = ""; }
           confUnset(path);
           conf.said = "Pool " + name + " removed. Save to apply, or discard changes to bring it back.";
         }, "op:pools:name"),
       }, "Remove pool")),
+    renaming ? confRenameForm(name, pools) : null,
     confSlot(sec, [path]));
   if (!isObj(pool)) {
     el.append(h("p", { class: "meta" }, "This pool is not an object. Fix it under All keys (JSON)."));
@@ -12651,6 +12759,7 @@ function confPool(name) {
 function confPools() {
   const sec = "pools";
   conf.liveEls = [];
+  conf.renameNote = null;
   const slot = confSlot(sec, [["pools"]]);
   const pools = getAt(conf.draft, ["pools"]);
   if (pools !== undefined && !isObj(pools)) return [slot, h("p", { class: "meta" }, "pools is not an object. Fix it under All keys (JSON).")];
@@ -12694,7 +12803,20 @@ function confPools() {
   ];
 }
 
+function paintRenameNote() {
+  if (!conf.renameNote) return;
+  const { el, name } = conf.renameNote;
+  const d = modelsState.data || {};
+  const origin = confPoolOrigin(name);
+  const repos = [...(d.repoOverrides || []), ...(d.workerRepoOverrides || [])]
+    .filter((o) => o.mode === "pool" && o.pool === origin).map((o) => o.title || o.repo || o.projectId);
+  setText(el, repos.length ? "Also named in a repository's own workflow config, which Save doesn't change: " +
+    confUnique(repos).map((o) => o.value).join(", ") + "." : "");
+  el.hidden = !repos.length;
+}
+
 function paintPoolStates() {
+  paintRenameNote();
   for (const { el, name, index } of conf.liveEls) {
     let text = "";
     let tone = null;
@@ -12708,17 +12830,19 @@ function paintPoolStates() {
       ].filter(Boolean).join(" ");
       if (conf.liveError || choices) tone = "bad";
     } else if (conf.live) {
-      const running = conf.live.find((p) => p.pool === name);
+      const origin = confPoolOrigin(name);
+      const running = conf.live.find((p) => p.pool === origin);
       const draft = getAt(conf.draft, ["pools", name]);
       if (index === null) {
         const notes = [];
+        if (origin !== name) notes.push("Renamed from " + origin + ".");
         if (!running) notes.push("Not in the running config yet.");
         else {
           if (running.error) { notes.push(running.error); tone = "bad"; }
           notes.push(...(running.warnings || []));
           if (!tone && notes.length) tone = "wait";
         }
-        if (!sameJson(getAt(conf.base, ["pools", name]), draft)) notes.push("Edited. The states show the running pool until you save.");
+        if (!sameJson(getAt(conf.base, ["pools", origin]), draft)) notes.push("Edited. The states show the running pool until you save.");
         text = notes.join(" ");
       } else {
         const id = getAt(draft, ["members", String(index), "instanceId"]);
@@ -12996,6 +13120,9 @@ function applySettings(d) {
   conf.draft = copyJson(conf.base);
   conf.bad.clear();
   conf.unmixed.clear();
+  conf.renames.clear();
+  conf.renaming = null;
+  conf.renameText = "";
   conf.errors = d.errors || [];
   conf.rejected = false;
   buildSettings();
@@ -13027,6 +13154,9 @@ function resetSettingsDraft() {
   conf.draft = copyJson(conf.base);
   conf.bad.clear();
   conf.unmixed.clear();
+  conf.renames.clear();
+  conf.renaming = null;
+  conf.renameText = "";
   conf.newPool = "";
   conf.errors = (conf.data && conf.data.errors) || [];
   conf.rejected = false;
@@ -13062,7 +13192,15 @@ async function saveSettings() {
       return confFocusKey("pools", "op:pools:name");
     }
   }
+  if (confRenameHeld()) {
+    showSection("pools");
+    const key = "op:" + pathKey(["pools", conf.renaming]) + ":rename";
+    const box = [...conf.panels.get("pools").body.querySelectorAll("[data-conf]")].find((x) => x.dataset.conf === key);
+    if (box) setText($(box.getAttribute("aria-describedby")), "Rename the pool or cancel before you save.");
+    return confFocusKey("pools", key);
+  }
   const sent = copyJson(conf.draft);
+  const renames = confRenameSent(sent);
   const flowChanged = !sameJson(getAt(conf.base, ["flow"]), getAt(sent, ["flow"]));
   conf.seq++;
   conf.busy = true;
@@ -13071,9 +13209,12 @@ async function saveSettings() {
   paintSettings();
   let rejected = null;
   try {
-    const r = await send("PUT", "/api/settings", { revision: conf.revision, file: sent });
+    const r = await send("PUT", "/api/settings", Object.keys(renames).length
+      ? { revision: conf.revision, file: sent, renames } : { revision: conf.revision, file: sent });
     conf.revision = r.revision;
     conf.base = copyJson(sent);
+    conf.renames.clear();
+    if (Object.keys(renames).length) refreshModels();
     conf.data = { ...conf.data, revision: r.revision, file: copyJson(sent), values: null, errors: [] };
     conf.errors = [];
     conf.rejected = false;

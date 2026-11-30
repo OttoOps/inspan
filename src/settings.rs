@@ -1,9 +1,12 @@
+use std::collections::BTreeMap;
+
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::config::Config;
-use crate::config_edit::{self, Document, MEMBER_CHECK_BUDGET, Rejected, Revision, effective};
+use crate::config_edit::{self, Document, FieldError, MEMBER_CHECK_BUDGET, Rejected, Revision, effective};
+use crate::field;
 use crate::wf::Wf;
 
 #[derive(Debug, Deserialize)]
@@ -11,6 +14,8 @@ use crate::wf::Wf;
 pub struct SettingsBody {
     pub revision: Revision,
     pub file: Map<String, Value>,
+    #[serde(default)]
+    pub renames: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -50,7 +55,13 @@ impl Wf {
         file.check_revision(&body.revision)?;
         let new = Value::Object(body.file);
         let changed = config_edit::changed_keys(&file.value().unwrap_or_else(|_| json!({})), &new);
+        let before: Vec<String> = file
+            .value()
+            .ok()
+            .and_then(|v| v.get("pools").and_then(Value::as_object).map(|p| p.keys().cloned().collect()))
+            .unwrap_or_default();
         let draft = file.rewrite(new)?;
+        check_renames(&before, draft.config(), &body.renames)?;
         let mut warnings = Vec::new();
         if let Some(why) = self.check_changed_pools(draft.config(), &draft.changed_pools()).await? {
             warnings.push(format!("pool members not checked against T3 ({why}); each pick checks them"));
@@ -67,6 +78,20 @@ impl Wf {
                 None
             }
         };
+        if !body.renames.is_empty() {
+            match self.rename_slot_pools_locked(&body.renames) {
+                Ok(moved) if !moved.is_empty() => {
+                    drop(_g);
+                    self.refresh_skills();
+                    self.changed();
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    let why = self.t3.redact(format!("{e:#}"));
+                    warnings.push(format!("saved, but the workflow models still name the old pool: {why}"));
+                }
+            }
+        }
         Ok(Saved { revision, restart, warnings, changed })
     }
 
@@ -86,4 +111,24 @@ impl Wf {
         };
         Ok(Some(unchecked))
     }
+}
+
+fn check_renames(before: &[String], config: &Config, renames: &BTreeMap<String, String>) -> Result<(), Rejected> {
+    let errors: Vec<FieldError> = renames
+        .iter()
+        .filter_map(|(from, to)| {
+            let reused = renames.values().any(|other| other == from);
+            let why = if !before.contains(from) {
+                format!("pool {from:?} is not in the saved pools, so it cannot be renamed to {to:?}")
+            } else if config.pools.contains_key(from) && !reused {
+                format!("pool {from:?} is still in pools, so it was not renamed to {to:?}")
+            } else if !config.pools.contains_key(to) {
+                format!("pool {from:?} was renamed to {to:?}, which is not in pools")
+            } else {
+                return None;
+            };
+            Some(FieldError { field: field::display(&["pools", to.as_str()]), message: why })
+        })
+        .collect();
+    if errors.is_empty() { Ok(()) } else { Err(Rejected { errors }) }
 }

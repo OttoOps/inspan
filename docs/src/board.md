@@ -401,6 +401,16 @@ states beside the members describe the pool the service runs, so they change
 after you save. They refresh every 20 seconds while Pools is open. Member order
 matters to the `priority` strategy, so each member has Up and Down buttons.
 
+**Rename** on a pool card takes a new name, which is trimmed and must not
+match another pool. The rename also moves `board.askPool` and legacy
+`board.pool` in the draft. When you save, t3cm moves `models.ticket` and
+`models.worker` in the user workflow config too, if they name the pool. A
+repository's own workflow config (`AGENTS.md` or `.t3-workflow.json`) keeps
+the old name, so the rename box lists the projects whose config names the
+pool. Discard changes brings the old name back. Pick history and launch
+routing start again under the new name, as [Pools](config.md#pools)
+explains.
+
 Esc closes the dialog, and it asks before it drops unsaved changes to the
 file. A model picker's unsaved choice doesn't count: opening Settings again
 discards it. The arrow keys move between sections, and a
@@ -417,7 +427,8 @@ The dialog holds an edit it can't save as shown:
 - A number field refuses text it would change, such as `12abc`, or `1,5` in a
   browser that reads only `.` as a decimal point. Clear the field and type the
   number again.
-- Save waits while the pool name box holds a name you haven't added.
+- Save waits while the pool name box holds a name you haven't added, or a
+  rename box holds a name you haven't applied.
 
 The dialog cannot repair a file that is broken JSON. It shows the error, and
 `t3cm config edit` repairs the file. The dialog also refuses an integer beyond
@@ -1873,6 +1884,14 @@ with `{"revision": "<revision>", "file": {...}}`. It starts from `file`
 because a save of `values` would write every default into the file, and it
 omits a key to return that key to its default.
 
+A save that renames pools adds `"renames": {"<old>": "<new>"}`. Each old name
+must be in the saved file's `pools`, and each new name must be in `file.pools`.
+An old name must also be gone from `file.pools`, unless another rename takes
+it, as when two pools trade names. Otherwise the save is a 422 that writes
+nothing. After the file is saved, t3cm points `models.ticket`
+and `models.worker` in the user workflow config that name an old pool at its
+new name. If that write fails, the save still stands and `warnings` says so.
+
 The route requires whole values and takes no edits by path, so a client adds
 an item to a list by sending the whole list. When `file` lacks the list, the
 client copies it from `values` first, because a list in the file replaces the
@@ -1886,7 +1905,7 @@ these:
 | Status | Body | Means |
 |---|---|---|
 | 200 | `{revision, restart, warnings}` | The file is saved and `revision` is the one for the next save. `restart` lists every key that waits for a restart, earlier changes included. It is `null`, with a warning, when the save worked and the reload failed. |
-| 400 | `{error}` | The body lacks a revision or a `file` object, or has another key. |
+| 400 | `{error}` | The body lacks a revision or a `file` object, or has a key other than `revision`, `file` and `renames`. |
 | 409 | `{error}` | The file changed after the client read that revision, so t3cm wrote nothing and the client reads it again. |
 | 422 | `{error, errors}` | The result is invalid, so t3cm wrote nothing. Each of `errors` is `{field, message}`, and `field` is a dotted path such as `board.feed` or `pools."gpt-6.1".members.0.weight`. |
 | 500 | `{error}` | t3cm could not read or write the file. |
