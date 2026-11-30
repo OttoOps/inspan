@@ -3182,6 +3182,10 @@ impl Wf {
                         data["archived"] = json!(archived);
                         data["error"] = json!("triage thread timed out");
                         data["finishedAt"] = json!(self.now());
+                    } else if is_launch && busy {
+                        let (stopped, archived) = self.stop_triage_thread(&thread, "launch resolver timed out").await;
+                        data["threadStopped"] = json!(stopped);
+                        data["archived"] = json!(archived);
                     }
                     true
                 }

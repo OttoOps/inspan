@@ -13171,12 +13171,17 @@ async fn ambiguous_launch_lines_ask_which_project_and_launch_nothing() {
 
 #[tokio::test]
 async fn a_bare_issue_number_counts_jira_mapped_projects_as_candidates() {
-    let s = shorthand_board(json!({ "jira": { "MAPPED": "p-scratch" } })).await;
+    let s = shorthand_board(json!({ "jira": { "MAPPED": "p-scratch", "WID": "p-widgets" } })).await;
     s.h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-scratch", "/src/scratch")]);
     let got = launch(&s, json!(["issue 380"])).await;
     let issues: Vec<&Value> = got[0]["options"].as_array().unwrap().iter().map(|o| &o["issue"]).collect();
-    assert_eq!(issues, [&json!("acme/widgets#380"), &json!("MAPPED-380")], "{got:?}");
-    assert!(s.h.fake.launched().is_empty());
+    assert_eq!(issues, [&json!("acme/widgets#380"), &json!("MAPPED-380"), &json!("WID-380")], "{got:?}");
+    let again = launch(&s, json!([{ "issue": "issue 380", "answer": "p-widgets" }])).await;
+    let issues: Vec<&Value> = again[0]["options"].as_array().unwrap().iter().map(|o| &o["issue"]).collect();
+    assert_eq!(issues, [&json!("acme/widgets#380"), &json!("WID-380")], "a reply naming both still asks: {again:?}");
+    let done = launch(&s, json!([{ "issue": "issue 380", "answer": "wid" }])).await;
+    assert_eq!((&done[0]["ok"], &done[0]["resolved"]), (&json!(true), &json!("WID-380")), "{done:?}");
+    assert_eq!(s.h.fake.launched().len(), 1);
 }
 
 #[tokio::test]
@@ -13285,13 +13290,14 @@ async fn a_mixed_launch_batch_resolves_its_free_text_lines_with_the_board_model(
 #[tokio::test]
 async fn launch_lines_the_board_model_cannot_resolve_fail_one_by_one() {
     let s = twin_board().await;
-    let got = launch(&s, json!(["something vague", "widgets bug 7", "the big one", "maybe eight"])).await;
+    let got = launch(&s, json!(["something vague", "widgets bug 7", "the big one", "maybe eight", "nine"])).await;
     assert!(got.iter().all(|x| x["pending"] == true), "{got:?}");
     answer_scratch(
         &s,
         "launch:1",
         r#"{"lines": [{"line": 1, "error": "No issue number."}, {"line": 2, "issues": [{"issue": "acme/widgets#7", "project": "p-ghost"}]},
-            {"line": 4, "issues": [{"issue": "acme/widgets#8"}], "question": "Is it #8?", "options": []}]}"#,
+            {"line": 4, "issues": [{"issue": "acme/widgets#8"}], "question": "Is it #8?", "options": []},
+            {"line": 5, "issues": [{"issue": "acme/widgets#9"}]}]}"#,
     );
     s.h.app.wf.check_asks(None).await.unwrap();
     let status: Value = s.get("/api/launch/l1").await;
@@ -13303,6 +13309,7 @@ async fn launch_lines_the_board_model_cannot_resolve_fail_one_by_one() {
             &json!("the board model named T3 project \"p-ghost\", which T3 did not list"),
             &json!("the board model gave no answer for this line"),
             &Value::Null,
+            &json!("the board model named no T3 project for acme/widgets#9"),
         ],
         "{status}"
     );
@@ -13493,4 +13500,23 @@ return {{ first, polledEarly, resolved, last: rows(), posts: posts.slice(1), pol
         "{r}"
     );
     assert_eq!(r["polls"], 1, "polling stops once no row waits: {r}");
+}
+
+#[tokio::test]
+async fn a_timed_out_launch_resolver_holds_anonymous_writes_until_it_stops() {
+    let s = twin_board().await;
+    launch(&s, json!(["something vague"])).await;
+    s.h.fake.update("launch:1", json!({"status": "running", "latestRunId": "run:1"}));
+    s.h.fake.fail_tool("t3_thread_interrupt");
+    s.h.clock.set(&at(120));
+    assert!(s.h.app.wf.check_asks(None).await.unwrap(), "an unstopped resolver keeps polling");
+    let status: Value = s.get("/api/launch/l1").await;
+    assert_eq!(status["results"][0]["error"], "the board model did not answer in time", "{status}");
+    let held = s.h.exec("async () => tools.call('t3.t3_thread_list', {})").await;
+    assert!(held.is_error && held.text.contains("caller thread id is required"), "{}", held.text);
+    s.h.fake.clear_faults_on("t3_thread_interrupt");
+    assert!(!s.h.app.wf.check_asks(None).await.unwrap());
+    assert!(s.h.fake.interrupted().iter().any(|v| v["threadId"] == "launch:1" && v["stop"] == true));
+    let free = s.h.exec("async () => tools.call('t3.t3_thread_list', {})").await;
+    assert!(!free.is_error, "{}", free.text);
 }
