@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 use crate::app::App;
-use crate::board::{CardRef, LaunchArgs, ModelSettingBody, T3Unreachable};
+use crate::board::{CardRef, LaunchArgs, ModelSettingBody, T3Unreachable, parse_issue};
 use crate::board_workflow::WorkflowSlotBody;
 use crate::clock::iso;
 use crate::config::{BoardRemoteConfig, RemoteMode, RemoteOrigin};
@@ -25,6 +25,7 @@ use crate::contexts::{ContextBody, ContextError};
 use crate::flow_run::{RunAction, RunArgs};
 use crate::flow_triage::{TriageApplyArgs, TriageDismissArgs, TriageRunning};
 use crate::issues::{FlowEdgeArgs, FlowIssueUpdateArgs, FlowOptInArgs};
+use crate::launch_line::LaunchLine;
 use crate::pairing::{self, CookieExtract};
 use crate::server::{RequestKind, SingleHeader, classify_request, is_own_loopback_host_str, single_header};
 use crate::settings::SettingsBody;
@@ -1034,23 +1035,47 @@ async fn launch(State(web): State<Web>, raw: Bytes) -> Response {
     }
     let mut results = Vec::new();
     for (issue, project) in issues {
-        let args = LaunchArgs {
-            issue: issue.clone(),
-            parent_issue: None,
-            part: None,
-            project,
-            title: None,
-            model: None,
-            effort: None,
-        };
-        let mut r = match web.app.wf.launch_ticket(args).await {
-            Ok(v) => v,
-            Err(e) => json!({"ok": false, "error": web.app.t3.redact(format!("{e:#}"))}),
-        };
+        let mut r = launch_line(&web, &issue, project).await;
         r["issue"] = json!(issue);
         results.push(r);
     }
     json_ok(StatusCode::OK, json!({"results": results}))
+}
+
+async fn launch_line(web: &Web, line: &str, project: Option<String>) -> Value {
+    let wf = &web.app.wf;
+    let (issue, project, resolution) = if project.is_some() || parse_issue(line).is_some() {
+        (line.to_string(), project, "ref")
+    } else {
+        match wf.resolve_launch_line(line).await {
+            Ok(LaunchLine::Resolved { issue, project }) => (issue, Some(project), "shorthand"),
+            Ok(LaunchLine::Unresolved(reason)) => {
+                return json!({"ok": false, "resolution": "unresolved", "error": reason});
+            }
+            Err(e) => {
+                let error = web.app.t3.redact(format!("could not list T3 projects: {e:#}"));
+                return json!({"ok": false, "resolution": "unresolved", "error": error});
+            }
+        }
+    };
+    let args = LaunchArgs {
+        issue: issue.clone(),
+        parent_issue: None,
+        part: None,
+        project,
+        title: None,
+        model: None,
+        effort: None,
+    };
+    let mut r = match wf.launch_ticket(args).await {
+        Ok(v) => v,
+        Err(e) => json!({"ok": false, "error": web.app.t3.redact(format!("{e:#}"))}),
+    };
+    r["resolution"] = json!(resolution);
+    if resolution == "shorthand" {
+        r["resolved"] = json!(issue);
+    }
+    r
 }
 
 #[derive(Deserialize)]

@@ -854,7 +854,7 @@ fn unmapped_project_error(label: &str, issue: &Issue) -> String {
     }
 }
 
-fn pick_project(projects: Vec<Value>, wanted: &str) -> Option<Value> {
+pub(crate) fn pick_project(projects: Vec<Value>, wanted: &str) -> Option<Value> {
     let by_title = projects.iter().position(|p| p["title"].as_str().is_some_and(|t| t.eq_ignore_ascii_case(wanted)));
     let at = projects.iter().position(|p| p["id"] == wanted).or(by_title)?;
     projects.into_iter().nth(at)
@@ -1134,7 +1134,7 @@ pub fn identity_repo(project: &Value) -> Option<String> {
 const REPO_CANONICAL_QUERY: &str = "query RepoCanonical($owner: String!, $name: String!) { \
     repository(owner: $owner, name: $name) { nameWithOwner } }";
 
-enum ProjectGithubRepo {
+pub(crate) enum ProjectGithubRepo {
     Github(String),
     NonGithub,
     Unknown,
@@ -1215,7 +1215,7 @@ fn classify_github_remote(url: &str) -> ProjectGithubRepo {
     }
 }
 
-fn project_identity_github_repo(project: &Value) -> ProjectGithubRepo {
+pub(crate) fn project_identity_github_repo(project: &Value) -> ProjectGithubRepo {
     let id = &project["repositoryIdentity"];
     if !id.is_object() {
         return ProjectGithubRepo::Unknown;
