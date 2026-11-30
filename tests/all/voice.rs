@@ -385,6 +385,11 @@ async fn a_stream_needs_a_fresh_one_time_ticket_minted_with_csrf() {
     assert_eq!(open(&s.stream_url(Some(&ticket)), &[]).await.err(), Some(403), "a ticket opens one stream");
 
     let stale = s.stream_ticket().await;
+    for _ in 1..32 {
+        s.stream_ticket().await;
+    }
+    let (code, body) = s.voice_post("/api/voice/stream-ticket", Vec::new(), true).await;
+    assert_eq!(code, 429, "{body}");
     let later = s.h.clock.now() + jiff::SignedDuration::from_secs(31);
     s.h.clock.set(&t3_codemode::clock::iso(later));
     assert_eq!(open(&s.stream_url(Some(&stale)), &[]).await.err(), Some(403));
@@ -432,6 +437,12 @@ async fn a_remote_ticket_opens_a_stream_only_for_the_session_that_minted_it() {
     let mut ws = open(&s.stream_url(Some(&ticket)), &remote(&alice)).await.unwrap();
     ws.send(WsMessage::Text(json!({"type": "start", "options": {}}).to_string().into())).await.unwrap();
     assert_eq!(next_json(&mut ws).await, json!({"type": "ready"}));
+
+    s.h.app.store.board_session_revoke_all(&t3_codemode::clock::iso(s.h.clock.now())).unwrap();
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(5), next_json(&mut ws)).await.unwrap();
+    assert_eq!(ended, json!({"type": "error", "message": "this board session has ended"}));
+    let close = tokio::time::timeout(std::time::Duration::from_secs(5), ws.next()).await.unwrap();
+    assert!(matches!(close, Some(Ok(WsMessage::Close(_)))), "{close:?}");
 }
 
 #[tokio::test]
@@ -469,7 +480,12 @@ async fn post_process_is_proxied_to_t3() {
     let req = json!({"options": {}, "transcript": "ship it", "draft": {"text": "then ", "selection": {"start": 5, "end": 5}}});
     let (code, body) = s.voice_post("/api/voice/post-process", req.to_string().into_bytes(), true).await;
     assert_eq!((code, body), (200, json!({"text": "SHIP IT"})));
-    assert_eq!(v.lock().unwrap().post, vec![req]);
+    assert_eq!(v.lock().unwrap().post, vec![req.clone()]);
     let (code, _) = s.voice_post("/api/voice/post-process", b"[1]".to_vec(), true).await;
     assert_eq!(code, 400);
+
+    let (s, _) = board_with_voice(Some(ready()), &[OLD, OLD]).await;
+    let (code, body) = s.voice_post("/api/voice/post-process", req.to_string().into_bytes(), true).await;
+    assert_eq!(code, 502, "{body}");
+    assert_eq!(s.h.fake.voice_rejected(), vec![OLD.to_string()]);
 }
