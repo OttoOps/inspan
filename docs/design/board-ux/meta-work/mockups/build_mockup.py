@@ -1751,7 +1751,7 @@ function renderCards() {
           <button class="btn mini quiet" type="button" id="bn-trace" style="color:var(--red-text);font-weight:700">Inspect</button>
         </div>`
       : "";
-    return `<article class="card ${isBlk ? "k-blocker" : ""}" role="listitem" tabindex="-1" data-card="${esc(c.id)}" data-label="${esc(c.label)}">
+    return `<article class="card ${isBlk ? "k-blocker" : ""}" role="listitem" tabindex="-1" data-card="${esc(c.id)}" data-label="${esc(c.label)}" data-init="${esc(c.initiativeId)}">
       <div class="card-row">
         <div class="card-main">
           <span class="ckind">${isBlk ? ICONS.blocked : ICONS.need}<span>${esc(c.kindLabel)}</span></span>
@@ -1920,7 +1920,17 @@ function renderTicketRow(t, opts = {}) {
   </div>`;
 }
 
+function allGroupsExpanded() {
+  return Object.values(ui.expandedGroups).every(Boolean) && ui.expandedQuietIdle;
+}
+
+function syncExpandAllButton() {
+  const btn = document.getElementById("btn-expand-all");
+  if (btn) btn.textContent = allGroupsExpanded() ? "Fold healthy" : "Expand all";
+}
+
 function renderTickets() {
+  syncExpandAllButton();
   const box = document.getElementById("open");
   let html = "";
 
@@ -2558,16 +2568,13 @@ function wireEvents() {
     document.querySelectorAll("#groupby-seg button").forEach(x => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
     renderTickets();
   }));
-  document.getElementById("btn-expand-all").addEventListener("click", (e) => {
-    const anyClosed = Object.values(ui.expandedGroups).some(v => !v) || !ui.expandedQuietIdle;
-    if (anyClosed) {
-      for (const k of Object.keys(ui.expandedGroups)) ui.expandedGroups[k] = true;
-      ui.expandedQuietIdle = true;
-      e.currentTarget.textContent = "Fold healthy";
-    } else {
+  document.getElementById("btn-expand-all").addEventListener("click", () => {
+    if (allGroupsExpanded()) {
       Object.assign(ui.expandedGroups, DEFAULT_EXPANDED_GROUPS);
       ui.expandedQuietIdle = false;
-      e.currentTarget.textContent = "Expand all";
+    } else {
+      for (const k of Object.keys(ui.expandedGroups)) ui.expandedGroups[k] = true;
+      ui.expandedQuietIdle = true;
     }
     renderTickets();
   });

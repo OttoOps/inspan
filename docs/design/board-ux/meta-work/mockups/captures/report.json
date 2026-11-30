@@ -5011,7 +5011,8 @@
     "offline_mode": false,
     "billing": false,
     "milestone_v23": false,
-    "ad_hoc": true
+    "ad_hoc": true,
+    "_buttonLabel": "Expand all"
    }
   },
   "phone-issues-dispatch": {
@@ -5105,7 +5106,8 @@
     "offline_mode": false,
     "billing": false,
     "milestone_v23": false,
-    "ad_hoc": true
+    "ad_hoc": true,
+    "_buttonLabel": "Expand all"
    }
   },
   "phone-issues-workspace": {

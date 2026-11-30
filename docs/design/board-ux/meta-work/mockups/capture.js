@@ -159,7 +159,7 @@ async (page) => {
           healthText: offlineCells[1] || "",
           progressText: offlineCells[2] || "",
           attentionText: offlineCells[4] || "",
-          hasOpenCard: cardLabels.some((l) => /^gizmo#2[012]$/.test(l || "")),
+          hasOpenCard: cards.some((c) => c.dataset.init === "offline_mode"),
         } : null,
       },
       tickets: {
@@ -225,7 +225,13 @@ async (page) => {
     await page.screenshot({ path: `${out}/probe-${layout}-expanded.png` });
     const expState = await measure();
 
-    // Verify Fold healthy restores defaults (keeps interrupt groups open, collapses healthy/silent)
+    // Verify Expand all -> manual quiet-row fold updates label to "Expand all" -> re-expand -> Fold healthy restores defaults
+    await page.click("#toggle-quiet-idle");
+    await page.waitForTimeout(60);
+    const labelAfterManualQuietFold = await page.evaluate(() => document.getElementById("btn-expand-all").textContent.trim());
+    await page.click("#btn-expand-all");
+    await page.waitForTimeout(60);
+    const labelAfterReExpand = await page.evaluate(() => document.getElementById("btn-expand-all").textContent.trim());
     await page.click("#btn-expand-all");
     await page.waitForTimeout(80);
     const foldHealthyState = await page.evaluate(() => {
@@ -233,10 +239,14 @@ async (page) => {
       for (const b of document.querySelectorAll("#open [data-toggle-grp]")) {
         states[b.getAttribute("data-toggle-grp")] = b.getAttribute("aria-expanded") === "true";
       }
+      states._buttonLabel = document.getElementById("btn-expand-all").textContent.trim();
       return states;
     });
     const foldHealthyOk = (
-      foldHealthyState.sync_engine_v2 === true
+      labelAfterManualQuietFold === "Expand all"
+      && labelAfterReExpand === "Fold healthy"
+      && foldHealthyState._buttonLabel === "Expand all"
+      && foldHealthyState.sync_engine_v2 === true
       && foldHealthyState.ledger_v2 === true
       && foldHealthyState.ad_hoc === true
       && foldHealthyState.billing === false
