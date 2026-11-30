@@ -422,6 +422,26 @@ pub(crate) fn fail_launch_lines(data: &mut Value, why: &str, now: &str) {
     settle_if_done(data, now);
 }
 
+fn finish_line(line: &mut Value) -> bool {
+    let refs = line["refs"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if line["state"] != "launch" || refs.iter().any(|r| r["state"] != "done") {
+        return false;
+    }
+    let launches: Vec<Value> = refs
+        .iter()
+        .map(|r| {
+            let mut out = r["result"].clone();
+            out["issue"] = line["line"].clone();
+            out["resolution"] = json!("model");
+            out
+        })
+        .collect();
+    let ok = !launches.is_empty() && launches.iter().all(|l| l["ok"] == true);
+    line["state"] = json!("done");
+    line["result"] = json!({"ok": ok, "resolution": "model", "launches": launches});
+    true
+}
+
 fn line_view(seq: i64, slot: usize, line: &Value) -> Value {
     if line["state"] == "done" {
         let mut r = line["result"].clone();
@@ -515,23 +535,34 @@ impl Wf {
         Ok(json!({"id": id, "done": done, "results": results}))
     }
 
-    async fn claim_launch_line(&self) -> Result<Option<(i64, usize, Value, Value)>> {
+    async fn claim_launch_issue(&self) -> Result<Option<(i64, usize, usize, Value)>> {
         let _g = self.asks_lock.lock().await;
         let now = self.now();
         let mut claimed = None;
         for (seq, mut data) in self.store.launch_resolves_unsettled()? {
             let mut changed = false;
             for (slot, l) in data["lines"].as_array_mut().into_iter().flatten().enumerate() {
-                if l["state"] == "launch" && claimed.is_none() {
-                    l["state"] = json!("launching");
-                    l["claimedAt"] = json!(now);
-                    claimed = Some((seq, slot, l["line"].clone(), l["refs"].clone()));
-                    changed = true;
-                } else if l["state"] == "launching"
-                    && self.mins(l["claimedAt"].as_str()).is_some_and(|m| m >= STALE_LAUNCH_MINS)
-                {
-                    l["state"] = json!("done");
-                    l["result"] = failed("the launch was interrupted, so check the board before launching it again");
+                if l["state"] != "launch" {
+                    continue;
+                }
+                for (i, r) in l["refs"].as_array_mut().into_iter().flatten().enumerate() {
+                    if r["state"] == "launching"
+                        && self.mins(r["claimedAt"].as_str()).is_some_and(|m| m >= STALE_LAUNCH_MINS)
+                    {
+                        let mut out =
+                            failed("the launch was interrupted, so check the board before launching it again");
+                        out["resolved"] = r["issue"].clone();
+                        r["state"] = json!("done");
+                        r["result"] = out;
+                        changed = true;
+                    } else if r["state"].is_null() && claimed.is_none() {
+                        r["state"] = json!("launching");
+                        r["claimedAt"] = json!(now);
+                        claimed = Some((seq, slot, i, r.clone()));
+                        changed = true;
+                    }
+                }
+                if finish_line(l) {
                     changed = true;
                 }
             }
@@ -549,33 +580,28 @@ impl Wf {
     }
 
     pub(crate) async fn launch_resolved(&self) -> Result<()> {
-        while let Some((seq, slot, line, refs)) = self.claim_launch_line().await? {
-            let mut launches = Vec::new();
-            for r in refs.as_array().into_iter().flatten() {
-                let issue = r["issue"].as_str().unwrap_or_default().to_string();
-                let args = LaunchArgs {
-                    issue: issue.clone(),
-                    parent_issue: None,
-                    part: None,
-                    project: r["project"].as_str().map(String::from),
-                    title: None,
-                    model: None,
-                    effort: None,
-                };
-                let mut out = match self.launch_ticket(args).await {
-                    Ok(v) => v,
-                    Err(e) => json!({"ok": false, "error": self.t3.redact(format!("{e:#}"))}),
-                };
-                out["issue"] = line.clone();
-                out["resolution"] = json!("model");
-                out["resolved"] = json!(issue);
-                launches.push(out);
-            }
-            let ok = !launches.is_empty() && launches.iter().all(|l| l["ok"] == true);
+        while let Some((seq, slot, i, r)) = self.claim_launch_issue().await? {
+            let issue = r["issue"].as_str().unwrap_or_default().to_string();
+            let args = LaunchArgs {
+                issue: issue.clone(),
+                parent_issue: None,
+                part: None,
+                project: r["project"].as_str().map(String::from),
+                title: None,
+                model: None,
+                effort: None,
+            };
+            let mut out = match self.launch_ticket(args).await {
+                Ok(v) => v,
+                Err(e) => json!({"ok": false, "error": self.t3.redact(format!("{e:#}"))}),
+            };
+            out["resolved"] = json!(issue);
             let _g = self.asks_lock.lock().await;
             let Some((open, mut data)) = self.store.ask_get(seq)? else { continue };
-            data["lines"][slot]["state"] = json!("done");
-            data["lines"][slot]["result"] = json!({"ok": ok, "resolution": "model", "launches": launches});
+            let line = &mut data["lines"][slot];
+            line["refs"][i]["state"] = json!("done");
+            line["refs"][i]["result"] = out;
+            finish_line(line);
             settle_if_done(&mut data, &self.now());
             self.store.ask_update(seq, open, &data)?;
             drop(_g);

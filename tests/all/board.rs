@@ -13324,13 +13324,15 @@ async fn a_timed_out_launch_resolver_holds_anonymous_writes_until_it_stops() {
 }
 
 #[tokio::test]
-async fn a_restart_mid_batch_resumes_unsent_lines_and_reports_the_uncertain_one() {
+async fn a_restart_mid_batch_resumes_unsent_issues_and_reports_the_uncertain_one() {
     let s = twin_board().await;
-    launch(&s, json!(["the login bug", "the signup bug"])).await;
+    launch(&s, json!(["the login bugs", "the signup bug"])).await;
     let (open, mut data) = s.h.app.store.ask_get(1).unwrap().unwrap();
-    data["lines"][0]["state"] = json!("launching");
-    data["lines"][0]["claimedAt"] = json!(at(0));
-    data["lines"][0]["refs"] = json!([{"issue": "acme/widgets#12", "project": "p-widgets"}]);
+    data["lines"][0]["state"] = json!("launch");
+    data["lines"][0]["refs"] = json!([
+        {"issue": "acme/widgets#12", "project": "p-widgets", "state": "launching", "claimedAt": at(0)},
+        {"issue": "acme/widgets#14", "project": "p-widgets"},
+    ]);
     data["lines"][1]["state"] = json!("launch");
     data["lines"][1]["refs"] = json!([{"issue": "acme/widgets#13", "project": "p-widgets"}]);
     s.h.app.store.ask_update(1, open, &data).unwrap();
@@ -13341,11 +13343,21 @@ async fn a_restart_mid_batch_resumes_unsent_lines_and_reports_the_uncertain_one(
     s.h.clock.set(&at(6));
     s.h.app.wf.check_asks(None).await.unwrap();
     let status: Value = s.get("/api/launch/l1").await;
+    assert_eq!(status["done"], true, "{status}");
+    let first = &status["results"][0]["launches"];
     assert_eq!(
-        status["results"][0]["error"], "the launch was interrupted, so check the board before launching it again",
+        (&first[0]["resolved"], &first[0]["error"]),
+        (&json!("acme/widgets#12"), &json!("the launch was interrupted, so check the board before launching it again")),
         "{status}"
     );
-    assert_eq!(status["done"], true, "{status}");
+    assert_eq!((&first[1]["ok"], &first[1]["label"]), (&json!(true), &json!("widgets#14")), "{status}");
     let titles: Vec<Value> = s.h.fake.launched().iter().skip(1).map(|l| l["title"].clone()).collect();
-    assert_eq!(titles, [json!("widgets#13: https://github.com/acme/widgets/issues/13")], "never retried");
+    assert_eq!(
+        titles,
+        [
+            json!("widgets#14: https://github.com/acme/widgets/issues/14"),
+            json!("widgets#13: https://github.com/acme/widgets/issues/13"),
+        ],
+        "the uncertain issue is never retried"
+    );
 }
