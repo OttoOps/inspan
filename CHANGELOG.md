@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0](https://github.com/OttoOps/t3-codemode/compare/v0.19.0...v0.20.0) - 2026-11-30
+
+### Added
+
+- add a Workflow tab to board Settings
+- set the worker model from board Settings
+
+### Fixed
+
+- *(meta-work)* reconcile queue and Z1 restore
+- *(meta-work)* sync expand label and card check
+- *(meta-work)* tighten mockup gates and C2 check
+
+### Other
+
+- specify Iteration 1 meta-work design
+- define meta-work rubric and blind judging
+
 ## [0.19.0](https://github.com/OttoOps/t3-codemode/compare/v0.18.0...v0.19.0) - 2026-11-30
 
 ### Added
