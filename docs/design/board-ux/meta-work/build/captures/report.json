@@ -1,0 +1,3990 @@
+{
+ "base": "http://127.0.0.1:47798/",
+ "now": "2026-11-25T18:00:00Z",
+ "consoleErrors": [],
+ "externalRequests": [],
+ "stills": {
+  "dispatch-1440-light": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "dispatch",
+   "theme": "light",
+   "pageScroll": false,
+   "sideways": false,
+   "groupBy": [
+    [
+     "initiative",
+     "true"
+    ],
+    [
+     "state",
+     "false"
+    ],
+    [
+     "repo",
+     "false"
+    ]
+   ],
+   "segRole": "group",
+   "fold": "Expand all",
+   "groups": [
+    {
+     "id": "run:run-1",
+     "kind": "epic_run",
+     "name": "Sync engine v2",
+     "expanded": "true",
+     "text": "\u25b8Sync engine v2run-1 \u00b7 epic widgets#1005 tickets \u00b7 1 blocked \u00b7 3 running \u00b7 2/12 done",
+     "shown": true
+    },
+    {
+     "id": "track:ledger-v2",
+     "kind": "track",
+     "name": "Ledger v2",
+     "expanded": "true",
+     "text": "\u25b8Ledger v2track ledger-v21 ticket \u00b7 1 needs you",
+     "shown": true
+    },
+    {
+     "id": "epic:acme/gizmo#20",
+     "kind": "epic",
+     "name": "Offline mode",
+     "expanded": "false",
+     "text": "\u25b8Offline modeepic gizmo#20 \u00b7 no run(gizmo#21 Idle 6h, gizmo#22 Paused 6h)2 tickets \u00b7 1 paused \u00b7 1 idle \u00b7 0/4 done \u00b7 Stalled 6h",
+     "shown": true
+    },
+    {
+     "id": "run:run-2",
+     "kind": "lane_run",
+     "name": "Billing",
+     "expanded": "false",
+     "text": "\u25b8Billingrun-2 \u00b7 lane billing(ledger#51, ledger#52)2 tickets \u00b7 2 running \u00b7 1/6 done",
+     "shown": true
+    },
+    {
+     "id": "milestone:v2.3",
+     "kind": "milestone",
+     "name": "Milestone v2.3",
+     "expanded": "false",
+     "text": "\u25b8Milestone v2.3milestone \u00b7 due 2026-12-05(atlas#7)1 ticket \u00b7 1 running",
+     "shown": true
+    },
+    {
+     "id": "ad_hoc",
+     "kind": "ad_hoc",
+     "name": "Standalone",
+     "expanded": "true",
+     "text": "\u25b8Standalone2 tickets \u00b7 1 needs you \u00b7 1 idle",
+     "shown": true
+    }
+   ],
+   "rows": [
+    {
+     "label": "widgets#100",
+     "init": "run:run-1",
+     "cls": "tk is-watcher",
+     "shown": true,
+     "chip": null,
+     "watch": "epic watcher \u00b7 run-1",
+     "pill": "Blocked on you",
+     "jump": null,
+     "note": "run-1: 2 done, 4 running, 6 waiting",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#103",
+     "init": "run:run-1",
+     "cls": "tk is-child",
+     "shown": true,
+     "chip": "of widgets#100",
+     "watch": null,
+     "pill": "Blocked",
+     "jump": "Blocked \u00b7 a2",
+     "note": null,
+     "holds": "Holds 5/6",
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#111",
+     "init": "run:run-1",
+     "cls": "tk is-nested",
+     "shown": true,
+     "chip": "of widgets#110 \u2192 #100",
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "sol-loop agreed after 2 rounds",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#102",
+     "init": "run:run-1",
+     "cls": "tk is-child",
+     "shown": true,
+     "chip": "of widgets#100",
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "Draft PR open while the batch size is tuned",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#101",
+     "init": "run:run-1",
+     "cls": "tk is-child",
+     "shown": true,
+     "chip": "of widgets#100",
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "Review comment answered, pushed 1 fix",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "ledger#40",
+     "init": "track:ledger-v2",
+     "cls": "tk",
+     "shown": true,
+     "chip": null,
+     "watch": null,
+     "pill": "Needs you",
+     "jump": "Needs you \u00b7 a4",
+     "note": null,
+     "holds": null,
+     "step": "Step 2/3",
+     "dots": 0
+    },
+    {
+     "label": "gizmo#22",
+     "init": "epic:acme/gizmo#20",
+     "cls": "tk is-child",
+     "shown": false,
+     "chip": "of gizmo#20",
+     "watch": null,
+     "pill": "Paused",
+     "jump": null,
+     "note": "Paused: needs a decision on queue persistence",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "gizmo#21",
+     "init": "epic:acme/gizmo#20",
+     "cls": "tk is-child",
+     "shown": false,
+     "chip": "of gizmo#20",
+     "watch": null,
+     "pill": "In review",
+     "jump": null,
+     "note": "Draft PR #31 opened, waiting on device test farm",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "ledger#51",
+     "init": "run:run-2",
+     "cls": "tk",
+     "shown": false,
+     "chip": null,
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "Checks passed on head 0e41b2d",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "ledger#52",
+     "init": "run:run-2",
+     "cls": "tk",
+     "shown": false,
+     "chip": null,
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "Opened PR, checks pending",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "atlas#7",
+     "init": "milestone:v2.3",
+     "cls": "tk",
+     "shown": false,
+     "chip": null,
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "PR open, waiting on review",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "atlas#9",
+     "init": "ad_hoc",
+     "cls": "tk",
+     "shown": true,
+     "chip": null,
+     "watch": null,
+     "pill": "Needs you",
+     "jump": "Needs you \u00b7 a3",
+     "note": null,
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#140",
+     "init": "ad_hoc",
+     "cls": "tk",
+     "shown": false,
+     "chip": null,
+     "watch": null,
+     "pill": "In review",
+     "jump": null,
+     "note": "Checks passed, ready to merge",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    }
+   ],
+   "subs": [
+    "\u2514\u2500 Sub-epic widgets#110 Conflict resolution (of widgets#100)"
+   ],
+   "quiet": [
+    "\u25b81 idle \u00b7 widgets#140: Crash when the export path has a trailing slashShow"
+   ],
+   "parentChipsInDom": 6,
+   "parentChipsShown": 4,
+   "watcherLeads": true,
+   "nestedUnderSub": true,
+   "contrastTix": {
+    "min": 5.49,
+    "worst": {
+     "text": "Needs you",
+     "ratio": 5.49,
+     "fg": "rgb(148, 82, 4)",
+     "bg": "rgb(241,244,247)"
+    }
+   },
+   "contrastPage": {
+    "min": 5.49,
+    "worst": {
+     "text": "Needs you",
+     "ratio": 5.49,
+     "fg": "rgb(148, 82, 4)",
+     "bg": "rgb(241,244,247)"
+    }
+   }
+  },
+  "dispatch-1440-dark": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "dispatch",
+   "theme": "dark",
+   "pageScroll": false,
+   "sideways": false,
+   "groupBy": [
+    [
+     "initiative",
+     "true"
+    ],
+    [
+     "state",
+     "false"
+    ],
+    [
+     "repo",
+     "false"
+    ]
+   ],
+   "segRole": "group",
+   "fold": "Expand all",
+   "groups": [
+    {
+     "id": "run:run-1",
+     "kind": "epic_run",
+     "name": "Sync engine v2",
+     "expanded": "true",
+     "text": "\u25b8Sync engine v2run-1 \u00b7 epic widgets#1005 tickets \u00b7 1 blocked \u00b7 3 running \u00b7 2/12 done",
+     "shown": true
+    },
+    {
+     "id": "track:ledger-v2",
+     "kind": "track",
+     "name": "Ledger v2",
+     "expanded": "true",
+     "text": "\u25b8Ledger v2track ledger-v21 ticket \u00b7 1 needs you",
+     "shown": true
+    },
+    {
+     "id": "epic:acme/gizmo#20",
+     "kind": "epic",
+     "name": "Offline mode",
+     "expanded": "false",
+     "text": "\u25b8Offline modeepic gizmo#20 \u00b7 no run(gizmo#21 Idle 6h, gizmo#22 Paused 6h)2 tickets \u00b7 1 paused \u00b7 1 idle \u00b7 0/4 done \u00b7 Stalled 6h",
+     "shown": true
+    },
+    {
+     "id": "run:run-2",
+     "kind": "lane_run",
+     "name": "Billing",
+     "expanded": "false",
+     "text": "\u25b8Billingrun-2 \u00b7 lane billing(ledger#51, ledger#52)2 tickets \u00b7 2 running \u00b7 1/6 done",
+     "shown": true
+    },
+    {
+     "id": "milestone:v2.3",
+     "kind": "milestone",
+     "name": "Milestone v2.3",
+     "expanded": "false",
+     "text": "\u25b8Milestone v2.3milestone \u00b7 due 2026-12-05(atlas#7)1 ticket \u00b7 1 running",
+     "shown": true
+    },
+    {
+     "id": "ad_hoc",
+     "kind": "ad_hoc",
+     "name": "Standalone",
+     "expanded": "true",
+     "text": "\u25b8Standalone2 tickets \u00b7 1 needs you \u00b7 1 idle",
+     "shown": true
+    }
+   ],
+   "rows": [
+    {
+     "label": "widgets#100",
+     "init": "run:run-1",
+     "cls": "tk is-watcher",
+     "shown": true,
+     "chip": null,
+     "watch": "epic watcher \u00b7 run-1",
+     "pill": "Blocked on you",
+     "jump": null,
+     "note": "run-1: 2 done, 4 running, 6 waiting",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#103",
+     "init": "run:run-1",
+     "cls": "tk is-child",
+     "shown": true,
+     "chip": "of widgets#100",
+     "watch": null,
+     "pill": "Blocked",
+     "jump": "Blocked \u00b7 a2",
+     "note": null,
+     "holds": "Holds 5/6",
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#111",
+     "init": "run:run-1",
+     "cls": "tk is-nested",
+     "shown": true,
+     "chip": "of widgets#110 \u2192 #100",
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "sol-loop agreed after 2 rounds",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#102",
+     "init": "run:run-1",
+     "cls": "tk is-child",
+     "shown": true,
+     "chip": "of widgets#100",
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "Draft PR open while the batch size is tuned",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#101",
+     "init": "run:run-1",
+     "cls": "tk is-child",
+     "shown": true,
+     "chip": "of widgets#100",
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "Review comment answered, pushed 1 fix",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "ledger#40",
+     "init": "track:ledger-v2",
+     "cls": "tk",
+     "shown": true,
+     "chip": null,
+     "watch": null,
+     "pill": "Needs you",
+     "jump": "Needs you \u00b7 a4",
+     "note": null,
+     "holds": null,
+     "step": "Step 2/3",
+     "dots": 0
+    },
+    {
+     "label": "gizmo#22",
+     "init": "epic:acme/gizmo#20",
+     "cls": "tk is-child",
+     "shown": false,
+     "chip": "of gizmo#20",
+     "watch": null,
+     "pill": "Paused",
+     "jump": null,
+     "note": "Paused: needs a decision on queue persistence",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "gizmo#21",
+     "init": "epic:acme/gizmo#20",
+     "cls": "tk is-child",
+     "shown": false,
+     "chip": "of gizmo#20",
+     "watch": null,
+     "pill": "In review",
+     "jump": null,
+     "note": "Draft PR #31 opened, waiting on device test farm",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "ledger#51",
+     "init": "run:run-2",
+     "cls": "tk",
+     "shown": false,
+     "chip": null,
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "Checks passed on head 0e41b2d",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "ledger#52",
+     "init": "run:run-2",
+     "cls": "tk",
+     "shown": false,
+     "chip": null,
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "Opened PR, checks pending",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "atlas#7",
+     "init": "milestone:v2.3",
+     "cls": "tk",
+     "shown": false,
+     "chip": null,
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "PR open, waiting on review",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "atlas#9",
+     "init": "ad_hoc",
+     "cls": "tk",
+     "shown": true,
+     "chip": null,
+     "watch": null,
+     "pill": "Needs you",
+     "jump": "Needs you \u00b7 a3",
+     "note": null,
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#140",
+     "init": "ad_hoc",
+     "cls": "tk",
+     "shown": false,
+     "chip": null,
+     "watch": null,
+     "pill": "In review",
+     "jump": null,
+     "note": "Checks passed, ready to merge",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    }
+   ],
+   "subs": [
+    "\u2514\u2500 Sub-epic widgets#110 Conflict resolution (of widgets#100)"
+   ],
+   "quiet": [
+    "\u25b81 idle \u00b7 widgets#140: Crash when the export path has a trailing slashShow"
+   ],
+   "parentChipsInDom": 6,
+   "parentChipsShown": 4,
+   "watcherLeads": true,
+   "nestedUnderSub": true,
+   "contrastTix": {
+    "min": 7.05,
+    "worst": {
+     "text": "epic watcher \u00b7 run-1",
+     "ratio": 7.05,
+     "fg": "rgb(163, 179, 201)",
+     "bg": "rgb(28,39,56)"
+    }
+   },
+   "contrastPage": {
+    "min": 7.05,
+    "worst": {
+     "text": "epic watcher \u00b7 run-1",
+     "ratio": 7.05,
+     "fg": "rgb(163, 179, 201)",
+     "bg": "rgb(28,39,56)"
+    }
+   }
+  },
+  "workspace-1440-light": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "workspace",
+   "theme": "light",
+   "pageScroll": false,
+   "sideways": false,
+   "groupBy": [
+    [
+     "initiative",
+     "true"
+    ],
+    [
+     "state",
+     "false"
+    ],
+    [
+     "repo",
+     "false"
+    ]
+   ],
+   "segRole": "group",
+   "fold": "Expand all",
+   "groups": [
+    {
+     "id": "run:run-1",
+     "kind": "epic_run",
+     "name": "Sync engine v2",
+     "expanded": "true",
+     "text": "\u25b8Sync engine v2run-1 \u00b7 epic widgets#1005 tickets \u00b7 1 blocked \u00b7 3 running \u00b7 2/12 done",
+     "shown": true
+    },
+    {
+     "id": "track:ledger-v2",
+     "kind": "track",
+     "name": "Ledger v2",
+     "expanded": "true",
+     "text": "\u25b8Ledger v2track ledger-v21 ticket \u00b7 1 needs you",
+     "shown": true
+    },
+    {
+     "id": "epic:acme/gizmo#20",
+     "kind": "epic",
+     "name": "Offline mode",
+     "expanded": "false",
+     "text": "\u25b8Offline modeepic gizmo#20 \u00b7 no run(gizmo#21 Idle 6h, gizmo#22 Paused 6h)2 tickets \u00b7 1 paused \u00b7 1 idle \u00b7 0/4 done \u00b7 Stalled 6h",
+     "shown": true
+    },
+    {
+     "id": "run:run-2",
+     "kind": "lane_run",
+     "name": "Billing",
+     "expanded": "false",
+     "text": "\u25b8Billingrun-2 \u00b7 lane billing(ledger#51, ledger#52)2 tickets \u00b7 2 running \u00b7 1/6 done",
+     "shown": true
+    },
+    {
+     "id": "milestone:v2.3",
+     "kind": "milestone",
+     "name": "Milestone v2.3",
+     "expanded": "false",
+     "text": "\u25b8Milestone v2.3milestone \u00b7 due 2026-12-05(atlas#7)1 ticket \u00b7 1 running",
+     "shown": true
+    },
+    {
+     "id": "ad_hoc",
+     "kind": "ad_hoc",
+     "name": "Standalone",
+     "expanded": "true",
+     "text": "\u25b8Standalone2 tickets \u00b7 1 needs you \u00b7 1 idle",
+     "shown": true
+    }
+   ],
+   "rows": [
+    {
+     "label": "widgets#100",
+     "init": "run:run-1",
+     "cls": "tk is-watcher",
+     "shown": true,
+     "chip": null,
+     "watch": "epic watcher \u00b7 run-1",
+     "pill": "Blocked on you",
+     "jump": null,
+     "note": "run-1: 2 done, 4 running, 6 waiting",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#103",
+     "init": "run:run-1",
+     "cls": "tk is-child",
+     "shown": true,
+     "chip": "of widgets#100",
+     "watch": null,
+     "pill": "Blocked",
+     "jump": "Blocked \u00b7 a2",
+     "note": null,
+     "holds": "Holds 5/6",
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#111",
+     "init": "run:run-1",
+     "cls": "tk is-nested",
+     "shown": true,
+     "chip": "of widgets#110 \u2192 #100",
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "sol-loop agreed after 2 rounds",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#102",
+     "init": "run:run-1",
+     "cls": "tk is-child",
+     "shown": true,
+     "chip": "of widgets#100",
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "Draft PR open while the batch size is tuned",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#101",
+     "init": "run:run-1",
+     "cls": "tk is-child",
+     "shown": true,
+     "chip": "of widgets#100",
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "Review comment answered, pushed 1 fix",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "ledger#40",
+     "init": "track:ledger-v2",
+     "cls": "tk",
+     "shown": true,
+     "chip": null,
+     "watch": null,
+     "pill": "Needs you",
+     "jump": "Needs you \u00b7 a4",
+     "note": null,
+     "holds": null,
+     "step": "Step 2/3",
+     "dots": 0
+    },
+    {
+     "label": "gizmo#22",
+     "init": "epic:acme/gizmo#20",
+     "cls": "tk is-child",
+     "shown": false,
+     "chip": "of gizmo#20",
+     "watch": null,
+     "pill": "Paused",
+     "jump": null,
+     "note": "Paused: needs a decision on queue persistence",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "gizmo#21",
+     "init": "epic:acme/gizmo#20",
+     "cls": "tk is-child",
+     "shown": false,
+     "chip": "of gizmo#20",
+     "watch": null,
+     "pill": "In review",
+     "jump": null,
+     "note": "Draft PR #31 opened, waiting on device test farm",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "ledger#51",
+     "init": "run:run-2",
+     "cls": "tk",
+     "shown": false,
+     "chip": null,
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "Checks passed on head 0e41b2d",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "ledger#52",
+     "init": "run:run-2",
+     "cls": "tk",
+     "shown": false,
+     "chip": null,
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "Opened PR, checks pending",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "atlas#7",
+     "init": "milestone:v2.3",
+     "cls": "tk",
+     "shown": false,
+     "chip": null,
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "PR open, waiting on review",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "atlas#9",
+     "init": "ad_hoc",
+     "cls": "tk",
+     "shown": true,
+     "chip": null,
+     "watch": null,
+     "pill": "Needs you",
+     "jump": "Needs you \u00b7 a3",
+     "note": null,
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#140",
+     "init": "ad_hoc",
+     "cls": "tk",
+     "shown": false,
+     "chip": null,
+     "watch": null,
+     "pill": "In review",
+     "jump": null,
+     "note": "Checks passed, ready to merge",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    }
+   ],
+   "subs": [
+    "\u2514\u2500 Sub-epic widgets#110 Conflict resolution (of widgets#100)"
+   ],
+   "quiet": [
+    "\u25b81 idle \u00b7 widgets#140: Crash when the export path has a trailing slashShow"
+   ],
+   "parentChipsInDom": 6,
+   "parentChipsShown": 4,
+   "watcherLeads": true,
+   "nestedUnderSub": true,
+   "contrastTix": {
+    "min": 4.56,
+    "worst": {
+     "text": "Pause",
+     "ratio": 4.56,
+     "fg": "rgb(9, 105, 218)",
+     "bg": "rgb(221,244,255)"
+    }
+   },
+   "contrastPage": {
+    "min": 4.53,
+    "worst": {
+     "text": "Review #203",
+     "ratio": 4.53,
+     "fg": "rgb(9, 105, 218)",
+     "bg": "rgb(255,235,233)"
+    }
+   }
+  },
+  "workspace-1440-dark": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "layout": "workspace",
+   "theme": "dark",
+   "pageScroll": false,
+   "sideways": false,
+   "groupBy": [
+    [
+     "initiative",
+     "true"
+    ],
+    [
+     "state",
+     "false"
+    ],
+    [
+     "repo",
+     "false"
+    ]
+   ],
+   "segRole": "group",
+   "fold": "Expand all",
+   "groups": [
+    {
+     "id": "run:run-1",
+     "kind": "epic_run",
+     "name": "Sync engine v2",
+     "expanded": "true",
+     "text": "\u25b8Sync engine v2run-1 \u00b7 epic widgets#1005 tickets \u00b7 1 blocked \u00b7 3 running \u00b7 2/12 done",
+     "shown": true
+    },
+    {
+     "id": "track:ledger-v2",
+     "kind": "track",
+     "name": "Ledger v2",
+     "expanded": "true",
+     "text": "\u25b8Ledger v2track ledger-v21 ticket \u00b7 1 needs you",
+     "shown": true
+    },
+    {
+     "id": "epic:acme/gizmo#20",
+     "kind": "epic",
+     "name": "Offline mode",
+     "expanded": "false",
+     "text": "\u25b8Offline modeepic gizmo#20 \u00b7 no run(gizmo#21 Idle 6h, gizmo#22 Paused 6h)2 tickets \u00b7 1 paused \u00b7 1 idle \u00b7 0/4 done \u00b7 Stalled 6h",
+     "shown": true
+    },
+    {
+     "id": "run:run-2",
+     "kind": "lane_run",
+     "name": "Billing",
+     "expanded": "false",
+     "text": "\u25b8Billingrun-2 \u00b7 lane billing(ledger#51, ledger#52)2 tickets \u00b7 2 running \u00b7 1/6 done",
+     "shown": true
+    },
+    {
+     "id": "milestone:v2.3",
+     "kind": "milestone",
+     "name": "Milestone v2.3",
+     "expanded": "false",
+     "text": "\u25b8Milestone v2.3milestone \u00b7 due 2026-12-05(atlas#7)1 ticket \u00b7 1 running",
+     "shown": true
+    },
+    {
+     "id": "ad_hoc",
+     "kind": "ad_hoc",
+     "name": "Standalone",
+     "expanded": "true",
+     "text": "\u25b8Standalone2 tickets \u00b7 1 needs you \u00b7 1 idle",
+     "shown": true
+    }
+   ],
+   "rows": [
+    {
+     "label": "widgets#100",
+     "init": "run:run-1",
+     "cls": "tk is-watcher",
+     "shown": true,
+     "chip": null,
+     "watch": "epic watcher \u00b7 run-1",
+     "pill": "Blocked on you",
+     "jump": null,
+     "note": "run-1: 2 done, 4 running, 6 waiting",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#103",
+     "init": "run:run-1",
+     "cls": "tk is-child",
+     "shown": true,
+     "chip": "of widgets#100",
+     "watch": null,
+     "pill": "Blocked",
+     "jump": "Blocked \u00b7 a2",
+     "note": null,
+     "holds": "Holds 5/6",
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#111",
+     "init": "run:run-1",
+     "cls": "tk is-nested",
+     "shown": true,
+     "chip": "of widgets#110 \u2192 #100",
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "sol-loop agreed after 2 rounds",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#102",
+     "init": "run:run-1",
+     "cls": "tk is-child",
+     "shown": true,
+     "chip": "of widgets#100",
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "Draft PR open while the batch size is tuned",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#101",
+     "init": "run:run-1",
+     "cls": "tk is-child",
+     "shown": true,
+     "chip": "of widgets#100",
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "Review comment answered, pushed 1 fix",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "ledger#40",
+     "init": "track:ledger-v2",
+     "cls": "tk",
+     "shown": true,
+     "chip": null,
+     "watch": null,
+     "pill": "Needs you",
+     "jump": "Needs you \u00b7 a4",
+     "note": null,
+     "holds": null,
+     "step": "Step 2/3",
+     "dots": 0
+    },
+    {
+     "label": "gizmo#22",
+     "init": "epic:acme/gizmo#20",
+     "cls": "tk is-child",
+     "shown": false,
+     "chip": "of gizmo#20",
+     "watch": null,
+     "pill": "Paused",
+     "jump": null,
+     "note": "Paused: needs a decision on queue persistence",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "gizmo#21",
+     "init": "epic:acme/gizmo#20",
+     "cls": "tk is-child",
+     "shown": false,
+     "chip": "of gizmo#20",
+     "watch": null,
+     "pill": "In review",
+     "jump": null,
+     "note": "Draft PR #31 opened, waiting on device test farm",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "ledger#51",
+     "init": "run:run-2",
+     "cls": "tk",
+     "shown": false,
+     "chip": null,
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "Checks passed on head 0e41b2d",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "ledger#52",
+     "init": "run:run-2",
+     "cls": "tk",
+     "shown": false,
+     "chip": null,
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "Opened PR, checks pending",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "atlas#7",
+     "init": "milestone:v2.3",
+     "cls": "tk",
+     "shown": false,
+     "chip": null,
+     "watch": null,
+     "pill": "Running",
+     "jump": null,
+     "note": "PR open, waiting on review",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "atlas#9",
+     "init": "ad_hoc",
+     "cls": "tk",
+     "shown": true,
+     "chip": null,
+     "watch": null,
+     "pill": "Needs you",
+     "jump": "Needs you \u00b7 a3",
+     "note": null,
+     "holds": null,
+     "step": null,
+     "dots": 0
+    },
+    {
+     "label": "widgets#140",
+     "init": "ad_hoc",
+     "cls": "tk",
+     "shown": false,
+     "chip": null,
+     "watch": null,
+     "pill": "In review",
+     "jump": null,
+     "note": "Checks passed, ready to merge",
+     "holds": null,
+     "step": null,
+     "dots": 0
+    }
+   ],
+   "subs": [
+    "\u2514\u2500 Sub-epic widgets#110 Conflict resolution (of widgets#100)"
+   ],
+   "quiet": [
+    "\u25b81 idle \u00b7 widgets#140: Crash when the export path has a trailing slashShow"
+   ],
+   "parentChipsInDom": 6,
+   "parentChipsShown": 4,
+   "watcherLeads": true,
+   "nestedUnderSub": true,
+   "contrastTix": {
+    "min": 4.95,
+    "worst": {
+     "text": "epic watcher \u00b7 run-1",
+     "ratio": 4.95,
+     "fg": "rgb(139, 148, 158)",
+     "bg": "rgb(33,38,45)"
+    }
+   },
+   "contrastPage": {
+    "min": 4.63,
+    "worst": {
+     "text": "Launch",
+     "ratio": 4.63,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(31,111,235)"
+    }
+   }
+  }
+ },
+ "probes": {
+  "dispatch": {
+   "expanded": {
+    "viewport": [
+     1440,
+     900
+    ],
+    "layout": "dispatch",
+    "theme": "light",
+    "pageScroll": false,
+    "sideways": false,
+    "groupBy": [
+     [
+      "initiative",
+      "true"
+     ],
+     [
+      "state",
+      "false"
+     ],
+     [
+      "repo",
+      "false"
+     ]
+    ],
+    "segRole": "group",
+    "fold": "Fold healthy",
+    "groups": [
+     {
+      "id": "run:run-1",
+      "kind": "epic_run",
+      "name": "Sync engine v2",
+      "expanded": "true",
+      "text": "\u25b8Sync engine v2run-1 \u00b7 epic widgets#1005 tickets \u00b7 1 blocked \u00b7 3 running \u00b7 2/12 done",
+      "shown": true
+     },
+     {
+      "id": "track:ledger-v2",
+      "kind": "track",
+      "name": "Ledger v2",
+      "expanded": "true",
+      "text": "\u25b8Ledger v2track ledger-v21 ticket \u00b7 1 needs you",
+      "shown": true
+     },
+     {
+      "id": "epic:acme/gizmo#20",
+      "kind": "epic",
+      "name": "Offline mode",
+      "expanded": "true",
+      "text": "\u25b8Offline modeepic gizmo#20 \u00b7 no run2 tickets \u00b7 1 paused \u00b7 1 idle \u00b7 0/4 done \u00b7 Stalled 6h",
+      "shown": true
+     },
+     {
+      "id": "run:run-2",
+      "kind": "lane_run",
+      "name": "Billing",
+      "expanded": "true",
+      "text": "\u25b8Billingrun-2 \u00b7 lane billing2 tickets \u00b7 2 running \u00b7 1/6 done",
+      "shown": true
+     },
+     {
+      "id": "milestone:v2.3",
+      "kind": "milestone",
+      "name": "Milestone v2.3",
+      "expanded": "true",
+      "text": "\u25b8Milestone v2.3milestone \u00b7 due 2026-12-051 ticket \u00b7 1 running",
+      "shown": true
+     },
+     {
+      "id": "ad_hoc",
+      "kind": "ad_hoc",
+      "name": "Standalone",
+      "expanded": "true",
+      "text": "\u25b8Standalone2 tickets \u00b7 1 needs you \u00b7 1 idle",
+      "shown": true
+     }
+    ],
+    "rows": [
+     {
+      "label": "widgets#100",
+      "init": "run:run-1",
+      "cls": "tk is-watcher",
+      "shown": true,
+      "chip": null,
+      "watch": "epic watcher \u00b7 run-1",
+      "pill": "Blocked on you",
+      "jump": null,
+      "note": "run-1: 2 done, 4 running, 6 waiting",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#103",
+      "init": "run:run-1",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Blocked",
+      "jump": "Blocked \u00b7 a2",
+      "note": null,
+      "holds": "Holds 5/6",
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#111",
+      "init": "run:run-1",
+      "cls": "tk is-nested",
+      "shown": true,
+      "chip": "of widgets#110 \u2192 #100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "sol-loop agreed after 2 rounds",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#102",
+      "init": "run:run-1",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Draft PR open while the batch size is tuned",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#101",
+      "init": "run:run-1",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Review comment answered, pushed 1 fix",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#40",
+      "init": "track:ledger-v2",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a4",
+      "note": null,
+      "holds": null,
+      "step": "Step 2/3",
+      "dots": 0
+     },
+     {
+      "label": "gizmo#22",
+      "init": "epic:acme/gizmo#20",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "Paused",
+      "jump": null,
+      "note": "Paused: needs a decision on queue persistence",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "gizmo#21",
+      "init": "epic:acme/gizmo#20",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Draft PR #31 opened, waiting on device test farm",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#51",
+      "init": "run:run-2",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Checks passed on head 0e41b2d",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#52",
+      "init": "run:run-2",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Opened PR, checks pending",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "atlas#7",
+      "init": "milestone:v2.3",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "PR open, waiting on review",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "atlas#9",
+      "init": "ad_hoc",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a3",
+      "note": null,
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#140",
+      "init": "ad_hoc",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Checks passed, ready to merge",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     }
+    ],
+    "subs": [
+     "\u2514\u2500 Sub-epic widgets#110 Conflict resolution (of widgets#100)"
+    ],
+    "quiet": [
+     "\u25b81 idle \u00b7 widgets#140: Crash when the export path has a trailing slashFold"
+    ],
+    "parentChipsInDom": 6,
+    "parentChipsShown": 6,
+    "watcherLeads": true,
+    "nestedUnderSub": true,
+    "contrastTix": {
+     "min": 5.49,
+     "worst": {
+      "text": "Needs you",
+      "ratio": 5.49,
+      "fg": "rgb(148, 82, 4)",
+      "bg": "rgb(241,244,247)"
+     }
+    },
+    "contrastPage": {
+     "min": 5.49,
+     "worst": {
+      "text": "Needs you",
+      "ratio": 5.49,
+      "fg": "rgb(148, 82, 4)",
+      "bg": "rgb(241,244,247)"
+     }
+    }
+   },
+   "folded": {
+    "viewport": [
+     1440,
+     900
+    ],
+    "layout": "dispatch",
+    "theme": "light",
+    "pageScroll": false,
+    "sideways": false,
+    "groupBy": [
+     [
+      "initiative",
+      "true"
+     ],
+     [
+      "state",
+      "false"
+     ],
+     [
+      "repo",
+      "false"
+     ]
+    ],
+    "segRole": "group",
+    "fold": "Expand all",
+    "groups": [
+     {
+      "id": "run:run-1",
+      "kind": "epic_run",
+      "name": "Sync engine v2",
+      "expanded": "true",
+      "text": "\u25b8Sync engine v2run-1 \u00b7 epic widgets#1005 tickets \u00b7 1 blocked \u00b7 3 running \u00b7 2/12 done",
+      "shown": true
+     },
+     {
+      "id": "track:ledger-v2",
+      "kind": "track",
+      "name": "Ledger v2",
+      "expanded": "true",
+      "text": "\u25b8Ledger v2track ledger-v21 ticket \u00b7 1 needs you",
+      "shown": true
+     },
+     {
+      "id": "epic:acme/gizmo#20",
+      "kind": "epic",
+      "name": "Offline mode",
+      "expanded": "false",
+      "text": "\u25b8Offline modeepic gizmo#20 \u00b7 no run(gizmo#21 Idle 6h, gizmo#22 Paused 6h)2 tickets \u00b7 1 paused \u00b7 1 idle \u00b7 0/4 done \u00b7 Stalled 6h",
+      "shown": true
+     },
+     {
+      "id": "run:run-2",
+      "kind": "lane_run",
+      "name": "Billing",
+      "expanded": "false",
+      "text": "\u25b8Billingrun-2 \u00b7 lane billing(ledger#51, ledger#52)2 tickets \u00b7 2 running \u00b7 1/6 done",
+      "shown": true
+     },
+     {
+      "id": "milestone:v2.3",
+      "kind": "milestone",
+      "name": "Milestone v2.3",
+      "expanded": "false",
+      "text": "\u25b8Milestone v2.3milestone \u00b7 due 2026-12-05(atlas#7)1 ticket \u00b7 1 running",
+      "shown": true
+     },
+     {
+      "id": "ad_hoc",
+      "kind": "ad_hoc",
+      "name": "Standalone",
+      "expanded": "true",
+      "text": "\u25b8Standalone2 tickets \u00b7 1 needs you \u00b7 1 idle",
+      "shown": true
+     }
+    ],
+    "rows": [
+     {
+      "label": "widgets#100",
+      "init": "run:run-1",
+      "cls": "tk is-watcher",
+      "shown": true,
+      "chip": null,
+      "watch": "epic watcher \u00b7 run-1",
+      "pill": "Blocked on you",
+      "jump": null,
+      "note": "run-1: 2 done, 4 running, 6 waiting",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#103",
+      "init": "run:run-1",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Blocked",
+      "jump": "Blocked \u00b7 a2",
+      "note": null,
+      "holds": "Holds 5/6",
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#111",
+      "init": "run:run-1",
+      "cls": "tk is-nested",
+      "shown": true,
+      "chip": "of widgets#110 \u2192 #100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "sol-loop agreed after 2 rounds",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#102",
+      "init": "run:run-1",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Draft PR open while the batch size is tuned",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#101",
+      "init": "run:run-1",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Review comment answered, pushed 1 fix",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#40",
+      "init": "track:ledger-v2",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a4",
+      "note": null,
+      "holds": null,
+      "step": "Step 2/3",
+      "dots": 0
+     },
+     {
+      "label": "gizmo#22",
+      "init": "epic:acme/gizmo#20",
+      "cls": "tk is-child",
+      "shown": false,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "Paused",
+      "jump": null,
+      "note": "Paused: needs a decision on queue persistence",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "gizmo#21",
+      "init": "epic:acme/gizmo#20",
+      "cls": "tk is-child",
+      "shown": false,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Draft PR #31 opened, waiting on device test farm",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#51",
+      "init": "run:run-2",
+      "cls": "tk",
+      "shown": false,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Checks passed on head 0e41b2d",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#52",
+      "init": "run:run-2",
+      "cls": "tk",
+      "shown": false,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Opened PR, checks pending",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "atlas#7",
+      "init": "milestone:v2.3",
+      "cls": "tk",
+      "shown": false,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "PR open, waiting on review",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "atlas#9",
+      "init": "ad_hoc",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a3",
+      "note": null,
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#140",
+      "init": "ad_hoc",
+      "cls": "tk",
+      "shown": false,
+      "chip": null,
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Checks passed, ready to merge",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     }
+    ],
+    "subs": [
+     "\u2514\u2500 Sub-epic widgets#110 Conflict resolution (of widgets#100)"
+    ],
+    "quiet": [
+     "\u25b81 idle \u00b7 widgets#140: Crash when the export path has a trailing slashShow"
+    ],
+    "parentChipsInDom": 6,
+    "parentChipsShown": 4,
+    "watcherLeads": true,
+    "nestedUnderSub": true,
+    "contrastTix": {
+     "min": 5.49,
+     "worst": {
+      "text": "Needs you",
+      "ratio": 5.49,
+      "fg": "rgb(148, 82, 4)",
+      "bg": "rgb(241,244,247)"
+     }
+    },
+    "contrastPage": {
+     "min": 5.49,
+     "worst": {
+      "text": "Needs you",
+      "ratio": 5.49,
+      "fg": "rgb(148, 82, 4)",
+      "bg": "rgb(241,244,247)"
+     }
+    }
+   },
+   "state": {
+    "viewport": [
+     1440,
+     900
+    ],
+    "layout": "dispatch",
+    "theme": "light",
+    "pageScroll": false,
+    "sideways": false,
+    "groupBy": [
+     [
+      "initiative",
+      "false"
+     ],
+     [
+      "state",
+      "true"
+     ],
+     [
+      "repo",
+      "false"
+     ]
+    ],
+    "segRole": "group",
+    "fold": "Fold healthy",
+    "groups": [
+     {
+      "id": "blocked",
+      "kind": "state",
+      "name": "Blocked",
+      "expanded": "true",
+      "text": "\u25b8Blocked1 ticket",
+      "shown": true
+     },
+     {
+      "id": "need",
+      "kind": "state",
+      "name": "Needs you",
+      "expanded": "true",
+      "text": "\u25b8Needs you2 tickets",
+      "shown": true
+     },
+     {
+      "id": "run",
+      "kind": "state",
+      "name": "Running",
+      "expanded": "true",
+      "text": "\u25b8Running6 tickets",
+      "shown": true
+     },
+     {
+      "id": "pause",
+      "kind": "state",
+      "name": "Paused",
+      "expanded": "true",
+      "text": "\u25b8Paused1 ticket",
+      "shown": true
+     },
+     {
+      "id": "idle",
+      "kind": "state",
+      "name": "Idle",
+      "expanded": "true",
+      "text": "\u25b8Idle3 tickets",
+      "shown": true
+     }
+    ],
+    "rows": [
+     {
+      "label": "widgets#103",
+      "init": "blocked",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Blocked",
+      "jump": "Blocked \u00b7 a2",
+      "note": null,
+      "holds": "Holds 5/6",
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "atlas#9",
+      "init": "need",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a3",
+      "note": null,
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#40",
+      "init": "need",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a4",
+      "note": null,
+      "holds": null,
+      "step": "Step 2/3",
+      "dots": 0
+     },
+     {
+      "label": "widgets#111",
+      "init": "run",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of widgets#110",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "sol-loop agreed after 2 rounds",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "atlas#7",
+      "init": "run",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "PR open, waiting on review",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#102",
+      "init": "run",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Draft PR open while the batch size is tuned",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#101",
+      "init": "run",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Review comment answered, pushed 1 fix",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#51",
+      "init": "run",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Checks passed on head 0e41b2d",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#52",
+      "init": "run",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Opened PR, checks pending",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "gizmo#22",
+      "init": "pause",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "Paused",
+      "jump": null,
+      "note": "Paused: needs a decision on queue persistence",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "gizmo#21",
+      "init": "idle",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Draft PR #31 opened, waiting on device test farm",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#100",
+      "init": "idle",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": "epic watcher",
+      "pill": "Idle",
+      "jump": null,
+      "note": "run-1: 2 done, 4 running, 6 waiting",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#140",
+      "init": "idle",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Checks passed, ready to merge",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     }
+    ],
+    "subs": [],
+    "quiet": [],
+    "parentChipsInDom": 6,
+    "parentChipsShown": 6,
+    "watcherLeads": false,
+    "nestedUnderSub": false,
+    "contrastTix": {
+     "min": 6.06,
+     "worst": {
+      "text": "Needs you",
+      "ratio": 6.06,
+      "fg": "rgb(148, 82, 4)",
+      "bg": "rgb(255,255,255)"
+     }
+    },
+    "contrastPage": {
+     "min": 6.06,
+     "worst": {
+      "text": "Needs you",
+      "ratio": 6.06,
+      "fg": "rgb(148, 82, 4)",
+      "bg": "rgb(255,255,255)"
+     }
+    }
+   },
+   "repo": {
+    "viewport": [
+     1440,
+     900
+    ],
+    "layout": "dispatch",
+    "theme": "light",
+    "pageScroll": false,
+    "sideways": false,
+    "groupBy": [
+     [
+      "initiative",
+      "false"
+     ],
+     [
+      "state",
+      "false"
+     ],
+     [
+      "repo",
+      "true"
+     ]
+    ],
+    "segRole": "group",
+    "fold": "Fold healthy",
+    "groups": [
+     {
+      "id": "acme/atlas",
+      "kind": "repo",
+      "name": "acme/atlas",
+      "expanded": "true",
+      "text": "\u25b8acme/atlas2 tickets \u00b7 1 needs you \u00b7 1 running",
+      "shown": true
+     },
+     {
+      "id": "acme/gizmo",
+      "kind": "repo",
+      "name": "acme/gizmo",
+      "expanded": "true",
+      "text": "\u25b8acme/gizmo2 tickets \u00b7 1 paused \u00b7 1 idle",
+      "shown": true
+     },
+     {
+      "id": "acme/ledger",
+      "kind": "repo",
+      "name": "acme/ledger",
+      "expanded": "true",
+      "text": "\u25b8acme/ledger3 tickets \u00b7 1 needs you \u00b7 2 running",
+      "shown": true
+     },
+     {
+      "id": "acme/widgets",
+      "kind": "repo",
+      "name": "acme/widgets",
+      "expanded": "true",
+      "text": "\u25b8acme/widgets6 tickets \u00b7 1 blocked \u00b7 3 running \u00b7 2 idle",
+      "shown": true
+     }
+    ],
+    "rows": [
+     {
+      "label": "atlas#9",
+      "init": "acme/atlas",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a3",
+      "note": null,
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "atlas#7",
+      "init": "acme/atlas",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "PR open, waiting on review",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "gizmo#22",
+      "init": "acme/gizmo",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "Paused",
+      "jump": null,
+      "note": "Paused: needs a decision on queue persistence",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "gizmo#21",
+      "init": "acme/gizmo",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Draft PR #31 opened, waiting on device test farm",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#40",
+      "init": "acme/ledger",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a4",
+      "note": null,
+      "holds": null,
+      "step": "Step 2/3",
+      "dots": 0
+     },
+     {
+      "label": "ledger#51",
+      "init": "acme/ledger",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Checks passed on head 0e41b2d",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#52",
+      "init": "acme/ledger",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Opened PR, checks pending",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#103",
+      "init": "acme/widgets",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Blocked",
+      "jump": "Blocked \u00b7 a2",
+      "note": null,
+      "holds": "Holds 5/6",
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#111",
+      "init": "acme/widgets",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of widgets#110",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "sol-loop agreed after 2 rounds",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#102",
+      "init": "acme/widgets",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Draft PR open while the batch size is tuned",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#101",
+      "init": "acme/widgets",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Review comment answered, pushed 1 fix",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#100",
+      "init": "acme/widgets",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": "epic watcher",
+      "pill": "Idle",
+      "jump": null,
+      "note": "run-1: 2 done, 4 running, 6 waiting",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#140",
+      "init": "acme/widgets",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Checks passed, ready to merge",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     }
+    ],
+    "subs": [],
+    "quiet": [],
+    "parentChipsInDom": 6,
+    "parentChipsShown": 6,
+    "watcherLeads": false,
+    "nestedUnderSub": false,
+    "contrastTix": {
+     "min": 6.06,
+     "worst": {
+      "text": "Needs you",
+      "ratio": 6.06,
+      "fg": "rgb(148, 82, 4)",
+      "bg": "rgb(255,255,255)"
+     }
+    },
+    "contrastPage": {
+     "min": 6.06,
+     "worst": {
+      "text": "Needs you",
+      "ratio": 6.06,
+      "fg": "rgb(148, 82, 4)",
+      "bg": "rgb(255,255,255)"
+     }
+    }
+   },
+   "initiative": {
+    "viewport": [
+     1440,
+     900
+    ],
+    "layout": "dispatch",
+    "theme": "light",
+    "pageScroll": false,
+    "sideways": false,
+    "groupBy": [
+     [
+      "initiative",
+      "true"
+     ],
+     [
+      "state",
+      "false"
+     ],
+     [
+      "repo",
+      "false"
+     ]
+    ],
+    "segRole": "group",
+    "fold": "Expand all",
+    "groups": [
+     {
+      "id": "run:run-1",
+      "kind": "epic_run",
+      "name": "Sync engine v2",
+      "expanded": "true",
+      "text": "\u25b8Sync engine v2run-1 \u00b7 epic widgets#1005 tickets \u00b7 1 blocked \u00b7 3 running \u00b7 2/12 done",
+      "shown": true
+     },
+     {
+      "id": "track:ledger-v2",
+      "kind": "track",
+      "name": "Ledger v2",
+      "expanded": "true",
+      "text": "\u25b8Ledger v2track ledger-v21 ticket \u00b7 1 needs you",
+      "shown": true
+     },
+     {
+      "id": "epic:acme/gizmo#20",
+      "kind": "epic",
+      "name": "Offline mode",
+      "expanded": "false",
+      "text": "\u25b8Offline modeepic gizmo#20 \u00b7 no run(gizmo#21 Idle 6h, gizmo#22 Paused 6h)2 tickets \u00b7 1 paused \u00b7 1 idle \u00b7 0/4 done \u00b7 Stalled 6h",
+      "shown": true
+     },
+     {
+      "id": "run:run-2",
+      "kind": "lane_run",
+      "name": "Billing",
+      "expanded": "false",
+      "text": "\u25b8Billingrun-2 \u00b7 lane billing(ledger#51, ledger#52)2 tickets \u00b7 2 running \u00b7 1/6 done",
+      "shown": true
+     },
+     {
+      "id": "milestone:v2.3",
+      "kind": "milestone",
+      "name": "Milestone v2.3",
+      "expanded": "false",
+      "text": "\u25b8Milestone v2.3milestone \u00b7 due 2026-12-05(atlas#7)1 ticket \u00b7 1 running",
+      "shown": true
+     },
+     {
+      "id": "ad_hoc",
+      "kind": "ad_hoc",
+      "name": "Standalone",
+      "expanded": "true",
+      "text": "\u25b8Standalone2 tickets \u00b7 1 needs you \u00b7 1 idle",
+      "shown": true
+     }
+    ],
+    "rows": [
+     {
+      "label": "widgets#100",
+      "init": "run:run-1",
+      "cls": "tk is-watcher",
+      "shown": true,
+      "chip": null,
+      "watch": "epic watcher \u00b7 run-1",
+      "pill": "Blocked on you",
+      "jump": null,
+      "note": "run-1: 2 done, 4 running, 6 waiting",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#103",
+      "init": "run:run-1",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Blocked",
+      "jump": "Blocked \u00b7 a2",
+      "note": null,
+      "holds": "Holds 5/6",
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#111",
+      "init": "run:run-1",
+      "cls": "tk is-nested",
+      "shown": true,
+      "chip": "of widgets#110 \u2192 #100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "sol-loop agreed after 2 rounds",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#102",
+      "init": "run:run-1",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Draft PR open while the batch size is tuned",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#101",
+      "init": "run:run-1",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Review comment answered, pushed 1 fix",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#40",
+      "init": "track:ledger-v2",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a4",
+      "note": null,
+      "holds": null,
+      "step": "Step 2/3",
+      "dots": 0
+     },
+     {
+      "label": "gizmo#22",
+      "init": "epic:acme/gizmo#20",
+      "cls": "tk is-child",
+      "shown": false,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "Paused",
+      "jump": null,
+      "note": "Paused: needs a decision on queue persistence",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "gizmo#21",
+      "init": "epic:acme/gizmo#20",
+      "cls": "tk is-child",
+      "shown": false,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Draft PR #31 opened, waiting on device test farm",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#51",
+      "init": "run:run-2",
+      "cls": "tk",
+      "shown": false,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Checks passed on head 0e41b2d",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#52",
+      "init": "run:run-2",
+      "cls": "tk",
+      "shown": false,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Opened PR, checks pending",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "atlas#7",
+      "init": "milestone:v2.3",
+      "cls": "tk",
+      "shown": false,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "PR open, waiting on review",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "atlas#9",
+      "init": "ad_hoc",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a3",
+      "note": null,
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#140",
+      "init": "ad_hoc",
+      "cls": "tk",
+      "shown": false,
+      "chip": null,
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Checks passed, ready to merge",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     }
+    ],
+    "subs": [
+     "\u2514\u2500 Sub-epic widgets#110 Conflict resolution (of widgets#100)"
+    ],
+    "quiet": [
+     "\u25b81 idle \u00b7 widgets#140: Crash when the export path has a trailing slashShow"
+    ],
+    "parentChipsInDom": 6,
+    "parentChipsShown": 4,
+    "watcherLeads": true,
+    "nestedUnderSub": true,
+    "contrastTix": {
+     "min": 5.49,
+     "worst": {
+      "text": "Needs you",
+      "ratio": 5.49,
+      "fg": "rgb(148, 82, 4)",
+      "bg": "rgb(241,244,247)"
+     }
+    },
+    "contrastPage": {
+     "min": 5.49,
+     "worst": {
+      "text": "Needs you",
+      "ratio": 5.49,
+      "fg": "rgb(148, 82, 4)",
+      "bg": "rgb(241,244,247)"
+     }
+    }
+   },
+   "jump": {
+    "focusedCard": true,
+    "key": "a2"
+   }
+  },
+  "workspace": {
+   "expanded": {
+    "viewport": [
+     1440,
+     900
+    ],
+    "layout": "workspace",
+    "theme": "light",
+    "pageScroll": false,
+    "sideways": false,
+    "groupBy": [
+     [
+      "initiative",
+      "true"
+     ],
+     [
+      "state",
+      "false"
+     ],
+     [
+      "repo",
+      "false"
+     ]
+    ],
+    "segRole": "group",
+    "fold": "Fold healthy",
+    "groups": [
+     {
+      "id": "run:run-1",
+      "kind": "epic_run",
+      "name": "Sync engine v2",
+      "expanded": "true",
+      "text": "\u25b8Sync engine v2run-1 \u00b7 epic widgets#1005 tickets \u00b7 1 blocked \u00b7 3 running \u00b7 2/12 done",
+      "shown": true
+     },
+     {
+      "id": "track:ledger-v2",
+      "kind": "track",
+      "name": "Ledger v2",
+      "expanded": "true",
+      "text": "\u25b8Ledger v2track ledger-v21 ticket \u00b7 1 needs you",
+      "shown": true
+     },
+     {
+      "id": "epic:acme/gizmo#20",
+      "kind": "epic",
+      "name": "Offline mode",
+      "expanded": "true",
+      "text": "\u25b8Offline modeepic gizmo#20 \u00b7 no run2 tickets \u00b7 1 paused \u00b7 1 idle \u00b7 0/4 done \u00b7 Stalled 6h",
+      "shown": true
+     },
+     {
+      "id": "run:run-2",
+      "kind": "lane_run",
+      "name": "Billing",
+      "expanded": "true",
+      "text": "\u25b8Billingrun-2 \u00b7 lane billing2 tickets \u00b7 2 running \u00b7 1/6 done",
+      "shown": true
+     },
+     {
+      "id": "milestone:v2.3",
+      "kind": "milestone",
+      "name": "Milestone v2.3",
+      "expanded": "true",
+      "text": "\u25b8Milestone v2.3milestone \u00b7 due 2026-12-051 ticket \u00b7 1 running",
+      "shown": true
+     },
+     {
+      "id": "ad_hoc",
+      "kind": "ad_hoc",
+      "name": "Standalone",
+      "expanded": "true",
+      "text": "\u25b8Standalone2 tickets \u00b7 1 needs you \u00b7 1 idle",
+      "shown": true
+     }
+    ],
+    "rows": [
+     {
+      "label": "widgets#100",
+      "init": "run:run-1",
+      "cls": "tk is-watcher",
+      "shown": true,
+      "chip": null,
+      "watch": "epic watcher \u00b7 run-1",
+      "pill": "Blocked on you",
+      "jump": null,
+      "note": "run-1: 2 done, 4 running, 6 waiting",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#103",
+      "init": "run:run-1",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Blocked",
+      "jump": "Blocked \u00b7 a2",
+      "note": null,
+      "holds": "Holds 5/6",
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#111",
+      "init": "run:run-1",
+      "cls": "tk is-nested",
+      "shown": true,
+      "chip": "of widgets#110 \u2192 #100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "sol-loop agreed after 2 rounds",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#102",
+      "init": "run:run-1",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Draft PR open while the batch size is tuned",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#101",
+      "init": "run:run-1",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Review comment answered, pushed 1 fix",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#40",
+      "init": "track:ledger-v2",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a4",
+      "note": null,
+      "holds": null,
+      "step": "Step 2/3",
+      "dots": 0
+     },
+     {
+      "label": "gizmo#22",
+      "init": "epic:acme/gizmo#20",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "Paused",
+      "jump": null,
+      "note": "Paused: needs a decision on queue persistence",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "gizmo#21",
+      "init": "epic:acme/gizmo#20",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Draft PR #31 opened, waiting on device test farm",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#51",
+      "init": "run:run-2",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Checks passed on head 0e41b2d",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#52",
+      "init": "run:run-2",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Opened PR, checks pending",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "atlas#7",
+      "init": "milestone:v2.3",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "PR open, waiting on review",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "atlas#9",
+      "init": "ad_hoc",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a3",
+      "note": null,
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#140",
+      "init": "ad_hoc",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Checks passed, ready to merge",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     }
+    ],
+    "subs": [
+     "\u2514\u2500 Sub-epic widgets#110 Conflict resolution (of widgets#100)"
+    ],
+    "quiet": [
+     "\u25b81 idle \u00b7 widgets#140: Crash when the export path has a trailing slashFold"
+    ],
+    "parentChipsInDom": 6,
+    "parentChipsShown": 6,
+    "watcherLeads": true,
+    "nestedUnderSub": true,
+    "contrastTix": {
+     "min": 4.56,
+     "worst": {
+      "text": "Pause",
+      "ratio": 4.56,
+      "fg": "rgb(9, 105, 218)",
+      "bg": "rgb(221,244,255)"
+     }
+    },
+    "contrastPage": {
+     "min": 4.53,
+     "worst": {
+      "text": "Review #203",
+      "ratio": 4.53,
+      "fg": "rgb(9, 105, 218)",
+      "bg": "rgb(255,235,233)"
+     }
+    }
+   },
+   "folded": {
+    "viewport": [
+     1440,
+     900
+    ],
+    "layout": "workspace",
+    "theme": "light",
+    "pageScroll": false,
+    "sideways": false,
+    "groupBy": [
+     [
+      "initiative",
+      "true"
+     ],
+     [
+      "state",
+      "false"
+     ],
+     [
+      "repo",
+      "false"
+     ]
+    ],
+    "segRole": "group",
+    "fold": "Expand all",
+    "groups": [
+     {
+      "id": "run:run-1",
+      "kind": "epic_run",
+      "name": "Sync engine v2",
+      "expanded": "true",
+      "text": "\u25b8Sync engine v2run-1 \u00b7 epic widgets#1005 tickets \u00b7 1 blocked \u00b7 3 running \u00b7 2/12 done",
+      "shown": true
+     },
+     {
+      "id": "track:ledger-v2",
+      "kind": "track",
+      "name": "Ledger v2",
+      "expanded": "true",
+      "text": "\u25b8Ledger v2track ledger-v21 ticket \u00b7 1 needs you",
+      "shown": true
+     },
+     {
+      "id": "epic:acme/gizmo#20",
+      "kind": "epic",
+      "name": "Offline mode",
+      "expanded": "false",
+      "text": "\u25b8Offline modeepic gizmo#20 \u00b7 no run(gizmo#21 Idle 6h, gizmo#22 Paused 6h)2 tickets \u00b7 1 paused \u00b7 1 idle \u00b7 0/4 done \u00b7 Stalled 6h",
+      "shown": true
+     },
+     {
+      "id": "run:run-2",
+      "kind": "lane_run",
+      "name": "Billing",
+      "expanded": "false",
+      "text": "\u25b8Billingrun-2 \u00b7 lane billing(ledger#51, ledger#52)2 tickets \u00b7 2 running \u00b7 1/6 done",
+      "shown": true
+     },
+     {
+      "id": "milestone:v2.3",
+      "kind": "milestone",
+      "name": "Milestone v2.3",
+      "expanded": "false",
+      "text": "\u25b8Milestone v2.3milestone \u00b7 due 2026-12-05(atlas#7)1 ticket \u00b7 1 running",
+      "shown": true
+     },
+     {
+      "id": "ad_hoc",
+      "kind": "ad_hoc",
+      "name": "Standalone",
+      "expanded": "true",
+      "text": "\u25b8Standalone2 tickets \u00b7 1 needs you \u00b7 1 idle",
+      "shown": true
+     }
+    ],
+    "rows": [
+     {
+      "label": "widgets#100",
+      "init": "run:run-1",
+      "cls": "tk is-watcher",
+      "shown": true,
+      "chip": null,
+      "watch": "epic watcher \u00b7 run-1",
+      "pill": "Blocked on you",
+      "jump": null,
+      "note": "run-1: 2 done, 4 running, 6 waiting",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#103",
+      "init": "run:run-1",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Blocked",
+      "jump": "Blocked \u00b7 a2",
+      "note": null,
+      "holds": "Holds 5/6",
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#111",
+      "init": "run:run-1",
+      "cls": "tk is-nested",
+      "shown": true,
+      "chip": "of widgets#110 \u2192 #100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "sol-loop agreed after 2 rounds",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#102",
+      "init": "run:run-1",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Draft PR open while the batch size is tuned",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#101",
+      "init": "run:run-1",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Review comment answered, pushed 1 fix",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#40",
+      "init": "track:ledger-v2",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a4",
+      "note": null,
+      "holds": null,
+      "step": "Step 2/3",
+      "dots": 0
+     },
+     {
+      "label": "gizmo#22",
+      "init": "epic:acme/gizmo#20",
+      "cls": "tk is-child",
+      "shown": false,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "Paused",
+      "jump": null,
+      "note": "Paused: needs a decision on queue persistence",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "gizmo#21",
+      "init": "epic:acme/gizmo#20",
+      "cls": "tk is-child",
+      "shown": false,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Draft PR #31 opened, waiting on device test farm",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#51",
+      "init": "run:run-2",
+      "cls": "tk",
+      "shown": false,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Checks passed on head 0e41b2d",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#52",
+      "init": "run:run-2",
+      "cls": "tk",
+      "shown": false,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Opened PR, checks pending",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "atlas#7",
+      "init": "milestone:v2.3",
+      "cls": "tk",
+      "shown": false,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "PR open, waiting on review",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "atlas#9",
+      "init": "ad_hoc",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a3",
+      "note": null,
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#140",
+      "init": "ad_hoc",
+      "cls": "tk",
+      "shown": false,
+      "chip": null,
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Checks passed, ready to merge",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     }
+    ],
+    "subs": [
+     "\u2514\u2500 Sub-epic widgets#110 Conflict resolution (of widgets#100)"
+    ],
+    "quiet": [
+     "\u25b81 idle \u00b7 widgets#140: Crash when the export path has a trailing slashShow"
+    ],
+    "parentChipsInDom": 6,
+    "parentChipsShown": 4,
+    "watcherLeads": true,
+    "nestedUnderSub": true,
+    "contrastTix": {
+     "min": 4.56,
+     "worst": {
+      "text": "Pause",
+      "ratio": 4.56,
+      "fg": "rgb(9, 105, 218)",
+      "bg": "rgb(221,244,255)"
+     }
+    },
+    "contrastPage": {
+     "min": 4.53,
+     "worst": {
+      "text": "Review #203",
+      "ratio": 4.53,
+      "fg": "rgb(9, 105, 218)",
+      "bg": "rgb(255,235,233)"
+     }
+    }
+   },
+   "state": {
+    "viewport": [
+     1440,
+     900
+    ],
+    "layout": "workspace",
+    "theme": "light",
+    "pageScroll": false,
+    "sideways": false,
+    "groupBy": [
+     [
+      "initiative",
+      "false"
+     ],
+     [
+      "state",
+      "true"
+     ],
+     [
+      "repo",
+      "false"
+     ]
+    ],
+    "segRole": "group",
+    "fold": "Fold healthy",
+    "groups": [
+     {
+      "id": "blocked",
+      "kind": "state",
+      "name": "Blocked",
+      "expanded": "true",
+      "text": "\u25b8Blocked1 ticket",
+      "shown": true
+     },
+     {
+      "id": "need",
+      "kind": "state",
+      "name": "Needs you",
+      "expanded": "true",
+      "text": "\u25b8Needs you2 tickets",
+      "shown": true
+     },
+     {
+      "id": "run",
+      "kind": "state",
+      "name": "Running",
+      "expanded": "true",
+      "text": "\u25b8Running6 tickets",
+      "shown": true
+     },
+     {
+      "id": "pause",
+      "kind": "state",
+      "name": "Paused",
+      "expanded": "true",
+      "text": "\u25b8Paused1 ticket",
+      "shown": true
+     },
+     {
+      "id": "idle",
+      "kind": "state",
+      "name": "Idle",
+      "expanded": "true",
+      "text": "\u25b8Idle3 tickets",
+      "shown": true
+     }
+    ],
+    "rows": [
+     {
+      "label": "widgets#103",
+      "init": "blocked",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Blocked",
+      "jump": "Blocked \u00b7 a2",
+      "note": null,
+      "holds": "Holds 5/6",
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "atlas#9",
+      "init": "need",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a3",
+      "note": null,
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#40",
+      "init": "need",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a4",
+      "note": null,
+      "holds": null,
+      "step": "Step 2/3",
+      "dots": 0
+     },
+     {
+      "label": "widgets#111",
+      "init": "run",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of widgets#110",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "sol-loop agreed after 2 rounds",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "atlas#7",
+      "init": "run",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "PR open, waiting on review",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#102",
+      "init": "run",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Draft PR open while the batch size is tuned",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#101",
+      "init": "run",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Review comment answered, pushed 1 fix",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#51",
+      "init": "run",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Checks passed on head 0e41b2d",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#52",
+      "init": "run",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Opened PR, checks pending",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "gizmo#22",
+      "init": "pause",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "Paused",
+      "jump": null,
+      "note": "Paused: needs a decision on queue persistence",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "gizmo#21",
+      "init": "idle",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Draft PR #31 opened, waiting on device test farm",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#100",
+      "init": "idle",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": "epic watcher",
+      "pill": "Idle",
+      "jump": null,
+      "note": "run-1: 2 done, 4 running, 6 waiting",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#140",
+      "init": "idle",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Checks passed, ready to merge",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     }
+    ],
+    "subs": [],
+    "quiet": [],
+    "parentChipsInDom": 6,
+    "parentChipsShown": 6,
+    "watcherLeads": false,
+    "nestedUnderSub": false,
+    "contrastTix": {
+     "min": 4.57,
+     "worst": {
+      "text": "Holds 5/6",
+      "ratio": 4.57,
+      "fg": "rgb(209, 36, 47)",
+      "bg": "rgb(255,235,233)"
+     }
+    },
+    "contrastPage": {
+     "min": 4.53,
+     "worst": {
+      "text": "Review #203",
+      "ratio": 4.53,
+      "fg": "rgb(9, 105, 218)",
+      "bg": "rgb(255,235,233)"
+     }
+    }
+   },
+   "repo": {
+    "viewport": [
+     1440,
+     900
+    ],
+    "layout": "workspace",
+    "theme": "light",
+    "pageScroll": false,
+    "sideways": false,
+    "groupBy": [
+     [
+      "initiative",
+      "false"
+     ],
+     [
+      "state",
+      "false"
+     ],
+     [
+      "repo",
+      "true"
+     ]
+    ],
+    "segRole": "group",
+    "fold": "Fold healthy",
+    "groups": [
+     {
+      "id": "acme/atlas",
+      "kind": "repo",
+      "name": "acme/atlas",
+      "expanded": "true",
+      "text": "\u25b8acme/atlas2 tickets \u00b7 1 needs you \u00b7 1 running",
+      "shown": true
+     },
+     {
+      "id": "acme/gizmo",
+      "kind": "repo",
+      "name": "acme/gizmo",
+      "expanded": "true",
+      "text": "\u25b8acme/gizmo2 tickets \u00b7 1 paused \u00b7 1 idle",
+      "shown": true
+     },
+     {
+      "id": "acme/ledger",
+      "kind": "repo",
+      "name": "acme/ledger",
+      "expanded": "true",
+      "text": "\u25b8acme/ledger3 tickets \u00b7 1 needs you \u00b7 2 running",
+      "shown": true
+     },
+     {
+      "id": "acme/widgets",
+      "kind": "repo",
+      "name": "acme/widgets",
+      "expanded": "true",
+      "text": "\u25b8acme/widgets6 tickets \u00b7 1 blocked \u00b7 3 running \u00b7 2 idle",
+      "shown": true
+     }
+    ],
+    "rows": [
+     {
+      "label": "atlas#9",
+      "init": "acme/atlas",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a3",
+      "note": null,
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "atlas#7",
+      "init": "acme/atlas",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "PR open, waiting on review",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "gizmo#22",
+      "init": "acme/gizmo",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "Paused",
+      "jump": null,
+      "note": "Paused: needs a decision on queue persistence",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "gizmo#21",
+      "init": "acme/gizmo",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Draft PR #31 opened, waiting on device test farm",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#40",
+      "init": "acme/ledger",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a4",
+      "note": null,
+      "holds": null,
+      "step": "Step 2/3",
+      "dots": 0
+     },
+     {
+      "label": "ledger#51",
+      "init": "acme/ledger",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Checks passed on head 0e41b2d",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#52",
+      "init": "acme/ledger",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Opened PR, checks pending",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#103",
+      "init": "acme/widgets",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Blocked",
+      "jump": "Blocked \u00b7 a2",
+      "note": null,
+      "holds": "Holds 5/6",
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#111",
+      "init": "acme/widgets",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of widgets#110",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "sol-loop agreed after 2 rounds",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#102",
+      "init": "acme/widgets",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Draft PR open while the batch size is tuned",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#101",
+      "init": "acme/widgets",
+      "cls": "tk",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Review comment answered, pushed 1 fix",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#100",
+      "init": "acme/widgets",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": "epic watcher",
+      "pill": "Idle",
+      "jump": null,
+      "note": "run-1: 2 done, 4 running, 6 waiting",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#140",
+      "init": "acme/widgets",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Checks passed, ready to merge",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     }
+    ],
+    "subs": [],
+    "quiet": [],
+    "parentChipsInDom": 6,
+    "parentChipsShown": 6,
+    "watcherLeads": false,
+    "nestedUnderSub": false,
+    "contrastTix": {
+     "min": 4.57,
+     "worst": {
+      "text": "Holds 5/6",
+      "ratio": 4.57,
+      "fg": "rgb(209, 36, 47)",
+      "bg": "rgb(255,235,233)"
+     }
+    },
+    "contrastPage": {
+     "min": 4.53,
+     "worst": {
+      "text": "Review #203",
+      "ratio": 4.53,
+      "fg": "rgb(9, 105, 218)",
+      "bg": "rgb(255,235,233)"
+     }
+    }
+   },
+   "initiative": {
+    "viewport": [
+     1440,
+     900
+    ],
+    "layout": "workspace",
+    "theme": "light",
+    "pageScroll": false,
+    "sideways": false,
+    "groupBy": [
+     [
+      "initiative",
+      "true"
+     ],
+     [
+      "state",
+      "false"
+     ],
+     [
+      "repo",
+      "false"
+     ]
+    ],
+    "segRole": "group",
+    "fold": "Expand all",
+    "groups": [
+     {
+      "id": "run:run-1",
+      "kind": "epic_run",
+      "name": "Sync engine v2",
+      "expanded": "true",
+      "text": "\u25b8Sync engine v2run-1 \u00b7 epic widgets#1005 tickets \u00b7 1 blocked \u00b7 3 running \u00b7 2/12 done",
+      "shown": true
+     },
+     {
+      "id": "track:ledger-v2",
+      "kind": "track",
+      "name": "Ledger v2",
+      "expanded": "true",
+      "text": "\u25b8Ledger v2track ledger-v21 ticket \u00b7 1 needs you",
+      "shown": true
+     },
+     {
+      "id": "epic:acme/gizmo#20",
+      "kind": "epic",
+      "name": "Offline mode",
+      "expanded": "false",
+      "text": "\u25b8Offline modeepic gizmo#20 \u00b7 no run(gizmo#21 Idle 6h, gizmo#22 Paused 6h)2 tickets \u00b7 1 paused \u00b7 1 idle \u00b7 0/4 done \u00b7 Stalled 6h",
+      "shown": true
+     },
+     {
+      "id": "run:run-2",
+      "kind": "lane_run",
+      "name": "Billing",
+      "expanded": "false",
+      "text": "\u25b8Billingrun-2 \u00b7 lane billing(ledger#51, ledger#52)2 tickets \u00b7 2 running \u00b7 1/6 done",
+      "shown": true
+     },
+     {
+      "id": "milestone:v2.3",
+      "kind": "milestone",
+      "name": "Milestone v2.3",
+      "expanded": "false",
+      "text": "\u25b8Milestone v2.3milestone \u00b7 due 2026-12-05(atlas#7)1 ticket \u00b7 1 running",
+      "shown": true
+     },
+     {
+      "id": "ad_hoc",
+      "kind": "ad_hoc",
+      "name": "Standalone",
+      "expanded": "true",
+      "text": "\u25b8Standalone2 tickets \u00b7 1 needs you \u00b7 1 idle",
+      "shown": true
+     }
+    ],
+    "rows": [
+     {
+      "label": "widgets#100",
+      "init": "run:run-1",
+      "cls": "tk is-watcher",
+      "shown": true,
+      "chip": null,
+      "watch": "epic watcher \u00b7 run-1",
+      "pill": "Blocked on you",
+      "jump": null,
+      "note": "run-1: 2 done, 4 running, 6 waiting",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#103",
+      "init": "run:run-1",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Blocked",
+      "jump": "Blocked \u00b7 a2",
+      "note": null,
+      "holds": "Holds 5/6",
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#111",
+      "init": "run:run-1",
+      "cls": "tk is-nested",
+      "shown": true,
+      "chip": "of widgets#110 \u2192 #100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "sol-loop agreed after 2 rounds",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#102",
+      "init": "run:run-1",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Draft PR open while the batch size is tuned",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#101",
+      "init": "run:run-1",
+      "cls": "tk is-child",
+      "shown": true,
+      "chip": "of widgets#100",
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Review comment answered, pushed 1 fix",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#40",
+      "init": "track:ledger-v2",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a4",
+      "note": null,
+      "holds": null,
+      "step": "Step 2/3",
+      "dots": 0
+     },
+     {
+      "label": "gizmo#22",
+      "init": "epic:acme/gizmo#20",
+      "cls": "tk is-child",
+      "shown": false,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "Paused",
+      "jump": null,
+      "note": "Paused: needs a decision on queue persistence",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "gizmo#21",
+      "init": "epic:acme/gizmo#20",
+      "cls": "tk is-child",
+      "shown": false,
+      "chip": "of gizmo#20",
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Draft PR #31 opened, waiting on device test farm",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#51",
+      "init": "run:run-2",
+      "cls": "tk",
+      "shown": false,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Checks passed on head 0e41b2d",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "ledger#52",
+      "init": "run:run-2",
+      "cls": "tk",
+      "shown": false,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "Opened PR, checks pending",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "atlas#7",
+      "init": "milestone:v2.3",
+      "cls": "tk",
+      "shown": false,
+      "chip": null,
+      "watch": null,
+      "pill": "Running",
+      "jump": null,
+      "note": "PR open, waiting on review",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "atlas#9",
+      "init": "ad_hoc",
+      "cls": "tk",
+      "shown": true,
+      "chip": null,
+      "watch": null,
+      "pill": "Needs you",
+      "jump": "Needs you \u00b7 a3",
+      "note": null,
+      "holds": null,
+      "step": null,
+      "dots": 0
+     },
+     {
+      "label": "widgets#140",
+      "init": "ad_hoc",
+      "cls": "tk",
+      "shown": false,
+      "chip": null,
+      "watch": null,
+      "pill": "In review",
+      "jump": null,
+      "note": "Checks passed, ready to merge",
+      "holds": null,
+      "step": null,
+      "dots": 0
+     }
+    ],
+    "subs": [
+     "\u2514\u2500 Sub-epic widgets#110 Conflict resolution (of widgets#100)"
+    ],
+    "quiet": [
+     "\u25b81 idle \u00b7 widgets#140: Crash when the export path has a trailing slashShow"
+    ],
+    "parentChipsInDom": 6,
+    "parentChipsShown": 4,
+    "watcherLeads": true,
+    "nestedUnderSub": true,
+    "contrastTix": {
+     "min": 4.56,
+     "worst": {
+      "text": "Pause",
+      "ratio": 4.56,
+      "fg": "rgb(9, 105, 218)",
+      "bg": "rgb(221,244,255)"
+     }
+    },
+    "contrastPage": {
+     "min": 4.53,
+     "worst": {
+      "text": "Review #203",
+      "ratio": 4.53,
+      "fg": "rgb(9, 105, 218)",
+      "bg": "rgb(255,235,233)"
+     }
+    }
+   },
+   "jump": {
+    "focusedCard": true,
+    "key": "a2"
+   }
+  }
+ }
+}
