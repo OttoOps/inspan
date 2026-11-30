@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -13,7 +14,7 @@ use crate::config_edit::{Document, Edit};
 use crate::contexts::ProjectFilter;
 use crate::field;
 use crate::flow::FlowPick;
-use crate::flow_run::{EpicLaunch, RunArgs, RunCard, START_RUN};
+use crate::flow_run::{EPIC_GATE, EpicLaunch, RunArgs, RunCard, START_RUN};
 use crate::issues::issue_key;
 use crate::moves::Offer;
 use crate::pools::Picked;
@@ -1012,6 +1013,40 @@ pub fn step_of(part: Option<&str>) -> Value {
     }
 }
 
+pub(crate) const STALL_THRESHOLD_MINS: u64 = 120;
+
+pub(crate) fn held_by(cards: &[Card]) -> HashSet<String> {
+    cards
+        .iter()
+        .filter(|c| c.resolved.is_none() && matches!(c.kind.as_str(), "blocker" | "gate"))
+        .filter_map(|c| c.ticket.clone())
+        .collect()
+}
+
+pub(crate) fn tracker_of(issue: Option<&str>) -> Option<Value> {
+    issue.and_then(parse_issue).map(|i| json!(i.tracker))
+}
+
+pub(crate) fn latest<'a>(stamps: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    stamps.into_iter().filter_map(|s| Some((parse_ts(s)?, s))).max_by_key(|(t, _)| *t).map(|(_, s)| s)
+}
+
+pub(crate) fn capacity_of(used: usize, cap: usize, tree: &[Value], cards: &[Card]) -> Value {
+    let active = tree
+        .iter()
+        .filter(|t| {
+            t["done"] == false && t["workers"].as_array().is_some_and(|w| w.iter().any(|w| w["status"] == "running"))
+        })
+        .count();
+    let offers = cards.iter().filter(|c| c.flow.is_some()).count();
+    json!({
+        "slotsUsed": used, "slotsCap": cap, "slotsFree": cap.saturating_sub(used),
+        "activeRunningWorkers": active,
+        "waitingPersonOpenTickets": cards.len() - offers,
+        "waitingPersonLaunchOffers": offers,
+    })
+}
+
 fn progress_of(workers: &[Value]) -> Value {
     let steps: Vec<(&Value, u64, u64)> =
         workers.iter().filter_map(|w| Some((w, w["step"]["n"].as_u64()?, w["step"]["of"].as_u64()?))).collect();
@@ -1694,6 +1729,10 @@ impl Wf {
 
     pub fn cards(&self) -> Result<Vec<Card>> {
         self.cards_with(false)
+    }
+
+    pub(crate) fn held_tickets(&self) -> Result<HashSet<String>> {
+        Ok(held_by(&self.cards()?))
     }
 
     pub fn cards_with(&self, all: bool) -> Result<Vec<Card>> {
@@ -3475,9 +3514,24 @@ impl Wf {
             "issue": ln.identity.issue, "parentIssue": ln.identity.parent_issue, "part": ln.identity.part,
             "link": web_link(ln.link.clone().or_else(|| live["link"].as_str().map(String::from))),
             "pr": self.pr_view(&live["pr"]), "done": ln.closed, "closedHow": ln.closed_how, "lastUp": local_clock(&ln.last_up),
-            "upAt": ln.last_up,
+            "upAt": ln.last_up, "lastProgressAt": ln.last_up,
         });
-        self.titled(v, &ln.label, ln.identity.issue.as_deref(), ln.identity.part.as_deref())
+        let mut v = self.titled(v, &ln.label, ln.identity.issue.as_deref(), ln.identity.part.as_deref());
+        let open = !ln.closed;
+        let extra = [
+            ("isEpicWatcher", (open && ln.gate.as_deref() == Some(EPIC_GATE)).then_some(json!(true))),
+            ("busySince", ln.busy_since.as_ref().filter(|_| open).map(|s| json!(s))),
+            ("gateSince", ln.gate_since.as_ref().filter(|_| open && ln.gate.is_some()).map(|s| json!(s))),
+            ("nudges", Some(json!(ln.nudges))),
+            ("escalated", Some(json!(ln.escalated))),
+            ("tracker", tracker_of(ln.identity.issue.as_deref())),
+        ];
+        for (k, x) in extra {
+            if let Some(x) = x {
+                v[k] = x;
+            }
+        }
+        v
     }
 
     fn settled_tickets(&self) -> Result<Vec<Value>> {
@@ -3503,9 +3557,14 @@ impl Wf {
         closed.truncate(DONE_SHOWN);
         let mut out = Vec::new();
         let mut dismissed: Option<Vec<String>> = None;
+        let cards = self.cards()?;
         for t in open.iter().chain(closed.iter()) {
             let mut v = self.node_view(t);
             let workers: Vec<Value> = self.store.children(&t.child, false)?.iter().map(|w| self.node_view(w)).collect();
+            let card_ats =
+                cards.iter().filter(|c| c.ticket.as_deref() == Some(t.child.as_str())).map(|c| c.at.as_str());
+            let worker_ats = workers.iter().filter_map(|w| w["upAt"].as_str());
+            v["lastProgressAt"] = json!(latest(std::iter::once(t.last_up.as_str()).chain(worker_ats).chain(card_ats)));
             v["progress"] = progress_of(&workers);
             v["workers"] = json!(workers);
             v["ticket"] = json!(t.child);
@@ -3570,8 +3629,11 @@ impl Wf {
 
     pub fn snapshot(&self) -> Result<Value> {
         let rev = self.revision();
-        let cards: Vec<Value> = self.cards()?.iter().map(|c| self.placed(json!(c), c.ticket.as_deref())).collect();
+        let raw_cards = self.cards()?;
+        let cards: Vec<Value> = raw_cards.iter().map(|c| self.placed(json!(c), c.ticket.as_deref())).collect();
         let tree = self.tree()?;
+        let open_tickets = self.open_ticket_count()?;
+        let capacity = capacity_of(open_tickets, self.config().max_tickets_total, &tree, &raw_cards);
         let feed = self.feed(self.config().board.feed)?;
         let asks = self.asks()?;
         let (settled, settled_total) = self.settled()?;
@@ -3597,7 +3659,9 @@ impl Wf {
                        "newIssues": new_issues.len()},
             "flowMaxTickets": flow_queue.and_then(|f| f.max_tickets),
             "maxTicketsTotal": self.config().max_tickets_total,
-            "openTickets": self.open_ticket_count()?,
+            "openTickets": open_tickets,
+            "capacity": capacity,
+            "stallThresholdMins": STALL_THRESHOLD_MINS,
             "service": self.service_view(),
             "routing": self.routing_view(),
         }))

@@ -631,6 +631,9 @@ past the cap. Issues outside every run keep `flow.launch`.
 - `wf.flow.runs()` lists every active or paused run and the 10 most recent
   finished ones, with `progress` counts and each member's `status`:
   `running`, `ready` (queued for a run slot), `waiting`, `skipped` or `done`.
+  `progress` counts a `running` member under `blocked` in place of `running`
+  while its ticket holds an open blocker or gate card, so `done`, `running`,
+  `blocked`, `ready`, `waiting` and `skipped` add up to `total`.
   A member is `done` once it has no ticket and is no longer open in the flow.
   A run turns `done` once every member is. `wf.flow()` returns the same list
   in `runs`, and leaves `runs` out when there are none.

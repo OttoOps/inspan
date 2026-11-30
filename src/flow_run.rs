@@ -166,6 +166,7 @@ impl RunEntry {
 pub struct RunProgress {
     pub total: usize,
     pub running: usize,
+    pub blocked: usize,
     pub ready: usize,
     pub waiting: usize,
     pub skipped: usize,
@@ -234,7 +235,7 @@ pub struct RunCard {
 }
 
 const EPIC_OFFER: &str = "flow_epic_offer:";
-const EPIC_GATE: &str = "epic_run";
+pub(crate) const EPIC_GATE: &str = "epic_run";
 
 #[derive(Serialize, Deserialize)]
 struct EpicOffer {
@@ -532,10 +533,19 @@ pub(crate) fn plan_run(members: &[RunIssue], inputs: RunPlanInputs<'_>, chosen: 
     RunPlan { entries, start }
 }
 
-fn progress(entries: &[RunEntry]) -> RunProgress {
+pub(crate) fn held_run_keys(view: &FlowView, held_tickets: &HashSet<String>) -> HashSet<String> {
+    view.running
+        .iter()
+        .filter(|t| t.thread.as_ref().is_some_and(|th| held_tickets.contains(th)))
+        .map(|t| node_key(&t.repo, t.number))
+        .collect()
+}
+
+fn progress(entries: &[RunEntry], held: &HashSet<String>) -> RunProgress {
     let mut p = RunProgress { total: entries.len(), ..RunProgress::default() };
     for e in entries {
         match e.status {
+            RUN_RUNNING if held.contains(&e.issue.key()) => p.blocked += 1,
             RUN_RUNNING => p.running += 1,
             RUN_START | RUN_READY => p.ready += 1,
             RUN_WAITING => p.waiting += 1,
@@ -631,6 +641,7 @@ impl Wf {
         let runs = self.flow_runs()?;
         let finished = runs.iter().filter(|r| !r.holds()).count();
         let none = HashSet::new();
+        let held = held_run_keys(view, &self.held_tickets()?);
         let mut out = Vec::new();
         let mut seen_finished = 0usize;
         for run in &runs {
@@ -660,7 +671,7 @@ impl Wf {
                 state: run.state,
                 started_at: run.started_at.clone(),
                 updated_at: run.updated_at.clone(),
-                progress: progress(&plan.entries),
+                progress: progress(&plan.entries, &held),
                 members: plan.entries,
                 nested: run.nested.clone(),
             });

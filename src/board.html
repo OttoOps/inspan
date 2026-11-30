@@ -1059,6 +1059,7 @@ dialog.run-dlg::backdrop { background: rgb(6 9 14 / 0.55); }
 .run-bar > span { display: block; height: 100%; }
 .run-bar .b-done { background: var(--emerald); }
 .run-bar .b-running { background: var(--blue); }
+.run-bar .b-blocked { background: var(--red); }
 .run-bar .b-ready { background: var(--fg-2); }
 .run-bar .b-waiting { background: var(--border-strong); }
 .run-acts, .run-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -5198,7 +5199,8 @@ function flowNeeded(s) {
 function flowSig(s) {
   const open = (s.tree || []).filter((t) => !t.done).map((t) => t.label + "\0" + (t.thread || "")).sort();
   const cards = (s.cards || []).filter((c) => c.flow).map((c) => c.id).sort();
-  return JSON.stringify([!!s.flow, open, cards]);
+  const held = [...new Set((s.cards || []).filter((c) => c.ticket && (c.kind === "blocker" || c.kind === "gate")).map((c) => c.ticket))].sort();
+  return JSON.stringify([!!s.flow, open, cards, held]);
 }
 
 function flowDue(s) {
@@ -5619,7 +5621,8 @@ function runOpen(r) {
 
 function runCounts(p) {
   const c = (k) => p[k] || 0;
-  return c("done") + " of " + c("total") + " done · " + c("running") + " running · " + c("ready") + " ready · " + c("waiting") + " waiting"
+  return c("done") + " of " + c("total") + " done · " + c("running") + " running · "
+    + (c("blocked") ? c("blocked") + " blocked · " : "") + c("ready") + " ready · " + c("waiting") + " waiting"
     + (c("skipped") ? " · " + c("skipped") + " skipped" : "");
 }
 
@@ -5641,7 +5644,7 @@ function runRow(r) {
   const title = runIsLane(t) ? h("span", { class: "run-t" }, "Lane " + t.lane)
     : h("span", { class: "run-t" }, "Epic ", h("span", { class: "tl" }, n ? flowRef(n, null) : String(t.epic || "")), n && n.title ? [" ", h("span", {}, n.title)] : null);
   const bar = h("div", { class: "run-bar", role: "img", "aria-label": runCounts(p) });
-  for (const k of ["done", "running", "ready", "waiting"]) {
+  for (const k of ["done", "running", "blocked", "ready", "waiting"]) {
     if (!p[k] || !total) continue;
     const s = h("span", { class: "b-" + k });
     s.style.width = (p[k] / total * 100).toFixed(1) + "%";
