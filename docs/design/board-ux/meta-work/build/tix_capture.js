@@ -56,6 +56,62 @@ async (page) => {
       }
       return { min: +min.toFixed(2), worst };
     };
+    const pressed = (id, attr) => [...document.querySelectorAll("#" + id + " [" + attr + "]")].map((b) => [b.getAttribute(attr), txt(b), b.getAttribute("aria-pressed")]);
+    const slop = () => {
+      let gradients = 0, shadows = 0;
+      for (const el of document.querySelectorAll(".pane, .card, .drawer, .tgroup, .mfoot, .ngroup")) {
+        if (!shown(el)) continue;
+        const cs = getComputedStyle(el);
+        if (cs.backgroundImage && cs.backgroundImage !== "none") gradients++;
+        if (cs.boxShadow && cs.boxShadow !== "none") shadows++;
+      }
+      return { gradients, shadows };
+    };
+    const prList = document.getElementById("prs");
+    const prs = {
+      shown: shown(document.getElementById("p-prs")),
+      seg: pressed("pr-filter", "data-prf"),
+      segRole: document.getElementById("pr-filter").getAttribute("role"),
+      count: txt(document.getElementById("n-prs")),
+      groups: [...prList.querySelectorAll(":scope > .tgroup")].map((g) => ({
+        id: g.dataset.group, name: txt(g.querySelector('[data-part="gname"]')), expanded: g.querySelector(".grp-hd").getAttribute("aria-expanded"),
+        keys: txt(g.querySelector('[data-part="gkeys"]')), tally: txt(g.querySelector('[data-part="gtally"]')), shown: shown(g),
+      })),
+      rows: [...prList.querySelectorAll(":scope > .prow")].map((r) => ({
+        pr: txt(r.querySelector('[data-part="pb"]')), init: r.dataset.init || null, shown: shown(r),
+        parent: txt(r.querySelector('[data-part="pp"]')), verdict: txt(r.querySelector('[data-part="pv"]')),
+      })),
+      merged: {
+        shown: shown(document.getElementById("p-merged")),
+        inPane: !!document.getElementById("p-prs").querySelector("#p-merged"),
+        atBottom: (() => {
+          const f = document.getElementById("p-merged"), p = document.getElementById("p-prs");
+          if (!shown(f)) return false;
+          return Math.abs(p.getBoundingClientRect().bottom - f.getBoundingClientRect().bottom) <= 2;
+        })(),
+        expanded: document.getElementById("merged-hd").getAttribute("aria-expanded"),
+        keys: txt(document.getElementById("merged-keys")),
+        count: txt(document.getElementById("n-merged")),
+        rows: [...document.querySelectorAll("#merged > .mrow")].filter(shown).map((r) => [txt(r.querySelector('[data-part="pb"]')), txt(r.querySelector('[data-part="pp"]'))]),
+      },
+      contrast: shown(document.getElementById("p-prs")) ? contrastIn(document.getElementById("p-prs")) : null,
+    };
+    const nisList = document.getElementById("nis");
+    const newIssues = {
+      shown: shown(document.getElementById("p-new")),
+      seg: pressed("new-by", "data-nby"),
+      segRole: document.getElementById("new-by").getAttribute("role"),
+      groups: [...nisList.querySelectorAll(":scope > .ngroup")].filter(shown).map(txt),
+      rows: [...nisList.querySelectorAll(":scope > .nrow")].filter(shown).map((r) => ({
+        label: txt(r.querySelector('[data-part="label"]')), repo: (r.querySelector('[data-part="label"]').getAttribute("title") || "").split("#")[0],
+        thread: txt(r.querySelector('[data-part="th"]')),
+      })),
+      contrast: shown(document.getElementById("p-new")) ? contrastIn(document.getElementById("p-new")) : null,
+    };
+    const cardWords = [...document.querySelectorAll("#cards .card")].map((c) => [txt(c.querySelector('[data-part="id"]')), (() => {
+      const k = c.querySelector('[data-part="kw"]');
+      return k && !k.hidden ? txt(k) : null;
+    })()]);
     const open = document.getElementById("open");
     const rows = [...open.querySelectorAll(":scope > .tk")];
     const heads = [...open.querySelectorAll(":scope > .tgroup")];
@@ -93,8 +149,11 @@ async (page) => {
       parentChipsShown: chips.filter(shown).length,
       watcherLeads: !!watcher && watcher.previousElementSibling && watcher.previousElementSibling.classList.contains("tgroup"),
       nestedUnderSub: !!nested && nested.previousElementSibling && nested.previousElementSibling.classList.contains("tsub"),
-      contrastTix: contrastIn(document.getElementById("p-tix")),
+      contrastTix: shown(document.getElementById("p-tix")) ? contrastIn(document.getElementById("p-tix")) : null,
       contrastPage: contrastIn(document.body),
+      prs, newIssues, cardWords, n1: slop(),
+      contextBars: [...document.querySelectorAll(".fbar")].filter(shown).length,
+      slotCounters: [...document.querySelectorAll("#t-slots")].filter(shown).length,
     };
   });
 
@@ -127,6 +186,8 @@ async (page) => {
       await page.screenshot({ path: `${out}/${name}.png` });
       report.stills[name] = await measure();
     }
+    await open({ layout, theme: "light", w: 1280, h: 800 });
+    report.stills[`${layout}-1280-light`] = await measure();
     await open({ layout, theme: "light", w: 1440, h: 900 });
     const steps = {};
     await click("#tix-fold");
@@ -143,6 +204,29 @@ async (page) => {
       const a = document.activeElement;
       return { focusedCard: !!(a && a.closest && a.closest("#cards")), key: a && a.closest && a.closest("#cards [data-key]") ? a.closest("#cards [data-key]").dataset.key : null };
     });
+    await open({ layout, theme: "light", w: 1440, h: 900 });
+    await click("#merged-hd");
+    steps.mergedOpen = await measure();
+    await page.screenshot({ path: `${out}/${layout}-prs-merged.png`, fullPage: false });
+    await click("#merged-hd");
+    for (const f of ["merged", "all", "active"]) {
+      await click(`#pr-filter [data-prf="${f}"]`);
+      steps["prs-" + f] = await measure();
+    }
+    await click(layout === "workspace" ? "#wn-issues" : "#vt-issues");
+    await page.waitForSelector("#nis .nrow", { state: "visible" });
+    for (const by of ["repo", "thread", "newest"]) {
+      await click(`#new-by [data-nby="${by}"]`);
+      steps["new-" + by] = await measure();
+      if (by === "repo") await page.screenshot({ path: `${out}/${layout}-new-repo.png`, fullPage: false });
+    }
+    await click('#new-by [data-nby="repo"]');
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+    await page.evaluate(() => { try { localStorage.setItem("t3board.theme", "dark"); } catch (_) {} });
+    await page.reload();
+    await page.waitForSelector("#nis .nrow", { state: "visible" });
+    await page.waitForTimeout(300);
+    steps["new-dark"] = await measure();
     report.probes[layout] = steps;
   }
   return report;
