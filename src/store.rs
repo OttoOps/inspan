@@ -87,6 +87,8 @@ const UNSETTLED: &str = "json_extract(data, '$.settledAt') IS NULL";
 const REGULAR_ASK: &str = "COALESCE(json_extract(data, '$.kind'), '') NOT IN ('triageDag', 'launchResolve')";
 const READ_ONLY_ASK: &str = "json_extract(data, '$.kind') IN ('triageDag', 'launchResolve')";
 const LAUNCH_ASK: &str = "json_extract(data, '$.kind') = 'launchResolve'";
+const LAUNCH_UNSTOPPED: &str = "json_extract(data, '$.kind') = 'launchResolve' AND \
+                                (open = 1 OR json_extract(data, '$.threadStopped') = 0)";
 const TRIAGE_ASK: &str = "json_extract(data, '$.kind') = 'triageDag'";
 
 pub type WaitingRow = (WaitingItem, Option<Value>, Option<(String, Option<String>)>, i64);
@@ -1711,7 +1713,7 @@ impl Store {
             c.query_row(
                 &format!(
                     "SELECT EXISTS (SELECT 1 FROM asks WHERE ({TRIAGE_ASK} AND \
-                     (open = 1 OR COALESCE(json_extract(data, '$.threadStopped'), 0) = 0)) OR ({LAUNCH_ASK} AND open = 1))"
+                     (open = 1 OR COALESCE(json_extract(data, '$.threadStopped'), 0) = 0)) OR ({LAUNCH_UNSTOPPED}))"
                 ),
                 [],
                 |r| r.get(0),
@@ -1721,7 +1723,7 @@ impl Store {
 
     pub fn triage_unstopped_closed(&self) -> Result<Vec<(i64, Value)>> {
         self.asks_where(&format!(
-            "WHERE open = 0 AND {TRIAGE_ASK} AND COALESCE(json_extract(data, '$.threadStopped'), 0) = 0 ORDER BY seq"
+            "WHERE open = 0 AND (({TRIAGE_ASK} AND COALESCE(json_extract(data, '$.threadStopped'), 0) = 0) OR ({LAUNCH_UNSTOPPED})) ORDER BY seq"
         ))
     }
 
@@ -1730,12 +1732,12 @@ impl Store {
             let sql = if archived {
                 format!(
                     "UPDATE asks SET data = json_set(data, '$.threadStopped', json('true'), '$.archived', json('true')) \
-                     WHERE seq = ?1 AND {TRIAGE_ASK} AND COALESCE(json_extract(data, '$.threadStopped'), 0) = 0"
+                     WHERE seq = ?1 AND {READ_ONLY_ASK} AND COALESCE(json_extract(data, '$.threadStopped'), 0) = 0"
                 )
             } else {
                 format!(
                     "UPDATE asks SET data = json_set(data, '$.threadStopped', json('true')) \
-                     WHERE seq = ?1 AND {TRIAGE_ASK} AND COALESCE(json_extract(data, '$.threadStopped'), 0) = 0"
+                     WHERE seq = ?1 AND {READ_ONLY_ASK} AND COALESCE(json_extract(data, '$.threadStopped'), 0) = 0"
                 )
             };
             c.execute(&sql, [seq])

@@ -108,6 +108,16 @@ fn names_match(name: &str, project: &Value, repo: Option<&str>) -> bool {
         || repo.is_some_and(|r| same(r) || r.rsplit('/').next().is_some_and(same))
 }
 
+fn option_named(o: &LaunchOption, name: &str) -> bool {
+    let same = |s: &str| s.eq_ignore_ascii_case(name);
+    let repo = o.issue.rsplit_once('#').map(|(r, _)| r).or_else(|| o.issue.split_once("/-/issues/").map(|(r, _)| r));
+    let key = o.issue.rsplit_once('-').map(|(k, _)| k).filter(|k| !k.contains('/'));
+    same(&o.project)
+        || same(o.title.trim())
+        || repo.is_some_and(|r| same(r) || r.rsplit('/').next().is_some_and(same))
+        || key.is_some_and(same)
+}
+
 fn project_name(project: &Value) -> String {
     project["title"]
         .as_str()
@@ -153,7 +163,7 @@ impl Wf {
         Ok(matched.into_iter().map(|(id, (title, issue))| (id, title, issue)).collect())
     }
 
-    async fn any_project(&self, n: u64) -> Result<LaunchLine> {
+    async fn number_options(&self, n: u64) -> Result<Vec<LaunchOption>> {
         let projects = self.projects().await?;
         let mut options = Vec::new();
         for p in &projects {
@@ -169,6 +179,17 @@ impl Wf {
                 options.push(LaunchOption { project, title: project_name(&p), issue });
             }
         }
+        Ok(options)
+    }
+
+    async fn any_project(&self, n: u64, answer: Option<&str>) -> Result<LaunchLine> {
+        let mut options = self.number_options(n).await?;
+        if let Some(name) = answer {
+            options.retain(|o| option_named(o, name));
+            if options.is_empty() {
+                return Ok(LaunchLine::Model);
+            }
+        }
         Ok(match options.len() {
             0 => LaunchLine::Unresolved("no T3 project has a git remote or Jira key to take issue numbers from".into()),
             1 => {
@@ -182,12 +203,7 @@ impl Wf {
     pub async fn resolve_launch_line(&self, line: &str, answer: Option<&str>) -> Result<LaunchLine> {
         let answer = answer.map(str::trim).filter(|a| !a.is_empty());
         if let Some(n) = bare_number(line) {
-            let Some(name) = answer else { return self.any_project(n).await };
-            let mut found = self.projects_named(name, n).await?;
-            return Ok(match (found.pop(), found.is_empty()) {
-                (Some((project, _, Some(issue))), true) => LaunchLine::Resolved { issue, project },
-                _ => LaunchLine::Model,
-            });
+            return self.any_project(n, answer).await;
         }
         if answer.is_some() {
             return Ok(LaunchLine::Model);
@@ -276,7 +292,8 @@ pub fn launch_resolve_brief(
          - An issue is owner/repo#N for GitHub, a GitLab issue URL (https://<host>/<group>/<project>/-/issues/N), or a Jira key PROJ-N.\n\
          - Build a project's issue from the form its line shows for issue 41: for acme/widgets#41, issue 380 is acme/widgets#380. \
          Build a Jira key from the tracker mappings.\n\
-         - Resolve a line only when it names exactly one project and its issue numbers. One line may name several issues.\n\
+         - Resolve a line only when it names exactly one project and its issue numbers. One line may name several issues. \
+         Give every issue the id of the T3 project to launch it in.\n\
          - When more than one project could fit, ask: a short question, and one option per project that could fit.\n\
          - When the line names no issue number, or no project fits, give a short error.\n\
          - Never invent an issue number or a project id.",
@@ -311,7 +328,9 @@ fn line_outcome(entry: Option<&Value>, titles: &BTreeMap<String, String>) -> std
             if parse_issue(issue).is_none() {
                 return Err(failed(&format!("the board model gave {issue:?}, which is not an issue reference")));
             }
-            let project = known(&i["project"]).map_err(|e| failed(&e))?;
+            let Some(project) = known(&i["project"]).map_err(|e| failed(&e))? else {
+                return Err(failed(&format!("the board model named no T3 project for {issue}")));
+            };
             refs.push(json!({"issue": issue, "project": project}));
         }
         return Ok(refs);
@@ -451,7 +470,8 @@ impl Wf {
             .await;
         if let Err(e) = sent {
             data["status"] = json!("failed");
-            let (_, archived) = self.stop_triage_thread(thread, "launch resolve send failed").await;
+            let (stopped, archived) = self.stop_triage_thread(thread, "launch resolve send failed").await;
+            data["threadStopped"] = json!(stopped);
             data["archived"] = json!(archived);
             fail_launch_lines(&mut data, "the board model could not be asked", &self.now());
             self.store.ask_update(seq, false, &data)?;
