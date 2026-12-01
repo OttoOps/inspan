@@ -1292,7 +1292,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
 .card[data-inspected] { border-color: var(--border-strong); }
 .drawer {
   position: fixed; right: 0; top: 0; bottom: 0; z-index: 60;
-  width: 460px; max-width: 100vw; display: flex; flex-direction: column; min-height: 0;
+  width: 540px; max-width: 100vw; display: flex; flex-direction: column; min-height: 0;
   background: var(--surface); border-left: 1px solid var(--border-strong); box-shadow: var(--shadow-pop);
   transform: translateX(100%); visibility: hidden;
   transition: transform 200ms ease-out, visibility 0s linear 200ms;
@@ -1314,6 +1314,57 @@ kbd { font-family: var(--mono); font-size: 12px; }
   -webkit-mask: var(--x) center / contain no-repeat; mask: var(--x) center / contain no-repeat;
   --x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 4l8 8M12 4l-8 8' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round'/%3E%3C/svg%3E");
 }
+.dr-top { flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 20px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+.dr-crumb { flex: 1 1 auto; min-width: 0; }
+.dr-crumb ol { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; line-height: 16px; color: var(--fg-2); white-space: nowrap; }
+.dr-crumb li { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.dr-crumb li:first-child { flex: none; }
+.dr-crumb li + li::before { content: "/"; flex: none; color: var(--fg-3); }
+.dr-crumb .linkish { min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dr-crumb [aria-current] { color: var(--fg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.dr-tacts { flex: none; display: flex; align-items: center; gap: 6px; }
+.btn.need-jump { background: var(--ochre-bg); border-color: var(--ochre-bd); color: var(--ochre-text); font-weight: 700; }
+.btn.need-jump:hover { background: var(--ochre-bg); border-color: var(--ochre); color: var(--ochre-text); }
+#top-need-jump { position: relative; z-index: 57; flex: none; height: 26px; }
+#top-need-jump[hidden] { display: none; }
+.dr-zhead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 13px; line-height: 18px; color: var(--fg-2); }
+.dr-zhead .mark { font-weight: 600; }
+.dr-zprog { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; line-height: 18px; color: var(--fg-2); }
+.dr-zprog .ibar { width: 96px; }
+.dr-zprog b { color: var(--fg); font-weight: 600; }
+.dr-chain { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--fail); border-radius: 4px; font-size: 13px; line-height: 18px; }
+.dr-chain .ch1 { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; }
+.dr-chain .ch1 b { overflow-wrap: anywhere; }
+.dr-chain .chk { color: var(--fg-2); overflow-wrap: anywhere; }
+.dr-chain .chk b { color: var(--fg); font-weight: 600; }
+.dr-chain .chacts { display: flex; flex-wrap: wrap; gap: 8px; }
+.dr-zl { display: grid; min-width: 0; }
+.dr-zl > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; min-width: 0; padding: 6px 8px; border-top: 1px solid var(--border); font-size: 13px; line-height: 18px; }
+.dr-zl > li.is-child { padding-left: 20px; }
+.dr-zl > li.is-nested { padding-left: 32px; }
+.dr-zl .zgo { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 0; border: 0; background: none; color: var(--fg); text-align: left; cursor: pointer; }
+.dr-zl .zgo:hover .zt { text-decoration: underline; text-underline-offset: 2px; }
+.dr-zl .zk { flex: none; font: 600 12px/18px var(--mono); }
+.dr-zl .zt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dr-zl .zw { flex: none; color: var(--fg-2); font-size: 11px; }
+.dr-zl .zr { display: flex; align-items: center; gap: 8px; color: var(--fg-2); font-size: 12px; }
+.dr-zl .zpr { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 8px; min-width: 0; }
+.dr-zl .zpr a { flex: none; font: 600 12px/18px var(--mono); }
+.dr-blog { display: grid; gap: 6px; font-size: 13px; line-height: 18px; color: var(--fg-2); overflow-wrap: anywhere; }
+.dr-blog b { color: var(--fg); font-weight: 600; }
+.dr-down { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; line-height: 18px; }
+.dr-down th { padding: 4px 8px; text-align: left; font-size: 11px; line-height: 15px; font-weight: 600; color: var(--fg-2); border-bottom: 1px solid var(--border); }
+.dr-down th:last-child, .dr-down td:last-child { width: 38%; text-align: right; }
+.dr-down td { padding: 6px 8px; border-top: 1px solid var(--border); vertical-align: middle; overflow-wrap: anywhere; }
+.dr-down td:last-child { color: var(--fg-2); }
+.dr-down .zk { font: 600 12px/18px var(--mono); }
+.dr-down .ztag { margin-left: 6px; padding: 0 5px; border: 1px solid var(--border-strong); border-radius: 3px; color: var(--fg-2); font-size: 11px; line-height: 15px; white-space: nowrap; }
+.dr-down .ztag.x { border-color: var(--fail); color: var(--fail); }
+.itab .c-go { width: 36px; }
+.itab td.igo { padding: 0 6px; text-align: right; overflow: visible; }
+.iinsp { width: 24px; height: 22px; padding: 0; font-size: 16px; line-height: 1; }
+.itab tbody tr[data-init], .itab tfoot tr[data-init] { cursor: pointer; }
+.itab tr[data-inspected] td { background: var(--surface-hover); }
 .dr-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 18px 20px 28px; display: grid; align-content: start; gap: 20px; }
 .dr-pills, .dr-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .dr-acts a.btn, .dr-acts a.btn:hover { text-decoration: none; color: var(--fg); }
@@ -1932,9 +1983,13 @@ kbd { font-family: var(--mono); font-size: 12px; }
   #p-init > .ph { padding: 6px 12px; }
   #p-init .sbar, #p-init .imeta, #p-init .ibar { display: none; }
   .itab th, .itab td { padding: 4px 6px; font-size: 12px; }
-  .itab th:nth-child(n+4), .itab td:nth-child(n+4) { display: none; }
+  .itab th:nth-child(n+4):not(.c-go), .itab td:nth-child(n+4):not(.igo) { display: none; }
+  .itab .c-go { width: 22px; }
+  .itab td.igo { padding: 0; }
+  .iinsp { width: 20px; }
+  .dr-top { padding: 8px 12px; }
   .itab .c-health { width: 30%; }
-  .itab .c-prog { width: 38%; }
+  .itab .c-prog { width: 33%; }
   .itab td { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
   .itab .itxt { white-space: normal; }
   .itab .mark { white-space: normal; align-items: flex-start; }
@@ -2011,6 +2066,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
 </nav>
 <section class="tele" id="tele" aria-label="Live status and filters">
   <div class="t-group">
+    <button class="btn need-jump" type="button" id="top-need-jump" hidden></button>
     <span class="conn" id="svc" aria-label="Connection">
       <span class="dot" id="svc-dot"></span>
       <span class="facts clip" id="svc-text">Connecting</span>
@@ -2109,7 +2165,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
       </div>
       <div class="body" id="init-body">
         <table class="itab" aria-labelledby="h-init">
-          <thead><tr><th class="c-name" scope="col">Initiative</th><th class="c-health" scope="col">Health</th><th class="c-prog" scope="col">Progress &amp; live state</th><th class="c-slots" scope="col">Slots</th><th class="c-att" scope="col">Attention</th></tr></thead>
+          <thead><tr><th class="c-name" scope="col">Initiative</th><th class="c-health" scope="col">Health</th><th class="c-prog" scope="col">Progress &amp; live state</th><th class="c-slots" scope="col">Slots</th><th class="c-att" scope="col">Attention</th><th class="c-go" scope="col"><span class="sr">Inspect</span></th></tr></thead>
           <tbody id="init-rows"></tbody>
           <tfoot id="init-foot"></tfoot>
         </table>
@@ -6015,13 +6071,16 @@ function makeInitRow(x) {
   const dot = h("span", { class: "idot", "aria-hidden": "true" });
   dot.style.background = "var(" + x.color + ")";
   const prog = x.pr.lead + (x.pr.rest ? " · " + x.pr.rest : "");
+  const go = h("button", { class: "btn quiet iinsp", type: "button", "aria-label": "Inspect " + x.name, title: "Inspect " + x.name,
+    onclick: () => openInit(x.id, { el: go, item: go }) }, "›");
   return h("tr", { "data-init": x.id },
     h("td", { title: x.name + (x.meta ? " · " + x.meta : "") }, dot, h("span", { class: "iname" }, x.name),
       x.meta ? h("span", { class: "imeta" }, x.meta) : null, x.tag ? h("span", { class: "itag" }, x.tag) : null),
     h("td", {}, mark(x.mk, x.word)),
     h("td", { title: prog }, h("div", { class: "iprog" }, bar, h("span", { class: "itxt num" }, h("b", {}, x.pr.lead), x.pr.rest ? " · " + x.pr.rest : ""))),
     h("td", { class: "islots num" }, h("b", {}, String(x.slots)), x.w ? [" ", h("span", { class: "w" }, "(" + (x.slots - x.w) + "+w)")] : null),
-    h("td", { class: "iatt" + (x.att.tone ? " " + x.att.tone : ""), title: x.att.text || null }, x.att.text));
+    h("td", { class: "iatt" + (x.att.tone ? " " + x.att.tone : ""), title: x.att.text || null }, x.att.text),
+    h("td", { class: "igo" }, go));
 }
 
 function paintInit(s) {
@@ -6066,6 +6125,18 @@ function paintInit(s) {
   setText(fold, inits.fold ? "Expand" : "Collapse");
   setAttr(fold, "aria-expanded", inits.fold ? "false" : "true");
   setAttr(fold, "aria-label", (inits.fold ? "Expand" : "Collapse") + " Initiatives");
+}
+
+function openInit(id, from) {
+  openDrawer({ kind: "init", key: id }, from);
+}
+
+function initRowClick(e) {
+  const t = e.target;
+  if (e.defaultPrevented || (e.button || 0) !== 0 || !t || !t.closest || t.closest("a, button")) return;
+  const tr = t.closest("tr[data-init]");
+  const go = tr && tr.querySelector(".iinsp");
+  if (go) openInit(tr.dataset.init, { el: go, item: go });
 }
 
 function toggleInit() {
@@ -9971,7 +10042,10 @@ function jumpToTicket(thread) {
   }
 }
 
-const dr = { open: false, sub: null, from: null, marked: [], msgs: new Map() };
+const dr = { open: false, sub: null, from: null, marked: [], msgs: new Map(), scroll: null };
+let traceOnGraph = null;
+const ZOOM_PARTS = ["zhead", "zprog", "chain", "ztix", "zprs", "blog"];
+const SCROLLERS = ["main", "cards", "open", "prs"];
 const LAST_WORD = { gate: "Latest gate", blocker: "Blocker", error: "Error", escalate: "Escalation", handoff: "Handoff", closed: "Closed", report: "Report", event: "Latest event", note: "Latest note" };
 
 function drPart(name) { return part($("drawer"), name); }
@@ -9982,15 +10056,25 @@ function initDrawer() {
   const btn = (name) => h("button", { class: "btn", type: "button", "data-part": name, hidden: true });
   const link = (name) => h("a", { class: "btn", "data-part": name, target: "_blank", rel: "noopener noreferrer", hidden: true });
   document.body.append(h("aside", { id: "drawer", class: "drawer", role: "dialog", "aria-modal": "true", "aria-labelledby": "dr-title" },
+    h("div", { class: "dr-top" },
+      h("nav", { class: "dr-crumb", "aria-label": "Breadcrumb" }, h("ol", { "data-part": "crumb" })),
+      h("div", { class: "dr-tacts" },
+        h("button", { class: "btn need-jump", type: "button", id: "dr-need-jump", "data-part": "needjump", hidden: true, onclick: needJump }),
+        h("button", { class: "btn", type: "button", "data-part": "close", "aria-label": "Close details", title: "Close details (Esc)",
+          onclick: () => closeDrawer(true) }, "Close"))),
     h("div", { class: "dr-head" },
       h("div", { class: "dr-hl" },
         h("p", { class: "dr-id" }, h("span", { class: "chip", "data-part": "id" }), h("span", { class: "tag", "data-part": "part", hidden: true }),
           h("span", { class: "ids", "data-part": "ids", hidden: true })),
-        h("h2", { id: "dr-title", tabindex: "-1", "data-part": "title" })),
-      h("button", { class: "btn quiet dr-x", type: "button", "data-part": "close", "aria-label": "Close details", title: "Close details (Esc)",
-        onclick: () => closeDrawer(true) })),
+        h("h2", { id: "dr-title", tabindex: "-1", "data-part": "title" }))),
     h("div", { class: "dr-body", "data-part": "body" },
       h("p", { class: "dr-gone", "data-part": "gone", role: "status", hidden: true }),
+      h("p", { class: "dr-zhead", "data-part": "zhead", hidden: true }),
+      sec("zprog", "Progress", h("div", { class: "dr-zprog", "data-part": "zprog-b" })),
+      sec("chain", "Blocker chain", h("div", { class: "dr-list", "data-part": "chain-l" })),
+      sec("ztix", "Open tickets", h("ul", { class: "dr-zl", "data-part": "ztix-l" })),
+      sec("zprs", "Active PRs", h("ul", { class: "dr-zl", "data-part": "zprs-l" })),
+      sec("blog", "Backlog and done", h("div", { class: "dr-blog", "data-part": "blog-b" })),
       h("div", { class: "dr-pills", "data-part": "pills" },
         h("span", { "data-part": "st" }), h("span", { "data-part": "pr" }),
         statusPill("pause", "paused", { "data-part": "paused", hidden: true }),
@@ -10003,6 +10087,9 @@ function initDrawer() {
       h("div", { class: "dr-optin", "data-part": "optin", hidden: true }),
       sec("cover", "Already covered", h("ul", { class: "dr-list dr-cover", "data-part": "cover-l" })),
       sec("needs", "Needs you", h("ul", { class: "dr-list", "data-part": "needs-l" })),
+      sec("down", "Downstream impact", h("table", { class: "dr-down" },
+        h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Issue"), h("th", { scope: "col" }, "Held as"))),
+        h("tbody", { "data-part": "down-l" }))),
       sec("latest", "Latest message", h("div", { class: "dr-text md", "data-part": "latest-b" }), h("p", { class: "meta", "data-part": "latest-m" })),
       sec("note", "Note", h("div", { class: "dr-text md", "data-part": "note-b" }), h("p", { class: "meta", "data-part": "note-m" })),
       sec("workers", "Workers", h("ul", { class: "dr-list", "data-part": "workers-l" })),
@@ -10051,6 +10138,7 @@ function openDrawer(sub, from) {
   if (state && !hit) return announce(drGoneSaid(sub));
   const pending = !!(hit && hit.n && isPendingGraphNode(hit.n));
   const fresh = !dr.open || !drSame(dr.sub, sub);
+  if (!dr.open) dr.scroll = SCROLLERS.map((id) => [id, $(id).scrollTop || 0]);
   dr.sub = { kind: sub.kind, key: sub.key, worker: sub.worker || null, card: sub.card || null, pending };
   if (from) dr.from = from;
   for (const [k, v] of dr.msgs) if (v.error) dr.msgs.delete(k);
@@ -10061,7 +10149,7 @@ function openDrawer(sub, from) {
   if (fresh) $("dr-err").hidden = true;
   paintDrawer();
   if (pending) announce((hit.n.label || hit.n.id) + ": " + pendingSaid(hit.n.ticket || {}));
-  else if (fresh) announce("Details opened: " + (drPart("title").textContent || sub.key) + ".");
+  else if (fresh) announce((sub.kind === "init" ? "Initiative opened: " : "Details opened: ") + (drPart("title").textContent || sub.key) + ".");
   if (fresh) {
     drPart("body").scrollTop = 0;
     const w = drPart("workers-l").querySelector("[data-inspected]");
@@ -10101,12 +10189,38 @@ function closeDrawer(restore) {
   markInspected();
   const f = dr.from;
   dr.from = null;
-  if (restore) restoreFrom(f);
+  paintNeedJump();
+  if (restore) {
+    restoreFrom(f);
+    for (const [id, top] of dr.scroll || []) if ($(id).scrollTop !== top) $(id).scrollTop = top;
+  }
+  dr.scroll = null;
   announce("Details closed.");
+}
+
+function needJump() {
+  closeDrawer(false);
+  selectView("dispatch");
+  if (state) applyHeld(panels.cards);
+  if (!focusInside($("cards"))) focusList($("cards"));
+}
+
+function paintNeedJump() {
+  const n = state ? visible(state).cards.length : 0;
+  for (const [b, on] of [[$("dr-need-jump"), n > 0], [$("top-need-jump"), dr.open && n > 0]]) {
+    b.hidden = !on;
+    setText(b, on ? "Needs you " + n : "");
+    setAttr(b, "aria-label", on ? "Go to Needs you, " + n + (n === 1 ? " card" : " cards") : null);
+  }
+}
+
+function initTr(id) {
+  return [...$("init-rows").children, ...$("init-foot").children].find((el) => el.dataset.init === id) || null;
 }
 
 function subjectEl(sub) {
   const byKey = (list, attr, v) => [...$(list).children].find((el) => el.getAttribute(attr) === v && !el.classList.contains("gone")) || null;
+  if (sub.kind === "init") { const tr = initTr(sub.key); return tr ? tr.querySelector(".iinsp") : null; }
   if (sub.kind === "card") return cardEl(sub.key);
   if (sub.kind === "new") return byKey("nis", "data-key", sub.key);
   if (sub.kind === "issue") return graphBtn(sub.key);
@@ -10137,7 +10251,15 @@ function drUncover(el) {
   if (dr.open && el && !$("drawer").contains(el)) closeDrawer(false);
 }
 
+function zoomGroups(s) {
+  return s.tree.some((t) => !t.done) ? initGroups(s) : [];
+}
+
 function drFind(sub, s) {
+  if (sub.kind === "init") {
+    const g = zoomGroups(s).find((x) => x.id === sub.key);
+    return g ? { g } : null;
+  }
   if (sub.kind === "issue") {
     const n = graphNode(sub.key);
     return n ? { n } : null;
@@ -11050,7 +11172,198 @@ function paintIssueDrawer(n) {
   drDeps(n);
 }
 
+function zoomName(g) { return g.kind === AD_HOC ? "Standalone" : g.name; }
+
+function drNode(hit) {
+  if (hit.n) return flow.nodes.get(refKey(hit.n.id)) || null;
+  if (hit.c) return cardNode(hit.c);
+  const t = hit.t;
+  return (t && t.thread && flowIndex().byThread.get(t.thread)) || (t && t.issue && flow.nodes.get(refKey(t.issue))) || null;
+}
+
+function downRows(n) {
+  const r = reachOf(n.id);
+  const inits = flowIndex().inits;
+  const direct = new Set(r.direct.map(refKey));
+  return r.trans.map((id) => {
+    const m = flow.nodes.get(refKey(id)) || null;
+    const repo = (m && m.repo) || "";
+    const ini = m && m.initiativeId && m.initiativeId !== n.initiativeId ? inits.get(m.initiativeId) : null;
+    return { id, node: m, direct: direct.has(refKey(id)), via: r.via.get(refKey(id)) || null,
+      repo: repo && refKey(repo) !== refKey(n.repo) ? repo : "", init: ini ? ini.name + (ini.runId ? " (" + ini.runId + ")" : "") : "" };
+  });
+}
+
+function downWhere(d) {
+  return [d.repo ? "cross-repo " + d.repo : "", d.init ? "in " + d.init : ""].filter(Boolean).join(", ");
+}
+
+function paintDown(n) {
+  const rows = n ? downRows(n) : [];
+  const direct = rows.filter((d) => d.direct).length;
+  drSec("down", rows.length > 0);
+  setText(drPart("down-n"), rows.length ? direct + " direct · " + rows.length + " transitive" : "");
+  const body = drPart("down-l");
+  const sig = JSON.stringify(rows.map((d) => [d.id, d.direct, d.via, d.repo, d.init]));
+  if (body._sig === sig) return;
+  body._sig = sig;
+  body.replaceChildren(...rows.map((d) => {
+    const g = d.node && graphNode(d.node.id);
+    const key = g
+      ? h("button", { class: "linkish zk", type: "button", onclick: () => openDrawer(graphSub(g)) }, shortRef(d.id))
+      : h("span", { class: "zk" }, shortRef(d.id));
+    return h("tr", {},
+      h("td", {}, key, d.repo ? h("span", { class: "ztag x" }, "cross-repo " + d.repo) : null, d.init ? h("span", { class: "ztag" }, d.init) : null),
+      h("td", {}, d.direct ? "Direct unlock" : "Transitive" + (d.via ? " via " + shortRef(d.via) : "")));
+  }));
+}
+
+function hitGroup(hit) {
+  if (!hit || !state) return null;
+  if (hit.g) return hit.g;
+  const groups = zoomGroups(state);
+  const th = hit.t ? hit.t.thread : hit.c ? hit.c.ticket : hit.n && hit.n.ticket ? hit.n.ticket.thread : null;
+  const g = th && groups.find((x) => x.rows.some((r) => r.t.thread === th));
+  if (g) return g;
+  const n = drNode(hit);
+  return (n && n.initiativeId && groups.find((x) => x.id === n.initiativeId)) || null;
+}
+
+function hitLabel(hit) {
+  if (!hit) return "";
+  if (hit.t) return shortRef(hit.t.issue || hit.t.label);
+  if (hit.c) return hit.c.label || "Card " + hit.c.id;
+  if (hit.n) return hit.n.label || hit.n.id;
+  return hit.i ? hit.i.label : "";
+}
+
+function paintCrumb(hit) {
+  const ol = drPart("crumb");
+  const g = hitGroup(hit);
+  const item = hit && !hit.g ? hitLabel(hit) : dr.sub.kind === "init" ? "" : dr.sub.key;
+  const sig = JSON.stringify([g && g.id, g && zoomName(g), item]);
+  if (ol._sig === sig) return;
+  ol._sig = sig;
+  const here = (text) => h("span", { "aria-current": "page", title: text }, text);
+  const kids = [h("li", {}, h("button", { class: "linkish", type: "button", onclick: () => closeDrawer(true) }, "Initiatives"))];
+  if (g) kids.push(h("li", {}, item ? h("button", { class: "linkish", type: "button", onclick: () => openDrawer({ kind: "init", key: g.id }) }, zoomName(g)) : here(zoomName(g))));
+  if (item) kids.push(h("li", {}, here(item)));
+  ol.replaceChildren(...kids);
+}
+
+function zoomList(name, rows, sigOf, make) {
+  const l = drPart(name + "-l");
+  const sig = JSON.stringify(rows.map(sigOf));
+  drSec(name, rows.length > 0, rows.length);
+  if (l._sig === sig) return;
+  l._sig = sig;
+  l.replaceChildren(...rows.map(make));
+}
+
+function zoomGo(sub, key, title, extra) {
+  return h("button", { class: "zgo", type: "button", onclick: () => openDrawer(sub) }, h("span", { class: "zk" }, key), h("span", { class: "zt" }, title), extra || null);
+}
+
+function blockerChains(g) {
+  return g.rows.filter((r) => (r.st === "blocked" || r.st === "fail") && r.n)
+    .map((r) => [r, downRows(r.n)]).filter(([, d]) => d.length)
+    .sort((a, b) => (b[1].length - a[1].length) || (b[1].filter((d) => d.direct).length - a[1].filter((d) => d.direct).length));
+}
+
+function makeChain([r, rows]) {
+  const t = r.t;
+  const label = shortRef(t.issue || t.label);
+  const direct = rows.filter((d) => d.direct);
+  const adds = rows.filter((d) => !d.direct);
+  const pr = [t, ...(t.workers || []).filter((w) => !w.done)].map((x) => livePr(x.pr)).filter(Boolean).pop() || null;
+  const prSlot = h("span", {});
+  if (pr) setPrChip(prSlot, pr, t.label, true);
+  const ask = r.cards[0] ? parseAsk(r.cards[0]).ask : "";
+  const acts = [h("button", { class: "btn", type: "button", "aria-label": "Inspect " + label, onclick: () => openDrawer({ kind: "ticket", key: t.thread }) }, "Inspect " + label)];
+  if (traceOnGraph) acts.push(h("button", { class: "btn", type: "button", onclick: () => traceOnGraph(r.n) }, "Trace on Graph"));
+  return h("div", { class: "dr-chain" },
+    h("p", { class: "ch1" }, h("b", {}, label + " " + (titleOf(t) || "")), prSlot),
+    ask ? h("p", { class: "chk" }, h("b", {}, (cardWord(r.cards[0]) || "Needs you") + ": "), ask) : null,
+    h("p", { class: "chk" }, h("b", {}, "Holds " + direct.length + " direct: "),
+      direct.map((d) => shortRef(d.id) + (downWhere(d) ? " (" + downWhere(d) + ")" : "")).join(", ")),
+    h("p", { class: "chk" }, h("b", {}, rows.length + " transitive total"),
+      adds.length ? ": adds " + adds.map((d) => shortRef(d.id) + (d.via ? " via " + shortRef(d.via) : "")).join(", ") : ""),
+    h("div", { class: "chacts" }, ...acts));
+}
+
+function backlogOf(g) {
+  if (!flow.view || !flow.view.enabled || g.kind === AD_HOC) return null;
+  const live = new Set(g.rows.map((r) => r.n && refKey(r.n.id)).filter(Boolean));
+  const nodes = [...flow.nodes.values()].filter((n) => n.initiativeId === g.id && !live.has(refKey(n.id)) && !(n.subIssues || []).length);
+  const by = (f) => nodes.filter(f).map((n) => shortRef(n.id)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const open = (n) => n.state !== "closed";
+  const held = (n) => (n.blockedBy || []).some((b) => { const m = flow.nodes.get(refKey(b)); return !m || open(m); });
+  return [
+    ["Waiting on dependencies", by((n) => open(n) && !n.ready && held(n))],
+    ["Ready", by((n) => open(n) && n.ready)],
+    ["Not started", by((n) => open(n) && !n.ready && !held(n))],
+    ["Done", by((n) => !open(n))],
+  ].filter(([, ids]) => ids.length);
+}
+
+function paintInitDrawer(g) {
+  const x = initRow(g, "");
+  drHead(x.meta || x.name, x.tag || "", x.name);
+  drClear("gh-pr", "gh-issue", "t3", "tocard", "pause", "settle", "restore", "launch", "run", "nisflip", "needs", "latest", "note", "workers", "deps", "optin", "down");
+  const zh = drPart("zhead");
+  zh.hidden = false;
+  const slots = x.slots + (x.slots === 1 ? " slot" : " slots") + (x.w ? " (" + (x.slots - x.w) + " + watcher)" : "");
+  const hsig = JSON.stringify([x.mk, x.word, slots]);
+  if (zh._sig !== hsig) { zh._sig = hsig; zh.replaceChildren(mark(x.mk, x.word), h("span", { class: "num" }, slots)); }
+  drSec("zprog", true);
+  setText(drPart("zprog-h"), g.init && g.init.runId ? "Run progress" : "Progress");
+  const pb = drPart("zprog-b");
+  const psig = JSON.stringify(x.pr);
+  if (pb._sig !== psig) {
+    pb._sig = psig;
+    const bar = x.pr.sum && x.pr.segs.length ? h("span", { class: "ibar", "aria-hidden": "true" },
+      x.pr.segs.map(([cls, n]) => { const e = h("span", { class: cls }); e.style.width = (n / x.pr.sum * 100).toFixed(2) + "%"; return e; })) : null;
+    pb.replaceChildren(...[bar, h("span", { class: "num" }, h("b", {}, x.pr.lead), x.pr.rest ? " · " + x.pr.rest : "")].filter(Boolean));
+  }
+  const chains = blockerChains(g);
+  zoomList("chain", chains, ([r, rows]) => [r.t.thread, r.cards.map((c) => c.id), rows.map((d) => [d.id, d.direct, d.via, d.repo, d.init]), !!traceOnGraph,
+    [r.t, ...(r.t.workers || [])].map((w) => w.pr && [w.pr.number, prVerdict(w.pr)])], makeChain);
+  drSec("chain", chains.length > 0);
+  const tix = g.items.filter((it) => it.sub || (it.r && it.r.t.thread));
+  const lead = inherited(g.rows);
+  zoomList("ztix", tix, (it) => it.sub ? ["sub", it.sub.ref, it.sub.title] : [it.r.t.thread, titleOf(it.r.t), it.r.rel, ...ticketPill(it.r.t, it.r.cards, ticketState(it.r.t, it.r.cards)), it.r.watcher && lead], (it) => {
+    if (it.sub) return h("li", { class: "is-child" }, h("span", { class: "zt" }, "Nested sub-epic " + shortRef(it.sub.ref) + (it.sub.title ? ": " + it.sub.title : "")));
+    const r = it.r;
+    const [mk, word] = r.watcher && !r.cards.length ? lead : ticketPill(r.t, r.cards, ticketState(r.t, r.cards));
+    return h("li", { class: r.rel === "child" ? "is-child" : r.rel === "nested" ? "is-nested" : null },
+      zoomGo({ kind: "ticket", key: r.t.thread }, shortRef(r.t.issue || r.t.label), titleOf(r.t) || "", r.watcher ? h("span", { class: "zw" }, "epic watcher") : null),
+      h("span", { class: "zr" }, statusPill(mk, word)));
+  });
+  setText(drPart("ztix-n"), String(g.rows.length));
+  const prs = prRows(g.rows.map((r) => r.t), state.cards).filter((r) => r.pr && !r.merged && !r.closed && r.t.thread);
+  zoomList("zprs", prs, (r) => [r.key, r.s.word, prTitle(r)], (r) => {
+    const word = r.s.word.charAt(0).toUpperCase() + r.s.word.slice(1);
+    const sub = { kind: "ticket", key: r.t.thread, worker: r.w ? r.w.thread || r.w.label : null };
+    const age = h("span", { class: "age num" });
+    const src = r.w || r.t;
+    paintAge(age, src.upAt, src.lastUp);
+    return h("li", {},
+      h("span", { class: "zpr" }, h("a", { href: safeUrl(r.pr.url) || null, target: "_blank", rel: "noopener noreferrer" }, "PR #" + r.pr.number),
+        h("button", { class: "zgo", type: "button", onclick: () => openDrawer(sub) }, h("span", { class: "zt" }, prTitle(r)))),
+      h("span", { class: "zr" }, h("span", {}, prKey(r.t)), statusPill(r.s.mk, word), age));
+  });
+  const blog = backlogOf(g);
+  drSec("blog", !!blog && blog.length > 0);
+  const bb = drPart("blog-b");
+  const bsig = JSON.stringify(blog);
+  if (bb._sig !== bsig) {
+    bb._sig = bsig;
+    bb.replaceChildren(...(blog || []).map(([word, ids]) => h("p", {}, h("b", {}, word + " (" + ids.length + "): "), ids.join(", "))));
+  }
+}
+
 function drGoneSaid(sub) {
+  if (sub.kind === "init") return "This initiative has no open tickets now.";
   if (sub.kind === "issue") return "This issue is no longer in the graph.";
   if (sub.kind === "new") return "This issue is no longer in New issues.";
   if (sub.kind === "card") return "Card " + sub.key + " was resolved.";
@@ -11071,12 +11384,20 @@ function paintDrawer() {
   if (!hit) {
     setText(gone, drGoneText(dr.sub));
     for (const b of box.querySelectorAll("button")) if (b.dataset.part !== "close" && b.id !== "dr-err-close") setAttr(b, "aria-disabled", "true");
-  } else if (hit.i) paintNewDrawer(hit.i);
+  } else if (hit.g) paintInitDrawer(hit.g);
+  else if (hit.i) paintNewDrawer(hit.i);
   else if (hit.n) paintIssueDrawer(hit.n);
   else if (hit.t) paintTicketDrawer(hit.t, !!hit.settled);
   else paintCardDrawer(hit.c);
+  const zoom = dr.sub.kind === "init";
+  drPart("pills").hidden = zoom;
+  drPart("acts").hidden = zoom;
+  if (!zoom) drClear(...ZOOM_PARTS);
   if (!hit || !hit.i) drClear("cover");
   if (!hit || !(hit.n || hit.t)) drPart("optin").hidden = true;
+  if (!zoom) paintDown(hit ? drNode(hit) : null);
+  paintCrumb(hit);
+  paintNeedJump();
   setAttr(box, "data-kind", dr.sub.kind);
   markInspected();
   if (had && (!had.isConnected || !box.contains(had) || had.closest("[hidden]"))) drPart("title").focus();
@@ -11103,6 +11424,7 @@ function markInspected() {
   const card = s && (s.kind === "card" ? s.key : s.card);
   if (card && cardEl(card)) want.push(cardEl(card));
   if (s && s.kind === "new") { const r = byKey("nis", "data-key", s.key); if (r) want.push(r); }
+  if (s && s.kind === "init" && initTr(s.key)) want.push(initTr(s.key));
   const gn = s && (s.kind === "issue" ? graphBtn(s.key) : s.kind === "ticket" && graph.byThread.has(s.key) ? graphBtn(graph.byThread.get(s.key).id) : null);
   if (gn) want.push(gn);
   const qn = s && (s.kind === "issue" ? s.key : s.kind === "ticket" && graph.byThread.has(s.key) ? graph.byThread.get(s.key).id : null);
@@ -11722,6 +12044,8 @@ function wire() {
   for (const b of $("tix-by").querySelectorAll("[data-by]")) b.addEventListener("click", () => setTixBy(b.dataset.by));
   $("tix-fold").addEventListener("click", tixFold);
   $("init-fold").addEventListener("click", toggleInit);
+  for (const id of ["init-rows", "init-foot"]) $(id).addEventListener("click", initRowClick);
+  $("top-need-jump").addEventListener("click", needJump);
   paintTixCtl(null);
   track("done", $("done"), $("new-done"));
   track("settled", $("settled"), null);

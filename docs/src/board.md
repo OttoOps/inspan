@@ -808,18 +808,40 @@ Click a ticket row, a worker, a pull request row or pill, a
 card's ask or ticket line, a New issues row, a Settled ticket or an issue in
 the [dependency graph](#the-queue--graph-view), or press Enter on a focused
 card, row or issue, or a flow queue row,
-and the inspector slides in from the right edge with that item's details, 460
+and the inspector slides in from the right edge with that item's details, 540
 px wide, or the full width of the screen when that is narrower. It is a modal
 dialog: the board behind it dims, Tab and Shift+Tab cycle through its own
-controls, and a click on the dimmed board closes it. The lists keep their
-scroll and keep updating behind it. The row or card it shows gets the hover
-shade in place, with nothing redrawn, so you find it again when the inspector
-closes.
+controls, and a click on the dimmed board closes it. The view stays where it
+was, and the lists keep their scroll and keep updating behind it. The row or
+card it shows gets the hover shade in place, with nothing redrawn, so you find
+it again when the inspector closes.
+
+The inspector zooms in two levels. The `›` button at the end of an
+[Initiatives](#initiatives-bottlenecks-and-waiting-causes) row, or a click
+anywhere on the row, opens the initiative. From there, or straight from any
+ticket, card or issue, it opens one item:
+
+- **Initiative.** Its health and slots, its progress, the blocker chain (each
+  blocked ticket that holds other issues, with its card, the issues it holds
+  directly, the ones it adds further down and an Inspect button), its open
+  tickets in the order Issues in progress shows them, its open pull requests,
+  and its other issues by standing: waiting on dependencies, ready, not
+  started and done. A ticket or pull request opens that item.
+- **Item.** The sections below, plus **Downstream impact** when the item holds
+  other issues: each issue it unlocks directly, then each one further down
+  with the direct unlock it comes through, tagged when it sits in another
+  repository or initiative.
+
+A top bar over both levels holds a breadcrumb, `Initiatives / Sync engine v2 /
+widgets#103`, a `Needs you 4` button and Close. The initiative in the
+breadcrumb steps back to the initiative, and Initiatives closes the inspector.
+`Needs you 4`, which the telemetry line also shows while the inspector is
+open, closes it and focuses the top card in one click.
 
 - **Header.** The ticket or issue as `repo#N`, the PR part such as `PR 2/5`
   when a worker's label or `part` names one, the same issue, pull request and
-  parent chips as the row (or the worker's own when opened from a worker), the
-  title, and a close button.
+  parent chips as the row (or the worker's own when opened from a worker), and
+  the title.
 - **Pills.** The live state, the pull request pill with the same readiness word
   as the [ticket list](#what-the-page-shows), `paused`, and the repository and
   project when `/api/state` knows them.
@@ -854,8 +876,9 @@ The inspector follows its item while the board updates. If the item leaves the
 board, the inspector says so, keeps the last details it had and disables its
 buttons. Opening another item replaces what it shows. Enter on a row that has
 left the board but still holds focus opens nothing and announces that the item
-is gone. `Esc` or the close button closes the inspector and puts focus
-back on the item that opened it. The next `Esc` clears an active search. While
+is gone. `Esc` or the close button closes the inspector, puts the lists back
+at the scroll offsets they had when it opened and puts focus back on the item
+that opened it. The next `Esc` clears an active search. While
 the inspector is open, the single-key shortcuts stay off except the `g` jumps,
 which close it before they move focus. Go to card closes it too.
 
