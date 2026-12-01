@@ -489,3 +489,57 @@ async fn post_process_is_proxied_to_t3() {
     assert_eq!(code, 502, "{body}");
     assert_eq!(s.h.fake.voice_rejected(), vec![OLD.to_string()]);
 }
+
+#[tokio::test]
+async fn the_pcm_worklet_loads_same_origin_under_a_strict_csp() {
+    let s = start(H::new()).await;
+    let page = s.http.get(format!("{}/", s.base)).send().await.unwrap();
+    let csp = page.headers()["content-security-policy"].to_str().unwrap().to_string();
+    let script = csp.split(';').map(str::trim).find(|d| d.starts_with("script-src")).unwrap();
+    assert_eq!(script, "script-src 'self' 'unsafe-inline'", "{csp}");
+    assert!(!csp.contains("blob:") && !csp.contains("http") && !csp.contains('*'), "{csp}");
+    assert!(csp.contains("connect-src 'self'"), "{csp}");
+
+    let r = s.http.get(format!("{}/pcm-worklet.js", s.base)).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(r.headers()["content-type"].to_str().unwrap().starts_with("text/javascript"));
+    assert_eq!(r.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    let js = r.text().await.unwrap();
+    assert!(js.contains(r#"registerProcessor("t3-pcm", PcmProcessor)"#), "{js}");
+    assert!(
+        js.contains("const OUT_RATE = 16000;") && js.contains("const CHUNK = 8000;") && js.contains("const TAPS = 63;")
+    );
+    assert!(
+        !js.contains("import ") && !js.contains("fetch(") && !js.contains("http"),
+        "the worklet must stay self-contained"
+    );
+}
+
+#[test]
+fn the_pcm_worklet_keeps_clipped_audio_within_range() {
+    let src = format!(
+        r#"let Proc;
+globalThis.sampleRate = 48000;
+globalThis.AudioWorkletProcessor = class {{ constructor() {{ this.port = {{ postMessage: (m) => {{ if (m.type === "chunk") out.push(...m.pcm); }} }}; }} }};
+globalThis.registerProcessor = (_, c) => {{ Proc = c; }};
+const out = [];
+{}
+const p = new Proc({{}});
+const x = new Float32Array(48000);
+for (let i = 0; i < x.length; i++) x[i] = Math.floor(i / 200) % 2 ? 1 : -1;
+for (let i = 0; i < x.length; i += 128) p.process([[x.subarray(i, i + 128)]]);
+p.port.onmessage({{ data: "flush" }});
+JSON.stringify({{ n: out.length, peak: out.reduce((m, v) => Math.max(m, Math.abs(v)), 0) }})"#,
+        include_str!("../../src/pcm-worklet.js")
+    );
+    let rt = rquickjs::Runtime::new().unwrap();
+    let ctx = rquickjs::Context::full(&rt).unwrap();
+    let r: Value = ctx.with(|ctx| {
+        use rquickjs::CatchResultExt;
+        let out: String = ctx.eval(src).catch(&ctx).unwrap_or_else(|e| panic!("{e}"));
+        serde_json::from_str(&out).unwrap()
+    });
+    assert!(r["n"].as_u64().unwrap() > 15900, "{r}");
+    assert_eq!(r["peak"], json!(1), "a clipped square wave overshoots the low-pass without a clamp: {r}");
+}

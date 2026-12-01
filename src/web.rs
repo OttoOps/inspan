@@ -36,6 +36,7 @@ pub const CSRF_HEADER: &str = "x-t3cm-csrf";
 const PAGE: &str = include_str!("board.html");
 const PAIR_PAGE: &str = include_str!("pair.html");
 const ICON_SVG: &str = include_str!("icon.svg");
+const PCM_WORKLET_JS: &str = include_str!("pcm-worklet.js");
 const ICON_192_PNG: &[u8] = include_bytes!("icon-192.png");
 const ICON_512_PNG: &[u8] = include_bytes!("icon-512.png");
 const MANIFEST_JSON: &str = concat!(
@@ -52,7 +53,7 @@ const MAX_LAUNCH: usize = 20;
 const KEEPALIVE: Duration = Duration::from_secs(25);
 const SETTLE: Duration = Duration::from_millis(150);
 const SESSION_CHECK: Duration = Duration::from_secs(1);
-const CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; \
+const CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; \
 img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const STATIC_CSP: &str = "default-src 'none'; frame-ancestors 'none'";
 const AUTH_PAGE_CSP: &str =
@@ -1243,6 +1244,21 @@ async fn icon_svg() -> Response {
         .into_response()
 }
 
+async fn pcm_worklet() -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_SECURITY_POLICY, STATIC_CSP),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::REFERRER_POLICY, "no-referrer"),
+        ],
+        PCM_WORKLET_JS,
+    )
+        .into_response()
+}
+
 async fn icon_192() -> Response {
     (
         StatusCode::OK,
@@ -1697,6 +1713,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/icon.svg", get(icon_svg))
         .route("/icon-192.png", get(icon_192))
         .route("/icon-512.png", get(icon_512))
+        .route("/pcm-worklet.js", get(pcm_worklet))
         .route("/api/state", get(state))
         .route("/api/events", get(events))
         .route("/api/msg/{handle}", get(message))
