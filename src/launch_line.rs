@@ -10,6 +10,7 @@ use crate::board::{
 };
 use crate::config::TrackersConfig;
 use crate::flow_triage::extract_json_object;
+use crate::harness::{Delivery, Launch, Message, ModelSelection, Place};
 use crate::t3::truncate_chars;
 use crate::wf::Wf;
 
@@ -466,23 +467,24 @@ impl Wf {
         }
         let brief = launch_resolve_brief(&lines, &projects, &self.config().trackers);
         let first = lines.first().map(|(l, _)| l.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
-        let input = json!({
-            "scratch": true,
-            "title": format!("Launch: {}", truncate_chars(&first, 50)),
-            "modelSelection": resolved.selection,
-            "runtimeMode": "approval-required",
-            "interactionMode": "plan",
-            "clientRequestId": format!("t3cm-launch-resolve-{}", random_id()),
-        });
-        let r = self.t3.call("t3_thread_launch", input).await?;
-        let thread = r["threadId"].as_str().ok_or_else(|| anyhow!("t3_thread_launch returned no threadId"))?;
+        let launch = Launch {
+            place: Place::Scratch,
+            title: format!("Launch: {}", truncate_chars(&first, 50)),
+            model: ModelSelection::from_json(&resolved.selection)?,
+            message: None,
+            runtime_mode: Some("approval-required".into()),
+            interaction_mode: Some("plan".into()),
+            client_request_id: Some(format!("t3cm-launch-resolve-{}", random_id())),
+        };
+        let r = self.harness().launch_thread(&launch).await?;
+        let thread = r.thread_id.as_str();
         resolved.keep_pick();
         let listed: Vec<Value> = projects.iter().map(|p| json!({"id": p["id"], "title": p["title"]})).collect();
         let now = self.now();
         let mut data = json!({
             "kind": LAUNCH_RESOLVE_KIND,
             "thread": thread,
-            "link": r["link"],
+            "link": r.link,
             "status": "running",
             "at": now,
             "answeredAt": null,
@@ -496,23 +498,16 @@ impl Wf {
             "modelSource": resolved.source,
         });
         let seq = self.store.ask_insert(thread, &data)?;
-        let sent = self
-            .t3
-            .call(
-                "t3_thread_send",
-                json!({
-                    "threadId": thread,
-                    "message": brief,
-                    "mode": "auto",
-                    "clientRequestId": format!("t3cm-launch-resolve-send-{}", random_id()),
-                }),
-            )
-            .await;
+        let send = Message {
+            thread_id: thread.into(),
+            message: brief,
+            delivery: Delivery::Auto,
+            client_request_id: Some(format!("t3cm-launch-resolve-send-{}", random_id())),
+        };
+        let sent = self.harness().send(&send).await;
         if let Err(e) = sent {
             data["status"] = json!("failed");
-            let (stopped, archived) = self.stop_triage_thread(thread, "launch resolve send failed").await;
-            data["threadStopped"] = json!(stopped);
-            data["archived"] = json!(archived);
+            self.stop_triage_thread(thread, "launch resolve send failed").await.record(&mut data);
             fail_launch_lines(&mut data, "the board model could not be asked", &self.now());
             self.store.ask_update(seq, false, &data)?;
             return Err(e.into());
@@ -533,7 +528,11 @@ impl Wf {
             .ok_or_else(|| anyhow!("no launch {id:?}"))?;
         let results = views(seq, &data);
         let done = results.iter().all(|r| r["pending"] != true);
-        Ok(json!({"id": id, "done": done, "results": results}))
+        let mut out = json!({"id": id, "done": done, "results": results});
+        if let Some(why) = data.get("stopError") {
+            out["stopError"] = why.clone();
+        }
+        Ok(out)
     }
 
     async fn claim_launch_issue(&self) -> Result<Option<(i64, usize, usize, Value)>> {

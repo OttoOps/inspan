@@ -3,6 +3,8 @@ mod types;
 
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 pub use t3code::T3CodeHarness;
 pub use types::*;
 
@@ -91,7 +93,8 @@ pub enum Place {
     Scratch,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "LaunchWire", into = "LaunchWire")]
 pub struct Launch {
     pub place: Place,
     pub title: String,
@@ -100,6 +103,65 @@ pub struct Launch {
     pub runtime_mode: Option<String>,
     pub interaction_mode: Option<String>,
     pub client_request_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LaunchWire {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    scratch: bool,
+    title: String,
+    model_selection: ModelSelection,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    runtime_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    interaction_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    client_request_id: Option<String>,
+}
+
+impl TryFrom<LaunchWire> for Launch {
+    type Error = String;
+
+    fn try_from(w: LaunchWire) -> std::result::Result<Launch, String> {
+        let place = match (w.project_id, w.scratch) {
+            (Some(id), false) => Place::Project(id),
+            (None, true) => Place::Scratch,
+            _ => return Err("a launch names either a projectId or scratch".into()),
+        };
+        Ok(Launch {
+            place,
+            title: w.title,
+            model: w.model_selection,
+            message: w.message,
+            runtime_mode: w.runtime_mode,
+            interaction_mode: w.interaction_mode,
+            client_request_id: w.client_request_id,
+        })
+    }
+}
+
+impl From<Launch> for LaunchWire {
+    fn from(l: Launch) -> LaunchWire {
+        let (project_id, scratch) = match l.place {
+            Place::Project(id) => (Some(id), false),
+            Place::Scratch => (None, true),
+        };
+        LaunchWire {
+            project_id,
+            scratch,
+            title: l.title,
+            model_selection: l.model,
+            message: l.message,
+            runtime_mode: l.runtime_mode,
+            interaction_mode: l.interaction_mode,
+            client_request_id: l.client_request_id,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

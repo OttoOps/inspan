@@ -15,7 +15,11 @@ use crate::contexts::ProjectFilter;
 use crate::field;
 use crate::flow::FlowPick;
 use crate::flow_run::{EPIC_GATE, EpicLaunch, RunArgs, RunCard, START_RUN, epic_run_offer};
-use crate::harness::{HarnessError, Project, ReadThread, Thread, View, to_json};
+use crate::flow_triage::ThreadStop;
+use crate::harness::{
+    Delivery, HarnessError, Launch, Launched, Message, ModelSelection, Organize, Place, Project, ReadThread, Thread,
+    View, to_json,
+};
 use crate::issues::issue_key;
 use crate::moves::Offer;
 use crate::pools::{HeldPick, Picked};
@@ -761,23 +765,23 @@ fn effort_from_selection(selection: &Value) -> Option<String> {
 }
 
 enum Dispatch {
-    Launched(Value),
+    Launched(Launched),
     Refused(String),
     Unconfirmed(String),
 }
 
 impl Dispatch {
-    fn of(r: std::result::Result<Value, crate::t3::T3Error>) -> Dispatch {
+    fn of(r: std::result::Result<Launched, HarnessError>) -> Dispatch {
         match r {
-            Ok(r) if r["threadId"].is_string() => Dispatch::Launched(r),
-            Ok(r) => Dispatch::Refused(format!(
-                "t3_thread_launch returned no threadId: {}",
-                truncate_chars(&r.to_string(), 200)
-            )),
-            Err(crate::t3::T3Error::Unavailable(m)) => Dispatch::Unconfirmed(m),
+            Ok(r) => Dispatch::Launched(r),
+            Err(HarnessError::Unavailable(m)) => Dispatch::Unconfirmed(m),
             Err(e) => Dispatch::Refused(e.to_string()),
         }
     }
+}
+
+fn stored_launch(request: &Value) -> std::result::Result<Launch, String> {
+    serde_json::from_value(request.clone()).map_err(|e| format!("its stored launch request is malformed: {e}"))
 }
 
 fn unconfirmed_text(what: &str, why: &str) -> String {
@@ -2308,7 +2312,7 @@ impl Wf {
         let mut out = Vec::new();
         let mut cursor: Option<String> = None;
         for _ in 0..20 {
-            let page = self.harness.list_projects(cursor.as_deref(), 100).await?;
+            let page = self.harness().list_projects(cursor.as_deref(), 100).await?;
             out.extend(page.items);
             match page.next_cursor {
                 Some(c) if Some(&c) != cursor.as_ref() => cursor = Some(c),
@@ -3238,24 +3242,29 @@ impl Wf {
         after: &AfterLaunch,
     ) -> Result<std::result::Result<(Value, LaunchSteps<'_>), Value>> {
         let _busy = Launching::adopt(self, board_launch_key(label));
-        let mut input = json!({
-            "projectId": project_id,
-            "title": title,
-            "modelSelection": resolved.selection,
-            "message": message,
+        let model = ModelSelection::from_json(&resolved.selection);
+        let mut launch = model.as_ref().ok().map(|model| Launch {
+            place: Place::Project(project_id.into()),
+            title: title.into(),
+            model: model.clone(),
+            message: Some(message),
+            runtime_mode: self.config().board.runtime_mode.clone(),
+            interaction_mode: None,
+            client_request_id: None,
         });
-        if let Some(m) = &self.config().board.runtime_mode {
-            input["runtimeMode"] = json!(m);
-        }
-        let request_id = self.mark_dispatching(label, &mut input, resolved.pick_hold(), after).await?;
+        let request_id = self.mark_dispatching(label, launch.as_mut(), resolved.pick_hold(), after).await?;
         tracing::info!(
             label,
             request = %request_id,
             prelaunch_ms = started.elapsed().as_millis() as u64,
-            "launch of {label}: pre-launch work done, calling t3_thread_launch"
+            "launch of {label}: pre-launch work done, launching its thread"
         );
         let dispatched = std::time::Instant::now();
-        let r = match Dispatch::of(self.t3.call("t3_thread_launch", input).await) {
+        let dispatch = match &launch {
+            Some(launch) => Dispatch::of(self.harness().launch_thread(launch).await),
+            None => Dispatch::Refused(model.err().map(|e| e.to_string()).unwrap_or_default()),
+        };
+        let r = match dispatch {
             Dispatch::Launched(r) => {
                 resolved.keep_pick();
                 r
@@ -3281,7 +3290,7 @@ impl Wf {
                 tracing::warn!(
                     label,
                     t3_ms = dispatched.elapsed().as_millis() as u64,
-                    "launch of {label}: t3_thread_launch failed, rolling back its pending reservation: {why}"
+                    "launch of {label}: the launch failed, rolling back its pending reservation: {why}"
                 );
                 let retired = {
                     let _g = self.lock.lock().await;
@@ -3298,14 +3307,13 @@ impl Wf {
                 return Ok(Err(self.launch_failed(label, &format!("Launching {label} failed: {why}"))?));
             }
         };
-        let thread = r["threadId"].as_str().unwrap_or_default().to_string();
+        let Launched { thread_id: thread, link, status, .. } = r;
         tracing::info!(
             label,
             thread = %thread,
             t3_ms = dispatched.elapsed().as_millis() as u64,
             "launch of {label}: T3 launched thread {thread}"
         );
-        let link = r["link"].as_str().map(String::from);
         let mut out = json!({
             "ok": true,
             "label": label,
@@ -3324,7 +3332,7 @@ impl Wf {
         }
         let steps = Launching::adopt(self, after_launch_key(&thread));
         self.bind_launched(label, &request_id, project_id, &thread, link.as_deref()).await?;
-        self.note_live(&thread, &json!({"status": r["status"], "link": link, "title": title, "projectId": project_id}));
+        self.note_live(&thread, &json!({"status": status, "link": link, "title": title, "projectId": project_id}));
         self.changed();
         Ok(Ok((out, LaunchSteps { thread, status: None, _busy: steps })))
     }
@@ -3332,7 +3340,7 @@ impl Wf {
     async fn mark_dispatching(
         &self,
         label: &str,
-        input: &mut Value,
+        launch: Option<&mut Launch>,
         pick: Option<PickHold>,
         after: &AfterLaunch,
     ) -> Result<String> {
@@ -3344,11 +3352,17 @@ impl Wf {
             .find(|p| p.parent == BOARD && p.label == label)
             .ok_or_else(|| anyhow!("launch of {label}: its reservation is gone, so nothing was launched"))?;
         let request_id = p.launch.client_request_id.clone().unwrap_or_else(|| format!("t3cm-board-{}", random_id()));
-        input["clientRequestId"] = json!(request_id);
+        let request = match launch {
+            Some(launch) => {
+                launch.client_request_id = Some(request_id.clone());
+                Some(serde_json::to_value(&*launch)?)
+            }
+            None => None,
+        };
         p.launch = PendingLaunch {
             stage: Some(LaunchStage::Dispatching),
             client_request_id: Some(request_id.clone()),
-            request: Some(input.clone()),
+            request,
             pick,
             after: (!after.is_empty()).then(|| after.clone()),
         };
@@ -3492,14 +3506,20 @@ impl Wf {
 
     async fn resend_launch(&self, p: Pending) {
         let label = p.label.as_str();
-        let request = p.launch.request.clone().unwrap_or_default();
         let request_id = p.launch.client_request_id.clone().unwrap_or_default();
         tracing::info!(label, request = %request_id, "launch of {label}: resending launch request {request_id}");
-        match Dispatch::of(self.t3.call("t3_thread_launch", request.clone()).await) {
-            Dispatch::Launched(r) => {
-                let thread = r["threadId"].as_str().unwrap_or_default().to_string();
-                let link = r["link"].as_str().map(String::from);
-                let project_id = p.project.clone().or_else(|| request["projectId"].as_str().map(String::from));
+        let launch = stored_launch(p.launch.request.as_ref().unwrap_or(&Value::Null));
+        let dispatch = match &launch {
+            Ok(launch) => Dispatch::of(self.harness().launch_thread(launch).await),
+            Err(why) => Dispatch::Refused(why.clone()),
+        };
+        match dispatch {
+            Dispatch::Launched(Launched { thread_id: thread, link, status, .. }) => {
+                let launched = launch.as_ref().ok();
+                let project_id = p.project.clone().or_else(|| match launched.map(|l| &l.place) {
+                    Some(Place::Project(id)) => Some(id.clone()),
+                    _ => None,
+                });
                 let project_id = project_id.unwrap_or_default();
                 tracing::info!(label, thread = %thread, request = %request_id, "launch of {label}: T3 confirmed thread {thread}");
                 if !self.note_hold_launch(p.launch.pick.as_ref(), label, &thread) {
@@ -3514,7 +3534,7 @@ impl Wf {
                 }
                 self.note_live(
                     &thread,
-                    &json!({"status": r["status"], "link": link, "title": request["title"], "projectId": project_id}),
+                    &json!({"status": status, "link": link, "title": launched.map(|l| &l.title), "projectId": project_id}),
                 );
                 self.changed();
             }
@@ -3596,31 +3616,39 @@ impl Wf {
                 return Err(crate::detach::Carded(format!("{text} (recorded as board card {})", card["card"])).into());
             }
         };
-        let mut input = json!({
-            "scratch": true,
-            "title": format!("Board question: {}", truncate_chars(&q.split_whitespace().collect::<Vec<_>>().join(" "), 50)),
-            "modelSelection": resolved.selection,
-            "message": ask_brief(q, projects.as_deref()),
-        });
-        if let Some(m) = &self.config().board.runtime_mode {
-            input["runtimeMode"] = json!(m);
-        }
         let request_id = format!("t3cm-ask-{}", random_id());
-        input["clientRequestId"] = json!(request_id);
+        let launch = ModelSelection::from_json(&resolved.selection).map(|model| Launch {
+            place: Place::Scratch,
+            title: format!(
+                "Board question: {}",
+                truncate_chars(&q.split_whitespace().collect::<Vec<_>>().join(" "), 50)
+            ),
+            model,
+            message: Some(ask_brief(q, projects.as_deref())),
+            runtime_mode: self.config().board.runtime_mode.clone(),
+            interaction_mode: None,
+            client_request_id: Some(request_id.clone()),
+        });
         let _busy = Launching::claim(self, ask_launch_key(&request_id));
-        self.store.ask_launch_put(&AskLaunch {
-            client_request_id: request_id.clone(),
-            question: q.to_string(),
-            request: input.clone(),
-            pick: resolved.pick_hold(),
-        })?;
+        if let Ok(launch) = &launch {
+            self.store.ask_launch_put(&AskLaunch {
+                client_request_id: request_id.clone(),
+                question: q.to_string(),
+                request: serde_json::to_value(launch)?,
+                pick: resolved.pick_hold(),
+            })?;
+        }
         tracing::info!(
             request = %request_id,
             prelaunch_ms = started.elapsed().as_millis() as u64,
-            "board question: pre-launch work done, calling t3_thread_launch"
+            "board question: pre-launch work done, launching its thread"
         );
         let dispatched = std::time::Instant::now();
-        let r = match Dispatch::of(self.t3.call("t3_thread_launch", input).await) {
+        let dispatch = match &launch {
+            Ok(launch) => Dispatch::of(self.harness().launch_thread(launch).await),
+            Err(e) => Dispatch::Refused(e.to_string()),
+        };
+        let r = match dispatch {
             Dispatch::Launched(r) => {
                 resolved.keep_pick();
                 r
@@ -3637,7 +3665,7 @@ impl Wf {
             Dispatch::Refused(why) => {
                 tracing::warn!(
                     t3_ms = dispatched.elapsed().as_millis() as u64,
-                    "board question: t3_thread_launch failed: {why}"
+                    "board question: the launch failed: {why}"
                 );
                 if let Err(e) = self.store.ask_launch_remove(&request_id) {
                     tracing::warn!("board question: removing its launch request failed: {e:#}");
@@ -3647,7 +3675,7 @@ impl Wf {
                 return Err(crate::detach::Carded(format!("{text} (recorded as board card {})", card["card"])).into());
             }
         };
-        let thread = r["threadId"].as_str().unwrap_or_default();
+        let thread = r.thread_id.as_str();
         tracing::info!(
             thread,
             t3_ms = dispatched.elapsed().as_millis() as u64,
@@ -3658,7 +3686,7 @@ impl Wf {
             pooled["pool"] = json!(p.pool);
             self.note_pool_launch(&mut pooled, p, "Board question", thread);
         }
-        let (seq, data) = self.record_ask(&request_id, q, thread, &r["link"])?;
+        let (seq, data) = self.record_ask(&request_id, q, thread, &json!(r.link))?;
         let mut out = ask_view(seq, &data);
         out["instanceId"] = json!(resolved.instance_id);
         out["model"] = json!(resolved.model);
@@ -3686,14 +3714,18 @@ impl Wf {
     async fn resend_ask(&self, a: AskLaunch) {
         let id = a.client_request_id.as_str();
         tracing::info!(request = %id, "board question: resending launch request {id}");
-        match Dispatch::of(self.t3.call("t3_thread_launch", a.request.clone()).await) {
+        let dispatch = match stored_launch(&a.request) {
+            Ok(launch) => Dispatch::of(self.harness().launch_thread(&launch).await),
+            Err(why) => Dispatch::Refused(why),
+        };
+        match dispatch {
             Dispatch::Launched(r) => {
-                let thread = r["threadId"].as_str().unwrap_or_default();
+                let thread = r.thread_id.as_str();
                 tracing::info!(thread, request = %id, "board question: T3 confirmed thread {thread}");
                 if !self.note_hold_launch(a.pick.as_ref(), "Board question", thread) {
                     return;
                 }
-                if let Err(e) = self.record_ask(id, &a.question, thread, &r["link"]) {
+                if let Err(e) = self.record_ask(id, &a.question, thread, &json!(r.link)) {
                     tracing::warn!("board question: recording thread {thread} failed: {e:#}");
                 }
                 self.changed();
@@ -3727,7 +3759,7 @@ impl Wf {
         };
         let mut th = None;
         for _ in 0..2 {
-            let r = self.harness.read_thread(&read).await?;
+            let r = self.harness().read_thread(&read).await?;
             let th = th.get_or_insert(r.thread);
             let found = r
                 .items
@@ -3791,10 +3823,9 @@ impl Wf {
                         if (is_triage || is_launch) && age >= self.config().board.ask_timeout_minutes as f64 {
                             if self.store.ask_is_open_unsettled(seq)? {
                                 let why = if is_triage { "triage timed out" } else { "launch resolver timed out" };
-                                let (stopped, archived) = self.stop_triage_thread(&thread, why).await;
+                                let stop = self.stop_triage_thread(&thread, why).await;
                                 data["status"] = json!("timed out");
-                                data["threadStopped"] = json!(stopped);
-                                data["archived"] = json!(archived);
+                                stop.record(&mut data);
                                 if is_triage {
                                     data["error"] = json!("triage thread timed out");
                                     data["finishedAt"] = json!(self.now());
@@ -3808,7 +3839,7 @@ impl Wf {
                                 if self.store.ask_update_if_open_unsettled(seq, false, &data)? {
                                     self.changed();
                                 }
-                                if !stopped {
+                                if !stop.stopped {
                                     still_open = true;
                                 }
                             }
@@ -3839,8 +3870,7 @@ impl Wf {
                         data["answerCut"] = json!(text.chars().count() > ANSWER_CAP);
                         data["answeredAt"] = json!(self.now());
                     }
-                    let archived =
-                        self.t3.call("t3_thread_organize", json!({"threadId": thread, "action": "archive"})).await;
+                    let archived = self.harness().organize(&thread, Organize::Archive).await;
                     data["archived"] = json!(archived.is_ok());
                     true
                 }
@@ -3865,24 +3895,17 @@ impl Wf {
                 _ if timeout => {
                     data["status"] = json!("timed out");
                     if is_triage {
-                        let (stopped, archived) = if busy {
+                        let stop = if busy {
                             self.stop_triage_thread(&thread, "triage timed out").await
                         } else {
-                            let arch = self
-                                .t3
-                                .call("t3_thread_organize", json!({"threadId": &thread, "action": "archive"}))
-                                .await
-                                .is_ok();
-                            (true, arch)
+                            let archived = self.harness().organize(&thread, Organize::Archive).await.is_ok();
+                            ThreadStop { stopped: true, archived, unsupported: None }
                         };
-                        data["threadStopped"] = json!(stopped);
-                        data["archived"] = json!(archived);
+                        stop.record(&mut data);
                         data["error"] = json!("triage thread timed out");
                         data["finishedAt"] = json!(self.now());
                     } else if is_launch && busy {
-                        let (stopped, archived) = self.stop_triage_thread(&thread, "launch resolver timed out").await;
-                        data["threadStopped"] = json!(stopped);
-                        data["archived"] = json!(archived);
+                        self.stop_triage_thread(&thread, "launch resolver timed out").await.record(&mut data);
                     }
                     true
                 }
@@ -3925,7 +3948,8 @@ impl Wf {
             let (stopped, archived) = if thread.is_empty() {
                 (true, false)
             } else {
-                self.stop_triage_thread(&thread, "triage cleanup").await
+                let stop = self.stop_triage_thread(&thread, "triage cleanup").await;
+                (stop.stopped, stop.archived)
             };
             if stopped {
                 if self.store.triage_mark_stopped(seq, archived)? {
@@ -4034,12 +4058,12 @@ impl Wf {
         Ok(json!({"thread": thread, "paused": paused}))
     }
 
-    async fn organize(&self, thread: &str, action: &str) -> Value {
-        match self.t3.call("t3_thread_organize", json!({"threadId": thread, "action": action})).await {
-            Ok(_) => json!({"ok": true}),
+    async fn organize(&self, thread: &str, action: Organize) -> Value {
+        match self.harness().organize(thread, action).await {
+            Ok(()) => json!({"ok": true}),
             Err(e) => {
                 let why = self.t3.redact(e.to_string());
-                tracing::warn!("t3_thread_organize {action} {thread} failed: {why}");
+                tracing::warn!("organizing {thread} ({action:?}) failed: {why}");
                 json!({"ok": false, "error": why})
             }
         }
@@ -4111,18 +4135,16 @@ impl Wf {
                 header("reply", BOARD, &handle, None),
                 capped(&body, &handle, self.config().reply_cap)
             );
-            let t3 = match self
-                .t3
-                .call("t3_thread_send", json!({"threadId": thread, "message": msg, "mode": "queue"}))
-                .await
-            {
-                Ok(_) => {
+            let send =
+                Message { thread_id: thread.into(), message: msg, delivery: Delivery::Queue, client_request_id: None };
+            let t3 = match self.harness().send(&send).await {
+                Ok(()) => {
                     out["notified"] = json!(true);
                     json!({"ok": true})
                 }
                 Err(e) => {
                     let why = self.t3.redact(e.to_string());
-                    tracing::warn!("t3_thread_send close {thread} failed: {why}");
+                    tracing::warn!("sending the close of {thread} failed: {why}");
                     json!({"ok": false, "error": why})
                 }
             };
@@ -4147,7 +4169,7 @@ impl Wf {
             ln.settled_at = Some(self.now());
             self.store.link_save(&ln)?;
         }
-        let t3 = self.organize(thread, "settle").await;
+        let t3 = self.organize(thread, Organize::Settle).await;
         self.changed();
         Ok(json!({"thread": thread, "settled": true, "t3": t3}))
     }
@@ -4163,7 +4185,7 @@ impl Wf {
             ln.restored_at = Some(self.now());
             self.store.link_save(&ln)?;
         }
-        let t3 = self.organize(thread, "unsettle").await;
+        let t3 = self.organize(thread, Organize::Unsettle).await;
         self.changed();
         Ok(json!({"thread": thread, "settled": false, "t3": t3}))
     }
@@ -4456,7 +4478,7 @@ impl Wf {
                 let pool = pool.ok_or_else(|| anyhow!("pool is required for mode \"pool\""))?;
                 let cfg = self.pool(&pool)?;
                 let caps = self
-                    .harness
+                    .harness()
                     .capabilities(None)
                     .await
                     .map_err(|e| anyhow!("T3 capabilities unreachable: {}", self.t3.redact(e.to_string())))?;
@@ -4509,7 +4531,7 @@ impl Wf {
         };
         let mut scoped = Self::scoped_caps(base, m.provider, m.exact_instance);
         if slots::model_needs_search(&spec, &scoped) {
-            match self.harness.capabilities(Some(m.model)).await {
+            match self.harness().capabilities(Some(m.model)).await {
                 Ok(extra) => {
                     slots::merge_caps(base, &to_json(&extra));
                     scoped = Self::scoped_caps(base, m.provider, m.exact_instance);
@@ -4602,7 +4624,7 @@ impl Wf {
             });
         };
         if slots::default_model_needs_search(base) {
-            match self.harness.capabilities(Some(slots::DEFAULT_MODEL)).await {
+            match self.harness().capabilities(Some(slots::DEFAULT_MODEL)).await {
                 Ok(extra) => slots::merge_caps(base, &to_json(&extra)),
                 Err(e) => {
                     return json!({
@@ -4676,7 +4698,7 @@ impl Wf {
         });
         let Some(base) = caps_base else { return provider_default };
         if slots::default_model_needs_search(base)
-            && let Ok(extra) = self.harness.capabilities(Some(slots::DEFAULT_MODEL)).await
+            && let Ok(extra) = self.harness().capabilities(Some(slots::DEFAULT_MODEL)).await
         {
             slots::merge_caps(base, &to_json(&extra));
         }
@@ -4871,7 +4893,7 @@ impl Wf {
     }
 
     pub async fn models_view(&self) -> Result<Value> {
-        let (mut caps_base, caps_err) = match self.harness.capabilities(None).await {
+        let (mut caps_base, caps_err) = match self.harness().capabilities(None).await {
             Ok(c) => (Some(to_json(&c)), None),
             Err(e) => (None, Some(self.t3.redact(e.to_string()))),
         };

@@ -126,6 +126,102 @@ pub struct FakeT3 {
     tools: Vec<Value>,
 }
 
+pub struct LimitedHarness {
+    inner: crate::harness::T3CodeHarness,
+    features: crate::harness::Features,
+}
+
+impl LimitedHarness {
+    pub fn new(t3: Arc<dyn T3Client>, features: crate::harness::Features) -> LimitedHarness {
+        LimitedHarness { inner: crate::harness::T3CodeHarness::new(t3), features }
+    }
+}
+
+impl crate::harness::Harness for LimitedHarness {
+    fn name(&self) -> &'static str {
+        "limited"
+    }
+
+    fn capabilities<'a>(
+        &'a self,
+        search: Option<&'a str>,
+    ) -> BoxFut<'a, crate::harness::Result<crate::harness::Capabilities>> {
+        self.inner.capabilities(search)
+    }
+
+    fn list_projects<'a>(
+        &'a self,
+        cursor: Option<&'a str>,
+        limit: u32,
+    ) -> BoxFut<'a, crate::harness::Result<crate::harness::Page<crate::harness::Project>>> {
+        self.inner.list_projects(cursor, limit)
+    }
+
+    fn list_threads<'a>(
+        &'a self,
+        query: &'a crate::harness::ListThreads,
+    ) -> BoxFut<'a, crate::harness::Result<crate::harness::Page<crate::harness::Thread>>> {
+        self.inner.list_threads(query)
+    }
+
+    fn read_thread<'a>(
+        &'a self,
+        read: &'a crate::harness::ReadThread,
+    ) -> BoxFut<'a, crate::harness::Result<crate::harness::ThreadRead>> {
+        self.inner.read_thread(read)
+    }
+
+    fn launch_thread<'a>(
+        &'a self,
+        launch: &'a crate::harness::Launch,
+    ) -> BoxFut<'a, crate::harness::Result<crate::harness::Launched>> {
+        self.inner.launch_thread(launch)
+    }
+
+    fn send<'a>(&'a self, send: &'a crate::harness::Message) -> BoxFut<'a, crate::harness::Result<()>> {
+        self.inner.send(send)
+    }
+
+    fn organize<'a>(
+        &'a self,
+        thread_id: &'a str,
+        action: crate::harness::Organize,
+    ) -> BoxFut<'a, crate::harness::Result<()>> {
+        self.inner.organize(thread_id, action)
+    }
+
+    fn features(&self) -> crate::harness::Features {
+        self.features
+    }
+
+    fn interrupt<'a>(&'a self, interrupt: &'a crate::harness::Interrupt) -> BoxFut<'a, crate::harness::Result<()>> {
+        match self.features.interrupt {
+            true => self.inner.interrupt(interrupt),
+            false => Box::pin(async { Err(crate::harness::HarnessError::Unsupported("interrupting a thread")) }),
+        }
+    }
+
+    fn configure<'a>(
+        &'a self,
+        thread_id: &'a str,
+        model: &'a crate::harness::ModelSelection,
+    ) -> BoxFut<'a, crate::harness::Result<()>> {
+        match self.features.pool_moves {
+            true => self.inner.configure(thread_id, model),
+            false => Box::pin(async { Err(crate::harness::HarnessError::Unsupported("changing a thread's model")) }),
+        }
+    }
+
+    fn transfer<'a>(&'a self, thread_id: &'a str, title: &'a str) -> BoxFut<'a, crate::harness::Result<String>> {
+        match self.features.pool_moves {
+            true => self.inner.transfer(thread_id, title),
+            false => {
+                Box::pin(async { Err(crate::harness::HarnessError::Unsupported("moving a thread to a new thread")) })
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct FakeRemotes(Mutex<BTreeMap<String, crate::board::Origin>>);
 

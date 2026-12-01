@@ -8,8 +8,9 @@ use t3_codemode::config::Config;
 
 use t3_codemode::app::App;
 use t3_codemode::fake::{
-    Failure, FakeUsage, Gate, Rule, disabled_provider, project, provider, thread, usage_limit_item,
+    Failure, FakeUsage, Gate, LimitedHarness, Rule, disabled_provider, project, provider, thread, usage_limit_item,
 };
+use t3_codemode::harness::Features;
 use t3_codemode::pools::{Inputs, PoolConfig, PoolMember, Reserve, choose};
 use t3_codemode::store::{Limit, Store};
 use t3_codemode::usage::Usage;
@@ -1469,6 +1470,27 @@ async fn move_on_limit_auto_moves_a_limited_pool_ticket_without_a_card() {
     mark(&h).await;
     assert_eq!(transfers(&h), 1);
     assert!(move_cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn a_harness_without_pool_moves_neither_moves_nor_offers_a_limited_ticket() {
+    for policy in ["auto", "ask"] {
+        let h = moving(policy);
+        let lacking = Features { interrupt: true, pool_moves: false };
+        h.app.wf.set_harness(Arc::new(LimitedHarness::new(h.fake.clone(), lacking)));
+        let ticket = launch(&h, 51).await;
+        let old = ticket["thread"].as_str().unwrap().to_string();
+        h.wf(&old, "join", json!({"parent": BOARD, "label": "widgets#51", "role": "ticket"})).await;
+        limit_stop_on(&h, &old);
+
+        let actions = mark(&h).await;
+
+        assert!(move_cards(&h).is_empty(), "{policy}: {actions:?}");
+        assert!(!actions.iter().any(|a| a.contains("moved ") || a.contains("offered")), "{policy}: {actions:?}");
+        assert_eq!(transfers(&h), 0, "{policy}");
+        assert!(!h.fake.calls().iter().any(|c| c == "t3_thread_configure"), "{policy}");
+        assert!(h.app.store.link_get(&old).unwrap().is_some(), "{policy}");
+    }
 }
 
 #[tokio::test]

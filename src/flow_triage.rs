@@ -8,7 +8,7 @@ use crate::board::{parse_github_issue_only, random_id, triage_dag_brief};
 use crate::clock::local_clock;
 use crate::flow::{BLOCKED_BY, PARENT, SOURCE_GITHUB, TriageSnapshot, label_of, node_key};
 use crate::github;
-use crate::harness::ReadThread;
+use crate::harness::{Delivery, HarnessError, Interrupt, Launch, Message, ModelSelection, Organize, Place, ReadThread};
 use crate::issues::{
     WireCaches, WiringPlan, node_cache_key, normalize_priority, normalize_track, parse_github_ref, ref_slug,
 };
@@ -641,23 +641,24 @@ impl Wf {
         let brief = triage_dag_brief(&context, projects.as_deref());
         // Launch the scratch thread idle first so its threadId is durably registered as a read-only
         // triage thread in store.db BEFORE the prompt turn starts.
-        let input = json!({
-            "scratch": true,
-            "title": format!("Triage DAG ({} issues)", snapshot_nodes.len()),
-            "modelSelection": resolved.selection,
-            "runtimeMode": "approval-required",
-            "interactionMode": "plan",
-            "clientRequestId": format!("t3cm-triage-{}", random_id()),
-        });
-        let r = self.t3.call("t3_thread_launch", input).await?;
-        let thread = r["threadId"].as_str().ok_or_else(|| anyhow!("t3_thread_launch returned no threadId"))?;
+        let launch = Launch {
+            place: Place::Scratch,
+            title: format!("Triage DAG ({} issues)", snapshot_nodes.len()),
+            model: ModelSelection::from_json(&resolved.selection)?,
+            message: None,
+            runtime_mode: Some("approval-required".into()),
+            interaction_mode: Some("plan".into()),
+            client_request_id: Some(format!("t3cm-triage-{}", random_id())),
+        };
+        let r = self.harness().launch_thread(&launch).await?;
+        let thread = r.thread_id.as_str();
         resolved.keep_pick();
 
         let now = self.now();
         let mut data = json!({
             "kind": TRIAGE_KIND,
             "thread": thread,
-            "link": r["link"],
+            "link": r.link,
             "status": "running",
             "at": now,
             "finishedAt": Value::Null,
@@ -679,27 +680,19 @@ impl Wf {
             data["pool"] = json!(p.pool);
         }
         let seq = self.store.ask_insert(thread, &data)?;
-        if let Err(e) = self
-            .t3
-            .call(
-                "t3_thread_send",
-                json!({
-                    "threadId": thread,
-                    "message": brief,
-                    "mode": "auto",
-                    "clientRequestId": format!("t3cm-triage-send-{}", random_id()),
-                }),
-            )
-            .await
-        {
+        let send = Message {
+            thread_id: thread.into(),
+            message: brief,
+            delivery: Delivery::Auto,
+            client_request_id: Some(format!("t3cm-triage-send-{}", random_id())),
+        };
+        if let Err(e) = self.harness().send(&send).await {
             let fail_at = self.now();
             data["status"] = json!("failed");
             data["error"] = json!(format!("sending triage brief failed: {e:#}"));
             data["finishedAt"] = json!(&fail_at);
             data["settledAt"] = json!(&fail_at);
-            let (stopped, archived) = self.stop_triage_thread(thread, "triage send failed").await;
-            data["threadStopped"] = json!(stopped);
-            data["archived"] = json!(archived);
+            self.stop_triage_thread(thread, "triage send failed").await.record(&mut data);
             let _ = self.store.ask_update(seq, false, &data);
             self.changed();
             return Err(e.into());
@@ -1161,9 +1154,7 @@ impl Wf {
             if let Some(thread) = data["thread"].as_str()
                 && !thread.is_empty()
             {
-                let (stopped, archived) = self.stop_triage_thread(thread, "triage dismissed").await;
-                data["threadStopped"] = json!(stopped);
-                data["archived"] = json!(archived);
+                self.stop_triage_thread(thread, "triage dismissed").await.record(&mut data);
             } else {
                 data["threadStopped"] = json!(true);
             }
@@ -1179,38 +1170,64 @@ impl Wf {
         data["settledAt"] = json!(&now);
         self.store.ask_update(seq, false, &data)?;
         self.changed();
-        Ok(json!({"ok": true, "dismissed": true, "id": id, "triage": Value::Null}))
+        let mut out = json!({"ok": true, "dismissed": true, "id": id, "triage": Value::Null});
+        if let Some(why) = data.get("stopError") {
+            out["stopError"] = why.clone();
+        }
+        Ok(out)
     }
 
-    pub(crate) async fn stop_triage_thread(&self, thread: &str, reason: &str) -> (bool, bool) {
-        let stopped = match self
-            .t3
-            .call(
-                "t3_thread_interrupt",
-                json!({
-                    "threadId": thread,
-                    "stop": true,
-                    "reason": reason,
-                    "clientRequestId": format!("t3cm-triage-stop-{}", random_id()),
-                }),
-            )
-            .await
-        {
-            Ok(_) => match self
-                .harness
+    pub(crate) async fn stop_triage_thread(&self, thread: &str, reason: &str) -> ThreadStop {
+        let harness = self.harness();
+        let interrupted = if harness.features().interrupt {
+            let stop = Interrupt {
+                thread_id: thread.into(),
+                reason: Some(reason.into()),
+                client_request_id: Some(format!("t3cm-triage-stop-{}", random_id())),
+            };
+            harness.interrupt(&stop).await
+        } else {
+            Err(HarnessError::Unsupported("interrupting a thread"))
+        };
+        let unsupported = matches!(interrupted, Err(HarnessError::Unsupported(_)));
+        let stopped = match interrupted {
+            Ok(()) | Err(HarnessError::Unsupported(_)) => match harness
                 .read_thread(&ReadThread { thread_id: thread.into(), limit: Some(1), ..ReadThread::default() })
                 .await
             {
                 Ok(r) => crate::wf::thread_is_stopped(&r.thread),
-                Err(e) if e.is_not_found() => true,
-                Err(_) => false,
+                Err(e) => e.is_not_found(),
             },
-            Err(e) if e.is_not_found() => true,
-            Err(_) => false,
+            Err(e) => e.is_not_found(),
         };
-        let archived =
-            self.t3.call("t3_thread_organize", json!({"threadId": thread, "action": "archive"})).await.is_ok();
-        (stopped, archived)
+        let unsupported = (unsupported && !stopped).then(|| {
+            let why = HarnessError::Unsupported("interrupting a thread").to_string();
+            tracing::warn!("{thread} keeps running after {reason}: {why}");
+            why
+        });
+        let archived = harness.organize(thread, Organize::Archive).await.is_ok();
+        ThreadStop { stopped, archived, unsupported }
+    }
+}
+
+pub(crate) struct ThreadStop {
+    pub(crate) stopped: bool,
+    pub(crate) archived: bool,
+    pub(crate) unsupported: Option<String>,
+}
+
+impl ThreadStop {
+    pub(crate) fn record(&self, data: &mut Value) {
+        data["threadStopped"] = json!(self.stopped);
+        data["archived"] = json!(self.archived);
+        match &self.unsupported {
+            Some(why) => data["stopError"] = json!(why),
+            None => {
+                if let Some(d) = data.as_object_mut() {
+                    d.remove("stopError");
+                }
+            }
+        }
     }
 }
 

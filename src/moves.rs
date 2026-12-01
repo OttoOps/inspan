@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::board::{BOARD, Card, NewCard};
 use crate::clock::local_clock;
-use crate::harness::{ReadThread, Thread, to_json};
+use crate::harness::{Delivery, HarnessError, Message, ModelSelection, Organize, ReadThread, Thread, to_json};
 use crate::pools::MoveOnLimit;
 use crate::store::Rebind;
 use crate::wf::{WATCHER, Wf};
@@ -68,7 +68,7 @@ impl Wf {
             return Ok(None);
         }
         let Some(policy) = self.config().pools.get(&pick.pool).map(|p| p.move_on_limit) else { return Ok(None) };
-        if policy == MoveOnLimit::Never {
+        if policy == MoveOnLimit::Never || !self.harness().features().pool_moves {
             return Ok(None);
         }
         let key = offered_key(thread, run);
@@ -181,8 +181,11 @@ impl Wf {
     }
 
     async fn move_thread(&self, card: Option<i64>, o: &Offer) -> Result<Value> {
+        if !self.harness().features().pool_moves {
+            return Err(HarnessError::Unsupported("moving a thread to a new thread").into());
+        }
         let old = &o.thread;
-        let th = self.harness.read_thread(&ReadThread::latest(old)).await?.thread;
+        let th = self.harness().read_thread(&ReadThread::latest(old)).await?.thread;
         if th.status != "failed" || th.latest_run_id.as_ref() != Some(&o.run) || th.active_run_id.is_some() {
             bail!("{} ran again after its usage limit, so nothing was moved", o.title);
         }
@@ -192,14 +195,7 @@ impl Wf {
         let new = match self.store.meta_get(&key)? {
             Some(new) => new,
             None => {
-                let fork = self
-                    .t3
-                    .call("t3_thread_transfer", json!({"action": "fork", "threadId": old, "title": o.title}))
-                    .await?;
-                let new = fork["targetThreadId"]
-                    .as_str()
-                    .ok_or_else(|| anyhow!("t3_thread_transfer returned no fork thread for {}", o.title))?
-                    .to_string();
+                let new = self.harness().transfer(old, &o.title).await?;
                 self.store.meta_set(&key, &new).map_err(|e| {
                     anyhow!(
                         "forked {} as {new}, but recording the fork failed, so nothing moved and answering \
@@ -210,13 +206,15 @@ impl Wf {
                 new
             }
         };
-        self.t3
-            .call("t3_thread_configure", json!({"threadId": new, "modelSelection": picked.model_selection}))
-            .await
-            .map_err(|e| {
+        let model = ModelSelection::from_json(&picked.model_selection);
+        let configured = match &model {
+            Ok(m) => self.harness().configure(&new, m).await,
+            Err(e) => Err(e.clone()),
+        };
+        configured.map_err(|e| {
             anyhow!("forked {} as {new}, but moving the fork to {} failed: {e}", o.title, picked.instance_id)
         })?;
-        let f = self.harness.read_thread(&ReadThread::latest(&new)).await?.thread;
+        let f = self.harness().read_thread(&ReadThread::latest(&new)).await?.thread;
         if f.provider_instance_id.as_ref() != Some(&picked.instance_id) {
             bail!(
                 "forked {} as {new}, but the fork runs on {} instead of {}",
@@ -257,12 +255,12 @@ impl Wf {
             picked.instance_id,
             if rebound { ", and its workflow link moved with it" } else { "" }
         );
-        if let Err(e) =
-            self.t3.call("t3_thread_send", json!({"threadId": new, "message": resume, "mode": "auto"})).await
-        {
+        let resume =
+            Message { thread_id: new.clone(), message: resume, delivery: Delivery::Auto, client_request_id: None };
+        if let Err(e) = self.harness().send(&resume).await {
             warnings.push(format!("resuming the fork failed, so send it a message by hand: {e}"));
         }
-        if let Err(e) = self.t3.call("t3_thread_organize", json!({"threadId": old, "action": "settle"})).await {
+        if let Err(e) = self.harness().organize(old, Organize::Settle).await {
             warnings.push(format!("settling the old thread failed: {e}"));
         }
         let mut out = json!({"moved": true, "from": old, "thread": new, "link": link, "instanceId": picked.instance_id,

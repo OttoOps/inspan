@@ -82,7 +82,7 @@ impl Wf {
                 continue;
             }
             let read = ReadThread { run_limit: Some(RUN_LIMIT), ..ReadThread::latest(thread) };
-            let runs = match self.harness.read_thread(&read).await {
+            let runs = match self.harness().read_thread(&read).await {
                 Ok(r) => r.recent_runs,
                 Err(e) => {
                     tracing::warn!("token count skipped thread {thread}: {}", self.t3.redact(format!("{e:#}")));
