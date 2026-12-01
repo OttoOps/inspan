@@ -32,8 +32,9 @@ same replies. It changes four checks, and nothing else:
 1. **Stale M5 key.** #478 corrected the M5 ground truth in
    [`judging-strategy.md`](../../../judging-strategy.md) to `1 step to go` and
    `1 ready` (`ledger#73`) for Ledger v2, but `validate_m5_counts` still allows
-   only `ready: 0` and has no `to_go`. The scorer graded M5 wrong for 10 of 12
-   readers, and partial for the other 2, for reading the rollup correctly.
+   only `ready: 0` and has no `to_go`. The scorer graded M5 wrong for the 10
+   readers who reported those counts. The other 2, both Claude on Dispatch,
+   left the counts out of `state_counts` and scored partial.
 2. **Board-printed qualifiers.** The scorer rejects `Offline mode (epic
    gizmo#20, no run)` and `Milestone v2.3 (milestone)`, which copy the
    qualifiers the Initiatives table prints. Claude's C6 failed on three
