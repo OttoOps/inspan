@@ -5,9 +5,11 @@ use serde_json::{Value, json};
 
 use crate::board::parse_github_issue_only;
 use crate::codehost::{
-    Branch, Change, ChangeRef, ChangeRequest, CodeHost, Detail, Forge, Landed, Landing, Read, Rollup, State, Viewed,
+    Branch, Change, ChangeRef, ChangeReply, ChangeRequest, CodeHost, Detail, Forge, Landed, Landing,
+    REQUESTED_CHANGES_CAP, Read, RequestedChange, RequestedChanges, Rollup, State, Viewed,
 };
 use crate::github::{GitHub, errors};
+use crate::review_text::{EXCERPT_CHARS, clean, clip, summary};
 use crate::t3::BoxFut;
 
 const BATCH: usize = 100;
@@ -32,6 +34,12 @@ mergePullRequest(input: { pullRequestId: $id, expectedHeadOid: $head, mergeMetho
 pullRequest { mergeCommit { oid } } } }";
 const PR_BRANCH: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { \
 pullRequest(number: $number) { state headRefName headRefOid isCrossRepository headRef { id target { oid } } } } }";
+const REQUESTED_CHANGES: &str = "query RequestedChanges($owner: String!, $name: String!, $number: Int!) { \
+repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
+reviewThreads(first: 100) { nodes { id isResolved isOutdated path line originalLine \
+opening: comments(first: 1) { totalCount nodes { url body author { login } } } \
+latest: comments(last: 1) { nodes { body author { login } } } } } \
+latestOpinionatedReviews(first: 100) { nodes { id state url body author { __typename login } } } } } }";
 const DELETE_REF: &str = "mutation($ref: ID!) { deleteRef(input: { refId: $ref }) { clientMutationId } }";
 
 pub struct GithubHost(Arc<dyn GitHub>);
@@ -140,6 +148,76 @@ fn detail(repo: &Value) -> std::result::Result<Detail, String> {
         more_files: pr["files"]["pageInfo"]["hasNextPage"] == true,
         change_requests,
     })
+}
+
+fn login(v: &Value) -> Option<String> {
+    v["author"]["login"].as_str().map(String::from)
+}
+
+fn thread_item(t: &Value) -> RequestedChange {
+    let opening = &t["opening"]["nodes"][0];
+    let text = clean(opening["body"].as_str().unwrap_or_default());
+    let latest = &t["latest"]["nodes"][0];
+    let reply = (t["opening"]["totalCount"].as_u64().unwrap_or_default() > 1).then(|| ChangeReply {
+        author: login(latest),
+        body: clip(&clean(latest["body"].as_str().unwrap_or_default()), EXCERPT_CHARS),
+    });
+    RequestedChange {
+        id: t["id"].as_str().unwrap_or_default().into(),
+        summary: summary(&text),
+        excerpt: clip(&text, EXCERPT_CHARS),
+        path: t["path"].as_str().map(String::from),
+        line: t["line"].as_u64().or_else(|| t["originalLine"].as_u64()),
+        url: opening["url"].as_str().unwrap_or_default().into(),
+        author: login(opening),
+        outdated: t["isOutdated"] == true,
+        reply,
+    }
+}
+
+fn review_item(r: &Value, text: &str) -> RequestedChange {
+    let headline = summary(text);
+    RequestedChange {
+        id: r["id"].as_str().unwrap_or_default().into(),
+        summary: if headline.is_empty() { "Requested changes".into() } else { headline },
+        excerpt: clip(text, EXCERPT_CHARS),
+        path: None,
+        line: None,
+        url: r["url"].as_str().unwrap_or_default().into(),
+        author: login(r),
+        outdated: false,
+        reply: None,
+    }
+}
+
+fn is_bot(author: &Value) -> bool {
+    author["__typename"] == "Bot" || author["login"].as_str().is_some_and(|l| l.ends_with("[bot]"))
+}
+
+pub fn requested_changes(pr: &Value) -> RequestedChanges {
+    let threads: Vec<&Value> =
+        pr["reviewThreads"]["nodes"].as_array().into_iter().flatten().filter(|t| t["isResolved"] == false).collect();
+    let opening = |t: &&Value| {
+        let c = &t["opening"]["nodes"][0];
+        (login(c), clean(c["body"].as_str().unwrap_or_default()))
+    };
+    let threaded: Vec<(Option<String>, String)> = threads.iter().map(opening).collect();
+    let reviews = pr["latestOpinionatedReviews"]["nodes"].as_array().into_iter().flatten();
+    let mut items: Vec<RequestedChange> = reviews
+        .filter(|r| r["state"] == "CHANGES_REQUESTED")
+        .filter_map(|r| {
+            let text = clean(r["body"].as_str().unwrap_or_default());
+            let author = login(r);
+            let inline = author.is_some() && threaded.iter().any(|(a, _)| *a == author);
+            let repeated = threaded.iter().any(|(a, body)| *a == author && *body == text);
+            let distinct = !text.is_empty() && !is_bot(&r["author"]) && !repeated;
+            (!inline || distinct).then(|| review_item(r, &text))
+        })
+        .collect();
+    items.extend(threads.into_iter().map(thread_item));
+    let total = items.len() as u64;
+    items.truncate(REQUESTED_CHANGES_CAP);
+    RequestedChanges { items, total }
 }
 
 fn batch_query(chunk: &[&ChangeRef]) -> (String, Value) {
@@ -311,6 +389,22 @@ impl CodeHost for GithubHost {
     fn url(&self, r: &ChangeRef) -> String {
         format!("https://github.com/{}/pull/{}", r.repo, r.number)
     }
+
+    fn requested_changes<'a>(&'a self, r: &'a ChangeRef) -> BoxFut<'a, Result<Option<RequestedChanges>>> {
+        Box::pin(async move {
+            if r.forge != Forge::Github {
+                return Ok(None);
+            }
+            let (owner, name) = owner_name(r);
+            let vars = json!({"owner": owner, "name": name, "number": r.number});
+            let resp = self.0.graphql(REQUESTED_CHANGES, vars).await?;
+            if let Some(e) = errors(&resp) {
+                bail!("GitHub requested-changes query failed: {e}");
+            }
+            let pr = &resp["data"]["repository"]["pullRequest"];
+            Ok(pr.is_object().then(|| requested_changes(pr)))
+        })
+    }
 }
 
 pub fn github_host(github: Arc<dyn GitHub>) -> Arc<dyn CodeHost> {
@@ -341,5 +435,128 @@ mod tests {
         assert_eq!(gh.operations(), ["reconcile"]);
         assert!(host.view(&lab).await.is_err());
         assert_eq!(host.url(&refs[0]), "https://github.com/acme/widgets/pull/7");
+    }
+
+    fn thread(id: &str, author: &str, body: &str, resolved: bool, outdated: bool, replies: &[(&str, &str)]) -> Value {
+        let last = replies.last().map_or(
+            json!({"body": body, "author": {"login": author}}),
+            |(a, b)| json!({"body": b, "author": {"login": a}}),
+        );
+        json!({
+            "id": id, "isResolved": resolved, "isOutdated": outdated, "path": "src/lib.rs",
+            "line": if outdated { Value::Null } else { json!(12) }, "originalLine": 9,
+            "opening": {"totalCount": 1 + replies.len(), "nodes": [{
+                "url": format!("https://github.com/acme/widgets/pull/7#discussion_{id}"),
+                "body": body, "author": {"login": author}
+            }]},
+            "latest": {"nodes": [last]}
+        })
+    }
+
+    fn review(id: &str, author: &str, bot: bool, state: &str, body: &str) -> Value {
+        json!({
+            "id": id, "state": state, "body": body,
+            "url": format!("https://github.com/acme/widgets/pull/7#pullrequestreview-{id}"),
+            "author": {"__typename": if bot { "Bot" } else { "User" }, "login": author}
+        })
+    }
+
+    fn pr(threads: Vec<Value>, reviews: Vec<Value>) -> Value {
+        json!({"reviewThreads": {"nodes": threads}, "latestOpinionatedReviews": {"nodes": reviews}})
+    }
+
+    const CODERABBIT: &str = "_⚠️ Potential issue_ | _🟠 Major_\n\n<!-- metadata -->\n**Guard the empty list.**\n\n\
+<picture><img src=\"https://example.com/x.png\"></picture>The loop reads `items[0]` first.\n\n\
+<details>\n<summary>🤖 Prompt for AI Agents</summary>\n\nIn src/lib.rs fix the loop.\n</details>";
+
+    #[test]
+    fn a_coderabbit_thread_is_cleaned_into_a_summary_excerpt_and_reply() {
+        let summary_review =
+            "**Actionable comments posted: 1**\n\n<details><summary>Review details</summary>table</details>";
+        let changes = requested_changes(&pr(
+            vec![thread("T1", "coderabbitai", CODERABBIT, false, false, &[("potto", "Fixed in <b>abc123</b>.")])],
+            vec![review("R1", "coderabbitai", true, "CHANGES_REQUESTED", summary_review)],
+        ));
+
+        assert_eq!(changes.total, 1, "the bot's summary review is redundant beside its own thread");
+        let item = &changes.items[0];
+        assert_eq!(item.id, "T1");
+        assert_eq!(item.summary, "Guard the empty list.");
+        assert_eq!(
+            item.excerpt,
+            "_⚠️ Potential issue_ | _🟠 Major_ **Guard the empty list.** The loop reads `items[0]` first."
+        );
+        assert_eq!((item.path.as_deref(), item.line), (Some("src/lib.rs"), Some(12)));
+        assert_eq!(item.url, "https://github.com/acme/widgets/pull/7#discussion_T1");
+        assert_eq!(item.author.as_deref(), Some("coderabbitai"));
+        assert!(!item.outdated);
+        assert_eq!(item.reply, Some(ChangeReply { author: Some("potto".into()), body: "Fixed in abc123.".into() }));
+    }
+
+    #[test]
+    fn only_unresolved_threads_count_and_outdated_ones_are_flagged() {
+        let changes = requested_changes(&pr(
+            vec![
+                thread("T1", "alice", "Rename this.", true, false, &[]),
+                thread("T2", "alice", "Old line still wrong.", false, true, &[]),
+            ],
+            vec![review("R1", "alice", false, "CHANGES_REQUESTED", "")],
+        ));
+
+        assert_eq!(changes.total, 1);
+        let item = &changes.items[0];
+        assert_eq!((item.id.as_str(), item.outdated, item.line), ("T2", true, Some(9)));
+        assert_eq!(item.reply, None);
+    }
+
+    #[test]
+    fn a_review_with_no_inline_threads_falls_back_to_a_top_level_item() {
+        let changes = requested_changes(&pr(
+            vec![],
+            vec![
+                review("R1", "alice", false, "CHANGES_REQUESTED", ""),
+                review("R2", "bob", false, "APPROVED", "Looks good."),
+                review("R3", "carol", false, "CHANGES_REQUESTED", "Please split this PR. It does two things."),
+            ],
+        ));
+
+        assert_eq!(changes.total, 2);
+        let [a, c] = changes.items.as_slice() else { panic!("{changes:?}") };
+        assert_eq!(
+            (a.id.as_str(), a.summary.as_str(), a.path.as_deref(), a.line),
+            ("R1", "Requested changes", None, None)
+        );
+        assert_eq!(a.url, "https://github.com/acme/widgets/pull/7#pullrequestreview-R1");
+        assert_eq!(
+            (c.summary.as_str(), c.excerpt.as_str()),
+            ("Please split this PR.", "Please split this PR. It does two things.")
+        );
+    }
+
+    #[test]
+    fn a_human_review_body_beside_its_threads_stays_as_its_own_item() {
+        let changes = requested_changes(&pr(
+            vec![thread("T1", "alice", "Rename this.", false, false, &[])],
+            vec![review("R1", "alice", false, "CHANGES_REQUESTED", "Also add a test.")],
+        ));
+
+        let ids: Vec<&str> = changes.items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["R1", "T1"]);
+
+        let repeated = requested_changes(&pr(
+            vec![thread("T1", "alice", "Rename this.", false, false, &[])],
+            vec![review("R1", "alice", false, "CHANGES_REQUESTED", "Rename this.")],
+        ));
+        assert_eq!(repeated.total, 1, "a review body that repeats its own thread is not a second item");
+    }
+
+    #[test]
+    fn items_cap_at_twenty_and_keep_the_total() {
+        let threads = (0..25).map(|i| thread(&format!("T{i}"), "alice", "Fix.", false, false, &[])).collect();
+        let changes = requested_changes(&pr(threads, vec![]));
+
+        assert_eq!(changes.total, 25);
+        assert_eq!(changes.items.len(), REQUESTED_CHANGES_CAP);
+        assert_eq!(changes.items[19].id, "T19");
     }
 }

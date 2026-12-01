@@ -2363,3 +2363,70 @@ async fn a_sent_wait_retired_by_failed_after_exit_window_reconciles_idempotently
         assert_eq!(h.sent().len(), sent_before);
     }
 }
+
+fn changes_thread(id: &str, body: &str) -> Value {
+    json!({
+        "id": id, "isResolved": false, "isOutdated": false, "path": "src/lib.rs", "line": 3, "originalLine": 3,
+        "opening": {"totalCount": 1, "nodes": [{"url": format!("{URL}#discussion_{id}"), "body": body, "author": {"login": "alice"}}]},
+        "latest": {"nodes": [{"body": body, "author": {"login": "alice"}}]}
+    })
+}
+
+fn requested_changes_reads(h: &H) -> usize {
+    h.github.operations().iter().filter(|op| *op == "requestedChanges").count()
+}
+
+#[tokio::test]
+async fn requested_changes_are_read_only_while_changes_are_requested_and_clear_after() {
+    let h = H::new();
+    ticket_with_worker(&h, 0).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "BLOCKED", false));
+    h.github.update_pr(
+        REPO,
+        7,
+        json!({"reviewDecision": "REVIEW_REQUIRED", "reviewThreads": {"nodes": [changes_thread("T1", "**Rename this.**")]}}),
+    );
+    check(&h, 1).await;
+    assert_eq!(requested_changes_reads(&h), 0, "no second query while no changes are requested");
+    assert!(worker_readiness(&h).get("requestedChanges").is_none());
+
+    h.github.update_pr(REPO, 7, json!({"reviewDecision": "CHANGES_REQUESTED"}));
+    check(&h, 2).await;
+    assert_eq!(requested_changes_reads(&h), 1);
+    let changes = worker_readiness(&h)["requestedChanges"].clone();
+    assert_eq!(changes["total"], 1, "{changes}");
+    assert_eq!(
+        changes["items"][0],
+        json!({"id": "T1", "summary": "Rename this.", "excerpt": "**Rename this.**", "path": "src/lib.rs", "line": 3,
+               "url": format!("{URL}#discussion_T1"), "author": "alice", "outdated": false})
+    );
+
+    let rev = h.app.wf.revision();
+    h.github.update_pr(
+        REPO,
+        7,
+        json!({"reviewThreads": {"nodes": [changes_thread("T1", "**Rename this.**"), changes_thread("T2", "Add a test.")]}}),
+    );
+    check(&h, 3).await;
+    assert!(h.app.wf.revision() > rev, "a new requested change bumps the board revision");
+    assert_eq!(worker_readiness(&h)["requestedChanges"]["total"], 2);
+
+    h.github.fault(Rule::on("requestedChanges").fail(Failure::refused("rate limited")));
+    check(&h, 4).await;
+    assert_eq!(worker_readiness(&h)["requestedChanges"]["total"], 2, "a failed read keeps the last list");
+    h.github.clear_faults_on("requestedChanges");
+
+    h.github.update_pr(REPO, 7, json!({"reviewDecision": "APPROVED"}));
+    check(&h, 5).await;
+    assert!(worker_readiness(&h).get("requestedChanges").is_none(), "{}", worker_readiness(&h));
+    assert!(h.app.store.pr_seen_get(REPO, 7).unwrap().unwrap().requested_changes.is_none());
+    assert_eq!(requested_changes_reads(&h), 3);
+
+    h.github.update_pr(REPO, 7, json!({"reviewDecision": "CHANGES_REQUESTED"}));
+    check(&h, 6).await;
+    assert_eq!(requested_changes_reads(&h), 4);
+    h.github.update_pr(REPO, 7, json!({"state": "MERGED", "mergeCommit": {"oid": MERGED}, "mergedAt": at(7)}));
+    check(&h, 8).await;
+    assert_eq!(requested_changes_reads(&h), 4, "a merged pull request is not read again");
+    assert!(h.app.store.pr_seen_get(REPO, 7).unwrap().unwrap().requested_changes.is_none());
+}

@@ -1376,6 +1376,9 @@ fn operation(query: &str) -> &'static str {
     if query.starts_with("query Reconcile(") {
         return "reconcile";
     }
+    if query.starts_with("query RequestedChanges(") {
+        return "requestedChanges";
+    }
     if query.starts_with("query RepoCanonical(") {
         return "repoCanonical";
     }
@@ -2240,6 +2243,15 @@ impl FakeGitHub {
         }
         if op == "flowTickets" {
             return Ok(flow_tickets(&st, variables));
+        }
+        if op == "requestedChanges" {
+            let repo = format!("{}/{}", variables["owner"].as_str().unwrap(), variables["name"].as_str().unwrap())
+                .to_ascii_lowercase();
+            let pr = st.prs.get(&(repo, variables["number"].as_u64().unwrap())).map(|pr| {
+                let nodes = |k: &str| pr.get(k).cloned().unwrap_or_else(|| json!({"nodes": []}));
+                json!({"reviewThreads": nodes("reviewThreads"), "latestOpinionatedReviews": nodes("latestOpinionatedReviews")})
+            });
+            return Ok(json!({"data": {"repository": {"pullRequest": pr}}}));
         }
         if op == "reconcile" {
             let mut data = serde_json::Map::new();

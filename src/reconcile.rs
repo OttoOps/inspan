@@ -138,13 +138,23 @@ pub fn card_pr(body: &str, forges: &Forges) -> Option<CardPr> {
     Some(CardPr { repo: r.key(), number: r.number, head: approved_head(body), ready: false, after: None })
 }
 
+const CHANGES_REQUESTED: &str = "CHANGES_REQUESTED";
+
 fn readiness(seen: &PrSeen) -> Value {
-    json!({
+    let mut r = json!({
         "isDraft": seen.draft,
         "mergeStateStatus": seen.merge_state,
         "reviewDecision": seen.review_decision,
         "checks": seen.checks,
-    })
+    });
+    if let Some(changes) = seen.requested_changes.as_ref().filter(|_| changes_requested(seen)) {
+        r["requestedChanges"] = json!(changes);
+    }
+    r
+}
+
+fn changes_requested(seen: &PrSeen) -> bool {
+    seen.state == State::Open.as_str() && seen.review_decision.as_deref() == Some(CHANGES_REQUESTED)
 }
 
 fn short(sha: &str) -> &str {
@@ -563,6 +573,8 @@ impl Wf {
 
     async fn fix(&self, t: &Tracked, o: Change, read_at: &str, floor: &str, pass: &mut Pass) -> Result<()> {
         self.name_workers(t, &o).await?;
+        let asked = o.state == State::Open && o.review_decision.as_deref() == Some(CHANGES_REQUESTED);
+        let fetched = if asked { Some(self.host.requested_changes(&t.change()).await) } else { None };
         let (advance, merged, newly_merged) = {
             let _g = self.lock.lock().await;
             if !self.tracked(floor)?.contains_key(&(t.repo.clone(), t.number)) {
@@ -649,6 +661,14 @@ impl Wf {
                 merge_state: Some(o.merge_state.clone()),
                 review_decision: o.review_decision.clone(),
                 checks: checks(&o).map(String::from),
+                requested_changes: match fetched {
+                    Some(Ok(changes)) => changes,
+                    Some(Err(e)) => {
+                        tracing::warn!(pr = %t.label(), "requested changes not read: {e:#}");
+                        prev.as_ref().and_then(|p| p.requested_changes.clone())
+                    }
+                    None => None,
+                },
                 rev: 0,
             };
             let shown = |p: &PrSeen| (p.state.clone(), p.queued, readiness(p));
