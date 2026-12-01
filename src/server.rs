@@ -169,6 +169,13 @@ async fn healthz(State(app): State<Arc<App>>) -> Response {
     json_response(StatusCode::OK, app.health_async().await)
 }
 
+async fn get_capabilities(State(app): State<Arc<App>>) -> Response {
+    match app.wf.harness().capabilities(None).await {
+        Ok(caps) => json_response(StatusCode::OK, crate::harness::to_json(&caps)),
+        Err(e) => json_response(StatusCode::BAD_GATEWAY, json!({"error": app.redact(e.to_string())})),
+    }
+}
+
 #[derive(serde::Deserialize)]
 struct ReloadRequest {
     path: String,
@@ -206,6 +213,7 @@ pub fn router(app: Arc<App>, port: u16) -> Router {
         .route("/mcp", post(post_mcp).get(not_allowed).delete(not_allowed))
         .route("/healthz", get(healthz))
         .route("/reload", post(post_reload))
+        .route("/capabilities", get(get_capabilities))
         .route_layer(axum::middleware::from_fn(check_loopback))
         .with_state(app.clone());
     loopback.merge(web::routes(app, port))

@@ -186,6 +186,22 @@ async fn http_edges() {
 }
 
 #[tokio::test]
+async fn the_capabilities_route_lists_the_harness_providers() {
+    let s = start(H::new()).await;
+
+    let r = s.http.get(format!("{}/capabilities", s.base)).send().await.unwrap();
+
+    assert_eq!(r.status(), 200);
+    let caps: Value = r.json().await.unwrap();
+    assert_eq!(caps["providers"][0]["providerInstanceId"], "claudeAgent", "{caps}");
+    assert_eq!(caps["providers"][0]["driverKind"], "claudeAgent", "{caps}");
+    s._h.fake.fail_tool("orchestrator_capabilities");
+    let r = s.http.get(format!("{}/capabilities", s.base)).send().await.unwrap();
+    assert_eq!(r.status(), 502);
+    assert!(r.json::<Value>().await.unwrap()["error"].is_string());
+}
+
+#[tokio::test]
 async fn mcp_and_healthz_refuse_remote_hosts_origins_and_proxy_headers() {
     let cfg = t3_codemode::config::Config::from_value(json!({
         "board": {
