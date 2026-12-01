@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0](https://github.com/OttoOps/t3-codemode/compare/v0.26.0...v0.27.0) - 2026-12-01
+
+### Added
+
+- *(reconcile)* expose itemized requested changes
+- *(cli)* add migrate and legacy doctor checks
+- *(slots)* add workflow profiles to the resolver
+
+### Fixed
+
+- *(board)* resend lost triage and resolver launches
+- *(board)* name each initiative's open tickets
+- *(board)* keep a later g chord from timing out
+- *(t3)* follow no redirects from T3
+- *(t3)* refuse a cleartext non-loopback T3 origin
+- *(board)* keep open PRs visible beside merged
+- *(launch)* retry only failed steps, once a pass
+- *(launch)* retry failed post-launch steps
+
+### Other
+
+- *(adr)* record first-class workflow profiles
+- *(board)* add scrolled issue slices to full tier
+- *(board)* gate every open ticket on landing
+- pause mutation grading until #494
+- keep T3 tool names inside the harness
+- read CLI capabilities from a route
+- route T3 writes through the Harness
+
 ## [0.26.0](https://github.com/OttoOps/t3-codemode/compare/v0.25.1...v0.26.0) - 2026-12-01
 
 ### Added
