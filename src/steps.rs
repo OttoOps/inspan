@@ -546,7 +546,7 @@ fn apply_retire(env: &Env, r: &T3wfRetire) -> Result<(Vec<PathBuf>, Vec<String>,
                         complete = false;
                         failed_units.insert(unit);
                         notes.push(format!(
-                            "could not disable {unit}.timer ({e}); leaving its unit files in place so `t3cm skills update` retries"
+                            "could not disable {unit}.timer ({e}); leaving its unit files in place so `inspan skills update` retries"
                         ));
                     }
                 }
@@ -751,7 +751,7 @@ fn is_t3cm_stdio_entry(entry: &Map<String, Value>) -> bool {
 
 fn inspect_t3cm_entry(entry: &Map<String, Value>) -> (AntigravityState, Option<String>) {
     if !is_t3cm_stdio_entry(entry) {
-        return (AntigravityState::Conflict, Some(format!("mcpServers.{MCP_NAME} is not a t3cm stdio entry")));
+        return (AntigravityState::Conflict, Some(format!("mcpServers.{MCP_NAME} is not a inspan stdio entry")));
     }
     let Some(tools_val) = entry.get("tools") else {
         return (AntigravityState::Stale, None);
@@ -1271,7 +1271,7 @@ pub fn check(env: &Env, bundle: &Bundle) -> Result<Steps> {
     for s in &steps {
         let fix = match s.kind {
             Kind::Auto if auto_state(&s.id, &rule, &reg, &retire, &agy) == AutoState::Missing => {
-                "t3cm skills update".to_string()
+                "inspan skills update".to_string()
             }
             Kind::Auto => continue,
             Kind::Interview if recorded.contains(&s.id) || state == ConfigState::Problem => continue,
@@ -1510,7 +1510,7 @@ pub fn describe_steps(s: &Steps) -> String {
                 _ => {}
             }
         }
-        out.push_str("fix: t3cm skills update\n");
+        out.push_str("fix: inspan skills update\n");
     }
     for t in &s.antigravity {
         match t.status {
@@ -1521,7 +1521,7 @@ pub fn describe_steps(s: &Steps) -> String {
             AntigravityState::Problem => {
                 let why = t.problem.as_deref().unwrap_or("invalid JSON");
                 out.push_str(&format!(
-                    "warning: Antigravity MCP config at {} could not be read ({why}); fix it, then run t3cm skills update\n",
+                    "warning: Antigravity MCP config at {} could not be read ({why}); fix it, then run inspan skills update\n",
                     t.path.display()
                 ));
             }

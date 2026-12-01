@@ -9,7 +9,7 @@ repository = "https://github.com/OttoOps/t3-codemode"
 publish = false
 
 [[bin]]
-name = "t3cm"
+name = "inspan"
 path = "src/main.rs"
 
 [[bin]]

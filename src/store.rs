@@ -192,7 +192,7 @@ pub struct Link {
 /// The stored row a [`Link`] was read from or last saved as.
 ///
 /// [`Store::link_save`] compares it with the row it finds, so a save keeps the fields another
-/// process (`t3cm stdio` beside `t3cm serve`) changed since, and writes only the fields this copy
+/// process (`inspan stdio` beside `inspan serve`) changed since, and writes only the fields this copy
 /// changed. It never takes part in equality.
 #[derive(Default)]
 pub struct LinkBase(Mutex<Option<String>>);

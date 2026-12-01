@@ -56,7 +56,7 @@ impl Home {
     }
 
     fn t3cm_with(&self, args: &[&str], envs: &[(&str, &str)]) -> Output {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_t3cm"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_inspan"));
         cmd.args(args)
             .current_dir(self.dir.path())
             .env("HOME", self.dir.path())
@@ -129,10 +129,10 @@ fn doctor_names_each_legacy_file_with_the_migrate_command() {
     let h = Home::new();
     h.legacy_install();
     let warnings = h.doctor_warnings();
-    let repo_cmd = format!("t3cm migrate --repo {}", h.repo().display());
+    let repo_cmd = format!("inspan migrate --repo {}", h.repo().display());
     for (legacy, cmd) in [
-        (h.service_legacy(), "`t3cm migrate`".to_string()),
-        (h.workflow_legacy(), "`t3cm migrate`".to_string()),
+        (h.service_legacy(), "`inspan migrate`".to_string()),
+        (h.workflow_legacy(), "`inspan migrate`".to_string()),
         (h.repo().join(".t3-workflow.json"), format!("`{repo_cmd}`")),
     ] {
         let w = warnings
@@ -142,7 +142,7 @@ fn doctor_names_each_legacy_file_with_the_migrate_command() {
         assert!(w.ends_with(&cmd), "{w}");
     }
     let board = warnings.iter().find(|w| w.contains("legacy ticket launch")).expect("board key warning");
-    assert!(board.contains("`t3cm migrate`"), "{board}");
+    assert!(board.contains("`inspan migrate`"), "{board}");
 }
 
 #[test]
@@ -304,5 +304,5 @@ fn the_repo_command_quotes_a_path_with_spaces() {
     let pairs = inspan::migrate::paths(&folders, Some(&root)).pairs;
     let f = inspan::migrate::doctor(&pairs);
     let w = f.warnings.iter().find(|w| w.contains(".t3-workflow.json has not moved")).unwrap();
-    assert!(w.ends_with(&format!("`t3cm migrate --repo '{}'`", root.display())), "{w}");
+    assert!(w.ends_with(&format!("`inspan migrate --repo '{}'`", root.display())), "{w}");
 }

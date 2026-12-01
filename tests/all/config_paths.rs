@@ -34,7 +34,7 @@ impl Home {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        let out = Command::new(env!("CARGO_BIN_EXE_t3cm"))
+        let out = Command::new(env!("CARGO_BIN_EXE_inspan"))
             .arg("config")
             .args(args)
             .env("HOME", self.dir.path())
@@ -94,7 +94,7 @@ fn the_inspan_config_wins_and_is_never_merged_with_the_legacy_one() {
 
 fn serve(h: &Home, envs: &[(&str, &Path)]) -> (Kill, u16) {
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_t3cm"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_inspan"));
     cmd.args(["serve", "--no-watcher", "--port", &port.to_string()])
         .env("HOME", h.dir.path())
         .env("XDG_CONFIG_HOME", h.dir.path().join("xdg"))

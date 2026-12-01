@@ -125,13 +125,13 @@ pub fn describe_check(agent: &Agent, links: &[Link]) -> String {
     for l in links {
         match l.state {
             LinkState::Missing => out.push_str(&format!(
-                "info: {} does not see {}; t3cm skills update links {} to it\n",
+                "info: {} does not see {}; inspan skills update links {} to it\n",
                 agent.name,
                 l.skill,
                 l.path.display()
             )),
             LinkState::Taken => out.push_str(&format!(
-                "info: {} is not a link to {}, so {} loads that copy instead; remove it and run t3cm skills update to link it\n",
+                "info: {} is not a link to {}, so {} loads that copy instead; remove it and run inspan skills update to link it\n",
                 l.path.display(),
                 l.target.display(),
                 agent.name

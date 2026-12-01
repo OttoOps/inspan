@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.ottoops.t3-codemode</string>
+  <string>com.ottoops.inspan</string>
   <key>ProgramArguments</key>
   <array>
     <string>@BIN@</string>
     <string>serve</string>
     <string>--log-file</string>
-    <string>@LOGS@/t3cm.log</string>
+    <string>@LOGS@/inspan.log</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>

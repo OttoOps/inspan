@@ -100,7 +100,7 @@ fn every_quoted_answer_on_an_action_line_is_an_option() {
         ("**ACTION NEEDED:** replying \"x\" or essay \"y\" does nothing", &[]),
         ("**ACTION NEEDED:** change \"no reply\" to \"pending\", then reply \"done\" or \"skip\"", &["done", "skip"]),
         ("**ACTION NEEDED:** set reply_mode \"on\" or auto_reply \"x\", then answer \"ok\"", &["ok"]),
-        ("**ACTION NEEDED:** start the code-mode service, here: `t3cm serve`", &[]),
+        ("**ACTION NEEDED:** start the code-mode service, here: `inspan serve`", &[]),
         ("**ACTION NEEDED:** reply \"\", \"   \", or \"Merge\" or \"merge\"", &["Merge"]),
     ];
     for (line, want) in corpus {
@@ -7040,7 +7040,7 @@ const out = {
 };
 emitState({ ...base, cards: [{ ...one, text: 'reopen #81, then reply "merge" to merge it, here: https://github.com/o/widgets/pull/81' }] });
 out.then = p("a1", "ask").textContent;
-emitState({ ...base, cards: [{ ...one, options: [], text: "**ACTION NEEDED:** start the code-mode service, here: `t3cm serve`, then reply once it is healthy" }] });
+emitState({ ...base, cards: [{ ...one, options: [], text: "**ACTION NEEDED:** start the code-mode service, here: `inspan serve`, then reply once it is healthy" }] });
 out.cmd = p("a1", "ask").textContent;
 emitState({ ...base, cards: [{ ...one, text: 'reply "merge" to merge #81, here: `https://github.com/o/widgets/pull/81`.' }] });
 const rev = p("a1", "rev").querySelector("a");
@@ -7069,7 +7069,7 @@ return out;
     assert_eq!(r["title"], "reply \"merge\"", "{r}");
     assert_eq!(r["label"], "widgets#41", "{r}");
     assert_eq!(r["then"], "Reopen #81, then reply \"merge\" to merge it", "{r}");
-    assert_eq!(r["cmd"], "Start the code-mode service: t3cm serve, then reply once it is healthy", "{r}");
+    assert_eq!(r["cmd"], "Start the code-mode service: inspan serve, then reply once it is healthy", "{r}");
     assert_eq!(r["href"], "https://github.com/o/widgets/pull/81", "{r}");
     assert_eq!(r["num"], "Restart job 12345678 after the fix", "{r}");
     assert_eq!(r["digits"], "Rebase head 3906044 (3906044) onto main", "{r}");
@@ -7832,22 +7832,22 @@ async fn stale_skills_and_a_missing_rule_show_in_healthz_and_the_header() {
         "{k}"
     );
     assert_eq!((k["present"].as_bool(), k["current"].as_bool()), (Some(true), Some(false)), "{k}");
-    assert_eq!(k["fixes"], json!(["t3cm skills update"]), "{k}");
+    assert_eq!(k["fixes"], json!(["inspan skills update"]), "{k}");
     let missing: Vec<(&str, &str)> = k["missingSteps"]
         .as_array()
         .unwrap()
         .iter()
         .map(|m| (m["id"].as_str().unwrap(), m["fix"].as_str().unwrap()))
         .collect();
-    assert_eq!(missing, [("rule:filed-issues", "t3cm skills update")], "{k}");
+    assert_eq!(missing, [("rule:filed-issues", "inspan skills update")], "{k}");
     let html = s.http.get(format!("{}/", s.base)).send().await.unwrap().text().await.unwrap();
     let r = drift_page(&html, &st);
     assert_eq!(r["label"], "Skills out of date", "{r}");
-    assert_eq!(r["aria"], "Skills out of date. Fix: t3cm skills update", "{r}");
+    assert_eq!(r["aria"], "Skills out of date. Fix: inspan skills update", "{r}");
     assert_eq!(r["opened"], "true", "{r}");
     let msg = r["msg"].as_str().unwrap();
     assert!(msg.contains("are at 0.0.1; t3cm runs") && msg.contains("The filed-issue rule is missing"), "{r}");
-    assert_eq!(r["cmds"], json!(["t3cm skills update"]), "{r}");
+    assert_eq!(r["cmds"], json!(["inspan skills update"]), "{r}");
     assert_eq!(r["outside"], true, "a click elsewhere closes the panel: {r}");
     assert_eq!(r["cleared"], true, "{r}");
 }
@@ -7920,13 +7920,13 @@ async fn the_rule_alone_missing_is_a_setup_step_and_clears_after_update() {
     let st = s.h.exec("async () => wf.status()").await;
     let k = result(&st)["skills"].clone();
     assert_eq!((k["fix"].is_null(), k["current"].as_bool()), (true, Some(false)), "{k}");
-    assert_eq!(k["fixes"], json!(["t3cm skills update"]), "{k}");
+    assert_eq!(k["fixes"], json!(["inspan skills update"]), "{k}");
     let (state, health) = state_and_health(&s).await;
     assert_eq!(health["skills"], k);
     let html = s.http.get(format!("{}/", s.base)).send().await.unwrap().text().await.unwrap();
     let r = drift_page(&html, &state);
     assert_eq!(r["label"], "Setup step missing", "{r}");
-    assert_eq!(r["cmds"], json!(["t3cm skills update"]), "{r}");
+    assert_eq!(r["cmds"], json!(["inspan skills update"]), "{r}");
     inspan::steps::apply(&inspan::steps::Env::under(&home, None), &inspan::skills::Bundle::embedded()).unwrap();
     let (_, health) = state_and_health(&s).await;
     assert_eq!(health["skills"]["current"], false, "a read between watcher passes is served from the cache");
@@ -7952,12 +7952,12 @@ async fn an_npx_skills_install_shows_as_skew_with_the_take_over_fix() {
     let k = &health["skills"];
     assert_eq!(k["foreign"]["tool"], "npx skills", "{k}");
     assert_eq!(k["installed"], Value::Null, "{k}");
-    assert_eq!(k["fixes"][0], "t3cm skills install --take-over", "{k}");
+    assert_eq!(k["fixes"][0], "inspan skills install --take-over", "{k}");
     let html = s.http.get(format!("{}/", s.base)).send().await.unwrap().text().await.unwrap();
     let r = drift_page(&html, &st);
     assert_eq!(r["label"], "Skills not managed", "{r}");
     assert!(r["msg"].as_str().unwrap().contains("installed by npx skills and match t3cm"), "{r}");
-    assert_eq!(r["cmds"][0], "t3cm skills install --take-over", "{r}");
+    assert_eq!(r["cmds"][0], "inspan skills install --take-over", "{r}");
 }
 
 #[tokio::test]
@@ -7966,7 +7966,7 @@ async fn a_machine_without_the_skills_shows_no_skills_chip() {
     let (st, health) = state_and_health(&s).await;
     let k = &health["skills"];
     assert_eq!((k["present"].as_bool(), k["current"].as_bool()), (Some(false), Some(false)), "{k}");
-    assert_eq!(k["fixes"][0], "t3cm skills install", "{k}");
+    assert_eq!(k["fixes"][0], "inspan skills install", "{k}");
     let html = s.http.get(format!("{}/", s.base)).send().await.unwrap().text().await.unwrap();
     assert_eq!(drift_page(&html, &st)["shown"], false);
 }
@@ -10143,7 +10143,7 @@ async fn revoking_or_expiring_a_session_closes_its_open_sse_stream_and_cuts_off_
     let first2 = tokio::time::timeout(Duration::from_secs(5), sse2.chunk()).await.unwrap().unwrap().unwrap();
     assert!(String::from_utf8_lossy(&first2).contains("event: state"));
 
-    // Revoke session 1 directly in store.db (as `t3cm board revoke` does from another process).
+    // Revoke session 1 directly in store.db (as `inspan board revoke` does from another process).
     assert!(s.h.app.store.board_session_revoke(sess1.seq, &iso(s.h.clock.now())).unwrap());
 
     // Session 1's API access fails immediately with 401.
@@ -11176,7 +11176,7 @@ fn expose_fails_when_a_plain_http_listener_holds_the_serve_https_port() {
     assert!(err.contains(&format!("127.0.0.1:{port} answers")), "{err}");
     assert!(err.contains("something other than TLS"), "{err}");
     assert!(err.contains("stop the other process"), "{err}");
-    assert!(err.contains("rerun `t3cm board expose --tailscale`"), "{err}");
+    assert!(err.contains("rerun `inspan board expose --tailscale`"), "{err}");
     assert_eq!(
         ts.calls().iter().filter(|c| c.starts_with("serve --")).collect::<Vec<_>>(),
         vec![
@@ -11189,7 +11189,7 @@ fn expose_fails_when_a_plain_http_listener_holds_the_serve_https_port() {
     ts.set_listener_owner(Some(ListenerOwner { pid: 4242, name: "widget-proxy".into() }));
     let err = format!("{:#}", expose_tailscale(&ts, &cfg_path, &opts).unwrap_err());
     assert!(err.contains("belongs to widget-proxy (pid 4242), not tailscaled"), "{err}");
-    assert!(err.contains("rerun `t3cm board expose --tailscale`"), "{err}");
+    assert!(err.contains("rerun `inspan board expose --tailscale`"), "{err}");
 }
 
 #[test]
@@ -11263,7 +11263,7 @@ fn doctor_reports_a_plain_http_listener_on_the_serve_https_port() {
     assert!(
         f.problems.iter().any(|p| p.starts_with("remote: ")
             && p.contains("something other than TLS")
-            && p.contains("rerun `t3cm board expose --tailscale`")),
+            && p.contains("rerun `inspan board expose --tailscale`")),
         "{:?}",
         f.problems
     );
@@ -11310,7 +11310,7 @@ fn expose_explains_a_root_only_serve_handler_when_the_write_is_refused() {
     assert!(ts.calls().iter().any(|c| c == "serve --bg --https=47732 http://127.0.0.1:47731"));
     assert!(msg.contains("box.acme.ts.net:8443/ -> path /srv/widgets"), "{msg}");
     assert!(msg.contains("sudo tailscale serve --bg --https=47732 http://127.0.0.1:47731"), "{msg}");
-    assert!(msg.contains("rerun the same `t3cm board expose --tailscale` command"), "{msg}");
+    assert!(msg.contains("rerun the same `inspan board expose --tailscale` command"), "{msg}");
     assert!(!msg.contains("set --operator"), "{msg}");
     assert!(Config::load(&cfg_path).unwrap().board.active_remote().is_none());
 }
@@ -11533,7 +11533,7 @@ async fn remote_html_navigation_without_auth_returns_signin_or_denied_screen() {
     assert_eq!(missing_html.headers()["cache-control"], "no-store");
     assert!(missing_html.headers()["content-security-policy"].to_str().unwrap().contains("default-src 'none'"));
     let body = missing_html.text().await.unwrap();
-    assert!(body.contains("t3cm board pair"), "{body}");
+    assert!(body.contains("inspan board pair"), "{body}");
     assert!(body.contains(r#"href="/pair""#), "{body}");
     assert!(!body.contains(&csrf), "auth page must never leak CSRF");
     assert!(!body.contains("widgets#41"), "auth page must never leak board data");
@@ -11601,7 +11601,7 @@ async fn remote_html_navigation_without_auth_returns_signin_or_denied_screen() {
             && body.contains("restart t3cm"),
         "{body}"
     );
-    assert!(!body.contains("t3cm board expose --tailscale --allow-user"), "{body}");
+    assert!(!body.contains("inspan board expose --tailscale --allow-user"), "{body}");
     assert!(!body.contains(&ts_csrf));
 
     // 3. Remote off stays 403 JSON even when Accept: text/html is sent.
@@ -11785,7 +11785,7 @@ globalThis.__fetchReply = (url) => {
     assert_eq!(r["screenHidden"], false, "{r}");
     assert_eq!(r["appHidden"], true, "{r}");
     assert_eq!(r["title"], "Session expired or revoked", "{r}");
-    assert_eq!(r["cmd"], "t3cm board pair", "{r}");
+    assert_eq!(r["cmd"], "inspan board pair", "{r}");
     assert_eq!(r["pairHidden"], false, "{r}");
     assert_eq!(r["pairHref"], "/pair", "{r}");
     assert_eq!(r["esCountBefore"], 1, "{r}");

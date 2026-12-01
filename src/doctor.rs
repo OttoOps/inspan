@@ -47,12 +47,12 @@ pub fn skills(home: &Home, bundle: &Bundle, served: Option<&str>) -> Findings {
     if let Some(e) = &d.error {
         f.problems.push(format!("skills: {e}"));
     } else if !d.present {
-        f.warnings.push("skills: t3cm has not installed the T3 workflow skills; run t3cm skills install".into());
+        f.warnings.push("skills: t3cm has not installed the T3 workflow skills; run inspan skills install".into());
     } else if d.service_stale {
         let i = d.installed.as_deref().unwrap_or_default();
         f.warnings.push(format!("skills: at {i}, newer than this t3cm {}; run doctor from t3cm {i}", d.release));
     } else if !d.current {
-        let fix = if d.fixes.is_empty() { "t3cm skills update".to_string() } else { d.fixes.join(", then ") };
+        let fix = if d.fixes.is_empty() { "inspan skills update".to_string() } else { d.fixes.join(", then ") };
         f.problems.push(format!("skills: not current with release {}; fix: {fix}", d.release));
     } else if let Some(p) = &d.problem {
         f.problems.push(format!("setup: {p}"));
@@ -69,7 +69,7 @@ pub fn stale_copies(home: &Home, bundle: &Bundle, codex: &Path) -> Findings {
         for l in agent_link::check(&agent, &home.paths.dir, &names) {
             if l.state == LinkState::Taken {
                 f.problems.push(format!(
-                    "skills: {} is a copy, not a link to {}, so {} loads it instead; remove it and run t3cm skills update",
+                    "skills: {} is a copy, not a link to {}, so {} loads it instead; remove it and run inspan skills update",
                     l.path.display(),
                     l.target.display(),
                     agent.name
@@ -139,7 +139,7 @@ pub fn t3cm_config(path: &Path) -> (Option<Config>, Findings) {
     match Config::load(path) {
         Ok(c) => (Some(c), f),
         Err(e) => {
-            f.problems.push(format!("t3cm config {}: {e:#}", path.display()));
+            f.problems.push(format!("inspan config {}: {e:#}", path.display()));
             (None, f)
         }
     }
@@ -269,14 +269,14 @@ pub fn legacy_board(cfg: Option<&Config>, workflow: &Path) -> Findings {
         } else {
             ("are legacy ticket launch settings", "them")
         };
-        let base = format!("move {pron} into the models.ticket slot in {} with `t3cm migrate`", workflow.display());
+        let base = format!("move {pron} into the models.ticket slot in {} with `inspan migrate`", workflow.display());
         let tail = if ask_replacements.is_empty() {
             base
         } else {
             let ask_list = ask_replacements.join(" and ");
             format!("{base}; they no longer apply to the ask box (use {ask_list} for the ask box instead)")
         };
-        f.warnings.push(format!("t3cm config: {} {verb}; {tail}", names.join(", ")));
+        f.warnings.push(format!("inspan config: {} {verb}; {tail}", names.join(", ")));
     }
     f
 }
@@ -388,7 +388,7 @@ pub fn remote_board(
                         ),
                         Some(dns) if dns != &origin.host => f.problems.push(format!(
                             "remote: board.remote.origin host ({}) does not match this machine's Tailscale DNS name ({dns}); \
-                             run `t3cm board expose --tailscale` to update",
+                             run `inspan board expose --tailscale` to update",
                             origin.host
                         )),
                         Some(_) => {}
@@ -417,20 +417,20 @@ pub fn remote_board(
                     {
                         f.problems.push(format!(
                             "remote: Tailscale Serve port {} uses raw TCP forwarding, which bypasses remote auth; \
-                             replace it with `t3cm board expose --tailscale`",
+                             replace it with `inspan board expose --tailscale`",
                             origin.port
                         ));
                     }
                     match serve.web_routes_for(&origin.host, origin.port) {
                         None => f.problems.push(format!(
-                            "remote: Tailscale Serve is not serving {}; run `t3cm board expose --tailscale`",
+                            "remote: Tailscale Serve is not serving {}; run `inspan board expose --tailscale`",
                             origin.canonical()
                         )),
                         Some(routes) => {
                             if serve.tcp.get(&origin.port).is_none_or(|t| !t.https) {
                                 f.problems.push(format!(
                                     "remote: Tailscale Serve port {} is not serving HTTPS for {}; \
-                                     run `t3cm board expose --tailscale`",
+                                     run `inspan board expose --tailscale`",
                                     origin.port,
                                     origin.canonical()
                                 ));
@@ -456,13 +456,13 @@ pub fn remote_board(
                                         .unwrap_or("non-proxy handler");
                                     f.problems.push(format!(
                                         "remote: Tailscale Serve for {} targets {got:?}, expected http://127.0.0.1:{local_port}; \
-                                         run `t3cm board expose --tailscale`",
+                                         run `inspan board expose --tailscale`",
                                         origin.canonical()
                                     ));
                                 }
                                 None => f.problems.push(format!(
                                     "remote: Tailscale Serve for {} has no `/` proxy handler for http://127.0.0.1:{local_port}; \
-                                     run `t3cm board expose --tailscale`",
+                                     run `inspan board expose --tailscale`",
                                     origin.canonical()
                                 )),
                             }
@@ -553,7 +553,7 @@ pub fn remote_board(
                     } else {
                         f.problems.push(format!(
                             "remote: Tailscale Serve exposes 127.0.0.1:{local_port} at {}, \
-                             but board.remote is off; run `t3cm board unexpose` or `t3cm board expose --tailscale`",
+                             but board.remote is off; run `inspan board unexpose` or `inspan board expose --tailscale`",
                             r.host_port.as_deref().unwrap_or("unknown")
                         ));
                     }
@@ -609,7 +609,7 @@ pub fn instances(records: &[InstanceFolder], here: &Folders, root: &Path, caps: 
 }
 
 pub const PICK_GRACE_MINUTES: f64 = 15.0;
-const REPAIR: &str = "fix: t3cm doctor --repair";
+const REPAIR: &str = "fix: inspan doctor --repair";
 
 pub fn pending(store: &Store, clock: &dyn Clock, repair: bool) -> Findings {
     let mut f = Findings::default();
@@ -636,7 +636,7 @@ fn pending_checked(store: &Store, clock: &dyn Clock, repair: bool, f: &mut Findi
         if !repair {
             f.problems.push(format!("{what}: {why}; {REPAIR}"));
         } else {
-            match store.pending_drop(BOARD, &p, "dropped by t3cm doctor", &iso(clock.now())) {
+            match store.pending_drop(BOARD, &p, "dropped by inspan doctor", &iso(clock.now())) {
                 Ok(Some(d)) => f.warnings.push(format!("repaired: dropped {what} ({why}){}", released(&d))),
                 Ok(None) => {}
                 Err(e) => f.warnings.push(format!("{what}: not repaired ({e:#})")),

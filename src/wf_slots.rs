@@ -15,7 +15,7 @@ pub const CODEX_HOME_HEADER: &str = "x-t3-codex-home";
 pub const GEMINI_HOME_HEADER: &str = "x-t3-gemini-home";
 const CODEX: &str = "codex";
 const CLAUDE: &str = "claudeAgent";
-const REREGISTER: &str = "run `t3cm skills update`, which re-registers Claude Code's t3cm server with the \
+const REREGISTER: &str = "run `inspan skills update`, which re-registers Claude Code's t3cm server with the \
 X-T3-Config-Dir header, then start a new session";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

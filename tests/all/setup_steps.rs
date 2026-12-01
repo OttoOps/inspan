@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 const SLOT_STEPS: [&str; 5] = ["slot:review", "slot:passes", "slot:credentials", "slot:delivery", "slot:models"];
 
 fn t3cm(home: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_t3cm"))
+    Command::new(env!("CARGO_BIN_EXE_inspan"))
         .args(args)
         .env("HOME", home)
         .env("USERPROFILE", home)
@@ -58,7 +58,7 @@ fn update_installs_the_rule_and_records_it_in_a_config_that_predates_it() {
 
     let out = t3cm(home.path(), &["skills", "status"]);
     assert!(!out.status.success(), "a missing rule fails status: {}", text(&out));
-    assert!(text(&out).contains("fix: t3cm skills update"), "{}", text(&out));
+    assert!(text(&out).contains("fix: inspan skills update"), "{}", text(&out));
     let out = t3cm(home.path(), &["skills", "status", "--json"]);
     assert!(!out.status.success());
     assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap()["current"], false);
@@ -281,7 +281,7 @@ fn update_reregisters_a_claude_entry_that_sends_no_config_folder() {
         ..Env::under(home.path(), None)
     };
     let before = steps::check(&env, &Bundle::embedded()).unwrap();
-    assert!(before.missing.iter().any(|m| m.id == steps::HEADER_STEP && m.fix == "t3cm skills update"));
+    assert!(before.missing.iter().any(|m| m.id == steps::HEADER_STEP && m.fix == "inspan skills update"));
     assert!(steps::describe_steps(&before).contains("does not send X-T3-Config-Dir"));
 
     let applied = steps::apply(&env, &Bundle::embedded()).unwrap();
@@ -593,7 +593,7 @@ fn update_registers_t3cm_stdio_for_every_antigravity_profile_and_merges_json() {
     let env = Env::under(home.path(), None);
 
     let before = steps::check(&env, &Bundle::embedded()).unwrap();
-    assert!(before.missing.iter().any(|m| m.id == steps::ANTIGRAVITY_STEP && m.fix == "t3cm skills update"));
+    assert!(before.missing.iter().any(|m| m.id == steps::ANTIGRAVITY_STEP && m.fix == "inspan skills update"));
     let shown_before = steps::describe_steps(&before);
     assert!(shown_before.contains(&p1.display().to_string()), "{shown_before}");
     assert!(shown_before.contains(&p2.display().to_string()), "{shown_before}");
@@ -684,7 +684,7 @@ fn t3code_home_env_selects_antigravity_profile_root() {
     let cfg = custom_t3.join("userdata/providers/antigravity/deadbeef/config/mcp_config.json");
     std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_t3cm"))
+    let out = Command::new(env!("CARGO_BIN_EXE_inspan"))
         .args(["skills", "install"])
         .env("HOME", home.path())
         .env("USERPROFILE", home.path())
@@ -721,13 +721,12 @@ fn release_archive(pkg: &Path) -> (PathBuf, PathBuf) {
 
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let version = env!("CARGO_PKG_VERSION");
-    let stem = format!("t3cm-{version}-test-target");
+    let stem = format!("inspan-{version}-test-target");
     let stage = pkg.join(&stem);
     std::fs::create_dir_all(&stage).unwrap();
-    std::fs::copy(env!("CARGO_BIN_EXE_t3cm"), stage.join("t3cm")).unwrap();
-    std::fs::copy(crate_root.join("deploy/t3-codemode.service"), stage.join("t3-codemode.service")).unwrap();
-    std::fs::copy(crate_root.join("deploy/com.ottoops.t3-codemode.plist"), stage.join("com.ottoops.t3-codemode.plist"))
-        .unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_inspan"), stage.join("inspan")).unwrap();
+    std::fs::copy(crate_root.join("deploy/inspan.service"), stage.join("inspan.service")).unwrap();
+    std::fs::copy(crate_root.join("deploy/com.ottoops.inspan.plist"), stage.join("com.ottoops.inspan.plist")).unwrap();
 
     let archive_name = format!("{stem}.tar.gz");
     let archive = pkg.join(&archive_name);
@@ -765,7 +764,7 @@ fn installed_unit_puts_user_local_bin_ahead_of_usr_bin() {
         .unwrap();
     assert!(out.status.success(), "{}", text(&out));
 
-    let unit = std::fs::read_to_string(scratch.path().join(".config/systemd/user/t3-codemode.service")).unwrap();
+    let unit = std::fs::read_to_string(scratch.path().join(".config/systemd/user/inspan.service")).unwrap();
     let path = unit
         .lines()
         .find_map(|l| l.strip_prefix("Environment=\"PATH=").and_then(|v| v.strip_suffix('"')))
@@ -782,6 +781,15 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
     let pkg = tempfile::tempdir().unwrap();
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let (archive, sums) = release_archive(pkg.path());
+    let bin_dir = scratch.path().join(".local/bin");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    std::fs::write(bin_dir.join("t3cm"), "an older t3cm").unwrap();
+    let legacy_unit = scratch.path().join(".config/systemd/user/t3-codemode.service");
+    let legacy_plist = scratch.path().join("Library/LaunchAgents/com.ottoops.t3-codemode.plist");
+    for f in [&legacy_unit, &legacy_plist] {
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "legacy").unwrap();
+    }
 
     let p1 = agy_profile(scratch.path(), "prof1111");
     let p2 = agy_profile(scratch.path(), "prof2222");
@@ -814,6 +822,10 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
     assert!(out.status.success(), "{}", text(&out));
     let shown = text(&out);
     assert_eq!(shown.matches("system text-generation model").count(), 1, "{shown}");
+    assert!(std::fs::symlink_metadata(bin_dir.join("inspan")).unwrap().is_file());
+    assert_eq!(std::fs::read_link(bin_dir.join("t3cm")).unwrap(), Path::new("inspan"), "t3cm runs inspan");
+    assert!(shown.contains("is still installed"), "--files-only names the old service it left: {shown}");
+    assert!(legacy_unit.exists() && legacy_plist.exists(), "--files-only leaves the old service alone");
 
     let expected_bin = scratch.path().join(".local/bin/t3cm").to_string_lossy().into_owned();
     let expected_entry = json!({
@@ -849,6 +861,7 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
     // 3. Uninstall removes only t3cm, keeping other servers and top-level keys.
     let un = run_install(&["--uninstall", "--files-only"]);
     assert!(un.status.success(), "{}", text(&un));
+    assert!(!bin_dir.join("inspan").exists() && std::fs::symlink_metadata(bin_dir.join("t3cm")).is_err());
     let v1_after: Value = serde_json::from_str(&std::fs::read_to_string(&p1).unwrap()).unwrap();
     assert_eq!(v1_after, json!({"mcpServers": {}}));
     let v2_after: Value = serde_json::from_str(&std::fs::read_to_string(&p2).unwrap()).unwrap();
@@ -881,10 +894,12 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
         "dirname",
         "gzip",
         "install",
+        "ln",
         "mkdir",
         "mktemp",
         "mv",
         "plutil",
+        "readlink",
         "rm",
         "sed",
         "sha256sum",
@@ -935,7 +950,7 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
     if unsafe { libc::geteuid() } != 0 {
         use std::os::unix::fs::PermissionsExt;
         let p1_dir = p1.parent().unwrap();
-        let bin_path = scratch.path().join(".local/bin/t3cm");
+        let bin_path = scratch.path().join(".local/bin/inspan");
         std::fs::set_permissions(p1_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
         let blocked = Command::new("bash")
             .arg(crate_root.join("deploy/install.sh"))
@@ -947,7 +962,7 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
             .unwrap();
         std::fs::set_permissions(p1_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(!blocked.status.success(), "uninstall must fail when a known registration cannot be removed");
-        assert!(bin_path.is_file(), "t3cm binary must be retained for retry: {}", text(&blocked));
+        assert!(bin_path.is_file(), "inspan binary must be retained for retry: {}", text(&blocked));
         // Writable sibling profile was still cleaned up on the same pass.
         let v2_partial: Value = serde_json::from_str(&std::fs::read_to_string(&p2).unwrap()).unwrap();
         assert_eq!(v2_partial, json!({"keep": true, "mcpServers": {"other": {"command": "other"}}}));
@@ -961,7 +976,7 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
             .output()
             .unwrap();
         assert!(retry.status.success(), "{}", text(&retry));
-        assert!(!bin_path.exists(), "t3cm binary should be removed once cleanup succeeds");
+        assert!(!bin_path.exists(), "inspan binary should be removed once cleanup succeeds");
         let v1_cleaned: Value = serde_json::from_str(&std::fs::read_to_string(&p1).unwrap()).unwrap();
         assert_eq!(v1_cleaned, json!({"mcpServers": {}}));
     }

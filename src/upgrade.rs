@@ -45,12 +45,42 @@ pub const TARGET: Option<&str> = Some("x86_64-pc-windows-msvc");
 pub const TARGET: Option<&str> = None;
 
 pub fn archive_stem(v: &Version, target: &str) -> String {
-    format!("t3cm-{v}-{target}")
+    format!("{}-{v}-{target}", platform::BIN)
+}
+
+pub fn legacy_archive_stem(v: &Version, target: &str) -> String {
+    format!("{}-{v}-{target}", platform::LEGACY_BIN)
+}
+
+fn with_ext(stem: String, target: &str) -> String {
+    let ext = if target.contains("-windows-") { "zip" } else { "tar.gz" };
+    format!("{stem}.{ext}")
 }
 
 pub fn archive_name(v: &Version, target: &str) -> String {
-    let ext = if target.contains("-windows-") { "zip" } else { "tar.gz" };
-    format!("{}.{ext}", archive_stem(v, target))
+    with_ext(archive_stem(v, target), target)
+}
+
+pub fn legacy_archive_name(v: &Version, target: &str) -> String {
+    with_ext(legacy_archive_stem(v, target), target)
+}
+
+pub struct Archive {
+    pub name: String,
+    pub stem: String,
+    pub bin: &'static str,
+}
+
+pub fn pick_archive(sums: &str, v: &Version, target: &str) -> Archive {
+    let legacy = legacy_archive_name(v, target);
+    if listed_sum(sums, &archive_name(v, target)).is_none() && listed_sum(sums, &legacy).is_some() {
+        return Archive { name: legacy, stem: legacy_archive_stem(v, target), bin: platform::LEGACY_BIN };
+    }
+    Archive { name: archive_name(v, target), stem: archive_stem(v, target), bin: platform::BIN }
+}
+
+pub fn reports_version(says: &str, v: &Version) -> bool {
+    [platform::BIN, platform::LEGACY_BIN].iter().any(|bin| says == format!("{bin} {v}"))
 }
 
 pub fn listed_sum(sums: &str, name: &str) -> Option<String> {
@@ -86,7 +116,7 @@ impl Scratch {
         let mut b = [0u8; 8];
         let _ = getrandom::fill(&mut b);
         let tag: String = b.iter().map(|x| format!("{x:02x}")).collect();
-        let dir = std::env::temp_dir().join(format!("t3cm-update-{tag}"));
+        let dir = std::env::temp_dir().join(format!("inspan-update-{tag}"));
         std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
         platform::private_dir(&dir)?;
         Ok(Scratch(dir))
@@ -194,9 +224,12 @@ enum Manager {
     Task,
 }
 
-const UNIT: &str = "t3-codemode.service";
-const LABEL: &str = "com.ottoops.t3-codemode";
-const TASK: &str = "t3-codemode";
+const UNIT: &str = "inspan.service";
+const LABEL: &str = "com.ottoops.inspan";
+const TASK: &str = "inspan";
+const LEGACY_UNIT: &str = "t3-codemode.service";
+const LEGACY_LABEL: &str = "com.ottoops.t3-codemode";
+const LEGACY_TASK: &str = "t3-codemode";
 const TASK_END_WAIT: Duration = Duration::from_secs(10);
 
 #[cfg(unix)]
@@ -227,6 +260,10 @@ fn powershell(script: &str) -> Step {
 impl Manager {
     fn job(uid: u32) -> String {
         format!("gui/{uid}/{LABEL}")
+    }
+
+    fn legacy_job(uid: u32) -> String {
+        format!("gui/{uid}/{LEGACY_LABEL}")
     }
 
     fn probe(self, uid: u32) -> Step {
@@ -589,17 +626,21 @@ fn manual_steps(m: Manager, exe: &Path, old: &Path) -> Option<(String, String)> 
     }
 }
 
-fn unit_path() -> PathBuf {
+fn unit_dir() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| platform::home().join(".config"))
         .join("systemd")
         .join("user")
-        .join(UNIT)
 }
 
-const SHIPPED_UNIT: &[u8] = include_bytes!("../deploy/t3-codemode.service");
+fn unit_path() -> PathBuf {
+    unit_dir().join(UNIT)
+}
+
+const SHIPPED_UNIT: &[u8] = include_bytes!("../deploy/inspan.service");
+const SHIPPED_PLIST: &str = include_str!("../deploy/com.ottoops.inspan.plist");
 
 fn unit_changed(local: &[u8], packaged: &[u8], shipped: &[u8]) -> bool {
     packaged != shipped && local != packaged
@@ -640,7 +681,11 @@ fn lock_updates(state_dir: &Path) -> Result<UpdateLock> {
     match f.try_lock() {
         Ok(()) => Ok(UpdateLock(f)),
         Err(std::fs::TryLockError::WouldBlock) => {
-            bail!("another t3cm update is running (it holds {}); try again when it finishes", path.display())
+            bail!(
+                "another {} update is running (it holds {}); try again when it finishes",
+                platform::BIN,
+                path.display()
+            )
         }
         Err(std::fs::TryLockError::Error(e)) => Err(e).with_context(|| format!("locking {}", path.display())),
     }
@@ -727,7 +772,7 @@ fn offer_take_over() -> Result<()> {
     let paths = skills::Paths::from_env()?;
     if let Some(f) = skills::status(&paths, &skills::Bundle::embedded())?.foreign {
         println!(
-            "The workflow skills in {} came from {}, so t3cm left them alone. To have t3cm keep them current: t3cm skills install --take-over",
+            "The workflow skills in {} came from {}, so inspan left them alone. To have inspan keep them current: inspan skills install --take-over",
             paths.dir.display(),
             f.tool
         );
@@ -748,7 +793,7 @@ async fn sync_skills(exe: &Path, release: &Version) -> Result<()> {
         .with_context(|| format!("could not run {} skills update", exe.display()))?;
     if !done.success() {
         bail!(
-            "t3cm {release} is installed, but its skills update failed; fix what it printed, then run: t3cm skills update"
+            "inspan {release} is installed, but its skills update failed; fix what it printed, then run: inspan skills update"
         );
     }
     Ok(())
@@ -756,9 +801,9 @@ async fn sync_skills(exe: &Path, release: &Version) -> Result<()> {
 
 fn up_to_date(current: &Version, published: &Version) -> String {
     if published < current {
-        format!("t3cm {current} is up to date (newer than the latest published release, {published}).")
+        format!("inspan {current} is up to date (newer than the latest published release, {published}).")
     } else {
-        format!("t3cm {current} is up to date (latest release: {published}).")
+        format!("inspan {current} is up to date (latest release: {published}).")
     }
 }
 
@@ -770,7 +815,7 @@ fn canonical(p: PathBuf) -> PathBuf {
     p.canonicalize().unwrap_or(p)
 }
 
-async fn restart_stale(o: &Opts, current: &Version) -> Result<()> {
+async fn restart_stale(o: &Opts, current: &Version, exe: &Path) -> Result<()> {
     let Some(served) = served_version(o.port).await else { return Ok(()) };
     if served == current.to_string() {
         return Ok(());
@@ -780,20 +825,20 @@ async fn restart_stale(o: &Opts, current: &Version) -> Result<()> {
     let hint = restart_hint(found);
     if Version::parse(&served).is_none_or(|v| v > *current) {
         bail!(
-            "a t3cm {served} answers on 127.0.0.1:{port}, but this is t3cm {current}; run the t3cm the service runs, or restart the service on this one: {hint}"
+            "an inspan {served} answers on 127.0.0.1:{port}, but this is inspan {current}; run the inspan the service runs, or restart the service on this one: {hint}"
         );
     }
     let Some(m) = found.filter(|_| o.restart) else {
         bail!(
-            "the service on 127.0.0.1:{port} still runs t3cm {served}, not {current}; restart it to run {current}: {hint}"
+            "the service on 127.0.0.1:{port} still runs inspan {served}, not {current}; restart it to run {current}: {hint}"
         );
     };
     if !active(m).await {
         bail!(
-            "a t3cm {served} answers on 127.0.0.1:{port}, but the service is not running; stop that t3cm, then start the service: {hint}"
+            "an inspan {served} answers on 127.0.0.1:{port}, but the service is not running; stop that inspan, then start the service: {hint}"
         );
     }
-    let exe = canonical(std::env::current_exe()?);
+    let exe = canonical(exe.to_path_buf());
     let runs = launch_exe(m)
         .await
         .ok_or_else(|| anyhow!("could not tell which binary the service starts; restart it ({hint}), then update"))?;
@@ -808,13 +853,13 @@ async fn restart_stale(o: &Opts, current: &Version) -> Result<()> {
     match listener_owner(m, port, &runs).await {
         ListenerOwner::Service => {}
         ListenerOwner::Other => bail!(
-            "a t3cm {served} answers on 127.0.0.1:{port}, but that listener is not the service; stop it, or pass the service's port with --port (or restart the service: {hint})"
+            "an inspan {served} answers on 127.0.0.1:{port}, but that listener is not the service; stop it, or pass the service's port with --port (or restart the service: {hint})"
         ),
         ListenerOwner::Unknown => bail!(
-            "a t3cm {served} answers on 127.0.0.1:{port}, but could not tell whether that listener is the service; pass the service's port with --port, or restart the service: {hint}"
+            "an inspan {served} answers on 127.0.0.1:{port}, but could not tell whether that listener is the service; pass the service's port with --port, or restart the service: {hint}"
         ),
     }
-    println!("The service still runs t3cm {served}; restarting it on {current}.");
+    println!("The service still runs inspan {served}; restarting it on {current}.");
     let restarted = match restart(m).await {
         Ok(()) => await_version(m, port, &current.to_string()).await,
         Err(e) => Err(e),
@@ -826,8 +871,695 @@ async fn restart_stale(o: &Opts, current: &Version) -> Result<()> {
             platform::SERVICE.logs
         )
     })?;
-    println!("The service answered on t3cm {current} in {:.1}s.", took.as_secs_f64());
+    println!("The service answered on inspan {current} in {:.1}s.", took.as_secs_f64());
     Ok(())
+}
+
+fn own_exe() -> Result<PathBuf> {
+    let exe = canonical(std::env::current_exe()?);
+    let installed = canonical(platform::installed_exe());
+    if exe == canonical(platform::legacy_exe()) && exe != installed && installed.is_file() && !legacy_service_present()
+    {
+        return Ok(installed);
+    }
+    Ok(exe)
+}
+
+fn legacy_service_present() -> bool {
+    platform::legacy_service_file().is_some_and(|f| f.exists())
+}
+
+async fn legacy_manager() -> Option<Manager> {
+    if cfg!(target_os = "linux") {
+        ok("systemctl", &["--user", "cat", LEGACY_UNIT]).await.then_some(Manager::Systemd)
+    } else if cfg!(target_os = "macos") {
+        (legacy_service_present() || ok("launchctl", &["print", &Manager::legacy_job(uid())]).await)
+            .then_some(Manager::Launchd)
+    } else if cfg!(windows) {
+        ok("schtasks", &["/Query", "/TN", LEGACY_TASK]).await.then_some(Manager::Task)
+    } else {
+        None
+    }
+}
+
+fn agent_dir() -> PathBuf {
+    platform::home().join("Library").join("LaunchAgents")
+}
+
+fn mac_logs() -> PathBuf {
+    platform::home().join("Library").join("Logs").join(platform::BIN)
+}
+
+fn task_log() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| platform::home().join("AppData").join("Local"))
+        .join(platform::BIN)
+        .join("logs")
+        .join(format!("{}.log", platform::BIN))
+}
+
+pub fn render_plist(home: &Path, exe: &Path, logs: &Path) -> Result<String> {
+    let [home, exe, logs] = [home, exe, logs].map(plain);
+    for v in [&home, &exe, &logs] {
+        if v.contains(['&', '<', '>', '|', '\\']) {
+            bail!("the path {v} has a character the launchd plist cannot carry (& < > | \\)");
+        }
+    }
+    Ok(SHIPPED_PLIST.replace("@BIN@", &exe).replace("@LOGS@", &logs).replace("@HOME@", &home))
+}
+
+fn ps_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+pub fn register_task_script(exe: &Path, log: &Path) -> String {
+    let exe = plain(exe);
+    let dir = exe.rsplit_once(['\\', '/']).map(|(d, _)| d).unwrap_or_default();
+    let args = format!("serve --log-file \"{}\"", plain(log));
+    format!(
+        "$ErrorActionPreference = 'Stop'; \
+         $user = \"$env:USERDOMAIN\\$env:USERNAME\"; \
+         $action = New-ScheduledTaskAction -Execute {} -Argument {} -WorkingDirectory {}; \
+         $atLogon = New-ScheduledTaskTrigger -AtLogOn -User $user; \
+         $every5Minutes = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5); \
+         $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited; \
+         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable \
+         -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1); \
+         Register-ScheduledTask -TaskName '{TASK}' -Action $action -Trigger @($atLogon, $every5Minutes) -Principal $principal \
+         -Settings $settings -Description 'inspan: Code Mode MCP server for T3 Code (inspan serve)' -Force | Out-Null; \
+         Start-ScheduledTask -TaskName '{TASK}'",
+        ps_quote(&exe),
+        ps_quote(&args),
+        ps_quote(dir),
+    )
+}
+
+fn legacy_file(m: Manager) -> Option<PathBuf> {
+    match m {
+        Manager::Systemd => Some(unit_dir().join(LEGACY_UNIT)),
+        Manager::Launchd => Some(agent_dir().join(format!("{LEGACY_LABEL}.plist"))),
+        Manager::Task => None,
+    }
+}
+
+pub fn carry_unit(legacy: &str) -> String {
+    carry_drop_in(&legacy.replace("Description=t3-codemode:", "Description=inspan:"))
+}
+
+pub fn carry_plist(legacy: &str) -> String {
+    legacy
+        .replace(&format!("<string>{LEGACY_LABEL}</string>"), &format!("<string>{LABEL}</string>"))
+        .replace("/.local/bin/t3cm</string>", "/.local/bin/inspan</string>")
+        .replace("/Library/Logs/t3-codemode/t3cm.log<", "/Library/Logs/inspan/inspan.log<")
+        .replace("/Library/Logs/t3-codemode/", "/Library/Logs/inspan/")
+}
+
+fn new_file(m: Manager, kept: Option<&[u8]>) -> Result<Option<(PathBuf, Vec<u8>)>> {
+    let kept = kept.map(String::from_utf8_lossy);
+    Ok(match m {
+        Manager::Systemd => {
+            let unit = kept.map(|k| carry_unit(&k).into_bytes()).unwrap_or_else(|| SHIPPED_UNIT.to_vec());
+            Some((unit_path(), unit))
+        }
+        Manager::Launchd => {
+            let plist = match kept {
+                Some(k) => carry_plist(&k),
+                None => render_plist(&platform::home(), &platform::installed_exe(), &mac_logs())?,
+            };
+            Some((agent_dir().join(format!("{LABEL}.plist")), plist.into_bytes()))
+        }
+        Manager::Task => None,
+    })
+}
+
+pub fn agent_restorable(plist_readable: bool, loaded_from: Option<Option<&Path>>, plist: &Path) -> bool {
+    plist_readable
+        && match loaded_from {
+            None => true,
+            Some(Some(path)) => same_exe(path, plist),
+            Some(None) => false,
+        }
+}
+
+pub fn carry_drop_in(text: &str) -> String {
+    text.split_inclusive('\n')
+        .map(|line| {
+            if !line.trim_start().starts_with("ExecStart=") {
+                return line.to_string();
+            }
+            let (body, end) = line.find(['\r', '\n']).map_or((line, ""), |i| line.split_at(i));
+            rename_exe(body) + end
+        })
+        .collect()
+}
+
+fn rename_exe(body: &str) -> String {
+    const OLD: &str = "/.local/bin/t3cm";
+    let (mut out, mut rest) = (String::new(), body);
+    while let Some(i) = rest.find(OLD) {
+        let after = &rest[i + OLD.len()..];
+        let whole = after.chars().next().is_none_or(|c| c.is_whitespace() || c == '"' || c == '\'');
+        out.push_str(&rest[..i]);
+        out.push_str(if whole { "/.local/bin/inspan" } else { OLD });
+        rest = after;
+    }
+    out + rest
+}
+
+fn rewrite_file(path: &Path, text: &str) -> Result<()> {
+    use std::io::Write;
+    let staged = sibling(path, ".new");
+    let _ = std::fs::remove_file(&staged);
+    let written = (|| -> std::io::Result<()> {
+        let perms = std::fs::metadata(path)?.permissions();
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        let mut f = opts.open(&staged)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        std::fs::set_permissions(&staged, perms)?;
+        std::fs::rename(&staged, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    written.with_context(|| format!("writing {}", path.display()))
+}
+
+fn carry_drop_ins(dir: &Path) -> Result<Vec<(PathBuf, String)>> {
+    let mut originals = Vec::new();
+    let mut carry = || -> Result<()> {
+        for entry in std::fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
+            let path = entry?.path();
+            if path.extension().is_none_or(|e| e != "conf") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+            let carried = carry_drop_in(&text);
+            if carried != text {
+                rewrite_file(&path, &carried)?;
+                originals.push((path, text));
+            }
+        }
+        Ok(())
+    };
+    if let Err(e) = carry() {
+        for (path, text) in &originals {
+            let _ = rewrite_file(path, text);
+        }
+        return Err(e);
+    }
+    Ok(originals)
+}
+
+fn drop_in_dirs() -> (PathBuf, PathBuf) {
+    (unit_dir().join(format!("{LEGACY_UNIT}.d")), unit_dir().join(format!("{UNIT}.d")))
+}
+
+async fn legacy_running(m: Manager, uid: u32) -> bool {
+    let probe = match m {
+        Manager::Systemd => step("systemctl", &["--user", "is-active", "--quiet", LEGACY_UNIT]),
+        Manager::Launchd => step("launchctl", &["print", &Manager::legacy_job(uid)]),
+        Manager::Task => powershell(&format!("(Get-ScheduledTask -TaskName '{LEGACY_TASK}').State")),
+    };
+    let Some(out) = run_step(&probe).await.filter(|o| o.status.success()) else { return false };
+    m != Manager::Task || String::from_utf8_lossy(&out.stdout).trim() == "Running"
+}
+
+fn retire_legacy_steps(m: Manager, uid: u32) -> Vec<Step> {
+    match m {
+        Manager::Systemd => vec![
+            step("systemctl", &["--user", "disable", LEGACY_UNIT]),
+            step("systemctl", &["--user", "stop", LEGACY_UNIT]),
+        ],
+        Manager::Launchd => vec![step("launchctl", &["bootout", &Manager::legacy_job(uid)])],
+        Manager::Task => vec![powershell(&format!(
+            "Disable-ScheduledTask -TaskName '{LEGACY_TASK}' | Out-Null; Stop-ScheduledTask -TaskName '{LEGACY_TASK}'"
+        ))],
+    }
+}
+
+fn revive_legacy_steps(m: Manager, uid: u32, file: &Path) -> Vec<Step> {
+    match m {
+        Manager::Systemd => vec![
+            step("systemctl", &["--user", "daemon-reload"]),
+            step("systemctl", &["--user", "enable", LEGACY_UNIT]),
+            step("systemctl", &["--user", "restart", LEGACY_UNIT]),
+        ],
+        Manager::Launchd => vec![
+            step("launchctl", &["enable", &Manager::legacy_job(uid)]),
+            step("launchctl", &["bootstrap", &format!("gui/{uid}"), &plain(file)]),
+        ],
+        Manager::Task => vec![powershell(&format!(
+            "Enable-ScheduledTask -TaskName '{LEGACY_TASK}' | Out-Null; Start-ScheduledTask -TaskName '{LEGACY_TASK}'"
+        ))],
+    }
+}
+
+fn drop_legacy_steps(m: Manager) -> Vec<Step> {
+    match m {
+        Manager::Systemd => vec![step("systemctl", &["--user", "daemon-reload"])],
+        Manager::Launchd => vec![],
+        Manager::Task => {
+            vec![powershell(&format!("Unregister-ScheduledTask -TaskName '{LEGACY_TASK}' -Confirm:$false"))]
+        }
+    }
+}
+
+fn start_steps(m: Manager, uid: u32, file: &Path) -> Vec<Step> {
+    match m {
+        Manager::Systemd => vec![
+            step("systemctl", &["--user", "daemon-reload"]),
+            step("systemctl", &["--user", "enable", UNIT]),
+            step("systemctl", &["--user", "restart", UNIT]),
+        ],
+        Manager::Launchd => vec![
+            step("launchctl", &["enable", &Manager::job(uid)]),
+            step("launchctl", &["bootstrap", &format!("gui/{uid}"), &plain(file)]),
+        ],
+        Manager::Task => vec![powershell(&register_task_script(&platform::installed_exe(), &task_log()))],
+    }
+}
+
+fn stop_steps(m: Manager, uid: u32) -> Vec<Step> {
+    match m {
+        Manager::Systemd => {
+            vec![step("systemctl", &["--user", "disable", UNIT]), step("systemctl", &["--user", "stop", UNIT])]
+        }
+        Manager::Launchd => vec![step("launchctl", &["bootout", &Manager::job(uid)])],
+        Manager::Task => vec![powershell(&format!(
+            "Stop-ScheduledTask -TaskName '{TASK}'; Unregister-ScheduledTask -TaskName '{TASK}' -Confirm:$false"
+        ))],
+    }
+}
+
+async fn run_steps(steps: &[Step]) -> Result<()> {
+    for s in steps {
+        let out = run_step(s).await.ok_or_else(|| anyhow!("could not run {}", s.0))?;
+        if !out.status.success() {
+            bail!("{} failed: {}", shown(s), String::from_utf8_lossy(&out.stderr).trim());
+        }
+    }
+    Ok(())
+}
+
+async fn run_quietly(steps: &[Step]) {
+    for s in steps {
+        let _ = run_step(s).await;
+    }
+}
+
+async fn launchd_gone(job: &str) {
+    let start = Instant::now();
+    while ok("launchctl", &["print", job]).await && start.elapsed() < TASK_END_WAIT {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+async fn task_gone(exe: &Path) {
+    let start = Instant::now();
+    let probe = powershell(&format!(
+        "@(Get-Process -Name {}, {} -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -eq {} -and $_.Id -ne {} }}).Count",
+        platform::BIN,
+        platform::LEGACY_BIN,
+        ps_quote(&plain(exe)),
+        std::process::id()
+    ));
+    while start.elapsed() < TASK_END_WAIT {
+        let n = run_step(&probe).await.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        if n.as_deref() == Some("0") {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+pub struct Placed {
+    path: PathBuf,
+    old: Option<PathBuf>,
+    made: bool,
+}
+
+impl Placed {
+    fn untouched(path: PathBuf) -> Placed {
+        Placed { path, old: None, made: false }
+    }
+
+    pub fn finish(&self) {
+        if let Some(old) = &self.old {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+
+    fn roll_back(&self) {
+        if let Some(old) = &self.old {
+            let _ = std::fs::rename(old, &self.path);
+        } else if self.made {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn put_in_place(staged: &Path, path: &Path) -> Result<Placed> {
+    let old = sibling(path, ".old");
+    let _ = std::fs::remove_file(&old);
+    let had = match std::fs::rename(path, &old) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => {
+            let _ = std::fs::remove_file(staged);
+            return Err(e).with_context(|| format!("moving {} aside", path.display()));
+        }
+    };
+    if let Err(e) = std::fs::rename(staged, path) {
+        let _ = std::fs::remove_file(staged);
+        if had {
+            let _ = std::fs::rename(&old, path);
+        }
+        return Err(e).with_context(|| format!("putting {} in place", path.display()));
+    }
+    Ok(Placed { path: path.to_path_buf(), old: had.then_some(old), made: true })
+}
+
+#[cfg(unix)]
+fn shim_current(shim: &Path) -> bool {
+    std::fs::read_link(shim).is_ok_and(|t| t == Path::new(platform::BIN))
+}
+
+#[cfg(not(unix))]
+fn shim_current(shim: &Path) -> bool {
+    let installed = platform::installed_exe();
+    match (std::fs::read(shim), std::fs::read(&installed)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+#[cfg(unix)]
+fn put_shim(staged: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(platform::BIN, staged)
+}
+
+#[cfg(not(unix))]
+fn put_shim(staged: &Path) -> std::io::Result<()> {
+    std::fs::copy(platform::installed_exe(), staged).map(|_| ())
+}
+
+pub fn ensure_shim() -> Result<Placed> {
+    let shim = platform::legacy_exe();
+    if shim_current(&shim) {
+        return Ok(Placed::untouched(shim));
+    }
+    if let Some(dir) = shim.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    let staged = sibling(&shim, ".new");
+    let _ = std::fs::remove_file(&staged);
+    put_shim(&staged).with_context(|| format!("writing {}", staged.display()))?;
+    put_in_place(&staged, &shim)
+}
+
+fn place_binary(exe: &Path) -> Result<Placed> {
+    let installed = platform::installed_exe();
+    if canonical(installed.clone()) == canonical(exe.to_path_buf()) {
+        return Ok(Placed::untouched(installed));
+    }
+    if let Some(dir) = installed.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    let staged = sibling(&installed, ".new");
+    std::fs::copy(exe, &staged).with_context(|| format!("writing {}", staged.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
+    }
+    put_in_place(&staged, &installed)
+}
+
+pub fn plist_program(plist: &str) -> Option<PathBuf> {
+    let first_string_after = |key: &str| {
+        let rest = plist.split_once(key)?.1;
+        let value = rest.split_once("<string>")?.1.split_once("</string>")?.0.trim();
+        (!value.is_empty()).then(|| PathBuf::from(value))
+    };
+    first_string_after("<key>Program</key>").or_else(|| first_string_after("<key>ProgramArguments</key>"))
+}
+
+fn same_exe(a: &Path, b: &Path) -> bool {
+    a == b
+        || canonical(a.to_path_buf()) == canonical(b.to_path_buf())
+        || (cfg!(windows) && plain(a).eq_ignore_ascii_case(&plain(b)))
+}
+
+async fn systemd_value(property: &str, unit: &str) -> Option<String> {
+    let out = quiet("systemctl", &["--user", "show", "-p", property, "--value", unit]).await?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+async fn legacy_launch_exe(m: Manager, uid: u32, kept: Option<&[u8]>) -> Option<PathBuf> {
+    match m {
+        Manager::Systemd => systemd_exec_path(&systemd_value("ExecStart", LEGACY_UNIT).await?),
+        Manager::Launchd => {
+            let printed = run_step(&step("launchctl", &["print", &Manager::legacy_job(uid)]))
+                .await
+                .filter(|o| o.status.success())
+                .and_then(|o| launchd_program(&String::from_utf8_lossy(&o.stdout)));
+            printed.or_else(|| plist_program(&String::from_utf8_lossy(kept?)))
+        }
+        Manager::Task => {
+            let script = format!("(Get-ScheduledTask -TaskName '{LEGACY_TASK}').Actions[0].Execute");
+            let out = run_step(&powershell(&script)).await?;
+            let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            (out.status.success() && !path.is_empty()).then(|| PathBuf::from(path))
+        }
+    }
+}
+
+async fn check_legacy(m: Manager, uid: u32, legacy: &Path, kept: Option<&[u8]>) -> Result<()> {
+    match m {
+        Manager::Systemd => {
+            let expected = unit_dir().join(LEGACY_UNIT);
+            let fragment = systemd_value("FragmentPath", LEGACY_UNIT).await.unwrap_or_default();
+            if !same_exe(Path::new(&fragment), &expected) {
+                bail!(
+                    "the {LEGACY_UNIT} unit loads from {fragment:?}, not {}, so it was left as it is; move or remove it, then update again",
+                    expected.display()
+                );
+            }
+            if ok("systemctl", &["--user", "is-active", "--quiet", UNIT]).await {
+                bail!(
+                    "{UNIT} already runs next to {LEGACY_UNIT}, which an interrupted move leaves behind; run `systemctl --user disable --now {UNIT}`, then update again"
+                );
+            }
+            let (old_drop_in, new_drop_in) = drop_in_dirs();
+            if old_drop_in.is_dir() && new_drop_in.exists() {
+                bail!(
+                    "both {} and {} exist; merge them into {}, remove the old one, then update again",
+                    old_drop_in.display(),
+                    new_drop_in.display(),
+                    new_drop_in.display()
+                );
+            }
+        }
+        Manager::Launchd => {
+            let expected = agent_dir().join(format!("{LEGACY_LABEL}.plist"));
+            let loaded_from = run_step(&step("launchctl", &["print", &Manager::legacy_job(uid)]))
+                .await
+                .filter(|o| o.status.success())
+                .map(|o| launchd_field(&String::from_utf8_lossy(&o.stdout), "path").map(PathBuf::from));
+            if !agent_restorable(kept.is_some(), loaded_from.as_ref().map(Option::as_deref), &expected) {
+                bail!(
+                    "the {LEGACY_LABEL} agent does not load from {}, so it could not be put back if the move failed and was left as it is; move its plist there, then update again",
+                    expected.display()
+                );
+            }
+            if ok("launchctl", &["print", &Manager::job(uid)]).await {
+                bail!(
+                    "the {LABEL} agent is already loaded next to {LEGACY_LABEL}, which an interrupted move leaves behind; run `launchctl bootout {}`, then update again",
+                    Manager::job(uid)
+                );
+            }
+        }
+        Manager::Task => {
+            if ok("schtasks", &["/Query", "/TN", TASK]).await {
+                bail!(
+                    "both the {LEGACY_TASK} and {TASK} tasks are registered, which an interrupted move leaves behind; run `Unregister-ScheduledTask {TASK}`, then update again"
+                );
+            }
+        }
+    }
+    match legacy_launch_exe(m, uid, kept).await {
+        Some(runs) if same_exe(&runs, legacy) => Ok(()),
+        Some(runs) => bail!(
+            "the {LEGACY_TASK} service runs a t3cm other than {}: {}, so it was left as it is; update that one instead",
+            legacy.display(),
+            runs.display()
+        ),
+        None => bail!("could not tell which t3cm the {LEGACY_TASK} service runs, so it was left as it is"),
+    }
+}
+
+fn read_if_there(path: &Path) -> Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("reading {}, so the service was left as it is", path.display())),
+    }
+}
+
+async fn revive_legacy(
+    m: Manager,
+    uid: u32,
+    file: Option<PathBuf>,
+    kept: Option<Vec<u8>>,
+    e: anyhow::Error,
+) -> anyhow::Error {
+    if let (Some(f), Some(bytes)) = (&file, &kept) {
+        let _ = std::fs::write(f, bytes);
+    }
+    match run_steps(&revive_legacy_steps(m, uid, &file.unwrap_or_default())).await {
+        Ok(()) => e.context(format!("the {LEGACY_TASK} service is back as it was")),
+        Err(r) => e.context(format!("bringing back the {LEGACY_TASK} service failed too: {r:#}")),
+    }
+}
+
+async fn move_service(m: Manager, o: &Opts, current: &Version, exe: &Path) -> Result<()> {
+    let (installed, legacy) = (platform::installed_exe(), platform::legacy_exe());
+    let ours = [&installed, &legacy].iter().any(|p| canonical(p.to_path_buf()) == *exe);
+    if !ours {
+        bail!(
+            "the service still runs under its old name, {LEGACY_TASK}; run `{} update` to move it to {}",
+            legacy.display(),
+            platform::BIN
+        );
+    }
+    if !o.restart {
+        bail!(
+            "the service still runs under its old name, {LEGACY_TASK}, and moving it to {} restarts it; run update without --no-restart",
+            platform::BIN
+        );
+    }
+    let uid = uid();
+    let legacy_file = legacy_file(m);
+    let kept = legacy_file.as_deref().map(read_if_there).transpose()?.flatten();
+    check_legacy(m, uid, &legacy, kept.as_deref()).await?;
+    let new_file = new_file(m, kept.as_deref())?;
+    let prior_new_file = new_file.as_ref().map(|(path, _)| read_if_there(path)).transpose()?.flatten();
+    println!("Moving the service from {LEGACY_TASK} to {}; this restarts it.", platform::BIN);
+    run_quietly(&retire_legacy_steps(m, uid)).await;
+    match m {
+        Manager::Launchd => launchd_gone(&Manager::legacy_job(uid)).await,
+        Manager::Task => task_gone(&legacy).await,
+        Manager::Systemd => {}
+    }
+    let revive = |e: anyhow::Error| revive_legacy(m, uid, legacy_file.clone(), kept.clone(), e);
+    if legacy_running(m, uid).await {
+        let e = anyhow!("the {LEGACY_TASK} service did not stop, so it was left to run; stop it, then update again");
+        return Err(revive(e).await);
+    }
+    let (old_drop_in, new_drop_in) = drop_in_dirs();
+    let moved_drop_in = m == Manager::Systemd && old_drop_in.is_dir();
+    let mut carried = Vec::new();
+    if moved_drop_in {
+        let moved = if new_drop_in.exists() {
+            Err(anyhow!("{} already exists", new_drop_in.display()))
+        } else {
+            std::fs::rename(&old_drop_in, &new_drop_in).with_context(|| format!("moving {}", old_drop_in.display()))
+        };
+        let moved = moved.and_then(|()| {
+            carry_drop_ins(&new_drop_in).inspect_err(|_| {
+                let _ = std::fs::rename(&new_drop_in, &old_drop_in);
+            })
+        });
+        match moved {
+            Ok(c) => carried = c,
+            Err(e) => {
+                return Err(revive(e.context(format!("the {LEGACY_UNIT} overrides could not move to {UNIT}"))).await);
+            }
+        }
+    }
+    let undo_drop_in = || {
+        if moved_drop_in {
+            for (path, text) in &carried {
+                let _ = rewrite_file(path, text);
+            }
+            let _ = std::fs::rename(&new_drop_in, &old_drop_in);
+        }
+    };
+    let placed = match place_binary(exe) {
+        Ok(p) => p,
+        Err(e) => {
+            undo_drop_in();
+            return Err(revive(e).await);
+        }
+    };
+    let shim = match ensure_shim() {
+        Ok(s) => s,
+        Err(e) => {
+            placed.roll_back();
+            undo_drop_in();
+            return Err(revive(e).await);
+        }
+    };
+    let started = async {
+        let file = match &new_file {
+            Some((path, bytes)) => {
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+                }
+                std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))?;
+                path.clone()
+            }
+            None => PathBuf::new(),
+        };
+        match m {
+            Manager::Launchd => std::fs::create_dir_all(mac_logs())?,
+            Manager::Task => std::fs::create_dir_all(task_log().parent().unwrap_or(Path::new(".")))?,
+            Manager::Systemd => {}
+        }
+        run_steps(&start_steps(m, uid, &file)).await?;
+        await_version(m, o.port, &current.to_string()).await
+    };
+    match started.await {
+        Ok(took) => {
+            if let Some(f) = &legacy_file
+                && let Err(e) = std::fs::remove_file(f)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                println!("Could not remove {}: {e}; remove it yourself.", f.display());
+            }
+            if let Err(e) = run_steps(&drop_legacy_steps(m)).await {
+                println!("Could not finish removing the {LEGACY_TASK} service: {e:#}");
+            }
+            shim.finish();
+            placed.finish();
+            println!(
+                "Moved the service to {}: it answered on {current} in {:.1}s. {} now runs {}.",
+                platform::BIN,
+                took.as_secs_f64(),
+                legacy.display(),
+                installed.display()
+            );
+            Ok(())
+        }
+        Err(e) => {
+            run_quietly(&stop_steps(m, uid)).await;
+            if let Some((path, _)) = &new_file {
+                let _ = match &prior_new_file {
+                    Some(bytes) => std::fs::write(path, bytes),
+                    None => std::fs::remove_file(path),
+                };
+            }
+            undo_drop_in();
+            shim.roll_back();
+            placed.roll_back();
+            Err(revive(e.context(format!("the {} service did not come up", platform::BIN))).await)
+        }
+    }
 }
 
 pub async fn run(o: Opts) -> Result<()> {
@@ -852,16 +1584,26 @@ pub async fn run(o: Opts) -> Result<()> {
         }
         return Ok(());
     }
+    let _lock = lock_updates(&o.state_dir)?;
+    let mut exe = own_exe()?;
+    if let Some(m) = legacy_manager().await {
+        move_service(m, &o, &current, &exe).await?;
+        exe = canonical(platform::installed_exe());
+    } else if exe == canonical(platform::legacy_exe()) && exe != canonical(platform::installed_exe()) {
+        place_binary(&exe)?.finish();
+        ensure_shim()?.finish();
+        exe = canonical(platform::installed_exe());
+        println!("Installed {} and pointed {} at it.", exe.display(), platform::legacy_exe().display());
+    }
     if want == current || (asked.is_none() && want < current) {
-        let _lock = lock_updates(&o.state_dir)?;
-        restart_stale(&o, &current).await?;
+        restart_stale(&o, &current, &exe).await?;
         println!("{}", up_to_date(&current, &want));
         if skills_managed()?.is_none() {
             if let Err(e) = offer_take_over() {
                 eprintln!("warn: workflow skills not checked ({e:#})");
             }
         } else if skills_behind()? {
-            return sync_skills(&std::env::current_exe()?, &current).await;
+            return sync_skills(&exe, &current).await;
         }
         return Ok(());
     }
@@ -869,30 +1611,27 @@ pub async fn run(o: Opts) -> Result<()> {
         println!("Going back from {current} to {want}, as asked.");
     }
 
-    let exe = std::env::current_exe()?;
-    let exe = exe.canonicalize().unwrap_or(exe);
     if cargo_build(&exe) {
         bail!(
-            "this t3cm runs from a cargo build ({}); pull the checkout and run deploy/install.sh --from-source instead",
+            "this inspan runs from a cargo build ({}); pull the checkout and run deploy/install.sh --from-source instead",
             exe.display()
         );
     }
     let target = TARGET.ok_or_else(|| anyhow!("no release build for this platform; build from source"))?;
-    let _lock = lock_updates(&o.state_dir)?;
     let on_disk = reported_version(&exe).await?;
-    if on_disk != format!("t3cm {current}") {
+    if !reports_version(&on_disk, &current) {
         bail!(
-            "{} is now {on_disk:?}, not the t3cm {current} running this update; run `t3cm update` again",
+            "{} is now {on_disk:?}, not the inspan {current} running this update; run `inspan update` again",
             exe.display()
         );
     }
-    let name = archive_name(&want, target);
     let client = release::client(&releases, true)?;
     let tag = want.tag();
-    println!("Downloading t3cm {want} ({target})");
-    let archive = fetch(&client, &format!("{releases}/download/{tag}/{name}")).await?;
     let sums = String::from_utf8(fetch(&client, &format!("{releases}/download/{tag}/SHA256SUMS")).await?)
         .context("SHA256SUMS is not text")?;
+    let Archive { name, stem, bin } = pick_archive(&sums, &want, target);
+    println!("Downloading inspan {want} ({target})");
+    let archive = fetch(&client, &format!("{releases}/download/{tag}/{name}")).await?;
     verify_sum(&archive, &sums, &name)?;
     println!("Checksum OK: {name}");
     let work = Scratch::new()?;
@@ -902,21 +1641,21 @@ pub async fn run(o: Opts) -> Result<()> {
     let unpacked = work.0.join("x");
     std::fs::create_dir_all(&unpacked)?;
     extract(&file, &unpacked).await?;
-    let dir = unpacked.join(archive_stem(&want, target));
-    let new = dir.join(platform::exe_name("t3cm"));
+    let dir = unpacked.join(&stem);
+    let new = dir.join(platform::exe_name(bin));
     if !new.is_file() {
-        bail!("{name} has no {}", Path::new(&archive_stem(&want, target)).join(platform::exe_name("t3cm")).display());
+        bail!("{name} has no {}", Path::new(&stem).join(platform::exe_name(bin)).display());
     }
     let says = reported_version(&new).await?;
-    if says != format!("t3cm {want}") {
-        bail!("the binary in {name} reports {says:?}, not t3cm {want}");
+    if !reports_version(&says, &want) {
+        bail!("the binary in {name} reports {says:?}, not inspan {want}");
     }
 
     let found = manager().await;
     let served = served_version(o.port).await;
     if let Some(v) = served.as_deref().filter(|v| *v != current.to_string()) {
         bail!(
-            "a t3cm {v} answers on 127.0.0.1:{}, but {} is t3cm {current}; restart the service so it runs {current} ({}), then update",
+            "an inspan {v} answers on 127.0.0.1:{}, but {} is inspan {current}; restart the service so it runs {current} ({}), then update",
             o.port,
             exe.display(),
             restart_hint(found)
@@ -928,7 +1667,7 @@ pub async fn run(o: Opts) -> Result<()> {
     };
     if let Some(m) = found.filter(|_| running && served.is_none()) {
         bail!(
-            "the service is running but nothing answers on 127.0.0.1:{}; pass its port with --port, or stop it ({}) and run `t3cm update` again",
+            "the service is running but nothing answers on 127.0.0.1:{}; pass its port with --port, or stop it ({}) and run `inspan update` again",
             o.port,
             m.stop_hint(uid())
         );
@@ -973,9 +1712,17 @@ pub async fn run(o: Opts) -> Result<()> {
     }
 
     let swap = Swap::install(&exe, &new)?;
-    println!("Installed t3cm {want} at {}", exe.display());
+    println!("Installed inspan {want} at {}", exe.display());
+    let refresh_shim = || {
+        if exe == canonical(platform::installed_exe())
+            && let Err(e) = ensure_shim().map(|s| s.finish())
+        {
+            println!("Could not point {} at {}: {e:#}", platform::legacy_exe().display(), exe.display());
+        }
+    };
     let Some(m) = found.filter(|_| o.restart && running) else {
-        println!("t3cm {current} is kept at {} to go back to.", swap.old.display());
+        refresh_shim();
+        println!("inspan {current} is kept at {} to go back to.", swap.old.display());
         match found.and_then(|m| manual_steps(m, &exe, &swap.old)) {
             Some((restart, back)) => {
                 println!("Restart the service to run {want} (this ends runs in flight): {restart}");
@@ -986,7 +1733,7 @@ pub async fn run(o: Opts) -> Result<()> {
             }
             None if found.is_some() => println!("The service is stopped; it runs {want} when it next starts."),
             None if served.is_some() => {
-                println!("A t3cm {current} still answers on 127.0.0.1:{}; restart it to run {want}.", o.port)
+                println!("An inspan {current} still answers on 127.0.0.1:{}; restart it to run {want}.", o.port)
             }
             None => {}
         }
@@ -1005,8 +1752,9 @@ pub async fn run(o: Opts) -> Result<()> {
     match cutover {
         Ok(took) => {
             swap.finish();
+            refresh_shim();
             println!(
-                "t3cm updated: {current} -> {want}. The service answered on the new version in {:.1}s.",
+                "inspan updated: {current} -> {want}. The service answered on the new version in {:.1}s.",
                 took.as_secs_f64()
             );
             sync_skills(&exe, &want).await
@@ -1044,8 +1792,182 @@ mod tests {
     #[test]
     fn archives_are_named_like_the_release_workflow_names_them() {
         let v = Version::parse("0.5.0").unwrap();
-        assert_eq!(archive_name(&v, "x86_64-unknown-linux-musl"), "t3cm-0.5.0-x86_64-unknown-linux-musl.tar.gz");
-        assert_eq!(archive_name(&v, "x86_64-pc-windows-msvc"), "t3cm-0.5.0-x86_64-pc-windows-msvc.zip");
+        assert_eq!(archive_name(&v, "x86_64-unknown-linux-musl"), "inspan-0.5.0-x86_64-unknown-linux-musl.tar.gz");
+        assert_eq!(archive_name(&v, "x86_64-pc-windows-msvc"), "inspan-0.5.0-x86_64-pc-windows-msvc.zip");
+        assert_eq!(legacy_archive_name(&v, "x86_64-unknown-linux-musl"), "t3cm-0.5.0-x86_64-unknown-linux-musl.tar.gz");
+    }
+
+    #[test]
+    fn an_older_release_is_fetched_under_its_t3cm_name() {
+        let (v, t) = (Version::parse("0.26.0").unwrap(), "x86_64-unknown-linux-musl");
+        let h = "a".repeat(64);
+        let old = pick_archive(&format!("{h}  t3cm-0.26.0-{t}.tar.gz\n"), &v, t);
+        assert_eq!(
+            (old.name.as_str(), old.stem.as_str(), old.bin),
+            (&*format!("t3cm-0.26.0-{t}.tar.gz"), &*format!("t3cm-0.26.0-{t}"), "t3cm")
+        );
+        let both = format!("{h}  t3cm-0.26.0-{t}.tar.gz\n{h}  inspan-0.26.0-{t}.tar.gz\n");
+        assert_eq!(pick_archive(&both, &v, t).bin, "inspan");
+        assert_eq!(pick_archive("", &v, t).name, format!("inspan-0.26.0-{t}.tar.gz"));
+    }
+
+    #[test]
+    fn either_name_reports_the_version() {
+        let v = Version::parse("0.28.0").unwrap();
+        assert!(reports_version("inspan 0.28.0", &v) && reports_version("t3cm 0.28.0", &v));
+        assert!(!reports_version("inspan 0.27.0", &v) && !reports_version("other 0.28.0", &v));
+    }
+
+    #[test]
+    fn a_drop_in_that_starts_t3cm_starts_inspan() {
+        let conf = "[Service]\nExecStart=\nExecStart=%h/.local/bin/t3cm serve --port 48888\r\nEnvironment=X=/.local/bin/t3cm\nExecStart=/home/a/.local/bin/t3cm\n";
+        assert_eq!(
+            carry_drop_in(conf),
+            "[Service]\nExecStart=\nExecStart=%h/.local/bin/inspan serve --port 48888\r\nEnvironment=X=/.local/bin/t3cm\nExecStart=/home/a/.local/bin/inspan\n"
+        );
+        assert_eq!(carry_drop_in("[Service]\nNice=3"), "[Service]\nNice=3");
+        assert_eq!(
+            carry_drop_in(
+                "ExecStart=\"/home/a/.local/bin/t3cm\" serve --port 48888\nExecStart=-'%h/.local/bin/t3cm' serve\n"
+            ),
+            "ExecStart=\"/home/a/.local/bin/inspan\" serve --port 48888\nExecStart=-'%h/.local/bin/inspan' serve\n"
+        );
+        assert_eq!(
+            carry_drop_in("ExecStart=%h/.local/bin/t3cm\tserve\nExecStart=/opt/.local/bin/t3cmx serve\n"),
+            "ExecStart=%h/.local/bin/inspan\tserve\nExecStart=/opt/.local/bin/t3cmx serve\n"
+        );
+    }
+
+    #[test]
+    fn a_quoted_legacy_unit_starts_inspan() {
+        let legacy = "[Unit]\nDescription=t3-codemode: x\n[Service]\nExecStart=\"%h/.local/bin/t3cm\" serve\n";
+        assert_eq!(
+            carry_unit(legacy),
+            "[Unit]\nDescription=inspan: x\n[Service]\nExecStart=\"%h/.local/bin/inspan\" serve\n"
+        );
+    }
+
+    #[test]
+    fn a_legacy_agent_moves_only_when_its_plist_can_bring_it_back() {
+        let plist = Path::new("/Users/a/Library/LaunchAgents/com.ottoops.t3-codemode.plist");
+        assert!(agent_restorable(true, None, plist));
+        assert!(agent_restorable(true, Some(Some(plist)), plist));
+        assert!(!agent_restorable(false, None, plist), "an unreadable plist");
+        assert!(!agent_restorable(true, Some(None), plist), "a loaded agent with no path");
+        assert!(!agent_restorable(true, Some(Some(Path::new("/opt/agent.plist"))), plist), "loaded from elsewhere");
+    }
+
+    #[test]
+    fn the_plist_program_is_its_first_argument() {
+        let plist =
+            render_plist(Path::new("/Users/a"), Path::new("/Users/a/.local/bin/t3cm"), Path::new("/l")).unwrap();
+        assert_eq!(plist_program(&plist), Some(PathBuf::from("/Users/a/.local/bin/t3cm")));
+        assert_eq!(plist_program("<plist></plist>"), None);
+        let other = plist.replace(
+            "<key>ProgramArguments</key>",
+            "<key>Program</key>\n  <string>/opt/other</string>\n  <key>ProgramArguments</key>",
+        );
+        assert_eq!(plist_program(&other), Some(PathBuf::from("/opt/other")));
+    }
+
+    #[test]
+    fn the_plist_names_the_inspan_binary_and_logs() {
+        let p = render_plist(
+            Path::new("/Users/a"),
+            Path::new("/Users/a/.local/bin/inspan"),
+            Path::new("/Users/a/Library/Logs/inspan"),
+        )
+        .unwrap();
+        assert!(p.contains("<string>com.ottoops.inspan</string>"), "{p}");
+        assert!(p.contains("<string>/Users/a/.local/bin/inspan</string>"), "{p}");
+        assert!(p.contains("<string>/Users/a/Library/Logs/inspan/inspan.log</string>"), "{p}");
+        assert!(p.contains("<string>/Users/a/.local/bin:/opt/homebrew/bin"), "{p}");
+        assert!(!p.contains('@'), "{p}");
+        assert!(render_plist(Path::new("/Users/a&b"), Path::new("/x"), Path::new("/y")).is_err());
+    }
+
+    #[test]
+    fn a_legacy_unit_and_agent_carry_over_under_the_new_names() {
+        let unit = String::from_utf8(SHIPPED_UNIT.to_vec()).unwrap();
+        let legacy = unit
+            .replace("Description=inspan:", "Description=t3-codemode:")
+            .replace("/.local/bin/inspan serve", "/.local/bin/t3cm serve");
+        assert_ne!(legacy, unit);
+        assert_eq!(carry_unit(&legacy), unit);
+        let legacy_plist = SHIPPED_PLIST
+            .replace("<string>com.ottoops.inspan</string>", "<string>com.ottoops.t3-codemode</string>")
+            .replace("@LOGS@/inspan.log", "@LOGS@/t3cm.log")
+            .replace("@BIN@", "/Users/a/.local/bin/t3cm")
+            .replace("@LOGS@", "/Users/a/Library/Logs/t3-codemode")
+            .replace("@HOME@", "/Users/a");
+        let want = render_plist(
+            Path::new("/Users/a"),
+            Path::new("/Users/a/.local/bin/inspan"),
+            Path::new("/Users/a/Library/Logs/inspan"),
+        )
+        .unwrap();
+        assert_eq!(carry_plist(&legacy_plist), want);
+    }
+
+    #[test]
+    fn the_task_script_registers_inspan_like_install_ps1() {
+        let s = register_task_script(
+            Path::new(r"C:\Users\o'n\AppData\Local\Programs\inspan\inspan.exe"),
+            Path::new(r"C:\Users\o'n\AppData\Local\inspan\logs\inspan.log"),
+        );
+        assert!(s.starts_with("$ErrorActionPreference = 'Stop'; "), "{s}");
+        assert!(s.contains(r"-Execute 'C:\Users\o''n\AppData\Local\Programs\inspan\inspan.exe'"), "{s}");
+        assert!(
+            s.contains(r#"-Argument 'serve --log-file "C:\Users\o''n\AppData\Local\inspan\logs\inspan.log"'"#),
+            "{s}"
+        );
+        assert!(s.contains(r"-WorkingDirectory 'C:\Users\o''n\AppData\Local\Programs\inspan'"), "{s}");
+        assert!(
+            s.contains("Register-ScheduledTask -TaskName 'inspan'")
+                && s.ends_with("Start-ScheduledTask -TaskName 'inspan'"),
+            "{s}"
+        );
+        assert!(s.contains("-RunLevel Limited") && s.contains("-MultipleInstances IgnoreNew"), "{s}");
+    }
+
+    #[test]
+    fn moving_the_service_retires_the_legacy_one_and_starts_inspan() {
+        assert_eq!(
+            argv(&retire_legacy_steps(Manager::Systemd, 501)),
+            ["systemctl --user disable t3-codemode.service", "systemctl --user stop t3-codemode.service"]
+        );
+        assert_eq!(
+            argv(&retire_legacy_steps(Manager::Launchd, 501)),
+            ["launchctl bootout gui/501/com.ottoops.t3-codemode"]
+        );
+        assert_eq!(
+            argv(&start_steps(Manager::Systemd, 501, Path::new("/u/inspan.service"))),
+            [
+                "systemctl --user daemon-reload",
+                "systemctl --user enable inspan.service",
+                "systemctl --user restart inspan.service"
+            ]
+        );
+        let plist = Path::new("/Users/a/Library/LaunchAgents/com.ottoops.inspan.plist");
+        assert_eq!(
+            argv(&start_steps(Manager::Launchd, 501, plist)),
+            [
+                "launchctl enable gui/501/com.ottoops.inspan",
+                "launchctl bootstrap gui/501 /Users/a/Library/LaunchAgents/com.ottoops.inspan.plist"
+            ]
+        );
+        let legacy = Path::new("/Users/a/Library/LaunchAgents/com.ottoops.t3-codemode.plist");
+        assert_eq!(
+            argv(&revive_legacy_steps(Manager::Launchd, 501, legacy)),
+            [
+                "launchctl enable gui/501/com.ottoops.t3-codemode",
+                "launchctl bootstrap gui/501 /Users/a/Library/LaunchAgents/com.ottoops.t3-codemode.plist"
+            ]
+        );
+        assert!(
+            argv(&drop_legacy_steps(Manager::Task))[0]
+                .ends_with("Unregister-ScheduledTask -TaskName 't3-codemode' -Confirm:$false")
+        );
     }
 
     #[test]
@@ -1062,12 +1984,15 @@ mod tests {
 
     #[test]
     fn printed_windows_steps_drop_the_verbatim_prefix() {
-        assert_eq!(plain(Path::new(r"\\?\C:\Users\a\t3cm.exe")), r"C:\Users\a\t3cm.exe");
-        assert_eq!(plain(Path::new(r"\\?\UNC\srv\share\t3cm.exe")), r"\\srv\share\t3cm.exe");
-        assert_eq!(plain(Path::new("/home/a/t3cm")), "/home/a/t3cm");
+        assert_eq!(plain(Path::new(r"\\?\C:\Users\a\inspan.exe")), r"C:\Users\a\inspan.exe");
+        assert_eq!(plain(Path::new(r"\\?\UNC\srv\share\inspan.exe")), r"\\srv\share\inspan.exe");
+        assert_eq!(plain(Path::new("/home/a/inspan")), "/home/a/inspan");
         let (_, back) =
-            manual_steps(Manager::Task, Path::new(r"\\?\C:\p\t3cm.exe"), Path::new(r"\\?\C:\p\t3cm.old")).unwrap();
-        assert!(back.contains(r"Move-Item -Force -LiteralPath 'C:\p\t3cm.old' -Destination 'C:\p\t3cm.exe'"), "{back}");
+            manual_steps(Manager::Task, Path::new(r"\\?\C:\p\inspan.exe"), Path::new(r"\\?\C:\p\inspan.old")).unwrap();
+        assert!(
+            back.contains(r"Move-Item -Force -LiteralPath 'C:\p\inspan.old' -Destination 'C:\p\inspan.exe'"),
+            "{back}"
+        );
     }
 
     fn argv(steps: &[Step]) -> Vec<String> {
@@ -1076,42 +2001,36 @@ mod tests {
 
     #[test]
     fn each_manager_restarts_its_own_service() {
-        assert_eq!(argv(&Manager::Systemd.restart_steps(501)), ["systemctl --user restart t3-codemode.service"]);
-        assert_eq!(
-            argv(&Manager::Launchd.restart_steps(501)),
-            ["launchctl kickstart -k gui/501/com.ottoops.t3-codemode"]
-        );
-        assert_eq!(
-            argv(&Manager::Task.restart_steps(0)),
-            ["schtasks /End /TN t3-codemode", "schtasks /Run /TN t3-codemode"]
-        );
-        assert_eq!(Manager::Task.restart_hint(0), "schtasks /End /TN t3-codemode; schtasks /Run /TN t3-codemode");
+        assert_eq!(argv(&Manager::Systemd.restart_steps(501)), ["systemctl --user restart inspan.service"]);
+        assert_eq!(argv(&Manager::Launchd.restart_steps(501)), ["launchctl kickstart -k gui/501/com.ottoops.inspan"]);
+        assert_eq!(argv(&Manager::Task.restart_steps(0)), ["schtasks /End /TN inspan", "schtasks /Run /TN inspan"]);
+        assert_eq!(Manager::Task.restart_hint(0), "schtasks /End /TN inspan; schtasks /Run /TN inspan");
         assert!(Manager::Systemd.drains() && !Manager::Launchd.drains() && !Manager::Task.drains());
     }
 
     #[test]
     fn each_manager_probes_its_own_service() {
-        assert_eq!(shown(&Manager::Systemd.probe(501)), "systemctl --user is-active --quiet t3-codemode.service");
-        assert_eq!(shown(&Manager::Launchd.probe(501)), "launchctl print gui/501/com.ottoops.t3-codemode");
+        assert_eq!(shown(&Manager::Systemd.probe(501)), "systemctl --user is-active --quiet inspan.service");
+        assert_eq!(shown(&Manager::Launchd.probe(501)), "launchctl print gui/501/com.ottoops.inspan");
         let (cmd, args) = Manager::Task.probe(0);
         assert_eq!(cmd, "powershell");
         assert_eq!(
             args.last().unwrap(),
-            "[Console]::OutputEncoding = [Text.Encoding]::UTF8; (Get-ScheduledTask -TaskName 't3-codemode').State"
+            "[Console]::OutputEncoding = [Text.Encoding]::UTF8; (Get-ScheduledTask -TaskName 'inspan').State"
         );
-        assert_eq!(Manager::Launchd.stop_hint(501), "launchctl kill TERM gui/501/com.ottoops.t3-codemode");
-        assert_eq!(Manager::Task.stop_hint(0), "schtasks /End /TN t3-codemode");
+        assert_eq!(Manager::Launchd.stop_hint(501), "launchctl kill TERM gui/501/com.ottoops.inspan");
+        assert_eq!(Manager::Task.stop_hint(0), "schtasks /End /TN inspan");
     }
 
-    const LAUNCHD_RUNNING: &str = "gui/501/com.ottoops.t3-codemode = {
+    const LAUNCHD_RUNNING: &str = "gui/501/com.ottoops.inspan = {
 \tactive count = 1
-\tpath = /Users/a/Library/LaunchAgents/com.ottoops.t3-codemode.plist
+\tpath = /Users/a/Library/LaunchAgents/com.ottoops.inspan.plist
 \ttype = LaunchAgent
 \tstate = running
 
-\tprogram = /Users/a/.local/bin/t3cm
+\tprogram = /Users/a/.local/bin/inspan
 \targuments = {
-\t\t/Users/a/.local/bin/t3cm
+\t\t/Users/a/.local/bin/inspan
 \t\tserve
 \t}
 
@@ -1126,11 +2045,11 @@ mod tests {
 
     #[test]
     fn the_service_managers_name_the_binary_they_start() {
-        assert_eq!(launchd_program(LAUNCHD_RUNNING), Some(PathBuf::from("/Users/a/.local/bin/t3cm")));
-        let no_program = LAUNCHD_RUNNING.replace("\tprogram = /Users/a/.local/bin/t3cm\n", "");
-        assert_eq!(launchd_program(&no_program), Some(PathBuf::from("/Users/a/.local/bin/t3cm")));
-        let show = "{ path=/home/a/.local/bin/t3cm ; argv[]=/home/a/.local/bin/t3cm serve ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }\n";
-        assert_eq!(systemd_exec_path(show), Some(PathBuf::from("/home/a/.local/bin/t3cm")));
+        assert_eq!(launchd_program(LAUNCHD_RUNNING), Some(PathBuf::from("/Users/a/.local/bin/inspan")));
+        let no_program = LAUNCHD_RUNNING.replace("\tprogram = /Users/a/.local/bin/inspan\n", "");
+        assert_eq!(launchd_program(&no_program), Some(PathBuf::from("/Users/a/.local/bin/inspan")));
+        let show = "{ path=/home/a/.local/bin/inspan ; argv[]=/home/a/.local/bin/inspan serve ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }\n";
+        assert_eq!(systemd_exec_path(show), Some(PathBuf::from("/home/a/.local/bin/inspan")));
         assert_eq!(systemd_exec_path(""), None);
     }
 
@@ -1138,7 +2057,7 @@ mod tests {
     fn launchctl_print_tells_whether_the_agent_runs_and_its_pid() {
         assert!(launchd_running(LAUNCHD_RUNNING));
         assert_eq!(launchd_pid(LAUNCHD_RUNNING), Some(4242));
-        let stopped = "gui/501/com.ottoops.t3-codemode = {
+        let stopped = "gui/501/com.ottoops.inspan = {
 \tstate = not running
 \tlast exit code = 1
 }
@@ -1171,7 +2090,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let held = lock_updates(dir.path()).unwrap();
         let err = lock_updates(dir.path()).unwrap_err().to_string();
-        assert!(err.contains("another t3cm update is running"), "{err}");
+        assert!(err.contains("another inspan update is running"), "{err}");
         drop(held);
         assert!(lock_updates(dir.path()).is_ok());
     }

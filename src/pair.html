@@ -95,7 +95,7 @@
 <body>
 <main>
   <h1>Pair this browser</h1>
-  <p id="status">Run <code>t3cm board pair</code> on the host and open the link or paste it below.</p>
+  <p id="status">Run <code>inspan board pair</code> on the host and open the link or paste it below.</p>
   <div id="err" class="err" role="alert" hidden></div>
   <form id="pair-form" novalidate>
     <label for="token">Pairing URL or token</label>
@@ -148,7 +148,7 @@
         if (data && typeof data.error === "string") msg = data.error;
       } catch (_) {}
       showError(msg);
-      statusEl.textContent = "Run t3cm board pair on the host to mint a fresh link.";
+      statusEl.textContent = "Run inspan board pair on the host to mint a fresh link.";
       form.hidden = false;
     } catch (_) {
       showError("Could not reach the board to complete pairing.");

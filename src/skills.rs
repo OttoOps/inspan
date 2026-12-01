@@ -392,13 +392,13 @@ pub fn status(paths: &Paths, bundle: &Bundle) -> Result<Status> {
     let fix = if current {
         None
     } else if foreign.is_some() {
-        Some("t3cm skills install --take-over".to_string())
+        Some("inspan skills install --take-over".to_string())
     } else if manifest.is_none() {
-        Some("t3cm skills install".to_string())
+        Some("inspan skills install".to_string())
     } else if out.iter().any(|s| matches!(s.state, SkillState::Stale | SkillState::Missing)) {
-        Some("t3cm skills update".to_string())
+        Some("inspan skills update".to_string())
     } else {
-        Some("t3cm skills update --force".to_string())
+        Some("inspan skills update --force".to_string())
     };
     Ok(Status {
         release: bundle.release.clone(),
@@ -532,12 +532,12 @@ pub fn sync(paths: &Paths, bundle: &Bundle, opts: Options) -> Result<Report> {
             if let Some(f) = &st.foreign {
                 if opts.mode == Mode::Update || !opts.take_over {
                     bail!(
-                        "{}. To let t3cm manage them, run `t3cm skills install --take-over`; it replaces those files with this release's",
+                        "{}. To let t3cm manage them, run `inspan skills install --take-over`; it replaces those files with this release's",
                         foreign_message(f, &paths.dir)
                     );
                 }
             } else if opts.mode == Mode::Update {
-                bail!("t3cm has not installed the skills in {}; run `t3cm skills install`", paths.dir.display());
+                bail!("t3cm has not installed the skills in {}; run `inspan skills install`", paths.dir.display());
             }
             for (rel, want) in &expected {
                 let path = on_disk(&paths.dir, rel);
@@ -704,7 +704,7 @@ pub fn describe_report(r: &Report) -> String {
     }
     if !r.also_locked.is_empty() {
         out.push_str(&format!(
-            "warning: npx skills also tracks {}; `npx skills update` would overwrite them. Run `t3cm skills install --take-over` to stop that\n",
+            "warning: npx skills also tracks {}; `npx skills update` would overwrite them. Run `inspan skills install --take-over` to stop that\n",
             r.also_locked.join(", ")
         ));
     }

@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use serde_json::{Value, json};
 
 use inspan::app::App;
@@ -26,7 +26,7 @@ use inspan::{
 
 #[derive(Parser)]
 #[command(
-    name = "t3cm",
+    name = "inspan",
     version,
     about = "Code Mode MCP server for T3 Code: two tools, search and execute",
     arg_required_else_help = true
@@ -200,7 +200,7 @@ enum Cmd {
         #[arg(long)]
         tools: Option<PathBuf>,
     },
-    /// Register or remove t3cm stdio in T3 Antigravity profiles' mcp_config.json
+    /// Register or remove inspan stdio in T3 Antigravity profiles' mcp_config.json
     #[command(hide = true)]
     AntigravityMcp {
         #[arg(long)]
@@ -240,7 +240,7 @@ enum SkillsCmd {
 
 #[derive(Subcommand)]
 enum SetupCmd {
-    /// Print platform, current slots, installed candidates, T3 providers, rule, steps and t3cm status as JSON
+    /// Print platform, current slots, installed candidates, T3 providers, rule, steps and inspan status as JSON
     Detect {
         /// The repository (default: the current directory's)
         #[arg(long)]
@@ -397,7 +397,7 @@ enum BoardCmd {
     },
     /// Revoke one remote board session by id, or all sessions with --all
     Revoke {
-        /// Session id from `t3cm board sessions` (e.g. s1)
+        /// Session id from `inspan board sessions` (e.g. s1)
         #[arg(required_unless_present = "all", conflicts_with = "all")]
         id: Option<String>,
         /// Revoke every remote board session
@@ -448,7 +448,7 @@ fn run_board(cmd: BoardCmd) -> Result<ExitCode> {
                     println!("Allowed users: {}", report.allow_users.join(", "));
                 }
                 if report.require_pairing {
-                    println!("Pairing required: yes (run `t3cm board pair` to pair each browser)");
+                    println!("Pairing required: yes (run `inspan board pair` to pair each browser)");
                 }
                 println!("Updated config: {}", report.config_path);
                 println!("Restart the service to apply: {}", platform::SERVICE.restart);
@@ -567,7 +567,7 @@ fn run_board(cmd: BoardCmd) -> Result<ExitCode> {
                 }
             } else if let Some(id) = id {
                 let Some(seq) = pairing::parse_session_id(&id) else {
-                    bail!("invalid session id {id:?}; run `t3cm board sessions` to list active sessions");
+                    bail!("invalid session id {id:?}; run `inspan board sessions` to list active sessions");
                 };
                 if !store.board_session_revoke(seq, &now_iso)? {
                     bail!("no active remote board session {id:?}");
@@ -829,7 +829,7 @@ fn spawn_release_checks(app: Arc<App>, state_dir: PathBuf) {
                     }
                     if v > Version::current() && announced.as_ref() != Some(&v) {
                         announced = Some(v.clone());
-                        tracing::info!(latest = %v, "a newer t3cm release is out; run `t3cm update`");
+                        tracing::info!(latest = %v, "a newer t3cm release is out; run `inspan update`");
                     }
                     app.wf.set_release(v);
                 }
@@ -1564,7 +1564,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                     let store = Store::open(&state_dir(&state))?;
                     let cached = store
                         .meta_get("t3_tools")?
-                        .context("no cached T3 tool list; run `t3cm serve` once or pass --from <tools.json>")?;
+                        .context("no cached T3 tool list; run `inspan serve` once or pass --from <tools.json>")?;
                     serde_json::from_str(&cached)?
                 }
             };
@@ -1702,7 +1702,12 @@ fn run_antigravity_mcp(remove: bool, bin: Option<PathBuf>) -> Result<ExitCode> {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let cli = match Cli::try_parse() {
+    let name = platform::invoked_name();
+    if name == platform::LEGACY_BIN {
+        eprintln!("{}", platform::deprecation_notice());
+    }
+    let parsed = Cli::command().name(name).bin_name(name).try_get_matches().and_then(|m| Cli::from_arg_matches(&m));
+    let cli = match parsed {
         Ok(cli) => cli,
         Err(e) => {
             use clap::error::ErrorKind;
@@ -1723,9 +1728,9 @@ async fn main() -> ExitCode {
         Ok(code) => code,
         Err(e) => {
             if LOGS_TO_FILE.load(std::sync::atomic::Ordering::Relaxed) {
-                tracing::error!("t3cm: {e:#}");
+                tracing::error!("{name}: {e:#}");
             }
-            eprintln!("t3cm: {e:#}");
+            eprintln!("{name}: {e:#}");
             ExitCode::FAILURE
         }
     }

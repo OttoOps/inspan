@@ -1,22 +1,22 @@
 <#
 .SYNOPSIS
-Installs t3cm on Windows: the binary, a per-user logon task that runs it, and the Claude Code and Antigravity MCP entries.
+Installs inspan on Windows: the binary, a t3cm.exe copy of it for one release, a per-user logon task that runs it, and the Claude Code and Antigravity MCP entries. It replaces the t3-codemode task an older release registered.
 
 .DESCRIPTION
 By default it downloads the latest release from OttoOps/t3-codemode, checks it against the
 release's SHA256SUMS and, with gh signed in, its build provenance. The task runs at logon as
 the current user, so no administrator rights are needed.
 
-Then it asks whether to use the T3 workflow, and on yes runs t3cm skills install, which writes
+Then it asks whether to use the T3 workflow, and on yes runs inspan skills install, which writes
 the release's workflow skills and applies their setup steps. Skills that npx skills or a copy
-by hand installed are replaced (t3cm skills install --take-over) unless you say no. A rerun
-brings skills t3cm installed to the new release without asking. -Workflow and -NoWorkflow
+by hand installed are replaced (inspan skills install --take-over) unless you say no. A rerun
+brings skills inspan installed to the new release without asking. -Workflow and -NoWorkflow
 answer for unattended runs; with no console to ask on, the answer is yes.
 
 .EXAMPLE
 powershell -ExecutionPolicy Bypass -File install.ps1
 powershell -ExecutionPolicy Bypass -File install.ps1 -Version v0.4.0
-powershell -ExecutionPolicy Bypass -File install.ps1 -Archive t3cm-0.4.0-x86_64-pc-windows-msvc.zip -Sums SHA256SUMS
+powershell -ExecutionPolicy Bypass -File install.ps1 -Archive inspan-0.4.0-x86_64-pc-windows-msvc.zip -Sums SHA256SUMS
 powershell -ExecutionPolicy Bypass -File install.ps1 -NoWorkflow
 powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall
 #>
@@ -50,11 +50,14 @@ if ($Workflow -and $NoWorkflow) {
 $Repo = 'OttoOps/t3-codemode'
 $Releases = if ($env:T3CM_RELEASES_URL) { $env:T3CM_RELEASES_URL } else { "https://github.com/$Repo/releases" }
 $Target = 'x86_64-pc-windows-msvc'
-$TaskName = 't3-codemode'
-$InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\t3-codemode'
-$Exe = Join-Path $InstallDir 't3cm.exe'
-$StoreDir = Join-Path $env:LOCALAPPDATA 't3-codemode'
-$Log = Join-Path $StoreDir 'logs\t3cm.log'
+$TaskName = 'inspan'
+$LegacyTaskName = 't3-codemode'
+$InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\inspan'
+$Exe = Join-Path $InstallDir 'inspan.exe'
+$ShimDir = Join-Path $env:LOCALAPPDATA 'Programs\t3-codemode'
+$Shim = Join-Path $ShimDir 't3cm.exe'
+$StoreDir = Join-Path $env:LOCALAPPDATA 'inspan'
+$Log = Join-Path $StoreDir 'logs\inspan.log'
 $McpName = 't3cm'
 $McpAdd = @('mcp', 'add', '--transport', 'http', '--scope', 'user', $McpName, 'http://127.0.0.1:47731/mcp',
     '--header', 'X-T3-Thread: ${T3CODE_THREAD_ID}', '--header', 'X-T3-Config-Dir: ${CLAUDE_CONFIG_DIR:-}')
@@ -131,13 +134,15 @@ function Test-Provenance([string]$File) {
     Write-Host "Provenance OK: $(Split-Path $File -Leaf) has a build attestation from $Repo"
 }
 
-function Stop-T3cm {
-    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
-        Disable-ScheduledTask -TaskName $TaskName | Out-Null
-        Stop-ScheduledTask -TaskName $TaskName
+function Stop-Inspan {
+    foreach ($name in @($TaskName, $LegacyTaskName)) {
+        if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
+            Disable-ScheduledTask -TaskName $name | Out-Null
+            Stop-ScheduledTask -TaskName $name
+        }
     }
     for ($i = 0; $i -lt 50; $i++) {
-        $running = @(Get-Process -Name t3cm -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe })
+        $running = @(Get-Process -Name inspan, t3cm -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe -or $_.Path -eq $Shim })
         if ($running.Count -eq 0) {
             return
         }
@@ -146,10 +151,35 @@ function Stop-T3cm {
         }
         Start-Sleep -Milliseconds 200
     }
-    Fail "t3cm is still running from $Exe"
+    Fail "inspan is still running from $Exe or $Shim"
 }
 
-function Register-T3cm {
+function Wait-Inspan {
+    $want = (& $Exe --version) -replace '^inspan ', ''
+    $port = '47731'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($clock.Elapsed.TotalSeconds -lt 45) {
+        try {
+            $health = Invoke-RestMethod -Uri "http://127.0.0.1:$port/healthz" -TimeoutSec 2 -UseBasicParsing
+            if ($health.version -eq $want) {
+                return
+            }
+        } catch {
+            $health = $null
+        }
+        Start-Sleep -Seconds 1
+    }
+    Fail "the $TaskName task did not answer as inspan $want on 127.0.0.1:$port within 45 seconds"
+}
+
+function Remove-LegacyTask {
+    if (Get-ScheduledTask -TaskName $LegacyTaskName -ErrorAction SilentlyContinue) {
+        Unregister-ScheduledTask -TaskName $LegacyTaskName -Confirm:$false
+        Write-Host "Removed the $LegacyTaskName task; the $TaskName task replaces it."
+    }
+}
+
+function Register-Inspan {
     $user = "$env:USERDOMAIN\$env:USERNAME"
     $action = New-ScheduledTaskAction -Execute $Exe -Argument "serve --log-file `"$Log`"" -WorkingDirectory $InstallDir
     $atLogon = New-ScheduledTaskTrigger -AtLogOn -User $user
@@ -159,7 +189,7 @@ function Register-T3cm {
         -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew `
         -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($atLogon, $every5Minutes) -Principal $principal -Settings $settings `
-        -Description 't3-codemode: Code Mode MCP server for T3 Code (t3cm serve)' -Force | Out-Null
+        -Description 'inspan: Code Mode MCP server for T3 Code (inspan serve)' -Force | Out-Null
 }
 
 function Write-Utf8NoBom([string]$Path, [string]$Content) {
@@ -305,7 +335,7 @@ function Register-AntigravityMcp {
         return
     }
     if (Test-T3cmAntigravityHelper) {
-        & $Exe antigravity-mcp --bin $Exe | Out-Host
+        & $Exe antigravity-mcp --bin $Shim | Out-Host
         return
     }
     $wrote = $false
@@ -375,7 +405,7 @@ function Register-AntigravityMcp {
                 $toolsCfg['search'] = $searchCfg
                 $toolsCfg['execute'] = $execCfg
                 $entry = New-JsonDict
-                $entry['command'] = $Exe
+                $entry['command'] = $Shim
                 $entry['args'] = [object[]]@('stdio')
                 $entry['tools'] = $toolsCfg
                 $servers[$McpName] = $entry
@@ -441,7 +471,7 @@ function Register-Mcp {
         Write-Host 'claude is not on PATH; register the MCP server yourself:'
         Write-Host "  claude $(($McpAdd | ForEach-Object { if ($_ -match ' ') { "'$_'" } else { $_ } }) -join ' ')"
     } elseif ((Invoke-Native claude @('mcp', 'get', $McpName)) -eq 0) {
-        Write-Host "Claude Code already has an MCP server named $McpName; left as is (t3cm skills update adds X-T3-Config-Dir to it)."
+        Write-Host "Claude Code already has an MCP server named $McpName; left as is (inspan skills update adds X-T3-Config-Dir to it)."
     } else {
         & claude @McpAdd
         if ($LASTEXITCODE -ne 0) {
@@ -492,19 +522,19 @@ function Install-Workflow {
         $cmd = @('update')
     } elseif ($state -and $state.foreign) {
         $cmd = @('install', '--take-over')
-        $question = "npx skills or a copy by hand installed the T3 workflow skills here. Replace them with this release's, and have t3cm keep them current?"
+        $question = "npx skills or a copy by hand installed the T3 workflow skills here. Replace them with this release's, and have inspan keep them current?"
     } else {
         $cmd = @('install')
         $question = 'Use the T3 workflow?'
     }
-    $leave = "Left the T3 workflow skills alone; to have t3cm manage them, run: & '$Exe' skills $($cmd -join ' ')"
+    $leave = "Left the T3 workflow skills alone; to have inspan manage them, run: & '$Exe' skills $($cmd -join ' ')"
     if ($NoWorkflow) {
         Write-Host $leave
         return $true
     }
     if (-not $Workflow) {
         if ($cmd[0] -eq 'update') {
-            Write-Host 't3cm installed the T3 workflow skills here, so this install brings them to its release (-NoWorkflow skips that).'
+            Write-Host 'inspan installed the T3 workflow skills here, so this install brings them to its release (-NoWorkflow skips that).'
         } elseif (-not (Confirm-Yes $question)) {
             Write-Host $leave
             return $true
@@ -514,8 +544,8 @@ function Install-Workflow {
     return $LASTEXITCODE -eq 0
 }
 
-function Install-T3cm {
-    $work = Join-Path ([IO.Path]::GetTempPath()) ("t3cm-install-" + [Guid]::NewGuid())
+function Install-Inspan {
+    $work = Join-Path ([IO.Path]::GetTempPath()) ("inspan-install-" + [Guid]::NewGuid())
     New-Item -ItemType Directory -Path $work | Out-Null
     try {
         if ($Mode -eq 'Archive') {
@@ -529,7 +559,7 @@ function Install-T3cm {
             if (-not $tag.StartsWith('v')) {
                 $tag = "v$tag"
             }
-            $name = "t3cm-$($tag.Substring(1))-$Target.zip"
+            $name = "inspan-$($tag.Substring(1))-$Target.zip"
             $zip = Join-Path $work $name
             $sumsFile = Join-Path $work 'SHA256SUMS'
             Get-File "$Releases/download/$tag/$name" $zip
@@ -542,40 +572,84 @@ function Install-T3cm {
             Test-Provenance $zip
         }
         $name = Split-Path $zip -Leaf
-        if ($name -notmatch '^t3cm-.+\.zip$') {
-            Fail "$name is not a t3cm Windows release archive (t3cm-<version>-$Target.zip)"
+        if ($name -notmatch '^inspan-.+\.zip$') {
+            Fail "$name is not an inspan Windows release archive (inspan-<version>-$Target.zip)"
         }
         Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $work 'x')
-        $new = Join-Path $work "x\$($name -replace '\.zip$', '')\t3cm.exe"
+        $new = Join-Path $work "x\$($name -replace '\.zip$', '')\inspan.exe"
         if (-not (Test-Path -LiteralPath $new)) {
-            Fail "$name has no t3cm.exe in its top-level folder"
+            Fail "$name has no inspan.exe in its top-level folder"
         }
         if ((Invoke-Native $new @('--version')) -ne 0) {
-            Fail "the t3cm.exe in $name does not run on this machine"
+            Fail "the inspan.exe in $name does not run on this machine"
         }
 
-        New-Item -ItemType Directory -Force -Path $InstallDir, (Split-Path $Log) | Out-Null
+        New-Item -ItemType Directory -Force -Path $InstallDir, $ShimDir, (Split-Path $Log) | Out-Null
         Copy-Item -LiteralPath $new -Destination "$Exe.new" -Force
-        $wasEnabled = $false
+        Copy-Item -LiteralPath $new -Destination "$Shim.new" -Force
+        $wasEnabled = @()
+        $migrating = (-not $FilesOnly) -and [bool](Get-ScheduledTask -TaskName $LegacyTaskName -ErrorAction SilentlyContinue)
+        $hadTask = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
+        $kept = @{}
+        $replaced = @()
         if (-not $FilesOnly) {
-            $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-            $wasEnabled = $existing -and $existing.State -ne 'Disabled'
+            foreach ($taskName in @($TaskName, $LegacyTaskName)) {
+                $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+                if ($existing -and $existing.State -ne 'Disabled') {
+                    $wasEnabled += $taskName
+                }
+            }
         }
         try {
             if (-not $FilesOnly) {
-                Stop-T3cm
+                Stop-Inspan
+            }
+            if ($migrating) {
+                foreach ($path in @($Exe, $Shim)) {
+                    if (Test-Path -LiteralPath $path -PathType Leaf) {
+                        $copy = Join-Path $work ("keep-" + (Split-Path $path -Leaf))
+                        Copy-Item -LiteralPath $path -Destination $copy -Force
+                        $kept[$path] = $copy
+                    }
+                }
             }
             Move-Item -LiteralPath "$Exe.new" -Destination $Exe -Force
+            $replaced += $Exe
+            Move-Item -LiteralPath "$Shim.new" -Destination $Shim -Force
+            $replaced += $Shim
             if ($FilesOnly) {
-                Write-Host "Installed $Exe; no logon task registered (-FilesOnly)."
+                Write-Host "Installed $Exe and $Shim; no logon task registered (-FilesOnly)."
+                if (Get-ScheduledTask -TaskName $LegacyTaskName -ErrorAction SilentlyContinue) {
+                    Write-Host "The old $LegacyTaskName task is still registered; remove it with: Unregister-ScheduledTask -TaskName $LegacyTaskName -Confirm:`$false"
+                }
             } else {
-                Register-T3cm
+                Register-Inspan
                 Start-ScheduledTask -TaskName $TaskName
+                if ($migrating) {
+                    Wait-Inspan
+                }
+                Remove-LegacyTask
             }
         } catch {
-            if ($wasEnabled) {
-                Enable-ScheduledTask -TaskName $TaskName | Out-Null
-                Start-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+            if ($migrating) {
+                Stop-Inspan
+                if (-not $hadTask -and (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) {
+                    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+                }
+                foreach ($path in $replaced) {
+                    if ($kept.ContainsKey($path)) {
+                        Copy-Item -LiteralPath $kept[$path] -Destination $path -Force
+                    } else {
+                        Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+                    }
+                }
+                Write-Warning "Put the old $LegacyTaskName task and t3cm.exe back."
+            }
+            foreach ($taskName in $wasEnabled) {
+                if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+                    Enable-ScheduledTask -TaskName $taskName | Out-Null
+                    Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+                }
             }
             throw
         }
@@ -584,27 +658,32 @@ function Install-T3cm {
     }
     $skillsOk = Install-Workflow
     Register-Mcp
-    $installed = (& $Exe --version) -replace '^t3cm ', ''
-    Write-Host "t3-codemode $installed installed. Check it with: & '$Exe' status   Logs: $Log"
+    $installed = (& $Exe --version) -replace '^inspan ', ''
+    Write-Host "inspan $installed installed. Check it with: & '$Exe' status   Logs: $Log"
+    Write-Host "For one release, $Shim runs inspan with a notice; switch your scripts to inspan."
     if (-not $skillsOk) {
-        Fail "t3cm is installed, but its workflow skills are not; fix what t3cm skills install printed, then run: & '$Exe' skills install"
+        Fail "inspan is installed, but its workflow skills are not; fix what inspan skills install printed, then run: & '$Exe' skills install"
     }
 }
 
-function Uninstall-T3cm {
+function Uninstall-Inspan {
     if (-not $FilesOnly) {
-        Stop-T3cm
-        if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
-            Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+        Stop-Inspan
+        foreach ($name in @($TaskName, $LegacyTaskName)) {
+            if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
+                Unregister-ScheduledTask -TaskName $name -Confirm:$false
+            }
         }
     }
     $agyOk = Unregister-AntigravityMcp
     if ($agyOk) {
-        if (Test-Path -LiteralPath $InstallDir) {
-            try {
-                Remove-Item -LiteralPath $InstallDir -Recurse -Force
-            } catch {
-                Fail "could not remove ${InstallDir}: $($_.Exception.Message). Stop t3cm.exe and run -Uninstall again."
+        foreach ($dir in @($InstallDir, $ShimDir)) {
+            if (Test-Path -LiteralPath $dir) {
+                try {
+                    Remove-Item -LiteralPath $dir -Recurse -Force
+                } catch {
+                    Fail "could not remove ${dir}: $($_.Exception.Message). Stop inspan.exe and t3cm.exe and run -Uninstall again."
+                }
             }
         }
     } else {
@@ -621,11 +700,11 @@ function Uninstall-T3cm {
     if (-not $agyOk) {
         Fail 'Antigravity MCP cleanup did not complete; fix permissions and run -Uninstall again.'
     }
-    Write-Host "t3-codemode removed. Its store stays in $(Join-Path $env:LOCALAPPDATA 'inspan') and its logs in $StoreDir; delete them to drop memory and links."
+    Write-Host "inspan removed. Its store and logs stay in $StoreDir, and an older release's in $(Join-Path $env:LOCALAPPDATA 't3-codemode'); delete them to drop memory and links."
 }
 
 if ($Uninstall) {
-    Uninstall-T3cm
+    Uninstall-Inspan
 } else {
-    Install-T3cm
+    Install-Inspan
 }

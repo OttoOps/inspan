@@ -1,10 +1,10 @@
 [Unit]
-Description=t3-codemode: Code Mode MCP server for T3 Code (search + execute, memory, link watcher)
+Description=inspan: Code Mode MCP server for T3 Code (search + execute, memory, link watcher)
 After=network.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/t3cm serve
+ExecStart=%h/.local/bin/inspan serve
 Restart=on-failure
 RestartSec=5
 LimitNOFILE=1048576

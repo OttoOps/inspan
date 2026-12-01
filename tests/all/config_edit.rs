@@ -46,7 +46,7 @@ impl Cfg {
     }
 
     pub(crate) fn command(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_t3cm"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_inspan"));
         cmd.arg("config")
             .args(args)
             .env("T3CODE_HOME", self.dir.path())
