@@ -14019,7 +14019,7 @@ return {{ viewBefore, goLabel, l1, trace, l2, back, kept, closed, byRow, crumbCl
     ] {
         assert!(chain.contains(want), "chain misses {want:?}: {r}");
     }
-    assert_eq!(r["trace"], false, "no Trace on Graph button until the graph can take it: {r}");
+    assert_eq!(r["trace"], true, "the blocker chain offers Trace on Graph: {r}");
     assert_eq!(l1["tixN"], "3", "{r}");
     assert_eq!(l1["tix"].as_array().unwrap().len(), 3, "{r}");
     assert!(
@@ -14224,4 +14224,259 @@ return {{ older, off, tracked, empty }};
             "sum": "No active initiatives", "tab": ""}),
         "an empty board collapses Initiatives to one line: {r}"
     );
+}
+
+const GZ: &str = r##"
+const gzSum = () => el("gz-sum").children.map((b) => [b.dataset.gnodeGroup, b.children.map((c) => c.textContent)]);
+const gzCols = () => el("gz-cols").children.map((c) => [c.querySelector("h4").textContent, c.querySelectorAll(".xnode").map((b) => b.dataset.id.split("/")[1])]);
+const xnode = (id) => el("gz-cols").querySelectorAll(".xnode").find((b) => b.dataset.id === id);
+const cls = (id) => xnode(id).className.split(" ").filter((c) => c !== "xnode").join(" ");
+const gzMode = () => el("view-queue").getAttribute("data-gz");
+const tb = { issueId: "acme/w#103", cardId: "b1", initiativeId: "run:run-1", directCount: 2, directIssues: ["acme/l#58", "acme/w#105"],
+  transitiveCount: 3, transitiveIssues: ["acme/l#58", "acme/w#105", "acme/w#108"], crossScopeIssues: [{ issueId: "acme/l#58", repo: "acme/l", initiativeId: "run:run-2" }] };
+"##;
+
+#[tokio::test]
+async fn queue_and_graph_groups_initiatives_and_expands_one_on_its_critical_path() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{INITS}
+{GZ}
+view = flowView({{ initiatives, syncedAt: ago(1), stale: false, topBottleneck: tb }});
+emitState({{ ...full, flow: true }});
+await settle();
+selectView("queue");
+await settle();
+const auto = {{ mode: gzMode(), seg: !el("gz-seg").hidden, svg: !el("gscroll").hidden, cp: el("gz-cp").textContent }};
+el("gz-seg").querySelector('[data-gz="grouped"]').dispatch("click");
+const grouped = {{ mode: gzMode(), sum: gzSum(), banner: el("gz-bn").textContent, meta: el("gz-meta").textContent, svg: !el("gscroll").hidden,
+  saved: localStorage.getItem("t3board.graphZoom"), exp: !el("gz-exp").hidden, expand: el("gz-seg").querySelector('[data-gz="expanded"]').textContent }};
+el("gz-sum").children[0].dispatch("click");
+const expanded = {{ mode: gzMode(), head: el("gz-exp-h").textContent, note: el("gz-exp-note").textContent, cols: gzCols(),
+  hot: cls("acme/w#103"), cross: cls("acme/l#58"), down: cls("acme/w#108"), dim: cls("acme/w#101"),
+  meta: ["acme/w#100", "acme/w#103", "acme/w#105", "acme/w#108"].map((id) => xnode(id).querySelector(".xm").textContent),
+  strip: el("gz-sum").classList.contains("compact"), pressed: el("gz-sum").children[0].getAttribute("aria-expanded") }};
+setFilter({{ q: "w#105" }});
+await settle();
+const filtered = {{ n105: cls("acme/w#105"), n101: cls("acme/w#101"), sums: el("gz-sum").children.map((b) => b.classList.contains("out")),
+  said: el("gz-sum").children.map((b) => /outside the filter$/.test(b.getAttribute("aria-label"))) }};
+setFilter({{}});
+await settle();
+const n105 = xnode("acme/w#105");
+n105.focus();
+n105.dispatch("click");
+const inspected = {{ open: el("drawer").classList.contains("open"), view: el("app").dataset.view, crumb: el("drawer").querySelector('[data-part="crumb"]').children.map((li) => li.textContent) }};
+closeDrawer(true);
+const back = {{ focus: document.activeElement.dataset.id || null, mode: gzMode() }};
+el("gz-collapse").dispatch("click");
+const collapsed = {{ mode: gzMode(), focus: document.activeElement.dataset.gnodeGroup || null }};
+selectView("dispatch");
+el("init-rows").children[0].querySelector(".iinsp").dispatch("click");
+const trace = el("drawer").querySelector('[data-part="chain-l"]').querySelectorAll("button").find((b) => b.textContent === "Trace on Graph");
+trace.dispatch("click");
+const traced = {{ view: el("app").dataset.view, drawer: el("drawer").classList.contains("open"), mode: gzMode(), focus: document.activeElement.dataset.id || null }};
+el("gz-collapse").dispatch("click");
+el("gz-cp").dispatch("click");
+const critical = {{ mode: gzMode(), focus: document.activeElement.dataset.id || null, pressed: el("gz-cp").getAttribute("aria-pressed") }};
+el("gz-seg").querySelector('[data-gz="all"]').dispatch("click");
+const all = {{ mode: gzMode(), svg: !el("gscroll").hidden, gz: !el("gz").hidden, saved: localStorage.getItem("t3board.graphZoom") }};
+return {{ auto, grouped, expanded, filtered, inspected, back, collapsed, traced, critical, all }};
+}}"##
+        ),
+    );
+    assert_eq!(
+        r["auto"],
+        json!({"mode": null, "seg": true, "svg": true, "cp": "Critical path: w#103 (3 held)"}),
+        "a small graph arrives with every issue drawn, and the zoom levels stay on offer: {r}"
+    );
+    let g = &r["grouped"];
+    assert_eq!(
+        (&g["mode"], &g["svg"], &g["exp"], &g["saved"]),
+        (&json!("grouped"), &json!(false), &json!(false), &json!("grouped")),
+        "{r}"
+    );
+    assert_eq!(g["meta"], "10 issues · 0 edges · 3 active initiatives", "{r}");
+    assert_eq!(g["expand"], "Expand Sync engine v2", "{r}");
+    assert_eq!(
+        g["banner"],
+        "Critical holding edge: w#103 (Sync engine v2) blocks 2 direct (l#58, w#105) and 3 transitive (+w#108), crossing into Billing via l#58.Go to card",
+        "{r}"
+    );
+    assert_eq!(
+        g["sum"],
+        json!([
+            [
+                "run:run-1",
+                [
+                    "Sync engine v2Blocked on you",
+                    "run-1 · epic w#100 · 5 graph nodes",
+                    "2/6 done · 3 slots (2+w) · 1 run · 2 wait",
+                    "→ Holds 1 cross-group edge to Billing (w#103 → l#58)"
+                ]
+            ],
+            [
+                "epic:acme/g#20",
+                [
+                    "Offline modeStalled 6h",
+                    "epic g#20 · no run · 2 graph nodes",
+                    "0/4 done · 2 slots · 0 run · 2 wait",
+                    "Silent 6h (g#21/#22) · no card"
+                ]
+            ],
+            [
+                "run:run-2",
+                [
+                    "BillingAdvancing",
+                    "run-2 · lane Billing · 2 graph nodes",
+                    "1/3 done · 1 slot · 1 run · 1 wait",
+                    "← Waiting on Sync engine v2 (w#103 blocks l#58)"
+                ]
+            ],
+            [
+                "ad_hoc",
+                [
+                    "StandaloneNeeds you",
+                    "non-initiative · 1 ticket · 1 graph node",
+                    "1 open · 1 slot · 0 run · 0 wait",
+                    "acme/x#9 merge gate"
+                ]
+            ],
+        ]),
+        "every graph node sits under one initiative summary, with its cross-group holds named: {r}"
+    );
+    let x = &r["expanded"];
+    assert_eq!((&x["mode"], &x["strip"], &x["pressed"]), (&json!("expanded"), &json!(true), &json!("true")), "{r}");
+    assert_eq!(x["head"], "Sync engine v2 expanded (run-1 · epic w#100 · 5 issues)", "{r}");
+    assert_eq!(
+        x["note"], "Critical path: w#103 holds 2 direct + 1 transitive (3 total, incl. l#58 in another group)",
+        "{r}"
+    );
+    assert_eq!(
+        x["cols"],
+        json!([
+            ["Root & epic watcher", ["w#100"]],
+            ["Top bottleneck & active", ["w#103", "w#101"]],
+            ["Direct unlocks (2)", ["l#58", "w#105"]],
+            ["Transitive (+1) & nested queue", ["w#108"]],
+        ]),
+        "{r}"
+    );
+    assert_eq!(
+        (&x["hot"], &x["cross"], &x["down"], &x["dim"]),
+        (&json!("hot"), &json!("down cross"), &json!("down"), &json!("dim")),
+        "the bottleneck is hot, its holds highlighted (cross-repo in red) and the rest dimmed: {r}"
+    );
+    assert_eq!(
+        x["meta"],
+        json!([
+            "Epic watcher · Blocked on you",
+            "Blocked · Holds 2 direct / 3 total",
+            "Blocked by w#103",
+            "Blocked by w#105 (via #103)"
+        ]),
+        "{r}"
+    );
+    assert_eq!(
+        r["filtered"],
+        json!({"n105": "down", "n101": "dim out", "sums": [false, true, true, true], "said": [false, true, true, true]}),
+        "the filter mutes the nodes and groups it leaves out: {r}"
+    );
+    assert_eq!(r["inspected"]["open"], true, "a node opens the Level 2 inspector: {r}");
+    assert_eq!(r["inspected"]["view"], "queue", "{r}");
+    assert_eq!(r["back"], json!({"focus": "acme/w#105", "mode": "expanded"}), "closing returns focus to the node: {r}");
+    assert_eq!(r["collapsed"], json!({"mode": "grouped", "focus": "run:run-1"}), "{r}");
+    assert_eq!(
+        r["traced"],
+        json!({"view": "queue", "drawer": false, "mode": "expanded", "focus": "acme/w#103"}),
+        "Trace on Graph opens the blocker's initiative on Queue & Graph with the blocker focused: {r}"
+    );
+    assert_eq!(r["critical"], json!({"mode": "expanded", "focus": "acme/w#103", "pressed": "true"}), "{r}");
+    assert_eq!(r["all"], json!({"mode": null, "svg": true, "gz": false, "saved": "all"}), "{r}");
+}
+
+#[tokio::test]
+async fn queue_and_graph_degrades_when_flow_is_off_stale_or_tracked_elsewhere() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{INITS}
+{GZ}
+const offer = {{ ...gate, id: "f1", kind: "flow", ticket: null, label: "l#45", flow: {{ repo: "acme/l", number: 45, label: "l#45", title: "Rounding" }} }};
+const qi = (repo, number, extra) => ({{ repo, number, label: repo.split("/")[1] + "#" + number, title: "Issue " + number, priority: null, milestone: null, unblockedBy: [], ...extra }});
+view = flowView({{ initiatives, syncedAt: ago(1), stale: false, topBottleneck: tb,
+  queue: [qi("acme/l", 45), qi("acme/w", 150), qi("acme/w", 152)],
+  blocked: [qi("acme/l", 58, {{ blockers: [qi("acme/w", 103)] }}), qi("acme/l", 53, {{ blockers: [qi("acme/l", 51)] }})] }});
+emitState({{ ...full, cards: [blocker, gate, offer], flow: true }});
+await settle();
+selectView("queue");
+await settle();
+const rowOf = (li) => [li.querySelector(".tl").textContent, li.querySelector('[data-part="slot"]') ? li.querySelector('[data-part="slot"]').textContent : null,
+  !!li.querySelector(".spill"), li.classList.contains("hot")];
+const queue = {{ ready: el("flow-r-why").textContent, rows: el("flow-q").children.map(rowOf), blocked: el("n-flow-b").textContent, held: el("flow-b").children.map(rowOf),
+  off: !el("p-flow-off").hidden }};
+emitState({{ ...full, cards: [blocker, gate], flow: true }});
+await settle();
+const dismissed = [el("flow-r-why").textContent, el("flow-q").children[0].querySelector('[data-part="slot"]').textContent];
+view = flowView({{ initiatives, syncedAt: ago(18), stale: true, topBottleneck: tb }});
+await loadFlow();
+await settle();
+const stale = el("graph-fresh").hidden ? null : el("graph-fresh").textContent;
+el("gz-seg").querySelector('[data-gz="grouped"]').dispatch("click");
+const jira = [
+  T("PROJ-11", {{ issue: "PROJ-11", parentIssue: "PROJ-10", tracker: "jira", workers: [W("PROJ-11 PR 1/1", "running")], lastProgressAt: ago(4) }}),
+];
+emitState({{ ...full, tree: [...tree, ...jira], openTickets: 8, flow: true }});
+await settle();
+const tracked = gzSum().find(([, t]) => t.some((x) => /Jira/.test(x))) || gzSum();
+emitState({{ ...full, flow: false }});
+await settle();
+const off = {{ shown: !el("p-flow-off").hidden, flow: el("p-flow").hidden }};
+return {{ queue, dismissed, stale, tracked, off }};
+}}"##
+        ),
+    );
+    let q = &r["queue"];
+    assert_eq!(q["ready"], "3 · 1 offered, 2 wait for slot", "{r}");
+    assert_eq!(
+        q["rows"],
+        json!([
+            ["l#45", "Offered free slot (f1)", false, false],
+            ["w#150", "Waits for slot", false, false],
+            ["w#152", "Waits for slot", false, false]
+        ]),
+        "no ready pill on ready rows; the offered issue names its card and the rest wait for a slot: {r}"
+    );
+    assert_eq!(q["blocked"], "2", "{r}");
+    assert_eq!(
+        q["held"],
+        json!([["l#58", null, false, true], ["l#53", null, false, false]]),
+        "the top bottleneck's holds stand out: {r}"
+    );
+    assert_eq!(q["off"], false, "{r}");
+    assert_eq!(
+        r["dismissed"],
+        json!(["3 · 2 wait for slot", "Slot free"]),
+        "a dismissed launch card drops its offer from the queue: {r}"
+    );
+    assert_eq!(
+        r["stale"], "GitHub sync 18m ago",
+        "a stale flow cache shows a neutral freshness note on the graph: {r}"
+    );
+    assert_eq!(
+        r["tracked"][1][3], "Jira · local state only (no GitHub dependency edges)",
+        "a Jira group is marked local state only: {r}"
+    );
+    assert_eq!(r["off"]["shown"], true, "{r}");
+    assert_eq!(r["off"]["flow"], true, "{r}");
 }

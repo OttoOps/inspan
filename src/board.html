@@ -1496,6 +1496,101 @@ kbd { font-family: var(--mono); font-size: 12px; }
 .gkey .k-conflict { stroke: var(--s2); stroke-dasharray: 2 3; }
 .gkey .k-codedep { stroke: var(--s1); stroke-dasharray: 5 3; }
 .gscroll { overflow: auto; }
+#p-graph .ph .seg { margin-left: auto; }
+#p-graph .ph .seg .btn .n { margin-left: 4px; color: var(--fg-2); font-weight: 500; }
+#p-graph .ph .seg .gzx { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; line-height: 24px; }
+#p-graph .ph .gzsum { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gzcp { height: 26px; font-size: 12px; border-color: var(--red-bd); color: var(--red-text); background: var(--surface); }
+.gzcp[aria-pressed="true"] { background: var(--red-bg); }
+#p-graph[data-gz] #graph-key, #p-graph[data-gz] #n-graph, #p-graph[data-gz] #graph-triage-box, #p-graph[data-gz] #graph-sync-res { display: none; }
+.gz { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; min-height: 0; flex: 1 1 auto; }
+.gz[hidden], .gzexp[hidden], .gzbn[hidden] { display: none; }
+.gzbn {
+  flex: none; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 3px 10px;
+  border: 1px solid var(--red-bd); border-radius: 4px; background: var(--red-bg); color: var(--fg); font-size: 12.5px; line-height: 18px;
+}
+.gzbt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gzbt b { color: var(--red-text); }
+.gzbn .btn { flex: none; height: 24px; font-size: 12px; }
+.gzsum { flex: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, max(236px, calc((100% - 24px) / 4))), 1fr)); gap: 8px; min-width: 0; }
+.gzn {
+  display: flex; flex-direction: column; align-items: stretch; gap: 1px; min-width: 0; padding: 6px 10px; text-align: left;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 4px; color: var(--fg); cursor: pointer; font: inherit;
+}
+.gzn:hover { background: var(--surface-hover); }
+.gzn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.gzn.adhoc { background: var(--surface-receded); }
+.gzn.on { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: -2px; }
+.gzn > span { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gz1 { display: flex !important; align-items: center; gap: 8px; font-size: 13px; line-height: 18px; }
+.gz1 .iname { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gz1 .mark { flex: none; font-size: 12px; }
+.gz2 { color: var(--fg-2); font-size: 11.5px; line-height: 16px; }
+.gz3 { color: var(--fg-2); font-size: 12px; line-height: 17px; }
+.gzn > .gz3, .gzn > .gz4 { white-space: normal; display: -webkit-box !important; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.gz3 b { color: var(--fg); font-weight: 700; }
+.gz4 { color: var(--fg-2); font-size: 11.5px; line-height: 16px; }
+.gz4.a-blk { color: var(--red-text); font-weight: 600; }
+.gz4.a-in { color: var(--red-text); }
+.gz4.a-stall { color: var(--pause); font-weight: 600; }
+.gzsum.compact { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.gzsum.compact .gzn { padding: 4px 8px; }
+.gzsum.compact .gz1 { font-size: 12px; line-height: 16px; }
+.gzsum.compact .gz3 .mark { font-size: 11px; display: inline-flex; }
+.gzsum.compact .gz3 { font-size: 11px; line-height: 15px; -webkit-line-clamp: 1; }
+.gzexp { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--blue-bd); border-radius: 4px; background: var(--surface); }
+.gzeh { flex: none; display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; padding: 3px 10px; border-bottom: 1px solid var(--border); }
+.gzeh h3 { margin: 0; font-size: 13px; line-height: 18px; font-weight: 700; white-space: nowrap; }
+.gzeh .meta { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.gzeh .btn { flex: none; height: 24px; font-size: 12px; margin-left: auto; }
+.gzcols { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 4px 10px 6px; }
+.gzcol { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.gzcol h4 { margin: 0 0 3px; font-size: 11px; line-height: 15px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-2); }
+.gzl { display: flex; flex-direction: column; gap: 5px; min-height: 0; overflow-y: auto; }
+.gze { margin: 0; color: var(--fg-2); font-size: 12px; }
+.xnode {
+  display: flex; flex-direction: column; align-items: stretch; flex: none; min-width: 0; padding: 3px 8px; text-align: left; cursor: pointer; font: inherit;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 4px; color: var(--fg);
+}
+.xnode > span { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xnode:hover { background: var(--surface-hover); }
+.xnode:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.xk { font: 700 11px/14px var(--mono); }
+.xtag { font-family: var(--sans); text-transform: uppercase; letter-spacing: 0.03em; font-size: 10.5px; }
+.xt { font-size: 12.5px; line-height: 16px; }
+.xm { font-size: 11px; line-height: 14px; color: var(--fg-2); }
+.xnode.hot { border: 2px solid var(--fail); background: var(--red-bg); padding: 2px 7px; }
+.xnode.hot .xm, .xnode.hot .xtag { color: var(--red-text); font-weight: 600; }
+.xnode.down { border-color: var(--blue); background: var(--blue-bg); }
+.xnode.down.cross { border: 2px solid var(--fail); background: var(--red-bg); padding: 2px 7px; }
+.xnode.down.cross .xtag, .xnode.down.cross .xm { color: var(--red-text); }
+.xnode.dim { background: var(--bg); border-color: var(--border); }
+.xnode.dim .xk, .xnode.dim .xt, .xnode.dim .xm { color: var(--fg-2); }
+.xnode[data-inspected] { border-color: var(--fg); }
+.xnode.out, .gzn.out { border-style: dashed; background: var(--surface-2); }
+.xnode.out > span, .gzn.out > span, .xnode.out .xtag { color: var(--fg-2); font-weight: 400; }
+.qoff .empty { position: static; }
+.qwhy { color: var(--fg-2); font-weight: 500; margin-left: 4px; }
+.qwhy:empty { display: none; }
+.qwhy::before { content: "("; }
+.qwhy::after { content: ")"; }
+.fslot { flex: none; margin-left: auto; color: var(--fg-2); font-size: 12px; white-space: nowrap; }
+.frow .f1 .spill + .fslot { margin-left: 0; }
+.fslot.offer { color: var(--ochre-text); font-weight: 700; }
+.queue-row.hot { border-left: 3px solid var(--fail); padding-left: 13px; }
+.queue-row.hot .f2 { color: var(--red-text); }
+.queue-row.hot .f2 a { color: var(--red-text); font-weight: 600; }
+@media (min-width: 721px) {
+  #view-queue[data-gz] > #p-graph { height: calc(var(--qa, 760px) * 0.52); min-height: 0; }
+  #view-queue[data-gz="expanded"] > #p-graph { height: calc(var(--qa, 760px) * 0.67); }
+  #view-queue[data-gz] > #p-graph > .body { min-height: 0; overflow-y: auto; }
+  #view-queue[data-gz] > #p-flow { height: calc(var(--qa, 760px) * 0.48); min-height: 0; }
+  #view-queue[data-gz="expanded"] > #p-flow { height: calc(var(--qa, 760px) * 0.31); }
+  #view-queue[data-gz] > #p-flow > .body { min-height: 0; overflow-y: auto; }
+  #view-queue[data-gz] #flow-body { flex: 1 1 auto; min-height: 0; grid-auto-rows: minmax(160px, 1fr); align-items: stretch; padding: 8px 12px; }
+  #view-queue[data-gz] #flow-body .qcol { min-height: 0; overflow: hidden; }
+  #view-queue[data-gz] #flow-body .qlist { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+}
 #tp-graph > .empty { position: static; }
 .gscroll > svg { display: block; }
 .glane { fill: var(--surface-2); stroke: var(--border); stroke-width: 1; }
@@ -1883,6 +1978,11 @@ kbd { font-family: var(--mono); font-size: 12px; }
 }
 .pbar { display: none; }
 @media (max-width: 720px) {
+  .gzsum.compact { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gzcols { grid-template-columns: minmax(0, 1fr); }
+  .gzbt { white-space: normal; }
+  #p-graph .ph .seg { margin-left: 0; max-width: 100%; min-width: 0; }
+  #p-graph .ph .seg .btn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .app, :root[data-layout="workspace"] .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 44px auto minmax(0, 1fr); }
   .views, :root[data-layout="workspace"] .wnav { display: none; }
   .top, :root[data-layout="workspace"] .top { grid-column: 1; grid-row: 1; height: 48px; flex-wrap: nowrap; padding: 0 12px; }
@@ -2240,15 +2340,54 @@ kbd { font-family: var(--mono); font-size: 12px; }
     </section>
   </div>
   <div class="view" id="view-queue" role="tabpanel" aria-labelledby="vt-queue" tabindex="-1" hidden>
-    <section class="pane" id="p-runs" aria-labelledby="h-runs" hidden>
+    <section class="pane" id="p-graph" aria-labelledby="h-graph">
       <div class="ph">
-        <h2 id="h-runs">Flow runs<span class="n num" id="n-runs"></span></h2>
-        <span class="meta" id="runs-meta"></span>
+        <h2 id="h-graph">Dependency graph<span class="n num" id="n-graph"></span></h2>
+        <span class="meta gzsum" id="gz-meta" hidden></span>
+        <span class="ifresh" id="graph-fresh" hidden></span>
+        <div class="seg" role="group" aria-label="Graph zoom level" id="gz-seg" hidden></div>
+        <button class="btn gzcp" type="button" id="gz-cp" hidden></button>
       </div>
       <div class="body">
-        <ul class="qlist" id="runs-l" aria-label="Flow runs"></ul>
-        <div class="err-strip" id="runs-err" hidden><span id="runs-err-text"></span><button class="btn quiet" type="button" id="runs-err-close">Close</button></div>
+        <div class="gz" id="gz" hidden>
+          <p class="gzbn" id="gz-bn" hidden></p>
+          <div class="gzsum" id="gz-sum" role="group" aria-label="Initiatives in the graph"></div>
+          <section class="gzexp" id="gz-exp" aria-labelledby="gz-exp-h" hidden>
+            <div class="gzeh">
+              <h3 id="gz-exp-h"></h3>
+              <span class="meta" id="gz-exp-note"></span>
+              <button class="btn quiet" type="button" id="gz-collapse">Collapse group</button>
+            </div>
+            <div class="gzcols" id="gz-cols"></div>
+          </section>
+        </div>
+        <div class="tp" id="tp-graph">
+          <div class="gsub" id="graph-key">
+            <span class="gkey"><svg viewBox="0 0 22 8" aria-hidden="true"><path class="k-up" d="M1 4h20" stroke-width="2.5"/></svg>blocks it</span>
+            <span class="gkey"><svg viewBox="0 0 22 8" aria-hidden="true"><path class="k-down" d="M1 4h20" stroke-width="2.5"/></svg>it unlocks</span>
+            <span class="gkey"><svg viewBox="0 0 22 8" aria-hidden="true"><path class="k-par" d="M1 4h20" stroke-width="1.5"/></svg>parent</span>
+            <span class="gkey"><svg viewBox="0 0 22 8" aria-hidden="true"><path class="k-body" d="M1 4h20" stroke-width="1.5"/></svg>from body</span>
+            <span class="gkey"><svg viewBox="0 0 22 8" aria-hidden="true"><path class="k-stack" d="M1 4h20" stroke-width="2"/></svg>PR stack</span>
+            <button class="gkey gtoggle" type="button" id="graph-show-conflict" aria-pressed="false" title="Show every file conflict, not only the traced issue's"><svg viewBox="0 0 22 8" aria-hidden="true"><path class="k-conflict" d="M1 4h20" stroke-width="1.75"/></svg>file conflict</button>
+            <button class="gkey gtoggle" type="button" id="graph-show-codedep" aria-pressed="false" title="Show every code dep, not only the traced issue's"><svg viewBox="0 0 22 8" aria-hidden="true"><path class="k-codedep" d="M1 4h20" stroke-width="1.75"/></svg>code dep</button>
+            <span class="gacts">
+              <button class="btn quiet gclear" type="button" id="graph-clear" hidden>Clear trace</button>
+              <button class="btn gsync" type="button" id="graph-sync" hidden></button>
+              <button class="btn gtriage" type="button" id="graph-triage" hidden>Triage DAG</button>
+            </span>
+            <span class="gnote" id="graph-note"></span>
+          </div>
+          <div class="gwarn" id="graph-warn" role="status" hidden></div>
+          <div class="gsync-res" id="graph-sync-res" role="status" hidden></div>
+          <section class="gtriage-box" id="graph-triage-box" aria-label="DAG triage proposals" hidden></section>
+          <div class="scroll gscroll" id="gscroll" role="group" aria-label="Dependency graph" aria-describedby="graph-note"></div>
+          <p class="empty" id="graph-empty" hidden>No open tickets or issues to draw.</p>
+        </div>
       </div>
+    </section>
+    <section class="pane qoff" id="p-flow-off" aria-labelledby="h-flow-off" hidden>
+      <div class="ph"><h2 id="h-flow-off">Flow queue</h2></div>
+      <p class="empty">Flow queue is off. Nothing is queued or launched from GitHub; use Launch to start work.</p>
     </section>
     <section class="pane" id="p-flow" aria-labelledby="h-flow" hidden>
       <div class="ph">
@@ -2259,12 +2398,12 @@ kbd { font-family: var(--mono); font-size: 12px; }
       <div class="body">
         <div class="qstrip" id="flow-body">
           <section class="qcol" id="flow-ready" aria-labelledby="h-flow-r">
-            <h3 class="qh" id="h-flow-r"><span class="mark s-ready" aria-hidden="true"></span><span>Ready</span><span class="n num" id="n-flow-r"></span></h3>
+            <h3 class="qh" id="h-flow-r"><span class="mark s-ready" aria-hidden="true"></span><span>Ready</span><span class="qwhy" id="flow-r-why"></span><span class="n num" id="n-flow-r"></span></h3>
             <ol class="qlist" id="flow-q" aria-label="Ready queue"></ol>
             <p class="empty" id="flow-empty" hidden>No ready issues.</p>
           </section>
           <section class="qcol fgroup" id="flow-blocked" aria-labelledby="flow-blocked-btn" hidden>
-            <button class="btn quiet qh" type="button" id="flow-blocked-btn" aria-expanded="true" aria-controls="flow-b"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg><span class="mark s-alert" aria-hidden="true"></span><span>Blocked</span><span class="n num" id="n-flow-b"></span></button>
+            <button class="btn quiet qh" type="button" id="flow-blocked-btn" aria-expanded="true" aria-controls="flow-b"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg><span class="mark s-alert" aria-hidden="true"></span><span>Blocked by dependency</span><span class="n num" id="n-flow-b"></span></button>
             <ul class="qlist" id="flow-b" aria-label="Blocked issues"></ul>
           </section>
           <section class="qcol fgroup" id="flow-skipped" aria-labelledby="flow-skipped-btn" hidden>
@@ -2273,6 +2412,16 @@ kbd { font-family: var(--mono); font-size: 12px; }
           </section>
         </div>
         <div class="err-strip" id="flow-err" hidden><span id="flow-err-text"></span><button class="btn quiet" type="button" id="flow-err-close">Close</button></div>
+      </div>
+    </section>
+    <section class="pane" id="p-runs" aria-labelledby="h-runs" hidden>
+      <div class="ph">
+        <h2 id="h-runs">Flow runs<span class="n num" id="n-runs"></span></h2>
+        <span class="meta" id="runs-meta"></span>
+      </div>
+      <div class="body">
+        <ul class="qlist" id="runs-l" aria-label="Flow runs"></ul>
+        <div class="err-strip" id="runs-err" hidden><span id="runs-err-text"></span><button class="btn quiet" type="button" id="runs-err-close">Close</button></div>
       </div>
     </section>
     <section class="pane collapsed" id="p-route" aria-labelledby="h-route" hidden>
@@ -2318,33 +2467,6 @@ kbd { font-family: var(--mono); font-size: 12px; }
           </div>
         </div>
         <div class="err-strip" id="rp-err" hidden><span id="rp-err-text"></span><button class="btn quiet" type="button" id="rp-retry">Retry</button></div>
-      </div>
-    </section>
-    <section class="pane" id="p-graph" aria-labelledby="h-graph">
-      <div class="ph"><h2 id="h-graph">Dependency graph<span class="n num" id="n-graph"></span></h2></div>
-      <div class="body">
-        <div class="tp" id="tp-graph">
-          <div class="gsub" id="graph-key">
-            <span class="gkey"><svg viewBox="0 0 22 8" aria-hidden="true"><path class="k-up" d="M1 4h20" stroke-width="2.5"/></svg>blocks it</span>
-            <span class="gkey"><svg viewBox="0 0 22 8" aria-hidden="true"><path class="k-down" d="M1 4h20" stroke-width="2.5"/></svg>it unlocks</span>
-            <span class="gkey"><svg viewBox="0 0 22 8" aria-hidden="true"><path class="k-par" d="M1 4h20" stroke-width="1.5"/></svg>parent</span>
-            <span class="gkey"><svg viewBox="0 0 22 8" aria-hidden="true"><path class="k-body" d="M1 4h20" stroke-width="1.5"/></svg>from body</span>
-            <span class="gkey"><svg viewBox="0 0 22 8" aria-hidden="true"><path class="k-stack" d="M1 4h20" stroke-width="2"/></svg>PR stack</span>
-            <button class="gkey gtoggle" type="button" id="graph-show-conflict" aria-pressed="false" title="Show every file conflict, not only the traced issue's"><svg viewBox="0 0 22 8" aria-hidden="true"><path class="k-conflict" d="M1 4h20" stroke-width="1.75"/></svg>file conflict</button>
-            <button class="gkey gtoggle" type="button" id="graph-show-codedep" aria-pressed="false" title="Show every code dep, not only the traced issue's"><svg viewBox="0 0 22 8" aria-hidden="true"><path class="k-codedep" d="M1 4h20" stroke-width="1.75"/></svg>code dep</button>
-            <span class="gacts">
-              <button class="btn quiet gclear" type="button" id="graph-clear" hidden>Clear trace</button>
-              <button class="btn gsync" type="button" id="graph-sync" hidden></button>
-              <button class="btn gtriage" type="button" id="graph-triage" hidden>Triage DAG</button>
-            </span>
-            <span class="gnote" id="graph-note"></span>
-          </div>
-          <div class="gwarn" id="graph-warn" role="status" hidden></div>
-          <div class="gsync-res" id="graph-sync-res" role="status" hidden></div>
-          <section class="gtriage-box" id="graph-triage-box" aria-label="DAG triage proposals" hidden></section>
-          <div class="scroll gscroll" id="gscroll" role="group" aria-label="Dependency graph" aria-describedby="graph-note"></div>
-          <p class="empty" id="graph-empty" hidden>No open tickets or issues to draw.</p>
-        </div>
       </div>
     </section>
   </div>
@@ -6599,6 +6721,7 @@ function flowSig(s) {
 }
 
 function flowDue(s) {
+  $("p-flow-off").hidden = !!s.flow;
   if (!s.flow) {
     $("flow-err").hidden = true;
     flowShow(false);
@@ -6679,22 +6802,22 @@ function flowRefs(list, home) {
   return out;
 }
 
-function flowRow(i, n, facts, phase) {
+function flowRow(i, n, facts, phase, extra) {
   const u = safeUrl(i.url);
   const parts = [];
   for (const f of facts.filter((x) => x && (!Array.isArray(x) || x.length))) {
     if (parts.length) parts.push(h("span", { "aria-hidden": "true" }, " · "));
     parts.push(h("span", {}, f));
   }
-  const pill = phase.includes("external") ? statusPill("external", "external", { title: FLOW_PILL.external })
-    : phase.includes("ready") ? statusPill("ready", "ready", { title: FLOW_PILL.ready }) : null;
+  const pill = phase.includes("external") ? statusPill("external", "external", { title: FLOW_PILL.external }) : null;
+  const slot = extra && extra.slot ? h("span", { class: "fslot" + (extra.offer ? " offer" : ""), "data-part": "slot", title: extra.offer ? FLOW_PILL.offer : FLOW_PILL.ready }, extra.slot) : null;
   const id = i.repo + "#" + i.number;
-  const li = h("li", { class: "frow queue-row", "data-issue": id, "data-key": id, tabindex: "-1" },
+  const li = h("li", { class: "frow queue-row" + (extra && extra.hot ? " hot" : ""), "data-issue": id, "data-key": id, tabindex: "-1" },
     h("span", { class: "fn num", "aria-hidden": n ? null : "true" }, n ? String(n) : ""),
     h("span", { class: "f1" },
       h("span", { class: "tl", title: i.repo + "#" + i.number },
         u ? h("a", { href: u, target: "_blank", rel: "noopener noreferrer", "aria-label": "Open issue " + i.label + " on GitHub" }, i.label) : i.label),
-      h("span", { class: "ttl clip", title: i.title || null }, i.title || ""), pill),
+      h("span", { class: "ttl clip", title: i.title || null }, i.title || ""), pill, slot),
     h("span", { class: "f2 meta", "data-part": "why" }, parts));
   li.hidden = filtering() && !matches({ place: placeOf({ repo: i.repo }), phase: phase.length ? phase : null, text: [i.label, i.title, i.repo] });
   return li;
@@ -6702,6 +6825,7 @@ function flowRow(i, n, facts, phase) {
 
 const FLOW_PILL = {
   ready: "Ready to launch: no open blocker and no ticket yet",
+  offer: "Offered the free slot: answer its launch card in Needs you",
   external: "Blocked from outside: labelled blocked: external, or every open blocker is outside the covered repos",
 };
 
@@ -6903,7 +7027,7 @@ function closeRun() {
   rd.from = null;
   rd.target = null;
   if (back && back.isConnected && !back.closest("[hidden]")) back.focus({ preventScroll: true });
-  else if (viewIs("queue")) graphFocus(graph.active) || focusList($("gscroll"));
+  else if (viewIs("queue")) gzFirst() || graphFocus(graph.active) || focusList($("gscroll"));
 }
 
 async function runPreview() {
@@ -7157,7 +7281,7 @@ async function runAct(r, act) {
 
 function paintFlow(v) {
   flow.view = v;
-  const key = JSON.stringify([v, filtering() ? filterSpec() : null]);
+  const key = JSON.stringify([v, filtering() ? filterSpec() : null, (state ? state.cards : []).filter((c) => c.flow).map((c) => [c.id, c.flow.repo, c.flow.number])]);
   if (key === flow.shown) return;
   flow.shown = key;
   const moved = flowGraph(v);
@@ -7173,16 +7297,30 @@ function paintFlow(v) {
   const row = list && a.closest("li") ? a.closest("li").getAttribute("data-issue") : null;
   const onRow = !list && a && a.classList && a.classList.contains("queue-row") && a.parentNode ? { list: a.parentNode, key: a.dataset.key } : null;
   const actives = Object.fromEntries(["flow-q", "flow-b", "flow-s"].map((id) => [id, $(id)._active ? $(id)._active.dataset.key : null]));
-  const qrows = queue.map((i, n) => flowRow(i, n + 1, flowFacts(i), flowPhase(i, ["ready"])));
+  const offers = new Map((state ? state.cards : []).filter((c) => c.flow && c.flow.repo).map((c) => [refKey(c.flow.repo + "#" + c.flow.number), c]));
+  let spare = Math.max(0, (numOf(v.free) || 0) - queue.filter((i) => offers.has(refKey(i.repo + "#" + i.number))).length);
+  const slotOf = (i) => {
+    const c = offers.get(refKey(i.repo + "#" + i.number));
+    if (c) return { slot: "Offered free slot (" + c.id + ")", offer: true };
+    if (spare > 0) { spare--; return { slot: "Slot free" }; }
+    return { slot: "Waits for slot" };
+  };
+  const slots0 = queue.map(slotOf);
+  const qrows = queue.map((i, n) => flowRow(i, n + 1, flowFacts(i), flowPhase(i, ["ready"]), slots0[n]));
   const qshown = qrows.filter((r) => !r.hidden).length;
+  const offered = slots0.filter((x) => x.offer).length, waits = slots0.filter((x) => x.slot === "Waits for slot").length;
+  const why = [offered ? offered + " offered" : "", waits ? waits + " wait for slot" : ""].filter(Boolean).join(", ");
+  setText($("flow-r-why"), queue.length ? queue.length + (why ? " · " + why : "") : "");
   setText($("n-flow"), shown(qshown, queue.length, true));
   setAttr($("n-flow"), "aria-label", queue.length ? (filtering() ? qshown + " of " + queue.length : queue.length) + " ready" : null);
   const slots = v.free + " of " + v.maxTickets + " slot" + (v.maxTickets === 1 ? "" : "s") + " free";
   setText($("flow-slots"), slots + " · launch: " + (v.launch || "ask"));
-  setText($("n-flow-r"), shown(qshown, queue.length, true));
+  setText($("n-flow-r"), filtering() ? shown(qshown, queue.length, true) : "");
   $("flow-q").replaceChildren(...qrows);
   $("flow-empty").hidden = queue.length > 0;
-  flowGroup("blocked", blocked, blocked.map((b) => flowRow(b, 0, [flowBlockers(b), "priority: " + (b.priority || "none")], flowPhase(b, ["blocked"]))));
+  const tb = v.topBottleneck && v.topBottleneck.issueId ? refKey(v.topBottleneck.issueId) : null;
+  const held = (b) => !!tb && (b.blockers || []).some((x) => refKey(x.repo + "#" + x.number) === tb);
+  flowGroup("blocked", blocked, blocked.map((b) => flowRow(b, 0, [flowBlockers(b), "priority: " + (b.priority || "none")], flowPhase(b, ["blocked"]), { hot: held(b) })));
   flowGroup("skipped", skipped, skipped.map((i) => flowRow(i, 0, flowFacts(i), [])));
   for (const id of ["flow-q", "flow-b", "flow-s"]) {
     const l = $(id);
@@ -8471,7 +8609,17 @@ function paintGraph() {
   const hits = d.nodes.filter((n) => !on || matches(graphDesc(n, ctx)));
   setText($("n-graph"), shown(hits.length, d.nodes.length, true));
   setAttr($("n-graph"), "aria-label", d.nodes.length ? (on ? hits.length + " of " + d.nodes.length : d.nodes.length) + " issues" : null);
+  paintGraphFresh();
   if (!viewIs("queue")) return;
+  if (gzPaint(d, on ? new Set(hits.map((n) => n.id)) : null) !== "all") {
+    setText($("graph-note"), "");
+    paintGraphWarn(d.mode === "flow" ? d.warnings : []);
+    paintGraphSync(d.mode === "flow" ? d.edges : []);
+    paintGraphTriage();
+    $("graph-empty").hidden = true;
+    $("gscroll").hidden = true;
+    return;
+  }
   const lay = graphLayout(d.nodes, d.edges);
   lay.wide = Math.max(lay.width, $("gscroll").clientWidth || 0);
   setText($("graph-note"), graphNote(d.mode, lay));
@@ -8497,6 +8645,15 @@ function paintGraph() {
   paintPin();
   graphMark();
   markInspected();
+}
+
+function paintGraphFresh() {
+  const v = flow.view;
+  const fresh = v && (v.stale || flow.failed) ? "GitHub sync " + (v.syncedAt ? age(v.syncedAt) + " ago" : "stale") : "";
+  const fr = $("graph-fresh");
+  fr.hidden = !fresh;
+  setText(fr, fresh);
+  setAttr(fr, "title", fresh && v.syncedAt ? "Last GitHub sync " + stamp(v.syncedAt) + ". Live ticket state is current." : null);
 }
 
 function graphBuild(box, lay, edges) {
@@ -8756,6 +8913,443 @@ function initGraph() {
     e.preventDefault();
     graphMove(step);
   });
+}
+
+const GZ_KEY = "t3board.graphZoom";
+const GZ_AUTO_NODES = 20;
+const gz = { pref: "auto", view: null, open: null, trace: null, mode: "all", model: null, hit: null };
+try { const v = localStorage.getItem(GZ_KEY); if (v === "grouped" || v === "all") gz.pref = v; } catch (_) {}
+
+function gzModel(s, d) {
+  const v = flow.view;
+  const list = v && Array.isArray(v.initiatives) ? v.initiatives : [];
+  if (d.mode !== "flow" || !list.length || !d.nodes.length) return null;
+  const fx = flowIndex();
+  const live = s.tree.some((t) => !t.done) ? initGroups(s) : [];
+  const order = live.filter((g) => g.kind !== AD_HOC).map((g) => g.id);
+  for (const i of list) if (i.id !== AD_HOC && !order.includes(i.id)) order.push(i.id);
+  order.push(AD_HOC);
+  const byId = new Map(order.map((id) => [id, { id, live: live.find((g) => g.id === id) || null, init: fx.inits.get(id) || null, nodes: [], out: [], in: [] }]));
+  const byThread = new Map(live.flatMap((g) => g.rows.filter((r) => r.t.thread).map((r) => [r.t.thread, g.id])));
+  const owner = new Map();
+  const idx = new Map();
+  for (const n of d.nodes) {
+    const th = n.ticket && n.ticket.thread;
+    const id = byId.has(n.initiativeId) && n.initiativeId !== AD_HOC ? n.initiativeId : th && byThread.has(th) ? byThread.get(th) : AD_HOC;
+    owner.set(refKey(n.id), id);
+    idx.set(refKey(n.id), n);
+    byId.get(id).nodes.push(n);
+  }
+  const seen = new Set();
+  const up = new Map();
+  const hold = (blocker, held) => {
+    if (!blocker || !held || blocker.state === "closed" || held.state === "closed") return;
+    if (!up.has(refKey(held.id))) up.set(refKey(held.id), new Set());
+    up.get(refKey(held.id)).add(blocker.id);
+    const key = refKey(blocker.id) + ">" + refKey(held.id);
+    const from = owner.get(refKey(blocker.id)), to = owner.get(refKey(held.id));
+    if (seen.has(key) || from === to) return;
+    seen.add(key);
+    const e = { from: blocker.id, to: held.id, fromG: from, toG: to };
+    byId.get(from).out.push(e);
+    byId.get(to).in.push(e);
+  };
+  for (const n of d.nodes) {
+    for (const b of n.blockedBy || []) hold(idx.get(refKey(b)), n);
+    for (const u of n.unlocks || []) hold(n, idx.get(refKey(u)));
+  }
+  const groups = order.map((id) => byId.get(id)).filter((g) => g.nodes.length || g.live);
+  return { groups, owner, idx, up, edges: d.edges.length, nodes: d.nodes.length, active: groups.filter((g) => g.id !== AD_HOC && g.live).length };
+}
+
+function gzName(g) {
+  if (g.id === AD_HOC) return "Standalone";
+  if (g.live) return zoomName(g.live);
+  return g.init ? g.init.name : g.id;
+}
+
+function gzModeOf(m) {
+  if (!m) return "all";
+  if (gz.open && m.groups.some((g) => g.id === gz.open)) return "expanded";
+  const want = gz.view || gz.pref;
+  if (want === "all" || want === "grouped") return want;
+  return m.nodes > GZ_AUTO_NODES && m.groups.length >= 2 ? "grouped" : "all";
+}
+
+function gzTop(m) {
+  const tb = flow.view && flow.view.topBottleneck;
+  const n = tb && tb.issueId ? m.idx.get(refKey(tb.issueId)) : null;
+  if (n && reachOf(n.id).trans.length) return n;
+  let best = null;
+  for (const g of m.groups) {
+    const c = g.live ? blockerChains(g.live)[0] : null;
+    if (c && (!best || c[1].length > best[1])) best = [m.idx.get(refKey(c[0].n.id)) || c[0].n, c[1].length];
+  }
+  return best ? best[0] : null;
+}
+
+function gzLead(g, top) {
+  if (gz.trace) {
+    const t = g.nodes.find((n) => refKey(n.id) === refKey(gz.trace));
+    if (t) return t;
+  }
+  if (top && g.nodes.includes(top)) return top;
+  const c = g.live ? blockerChains(g.live)[0] : null;
+  if (c) return g.nodes.find((n) => refKey(n.id) === refKey(c[0].n.id)) || null;
+  const own = g.init && g.init.topBottleneckIssueId ? g.nodes.find((n) => refKey(n.id) === refKey(g.init.topBottleneckIssueId)) : null;
+  return own && own.state !== "closed" && reachOf(own.id).trans.length ? own : null;
+}
+
+function gzEdgeText(m, g) {
+  const name = (id) => gzName(m.groups.find((x) => x.id === id) || { id, live: null, init: flowIndex().inits.get(id) });
+  const by = (list, key) => {
+    const out = new Map();
+    for (const e of list) { if (!out.has(e[key])) out.set(e[key], []); out.get(e[key]).push(e); }
+    return [...out];
+  };
+  const lines = [];
+  for (const [to, es] of by(g.out, "toG")) {
+    lines.push("→ Holds " + es.length + " cross-group " + (es.length === 1 ? "edge" : "edges") + " to " + name(to)
+      + " (" + es.map((e) => shortRef(e.from) + " → " + shortRef(e.to)).join(", ") + ")");
+  }
+  for (const [from, es] of by(g.in, "fromG")) {
+    lines.push("← Waiting on " + name(from) + " (" + es.map((e) => shortRef(e.from) + " blocks " + shortRef(e.to)).join(", ") + ")");
+  }
+  return lines;
+}
+
+function gzRow(m, g) {
+  const fx = flowIndex();
+  if (g.live) {
+    const x = initRow(g.live, "");
+    const c = initCounts(g.live, x.tag);
+    return { name: x.name, meta: x.meta, tag: x.tag, mk: x.mk, word: x.word, lead: x.pr.lead, slots: x.slots, w: x.w,
+      run: c.running, wait: c.waiting + c.ready, att: x.att };
+  }
+  const i = g.init;
+  const info = i ? groupInfo(i.id, fx, [], "initiative", new Map()) : { sub: "" };
+  const hs = i && i.health && INIT_HEALTH[i.health.state] ? i.health.state : "idle";
+  const [mk, word] = INIT_HEALTH[hs];
+  const p = (i && i.progress) || {};
+  const done = p.done || 0, total = numOf(p.total);
+  const ready = p.ready || 0, waiting = p.waiting || 0;
+  const lead = total !== null ? done + "/" + total + " done" : ready ? ready + " ready" : "No open ticket";
+  return { name: gzName(g), meta: g.id === AD_HOC ? "non-initiative" : info.sub, tag: null, mk, word, lead,
+    slots: 0, w: 0, run: p.running || 0, wait: waiting + ready, att: { text: hs === "idle" ? "No open ticket" : (i.health && i.health.reason) || "", tone: "" } };
+}
+
+function gzSummary(m, g, compact) {
+  const x = gzRow(m, g);
+  const nodes = g.nodes.length;
+  const edges = gzEdgeText(m, g);
+  const local = !!x.tag;
+  const facts = [x.lead, x.slots + (x.slots === 1 ? " slot" : " slots") + (x.w ? " (" + (x.slots - x.w) + "+w)" : ""), x.run + " run", x.wait + " wait"];
+  const note = local ? x.tag + " · local state only (no GitHub dependency edges)" : edges.length ? edges.join(" · ") : x.att.text;
+  const tone = local ? "" : edges.length ? (g.out.length ? "a-blk" : "a-in") : x.att.tone;
+  const exp = gz.mode === "expanded" && gz.open === g.id;
+  const out = !!gz.hit && !g.nodes.some((n) => gz.hit.has(n.id));
+  const said = [x.name, x.word, (x.meta ? x.meta + ", " : "") + nodes + (nodes === 1 ? " graph node" : " graph nodes"), facts.join(", "), note,
+    out ? "outside the filter" : ""].filter(Boolean).join(". ");
+  return h("button", { class: "gzn" + (g.id === AD_HOC ? " adhoc" : "") + (exp ? " on" : "") + (out ? " out" : ""), type: "button", "data-gnode-group": g.id,
+    "aria-expanded": exp ? "true" : "false", "aria-controls": "gz-exp", "aria-label": (exp ? "Collapse " : "Expand ") + said, title: compact ? said : null },
+    compact ? h("span", { class: "gz1" }, h("span", { class: "iname" }, x.name)) : h("span", { class: "gz1" }, h("span", { class: "iname" }, x.name), mark(x.mk, x.word)),
+    compact ? h("span", { class: "gz3 num" }, mark(x.mk, x.word), " · ", h("b", {}, facts[0])) : null,
+    compact ? null : h("span", { class: "gz2" }, [x.meta, nodes + (nodes === 1 ? " graph node" : " graph nodes")].filter(Boolean).join(" · ")),
+    compact ? null : h("span", { class: "gz3 num" }, h("b", {}, facts[0]), " · " + facts.slice(1).join(" · ")),
+    compact || !note ? null : h("span", { class: "gz4" + (tone ? " " + tone : "") }, note));
+}
+
+function gzBanner(m, top) {
+  const bn = $("gz-bn");
+  if (!top) { bn.hidden = true; bn.replaceChildren(); return; }
+  const r = reachOf(top.id);
+  const dset = new Set(r.direct.map(refKey));
+  const home = m.owner.get(refKey(top.id));
+  const cross = r.trans.find((x) => m.owner.get(refKey(x)) && m.owner.get(refKey(x)) !== home);
+  const into = cross ? m.groups.find((g) => g.id === m.owner.get(refKey(cross))) : null;
+  const adds = r.trans.filter((x) => !dset.has(refKey(x)));
+  const text = shortRef(top.id) + " (" + gzName(m.groups.find((g) => g.id === home) || { id: home }) + ") blocks " + r.direct.length + " direct ("
+    + r.direct.map(shortRef).join(", ") + ") and " + r.trans.length + " transitive" + (adds.length ? " (+" + adds.map(shortRef).join(", +") + ")" : "")
+    + (into ? ", crossing into " + gzName(into) + " via " + shortRef(cross) : "") + ".";
+  const host = state && state.cards.find((c) => { const n = cardNode(c); return n && refKey(n.id) === refKey(top.id); });
+  const sig = JSON.stringify([text, host && host.id]);
+  bn.hidden = false;
+  if (bn._sig === sig) return;
+  bn._sig = sig;
+  bn.replaceChildren(h("span", { class: "gzbt", title: "Critical holding edge: " + text }, h("b", {}, "Critical holding edge: "), text),
+    host ? h("button", { class: "btn quiet", type: "button", onclick: () => jumpToCard(host.id) }, "Go to card") : null);
+}
+
+function gzPlace(m, g, lead) {
+  const r = lead ? reachOf(lead.id) : { direct: [], trans: [], via: new Map() };
+  const dset = new Set(r.direct.map(refKey));
+  const held = new Set(r.trans.map(refKey));
+  const root = g.init && g.init.epicId ? refKey(g.init.epicId) : null;
+  const epic = (n) => (n.subIssues || []).length > 0 || refKey(n.id) === root;
+  const live = (n) => !!n.ticket && n.state !== "closed";
+  const blockedOpen = (n) => (n.blockedBy || []).some((b) => { const x = m.idx.get(refKey(b)); return !x || x.state !== "closed"; });
+  const k = (n) => refKey(n.id);
+  const mine = g.nodes.filter((n) => !lead || k(n) !== k(lead));
+  const epics = mine.filter((n) => epic(n) && !held.has(k(n)))
+    .sort((a, b) => (refKey(b.id) === root) - (refKey(a.id) === root) || (!a.parent) - (!b.parent) || graphCmp(a, b));
+  const used = new Set(epics.map(k));
+  const active = mine.filter((n) => !used.has(k(n)) && !held.has(k(n)) && live(n));
+  for (const n of active) used.add(k(n));
+  const rest = mine.filter((n) => !used.has(k(n)) && !held.has(k(n)) && n.state !== "closed" && !n.ready);
+  const cols = lead
+    ? [
+      ["Root & epic watcher", epics],
+      ["Top bottleneck & active", [lead, ...active]],
+      ["Direct unlocks (" + r.direct.length + ")", r.direct.map((x) => m.idx.get(refKey(x))).filter(Boolean)],
+      ["Transitive (+" + (r.trans.length - r.direct.length) + ") & nested queue",
+        [...r.trans.filter((x) => !dset.has(refKey(x))).map((x) => m.idx.get(refKey(x))).filter(Boolean), ...rest]],
+    ]
+    : [
+      ["Root & epic watcher", epics],
+      ["Active", active],
+      ["Waiting on dependencies", rest.filter(blockedOpen)],
+      ["Not started", rest.filter((n) => !blockedOpen(n))],
+    ];
+  const shownIds = new Set(cols.flatMap(([, l]) => l.map(k)));
+  const off = g.nodes.filter((n) => !shownIds.has(k(n)));
+  return { cols, r, held, dset, off, root, epic };
+}
+
+function gzWord(n, g, ctx) {
+  const t = graphTicket(n);
+  if (t && !t.done) {
+    if (isWatcher(t) && g.live) return inherited(g.live.rows)[1];
+    const cards = ctx.needs.get(t.thread) || [];
+    return ticketPill(t, cards, ticketState(t, cards))[1];
+  }
+  const w = graphState(n, ctx)[1];
+  return w.charAt(0).toUpperCase() + w.slice(1);
+}
+
+function gzNodeMeta(m, g, n, p, lead, ctx) {
+  const word = gzWord(n, g, ctx);
+  const k = refKey(n.id);
+  const blockers = [...new Set([...(n.blockedBy || []).filter((b) => { const x = m.idx.get(refKey(b)); return !x || x.state !== "closed"; }),
+    ...(m.up.get(refKey(n.id)) || [])].map((b) => (m.idx.get(refKey(b)) || { id: b }).id))];
+  const by = blockers.map((b, i) => i ? rootTail(blockers[i - 1], b) : shortRef(b)).join(", ");
+  if (lead && k === refKey(lead.id)) return word + " · Holds " + p.r.direct.length + " direct / " + p.r.trans.length + " total";
+  if (p.held.has(k)) {
+    return "Blocked by " + by + (p.dset.has(k) ? "" : " (via " + rootTail(n.id, lead.id) + ")");
+  }
+  if (p.epic(n)) {
+    if (k === p.root || !n.parent) return (n.ticket ? "Epic watcher · " : "Epic · ") + word;
+    return "Nested sub-epic of " + rootTail(n.id, n.parent);
+  }
+  const parent = n.parent && refKey(n.parent) !== p.root ? "Child of " + rootTail(n.id, n.parent) : "";
+  return [parent, n.ticket ? word : by ? "waits on " + by : word].filter(Boolean).join(" · ");
+}
+
+function gzNode(m, g, n, p, lead, ctx) {
+  const k = refKey(n.id);
+  const hot = !!lead && k === refKey(lead.id);
+  const down = p.held.has(k);
+  const home = m.owner.get(k);
+  const otherG = home !== g.id ? m.groups.find((x) => x.id === home) : null;
+  const cross = down && (!!otherG || (lead && refKey(n.repo) !== refKey(lead.repo)));
+  const tag = hot ? "Top bottleneck" : cross ? (lead && refKey(n.repo) !== refKey(lead.repo) ? "Cross-repo" : "Cross-group") + (otherG ? " (" + gzName(otherG) + ")" : "")
+    : down && !p.dset.has(k) ? "Transitive" : "";
+  const t = graphTicket(n);
+  const title = n.title || (t ? titleOf(t) : "");
+  const meta = gzNodeMeta(m, g, n, p, lead, ctx);
+  const out = !!gz.hit && !gz.hit.has(n.id);
+  const cls = "xnode" + (hot ? " hot" : "") + (down ? " down" : "") + (cross ? " cross" : "") + (lead && !hot && !down ? " dim" : "") + (out ? " out" : "");
+  return h("button", { class: cls, type: "button", "data-id": n.id, "aria-label": [n.label || shortRef(n.id), tag, title, meta, out ? "outside the filter" : ""].filter(Boolean).join(", "),
+    onclick: (e) => { const b = e.currentTarget; openDrawer(graphSub(n), { el: b, item: b, gzId: n.id }); } },
+    h("span", { class: "xk" }, n.label || shortRef(n.id), tag ? h("span", { class: "xtag" }, " · " + tag) : null),
+    h("span", { class: "xt" }, title),
+    h("span", { class: "xm" }, meta));
+}
+
+function gzExpanded(m, g, ctx) {
+  const lead = gzLead(g, gzTop(m));
+  const p = gzPlace(m, g, lead);
+  const x = gzRow(m, g);
+  setText($("gz-exp-h"), gzName(g) + " expanded (" + [x.meta, g.nodes.length + (g.nodes.length === 1 ? " issue" : " issues")].filter(Boolean).join(" · ") + ")");
+  const ready = p.off.filter((n) => n.state !== "closed" && n.ready).length;
+  const done = p.off.filter((n) => n.state === "closed").length;
+  const other = p.off.length - ready - done;
+  const note = [];
+  if (lead) {
+    const cross = p.r.trans.filter((id) => m.owner.get(refKey(id)) !== g.id).map(shortRef);
+    note.push("Critical path: " + shortRef(lead.id) + " holds " + p.r.direct.length + " direct + " + (p.r.trans.length - p.r.direct.length) + " transitive ("
+      + p.r.trans.length + " total" + (cross.length ? ", incl. " + cross.join(", ") + " in another group" : "") + ")");
+  }
+  if (x.tag) note.push(x.tag + " · local state only (no GitHub dependency edges)");
+  if (p.off.length) note.push("Not drawn: " + [ready ? ready + " ready in Flow queue" : "", done ? done + " done" : "", other ? other + " other" : ""].filter(Boolean).join(", "));
+  setText($("gz-exp-note"), note.join(" · "));
+  gzSwap($("gz-cols"), p.cols.map(([head, list], i) => h("section", { class: "gzcol", "aria-labelledby": "gz-c" + i },
+    h("h4", { id: "gz-c" + i }, head),
+    list.length ? h("div", { class: "gzl" }, list.map((n) => gzNode(m, g, n, p, lead, ctx))) : h("p", { class: "gze" }, "None"))), "id");
+}
+
+function gzSigOf(el) {
+  return el.nodeType === 1 ? [el.tagName, el.className, el.getAttribute("aria-label"), el.getAttribute("aria-expanded"), el.getAttribute("title"), [...el.children].map(gzSigOf), el.textContent] : [el.textContent];
+}
+
+function gzSwap(box, kids, key) {
+  const sig = JSON.stringify(kids.map(gzSigOf));
+  if (box._sig === sig) return;
+  box._sig = sig;
+  const a = document.activeElement;
+  const had = a && box.contains(a) && a.dataset ? a.dataset[key] : null;
+  box.replaceChildren(...kids);
+  if (!had) return;
+  const b = [...box.querySelectorAll(key === "id" ? "[data-id]" : "[data-gnode-group]")].find((x) => x.dataset[key] === had);
+  if (b) b.focus({ preventScroll: true });
+}
+
+function gzFit() {
+  const v = $("view-queue"), main = $("main");
+  if (!v.style.setProperty || typeof getComputedStyle !== "function") return;
+  const cs = getComputedStyle(v);
+  const avail = (main.clientHeight || 0) - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.rowGap) || 0) - 8;
+  v.style.setProperty("--qa", Math.max(420, avail) + "px");
+}
+
+function gzPaint(d, hit) {
+  gz.hit = hit || null;
+  const m = gzModel(state, d);
+  gz.model = m;
+  const mode = gzModeOf(m);
+  gz.mode = mode;
+  if (mode !== "expanded") { gz.open = null; gz.trace = null; }
+  const on = mode !== "all";
+  setAttr($("view-queue"), "data-gz", on ? mode : null);
+  setAttr($("p-graph"), "data-gz", on ? mode : null);
+  $("gz").hidden = !on;
+  const seg = $("gz-seg");
+  seg.hidden = !m;
+  const top = m ? gzTop(m) : null;
+  const cp = $("gz-cp");
+  cp.hidden = !top;
+  if (top) {
+    const r = reachOf(top.id);
+    setText(cp, "Critical path: " + shortRef(top.id) + " (" + r.trans.length + " held)");
+    setAttr(cp, "aria-pressed", mode === "expanded" && refKey(gz.trace || "") === refKey(top.id) ? "true" : "false");
+  }
+  if (m) {
+    const target = mode === "expanded" ? m.groups.find((g) => g.id === gz.open) : m.groups.find((g) => g.live && g.id !== AD_HOC) || m.groups[0];
+    for (const b of seg.querySelectorAll("[data-gz]")) setAttr(b, "aria-pressed", b.dataset.gz === mode ? "true" : "false");
+    const ns = seg.querySelectorAll('[data-part="gzn"]');
+    setText(ns[0], String(m.groups.length));
+    setText(ns[1], String(m.nodes));
+    const xb = seg.querySelector('[data-gz="expanded"]');
+    setText(xb, target ? "Expand " + gzName(target) : "Expand");
+    setAttr(xb, "data-group", target ? target.id : null);
+    xb.disabled = !target;
+    const meta = $("gz-meta");
+    meta.hidden = !on;
+    setText(meta, m.nodes + (m.nodes === 1 ? " issue" : " issues") + " · " + m.edges + (m.edges === 1 ? " edge" : " edges") + " · " + m.active + (m.active === 1 ? " active initiative" : " active initiatives"));
+  } else $("gz-meta").hidden = true;
+  if (!on) return mode;
+  gzFit();
+  gzBanner(m, top);
+  const ctx = filterCtx(state);
+  const sum = $("gz-sum");
+  sum.classList.toggle("compact", mode === "expanded");
+  gzSwap(sum, m.groups.map((g) => gzSummary(m, g, mode === "expanded")), "gnodeGroup");
+  $("gz-exp").hidden = mode !== "expanded";
+  if (mode === "expanded") gzExpanded(m, m.groups.find((g) => g.id === gz.open), ctx);
+  else gzSwap($("gz-cols"), [], "id");
+  return mode;
+}
+
+function gzExpand(id, trace) {
+  gz.open = id;
+  gz.trace = trace || null;
+  paintGraph();
+  const g = gz.model && gz.model.groups.find((x) => x.id === id);
+  if (g) announce(gzName(g) + " expanded.");
+}
+
+function gzSet(mode) {
+  if (mode === "expanded") {
+    const id = $("gz-seg").querySelector('[data-gz="expanded"]').dataset.group;
+    if (id) gzExpand(id, null);
+    return;
+  }
+  gz.open = null;
+  gz.trace = null;
+  gz.view = mode;
+  gz.pref = mode;
+  try { localStorage.setItem(GZ_KEY, mode); } catch (_) {}
+  paintGraph();
+  announce(mode === "all" ? "Showing every issue." : "Grouped by initiative.");
+}
+
+function gzCollapse() {
+  const id = gz.open;
+  gz.open = null;
+  gz.trace = null;
+  gz.view = "grouped";
+  paintGraph();
+  const b = id && $("gz-sum").querySelector('[data-gnode-group="' + CSS.escape(id) + '"]');
+  if (b) b.focus();
+  announce("Back to every initiative.");
+}
+
+function gzCritical() {
+  const m = gz.model;
+  const top = m && gzTop(m);
+  if (!top) return;
+  gzExpand(m.owner.get(refKey(top.id)), top.id);
+  gzFocusNode(top.id);
+}
+
+function gzFocusNode(id) {
+  const b = $("gz-cols").querySelector('[data-id="' + CSS.escape(id) + '"]');
+  if (b) { b.focus(); return true; }
+  return false;
+}
+
+function gzTraceNode(n) {
+  if (!n) return;
+  closeModals();
+  selectView("queue");
+  const m = gz.model;
+  const home = m && m.owner.get(refKey(n.id));
+  if (home) {
+    gzExpand(home, n.id);
+    if (gzFocusNode(n.id)) return;
+  }
+  gz.view = "all";
+  paintGraph();
+  const id = [...graph.nodes.keys()].find((k) => refKey(k) === refKey(n.id));
+  if (id) { graphPin(id); graphFocus(id); }
+}
+
+function gzFirst() {
+  if (gz.mode === "all") return false;
+  const b = gz.mode === "expanded" ? $("gz-cols").querySelector(".xnode.hot") || $("gz-cols").querySelector(".xnode") : $("gz-sum").querySelector(".gzn");
+  if (!b) return false;
+  b.focus();
+  return true;
+}
+
+function initGz() {
+  $("gz-seg").replaceChildren(
+    h("button", { class: "btn", type: "button", "data-gz": "grouped", "aria-pressed": "false" }, "Grouped", h("span", { class: "n num", "data-part": "gzn" })),
+    h("button", { class: "btn gzx", type: "button", "data-gz": "expanded", "aria-pressed": "false" }, "Expand"),
+    h("button", { class: "btn", type: "button", "data-gz": "all", "aria-pressed": "false" }, "All issues", h("span", { class: "n num", "data-part": "gzn" })));
+  $("gz-seg").addEventListener("click", (e) => {
+    const b = e.target && e.target.closest ? e.target.closest("[data-gz]") : null;
+    if (b && !b.disabled) gzSet(b.dataset.gz);
+  });
+  $("gz-cp").addEventListener("click", gzCritical);
+  $("gz-collapse").addEventListener("click", gzCollapse);
+  $("gz-sum").addEventListener("click", (e) => {
+    const b = e.target && e.target.closest ? e.target.closest("[data-gnode-group]") : null;
+    if (!b) return;
+    const id = b.dataset.gnodeGroup;
+    if (gz.mode === "expanded" && gz.open === id) gzCollapse();
+    else gzExpand(id, null);
+  });
+  window.addEventListener("resize", () => { if (viewIs("queue") && gz.mode !== "all") gzFit(); });
 }
 
 const openGroups = new Set();
@@ -10004,7 +10598,7 @@ function jump(where) {
   else if (where === "issues") { selectView("issues"); focusList($("nis")); }
   else if (where === "queue") {
     selectView("queue");
-    if (!graphFocus(graph.active)) focusList($("gscroll"));
+    if (!gzFirst() && !graphFocus(graph.active)) focusList($("gscroll"));
   } else if (where === "activity") { selectView("activity"); focusList($("feed")); }
   else return;
   drUncover(document.activeElement);
@@ -10043,7 +10637,7 @@ function jumpToTicket(thread) {
 }
 
 const dr = { open: false, sub: null, from: null, marked: [], msgs: new Map(), scroll: null };
-let traceOnGraph = null;
+let traceOnGraph = gzTraceNode;
 const ZOOM_PARTS = ["zhead", "zprog", "chain", "ztix", "zprs", "blog"];
 const SCROLLERS = ["main", "cards", "open", "prs"];
 const LAST_WORD = { gate: "Latest gate", blocker: "Blocker", error: "Error", escalate: "Escalation", handoff: "Handoff", closed: "Closed", report: "Report", event: "Latest event", note: "Latest note" };
@@ -10236,13 +10830,14 @@ function restoreFrom(f) {
     for (const id of ["flow-q", "flow-b", "flow-s"]) t = t || items($(id)).find((x) => x.dataset.key === k) || null;
   }
   if (!t && f && f.graph) t = graphBtn(f.graph);
+  if (!t && f && f.gzId) t = [...$("gz-cols").querySelectorAll("[data-id]")].find((x) => x.dataset.id === f.gzId) || null;
   if (!t && f && f.sub) t = subjectEl(f.sub);
   if (t && (t.classList.contains("gone") || t.closest("[hidden]"))) t = null;
   const l = t ? listOf(t) : null;
   if (t && l && itemOf(l, t) === t) return focusItem(l, t);
   if (t) return t.focus();
   const tab = viewIs("activity") ? $("app").dataset.tab : viewIs("dispatch") ? "open" : "";
-  if (viewIs("queue") && f && f.sub && f.sub.kind !== "card") return graphFocus(graph.active) || focusList($("gscroll"));
+  if (viewIs("queue") && f && f.sub && f.sub.kind !== "card") return gzFirst() || graphFocus(graph.active) || focusList($("gscroll"));
   if (viewIs("issues") && f && f.sub && f.sub.kind === "new") return focusList($("nis"));
   focusList(f && f.sub && f.sub.kind !== "card" && ["open", "done", "settled"].includes(tab) ? $(tab) : $("cards"));
 }
@@ -12036,6 +12631,7 @@ function openKeys() {
 function wire() {
   initDrawer();
   initGraph();
+  initGz();
   initRun();
   document.addEventListener("click", inspectClick);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) sweepGone(); });
