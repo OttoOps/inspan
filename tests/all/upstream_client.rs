@@ -255,6 +255,24 @@ async fn stdio_a_null_id_login_flag_needs_a_login() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn stdio_a_pre_init_auth_error_fails_the_connect_while_the_server_stays_up() {
+    let error = json!({"code": 403, "message": "log in first"});
+    let started = Instant::now();
+    let e = early_error(&[("FAKE_MCP_EARLY_ERROR", &error.to_string()), ("FAKE_MCP_EARLY_HANG", "1")]).await;
+    assert_eq!(e, UpstreamError::NeedsAuth("fk: log in first".into()));
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stdio_a_long_pre_init_auth_error_is_redacted_before_it_is_cut() {
+    let message = format!("{}{TOKEN}", "a".repeat(995));
+    let error = json!({"code": 401, "message": message});
+    let e = early_error(&[("FAKE_MCP_EARLY_ERROR", &error.to_string())]).await;
+    let UpstreamError::NeedsAuth(msg) = &e else { panic!("{e:?}") };
+    assert!(!msg.contains("tok-"), "{msg}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn stdio_a_pre_init_error_is_the_exit_reason() {
     let error = json!({"code": -32000, "message": "config file is missing"});
     let e = early_error(&[("FAKE_MCP_EARLY_ERROR", &error.to_string())]).await;

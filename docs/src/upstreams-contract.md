@@ -249,7 +249,8 @@ that matches no pending request (such as `"pre-initialization"`) or a null
 id, replaces that reason: `ns: <its message>`. When that error, or an error
 reply to `initialize`, has code 401 or 403, or sets `data.token_expired`,
 `data.login_required` or `data.auth_required`, the connect fails with
-`NeedsAuth("ns: <its message>")` instead.
+`NeedsAuth("ns: <its message>")` instead, at once, even when the server
+keeps running. The message is redacted before it is cut to `ERROR_CHARS`.
 `shutdown`: close stdin, wait up to 2 s, then kill.
 
 HTTP specifics (Streamable HTTP only; the legacy HTTP+SSE transport is not

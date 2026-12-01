@@ -15,7 +15,7 @@ use tokio::time::Instant;
 use super::{
     BoxFut, CLIENT_NAME, ERROR_CHARS, MAX_MESSAGE_BYTES, MCP_PROTOCOL_VERSION, ResolvedTransport, ResolvedUpstream,
     STDERR_LINES, Secret, ToolDef, Transport, Upstream, UpstreamError, UpstreamState, UpstreamStatus, qualified,
-    redact_secrets, unwrap_call_result,
+    redact_json, redact_secrets, unwrap_call_result,
 };
 use crate::mcp::SUPPORTED_VERSIONS;
 use crate::platform::ProcessTree;
@@ -115,9 +115,12 @@ pub(super) fn accept_initialize(ns: &str, result: &Value) -> Result<(String, Opt
     Ok((version.to_string(), server))
 }
 
+fn remote_text(err: &Value) -> String {
+    err["message"].as_str().map(str::to_string).unwrap_or_else(|| err.to_string())
+}
+
 pub(super) fn remote_message(err: &Value) -> String {
-    let msg = err["message"].as_str().map(str::to_string).unwrap_or_else(|| err.to_string());
-    truncate_chars(&msg, ERROR_CHARS)
+    truncate_chars(&remote_text(err), ERROR_CHARS)
 }
 
 pub(super) fn needs_auth(err: &Value) -> bool {
@@ -126,9 +129,6 @@ pub(super) fn needs_auth(err: &Value) -> bool {
 
 pub(super) fn handshake_error(ns: &str, method: &str, e: RpcError) -> UpstreamError {
     match e {
-        RpcError::Remote(err) if method == "initialize" && needs_auth(&err) => {
-            UpstreamError::NeedsAuth(format!("{ns}: {}", remote_message(&err)))
-        }
         RpcError::Remote(err) => UpstreamError::Unavailable(format!("{ns}: {method} failed: {}", remote_message(&err))),
         RpcError::Failed(e) => e,
     }
@@ -267,10 +267,23 @@ impl Wire {
 
     fn keep_early_error(&self, msg: &Value) {
         let Some(err) = msg.get("error").filter(|e| e.is_object() && msg.get("method").is_none()) else { return };
-        let mut st = self.state.lock().unwrap();
-        if !st.initialized && st.early_error.as_ref().is_none_or(|kept| needs_auth(err) && !needs_auth(kept)) {
-            st.early_error = Some(err.clone());
+        let refused = {
+            let mut st = self.state.lock().unwrap();
+            let keep =
+                !st.initialized && st.early_error.as_ref().is_none_or(|kept| needs_auth(err) && !needs_auth(kept));
+            if keep {
+                st.early_error = Some(err.clone());
+            }
+            keep && needs_auth(err)
+        };
+        if let Some(reason) = self.early_reason().filter(|_| refused) {
+            self.fail_all(reason);
         }
+    }
+
+    fn early_reason(&self) -> Option<String> {
+        let err = self.early_error()?;
+        Some(truncate_chars(&self.redact(format!("{}: {}", self.ns, remote_text(&err))), ERROR_CHARS))
     }
 
     fn mark_initialized(&self) {
@@ -280,10 +293,7 @@ impl Wire {
     }
 
     fn exit_reason(&self, fallback: String) -> String {
-        match self.early_error() {
-            Some(err) => format!("{}: {}", self.ns, remote_message(&err)),
-            None => fallback,
-        }
+        self.early_reason().unwrap_or(fallback)
     }
 
     fn exit_message(&self, status: &str) -> String {
@@ -573,10 +583,19 @@ impl StdioClient {
 
     async fn handshake(&self) -> Result<Option<Value>, UpstreamError> {
         let ns = &self.name;
-        let result = self
-            .request("initialize", initialize_params(), &format!("{ns}: initialize"))
-            .await
-            .map_err(|e| handshake_error(ns, "initialize", e))?;
+        let result = self.request("initialize", initialize_params(), &format!("{ns}: initialize")).await.map_err(
+            |e| match e {
+                RpcError::Remote(err) => {
+                    let err = redact_json(err, &|s| self.wire.redact(s));
+                    if needs_auth(&err) {
+                        UpstreamError::NeedsAuth(truncate_chars(&format!("{ns}: {}", remote_text(&err)), ERROR_CHARS))
+                    } else {
+                        handshake_error(ns, "initialize", RpcError::Remote(err))
+                    }
+                }
+                e => handshake_error(ns, "initialize", e),
+            },
+        )?;
         let (_, server) = accept_initialize(ns, &result)?;
         self.wire.mark_initialized();
         let note = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
@@ -591,11 +610,11 @@ impl StdioClient {
     fn connect_failure(&self, e: UpstreamError) -> UpstreamError {
         let auth = match (&e, self.wire.early_error()) {
             (UpstreamError::NeedsAuth(m), _) => Some(m.clone()),
-            (_, Some(early)) if needs_auth(&early) => Some(format!("{}: {}", self.name, remote_message(&early))),
+            (_, Some(early)) if needs_auth(&early) => self.wire.early_reason(),
             _ => None,
         };
         if let Some(msg) = auth {
-            return UpstreamError::NeedsAuth(truncate_chars(&self.wire.redact(msg), ERROR_CHARS));
+            return UpstreamError::NeedsAuth(msg);
         }
         let mut msg = e.message().to_string();
         if self.wire.dead().is_none()
