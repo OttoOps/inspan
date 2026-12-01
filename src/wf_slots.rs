@@ -385,11 +385,16 @@ impl Wf {
         Caps::Got(base)
     }
 
-    async fn linked_profile(&self, _caller: Option<&str>) -> Option<(String, &'static str)> {
-        None
+    async fn linked_profile(&self, caller: Option<&str>) -> Option<(String, &'static str)> {
+        let own = self.store.link_get(caller?).ok().flatten().filter(|l| !l.closed)?;
+        if let Some(p) = own.profile {
+            return Some((p, "link"));
+        }
+        let parent = self.store.link_get(&own.parent).ok().flatten()?;
+        parent.profile.map(|p| (p, "parent"))
     }
 
-    async fn active_profile(
+    pub(crate) async fn active_profile(
         &self,
         method: &str,
         caller: Option<&str>,

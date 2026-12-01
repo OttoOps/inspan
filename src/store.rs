@@ -182,6 +182,8 @@ pub struct Link {
     pub brief: Option<PrBrief>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr: Option<LinkPr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     #[serde(skip)]
     pub base: LinkBase,
 }
@@ -378,6 +380,8 @@ pub struct Pending {
     pub launch: PendingLaunch,
     #[serde(default, rename = "launchId", skip_serializing_if = "Option::is_none")]
     pub launch_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -2900,6 +2904,7 @@ mod tests {
             identity: Identity::default(),
             brief: None,
             pr: None,
+            profile: None,
         };
         assert!(matches!(a.link_bind("mcp:w1", false, |_| Bind::Saved(link.clone())).unwrap(), Bind::Saved(_)));
         assert_eq!(a.links_all().unwrap().len(), 1);

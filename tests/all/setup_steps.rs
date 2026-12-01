@@ -491,6 +491,7 @@ fn retire_t3wf_warns_and_nudges_open_links_without_blocking() {
             identity: Default::default(),
             brief: None,
             pr: None,
+            profile: None,
         })
         .unwrap();
 

@@ -2840,6 +2840,7 @@ fn pending_launch(h: &H, label: &str, thread: Option<&str>, reported: bool) {
             unlinked: false,
             launch: Default::default(),
             launch_id: None,
+            profile: None,
         })
         .unwrap();
 }
@@ -14873,4 +14874,91 @@ async fn a_launch_resolver_whose_reply_was_lost_records_one_read_only_thread_whe
 
     s.h.app.wf.resume_launches().await.unwrap();
     assert_eq!((launches(), s.h.fake.sent().len()), (2, 1));
+}
+
+#[tokio::test]
+async fn launch_ticket_and_dispatch_resolve_and_carry_a_work_profile() {
+    use t3_codemode::fake::provider;
+
+    let s = start(H::new()).await;
+    let repo = s.h.dir.path().join("widgets");
+    std::fs::create_dir_all(&repo).unwrap();
+    s.h.fake.set_projects(vec![project("p-widgets", &repo.to_string_lossy())]);
+    s.h.remotes.set(&repo.to_string_lossy(), "git@github.com:acme/widgets.git");
+    s.h.fake.set_providers(vec![
+        provider("claude-2", "claudeAgent", &["claude-opus-5-5", "claude-haiku-5-5"]),
+        provider("claudeAgent", "claudeAgent", &["claude-opus-5-5"]),
+    ]);
+    write_workflow_config(
+        &s.h,
+        json!({
+            "models": {"ticket": {"provider": "claude-2", "model": "claude-opus-5-5", "effort": "medium"}},
+            "profiles": {
+                "docs": {"models": {"ticket": {"model": "claude-haiku-5-5", "effort": "low"}}},
+                "plain": {"models": {"ticket": null}}
+            }
+        }),
+    );
+
+    let out = s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#1', profile: 'nope' })").await;
+    assert!(err_text(&out).contains("no profile \"nope\"; profiles are docs, plain"), "{}", out.text);
+    let out = s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#1', profile: 'doc review' })").await;
+    assert!(err_text(&out).contains("no profile \"doc review\""), "{}", out.text);
+    let out = s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#1', profile: ' ' })").await;
+    assert!(err_text(&out).contains("no profile \"\""), "{}", out.text);
+    let cards = s.h.app.wf.cards().unwrap();
+    assert_eq!(cards.iter().filter(|c| c.text.contains("no profile")).count(), 3, "each unknown profile leaves a card");
+    assert!(s.h.fake.launched().is_empty());
+    assert!(s.h.app.store.pending_all().unwrap().is_empty());
+
+    let res = result(&s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#2', profile: 'DOCS' })").await);
+    assert_eq!((res["model"].as_str(), res["effort"].as_str()), (Some("claude-haiku-5-5"), Some("low")), "{res}");
+    assert_eq!(res["modelSource"], "profile docs");
+    let message = s.h.fake.launched()[0]["message"].as_str().unwrap().to_string();
+    assert!(
+        message.contains("role: \"ticket\", issue: \"acme/widgets#2\", profile: \"docs\", launchId: "),
+        "{message}"
+    );
+    let thread = res["thread"].as_str().unwrap().to_string();
+    let pending = s.h.app.store.pending_all().unwrap();
+    assert_eq!(pending.iter().find(|p| p.label == "widgets#2").unwrap().profile.as_deref(), Some("docs"));
+    let state = s.get("/api/state").await;
+    let row = state["tree"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["label"] == "widgets#2")
+        .unwrap_or_else(|| panic!("{state}"))
+        .clone();
+    assert_eq!(row["profile"], "docs");
+
+    s.h.wf(&thread, "join", json!({"parent": BOARD, "label": "widgets#2", "role": "ticket"})).await;
+    assert_eq!(s.h.app.store.link_get(&thread).unwrap().unwrap().profile.as_deref(), Some("docs"));
+    let state = s.get("/api/state").await;
+    let node = state["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#2").unwrap().clone();
+    assert_eq!(node["profile"], "docs");
+
+    let res = result(
+        &s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#3', profile: 'docs', model: 'claude-opus-5-5', effort: 'high' })")
+            .await,
+    );
+    assert_eq!((res["model"].as_str(), res["effort"].as_str()), (Some("claude-opus-5-5"), Some("high")), "{res}");
+    assert_eq!(res["modelSource"], "argument");
+
+    let res = result(
+        &s.h.exec("async () => wf.dispatch({ project: 'p-widgets', request: 'Cut a release.', profile: 'docs' })")
+            .await,
+    );
+    assert_eq!(res["model"], "claude-haiku-5-5", "{res}");
+    let message = s.h.fake.launched().last().unwrap()["message"].as_str().unwrap().to_string();
+    assert!(message.contains("profile: \"docs\""), "{message}");
+    let res = result(&s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#4', profile: 'plain' })").await);
+    assert_eq!(
+        (res["model"].as_str(), res["modelSource"].as_str()),
+        (Some("claude-opus-5-5"), Some("default")),
+        "{res}"
+    );
+    let out =
+        s.h.exec("async () => wf.dispatch({ project: 'p-widgets', request: 'Cut a release.', profile: 'gone' })").await;
+    assert!(err_text(&out).contains("no profile \"gone\""), "{}", out.text);
 }

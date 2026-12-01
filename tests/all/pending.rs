@@ -45,6 +45,7 @@ fn row(parent: &str, label: &str, at: &str, thread: Option<&str>) -> Pending {
         unlinked: false,
         launch: Default::default(),
         launch_id: Some(format!("{label}@{at}")),
+        profile: None,
     }
 }
 

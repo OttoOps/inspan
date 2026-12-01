@@ -600,6 +600,7 @@ impl Wf {
                 title: None,
                 model: None,
                 effort: None,
+                profile: None,
             };
             let mut out = match self.launch_ticket(args).await {
                 Ok(v) => v,

@@ -49,6 +49,7 @@ struct InitArgs {
     #[serde(rename = "parentIssue")]
     parent_issue: Option<String>,
     part: Option<String>,
+    profile: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +62,7 @@ struct OpenChildArgs {
     parent_issue: Option<String>,
     part: Option<String>,
     pr: Option<PrBrief>,
+    profile: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -78,6 +80,7 @@ struct JoinArgs {
     part: Option<String>,
     #[serde(rename = "launchId")]
     launch_id: Option<String>,
+    profile: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -266,10 +269,11 @@ pub(crate) fn child_join_call(
     role: &str,
     params: LinkParams,
     id: &Identity,
+    profile: Option<&str>,
     launch_id: Option<&str>,
 ) -> String {
     format!(
-        "async () => wf.join({{ parent: {}, label: {}, role: {}, down: {}, miss: {}, stall: {}{}{} }})",
+        "async () => wf.join({{ parent: {}, label: {}, role: {}, down: {}, miss: {}, stall: {}{}{}{} }})",
         json!(parent),
         json!(label),
         json!(role),
@@ -277,6 +281,7 @@ pub(crate) fn child_join_call(
         params.miss,
         params.stall,
         identity_args(id),
+        crate::board::profile_arg(profile),
         crate::board::launch_id_arg(launch_id)
     )
 }
@@ -766,7 +771,8 @@ impl Wf {
                 let id =
                     checked_identity("openChild", a.issue.as_deref(), a.parent_issue.as_deref(), a.part.as_deref())?;
                 let brief = a.pr.map(crate::wf_pr::checked_brief).transpose()?;
-                self.open_child(me, &a.role, &a.label, id, brief).await
+                let profile = crate::slots::checked_profile("openChild", a.profile.as_deref())?;
+                self.open_child(me, &a.role, &a.label, id, brief, profile).await
             }
             "join" => self.join(me, parse(method, args)?).await,
             "issue" => self.report_issue(me, parse::<IssueArgs>(method, args)?).await,
@@ -816,6 +822,7 @@ impl Wf {
         let config = self.config();
         config.check_role(&a.role)?;
         let id = checked_identity("init", a.issue.as_deref(), a.parent_issue.as_deref(), a.part.as_deref())?;
+        let profile = crate::slots::checked_profile("init", a.profile.as_deref())?;
         let guard = self.lock.lock().await;
         let open = self.store.link_get(me)?.filter(|l| !l.closed);
         if !a.root && open.is_none() && config.board_oversees(&a.role) {
@@ -839,17 +846,28 @@ impl Wf {
                 parent_issue: id.parent_issue,
                 part: id.part,
                 launch_id: None,
+                profile,
             };
             let joined = self.bind(me, args, thread.as_ref(), true).await?;
             return Ok(json!({"thread": me, "role": a.role, "root": false, "parent": joined["parent"],
                 "label": joined["label"], "watcher": self.watcher_line()}));
         }
+        if profile.is_some() && open.is_none() {
+            bail!(
+                "wf.init: profile needs a link, and this thread has none; pass profile on wf.openChild for each child instead"
+            );
+        }
         self.store.node_set(me, &a.role, &self.now())?;
         let mut out = json!({"thread": me, "role": a.role, "root": open.is_none(), "watcher": self.watcher_line()});
-        if let Some(l) = open {
+        if let Some(mut l) = open {
             self.store.pending_mark_linked(me)?;
             out["parent"] = json!(l.parent);
             out["label"] = json!(l.label);
+            if profile.is_some() && l.profile != profile {
+                l.profile = profile;
+                self.store.link_save(&l)?;
+            }
+            out["profile"] = json!(l.profile);
         }
         Ok(out)
     }
@@ -861,6 +879,7 @@ impl Wf {
         label: &str,
         identity: Identity,
         brief: Option<PrBrief>,
+        profile: Option<String>,
     ) -> Result<Value> {
         if label.trim().is_empty() {
             bail!("wf.openChild: label must not be empty");
@@ -889,8 +908,9 @@ impl Wf {
             unlinked,
             launch: Default::default(),
             launch_id: Some(launch_id.clone()),
+            profile: profile.clone(),
         })?;
-        let call = child_join_call(me, label, role, params, &identity, Some(&launch_id));
+        let call = child_join_call(me, label, role, params, &identity, profile.as_deref(), Some(&launch_id));
         let brief = format!(
             "## t3-codemode link\n\
              This thread is a child on a t3-codemode link. Before anything else, call the t3cm `execute` tool with:\n\
@@ -918,6 +938,7 @@ impl Wf {
     async fn join(&self, me: &str, a: JoinArgs) -> Result<Value> {
         self.config().check_role(&a.role)?;
         checked_identity("join", a.issue.as_deref(), a.parent_issue.as_deref(), a.part.as_deref())?;
+        crate::slots::checked_profile("join", a.profile.as_deref())?;
         let thread = self.read_thread(me).await.ok();
         self.bind(me, a, thread.as_ref(), false).await
     }
@@ -926,6 +947,7 @@ impl Wf {
         let field = |k: &str| thread.and_then(|t| t[k].as_str()).map(String::from);
         let (link_url, project) = (field("link"), field("projectId"));
         let given = checked_identity("join", a.issue.as_deref(), a.parent_issue.as_deref(), a.part.as_deref())?;
+        let given_profile = crate::slots::checked_profile("join", a.profile.as_deref())?;
         let _g = self.lock.lock().await;
         let parent_role = self.store.node_role(&a.parent)?;
         let config = self.config();
@@ -966,7 +988,8 @@ impl Wf {
         }
         let mine = row.filter(|p| ours(p));
         let (clear, launch_id) = (mine.is_some(), mine.as_ref().and_then(|p| p.launch_id.clone()));
-        let (reserved, reserved_brief) = mine.map(|p| (p.identity, p.brief)).unwrap_or_default();
+        let (reserved, reserved_brief, reserved_profile) =
+            mine.map(|p| (p.identity, p.brief, p.profile)).unwrap_or_default();
         let launched_by = auto.then_some(BOARD);
         let launch_id = launch_id.as_deref();
         let bound = self.store.link_bind_launched(me, clear, launch_id, launched_by, |current, launch| {
@@ -982,6 +1005,11 @@ impl Wf {
                 .and_then(|p| p.brief.clone())
                 .or_else(|| reserved_brief.clone())
                 .or_else(|| old.as_ref().and_then(|o| o.brief.clone()));
+            let profile =
+                given_profile.clone().or_else(|| launch.and_then(|p| p.profile.clone())).or_else(|| match &old {
+                    Some(o) => o.profile.clone(),
+                    None => reserved_profile.clone(),
+                });
             Bind::Saved(Link {
                 child: me.into(),
                 parent: a.parent.clone(),
@@ -1017,6 +1045,7 @@ impl Wf {
                 identity,
                 brief,
                 pr: old.as_ref().and_then(|o| o.pr.clone()),
+                profile,
             })
         })?;
         self.store.pending_mark_linked(me)?;
@@ -1463,12 +1492,15 @@ impl Wf {
                 "status": status, "asks": count(&live["pendingRequestCount"]), "background": count(&live["pendingBackgroundTasks"]),
                 "gate": k.gate, "paused": k.paused_at.is_some(),
                 "issue": k.identity.issue, "parentIssue": k.identity.parent_issue, "part": k.identity.part,
+                "profile": k.profile,
                 "lastUp": local_clock(&k.last_up), "nudges": k.nudges, "unread": k.unread.len(),
                 "settled": k.settled_at.is_some(),
                 "last": last.map(|m| json!({"handle": m.handle, "kind": m.kind, "head": m.head(90)})),
             }));
         }
-        let parent = parent.map(|p| json!({"thread": p.parent, "label": p.label, "closed": p.closed, "gate": p.gate}));
+        let parent = parent.map(
+            |p| json!({"thread": p.parent, "label": p.label, "closed": p.closed, "gate": p.gate, "profile": p.profile}),
+        );
         Ok(json!({"parent": parent, "children": children}))
     }
 

@@ -2701,6 +2701,7 @@ impl Wf {
             title: i.title,
             model: None,
             effort: None,
+            profile: None,
         };
         let mut r = self.launch_ticket(args).await?;
         r["id"] = json!(id);

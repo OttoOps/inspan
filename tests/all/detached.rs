@@ -103,11 +103,17 @@ fn launch_args() -> LaunchArgs {
         title: Some("Fix the grader".into()),
         model: None,
         effort: None,
+        profile: None,
     }
 }
 
 fn dispatch_args() -> DispatchArgs {
-    DispatchArgs { project: "p-widgets".into(), request: "Cut a release.".into(), title: Some("release".into()) }
+    DispatchArgs {
+        project: "p-widgets".into(),
+        request: "Cut a release.".into(),
+        title: Some("release".into()),
+        profile: None,
+    }
 }
 
 fn launched_and_tracked(h: &H) -> bool {

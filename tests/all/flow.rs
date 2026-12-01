@@ -160,6 +160,7 @@ async fn a_launch_not_yet_joined_takes_a_slot_and_free_slots_never_go_below_zero
         unlinked: false,
         launch: Default::default(),
         launch_id: None,
+        profile: None,
     };
     h.app.store.pending_put(&pending).unwrap();
 
@@ -1406,6 +1407,7 @@ async fn the_header_counts_every_open_ticket_and_pending_launch_against_the_cap(
         unlinked: false,
         launch: Default::default(),
         launch_id: None,
+        profile: None,
     };
     h.app.store.pending_put(&pending).unwrap();
     let (html, st, view) = panel_page(h).await;
@@ -2453,6 +2455,7 @@ async fn recreated_old_repo_evicts_cached_alias_during_launch_routing() {
             title: None,
             model: None,
             effort: None,
+            profile: None,
         })
         .await
         .unwrap();
@@ -2505,6 +2508,7 @@ async fn pre_rename_open_ticket_matches_canonical_issue_in_plan_graph_and_launch
             title: None,
             model: None,
             effort: None,
+            profile: None,
         })
         .await;
     assert!(dup.is_err(), "duplicate launch of renamed issue must fail: {dup:?}");
@@ -2598,6 +2602,7 @@ async fn pending_ticket_uses_saved_project_under_unavailable_discovery() {
             unlinked: false,
             launch: Default::default(),
             launch_id: None,
+            profile: None,
         })
         .unwrap();
 
@@ -2628,6 +2633,7 @@ async fn pending_ticket_uses_saved_project_under_unavailable_discovery() {
             unlinked: false,
             launch: Default::default(),
             launch_id: None,
+            profile: None,
         })
         .unwrap();
 
@@ -4356,6 +4362,7 @@ async fn sequential_ticket_part_chains_emit_pr_stack_and_unblock_when_earlier_pa
                 unlinked: false,
                 launch: Default::default(),
                 launch_id: None,
+                profile: None,
             })
             .unwrap();
     }
@@ -4938,6 +4945,7 @@ async fn exact_spaced_paths_pending_worktrees_priority_displacement_optional_pr_
             unlinked: false,
             launch: Default::default(),
             launch_id: None,
+            profile: None,
         })
         .unwrap();
     h.app.wf.board_tick().await.unwrap();
@@ -7061,6 +7069,7 @@ async fn launching_pending_tickets_render_and_click_identically_in_flow_mode_and
             unlinked: false,
             launch: Default::default(),
             launch_id: None,
+            profile: None,
         })
         .unwrap();
     h.app.wf.board_tick().await.unwrap();
@@ -9546,4 +9555,38 @@ async fn a_triage_launch_whose_reply_was_lost_records_one_read_only_thread_when_
 
     h.app.wf.resume_launches().await.unwrap();
     assert_eq!((launches(), h.fake.sent().len()), (2, 1));
+}
+
+#[tokio::test]
+async fn a_profile_label_launches_with_its_profile_and_an_unknown_one_launches_without() {
+    let h = flowing_with(2, "auto");
+    let cfg = t3_codemode::platform::config_dir_under(&h.dir.path().join("home"), None).join("workflow.json");
+    std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+    std::fs::write(cfg, json!({"profiles": {"docs": {"passes": []}}}).to_string()).unwrap();
+    issue(&h, REPO, 1, &[FLOW, "Profile: DOCS"], 1);
+    issue(&h, REPO, 2, &[FLOW, "profile:nope"], 2);
+
+    let g = graph(&h).await;
+    assert_eq!(node(&g, "acme/widgets#1")["profile"], "DOCS");
+    let f = flow(&h).await;
+    assert_eq!(f["queue"][0]["profile"], "DOCS");
+
+    next(&h).await;
+    let r = next(&h).await;
+
+    let launched = h.fake.launched();
+    assert_eq!(launched.len(), 2, "{r}");
+    let message = |i: usize| launched[i]["message"].as_str().unwrap().to_string();
+    assert!(message(0).contains("issue: \"acme/widgets#1\", profile: \"docs\""), "{}", message(0));
+    assert!(!message(1).contains("profile"), "{}", message(1));
+    let warning = r["picked"][0]["profileWarning"].as_str().unwrap();
+    assert_eq!(
+        warning,
+        "Flow launches widgets#2 without its profile:nope label's profile: no profile \"nope\"; profiles are docs"
+    );
+    let feed = h.app.wf.feed(10).unwrap();
+    assert!(feed.iter().any(|m| m["head"] == warning), "{feed:?}");
+    let pending = h.app.store.pending_all().unwrap();
+    let profile_of = |label: &str| pending.iter().find(|p| p.label == label).unwrap().profile.clone();
+    assert_eq!((profile_of("widgets#1").as_deref(), profile_of("widgets#2")), (Some("docs"), None));
 }

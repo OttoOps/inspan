@@ -1525,3 +1525,27 @@ async fn opening_a_delivery_gate_keeps_an_open_ready_merge_card_open() {
     assert_eq!(remaining[0]["id"], merge_card);
     assert_eq!(gate_of(&h, TICKET).as_deref(), Some("merge"));
 }
+
+#[tokio::test]
+async fn an_opened_pr_is_checked_against_the_tickets_profile_passes() {
+    let h = setup(json!({"passes": ["deploy"], "profiles": {"docs": {"passes": ["verify"]}}}));
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket", "profile": "docs"})).await;
+    let args = json!({"role": "worker", "label": "#41 PR 1/1", "issue": "acme/widgets#41", "part": "1/1",
+                      "pr": pr_format()});
+    h.wf(TICKET, "openChild", args).await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#41 PR 1/1", "role": "worker"})).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+
+    let r = pr_event(&h, opened(HEAD)).await;
+
+    assert_eq!(r["status"], "rewrite", "{r}");
+    assert_eq!(
+        r["missing"],
+        json!(["the verify pass on the Publishing line"]),
+        "the docs profile's passes, not the base"
+    );
+    let publishing = "Publishing: pr skill; passes: verify ok";
+    let again =
+        pr_event(&h, json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD, "publishing": publishing})).await;
+    assert_eq!(again["status"], "open", "{again}");
+}

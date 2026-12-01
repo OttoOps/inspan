@@ -1860,7 +1860,8 @@ async fn a_failed_board_ask_and_dispatch_roll_back_their_picks() {
     assert!(credits(&h).is_empty(), "{:?}", credits(&h));
     assert!(h.app.store.picks("opus", 100).unwrap().is_empty());
     refuse_launch(&h);
-    let args = DispatchArgs { project: "p-widgets".into(), request: "Cut a release.".into(), title: None };
+    let args =
+        DispatchArgs { project: "p-widgets".into(), request: "Cut a release.".into(), title: None, profile: None };
     let out = h.app.wf.dispatch_request(None, args).await.unwrap();
     assert_eq!(out["ok"], false, "{out}");
     assert!(credits(&h).is_empty(), "{:?}", credits(&h));
@@ -1884,9 +1885,11 @@ async fn a_launch_refused_at_its_reservation_rolls_back_its_pick() {
         title: None,
         model: None,
         effort: None,
+        profile: None,
     };
     hold_and_drop(h.app.wf.launch_ticket(args), &gate).await;
-    let request = DispatchArgs { project: "p-widgets".into(), request: "Cut a release.".into(), title: None };
+    let request =
+        DispatchArgs { project: "p-widgets".into(), request: "Cut a release.".into(), title: None, profile: None };
     let other = h.app.wf.dispatch_request(None, request).await.unwrap();
     assert_eq!(other["ok"], true, "{other}");
     gate.release();

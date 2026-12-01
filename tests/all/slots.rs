@@ -1498,3 +1498,105 @@ fn doctor_warns_when_worker_and_reviewer_share_a_driver() {
     let unset = json!({"models": {"worker": model(json!(null)), "reviewer": model(json!(null))}, "profiles": []});
     assert!(drivers(&unset, Some(&caps), None).warnings.is_empty());
 }
+
+fn join_call(brief: &Value) -> String {
+    brief["brief"].as_str().unwrap().lines().find(|l| l.starts_with("async () => wf.join")).unwrap().to_string()
+}
+
+#[tokio::test]
+async fn a_tickets_link_profile_applies_to_its_workers_unless_overridden() {
+    const OVERSEER: &str = "mcp:overseer";
+    const TICKET: &str = "mcp:ticket";
+    let s = S::new("claude-2");
+    let mine = s.home.join(".claude-2");
+    for name in ["pr", "unslop"] {
+        skill(&mine.join("skills"), name, false);
+    }
+    s.thread(OVERSEER, "claude-2");
+    s.thread(TICKET, "claude-2");
+    s.config(json!({
+        "passes": ["pr"],
+        "profiles": {"docs": {"passes": ["pr", "unslop"]}, "security": {"passes": ["unslop"]}}
+    }));
+    let at = |id: &'static str, code: String| {
+        let mine = mine.clone();
+        let s = &s;
+        async move { ok_json(&s.run(Some(id), &code, own(&mine)).await)["result"].clone() }
+    };
+    let names = |v: &Value| -> Vec<String> {
+        v["skills"].as_array().unwrap().iter().filter_map(|p| p["name"].as_str().map(String::from)).collect()
+    };
+    at(OVERSEER, "async () => wf.init({ role: \"overseer\" })".into()).await;
+    let ticket =
+        at(OVERSEER, "async () => wf.openChild({ role: \"ticket\", label: \"T\", profile: \"Docs\" })".into()).await;
+    let call = join_call(&ticket);
+    assert!(call.contains(", profile: \"Docs\""), "{call}");
+    at(TICKET, call).await;
+    assert_eq!(s.h.app.store.link_get(TICKET).unwrap().unwrap().profile.as_deref(), Some("Docs"));
+    let worker = at(TICKET, "async () => wf.openChild({ role: \"worker\", label: \"W\" })".into()).await;
+    let call = join_call(&worker);
+    assert!(!call.contains("profile"), "{call}");
+    at(ME, call).await;
+    assert_eq!(s.h.app.store.link_get(ME).unwrap().unwrap().profile, None);
+
+    let own_slot = at(TICKET, "async () => wf.slot(\"passes\")".into()).await;
+    assert_eq!(own_slot["profile"], json!({"name": "docs", "source": "link"}));
+    let inherited = at(ME, "async () => wf.slot(\"passes\")".into()).await;
+    assert_eq!(inherited["profile"], json!({"name": "docs", "source": "parent"}));
+    assert_eq!(names(&inherited), ["pr", "unslop"]);
+    let argued = at(ME, "async () => wf.slot(\"passes\", { profile: \"security\" })".into()).await;
+    assert_eq!(argued["profile"], json!({"name": "security", "source": "argument"}));
+
+    let rejoin = |profile: &str| {
+        let extra = if profile.is_empty() { String::new() } else { format!(", profile: {profile:?}") };
+        format!("async () => wf.join({{ parent: {TICKET:?}, label: \"W\", role: \"worker\"{extra} }})")
+    };
+    at(ME, rejoin("security")).await;
+    let own_link = at(ME, "async () => wf.slot(\"passes\")".into()).await;
+    assert_eq!(own_link["profile"], json!({"name": "security", "source": "link"}));
+    at(ME, rejoin("")).await;
+    assert_eq!(s.h.app.store.link_get(ME).unwrap().unwrap().profile.as_deref(), Some("security"), "a rejoin keeps it");
+
+    at(ME, rejoin("gone")).await;
+    let stale = at(ME, "async () => wf.slot(\"passes\")".into()).await;
+    assert_eq!(stale["profile"], json!(null));
+    assert_eq!(names(&stale), ["pr"]);
+    let warned = stale["warnings"].as_array().unwrap().iter().any(|w| {
+        w.as_str()
+            .unwrap()
+            .starts_with("the link profile \"gone\" is no longer configured, so slots resolved without a profile")
+    });
+    assert!(warned, "{}", stale["warnings"]);
+
+    let board = at(OVERSEER, "async () => wf.board()".into()).await;
+    assert_eq!(board["children"][0]["profile"], "Docs");
+    let mine_board = at(ME, "async () => wf.board()".into()).await;
+    assert_eq!(mine_board["parent"]["profile"], "gone");
+
+    let bad = s
+        .run(
+            Some(ME),
+            "async () => wf.join({ parent: \"x\", label: \"W\", role: \"worker\", profile: \"no good\" })",
+            own(&mine),
+        )
+        .await;
+    assert!(bad.is_error && bad.text.contains("is not a profile name"), "{}", bad.text);
+}
+
+#[tokio::test]
+async fn init_stores_a_profile_on_the_link_and_refuses_one_without_a_link() {
+    const ROOT: &str = "mcp:root";
+    let s = S::new("claude-2");
+    s.thread(ROOT, "claude-2");
+    s.config(json!({"profiles": {"docs": {"passes": []}}}));
+    let out =
+        s.run(Some(ROOT), "async () => wf.init({ role: \"overseer\", profile: \"docs\" })", Reported::default()).await;
+    assert!(out.is_error && out.text.contains("wf.init: profile needs a link"), "{}", out.text);
+
+    let joined = s.call("async () => wf.init({ role: \"ticket\", profile: \"docs\" })", Reported::default()).await;
+    assert_eq!(joined["parent"], "board");
+    assert_eq!(s.h.app.store.link_get(ME).unwrap().unwrap().profile.as_deref(), Some("docs"));
+    let again = s.call("async () => wf.init({ role: \"ticket\", profile: \"other\" })", Reported::default()).await;
+    assert_eq!(again["profile"], "other");
+    assert_eq!(s.h.app.store.link_get(ME).unwrap().unwrap().profile.as_deref(), Some("other"));
+}

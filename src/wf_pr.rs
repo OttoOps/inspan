@@ -835,7 +835,12 @@ impl Wf {
     async fn slots_of(&self, me: &str, rep: &Reported) -> Result<Value> {
         let ctx = self.slot_ctx(Some(me), rep, None, None).await?;
         let r = self.resolve_slots(&ctx, &[]).await?;
-        Ok(r.all(&Caps::Unchecked))
+        let mut warnings = Vec::new();
+        let active = self.active_profile("pr", Some(me), &r, None, None, &mut warnings).await?;
+        for w in warnings {
+            tracing::warn!("wf.pr: {w}");
+        }
+        Ok(r.all_with(&Caps::Unchecked, active.as_ref()))
     }
 
     async fn read_pr(&self, repo: &str, number: u64) -> Result<Detail> {
