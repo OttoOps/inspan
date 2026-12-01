@@ -10507,7 +10507,7 @@ async fn remote_board_manifest_and_icons_respect_guards_and_csp() {
     use t3_codemode::config::RemoteOrigin;
     use t3_codemode::pairing;
 
-    let assets = ["/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png"];
+    let assets = ["/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", "/pcm-worklet.js"];
 
     // 1. Loopback serves manifest and icons within zero-external-request CSP, and remote mode off refuses them.
     let off = start(H::new()).await;
