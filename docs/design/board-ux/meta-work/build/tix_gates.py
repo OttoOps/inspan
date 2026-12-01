@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the built board's report.json: grouped-list gates (C1-C5, U1, N1, G11, strict CSP), the 390 px phone gate (Z3) and the keyboard contract."""
+"""Check the built board's report.json: grouped-list gates (C1-C5, U1, N1, G11, strict CSP), Needs you and #tele (M2, M3), the 390 px phone gate (Z3) and the keyboard contract."""
 
 from __future__ import annotations
 
@@ -224,6 +224,58 @@ def page_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
     }
 
 
+CARD_ORDER = ["widgets#103", "atlas#9", "ledger#40", "ledger#45"]
+ASKS = {
+    "widgets#103": "Decide how the v2 migration treats tenants with null cursors",
+    "atlas#9": 'Reply "streets" or "satellite" to pick the default basemap for new projects',
+    "ledger#40": 'Reply "merge" to merge #44 (PR 2 of 3) at head 9f03c5a',
+    "ledger#45": "Launch ledger#45 next? (priority: high)",
+}
+BOTTLENECK = [
+    "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151)",
+    "6 total (adds widgets#108 via #105)",
+]
+TELE = "13/14 slots (1 free) · 6 running"
+WAIT = "Waiting: 4 person · 11 dep · 12 slot"
+
+
+def needs_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
+    st = {v: report["stills"][f"{layout}-{v}"]["needs"] for v in ("1440-light", "1440-dark", "1280-light")}
+    light = st["1440-light"]
+    cards = light["cards"]
+    first = cards[0] if cards else {}
+    rest = cards[1:]
+    insp = report["probes"][layout]["inspect"]
+    m2 = {
+        "order": [c["label"] for c in cards] == CARD_ORDER,
+        "chain": first.get("bn") is not None and all(t in first["bn"] for t in BOTTLENECK),
+        "inCard1Only": all(c["bn"] is None for c in rest),
+        "inspect": first.get("inspect") == "Inspect" and insp["open"] and insp["label"] and insp["title"] == "Migrate sync state to the v2 schema" and insp["view"] == "dispatch"
+        and not insp["back"]["open"] and insp["back"]["focus"] == "bnbtn",
+        "authentic": all(ASKS.get(c["label"]) == c["ask"] for c in cards),
+        "cta": first.get("cta") == "Reply with decision" and not first.get("reply") and not first.get("opts"),
+        "optionCards": all(c["opts"] and c["cta"] is None and not c["reply"] for c in rest),
+        "equalWeight": all(len({o["look"] for o in c["opts"]}) == 1 for c in rest),
+    }
+    m3 = {
+        v: s["teleShown"] and s["tele"] == TELE and "13 running" not in s["tele"] and s["wait"] == WAIT
+        for v, s in st.items()
+    }
+    ph = report["phone"][layout]["landing"]
+    vh = ph["viewport"][1]
+    view = {v: len(s["cards"]) == 4 and all(c["full"] for c in s["cards"]) for v, s in st.items()}
+    view["390-light"] = len(ph["cards"]) == 4 and all(c["full"] and c["bottom"] <= vh for c in ph["cards"]) and not ph["sideways"] and not ph["wide"]
+    return {
+        "M2": {"pass": all(m2.values()), "checks": m2, "cards": cards, "inspect": insp},
+        "M3": {"pass": all(m3.values()), "checks": m3, "tele": {v: [s["tele"], s["wait"]] for v, s in st.items()}},
+        "cardsInView": {
+            "pass": all(view.values()) and not any(report["stills"][f"{layout}-{v}"]["sideways"] for v in st),
+            "checks": view,
+            "full": {v: [c["full"] for c in s["cards"]] for v, s in st.items()},
+        },
+    }
+
+
 PHONE_TABS = ["all", "issues", "prs", "graph"]
 GROUP_WORD = {"initiative": "initiative", "state": "state", "repo": "repository"}
 SKIPS = ["Skip to Needs you", "Skip to Issues in progress", "Skip to PRs in progress"]
@@ -363,6 +415,7 @@ def main() -> None:
             "prs": pr_gates(report, layout),
             "new": new_gates(report, layout),
             "page": page_gates(report, layout),
+            "needs": needs_gates(report, layout),
             "phone": phone_gates(report, layout),
             "keys": key_gates(report, layout),
         }

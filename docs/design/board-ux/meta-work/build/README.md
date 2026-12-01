@@ -5,7 +5,10 @@ sections 2.1, 2.2 and the `#p-tix` rows of 2.5 of
 [`../iteration-1-design.md`](../iteration-1-design.md) into `src/board.html`.
 PR 2 builds sections 2.3, 2.4, the `#p-prs` and `#p-new` rows of 2.5 and
 polish item 6.4(c). PR 3 builds section 4: the keyboard and screen-reader
-contract and the 390 px phone layout. These files check the built board against the gates the
+contract and the 390 px phone layout. PR 1 of
+[#397](https://github.com/OttoOps/t3-codemode/issues/397) builds sections 3.1
+and 3.4: the truthful `#tele` strip, impact-ranked Needs you cards and the
+Top bottleneck row on the top blocker card. These files check the built board against the gates the
 [mockups](../mockups/README.md) were judged on, using the Phase 2
 [fixture](../fixture/README.md) instead of the mockup's static data.
 
@@ -29,6 +32,7 @@ Requirements: the repository's Rust toolchain, `jq`, `python3`,
 `tix_capture.js` loads Dispatch and Workspace at 1440x900 in light and dark,
 and at 1280x800 in light. In each layout it then presses Expand all, Fold
 healthy, each group-by button and the first card jump in Issues in progress;
+presses Inspect on the Top bottleneck row and closes the drawer with Escape;
 opens and folds Recently merged and presses Merged, All and Active in PRs in
 progress; and opens New Issues, presses Repository, Filing thread and Newest,
 and reloads it dark. At 390x844 it lands on Dispatch and taps the Issues,
@@ -37,7 +41,7 @@ links, `j`/`k` across Issues in progress, Space and Enter on a group header,
 Enter, Escape and Space on a row, `g s`/`g r`/`g i`, `/`, `1` to `4` and `t`,
 then folds a PR group under a focused row and reads the chevron transition with
 and without reduced motion. `tix_gates.py` reads its `report.json` and writes
-`gates.json`, with the gates under `tix`, `prs`, `new`, `page`, `phone` and
+`gates.json`, with the gates under `tix`, `prs`, `new`, `page`, `needs`, `phone` and
 `keys` for each layout:
 
 | Pane | Gate | Passes when |
@@ -60,6 +64,9 @@ and without reduced motion. `tix_gates.py` reads its `report.json` and writes
 | `new` | `G11` | The lowest text contrast inside `#p-new` is at least 4.5:1 in light and dark. |
 | `page` | `U1` | The page neither scrolls nor scrolls sideways at 1440x900 light and dark or 1280x800. |
 | `page` | `N1` | No pane, card, drawer or group header has a gradient or box shadow, in light or dark. |
+| `needs` | `M2` | The cards rank `widgets#103`, `atlas#9`, `ledger#40`, `ledger#45`, each with its own prompt as sent. Only the first carries the Top bottleneck row, reading `widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) · 6 total (adds widgets#108 via #105)`, and its Inspect opens `widgets#103` in the drawer without leaving Dispatch, with Escape returning focus to Inspect. The blocker offers `Reply with decision` and no Reply; each option card offers only its options, all styled alike. |
+| `needs` | `M3` | At 1440x900 light and dark and 1280x800, `#tele` reads `13/14 slots (1 free) · 6 running` and `Waiting: 4 person · 11 dep · 12 slot`, never `13 running`. |
+| `needs` | `cardsInView` | All 4 cards sit wholly inside their scroll box and the viewport at 1440x900 light and dark, 1280x800 and 390x844, with nothing scrolling sideways. |
 | `phone` | `Z3` | At 390x844 a 44 px `role="tablist"` bar sits right under the header, in place of the view tabs and Workspace nav, with All, Issues, PRs and Graph in order. All 4 Needs you cards end above the fold with 30-36 px action buttons. One tap on Issues shows only Issues in progress, its top in the first third of the screen; PRs shows only PRs in progress, and All shows all three. Nothing scrolls sideways. Each ticket and PR row puts its key and whole title on line 1 and its status and right-aligned age below, PR status beside the parent, and each pane header keeps its title above its group-by controls. |
 | `keys` | `skip` | The skip links read Needs you, Issues in progress and PRs in progress, Initiatives stays hidden while `#p-init` is missing, the first Tab shows the first link, and each link lands focus in its list. |
 | `keys` | `jk` | `j` walks every visible row and group header of Issues in progress in DOM order, `k` steps back, and each stop shows a 2 px solid focus outline. |
@@ -71,6 +78,13 @@ and without reduced motion. `tix_gates.py` reads its `report.json` and writes
 | `keys` | `a11y` | The chevron transition is `0s` under reduced motion and not otherwise, every status pill in view has its glyph, and the landmarks, dialog, live region, header buttons and `role="group"` switches carry the section 4.1 roles. |
 | | `C5` | Dispatch and Workspace show the same ticket groups and parent chips, the same pull request groups, rows and parents, Recently merged, and the same New issues groups, with at most one context bar and one slot counter. |
 | | `CSP` | No console errors on the board and no request leaves the fixture. |
+
+The fixture always runs with the flow on, so the section 5.4 cases for these
+parts (flow off, a stale flow cache, an older `/api/state` or `/api/flow`
+without the #395 fields, and an empty board) are covered by the
+`the_strip_separates_slots_from_running_and_waits_by_cause` and
+`needs_you_ranks_by_impact_and_names_the_top_bottleneck_on_its_card` tests in
+`tests/all/board.rs`.
 
 `captures/` holds the last run: `report.json`, `gates.json` and, for each
 layout, the landing stills, Expand all, Recently merged opened, New issues
