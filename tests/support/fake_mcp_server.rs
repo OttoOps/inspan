@@ -258,6 +258,9 @@ async fn main() {
         let error: Value = serde_json::from_str(&error).unwrap();
         println!("{}", json!({"jsonrpc": "2.0", "id": id, "error": error}));
         let _ = std::io::stdout().flush();
+        if std::env::var("FAKE_MCP_EARLY_HANG").is_ok() {
+            std::thread::sleep(Duration::from_secs(3600));
+        }
         std::process::exit(1);
     }
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
