@@ -2694,6 +2694,17 @@ fn release_pick(tx: &rusqlite::Transaction, seq: i64) -> Result<bool> {
         )
         .optional()?;
     let Some((pool, data)) = row else { return Ok(false) };
+    let held: Option<i64> = tx
+        .query_row(
+            "SELECT 1 FROM pending WHERE json_extract(data, '$.pick.seq') = ?1
+             UNION ALL SELECT 1 FROM ask_launches WHERE json_extract(data, '$.pick.seq') = ?1 LIMIT 1",
+            [seq],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if held.is_some() {
+        return Ok(false);
+    }
     let v: Value = serde_json::from_str(&data)?;
     let debit: BTreeMap<String, i64> = serde_json::from_value(v["debit"].clone()).unwrap_or_default();
     tx.execute("DELETE FROM pool_picks WHERE seq = ?1", [seq])?;
