@@ -200,6 +200,7 @@ async (page) => {
         pill: txt(r.querySelector('[data-part="stp"]')),
         jump: r.querySelector('[data-part="needs"]') && !r.querySelector('[data-part="needs"]').hidden ? txt(r.querySelector('[data-part="needs"]')) : null,
         note: r.querySelector('[data-part="note"]') && !r.querySelector('[data-part="note"]').hidden ? txt(r.querySelector('[data-part="note"]')) : null,
+        noteWhole: r.querySelector('[data-part="note"]') ? r.querySelector('[data-part="note"]').scrollWidth <= r.querySelector('[data-part="note"]').clientWidth + 1 : null,
         holds: r.querySelector('[data-part="holds"]') && !r.querySelector('[data-part="holds"]').hidden ? txt(r.querySelector('[data-part="holds"]')) : null,
         step: r.querySelector('[data-part="wstep"]') && shown(r.querySelector('[data-part="wstep"]')) ? txt(r.querySelector('[data-part="wstep"]')) : null,
         dots: [...r.querySelectorAll(".st-dot")].filter(shown).length,
