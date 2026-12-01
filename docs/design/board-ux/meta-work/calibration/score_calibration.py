@@ -1911,6 +1911,89 @@ ITER1_FLOORS: dict[str, float] = {
 }
 
 
+SLOP_STOP = {
+    "the", "and", "for", "with", "that", "this", "from", "into", "onto", "each", "every",
+    "row", "card", "still", "png", "add", "show", "use", "both", "has", "have", "its", "all", "any", "same",
+    "redundant", "duplicate", "duplicated", "repeated", "repeat", "beside", "above", "below", "next",
+    "small", "explicit", "text", "link", "button", "label", "visible", "already", "separate", "identical",
+}
+SLOP_ELEMENTS = {
+    "strip": "bar", "minibar": "bar",
+    "chip": "pill", "badge": "pill", "tag": "pill",
+    "icon": "glyph", "cross": "glyph",
+    "donut": "ring",
+    "tagline": "subtitle",
+    "emoji": "reaction",
+}
+SLOP_SURFACES = {"initiative": "initiative", "issue": "ticket", "ticket": "ticket"}
+
+
+def _slop_stem(tok: str) -> str:
+    if tok.endswith("ies") and len(tok) > 4:
+        tok = tok[:-3] + "y"
+    elif tok.endswith("s") and not tok.endswith("ss") and len(tok) > 3:
+        tok = tok[:-1]
+    return SLOP_ELEMENTS.get(tok, tok)
+
+
+def slop_terms(flag: Any) -> set[str]:
+    """Content terms of a slop flag, element synonyms folded; issue keys and stills only locate it."""
+    text = str(flag).lower()
+    text = re.sub(r"\b[a-z0-9_.-]*#\d+\b|#\d+", " ", text)
+    text = re.sub(r"\b[a-z]-\d+\.png\b", " ", text)
+    text = re.sub(r"\bmini-bar\b", " minibar ", text)
+    text = re.sub(r"\b(?:has\s+|have\s+)?(?:no|without)\s+labels?\b|\bunlabell?ed\b", " unlabeled ", text)
+    return {t for t in (_slop_stem(w) for w in re.findall(r"[a-z]{3,}", text)) if t not in SLOP_STOP}
+
+
+def slop_surfaces(flag: Any) -> set[str]:
+    """Board surfaces a slop flag places its element on, read from its locating phrases."""
+    found = set()
+    for m in re.finditer(r"\b(?:in|on|inside|within|under|beside|above|below|across)\s+(?=((?:[\w'#.-]+\s*){1,4}))", str(flag).lower()):
+        found |= {SLOP_SURFACES[t] for t in (_slop_stem(w) for w in re.findall(r"[a-z]{3,}", m.group(1))) if t in SLOP_SURFACES}
+    return found
+
+
+def shared_slop_defects(slop_map: dict[str, Any]) -> list[dict[str, Any]]:
+    """Defects two or more judges logged: flags sharing two folded terms on one board surface pair, and pairs merge."""
+    nodes = [
+        (judge, flag, slop_terms(flag), slop_surfaces(flag))
+        for judge, flags in sorted(slop_map.items()) if isinstance(flags, list)
+        for flag in flags
+    ]
+    parent = list(range(len(nodes)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    shared: dict[tuple[int, int], set[str]] = {}
+    for i in range(len(nodes)):
+        for j in range(i + 1, len(nodes)):
+            if nodes[i][0] == nodes[j][0] or (nodes[i][3] and nodes[j][3] and not nodes[i][3] & nodes[j][3]):
+                continue
+            overlap = nodes[i][2] & nodes[j][2]
+            if len(overlap) >= 2:
+                shared[(i, j)] = overlap
+                parent[find(j)] = find(i)
+    groups: dict[int, list[int]] = {}
+    for i in range(len(nodes)):
+        groups.setdefault(find(i), []).append(i)
+    defects = []
+    for members in groups.values():
+        judges = sorted({nodes[i][0] for i in members})
+        if len(judges) < 2:
+            continue
+        tokens = set().union(*(o for (i, j), o in shared.items() if i in members))
+        flags: dict[str, list[str]] = {}
+        for i in members:
+            flags.setdefault(nodes[i][0], []).append(str(nodes[i][1]))
+        defects.append({"judges": judges, "shared_tokens": sorted(tokens), "flags": flags})
+    return defects
+
+
 def audit_candidate_conditions(l1: dict[str, Any], l2: dict[str, Any]) -> dict[str, Any] | None:
     """Evaluate Conditions 2, 3 and 4 when candidate board subjects are present."""
     cand_boards = [s for s in l2.get("board_subjects", []) if s not in BOARD_SUBJECTS]
@@ -2012,35 +2095,7 @@ def audit_candidate_conditions(l1: dict[str, Any], l2: dict[str, Any]) -> dict[s
         z_delta = _axis_delta(["Z6"])
         slop_map = l2.get("slop_flags", {}).get(bs, {})
         judges_with_slop = sum(1 for flags in slop_map.values() if isinstance(flags, list) and len(flags) > 0)
-        # Check cross-judge defect convergence (>= 2 judges flagging the same UI surface/defect).
-        stop_toks = {
-            "the", "and", "for", "with", "that", "this", "from", "into", "onto", "each", "every",
-            "row", "rows", "card", "cards", "still", "png", "adds", "shows", "show", "uses",
-            "redundant", "duplicate", "duplicates", "repeated", "repeats", "beside", "above", "below",
-            "small", "explicit", "text", "link", "button", "buttons", "icon", "glyph", "label",
-        }
-        judge_topics: dict[str, list[set[str]]] = {}
-        for jname, flags in slop_map.items():
-            if not isinstance(flags, list):
-                continue
-            topics = []
-            for f in flags:
-                toks = {
-                    t for t in re.findall(r"[a-z]{3,}|#\d+", str(f).lower())
-                    if t not in stop_toks and not re.match(r"^[a-z]-\d$", t)
-                }
-                if toks:
-                    topics.append(toks)
-            judge_topics[jname] = topics
-        shared_defects: list[dict[str, Any]] = []
-        jnames = sorted(judge_topics.keys())
-        for i in range(len(jnames)):
-            for j in range(i + 1, len(jnames)):
-                for ta in judge_topics[jnames[i]]:
-                    for tb in judge_topics[jnames[j]]:
-                        overlap = sorted(ta & tb)
-                        if len(overlap) >= 2:
-                            shared_defects.append({"judges": [jnames[i], jnames[j]], "shared_tokens": overlap})
+        shared_defects = shared_slop_defects(slop_map)
         c3_checks = {
             "floors": floor_results,
             "c_axis_delta_vs_bmax": c_delta,
@@ -2201,6 +2256,9 @@ def main() -> None:
                 f"Cond4={'PASS' if ca['condition4_pass'] else 'FAIL'} -> "
                 f"OVERALL={'PASS' if ca['all_layer1_layer2_pass'] else 'FAIL'}"
             )
+            for d in ca["condition3"]["shared_slop_defects"]:
+                print(f"    shared slop ({', '.join(d['judges'])}; {', '.join(d['shared_tokens'])}): "
+                      + " | ".join(f for fs in d["flags"].values() for f in fs))
 
 
 if __name__ == "__main__":

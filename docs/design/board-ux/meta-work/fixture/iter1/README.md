@@ -10,13 +10,13 @@ this round judges what shipped.
 ## Verdict
 
 Both layouts fail. `score_calibration.py` reports `OVERALL=FAIL` for
-`board_dispatch_iter1` and `board_workspace_iter1`, on Condition 2.
+`board_dispatch_iter1` and `board_workspace_iter1`, on Conditions 2 and 3.
 
 | Condition | `board_dispatch_iter1` | `board_workspace_iter1` |
 | --- | --- | --- |
 | 1: Automated gates and `G1` | Incomplete: 12/12 C/M/Z gates, `U1`, `N1`, `G11` and CSP pass and `G1` 3/3 readers exact; the owner's timed look and the other non-regression gates did not run | Incomplete: same |
 | 2: Layer 1 cold readers | FAIL: landing 0.60 weighted, 0.57 exact; full 0.74 and 0.71; 0 critical misreads | FAIL: landing 0.62 and 0.57; full 0.76 and 0.71; 0 critical misreads |
-| 3: Layer 2 judged deltas and slop | PASS by the scorer, FAIL on hand adjudication of shared slop | PASS by the scorer, FAIL on hand adjudication of shared slop |
+| 3: Layer 2 judged deltas and slop | FAIL: 2 shared slop defects, the slot bar and the triple blocked marking | FAIL: 1 shared slop defect, the slot bar |
 | 4: Non-regression, 15 criteria | PASS, no drops | PASS, no drops |
 
 Condition 2 fails on two probes that every reader missed, and neither is a
@@ -41,9 +41,11 @@ still. That caps landing accuracy at 6 of 7 probes before C6 and M5.
 
 On Condition 3, Claude and GPT both logged the unlabeled slot bar in the
 Initiatives header on both layouts, and the triple blocked marking on
-`widgets#103` rows on Dispatch. The scorer counted 0 shared defects because
-the two judges worded each defect differently. Read by hand, both are the same
-defect from two judges, which caps `M11` and `C8` at 3.00, below their floors.
+`widgets#103` rows on Dispatch. Either defect caps `M11` or `C8` at 3.00,
+below its floor. The scorer first counted 0 shared defects, because the two
+judges worded each defect differently, and only a hand read caught them.
+#479 made the scorer fold each element's synonyms before it pairs flags, and
+the rescored `evaluation/summary.json` reports both defects.
 
 Follow-ups under #380:
 [#477](https://github.com/OttoOps/t3-codemode/issues/477) for C6,
