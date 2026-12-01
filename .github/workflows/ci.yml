@@ -96,25 +96,42 @@ jobs:
           readelf -p .comment target/debug/t3cm
           readelf -p .comment target/debug/t3cm | grep -q 'mold '
       - if: matrix.os == 'ubuntu-latest'
-        run: cargo test --locked --features test-sentinels --test all sentinel_acceptance
-      - if: matrix.os == 'ubuntu-latest'
         run: python3 -m unittest discover -s tests/skills -v
       - if: matrix.os == 'ubuntu-latest'
         run: python3 -m unittest discover -s tests/ci -v
 
+  sentinel:
+    name: sentinel
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install mold
+        run: |
+          sudo apt-get update && sudo apt-get install -y mold
+          mold --version
+          echo "RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --features test-sentinels --test all sentinel_acceptance
+
   check:
-    needs: [changes, platform]
+    needs: [changes, platform, sentinel]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Every platform passed, or the change needs none
+      - name: Every platform and the sentinels passed, or the change needs none
         env:
           CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
-          RESULT: ${{ needs.platform.result }}
+          PLATFORM: ${{ needs.platform.result }}
+          SENTINEL: ${{ needs.sentinel.result }}
         run: |
           test "$CHANGES" = success
-          case "$CODE/$RESULT" in
-            true/success|false/skipped) ;;
-            *) exit 1 ;;
-          esac
+          for result in "$PLATFORM" "$SENTINEL"; do
+            case "$CODE/$result" in
+              true/success|false/skipped) ;;
+              *) exit 1 ;;
+            esac
+          done
