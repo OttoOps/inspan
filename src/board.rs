@@ -27,6 +27,7 @@ use crate::reconcile::{CardPr, card_pr};
 use crate::slots::{self, Caps, REPO_CONFIG_FILE};
 use crate::store::{
     AfterLaunch, AskLaunch, Identity, LaunchAfter, LaunchStage, Link, LinkPr, Pending, PendingLaunch, PickHold,
+    ScratchLaunch,
 };
 use crate::t3::{BoxFut, truncate_chars};
 use crate::wf::{ACTIVE, ENDED_BADLY, HANDLED, WATCHER, Wf, capped, count, header};
@@ -788,6 +789,13 @@ fn unconfirmed_text(what: &str, why: &str) -> String {
     format!(
         "T3 did not confirm launching {what} ({why}); t3cm keeps it and resends the same launch request until T3 answers, so it launches at most once"
     )
+}
+
+fn scratch_name(kind: &str) -> &'static str {
+    match kind {
+        crate::flow_triage::TRIAGE_KIND => "DAG triage",
+        _ => "the launch resolver",
+    }
 }
 
 fn board_launch_key(label: &str) -> String {
@@ -3530,7 +3538,10 @@ impl Wf {
             .filter_map(|a| Launching::claim(self, ask_launch_key(&a.client_request_id)).map(|busy| (a, busy)))
             .collect();
         for (a, _busy) in asks {
-            self.resend_ask(a).await;
+            match a.scratch.clone() {
+                Some(scratch) => self.resend_scratch(a, scratch).await,
+                None => self.resend_ask(a).await,
+            }
         }
         Ok(())
     }
@@ -3728,6 +3739,7 @@ impl Wf {
                 question: q.to_string(),
                 request: serde_json::to_value(launch)?,
                 pick: resolved.pick_hold(),
+                scratch: None,
             })?;
         }
         tracing::info!(
@@ -3845,6 +3857,137 @@ impl Wf {
             Dispatch::Unconfirmed(why) => {
                 tracing::warn!(request = %id, "board question: T3 still did not confirm request {id}: {why}");
             }
+        }
+    }
+
+    pub(crate) async fn launch_scratch(
+        &self,
+        launch: Launch,
+        scratch: &ScratchLaunch,
+        resolved: &ResolvedLaunch,
+    ) -> Result<(i64, Value, String)> {
+        let what = scratch_name(&scratch.kind);
+        let request_id = launch.client_request_id.clone().unwrap_or_default();
+        let _busy = Launching::claim(self, ask_launch_key(&request_id));
+        self.store.ask_launch_put(&AskLaunch {
+            client_request_id: request_id.clone(),
+            question: String::new(),
+            request: serde_json::to_value(&launch)?,
+            pick: resolved.pick_hold(),
+            scratch: Some(scratch.clone()),
+        })?;
+        let r = match Dispatch::of(self.harness().launch_thread(&launch).await) {
+            Dispatch::Launched(r) => {
+                resolved.keep_pick();
+                r
+            }
+            Dispatch::Unconfirmed(why) => {
+                resolved.keep_pick();
+                tracing::warn!(request = %request_id, "{what}: T3 did not confirm the launch, keeping request {request_id} to resend: {why}");
+                bail!("{}", unconfirmed_text(what, &why));
+            }
+            Dispatch::Refused(why) => {
+                match self.store.ask_launch_refund(&request_id) {
+                    Ok(true) => resolved.keep_pick(),
+                    Ok(false) => {}
+                    Err(e) => {
+                        resolved.keep_pick();
+                        tracing::warn!("{what}: rolling back its launch request failed: {e:#}");
+                    }
+                }
+                bail!("{why}");
+            }
+        };
+        let thread = r.thread_id;
+        let (seq, data) = self
+            .record_scratch(&request_id, scratch, &thread, &json!(r.link))?
+            .ok_or_else(|| anyhow!("{what}: launch request {request_id} was already recorded"))?;
+        Ok((seq, data, thread))
+    }
+
+    fn record_scratch(
+        &self,
+        request_id: &str,
+        scratch: &ScratchLaunch,
+        thread: &str,
+        link: &Value,
+    ) -> Result<Option<(i64, Value)>> {
+        let mut data = scratch.data.clone();
+        data["thread"] = json!(thread);
+        data["link"] = link.clone();
+        data["at"] = json!(self.now());
+        Ok(self.store.ask_launch_finish(request_id, thread, &data)?.map(|seq| (seq, data)))
+    }
+
+    async fn resend_scratch(&self, a: AskLaunch, scratch: ScratchLaunch) {
+        let id = a.client_request_id.as_str();
+        let what = scratch_name(&scratch.kind);
+        tracing::info!(request = %id, "{what}: resending launch request {id}");
+        let dispatch = match stored_launch(&a.request) {
+            Ok(launch) => Dispatch::of(self.harness().launch_thread(&launch).await),
+            Err(why) => Dispatch::Refused(why),
+        };
+        match dispatch {
+            Dispatch::Launched(r) => {
+                let thread = r.thread_id.as_str();
+                tracing::info!(thread, request = %id, "{what}: T3 confirmed thread {thread}");
+                let noted = match scratch.kind.as_str() {
+                    crate::flow_triage::TRIAGE_KIND => "Triage DAG",
+                    _ => "Launch resolver",
+                };
+                if !self.note_hold_launch(a.pick.as_ref(), noted, thread) {
+                    return;
+                }
+                let _triage = match scratch.kind.as_str() {
+                    crate::flow_triage::TRIAGE_KIND => Some(self.triage_lock.lock().await),
+                    _ => None,
+                };
+                match self.record_scratch(id, &scratch, thread, &json!(r.link)) {
+                    Ok(Some((seq, data))) => {
+                        if let Err(e) = self.brief_scratch(&scratch, seq, thread, data).await {
+                            tracing::warn!("{what}: briefing thread {thread} failed: {e:#}");
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => tracing::warn!("{what}: recording thread {thread} failed: {e:#}"),
+                }
+                self.changed();
+            }
+            Dispatch::Refused(why) => {
+                tracing::warn!(request = %id, "{what}: T3 refused request {id}, rolling back: {why}");
+                match self.store.ask_launch_refund(id) {
+                    Ok(true) => {}
+                    Ok(false) => return,
+                    Err(e) => {
+                        tracing::warn!("{what}: rolling back its launch request failed: {e:#}");
+                        return;
+                    }
+                }
+                let label = match scratch.kind.as_str() {
+                    crate::flow_triage::TRIAGE_KIND => "triage",
+                    _ => "launch",
+                };
+                if let Err(e) = self.launch_failed(label, &format!("Launching {what} failed: {why}")) {
+                    tracing::warn!("{what}: recording its failure failed: {e:#}");
+                }
+                self.changed();
+            }
+            Dispatch::Unconfirmed(why) => {
+                tracing::warn!(request = %id, "{what}: T3 still did not confirm request {id}: {why}");
+            }
+        }
+    }
+
+    pub(crate) async fn brief_scratch(
+        &self,
+        scratch: &ScratchLaunch,
+        seq: i64,
+        thread: &str,
+        data: Value,
+    ) -> Result<Value> {
+        match scratch.kind.as_str() {
+            crate::flow_triage::TRIAGE_KIND => self.brief_triage(scratch, seq, thread, data).await,
+            _ => self.brief_launch_resolve(scratch, seq, thread, data).await,
         }
     }
 
