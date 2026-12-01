@@ -245,9 +245,11 @@ impl Wire {
     }
 
     fn fail_all(&self, reason: String) -> String {
-        let mut st = self.state.lock().unwrap();
-        let reason = st.dead.get_or_insert_with(|| truncate_chars(&redact_secrets(reason, &self.secrets), ERROR_CHARS));
-        let reason = reason.clone();
+        self.fail_locked(&mut self.state.lock().unwrap(), reason)
+    }
+
+    fn fail_locked(&self, st: &mut WireState, reason: String) -> String {
+        let reason = st.dead.get_or_insert_with(|| truncate_chars(&self.redact(reason), ERROR_CHARS)).clone();
         for (_, tx) in st.pending.drain() {
             let _ = tx.send(Err(RpcError::Failed(UpstreamError::Unavailable(reason.clone()))));
         }
@@ -267,23 +269,23 @@ impl Wire {
 
     fn keep_early_error(&self, msg: &Value) {
         let Some(err) = msg.get("error").filter(|e| e.is_object() && msg.get("method").is_none()) else { return };
-        let refused = {
-            let mut st = self.state.lock().unwrap();
-            let keep =
-                !st.initialized && st.early_error.as_ref().is_none_or(|kept| needs_auth(err) && !needs_auth(kept));
-            if keep {
-                st.early_error = Some(err.clone());
-            }
-            keep && needs_auth(err)
-        };
-        if let Some(reason) = self.early_reason().filter(|_| refused) {
-            self.fail_all(reason);
+        let mut st = self.state.lock().unwrap();
+        if st.initialized || st.early_error.as_ref().is_some_and(|kept| !needs_auth(err) || needs_auth(kept)) {
+            return;
+        }
+        st.early_error = Some(err.clone());
+        if needs_auth(err) {
+            let reason = self.reason_for(err);
+            self.fail_locked(&mut st, reason);
         }
     }
 
+    fn reason_for(&self, err: &Value) -> String {
+        truncate_chars(&self.redact(format!("{}: {}", self.ns, remote_text(err))), ERROR_CHARS)
+    }
+
     fn early_reason(&self) -> Option<String> {
-        let err = self.early_error()?;
-        Some(truncate_chars(&self.redact(format!("{}: {}", self.ns, remote_text(&err))), ERROR_CHARS))
+        self.early_error().map(|err| self.reason_for(&err))
     }
 
     fn mark_initialized(&self) -> Result<(), String> {
