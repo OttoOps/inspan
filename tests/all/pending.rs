@@ -462,6 +462,20 @@ async fn doctor_finds_stuck_and_orphaned_launches_and_repairs_them() {
 }
 
 #[test]
+fn doctor_keeps_what_it_found_when_a_later_store_read_fails() {
+    let h = H::new();
+    h.app.store.pending_put(&row(BOARD, "widgets#9", T0, Some("launch:1"))).unwrap();
+    h.clock.set(&at(90));
+    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    db.execute_batch("DROP TABLE ask_launches").unwrap();
+    let f = doctor::pending(&h.app.store, &*h.clock, false);
+    assert_eq!(f.problems.len(), 1, "{f:?}");
+    assert!(f.problems[0].starts_with("pending launch widgets#9: opened 90 min ago"), "{f:?}");
+    assert_eq!(f.warnings.len(), 1, "{f:?}");
+    assert!(f.warnings[0].starts_with("pending launches: cannot check t3cm's store"), "{f:?}");
+}
+
+#[test]
 fn releasing_a_pick_leaves_one_a_launch_or_question_holds() {
     let h = H::new();
     let launching = pick(&h, T0);
