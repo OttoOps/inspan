@@ -309,7 +309,7 @@ when `CI` is set.
 | `t3cm types [--from tools.json]` | Print the generated TypeScript declarations and their size |
 | `t3cm skills install\|update\|status` | Install the workflow skills this binary carries, bring them to its release, or check them ([below](#install-the-skills-with-t3cm)) |
 | `t3cm slots [--repo D] [--json] [--no-t3]` | The T3 workflow slots as the service resolves them for this shell's agent and repository ([Slots](#slots)) |
-| `t3cm doctor [--repo D] [--json] [--no-t3] [--resolve NAME]` | Check the whole workflow install; exits 1 on any problem ([Slots](#slots)) |
+| `t3cm doctor [--repo D] [--json] [--no-t3] [--resolve NAME] [--repair]` | Check the whole workflow install; exits 1 on any problem ([Slots](#slots)). `--repair` drops stuck or orphaned launches and gives back pool picks that launched nothing |
 | `t3cm board expose\|unexpose\|pair\|sessions\|revoke` | Serve the board over Tailscale Serve or stop serving it, pair browsers behind any HTTPS proxy, and end their sessions ([Remote access](board.md#remote-access)) |
 
 `--port` also reads `T3CM_PORT` (default `47731`), and `--state-dir` reads
@@ -355,6 +355,16 @@ instance and rebuilt when one of their input files changes.
   stale copies of the workflow skills, and leftovers of the `t3wf` script.
   `t3cm doctor --resolve NAME` lists every installed skill a name matches, in
   search order.
+- `t3cm doctor` also reads t3cm's store for launches that never joined. It
+  reports a launch past its `down` minutes, and a worker launch whose parent
+  link is closed or whose parent is on no t3cm link. A board launch that T3
+  has not confirmed yet is left to the service, which resends it; past its
+  `down` minutes it shows as a warning that you can clear with the board's
+  drop route. It also reports a pool pick with no thread after 15 minutes that
+  no waiting launch or board question holds.
+  `t3cm doctor --repair` drops each of those launches as the board's
+  [drop route](board.md#http-routes) does. It gives back each such pick's
+  credit, then reports what it repaired as warnings.
 
 ## The workflow skills
 

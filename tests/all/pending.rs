@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use t3_codemode::board::BOARD;
 use t3_codemode::config::{Config, LinkParams};
+use t3_codemode::doctor;
 use t3_codemode::fake::{Gate, Rule, project};
-use t3_codemode::store::{Bind, Identity, LaunchStage, Pending, PendingLaunch, PickHold, PickRecord, Store};
+use t3_codemode::store::{AskLaunch, Bind, Identity, LaunchStage, Pending, PendingLaunch, PickHold, PickRecord, Store};
 
 use crate::board::start;
 use crate::common::*;
@@ -358,4 +359,90 @@ async fn drop_and_retry_refuse_what_they_cannot_recover() {
     assert!(labels(&s.h).is_empty());
     let r = s.post("/api/pending/x/drop", id, None, None).await;
     assert_eq!(r.status(), 403);
+}
+
+#[tokio::test]
+async fn doctor_finds_stuck_and_orphaned_launches_and_repairs_them() {
+    let h = H::new();
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:o/widgets.git");
+    launch(&h, json!({"issue": "o/widgets#9"})).await;
+    assert_eq!(h.tick(76).await, vec!["report never-joined widgets#9"]);
+    h.clock.set(&at(80));
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket"})).await;
+    h.wf(TICKET, "send", json!({"kind": "handoff", "body": "done"})).await;
+    assert!(h.app.store.link_get(TICKET).unwrap().unwrap().closed);
+    h.app.store.pending_put(&row(TICKET, "w1", &at(80), Some("launch:w1"))).unwrap();
+    h.app.store.pending_put(&Pending { unlinked: true, ..row(TICKET, "w2", &at(80), None) }).unwrap();
+    h.app.store.pending_put(&row("mcp:gone", "w3", &at(80), None)).unwrap();
+    launch(&h, json!({"issue": "o/widgets#8"})).await;
+    let orphan = pick(&h, T0);
+    let legacy = h.app.store.pick_add(&record(T0), &BTreeMap::new()).unwrap();
+    let asked = pick(&h, T0);
+    let ask = AskLaunch {
+        client_request_id: "t3cm-ask-1".into(),
+        question: "why?".into(),
+        request: json!({}),
+        pick: Some(hold(asked)),
+    };
+    h.app.store.ask_launch_put(&ask).unwrap();
+    pick(&h, &at(85));
+    h.clock.set(&at(90));
+
+    let found = doctor::pending(&h.app.store, &*h.clock, false);
+    assert!(found.warnings.is_empty(), "{:?}", found.warnings);
+    assert_eq!(
+        found.problems,
+        vec![
+            "pending launch widgets#9: opened 90 min ago and never joined, past its 75 min deadline; fix: t3cm doctor --repair".to_string(),
+            "pending launch w1 under mcp:ticket: its parent's link is closed; fix: t3cm doctor --repair".to_string(),
+            "pending launch w3 under mcp:gone: its parent is not on any t3cm link; fix: t3cm doctor --repair".to_string(),
+            format!("pool pick {orphan} of opus on claude-a launched no thread 90 min ago; fix: t3cm doctor --repair"),
+            format!("pool pick {legacy} of opus on claude-a launched no thread 90 min ago; fix: t3cm doctor --repair"),
+        ]
+    );
+    assert_eq!(credits(&h), vec![-9, 9]);
+
+    let fixed = doctor::pending(&h.app.store, &*h.clock, true);
+    assert!(fixed.problems.is_empty(), "{:?}", fixed.problems);
+    assert_eq!(fixed.warnings.len(), 5, "{:?}", fixed.warnings);
+    assert!(fixed.warnings[0].starts_with("repaired: dropped pending launch widgets#9"), "{:?}", fixed.warnings);
+    assert!(fixed.warnings[0].contains("resolved board card(s)"), "{:?}", fixed.warnings);
+    assert_eq!(
+        fixed.warnings[3],
+        format!("repaired: released pool pick {orphan} of opus on claude-a launched no thread 90 min ago")
+    );
+    assert!(fixed.warnings[4].ends_with("so the pool's credits stay as they are"), "{:?}", fixed.warnings);
+    assert_eq!(labels(&h), vec!["w2", "widgets#8"]);
+    assert!(cards(&h).is_empty(), "{:?}", cards(&h));
+    assert_eq!(credits(&h), vec![-6, 6]);
+    assert_eq!(h.app.store.picks_unbound().unwrap().len(), 2);
+
+    let clean = doctor::pending(&h.app.store, &*h.clock, false);
+    assert!(clean.problems.is_empty() && clean.warnings.is_empty(), "{clean:?}");
+    assert_eq!(launch(&h, json!({"issue": "o/widgets#9"})).await["ok"], true);
+}
+
+#[test]
+fn doctor_leaves_a_launch_t3_has_not_confirmed_to_the_resend_loop() {
+    let h = H::new();
+    let short = LinkParams { down: 30, miss: 2, stall: 240 };
+    h.app.store.pending_put(&Pending { params: short, ..dispatching("widgets#9", T0, None) }).unwrap();
+    let preparing = PendingLaunch { stage: Some(LaunchStage::Preparing), ..Default::default() };
+    h.app
+        .store
+        .pending_put(&Pending { params: short, launch: preparing, ..row(BOARD, "widgets#8", T0, None) })
+        .unwrap();
+    h.app.store.pending_put(&Pending { params: short, ..row(BOARD, "widgets#7", T0, None) }).unwrap();
+    h.clock.set(&at(20));
+    let f = doctor::pending(&h.app.store, &*h.clock, true);
+    assert!(f.problems.is_empty() && f.warnings.is_empty(), "{f:?}");
+    h.clock.set(&at(45));
+    let f = doctor::pending(&h.app.store, &*h.clock, false);
+    assert_eq!(f.problems.len(), 1, "{f:?}");
+    assert!(f.problems[0].starts_with("pending launch widgets#7: opened 45 min ago"), "{f:?}");
+    assert_eq!(f.warnings.len(), 1, "{f:?}");
+    assert!(f.warnings[0].contains("widgets#9: T3 has not confirmed its launch in 45 min"), "{f:?}");
+    doctor::pending(&h.app.store, &*h.clock, true);
+    assert_eq!(labels(&h), vec!["widgets#9", "widgets#8"]);
 }

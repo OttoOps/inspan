@@ -327,8 +327,8 @@ issue can launch again, and its never-joined card closes. A launch that is
 still running gets the never-joined report once it has waited `down` minutes.
 
 To clear a board launch by hand, use the board's
-[pending routes](board.md#http-routes). Dropping a launch frees its slot and
-closes its never-joined card. It also gives back
+[pending routes](board.md#http-routes) or `t3cm doctor --repair`. Dropping
+a launch frees its slot and closes its never-joined card. It also gives back
 the pool pick of a launch that never got a thread. Retrying a launch drops it,
 then launches its issue again.
 

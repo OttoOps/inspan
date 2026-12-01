@@ -143,6 +143,9 @@ enum Cmd {
         /// List every installed skill NAME matches, in search order; exits 1 when none does
         #[arg(long, value_name = "NAME")]
         resolve: Option<String>,
+        /// Drop stuck or orphaned pending launches and release pool picks that launched nothing
+        #[arg(long)]
+        repair: bool,
         #[command(flatten)]
         port: PortArgs,
         #[command(flatten)]
@@ -1174,6 +1177,7 @@ struct DoctorArgs {
     json: bool,
     no_t3: bool,
     resolve: Option<String>,
+    repair: bool,
     port: u16,
     state: StateArgs,
     thread: Option<String>,
@@ -1238,8 +1242,14 @@ async fn run_doctor(a: DoctorArgs) -> Result<ExitCode> {
     let store_dir = state_dir(&a.state);
     let store_file = store_dir.join("store.db");
     if store_file.exists() {
-        match Store::open(&store_dir).and_then(|s| s.instance_folders()) {
-            Ok(records) => f.extend(doctor::instances(&records, &folders, &root, caps.as_ref())),
+        match Store::open(&store_dir) {
+            Ok(store) => {
+                match store.instance_folders() {
+                    Ok(records) => f.extend(doctor::instances(&records, &folders, &root, caps.as_ref())),
+                    Err(e) => f.warnings.push(format!("instances: cannot read t3cm's store ({e:#})")),
+                }
+                f.extend(doctor::pending(&store, &t3_codemode::clock::SystemClock, a.repair));
+            }
             Err(e) => f.warnings.push(format!("instances: cannot read t3cm's store ({e:#})")),
         }
     } else {
@@ -1485,8 +1495,8 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Cmd::Config { cmd } => return run_config(cmd).await,
         Cmd::Board { cmd } => return run_board(cmd),
         Cmd::Slots { repo, json, no_t3, port, thread } => return run_slots(repo, json, no_t3, port.port, thread).await,
-        Cmd::Doctor { repo, json, no_t3, resolve, port, state, thread } => {
-            return run_doctor(DoctorArgs { repo, json, no_t3, resolve, port: port.port, state, thread }).await;
+        Cmd::Doctor { repo, json, no_t3, resolve, repair, port, state, thread } => {
+            return run_doctor(DoctorArgs { repo, json, no_t3, resolve, repair, port: port.port, state, thread }).await;
         }
         Cmd::Bench { n, tools } => bench::run(n, tools.as_deref()).await?,
         Cmd::AntigravityMcp { remove, bin } => return run_antigravity_mcp(remove, bin),
