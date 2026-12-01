@@ -661,7 +661,7 @@ impl Store {
     pub fn open(dir: &Path) -> Result<Store> {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         crate::platform::private_dir(dir)?;
-        let path = dir.join("store.db");
+        let path = dir.join(crate::platform::STORE_FILE);
         let conn = Connection::open(&path).with_context(|| format!("opening {}", path.display()))?;
         crate::platform::private_file(&path)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;

@@ -882,10 +882,11 @@ the merge watch after `queued` or `waiting` instead when:
   `root: true`), or
 - t3cm's `config.json` sets `board.reconcileIdleMinutes` to `0`, which
   turns the reconcile off. The file is at `$T3CM_CONFIG`, else in the
-  t3-codemode config directory (`~/.config/t3-codemode/` on Linux,
-  `~/Library/Application Support/t3-codemode/` on macOS,
-  `%LOCALAPPDATA%\t3-codemode\` on Windows). No file or no key means the
-  default, 10.
+  inspan config directory (`~/.config/inspan/` on Linux,
+  `~/Library/Application Support/inspan/` on macOS,
+  `%LOCALAPPDATA%\inspan\` on Windows), or in the legacy `t3-codemode`
+  directory beside it when the inspan file does not exist. No file or no key
+  means the default, 10.
 
 The reconcile never reads a PR or MR on an untracked forge (step 1 item 3:
 a host `forges` does not list, or one that is neither GitHub nor GitLab),

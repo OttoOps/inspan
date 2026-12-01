@@ -6,6 +6,8 @@ mod http_server;
 mod board;
 mod cli;
 mod config_edit;
+#[cfg(unix)]
+mod config_paths;
 mod config_reload;
 mod detached;
 mod flow;
