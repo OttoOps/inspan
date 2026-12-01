@@ -670,6 +670,7 @@ pub struct LaunchArgs {
     pub title: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub profile: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -678,6 +679,7 @@ pub struct DispatchArgs {
     pub project: String,
     pub request: String,
     pub title: Option<String>,
+    pub profile: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -742,6 +744,7 @@ pub(crate) struct ResolvedLaunch {
     pub(crate) effort: Option<String>,
     pub(crate) source: String,
     pub(crate) picked: Option<HeldPick>,
+    pub(crate) profile: Option<String>,
 }
 
 impl ResolvedLaunch {
@@ -891,20 +894,25 @@ pub fn identity_args(id: &Identity) -> String {
         .collect()
 }
 
+pub(crate) fn profile_arg(profile: Option<&str>) -> String {
+    profile.map(|p| format!(", profile: {}", json!(p))).unwrap_or_default()
+}
+
 pub(crate) fn launch_id_arg(launch_id: Option<&str>) -> String {
     launch_id.map(|l| format!(", launchId: {}", json!(l))).unwrap_or_default()
 }
 
-pub(crate) fn board_join_call(label: &str, id: &Identity, launch_id: Option<&str>) -> String {
+pub(crate) fn board_join_call(label: &str, id: &Identity, profile: Option<&str>, launch_id: Option<&str>) -> String {
     format!(
-        "async () => {{ await wf.join({{ parent: \"board\", label: {}, role: \"ticket\"{}{} }}); return \"joined\"; }}",
+        "async () => {{ await wf.join({{ parent: \"board\", label: {}, role: \"ticket\"{}{}{} }}); return \"joined\"; }}",
         json!(label),
         identity_args(id),
+        profile_arg(profile),
         launch_id_arg(launch_id)
     )
 }
 
-fn board_link(label: &str, id: &Identity, launch_id: &str) -> String {
+fn board_link(label: &str, id: &Identity, profile: Option<&str>, launch_id: &str) -> String {
     format!(
         "## t3-codemode link\n\
          This thread reports to the t3-codemode board, not to a parent thread. Before anything else, call \
@@ -912,15 +920,22 @@ fn board_link(label: &str, id: &Identity, launch_id: &str) -> String {
          {}\n\
          Send gates, blockers and the handoff with wf.send; the user answers them on the board and the answer \
          arrives here as a [t3cm reply]. Progress is wf.send({{ kind: \"note\" }}).",
-        board_join_call(label, id, Some(launch_id))
+        board_join_call(label, id, profile, Some(launch_id))
     )
 }
 
-pub fn ticket_brief(url: &str, label: &str, id: &Identity, launch_id: &str) -> String {
-    format!("Work {url} with the t3-ticket skill.\n\n{}", board_link(label, id, launch_id))
+pub fn ticket_brief(url: &str, label: &str, id: &Identity, profile: Option<&str>, launch_id: &str) -> String {
+    format!("Work {url} with the t3-ticket skill.\n\n{}", board_link(label, id, profile, launch_id))
 }
 
-fn epic_ticket_brief(url: &str, label: &str, id: &Identity, launch_id: &str, epic: &EpicLaunch) -> String {
+fn epic_ticket_brief(
+    url: &str,
+    label: &str,
+    id: &Identity,
+    profile: Option<&str>,
+    launch_id: &str,
+    epic: &EpicLaunch,
+) -> String {
     let note = match epic {
         EpicLaunch::Offer(_) => format!(
             "{label} is an epic with open sub-issues. In place of a serial split, t3cm put a card on the board \
@@ -932,7 +947,7 @@ fn epic_ticket_brief(url: &str, label: &str, id: &Identity, launch_id: &str, epi
              \"Epic runs\" section: take the epic's watcher role and split nothing."
         ),
     };
-    format!("Work {url} with the t3-ticket skill.\n\n{note}\n\n{}", board_link(label, id, launch_id))
+    format!("Work {url} with the t3-ticket skill.\n\n{note}\n\n{}", board_link(label, id, profile, launch_id))
 }
 
 pub(crate) const EPIC_PREVIEW: Duration = Duration::from_secs(6);
@@ -1027,8 +1042,8 @@ pub(crate) fn pick_project(projects: Vec<Value>, wanted: &str) -> Option<Value> 
     projects.into_iter().nth(at)
 }
 
-pub fn dispatch_brief(request: &str, label: &str, launch_id: &str) -> String {
-    format!("{request}\n\n{}", board_link(label, &Identity::default(), launch_id))
+pub fn dispatch_brief(request: &str, label: &str, profile: Option<&str>, launch_id: &str) -> String {
+    format!("{request}\n\n{}", board_link(label, &Identity::default(), profile, launch_id))
 }
 
 fn dispatch_topic(request: &str) -> String {
@@ -2373,6 +2388,18 @@ impl Wf {
         Ok(out)
     }
 
+    pub(crate) async fn issue_profile(&self, issue: &str, name: &str) -> std::result::Result<String, String> {
+        let parsed = parse_issue(issue).ok_or_else(|| format!("{issue:?} is not a supported issue reference"))?;
+        let project = match self.find_project(&parsed, None).await {
+            Ok(ProjectMatch::Found(p)) => p,
+            Ok(_) => return Err("no T3 project matches the issue".into()),
+            Err(e) => return Err(format!("{e:#}")),
+        };
+        let root = project["workspaceRoot"].as_str().filter(|s| !s.is_empty());
+        let resolved = self.resolve_project_slots(root).await.map_err(|e| format!("{e:#}"))?;
+        resolved.profile_named(name)
+    }
+
     async fn find_project(&self, issue: &Issue, wanted: Option<&str>) -> Result<ProjectMatch> {
         let projects = self.projects().await?;
         if let Some(w) = wanted {
@@ -2533,6 +2560,7 @@ impl Wf {
                 effort: p.effort.clone(),
                 source: "board".into(),
                 picked: Some(p),
+                profile: None,
             });
         }
         let exact_instance = ask.instance_id.is_some();
@@ -2579,7 +2607,7 @@ impl Wf {
             bail!("T3 offers no enabled provider with model {model}");
         };
         let effort_out = effort_from_selection(&selection);
-        Ok(ResolvedLaunch { selection, instance_id, model, effort: effort_out, source, picked: None })
+        Ok(ResolvedLaunch { selection, instance_id, model, effort: effort_out, source, picked: None, profile: None })
     }
 
     async fn resolve_ticket_model(
@@ -2587,8 +2615,25 @@ impl Wf {
         workspace_root: Option<&str>,
         model_arg: Option<&str>,
         effort_arg: Option<&str>,
+        profile: Option<&str>,
     ) -> Result<ResolvedLaunch> {
         let resolved = self.resolve_project_slots(workspace_root).await?;
+        let profile = profile.map(|p| resolved.profile_named(p)).transpose().map_err(|e| anyhow!("{e}"))?;
+        let resolved = match &profile {
+            Some(p) => resolved.with_profile(p).unwrap_or(resolved),
+            None => resolved,
+        };
+        let mut launch = self.resolve_ticket_spec(&resolved, model_arg, effort_arg).await?;
+        launch.profile = profile;
+        Ok(launch)
+    }
+
+    async fn resolve_ticket_spec(
+        &self,
+        resolved: &slots::Resolved,
+        model_arg: Option<&str>,
+        effort_arg: Option<&str>,
+    ) -> Result<ResolvedLaunch> {
         if model_arg.is_none() {
             let model_problems: Vec<String> = resolved
                 .problems()
@@ -2609,7 +2654,11 @@ impl Wf {
         }
 
         let config = self.config();
-        let ticket_slot = resolved.models.iter().find(|m| m.role == "ticket");
+        let ticket_slot = resolved
+            .models
+            .iter()
+            .find(|m| m.role == "ticket")
+            .filter(|m| m.spec.is_some() || !m.source.starts_with("profile "));
         let base = match ticket_slot {
             Some(slot) if slot.source != "default" => match &slot.spec {
                 Some(s) if s.contains_key("pool") => {
@@ -2683,6 +2732,7 @@ impl Wf {
                         effort: p.effort.clone(),
                         source,
                         picked: Some(p),
+                        profile: None,
                     })
                 }
                 BaseSpec::Model { provider, model, effort, source, exact_instance } => {
@@ -2722,6 +2772,7 @@ impl Wf {
                         effort: effort_out,
                         source: "default".into(),
                         picked: None,
+                        profile: None,
                     })
                 }
             },
@@ -2789,6 +2840,7 @@ impl Wf {
                             effort: p.effort.clone(),
                             source: "argument".into(),
                             picked: Some(p),
+                            profile: None,
                         });
                     }
                     let model = cfg.model.clone().unwrap_or_default();
@@ -2942,6 +2994,7 @@ impl Wf {
         let wanted = nonempty(a.project);
         let model_arg = nonempty(a.model);
         let effort_arg = nonempty(a.effort);
+        let profile_arg = a.profile.map(|p| p.trim().to_string());
         let found = match self.find_project(&issue, wanted.as_deref()).await {
             Ok(found) => found,
             Err(e) => {
@@ -2978,7 +3031,7 @@ impl Wf {
             self.remember_project(&project_id, &project["title"], Some(repo));
         }
         let resolved = match self
-            .resolve_ticket_model(workspace_root, model_arg.as_deref(), effort_arg.as_deref())
+            .resolve_ticket_model(workspace_root, model_arg.as_deref(), effort_arg.as_deref(), profile_arg.as_deref())
             .await
         {
             Ok(r) => r,
@@ -2986,11 +3039,21 @@ impl Wf {
                 return self.launch_failed(&err_label, &format!("Cannot launch {err_label}: {e:#}")).map(|v| (v, None));
             }
         };
-        let (label, launch_id) =
-            match self.reserve_label(&issue.label(), false, Some(&project_id), Some(&issue), &identity, own).await? {
-                Ok(reserved) => reserved,
-                Err(full) => return self.at_ticket_cap(&err_label, &full).map(|v| (v, None)),
-            };
+        let (label, launch_id) = match self
+            .reserve_label(
+                &issue.label(),
+                false,
+                Some(&project_id),
+                Some(&issue),
+                &identity,
+                resolved.profile.as_deref(),
+                own,
+            )
+            .await?
+        {
+            Ok(reserved) => reserved,
+            Err(full) => return self.at_ticket_cap(&err_label, &full).map(|v| (v, None)),
+        };
         let title = match nonempty(a.title) {
             Some(t) => {
                 if let Some((owner, repo, n)) = issue.github_parts() {
@@ -3013,8 +3076,10 @@ impl Wf {
             _ => None,
         };
         let message = match &epic {
-            Some(e) => epic_ticket_brief(issue.reference(), &label, &identity, &launch_id, e),
-            None => ticket_brief(issue.reference(), &label, &identity, &launch_id),
+            Some(e) => {
+                epic_ticket_brief(issue.reference(), &label, &identity, resolved.profile.as_deref(), &launch_id, e)
+            }
+            None => ticket_brief(issue.reference(), &label, &identity, resolved.profile.as_deref(), &launch_id),
         };
         let epic_offer = match &epic {
             Some(EpicLaunch::Offer(preview)) => {
@@ -3092,16 +3157,27 @@ impl Wf {
         if let Some(repo) = repo {
             self.remember_project(&project_id, &project["title"], Some(repo));
         }
-        let resolved = match self.resolve_ticket_model(workspace_root, None, None).await {
+        let profile = a.profile.map(|p| p.trim().to_string());
+        let resolved = match self.resolve_ticket_model(workspace_root, None, None, profile.as_deref()).await {
             Ok(r) => r,
             Err(e) => return self.launch_failed(&base, &format!("Cannot dispatch {base}: {e:#}")),
         };
-        let (label, launch_id) =
-            match self.reserve_label(&base, true, Some(&project_id), None, &Identity::default(), None).await? {
-                Ok(reserved) => reserved,
-                Err(full) => return self.at_ticket_cap(&base, &full),
-            };
-        let message = dispatch_brief(request, &label, &launch_id);
+        let (label, launch_id) = match self
+            .reserve_label(
+                &base,
+                true,
+                Some(&project_id),
+                None,
+                &Identity::default(),
+                resolved.profile.as_deref(),
+                None,
+            )
+            .await?
+        {
+            Ok(reserved) => reserved,
+            Err(full) => return self.at_ticket_cap(&base, &full),
+        };
+        let message = dispatch_brief(request, &label, resolved.profile.as_deref(), &launch_id);
         let caller = caller.filter(|c| !c.is_empty());
         let after = AfterLaunch {
             ask: caller.map(String::from),
@@ -3220,6 +3296,7 @@ impl Wf {
         Ok(out)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn reserve_label(
         &self,
         wanted: &str,
@@ -3227,6 +3304,7 @@ impl Wf {
         project: Option<&str>,
         issue: Option<&Issue>,
         identity: &Identity,
+        profile: Option<&str>,
         own: Option<u64>,
     ) -> Result<std::result::Result<(String, String), String>> {
         let params = self.config().link_params("overseer", "ticket")?;
@@ -3282,6 +3360,7 @@ impl Wf {
                 ..Default::default()
             },
             launch_id: Some(launch_id.clone()),
+            profile: profile.map(String::from),
         })?;
         self.launching_set().insert(board_launch_key(&label));
         if let Some(id) = own {
@@ -3459,6 +3538,9 @@ impl Wf {
             }
             if let Some(p) = reserved {
                 ln.identity = ln.identity.clone().or(p.identity);
+                if ln.profile.is_none() {
+                    ln.profile = p.profile;
+                }
             }
             self.store.link_save(&ln)?;
         } else if let Some(mut p) = reserved {
@@ -4533,6 +4615,7 @@ impl Wf {
             ("tracker", tracker_of(ln.identity.issue.as_deref())),
             ("otherPrs", (!others.is_empty()).then(|| json!(others))),
             ("prTracked", tracked.map(|t| json!(t))),
+            ("profile", ln.profile.as_ref().map(|p| json!(p))),
         ];
         for (k, x) in extra {
             if let Some(x) = x {
@@ -4625,7 +4708,11 @@ impl Wf {
                 "issue": p.identity.issue, "parentIssue": p.identity.parent_issue, "part": p.identity.part,
                 "lastUp": local_clock(&p.at), "upAt": p.at, "launchId": p.launch_id, "last": null,
             });
-            pending.push(self.titled(v, &p.label, p.identity.issue.as_deref(), p.identity.part.as_deref()));
+            let mut v = self.titled(v, &p.label, p.identity.issue.as_deref(), p.identity.part.as_deref());
+            if let Some(profile) = &p.profile {
+                v["profile"] = json!(profile);
+            }
+            pending.push(v);
         }
         out.splice(open.len()..open.len(), pending);
         Ok(out)
@@ -5507,7 +5594,9 @@ impl Wf {
             .pending_all()?
             .into_iter()
             .filter(|p| p.parent == root)
-            .map(|p| json!({"label": p.label, "thread": p.thread, "link": p.link, "since": local_clock(&p.at)}))
+            .map(|p| {
+                json!({"label": p.label, "thread": p.thread, "link": p.link, "since": local_clock(&p.at), "profile": p.profile})
+            })
             .collect();
         v["pending"] = json!(pending);
         if root == BOARD {

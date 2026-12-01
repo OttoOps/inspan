@@ -1060,6 +1060,7 @@ async fn flow_auto_launch_isolation_holds_pr_and_gate_invariants() {
                                 title: Some(format!("Manual {num}")),
                                 model: None,
                                 effort: None,
+                                profile: None,
                             })
                             .await;
                         if let Ok(ref v) = r
@@ -1230,6 +1231,7 @@ async fn flow_auto_launch_isolation_holds_pr_and_gate_invariants() {
                             title: Some(format!("Race {num}")),
                             model: None,
                             effort: None,
+                            profile: None,
                         });
                         let clr = h.app.wf.dispatch("gate", Some("mcp:t1"), json!({"clear": true}));
                         let (r_rec, r_launch, _) = tokio::join!(rec, launch, clr);

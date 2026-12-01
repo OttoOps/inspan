@@ -2583,6 +2583,13 @@ impl Resolved {
         self.profiles.iter().find(|p| p["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name.trim())))
     }
 
+    pub fn profile_named(&self, name: &str) -> std::result::Result<String, String> {
+        match self.find_profile(name) {
+            Some(p) => Ok(p["name"].as_str().unwrap_or(name).to_string()),
+            None => Err(format!("no profile {name:?}; {}", known_profiles(&self.profile_names()))),
+        }
+    }
+
     pub fn profile_names(&self) -> Vec<String> {
         self.profiles.iter().filter_map(|p| p["name"].as_str()).map(String::from).collect()
     }
@@ -2692,7 +2699,18 @@ impl Resolved {
     }
 }
 
-fn known_profiles(names: &[String]) -> String {
+pub fn checked_profile(method: &str, raw: Option<&str>) -> anyhow::Result<Option<String>> {
+    let Some(raw) = raw else { return Ok(None) };
+    let name = raw.trim();
+    if !step_id_ok(name) {
+        anyhow::bail!(
+            "wf.{method}: profile {raw:?} is not a profile name; names start with a letter or digit and hold only letters, digits, '-', '_' and '.'"
+        );
+    }
+    Ok(Some(name.to_string()))
+}
+
+pub(crate) fn known_profiles(names: &[String]) -> String {
     if names.is_empty() { "no profiles are configured".into() } else { format!("profiles are {}", names.join(", ")) }
 }
 

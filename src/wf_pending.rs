@@ -55,6 +55,7 @@ impl Wf {
                 title: None,
                 model: None,
                 effort: None,
+                profile: p.profile,
             })
             .await?;
         Ok(json!({"ok": launch["ok"], "dropped": dropped, "launch": launch}))
@@ -266,8 +267,16 @@ impl Wf {
     ) -> Result<bool> {
         let now = self.now();
         let call = match p.parent == BOARD {
-            true => board_join_call(&p.label, &p.identity, p.launch_id.as_deref()),
-            false => child_join_call(&p.parent, &p.label, &p.role, p.params, &p.identity, p.launch_id.as_deref()),
+            true => board_join_call(&p.label, &p.identity, p.profile.as_deref(), p.launch_id.as_deref()),
+            false => child_join_call(
+                &p.parent,
+                &p.label,
+                &p.role,
+                p.params,
+                &p.identity,
+                p.profile.as_deref(),
+                p.launch_id.as_deref(),
+            ),
         };
         let why = format!("Your turn ended {ended:.0} min ago and this thread has not joined its t3cm link yet.");
         let handle = self.store.msg_new(WATCHER, thread, "nudge", &why, &now)?;

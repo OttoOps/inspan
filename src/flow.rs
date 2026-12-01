@@ -154,6 +154,8 @@ pub struct FlowIssue {
     pub url: String,
     pub title: String,
     pub priority: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     pub milestone: Option<Milestone>,
     pub created_at: String,
     pub parent: Option<IssueRef>,
@@ -337,6 +339,8 @@ pub struct GraphNode {
     pub tracked: bool,
     pub labels: Vec<String>,
     pub priority: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     pub milestone: Option<Milestone>,
     pub track: String,
     pub track_by: &'static str,
@@ -606,6 +610,16 @@ fn priority(labels: &[String]) -> Option<&'static str> {
         .map(|i| PRIORITIES[i])
 }
 
+pub(crate) fn profile_label(labels: &[String]) -> Option<String> {
+    const PREFIX: &str = "profile:";
+    labels.iter().find_map(|l| {
+        let l = l.trim();
+        let head = l.get(..PREFIX.len())?;
+        let rest = l[PREFIX.len()..].trim();
+        (head.eq_ignore_ascii_case(PREFIX) && !rest.is_empty()).then(|| rest.to_string())
+    })
+}
+
 fn rank(p: Option<&str>) -> usize {
     p.and_then(|p| PRIORITIES.iter().position(|q| *q == p)).unwrap_or(PRIORITIES.len())
 }
@@ -734,6 +748,7 @@ fn parse_node(repo: &str, n: &Value) -> Result<Read> {
         url: n["url"].as_str().map_or_else(|| format!("https://github.com/{repo}/issues/{number}"), String::from),
         title: n["title"].as_str().unwrap_or_default().to_string(),
         priority: priority(&labels),
+        profile: profile_label(&labels),
         milestone,
         created_at: n["createdAt"].as_str().unwrap_or_default().to_string(),
         parent: issue_ref(&n["parent"]),
@@ -1000,6 +1015,7 @@ impl GraphBuild {
             tracked: false,
             labels: Vec::new(),
             priority: None,
+            profile: None,
             milestone: None,
             track: String::new(),
             track_by: "",
@@ -1171,6 +1187,7 @@ impl GraphBuild {
         n.state = r.state.or(n.state);
         n.tracked = true;
         n.priority = i.priority;
+        n.profile = i.profile.clone();
         n.milestone = i.milestone.clone();
         n.flow_list = list.or(n.flow_list);
         n.ready = n.flow_list == Some("queue");
@@ -1549,6 +1566,9 @@ fn graph(inputs: GraphInputs<'_>, reads: Vec<Read>) -> Graph {
 
 pub fn why(i: &FlowIssue) -> String {
     let mut s = format!("priority: {}", i.priority.unwrap_or("none"));
+    if let Some(p) = &i.profile {
+        s.push_str(&format!(", profile: {p}"));
+    }
     if !i.unblocked_by.is_empty() {
         let by: Vec<String> = i
             .unblocked_by
@@ -1623,7 +1643,11 @@ fn same(p: &FlowPick, i: &FlowIssue) -> bool {
 }
 
 fn picked(i: &FlowIssue) -> Value {
-    json!({"label": i.label, "url": i.url, "title": i.title, "priority": i.priority, "why": why(i)})
+    let mut v = json!({"label": i.label, "url": i.url, "title": i.title, "priority": i.priority, "why": why(i)});
+    if let Some(p) = &i.profile {
+        v["profile"] = json!(p);
+    }
+    v
 }
 
 enum RepoReadError {
@@ -4275,6 +4299,19 @@ impl Wf {
         Ok(id)
     }
 
+    async fn label_profile(&self, i: &FlowIssue, by: &str, v: &mut Value) -> Option<String> {
+        let want = i.profile.as_deref()?;
+        match self.issue_profile(&i.url, want).await {
+            Ok(name) => Some(name),
+            Err(why) => {
+                let warning = format!("{by} launches {} without its profile:{want} label's profile: {why}", i.label);
+                self.flow_event(&warning);
+                v["profileWarning"] = json!(warning);
+                None
+            }
+        }
+    }
+
     pub(crate) fn flow_event(&self, body: &str) {
         match self.store.msg_new(BOARD, BOARD, "event", body, &self.now()) {
             Ok(_) => {
@@ -4484,6 +4521,7 @@ impl Wf {
                     continue;
                 }
                 let title = Some(i.title.clone()).filter(|t| !t.trim().is_empty());
+                let profile = self.label_profile(i, &by, &mut v).await;
                 let args = LaunchArgs {
                     issue: i.url.clone(),
                     parent_issue: i.parent.as_ref().map(|p| p.url.clone()),
@@ -4492,6 +4530,7 @@ impl Wf {
                     title,
                     model: None,
                     effort: None,
+                    profile,
                 };
                 match Box::pin(self.launch_unlocked(args, Prelaunch::new(claim, epic))).await {
                     Ok((r, moved)) if r["ok"] == true => {
@@ -4643,6 +4682,8 @@ impl Wf {
         if let (true, Some(i)) = (word == LAUNCH, current) {
             drop(g);
             let title = Some(i.title.clone()).filter(|t| !t.trim().is_empty());
+            let mut warned = json!({});
+            let profile = self.label_profile(&i, "Flow", &mut warned).await;
             let args = LaunchArgs {
                 issue: i.url.clone(),
                 parent_issue: i.parent.as_ref().map(|p| p.url.clone()),
@@ -4651,6 +4692,7 @@ impl Wf {
                 title,
                 model: None,
                 effort: None,
+                profile,
             };
             let claim = self.claim_launch(&args.issue).await?;
             let own: Vec<u64> = claim.iter().map(|c| c.id()).collect();
@@ -4672,7 +4714,11 @@ impl Wf {
             let (mut launched, moved) = Box::pin(self.launch_unlocked(args, Prelaunch::new(claim, epic))).await?;
             drop(held);
             self.move_launched_status(&mut launched, moved).await;
-            return Ok(json!({"card": card.id, "launched": launched}));
+            let mut out = json!({"card": card.id, "launched": launched});
+            if let Some(w) = warned.get("profileWarning") {
+                out["profileWarning"] = w.clone();
+            }
+            return Ok(out);
         }
         let key = seen.as_deref().unwrap_or(&pick.key);
         self.store.meta_set(&skip_key(&pick.repo, pick.number), key)?;
@@ -4749,6 +4795,7 @@ mod prop_tests {
             url: format!("https://github.com/{repo}/issues/{number}"),
             title: format!("T{}", u.int_in_range(0..=99u8)?),
             priority: prio,
+            profile: None,
             milestone,
             created_at,
             parent,
@@ -5053,6 +5100,7 @@ mod prop_tests {
                 url: format!("https://github.com/{repo}/issues/{number}"),
                 title: format!("Issue {number}"),
                 priority: priority(&labels),
+                profile: None,
                 milestone,
                 created_at: (*u.choose(CREATED_AT)?).to_string(),
                 parent: parent_ref.clone(),
@@ -5470,6 +5518,7 @@ mod prop_tests {
                 url: format!("https://github.com/acme/widgets/issues/{n}"),
                 title: format!("Issue {n}"),
                 priority: None,
+                profile: None,
                 milestone: None,
                 created_at: "2026-10-01T00:00:00Z".into(),
                 parent: parent.map(|p| issue_ref_for("acme/widgets", p)),

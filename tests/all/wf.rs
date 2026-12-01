@@ -766,6 +766,7 @@ pub(crate) fn bare_link(child: &str, parent: &str, label: &str) -> Link {
         identity: Default::default(),
         brief: None,
         pr: None,
+        profile: None,
     }
 }
 
@@ -822,6 +823,7 @@ fn a_pending_mark_never_recreates_a_launch_that_joined_meanwhile() {
         unlinked: false,
         launch: Default::default(),
         launch_id: None,
+        profile: None,
     };
     watcher.pending_put(&row).unwrap();
     assert!(watcher.pending_mark_nudged(TICKET, "w1", T0).unwrap());
@@ -862,6 +864,7 @@ async fn init_leaves_another_launchs_pending_row_alone() {
                 unlinked: false,
                 launch: Default::default(),
                 launch_id: None,
+                profile: None,
             })
             .unwrap();
         if let Some(t) = thread {
