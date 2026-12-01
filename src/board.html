@@ -14421,7 +14421,6 @@ function launchFailure(x) {
 }
 
 const LAUNCH_POLL_MS = 2000;
-const LAUNCH_POLL_TRIES = 1800;
 let launchGen = 0;
 
 function launchDone(x) {
@@ -14506,15 +14505,10 @@ function clarifyRow(x) {
 }
 
 function pollLaunch(id, gen) {
-  let tries = 0;
   const tick = async () => {
     if (gen !== launchGen) return;
     const waiting = () => $("launch-out").querySelectorAll('li[data-resolve="' + id + '"]');
     if (!waiting().length) return;
-    if (++tries > LAUNCH_POLL_TRIES) {
-      for (const li of waiting()) swapLaunchRow(li, { ok: false, issue: li.dataset.line, error: "the board model has not answered yet" });
-      return;
-    }
     let r = null;
     try { r = await send("GET", "/api/launch/" + encodeURIComponent(id)); } catch (_) { r = null; }
     if (gen !== launchGen) return;
