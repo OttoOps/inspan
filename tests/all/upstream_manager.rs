@@ -574,6 +574,11 @@ async fn needs_auth_parks_the_upstream_until_a_call_after_the_window() {
     let retry_at = s.retry_at.unwrap();
     assert_eq!(names(&m.cached_tools()[0].1), vec!["echo"]);
     assert_eq!(
+        m.cached_tools()[0].1[0].description,
+        "Needs a login: token expired. Run 'fake auth' to log in again.\n\necho the input"
+    );
+    let parked = m.generation();
+    assert_eq!(
         m.descriptions(),
         vec![(
             "a".into(),
@@ -595,6 +600,7 @@ async fn needs_auth_parks_the_upstream_until_a_call_after_the_window() {
     assert_eq!(conn.connects("a"), 3);
     assert!(m.call("a", "echo", json!({})).await.is_err());
     assert_eq!(conn.connects("a"), 3);
+    assert!(m.generation() > parked);
 
     conn.needs_login("a", None);
     tokio::time::advance(BACKOFF_MAX).await;
@@ -603,6 +609,7 @@ async fn needs_auth_parks_the_upstream_until_a_call_after_the_window() {
     let s = state(&m, "a");
     assert_eq!((s.state, s.retry_at, s.last_error), (UpstreamState::Ready, None, None));
     assert_eq!(m.descriptions(), vec![("a".into(), Some("Fake trading API".into()))]);
+    assert_eq!(m.cached_tools()[0].1[0].description, "echo the input");
 }
 
 fn fake_mcp(name: &str, env: Value) -> UpstreamConfig {

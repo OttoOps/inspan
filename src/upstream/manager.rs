@@ -73,7 +73,7 @@ struct SlotState {
     secrets: Vec<Secret>,
     server: Option<Value>,
     described: Option<String>,
-    auth_warned: Option<String>,
+    login: Option<String>,
 }
 
 fn same(a: &Conn, b: &Conn) -> bool {
@@ -97,9 +97,12 @@ fn retry_after(delay: Duration) -> (Instant, String) {
     (Instant::now() + delay, iso_ms(wall.unwrap_or_else(|_| Timestamp::now())))
 }
 
-fn with_login_note(name: &str, about: Option<String>, last_error: &str) -> String {
-    let reason = last_error.strip_prefix(&format!("{name}: ")).unwrap_or(last_error);
-    let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+fn login_reason(name: &str, message: &str) -> String {
+    let reason = message.strip_prefix(&format!("{name}: ")).unwrap_or(message);
+    reason.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn with_login_note(about: Option<String>, reason: &str) -> String {
     match about {
         Some(about) => format!("{about}; needs a login: {reason}"),
         None => format!("needs a login: {reason}"),
@@ -204,7 +207,9 @@ impl Inner {
         st.timeouts = 0;
         st.retry_at = None;
         st.last_error = None;
-        st.auth_warned = None;
+        if st.login.take().is_some() {
+            self.generation.fetch_add(1, Ordering::SeqCst);
+        }
         st.server = server;
         st.described = described;
         true
@@ -227,11 +232,15 @@ impl Inner {
         if let UpstreamError::NeedsAuth(message) = &err {
             st.state = UpstreamState::NeedsAuth;
             st.retry_at = Some(retry_after(BACKOFF_MAX));
-            if st.auth_warned.as_ref() != Some(message) {
+            if st.login.is_none() {
                 tracing::warn!(upstream = %self.slots[idx].name(), "upstream needs a login: {message}");
-                st.auth_warned = Some(message.clone());
             }
+            st.login = Some(login_reason(self.slots[idx].name(), message));
+            self.generation.fetch_add(1, Ordering::SeqCst);
             return (err, dropped);
+        }
+        if st.login.take().is_some() {
+            self.generation.fetch_add(1, Ordering::SeqCst);
         }
         st.state = UpstreamState::Backoff;
         st.failures = st.failures.saturating_add(1);
@@ -521,7 +530,18 @@ impl Inner {
     }
 
     fn cached(&self) -> Vec<(String, Vec<ToolDef>)> {
-        self.enabled().map(|(_, s)| (s.name().to_string(), s.lock().tools.clone().unwrap_or_default())).collect()
+        self.enabled()
+            .map(|(_, s)| {
+                let st = s.lock();
+                let mut tools = st.tools.clone().unwrap_or_default();
+                if let Some(reason) = &st.login {
+                    for t in &mut tools {
+                        t.description = format!("Needs a login: {reason}\n\n{}", t.description);
+                    }
+                }
+                (s.name().to_string(), tools)
+            })
+            .collect()
     }
 }
 
@@ -561,9 +581,9 @@ impl UpstreamManager {
             .map(|(_, s)| {
                 let st = s.lock();
                 let about = s.config.about.clone().or_else(|| st.described.clone().map(|d| r.apply(d)));
-                let about = match (st.state, &st.last_error) {
-                    (UpstreamState::NeedsAuth, Some(e)) => Some(with_login_note(s.name(), about, e)),
-                    _ => about,
+                let about = match &st.login {
+                    Some(reason) => Some(with_login_note(about, reason)),
+                    None => about,
                 };
                 (s.name().to_string(), about)
             })
