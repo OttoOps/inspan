@@ -1182,6 +1182,7 @@ async fn queued_post_launch_steps_leave_the_queue_only_once_they_finish() {
         label: "widgets#41".into(),
         project: None,
         after: AfterLaunch { status: Some("Acme/widgets#41".into()), ..Default::default() },
+        attempts: 0,
     };
     h.app.store.launch_after_put("t-widgets-41", &queued).unwrap();
     let gate = Gate::new();
@@ -1200,6 +1201,74 @@ async fn queued_post_launch_steps_leave_the_queue_only_once_they_finish() {
     resumed.unwrap();
 
     assert_eq!(during, vec![("t-widgets-41".to_string(), queued)]);
+    assert_eq!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("In progress"));
+    assert!(h.app.store.launch_after_all().unwrap().is_empty());
+}
+
+fn queue_status_move(h: &H) {
+    let queued = LaunchAfter {
+        label: "widgets#41".into(),
+        project: None,
+        after: AfterLaunch { status: Some("Acme/widgets#41".into()), ..Default::default() },
+        attempts: 0,
+    };
+    h.app.store.launch_after_put("t-widgets-41", &queued).unwrap();
+}
+
+#[tokio::test]
+async fn a_failed_post_launch_step_stays_queued_and_runs_again_next_pass() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    queue_status_move(&h);
+    h.github.fault(Rule::on("setIssueStatus").call(1).fail(Failure::down("GitHub is down")));
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_ne!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("In progress"));
+    let kept = h.app.store.launch_after_get("t-widgets-41").unwrap().expect("the failed steps stay queued");
+    assert_eq!(kept.attempts, 1);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("In progress"));
+    assert!(h.app.store.launch_after_all().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_post_launch_step_that_keeps_failing_is_dropped_after_five_passes() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    queue_status_move(&h);
+    h.github.fault(Rule::on("setIssueStatus").fail(Failure::down("GitHub is down")));
+
+    for _ in 0..4 {
+        h.app.wf.resume_launches().await.unwrap();
+    }
+    assert_eq!(h.app.store.launch_after_get("t-widgets-41").unwrap().map(|q| q.attempts), Some(4));
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert!(h.app.store.launch_after_all().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_launch_whose_status_move_fails_leaves_it_for_the_next_pass() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    h.github.fault(Rule::on("setIssueStatus").call(1).fail(Failure::down("GitHub is down")));
+
+    let launched = result(&h.exec("async () => wf.launchTicket({ issue: 'Acme/widgets#41' })").await);
+
+    assert_eq!(launched["issueStatus"]["set"], false, "{launched}");
+    assert_eq!(h.app.store.launch_after_all().unwrap().len(), 1);
+
+    h.app.wf.resume_launches().await.unwrap();
+
     assert_eq!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("In progress"));
     assert!(h.app.store.launch_after_all().unwrap().is_empty());
 }

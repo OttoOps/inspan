@@ -407,6 +407,8 @@ pub struct LaunchAfter {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
     pub after: AfterLaunch,
+    #[serde(default)]
+    pub attempts: u32,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -1854,6 +1856,20 @@ impl Store {
         Ok(self.with(|c| c.execute("DELETE FROM ask_launches WHERE request = ?1", [request]))? > 0)
     }
 
+    pub fn ask_launch_refund(&self, request: &str) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let raw: Option<String> =
+            tx.query_row("SELECT data FROM ask_launches WHERE request = ?1", [request], |r| r.get(0)).optional()?;
+        let Some(a) = raw.map(|s| serde_json::from_str::<AskLaunch>(&s)).transpose()? else { return Ok(false) };
+        if let Some(h) = &a.pick {
+            rollback_pick(&tx, h.seq, &h.pool, &h.debit)?;
+        }
+        tx.execute("DELETE FROM ask_launches WHERE request = ?1", [request])?;
+        self.commit(tx)?;
+        Ok(true)
+    }
+
     pub fn ask_launches(&self) -> Result<Vec<AskLaunch>> {
         let raws: Vec<String> = self.with(|c| {
             let mut st = c.prepare("SELECT data FROM ask_launches ORDER BY rowid")?;
@@ -1876,6 +1892,32 @@ impl Store {
             )
         })?;
         Ok(())
+    }
+
+    pub fn launch_after_get(&self, thread: &str) -> Result<Option<LaunchAfter>> {
+        let raw: Option<String> = self.with(|c| {
+            c.query_row("SELECT data FROM launch_after WHERE thread = ?1", [thread], |r| r.get(0)).optional()
+        })?;
+        Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
+    }
+
+    pub fn launch_after_retry(&self, thread: &str, tries: u32) -> Result<Option<u32>> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let raw: Option<String> =
+            tx.query_row("SELECT data FROM launch_after WHERE thread = ?1", [thread], |r| r.get(0)).optional()?;
+        let Some(mut q) = raw.map(|s| serde_json::from_str::<LaunchAfter>(&s)).transpose()? else { return Ok(None) };
+        q.attempts += 1;
+        if q.attempts >= tries {
+            tx.execute("DELETE FROM launch_after WHERE thread = ?1", [thread])?;
+        } else {
+            tx.execute(
+                "UPDATE launch_after SET data = ?2 WHERE thread = ?1",
+                params![thread, serde_json::to_string(&q)?],
+            )?;
+        }
+        self.commit(tx)?;
+        Ok(Some(q.attempts))
     }
 
     pub fn launch_after_all(&self) -> Result<Vec<(String, LaunchAfter)>> {
