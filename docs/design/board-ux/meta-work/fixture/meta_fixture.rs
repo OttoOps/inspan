@@ -1,17 +1,17 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use t3_codemode::app::{App, ExecuteRequest};
-use t3_codemode::board::BOARD;
-use t3_codemode::clock::{FakeClock, iso, plus_minutes};
-use t3_codemode::config::Config;
-use t3_codemode::drift::Home;
-use t3_codemode::fake::{
+use inspan::app::{App, ExecuteRequest};
+use inspan::board::BOARD;
+use inspan::clock::{FakeClock, iso, plus_minutes};
+use inspan::config::Config;
+use inspan::drift::Home;
+use inspan::fake::{
     FakeDesktop, FakeGitHub, FakeGitLab, FakeRemotes, FakeT3, FakeTailscale, check_run, github_issue, github_pr,
     head_commit, pending_check, project, provider, pull_request, thread,
 };
-use t3_codemode::server;
-use t3_codemode::store::Store;
+use inspan::server;
+use inspan::store::Store;
 
 const NOW: &str = "2026-11-25T18:00:00Z";
 const REPOS: &[&str] = &["widgets", "ledger", "gizmo", "atlas"];
@@ -216,7 +216,7 @@ impl Fx {
             Arc::new(FakeTailscale::default()),
         );
         app.wf.set_skills_home(Home::under(&dir.path().join("home")));
-        app.wf.set_slot_folders(t3_codemode::slots::Folders::under(&dir.path().join("home"), None));
+        app.wf.set_slot_folders(inspan::slots::Folders::under(&dir.path().join("home"), None));
         app.wf.set_config_path(dir.path().join("t3cm-config.json"));
         Fx {
             app,
@@ -309,7 +309,7 @@ impl Fx {
     }
 
     fn clock_now(&self) -> String {
-        iso(t3_codemode::clock::Clock::now(&*self.clock))
+        iso(inspan::clock::Clock::now(&*self.clock))
     }
 
     async fn worker(&self, ticket: &str, label: &str, k: usize, of: usize, status: &str) -> String {
@@ -382,7 +382,7 @@ impl Fx {
     }
 
     fn minute(&self) -> f64 {
-        let now = t3_codemode::clock::Clock::now(&*self.clock);
+        let now = inspan::clock::Clock::now(&*self.clock);
         (now.as_second() - self.now.as_second()) as f64 / 60.0
     }
 

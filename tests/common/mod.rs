@@ -4,13 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use inspan::app::{App, ExecuteRequest, ToolOutput};
+use inspan::clock::FakeClock;
+use inspan::config::Config;
+use inspan::drift::Home;
+use inspan::fake::{FakeDesktop, FakeGitHub, FakeGitLab, FakeRemotes, FakeT3, FakeTailscale, provider, thread};
+use inspan::store::Store;
 use serde_json::Value;
-use t3_codemode::app::{App, ExecuteRequest, ToolOutput};
-use t3_codemode::clock::FakeClock;
-use t3_codemode::config::Config;
-use t3_codemode::drift::Home;
-use t3_codemode::fake::{FakeDesktop, FakeGitHub, FakeGitLab, FakeRemotes, FakeT3, FakeTailscale, provider, thread};
-use t3_codemode::store::Store;
 
 pub const BOSS: &str = "mcp:boss";
 pub const TICKET: &str = "mcp:ticket";
@@ -92,7 +92,7 @@ impl H {
             tailscale.clone(),
         );
         app.wf.set_skills_home(Home::under(&dir.path().join("home")));
-        app.wf.set_slot_folders(t3_codemode::slots::Folders::under(&dir.path().join("home"), None));
+        app.wf.set_slot_folders(inspan::slots::Folders::under(&dir.path().join("home"), None));
         app.wf.set_config_path(dir.path().join("t3cm-config.json"));
         H { dir, fake, clock, app, remotes, github, gitlab, desktop, tailscale, config, in_memory }
     }
@@ -116,7 +116,7 @@ impl H {
             self.tailscale.clone(),
         );
         self.app.wf.set_skills_home(Home::under(&self.dir.path().join("home")));
-        self.app.wf.set_slot_folders(t3_codemode::slots::Folders::under(&self.dir.path().join("home"), None));
+        self.app.wf.set_slot_folders(inspan::slots::Folders::under(&self.dir.path().join("home"), None));
         self.app.wf.set_config_path(self.dir.path().join("t3cm-config.json"));
     }
 
@@ -134,7 +134,7 @@ impl H {
             self.tailscale.clone(),
         );
         app.wf.set_skills_home(Home::under(&self.dir.path().join("home")));
-        app.wf.set_slot_folders(t3_codemode::slots::Folders::under(&self.dir.path().join("home"), None));
+        app.wf.set_slot_folders(inspan::slots::Folders::under(&self.dir.path().join("home"), None));
         app.wf.set_config_path(self.dir.path().join("t3cm-config.json"));
         app
     }

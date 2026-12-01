@@ -1,12 +1,12 @@
 use std::time::Duration;
 
 use crate::common::*;
+use inspan::board::{BOARD, Tracker, card_text, parse_issue, parse_remote, reply_options};
+use inspan::config::Config;
+use inspan::fake::{Failure, LimitedHarness, Rule, project, pull_request, thread};
+use inspan::harness::Features;
+use inspan::server;
 use serde_json::{Value, json};
-use t3_codemode::board::{BOARD, Tracker, card_text, parse_issue, parse_remote, reply_options};
-use t3_codemode::config::Config;
-use t3_codemode::fake::{Failure, LimitedHarness, Rule, project, pull_request, thread};
-use t3_codemode::harness::Features;
-use t3_codemode::server;
 
 const GATE: &str = "PR #81 is green and reviewed.\n\
 **ACTION NEEDED:** reply \"merge\" to merge #81, or reply \"merge and deploy\" to ship it too, here: https://github.com/o/widgets/pull/81";
@@ -207,7 +207,7 @@ async fn an_ask_can_see_finished_tickets_and_resolved_cards() {
     assert_eq!(all["c"][0][1], "gate");
     assert_eq!(all["c"][0][2], "string");
     assert!(all["c"][0][3].is_string());
-    assert!(t3_codemode::board::ask_brief("q", Some(&[])).contains("all: true"));
+    assert!(inspan::board::ask_brief("q", Some(&[])).contains("all: true"));
 }
 
 #[tokio::test]
@@ -724,8 +724,8 @@ async fn a_launch_that_cannot_leave_its_card_does_not_stop_the_pass() {
     launch_issue(&h, "o/widgets#9").await;
     h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
     h.wf(TICKET, "openChild", json!({"role": "worker", "label": "w1"})).await;
-    for id in t3_codemode::wf::waiting_ids() {
-        let item = t3_codemode::store::WaitingItem { id, text: "x".into(), from: None, link: None, at: T0.into() };
+    for id in inspan::wf::waiting_ids() {
+        let item = inspan::store::WaitingItem { id, text: "x".into(), from: None, link: None, at: T0.into() };
         h.app.store.waiting_insert(BOARD, &item, None).unwrap();
     }
     h.fake.update("launch:1", json!({"status": "failed", "updatedAt": T0}));
@@ -998,7 +998,7 @@ async fn a_reply_in_flight_resolves_only_the_card_it_answered() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         s.h.app.store.waiting_resolve(BOARD, "a1", Some("resolved elsewhere"), "2026-11-17T12:00:00Z").unwrap();
-        let item = t3_codemode::store::WaitingItem {
+        let item = inspan::store::WaitingItem {
             id: "a1".into(),
             text: "a newer gate".into(),
             from: None,
@@ -1433,7 +1433,7 @@ async fn links_stored_before_settling_still_load() {
     let mut raw = serde_json::to_value(&ln).unwrap();
     let keys = raw.as_object_mut().unwrap();
     assert!(keys.remove("settledAt").is_some() && keys.remove("restoredAt").is_some());
-    let old: t3_codemode::store::Link = serde_json::from_value(raw).unwrap();
+    let old: inspan::store::Link = serde_json::from_value(raw).unwrap();
     assert_eq!(old, ln);
     assert_eq!((old.settled_at, old.restored_at), (None, None));
 }
@@ -1445,7 +1445,7 @@ async fn links_stored_before_pausing_load_unpaused() {
     let ln = h.app.store.link_get(TICKET).unwrap().unwrap();
     let raw = serde_json::to_value(&ln).unwrap();
     assert!(raw.get("pausedAt").is_none(), "{raw}");
-    let old: t3_codemode::store::Link = serde_json::from_value(raw).unwrap();
+    let old: inspan::store::Link = serde_json::from_value(raw).unwrap();
     assert_eq!(old.paused_at, None);
 }
 
@@ -1614,13 +1614,13 @@ async fn close_ticket_optionally_notifies_the_thread() {
 
 #[tokio::test]
 async fn close_ticket_refuses_when_a_newer_running_observation_overtakes_a_stale_idle_read() {
+    use inspan::app::App;
+    use inspan::clock::FakeClock;
+    use inspan::fake::{FakeDesktop, FakeGitHub, FakeRemotes, FakeT3, FakeTailscale};
+    use inspan::store::Store;
+    use inspan::t3::{BoxFut, T3Client, T3Error};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use t3_codemode::app::App;
-    use t3_codemode::clock::FakeClock;
-    use t3_codemode::fake::{FakeDesktop, FakeGitHub, FakeRemotes, FakeT3, FakeTailscale};
-    use t3_codemode::store::Store;
-    use t3_codemode::t3::{BoxFut, T3Client, T3Error};
 
     struct BlockingPrListT3 {
         inner: Arc<FakeT3>,
@@ -1777,7 +1777,7 @@ const APP_LINK: &str = "t3code://threads/env-1/mcp%3Alaunch%3Aabc123";
 
 #[test]
 fn only_hosted_thread_links_map_to_the_desktop_scheme() {
-    use t3_codemode::desktop::app_link;
+    use inspan::desktop::app_link;
     assert_eq!(app_link(THREAD_LINK).as_deref(), Some(APP_LINK));
     for bad in [
         "https://github.com/o/widgets/pull/81",
@@ -1842,7 +1842,7 @@ async fn the_open_route_refuses_other_links_and_missing_csrf() {
 #[test]
 fn open_links_accepts_only_desktop_or_tab() {
     assert!(Config::from_value(json!({"board": {"openLinks": "window"}})).is_err());
-    assert_eq!(Config::default().board.open_links, t3_codemode::config::OpenLinks::Desktop);
+    assert_eq!(Config::default().board.open_links, inspan::config::OpenLinks::Desktop);
 }
 
 pub(crate) async fn two_gate_page() -> (String, Value) {
@@ -2857,7 +2857,7 @@ fn pending_launch(h: &H, label: &str, thread: Option<&str>, reported: bool) {
     params.down = 30;
     h.app
         .store
-        .pending_put(&t3_codemode::store::Pending {
+        .pending_put(&inspan::store::Pending {
             parent: BOARD.into(),
             label: label.into(),
             role: "ticket".into(),
@@ -4227,7 +4227,7 @@ async fn ticket_with_worker(h: &H) {
 
 #[tokio::test]
 async fn api_state_reports_an_open_prs_readiness_from_the_last_reconcile() {
-    use t3_codemode::fake::{check_run, github_pr};
+    use inspan::fake::{check_run, github_pr};
     let s = start(H::new()).await;
     ticket_with_worker(&s.h).await;
     s.h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 81, "open")]);
@@ -4261,7 +4261,7 @@ async fn a_running_workers_open_pr_stays_visible_beside_its_merged_side_pr() {
         json!({"parent": TICKET, "label": "#41 PR 1/1", "role": "worker", "issue": "acme/widgets#41", "part": "1/1"});
     s.h.wf(WORKER, "join", join).await;
     let head = "1111111111111111111111111111111111111111";
-    let mut pr = t3_codemode::fake::github_pr(head, "BLOCKED", false);
+    let mut pr = inspan::fake::github_pr(head, "BLOCKED", false);
     pr["body"] = json!("## Summary\n\nFix the board.\n\nRefs #41\n");
     s.h.github.set_pr("acme/widgets", 462, pr);
     let opened = json!({"event": "opened", "repo": "acme/widgets", "pr": 462, "head": head,
@@ -4324,7 +4324,7 @@ return { before, found, side, missed };
 
 #[tokio::test]
 async fn api_state_lists_requested_changes_only_for_a_pr_with_changes_requested() {
-    use t3_codemode::fake::github_pr;
+    use inspan::fake::github_pr;
     let s = start(H::new()).await;
     ticket_with_worker(&s.h).await;
     s.h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 81, "open"), pull_request("acme/widgets", 82, "open")]);
@@ -5130,7 +5130,7 @@ async fn the_server_default_layout_applies_until_this_browser_picks_one() {
         "an unknown saved value falls back to the default"
     );
     assert!(Config::from_value(json!({"board": {"layout": "grid"}})).is_err());
-    assert_eq!(Config::default().board.layout, t3_codemode::config::BoardLayout::Dispatch);
+    assert_eq!(Config::default().board.layout, inspan::config::BoardLayout::Dispatch);
 }
 
 #[tokio::test]
@@ -5448,7 +5448,7 @@ async fn context_routes_check_the_token_the_origin_and_the_input() {
     assert_eq!(s.context(Method::DELETE, "c1", json!({}), None).await.0, 403);
     assert_eq!(s.context(Method::DELETE, "c9", json!({}), Some(&csrf)).await.0, 404);
     assert_eq!(context_names(&s.get("/api/contexts").await), [json!("Widgets")]);
-    for n in 2..=t3_codemode::contexts::MAX_CONTEXTS {
+    for n in 2..=inspan::contexts::MAX_CONTEXTS {
         let body = serde_json::from_value(json!({"name": format!("n{n}"), "spec": {}})).unwrap();
         s.h.app.wf.put_context(&format!("c{n}"), body).unwrap();
     }
@@ -7563,7 +7563,7 @@ async fn the_board_offers_a_newer_release_and_a_reload_after_one() {
     let s = start(H::new()).await;
     let st: Value = s.http.get(format!("{}/api/state", s.base)).send().await.unwrap().json().await.unwrap();
     assert!(st["service"]["update"].is_null(), "no release is known before a check: {st}");
-    s.h.app.wf.set_release(t3_codemode::release::Version::parse("9.9.9").unwrap());
+    s.h.app.wf.set_release(inspan::release::Version::parse("9.9.9").unwrap());
     let st: Value = s.http.get(format!("{}/api/state", s.base)).send().await.unwrap().json().await.unwrap();
     let u = &st["service"]["update"];
     assert_eq!((u["latest"].as_str(), u["available"].as_bool()), (Some("9.9.9"), Some(true)), "{st}");
@@ -7602,7 +7602,7 @@ async fn the_board_offers_a_newer_release_and_a_reload_after_one() {
     let r = run_page(&html, &scenario);
     assert_eq!(r["offered"], "Update to 9.9.9", "{r}");
     assert_eq!(r["opened"], "true", "{r}");
-    assert_eq!(r["cmd"], t3_codemode::release::UPDATE_COMMAND, "{r}");
+    assert_eq!(r["cmd"], inspan::release::UPDATE_COMMAND, "{r}");
     assert!(r["notes"].as_str().unwrap().ends_with("/releases/tag/v9.9.9"), "{r}");
     assert_eq!((r["hidden"].as_bool(), r["stored"].as_str()), (Some(true), Some("9.9.9")), "{r}");
     assert_eq!(r["stillHidden"], true, "{r}");
@@ -7769,7 +7769,7 @@ fn skills_home(h: &H) -> std::path::PathBuf {
 }
 
 fn install_skills(home: &std::path::Path, release: &str) {
-    use t3_codemode::skills::{self, Bundle, Mode, Options, Paths};
+    use inspan::skills::{self, Bundle, Mode, Options, Paths};
     let emb = Bundle::embedded();
     let files: Vec<(String, Vec<u8>)> =
         emb.expected().keys().map(|p| (p.clone(), emb.raw(p).unwrap().to_vec())).collect();
@@ -7779,11 +7779,11 @@ fn install_skills(home: &std::path::Path, release: &str) {
 
 fn setup_done(home: &std::path::Path) {
     std::fs::create_dir_all(home.join(".claude")).unwrap();
-    let cfg = t3_codemode::platform::config_dir_under(home, None).join("workflow.json");
-    let steps: Vec<String> = t3_codemode::steps::catalog(&t3_codemode::skills::Bundle::embedded())
+    let cfg = inspan::platform::config_dir_under(home, None).join("workflow.json");
+    let steps: Vec<String> = inspan::steps::catalog(&inspan::skills::Bundle::embedded())
         .unwrap()
         .into_iter()
-        .filter(|s| s.kind == t3_codemode::steps::Kind::Interview)
+        .filter(|s| s.kind == inspan::steps::Kind::Interview)
         .map(|s| s.id)
         .collect();
     std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
@@ -7854,7 +7854,7 @@ async fn stale_skills_and_a_missing_rule_show_in_healthz_and_the_header() {
 
 #[tokio::test]
 async fn skills_newer_than_the_service_name_the_restart_not_a_skills_update() {
-    let restart = t3_codemode::platform::SERVICE.restart;
+    let restart = inspan::platform::SERVICE.restart;
     let s = start(H::new()).await;
     let home = skills_home(&s.h);
     install_skills(&home, "99.0.0");
@@ -7880,13 +7880,13 @@ async fn skills_newer_than_the_service_name_the_restart_not_a_skills_update() {
 
 #[test]
 fn doctor_names_the_restart_when_the_service_is_older_than_the_skills() {
-    use t3_codemode::{doctor, drift::Home, skills::Bundle};
-    let restart = t3_codemode::platform::SERVICE.restart;
+    use inspan::{doctor, drift::Home, skills::Bundle};
+    let restart = inspan::platform::SERVICE.restart;
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
     install_skills(home, env!("CARGO_PKG_VERSION"));
     setup_done(home);
-    t3_codemode::steps::apply(&t3_codemode::steps::Env::under(home, None), &Bundle::embedded()).unwrap();
+    inspan::steps::apply(&inspan::steps::Env::under(home, None), &Bundle::embedded()).unwrap();
     let f = doctor::skills(&Home::under(home), &Bundle::embedded(), Some("0.0.1"));
     let want = format!(
         "service: runs t3cm 0.0.1, but the T3 workflow skills are at {v}; restart the service to load {v}: {restart}",
@@ -7927,8 +7927,7 @@ async fn the_rule_alone_missing_is_a_setup_step_and_clears_after_update() {
     let r = drift_page(&html, &state);
     assert_eq!(r["label"], "Setup step missing", "{r}");
     assert_eq!(r["cmds"], json!(["t3cm skills update"]), "{r}");
-    t3_codemode::steps::apply(&t3_codemode::steps::Env::under(&home, None), &t3_codemode::skills::Bundle::embedded())
-        .unwrap();
+    inspan::steps::apply(&inspan::steps::Env::under(&home, None), &inspan::skills::Bundle::embedded()).unwrap();
     let (_, health) = state_and_health(&s).await;
     assert_eq!(health["skills"]["current"], false, "a read between watcher passes is served from the cache");
     let mut events = s.h.app.wf.subscribe();
@@ -7978,8 +7977,8 @@ async fn a_new_slot_or_a_broken_config_names_the_setup_skill() {
     let home = skills_home(&s.h);
     install_skills(&home, env!("CARGO_PKG_VERSION"));
     setup_done(&home);
-    let env = t3_codemode::steps::Env::under(&home, None);
-    t3_codemode::steps::apply(&env, &t3_codemode::skills::Bundle::embedded()).unwrap();
+    let env = inspan::steps::Env::under(&home, None);
+    inspan::steps::apply(&env, &inspan::skills::Bundle::embedded()).unwrap();
     let mut cfg: Value = serde_json::from_str(&std::fs::read_to_string(&env.config).unwrap()).unwrap();
     cfg["steps"].as_array_mut().unwrap().retain(|id| id != "slot:models");
     std::fs::write(&env.config, cfg.to_string()).unwrap();
@@ -8006,13 +8005,13 @@ async fn a_new_slot_or_a_broken_config_names_the_setup_skill() {
 }
 
 fn write_workflow_config(h: &H, cfg: Value) {
-    let p = t3_codemode::platform::config_dir_under(&h.dir.path().join("home"), None).join("workflow.json");
+    let p = inspan::platform::config_dir_under(&h.dir.path().join("home"), None).join("workflow.json");
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     std::fs::write(p, cfg.to_string()).unwrap();
 }
 
 fn codex_provider(id: &str, models: &[&str]) -> Value {
-    let mut p = t3_codemode::fake::provider(id, "codex", models);
+    let mut p = inspan::fake::provider(id, "codex", models);
     for m in p["models"].as_array_mut().unwrap() {
         m["options"] = json!([{"id": "reasoningEffort", "values": ["low", "medium", "high", "xhigh"]}]);
     }
@@ -8021,7 +8020,7 @@ fn codex_provider(id: &str, models: &[&str]) -> Value {
 
 #[tokio::test]
 async fn board_launch_resolves_user_config_repo_agents_md_and_precedence() {
-    use t3_codemode::fake::provider;
+    use inspan::fake::provider;
 
     let s = start(H::new()).await;
     let repo = s.h.dir.path().join("widgets");
@@ -8124,7 +8123,7 @@ async fn board_launch_resolves_user_config_repo_agents_md_and_precedence() {
 
 #[tokio::test]
 async fn legacy_board_ticket_keys_sit_below_user_slot_and_above_default() {
-    use t3_codemode::fake::provider;
+    use inspan::fake::provider;
 
     let cfg = Config::from_value(json!({
         "board": {"instanceId": "claude-2", "ticketModel": "claude-haiku-5-5", "ticketEffort": "low"}
@@ -8161,7 +8160,7 @@ async fn legacy_board_ticket_keys_sit_below_user_slot_and_above_default() {
 
 #[tokio::test]
 async fn board_launch_picks_through_slot_pool_from_user_config_and_agents_md() {
-    use t3_codemode::fake::provider;
+    use inspan::fake::provider;
 
     let cfg = Config::from_value(json!({
         "pools": {
@@ -8228,7 +8227,7 @@ async fn board_launch_picks_through_slot_pool_from_user_config_and_agents_md() {
 
 #[tokio::test]
 async fn board_launch_fails_with_error_card_on_invalid_slot_choices_never_falling_back() {
-    use t3_codemode::fake::{disabled_provider, provider};
+    use inspan::fake::{disabled_provider, provider};
 
     let s = start(H::new()).await;
     let repo = s.h.dir.path().join("widgets");
@@ -8289,7 +8288,7 @@ async fn board_launch_fails_with_error_card_on_invalid_slot_choices_never_fallin
     // 6. Broken user workflow config never falls back silently to default.
     std::fs::remove_file(repo.join("AGENTS.md")).unwrap();
     std::fs::write(
-        t3_codemode::platform::config_dir_under(&s.h.dir.path().join("home"), None).join("workflow.json"),
+        inspan::platform::config_dir_under(&s.h.dir.path().join("home"), None).join("workflow.json"),
         "{broken json",
     )
     .unwrap();
@@ -8297,10 +8296,8 @@ async fn board_launch_fails_with_error_card_on_invalid_slot_choices_never_fallin
     assert!(err_text(&out).contains("workflow config problem"), "{}", out.text);
 
     // 7. No config and T3 offers no Claude -> fails with error card instead of sending claudeAgent.
-    std::fs::remove_file(
-        t3_codemode::platform::config_dir_under(&s.h.dir.path().join("home"), None).join("workflow.json"),
-    )
-    .unwrap();
+    std::fs::remove_file(inspan::platform::config_dir_under(&s.h.dir.path().join("home"), None).join("workflow.json"))
+        .unwrap();
     s.h.fake.set_providers(vec![codex_provider("codex", &["gpt-6.2-sol"])]);
     let out = s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#7' })").await;
     assert!(err_text(&out).contains("no enabled Claude provider"), "{}", out.text);
@@ -8335,7 +8332,7 @@ async fn board_launch_fails_with_error_card_on_invalid_slot_choices_never_fallin
 
 #[tokio::test]
 async fn board_models_route_shows_effective_models_sources_providers_pools_and_repo_overrides() {
-    use t3_codemode::fake::{disabled_provider, provider};
+    use inspan::fake::{disabled_provider, provider};
 
     let cfg = Config::from_value(json!({
         "pools": {
@@ -8400,7 +8397,7 @@ async fn board_models_route_shows_effective_models_sources_providers_pools_and_r
 
 #[tokio::test]
 async fn board_ticket_model_picker_persists_both_modes_and_launches_follow_without_restart() {
-    use t3_codemode::fake::{disabled_provider, provider};
+    use inspan::fake::{disabled_provider, provider};
 
     let cfg = Config::from_value(json!({
         "pools": {
@@ -8489,7 +8486,7 @@ async fn board_ticket_model_picker_persists_both_modes_and_launches_follow_witho
     assert_eq!(models["modelsRev"], 1);
 
     // Persisted to workflow user config while preserving unrelated slots and worker model.
-    let wf_path = t3_codemode::platform::config_dir_under(&s.h.dir.path().join("home"), None).join("workflow.json");
+    let wf_path = inspan::platform::config_dir_under(&s.h.dir.path().join("home"), None).join("workflow.json");
     let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&wf_path).unwrap()).unwrap();
     assert_eq!(on_disk["review"], "cbrip:sol-loop");
     assert_eq!(on_disk["passes"], json!(["unslop", "pr"]));
@@ -8547,7 +8544,7 @@ async fn board_ticket_model_picker_persists_both_modes_and_launches_follow_witho
 
 #[tokio::test]
 async fn board_ask_model_picker_persists_both_modes_and_ignores_legacy_board_instance_and_pool() {
-    use t3_codemode::fake::{disabled_provider, provider};
+    use inspan::fake::{disabled_provider, provider};
 
     let raw_cfg = json!({
         "deny": ["t3_project_delete"],
@@ -8688,7 +8685,7 @@ async fn board_ask_model_picker_persists_both_modes_and_ignores_legacy_board_ins
 }
 
 async fn worker_model_server() -> Srv {
-    use t3_codemode::fake::{disabled_provider, provider};
+    use inspan::fake::{disabled_provider, provider};
 
     let cfg = Config::from_value(json!({
         "pools": {
@@ -8730,7 +8727,7 @@ async fn worker_model_server() -> Srv {
 }
 
 fn workflow_config_path(h: &H) -> std::path::PathBuf {
-    t3_codemode::platform::config_dir_under(&h.dir.path().join("home"), None).join("workflow.json")
+    inspan::platform::config_dir_under(&h.dir.path().join("home"), None).join("workflow.json")
 }
 
 fn read_workflow_config(h: &H) -> Value {
@@ -8864,7 +8861,7 @@ async fn board_worker_model_default_is_the_provider_default_without_claude() {
     assert_eq!(body["worker"]["model"], Value::Null);
     assert_eq!(body["worker"]["error"], Value::Null);
 
-    let mut no_high = t3_codemode::fake::provider("claudeAgent", "claudeAgent", &["claude-opus-5-5"]);
+    let mut no_high = inspan::fake::provider("claudeAgent", "claudeAgent", &["claude-opus-5-5"]);
     no_high["models"][0]["options"] = json!([{"id": "effort", "values": ["low", "medium"], "default": "medium"}]);
     s.h.fake.set_providers(vec![no_high]);
     let body = s.get("/api/models").await;
@@ -9140,7 +9137,7 @@ return { before, provider, ovr, ovrHidden, ticketOvrHidden, clearOn, saved, save
 
 #[tokio::test]
 async fn board_models_picker_preserves_catalog_only_models_exact_instance_and_validates_pools() {
-    use t3_codemode::fake::{disabled_provider, provider};
+    use inspan::fake::{disabled_provider, provider};
 
     let raw_cfg = json!({
         "pools": {
@@ -9407,7 +9404,7 @@ return {
 
 #[test]
 fn board_remote_config_defaults_off_and_validates() {
-    use t3_codemode::config::{RemoteMode, RemoteOrigin};
+    use inspan::config::{RemoteMode, RemoteOrigin};
 
     let def = Config::default();
     assert!(def.board.remote.is_none());
@@ -9490,7 +9487,7 @@ fn board_remote_config_defaults_off_and_validates() {
 #[test]
 fn request_classifier_marks_only_direct_loopback_as_local() {
     use axum::http::{HeaderMap, HeaderName, HeaderValue, header};
-    use t3_codemode::server::{RequestKind, classify_request};
+    use inspan::server::{RequestKind, classify_request};
 
     let make = |pairs: &[(&str, &str)]| {
         let mut h = HeaderMap::new();
@@ -9806,10 +9803,10 @@ fn cookie_pair_from_set_cookie(header_val: &str) -> String {
 
 #[test]
 fn pairing_tokens_and_sessions_are_stored_hashed_and_enforce_ttls() {
-    use t3_codemode::clock::{Clock, FakeClock, iso};
-    use t3_codemode::config::RemoteOrigin;
-    use t3_codemode::pairing;
-    use t3_codemode::store::Store;
+    use inspan::clock::{Clock, FakeClock, iso};
+    use inspan::config::RemoteOrigin;
+    use inspan::pairing;
+    use inspan::store::Store;
 
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
@@ -9863,9 +9860,9 @@ fn pairing_tokens_and_sessions_are_stored_hashed_and_enforce_ttls() {
 
 #[tokio::test]
 async fn pairing_flow_sets_secure_cookie_and_authenticates_remote_board() {
-    use t3_codemode::clock::Clock;
-    use t3_codemode::config::RemoteOrigin;
-    use t3_codemode::pairing;
+    use inspan::clock::Clock;
+    use inspan::config::RemoteOrigin;
+    use inspan::pairing;
 
     // 1. When board.remote is off, /pair and /api/pair are refused with 403.
     let off = start(H::new()).await;
@@ -10103,9 +10100,9 @@ async fn pairing_flow_sets_secure_cookie_and_authenticates_remote_board() {
 
 #[tokio::test]
 async fn revoking_or_expiring_a_session_closes_its_open_sse_stream_and_cuts_off_api() {
-    use t3_codemode::clock::{Clock, iso};
-    use t3_codemode::config::RemoteOrigin;
-    use t3_codemode::pairing;
+    use inspan::clock::{Clock, iso};
+    use inspan::config::RemoteOrigin;
+    use inspan::pairing;
 
     let s = start(H::build(Vec::new(), pairing_config())).await;
     join_board(&s.h, TICKET, "widgets#41").await;
@@ -10442,9 +10439,9 @@ async fn tailscale_header_grants_nothing_when_tailscale_mode_is_off() {
 
 #[tokio::test]
 async fn tailscale_mode_with_require_pairing_layers_cookie_auth() {
-    use t3_codemode::clock::{Clock, iso};
-    use t3_codemode::config::RemoteOrigin;
-    use t3_codemode::pairing;
+    use inspan::clock::{Clock, iso};
+    use inspan::config::RemoteOrigin;
+    use inspan::pairing;
 
     let h = H::build(Vec::new(), tailscale_config(None, true));
     h.tailscale.set_host_login("alice@acme.example");
@@ -10562,9 +10559,9 @@ async fn tailscale_mode_with_require_pairing_layers_cookie_auth() {
 
 #[tokio::test]
 async fn healthz_reports_remote_board_state_and_stays_loopback_only() {
-    use t3_codemode::clock::Clock;
-    use t3_codemode::config::RemoteOrigin;
-    use t3_codemode::pairing;
+    use inspan::clock::Clock;
+    use inspan::config::RemoteOrigin;
+    use inspan::pairing;
 
     // 1. Default off mode.
     let s_off = start(H::new()).await;
@@ -10607,9 +10604,9 @@ async fn healthz_reports_remote_board_state_and_stays_loopback_only() {
 
 #[test]
 fn doctor_reports_tailscale_serve_cert_origin_and_config_drift() {
-    use t3_codemode::doctor;
-    use t3_codemode::fake::FakeTailscale;
-    use t3_codemode::tailscale::{ServeStatus, TailscaleStatus, parse_serve_status_json};
+    use inspan::doctor;
+    use inspan::fake::FakeTailscale;
+    use inspan::tailscale::{ServeStatus, TailscaleStatus, parse_serve_status_json};
 
     let clean_serve = || -> ServeStatus {
         parse_serve_status_json(
@@ -10852,8 +10849,8 @@ async fn tailscale_sse_stream_closes_when_host_login_is_no_longer_authorized() {
 
 #[test]
 fn expose_and_unexpose_drive_tailscale_serve_and_config() {
-    use t3_codemode::fake::FakeTailscale;
-    use t3_codemode::tailscale::{
+    use inspan::fake::FakeTailscale;
+    use inspan::tailscale::{
         DEFAULT_HTTPS_PORT, ExposeOptions, expose_tailscale, parse_serve_status_json, unexpose_board,
     };
 
@@ -10904,7 +10901,7 @@ fn expose_and_unexpose_drive_tailscale_serve_and_config() {
     let loaded = Config::load(&cfg_path).unwrap();
     assert_eq!(loaded.board.settle_after_hours, 48);
     let (remote, origin) = loaded.board.active_remote_config().unwrap();
-    assert_eq!(remote.mode, t3_codemode::config::RemoteMode::Tailscale);
+    assert_eq!(remote.mode, inspan::config::RemoteMode::Tailscale);
     assert_eq!(origin.canonical(), "https://box.acme.ts.net:47732");
     assert_eq!(remote.allow_users, vec!["bob@acme.example"]);
     assert!(remote.require_pairing);
@@ -10945,7 +10942,7 @@ fn expose_and_unexpose_drive_tailscale_serve_and_config() {
         json!({"board": {"remote": {"mode": "tailscale", "origin": "https://box.acme.ts.net:47732"}}}).to_string(),
     )
     .unwrap();
-    ts.set_serve_status(t3_codemode::tailscale::ServeStatus::default());
+    ts.set_serve_status(inspan::tailscale::ServeStatus::default());
     ts.set_disable_error(Some("error: handler does not exist"));
     let un_absent = unexpose_board(&ts, &cfg_path, None, 47731).unwrap();
     assert_eq!(un_absent.previous_mode, "tailscale");
@@ -11098,8 +11095,8 @@ fn expose_and_unexpose_drive_tailscale_serve_and_config() {
 
 #[test]
 fn expose_reuses_an_existing_board_root_route_without_a_serve_write() {
-    use t3_codemode::fake::FakeTailscale;
-    use t3_codemode::tailscale::{DEFAULT_HTTPS_PORT, ExposeOptions, expose_tailscale, parse_serve_status_json};
+    use inspan::fake::FakeTailscale;
+    use inspan::tailscale::{DEFAULT_HTTPS_PORT, ExposeOptions, expose_tailscale, parse_serve_status_json};
 
     let dir = tempfile::tempdir().unwrap();
     let cfg_path = dir.path().join("config.json");
@@ -11142,7 +11139,7 @@ fn expose_reuses_an_existing_board_root_route_without_a_serve_write() {
     let loaded = Config::load(&cfg_path).unwrap();
     assert_eq!(loaded.board.settle_after_hours, 48);
     let (remote, origin) = loaded.board.active_remote_config().unwrap();
-    assert_eq!(remote.mode, t3_codemode::config::RemoteMode::Tailscale);
+    assert_eq!(remote.mode, inspan::config::RemoteMode::Tailscale);
     assert_eq!(origin.canonical(), "https://box.acme.ts.net:47732");
 }
 
@@ -11162,8 +11159,8 @@ fn plain_http_squatter() -> u16 {
 
 #[test]
 fn expose_fails_when_a_plain_http_listener_holds_the_serve_https_port() {
-    use t3_codemode::fake::FakeTailscale;
-    use t3_codemode::tailscale::{ExposeOptions, ListenerOwner, expose_tailscale};
+    use inspan::fake::FakeTailscale;
+    use inspan::tailscale::{ExposeOptions, ListenerOwner, expose_tailscale};
 
     let dir = tempfile::tempdir().unwrap();
     let cfg_path = dir.path().join("config.json");
@@ -11197,8 +11194,8 @@ fn expose_fails_when_a_plain_http_listener_holds_the_serve_https_port() {
 
 #[test]
 fn expose_reapplies_an_existing_board_route_when_its_ipv4_listener_is_not_tailscaled() {
-    use t3_codemode::fake::FakeTailscale;
-    use t3_codemode::tailscale::{ExposeOptions, expose_tailscale, parse_serve_status_json};
+    use inspan::fake::FakeTailscale;
+    use inspan::tailscale::{ExposeOptions, expose_tailscale, parse_serve_status_json};
 
     let dir = tempfile::tempdir().unwrap();
     let cfg_path = dir.path().join("config.json");
@@ -11234,9 +11231,9 @@ fn expose_reapplies_an_existing_board_route_when_its_ipv4_listener_is_not_tailsc
 
 #[test]
 fn doctor_reports_a_plain_http_listener_on_the_serve_https_port() {
-    use t3_codemode::doctor;
-    use t3_codemode::fake::FakeTailscale;
-    use t3_codemode::tailscale::parse_serve_status_json;
+    use inspan::doctor;
+    use inspan::fake::FakeTailscale;
+    use inspan::tailscale::parse_serve_status_json;
 
     let port = plain_http_squatter();
     let cfg = Config::from_value(json!({
@@ -11274,8 +11271,8 @@ fn doctor_reports_a_plain_http_listener_on_the_serve_https_port() {
 
 #[test]
 fn expose_explains_a_root_only_serve_handler_when_the_write_is_refused() {
-    use t3_codemode::fake::FakeTailscale;
-    use t3_codemode::tailscale::{DEFAULT_HTTPS_PORT, ExposeOptions, expose_tailscale, parse_serve_status_json};
+    use inspan::fake::FakeTailscale;
+    use inspan::tailscale::{DEFAULT_HTTPS_PORT, ExposeOptions, expose_tailscale, parse_serve_status_json};
 
     let dir = tempfile::tempdir().unwrap();
     let cfg_path = dir.path().join("config.json");
@@ -11320,9 +11317,9 @@ fn expose_explains_a_root_only_serve_handler_when_the_write_is_refused() {
 
 #[tokio::test]
 async fn remote_open_endpoint_is_refused_server_side_in_both_pairing_and_tailscale_modes() {
-    use t3_codemode::clock::Clock;
-    use t3_codemode::config::RemoteOrigin;
-    use t3_codemode::pairing;
+    use inspan::clock::Clock;
+    use inspan::config::RemoteOrigin;
+    use inspan::pairing;
 
     // 1. Pairing mode: authenticated remote POST /api/open is refused with 403, while direct loopback works.
     let s = start(H::build(Vec::new(), pairing_config())).await;
@@ -11380,9 +11377,9 @@ async fn remote_open_endpoint_is_refused_server_side_in_both_pairing_and_tailsca
 
 #[tokio::test]
 async fn remote_board_manifest_and_icons_respect_guards_and_csp() {
-    use t3_codemode::clock::Clock;
-    use t3_codemode::config::RemoteOrigin;
-    use t3_codemode::pairing;
+    use inspan::clock::Clock;
+    use inspan::config::RemoteOrigin;
+    use inspan::pairing;
 
     let assets = ["/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", "/pcm-worklet.js"];
 
@@ -11548,7 +11545,7 @@ async fn remote_html_navigation_without_auth_returns_signin_or_denied_screen() {
         .header("Host", "board.acme.example:47732")
         .header("X-Forwarded-Proto", "https")
         .header("Accept", "text/html")
-        .header("Cookie", format!("{}=stale-token", t3_codemode::pairing::SESSION_COOKIE))
+        .header("Cookie", format!("{}=stale-token", inspan::pairing::SESSION_COOKIE))
         .send()
         .await
         .unwrap();
@@ -12264,7 +12261,7 @@ return {{ links: links(aa), more: !q('#asks [data-part="more"]').hidden, title: 
 
 #[test]
 fn answers_stored_before_the_cut_flag_infer_it_from_their_shape() {
-    let view = |d: Value| t3_codemode::board::ask_view(1, &d)["answerCut"].clone();
+    let view = |d: Value| inspan::board::ask_view(1, &d)["answerCut"].clone();
     let capped = format!("{}...", "x".repeat(1500));
     assert_eq!(view(json!({"answer": capped})), true);
     assert_eq!(view(json!({"answer": "See https://acme.example/docs..."})), false);
@@ -13163,7 +13160,7 @@ return {{ right, launched, inspected, blocked }};
 
 #[test]
 fn human_titles_drop_the_label_and_skip_urls_refs_and_slugs() {
-    use t3_codemode::board::human_title;
+    use inspan::board::human_title;
     let cases = [
         ("widgets#41: Fix the grader", "widgets#41", Some("Fix the grader")),
         ("#287 PR 2/4: feat: enrich board titles", "#287 PR 2/4", Some("feat: enrich board titles")),
@@ -13181,7 +13178,7 @@ fn human_titles_drop_the_label_and_skip_urls_refs_and_slugs() {
 
 #[test]
 fn a_pr_verdict_reads_its_state_and_readiness() {
-    use t3_codemode::board::pr_verdict;
+    use inspan::board::pr_verdict;
     let pr = |state: &str, r: Value| {
         let mut p = json!({"number": 7, "url": "https://github.com/acme/widgets/pull/7", "state": state});
         if !r.is_null() {
@@ -13217,7 +13214,7 @@ async fn a_url_titled_ticket_is_served_with_its_issue_title() {
     let s = start(H::new()).await;
     s.h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
     s.h.remotes.set("/src/widgets", "https://github.com/acme/widgets.git");
-    s.h.github.set_issue("acme/widgets", t3_codemode::fake::github_issue(41, "Fix the grader", &[], T0));
+    s.h.github.set_issue("acme/widgets", inspan::fake::github_issue(41, "Fix the grader", &[], T0));
     let url = "https://github.com/acme/widgets/issues/41";
     let r = result(&s.h.exec(&format!("async () => wf.launchTicket({{ issue: '{url}' }})")).await);
     assert_eq!(r["title"], format!("widgets#41: {url}"), "{r}");
@@ -13304,9 +13301,9 @@ async fn two_step_ticket(h: &H) {
 async fn workers_carry_their_step_pr_verdict_and_the_ticket_its_progress() {
     let h = H::new();
     two_step_ticket(&h).await;
-    h.github.set_pr("acme/widgets", 7, t3_codemode::fake::github_pr(PR_HEAD, "CLEAN", false));
+    h.github.set_pr("acme/widgets", 7, inspan::fake::github_pr(PR_HEAD, "CLEAN", false));
     h.github.update_pr("acme/widgets", 7, json!({"reviewDecision": "APPROVED"}));
-    h.github.set_checks("acme/widgets", 7, json!([t3_codemode::fake::check_run("build", "SUCCESS")]));
+    h.github.set_checks("acme/widgets", 7, json!([inspan::fake::check_run("build", "SUCCESS")]));
     h.clock.set(&at(1));
     h.app.wf.reconcile().await.unwrap();
 
@@ -13559,7 +13556,7 @@ async fn workflow_server() -> Srv {
 }
 
 fn workflow_doctor_problems(h: &H) -> Vec<String> {
-    use t3_codemode::slots::{Caps, Enabled, Folders, Inputs, Resolved, doctor};
+    use inspan::slots::{Caps, Enabled, Folders, Inputs, Resolved, doctor};
     let folders = Folders::under(&h.dir.path().join("home"), None);
     let root = h.dir.path().join("docs");
     let enabled = Enabled::load(&folders.claude, &root);
@@ -14058,7 +14055,7 @@ async fn state_reports_capacity_and_each_links_stall_fields() {
 
 #[test]
 fn launch_shorthand_takes_a_project_name_and_an_issue_number() {
-    use t3_codemode::launch_line::shorthand;
+    use inspan::launch_line::shorthand;
     let named = |name: &str, n: u64| Some((name.to_string(), n));
     assert_eq!(shorthand("widgets#380"), named("widgets", 380));
     assert_eq!(shorthand("widgets issue 380"), named("widgets", 380));
@@ -14083,7 +14080,7 @@ fn launch_shorthand_takes_a_project_name_and_an_issue_number() {
     ] {
         assert_eq!(shorthand(bad), None, "{bad}");
     }
-    use t3_codemode::launch_line::bare_number;
+    use inspan::launch_line::bare_number;
     for (line, n) in [("issue 380", 380), ("Issue #380", 380), ("issue#7", 7), ("#5", 5), ("42", 42)] {
         assert_eq!(bare_number(line), Some(n), "{line}");
     }
@@ -15574,7 +15571,7 @@ async fn a_launch_resolver_whose_reply_was_lost_records_one_read_only_thread_whe
 
 #[tokio::test]
 async fn launch_ticket_and_dispatch_resolve_and_carry_a_work_profile() {
-    use t3_codemode::fake::provider;
+    use inspan::fake::provider;
 
     let s = start(H::new()).await;
     let repo = s.h.dir.path().join("widgets");

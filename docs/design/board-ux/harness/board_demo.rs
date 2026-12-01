@@ -2,13 +2,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use t3_codemode::app::App;
-use t3_codemode::board::{BOARD, LaunchArgs};
-use t3_codemode::clock::{FakeClock, iso, plus_minutes};
-use t3_codemode::config::Config;
-use t3_codemode::fake::{FakeDesktop, FakeGitHub, FakeRemotes, FakeT3, project, thread};
-use t3_codemode::server;
-use t3_codemode::store::Store;
+use inspan::app::App;
+use inspan::board::{BOARD, LaunchArgs};
+use inspan::clock::{FakeClock, iso, plus_minutes};
+use inspan::config::Config;
+use inspan::fake::{FakeDesktop, FakeGitHub, FakeRemotes, FakeT3, project, thread};
+use inspan::server;
+use inspan::store::Store;
 
 struct Demo {
     app: Arc<App>,

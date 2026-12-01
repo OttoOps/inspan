@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use inspan::slots::{Enabled, Folders, Inputs, Resolved};
 use serde_json::{Value, json};
-use t3_codemode::slots::{Enabled, Folders, Inputs, Resolved};
 
 struct Home {
     _dir: tempfile::TempDir,
@@ -39,7 +39,7 @@ fn model(r: &Resolved, role: &str) -> (Option<String>, String) {
 #[test]
 fn the_new_files_live_in_the_inspan_config_folder() {
     let h = Home::new();
-    assert_eq!(h.folders.config, t3_codemode::platform::config_dir_under(&h.home, None).join("workflow.json"));
+    assert_eq!(h.folders.config, inspan::platform::config_dir_under(&h.home, None).join("workflow.json"));
     assert!(h.folders.config.parent().unwrap().ends_with("inspan"));
     assert_eq!(h.folders.legacy_config, h.home.join(".config").join("t3-workflow").join("config.json"));
     assert_eq!(h.folders.manifest(), h.home.join(".config").join("t3-workflow").join("installed.json"));

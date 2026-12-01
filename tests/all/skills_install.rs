@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use inspan::skills::{self, Bundle, FileState, Mode, Options, Paths, SkillState};
 use serde_json::{Value, json};
-use t3_codemode::skills::{self, Bundle, FileState, Mode, Options, Paths, SkillState};
 
 fn t3cm(home: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_t3cm"))

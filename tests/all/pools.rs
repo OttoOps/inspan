@@ -1,19 +1,19 @@
 use crate::common::*;
+use inspan::board::{BOARD, DispatchArgs, LaunchArgs};
+use inspan::clock::local_clock;
+use inspan::config::Config;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use t3_codemode::board::{BOARD, DispatchArgs, LaunchArgs};
-use t3_codemode::clock::local_clock;
-use t3_codemode::config::Config;
 
-use t3_codemode::app::App;
-use t3_codemode::fake::{
+use inspan::app::App;
+use inspan::fake::{
     Failure, FakeUsage, Gate, LimitedHarness, Rule, disabled_provider, project, provider, thread, usage_limit_item,
 };
-use t3_codemode::harness::Features;
-use t3_codemode::pools::{Inputs, PoolConfig, PoolMember, Reserve, choose};
-use t3_codemode::store::{Limit, Store};
-use t3_codemode::usage::Usage;
+use inspan::harness::Features;
+use inspan::pools::{Inputs, PoolConfig, PoolMember, Reserve, choose};
+use inspan::store::{Limit, Store};
+use inspan::usage::Usage;
 
 const OPUS: &str = "claude-opus-5-5";
 
@@ -1153,7 +1153,7 @@ fn limit_stop_on(h: &H, id: &str) {
     h.fake.set_items(id, vec![usage_limit_item(&format!("run:{id}:1"), text)]);
 }
 
-fn move_cards(h: &H) -> Vec<t3_codemode::board::Card> {
+fn move_cards(h: &H) -> Vec<inspan::board::Card> {
     h.app.wf.cards().unwrap().into_iter().filter(|c| c.offer.is_some()).collect()
 }
 
@@ -1171,7 +1171,7 @@ async fn a_limited_pool_ticket_moves_to_another_ready_member_on_one_card() {
         .await;
     h.app
         .store
-        .merge_wait_put(&t3_codemode::store::MergeWait {
+        .merge_wait_put(&inspan::store::MergeWait {
             repo: "acme/widgets".into(),
             pr: 7,
             head: "abc1234".into(),
@@ -1190,7 +1190,7 @@ async fn a_limited_pool_ticket_moves_to_another_ready_member_on_one_card() {
         .unwrap();
     h.app
         .store
-        .pr_seen_put(&t3_codemode::store::PrSeen {
+        .pr_seen_put(&inspan::store::PrSeen {
             repo: "acme/widgets".into(),
             pr: 7,
             state: "OPEN".into(),
@@ -1592,7 +1592,7 @@ async fn move_on_limit_auto_reports_a_fork_it_could_not_resume() {
 
 struct Claude {
     h: H,
-    api: Arc<t3_codemode::fake::FakeUsageApi>,
+    api: Arc<inspan::fake::FakeUsageApi>,
 }
 
 fn claude_pool() -> Claude {
@@ -1616,10 +1616,10 @@ fn claude_pool() -> Claude {
         let creds = json!({"claudeAiOauth": {"accessToken": token, "expiresAt": 4_102_444_800_000_i64}});
         std::fs::write(home.join(".credentials.json"), creds.to_string()).unwrap();
     }
-    let api = Arc::new(t3_codemode::fake::FakeUsageApi::default());
-    let claude = t3_codemode::claude_usage::ClaudeUsage::new(api.clone(), h.clock.clone(), root.clone());
-    let source = t3_codemode::usage::T3Usage::new(root.join("settings.json"))
-        .with(t3_codemode::claude_usage::DRIVER, Arc::new(claude));
+    let api = Arc::new(inspan::fake::FakeUsageApi::default());
+    let claude = inspan::claude_usage::ClaudeUsage::new(api.clone(), h.clock.clone(), root.clone());
+    let source =
+        inspan::usage::T3Usage::new(root.join("settings.json")).with(inspan::claude_usage::DRIVER, Arc::new(claude));
     h.app.wf.set_usage_source(Some(Arc::new(source)));
     Claude { h, api }
 }
@@ -1948,7 +1948,7 @@ async fn the_review_slot_hints_avoid_driver_for_a_mixed_reviewer_pool() {
     let h = mixed(claude_and_codex(), false);
     let repo = h.dir.path().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
-    let cfg = t3_codemode::platform::config_dir_under(&h.dir.path().join("home"), None).join("workflow.json");
+    let cfg = inspan::platform::config_dir_under(&h.dir.path().join("home"), None).join("workflow.json");
     std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
     std::fs::write(&cfg, json!({"models": {"reviewer": {"pool": "frontier"}}}).to_string()).unwrap();
     let code = format!("async () => wf.slot(\"review\", {{ repo: {:?} }})", repo.to_string_lossy());

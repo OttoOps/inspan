@@ -1,7 +1,7 @@
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use t3_codemode::platform::SERVICE;
+use inspan::platform::SERVICE;
 
 struct Kill(Child);
 
@@ -133,10 +133,10 @@ fn sigterm_stops_serve_promptly_while_a_board_streams_events() {
 
 #[test]
 fn board_pair_sessions_and_revoke_cli_lifecycle() {
+    use inspan::clock::{Clock, SystemClock};
+    use inspan::pairing;
+    use inspan::store::Store;
     use serde_json::{Value, json};
-    use t3_codemode::clock::{Clock, SystemClock};
-    use t3_codemode::pairing;
-    use t3_codemode::store::Store;
 
     let home = tempfile::tempdir().unwrap();
     let state = home.path().join("state");
@@ -336,7 +336,7 @@ exit 1
         log = ts_log.display(),
         serve = ts_serve_file.display()
     );
-    t3_codemode::fake::write_executable(&fake_ts, &script);
+    inspan::fake::write_executable(&fake_ts, &script);
 
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let port_str = port.to_string();

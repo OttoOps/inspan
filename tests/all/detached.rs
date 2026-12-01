@@ -3,11 +3,11 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use crate::common::*;
+use inspan::board::{BOARD, DispatchArgs, LaunchArgs};
+use inspan::config::Config;
+use inspan::fake::{Failure, Gate, Rule, github_issue, project};
+use inspan::flow_run::RunArgs;
 use serde_json::{Value, json};
-use t3_codemode::board::{BOARD, DispatchArgs, LaunchArgs};
-use t3_codemode::config::Config;
-use t3_codemode::fake::{Failure, Gate, Rule, github_issue, project};
-use t3_codemode::flow_run::RunArgs;
 
 const REPO: &str = "acme/widgets";
 const LANE: &str = "track: alpha";

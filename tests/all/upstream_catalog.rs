@@ -1,17 +1,17 @@
 use std::sync::Arc;
 
 use crate::common::*;
+use inspan::app::{App, ExecuteRequest, ToolOutput};
+use inspan::catalog::{Catalog, aliases};
+use inspan::clock::FakeClock;
+use inspan::config::Config;
+use inspan::fake::{FakeT3, thread};
+use inspan::mcp;
+use inspan::server;
+use inspan::store::Store;
+use inspan::upstream::fake::{FakeConnector, FakeUpstream, tool};
+use inspan::upstream::{BACKOFF_MAX, MAX_ABOUT_CHARS, ToolDef, UpstreamError, UpstreamManager};
 use serde_json::{Value, json};
-use t3_codemode::app::{App, ExecuteRequest, ToolOutput};
-use t3_codemode::catalog::{Catalog, aliases};
-use t3_codemode::clock::FakeClock;
-use t3_codemode::config::Config;
-use t3_codemode::fake::{FakeT3, thread};
-use t3_codemode::mcp;
-use t3_codemode::server;
-use t3_codemode::store::Store;
-use t3_codemode::upstream::fake::{FakeConnector, FakeUpstream, tool};
-use t3_codemode::upstream::{BACKOFF_MAX, MAX_ABOUT_CHARS, ToolDef, UpstreamError, UpstreamManager};
 
 const SECRET: &str = "sk-live-7f3a9c2e51";
 const MULTI: &str = "line-one-secret\nline-two-secret";
@@ -525,11 +525,11 @@ async fn a_tool_named_call_is_signed_as_reached() {
 
 struct Hang;
 
-impl t3_codemode::upstream::Connector for Hang {
+impl inspan::upstream::Connector for Hang {
     fn connect<'a>(
         &'a self,
-        _spec: &'a t3_codemode::upstream::ResolvedUpstream,
-    ) -> t3_codemode::upstream::BoxFut<'a, Result<Arc<dyn t3_codemode::upstream::Upstream>, UpstreamError>> {
+        _spec: &'a inspan::upstream::ResolvedUpstream,
+    ) -> inspan::upstream::BoxFut<'a, Result<Arc<dyn inspan::upstream::Upstream>, UpstreamError>> {
         Box::pin(std::future::pending())
     }
 }

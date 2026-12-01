@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::LocalBoxFuture;
+use inspan::board::{BOARD, CardRef};
+use inspan::fake::{Gate, Rule, SeqIds};
+use inspan::reach::ReachPoint;
 use serde_json::{Value, json};
-use t3_codemode::board::{BOARD, CardRef};
-use t3_codemode::fake::{Gate, Rule, SeqIds};
-use t3_codemode::reach::ReachPoint;
 
 use super::{HEADS, PUBLISHING, REPO, Rng, TICKETS, WORKERS, orders, setup_chaos};
 use crate::common::*;
@@ -203,10 +203,10 @@ fn setup_ready_and_wait(queue: bool) -> LocalBoxFuture<'static, (H, Ctx)> {
 fn setup_ready_waiting(queue: bool) -> LocalBoxFuture<'static, (H, Ctx)> {
     Box::pin(async move {
         let h = board(queue).await;
-        set_checks(&h, 7, json!([t3_codemode::fake::pending_check("ci")]));
+        set_checks(&h, 7, json!([inspan::fake::pending_check("ci")]));
         let r = h.wf(WORKERS[0], "pr", json!({"event": "ready", "repo": REPO, "pr": 7, "head": HEADS[0]})).await;
         assert_eq!(r["status"], "waiting", "{r}");
-        set_checks(&h, 7, json!([t3_codemode::fake::check_run("ci", "SUCCESS")]));
+        set_checks(&h, 7, json!([inspan::fake::check_run("ci", "SUCCESS")]));
         (h, Ctx::new())
     })
 }
@@ -228,7 +228,7 @@ fn setup_ready_card(queue: bool) -> LocalBoxFuture<'static, (H, Ctx)> {
     Box::pin(async move {
         let (h, ctx) = ready_card(queue).await;
         h.github.push(REPO, 8, HEADS[0]);
-        set_checks(&h, 8, json!([t3_codemode::fake::check_run("ci", "SUCCESS")]));
+        set_checks(&h, 8, json!([inspan::fake::check_run("ci", "SUCCESS")]));
         (h, ctx)
     })
 }
@@ -814,13 +814,8 @@ async fn burst_run_serial(ops: &[Burst], seed: u64, order: &[usize]) -> Outcome 
 #[test]
 fn every_pr_seen_write_moves_its_revision_even_within_one_second() {
     let h = H::new_memory();
-    let seen = t3_codemode::store::PrSeen {
-        repo: REPO.into(),
-        pr: 7,
-        state: "CLOSED".into(),
-        at: T0.into(),
-        ..Default::default()
-    };
+    let seen =
+        inspan::store::PrSeen { repo: REPO.into(), pr: 7, state: "CLOSED".into(), at: T0.into(), ..Default::default() };
     let rev = || h.app.store.pr_seen_get(REPO, 7).unwrap().unwrap().rev;
     h.app.store.pr_seen_put(&seen).unwrap();
     let first = rev();

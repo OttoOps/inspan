@@ -1,10 +1,10 @@
 use crate::common::*;
-use serde_json::{Value, json};
-use t3_codemode::board::{
+use inspan::board::{
     BOARD, Issue, Remote, Tracker, parse_github_issue_only, parse_issue, parse_issue_only, parse_remote,
 };
-use t3_codemode::config::Config;
-use t3_codemode::fake::{github_issue, project};
+use inspan::config::Config;
+use inspan::fake::{github_issue, project};
+use serde_json::{Value, json};
 
 fn cards(h: &H) -> Vec<Value> {
     h.app.wf.cards().unwrap().into_iter().map(|c| serde_json::to_value(c).unwrap()).collect()

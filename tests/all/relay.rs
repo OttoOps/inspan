@@ -1,7 +1,7 @@
 use crate::common::*;
+use inspan::board::BOARD;
+use inspan::config::Config;
 use serde_json::{Value, json};
-use t3_codemode::board::BOARD;
-use t3_codemode::config::Config;
 
 const REVIEW: &str = "**ACTION NEEDED:** decide each open review finding: reply \"fix it\" or \"ship as is\", \
 here: https://github.com/acme/widgets/pull/7\n\nFinding 1: the retry loop never backs off.";
@@ -343,11 +343,11 @@ async fn a_moved_worker_still_gets_its_relayed_answer() {
     let h = H::new();
     board_ticket_with_worker(&h).await;
     let fork = "mcp:worker-fork";
-    h.fake.put(t3_codemode::fake::thread(fork, "idle", T0));
+    h.fake.put(inspan::fake::thread(fork, "idle", T0));
     let id = review_gate(&h).await["card"].as_str().unwrap().to_string();
     h.app
         .store
-        .rebind(&t3_codemode::store::Rebind {
+        .rebind(&inspan::store::Rebind {
             old: WORKER,
             new: fork,
             link: Some("https://t3/fork"),

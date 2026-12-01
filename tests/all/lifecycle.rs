@@ -1,9 +1,9 @@
 use crate::common::*;
+use inspan::board::BOARD;
+use inspan::reach::ReachPoint;
+use inspan::t3::T3Client;
+use inspan::wf::LAST_PASS;
 use serde_json::{Value, json};
-use t3_codemode::board::BOARD;
-use t3_codemode::reach::ReachPoint;
-use t3_codemode::t3::T3Client;
-use t3_codemode::wf::LAST_PASS;
 
 async fn send(h: &H, id: &str, message: &str) {
     h.fake.call("t3_thread_send", json!({"threadId": id, "message": message})).await.unwrap();

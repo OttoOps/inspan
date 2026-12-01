@@ -1,7 +1,7 @@
 use crate::common::*;
+use inspan::store::{Bind, Link, Store};
+use inspan::wf::LAST_PASS;
 use serde_json::{Value, json};
-use t3_codemode::store::{Bind, Link, Store};
-use t3_codemode::wf::LAST_PASS;
 
 async fn link_ticket_worker(h: &H) -> String {
     h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
@@ -25,7 +25,7 @@ async fn link_boss_ticket(h: &H) {
     .await;
 }
 
-fn link(h: &H, child: &str) -> t3_codemode::store::Link {
+fn link(h: &H, child: &str) -> inspan::store::Link {
     h.app.store.link_get(child).unwrap().unwrap()
 }
 
@@ -740,7 +740,7 @@ pub(crate) fn bare_link(child: &str, parent: &str, label: &str) -> Link {
         label: label.into(),
         role: "ticket".into(),
         parent_role: None,
-        params: t3_codemode::config::LinkParams { down: 75, miss: 2, stall: 480 },
+        params: inspan::config::LinkParams { down: 75, miss: 2, stall: 480 },
         link: None,
         opened: T0.into(),
         last_up: T0.into(),
@@ -807,11 +807,11 @@ fn a_pending_mark_never_recreates_a_launch_that_joined_meanwhile() {
     let dir = tempfile::tempdir().unwrap();
     let watcher = Store::open(dir.path()).unwrap();
     let joiner = Store::open(dir.path()).unwrap();
-    let row = t3_codemode::store::Pending {
+    let row = inspan::store::Pending {
         parent: TICKET.into(),
         label: "w1".into(),
         role: "worker".into(),
-        params: t3_codemode::config::LinkParams { down: 45, miss: 2, stall: 480 },
+        params: inspan::config::LinkParams { down: 45, miss: 2, stall: 480 },
         at: T0.into(),
         reported: false,
         thread: Some("launch:1".into()),
@@ -830,7 +830,7 @@ fn a_pending_mark_never_recreates_a_launch_that_joined_meanwhile() {
     assert!(watcher.pending_mark_reported(TICKET, "w1").unwrap());
     let seen = &joiner.pending_all().unwrap()[0];
     assert_eq!((seen.nudged.as_deref(), seen.reported), (Some(T0), true));
-    watcher.pending_put(&t3_codemode::store::Pending { unlinked: true, ..seen.clone() }).unwrap();
+    watcher.pending_put(&inspan::store::Pending { unlinked: true, ..seen.clone() }).unwrap();
     watcher.pending_mark_linked(TICKET).unwrap();
     let linked = &joiner.pending_all().unwrap()[0];
     assert_eq!((linked.unlinked, linked.nudged.as_deref(), linked.reported), (false, Some(T0), true));
@@ -848,17 +848,17 @@ async fn init_leaves_another_launchs_pending_row_alone() {
         let h = H::new();
         h.app
             .store
-            .pending_put(&t3_codemode::store::Pending {
+            .pending_put(&inspan::store::Pending {
                 parent: "board".into(),
                 label: "widgets#41".into(),
                 role: "ticket".into(),
-                params: t3_codemode::config::LinkParams { down: 75, miss: 2, stall: 480 },
+                params: inspan::config::LinkParams { down: 75, miss: 2, stall: 480 },
                 at: T0.into(),
                 reported: false,
                 thread: thread.map(String::from),
                 link: thread.map(|t| format!("https://t3/{t}")),
                 project: None,
-                identity: t3_codemode::store::Identity { issue: Some("acme/widgets#41".into()), ..Default::default() },
+                identity: inspan::store::Identity { issue: Some("acme/widgets#41".into()), ..Default::default() },
                 brief: None,
                 nudged: None,
                 unlinked: false,
@@ -868,7 +868,7 @@ async fn init_leaves_another_launchs_pending_row_alone() {
             })
             .unwrap();
         if let Some(t) = thread {
-            h.fake.put(t3_codemode::fake::thread(t, "running", T0));
+            h.fake.put(inspan::fake::thread(t, "running", T0));
         }
         h.fake.update(TICKET, json!({"title": "widgets#41"}));
         let r = h.wf(TICKET, "init", json!({"role": "ticket"})).await;
@@ -1071,7 +1071,7 @@ async fn a_held_reply_to_an_active_worker_is_dropped_when_it_hands_off() {
     let handoff = h.wf(WORKER, "send", json!({"kind": "handoff", "body": "done"})).await;
     assert_eq!(handoff["closed"], true);
     assert!(h.app.store.outbox_all().unwrap().is_empty());
-    assert_eq!(h.app.wf.reach().count(t3_codemode::reach::ReachPoint::OutboxHeldThenClosed), 1);
+    assert_eq!(h.app.wf.reach().count(inspan::reach::ReachPoint::OutboxHeldThenClosed), 1);
 
     h.fake.update(WORKER, json!({"status": "idle", "updatedAt": at(1)}));
     h.tick(2).await;
@@ -1096,7 +1096,7 @@ async fn wf_close_drops_queued_outbox_wakes_for_the_closed_child() {
 
     h.wf(TICKET, "close", json!({"child": WORKER})).await;
     assert!(h.app.store.outbox_all().unwrap().is_empty());
-    assert_eq!(h.app.wf.reach().count(t3_codemode::reach::ReachPoint::OutboxHeldThenClosed), 1);
+    assert_eq!(h.app.wf.reach().count(inspan::reach::ReachPoint::OutboxHeldThenClosed), 1);
 
     h.fake.update(WORKER, json!({"status": "idle", "updatedAt": at(1)}));
     h.tick(2).await;
@@ -1127,7 +1127,7 @@ async fn terminal_tick_closures_drop_queued_outbox_wakes() {
         assert!(link(&h, WORKER).closed);
         assert!(h.sent().is_empty(), "archive={archive}: {:?}", h.sent());
         assert!(h.app.store.outbox_all().unwrap().is_empty());
-        assert_eq!(h.app.wf.reach().count(t3_codemode::reach::ReachPoint::OutboxHeldThenClosed), 1);
+        assert_eq!(h.app.wf.reach().count(inspan::reach::ReachPoint::OutboxHeldThenClosed), 1);
     }
 }
 
@@ -1148,7 +1148,7 @@ async fn flush_outbox_drops_unreopened_wakes_for_closed_links_but_delivers_reope
     h.app.store.outbox_push(WORKER, "[t3cm reply from=t3cm msg=m99]\nstale", "m99", T0).unwrap();
     h.fake.update(WORKER, json!({"status": "idle", "updatedAt": at(1)}));
     h.tick(2).await;
-    assert_eq!(h.app.wf.reach().count(t3_codemode::reach::ReachPoint::OutboxHeldThenClosed), 2);
+    assert_eq!(h.app.wf.reach().count(inspan::reach::ReachPoint::OutboxHeldThenClosed), 2);
     let to_worker: Vec<_> = h.sent().into_iter().filter(|s| s["threadId"] == WORKER).collect();
     assert!(to_worker.is_empty(), "stale row delivered to closed worker: {to_worker:?}");
     assert!(h.app.store.outbox_all().unwrap().is_empty());

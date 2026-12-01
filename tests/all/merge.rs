@@ -1,8 +1,8 @@
 use crate::common::*;
+use inspan::board::BOARD;
+use inspan::fake::{Failure, Rule, check_run, github_pr};
+use inspan::github::{errors, gh_response};
 use serde_json::{Value, json};
-use t3_codemode::board::BOARD;
-use t3_codemode::fake::{Failure, Rule, check_run, github_pr};
-use t3_codemode::github::{errors, gh_response};
 
 const REPO: &str = "acme/widgets";
 const HEAD: &str = "1111111111111111111111111111111111111111";

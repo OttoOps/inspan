@@ -1,9 +1,9 @@
 use crate::common::*;
+use inspan::board::BOARD;
+use inspan::config::Config;
+use inspan::fake::{gitlab_gid, gitlab_mr, project, thread};
+use inspan::store::WaitStatus;
 use serde_json::{Value, json};
-use t3_codemode::board::BOARD;
-use t3_codemode::config::Config;
-use t3_codemode::fake::{gitlab_gid, gitlab_mr, project, thread};
-use t3_codemode::store::WaitStatus;
 
 const HOST: &str = "gitlab.acme.example";
 const PATH: &str = "acme/platform/widgets";

@@ -3,9 +3,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::common::*;
 use crate::http_server::{self, FakeHttp};
+use inspan::config::Config;
+use inspan::server;
 use serde_json::{Value, json};
-use t3_codemode::config::Config;
-use t3_codemode::server;
 
 const STDIO_SECRET: &str = "stdio-secret-9c41e2b7";
 const HTTP_SECRET: &str = "http-secret-5d8a3f10";
@@ -32,7 +32,7 @@ fn log_sink() -> Sink {
         let sink = Sink(Arc::new(Mutex::new(Vec::new())));
         let writer = sink.clone();
         let _ = tracing_subscriber::fmt()
-            .with_env_filter(tracing_subscriber::EnvFilter::new("t3_codemode=debug"))
+            .with_env_filter(tracing_subscriber::EnvFilter::new("inspan=debug"))
             .with_writer(move || writer.clone())
             .with_ansi(false)
             .try_init();

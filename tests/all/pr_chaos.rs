@@ -6,18 +6,18 @@ use std::time::Duration;
 use crate::common::*;
 use arbitrary::Unstructured;
 use futures_util::future::{join, join3};
-use serde_json::{Value, json};
-use t3_codemode::board::{BOARD, Card, CardRef};
-use t3_codemode::clock::{Clock, iso, plus_minutes};
-use t3_codemode::config::Config;
-use t3_codemode::fake::{
+use inspan::board::{BOARD, Card, CardRef};
+use inspan::clock::{Clock, iso, plus_minutes};
+use inspan::config::Config;
+use inspan::fake::{
     Failure, Rule, check_run, github_pr, gitlab_gid, gitlab_mr, gitlab_pipeline, merge_request, pending_check, project,
     pull_request, thread,
 };
-use t3_codemode::reach::{ReachPoint, ReachSnapshot};
-use t3_codemode::sentinels::Sentinel;
-use t3_codemode::store::{MergeWait, WaitStatus};
-use t3_codemode::wf::LAST_PASS;
+use inspan::reach::{ReachPoint, ReachSnapshot};
+use inspan::sentinels::Sentinel;
+use inspan::store::{MergeWait, WaitStatus};
+use inspan::wf::LAST_PASS;
+use serde_json::{Value, json};
 
 mod faults;
 mod ops;
@@ -3676,8 +3676,8 @@ async fn un_ticked_fake_set_prs_discovered_during_reconcile_settles_cleanly() {
         Op::Reconcile,
     ];
     let (_, snap1, _) = run_sequential_ops(&via_retry_ready, None, true, "fake-set-prs-retry-ready").await;
-    assert!(snap1.get(t3_codemode::reach::ReachPoint::ReadyWaitingRetried) >= 1);
-    assert!(snap1.get(t3_codemode::reach::ReachPoint::FinishedEventReported) >= 1);
+    assert!(snap1.get(inspan::reach::ReachPoint::ReadyWaitingRetried) >= 1);
+    assert!(snap1.get(inspan::reach::ReachPoint::FinishedEventReported) >= 1);
 
     let via_flush_to = vec![
         Op::GhFinish { pr: PrSym(0), state: GhEndState::Merged, predates: false },
@@ -3687,8 +3687,8 @@ async fn un_ticked_fake_set_prs_discovered_during_reconcile_settles_cleanly() {
         Op::Reconcile,
     ];
     let (_, snap2, _) = run_sequential_ops(&via_flush_to, None, true, "fake-set-prs-flush-to").await;
-    assert!(snap2.get(t3_codemode::reach::ReachPoint::ReadyWaitingRetried) >= 1);
-    assert!(snap2.get(t3_codemode::reach::ReachPoint::FinishedEventReported) >= 1);
+    assert!(snap2.get(inspan::reach::ReachPoint::ReadyWaitingRetried) >= 1);
+    assert!(snap2.get(inspan::reach::ReachPoint::FinishedEventReported) >= 1);
 }
 
 #[tokio::test]
@@ -3732,7 +3732,7 @@ async fn widened_alphabet_ops_exercise_new_workflow_transitions() {
         Op::TicketArchive { ticket: TSym(1), tick: true },
     ];
     let (_, reach, _) = run_sequential_ops(&ops, None, true, "widened-alphabet-smoke").await;
-    use t3_codemode::reach::ReachPoint;
+    use inspan::reach::ReachPoint;
     for p in [
         ReachPoint::TicketClosed,
         ReachPoint::TicketArchived,

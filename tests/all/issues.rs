@@ -1,12 +1,12 @@
 use crate::common::*;
+use inspan::board::BOARD;
+use inspan::config::{Config, FlowConfig, OptIn};
+use inspan::fake::{Failure, FakeGitHub, Gate, Nth, Rule, github_issue, project};
+use inspan::github::{self, EnsureLabelOutcome, LabelSpec, LinkOutcome, UnlinkOutcome};
+use inspan::reach::ReachPoint;
+use inspan::server;
+use inspan::store::{AfterLaunch, LaunchAfter};
 use serde_json::{Value, json};
-use t3_codemode::board::BOARD;
-use t3_codemode::config::{Config, FlowConfig, OptIn};
-use t3_codemode::fake::{Failure, FakeGitHub, Gate, Nth, Rule, github_issue, project};
-use t3_codemode::github::{self, EnsureLabelOutcome, LabelSpec, LinkOutcome, UnlinkOutcome};
-use t3_codemode::reach::ReachPoint;
-use t3_codemode::server;
-use t3_codemode::store::{AfterLaunch, LaunchAfter};
 
 const REPORT: &str = "async () => wf.issue({ url: 'https://github.com/Acme/widgets/issues/41', title: 'Fix the grader', note: 'found while testing' })";
 
@@ -812,7 +812,7 @@ async fn github_dependency_and_label_helpers_are_idempotent_and_support_removal(
 
 #[test]
 fn catalog_exposes_extended_wf_issue_and_wf_file_issues() {
-    let entries = t3_codemode::catalog::builtins();
+    let entries = inspan::catalog::builtins();
     let issue = entries.iter().find(|e| e.name == "wf.issue").unwrap();
     for field in ["blockedBy", "parent", "track", "priority", "sync"] {
         assert!(issue.signature.contains(field), "wf.issue signature missing {field}: {}", issue.signature);

@@ -1,10 +1,10 @@
 use crate::common::*;
+use inspan::board::BOARD;
+use inspan::codehost::ChangeRef;
+use inspan::config::Config;
+use inspan::fake::{github_pr, gitlab_mr, merge_request, pull_request};
+use inspan::reconcile::change_refs;
 use serde_json::{Value, json};
-use t3_codemode::board::BOARD;
-use t3_codemode::codehost::ChangeRef;
-use t3_codemode::config::Config;
-use t3_codemode::fake::{github_pr, gitlab_mr, merge_request, pull_request};
-use t3_codemode::reconcile::change_refs;
 
 const HOST: &str = "gitlab.acme.example";
 const PATH: &str = "acme/platform/widgets";

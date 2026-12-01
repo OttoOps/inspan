@@ -144,7 +144,7 @@ fn state_dirs(h: &Home) -> (PathBuf, PathBuf) {
 fn serve_takes_over_the_legacy_state_and_reloads_the_inspan_config() {
     let h = Home::new();
     let (legacy, new) = state_dirs(&h);
-    t3_codemode::store::Store::open(&legacy).unwrap();
+    inspan::store::Store::open(&legacy).unwrap();
     std::fs::write(legacy.join("update-check.json"), "{}").unwrap();
     let (_guard, port) = serve(&h, &[]);
     assert!(!legacy.exists());
@@ -159,7 +159,7 @@ fn serve_keeps_the_legacy_state_that_holds_its_named_config() {
     for named in ["dotdot", "symlink", "symlinked parent", "dotdot out", "symlink in and out"] {
         let h = Home::new();
         let (legacy, new) = state_dirs(&h);
-        t3_codemode::store::Store::open(&legacy).unwrap();
+        inspan::store::Store::open(&legacy).unwrap();
         let config = legacy.join("config.json");
         Home::write(&config, json!({"defaultTimeoutMs": 43210}));
         let given = if named == "dotdot" {
@@ -200,7 +200,7 @@ fn serve_keeps_the_legacy_state_that_holds_the_legacy_config() {
     for kind in ["file", "outward symlink"] {
         let h = Home::new();
         let legacy = h.config_base().join("t3-codemode");
-        t3_codemode::store::Store::open(&legacy).unwrap();
+        inspan::store::Store::open(&legacy).unwrap();
         if kind == "file" {
             Home::write(&h.legacy_file(), json!({"defaultTimeoutMs": 43210}));
         } else {
@@ -239,7 +239,7 @@ fn serve_keeps_the_legacy_state_that_holds_a_referenced_file() {
     for kind in ["inside", "dotdot out"] {
         let h = Home::new();
         let (legacy, new) = state_dirs(&h);
-        t3_codemode::store::Store::open(&legacy).unwrap();
+        inspan::store::Store::open(&legacy).unwrap();
         let token = if kind == "inside" {
             let token = legacy.join("linear.token");
             std::fs::write(&token, "secret\n").unwrap();

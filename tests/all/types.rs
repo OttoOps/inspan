@@ -1,8 +1,8 @@
 use crate::common;
 
+use inspan::catalog::Catalog;
+use inspan::types::{sanitize_identifier, schema_to_ts};
 use serde_json::json;
-use t3_codemode::catalog::Catalog;
-use t3_codemode::types::{sanitize_identifier, schema_to_ts};
 
 #[test]
 fn every_fixture_tool_gets_a_signature() {

@@ -1,8 +1,8 @@
+use inspan::config::{Config, HarnessKind};
+use inspan::config_edit::effective;
+use inspan::field;
+use inspan::harness::{Features, ReadThread};
 use serde_json::json;
-use t3_codemode::config::{Config, HarnessKind};
-use t3_codemode::config_edit::effective;
-use t3_codemode::field;
-use t3_codemode::harness::{Features, ReadThread};
 
 use crate::common::*;
 

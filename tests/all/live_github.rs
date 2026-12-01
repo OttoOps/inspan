@@ -3,14 +3,14 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use inspan::app::App;
+use inspan::board::BOARD;
+use inspan::clock::{Clock, SystemClock, iso};
+use inspan::config::Config;
+use inspan::fake::{FakeDesktop, FakeRemotes, FakeT3, pull_request, thread};
+use inspan::github::GhCli;
+use inspan::store::Store;
 use serde_json::{Value, json};
-use t3_codemode::app::App;
-use t3_codemode::board::BOARD;
-use t3_codemode::clock::{Clock, SystemClock, iso};
-use t3_codemode::config::Config;
-use t3_codemode::fake::{FakeDesktop, FakeRemotes, FakeT3, pull_request, thread};
-use t3_codemode::github::GhCli;
-use t3_codemode::store::Store;
 
 const TICKET: &str = "mcp:live-ticket";
 const WORKER: &str = "mcp:live-worker";

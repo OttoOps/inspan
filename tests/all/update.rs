@@ -9,9 +9,9 @@ use axum::extract::{Path as UrlPath, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use inspan::release::Version;
+use inspan::upgrade::{TARGET, archive_name, archive_stem};
 use sha2::{Digest, Sha256};
-use t3_codemode::release::Version;
-use t3_codemode::upgrade::{TARGET, archive_name, archive_stem};
 
 use crate::skills_install::{copy_tree, npx_install, repo_skills, skills_dir};
 
@@ -126,7 +126,7 @@ async fn serve_release(script: &str, unit: Option<&str>, corrupt: bool, bin_dir:
     let bin_dir = dir.path().join(bin_dir);
     std::fs::create_dir_all(&bin_dir).unwrap();
     let bin = bin_dir.join("t3cm");
-    t3_codemode::fake::copy_executable(Path::new(env!("CARGO_BIN_EXE_t3cm")), &bin);
+    inspan::fake::copy_executable(Path::new(env!("CARGO_BIN_EXE_t3cm")), &bin);
     Env { dir, bin, url }
 }
 
@@ -418,14 +418,14 @@ esac
         std::fs::write(units.join("t3-codemode.service"), SHIPPED_UNIT).unwrap();
         let home = env.dir.path().display().to_string();
         let f = fake.display().to_string();
-        t3_codemode::fake::write_executable(
+        inspan::fake::write_executable(
             &fake.join("service"),
             &format!(
                 "#!/bin/sh\nexport T3CODE_HOME='{home}' T3CM_T3_BIN='{home}/no-t3' T3CM_CONFIG='{home}/none.json' T3CM_NO_UPDATE_CHECK=1\n\
                  exec '{home}/.local/bin/t3cm' serve --no-watcher --port {port} --state-dir '{f}/state'\n"
             ),
         );
-        t3_codemode::fake::write_executable(
+        inspan::fake::write_executable(
             &env.path().join("systemctl"),
             &format!(
                 r#"#!/bin/sh
@@ -496,7 +496,7 @@ esac
     async fn an_update_is_refused_while_the_service_serves_another_version() {
         let svc = installed(STUB, None).await;
         let other = svc.fake().join("service");
-        t3_codemode::fake::write_executable(
+        inspan::fake::write_executable(
             &other,
             &format!("#!/bin/sh\nexec python3 -c '{}' --port {}\n", OLD_SERVER, svc.port),
         );
@@ -532,7 +532,7 @@ esac
     fn serve_old(svc: &Service) -> Vec<u8> {
         let script = svc.fake().join("service");
         let normal = std::fs::read(&script).unwrap();
-        t3_codemode::fake::write_executable(
+        inspan::fake::write_executable(
             &script,
             &format!("#!/bin/sh\nexec python3 -c '{}' --port {}\n", OLD_SERVER, svc.port),
         );

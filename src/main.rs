@@ -6,20 +6,20 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 
-use t3_codemode::app::App;
-use t3_codemode::catalog::Catalog;
-use t3_codemode::clock::{Clock, SystemClock, iso, local_datetime, parse_ts};
-use t3_codemode::config::{self, Config, RemoteMode};
-use t3_codemode::config_edit::{self, Document, Draft, Edit};
-use t3_codemode::pairing;
-use t3_codemode::release::{self, Version};
-use t3_codemode::slots::{self, Caps, Enabled, Folders, Inputs, Resolved};
-use t3_codemode::store::Store;
-use t3_codemode::t3_http::HttpT3;
-use t3_codemode::tailscale::{self, ExposeOptions, TailscaleCli};
-use t3_codemode::usage::T3Usage;
-use t3_codemode::wf_slots::Reported;
-use t3_codemode::{
+use inspan::app::App;
+use inspan::catalog::Catalog;
+use inspan::clock::{Clock, SystemClock, iso, local_datetime, parse_ts};
+use inspan::config::{self, Config, RemoteMode};
+use inspan::config_edit::{self, Document, Draft, Edit};
+use inspan::pairing;
+use inspan::release::{self, Version};
+use inspan::slots::{self, Caps, Enabled, Folders, Inputs, Resolved};
+use inspan::store::Store;
+use inspan::t3_http::HttpT3;
+use inspan::tailscale::{self, ExposeOptions, TailscaleCli};
+use inspan::usage::T3Usage;
+use inspan::wf_slots::Reported;
+use inspan::{
     agent_link, bench, connect, doctor, editor, field, migrate, platform, server, setup, skills, steps, upgrade,
     watcher,
 };
@@ -591,7 +591,7 @@ fn run_skills(cmd: SkillsCmd) -> Result<ExitCode> {
         SkillsCmd::Status { json } => {
             let st = skills::status(&paths, &bundle)?;
             let setup = steps::check(&env, &bundle)?;
-            let ok = t3_codemode::drift::current(&st, &setup);
+            let ok = inspan::drift::current(&st, &setup);
             let agents = agent_link::Agent::all(&env);
             let links: Vec<Vec<agent_link::Link>> = agents
                 .iter()
@@ -638,7 +638,7 @@ fn run_skills(cmd: SkillsCmd) -> Result<ExitCode> {
             }
         }
         if !threads.is_empty() {
-            let t3_bin = t3_codemode::t3_http::find_t3_binary();
+            let t3_bin = inspan::t3_http::find_t3_binary();
             let (nudged, nudge_notes) = steps::nudge_threads(t3_bin.as_deref(), &threads);
             applied.nudged = nudged;
             applied.notes.extend(nudge_notes);
@@ -667,7 +667,7 @@ fn take_over_legacy_state() -> Result<Option<(PathBuf, PathBuf)>> {
     let referenced = std::fs::read_to_string(&config)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
-        .map(|v| t3_codemode::upstream::config::referenced_files(&v))
+        .map(|v| inspan::upstream::config::referenced_files(&v))
         .unwrap_or_default();
     let watched: Vec<PathBuf> = std::iter::once(config).chain(referenced).collect();
     if watched.iter().any(|p| platform::lies_in(p, &legacy)) {
@@ -1313,7 +1313,7 @@ async fn run_doctor(a: DoctorArgs) -> Result<ExitCode> {
     f.extend(doctor::legacy_board(cfg.as_ref(), &folders.config));
     f.extend(migrate::doctor(&migrate::paths(&folders, Some(&root)).pairs));
     f.extend(doctor::remote_board(cfg.as_ref(), a.port, health_val.as_ref(), &TailscaleCli::from_env()));
-    let home = t3_codemode::drift::Home::from_env()?;
+    let home = inspan::drift::Home::from_env()?;
     let bundle = skills::Bundle::embedded();
     f.extend(doctor::skills(&home, &bundle, health_val.as_ref().and_then(|h| h["version"].as_str())));
     f.extend(doctor::stale_copies(&home, &bundle, &folders.codex));
@@ -1327,7 +1327,7 @@ async fn run_doctor(a: DoctorArgs) -> Result<ExitCode> {
                     Ok(records) => f.extend(doctor::instances(&records, &folders, &root, caps.as_ref())),
                     Err(e) => f.warnings.push(format!("instances: cannot read t3cm's store ({e:#})")),
                 }
-                f.extend(doctor::pending(&store, &t3_codemode::clock::SystemClock, a.repair));
+                f.extend(doctor::pending(&store, &inspan::clock::SystemClock, a.repair));
             }
             Err(e) => f.warnings.push(format!("instances: cannot read t3cm's store ({e:#})")),
         }
@@ -1375,9 +1375,9 @@ async fn direct_caps(state: &StateArgs) -> Result<Value> {
     let store = Arc::new(Store::open(&state_dir(state))?);
     let clock = Arc::new(SystemClock);
     let kind = Config::load(&config::default_path()).map(|c| c.harness).unwrap_or_default();
-    let harness = t3_codemode::harness::build(kind, Arc::new(HttpT3::new(store, clock)));
+    let harness = inspan::harness::build(kind, Arc::new(HttpT3::new(store, clock)));
     let caps = harness.capabilities(None).await.map_err(|e| anyhow::anyhow!("{e}"))?;
-    Ok(t3_codemode::harness::to_json(&caps))
+    Ok(inspan::harness::to_json(&caps))
 }
 
 async fn run_setup(cmd: SetupCmd) -> Result<ExitCode> {

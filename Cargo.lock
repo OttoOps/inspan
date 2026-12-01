@@ -998,6 +998,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "inspan"
+version = "0.29.1"
+dependencies = [
+ "anyhow",
+ "arbitrary",
+ "arbtest",
+ "axum",
+ "base64 0.23.1",
+ "clap",
+ "directories",
+ "fancy-regex",
+ "futures-util",
+ "getrandom 0.4.3",
+ "inspan",
+ "jiff",
+ "libc",
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_codegen",
+ "oxc_diagnostics",
+ "oxc_parser",
+ "oxc_semantic",
+ "oxc_span",
+ "oxc_transformer",
+ "qrcode",
+ "reqwest",
+ "rquickjs",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "sha2",
+ "socket2",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "tracing-subscriber",
+ "unicase",
+ "webpki-roots",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ipnet"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2326,51 +2371,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "t3-codemode"
-version = "0.29.1"
-dependencies = [
- "anyhow",
- "arbitrary",
- "arbtest",
- "axum",
- "base64 0.23.1",
- "clap",
- "directories",
- "fancy-regex",
- "futures-util",
- "getrandom 0.4.3",
- "jiff",
- "libc",
- "oxc_allocator",
- "oxc_ast",
- "oxc_codegen",
- "oxc_diagnostics",
- "oxc_parser",
- "oxc_semantic",
- "oxc_span",
- "oxc_transformer",
- "qrcode",
- "reqwest",
- "rquickjs",
- "rusqlite",
- "rustls",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "sha2",
- "socket2",
- "t3-codemode",
- "tempfile",
- "tokio",
- "tokio-tungstenite",
- "tracing",
- "tracing-subscriber",
- "unicase",
- "webpki-roots",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

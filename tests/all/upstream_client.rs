@@ -2,13 +2,13 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use serde_json::json;
-use t3_codemode::upstream::client_http::HttpClient;
-use t3_codemode::upstream::client_stdio::StdioClient;
-use t3_codemode::upstream::{
+use inspan::upstream::client_http::HttpClient;
+use inspan::upstream::client_stdio::StdioClient;
+use inspan::upstream::{
     Connector, McpConnector, REDACTED, ResolvedTransport, ResolvedUpstream, Secret, Transport, Upstream, UpstreamError,
     UpstreamState,
 };
+use serde_json::json;
 
 use crate::http_server::{self, FakeHttp};
 
@@ -456,8 +456,8 @@ async fn stdio_child_gets_only_the_allowlisted_service_environment() {
     for name in ["PATH", "HOME", "SYSTEMROOT"].into_iter().filter(|n| std::env::var_os(n).is_some()) {
         assert_eq!(env(name).await.unwrap(), json!({"value": std::env::var(name).unwrap()}), "{name}");
     }
-    assert!(t3_codemode::upstream::client_stdio::inherited_env("LC_ALL"));
-    assert!(!t3_codemode::upstream::client_stdio::inherited_env("GITHUB_TOKEN"));
+    assert!(inspan::upstream::client_stdio::inherited_env("LC_ALL"));
+    assert!(!inspan::upstream::client_stdio::inherited_env("GITHUB_TOKEN"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

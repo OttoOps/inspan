@@ -1,8 +1,8 @@
 use crate::common::*;
+use inspan::board::BOARD;
+use inspan::config::Config;
+use inspan::fake::{check_run, github_pr, project, pull_request, thread};
 use serde_json::{Value, json};
-use t3_codemode::board::BOARD;
-use t3_codemode::config::Config;
-use t3_codemode::fake::{check_run, github_pr, project, pull_request, thread};
 
 const REPO: &str = "acme/widgets";
 const HEAD: &str = "1111111111111111111111111111111111111111";
@@ -649,7 +649,7 @@ const STATUSES: &[&str] = &["Backlog", "Todo", "In progress", "In review", "Done
 
 async fn with_statuses(h: &H) {
     h.github.set_planning_statuses(REPO, STATUSES);
-    h.github.set_issue(REPO, t3_codemode::fake::github_issue(41, "Grader", &[], T0));
+    h.github.set_issue(REPO, inspan::fake::github_issue(41, "Grader", &[], T0));
     result(&h.exec("async () => wf.issueStatus({ url: 'acme/widgets#41', status: 'In progress' })").await);
 }
 

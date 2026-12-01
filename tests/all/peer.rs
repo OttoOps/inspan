@@ -1,7 +1,7 @@
 use crate::common::*;
+use inspan::fake::{Gate, Rule};
+use inspan::reach::ReachPoint;
 use serde_json::{Value, json};
-use t3_codemode::fake::{Gate, Rule};
-use t3_codemode::reach::ReachPoint;
 
 async fn link_ticket_worker(h: &H) {
     h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
@@ -68,7 +68,7 @@ enum Stdio {
 }
 
 async fn two_workers(h: &H) {
-    let mut th = t3_codemode::fake::thread(W2, "idle", T0);
+    let mut th = inspan::fake::thread(W2, "idle", T0);
     th["link"] = json!("https://t3/mcp:worker2");
     h.fake.put(th);
     link_ticket_worker(h).await;
@@ -83,11 +83,11 @@ async fn serve(h: &H, op: Serve) {
     }
 }
 
-async fn call(peer: &t3_codemode::app::App, me: &'static str, method: &'static str, args: Value) -> Value {
+async fn call(peer: &inspan::app::App, me: &'static str, method: &'static str, args: Value) -> Value {
     peer.wf.dispatch(method, Some(me), args).await.unwrap_or_else(|e| panic!("{method} as {me}: {e:#}"))
 }
 
-async fn stdio(peer: &t3_codemode::app::App, op: Stdio) -> Option<String> {
+async fn stdio(peer: &inspan::app::App, op: Stdio) -> Option<String> {
     let call = |me, method, args| call(peer, me, method, args);
     match op {
         Stdio::Open(w, gate) => drop(call(w, "gate", json!({"open": gate})).await),
@@ -173,8 +173,8 @@ async fn serve_and_stdio_sharing_a_store_lose_no_gate_note_or_wake() {
             assert!(unread.is_empty(), "{w} kept unread notes {unread:?} under {what}");
         }
         assert!(h.app.store.outbox_all().unwrap().is_empty(), "wakes left queued under {what}");
-        merged += h.app.wf.reach().count(t3_codemode::reach::ReachPoint::LinkSaveMerged)
-            + peer.wf.reach().count(t3_codemode::reach::ReachPoint::LinkSaveMerged);
+        merged += h.app.wf.reach().count(inspan::reach::ReachPoint::LinkSaveMerged)
+            + peer.wf.reach().count(inspan::reach::ReachPoint::LinkSaveMerged);
     }
     assert!(merged > 0, "no seed raced a link save across the two processes");
 }
