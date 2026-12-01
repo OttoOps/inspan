@@ -327,8 +327,10 @@ Lifecycle per upstream (`UpstreamState`):
   `call` before `retry_at` fails fast with `NeedsAuth("ns needs a login
   (next try on a call after <ISO time>): <last error>")`; the first `call`
   after it reconnects, so a new login is picked up without a restart.
-  `cached_tools()` keeps the last list, and `descriptions()` adds
-  `needs a login: <message>` to the namespace's description.
+  `cached_tools()` keeps the last list, with `Needs a login: <message>`
+  ahead of each tool's description, and `descriptions()` adds
+  `needs a login: <message>` to the namespace's description. `generation()`
+  increases on entering and leaving `NeedsAuth`.
 - A failed call is never retried automatically (tools need not be
   idempotent). `Tool`, `Timeout`, `Denied` and `UnknownTool` do not touch
   the connection.
