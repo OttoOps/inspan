@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      os: ${{ steps.diff.outputs.os }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -28,13 +29,17 @@ jobs:
         env:
           BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
         run: |
+          linux='["ubuntu-latest","ubuntu-24.04-arm"]'
+          every='["ubuntu-latest","ubuntu-24.04-arm","macos-15"]'
           if [ -z "$BASE" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "os=$linux" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git fetch --no-tags --depth=1 origin "$BASE"
           if python3 .github/scripts/is_release_bump.py "$BASE"; then
             echo "code=false" >> "$GITHUB_OUTPUT"
+            echo "os=$linux" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           files=$(git diff --name-only --no-renames "$BASE" HEAD)
@@ -51,6 +56,11 @@ jobs:
           printf '%s\n' "$files"
           echo "code=$code"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$(python3 .github/scripts/macos_scope.py "$BASE")" = true ]; then
+            echo "os=$every" >> "$GITHUB_OUTPUT"
+          else
+            echo "os=$linux" >> "$GITHUB_OUTPUT"
+          fi
 
   platform:
     name: check (${{ matrix.os }})
@@ -59,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15]
+        os: ${{ fromJSON(needs.changes.outputs.os) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
