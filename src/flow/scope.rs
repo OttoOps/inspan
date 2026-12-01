@@ -1,0 +1,200 @@
+use std::collections::{BTreeSet, HashMap};
+
+use anyhow::{Result, bail};
+use jiff::{SignedDuration, Timestamp};
+
+use super::{Read, RepoPrs, Target, canonicalize_repo, node_key, parse_node, tickets_query};
+use crate::flow_body::BodyRef;
+use crate::flow_run::{FlowRun, RunState};
+use crate::github::errors;
+use crate::wf::Wf;
+
+pub(crate) const REPO_READ_FRESH: SignedDuration = SignedDuration::from_secs(60);
+
+#[derive(Clone)]
+pub(crate) struct RepoRead {
+    at: Timestamp,
+    full: String,
+    reads: Vec<Read>,
+    prs: RepoPrs,
+}
+
+pub(crate) struct EpicHead {
+    repo: String,
+    number: u64,
+    open: usize,
+    read: Option<Read>,
+}
+
+impl EpicHead {
+    pub(crate) fn open(&self) -> usize {
+        self.open
+    }
+}
+
+pub(crate) struct ReadScope {
+    epic_repo: String,
+    epic: String,
+    mark: Option<String>,
+    runs: Vec<String>,
+}
+
+impl ReadScope {
+    pub(crate) fn epic(head: EpicHead, runs: &[FlowRun]) -> Self {
+        let runs = runs
+            .iter()
+            .filter(|r| r.state == RunState::Active)
+            .flat_map(|r| r.members.iter().map(|m| m.repo.clone()))
+            .collect();
+        ReadScope {
+            epic: node_key(&head.repo, head.number),
+            mark: head.read.as_ref().map(mark),
+            epic_repo: head.repo,
+            runs,
+        }
+    }
+
+    pub(super) fn seeds(&self) -> Vec<String> {
+        std::iter::once(self.epic_repo.clone()).chain(self.runs.iter().cloned()).collect()
+    }
+
+    pub(super) fn epic_repo(&self) -> &str {
+        &self.epic_repo
+    }
+
+    pub(super) fn wanted(&self, reads: &[Read], aliases: &HashMap<String, String>) -> BTreeSet<String> {
+        let canon = |repo: &str| canonicalize_repo(aliases, repo).to_ascii_lowercase();
+        let key = |repo: &str, n: u64| node_key(&canon(repo), n);
+        let by_key: HashMap<String, &Read> = reads.iter().map(|r| (key(&r.issue.repo, r.issue.number), r)).collect();
+        let mut children: HashMap<String, Vec<String>> = HashMap::new();
+        for r in reads {
+            let me = key(&r.issue.repo, r.issue.number);
+            for (repo, n) in parents(r) {
+                children.entry(key(repo, n)).or_default().push(me.clone());
+            }
+        }
+        let epic = self.epic.rsplit_once('#').map_or(self.epic.clone(), |(r, n)| format!("{}#{n}", canon(r)));
+        let mut want: BTreeSet<String> = self.seeds().iter().map(|r| canon(r)).collect();
+        let mut seen = std::collections::HashSet::from([epic.clone()]);
+        let mut stack = vec![epic];
+        let mut blocking = Vec::new();
+        while let Some(k) = stack.pop() {
+            if let Some((repo, _)) = k.rsplit_once('#') {
+                want.insert(repo.to_string());
+            }
+            let Some(r) = by_key.get(&k) else { continue };
+            for (repo, n) in blockers(r).chain(parents(r)) {
+                want.insert(canon(repo));
+                blocking.push(key(repo, n));
+            }
+            let subs = r.subs.iter().map(|t| key(&t.to.repo, t.to.number));
+            let body = r.body_parsed.sub_issues.iter().filter_map(issue_ref).map(|(repo, n)| key(repo, n));
+            let back = children.get(&k).into_iter().flatten().cloned();
+            for sub in subs.chain(body).chain(back).collect::<Vec<_>>() {
+                if seen.insert(sub.clone()) {
+                    stack.push(sub);
+                }
+            }
+        }
+        let mut walked = std::collections::HashSet::new();
+        while let Some(k) = blocking.pop() {
+            if !walked.insert(k.clone()) {
+                continue;
+            }
+            let Some(r) = by_key.get(&k) else { continue };
+            for (repo, n) in blockers(r).chain(parents(r)) {
+                want.insert(canon(repo));
+                blocking.push(key(repo, n));
+            }
+        }
+        want
+    }
+
+    fn holds_epic(&self, cached: &RepoRead) -> bool {
+        let Some(mark_now) = &self.mark else { return false };
+        let (repo, number) = self.epic.rsplit_once('#').unwrap_or_default();
+        cached
+            .reads
+            .iter()
+            .find(|r| r.issue.repo.eq_ignore_ascii_case(repo) && number.parse() == Ok(r.issue.number))
+            .is_some_and(|r| &mark(r) == mark_now)
+    }
+}
+
+fn issue_ref(r: &BodyRef) -> Option<(&str, u64)> {
+    match r {
+        BodyRef::Issue { repo, number } => Some((repo.as_str(), *number)),
+        _ => None,
+    }
+}
+
+fn blockers(r: &Read) -> impl Iterator<Item = (&str, u64)> {
+    let targets = r.blockers.iter().map(|t| (t.to.repo.as_str(), t.to.number));
+    let open = r.open_blockers.iter().chain(&r.issue.unblocked_by).map(|i| (i.repo.as_str(), i.number));
+    let stacks = r.pr_stack.iter().map(|p| (p.repo.as_str(), p.number));
+    targets.chain(open).chain(stacks).chain(r.body_parsed.blockers.iter().filter_map(issue_ref))
+}
+
+fn parents(r: &Read) -> impl Iterator<Item = (&str, u64)> {
+    let native = r.parent.iter().chain(&r.extra_parents).map(|t| (t.to.repo.as_str(), t.to.number));
+    native.chain(r.body_parsed.parents.iter().filter_map(issue_ref))
+}
+
+fn mark(r: &Read) -> String {
+    let refs = |ts: &[Target]| {
+        ts.iter().map(|t| format!("{}:{:?}", node_key(&t.to.repo, t.to.number), t.state)).collect::<Vec<_>>().join(",")
+    };
+    let open: Vec<String> = r.open_blockers.iter().map(|b| node_key(&b.repo, b.number)).collect();
+    let parents: Vec<Target> = r.parent.iter().chain(&r.extra_parents).cloned().collect();
+    format!(
+        "{:?}|{:?}|{}|{}|{}|{}|{}|{}",
+        r.state,
+        r.labels,
+        r.issue.title,
+        r.body_text,
+        refs(&r.subs),
+        refs(&r.blockers),
+        open.join(","),
+        refs(&parents)
+    )
+}
+
+impl Wf {
+    pub(crate) async fn epic_head(&self, repo: &str, number: u64) -> Result<EpicHead> {
+        let (query, vars) = tickets_query(&[(repo.to_string(), number)], true);
+        let resp = self.github.graphql(&query, vars).await?;
+        if !resp["data"].is_object() {
+            bail!("reading {repo}#{number}'s sub-issues failed: {}", errors(&resp).unwrap_or_else(|| "no data".into()));
+        }
+        let t = &resp["data"]["t0"];
+        let full = t["nameWithOwner"].as_str().filter(|s| s.contains('/')).unwrap_or(repo).to_string();
+        self.record_github_repo_alias(repo, &full);
+        let subs = &t["issue"]["subIssues"];
+        let open = subs["nodes"].as_array().map_or(0, |a| a.iter().filter(|n| n["state"] == "OPEN").count());
+        let more = subs["totalCount"].as_u64().unwrap_or(0) as usize > subs["nodes"].as_array().map_or(0, Vec::len);
+        let read = t["issue"].is_object().then(|| parse_node(&full, &t["issue"]).ok()).flatten();
+        Ok(EpicHead { repo: full, number, open: if more { open.max(1) } else { open }, read })
+    }
+
+    pub(super) fn same_github_repo(&self, a: &str, b: &str) -> bool {
+        a.eq_ignore_ascii_case(b) || self.canonical_github_repo(a).eq_ignore_ascii_case(&self.canonical_github_repo(b))
+    }
+
+    pub(super) fn repo_read_cached(&self, repo: &str, scope: &ReadScope) -> Option<(String, Vec<Read>, RepoPrs)> {
+        let hit =
+            self.flow_repo_reads.lock().unwrap_or_else(|e| e.into_inner()).get(&repo.to_ascii_lowercase()).cloned()?;
+        let age = self.clock.now().duration_since(hit.at);
+        if age.is_negative() || age >= REPO_READ_FRESH {
+            return None;
+        }
+        if self.same_github_repo(repo, scope.epic_repo()) && !scope.holds_epic(&hit) {
+            return None;
+        }
+        Some((hit.full, hit.reads, hit.prs))
+    }
+
+    pub(super) fn repo_read_keep(&self, repo: &str, full: &str, reads: &[Read], prs: &RepoPrs) {
+        let entry = RepoRead { at: self.clock.now(), full: full.to_string(), reads: reads.to_vec(), prs: prs.clone() };
+        self.flow_repo_reads.lock().unwrap_or_else(|e| e.into_inner()).insert(repo.to_ascii_lowercase(), entry);
+    }
+}

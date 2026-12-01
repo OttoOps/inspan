@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::board::{BOARD, Card, card_text, parse_github_issue_only};
 use crate::config::{FlowConfig, Launch};
 use crate::flow::{
-    FlowIssue, FlowView, Graph, GraphNode, OPT_IN_EXTERNAL, OPT_IN_RUNNING, OPT_IN_UNCOVERED, OPT_IN_UNREAD,
+    FlowIssue, FlowView, Graph, GraphNode, OPT_IN_EXTERNAL, OPT_IN_RUNNING, OPT_IN_UNCOVERED, OPT_IN_UNREAD, ReadScope,
     WARN_CYCLE, canonicalize_repo, conflicts_with_any, node_key,
 };
 use crate::store::Link;
@@ -891,15 +891,16 @@ impl Wf {
         if let Some(run) = self.epic_run_holding(repo, number) {
             return Some(EpicLaunch::Running(run));
         }
-        match self.open_sub_issues(repo, number).await {
-            Ok(0) => return None,
-            Ok(_) => {}
+        let head = match self.epic_head(repo, number).await {
+            Ok(h) if h.open() == 0 => return None,
+            Ok(h) => h,
             Err(e) => {
                 tracing::warn!("flow: reading {epic}'s sub-issues failed, so it launches as a plain ticket: {e:#}");
                 return None;
             }
-        }
-        match self.run_preview_locked(&cfg, RunTarget::Epic { epic: epic.clone() }, None).await {
+        };
+        let scope = ReadScope::epic(head, &self.flow_runs().unwrap_or_default());
+        match self.run_preview_locked(&cfg, RunTarget::Epic { epic: epic.clone() }, None, Some(&scope)).await {
             Ok((p, _)) if !p.start.is_empty() || !p.wait.is_empty() => Some(EpicLaunch::Offer(Box::new(p))),
             Ok(_) => None,
             Err(e) => {
@@ -914,12 +915,13 @@ impl Wf {
         cfg: &FlowConfig,
         target: RunTarget,
         slots: Option<usize>,
+        scope: Option<&ReadScope>,
     ) -> Result<(RunPreview, FlowView)> {
         let slots = slots.or(cfg.max_tickets).unwrap_or(1);
         if slots == 0 {
             bail!("a flow run needs at least 1 slot");
         }
-        let (view, rv) = self.flow_run_views(&target).await?;
+        let (view, rv) = self.flow_run_views(&target, scope).await?;
         let graph = view.graph.as_ref().ok_or_else(|| anyhow!("flow graph unavailable"))?;
         let runs = self.flow_runs()?;
         let elsewhere: HashSet<String> = runs.iter().flat_map(FlowRun::held_keys).collect();
@@ -974,7 +976,7 @@ impl Wf {
         let cfg = self.run_config()?;
         let target = args.target()?;
         let _pick = self.flow_lock.lock().await;
-        Ok(self.run_preview_locked(&cfg, target, args.slots).await?.0)
+        Ok(self.run_preview_locked(&cfg, target, args.slots, None).await?.0)
     }
 
     pub async fn run_start(&self, args: RunArgs) -> Result<Value> {
@@ -994,7 +996,7 @@ impl Wf {
         }
         let target = args.target()?;
         let held = self.flow_lock.lock().await;
-        let (preview, view) = self.run_preview_locked(&cfg, target.clone(), args.slots).await?;
+        let (preview, view) = self.run_preview_locked(&cfg, target.clone(), args.slots, None).await?;
         let mut members: Vec<RunIssue> = preview.start.iter().chain(&preview.wait).map(|e| e.issue.clone()).collect();
         if members.is_empty() {
             bail!("nothing to run: every issue in {target} is skipped");

@@ -679,6 +679,11 @@ pick and a launch card take the same path, because both launch through
   goes to the launched ticket, and the join raises no card.
 - An epic whose preview has nothing to start or wait on launches as a plain
   ticket.
+- The preview at launch reads only the repositories in `flow.repos` that the
+  epic's sub-issues and their blockers reach, plus those of other active
+  runs, and reuses a read of a repository that is under a minute old. A
+  preview that takes more than 6 seconds or fails launches the epic as a
+  plain ticket. `wf.flow.preview` and starting a run read the whole flow.
 
 While an epic run is active or paused, its members stay in the queue when the
 epic or a nested epic has a ticket of its own. A lane run still leaves out the

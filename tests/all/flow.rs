@@ -8674,6 +8674,142 @@ async fn a_failed_epic_preview_launches_a_plain_ticket() {
     assert_eq!(titles(&h), ["widgets#10: https://github.com/acme/widgets/issues/10"]);
 }
 
+const GADGETS: &str = "acme/gadgets";
+
+fn three_repos() -> H {
+    let cfg = Config::from_value(json!({
+        "maxTicketsTotal": 8,
+        "flow": {"repos": [REPO, TOOLS, GADGETS], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
+    }));
+    let h = H::build(Vec::new(), cfg.unwrap());
+    for repo in [REPO, TOOLS, GADGETS] {
+        h.github.add_repo(repo);
+    }
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    h
+}
+
+fn repo_reads(h: &H, repo: &str) -> usize {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    h.github
+        .calls()
+        .iter()
+        .filter(|c| c["operation"] == "flowIssues" && c["variables"]["label"].is_null())
+        .filter(|c| !text(&c["query"]).contains("states: CLOSED"))
+        .filter(|c| format!("{}/{}", text(&c["variables"]["owner"]), text(&c["variables"]["name"])) == repo)
+        .count()
+}
+
+async fn launch_epic(h: &H, n: u64) -> Value {
+    result(&h.exec(&format!("async () => wf.launchTicket({{ issue: 'acme/widgets#{n}' }})")).await)
+}
+
+#[tokio::test]
+async fn an_epic_preview_reads_no_flow_repo_outside_its_tree() {
+    let h = three_repos();
+    epic(&h);
+    issue(&h, TOOLS, 20, &[], 4);
+    issue(&h, GADGETS, 40, &[], 5);
+
+    let r = launch_epic(&h, 10).await;
+
+    assert_eq!(entry_labels(&r["epicRun"]["preview"]["start"]), ["widgets#11"], "{r}");
+    assert_eq!((repo_reads(&h, REPO), repo_reads(&h, TOOLS), repo_reads(&h, GADGETS)), (1, 0, 0));
+}
+
+#[tokio::test]
+async fn an_epic_preview_follows_a_sub_issue_into_its_repo() {
+    let h = three_repos();
+    epic(&h);
+    issue(&h, TOOLS, 20, &[], 4);
+    h.github.set_parent(TOOLS, 20, (REPO, 10));
+    issue(&h, GADGETS, 40, &[], 5);
+
+    let r = launch_epic(&h, 10).await;
+
+    assert_eq!(entry_labels(&r["epicRun"]["preview"]["start"]), ["widgets#11", "tools#20"], "{r}");
+    assert_eq!((repo_reads(&h, TOOLS), repo_reads(&h, GADGETS)), (1, 0));
+}
+
+#[tokio::test]
+async fn an_epic_preview_reads_the_repo_of_a_blocker_so_it_waits_rather_than_skips() {
+    let h = three_repos();
+    epic(&h);
+    issue(&h, TOOLS, 20, &[], 4);
+    issue(&h, GADGETS, 40, &[], 5);
+    h.github.set_blockers(REPO, 11, &[(GADGETS, 40)]);
+
+    let r = launch_epic(&h, 10).await;
+
+    let wait = r["epicRun"]["preview"]["wait"].as_array().unwrap();
+    let eleven = wait.iter().find(|e| e["label"] == "widgets#11").unwrap_or_else(|| panic!("{r}"));
+    assert_eq!((eleven["status"].as_str(), eleven["on"].clone()), (Some("waiting"), json!(["gadgets#40"])), "{r}");
+    assert_eq!((repo_reads(&h, TOOLS), repo_reads(&h, GADGETS)), (0, 1));
+}
+
+#[tokio::test]
+async fn an_epic_preview_follows_blockers_of_blockers_to_find_a_cycle() {
+    for through_parent in [false, true] {
+        let h = three_repos();
+        epic(&h);
+        issue(&h, TOOLS, 20, &[], 4);
+        issue(&h, GADGETS, 40, &[], 5);
+        h.github.set_blockers(REPO, 11, &[(TOOLS, 20)]);
+        if through_parent {
+            h.github.set_parent(TOOLS, 20, (GADGETS, 40));
+        } else {
+            h.github.set_blockers(TOOLS, 20, &[(GADGETS, 40)]);
+        }
+        h.github.set_blockers(GADGETS, 40, &[(REPO, 11)]);
+
+        let r = launch_epic(&h, 10).await;
+
+        let skipped = &r["epicRun"]["preview"]["skipped"];
+        let first = (skipped[0]["label"].as_str(), skipped[0]["reason"].as_str());
+        assert_eq!(first, (Some("widgets#11"), Some("cycle")), "through_parent={through_parent}: {r}");
+        assert_eq!((repo_reads(&h, TOOLS), repo_reads(&h, GADGETS)), (1, 1));
+    }
+}
+
+#[tokio::test]
+async fn epic_launches_inside_the_cache_window_reuse_the_last_repo_read() {
+    let h = flowing(2);
+    epic(&h);
+    for (n, day) in [(20, 4), (21, 5), (30, 6), (31, 7)] {
+        issue(&h, REPO, n, &[], day);
+    }
+    h.github.set_parent(REPO, 21, (REPO, 20));
+    h.github.set_parent(REPO, 31, (REPO, 30));
+
+    let first = launch_epic(&h, 10).await;
+    let second = launch_epic(&h, 20).await;
+
+    assert_eq!(entry_labels(&first["epicRun"]["preview"]["start"]), ["widgets#11"], "{first}");
+    assert_eq!(entry_labels(&second["epicRun"]["preview"]["start"]), ["widgets#21"], "{second}");
+    assert_eq!((repo_reads(&h, REPO), repo_reads(&h, TOOLS)), (1, 0), "the second launch read no repo again");
+    h.clock.advance_minutes(2);
+
+    let third = launch_epic(&h, 30).await;
+
+    assert_eq!(entry_labels(&third["epicRun"]["preview"]["start"]), ["widgets#31"], "{third}");
+    assert_eq!(repo_reads(&h, REPO), 2, "a stale read is read again");
+}
+
+#[tokio::test]
+async fn an_epic_changed_since_the_cached_read_is_read_again() {
+    let h = flowing(2);
+    epic(&h);
+    graph(&h).await;
+    issue(&h, REPO, 13, &[], 4);
+    h.github.set_parent(REPO, 13, (REPO, 10));
+
+    let r = launch_epic(&h, 10).await;
+
+    assert_eq!(entry_labels(&r["epicRun"]["preview"]["start"]), ["widgets#11", "widgets#13"], "{r}");
+    assert_eq!(repo_reads(&h, REPO), 2);
+}
+
 #[tokio::test]
 async fn an_epic_launch_whose_caller_leaves_mid_preview_launches_once_with_its_run() {
     let h = flowing(2);
