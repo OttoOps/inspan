@@ -1,0 +1,177 @@
+{
+  "fixture": "docs/design/board-ux/live/state.json (#67 live replay, clock 2026-11-19T00:26:30Z)",
+  "still": "1920x1080 dark",
+  "board": "src/board.html at 10f34c92",
+  "wall_time": "each reader's whole delegated run, from the subagent's reported duration",
+  "ground_truth": [
+    {
+      "ticket": "t3-codemode#2",
+      "reply": "windows ready"
+    },
+    {
+      "ticket": "t3-codemode#17",
+      "reply": "merge"
+    },
+    {
+      "ticket": "t3-codemode#59",
+      "reply": "merge"
+    },
+    {
+      "ticket": "t3-codemode#56",
+      "reply": "merge"
+    }
+  ],
+  "layouts": {
+    "dispatch": {
+      "still": "dispatch-1920-dark.webp",
+      "readers": {
+        "claude-haiku-5-5": {
+          "waiting": [
+            {
+              "ticket": "t3-codemode#2",
+              "reply": "windows ready"
+            },
+            {
+              "ticket": "t3-codemode#17",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#59",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#56",
+              "reply": "merge"
+            }
+          ],
+          "unsure": [],
+          "exact": true,
+          "wall_time_s": 5.9
+        },
+        "claude-sonnet-5-5": {
+          "waiting": [
+            {
+              "ticket": "t3-codemode#2",
+              "reply": "windows ready"
+            },
+            {
+              "ticket": "t3-codemode#17",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#59",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#56",
+              "reply": "merge"
+            }
+          ],
+          "unsure": [],
+          "exact": true,
+          "wall_time_s": 4.0
+        },
+        "claude-opus-5-5": {
+          "waiting": [
+            {
+              "ticket": "t3-codemode#2",
+              "reply": "windows ready"
+            },
+            {
+              "ticket": "t3-codemode#17",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#59",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#56",
+              "reply": "merge"
+            }
+          ],
+          "unsure": [],
+          "exact": true,
+          "wall_time_s": 4.3
+        }
+      },
+      "pass": true
+    },
+    "workspace": {
+      "still": "workspace-1920-dark.webp",
+      "readers": {
+        "claude-haiku-5-5": {
+          "waiting": [
+            {
+              "ticket": "t3-codemode#2",
+              "reply": "windows ready"
+            },
+            {
+              "ticket": "t3-codemode#17",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#59",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#56",
+              "reply": "merge"
+            }
+          ],
+          "unsure": [],
+          "exact": true,
+          "wall_time_s": 7.0
+        },
+        "claude-sonnet-5-5": {
+          "waiting": [
+            {
+              "ticket": "t3-codemode#2",
+              "reply": "windows ready"
+            },
+            {
+              "ticket": "t3-codemode#17",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#59",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#56",
+              "reply": "merge"
+            }
+          ],
+          "unsure": [],
+          "exact": true,
+          "wall_time_s": 4.7
+        },
+        "claude-opus-5-5": {
+          "waiting": [
+            {
+              "ticket": "t3-codemode#2",
+              "reply": "windows ready"
+            },
+            {
+              "ticket": "t3-codemode#17",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#59",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#56",
+              "reply": "merge"
+            }
+          ],
+          "unsure": [],
+          "exact": true,
+          "wall_time_s": 5.9
+        }
+      },
+      "pass": true
+    }
+  },
+  "owner_timed_look": "pending"
+}
