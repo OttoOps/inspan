@@ -16,12 +16,13 @@ use crate::clock::{Clock, iso, local_clock, minutes_since};
 use crate::codehost::CodeHost;
 use crate::config::{CLOSING, Config, LinkParams, UP_KINDS};
 use crate::github::GitHub;
+use crate::harness::{HarnessError, ReadThread, Thread, to_json};
 use crate::issues::{FileIssuesArgs, IssueArgs, IssueStatusArgs};
 use crate::merge::MergeArgs;
 use crate::reach::{Reach, ReachPoint};
 use crate::sentinels::{Sentinel, Sentinels};
 use crate::store::{Bind, Identity, Link, Pending, PrBrief, Store};
-use crate::t3::{T3Client, T3Error};
+use crate::t3::T3Client;
 use crate::tokens::{T3Tokens, TokenSource};
 use crate::usage::UsageSource;
 
@@ -224,25 +225,21 @@ pub(crate) fn truthy(v: &Value) -> bool {
     }
 }
 
-pub(crate) fn thread_is_busy(th: &Value) -> bool {
-    let status = th["status"].as_str().unwrap_or("");
+pub(crate) fn thread_is_busy(th: &Thread) -> bool {
+    let status = th.status.as_str();
     ACTIVE.contains(&status)
         || status == "waiting"
-        || truthy(&th["blockedOnThreadWait"])
-        || truthy(&th["pendingBackgroundTasks"])
-        || truthy(&th["pendingRequestCount"])
+        || th.blocked_on_thread_wait == Some(true)
+        || th.pending_background_tasks.as_ref().is_some_and(|t| !t.is_empty())
+        || th.pending_request_count.is_some_and(|n| n > 0)
 }
 
-pub(crate) fn thread_is_stopped(th: &Value) -> bool {
+pub(crate) fn thread_is_stopped(th: &Thread) -> bool {
     const TERMINAL: &[&str] = &["idle", "completed", "interrupted", "failed", "cancelled", "rolled_back"];
-    let Some(obj) = th.as_object() else {
-        return false;
-    };
-    let status = obj.get("status").and_then(Value::as_str).unwrap_or("");
-    let no_wait = obj.get("blockedOnThreadWait").and_then(Value::as_bool) == Some(false);
-    let no_bg = obj.get("pendingBackgroundTasks").and_then(Value::as_array).is_some_and(Vec::is_empty);
-    let no_req = obj.get("pendingRequestCount").and_then(Value::as_u64) == Some(0);
-    TERMINAL.contains(&status) && no_wait && no_bg && no_req
+    let no_wait = th.blocked_on_thread_wait == Some(false);
+    let no_bg = th.pending_background_tasks.as_ref().is_some_and(Vec::is_empty);
+    let no_req = th.pending_request_count == Some(0);
+    TERMINAL.contains(&th.status.as_str()) && no_wait && no_bg && no_req
 }
 
 pub(crate) fn count(v: &Value) -> i64 {
@@ -543,11 +540,11 @@ impl Wf {
         self.store.meta_set(LAST_PASS, &self.now())
     }
 
-    pub(crate) async fn read_thread(&self, id: &str) -> Result<Value, T3Error> {
+    pub(crate) async fn read_thread(&self, id: &str) -> Result<Value, HarnessError> {
         let seq = self.next_live_seq();
-        match self.t3.call("t3_thread_read", json!({"threadId": id, "limit": 1, "maxCharsPerItem": 1})).await {
+        match self.harness.read_thread(&ReadThread::latest(id)).await {
             Ok(r) => {
-                let th = self.with_closed_prs(id, r["thread"].clone()).await;
+                let th = self.with_closed_prs(id, to_json(&r.thread)).await;
                 self.note_live_at(id, &th, seq);
                 Ok(th)
             }

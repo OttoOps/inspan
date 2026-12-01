@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 use crate::board::BaseSpec;
 use crate::clock::{iso, local_clock, parse_ts, plus_minutes};
 use crate::config::Config;
+use crate::harness::to_json;
 use crate::store::{KEEP_PICKS, PickRecord, RunTokenRecord};
 use crate::tokens::RunTokens;
 use crate::wf::Wf;
@@ -351,8 +352,8 @@ impl Wf {
         base: BaseSpec,
         running: &Result<BTreeMap<String, u64>>,
     ) -> Result<Value> {
-        let (mut caps, caps_err) = match self.t3.call("orchestrator_capabilities", json!({})).await {
-            Ok(v) => (Some(v), None),
+        let (mut caps, caps_err) = match self.harness.capabilities(None).await {
+            Ok(c) => (Some(to_json(&c)), None),
             Err(e) => (None, Some(self.t3.redact(e.to_string()))),
         };
         let t = self.inspect_base_spec(config, base, caps.as_mut(), caps_err.as_deref()).await;

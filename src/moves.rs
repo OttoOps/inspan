@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use crate::board::{BOARD, Card, NewCard};
 use crate::clock::local_clock;
+use crate::harness::{ReadThread, Thread, to_json};
 use crate::pools::MoveOnLimit;
 use crate::store::Rebind;
 use crate::wf::{WATCHER, Wf};
@@ -30,7 +31,7 @@ fn fork_key(thread: &str, run: &str) -> String {
 }
 
 impl Wf {
-    pub(crate) async fn offer_moves(&self, failed: &[Value]) -> Vec<String> {
+    pub(crate) async fn offer_moves(&self, failed: &[Thread]) -> Vec<String> {
         let mut actions = Vec::new();
         if let Err(e) = self.retire_offers(failed) {
             tracing::warn!("move offers not checked: {e:#}");
@@ -39,29 +40,24 @@ impl Wf {
             match self.offer_move(t).await {
                 Ok(Some(a)) => actions.push(a),
                 Ok(None) => {}
-                Err(e) => tracing::warn!(
-                    "move offer skipped thread {}: {}",
-                    t["threadId"].as_str().unwrap_or("?"),
-                    self.t3.redact(format!("{e:#}"))
-                ),
+                Err(e) => tracing::warn!("move offer skipped thread {}: {}", t.id, self.t3.redact(format!("{e:#}"))),
             }
         }
         actions
     }
 
-    fn retire_offers(&self, failed: &[Value]) -> Result<()> {
-        let still =
-            |o: &Offer| failed.iter().any(|t| t["threadId"] == o.thread.as_str() && t["latestRunId"] == o.run.as_str());
+    fn retire_offers(&self, failed: &[Thread]) -> Result<()> {
+        let still = |o: &Offer| failed.iter().any(|t| t.id == o.thread && t.latest_run_id.as_ref() == Some(&o.run));
         self.resolve_cards(|c| c.offer.as_ref().is_some_and(|o| !still(o)), "the thread ran again")?;
         Ok(())
     }
 
-    async fn offer_move(&self, t: &Value) -> Result<Option<String>> {
-        let (Some(thread), Some(run)) = (t["threadId"].as_str(), t["latestRunId"].as_str()) else {
+    async fn offer_move(&self, t: &Thread) -> Result<Option<String>> {
+        let (thread, Some(run)) = (t.id.as_str(), t.latest_run_id.as_deref()) else {
             return Ok(None);
         };
-        let Some(instance) = t["providerInstanceId"].as_str() else { return Ok(None) };
-        if t["status"] != "failed" || t["archived"] == true {
+        let Some(instance) = t.provider_instance_id.as_deref() else { return Ok(None) };
+        if t.status != "failed" || t.archived == Some(true) {
             return Ok(None);
         }
         if !self.store.limit_stop(thread, run)?.is_some_and(|s| s.limit) {
@@ -80,9 +76,9 @@ impl Wf {
             return Ok(None);
         }
         let link = self.store.link_get(thread)?.filter(|l| !l.closed);
-        let title = t["title"].as_str().filter(|s| !s.is_empty()).unwrap_or(thread).to_string();
+        let title = t.title.as_deref().filter(|s| !s.is_empty()).unwrap_or(thread).to_string();
         let label = link.as_ref().map_or(title.clone(), |l| l.label.clone());
-        let url = t["link"].as_str().map(String::from).or_else(|| link.as_ref().and_then(|l| l.link.clone()));
+        let url = t.link.clone().or_else(|| link.as_ref().and_then(|l| l.link.clone()));
         let offer =
             Offer { thread: thread.into(), run: run.into(), pool: pick.pool, instance_id: instance.into(), title };
         let mut failed = None;
@@ -186,9 +182,8 @@ impl Wf {
 
     async fn move_thread(&self, card: Option<i64>, o: &Offer) -> Result<Value> {
         let old = &o.thread;
-        let th = self.t3.call("t3_thread_read", json!({"threadId": old, "limit": 1, "maxCharsPerItem": 1})).await?;
-        let th = &th["thread"];
-        if th["status"] != "failed" || th["latestRunId"] != o.run.as_str() || !th["activeRunId"].is_null() {
+        let th = self.harness.read_thread(&ReadThread::latest(old)).await?.thread;
+        if th.status != "failed" || th.latest_run_id.as_ref() != Some(&o.run) || th.active_run_id.is_some() {
             bail!("{} ran again after its usage limit, so nothing was moved", o.title);
         }
         let why = "is the member the thread stopped on";
@@ -221,17 +216,16 @@ impl Wf {
             .map_err(|e| {
             anyhow!("forked {} as {new}, but moving the fork to {} failed: {e}", o.title, picked.instance_id)
         })?;
-        let f = self.t3.call("t3_thread_read", json!({"threadId": new, "limit": 1, "maxCharsPerItem": 1})).await?;
-        let f = &f["thread"];
-        if f["providerInstanceId"] != picked.instance_id.as_str() {
+        let f = self.harness.read_thread(&ReadThread::latest(&new)).await?.thread;
+        if f.provider_instance_id.as_ref() != Some(&picked.instance_id) {
             bail!(
                 "forked {} as {new}, but the fork runs on {} instead of {}",
                 o.title,
-                f["providerInstanceId"].as_str().unwrap_or("an unknown instance"),
+                f.provider_instance_id.as_deref().unwrap_or("an unknown instance"),
                 picked.instance_id
             );
         }
-        let link = f["link"].as_str().map(String::from);
+        let link = f.link.clone();
         let summary = format!("moved {} from {} to {new} {}", o.title, o.instance_id, picked.summary());
         let resolution = format!("answered: move; {summary}");
         let rebound = self
@@ -253,12 +247,12 @@ impl Wf {
                     o.title
                 )
             })?;
-        self.note_live(&new, f);
+        self.note_live(&new, &to_json(&f));
         let mut warnings = Vec::new();
         let resume = format!(
             "This thread is a fork of {}, which stopped on a usage limit on {}. It now runs on {}{}. \
              The last run may have stopped partway: check where the work stands, then carry on from there.",
-            th["link"].as_str().unwrap_or(old),
+            th.link.as_deref().unwrap_or(old),
             o.instance_id,
             picked.instance_id,
             if rebound { ", and its workflow link moved with it" } else { "" }

@@ -13,6 +13,7 @@ use crate::github::{
     self, EnsureLabelOutcome, GraphQlError, IssueNode, IssueNodeRef, IssueStatusOutcome, LabelNode, LabelSpec,
     LinkOutcome, RepoNode, UnlinkOutcome,
 };
+use crate::harness::ReadThread;
 use crate::store::NewIssue;
 use crate::wf::{NO_CALLER, Wf};
 
@@ -934,10 +935,10 @@ impl Wf {
     }
 
     async fn thread_meta(&self, thread: &str) -> (Option<String>, Option<String>) {
-        let th =
-            self.t3.call("t3_thread_read", json!({"threadId": thread, "limit": 1, "maxCharsPerItem": 1})).await.ok();
-        let field = |k: &str| th.as_ref().and_then(|r| r["thread"][k].as_str()).map(String::from);
-        (field("link"), field("title"))
+        match self.harness.read_thread(&ReadThread::latest(thread)).await {
+            Ok(r) => (r.thread.link, r.thread.title),
+            Err(_) => (None, None),
+        }
     }
 
     async fn backfill_thread(&self, key: &str) -> Result<()> {

@@ -11,16 +11,17 @@ use serde_json::{Value, json};
 use crate::clock::{iso, local_clock, local_datetime, parse_ts, plus_minutes};
 use crate::config::{Config, Instances};
 use crate::field::{self, invalid, within};
+use crate::harness::{ListThreads, ReadThread, Thread, View, to_json};
 use crate::store::{Limit, LimitStop, PickRecord, Store};
 use crate::usage::{Usage, UsageSource};
 use crate::wf::{ACTIVE, Wf};
 
 pub const STRATEGIES: &[&str] = &["weighted", "priority", "cheapest", "headroom"];
 const EFFORT_IDS: &[&str] = &["effort", "reasoningEffort", "thinking_level", "thought_level"];
-const THREAD_PAGE: u64 = 200;
+const THREAD_PAGE: u32 = 200;
 const LIMIT_TITLE: &str = "Usage limit reached";
 const LOOKBACK_MINUTES: f64 = 24.0 * 60.0;
-const STOP_ITEMS: u64 = 20;
+const STOP_ITEMS: u32 = 20;
 const LAST_POSITION: u64 = 1 << 40;
 
 fn weighted() -> String {
@@ -597,11 +598,11 @@ pub fn model_selection(instance_id: &str, model: &str, options: &Value) -> Value
     m
 }
 
-fn snooze_until(t: &Value) -> Option<String> {
-    if t["snoozed"] != true {
+fn snooze_until(t: &Thread) -> Option<String> {
+    if t.snoozed != Some(true) {
         return None;
     }
-    parse_ts(t["snoozedUntil"].as_str()?).map(iso)
+    parse_ts(t.snoozed_until.as_deref()?).map(iso)
 }
 
 fn later(a: &str, b: &str) -> bool {
@@ -637,11 +638,7 @@ impl Wf {
     }
 
     async fn capabilities(&self, model: Option<&str>) -> Result<Value> {
-        let input = match model {
-            Some(m) => json!({"search": m}),
-            None => json!({}),
-        };
-        Ok(self.t3.call("orchestrator_capabilities", input).await?)
+        Ok(to_json(&self.harness.capabilities(model).await?))
     }
 
     async fn pool_capabilities(&self, pool: &PoolConfig) -> Result<Value> {
@@ -669,20 +666,24 @@ impl Wf {
         merged.ok_or_else(|| anyhow!("pool has no members"))
     }
 
-    pub(crate) async fn threads_with(&self, statuses: &[&str]) -> Result<Vec<Value>> {
+    pub(crate) async fn threads_with(&self, statuses: &[&str]) -> Result<Vec<Thread>> {
         let mut out = Vec::new();
-        let mut cursor: Option<u64> = None;
+        let mut seen = BTreeSet::new();
+        let mut query = ListThreads {
+            statuses: statuses.iter().map(|s| s.to_string()).collect(),
+            limit: Some(THREAD_PAGE),
+            ..ListThreads::default()
+        };
         loop {
-            let mut input = json!({"allProjects": true, "statuses": statuses, "limit": THREAD_PAGE});
-            if let Some(c) = cursor {
-                input["cursor"] = json!(c);
-            }
-            let r = self.t3.call("t3_thread_list", input).await?;
-            let threads = r["threads"].as_array().cloned().unwrap_or_default();
-            let empty = threads.is_empty();
-            out.extend(threads);
-            match r["nextCursor"].as_u64() {
-                Some(c) if !empty && cursor.is_none_or(|p| c > p) => cursor = Some(c),
+            let page = self.harness.list_threads(&query).await?;
+            let empty = page.items.is_empty();
+            out.extend(page.items);
+            let forward = |c: &str| match (query.cursor.as_deref().map(str::parse::<u64>), c.parse::<u64>()) {
+                (Some(Ok(prev)), Ok(next)) => next > prev,
+                _ => true,
+            };
+            match page.next_cursor {
+                Some(c) if !empty && forward(&c) && seen.insert(c.clone()) => query.cursor = Some(c),
                 _ => break,
             }
         }
@@ -692,8 +693,8 @@ impl Wf {
     pub(crate) async fn running_by_instance(&self) -> Result<BTreeMap<String, u64>> {
         let mut out = BTreeMap::new();
         for t in self.threads_with(ACTIVE).await? {
-            if let Some(id) = t["providerInstanceId"].as_str() {
-                *out.entry(id.to_string()).or_default() += 1;
+            if let Some(id) = t.provider_instance_id {
+                *out.entry(id).or_default() += 1;
             }
         }
         Ok(out)
@@ -842,28 +843,29 @@ impl Wf {
         config.pools.values().flat_map(|p| p.members.iter().map(|m| m.instance_id.clone())).collect()
     }
 
-    async fn stopped_on_limit(&self, t: &Value, thread: &str, run: &str) -> Result<bool> {
-        let end = t["itemCount"].as_u64().unwrap_or(LAST_POSITION);
-        let r = self
-            .t3
-            .call(
-                "t3_thread_read",
-                json!({"threadId": thread, "view": "activity", "beforePosition": end,
-                       "limit": STOP_ITEMS, "maxCharsPerItem": 300}),
-            )
-            .await?;
-        let items = r["items"].as_array().map(Vec::as_slice).unwrap_or_default();
-        Ok(items.iter().any(|i| i["type"] == "error" && i["title"] == LIMIT_TITLE && i["runId"] == run))
+    async fn stopped_on_limit(&self, t: &Thread, thread: &str, run: &str) -> Result<bool> {
+        let read = ReadThread {
+            thread_id: thread.into(),
+            view: Some(View::Activity),
+            before_position: Some(t.item_count.unwrap_or(LAST_POSITION)),
+            limit: Some(STOP_ITEMS),
+            max_chars_per_item: Some(300),
+            ..ReadThread::default()
+        };
+        let r = self.harness.read_thread(&read).await?;
+        Ok(r.items
+            .iter()
+            .any(|i| i.kind == "error" && i.title.as_deref() == Some(LIMIT_TITLE) && i.run_id.as_deref() == Some(run)))
     }
 
-    async fn limit_from_thread(&self, t: &Value, members: &BTreeSet<String>) -> Result<Option<(String, Limit)>> {
-        let Some(instance) = t["providerInstanceId"].as_str().filter(|i| members.contains(*i)) else {
+    async fn limit_from_thread(&self, t: &Thread, members: &BTreeSet<String>) -> Result<Option<(String, Limit)>> {
+        let Some(instance) = t.provider_instance_id.as_deref().filter(|i| members.contains(*i)) else {
             return Ok(None);
         };
-        let (Some(thread), Some(run)) = (t["threadId"].as_str(), t["latestRunId"].as_str()) else {
+        let (thread, Some(run)) = (t.id.as_str(), t.latest_run_id.as_deref()) else {
             return Ok(None);
         };
-        if self.mins(t["updatedAt"].as_str()).is_none_or(|m| m > LOOKBACK_MINUTES) {
+        if self.mins(t.updated_at.as_deref()).is_none_or(|m| m > LOOKBACK_MINUTES) {
             return Ok(None);
         }
         let now = self.clock.now();
@@ -891,7 +893,7 @@ impl Wf {
         if parse_ts(&until).is_none_or(|u| u <= now) {
             return Ok(None);
         }
-        let title = t["title"].as_str().filter(|s| !s.is_empty()).unwrap_or(thread);
+        let title = t.title.as_deref().filter(|s| !s.is_empty()).unwrap_or(thread);
         let limit = Limit {
             until,
             reason: Some(format!("usage limit on thread {title}; {how}")),
@@ -919,11 +921,7 @@ impl Wf {
             match self.limit_from_thread(t, &members).await {
                 Ok(Some((id, l))) => keep(id, l),
                 Ok(None) => {}
-                Err(e) => tracing::warn!(
-                    "limit check skipped thread {}: {}",
-                    t["threadId"].as_str().unwrap_or("?"),
-                    self.t3.redact(format!("{e:#}"))
-                ),
+                Err(e) => tracing::warn!("limit check skipped thread {}: {}", t.id, self.t3.redact(format!("{e:#}"))),
             }
         }
         let ids: Vec<String> = members.iter().cloned().collect();

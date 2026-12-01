@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 use crate::config::Config;
 use crate::config_edit::{self, Document, FieldError, MEMBER_CHECK_BUDGET, Rejected, Revision, effective};
 use crate::field;
+use crate::harness::to_json;
 use crate::wf::Wf;
 
 #[derive(Debug, Deserialize)]
@@ -99,13 +100,12 @@ impl Wf {
         if pools.is_empty() {
             return Ok(None);
         }
-        let asked = self.t3.call("orchestrator_capabilities", json!({}));
+        let asked = self.harness.capabilities(None);
         let unchecked = match tokio::time::timeout(MEMBER_CHECK_BUDGET, asked).await {
-            Ok(Ok(caps)) if caps["providers"].is_array() => {
-                config_edit::check_members(config, pools, &caps)?;
+            Ok(Ok(caps)) => {
+                config_edit::check_members(config, pools, &to_json(&caps))?;
                 return Ok(None);
             }
-            Ok(Ok(_)) => "T3 listed no providers".to_string(),
             Ok(Err(e)) => self.t3.redact(e.to_string()),
             Err(_) => "T3 did not answer in time".to_string(),
         };

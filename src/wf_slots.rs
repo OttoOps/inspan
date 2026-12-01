@@ -4,6 +4,7 @@ use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::harness::to_json;
 use crate::slots::{self, Caps, Folders, Resolved};
 use crate::store::InstanceFolder;
 use crate::wf::Wf;
@@ -148,20 +149,18 @@ impl Wf {
         if let Some(d) = self.drivers.lock().unwrap_or_else(|e| e.into_inner()).get(instance) {
             return Some(d.clone());
         }
-        let caps = self.t3.call("orchestrator_capabilities", json!({})).await.ok()?;
+        let caps = self.harness.capabilities(None).await.ok()?;
         let mut known = self.drivers.lock().unwrap_or_else(|e| e.into_inner());
-        for p in caps["providers"].as_array().into_iter().flatten() {
-            if let (Some(id), Some(d)) = (p["providerInstanceId"].as_str(), p["driverKind"].as_str()) {
-                known.insert(id.to_string(), d.to_string());
-            }
+        for p in caps.providers.into_iter().filter(|p| !p.driver.is_empty()) {
+            known.insert(p.instance_id, p.driver);
         }
         known.get(instance).cloned()
     }
 
     async fn project_root(&self, project: &str) -> Option<PathBuf> {
         let projects = self.project_list().await.ok()?;
-        let p = projects.into_iter().find(|p| p["id"] == project)?;
-        p["workspaceRoot"].as_str().filter(|r| !r.is_empty()).map(PathBuf::from)
+        let p = projects.into_iter().find(|p| p.id == project)?;
+        p.workspace_root.filter(|r| !r.is_empty()).map(PathBuf::from)
     }
 
     pub async fn slot_ctx(
@@ -315,8 +314,8 @@ impl Wf {
         spec: Option<&serde_json::Map<String, Value>>,
         exact_instance: bool,
     ) -> Caps {
-        let mut base = match self.t3.call("orchestrator_capabilities", json!({})).await {
-            Ok(v) => v,
+        let mut base = match self.harness.capabilities(None).await {
+            Ok(c) => to_json(&c),
             Err(e) => return Caps::Failed(e.to_string()),
         };
         let scoped = |caps: &Value| -> Value {
@@ -345,16 +344,16 @@ impl Wf {
                 .map(String::from),
         };
         if let Some(model) = search
-            && let Ok(extra) = self.t3.call("orchestrator_capabilities", json!({"search": model})).await
+            && let Ok(extra) = self.harness.capabilities(Some(&model)).await
         {
-            slots::merge_caps(&mut base, &extra);
+            slots::merge_caps(&mut base, &to_json(&extra));
         }
         Caps::Got(scoped(&base))
     }
 
     async fn caps_for(&self, r: &Resolved) -> Caps {
-        let mut base = match self.t3.call("orchestrator_capabilities", json!({})).await {
-            Ok(v) => v,
+        let mut base = match self.harness.capabilities(None).await {
+            Ok(c) => to_json(&c),
             Err(e) => return Caps::Failed(e.to_string()),
         };
         let searches = r.model_searches();
@@ -370,9 +369,9 @@ impl Wf {
             };
             for model in searches {
                 if needs_search(&base, &model)
-                    && let Ok(extra) = self.t3.call("orchestrator_capabilities", json!({"search": model})).await
+                    && let Ok(extra) = self.harness.capabilities(Some(&model)).await
                 {
-                    slots::merge_caps(&mut base, &extra);
+                    slots::merge_caps(&mut base, &to_json(&extra));
                 }
             }
         }

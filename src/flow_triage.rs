@@ -8,6 +8,7 @@ use crate::board::{parse_github_issue_only, random_id, triage_dag_brief};
 use crate::clock::local_clock;
 use crate::flow::{BLOCKED_BY, PARENT, SOURCE_GITHUB, TriageSnapshot, label_of, node_key};
 use crate::github;
+use crate::harness::ReadThread;
 use crate::issues::{
     WireCaches, WiringPlan, node_cache_key, normalize_priority, normalize_track, parse_github_ref, ref_slug,
 };
@@ -1195,8 +1196,12 @@ impl Wf {
             )
             .await
         {
-            Ok(_) => match self.t3.call("t3_thread_read", json!({"threadId": thread, "limit": 1})).await {
-                Ok(r) => crate::wf::thread_is_stopped(&r["thread"]),
+            Ok(_) => match self
+                .harness
+                .read_thread(&ReadThread { thread_id: thread.into(), limit: Some(1), ..ReadThread::default() })
+                .await
+            {
+                Ok(r) => crate::wf::thread_is_stopped(&r.thread),
                 Err(e) if e.is_not_found() => true,
                 Err(_) => false,
             },
