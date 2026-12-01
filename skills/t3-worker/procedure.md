@@ -242,6 +242,16 @@ does not.
      GitLab, through Publishing again), then call the same `wf.pr` opened
      again with the new Publishing line.
    - `ticket`: t3cm sent it to the orchestrator, for the reason in `why`.
+
+   On a GitHub issue in a repo with planning statuses, the opened call also
+   moves the worker link's issue to the In review Status and returns that
+   as `issueStatus`. Workers never write the issue's Status themselves:
+   t3cm makes this move, moves the issue back to In progress when this PR
+   merges with parts of the split left, and the orchestrator owns every
+   other Status point. When `issueStatus` has `set: false` with
+   `reason: "failed"` or `"unknownStatus"`, name it in a `note` and carry
+   on; it never blocks
+   the PR.
 6. End the turn.
 
 The watcher wakes you on failed checks, passed checks, comments, reviews,

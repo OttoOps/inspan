@@ -137,6 +137,37 @@ three more rules hold:
   `"merge"`, `"merge and deploy"`, longer chained prefixes, and
   `delivery:<id>` answers included.
 
+## Issue Status
+
+With tracker `github-issues`, the issue's native Status follows the ticket,
+alongside the in-progress label and never in place of it. t3cm makes some
+moves itself; this thread writes only the rest, with
+`await wf.issueStatus({ url: "<issue URL>", status: "<Status>" })`:
+
+| Point | Status | Written by |
+|---|---|---|
+| Split approved (step 2 item 5) | In progress | this thread, unless the board or a flow run launched it (the link block in the message that started this thread names `parent: "board"`): t3cm moved it at launch |
+| A worker's PR opens | In review | t3cm, on the worker's `wf.pr` opened call |
+| A PR merges while parts of the split remain | In progress | t3cm, at the merge |
+| A sub-issue or nested epic closes ("The handoff" item 3, [Epic runs](#epic-runs) items 5 and 6) | Done | this thread, after `gh issue close` |
+| A sub-issue the user drops ([Epic runs](#epic-runs) item 4) | Not planned | this thread, after `gh issue close --reason "not planned"` |
+| The issue closes (step 5) | Done | t3cm, when the `handoff` in step 5 item 6 closes this thread's link; with no parent link, this thread, after `gh issue close` |
+| The work is abandoned (step 5, "Abandoned work") | Not planned | t3cm, when the `closed` message closes this thread's link; with no parent link, this thread, after `gh issue close` |
+
+t3cm's closing move reads the issue on GitHub: Done when it was closed as
+completed, Not planned when it was closed as not planned, and nothing while
+it is still open. It never moves a closed issue back to In review or In
+progress.
+
+A Status write is best effort and never blocks the ticket. When a result
+has `set: false` with `reason: "failed"` or `"unknownStatus"` (the repo
+lacks that Status), tell the user in one line and carry on: in a `note` on
+the link while it is open, else in this thread (the closing move's result
+arrives after the link has closed). `reason: "noStatuses"`
+means the repo has no planning statuses: skip this thread's Status writes
+for it. With a non-GitHub tracker, skip every Status write, as with
+`gh issue edit`.
+
 ## 1. Start
 
 1. Join the link protocol. Run the brief's `wf.join(...)` call when the
@@ -290,9 +321,10 @@ but anything they lead to that the repo's rules reserve for a person, and
 any GPU use, still comes back as a gate), and, with tracker `github-issues`,
 what approval also does to the issue: any new sub-issues the split proposes to
 create, the split posted as a comment, the
-issue assigned to the user when it has no assignee, and the in-progress label
-added when the repo has one. The approval is the user's confirmation of those
-writes. Then, with tracker `github-issues`:
+issue assigned to the user when it has no assignee, the in-progress label
+added when the repo has one, and the issue's Status moved to In progress
+([Issue Status](#issue-status)). The approval is the user's confirmation of
+those writes. Then, with tracker `github-issues`:
 
 1. When the split proposes new sub-issues for an epic, file the batch in one
    `wf.fileIssues` call with `parent` set to the epic, `blockedBy` linking
@@ -310,9 +342,12 @@ writes. Then, with tracker `github-issues`:
 4. When the repo has an in-progress label: `gh issue edit <n> -R <repo>
    --add-label <label>`, and remove any not-started label the repo's
    conventions replace it with.
+5. Move the issue's Status to In progress, unless t3cm already did at
+   launch ([Issue Status](#issue-status)).
 
 With a non-GitHub tracker (`jira`, `gitlab-issues`, or another tracker the
-repo names), skip `gh issue comment` and `gh issue edit`.
+repo names), skip `gh issue comment` and `gh issue edit`, and item 5's
+Status write.
 
 Workers never write to the issue except through their commit trailers and
 `Refs` lines (`Refs #<n>` for `github-issues`, or `Refs <ticket ref>` such as
@@ -346,22 +381,25 @@ takes none of the sub-issues and launches no workers.
    an issue comment through the Publishing section: the run id, each member
    with its status and what it waits on, and the nested epics the run goes
    through, its `nested`. Then do step 2's items 3
-   and 4 (assignee and in-progress label). Then
+   to 5 (assignee, in-progress label and Status). Then
    `await wf.gate({ open: "epic run <id>" })` and end the turn.
 4. **Rulings.** A decision the user gives about the epic, here or on the
    board, such as a dropped sub-issue or a changed scope, goes on each
    sub-issue it affects as an issue comment through Publishing, where that
-   sub-issue's ticket reads it. A sub-issue the user drops is closed with
-   that comment.
+   sub-issue's ticket reads it. A sub-issue the user drops is closed as not
+   planned with that comment (`gh issue close <s> -R <repo> --reason "not
+   planned" --comment "<text>"`), and its Status moved to Not planned.
 5. **A nested epic done.** On `Every sub-issue of nested epic ... is
    done`, take the nested epics it names in the order given, deepest first.
    Close each one whose sub-issues are all closed on GitHub, with the
    outcome as the comment through Publishing, so the issues it blocks can
-   launch. Leave the gate open.
+   launch, and move each one you closed to Done. Leave the gate open.
 6. **The end.** On `Flow run <id> finished`, check every member and nested
    epic on GitHub. Close each nested epic whose sub-issues are all closed,
    then the epic, each with the outcome as the comment through Publishing,
-   and remove the in-progress label. When a sub-issue is still open, show
+   and remove the in-progress label. Move each nested epic you closed here
+   to Done; the epic's own moves at the handoff
+   ([Issue Status](#issue-status)). When a sub-issue is still open, show
    the user an action line naming it, and keep the gate open until they
    rule. Then step 5 items 6 and 7.
 7. **A cancelled run.** On `Flow run <id> ... was cancelled`, show the user
@@ -1177,9 +1215,11 @@ the first time. The handoff has already closed the worker's link.
 3. With tracker `github-issues`: comment on the issue with the PR, any
    follow-up PR, what it changed, and the `pr`-scoped delivery result (noting
    any `ticket` or `post-handoff` stages still to come). Publish through the
-   Publishing section. With a sub-issue, close it with the same comment:
-   `gh issue close <s> -R <repo> --comment "<text>"`. Its work is this PR
-   alone, so it closes now, not in step 5. With a non-GitHub tracker, skip
+   Publishing section. With a sub-issue still open, close it with the same
+   comment: `gh issue close <s> -R <repo> --comment "<text>"`, then move its
+   Status to Done ([Issue Status](#issue-status)). A sub-issue someone
+   already closed keeps its close and its Status; post the comment only.
+   Its work is this PR alone, so it closes now, not in step 5. With a non-GitHub tracker, skip
    `gh issue` comments and closes.
 4. Remove the worker's worktree from the main workspace root once the
    forge shows the PR merged: `git -C <main workspace root> worktree remove
@@ -1220,7 +1260,8 @@ the first time. The handoff has already closed the worker's link.
    - When `closeAfter` is `"pr"` and tracker is `github-issues`, close the
      issue now (remove the in-progress label and run
      `gh issue close <n> -R <repo> --comment "<text>"` through Publishing)
-     before running any remaining `ticket`-scoped stages.
+     before running any remaining `ticket`-scoped stages. Its Status moves
+     to Done at step 5's handoff ([Issue Status](#issue-status)).
    - Run any active `ticket`-scoped stages on `main` ("Delivery stages"
      above), then go to step 5 (Close).
 
@@ -1260,9 +1301,24 @@ stages have finished (or been skipped):
      then close the issue with the outcome (and any remaining
      `post-handoff` checklist) as the comment, through Publishing:
      `gh issue close <n> -R <repo> --comment "<text>"`.
+   - The issue's Status moves to Done when item 6's handoff closes the
+     link. With no parent link, move it to Done yourself
+     ([Issue Status](#issue-status)).
    With a non-GitHub tracker (`jira`, `gitlab-issues`, or another tracker the
    repo names), skip `gh issue` comments, label edits, and closes; carry the
    outcome, PR URLs, and any `post-handoff` checklist in item 6.
 6. With a parent link: `await wf.send({ kind: "handoff", body })` with the
-   outcome, the PR URLs, and any remaining `post-handoff` checklist.
+   outcome, the PR URLs, and any remaining `post-handoff` checklist. Its
+   result's `issueStatus` is t3cm's Status move; report a failed one as
+   [Issue Status](#issue-status) says.
 7. Unpin this thread and settle it.
+
+**Abandoned work.** When the user stops the work for good and does not want
+the issue kept open, with tracker `github-issues` remove the in-progress
+label and close the issue as not planned with the reason as the comment,
+through Publishing: `gh issue close <n> -R <repo> --reason "not planned"
+--comment "<text>"`. Then run items 2 to 4, and with a parent link
+`await wf.send({ kind: "closed", body })` with the reason, which moves the
+issue's Status to Not planned (with no parent link, move it yourself), then
+item 7. When the user keeps the issue open, leave its Status and label as
+they are and say so in the `closed` body.

@@ -110,8 +110,9 @@ For each approved issue:
 1. Look up `await wf.slot("models", { repo: "<workspace root>" })` for the
    ticket model (Slots, above). For a pool, run a fresh
    `await wf.pick({ pool: "<name>" })` for each ticket.
-2. `const { brief } = await wf.openChild({ role: "ticket", label: "<repo name>#<n>" })`.
-   The ticket thread binds the link when it joins.
+2. `const { brief } = await wf.openChild({ role: "ticket", label: "<repo name>#<n>", issue: "<owner>/<repo>#<n>" })`.
+   The ticket thread binds the link when it joins. The `issue` lets t3cm
+   move the issue's Status when the ticket closes its link.
 3. `t3_thread_launch` with `title` `<repo name>#<n>: <issue title>`, the
    issue's `projectId`, no `workspaceStrategy` (a ticket thread works from
    the project root and edits nothing), `modelSelection` from item 1 (the
