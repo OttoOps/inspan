@@ -268,8 +268,8 @@ impl Wire {
     fn keep_early_error(&self, msg: &Value) {
         let Some(err) = msg.get("error").filter(|e| e.is_object() && msg.get("method").is_none()) else { return };
         let mut st = self.state.lock().unwrap();
-        if !st.initialized {
-            st.early_error.get_or_insert_with(|| err.clone());
+        if !st.initialized && st.early_error.as_ref().is_none_or(|kept| needs_auth(err) && !needs_auth(kept)) {
+            st.early_error = Some(err.clone());
         }
     }
 
