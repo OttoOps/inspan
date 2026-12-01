@@ -404,15 +404,15 @@ pub fn builtins() -> Vec<Entry> {
         builtin(
             "wf.slot",
             "wf",
-            "One T3 workflow slot, looked up by the step that uses it: review before opening a PR, passes when publishing, delivery for delivery stages and gates, models when launching. The service resolves it for your thread's T3 instance and project, the way your own session would see it: defaults, the user workflow.json, the repo's AGENTS.md Agent workflow block, the repo's .inspan.json (or its legacy .t3-workflow.json), and the skills your agent's config folder has installed and enabled. Each skill carries how to run it (the Skill tool, or the inline SKILL.md to read) or why it is skipped. For delivery, files filters steps with paths globs against changed repo-relative file paths and reports unmatched steps in skipped. line is the one-line summary; warnings names config problems and a connection that reported no config folder. repo overrides the project's workspace root, for example with your worktree.",
+            "One T3 workflow slot, looked up by the step that uses it: review before opening a PR, passes when publishing, delivery for delivery stages and gates, models when launching. The service resolves it for your thread's T3 instance and project, the way your own session would see it: defaults, the user workflow.json, the repo's AGENTS.md Agent workflow block, the repo's .inspan.json (or its legacy .t3-workflow.json), and the skills your agent's config folder has installed and enabled. Each skill carries how to run it (the Skill tool, or the inline SKILL.md to read) or why it is skipped. For delivery, files filters steps with paths globs against changed repo-relative file paths and reports unmatched steps in skipped. review, passes and models resolve through a work profile, an overlay from the config's profiles: the profile argument names one (an unknown name throws, listing the profiles), else the first route whose paths globs match one of files picks it, else the base slots apply; profile in the result says which one applied, from \"argument\" or \"route\" (with matchedPaths), or is null. review also carries args, the review skill's arguments (null when unset), and model, the models.reviewer slot with its modelSelection (null when unset, so the review skill uses its own default). models carries ticket, worker and reviewer. line is the one-line summary; warnings names config problems and a connection that reported no config folder. repo overrides the project's workspace root, for example with your worktree.",
             &format!(
-                "wf.slot(name: \"review\" | \"passes\" | \"delivery\" | \"models\" | \"credentials\", input?: {{ repo?: string; instance?: string; skills?: string[]; files?: string[] }}): Promise<{}>;",
+                "wf.slot(name: \"review\" | \"passes\" | \"delivery\" | \"models\" | \"credentials\", input?: {{ repo?: string; instance?: string; skills?: string[]; files?: string[]; profile?: string }}): Promise<{}>;",
                 slot_result()
             ),
             obj(
                 json!({"name": {"enum": ["review", "passes", "delivery", "models", "credentials"]}, "repo": {"type": "string"},
                        "instance": {"type": "string"}, "skills": {"type": "array", "items": {"type": "string"}},
-                       "files": {"type": "array", "items": {"type": "string"}}}),
+                       "files": {"type": "array", "items": {"type": "string"}}, "profile": {"type": "string"}}),
                 &["name"],
             ),
         ),
@@ -431,10 +431,13 @@ pub fn builtins() -> Vec<Entry> {
         builtin(
             "wf.slots",
             "wf",
-            "Every T3 workflow slot at once, as setup and the board need them, in the shape `t3cm slots --json` prints. A role looks up the one slot its step needs with wf.slot instead.",
-            "wf.slots(input?: { repo?: string; instance?: string; skills?: string[] }): Promise<{ repo: string; config: string | null; repoConfig?: string | null; review: object; passes: object; credentials: object; delivery: object; models: { ticket: object; worker: object }; problems: string[]; warnings: string[]; context: { instance: string | null; driver: string | null; claudeDir: string; codexHome: string; folderFrom: \"reported\" | \"recorded\" | \"default\"; config: string } }>;",
+            "Every T3 workflow slot at once, as setup and the board need them, in the shape `t3cm slots --json` prints. A role looks up the one slot its step needs with wf.slot instead. profile, or a route matching files, overlays that work profile on review, passes and models, as wf.slot does, and profile names the one that applied. profiles lists every configured profile with what it sets and the review, passes and models it resolves to; routes lists the path routes in match order (the repo's .inspan.json first, then the user workflow.json).",
+            &format!(
+                "wf.slots(input?: {{ repo?: string; instance?: string; skills?: string[]; files?: string[]; profile?: string }}): Promise<{{ repo: string; config: string | null; repoConfig?: string | null; review: object; passes: object; credentials: object; delivery: object; models: {{ ticket: object; worker: object; reviewer: object }}; profile: {PROFILE} | null; profiles: {{ name: string; source: string; sets: string[]; summary: string; review: object; passes: object; models: {{ ticket: object; worker: object; reviewer: object }} }}[]; routes: {{ paths: string[]; profile: string; source: string }}[]; problems: string[]; warnings: string[]; context: {{ instance: string | null; driver: string | null; claudeDir: string; codexHome: string; folderFrom: \"reported\" | \"recorded\" | \"default\"; config: string }} }}>;"
+            ),
             obj(
-                json!({"repo": {"type": "string"}, "instance": {"type": "string"}, "skills": {"type": "array", "items": {"type": "string"}}}),
+                json!({"repo": {"type": "string"}, "instance": {"type": "string"}, "skills": {"type": "array", "items": {"type": "string"}},
+                       "files": {"type": "array", "items": {"type": "string"}}, "profile": {"type": "string"}}),
                 &[],
             ),
         ),
@@ -590,11 +593,15 @@ const SLOT_SKILL: &str = "{ ref: string; status: \"ok\" | \"ambiguous\" | \"miss
 
 const SLOT_MODEL: &str = "{ slot: string; source: string; spec: { model?: string; effort?: string; provider?: string; pool?: string } | null; note?: string | null; problem?: string; modelSelection: { instanceId: string; model: string; options?: { id: string; value: string }[] } | { pool: string; pick: string } | null }";
 
+const PROFILE: &str =
+    "{ name: string; source: \"argument\" | \"link\" | \"parent\" | \"route\"; matchedPaths?: string[] }";
+
 const DELIVERY_STEP: &str = "{ id: string; kind: \"builtin\" | \"skill\" | \"manual\"; skill?: SlotSkill; prompt?: string; gate: \"always\" | \"chain\" | \"never\"; scope: \"pr\" | \"ticket\" | \"post-handoff\"; paths?: string[]; watch?: boolean }";
 
 fn slot_result() -> String {
-    "{ slot: string; source?: string; line: string; warnings: string[]; skill?: SlotSkill; note?: string; skills?: (SlotSkill)[]; renewals?: { match: string; skill: SlotSkill }[]; steps?: DeliveryStep[]; closeAfter?: \"pr\" | \"ticket\" | \"all\"; skipped?: { id: string; reason: string; paths?: string[] }[]; mode?: string; problem?: string; ticket?: SlotModel; worker?: SlotModel }"
+    "{ slot: string; source?: string; line: string; warnings: string[]; skill?: SlotSkill; note?: string; skills?: (SlotSkill)[]; renewals?: { match: string; skill: SlotSkill }[]; steps?: DeliveryStep[]; closeAfter?: \"pr\" | \"ticket\" | \"all\"; skipped?: { id: string; reason: string; paths?: string[] }[]; mode?: string; problem?: string; args?: string | null; model?: SlotModel | null; ticket?: SlotModel; worker?: SlotModel; reviewer?: SlotModel; profile?: Profile | null }"
         .replace("DeliveryStep", DELIVERY_STEP)
+        .replace("Profile", PROFILE)
         .replace("SlotSkill", SLOT_SKILL)
         .replace("SlotModel", SLOT_MODEL)
 }

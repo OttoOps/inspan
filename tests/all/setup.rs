@@ -259,7 +259,7 @@ fn detect_suggests_tstacks_sol_loop_when_none_is_installed() {
     let s = SetupEnv::new();
     let review = s.detect(&[])["slots"]["review"].clone();
     assert_eq!(review["found"], json!({}));
-    assert_eq!(review["missing"], json!(["sol-loop"]));
+    assert_eq!(review["missing"], json!(["sol-loop", "review-loop"]));
     assert!(review["suggest"].as_str().unwrap().contains("https://github.com/t3dotgg/tstack"));
 }
 
@@ -1342,4 +1342,71 @@ fn write_repo_config_moves_a_legacy_repo_file_into_inspan_json() {
     assert_eq!(saved, json!({"version": 1, "review": "pr", "passes": ["pr"]}));
     assert_eq!(std::fs::read_to_string(&legacy).unwrap(), before, "the legacy file is left as it was");
     assert!(!s.config.exists(), "--repo-config leaves the user config alone");
+}
+
+#[test]
+fn write_merges_profiles_by_name_and_unsets_the_new_keys() {
+    let s = SetupEnv::new();
+    s.write_config(&json!({
+        "version": 1,
+        "review": {"skill": "review-loop", "args": "rounds=3"},
+        "models": {"reviewer": {"pool": "codex-high"}},
+        "profiles": {"Docs": {"passes": ["pr"]}, "security": {"review": {"args": "rounds=5"}}},
+        "routes": [{"paths": ["docs/**"], "profile": "docs"}]
+    }));
+    let out = s.write_ok(
+        &json!({"profiles": {"docs": {"models": {"reviewer": null}, "passes": ["pr", "unslop"]}, "frontend": {"models": {"worker": {"pool": "gemini"}}}}}),
+        &["--no-t3"],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("warn: profiles.docs.passes[1]: unslop is not installed yet"), "{stdout}");
+    assert!(stdout.contains("warn: review: review-loop is not installed yet"), "{stdout}");
+    assert_eq!(
+        s.saved()["profiles"],
+        json!({
+            "security": {"review": {"args": "rounds=5"}},
+            "docs": {"models": {"reviewer": null}, "passes": ["pr", "unslop"]},
+            "frontend": {"models": {"worker": {"pool": "gemini"}}}
+        }),
+        "a profile is replaced by name, ignoring case, and the others are kept"
+    );
+    s.write_ok(&json!({"profiles": {"FRONTEND": null}}), &["--no-t3", "--unset", "profiles.security"]);
+    assert_eq!(s.saved()["profiles"], json!({"docs": {"models": {"reviewer": null}, "passes": ["pr", "unslop"]}}));
+    s.write_ok(&json!({}), &["--no-t3", "--unset", "models.reviewer", "--unset", "routes", "--unset", "profiles"]);
+    let saved = s.saved();
+    assert!(saved.get("profiles").is_none() && saved.get("routes").is_none(), "{saved}");
+    assert_eq!(saved["models"], json!({}));
+    assert_eq!(saved["review"], json!({"skill": "review-loop", "args": "rounds=3"}));
+
+    let out = s.write_err(&json!({"routes": [{"paths": ["a/[x"], "profile": "docs"}]}), &["--no-t3"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("routes[0].paths[0]: invalid glob"));
+    let out = s.write_err(&json!({"profiles": {"Docs": {"passes": []}, "docs": null}}), &["--no-t3"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("\"docs\" is given twice"));
+    let out = s.write_err(&json!({}), &["--no-t3", "--unset", "routes.x"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--unset routes.x: name a slot"));
+}
+
+#[test]
+fn detect_offers_review_loop_as_a_review_candidate() {
+    let s = SetupEnv::new();
+    s.skill(&s.home.join(".agents/skills"), "review-loop", false);
+    s.write_config(&json!({"review": {"skill": "review-loop", "args": "rounds=2"}}));
+    let v = s.detect(&["--no-t3"]);
+    assert_eq!(v["slots"]["review"]["configured"], json!(["review-loop"]));
+    assert!(v["slots"]["review"]["found"].get("review-loop").is_some(), "{}", v["slots"]["review"]);
+    assert!(v["slots"]["review"]["missing"].as_array().unwrap().contains(&json!("sol-loop")));
+}
+
+#[test]
+fn write_only_blames_ambiguous_skills_in_the_profiles_it_edits() {
+    let s = SetupEnv::new();
+    let (cbrip, _) = s.plugin_skill("cbrip", "sol-loop");
+    let (tools, _) = s.plugin_skill("tools", "sol-loop");
+    s.install_plugins(&[("cbrip", &cbrip), ("tools", &tools)]);
+    s.write_config(&json!({"profiles": {"deep": {"review": "sol-loop"}}}));
+    let out = s.write_ok(&json!({"profiles": {"docs": {"passes": []}}}), &["--no-t3"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("warn: profiles.deep.review: sol-loop matches"), "{stdout}");
+    let out = s.write_err(&json!({"profiles": {"DEEP": {"review": "sol-loop"}}}), &["--no-t3"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("profiles.DEEP.review: sol-loop matches"));
 }

@@ -22,7 +22,8 @@ pub fn names_repo_config(text: &str) -> bool {
     REPO_CONFIG_FILES.iter().any(|f| text.contains(f))
 }
 pub const SLOTS: &[&str] = &["review", "passes", "credentials", "delivery", "models"];
-const TOP_KEYS: &[&str] = &["version", "review", "passes", "credentials", "delivery", "models", "writtenBy", "steps"];
+const TOP_KEYS: &[&str] =
+    &["version", "review", "passes", "credentials", "delivery", "models", "profiles", "routes", "writtenBy", "steps"];
 pub const DELIVERY_MODES: &[&str] = &["merge", "tag-deploy"];
 pub const DELIVERY_KINDS: &[&str] = &["builtin", "skill", "manual"];
 pub const DELIVERY_GATES: &[&str] = &["always", "chain", "never"];
@@ -30,7 +31,11 @@ pub const DELIVERY_SCOPES: &[&str] = &["pr", "ticket", "post-handoff"];
 pub const DELIVERY_CLOSE_AFTER: &[&str] = &["pr", "ticket", "all"];
 pub const DEFAULT_CLOSE_AFTER: &str = "ticket";
 const DELIVERY_STEP_KEYS: &[&str] = &["id", "kind", "skill", "prompt", "gate", "scope", "paths", "watch"];
-pub const MODEL_ROLES: &[&str] = &["ticket", "worker"];
+pub const MODEL_ROLES: &[&str] = &["ticket", "worker", "reviewer"];
+pub const REVIEWER_ROLE: &str = "reviewer";
+pub const PROFILE_KEYS: &[&str] = &["models", "review", "passes"];
+const REVIEW_KEYS: &[&str] = &["skill", "args"];
+const REVIEWER_DEFAULT_NOTE: &str = "the review skill's own default";
 const DEFAULT_REVIEW: &str = "sol-loop";
 pub const DEFAULT_PROVIDER: &str = "claudeAgent";
 pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
@@ -1026,20 +1031,159 @@ fn validate_delivery_steps(steps_val: &Value, at: &str, problems: &mut Vec<Optio
     }
 }
 
-pub fn validate_slots(cfg: &Map<String, Value>, at: &str) -> Vec<String> {
-    let mut problems: Vec<Option<String>> = Vec::new();
-    if let Some(r) = cfg.get("review").filter(|r| !r.is_null()) {
-        problems.push(skill_ref_problem(&format!("{at}.review"), r));
-    }
-    if let Some(p) = cfg.get("passes") {
-        match p.as_array() {
-            None => problems.push(Some(format!("{at}.passes: must be a list of skill names"))),
-            Some(a) => {
-                for (i, v) in a.iter().enumerate() {
-                    problems.push(skill_ref_problem(&format!("{at}.passes[{i}]"), v));
-                }
+fn review_problems(w: &str, v: &Value, overlay: bool, problems: &mut Vec<Option<String>>) {
+    match v {
+        Value::Null => {}
+        Value::String(_) => problems.push(skill_ref_problem(w, v)),
+        Value::Object(o) => {
+            let mut extra: Vec<String> = o.keys().filter(|k| !REVIEW_KEYS.contains(&k.as_str())).cloned().collect();
+            if !extra.is_empty() {
+                extra.sort();
+                problems.push(Some(format!("{w}: unknown keys {}; keys are skill, args", py_list(&extra))));
+            }
+            match o.get("skill") {
+                Some(s) => problems.push(skill_ref_problem(&format!("{w}.skill"), s)),
+                None if !overlay => problems.push(Some(format!("{w}.skill: required"))),
+                None if !o.contains_key("args") => problems.push(Some(format!("{w}: must set skill or args"))),
+                None => {}
+            }
+            match o.get("args") {
+                None => {}
+                Some(Value::Null) if overlay => {}
+                Some(a) if a.as_str().is_some_and(|s| !s.trim().is_empty()) => {}
+                Some(_) if overlay => problems.push(Some(format!("{w}.args: must be a non-empty string or null"))),
+                Some(_) => problems.push(Some(format!("{w}.args: must be a non-empty string"))),
             }
         }
+        _ => problems.push(Some(format!("{w}: {} is not a skill name or an object with skill and args", py_repr(v)))),
+    }
+}
+
+fn passes_problems(w: &str, p: &Value, problems: &mut Vec<Option<String>>) {
+    match p.as_array() {
+        None => problems.push(Some(format!("{w}: must be a list of skill names"))),
+        Some(a) => {
+            for (i, v) in a.iter().enumerate() {
+                problems.push(skill_ref_problem(&format!("{w}[{i}]"), v));
+            }
+        }
+    }
+}
+
+fn model_spec_problems(w: &str, spec: &Value, problems: &mut Vec<Option<String>>) {
+    let obj = spec.as_object();
+    if let Some(o) = obj.filter(|o| o.contains_key("pool")) {
+        if o.len() != 1 {
+            problems.push(Some(format!("{w}: a pool sets the model and effort, so pool stands alone")));
+        } else if !nonempty_str(&o["pool"]) {
+            problems.push(Some(format!("{w}.pool: must be a non-empty string")));
+        }
+    } else if obj.is_none_or(|o| o.keys().any(|k| !["model", "effort", "provider"].contains(&k.as_str()))) {
+        problems.push(Some(format!(
+            "{w}: must be an object with model, and optionally effort and provider, or with pool alone"
+        )));
+    } else if let Some(o) = obj {
+        for (k, v) in o {
+            if !nonempty_str(v) {
+                problems.push(Some(format!("{w}.{k}: must be a non-empty string")));
+            }
+        }
+    }
+}
+
+fn models_problems(w: &str, m: &Value, overlay: bool, problems: &mut Vec<Option<String>>) {
+    let Some(m) = m.as_object() else {
+        problems.push(Some(format!("{w}: must be an object keyed by {}", MODEL_ROLES.join(", "))));
+        return;
+    };
+    for (role, spec) in m {
+        let w = format!("{w}.{role}");
+        if !MODEL_ROLES.contains(&role.as_str()) {
+            problems.push(Some(format!("{w}: unknown role; roles are {}", MODEL_ROLES.join(", "))));
+        } else if !(overlay && spec.is_null()) {
+            model_spec_problems(&w, spec, problems);
+        }
+    }
+}
+
+fn profiles_problems(at: &str, v: &Value, problems: &mut Vec<Option<String>>) {
+    let Some(profiles) = v.as_object() else {
+        problems.push(Some(format!("{at}.profiles: must be an object keyed by profile name")));
+        return;
+    };
+    let mut seen = HashSet::new();
+    for (name, overlay) in profiles {
+        let w = format!("{at}.profiles.{name}");
+        if !step_id_ok(name) {
+            problems
+                .push(Some(format!("{w}: {} is not a profile name (letters, digits, `-`, `_`, `.`)", py_str(name))));
+        } else if !seen.insert(name.to_ascii_lowercase()) {
+            problems.push(Some(format!("{w}: duplicate profile name {} (names ignore case)", py_str(name))));
+        }
+        let Some(o) = overlay.as_object() else {
+            problems.push(Some(format!("{w}: must be an object with models, review or passes")));
+            continue;
+        };
+        if o.is_empty() {
+            problems.push(Some(format!("{w}: must set models, review or passes")));
+        }
+        let mut extra: Vec<String> = o.keys().filter(|k| !PROFILE_KEYS.contains(&k.as_str())).cloned().collect();
+        if !extra.is_empty() {
+            extra.sort();
+            problems.push(Some(format!("{w}: unknown keys {}; keys are {}", py_list(&extra), PROFILE_KEYS.join(", "))));
+        }
+        if let Some(m) = o.get("models") {
+            models_problems(&format!("{w}.models"), m, true, problems);
+        }
+        if let Some(r) = o.get("review") {
+            review_problems(&format!("{w}.review"), r, true, problems);
+        }
+        if let Some(p) = o.get("passes") {
+            passes_problems(&format!("{w}.passes"), p, problems);
+        }
+    }
+}
+
+fn routes_problems(at: &str, v: &Value, problems: &mut Vec<Option<String>>) {
+    let Some(routes) = v.as_array() else {
+        problems.push(Some(format!("{at}.routes: must be a list of {{\"paths\", \"profile\"}} objects")));
+        return;
+    };
+    for (i, route) in routes.iter().enumerate() {
+        let w = format!("{at}.routes[{i}]");
+        let keys: HashSet<&str> = route.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
+        if !route.is_object() || keys != HashSet::from(["paths", "profile"]) {
+            problems.push(Some(format!("{w}: needs exactly the keys paths and profile")));
+            continue;
+        }
+        if !nonempty_str(&route["profile"]) {
+            problems.push(Some(format!("{w}.profile: must be a non-empty string")));
+        }
+        match route["paths"].as_array() {
+            Some(a) if !a.is_empty() => {
+                for (j, p) in a.iter().enumerate() {
+                    match p.as_str() {
+                        Some(s) => {
+                            if let Err(e) = validate_glob(s) {
+                                problems.push(Some(format!("{w}.paths[{j}]: invalid glob {}: {e}", py_str(s))));
+                            }
+                        }
+                        None => problems.push(Some(format!("{w}.paths[{j}]: {} must be a string", py_repr(p)))),
+                    }
+                }
+            }
+            _ => problems.push(Some(format!("{w}.paths: must be a non-empty list of glob patterns"))),
+        }
+    }
+}
+
+pub fn validate_slots(cfg: &Map<String, Value>, at: &str) -> Vec<String> {
+    let mut problems: Vec<Option<String>> = Vec::new();
+    if let Some(r) = cfg.get("review") {
+        review_problems(&format!("{at}.review"), r, false, &mut problems);
+    }
+    if let Some(p) = cfg.get("passes") {
+        passes_problems(&format!("{at}.passes"), p, &mut problems);
     }
     if let Some(c) = cfg.get("credentials") {
         match c.as_array() {
@@ -1114,36 +1258,7 @@ pub fn validate_slots(cfg: &Map<String, Value>, at: &str) -> Vec<String> {
         }
     }
     if let Some(m) = cfg.get("models") {
-        match m.as_object() {
-            None => problems.push(Some(format!("{at}.models: must be an object keyed by ticket and worker"))),
-            Some(m) => {
-                for (role, spec) in m {
-                    let w = format!("{at}.models.{role}");
-                    let obj = spec.as_object();
-                    if !MODEL_ROLES.contains(&role.as_str()) {
-                        problems.push(Some(format!("{w}: unknown role; roles are {}", MODEL_ROLES.join(", "))));
-                    } else if let Some(o) = obj.filter(|o| o.contains_key("pool")) {
-                        if o.len() != 1 {
-                            problems.push(Some(format!("{w}: a pool sets the model and effort, so pool stands alone")));
-                        } else if !nonempty_str(&o["pool"]) {
-                            problems.push(Some(format!("{w}.pool: must be a non-empty string")));
-                        }
-                    } else if obj
-                        .is_none_or(|o| o.keys().any(|k| !["model", "effort", "provider"].contains(&k.as_str())))
-                    {
-                        problems.push(Some(format!(
-                            "{w}: must be an object with model, and optionally effort and provider, or with pool alone"
-                        )));
-                    } else if let Some(o) = obj {
-                        for (k, v) in o {
-                            if !nonempty_str(v) {
-                                problems.push(Some(format!("{w}.{k}: must be a non-empty string")));
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        models_problems(&format!("{at}.models"), m, false, &mut problems);
     }
     problems.into_iter().flatten().collect()
 }
@@ -1173,6 +1288,14 @@ pub fn validate_config(cfg: &Map<String, Value>, at: &str) -> Vec<String> {
         problems.push(format!("{at}.steps: must be a list of step ids"));
     }
     problems.extend(validate_slots(cfg, at));
+    let mut more = Vec::new();
+    if let Some(p) = cfg.get("profiles") {
+        profiles_problems(at, p, &mut more);
+    }
+    if let Some(r) = cfg.get("routes") {
+        routes_problems(at, r, &mut more);
+    }
+    problems.extend(more.into_iter().flatten());
     problems
 }
 
@@ -1806,6 +1929,29 @@ pub struct Resolved {
     pub models: Vec<ModelSlot>,
     pub config_problems: Vec<String>,
     pub repo_problems: Vec<String>,
+    #[serde(default)]
+    pub route_problems: Vec<String>,
+    #[serde(default)]
+    pub profiles: Vec<Value>,
+    #[serde(default)]
+    pub routes: Vec<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveProfile {
+    pub name: String,
+    pub source: &'static str,
+    pub matched: Vec<String>,
+}
+
+impl ActiveProfile {
+    pub fn to_json(&self) -> Value {
+        let mut v = json!({"name": self.name, "source": self.source});
+        if self.source == "route" {
+            v["matchedPaths"] = json!(self.matched);
+        }
+        v
+    }
 }
 
 pub struct Inputs<'a> {
@@ -1815,13 +1961,141 @@ pub struct Inputs<'a> {
     pub enabled: &'a Enabled,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ReviewCfg {
+    skill: Option<String>,
+    args: Option<String>,
+}
+
+impl ReviewCfg {
+    fn from_value(v: &Value) -> ReviewCfg {
+        match v {
+            Value::String(s) => ReviewCfg { skill: Some(s.clone()), args: None },
+            Value::Object(o) => ReviewCfg {
+                skill: o.get("skill").and_then(Value::as_str).map(String::from),
+                args: o.get("args").and_then(Value::as_str).map(String::from),
+            },
+            _ => ReviewCfg::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ReviewOverlay {
+    Off,
+    Set { skill: Option<String>, args: Option<Option<String>> },
+}
+
+impl ReviewOverlay {
+    fn from_value(v: &Value) -> ReviewOverlay {
+        match v {
+            Value::String(s) => ReviewOverlay::Set { skill: Some(s.clone()), args: Some(None) },
+            Value::Object(o) => ReviewOverlay::Set {
+                skill: o.get("skill").and_then(Value::as_str).map(String::from),
+                args: o.get("args").map(|a| a.as_str().map(String::from)),
+            },
+            _ => ReviewOverlay::Off,
+        }
+    }
+
+    fn then(self, next: ReviewOverlay) -> ReviewOverlay {
+        match (self, next) {
+            (ReviewOverlay::Set { skill, args }, ReviewOverlay::Set { skill: s2, args: a2 }) => {
+                ReviewOverlay::Set { skill: s2.or(skill), args: a2.or(args) }
+            }
+            (_, next) => next,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ProfileAcc {
+    name: String,
+    sources: Vec<String>,
+    models: BTreeMap<String, Option<Map<String, Value>>>,
+    review: Option<ReviewOverlay>,
+    passes: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug)]
+struct RouteAcc {
+    paths: Vec<String>,
+    profile: String,
+    source: String,
+    index: usize,
+}
+
 struct Eff {
-    review: (Value, String),
+    review: (ReviewCfg, String),
     passes: (Vec<String>, String),
     credentials: (Vec<(String, String)>, String),
     delivery: (Map<String, Value>, String),
     models: BTreeMap<String, (Option<Map<String, Value>>, String)>,
     review_set: bool,
+    profiles: Vec<ProfileAcc>,
+    routes: Vec<RouteAcc>,
+}
+
+fn merge_model_spec(prev: Option<&Map<String, Value>>, spec: &Map<String, Value>) -> Map<String, Value> {
+    let prev = prev.cloned().unwrap_or_default();
+    let same = spec.get("model").filter(|m| !m.is_null()).is_none_or(|m| prev.get("model") == Some(m));
+    let mut base = if same && !spec.contains_key("pool") && !prev.contains_key("pool") { prev } else { Map::new() };
+    base.extend(spec.clone());
+    base
+}
+
+fn strs(v: &Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect()
+}
+
+fn merge_profiles(into: &mut Vec<ProfileAcc>, layer: &Map<String, Value>, src: &str) {
+    for (name, overlay) in layer {
+        let Some(o) = overlay.as_object() else { continue };
+        let at = match into.iter().position(|p| p.name.eq_ignore_ascii_case(name)) {
+            Some(i) => i,
+            None => {
+                into.push(ProfileAcc {
+                    name: name.clone(),
+                    sources: Vec::new(),
+                    models: BTreeMap::new(),
+                    review: None,
+                    passes: None,
+                });
+                into.len() - 1
+            }
+        };
+        let p = &mut into[at];
+        if !p.sources.iter().any(|s| s == src) {
+            p.sources.push(src.to_string());
+        }
+        for (role, spec) in o.get("models").and_then(Value::as_object).into_iter().flatten() {
+            let next = spec.as_object().map(|s| merge_model_spec(p.models.get(role).cloned().flatten().as_ref(), s));
+            p.models.insert(role.clone(), next);
+        }
+        if let Some(r) = o.get("review") {
+            let next = ReviewOverlay::from_value(r);
+            p.review = Some(match p.review.take() {
+                Some(prev) => prev.then(next),
+                None => next,
+            });
+        }
+        if let Some(passes) = o.get("passes") {
+            p.passes = Some(strs(passes));
+        }
+    }
+}
+
+fn layer_routes(layer: &Map<String, Value>, src: &str) -> Vec<RouteAcc> {
+    let mut out = Vec::new();
+    for (index, r) in layer.get("routes").and_then(Value::as_array).into_iter().flatten().enumerate() {
+        out.push(RouteAcc {
+            paths: strs(&r["paths"]),
+            profile: r["profile"].as_str().unwrap_or_default().to_string(),
+            source: src.to_string(),
+            index,
+        });
+    }
+    out
 }
 
 fn merge_delivery_layer(prev: &Map<String, Value>, next_layer: &Map<String, Value>) -> Option<Map<String, Value>> {
@@ -1880,17 +2154,22 @@ fn merged(
     repo_label: &str,
 ) -> Eff {
     let mut eff = Eff {
-        review: (Value::Null, "default".into()),
+        review: (ReviewCfg::default(), "default".into()),
         passes: (Vec::new(), "default".into()),
         credentials: (Vec::new(), "default".into()),
         delivery: ([("mode".to_string(), json!("merge"))].into_iter().collect(), "default".into()),
         models: MODEL_ROLES.iter().map(|r| (r.to_string(), (None, "default".to_string()))).collect(),
         review_set: false,
+        profiles: Vec::new(),
+        routes: layer_routes(repo_json, repo_label).into_iter().chain(layer_routes(user, "user")).collect(),
     };
     for (src, cfg) in [("user", user), ("AGENTS.md", block), (repo_label, repo_json)] {
         if let Some(r) = cfg.get("review") {
-            eff.review = (r.clone(), src.into());
+            eff.review = (ReviewCfg::from_value(r), src.into());
             eff.review_set = true;
+        }
+        if let Some(p) = cfg.get("profiles").and_then(Value::as_object) {
+            merge_profiles(&mut eff.profiles, p, src);
         }
         if let Some(p) = cfg.get("passes") {
             let refs = p.as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
@@ -1916,12 +2195,7 @@ fn merged(
         if let Some(m) = cfg.get("models").and_then(Value::as_object) {
             for (role, spec) in m {
                 let (Some(slot), Some(spec)) = (eff.models.get_mut(role), spec.as_object()) else { continue };
-                let prev = slot.0.clone().unwrap_or_default();
-                let same = spec.get("model").filter(|m| !m.is_null()).is_none_or(|m| prev.get("model") == Some(m));
-                let mut base =
-                    if same && !spec.contains_key("pool") && !prev.contains_key("pool") { prev } else { Map::new() };
-                base.extend(spec.clone());
-                *slot = (Some(base), src.into());
+                *slot = (Some(merge_model_spec(slot.0.as_ref(), spec)), src.into());
             }
         }
     }
@@ -2200,17 +2474,38 @@ impl Resolved {
         let review = if !eff.review_set {
             let hit = resolver.resolve(DEFAULT_REVIEW);
             if hit["status"] == "missing" {
-                json!({"slot": "review", "source": "default", "skill": null,
+                json!({"slot": "review", "source": "default", "skill": null, "args": null,
                        "note": format!("no reviewer installed; suggest {REVIEW_SUGGESTION}")})
             } else {
-                json!({"slot": "review", "source": "default", "skill": hit})
+                json!({"slot": "review", "source": "default", "skill": hit, "args": null})
             }
         } else {
-            match eff.review.0.as_str() {
-                None => json!({"slot": "review", "source": eff.review.1, "skill": null, "note": "none configured"}),
-                Some(r) => json!({"slot": "review", "source": eff.review.1, "skill": resolver.resolve(r)}),
+            let (cfg, src) = &eff.review;
+            match &cfg.skill {
+                None => {
+                    json!({"slot": "review", "source": src, "skill": null, "args": null, "note": "none configured"})
+                }
+                Some(r) => json!({"slot": "review", "source": src, "skill": resolver.resolve(r), "args": cfg.args}),
             }
         };
+        let profiles: Vec<Value> = eff.profiles.iter().map(|p| resolve_profile(p, &resolver)).collect();
+        let user_label = config_file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut routes = Vec::new();
+        let mut route_problems = Vec::new();
+        for r in &eff.routes {
+            match eff.profiles.iter().find(|p| p.name.eq_ignore_ascii_case(&r.profile)) {
+                Some(p) => routes.push(json!({"paths": r.paths, "profile": p.name, "source": r.source})),
+                None => {
+                    let label = if r.source == "user" { user_label.as_str() } else { repo_label.as_str() };
+                    route_problems.push(format!(
+                        "{label}.routes[{}].profile: {} names no profile, so the route is ignored; {}",
+                        r.index,
+                        py_str(&r.profile),
+                        known_profiles(&eff.profiles.iter().map(|p| p.name.clone()).collect::<Vec<_>>())
+                    ));
+                }
+            }
+        }
         let passes = json!({"slot": "passes", "source": eff.passes.1,
                             "skills": eff.passes.0.iter().map(|r| resolver.resolve(r)).collect::<Vec<_>>()});
         let renewals: Vec<Value> =
@@ -2231,6 +2526,9 @@ impl Resolved {
             models,
             config_problems,
             repo_problems,
+            route_problems,
+            profiles,
+            routes,
         }
     }
 
@@ -2238,17 +2536,38 @@ impl Resolved {
         for v in [&mut self.review, &mut self.passes, &mut self.credentials, &mut self.delivery] {
             inline_paths(v);
         }
+        self.profiles.iter_mut().for_each(inline_paths);
         self
     }
 
     pub fn problems(&self) -> Vec<String> {
-        self.config_problems.iter().chain(&self.repo_problems).cloned().collect()
+        self.config_problems.iter().chain(&self.repo_problems).chain(&self.route_problems).cloned().collect()
+    }
+
+    pub fn checked_specs(&self) -> Vec<Option<Map<String, Value>>> {
+        let mut out = Vec::new();
+        for m in &self.models {
+            if m.spec.is_some() || m.role != REVIEWER_ROLE {
+                out.push(m.spec.clone());
+            }
+        }
+        for p in &self.profiles {
+            for (role, spec) in p["models"].as_object().into_iter().flatten() {
+                match spec.as_object() {
+                    Some(s) if s.contains_key("model") => out.push(Some(s.clone())),
+                    Some(_) => {}
+                    None if role != REVIEWER_ROLE => out.push(None),
+                    None => {}
+                }
+            }
+        }
+        out
     }
 
     pub fn model_searches(&self) -> Vec<String> {
         let mut out = Vec::new();
-        for m in &self.models {
-            let search = match &m.spec {
+        for spec in self.checked_specs() {
+            let search = match &spec {
                 None => Some(DEFAULT_MODEL.to_string()),
                 Some(s) if s.contains_key("pool") => None,
                 Some(s) => s.get("model").and_then(Value::as_str).map(String::from),
@@ -2256,6 +2575,81 @@ impl Resolved {
             if let Some(s) = search.filter(|s| !out.contains(s)) {
                 out.push(s);
             }
+        }
+        out
+    }
+
+    pub fn find_profile(&self, name: &str) -> Option<&Value> {
+        self.profiles.iter().find(|p| p["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name.trim())))
+    }
+
+    pub fn profile_names(&self) -> Vec<String> {
+        self.profiles.iter().filter_map(|p| p["name"].as_str()).map(String::from).collect()
+    }
+
+    pub fn with_profile(&self, name: &str) -> Option<Resolved> {
+        let p = self.find_profile(name)?;
+        let pname = p["name"].as_str().unwrap_or(name);
+        let source = format!("profile {pname}");
+        let mut r = self.clone();
+        for (role, spec) in p["models"].as_object().into_iter().flatten() {
+            if let Some(slot) = r.models.iter_mut().find(|m| &m.role == role) {
+                slot.spec = spec.as_object().map(|s| merge_model_spec(slot.spec.as_ref(), s));
+                slot.source = source.clone();
+            }
+        }
+        match p.get("review") {
+            None => {}
+            Some(Value::Null) => {
+                r.review = json!({"slot": "review", "source": source, "skill": null, "args": null,
+                                  "note": format!("off for profile {pname}")});
+            }
+            Some(o) => {
+                let skill = o.get("skill").cloned().unwrap_or_else(|| r.review["skill"].clone());
+                let args = o.get("args").or_else(|| r.review.get("args")).cloned().unwrap_or(Value::Null);
+                let mut review = json!({"slot": "review", "source": source, "skill": skill, "args": args});
+                if review["skill"].is_null()
+                    && let Some(n) = r.review.get("note")
+                {
+                    review["note"] = n.clone();
+                }
+                r.review = review;
+            }
+        }
+        if let Some(passes) = p.get("passes") {
+            r.passes = json!({"slot": "passes", "source": source, "skills": passes});
+        }
+        Some(r)
+    }
+
+    pub fn route_for(&self, files: &[String]) -> Option<ActiveProfile> {
+        for route in &self.routes {
+            let globs = strs(&route["paths"]);
+            let matched: Vec<String> =
+                files.iter().filter(|f| globs.iter().any(|g| glob_matches(g, f).unwrap_or(false))).cloned().collect();
+            if !matched.is_empty() {
+                let name = route["profile"].as_str().unwrap_or_default().to_string();
+                return Some(ActiveProfile { name, source: "route", matched });
+            }
+        }
+        None
+    }
+
+    pub fn profile_views(&self, caps: &Caps) -> Vec<Value> {
+        let mut out = Vec::new();
+        for p in &self.profiles {
+            let name = p["name"].as_str().unwrap_or_default();
+            let view = self.with_profile(name).unwrap_or_else(|| self.clone());
+            let sets = profile_sets(p);
+            out.push(json!({
+                "name": name,
+                "source": p["source"],
+                "sets": sets,
+                "summary": if sets.is_empty() { "nothing".to_string() } else { sets.join(", ") },
+                "review": view.review,
+                "passes": view.passes,
+                "models": view.models_json(caps),
+            }));
         }
         out
     }
@@ -2269,6 +2663,19 @@ impl Resolved {
     }
 
     pub fn all(&self, caps: &Caps) -> Value {
+        self.all_with(caps, None)
+    }
+
+    pub fn all_with(&self, caps: &Caps, active: Option<&ActiveProfile>) -> Value {
+        let view = active.and_then(|a| self.with_profile(&a.name));
+        let mut out = view.as_ref().unwrap_or(self).base_json(caps);
+        out["profiles"] = json!(self.profile_views(caps));
+        out["routes"] = json!(self.routes);
+        out["profile"] = active.map_or(Value::Null, ActiveProfile::to_json);
+        out
+    }
+
+    pub fn base_json(&self, caps: &Caps) -> Value {
         let mut out = json!({
             "repo": self.repo,
             "config": self.config,
@@ -2283,6 +2690,93 @@ impl Resolved {
         }
         out
     }
+}
+
+fn known_profiles(names: &[String]) -> String {
+    if names.is_empty() { "no profiles are configured".into() } else { format!("profiles are {}", names.join(", ")) }
+}
+
+fn resolve_profile(p: &ProfileAcc, resolver: &Resolver) -> Value {
+    let mut v = json!({"name": p.name, "source": p.sources.join(", ")});
+    if !p.models.is_empty() {
+        let models: Map<String, Value> = p
+            .models
+            .iter()
+            .map(|(role, spec)| (role.clone(), spec.clone().map_or(Value::Null, Value::Object)))
+            .collect();
+        v["models"] = Value::Object(models);
+    }
+    match &p.review {
+        None => {}
+        Some(ReviewOverlay::Off) => v["review"] = Value::Null,
+        Some(ReviewOverlay::Set { skill, args }) => {
+            let mut o = Map::new();
+            if let Some(s) = skill {
+                o.insert("skill".into(), resolver.resolve(s));
+            }
+            if let Some(a) = args {
+                o.insert("args".into(), json!(a));
+            }
+            v["review"] = Value::Object(o);
+        }
+    }
+    if let Some(passes) = &p.passes {
+        v["passes"] = json!(passes.iter().map(|r| resolver.resolve(r)).collect::<Vec<_>>());
+    }
+    v
+}
+
+fn profile_sets(p: &Value) -> Vec<String> {
+    let mut sets: Vec<String> =
+        p["models"].as_object().into_iter().flatten().map(|(role, _)| format!("models.{role}")).collect();
+    match p.get("review") {
+        None => {}
+        Some(Value::Null) => sets.push("review off".into()),
+        Some(o) => {
+            for k in REVIEW_KEYS {
+                if o.get(*k).is_some() {
+                    sets.push(format!("review.{k}"));
+                }
+            }
+        }
+    }
+    if p.get("passes").is_some() {
+        sets.push("passes".into());
+    }
+    sets
+}
+
+pub fn select_profile(
+    r: &Resolved,
+    explicit: Option<&str>,
+    linked: Option<(&str, &'static str)>,
+    files: Option<&[String]>,
+    warnings: &mut Vec<String>,
+) -> std::result::Result<Option<ActiveProfile>, String> {
+    let found = |want: &str, source: &'static str| {
+        r.find_profile(want).map(|p| ActiveProfile {
+            name: p["name"].as_str().unwrap_or(want).to_string(),
+            source,
+            matched: Vec::new(),
+        })
+    };
+    if let Some(want) = explicit {
+        return match found(want, "argument") {
+            Some(a) => Ok(Some(a)),
+            None => Err(format!("no profile {want:?}; {}", known_profiles(&r.profile_names()))),
+        };
+    }
+    if let Some((want, source)) = linked {
+        if let Some(a) = found(want, source) {
+            return Ok(Some(a));
+        }
+        warnings.push(format!(
+            "the {source} profile {want:?} is no longer configured, so slots resolved without a profile; {}",
+            known_profiles(&r.profile_names())
+        ));
+        return Ok(None);
+    }
+    Ok(files.and_then(|f| r.route_for(f)))
 }
 
 #[derive(Clone, Debug)]
@@ -2455,7 +2949,10 @@ pub fn default_model_needs_search(caps: &Value) -> bool {
 fn model_entry(m: &ModelSlot, caps: &Caps) -> Value {
     let slot = format!("model.{}", m.role);
     let Some(spec) = &m.spec else {
-        let mut out = json!({"slot": slot, "source": "default", "spec": Value::Null, "note": Value::Null});
+        if m.role == REVIEWER_ROLE {
+            return json!({"slot": slot, "source": m.source, "spec": Value::Null, "note": REVIEWER_DEFAULT_NOTE});
+        }
+        let mut out = json!({"slot": slot, "source": m.source, "spec": Value::Null, "note": Value::Null});
         match caps.get() {
             None => out["note"] = Value::String(format!("{}, so Claude is unconfirmed", caps.why())),
             Some(c) => {
@@ -2530,7 +3027,9 @@ fn strings(v: &Value) -> Vec<String> {
 
 fn model_text(m: &Value) -> String {
     let s = &m["spec"];
-    let mut t = if s.is_null() {
+    let mut t = if s.is_null() && m["slot"] == "model.reviewer" {
+        "unset".to_string()
+    } else if s.is_null() {
         "provider default".to_string()
     } else if let Some(p) = s.get("pool") {
         format!("pool {}", p.as_str().unwrap_or_default())
@@ -2608,7 +3107,8 @@ pub fn slot_line(eff: &Value, slot: &str) -> Vec<String> {
         "review" => {
             let r = &eff["review"];
             let note = r["note"].as_str().map_or(String::new(), |n| format!(" ({n})"));
-            vec![format!("review: {}{note} [{}]", skill_text(&r["skill"]), src(r))]
+            let args = r["args"].as_str().map_or(String::new(), |a| format!(", args: {a}"));
+            vec![format!("review: {}{args}{note} [{}]", skill_text(&r["skill"]), src(r))]
         }
         "passes" => {
             let p = &eff["passes"];
@@ -2645,8 +3145,41 @@ pub fn report_lines(eff: &Value) -> Vec<String> {
         header.push_str(&format!("; repo config: {rc}"));
     }
     let mut lines = vec![header];
+    lines.extend(active_line(eff));
     for slot in SLOTS {
         lines.extend(slot_line(eff, slot));
+    }
+    for p in eff["profiles"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "profile {}: sets {} [{}]",
+            p["name"].as_str().unwrap_or_default(),
+            p["summary"].as_str().unwrap_or_default(),
+            p["source"].as_str().unwrap_or_default()
+        ));
+    }
+    for r in eff["routes"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "route: {} -> {} [{}]",
+            strings(&r["paths"]).join(", "),
+            r["profile"].as_str().unwrap_or_default(),
+            r["source"].as_str().unwrap_or_default()
+        ));
+    }
+    lines
+}
+
+fn active_line(eff: &Value) -> Option<String> {
+    let name = eff["profile"]["name"].as_str()?;
+    let source = eff["profile"]["source"].as_str().unwrap_or_default();
+    let matched = strings(&eff["profile"]["matchedPaths"]);
+    let on = if matched.is_empty() { String::new() } else { format!(": {}", matched.join(", ")) };
+    Some(format!("profile: {name} ({source}{on})"))
+}
+
+pub fn profile_lines(eff: &Value) -> Vec<String> {
+    let mut lines: Vec<String> = active_line(eff).into_iter().collect();
+    for slot in ["review", "passes", "models"] {
+        lines.extend(slot_line(eff, slot).into_iter().map(|l| format!("  {l}")));
     }
     lines
 }
@@ -2675,7 +3208,30 @@ pub fn configured_skills(eff: &Value) -> Vec<(String, Value)> {
     } else if truthy(&eff["delivery"]["skill"]) {
         out.push(("delivery".to_string(), eff["delivery"]["skill"].clone()));
     }
+    for p in eff["profiles"].as_array().into_iter().flatten() {
+        let name = p["name"].as_str().unwrap_or_default();
+        let sets = strings(&p["sets"]);
+        if sets.iter().any(|s| s == "review.skill") && p["review"]["skill"].is_object() {
+            out.push((format!("profiles.{name}.review"), p["review"]["skill"].clone()));
+        }
+        if sets.iter().any(|s| s == "passes") {
+            for (i, s) in p["passes"]["skills"].as_array().into_iter().flatten().enumerate() {
+                out.push((format!("profiles.{name}.passes[{i}]"), s.clone()));
+            }
+        }
+    }
     out
+}
+
+pub fn profile_set_models(p: &Value) -> Vec<(String, &Value)> {
+    let sets = strings(&p["sets"]);
+    p["models"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(role, _)| sets.contains(&format!("models.{role}")))
+        .map(|(role, m)| (role.clone(), m))
+        .collect()
 }
 
 pub fn skill_problems(eff: &Value) -> (Vec<String>, Vec<String>) {
@@ -2717,6 +3273,14 @@ pub fn doctor_eff(mut problems: Vec<String>, eff: &Value) -> (Vec<String>, Vec<S
             && m["spec"].get("pool").is_none()
         {
             warnings.push(format!("model {role}: {n}"));
+        }
+    }
+    for p in eff["profiles"].as_array().into_iter().flatten() {
+        let name = p["name"].as_str().unwrap_or_default();
+        for (role, m) in profile_set_models(p) {
+            if let Some(problem) = m["problem"].as_str() {
+                problems.push(format!("profile {name} model {role}: {problem}"));
+            }
         }
     }
     if eff["review"]["skill"].is_null() && eff["review"]["source"] == "default" {
@@ -2833,7 +3397,7 @@ impl Snapshot {
     ) -> Snapshot {
         let mut h = Sha256::new();
         h.update(env!("CARGO_PKG_VERSION").as_bytes());
-        h.update(b"|slots-schema:2\n");
+        h.update(b"|slots-schema:3\n");
         for s in listed {
             h.update(s.as_bytes());
             h.update(b",");

@@ -169,8 +169,17 @@ async fn healthz(State(app): State<Arc<App>>) -> Response {
     json_response(StatusCode::OK, app.health_async().await)
 }
 
-async fn get_capabilities(State(app): State<Arc<App>>) -> Response {
-    match app.wf.harness().capabilities(None).await {
+fn search_param(raw: Option<&str>) -> Option<String> {
+    let url = reqwest::Url::parse(&format!("http://localhost/?{}", raw?)).ok()?;
+    url.query_pairs().find(|(k, _)| k == "search").map(|(_, v)| v.into_owned()).filter(|v| !v.is_empty())
+}
+
+async fn get_capabilities(
+    State(app): State<Arc<App>>,
+    axum::extract::RawQuery(raw): axum::extract::RawQuery,
+) -> Response {
+    let search = search_param(raw.as_deref());
+    match app.wf.harness().capabilities(search.as_deref()).await {
         Ok(caps) => json_response(StatusCode::OK, crate::harness::to_json(&caps)),
         Err(e) => json_response(StatusCode::BAD_GATEWAY, json!({"error": app.redact(e.to_string())})),
     }

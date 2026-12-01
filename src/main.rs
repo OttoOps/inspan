@@ -122,6 +122,12 @@ enum Cmd {
         repo: Option<PathBuf>,
         #[arg(long)]
         json: bool,
+        /// Overlay this work profile on the review, passes and models slots
+        #[arg(long, value_name = "NAME")]
+        profile: Option<String>,
+        /// Changed repo-relative paths that pick a profile through the routes
+        #[arg(long, value_name = "PATH,...", value_delimiter = ',')]
+        files: Option<Vec<String>>,
         /// Resolve in this process without the service, and skip the model checks
         #[arg(long)]
         no_t3: bool,
@@ -959,7 +965,7 @@ async fn check_pool_members(cfg: &Config, pools: &[&str], check: &CheckArgs) -> 
     let caps = if check.no_t3 {
         Err("skipped with --no-t3".to_string())
     } else {
-        match tokio::time::timeout(config_edit::MEMBER_CHECK_BUDGET, service_caps(check.port.port)).await {
+        match tokio::time::timeout(config_edit::MEMBER_CHECK_BUDGET, service_caps(check.port.port, None)).await {
             Ok(Ok(caps)) if caps["providers"].is_array() => Ok(caps),
             Ok(Ok(_)) => Err("the service listed no providers".to_string()),
             Ok(Err(e)) => Err(format!("{e:#}")),
@@ -1081,12 +1087,16 @@ async fn exec_value(port: u16, code: String, thread: Option<&str>) -> Result<Val
     Ok(result.clone())
 }
 
-async fn service_caps(port: u16) -> Result<Value> {
+async fn service_caps(port: u16, search: Option<&str>) -> Result<Value> {
+    let mut url = reqwest::Url::parse(&format!("http://127.0.0.1:{port}/capabilities"))?;
+    if let Some(s) = search {
+        url.query_pairs_mut().append_pair("search", s);
+    }
     let r = reqwest::Client::builder()
         .no_proxy()
         .timeout(std::time::Duration::from_millis(EXEC_BUDGET_MS))
         .build()?
-        .get(format!("http://127.0.0.1:{port}/capabilities"))
+        .get(url)
         .send()
         .await
         .with_context(|| not_serving(port))?;
@@ -1101,8 +1111,21 @@ async fn service_caps(port: u16) -> Result<Value> {
     Ok(v)
 }
 
-async fn service_slots(port: u16, root: &Path, thread: Option<&str>) -> Result<Value> {
-    let code = format!("async () => wf.slots({{ repo: {} }})", serde_json::to_string(&root.to_string_lossy())?);
+#[derive(Default)]
+struct ProfilePick {
+    profile: Option<String>,
+    files: Option<Vec<String>>,
+}
+
+async fn service_slots(port: u16, root: &Path, thread: Option<&str>, pick: &ProfilePick) -> Result<Value> {
+    let mut input = json!({"repo": root.to_string_lossy()});
+    if let Some(p) = &pick.profile {
+        input["profile"] = json!(p);
+    }
+    if let Some(f) = &pick.files {
+        input["files"] = json!(f);
+    }
+    let code = format!("async () => wf.slots({input})");
     let v = exec_value(port, code, thread).await.map_err(|e| {
         if format!("{e}").contains("not a function") {
             anyhow::anyhow!(
@@ -1132,11 +1155,14 @@ fn local_slots(folders: &Folders, root: &Path) -> Resolved {
     if slots::in_skill_tool_harness() { r } else { r.without_skill_tool() }
 }
 
-fn local_view(r: &Resolved, caps: &Caps) -> Value {
-    let mut v = r.all(caps);
+fn local_view(r: &Resolved, caps: &Caps, pick: &ProfilePick) -> Result<Value> {
+    let mut warnings = Vec::new();
+    let active = slots::select_profile(r, pick.profile.as_deref(), None, pick.files.as_deref(), &mut warnings)
+        .map_err(|e| anyhow::anyhow!(e))?;
+    let mut v = r.all_with(caps, active.as_ref());
     v["problems"] = json!(r.problems());
-    v["warnings"] = json!([]);
-    v
+    v["warnings"] = json!(warnings);
+    Ok(v)
 }
 
 fn strings(v: &Value) -> Vec<String> {
@@ -1149,12 +1175,26 @@ async fn run_slots(
     no_t3: bool,
     port: u16,
     thread: Option<String>,
+    pick: ProfilePick,
 ) -> Result<ExitCode> {
     let root = repo_root(repo.as_deref())?;
-    let v = if no_t3 {
-        local_view(&local_slots(&Folders::from_env()?, &root), &Caps::Unchecked)
+    let (v, base) = if no_t3 {
+        let r = local_slots(&Folders::from_env()?, &root);
+        let v = local_view(&r, &Caps::Unchecked, &pick)?;
+        let base = if v["profile"].is_object() {
+            Some(local_view(&r, &Caps::Unchecked, &ProfilePick::default())?)
+        } else {
+            None
+        };
+        (v, base)
     } else {
-        service_slots(port, &root, thread.as_deref()).await?
+        let v = service_slots(port, &root, thread.as_deref(), &pick).await?;
+        let base = if v["profile"].is_object() && !json {
+            Some(service_slots(port, &root, thread.as_deref(), &ProfilePick::default()).await?)
+        } else {
+            None
+        };
+        (v, base)
     };
     if json {
         println!("{}", serde_json::to_string_pretty(&v)?);
@@ -1162,7 +1202,13 @@ async fn run_slots(
     }
     let mut lines: Vec<String> =
         strings(&v["problems"]).iter().map(|p| format!("config problem (ignored): {p}")).collect();
-    lines.extend(slots::report_lines(&v));
+    match &base {
+        Some(b) => {
+            lines.extend(slots::report_lines(b));
+            lines.extend(slots::profile_lines(&v));
+        }
+        None => lines.extend(slots::report_lines(&v)),
+    }
     lines.extend(strings(&v["warnings"]).iter().map(|w| format!("warn: {w}")));
     println!("{}", lines.join("\n"));
     Ok(ExitCode::SUCCESS)
@@ -1217,9 +1263,9 @@ async fn run_doctor(a: DoctorArgs) -> Result<ExitCode> {
     let mut caps = None;
     let mut health_val = None;
     let eff = if a.no_t3 {
-        local_view(&local_slots(&folders, &root), &Caps::Unchecked)
+        local_view(&local_slots(&folders, &root), &Caps::Unchecked, &ProfilePick::default())?
     } else {
-        match service_slots(a.port, &root, a.thread.as_deref()).await {
+        match service_slots(a.port, &root, a.thread.as_deref(), &ProfilePick::default()).await {
             Ok(v) => {
                 match health(a.port).await {
                     Ok(h) => {
@@ -1228,12 +1274,16 @@ async fn run_doctor(a: DoctorArgs) -> Result<ExitCode> {
                     }
                     Err(e) => f.extend(doctor::service(None, Some(&format!("{e:#}")))),
                 }
-                caps = service_caps(a.port).await.ok();
+                caps = service_caps(a.port, None).await.ok();
                 v
             }
             Err(e) => {
                 f.extend(doctor::service(None, Some(&format!("{e:#}"))));
-                local_view(&local_slots(&folders, &root), &Caps::Failed("the t3cm service is not reachable".into()))
+                local_view(
+                    &local_slots(&folders, &root),
+                    &Caps::Failed("the t3cm service is not reachable".into()),
+                    &ProfilePick::default(),
+                )?
             }
         }
     };
@@ -1242,7 +1292,17 @@ async fn run_doctor(a: DoctorArgs) -> Result<ExitCode> {
     f.warnings.splice(0..0, warnings.into_iter().chain(strings(&eff["warnings"])));
     let (cfg, found) = doctor::t3cm_config(&config::default_path());
     f.extend(found);
+    if let Some(c) = caps.as_mut() {
+        for model in doctor::models_named(&eff) {
+            if slots::model_offers(c, &model, None).is_empty()
+                && let Ok(extra) = service_caps(a.port, Some(&model)).await
+            {
+                slots::merge_caps(c, &extra);
+            }
+        }
+    }
     f.extend(doctor::pools(&eff, cfg.as_ref()));
+    f.extend(doctor::drivers(&eff, caps.as_ref(), cfg.as_ref()));
     f.extend(doctor::legacy_board(cfg.as_ref(), &folders.config));
     f.extend(doctor::remote_board(cfg.as_ref(), a.port, health_val.as_ref(), &TailscaleCli::from_env()));
     let home = t3_codemode::drift::Home::from_env()?;
@@ -1299,7 +1359,7 @@ async fn run_setup(cmd: SetupCmd) -> Result<ExitCode> {
                 (Caps::Unchecked, json!({"error": "T3 unreachable (skipped with --no-t3)"}))
             } else {
                 let fetched = if let (Some(p), true) = (probe.port, probe.running) {
-                    match service_caps(p).await {
+                    match service_caps(p, None).await {
                         Ok(c) => Ok(c),
                         Err(_) => direct_caps(&state).await,
                     }
@@ -1357,7 +1417,7 @@ async fn run_setup(cmd: SetupCmd) -> Result<ExitCode> {
                     .ok()
                     .flatten()
                     .unwrap_or(setup::DEFAULT_PORT);
-                match service_caps(port_num).await {
+                match service_caps(port_num, None).await {
                     Ok(c) => Caps::Got(c),
                     Err(_) => match direct_caps(&state).await {
                         Ok(c) => Caps::Got(c),
@@ -1502,7 +1562,9 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Cmd::Setup { cmd } => return run_setup(cmd).await,
         Cmd::Config { cmd } => return run_config(cmd).await,
         Cmd::Board { cmd } => return run_board(cmd),
-        Cmd::Slots { repo, json, no_t3, port, thread } => return run_slots(repo, json, no_t3, port.port, thread).await,
+        Cmd::Slots { repo, json, profile, files, no_t3, port, thread } => {
+            return run_slots(repo, json, no_t3, port.port, thread, ProfilePick { profile, files }).await;
+        }
         Cmd::Doctor { repo, json, no_t3, resolve, repair, port, state, thread } => {
             return run_doctor(DoctorArgs { repo, json, no_t3, resolve, repair, port: port.port, state, thread }).await;
         }

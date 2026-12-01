@@ -202,6 +202,37 @@ async fn the_capabilities_route_lists_the_harness_providers() {
 }
 
 #[tokio::test]
+async fn the_capabilities_route_passes_a_search_to_the_catalog() {
+    let s = start(H::new()).await;
+    s._h.fake.set_providers(vec![t3_codemode::fake::provider(
+        "claudeAgent",
+        "claudeAgent",
+        &["claude-opus-5-5", "claude-catalog-only"],
+    )]);
+    s._h.fake.set_short_list(1);
+    let ids = |caps: &Value| -> Vec<String> {
+        caps["providers"][0]["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m["id"].as_str().map(String::from))
+            .collect()
+    };
+    let short: Value = s.http.get(format!("{}/capabilities", s.base)).send().await.unwrap().json().await.unwrap();
+    assert!(!ids(&short).contains(&"claude-catalog-only".to_string()), "{short}");
+    let found: Value = s
+        .http
+        .get(format!("{}/capabilities?search=claude-catalog-only", s.base))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(ids(&found).contains(&"claude-catalog-only".to_string()), "{found}");
+}
+
+#[tokio::test]
 async fn mcp_and_healthz_refuse_remote_hosts_origins_and_proxy_headers() {
     let cfg = t3_codemode::config::Config::from_value(json!({
         "board": {

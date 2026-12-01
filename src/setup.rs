@@ -19,7 +19,7 @@ pub const RECORD_KEYS: &[&str] = &["writtenBy", "steps"];
 
 const EFFORT_OPTIONS: &[&str] = &["effort", "reasoningEffort", "thinking_level", "thought_level"];
 const SUGGESTED: &[(&str, &[&str])] = &[
-    ("review", &["sol-loop"]),
+    ("review", &["sol-loop", "review-loop"]),
     ("passes", &["unslop", "pr"]),
     ("credentials", &["aws-sso-login"]),
     ("delivery", &["deploy"]),
@@ -448,10 +448,28 @@ pub fn detect_json(i: &DetectInputs) -> Result<Value> {
     }))
 }
 
+fn review_ref(v: Option<&Value>) -> Option<&str> {
+    match v? {
+        Value::String(s) => Some(s),
+        Value::Object(o) => o.get("skill").and_then(Value::as_str),
+        _ => None,
+    }
+}
+
 pub(crate) fn skill_refs(cfg: &Map<String, Value>) -> Vec<(String, String)> {
     let mut refs = Vec::new();
-    if let Some(r) = cfg.get("review").and_then(Value::as_str) {
+    if let Some(r) = review_ref(cfg.get("review")) {
         refs.push(("review".into(), r.to_string()));
+    }
+    for (name, p) in cfg.get("profiles").and_then(Value::as_object).into_iter().flatten() {
+        if let Some(r) = review_ref(p.get("review")) {
+            refs.push((format!("profiles.{name}.review"), r.to_string()));
+        }
+        for (i, r) in p.get("passes").and_then(Value::as_array).into_iter().flatten().enumerate() {
+            if let Some(s) = r.as_str() {
+                refs.push((format!("profiles.{name}.passes[{i}]"), s.to_string()));
+            }
+        }
     }
     for (i, r) in cfg.get("passes").and_then(Value::as_array).into_iter().flatten().enumerate() {
         if let Some(s) = r.as_str() {
@@ -498,25 +516,57 @@ fn merge_config(old: &Map<String, Value>, new: &Map<String, Value>, unset: &[Str
                 }
             }
             cfg.insert("models".into(), Value::Object(base));
+        } else if key == "profiles"
+            && let Some(new_profiles) = value.as_object()
+        {
+            let mut seen = HashSet::new();
+            for name in new_profiles.keys() {
+                if !seen.insert(name.to_ascii_lowercase()) {
+                    bail!("profiles: {name:?} is given twice (profile names ignore case)");
+                }
+            }
+            let mut base = cfg.get("profiles").and_then(Value::as_object).cloned().unwrap_or_default();
+            for (name, overlay) in new_profiles {
+                base.retain(|k, _| !k.eq_ignore_ascii_case(name));
+                if !overlay.is_null() {
+                    base.insert(name.clone(), overlay.clone());
+                }
+            }
+            cfg.insert("profiles".into(), Value::Object(base));
         } else {
             cfg.insert(key.clone(), value.clone());
         }
     }
     for key in unset {
-        let (slot, role) = match key.split_once('.') {
+        let (slot, sub) = match key.split_once('.') {
             Some((s, r)) => (s, Some(r)),
             None => (key.as_str(), None),
         };
-        let bad_role = role.is_some_and(|r| slot != "models" || !MODEL_ROLES.contains(&r));
-        if !SLOTS.contains(&slot) || bad_role {
-            bail!("--unset {key}: name a slot ({}) or models.ticket or models.worker", SLOTS.join(", "));
+        let known = match sub {
+            None => SLOTS.contains(&slot) || slot == "profiles" || slot == "routes",
+            Some(r) => (slot == "models" && MODEL_ROLES.contains(&r)) || (slot == "profiles" && !r.is_empty()),
+        };
+        if !known {
+            bail!(
+                "--unset {key}: name a slot ({}), models.<{}>, profiles, profiles.<name> or routes",
+                SLOTS.join(", "),
+                MODEL_ROLES.join("|")
+            );
         }
-        if let Some(r) = role {
-            if let Some(models) = cfg.get_mut("models").and_then(Value::as_object_mut) {
-                models.remove(r);
+        match sub {
+            Some(name) if slot == "profiles" => {
+                if let Some(profiles) = cfg.get_mut("profiles").and_then(Value::as_object_mut) {
+                    profiles.retain(|k, _| !k.eq_ignore_ascii_case(name));
+                }
             }
-        } else {
-            cfg.remove(slot);
+            Some(r) => {
+                if let Some(models) = cfg.get_mut("models").and_then(Value::as_object_mut) {
+                    models.remove(r);
+                }
+            }
+            None => {
+                cfg.remove(slot);
+            }
         }
     }
     cfg.remove("version");
@@ -649,6 +699,11 @@ pub fn write_config(
         if let Some(v) = cfg.get(k) {
             subset.insert(k.clone(), v.clone());
         }
+    }
+    if let (Some(edited), Some(Value::Object(profiles))) =
+        (new.get("profiles").and_then(Value::as_object), subset.get_mut("profiles"))
+    {
+        profiles.retain(|name, _| edited.keys().any(|e| e.eq_ignore_ascii_case(name)));
     }
     let changed: HashSet<(String, String)> = skill_refs(&subset).into_iter().collect();
     let mut warnings = Vec::new();

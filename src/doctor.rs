@@ -1,6 +1,7 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use std::collections::HashSet;
 
@@ -147,11 +148,103 @@ pub fn t3cm_config(path: &Path) -> (Option<Config>, Findings) {
 pub fn pools(eff: &Value, cfg: Option<&Config>) -> Findings {
     let mut f = Findings::default();
     let Some(cfg) = cfg else { return f };
-    for (role, m) in eff["models"].as_object().into_iter().flatten() {
+    let mut check = |at: String, m: &Value| {
         if let Some(pool) = m["spec"]["pool"].as_str()
             && !cfg.pools.contains_key(pool)
         {
-            f.problems.push(format!("model {role}: pool {pool} is not in t3cm's config"));
+            f.problems.push(format!("{at}: pool {pool} is not in t3cm's config"));
+        }
+    };
+    for (role, m) in eff["models"].as_object().into_iter().flatten() {
+        check(format!("model {role}"), m);
+    }
+    for p in eff["profiles"].as_array().into_iter().flatten() {
+        let name = p["name"].as_str().unwrap_or_default();
+        for (role, m) in slots::profile_set_models(p) {
+            check(format!("profile {name} model {role}"), m);
+        }
+    }
+    f
+}
+
+fn driver_of(caps: Option<&Value>, instance: &str) -> Option<String> {
+    caps?["providers"]
+        .as_array()?
+        .iter()
+        .find(|p| p["providerInstanceId"].as_str() == Some(instance))
+        .and_then(|p| p["driverKind"].as_str())
+        .map(String::from)
+}
+
+fn spec_drivers(role: &str, m: &Value, caps: Option<&Value>, cfg: Option<&Config>) -> Option<BTreeSet<String>> {
+    let spec = &m["spec"];
+    if spec.is_null() {
+        if role == slots::REVIEWER_ROLE {
+            return None;
+        }
+        let d = driver_of(caps, slots::DEFAULT_PROVIDER).unwrap_or_else(|| slots::DEFAULT_PROVIDER.to_string());
+        return Some(BTreeSet::from([d]));
+    }
+    if let Some(pool) = spec["pool"].as_str() {
+        let pool = cfg?.pools.get(pool)?;
+        if !pool.mixed
+            && let Some(d) = &pool.driver
+        {
+            return Some(BTreeSet::from([d.clone()]));
+        }
+        let set: Option<BTreeSet<String>> = pool.members.iter().map(|m| driver_of(caps, &m.instance_id)).collect();
+        return set.filter(|s| !s.is_empty());
+    }
+    if let Some(p) = spec["provider"].as_str() {
+        if let Some(d) = driver_of(caps, p) {
+            return Some(BTreeSet::from([d]));
+        }
+        let is_driver = caps?["providers"].as_array()?.iter().any(|x| x["driverKind"].as_str() == Some(p));
+        return is_driver.then(|| BTreeSet::from([p.to_string()]));
+    }
+    let offers = slots::model_offers(caps?, spec["model"].as_str()?, None);
+    let set: Option<BTreeSet<String>> = offers.iter().map(|(id, _)| driver_of(caps, id)).collect();
+    set.filter(|s| !s.is_empty())
+}
+
+pub fn models_named(eff: &Value) -> Vec<String> {
+    let mut entries: Vec<&Value> = eff["models"].as_object().into_iter().flatten().map(|(_, m)| m).collect();
+    for p in eff["profiles"].as_array().into_iter().flatten() {
+        entries.extend(p["models"].as_object().into_iter().flatten().map(|(_, m)| m));
+    }
+    let mut out: Vec<String> = Vec::new();
+    for m in entries {
+        if let Some(model) = m["spec"]["model"].as_str().filter(|m| !out.iter().any(|o| o == m)) {
+            out.push(model.to_string());
+        }
+    }
+    out
+}
+
+fn shared_driver(models: &Value, caps: Option<&Value>, cfg: Option<&Config>) -> Option<String> {
+    let worker = spec_drivers("worker", &models["worker"], caps, cfg)?;
+    let reviewer = spec_drivers(slots::REVIEWER_ROLE, &models[slots::REVIEWER_ROLE], caps, cfg)?;
+    (worker.len() == 1 && worker == reviewer).then(|| worker.into_iter().next()).flatten()
+}
+
+pub fn drivers(eff: &Value, caps: Option<&Value>, cfg: Option<&Config>) -> Findings {
+    let mut f = Findings::default();
+    let warn = |at: &str, d: &str| {
+        format!(
+            "{at}: models.worker and models.reviewer both run on the {d} driver, so the review is not independent; \
+             give models.reviewer a model on another provider"
+        )
+    };
+    if let Some(d) = shared_driver(&eff["models"], caps, cfg) {
+        f.warnings.push(warn("models", &d));
+    }
+    for p in eff["profiles"].as_array().into_iter().flatten() {
+        let sets = slots::profile_set_models(p);
+        if !sets.iter().any(|(role, _)| role == "worker" || role == slots::REVIEWER_ROLE) {
+            continue;
+        }
+        if let Some(d) = shared_driver(&p["models"], caps, cfg) {
+            f.warnings.push(warn(&format!("profile {}", p["name"].as_str().unwrap_or_default()), &d));
         }
     }
     f
@@ -511,8 +604,7 @@ pub fn instances(records: &[InstanceFolder], here: &Folders, root: &Path, caps: 
         }
         let en = Enabled::load(&folders.claude, root);
         let res = Resolved::build(&Inputs { folders: &folders, root, listed: &[], enabled: &en });
-        let eff = json!({"review": res.review, "passes": res.passes, "credentials": res.credentials, "delivery": res.delivery});
-        let (problems, warnings) = slots::skill_problems(&eff);
+        let (problems, warnings) = slots::skill_problems(&res.all(&slots::Caps::Unchecked));
         f.problems.extend(problems.into_iter().map(|p| format!("instance {}: {p}", r.instance)));
         f.warnings.extend(warnings.into_iter().map(|w| format!("instance {}: {w}", r.instance)));
     }
