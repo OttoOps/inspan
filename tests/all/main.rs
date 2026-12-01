@@ -17,6 +17,7 @@ mod gitlab_merge;
 mod gitlab_pr;
 mod harness;
 mod issues;
+mod launch_request;
 mod lifecycle;
 mod live_github;
 mod live_gitlab;

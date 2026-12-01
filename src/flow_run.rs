@@ -243,6 +243,19 @@ struct EpicOffer {
     body: String,
 }
 
+pub(crate) fn epic_run_offer(label: &str, url: &str, p: &RunPreview) -> Result<Value> {
+    let RunTarget::Epic { epic } = &p.target else { bail!("a run card needs an epic") };
+    let total = p.start.len() + p.wait.len();
+    let body = format!(
+        "**ACTION NEEDED:** start a flow run over the {total} open sub-issues of {label} ({} start now, {} wait, \
+         {} skipped), or split it into serial PRs, here: {url}",
+        p.start.len(),
+        p.wait.len(),
+        p.skipped.len()
+    );
+    Ok(serde_json::to_value(EpicOffer { epic: epic.clone(), body })?)
+}
+
 pub(crate) enum EpicLaunch {
     Offer(Box<RunPreview>),
     Running(String),
@@ -793,23 +806,8 @@ impl Wf {
         Ok(tickets)
     }
 
-    pub(crate) async fn offer_epic_run(
-        &self,
-        label: &str,
-        thread: &str,
-        url: &str,
-        p: &RunPreview,
-    ) -> Result<Option<String>> {
-        let RunTarget::Epic { epic } = &p.target else { bail!("a run card needs an epic") };
-        let total = p.start.len() + p.wait.len();
-        let body = format!(
-            "**ACTION NEEDED:** start a flow run over the {total} open sub-issues of {label} ({} start now, {} wait, \
-             {} skipped), or split it into serial PRs, here: {url}",
-            p.start.len(),
-            p.wait.len(),
-            p.skipped.len()
-        );
-        let offer = EpicOffer { epic: epic.clone(), body };
+    pub(crate) async fn offer_epic_run(&self, thread: &str, offer: &Value) -> Result<Option<String>> {
+        let offer: EpicOffer = serde_json::from_value(offer.clone())?;
         let _g = self.lock.lock().await;
         self.store.meta_set(&format!("{EPIC_OFFER}{thread}"), &serde_json::to_string(&offer)?)?;
         match self.store.link_get(thread)?.filter(|l| !l.closed && l.parent == BOARD) {

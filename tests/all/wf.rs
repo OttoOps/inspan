@@ -820,6 +820,7 @@ fn a_pending_mark_never_recreates_a_launch_that_joined_meanwhile() {
         brief: None,
         nudged: None,
         unlinked: false,
+        launch: Default::default(),
     };
     watcher.pending_put(&row).unwrap();
     assert!(watcher.pending_mark_nudged(TICKET, "w1", T0).unwrap());
@@ -858,6 +859,7 @@ async fn init_leaves_another_launchs_pending_row_alone() {
                 brief: None,
                 nudged: None,
                 unlinked: false,
+                launch: Default::default(),
             })
             .unwrap();
         if let Some(t) = thread {

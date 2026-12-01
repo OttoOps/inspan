@@ -12,7 +12,7 @@ use crate::clock::{iso, local_clock, local_datetime, parse_ts, plus_minutes};
 use crate::config::{Config, Instances};
 use crate::field::{self, invalid, within};
 use crate::harness::{ListThreads, ReadThread, Thread, View, to_json};
-use crate::store::{Limit, LimitStop, PickRecord, Store};
+use crate::store::{Limit, LimitStop, PickHold, PickRecord, Store};
 use crate::usage::{Usage, UsageSource};
 use crate::wf::{ACTIVE, Wf};
 
@@ -551,6 +551,15 @@ pub struct Picked {
 impl Picked {
     pub fn summary(&self) -> String {
         format!("on {} ({})", self.instance_id, self.reason)
+    }
+
+    pub(crate) fn hold(&self) -> PickHold {
+        PickHold {
+            seq: self.seq,
+            pool: self.pool.clone(),
+            instance_id: self.instance_id.clone(),
+            debit: self.debit.clone(),
+        }
     }
 }
 

@@ -14,14 +14,16 @@ use crate::config_edit::{Document, Edit};
 use crate::contexts::ProjectFilter;
 use crate::field;
 use crate::flow::FlowPick;
-use crate::flow_run::{EPIC_GATE, EpicLaunch, RunArgs, RunCard, START_RUN};
+use crate::flow_run::{EPIC_GATE, EpicLaunch, RunArgs, RunCard, START_RUN, epic_run_offer};
 use crate::harness::{HarnessError, Project, ReadThread, Thread, View, to_json};
 use crate::issues::issue_key;
 use crate::moves::Offer;
 use crate::pools::{HeldPick, Picked};
 use crate::reconcile::{CardPr, card_pr};
 use crate::slots::{self, Caps, REPO_CONFIG_FILE};
-use crate::store::{Identity, Link, Pending};
+use crate::store::{
+    AfterLaunch, AskLaunch, Identity, LaunchAfter, LaunchStage, Link, Pending, PendingLaunch, PickHold,
+};
 use crate::t3::{BoxFut, truncate_chars};
 use crate::wf::{ACTIVE, ENDED_BADLY, HANDLED, WATCHER, Wf, capped, count, header};
 
@@ -738,10 +740,14 @@ pub(crate) struct ResolvedLaunch {
 }
 
 impl ResolvedLaunch {
-    pub(crate) fn launched(&self) {
+    pub(crate) fn keep_pick(&self) {
         if let Some(p) = &self.picked {
             p.keep();
         }
+    }
+
+    fn pick_hold(&self) -> Option<PickHold> {
+        self.picked.as_deref().map(Picked::hold)
     }
 }
 
@@ -752,6 +758,73 @@ fn effort_from_selection(selection: &Value) -> Option<String> {
             .and_then(|o| o["value"].as_str())
             .map(String::from)
     })
+}
+
+enum Dispatch {
+    Launched(Value),
+    Refused(String),
+    Unconfirmed(String),
+}
+
+impl Dispatch {
+    fn of(r: std::result::Result<Value, crate::t3::T3Error>) -> Dispatch {
+        match r {
+            Ok(r) if r["threadId"].is_string() => Dispatch::Launched(r),
+            Ok(r) => Dispatch::Refused(format!(
+                "t3_thread_launch returned no threadId: {}",
+                truncate_chars(&r.to_string(), 200)
+            )),
+            Err(crate::t3::T3Error::Unavailable(m)) => Dispatch::Unconfirmed(m),
+            Err(e) => Dispatch::Refused(e.to_string()),
+        }
+    }
+}
+
+fn unconfirmed_text(what: &str, why: &str) -> String {
+    format!(
+        "T3 did not confirm launching {what} ({why}); t3cm keeps it and resends the same launch request until T3 answers, so it launches at most once"
+    )
+}
+
+fn board_launch_key(label: &str) -> String {
+    format!("board:{label}")
+}
+
+fn ask_launch_key(request_id: &str) -> String {
+    format!("ask:{request_id}")
+}
+
+fn after_launch_key(thread: &str) -> String {
+    format!("after:{thread}")
+}
+
+pub(crate) struct LaunchSteps<'a> {
+    thread: String,
+    status: Option<String>,
+    _busy: Launching<'a>,
+}
+
+pub(crate) struct Launching<'a> {
+    wf: &'a Wf,
+    key: String,
+}
+
+impl<'a> Launching<'a> {
+    fn claim(wf: &'a Wf, key: String) -> Option<Launching<'a>> {
+        let fresh = wf.launching_set().insert(key.clone());
+        fresh.then(|| Launching { wf, key })
+    }
+
+    fn adopt(wf: &'a Wf, key: String) -> Launching<'a> {
+        wf.launching_set().insert(key.clone());
+        Launching { wf, key }
+    }
+}
+
+impl Drop for Launching<'_> {
+    fn drop(&mut self) {
+        self.wf.launching_set().remove(&self.key);
+    }
 }
 
 pub(crate) fn random_id() -> String {
@@ -2753,7 +2826,11 @@ impl Wf {
         Ok(Some(LaunchClaim { wf: self, id, repo: format!("{owner}/{repo}"), number }))
     }
 
-    async fn launch_previewed(&self, a: LaunchArgs, claim: Option<LaunchClaim<'_>>) -> Result<(Value, Option<String>)> {
+    async fn launch_previewed(
+        &self,
+        a: LaunchArgs,
+        claim: Option<LaunchClaim<'_>>,
+    ) -> Result<(Value, Option<LaunchSteps<'_>>)> {
         let epic = match &claim {
             Some(c) => Box::pin(c.preview()).await,
             None => None,
@@ -2762,7 +2839,13 @@ impl Wf {
         Box::pin(self.launch_unlocked(a, Prelaunch::new(claim, epic))).await
     }
 
-    pub(crate) async fn move_launched_status(&self, out: &mut Value, issue: Option<String>) {
+    pub(crate) async fn move_launched_status(&self, out: &mut Value, steps: Option<LaunchSteps<'_>>) {
+        let Some(steps) = steps else { return };
+        self.move_issue_in_progress(out, steps.status).await;
+        self.launch_steps_done(out["label"].as_str().unwrap_or_default(), &steps.thread);
+    }
+
+    async fn move_issue_in_progress(&self, out: &mut Value, issue: Option<String>) {
         if let Some(issue) = issue
             && let Some(v) = self.move_issue_status(&issue, crate::issues::STATUS_IN_PROGRESS, None).await
         {
@@ -2770,7 +2853,11 @@ impl Wf {
         }
     }
 
-    pub(crate) async fn launch_unlocked(&self, a: LaunchArgs, pre: Prelaunch<'_>) -> Result<(Value, Option<String>)> {
+    pub(crate) async fn launch_unlocked(
+        &self,
+        a: LaunchArgs,
+        pre: Prelaunch<'_>,
+    ) -> Result<(Value, Option<LaunchSteps<'_>>)> {
         let started = std::time::Instant::now();
         tracing::info!(issue = %a.issue, "launch of {} starting", a.issue);
         let own = pre.claim.as_ref().map(|c| c.id);
@@ -2866,32 +2953,46 @@ impl Wf {
             Some(e) => epic_ticket_brief(issue.reference(), &label, &identity, e),
             None => ticket_brief(issue.reference(), &label, &identity),
         };
-        let mut out = match self.launch_reserved(&label, &title, &project_id, message, &resolved, started).await? {
-            Ok(out) => out,
-            Err(failed) => return Ok((failed, None)),
-        };
-        match epic {
+        let epic_offer = match &epic {
             Some(EpicLaunch::Offer(preview)) => {
-                let thread = out["thread"].as_str().unwrap_or_default().to_string();
                 let url = issue.url().unwrap_or_else(|| issue.reference());
-                match self.offer_epic_run(&label, &thread, url, &preview).await {
-                    Ok(card) => out["epicRun"] = json!({"card": card, "preview": preview}),
-                    Err(e) => tracing::warn!("{label} launched, but offering its run preview failed: {e:#}"),
-                }
+                epic_run_offer(&label, url, preview)
+                    .inspect_err(|e| tracing::warn!("{label}: building its run preview offer failed: {e:#}"))
+                    .ok()
             }
-            Some(EpicLaunch::Running(run)) => out["epicRun"] = json!({"run": run}),
-            None => {}
-        }
-        if issue.tracker == Tracker::Github
-            && let Err(e) = self.store.new_issue_remove(&issue_key(&issue))
-        {
-            tracing::warn!("{label} launched, but taking it off the new issues failed: {e:#}");
-        }
+            _ => None,
+        };
         let moved = match issue.github_parts() {
             Some((owner, repo, n)) if issue.tracker == Tracker::Github => Some(format!("{owner}/{repo}#{n}")),
             _ => None,
         };
-        Ok((out, moved))
+        let after = AfterLaunch {
+            epic_offer: epic_offer.clone(),
+            new_issue: (issue.tracker == Tracker::Github).then(|| issue_key(&issue)),
+            status: moved.clone(),
+            ..Default::default()
+        };
+        let (mut out, mut steps) =
+            match self.launch_reserved(&label, &title, &project_id, message, &resolved, started, &after).await? {
+                Ok(done) => done,
+                Err(failed) => return Ok((failed, None)),
+            };
+        steps.status = moved;
+        let thread = out["thread"].as_str().unwrap_or_default().to_string();
+        match (epic, epic_offer) {
+            (Some(EpicLaunch::Offer(preview)), Some(offer)) => match self.offer_epic_run(&thread, &offer).await {
+                Ok(card) => out["epicRun"] = json!({"card": card, "preview": preview}),
+                Err(e) => tracing::warn!("{label} launched, but offering its run preview failed: {e:#}"),
+            },
+            (Some(EpicLaunch::Running(run)), _) => out["epicRun"] = json!({"run": run}),
+            _ => {}
+        }
+        if let Some(key) = &after.new_issue
+            && let Err(e) = self.store.new_issue_remove(key)
+        {
+            tracing::warn!("{label} launched, but taking it off the new issues failed: {e:#}");
+        }
+        Ok((out, Some(steps)))
     }
 
     pub async fn dispatch_request(&self, caller: Option<&str>, a: DispatchArgs) -> Result<Value> {
@@ -2933,16 +3034,21 @@ impl Wf {
             Err(full) => return self.at_ticket_cap(&base, &full),
         };
         let message = dispatch_brief(request, &label);
-        let out = match self.launch_reserved(&label, &label, &project_id, message, &resolved, started).await? {
-            Ok(out) => out,
-            Err(failed) => return Ok(failed),
+        let caller = caller.filter(|c| !c.is_empty());
+        let after = AfterLaunch {
+            ask: caller.map(String::from),
+            project_name: caller.map(|_| name.clone()),
+            ..Default::default()
         };
-        if let Some(me) = caller.filter(|c| !c.is_empty()) {
-            let dispatched = json!({"thread": out["thread"], "link": out["link"], "projectId": project_id, "project": name, "label": label});
-            if let Err(e) = self.note_dispatched(me, dispatched).await {
-                tracing::warn!("{label} dispatched, but recording it on the ask failed: {e:#}");
-            }
+        let (out, steps) =
+            match self.launch_reserved(&label, &label, &project_id, message, &resolved, started, &after).await? {
+                Ok(done) => done,
+                Err(failed) => return Ok(failed),
+            };
+        if let Some(me) = caller {
+            self.note_dispatch_on_ask(me, &label, &project_id, &name, &out["thread"], &out["link"]).await;
         }
+        self.launch_steps_done(&label, &steps.thread);
         Ok(out)
     }
 
@@ -2964,6 +3070,22 @@ impl Wf {
             out.push(json!({"id": id, "title": p["title"], "repo": repo}));
         }
         Some(out)
+    }
+
+    async fn note_dispatch_on_ask(
+        &self,
+        ask: &str,
+        label: &str,
+        project_id: &str,
+        name: &str,
+        thread: &Value,
+        link: &Value,
+    ) {
+        let dispatched =
+            json!({"thread": thread, "link": link, "projectId": project_id, "project": name, "label": label});
+        if let Err(e) = self.note_dispatched(ask, dispatched).await {
+            tracing::warn!("{label} dispatched, but recording it on the ask failed: {e:#}");
+        }
     }
 
     async fn note_dispatched(&self, ask_thread: &str, dispatched: Value) -> Result<()> {
@@ -3081,7 +3203,13 @@ impl Wf {
             brief: None,
             nudged: None,
             unlinked: false,
+            launch: PendingLaunch {
+                stage: Some(LaunchStage::Preparing),
+                client_request_id: Some(format!("t3cm-board-{}", random_id())),
+                ..Default::default()
+            },
         })?;
+        self.launching_set().insert(board_launch_key(&label));
         if let Some(id) = own {
             self.unclaim(id);
         }
@@ -3090,6 +3218,7 @@ impl Wf {
         Ok(Ok(label))
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn launch_reserved(
         &self,
         label: &str,
@@ -3098,45 +3227,65 @@ impl Wf {
         message: String,
         resolved: &ResolvedLaunch,
         started: std::time::Instant,
-    ) -> Result<std::result::Result<Value, Value>> {
+        after: &AfterLaunch,
+    ) -> Result<std::result::Result<(Value, LaunchSteps<'_>), Value>> {
+        let _busy = Launching::adopt(self, board_launch_key(label));
         let mut input = json!({
             "projectId": project_id,
             "title": title,
             "modelSelection": resolved.selection,
             "message": message,
-            "clientRequestId": format!("t3cm-board-{}", random_id()),
         });
         if let Some(m) = &self.config().board.runtime_mode {
             input["runtimeMode"] = json!(m);
         }
+        let request_id = self.mark_dispatching(label, &mut input, resolved.pick_hold(), after).await?;
         tracing::info!(
             label,
+            request = %request_id,
             prelaunch_ms = started.elapsed().as_millis() as u64,
             "launch of {label}: pre-launch work done, calling t3_thread_launch"
         );
         let dispatched = std::time::Instant::now();
-        let launched = self.t3.call("t3_thread_launch", input).await;
-        let r = match launched {
-            Ok(r) if r["threadId"].is_string() => {
-                resolved.launched();
+        let r = match Dispatch::of(self.t3.call("t3_thread_launch", input).await) {
+            Dispatch::Launched(r) => {
+                resolved.keep_pick();
                 r
             }
-            other => {
-                let why = match other {
-                    Err(e) => e.to_string(),
-                    Ok(r) => format!("t3_thread_launch returned no threadId: {}", truncate_chars(&r.to_string(), 200)),
-                };
+            Dispatch::Unconfirmed(why) => {
+                resolved.keep_pick();
+                tracing::warn!(
+                    label,
+                    request = %request_id,
+                    t3_ms = dispatched.elapsed().as_millis() as u64,
+                    "launch of {label}: T3 did not confirm the launch, keeping its reservation to resend request {request_id}: {why}"
+                );
+                self.changed();
+                return Ok(Err(json!({
+                    "ok": false,
+                    "pending": true,
+                    "label": label,
+                    "clientRequestId": request_id,
+                    "error": unconfirmed_text(label, &why),
+                })));
+            }
+            Dispatch::Refused(why) => {
                 tracing::warn!(
                     label,
                     t3_ms = dispatched.elapsed().as_millis() as u64,
                     "launch of {label}: t3_thread_launch failed, rolling back its pending reservation: {why}"
                 );
-                let removed = {
+                let retired = {
                     let _g = self.lock.lock().await;
-                    self.store.pending_remove(BOARD, label)
+                    self.store.pending_refund(BOARD, label, Some(&request_id))
                 };
-                if let Err(e) = removed {
-                    tracing::warn!(label, "launch of {label}: removing its pending reservation failed: {e:#}");
+                match retired {
+                    Ok(true) => resolved.keep_pick(),
+                    Ok(false) => {}
+                    Err(e) => {
+                        resolved.keep_pick();
+                        tracing::warn!(label, "launch of {label}: rolling back its pending reservation failed: {e:#}");
+                    }
                 }
                 return Ok(Err(self.launch_failed(label, &format!("Launching {label} failed: {why}"))?));
             }
@@ -3149,29 +3298,6 @@ impl Wf {
             "launch of {label}: T3 launched thread {thread}"
         );
         let link = r["link"].as_str().map(String::from);
-        {
-            let _g = self.lock.lock().await;
-            let early = self.store.link_get(&thread)?.filter(|l| l.parent == BOARD);
-            if let Some(mut ln) = early {
-                let reserved = self.store.pending_all()?.into_iter().find(|p| p.parent == BOARD && p.label == label);
-                self.store.pending_remove(BOARD, label)?;
-                ln.label = label.to_string();
-                if ln.project.is_none() {
-                    ln.project = Some(project_id.to_string());
-                }
-                if let Some(p) = reserved {
-                    ln.identity = ln.identity.clone().or(p.identity);
-                }
-                self.store.link_save(&ln)?;
-            } else if let Some(mut p) =
-                self.store.pending_all()?.into_iter().find(|p| p.parent == BOARD && p.label == label)
-            {
-                p.thread = Some(thread.clone());
-                p.link = link.clone();
-                self.store.pending_put(&p)?;
-            }
-        }
-        self.note_live(&thread, &json!({"status": r["status"], "link": link, "title": title, "projectId": project_id}));
         let mut out = json!({
             "ok": true,
             "label": label,
@@ -3188,8 +3314,250 @@ impl Wf {
             out["pool"] = json!(p.pool);
             self.note_pool_launch(&mut out, p, label, &thread);
         }
+        let steps = Launching::adopt(self, after_launch_key(&thread));
+        self.bind_launched(label, &request_id, project_id, &thread, link.as_deref()).await?;
+        self.note_live(&thread, &json!({"status": r["status"], "link": link, "title": title, "projectId": project_id}));
         self.changed();
-        Ok(Ok(out))
+        Ok(Ok((out, LaunchSteps { thread, status: None, _busy: steps })))
+    }
+
+    async fn mark_dispatching(
+        &self,
+        label: &str,
+        input: &mut Value,
+        pick: Option<PickHold>,
+        after: &AfterLaunch,
+    ) -> Result<String> {
+        let _g = self.lock.lock().await;
+        let mut p = self
+            .store
+            .pending_all()?
+            .into_iter()
+            .find(|p| p.parent == BOARD && p.label == label)
+            .ok_or_else(|| anyhow!("launch of {label}: its reservation is gone, so nothing was launched"))?;
+        let request_id = p.launch.client_request_id.clone().unwrap_or_else(|| format!("t3cm-board-{}", random_id()));
+        input["clientRequestId"] = json!(request_id);
+        p.launch = PendingLaunch {
+            stage: Some(LaunchStage::Dispatching),
+            client_request_id: Some(request_id.clone()),
+            request: Some(input.clone()),
+            pick,
+            after: (!after.is_empty()).then(|| after.clone()),
+        };
+        self.store.pending_put(&p)?;
+        Ok(request_id)
+    }
+
+    async fn bind_launched(
+        &self,
+        label: &str,
+        request_id: &str,
+        project_id: &str,
+        thread: &str,
+        link: Option<&str>,
+    ) -> Result<()> {
+        let _g = self.lock.lock().await;
+        let early = self.store.link_get(thread)?.filter(|l| l.parent == BOARD);
+        let reserved = self.store.pending_all()?.into_iter().find(|p| {
+            p.parent == BOARD && p.label == label && p.launch.client_request_id.as_deref() == Some(request_id)
+        });
+        if let Some(p) = &reserved
+            && let Some(after) = p.launch.after.clone().filter(|a| !a.is_empty())
+        {
+            let queued = LaunchAfter { label: label.to_string(), project: p.project.clone(), after };
+            self.store.launch_after_put(thread, &queued)?;
+        }
+        if let Some(mut ln) = early {
+            self.store.pending_remove_request(BOARD, label, request_id)?;
+            ln.label = label.to_string();
+            if ln.project.is_none() {
+                ln.project = Some(project_id.to_string());
+            }
+            if let Some(p) = reserved {
+                ln.identity = ln.identity.clone().or(p.identity);
+            }
+            self.store.link_save(&ln)?;
+        } else if let Some(mut p) = reserved {
+            p.thread = Some(thread.to_string());
+            p.link = link.map(String::from);
+            p.launch = PendingLaunch {
+                stage: Some(LaunchStage::AwaitingJoin),
+                client_request_id: p.launch.client_request_id,
+                ..Default::default()
+            };
+            self.store.pending_put(&p)?;
+        }
+        Ok(())
+    }
+
+    fn launching_set(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<String>> {
+        self.launching.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub async fn resume_launches(&self) -> Result<()> {
+        let (stale, resend) = {
+            let _g = self.lock.lock().await;
+            let mut stale = Vec::new();
+            let mut resend = Vec::new();
+            for p in self.store.pending_all()?.into_iter().filter(|p| p.parent == BOARD && p.thread.is_none()) {
+                let key = board_launch_key(&p.label);
+                match p.launch.stage {
+                    Some(LaunchStage::Preparing) if !self.launching_set().contains(&key) => {
+                        self.store.pending_remove(BOARD, &p.label)?;
+                        stale.push(p);
+                    }
+                    Some(LaunchStage::Dispatching) if p.launch.request.is_some() => {
+                        if let Some(busy) = Launching::claim(self, key) {
+                            resend.push((p, busy));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            (stale, resend)
+        };
+        for p in &stale {
+            tracing::warn!(label = %p.label, "launch of {}: dropped a reservation T3 was never asked to launch", p.label);
+            self.refund_hold(p.launch.pick.as_ref());
+        }
+        if !stale.is_empty() {
+            self.changed();
+        }
+        for (p, _busy) in resend {
+            self.resend_launch(p).await;
+        }
+        let asks: Vec<(AskLaunch, Launching<'_>)> = self
+            .store
+            .ask_launches()?
+            .into_iter()
+            .filter_map(|a| Launching::claim(self, ask_launch_key(&a.client_request_id)).map(|busy| (a, busy)))
+            .collect();
+        for (a, _busy) in asks {
+            self.resend_ask(a).await;
+        }
+        for (thread, q) in self.store.launch_after_all()? {
+            let Some(_steps) = Launching::claim(self, after_launch_key(&thread)) else { continue };
+            let link = self.store.link_get(&thread)?.and_then(|l| l.link);
+            let project_id = q.project.unwrap_or_default();
+            tracing::info!(label = %q.label, thread = %thread, "launch of {}: joined before T3 confirmed it, running its post-launch steps", q.label);
+            self.run_after_launch(&q.label, &project_id, &thread, link.as_deref(), &q.after).await;
+        }
+        Ok(())
+    }
+
+    async fn run_after_launch(
+        &self,
+        label: &str,
+        project_id: &str,
+        thread: &str,
+        link: Option<&str>,
+        after: &AfterLaunch,
+    ) {
+        if let Some(offer) = &after.epic_offer
+            && let Err(e) = self.offer_epic_run(thread, offer).await
+        {
+            tracing::warn!("{label} launched, but offering its run preview failed: {e:#}");
+        }
+        if let Some(key) = &after.new_issue
+            && let Err(e) = self.store.new_issue_remove(key)
+        {
+            tracing::warn!("{label} launched, but taking it off the new issues failed: {e:#}");
+        }
+        if let Some(ask) = &after.ask {
+            let name = after.project_name.as_deref().unwrap_or(project_id);
+            self.note_dispatch_on_ask(ask, label, project_id, name, &json!(thread), &json!(link)).await;
+        }
+        self.move_issue_in_progress(&mut Value::Null, after.status.clone()).await;
+        self.launch_steps_done(label, thread);
+        self.changed();
+    }
+
+    fn launch_steps_done(&self, label: &str, thread: &str) {
+        if let Err(e) = self.store.launch_after_remove(thread) {
+            tracing::warn!(label, "launch of {label}: clearing its finished post-launch steps failed: {e:#}");
+        }
+    }
+
+    async fn resend_launch(&self, p: Pending) {
+        let label = p.label.as_str();
+        let request = p.launch.request.clone().unwrap_or_default();
+        let request_id = p.launch.client_request_id.clone().unwrap_or_default();
+        tracing::info!(label, request = %request_id, "launch of {label}: resending launch request {request_id}");
+        match Dispatch::of(self.t3.call("t3_thread_launch", request.clone()).await) {
+            Dispatch::Launched(r) => {
+                let thread = r["threadId"].as_str().unwrap_or_default().to_string();
+                let link = r["link"].as_str().map(String::from);
+                let project_id = p.project.clone().or_else(|| request["projectId"].as_str().map(String::from));
+                let project_id = project_id.unwrap_or_default();
+                tracing::info!(label, thread = %thread, request = %request_id, "launch of {label}: T3 confirmed thread {thread}");
+                if !self.note_hold_launch(p.launch.pick.as_ref(), label, &thread) {
+                    return;
+                }
+                let _steps = Launching::adopt(self, after_launch_key(&thread));
+                if let Err(e) = self.bind_launched(label, &request_id, &project_id, &thread, link.as_deref()).await {
+                    tracing::warn!(label, "launch of {label}: recording thread {thread} failed: {e:#}");
+                }
+                if let Some(after) = &p.launch.after {
+                    self.run_after_launch(label, &project_id, &thread, link.as_deref(), after).await;
+                }
+                self.note_live(
+                    &thread,
+                    &json!({"status": r["status"], "link": link, "title": request["title"], "projectId": project_id}),
+                );
+                self.changed();
+            }
+            Dispatch::Refused(why) => {
+                tracing::warn!(label, request = %request_id, "launch of {label}: T3 refused request {request_id}, rolling back: {why}");
+                let retired = {
+                    let _g = self.lock.lock().await;
+                    self.store.pending_refund(BOARD, label, Some(&request_id))
+                };
+                match retired {
+                    Ok(true) => {}
+                    Ok(false) => return,
+                    Err(e) => {
+                        tracing::warn!(label, "launch of {label}: rolling back its pending reservation failed: {e:#}");
+                        return;
+                    }
+                }
+                if let Err(e) = self.launch_failed(label, &format!("Launching {label} failed: {why}")) {
+                    tracing::warn!(label, "launch of {label}: recording its failure failed: {e:#}");
+                }
+                self.changed();
+            }
+            Dispatch::Unconfirmed(why) => {
+                tracing::warn!(label, request = %request_id, "launch of {label}: T3 still did not confirm request {request_id}: {why}");
+            }
+        }
+    }
+
+    fn refund_hold(&self, hold: Option<&PickHold>) -> bool {
+        let Some(h) = hold else { return true };
+        match self.store.pick_rollback(h.seq, &h.pool, &h.debit) {
+            Ok(rolled) => {
+                if rolled {
+                    tracing::info!(pool = %h.pool, "pick {} on {} launched nothing, rolled back", h.seq, h.instance_id);
+                }
+                true
+            }
+            Err(e) => {
+                tracing::warn!(pool = %h.pool, "rolling back pick {} on {} failed: {e:#}", h.seq, h.instance_id);
+                false
+            }
+        }
+    }
+
+    fn note_hold_launch(&self, hold: Option<&PickHold>, what: &str, thread: &str) -> bool {
+        let Some(h) = hold else { return true };
+        let body = format!("{what} launched on {}", h.instance_id);
+        let recorded = self
+            .store
+            .msg_new(BOARD, BOARD, "note", &body, &self.now())
+            .and_then(|handle| self.store.pick_launched(h.seq, Some(&handle), thread));
+        if let Err(e) = &recorded {
+            tracing::warn!("{what} launched on {}, but recording the pick failed: {e:#}", h.instance_id);
+        }
+        recorded.is_ok()
     }
 
     pub async fn ask(&self, question: &str) -> Result<Value> {
@@ -3207,6 +3575,7 @@ impl Wf {
         if q.chars().count() > MAX_TEXT {
             bail!("the question is over {MAX_TEXT} chars");
         }
+        let projects = self.ask_projects().await;
         let resolved = match self.resolve_ask_model().await {
             Ok(r) => r,
             Err(e) => {
@@ -3219,32 +3588,48 @@ impl Wf {
             "scratch": true,
             "title": format!("Board question: {}", truncate_chars(&q.split_whitespace().collect::<Vec<_>>().join(" "), 50)),
             "modelSelection": resolved.selection,
-            "message": ask_brief(q, self.ask_projects().await.as_deref()),
-            "clientRequestId": format!("t3cm-ask-{}", random_id()),
+            "message": ask_brief(q, projects.as_deref()),
         });
         if let Some(m) = &self.config().board.runtime_mode {
             input["runtimeMode"] = json!(m);
         }
+        let request_id = format!("t3cm-ask-{}", random_id());
+        input["clientRequestId"] = json!(request_id);
+        let _busy = Launching::claim(self, ask_launch_key(&request_id));
+        self.store.ask_launch_put(&AskLaunch {
+            client_request_id: request_id.clone(),
+            question: q.to_string(),
+            request: input.clone(),
+            pick: resolved.pick_hold(),
+        })?;
         tracing::info!(
+            request = %request_id,
             prelaunch_ms = started.elapsed().as_millis() as u64,
             "board question: pre-launch work done, calling t3_thread_launch"
         );
         let dispatched = std::time::Instant::now();
-        let launched = self.t3.call("t3_thread_launch", input).await;
-        let r = match launched {
-            Ok(r) if r["threadId"].is_string() => {
-                resolved.launched();
+        let r = match Dispatch::of(self.t3.call("t3_thread_launch", input).await) {
+            Dispatch::Launched(r) => {
+                resolved.keep_pick();
                 r
             }
-            other => {
-                let why = match other {
-                    Err(e) => e.to_string(),
-                    Ok(r) => format!("t3_thread_launch returned no threadId: {}", truncate_chars(&r.to_string(), 200)),
-                };
+            Dispatch::Unconfirmed(why) => {
+                resolved.keep_pick();
+                tracing::warn!(
+                    request = %request_id,
+                    t3_ms = dispatched.elapsed().as_millis() as u64,
+                    "board question: T3 did not confirm the launch, keeping request {request_id} to resend: {why}"
+                );
+                bail!("{}", unconfirmed_text("the board question", &why));
+            }
+            Dispatch::Refused(why) => {
                 tracing::warn!(
                     t3_ms = dispatched.elapsed().as_millis() as u64,
                     "board question: t3_thread_launch failed: {why}"
                 );
+                if let Err(e) = self.store.ask_launch_remove(&request_id) {
+                    tracing::warn!("board question: removing its launch request failed: {e:#}");
+                }
                 let text = format!("Launching the board question failed: {why}");
                 let card = self.launch_failed("ask", &text)?;
                 return Err(crate::detach::Carded(format!("{text} (recorded as board card {})", card["card"])).into());
@@ -3256,20 +3641,68 @@ impl Wf {
             t3_ms = dispatched.elapsed().as_millis() as u64,
             "board question: T3 launched thread {thread}"
         );
-        let data = json!({"question": q, "thread": thread, "link": r["link"], "status": "running",
-                          "answer": null, "at": self.now(), "answeredAt": null, "archived": false});
-        let seq = self.store.ask_insert(thread, &data)?;
+        let mut pooled = json!({});
+        if let Some(p) = &resolved.picked {
+            pooled["pool"] = json!(p.pool);
+            self.note_pool_launch(&mut pooled, p, "Board question", thread);
+        }
+        let (seq, data) = self.record_ask(&request_id, q, thread, &r["link"])?;
         let mut out = ask_view(seq, &data);
         out["instanceId"] = json!(resolved.instance_id);
         out["model"] = json!(resolved.model);
         out["effort"] = json!(resolved.effort);
         out["modelSource"] = json!(resolved.source);
-        if let Some(p) = &resolved.picked {
-            out["pool"] = json!(p.pool);
-            self.note_pool_launch(&mut out, p, "Board question", thread);
+        if let Some(fields) = pooled.as_object() {
+            for (k, v) in fields {
+                out[k] = v.clone();
+            }
         }
         self.changed();
         Ok(out)
+    }
+
+    fn record_ask(&self, request_id: &str, question: &str, thread: &str, link: &Value) -> Result<(i64, Value)> {
+        let data = json!({"question": question, "thread": thread, "link": link, "status": "running",
+                          "answer": null, "at": self.now(), "answeredAt": null, "archived": false});
+        let seq = self
+            .store
+            .ask_launch_finish(request_id, thread, &data)?
+            .ok_or_else(|| anyhow!("board question: launch request {request_id} was already recorded"))?;
+        Ok((seq, data))
+    }
+
+    async fn resend_ask(&self, a: AskLaunch) {
+        let id = a.client_request_id.as_str();
+        tracing::info!(request = %id, "board question: resending launch request {id}");
+        match Dispatch::of(self.t3.call("t3_thread_launch", a.request.clone()).await) {
+            Dispatch::Launched(r) => {
+                let thread = r["threadId"].as_str().unwrap_or_default();
+                tracing::info!(thread, request = %id, "board question: T3 confirmed thread {thread}");
+                if !self.note_hold_launch(a.pick.as_ref(), "Board question", thread) {
+                    return;
+                }
+                if let Err(e) = self.record_ask(id, &a.question, thread, &r["link"]) {
+                    tracing::warn!("board question: recording thread {thread} failed: {e:#}");
+                }
+                self.changed();
+            }
+            Dispatch::Refused(why) => {
+                tracing::warn!(request = %id, "board question: T3 refused request {id}, rolling back: {why}");
+                if !self.refund_hold(a.pick.as_ref()) {
+                    return;
+                }
+                if let Err(e) = self.store.ask_launch_remove(id) {
+                    tracing::warn!("board question: removing its launch request failed: {e:#}");
+                }
+                if let Err(e) = self.launch_failed("ask", &format!("Launching the board question failed: {why}")) {
+                    tracing::warn!("board question: recording its failure failed: {e:#}");
+                }
+                self.changed();
+            }
+            Dispatch::Unconfirmed(why) => {
+                tracing::warn!(request = %id, "board question: T3 still did not confirm request {id}: {why}");
+            }
+        }
     }
 
     async fn last_answer(&self, thread: &str, max_chars: usize) -> Result<(Thread, Option<String>)> {
@@ -3494,6 +3927,9 @@ impl Wf {
     }
 
     pub async fn board_tick(&self) -> Result<()> {
+        if let Err(e) = self.resume_launches().await {
+            tracing::warn!("resuming unconfirmed launches failed: {e:#}");
+        }
         self.flow_if_due().await;
         let launched: Vec<String> =
             self.store.pending_all()?.into_iter().filter(|p| p.parent == BOARD).filter_map(|p| p.thread).collect();

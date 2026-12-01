@@ -57,6 +57,7 @@ struct State {
     pr_page: usize,
     short_list: usize,
     launch_without_thread: bool,
+    launch_requests: BTreeMap<String, Value>,
     delay: Duration,
     clock: Option<Arc<dyn Clock>>,
     run_on_send: BTreeMap<String, i64>,
@@ -607,6 +608,11 @@ impl FakeT3 {
                 Ok(json!({"parentThreadId": null, "runtimeMode": "full-access", "providers": providers}))
             }
             "t3_thread_launch" if st.launch_without_thread => Ok(json!({"status": "queued"})),
+            "t3_thread_launch"
+                if let Some(seen) = args["clientRequestId"].as_str().and_then(|id| st.launch_requests.get(id)) =>
+            {
+                Ok(seen.clone())
+            }
             "t3_thread_launch" => {
                 st.launched.push(args.clone());
                 let id = format!("launch:{}", st.launched.len());
@@ -624,8 +630,12 @@ impl FakeT3 {
                 th["model"] = args["modelSelection"]["model"].clone();
                 st.threads.insert(id.clone(), th);
                 let run_id = if has_msg { json!(format!("run:{id}:1")) } else { Value::Null };
-                Ok(json!({"threadId": id, "link": format!("https://t3/{id}"), "projectId": args["projectId"],
-                          "modelSelection": args["modelSelection"], "runId": run_id, "status": init_status}))
+                let out = json!({"threadId": id, "link": format!("https://t3/{id}"), "projectId": args["projectId"],
+                                 "modelSelection": args["modelSelection"], "runId": run_id, "status": init_status});
+                if let Some(request) = args["clientRequestId"].as_str() {
+                    st.launch_requests.insert(request.to_string(), out.clone());
+                }
+                Ok(out)
             }
             "t3_thread_transfer" if args["action"] == "fork" => {
                 let id = args["threadId"].as_str().unwrap_or_default();

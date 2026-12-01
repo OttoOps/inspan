@@ -419,7 +419,12 @@ mod tests {
         };
 
         let launched = h.launch_thread(&launch).await.unwrap();
-        let scratch = Launch { place: Place::Scratch, message: None, ..launch.clone() };
+        let scratch = Launch {
+            place: Place::Scratch,
+            message: None,
+            client_request_id: Some("req-scratch".into()),
+            ..launch.clone()
+        };
         h.launch_thread(&scratch).await.unwrap();
 
         assert_eq!(launched.thread_id, "launch:1");

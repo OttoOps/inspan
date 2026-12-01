@@ -651,7 +651,7 @@ impl Wf {
         });
         let r = self.t3.call("t3_thread_launch", input).await?;
         let thread = r["threadId"].as_str().ok_or_else(|| anyhow!("t3_thread_launch returned no threadId"))?;
-        resolved.launched();
+        resolved.keep_pick();
 
         let now = self.now();
         let mut data = json!({

@@ -79,7 +79,42 @@ CREATE TABLE IF NOT EXISTS flow_dismissed_edges (
   from_key TEXT NOT NULL, kind TEXT NOT NULL, to_key TEXT NOT NULL, at TEXT NOT NULL,
   PRIMARY KEY (from_key, kind, to_key));
 CREATE TABLE IF NOT EXISTS flow_runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ask_launches (request TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS launch_after (thread TEXT PRIMARY KEY, data TEXT NOT NULL);
 "#;
+
+fn retire_pending(tx: &rusqlite::Transaction, parent: &str, label: &str, child: &str) -> Result<()> {
+    let raw: Option<String> = tx
+        .query_row("SELECT data FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label], |r| r.get(0))
+        .optional()?;
+    let row = raw.map(|s| serde_json::from_str::<Pending>(&s)).transpose()?;
+    let unconfirmed =
+        row.as_ref().is_some_and(|p| p.thread.is_none() && p.launch.stage == Some(LaunchStage::Dispatching));
+    let elsewhere = row.as_ref().and_then(|p| p.thread.as_deref()).is_some_and(|t| t != child);
+    if elsewhere || unconfirmed {
+        return Ok(());
+    }
+    if let Some(h) = row.and_then(|p| p.launch.pick) {
+        tx.execute(
+            "UPDATE pool_picks SET data = json_set(data, '$.thread', ?2)
+             WHERE seq = ?1 AND json_extract(data, '$.thread') IS NULL",
+            params![h.seq, child],
+        )?;
+    }
+    tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label])?;
+    Ok(())
+}
+
+fn rollback_pick(tx: &rusqlite::Transaction, seq: i64, pool: &str, debit: &BTreeMap<String, i64>) -> Result<bool> {
+    let removed = tx.execute(
+        "DELETE FROM pool_picks WHERE seq = ?1 AND pool = ?2 AND json_extract(data, '$.thread') IS NULL",
+        params![seq, pool],
+    )?;
+    if removed == 1 {
+        add_credits(tx, pool, debit, -1)?;
+    }
+    Ok(removed == 1)
+}
 
 const KEEP_MESSAGES: i64 = 5000;
 pub const KEEP_PICKS: i64 = 2000;
@@ -325,6 +360,80 @@ pub struct Pending {
     pub nudged: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unlinked: bool,
+    #[serde(flatten)]
+    pub launch: PendingLaunch,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingLaunch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<LaunchStage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<PickHold>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<AfterLaunch>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AfterLaunch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epic_offer: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_issue: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+}
+
+impl AfterLaunch {
+    pub fn is_empty(&self) -> bool {
+        *self == AfterLaunch::default()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchAfter {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    pub after: AfterLaunch,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LaunchStage {
+    Preparing,
+    Dispatching,
+    AwaitingJoin,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PickHold {
+    pub seq: i64,
+    pub pool: String,
+    pub instance_id: String,
+    pub debit: BTreeMap<String, i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AskLaunch {
+    pub client_request_id: String,
+    pub question: String,
+    pub request: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<PickHold>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -1060,7 +1169,7 @@ impl Store {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let raw: Option<String> =
             tx.query_row("SELECT data FROM links WHERE child = ?1", [child], |r| r.get(0)).optional()?;
-        let current = raw.map(|s| serde_json::from_str(&s)).transpose()?;
+        let current: Option<Link> = raw.map(|s| serde_json::from_str(&s)).transpose()?;
         let launch = match launched_by {
             Some(parent) => {
                 let mut st = tx.prepare("SELECT data FROM pending WHERE parent = ?1 ORDER BY rowid")?;
@@ -1087,10 +1196,10 @@ impl Store {
                 params![ln.child, ln.role, ln.last_up],
             )?;
             if clear_pending {
-                tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![ln.parent, ln.label])?;
+                retire_pending(&tx, &ln.parent, &ln.label, &ln.child)?;
             }
             if let Some(p) = &launch {
-                tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![p.parent, p.label])?;
+                retire_pending(&tx, &p.parent, &p.label, &ln.child)?;
             }
         }
         self.commit(tx)?;
@@ -1143,6 +1252,35 @@ impl Store {
     pub fn pending_remove(&self, parent: &str, label: &str) -> Result<bool> {
         Ok(self.with(|c| c.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label]))?
             > 0)
+    }
+
+    pub fn pending_remove_request(&self, parent: &str, label: &str, request_id: &str) -> Result<bool> {
+        Ok(self.with(|c| {
+            c.execute(
+                "DELETE FROM pending WHERE parent = ?1 AND label = ?2 AND json_extract(data, '$.clientRequestId') = ?3",
+                params![parent, label, request_id],
+            )
+        })? > 0)
+    }
+
+    pub fn pending_refund(&self, parent: &str, label: &str, request_id: Option<&str>) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let raw: Option<String> = tx
+            .query_row("SELECT data FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let Some(row) = raw.map(|s| serde_json::from_str::<Pending>(&s)).transpose()? else { return Ok(false) };
+        if row.launch.client_request_id.as_deref() != request_id {
+            return Ok(false);
+        }
+        if let Some(h) = &row.launch.pick {
+            rollback_pick(&tx, h.seq, &h.pool, &h.debit)?;
+        }
+        tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label])?;
+        self.commit(tx)?;
+        Ok(true)
     }
 
     pub fn pending_all(&self) -> Result<Vec<Pending>> {
@@ -1700,6 +1838,68 @@ impl Store {
         })
     }
 
+    pub fn ask_launch_put(&self, a: &AskLaunch) -> Result<()> {
+        let data = serde_json::to_string(a)?;
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO ask_launches (request, data) VALUES (?1, ?2)
+                 ON CONFLICT (request) DO UPDATE SET data = excluded.data",
+                params![a.client_request_id, data],
+            )
+        })?;
+        Ok(())
+    }
+
+    pub fn ask_launch_remove(&self, request: &str) -> Result<bool> {
+        Ok(self.with(|c| c.execute("DELETE FROM ask_launches WHERE request = ?1", [request]))? > 0)
+    }
+
+    pub fn ask_launches(&self) -> Result<Vec<AskLaunch>> {
+        let raws: Vec<String> = self.with(|c| {
+            let mut st = c.prepare("SELECT data FROM ask_launches ORDER BY rowid")?;
+            st.query_map([], |r| r.get(0))?.collect()
+        })?;
+        raws.iter().map(|s| Ok(serde_json::from_str(s)?)).collect()
+    }
+
+    pub fn launch_after_remove(&self, thread: &str) -> Result<bool> {
+        Ok(self.with(|c| c.execute("DELETE FROM launch_after WHERE thread = ?1", [thread]))? > 0)
+    }
+
+    pub fn launch_after_put(&self, thread: &str, queued: &LaunchAfter) -> Result<()> {
+        let data = serde_json::to_string(queued)?;
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO launch_after (thread, data) VALUES (?1, ?2)
+                 ON CONFLICT (thread) DO UPDATE SET data = excluded.data",
+                params![thread, data],
+            )
+        })?;
+        Ok(())
+    }
+
+    pub fn launch_after_all(&self) -> Result<Vec<(String, LaunchAfter)>> {
+        let rows: Vec<(String, String)> = self.with(|c| {
+            let mut st = c.prepare("SELECT thread, data FROM launch_after ORDER BY rowid")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+        })?;
+        rows.into_iter().map(|(t, d)| Ok((t, serde_json::from_str(&d)?))).collect()
+    }
+
+    pub fn ask_launch_finish(&self, request: &str, thread: &str, data: &Value) -> Result<Option<i64>> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let removed = tx.execute("DELETE FROM ask_launches WHERE request = ?1", [request])?;
+        let seq = if removed == 1 {
+            tx.execute("INSERT INTO asks (thread, open, data) VALUES (?1, 1, ?2)", params![thread, data.to_string()])?;
+            Some(tx.last_insert_rowid())
+        } else {
+            None
+        };
+        self.commit(tx)?;
+        Ok(seq)
+    }
+
     pub fn ask_insert(&self, thread: &str, data: &Value) -> Result<i64> {
         self.with(|c| {
             c.execute("INSERT INTO asks (thread, open, data) VALUES (?1, 1, ?2)", params![thread, data.to_string()])?;
@@ -2089,15 +2289,9 @@ impl Store {
     pub fn pick_rollback(&self, seq: i64, pool: &str, debit: &BTreeMap<String, i64>) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
-        let removed = tx.execute(
-            "DELETE FROM pool_picks WHERE seq = ?1 AND pool = ?2 AND json_extract(data, '$.thread') IS NULL",
-            params![seq, pool],
-        )?;
-        if removed == 1 {
-            add_credits(&tx, pool, debit, -1)?;
-        }
+        let rolled = rollback_pick(&tx, seq, pool, debit)?;
         self.commit(tx)?;
-        Ok(removed == 1)
+        Ok(rolled)
     }
 
     pub fn pick_add(&self, p: &PickRecord, debit: &BTreeMap<String, i64>) -> Result<i64> {

@@ -158,6 +158,7 @@ async fn a_launch_not_yet_joined_takes_a_slot_and_free_slots_never_go_below_zero
         brief: None,
         nudged: None,
         unlinked: false,
+        launch: Default::default(),
     };
     h.app.store.pending_put(&pending).unwrap();
 
@@ -1402,6 +1403,7 @@ async fn the_header_counts_every_open_ticket_and_pending_launch_against_the_cap(
         brief: None,
         nudged: None,
         unlinked: false,
+        launch: Default::default(),
     };
     h.app.store.pending_put(&pending).unwrap();
     let (html, st, view) = panel_page(h).await;
@@ -2592,6 +2594,7 @@ async fn pending_ticket_uses_saved_project_under_unavailable_discovery() {
             brief: None,
             nudged: None,
             unlinked: false,
+            launch: Default::default(),
         })
         .unwrap();
 
@@ -2620,6 +2623,7 @@ async fn pending_ticket_uses_saved_project_under_unavailable_discovery() {
             brief: None,
             nudged: None,
             unlinked: false,
+            launch: Default::default(),
         })
         .unwrap();
 
@@ -4346,6 +4350,7 @@ async fn sequential_ticket_part_chains_emit_pr_stack_and_unblock_when_earlier_pa
                 brief: None,
                 nudged: None,
                 unlinked: false,
+                launch: Default::default(),
             })
             .unwrap();
     }
@@ -4926,6 +4931,7 @@ async fn exact_spaced_paths_pending_worktrees_priority_displacement_optional_pr_
             brief: None,
             nudged: None,
             unlinked: false,
+            launch: Default::default(),
         })
         .unwrap();
     h.app.wf.board_tick().await.unwrap();
@@ -7047,6 +7053,7 @@ async fn launching_pending_tickets_render_and_click_identically_in_flow_mode_and
             brief: None,
             nudged: None,
             unlinked: false,
+            launch: Default::default(),
         })
         .unwrap();
     h.app.wf.board_tick().await.unwrap();
@@ -8563,6 +8570,45 @@ async fn launching_an_epics_ticket_offers_a_run_preview_in_place_of_a_serial_spl
     assert_eq!(runs[0]["state"], "done", "{runs}");
     let msgs = told(&h, &watcher);
     assert!(msgs.iter().any(|m| m.contains("Flow run run-1 finished")), "{msgs:?}");
+}
+
+#[tokio::test]
+async fn an_epics_ticket_confirmed_only_by_a_resend_still_gets_its_run_card() {
+    let h = flowing(2);
+    epic(&h);
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("the reply was lost")));
+
+    let out = h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await;
+    assert!(out.text.contains("did not confirm launching widgets#10"), "{}", out.text);
+    h.app.wf.resume_launches().await.unwrap();
+    assert!(run_cards(&h).is_empty(), "the card waits for the ticket to join");
+    join_launched(&h, 10).await;
+
+    let cards = run_cards(&h);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_eq!(cards[0]["run"], json!({"epic": "acme/widgets#10"}));
+    assert_eq!(cards[0]["ticket"], "launch:1");
+}
+
+#[tokio::test]
+async fn an_epics_ticket_that_joins_before_t3_confirms_it_still_gets_its_run_card() {
+    let h = flowing(2);
+    epic(&h);
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("the reply was lost")));
+
+    let out = h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await;
+    assert!(out.text.contains("did not confirm launching widgets#10"), "{}", out.text);
+    join_launched(&h, 10).await;
+    assert!(run_cards(&h).is_empty());
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    let cards = run_cards(&h);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_eq!(cards[0]["ticket"], "launch:1");
+    assert_eq!(h.fake.calls().iter().filter(|c| *c == "t3_thread_launch").count(), 2, "the resend named the thread");
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(run_cards(&h).len(), 1, "the steps run once");
 }
 
 #[tokio::test]
