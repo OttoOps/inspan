@@ -48,6 +48,10 @@ def layout_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
     landing = {g["id"]: g["expanded"] == "true" for g in light["groups"]}
     blocked_rows = [r for r in light["rows"] if r["holds"]]
     card_rows = [r for r in light["rows"] if r["jump"]]
+    blocked103 = next((r for r in card_rows if r["label"] == "widgets#103"), {})
+    one_mark = all(not (r["pillShown"] and r["jump"].startswith(r["pill"] + " · ")) for r in card_rows) \
+        and (blocked103.get("jump") or "").startswith("Blocked · ") and blocked103.get("pillShown") is False \
+        and (blocked103.get("mark") is not None) == (layout == "dispatch")
     gates = {
         "C1": {
             "pass": switches(inits) <= 5 and all(v == 1 for v in pieces(inits).values()),
@@ -100,7 +104,10 @@ def layout_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
             and blocked_rows[0]["holds"] == "Holds 5/6"
             and all(r["dots"] == 0 for r in light["rows"])
             and any(r["step"] == "Step 2/3" for r in light["rows"])
-            and p["jump"]["focusedCard"] is True,
+            and p["jump"]["focusedCard"] is True
+            and one_mark,
+            "oneMark": one_mark,
+            "marks": {r["label"]: [r["mark"], r["jump"], r["pill"] if r["pillShown"] else None] for r in card_rows},
             "jumps": {r["label"]: r["jump"] for r in card_rows},
             "holds": {r["label"]: r["holds"] for r in blocked_rows},
             "jumpFocus": p["jump"],
@@ -290,6 +297,7 @@ OPEN_KEYS = {
 OFFER = "ledger#45"
 INIT_HEALTH = ["Blocked on you", "Needs you", "Stalled 6h", "Advancing", "Advancing", "Needs you"]
 SLOTS_USED, SLOTS_CAP = 13, 14
+INIT_SLOTS = ["5 (4+w)", "1", "2", "2", "1", "2"]
 LEDGER_PROGRESS = "Step 2/3 · 1 merged · 1 needs you · 1 to go · 1 ready"
 
 
@@ -362,17 +370,11 @@ def init_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
         and p["initOpened"]["init"]["fold"][:2] == ["Collapse", "true"] and p["initOpened"]["init"]["body"],
         "fresh": light["fresh"] is None,
     }
-    bar = light["bar"]
-    segs = bar["segs"]
-    named = [x for x in segs if x["title"] and not x["title"].endswith("free slot")]
-    free = [x for x in segs if x["title"] and x["title"].endswith("free slot")]
-    width = max(1, bar["width"])
     m3 = {
-        "label": bar["shown"] and bar["role"] == "img" and (bar["label"] or "").startswith(f"Slots {SLOTS_USED}/{SLOTS_CAP} (1 free): "),
-        "segments": [x["title"] for x in named] == [f"{r['name']}: {n} slot{'s' if n != 1 else ''}" for r, n in zip(rows, slots)] and len(free) == 1,
-        "proportional": all(abs(x["width"] / width - n / SLOTS_CAP) <= 0.02 for x, n in zip(named, slots))
-        and abs(free[0]["width"] / width - 1 / SLOTS_CAP) <= 0.02 if free else False,
-        "dots": [r["dot"] for r in rows] == [x["color"] for x in named],
+        "noGraphic": all(s["graphics"] == 0 for s in st.values()),
+        "column": all(s["slotsHead"] == "Slots" and [r["slots"] for r in s["rows"]] == INIT_SLOTS for s in st.values())
+        and sum(slots) == SLOTS_USED,
+        "whole": all(len(s["rows"]) == 6 and all(r["slotsFull"] for r in s["rows"]) for s in st.values()),
         "noRepeat": f"{SLOTS_USED}/{SLOTS_CAP}" not in light["header"],
     }
     cards = [c["label"] for c in report["stills"][f"{layout}-1440-light"]["needs"]["cards"]]
@@ -386,7 +388,7 @@ def init_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
     dark = st["1440-dark"]
     return {
         "M1": {"pass": all(m1.values()), "checks": m1, "rows": rows},
-        "M3": {"pass": all(m3.values()), "checks": m3, "bar": bar, "header": light["header"]},
+        "M3": {"pass": all(m3.values()), "checks": m3, "slots": [r["slots"] for r in rows], "header": light["header"]},
         "M4": {"pass": all(m4.values()), "checks": m4, "offlineMode": off},
         "C6": open_ticket_gate(st),
         "G11": {"pass": light["contrast"]["min"] >= 4.5 and dark["contrast"]["min"] >= 4.5, "light": light["contrast"], "dark": dark["contrast"]},
