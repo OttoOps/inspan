@@ -354,7 +354,8 @@ means are rounded to two decimal places (`round(mean, 2)` in
 ### Iteration 1 build result (`#398`)
 
 The first blind round on the built board fails these targets. Condition 1
-passes in both layouts. Condition 2 fails in both layouts: landing weighted
+is incomplete: every gate that ran passes in both layouts, but the owner's
+timed `G1` look and the other non-regression gates did not run. Condition 2 fails in both layouts: landing weighted
 accuracy is `0.60` for Dispatch and `0.62` for Workspace against the `0.75`
 floor. Full-tier accuracy is `0.74` and `0.76` against `0.90`, with `0`
 critical misreads. Conditions 3 and 4 pass by `score_calibration.py`, but two
