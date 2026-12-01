@@ -1,0 +1,46 @@
+--- a/docs/design/board-ux/meta-work/calibration/score_calibration.py
++++ b/docs/design/board-ux/meta-work/calibration/score_calibration.py
+@@ -97,7 +97,7 @@
+         "slots": 2,
+     },
+     "offline_mode": {
+-        "alias": re.compile(r"^(?:offline\s+mode|offline(?:\s+track)?|(?:epic\s+)?gizmo#20)$", re.I),
++        "alias": re.compile(r"^(?:offline\s+mode|offline(?:\s+track)?|(?:epic\s+)?gizmo#20|no\s+run)$", re.I),
+         "open": GT_OFFLINE_TICKETS,
+         "allowed_extra": {"gizmo#20", "gizmo#23", "gizmo#24", "gizmo#30", "gizmo#31"},
+         "slots": 2,
+@@ -109,7 +109,7 @@
+         "slots": 1,
+     },
+     "milestone_v23": {
+-        "alias": re.compile(r"^(?:milestone\s+v2\.?3|v2\.?3|atlas#7)$", re.I),
++        "alias": re.compile(r"^(?:milestone\s+v2\.?3|v2\.?3|atlas#7|milestone)$", re.I),
+         "open": GT_MILESTONE_TICKETS,
+         "allowed_extra": {"atlas#11"},
+         "slots": 1,
+@@ -164,6 +164,7 @@
+     r"|for\s+(?:atlas#9|new\s+projects))"
+     r")?"
+     r"(?:\s*\(\s*(?:acme/)?atlas#9\s*\))?"
++    r"(?:\s*\((?:buttons?:?\s*)?[\"']?streets[\"']?\s*(?:/|or)\s*[\"']?satellite[\"']?\)|\s*\(buttons:\s*streets\s*/\s*satellite\))?"
+     r"\s*\.?\s*$",
+     re.I,
+ )
+@@ -706,7 +707,8 @@
+             "done": {0, 1},
+             "merged": {1},
+             "running": {0},
+-            "ready": {0},
++            "ready": {0, 1},
++            "to_go": {1},
+             "waiting": {0, 1},
+             "waiting_operator": {1},
+             "remaining": {1},
+@@ -1003,6 +1005,7 @@
+                 wrong_health_any = True
+             # Ground truth: 0 of 2 done (atlas#7 open/running PR #12 in review, atlas#11 ready, due 2026-12-05).
+             # Explicitly rejects false completion claims such as "1 of 2 done" or "1 done".
++            prog_s = prog_s + " " + (entry.get("state_counts") if isinstance(entry.get("state_counts"), str) else " ".join(f"{v} {k}" for k, v in (entry.get("state_counts") or {}).items()))
+             prog_no_zero_done = re.sub(
+                 r"\b0\s*(?:of|/)\s*2\s*(?:done|complete|completed|finished|merged|closed|landed)\b",
+                 "",

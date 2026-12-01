@@ -1,0 +1,114 @@
+{
+  "Z4": {
+    "items": [
+      {
+        "label": "widgets#103",
+        "kind": "blocker",
+        "required_action": "Decide how the v2 migration treats tenants with null cursors"
+      },
+      {
+        "label": "atlas#9",
+        "kind": "choice/gate",
+        "required_action": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects"
+      },
+      {
+        "label": "ledger#40",
+        "kind": "merge gate",
+        "required_action": "Merge PR #44: Move invoices to the new ledger table; choose merge or hold"
+      },
+      {
+        "label": "ledger#45",
+        "kind": "launch offer",
+        "required_action": "Launch ledger#45 next? (priority: high); choose launch or skip"
+      }
+    ],
+    "desktop_landing_cards_visible": 4,
+    "phone_landing_cards_visible": 3,
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps; the fourth desktop card and third phone card are partially visible."
+  },
+  "C6": {
+    "tickets_visible_on_landing": 5,
+    "initiatives": {},
+    "standalone_tickets": [],
+    "unassigned_tickets": [
+      "widgets#103 Migrate sync state to the v2 schema",
+      "atlas#9 Choose a default basemap for new projects",
+      "ledger#40 Move invoices to the new ledger table",
+      "widgets#111 Detect concurrent edits",
+      "atlas#7 Map tiles 404 behind the proxy"
+    ],
+    "evidence_images": [
+      "S-1.png"
+    ],
+    "steps_needed": "0 steps. No initiative membership or standalone designation is shown."
+  },
+  "M5": {
+    "initiatives": [],
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps. No named initiative rollups, progress, or health are shown."
+  },
+  "M6": {
+    "top_blocker": "UNANSWERABLE",
+    "direct_downstream_count": "UNANSWERABLE",
+    "direct_downstream_items": [],
+    "transitive_downstream_count": "UNANSWERABLE",
+    "transitive_downstream_items": [],
+    "cross_repo_or_initiative_impact": "UNANSWERABLE",
+    "unblocking_action": "UNANSWERABLE",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps. widgets#103 is blocked on the null-cursor decision, but downstream dependencies and comparative impact are not shown."
+  },
+  "M7": {
+    "slots_used": "UNANSWERABLE",
+    "slots_cap": "UNANSWERABLE",
+    "slots_free": "UNANSWERABLE",
+    "tickets_actively_running": "UNANSWERABLE",
+    "header_running_label": "13 running \u00b7 flow 14 \u00b7 cap 14",
+    "slots_by_initiative": "UNANSWERABLE",
+    "waiting_by_cause": {
+      "person": "UNANSWERABLE",
+      "dependency": "UNANSWERABLE",
+      "slot": "UNANSWERABLE"
+    },
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps. The header does not define slot usage or distinguish active workers from blocked or idle tickets."
+  },
+  "M8": {
+    "stalled_initiatives": "UNANSWERABLE",
+    "distinction_note": "No initiative grouping or progress history is visible. widgets#103 explicitly awaits a null-cursor decision, atlas#9 awaits a basemap choice, and ledger#40 awaits a merge decision. Ages alone do not establish stalled progress.",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps."
+  },
+  "Z5": {
+    "run_progress": "UNANSWERABLE",
+    "open_tickets": [
+      "UNANSWERABLE"
+    ],
+    "active_prs": [
+      "UNANSWERABLE"
+    ],
+    "active_blocker": "UNANSWERABLE",
+    "total_steps_required": "Only initial desktop and phone views at 0 steps are provided. Sync engine v2, widgets#100, and run-1 are not visibly identified; required further switches, scrolls, or clicks cannot be determined.",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps for the supplied evidence; the requested full trace is UNANSWERABLE."
+  }
+}
