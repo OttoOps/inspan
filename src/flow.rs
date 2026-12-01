@@ -17,6 +17,9 @@ use crate::flow_run::{FlowRun, RunState, RunTarget, RunViews, plan_active_runs};
 use crate::github::{FLOW_BRANCH_MERGED, FLOW_OPEN_PRS, FLOW_PR_FILES, errors};
 use crate::wf::Wf;
 
+mod scope;
+pub(crate) use scope::{ReadScope, RepoRead};
+
 pub const EXTERNAL: &str = "blocked: external";
 pub const BLOCKED_LABEL: &str = "blocked";
 pub const LAUNCH: &str = "launch";
@@ -3667,7 +3670,7 @@ impl Wf {
         Ok(resolved)
     }
 
-    async fn flow_reads(&self, cfg: Option<&FlowConfig>, all_open: bool) -> Result<Reads> {
+    async fn flow_reads(&self, cfg: Option<&FlowConfig>, all_open: bool, scope: Option<&ReadScope>) -> Result<Reads> {
         let with_pr_files = all_open || cfg.is_some_and(|c| c.serialize_file_conflicts);
         let label = (!all_open)
             .then(|| {
@@ -3689,38 +3692,75 @@ impl Wf {
         let mut open_prs: BTreeMap<String, RepoPrs> = BTreeMap::new();
         let mut succeeded = 0usize;
         let mut first_discovered_err: Option<anyhow::Error> = None;
-        for ResolvedRepo { repo, explicit, project_ids } in repos {
-            match self.read_repo(&repo, label, true, with_pr_files).await {
-                Ok((full, rs, repo_prs)) => {
-                    self.record_github_repo_alias(&repo, &full);
-                    if is_excluded(&full) {
-                        continue;
+        let scope = scope.filter(|s| {
+            let found = repos.iter().any(|r| self.same_github_repo(&r.repo, s.epic_repo()));
+            if !found {
+                tracing::info!("flow: {} is outside flow.repos, so its preview reads every repo", s.epic_repo());
+            }
+            found
+        });
+        let (mut todo, mut rest): (Vec<ResolvedRepo>, Vec<ResolvedRepo>) = match scope {
+            Some(s) => {
+                let seeds = s.seeds();
+                repos.into_iter().partition(|r| seeds.iter().any(|w| self.same_github_repo(&r.repo, w)))
+            }
+            None => (repos, Vec::new()),
+        };
+        while !todo.is_empty() {
+            for ResolvedRepo { repo, explicit, project_ids } in std::mem::take(&mut todo) {
+                let cached = scope.filter(|_| all_open).and_then(|s| self.repo_read_cached(&repo, s));
+                let read = match cached {
+                    Some(hit) => Ok(hit),
+                    None => {
+                        let fresh = self.read_repo(&repo, label, true, with_pr_files).await;
+                        if all_open && let Ok((full, rs, prs)) = &fresh {
+                            self.repo_read_keep(&repo, full, rs, prs);
+                        }
+                        fresh
                     }
-                    succeeded += 1;
-                    let full_key = full.to_ascii_lowercase();
-                    covered.insert(full);
-                    open_prs.insert(full_key, repo_prs);
-                    for r in rs {
-                        if seen_issues.insert(node_key(&r.issue.repo, r.issue.number)) {
-                            reads.push(r);
+                };
+                match read {
+                    Ok((full, rs, repo_prs)) => {
+                        self.record_github_repo_alias(&repo, &full);
+                        if is_excluded(&full) {
+                            continue;
+                        }
+                        succeeded += 1;
+                        let full_key = full.to_ascii_lowercase();
+                        covered.insert(full);
+                        open_prs.insert(full_key, repo_prs);
+                        for r in rs {
+                            if seen_issues.insert(node_key(&r.issue.repo, r.issue.number)) {
+                                reads.push(r);
+                            }
+                        }
+                    }
+                    Err(RepoReadError::Transport(e)) => return Err(e),
+                    Err(RepoReadError::Graphql(e)) if explicit => return Err(e),
+                    Err(RepoReadError::Graphql(e)) => {
+                        tracing::warn!("flow: skipping discovered repo {repo}: {e:#}");
+                        unreadable.insert(repo.clone());
+                        let canonical = self.canonical_github_repo(&repo);
+                        if !canonical.eq_ignore_ascii_case(&repo) {
+                            unreadable.insert(canonical);
+                        }
+                        unreadable_projects.extend(project_ids);
+                        if first_discovered_err.is_none() {
+                            first_discovered_err = Some(e);
                         }
                     }
                 }
-                Err(RepoReadError::Transport(e)) => return Err(e),
-                Err(RepoReadError::Graphql(e)) if explicit => return Err(e),
-                Err(RepoReadError::Graphql(e)) => {
-                    tracing::warn!("flow: skipping discovered repo {repo}: {e:#}");
-                    unreadable.insert(repo.clone());
-                    let canonical = self.canonical_github_repo(&repo);
-                    if !canonical.eq_ignore_ascii_case(&repo) {
-                        unreadable.insert(canonical);
-                    }
-                    unreadable_projects.extend(project_ids);
-                    if first_discovered_err.is_none() {
-                        first_discovered_err = Some(e);
-                    }
-                }
             }
+            if let Some(s) = scope {
+                let want = s.wanted(&reads, &self.repo_aliases_snapshot());
+                (todo, rest) = std::mem::take(&mut rest)
+                    .into_iter()
+                    .partition(|r| want.iter().any(|w| self.same_github_repo(&r.repo, w)));
+            }
+        }
+        if !rest.is_empty() {
+            let skipped: Vec<&str> = rest.iter().map(|r| r.repo.as_str()).collect();
+            tracing::debug!("flow: the epic preview left out {}", skipped.join(", "));
         }
         if succeeded == 0
             && let Some(e) = first_discovered_err
@@ -3811,16 +3851,20 @@ impl Wf {
     }
 
     pub(crate) async fn flow_view(&self, with_graph: bool) -> Result<FlowView> {
-        Ok(self.flow_view_inner(with_graph, false, None).await?.0)
+        Ok(self.flow_view_inner(with_graph, false, None, None).await?.0)
     }
 
     pub(crate) async fn flow_triage_snapshot(&self) -> Result<TriageSnapshot> {
-        let (_, snap, _) = self.flow_view_inner(true, true, None).await?;
+        let (_, snap, _) = self.flow_view_inner(true, true, None, None).await?;
         snap.ok_or_else(|| anyhow!("flow graph unavailable"))
     }
 
-    pub(crate) async fn flow_run_views(&self, target: &RunTarget) -> Result<(FlowView, RunViews)> {
-        let (view, _, run) = self.flow_view_inner(true, false, Some(target)).await?;
+    pub(crate) async fn flow_run_views(
+        &self,
+        target: &RunTarget,
+        scope: Option<&ReadScope>,
+    ) -> Result<(FlowView, RunViews)> {
+        let (view, _, run) = self.flow_view_inner(true, false, Some(target), scope).await?;
         let run = run.ok_or_else(|| anyhow!("the flow is off: the config sets no flow.maxTickets"))?;
         Ok((view, run))
     }
@@ -3830,6 +3874,7 @@ impl Wf {
         with_graph: bool,
         capture_triage: bool,
         target: Option<&RunTarget>,
+        scope: Option<&ReadScope>,
     ) -> Result<(FlowView, Option<TriageSnapshot>, Option<RunViews>)> {
         let cfg = self.config().flow.clone();
         let queue_enabled = cfg.as_ref().is_some_and(FlowConfig::queue_enabled);
@@ -3854,7 +3899,7 @@ impl Wf {
                 None,
             ));
         }
-        let mut reads = self.flow_reads(cfg.as_ref(), with_graph).await?;
+        let mut reads = self.flow_reads(cfg.as_ref(), with_graph, scope).await?;
         let tickets = self.stored_tickets()?;
         let (closed, mut extra) = self.ticket_reads(&reads, &tickets, with_graph).await?;
         let aliases = self.repo_aliases_snapshot();
@@ -4205,18 +4250,6 @@ impl Wf {
         closed
     }
 
-    pub(crate) async fn open_sub_issues(&self, repo: &str, number: u64) -> Result<usize> {
-        let (query, vars) = tickets_query(&[(repo.to_string(), number)], true);
-        let resp = self.github.graphql(&query, vars).await?;
-        if !resp["data"].is_object() {
-            bail!("reading {repo}#{number}'s sub-issues failed: {}", errors(&resp).unwrap_or_else(|| "no data".into()));
-        }
-        let subs = &resp["data"]["t0"]["issue"]["subIssues"];
-        let open = subs["nodes"].as_array().map_or(0, |a| a.iter().filter(|n| n["state"] == "OPEN").count());
-        let more = subs["totalCount"].as_u64().unwrap_or(0) as usize > subs["nodes"].as_array().map_or(0, Vec::len);
-        Ok(if more { open.max(1) } else { open })
-    }
-
     fn flow_cards(&self) -> Result<Vec<(Card, FlowPick)>> {
         Ok(self.cards()?.into_iter().filter_map(|c| c.flow.clone().map(|p| (c, p))).collect())
     }
@@ -4317,7 +4350,7 @@ impl Wf {
             return Ok(json!({"launch": cfg.launch, "free": 0, "picked": [], "offered": [],
                              "reason": "flow.launch is off, so nothing launches"}));
         }
-        let mut reads = self.flow_reads(Some(&cfg), false).await?;
+        let mut reads = self.flow_reads(Some(&cfg), false, None).await?;
         let (closed, mut extra) = self.ticket_reads(&reads, &self.open_tickets()?, false).await?;
         reads.aliases = self.repo_aliases_snapshot();
         let dismissed_rows = self.store.flow_dismissed_edges()?;
@@ -4521,7 +4554,7 @@ impl Wf {
         let cfg = self.config().flow.clone().filter(|c| c.queue_enabled() && c.launch != Launch::Off);
         let fresh = match &cfg {
             Some(c) => {
-                let mut reads = self.flow_reads(Some(c), false).await?;
+                let mut reads = self.flow_reads(Some(c), false, None).await?;
                 let (closed, mut extra) = self.ticket_reads(&reads, &self.open_tickets()?, false).await?;
                 reads.aliases = self.repo_aliases_snapshot();
                 let dismissed_rows = self.store.flow_dismissed_edges()?;
