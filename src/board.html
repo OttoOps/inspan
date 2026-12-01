@@ -13872,7 +13872,7 @@ function confUpstreams() {
 function confAllKeys() {
   return confJson("json", [], {
     label: "The file", reset: false,
-    help: "Only what the file sets. Remove a key to return it to its default. maxConcurrentRuns, upstreams and board.remote need a restart. Everything else applies on save.",
+    help: "Only what the file sets. Remove a key to return it to its default. maxConcurrentRuns, upstreams, board.remote and harness need a restart. Everything else applies on save.",
     effective: () => overDefaults(conf.data.defaults, conf.draft),
     effectiveLabel: "Every key, with defaults",
   });
