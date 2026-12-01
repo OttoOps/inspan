@@ -82,7 +82,8 @@ view as one page, so every list keeps enough height to read.
   `humanTitle` in `/api/state`, beside its label as a code badge, and a status
   pill read from its workers: Needs you, Blocked, Paused, Failed, Stuck,
   Running, Launching, Ready, Attention, In review, Waiting or Idle. Pause and
-  Close sit beside the pill. A ticket split into pull requests shows
+  Close sit beside the pill, and a launch that has not joined yet shows Retry
+  and Drop there ([stuck launches](#stuck-launches)). A ticket split into pull requests shows
   `Step 3/4` beside the pill, and its tooltip adds how many have merged. The
   row's mark repeats its state:
 
@@ -380,7 +381,8 @@ and PRs show only that list, one tap from the top. The Needs you cards
 compact so all four fit on a 390x844 screen, with Reply and Dismiss as icon
 buttons, and each issue and pull request row stacks on two lines: its key and
 full title, then its parent, status and age. On a phone, a row's Pause and
-Close are in its long-press menu, and Pause is also in the inspector.
+Close are in its long-press menu, and Pause is also in the inspector. Retry
+and Drop stay on the row.
 
 The gear button in the header opens [Settings](#settings). What it shows
 depends on who opened the board.
@@ -983,8 +985,9 @@ the item does:
   message, its review link and Open thread. An answer or Dismiss waits in the
   same undo window as the buttons, and while it waits the menu offers Undo.
 - **Ticket row:** Inspect, Open thread, Open PR, Go to card, Pause or Resume,
-  Close ticket on an idle, paused or failed ticket, Settle on a finished one,
-  and the worker list toggles.
+  Close ticket on an idle, paused or failed ticket, Retry launch and Drop
+  launch on a launch that has not joined, Settle on a finished one, and the
+  worker list toggles.
 - **Pull request row:** Inspect and Open PR.
 - **Ready queue row:** Inspect, Open on GitHub, Launch for an open issue with no
   ticket, and its linked issues.
@@ -1831,6 +1834,29 @@ restarts its settle clock. **Settle** on a row and **Settle all done** do it by
 hand. An open ticket that is idle, paused or failed also shows **Close**, which
 closes its link and moves it to **Done** so you can settle it without visiting
 the thread.
+
+## Stuck launches
+
+A launch that has not joined yet holds a [ticket cap](config.md#the-ticket-cap)
+slot and blocks a relaunch of its issue. Its row, its long-press menu and its
+inspector offer two ways to clear it. Before T3 has made its thread, the
+inspector is the one its node opens in the [queue graph](#the-queue--graph-view).
+
+| Launch | Retry | Drop |
+|---|---|---|
+| Preparing: no thread yet | - | - |
+| Joining: its thread is starting | - | yes |
+| Stuck, with an issue | yes | yes |
+| Stuck, a dispatch with no issue | - | yes |
+
+**Drop** frees the slot and resolves the launch's never-joined card. **Retry**
+drops it, then launches its issue again with the same parent issue, part and
+project. Each sends the row's `launchId` to
+[`POST /api/pending/{label}/drop` or `/retry`](#http-routes). When the service
+refuses, for example while T3 has not answered the launch request yet, the
+board shows its reason and keeps the row. When a retry drops the launch but
+the new launch fails, the board says so. The never-joined report card names
+the controls its launch has.
 
 ## Pausing
 

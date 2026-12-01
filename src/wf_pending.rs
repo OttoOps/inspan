@@ -306,12 +306,15 @@ impl Wf {
             return Ok(());
         }
         if p.parent == BOARD {
+            let fix = match p.identity.issue {
+                Some(_) => "Retry on its board row launches it again, and Drop frees its slot.",
+                None => "Drop on its board row frees its slot.",
+            };
             let next = match p.thread {
-                Some(_) => {
-                    "Open its thread to see where it stopped. Archiving or deleting that thread drops the \
-                            launch and frees its slot."
-                }
-                None => "Its launch never returned a thread.",
+                Some(_) => format!(
+                    "Open its thread to see where it stopped. {fix} Archiving or deleting that thread frees the slot too."
+                ),
+                None => format!("Its launch never returned a thread. {fix}"),
             };
             let body = format!("{} was opened {age:.0} min ago and never joined. {next}", p.label);
             let handle = self.store.msg_new(WATCHER, BOARD, "report", &body, &self.now())?;

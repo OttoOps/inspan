@@ -3357,6 +3357,41 @@ function launchNote(t) {
   return stuck ? "Launched, but the thread never joined" : "Launched, waiting for the thread to join";
 }
 
+function pendingActs(t) {
+  if (t.joined !== false || t.done || !t.launchId) return { retry: false, drop: false };
+  const stuck = t.launch === "stuck";
+  return { retry: stuck && !!t.issue, drop: stuck || t.launch === "joining" };
+}
+
+let stateFloor = 0;
+
+async function refreshState() {
+  try {
+    const s = await send("GET", "/api/state");
+    if (s && revOf(s) >= revOf(state)) {
+      stateFloor = revOf(s);
+      render(s);
+    }
+  } catch (_) {}
+}
+
+function renderLive(s) {
+  if (revOf(s) >= stateFloor) render(s);
+}
+
+function pendingAct(btn, t, what) {
+  const path = "/api/pending/" + encodeURIComponent(t.label) + "/" + what;
+  return act(btn, path, { launchId: t.launchId }, async (r) => {
+    const relaunch = r && r.launch;
+    if (relaunch && relaunch.ok === false) {
+      await refreshState();
+      throw new Error("Dropped " + t.label + ", but launching it again failed: " + (relaunch.error || "no reason given"));
+    }
+    announce(what === "retry" ? "Launching " + t.label + " again." : "Dropped " + t.label + "'s launch. Its slot is free.");
+    await refreshState();
+  });
+}
+
 function markOf(state, cards) {
   return state === "need" && cards.some((c) => FAIL_KINDS.has(c.kind)) ? "fail" : state;
 }
@@ -5124,6 +5159,19 @@ function patchTicket(el, t, ctx) {
   if (cb) {
     cb.hidden = !canClose;
     if (canClose) setAttr(cb, "aria-label", "Close " + t.label);
+  }
+  const pa = ctx.done ? { retry: false, drop: false } : pendingActs(t);
+  for (const [what, word] of [["retry", "Retry"], ["drop", "Drop"]]) {
+    let b = part(side, what);
+    if (!b && pa[what]) {
+      b = h("button", { class: "linkish", type: "button", "data-part": what }, word);
+      b.addEventListener("click", () => pendingAct(b, el._t, what));
+      side.append(b);
+    }
+    if (b) {
+      b.hidden = !pa[what];
+      if (pa[what]) setAttr(b, "aria-label", (what === "retry" ? "Retry the launch of " : "Drop the launch of ") + t.label);
+    }
   }
   if (ctx.done) {
     let b = side.querySelector('[data-part="settle"]');
@@ -10378,7 +10426,7 @@ async function probeRemoteAuth() {
     try { data = await r.json(); } catch (_) { data = null; }
     if (handleAuthFailure(r.status, data, false)) return;
     if (r.ok && data) {
-      try { render(data); } catch (err) { console.error(err); }
+      try { renderLive(data); } catch (err) { console.error(err); }
     }
   } catch (_) {} finally {
     if (abortTimer !== null) clearTimeout(abortTimer);
@@ -10399,7 +10447,7 @@ function connect() {
     everConnected = true;
     setConnected(true);
     lastStateClock = new Date().toTimeString().slice(0, 5);
-    try { render(JSON.parse(e.data)); } catch (err) { console.error(err); }
+    try { renderLive(JSON.parse(e.data)); } catch (err) { console.error(err); }
   });
   cur.onerror = () => {
     if (es === cur) es = null;
@@ -10428,7 +10476,7 @@ function closeErr(id) {
   else if (id === "arch-err") { const t = $("tix-tabs").querySelector('[aria-selected="true"]'); if (t) t.focus(); }
   else $("vt-" + $("app").dataset.view).focus();
 }
-async function act(btn, path) {
+async function act(btn, path, body, done) {
   if (btn.getAttribute("aria-disabled") === "true") return;
   const sub = dr.sub;
   const mine = { sub };
@@ -10438,7 +10486,10 @@ async function act(btn, path) {
   const said = btn.getAttribute("aria-label");
   const error = $(errorId);
   error.hidden = true;
-  try { await post(path); }
+  try {
+    const r = await post(path, body);
+    if (done) await done(r);
+  }
   catch (e) {
     if (drShows(errorId, sub, said, e.message, btn)) return;
     errFrom.set(errorId, btn);
@@ -10772,7 +10823,7 @@ function initDrawer() {
         h("span", { class: "chip", "data-part": "prio", hidden: true }), h("span", { class: "chip", "data-part": "ms", hidden: true })),
       h("div", { class: "dr-acts", "data-part": "acts", role: "group", "aria-label": "Actions" },
         link("gh-issue"), link("gh-pr"), h("span", { "data-part": "t3" }),
-        btn("tocard"), btn("pause"), btn("settle"), btn("restore"), btn("launch"), btn("run"), btn("nisflip")),
+        btn("tocard"), btn("pause"), btn("retry"), btn("drop"), btn("settle"), btn("restore"), btn("launch"), btn("run"), btn("nisflip")),
       h("div", { class: "dr-optin", "data-part": "optin", hidden: true }),
       sec("cover", "Already covered", h("ul", { class: "dr-list dr-cover", "data-part": "cover-l" })),
       sec("needs", "Needs you", h("ul", { class: "dr-list", "data-part": "needs-l" })),
@@ -11178,6 +11229,9 @@ function paintTicketDrawer(t, settled) {
   const pausable = !settled && !t.done && !!t.thread && t.joined !== false;
   drBtn("pause", pausable, t.paused ? "Resume" : "Pause", (t.paused ? "Resume " : "Pause ") + t.label,
     (b) => act(b, "/api/links/" + th + (t.paused ? "/resume" : "/pause")));
+  const pa = settled ? { retry: false, drop: false } : pendingActs(t);
+  drBtn("retry", pa.retry, "Retry launch", "Retry the launch of " + t.label, (b) => pendingAct(b, t, "retry"));
+  drBtn("drop", pa.drop, "Drop launch", "Drop the launch of " + t.label, (b) => pendingAct(b, t, "drop"));
   drBtn("settle", !settled && !!t.done && !!t.thread, "Settle", "Settle " + t.label, (b) => act(b, "/api/tickets/" + th + "/settle"));
   drBtn("restore", settled, "Restore", "Restore " + t.label, (b) => act(b, "/api/tickets/" + th + "/restore"));
   drClear("tocard", "launch", "run", "nisflip", "note");
@@ -11203,7 +11257,7 @@ function paintCardDrawer(c) {
   drPills(k.mk, k.word, null, c.label || c.id, false, c);
   const l = k.p.link;
   drLink("gh-issue", l && l.href, l ? l.text + (/^https:\/\/github\.com\//.test(l.href) ? " on GitHub" : "") : "", l ? l.text + " for card " + cardLabel(c) : "");
-  drClear("gh-pr", "pause", "settle", "restore", "launch", "run", "nisflip", "needs", "latest", "workers", "deps");
+  drClear("gh-pr", "pause", "retry", "drop", "settle", "restore", "launch", "run", "nisflip", "needs", "latest", "workers", "deps");
   drT3(c.link, cardLabel(c));
   drBtn("tocard", true, "Go to card " + c.id, "Go to card " + cardLabel(c) + " in Needs you", () => { jumpToCard(c.id); drUncover(cardEl(c.id)); });
   drSec("note", true);
@@ -11215,7 +11269,7 @@ function paintNewDrawer(i) {
   drHead(i.label, "", i.title || i.label);
   drPills("idle", i.dismissed ? "dismissed" : "new issue", null, i.label, false, i);
   drLink("gh-issue", i.url, "Open issue on GitHub", "Open issue " + i.label + " on GitHub");
-  drClear("gh-pr", "tocard", "pause", "settle", "restore", "run", "needs", "latest", "workers", "deps");
+  drClear("gh-pr", "tocard", "pause", "retry", "drop", "settle", "restore", "run", "needs", "latest", "workers", "deps");
   const slot = drPart("t3");
   setLink(slot, i.threadLink, "Open filing thread", "Open the thread that filed " + i.label);
   if (slot.firstChild) setAttr(slot.firstChild, "class", "btn");
@@ -11848,6 +11902,9 @@ function paintIssueDrawer(n) {
   drOptIn(n);
   drLink("gh-issue", n.url, "Open issue on GitHub", "Open issue " + label + " on GitHub");
   drClear("gh-pr", "tocard", "pause", "settle", "restore", "launch", "nisflip", "needs", "latest", "workers");
+  const pa = pt ? pendingActs(pt) : { retry: false, drop: false };
+  drBtn("retry", pa.retry, "Retry launch", "Retry the launch of " + label, (btn) => pendingAct(btn, pt, "retry"));
+  drBtn("drop", pa.drop, "Drop launch", "Drop the launch of " + label, (btn) => pendingAct(btn, pt, "drop"));
   if (n.ticket && safeUrl(n.ticket.link)) drT3(n.ticket.link, label);
   else drClear("t3");
   const ep = epicRef(n);
@@ -11999,7 +12056,7 @@ function backlogOf(g) {
 function paintInitDrawer(g) {
   const x = initRow(g, "");
   drHead(x.meta || x.name, x.tag || "", x.name);
-  drClear("gh-pr", "gh-issue", "t3", "tocard", "pause", "settle", "restore", "launch", "run", "nisflip", "needs", "latest", "note", "workers", "deps", "optin", "down");
+  drClear("gh-pr", "gh-issue", "t3", "tocard", "pause", "retry", "drop", "settle", "restore", "launch", "run", "nisflip", "needs", "latest", "note", "workers", "deps", "optin", "down");
   const zh = drPart("zhead");
   zh.hidden = false;
   const slots = x.slots + (x.slots === 1 ? " slot" : " slots") + (x.w ? " (" + (x.slots - x.w) + " + watcher)" : "");
@@ -12522,6 +12579,10 @@ function cmenuInspect(row) {
   return sub ? { label: "Inspect", run: () => openDrawer(sub, { el: row, item: row }) } : null;
 }
 
+function samePending(el, t, item) {
+  return item && { ...item, run: () => { if (el._t && el._t.launchId === t.launchId) item.run(); } };
+}
+
 function ticketMenu(el) {
   if (el.classList.contains("gone") || !el._t) return null;
   const t = el._t;
@@ -12539,6 +12600,8 @@ function ticketMenu(el) {
       { sep: true },
       cmenuCtl(el, part(el, "pause")),
       cmenuCtl(el, part(el, "close"), "Close ticket"),
+      samePending(el, t, cmenuCtl(el, part(el, "retry"), "Retry launch")),
+      samePending(el, t, cmenuCtl(el, part(el, "drop"), "Drop launch")),
       cmenuCtl(el, part(el, "settle"), "Settle"),
       { sep: true },
       cmenuCtl(el, more, more && more.getAttribute("aria-expanded") === "true" ? "Show fewer workers" : "Show all workers"),
