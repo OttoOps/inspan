@@ -21,7 +21,7 @@ use crate::issues::{FileIssuesArgs, IssueArgs, IssueStatusArgs};
 use crate::merge::MergeArgs;
 use crate::reach::{Reach, ReachPoint};
 use crate::sentinels::{Sentinel, Sentinels};
-use crate::store::{Bind, Identity, Link, Pending, PrBrief, Store};
+use crate::store::{Bind, Identity, LEGACY_LAUNCH_ID, Link, Pending, PrBrief, Store};
 use crate::t3::T3Client;
 use crate::tokens::{T3Tokens, TokenSource};
 use crate::usage::UsageSource;
@@ -937,7 +937,10 @@ impl Wf {
         let row = rows.iter().find(|p| p.parent == a.parent && p.label == a.label).cloned();
         let ours = |p: &Pending| match &a.launch_id {
             Some(id) => p.launch_id.as_ref() == Some(id),
-            None => p.thread.as_deref().is_none_or(|t| t == me),
+            None => match p.thread.as_deref() {
+                Some(t) => t == me,
+                None => p.parent != BOARD || p.launch_id.as_deref().is_none_or(|i| i.starts_with(LEGACY_LAUNCH_ID)),
+            },
         };
         let gone = a.launch_id.is_some() && !rows.iter().any(|p| p.launch_id == a.launch_id);
         let taken = row.as_ref().is_some_and(|p| !ours(p));

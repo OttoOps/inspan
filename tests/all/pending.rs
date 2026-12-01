@@ -5,7 +5,9 @@ use t3_codemode::board::BOARD;
 use t3_codemode::config::{Config, LinkParams};
 use t3_codemode::doctor;
 use t3_codemode::fake::{Gate, Rule, project};
-use t3_codemode::store::{AskLaunch, Bind, Identity, LaunchStage, Pending, PendingLaunch, PickHold, PickRecord, Store};
+use t3_codemode::store::{
+    AskLaunch, Bind, Identity, LEGACY_LAUNCH_ID, LaunchStage, Pending, PendingLaunch, PickHold, PickRecord, Store,
+};
 
 use crate::board::start;
 use crate::common::*;
@@ -199,7 +201,8 @@ fn a_pending_row_saved_before_launch_ids_gets_one_when_the_store_opens() {
     store.pending_put(&Pending { launch_id: None, ..row(BOARD, "widgets#9", T0, None) }).unwrap();
     drop(store);
     let p = Store::open(dir.path()).unwrap().pending_all().unwrap();
-    assert_eq!(p[0].launch_id.as_deref().map(str::len), Some(24), "{p:?}");
+    let id = p[0].launch_id.as_deref().unwrap();
+    assert!(id.starts_with(LEGACY_LAUNCH_ID) && id.len() == LEGACY_LAUNCH_ID.len() + 24, "{p:?}");
 }
 
 #[tokio::test]
@@ -342,13 +345,19 @@ async fn a_dropped_launch_with_a_brief_from_before_launch_ids_leaves_its_replace
 async fn a_join_without_a_launch_id_takes_only_its_own_launch() {
     let h = H::new();
     h.app.store.pending_put(&row(BOARD, "widgets#9", T0, Some("launch:1"))).unwrap();
-    h.app.store.pending_put(&row(BOARD, "widgets#8", T0, None)).unwrap();
+    let legacy = Some(format!("{LEGACY_LAUNCH_ID}widgets#8"));
+    h.app.store.pending_put(&Pending { launch_id: legacy, ..row(BOARD, "widgets#8", T0, None) }).unwrap();
     h.app.store.pending_put(&row(BOARD, "widgets#7", T0, Some("launch:7"))).unwrap();
+    h.app.store.pending_put(&dispatching("widgets#6", T0, None)).unwrap();
+    h.app.store.pending_put(&row(TICKET, "w1", T0, None)).unwrap();
     h.wf("launch:1", "join", json!({"parent": BOARD, "label": "widgets#9", "role": "ticket"})).await;
     h.wf("launch:2", "join", json!({"parent": BOARD, "label": "widgets#8", "role": "ticket"})).await;
+    h.wf("launch:w1", "join", json!({"parent": TICKET, "label": "w1", "role": "worker"})).await;
     let stranger = h.wf_err("launch:3", "join", json!({"parent": BOARD, "label": "widgets#7", "role": "ticket"})).await;
     assert!(stranger.contains("widgets#7 under board is held by another launch"), "{stranger}");
-    assert_eq!(labels(&h), vec!["widgets#7"]);
+    let early = h.wf_err("launch:4", "join", json!({"parent": BOARD, "label": "widgets#6", "role": "ticket"})).await;
+    assert!(early.contains("widgets#6 under board is held by another launch"), "{early}");
+    assert_eq!(labels(&h), vec!["widgets#7", "widgets#6"]);
 }
 
 #[tokio::test]
