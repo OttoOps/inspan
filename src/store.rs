@@ -1332,6 +1332,19 @@ impl Store {
         if pending.at != seen.at || pending.launch_id != seen.launch_id || pending.thread != seen.thread {
             return Ok(None);
         }
+        let joined: Option<String> = tx
+            .query_row(
+                "SELECT child FROM links WHERE parent = ?1 AND closed = 0 AND json_extract(data, '$.label') = ?2 LIMIT 1",
+                params![parent, label],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(child) = joined {
+            bail!(
+                "{label} already joined {parent} as {child}, so it is not stuck; t3cm keeps resending its launch \
+                 until T3 confirms it"
+            );
+        }
         tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label])?;
         let mut picks = Vec::new();
         if let Some(h) = &pending.launch.pick

@@ -138,6 +138,26 @@ async fn dropping_a_launch_that_never_returned_a_thread_gives_back_its_pool_pick
 }
 
 #[tokio::test]
+async fn a_launch_that_joined_before_t3_confirmed_it_cannot_be_dropped() {
+    let h = one_ticket_board();
+    let held = pick(&h, T0);
+    let mut row = dispatching("widgets#9", T0, Some(held));
+    row.identity.issue = Some("o/widgets#9".into());
+    h.app.store.pending_put(&row).unwrap();
+    let id = row.launch_id.clone().unwrap();
+    h.wf("launch:1", "join", json!({"parent": BOARD, "label": "widgets#9", "role": "ticket", "launchId": id})).await;
+    assert_eq!(labels(&h), vec!["widgets#9"]);
+    let s = start(h).await;
+    let r = s.post("/api/pending/widgets%239/retry", json!({"launchId": id}), Some(&s.csrf()), None).await;
+    assert_eq!(r.status(), 400);
+    let v: Value = r.json().await.unwrap();
+    assert!(v["error"].as_str().unwrap().contains("widgets#9 already joined board as launch:1"), "{v}");
+    assert_eq!(labels(&s.h), vec!["widgets#9"]);
+    assert!(s.h.app.store.pick_get(held).unwrap().is_some());
+    assert_eq!(credits(&s.h), vec![-3, 3]);
+}
+
+#[tokio::test]
 async fn a_launch_t3_has_not_answered_cannot_be_dropped_until_the_call_ends() {
     let h = one_ticket_board();
     let gate = Gate::new();

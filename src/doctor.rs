@@ -546,8 +546,12 @@ fn pending_checked(store: &Store, clock: &dyn Clock, repair: bool) -> Result<Fin
         let Some(why) = stuck(store, clock, &p)? else { continue };
         if !repair {
             f.problems.push(format!("{what}: {why}; {REPAIR}"));
-        } else if let Some(d) = store.pending_drop(BOARD, &p, "dropped by t3cm doctor", &iso(clock.now()))? {
-            f.warnings.push(format!("repaired: dropped {what} ({why}){}", released(&d)));
+        } else {
+            match store.pending_drop(BOARD, &p, "dropped by t3cm doctor", &iso(clock.now())) {
+                Ok(Some(d)) => f.warnings.push(format!("repaired: dropped {what} ({why}){}", released(&d))),
+                Ok(None) => {}
+                Err(e) => f.warnings.push(format!("{what}: not repaired ({e:#})")),
+            }
         }
     }
     let held: HashSet<i64> = store
