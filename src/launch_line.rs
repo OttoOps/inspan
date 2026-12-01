@@ -476,6 +476,7 @@ impl Wf {
         });
         let r = self.t3.call("t3_thread_launch", input).await?;
         let thread = r["threadId"].as_str().ok_or_else(|| anyhow!("t3_thread_launch returned no threadId"))?;
+        resolved.launched();
         let listed: Vec<Value> = projects.iter().map(|p| json!({"id": p["id"], "title": p["title"]})).collect();
         let now = self.now();
         let mut data = json!({

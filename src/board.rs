@@ -17,7 +17,7 @@ use crate::flow::FlowPick;
 use crate::flow_run::{EPIC_GATE, EpicLaunch, RunArgs, RunCard, START_RUN};
 use crate::issues::issue_key;
 use crate::moves::Offer;
-use crate::pools::Picked;
+use crate::pools::{HeldPick, Picked};
 use crate::reconcile::{CardPr, card_pr};
 use crate::slots::{self, Caps, REPO_CONFIG_FILE};
 use crate::store::{Identity, Link, Pending};
@@ -733,7 +733,15 @@ pub(crate) struct ResolvedLaunch {
     pub(crate) model: String,
     pub(crate) effort: Option<String>,
     pub(crate) source: String,
-    pub(crate) picked: Option<Picked>,
+    pub(crate) picked: Option<HeldPick>,
+}
+
+impl ResolvedLaunch {
+    pub(crate) fn launched(&self) {
+        if let Some(p) = &self.picked {
+            p.keep();
+        }
+    }
 }
 
 fn effort_from_selection(selection: &Value) -> Option<String> {
@@ -2376,7 +2384,7 @@ impl Wf {
     pub(crate) async fn resolve_ask_model(&self) -> Result<ResolvedLaunch> {
         let ask = AskConfig::from_board(&self.config().board);
         if let Some(pool) = ask.pool {
-            let p = self.pick(&pool).await?;
+            let p = self.hold(self.pick(&pool).await?);
             return Ok(ResolvedLaunch {
                 selection: p.model_selection.clone(),
                 instance_id: p.instance_id.clone(),
@@ -2526,7 +2534,7 @@ impl Wf {
         match (model_arg, effort_arg) {
             (None, None) => match base {
                 BaseSpec::Pool { pool, source } => {
-                    let p = self.pick(&pool).await?;
+                    let p = self.hold(self.pick(&pool).await?);
                     Ok(ResolvedLaunch {
                         selection: p.model_selection.clone(),
                         instance_id: p.instance_id.clone(),
@@ -2632,7 +2640,7 @@ impl Wf {
                         );
                     }
                     if cfg.effort.as_deref() == Some(effort) {
-                        let p = self.pick(&pool).await?;
+                        let p = self.hold(self.pick(&pool).await?);
                         return Ok(ResolvedLaunch {
                             selection: p.model_selection.clone(),
                             instance_id: p.instance_id.clone(),
@@ -3099,7 +3107,10 @@ impl Wf {
         let dispatched = std::time::Instant::now();
         let launched = self.t3.call("t3_thread_launch", input).await;
         let r = match launched {
-            Ok(r) if r["threadId"].is_string() => r,
+            Ok(r) if r["threadId"].is_string() => {
+                resolved.launched();
+                r
+            }
             other => {
                 let why = match other {
                     Err(e) => e.to_string(),
@@ -3211,7 +3222,10 @@ impl Wf {
         let dispatched = std::time::Instant::now();
         let launched = self.t3.call("t3_thread_launch", input).await;
         let r = match launched {
-            Ok(r) if r["threadId"].is_string() => r,
+            Ok(r) if r["threadId"].is_string() => {
+                resolved.launched();
+                r
+            }
             other => {
                 let why = match other {
                     Err(e) => e.to_string(),

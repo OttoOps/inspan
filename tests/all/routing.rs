@@ -131,7 +131,7 @@ async fn picks_of_a_member_no_longer_in_the_pool_still_count_toward_shares() {
             thread: None,
             moved_from: None,
         };
-        h.app.store.pick_add(&p).unwrap();
+        h.app.store.pick_add(&p, &Default::default()).unwrap();
     }
     let v = stats(&h, "").await;
     assert_eq!((v["picks"].clone(), v["shareBasis"].clone()), (json!(4), json!("picks")));

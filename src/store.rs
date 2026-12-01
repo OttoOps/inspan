@@ -2044,33 +2044,35 @@ impl Store {
         Ok(rows.into_iter().collect())
     }
 
-    pub fn pool_credits_put(&self, pool: &str, credits: &BTreeMap<String, i64>) -> Result<()> {
+    pub fn pick_rollback(&self, seq: i64, pool: &str, debit: &BTreeMap<String, i64>) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
-        for (instance, credit) in credits {
-            tx.execute(
-                "INSERT INTO pool_members (pool, instance, credit) VALUES (?1, ?2, ?3)
-                 ON CONFLICT (pool, instance) DO UPDATE SET credit = excluded.credit",
-                params![pool, instance, credit],
-            )?;
+        let removed = tx.execute(
+            "DELETE FROM pool_picks WHERE seq = ?1 AND pool = ?2 AND json_extract(data, '$.thread') IS NULL",
+            params![seq, pool],
+        )?;
+        if removed == 1 {
+            add_credits(&tx, pool, debit, -1)?;
         }
         self.commit(tx)?;
-        Ok(())
+        Ok(removed == 1)
     }
 
-    pub fn pick_add(&self, p: &PickRecord) -> Result<i64> {
+    pub fn pick_add(&self, p: &PickRecord, debit: &BTreeMap<String, i64>) -> Result<i64> {
         let s = serde_json::to_string(p)?;
-        self.with(|c| {
-            c.execute(
-                "INSERT INTO pool_picks (pool, instance, at, handle, data) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![p.pool, p.instance_id, p.at, p.handle, s],
-            )?;
-            let seq = c.last_insert_rowid();
-            if seq % 100 == 0 {
-                c.execute("DELETE FROM pool_picks WHERE seq <= ?1", [seq - KEEP_PICKS])?;
-            }
-            Ok(seq)
-        })
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        add_credits(&tx, &p.pool, debit, 1)?;
+        tx.execute(
+            "INSERT INTO pool_picks (pool, instance, at, handle, data) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![p.pool, p.instance_id, p.at, p.handle, s],
+        )?;
+        let seq = tx.last_insert_rowid();
+        if seq % 100 == 0 {
+            tx.execute("DELETE FROM pool_picks WHERE seq <= ?1", [seq - KEEP_PICKS])?;
+        }
+        self.commit(tx)?;
+        Ok(seq)
     }
 
     pub fn pick_launched(&self, seq: i64, handle: Option<&str>, thread: &str) -> Result<()> {
@@ -2321,6 +2323,22 @@ impl Store {
         self.commit(tx)?;
         Ok(active)
     }
+}
+
+fn add_credits(
+    tx: &rusqlite::Transaction,
+    pool: &str,
+    delta: &BTreeMap<String, i64>,
+    sign: i64,
+) -> rusqlite::Result<()> {
+    for (instance, d) in delta {
+        tx.execute(
+            "INSERT INTO pool_members (pool, instance, credit) VALUES (?1, ?2, ?3)
+             ON CONFLICT (pool, instance) DO UPDATE SET credit = credit + excluded.credit",
+            params![pool, instance, sign * d],
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
