@@ -332,7 +332,7 @@ async fn the_deny_list_is_enforced_host_side() {
 #[test]
 fn stdio_mode_speaks_mcp() {
     let home = tempfile::tempdir().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_t3cm"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_inspan"))
         .args(["stdio", "--state-dir"])
         .arg(home.path().join("state"))
         .env("T3CODE_HOME", home.path())

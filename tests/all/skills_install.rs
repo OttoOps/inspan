@@ -5,7 +5,7 @@ use inspan::skills::{self, Bundle, FileState, Mode, Options, Paths, SkillState};
 use serde_json::{Value, json};
 
 fn t3cm(home: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_t3cm"))
+    Command::new(env!("CARGO_BIN_EXE_inspan"))
         .args(args)
         .env("HOME", home)
         .env("USERPROFILE", home)
@@ -90,7 +90,7 @@ fn update_keeps_a_locally_edited_file_unless_forced() {
     let worker = st["skills"].as_array().unwrap().iter().find(|s| s["name"] == "t3-worker").unwrap();
     assert_eq!(worker["state"], "edited");
     assert_eq!(worker["files"], json!([{"path": "t3-worker/procedure.md", "state": "edited"}]));
-    assert_eq!(st["fix"], "t3cm skills update --force");
+    assert_eq!(st["fix"], "inspan skills update --force");
 
     let out = t3cm(home.path(), &["skills", "update", "--force"]);
     assert!(out.status.success(), "{}", text(&out));
@@ -149,7 +149,7 @@ fn status_reports_an_npx_skills_install_and_its_skew() {
     let shown = text(&out);
     assert!(shown.contains("npx skills (commit 8e179c3)"), "{shown}");
     assert!(shown.contains("1 of its files differ from this release"), "{shown}");
-    assert!(shown.contains("fix: t3cm skills install --take-over"), "{shown}");
+    assert!(shown.contains("fix: inspan skills install --take-over"), "{shown}");
     let (_, st) = status_json(home.path());
     assert_eq!(st["foreign"]["tool"], "npx skills");
     assert_eq!(st["foreign"]["commit"], "8e179c3aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
@@ -165,7 +165,7 @@ fn install_takes_over_an_npx_skills_install_only_when_asked() {
     for args in [&["skills", "install"][..], &["skills", "update"][..]] {
         let out = t3cm(home.path(), args);
         assert!(!out.status.success(), "{args:?}");
-        assert!(text(&out).contains("t3cm skills install --take-over"), "{}", text(&out));
+        assert!(text(&out).contains("inspan skills install --take-over"), "{}", text(&out));
     }
     assert_eq!(std::fs::read(&lock).unwrap(), before, "nothing changes without --take-over");
     assert!(!home.path().join(".config").join("t3-workflow").join("installed.json").exists());
@@ -317,7 +317,7 @@ fn a_fresh_install_that_lost_its_manifest_resumes_without_a_take_over() {
     std::fs::remove_file(&paths.manifest).unwrap();
     let st = skills::status(&paths, &b).unwrap();
     assert!(st.foreign.is_none(), "{st:?}");
-    assert_eq!(st.fix.as_deref(), Some("t3cm skills install"));
+    assert_eq!(st.fix.as_deref(), Some("inspan skills install"));
     assert_eq!(skills::sync(&paths, &b, opts).unwrap().written, ["b/SKILL.md"]);
     assert!(skills::status(&paths, &b).unwrap().current);
 }
@@ -420,7 +420,7 @@ fn claude_config_dir_picks_the_folder_to_link_into() {
     let home = tempfile::tempdir().unwrap();
     let cfg = home.path().join("claude-2");
     std::fs::create_dir(&cfg).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_t3cm"))
+    let out = Command::new(env!("CARGO_BIN_EXE_inspan"))
         .args(["skills", "install"])
         .env("HOME", home.path())
         .env("USERPROFILE", home.path())
@@ -551,7 +551,7 @@ fn gemini_home_picks_the_antigravity_folder_to_link_into() {
     let home = tempfile::tempdir().unwrap();
     let profile = home.path().join("profile");
     std::fs::create_dir_all(profile.join("config")).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_t3cm"))
+    let out = Command::new(env!("CARGO_BIN_EXE_inspan"))
         .args(["skills", "install"])
         .env("HOME", home.path())
         .env("USERPROFILE", home.path())

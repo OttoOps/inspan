@@ -6,13 +6,18 @@ RELEASES="${T3CM_RELEASES_URL:-https://github.com/$REPO/releases}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" && pwd)"
 CRATE="$(dirname "$HERE")"
 BIN_DIR="$HOME/.local/bin"
-UNIT=t3-codemode.service
+BIN=inspan
+SHIM=t3cm
+UNIT=inspan.service
+LEGACY_UNIT=t3-codemode.service
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-LABEL=com.ottoops.t3-codemode
+LABEL=com.ottoops.inspan
+LEGACY_LABEL=com.ottoops.t3-codemode
 AGENT_DIR="$HOME/Library/LaunchAgents"
-MAC_LOGS="$HOME/Library/Logs/t3-codemode"
+MAC_LOGS="$HOME/Library/Logs/inspan"
 MCP_NAME=t3cm
-MCP_URL=http://127.0.0.1:47731/mcp
+PORT=47731
+MCP_URL=http://127.0.0.1:$PORT/mcp
 # shellcheck disable=SC2016
 MCP_ADD=(claude mcp add --transport http --scope user "$MCP_NAME" "$MCP_URL" --header 'X-T3-Thread: ${T3CODE_THREAD_ID}' --header 'X-T3-Config-Dir: ${CLAUDE_CONFIG_DIR:-}')
 T3_HOME="${T3CODE_HOME:-$HOME/.t3}"
@@ -26,15 +31,17 @@ usage: $0 [--version vX.Y.Z] [--target TRIPLE] [--files-only] [--workflow | --no
        $0 --from-source [--files-only] [--workflow | --no-workflow]
        $0 --uninstall [--files-only]
 
-Installs t3cm to ~/.local/bin and its user service (a systemd user unit on
-Linux, a launchd agent on macOS), then registers the MCP server with Claude
+Installs inspan to ~/.local/bin, with a t3cm link to it for one release, and
+its user service (a systemd user unit on Linux, a launchd agent on macOS),
+replacing the t3-codemode service an older release installed. Then it
+registers the MCP server with Claude
 Code and any T3 Antigravity profiles. By default it downloads the latest release from $REPO and checks
 it against the release's SHA256SUMS, and with gh signed in, its build
 provenance too. Then it asks whether to use the T3 workflow, and on yes runs
-t3cm skills install, which writes the release's workflow skills and applies
+inspan skills install, which writes the release's workflow skills and applies
 their setup steps. Skills that npx skills or a copy by hand installed are
-replaced (t3cm skills install --take-over) unless you say no. A rerun brings
-skills t3cm installed to the new release without asking.
+replaced (inspan skills install --take-over) unless you say no. A rerun brings
+skills inspan installed to the new release without asking.
 
   --version vX.Y.Z   install that release instead of the latest
   --target TRIPLE    release build to fetch (default: musl on Linux, the Mac's own arch)
@@ -43,7 +50,7 @@ skills t3cm installed to the new release without asking.
   --files-only       install or remove the files without touching systemd or launchd
   --workflow         install, take over or update the workflow skills without asking (the default with no terminal)
   --no-workflow      leave the workflow skills alone
-  --uninstall        stop and remove the service, the binary and the MCP entries; keep the store and the skills
+  --uninstall        stop and remove the service, the binaries and the MCP entries; keep the store and the skills
 EOF
 }
 
@@ -162,27 +169,219 @@ plist_value() {
 
 render_plist() {
   plist_value "$HOME"
-  sed -e "s|@BIN@|$BIN_DIR/t3cm|g" -e "s|@LOGS@|$MAC_LOGS|g" -e "s|@HOME@|$HOME|g" "$1" >"$2"
+  sed -e "s|@BIN@|$BIN_DIR/$BIN|g" -e "s|@LOGS@|$MAC_LOGS|g" -e "s|@HOME@|$HOME|g" "$1" >"$2"
   plutil -lint "$2" >/dev/null || die "the rendered plist $2 does not lint"
   chmod 0644 "$2"
 }
 
 launchd_loaded() {
-  launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1
+  launchctl print "gui/$(id -u)/${1:-$LABEL}" >/dev/null 2>&1
 }
 
 launchd_unload() {
-  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-  local i
+  local label="${1:-$LABEL}" i
+  launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
   for i in $(seq 50); do
-    launchd_loaded || return 0
+    launchd_loaded "$label" || return 0
     sleep 0.2
   done
-  die "launchd still has $LABEL loaded after bootout (tried $i times)"
+  die "launchd still has $label loaded after bootout (tried $i times)"
+}
+
+legacy_agent_path() {
+  launchctl print "gui/$(id -u)/$LEGACY_LABEL" 2>/dev/null | awk '/^[[:space:]]*path = / { sub(/^[[:space:]]*path = /, ""); print; exit }'
+}
+
+check_legacy_service() {
+  [ -z "$FILES_ONLY" ] || return 0
+  local plist="$AGENT_DIR/$LEGACY_LABEL.plist" loaded_from
+  case "$OS" in
+    linux)
+      [ -e "$UNIT_DIR/$LEGACY_UNIT" ] || return 0
+      if [ -d "$UNIT_DIR/$LEGACY_UNIT.d" ] && [ -e "$UNIT_DIR/$UNIT.d" ]; then
+        die "both $UNIT_DIR/$LEGACY_UNIT.d and $UNIT_DIR/$UNIT.d exist; merge them into $UNIT.d, remove the old one, then run the install again"
+      fi
+      ;;
+    macos)
+      launchd_loaded "$LEGACY_LABEL" || return 0
+      loaded_from="$(legacy_agent_path)"
+      if [ ! -r "$plist" ] || [ -z "$loaded_from" ] || ! [ "$loaded_from" -ef "$plist" ]; then
+        die "the $LEGACY_LABEL agent loads from ${loaded_from:-a plist launchctl did not name}, not $plist, so it could not be put back if the move failed; nothing changed. Move its plist there, then run the install again"
+      fi
+      ;;
+  esac
+}
+
+stop_legacy_service() {
+  LEGACY_STOPPED=""
+  case "$OS" in
+    linux)
+      [ -e "$UNIT_DIR/$LEGACY_UNIT" ] || return 0
+      if [ -n "$FILES_ONLY" ]; then
+        echo "The old $LEGACY_UNIT is still installed; replace it with: systemctl --user disable --now $LEGACY_UNIT && rm '$UNIT_DIR/$LEGACY_UNIT' && systemctl --user daemon-reload && systemctl --user enable --now $UNIT"
+        return 0
+      fi
+      if ! has_user_systemd; then
+        echo "No systemd user session here, so $LEGACY_UNIT and its overrides stay as they are; run the install again where systemd runs to move them to $UNIT."
+        return 0
+      fi
+      systemctl --user disable "$LEGACY_UNIT" 2>/dev/null || true
+      if systemctl --user cat "$LEGACY_UNIT" >/dev/null 2>&1; then
+        systemctl --user stop "$LEGACY_UNIT" || die "could not stop $LEGACY_UNIT; nothing changed, run the install again"
+      fi
+      ;;
+    macos)
+      [ -e "$AGENT_DIR/$LEGACY_LABEL.plist" ] || launchd_loaded "$LEGACY_LABEL" || return 0
+      if [ -n "$FILES_ONLY" ]; then
+        # shellcheck disable=SC2016
+        printf 'The old %s agent is still installed; remove it with: launchctl bootout gui/$(id -u)/%s; rm %q\n' "$LEGACY_LABEL" "$LEGACY_LABEL" "$AGENT_DIR/$LEGACY_LABEL.plist"
+        return 0
+      fi
+      launchd_unload "$LEGACY_LABEL"
+      ;;
+  esac
+  LEGACY_STOPPED=1
+}
+
+drop_legacy_service() {
+  [ -n "${LEGACY_STOPPED:-}" ] || return 0
+  case "$OS" in
+    linux)
+      rm -f "$UNIT_DIR/$LEGACY_UNIT"
+      if has_user_systemd; then
+        systemctl --user daemon-reload
+      fi
+      echo "Removed $LEGACY_UNIT; $UNIT replaces it."
+      ;;
+    macos)
+      rm -f "$AGENT_DIR/$LEGACY_LABEL.plist"
+      echo "Removed the $LEGACY_LABEL agent; $LABEL replaces it."
+      ;;
+  esac
+}
+
+keep_binaries() {
+  [ -z "$FILES_ONLY" ] || return 0
+  local name
+  mkdir -p "$WORK/keep"
+  for name in "$BIN" "$SHIM"; do
+    if [ -e "$BIN_DIR/$name" ] || [ -L "$BIN_DIR/$name" ]; then
+      cp -Pp "$BIN_DIR/$name" "$WORK/keep/$name"
+    fi
+  done
+}
+
+service_port() {
+  local port="" shown
+  if [ "$OS" = linux ]; then
+    shown="$(systemctl --user show -p ExecStart --value "$UNIT" 2>/dev/null || true)"
+    port="$(printf '%s\n' "$shown" | sed -nE 's/.*argv\[\]=[^;]*--port[= ]+([0-9]+).*/\1/p')"
+    if [ -z "$port" ]; then
+      shown="$(systemctl --user show -p Environment --value "$UNIT" 2>/dev/null || true)"
+      port="$(printf ' %s\n' "$shown" | sed -nE 's/.*[[:space:]]"?T3CM_PORT=([0-9]+).*/\1/p')"
+    fi
+  fi
+  port="${port##*$'\n'}"
+  echo "${port:-$PORT}"
+}
+
+new_service_answers() {
+  [ -n "${LEGACY_STOPPED:-}" ] || return 0
+  local want port end=$((SECONDS + 45))
+  want="$("$BIN_DIR/$BIN" --version | awk '{print $2}')"
+  port="$(service_port)"
+  while [ "$SECONDS" -lt "$end" ]; do
+    case "$(curl -fsS --max-time 2 "http://127.0.0.1:$port/healthz" 2>/dev/null || true)" in
+      *"\"version\":\"$want\""*) return 0 ;;
+    esac
+    sleep 1
+  done
+  echo "$UNIT did not answer as inspan $want on 127.0.0.1:$port within 45 seconds." >&2
+  return 1
+}
+
+move_drop_ins() {
+  local old="$UNIT_DIR/$LEGACY_UNIT.d" new="$UNIT_DIR/$UNIT.d" conf
+  [ -n "${LEGACY_STOPPED:-}" ] && [ -d "$old" ] || return 0
+  mkdir -p "$WORK/drop-in" && cp -Rp "$old/." "$WORK/drop-in/" && mv "$old" "$new" || return 1
+  DROP_IN_MOVED=1
+  for conf in "$new"/*.conf; do
+    [ -f "$conf" ] || continue
+    cp -p "$conf" "$conf.new" \
+      && sed -E '/^[[:space:]]*ExecStart=/ s#/\.local/bin/t3cm([[:space:]"'"'"']|$)#/.local/bin/inspan\1#g' "$conf" > "$conf.new" \
+      && mv -f "$conf.new" "$conf" || return 1
+  done
+}
+
+restore_drop_ins() {
+  [ -n "${DROP_IN_MOVED:-}" ] || return 0
+  mv "$UNIT_DIR/$UNIT.d" "$WORK/failed-drop-in" && mv "$WORK/drop-in" "$UNIT_DIR/$LEGACY_UNIT.d"
+}
+
+keep_service_file() {
+  [ -n "${LEGACY_STOPPED:-}" ] || return 0
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    cp -Pp "$1" "$WORK/prior-service-file" || return 1
+  fi
+}
+
+restore_service_file() {
+  if [ -e "$WORK/prior-service-file" ] || [ -L "$WORK/prior-service-file" ]; then
+    mv -f "$WORK/prior-service-file" "$1"
+  else
+    rm -f "$1"
+  fi
+}
+
+place_new_files() {
+  mv -f "$BIN_DIR/$BIN.new" "$BIN_DIR/$BIN" && install_shim || return 1
+  case "$OS" in
+    linux) mkdir -p "$UNIT_DIR" && keep_service_file "$UNIT_DIR/$UNIT" && mv -f "$WORK/$UNIT" "$UNIT_DIR/$UNIT" && move_drop_ins ;;
+    macos) mkdir -p "$AGENT_DIR" "$MAC_LOGS" && keep_service_file "$AGENT_DIR/$LABEL.plist" && mv -f "$WORK/$LABEL.plist" "$AGENT_DIR/$LABEL.plist" ;;
+  esac
+}
+
+revive_legacy_service() {
+  [ -n "${LEGACY_STOPPED:-}" ] || return 0
+  local name
+  case "$OS" in
+    linux)
+      systemctl --user disable --now "$UNIT" 2>/dev/null || true
+      restore_service_file "$UNIT_DIR/$UNIT" || true
+      restore_drop_ins || true
+      systemctl --user daemon-reload || true
+      ;;
+    macos)
+      (launchd_unload "$LABEL") || true
+      restore_service_file "$AGENT_DIR/$LABEL.plist" || true
+      ;;
+  esac
+  for name in "$BIN" "$SHIM"; do
+    if [ -e "$WORK/keep/$name" ] || [ -L "$WORK/keep/$name" ]; then
+      mv -f "$WORK/keep/$name" "$BIN_DIR/$name" || true
+    else
+      rm -f "$BIN_DIR/$name" || true
+    fi
+  done
+  case "$OS" in
+    linux) systemctl --user enable --now "$LEGACY_UNIT" || true ;;
+    macos)
+      launchctl enable "gui/$(id -u)/$LEGACY_LABEL" || true
+      launchctl bootstrap "gui/$(id -u)" "$AGENT_DIR/$LEGACY_LABEL.plist" || true
+      ;;
+  esac
+  echo "Put the old service and binary back; it runs as before." >&2
+}
+
+install_shim() {
+  if [ -L "$BIN_DIR/$SHIM" ] && [ "$(readlink "$BIN_DIR/$SHIM")" = "$BIN" ]; then
+    return 0
+  fi
+  ln -sfn "$BIN" "$BIN_DIR/$SHIM.new" && mv -f "$BIN_DIR/$SHIM.new" "$BIN_DIR/$SHIM"
 }
 
 has_t3cm_antigravity_mcp() {
-  [ -x "$BIN_DIR/t3cm" ] && "$BIN_DIR/t3cm" antigravity-mcp --help >/dev/null 2>&1
+  [ -x "$BIN_DIR/$BIN" ] && "$BIN_DIR/$BIN" antigravity-mcp --help >/dev/null 2>&1
 }
 
 json_tool() {
@@ -407,7 +606,7 @@ PY
 register_antigravity_mcp() {
   [ -d "$ANTIGRAVITY_DIR" ] || return 0
   if has_t3cm_antigravity_mcp; then
-    "$BIN_DIR/t3cm" antigravity-mcp --bin "$BIN_DIR/t3cm"
+    "$BIN_DIR/$BIN" antigravity-mcp --bin "$BIN_DIR/$SHIM"
     return
   fi
   local tool profile cfg rc wrote=0
@@ -422,7 +621,7 @@ register_antigravity_mcp() {
       continue
     fi
     rc=0
-    edit_antigravity_json "$tool" add "$cfg" "$BIN_DIR/t3cm" || rc=$?
+    edit_antigravity_json "$tool" add "$cfg" "$BIN_DIR/$SHIM" || rc=$?
     case "$rc" in
       0)
         echo "Registered $MCP_NAME for Antigravity in $cfg"
@@ -445,7 +644,7 @@ register_antigravity_mcp() {
 unregister_antigravity_mcp() {
   [ -d "$ANTIGRAVITY_DIR" ] || return 0
   if has_t3cm_antigravity_mcp; then
-    "$BIN_DIR/t3cm" antigravity-mcp --remove
+    "$BIN_DIR/$BIN" antigravity-mcp --remove
     return $?
   fi
   local tool profile cfg rc failed=0
@@ -461,7 +660,7 @@ unregister_antigravity_mcp() {
       continue
     fi
     rc=0
-    edit_antigravity_json "$tool" remove "$cfg" "$BIN_DIR/t3cm" || rc=$?
+    edit_antigravity_json "$tool" remove "$cfg" "$BIN_DIR/$SHIM" || rc=$?
     case "$rc" in
       0) echo "Removed $MCP_NAME for Antigravity from $cfg" ;;
       10) ;;
@@ -481,7 +680,7 @@ register_mcp() {
     printf '  %q' "${MCP_ADD[@]}"
     echo
   elif claude mcp get "$MCP_NAME" >/dev/null 2>&1; then
-    echo "Claude Code already has an MCP server named $MCP_NAME; left as is (t3cm skills update adds X-T3-Config-Dir to it)."
+    echo "Claude Code already has an MCP server named $MCP_NAME; left as is (inspan skills update adds X-T3-Config-Dir to it)."
   else
     "${MCP_ADD[@]}"
   fi
@@ -489,7 +688,7 @@ register_mcp() {
 }
 
 skills_state() {
-  "$BIN_DIR/t3cm" skills status --json 2>/dev/null || true
+  "$BIN_DIR/$BIN" skills status --json 2>/dev/null || true
 }
 
 ask() {
@@ -513,7 +712,7 @@ install_workflow() {
     *'"installed": "'*) cmd=(update) ;;
     *'"foreign": {'*)
       cmd=(install --take-over)
-      question="npx skills or a copy by hand installed the T3 workflow skills here. Replace them with this release's, and have t3cm keep them current?"
+      question="npx skills or a copy by hand installed the T3 workflow skills here. Replace them with this release's, and have inspan keep them current?"
       ;;
     *)
       cmd=(install)
@@ -522,50 +721,54 @@ install_workflow() {
   esac
   case "$WORKFLOW:${cmd[0]}" in
     no:*)
-      echo "Left the T3 workflow skills alone; to have t3cm manage them, run: t3cm skills ${cmd[*]}"
+      echo "Left the T3 workflow skills alone; to have inspan manage them, run: inspan skills ${cmd[*]}"
       return
       ;;
     yes:*) ;;
-    :update) echo "t3cm installed the T3 workflow skills here, so this install brings them to its release (--no-workflow skips that)." ;;
+    :update) echo "inspan installed the T3 workflow skills here, so this install brings them to its release (--no-workflow skips that)." ;;
     *)
       if ! ask "$question"; then
-        echo "Left the T3 workflow skills alone; to have t3cm manage them, run: t3cm skills ${cmd[*]}"
+        echo "Left the T3 workflow skills alone; to have inspan manage them, run: inspan skills ${cmd[*]}"
         return
       fi
       ;;
   esac
-  if ! "$BIN_DIR/t3cm" skills "${cmd[@]}"; then
+  if ! "$BIN_DIR/$BIN" skills "${cmd[@]}"; then
     SKILLS_FAILED=1
   fi
 }
 
 install_files() {
   local bin="$1" svc="$2"
+  check_legacy_service
   case "$OS" in
     linux) install -m 0644 "$svc/$UNIT" "$WORK/$UNIT" ;;
     macos) render_plist "$svc/$LABEL.plist" "$WORK/$LABEL.plist" ;;
   esac
   mkdir -p "$BIN_DIR"
-  install -m 0755 "$bin" "$BIN_DIR/t3cm.new"
-  mv -f "$BIN_DIR/t3cm.new" "$BIN_DIR/t3cm"
+  install -m 0755 "$bin" "$BIN_DIR/$BIN.new"
+  keep_binaries
+  stop_legacy_service
+  if ! place_new_files; then
+    revive_legacy_service
+    die "could not put the new files in $BIN_DIR and the service folder"
+  fi
   case "$OS" in
     linux)
-      mkdir -p "$UNIT_DIR"
-      mv -f "$WORK/$UNIT" "$UNIT_DIR/$UNIT"
       if [ -n "$FILES_ONLY" ]; then
         echo "Installed $UNIT_DIR/$UNIT; start it with: systemctl --user daemon-reload && systemctl --user enable --now $UNIT"
       elif has_user_systemd; then
-        systemctl --user daemon-reload
-        systemctl --user enable "$UNIT"
-        systemctl --user restart "$UNIT"
+        if ! { systemctl --user daemon-reload && systemctl --user enable "$UNIT" && systemctl --user restart "$UNIT" && new_service_answers; }; then
+          revive_legacy_service
+          die "could not start $UNIT; see: systemctl --user status $UNIT"
+        fi
+        drop_legacy_service
       else
-        echo "No systemd user session here; installed $UNIT_DIR/$UNIT but did not start it. Run t3cm serve yourself."
+        echo "No systemd user session here; installed $UNIT_DIR/$UNIT but did not start it. Run inspan serve yourself."
       fi
-      LOGS_HINT="journalctl --user -u t3-codemode"
+      LOGS_HINT="journalctl --user -u inspan"
       ;;
     macos)
-      mkdir -p "$AGENT_DIR" "$MAC_LOGS"
-      mv -f "$WORK/$LABEL.plist" "$AGENT_DIR/$LABEL.plist"
       if [ -n "$FILES_ONLY" ]; then
         # shellcheck disable=SC2016
         printf 'Installed %s; start it with: launchctl enable gui/$(id -u)/%s && launchctl bootstrap gui/$(id -u) %q\n' "$AGENT_DIR/$LABEL.plist" "$LABEL" "$AGENT_DIR/$LABEL.plist"
@@ -573,21 +776,25 @@ install_files() {
         if launchd_loaded; then
           launchd_unload
         fi
-        launchctl enable "gui/$(id -u)/$LABEL"
-        launchctl bootstrap "gui/$(id -u)" "$AGENT_DIR/$LABEL.plist"
+        if ! { launchctl enable "gui/$(id -u)/$LABEL" && launchctl bootstrap "gui/$(id -u)" "$AGENT_DIR/$LABEL.plist" && new_service_answers; }; then
+          revive_legacy_service
+          die "could not start the $LABEL agent; see: launchctl print gui/$(id -u)/$LABEL"
+        fi
+        drop_legacy_service
       fi
-      LOGS_HINT="$MAC_LOGS/t3cm.log"
+      LOGS_HINT="$MAC_LOGS/inspan.log"
       ;;
   esac
   install_workflow
   register_mcp
-  echo "t3-codemode $("$BIN_DIR/t3cm" --version | awk '{print $2}') installed. Check it with: t3cm status   Logs: $LOGS_HINT"
+  echo "inspan $("$BIN_DIR/$BIN" --version | awk '{print $2}') installed. Check it with: inspan status   Logs: $LOGS_HINT"
+  echo "For one release, t3cm runs inspan with a notice; switch your scripts to inspan."
   case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
-    *) echo "$BIN_DIR is not on your PATH; add it to run t3cm by name." ;;
+    *) echo "$BIN_DIR is not on your PATH; add it to run inspan by name." ;;
   esac
   if [ -n "${SKILLS_FAILED:-}" ]; then
-    die "t3cm is installed, but its workflow skills are not; fix what t3cm skills install printed, then run it again"
+    die "inspan is installed, but its workflow skills are not; fix what inspan skills install printed, then run it again"
   fi
 }
 
@@ -601,7 +808,7 @@ install_release() {
     fi
     tag="${VERSION:-$(latest_tag)}"
     case "$tag" in v*) ;; *) tag="v$tag" ;; esac
-    name="t3cm-${tag#v}-${TARGET:-$(detect_target)}.tar.gz"
+    name="inspan-${tag#v}-${TARGET:-$(detect_target)}.tar.gz"
     fetch "$RELEASES/download/$tag/$name" "$WORK/$name"
     fetch "$RELEASES/download/$tag/SHA256SUMS" "$WORK/SHA256SUMS"
     archive="$WORK/$name" sums="$WORK/SHA256SUMS"
@@ -614,44 +821,48 @@ install_release() {
   fi
   name="$(basename "$archive")"
   case "$name" in
-    t3cm-*.tar.gz) ;;
-    *) die "$name is not a t3cm release archive (t3cm-<version>-<target>.tar.gz)" ;;
+    inspan-*.tar.gz) ;;
+    *) die "$name is not an inspan release archive (inspan-<version>-<target>.tar.gz)" ;;
   esac
   mkdir "$WORK/x"
   tar -xzf "$archive" -C "$WORK/x"
   dir="$WORK/x/${name%.tar.gz}"
-  [ -f "$dir/t3cm" ] || die "$name has no ${name%.tar.gz}/t3cm"
-  "$dir/t3cm" --version >/dev/null 2>&1 || die "the t3cm in $name does not run on this machine; is it the right target?"
-  install_files "$dir/t3cm" "$dir"
+  [ -f "$dir/$BIN" ] || die "$name has no ${name%.tar.gz}/$BIN"
+  "$dir/$BIN" --version >/dev/null 2>&1 || die "the $BIN in $name does not run on this machine; is it the right target?"
+  install_files "$dir/$BIN" "$dir"
 }
 
 install_source() {
-  if [ ! -f "$CRATE/Cargo.toml" ] || [ ! -f "$HERE/$UNIT" ]; then die "--from-source runs from a t3-codemode checkout"; fi
-  (cd "$CRATE" && CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}" cargo build --profile dist --locked --bin t3cm)
-  install_files "$CRATE/target/dist/t3cm" "$HERE"
+  if [ ! -f "$CRATE/Cargo.toml" ] || [ ! -f "$HERE/$UNIT" ]; then die "--from-source runs from an inspan checkout"; fi
+  (cd "$CRATE" && CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}" cargo build --profile dist --locked --bin "$BIN")
+  install_files "$CRATE/target/dist/$BIN" "$HERE"
 }
 
 uninstall_all() {
-  local state logs="" store="" dir
+  local state logs="" store="" dir unit label
   case "$OS" in
     linux)
-      if [ -z "$FILES_ONLY" ] && has_user_systemd; then
-        systemctl --user disable "$UNIT" 2>/dev/null || true
-        if systemctl --user cat "$UNIT" >/dev/null 2>&1; then
-          systemctl --user stop "$UNIT" || die "could not stop $UNIT; nothing removed, run --uninstall again"
+      for unit in "$UNIT" "$LEGACY_UNIT"; do
+        if [ -z "$FILES_ONLY" ] && has_user_systemd; then
+          systemctl --user disable "$unit" 2>/dev/null || true
+          if systemctl --user cat "$unit" >/dev/null 2>&1; then
+            systemctl --user stop "$unit" || die "could not stop $unit; nothing removed, run --uninstall again"
+          fi
         fi
-      fi
-      rm -f "$UNIT_DIR/$UNIT"
+        rm -f "$UNIT_DIR/$unit"
+      done
       if [ -z "$FILES_ONLY" ] && has_user_systemd; then
         systemctl --user daemon-reload
       fi
       state="${XDG_STATE_HOME:-$HOME/.local/state}"
       ;;
     macos)
-      if [ -z "$FILES_ONLY" ] && launchd_loaded; then
-        launchd_unload
-      fi
-      rm -f "$AGENT_DIR/$LABEL.plist"
+      for label in "$LABEL" "$LEGACY_LABEL"; do
+        if [ -z "$FILES_ONLY" ] && launchd_loaded "$label"; then
+          launchd_unload "$label"
+        fi
+        rm -f "$AGENT_DIR/$label.plist"
+      done
       state="$HOME/Library/Application Support"
       logs="$MAC_LOGS"
       ;;
@@ -659,9 +870,9 @@ uninstall_all() {
   local agy_rc=0
   unregister_antigravity_mcp || agy_rc=$?
   if [ "$agy_rc" -eq 0 ]; then
-    rm -f "$BIN_DIR/t3cm"
+    rm -f "$BIN_DIR/$SHIM" "$BIN_DIR/$BIN"
   else
-    echo "Kept $BIN_DIR/t3cm because Antigravity MCP cleanup failed; fix permissions and run --uninstall again." >&2
+    echo "Kept $BIN_DIR/$BIN because Antigravity MCP cleanup failed; fix permissions and run --uninstall again." >&2
   fi
   if command -v claude >/dev/null 2>&1; then
     claude mcp remove --scope user "$MCP_NAME" >/dev/null 2>&1 || true
@@ -676,7 +887,7 @@ uninstall_all() {
       store="${store:+$store and }$dir"
     fi
   done
-  echo "t3-codemode removed. Its store stays in ${store:-$state/inspan}; delete it to drop memory and links."
+  echo "inspan removed. Its store stays in ${store:-$state/inspan}; delete it to drop memory and links."
   if [ -n "$logs" ]; then
     echo "Its logs stay in $logs."
   fi

@@ -1231,7 +1231,7 @@ async fn a_list_where_an_object_belongs_is_left_to_the_cli() {
         let (b, r) = drive(&before, &scenario).await;
         assert_eq!(b.settings().await["errors"], json!([]), "t3cm accepts the list");
         assert_eq!((&r["puts"], &r["editable"]), (&json!([]), &json!(false)), "{key}: {r}");
-        assert!(r["note"].as_str().unwrap().contains("t3cm config edit"), "{key}: {r}");
+        assert!(r["note"].as_str().unwrap().contains("inspan config edit"), "{key}: {r}");
     }
     let (_, r) = drive(
         &json!({}),
@@ -1799,7 +1799,7 @@ async fn the_flow_section_clears_optional_keys_and_surfaces_validation_errors() 
         )
         .await;
         assert_eq!((&r["puts"], &r["editable"]), (&json!([]), &json!(false)), "{before}: {r}");
-        assert!(r["note"].as_str().unwrap().contains("t3cm config edit"), "{before}: {r}");
+        assert!(r["note"].as_str().unwrap().contains("inspan config edit"), "{before}: {r}");
     }
 }
 

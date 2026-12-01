@@ -482,11 +482,11 @@ async fn doctor_finds_stuck_and_orphaned_launches_and_repairs_them() {
     assert_eq!(
         found.problems,
         vec![
-            "pending launch widgets#9: opened 90 min ago and never joined, past its 75 min deadline; fix: t3cm doctor --repair".to_string(),
-            "pending launch w1 under mcp:ticket: its parent's link is closed; fix: t3cm doctor --repair".to_string(),
-            "pending launch w3 under mcp:gone: its parent is not on any t3cm link; fix: t3cm doctor --repair".to_string(),
-            format!("pool pick {orphan} of opus on claude-a launched no thread 90 min ago; fix: t3cm doctor --repair"),
-            format!("pool pick {legacy} of opus on claude-a launched no thread 90 min ago; fix: t3cm doctor --repair"),
+            "pending launch widgets#9: opened 90 min ago and never joined, past its 75 min deadline; fix: inspan doctor --repair".to_string(),
+            "pending launch w1 under mcp:ticket: its parent's link is closed; fix: inspan doctor --repair".to_string(),
+            "pending launch w3 under mcp:gone: its parent is not on any t3cm link; fix: inspan doctor --repair".to_string(),
+            format!("pool pick {orphan} of opus on claude-a launched no thread 90 min ago; fix: inspan doctor --repair"),
+            format!("pool pick {legacy} of opus on claude-a launched no thread 90 min ago; fix: inspan doctor --repair"),
         ]
     );
     assert_eq!(credits(&h), vec![-9, 9]);

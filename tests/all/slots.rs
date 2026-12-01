@@ -101,7 +101,7 @@ async fn a_reported_config_folder_resolves_that_agents_skills_and_is_recorded() 
     assert_eq!(later["passes"]["skills"][0]["path"].as_str(), path.to_str(), "falls back to the recorded folder");
     assert_eq!(later["context"]["folderFrom"], "recorded");
     let warning = later["warnings"][0].as_str().unwrap();
-    assert!(warning.contains("recorded for this instance") && warning.contains("t3cm skills update"), "{warning}");
+    assert!(warning.contains("recorded for this instance") && warning.contains("inspan skills update"), "{warning}");
 }
 
 #[tokio::test]
@@ -422,7 +422,7 @@ async fn serve(s: &S) -> (u16, tokio::sync::oneshot::Sender<()>) {
 }
 
 fn t3cm(home: &Path) -> std::process::Command {
-    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_t3cm"));
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_inspan"));
     cmd.env("HOME", home)
         .env("USERPROFILE", home)
         .env("T3CM_CONFIG", home.join("none.json"))

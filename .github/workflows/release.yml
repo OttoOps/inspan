@@ -13,6 +13,8 @@ on:
       - skills/**
       - deploy/**
       - .github/scripts/fake_releases.py
+      - .github/scripts/install_legacy.sh
+      - .github/scripts/check_one_service.sh
       - .github/scripts/is_release_bump.py
       - .github/scripts/changelog_notes.py
       - .github/scripts/macos_scope.py
@@ -101,7 +103,8 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       VERSION: ${{ needs.version.outputs.version }}
-      ARCHIVE: t3cm-${{ needs.version.outputs.version }}-${{ matrix.target }}
+      ARCHIVE: inspan-${{ needs.version.outputs.version }}-${{ matrix.target }}
+      LEGACY: t3cm-${{ needs.version.outputs.version }}-${{ matrix.target }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -122,12 +125,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
-      - run: cargo build --profile dist --locked --target "$TARGET" --bin t3cm
+      - run: cargo build --profile dist --locked --target "$TARGET" --bin inspan
       - name: Locate the binary
         run: |
           case "$TARGET" in
-            *-windows-*) echo "BIN=target/$TARGET/dist/t3cm.exe" >> "$GITHUB_ENV" ;;
-            *) echo "BIN=target/$TARGET/dist/t3cm" >> "$GITHUB_ENV" ;;
+            *-windows-*) echo "BIN=target/$TARGET/dist/inspan.exe" >> "$GITHUB_ENV"; echo "EXE=.exe" >> "$GITHUB_ENV" ;;
+            *) echo "BIN=target/$TARGET/dist/inspan" >> "$GITHUB_ENV"; echo "EXE=" >> "$GITHUB_ENV" ;;
           esac
       - name: Verify mold linked the binary
         if: runner.os == 'Linux'
@@ -136,7 +139,15 @@ jobs:
           readelf -p .comment "$BIN" | grep -q 'mold '
       - name: The binary runs and reports the version
         if: matrix.target != 'x86_64-apple-darwin'
-        run: test "$("$BIN" --version)" = "t3cm $VERSION"
+        run: test "$("$BIN" --version)" = "inspan $VERSION"
+      - name: Under the t3cm name it prints the notice and runs
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: |
+          shim="$RUNNER_TEMP/t3cm$EXE"
+          cp "$BIN" "$shim"
+          test "$("$shim" --version 2> "$RUNNER_TEMP/notice.txt")" = "t3cm $VERSION"
+          cat "$RUNNER_TEMP/notice.txt"
+          grep -q 't3cm is now inspan' "$RUNNER_TEMP/notice.txt"
       - name: The cross-built binary is x86_64
         if: matrix.target == 'x86_64-apple-darwin'
         run: test "$(lipo -archs "$BIN")" = x86_64
@@ -147,22 +158,28 @@ jobs:
         env:
           COPYFILE_DISABLE: "1"
         run: |
-          mkdir -p "dist/$ARCHIVE"
+          mkdir -p "dist/$ARCHIVE" "dist/$LEGACY"
           cp "$BIN" README.md LICENSE "dist/$ARCHIVE/"
           case "$TARGET" in
-            *-linux-*) cp deploy/t3-codemode.service "dist/$ARCHIVE/" ;;
-            *-apple-darwin) cp deploy/com.ottoops.t3-codemode.plist "dist/$ARCHIVE/" ;;
+            *-linux-*) cp deploy/inspan.service "dist/$ARCHIVE/" ;;
+            *-apple-darwin) cp deploy/com.ottoops.inspan.plist "dist/$ARCHIVE/" ;;
             *-windows-*) cp deploy/install.ps1 "dist/$ARCHIVE/" ;;
           esac
+          cp "$BIN" "dist/$LEGACY/t3cm$EXE"
+          cp README.md LICENSE "dist/$LEGACY/"
           cd dist
-          case "$TARGET" in
-            *-windows-*) 7z a -tzip "$ARCHIVE.zip" "$ARCHIVE" ;;
-            *) tar -czf "$ARCHIVE.tar.gz" "$ARCHIVE" ;;
-          esac
+          for stem in "$ARCHIVE" "$LEGACY"; do
+            case "$TARGET" in
+              *-windows-*) 7z a -tzip "$stem.zip" "$stem" ;;
+              *) tar -czf "$stem.tar.gz" "$stem" ;;
+            esac
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ (endsWith(matrix.target, '-apple-darwin') && startsWith(github.ref, 'refs/tags/v')) && 'unsigned-' || '' }}${{ env.ARCHIVE }}
-          path: dist/${{ env.ARCHIVE }}.*
+          path: |
+            dist/${{ env.ARCHIVE }}.*
+            dist/${{ env.LEGACY }}.*
           if-no-files-found: error
 
   sign-macos:
@@ -179,7 +196,8 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       VERSION: ${{ needs.version.outputs.version }}
-      ARCHIVE: t3cm-${{ needs.version.outputs.version }}-${{ matrix.target }}
+      ARCHIVE: inspan-${{ needs.version.outputs.version }}-${{ matrix.target }}
+      LEGACY: t3cm-${{ needs.version.outputs.version }}-${{ matrix.target }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -189,8 +207,8 @@ jobs:
         working-directory: dist
         run: |
           tar -xzf "$ARCHIVE.tar.gz"
-          rm "$ARCHIVE.tar.gz"
-          echo "BIN=$PWD/$ARCHIVE/t3cm" >> "$GITHUB_ENV"
+          rm "$ARCHIVE.tar.gz" "$LEGACY.tar.gz"
+          echo "BIN=$PWD/$ARCHIVE/inspan" >> "$GITHUB_ENV"
           echo "KEYCHAIN=$RUNNER_TEMP/signing.keychain-db" >> "$GITHUB_ENV"
       - name: Check for the macOS signing secrets
         env:
@@ -247,7 +265,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           codesign --force --timestamp --options runtime \
-            --identifier com.ottoops.t3cm \
+            --identifier com.ottoops.inspan \
             --keychain "$KEYCHAIN" --sign "$IDENTITY" "$BIN"
           codesign --verify --strict --verbose=2 "$BIN"
           details=$(codesign --display --verbose=2 "$BIN" 2>&1)
@@ -301,12 +319,12 @@ jobs:
       - name: A quarantined copy runs
         if: matrix.target == 'aarch64-apple-darwin'
         run: |
-          copy="$RUNNER_TEMP/quarantined/t3cm"
+          copy="$RUNNER_TEMP/quarantined/inspan"
           mkdir -p "$(dirname "$copy")"
           cp "$BIN" "$copy"
           xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;" "$copy"
           got=$(perl -e 'alarm 60; exec @ARGV' "$copy" --version)
-          test "$got" = "t3cm $VERSION"
+          test "$got" = "inspan $VERSION"
       - name: Delete the temporary keychain
         if: always()
         run: |
@@ -318,11 +336,20 @@ jobs:
         working-directory: dist
         env:
           COPYFILE_DISABLE: "1"
-        run: tar -czf "$ARCHIVE.tar.gz" "$ARCHIVE"
+        run: |
+          rm -rf "$LEGACY"
+          mkdir "$LEGACY"
+          cp "$ARCHIVE/inspan" "$LEGACY/t3cm"
+          cp "$ARCHIVE/README.md" "$ARCHIVE/LICENSE" "$LEGACY/"
+          codesign --verify --strict "$LEGACY/t3cm"
+          tar -czf "$ARCHIVE.tar.gz" "$ARCHIVE"
+          tar -czf "$LEGACY.tar.gz" "$LEGACY"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ARCHIVE }}
-          path: dist/${{ env.ARCHIVE }}.tar.gz
+          path: |
+            dist/${{ env.ARCHIVE }}.tar.gz
+            dist/${{ env.LEGACY }}.tar.gz
           if-no-files-found: error
 
   checksums:
@@ -337,14 +364,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: t3cm-*
+          pattern: inspan-*
           path: dist
           merge-multiple: true
       - name: Write SHA256SUMS
         working-directory: dist
         run: |
           shopt -s nullglob
-          archives=(t3cm-*.tar.gz t3cm-*.zip)
+          archives=(inspan-*.tar.gz inspan-*.zip t3cm-*.tar.gz t3cm-*.zip)
           sha256sum "${archives[@]}" > SHA256SUMS
           cat SHA256SUMS
       - uses: actions/upload-artifact@v7
@@ -366,7 +393,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
-      ARCHIVE: t3cm-${{ needs.version.outputs.version }}-${{ matrix.target }}.${{ matrix.ext }}
+      ARCHIVE: inspan-${{ needs.version.outputs.version }}-${{ matrix.target }}.${{ matrix.ext }}
+      LEGACY_VERSION: 0.26.0
       T3CM_RELEASES_URL: http://127.0.0.1:8765
     steps:
       - uses: actions/checkout@v7
@@ -374,7 +402,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: t3cm-${{ needs.version.outputs.version }}-${{ matrix.target }}
+          name: inspan-${{ needs.version.outputs.version }}-${{ matrix.target }}
           path: dist
       - uses: actions/download-artifact@v8
         with:
@@ -396,30 +424,67 @@ jobs:
           done
           echo "XDG_RUNTIME_DIR=$runtime" >> "$GITHUB_ENV"
 
-      - name: Install the latest release (Linux, macOS)
+      - name: Start the fake release host (Linux, macOS)
         if: runner.os != 'Windows'
         run: |
-          python3 .github/scripts/fake_releases.py 8765 srv "v$VERSION" &
-          trap 'kill $!' EXIT
-          ready=false
+          nohup python3 .github/scripts/fake_releases.py 8765 srv "v$VERSION" > "$RUNNER_TEMP/releases.log" 2>&1 &
           for _ in $(seq 30); do
-            if curl -fsSI -o /dev/null http://127.0.0.1:8765/latest; then ready=true; break; fi
+            if curl -fsSI -o /dev/null http://127.0.0.1:8765/latest; then exit 0; fi
             sleep 1
           done
-          if [ "$ready" != true ]; then
-            echo "::error::the fake release host did not answer on :8765 after 30 tries"
-            exit 1
-          fi
-          deploy/install.sh
+          echo "::error::the fake release host did not answer on :8765 after 30 tries"
+          exit 1
+
+      - name: Install t3cm ${{ env.LEGACY_VERSION }} with its own installer (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: .github/scripts/install_legacy.sh "$LEGACY_VERSION" "${{ matrix.target }}"
+      - name: t3cm update on ${{ env.LEGACY_VERSION }} installs this build (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: |
+          "$HOME/.local/bin/t3cm" update
+          test "$("$HOME/.local/bin/t3cm" --version 2>/dev/null)" = "t3cm $VERSION"
+      - name: A second t3cm update moves the service to inspan (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: |
+          "$HOME/.local/bin/t3cm" update | tee "$RUNNER_TEMP/update.txt"
+          grep -q 'Moved the service to inspan' "$RUNNER_TEMP/update.txt"
+          test "$("$HOME/.local/bin/inspan" --version)" = "inspan $VERSION"
+      - name: The update leaves one service, inspan (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: .github/scripts/check_one_service.sh
+      - name: t3cm status prints the notice and runs (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: |
+          "$HOME/.local/bin/t3cm" status 2> "$RUNNER_TEMP/notice.txt"
+          cat "$RUNNER_TEMP/notice.txt"
+          grep -q 't3cm is now inspan' "$RUNNER_TEMP/notice.txt"
+      - name: Uninstall the updated install (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: |
+          deploy/install.sh --uninstall
+          test ! -e "$HOME/.local/bin/inspan"
+          test ! -L "$HOME/.local/bin/t3cm"
+          sleep 2
+          if curl -fsS http://127.0.0.1:47731/healthz; then echo "::error::inspan still serves after uninstall"; exit 1; fi
+
+      - name: Install t3cm ${{ env.LEGACY_VERSION }} again (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: .github/scripts/install_legacy.sh "$LEGACY_VERSION" "${{ matrix.target }}" --no-workflow
+      - name: install.sh replaces it with the latest release (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: deploy/install.sh
+      - name: The install leaves one service, inspan (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: .github/scripts/check_one_service.sh
       - name: The installed binary runs
         if: runner.os != 'Windows'
-        run: test "$("$HOME/.local/bin/t3cm" --version)" = "t3cm $VERSION"
+        run: test "$("$HOME/.local/bin/inspan" --version)" = "inspan $VERSION"
       - name: The installed binary's signature (macOS)
         if: runner.os == 'macOS'
         env:
           IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
-          bin="$HOME/.local/bin/t3cm"
+          bin="$HOME/.local/bin/inspan"
           codesign --verify --strict --verbose=2 "$bin"
           details=$(codesign --display --verbose=2 "$bin" 2>&1)
           echo "$details"
@@ -431,11 +496,11 @@ jobs:
           else
             echo "::notice::the installed binary is not Developer ID signed; this run had no signing secrets"
           fi
-      - name: The downloaded install answers t3cm status
+      - name: The downloaded install answers inspan status
         if: runner.os != 'Windows'
         run: |
           for _ in $(seq 30); do
-            if "$HOME/.local/bin/t3cm" status; then exit 0; fi
+            if "$HOME/.local/bin/inspan" status; then exit 0; fi
             sleep 1
           done
           exit 1
@@ -443,44 +508,46 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           test -f "$HOME/.agents/skills/t3-workflow/SKILL.md"
-          "$HOME/.local/bin/t3cm" skills status
+          "$HOME/.local/bin/inspan" skills status
       - name: Reinstall from the local archive (Linux, macOS)
         if: runner.os != 'Windows'
         run: deploy/install.sh --archive "dist/$ARCHIVE" --sums dist/SHA256SUMS
       - name: The reinstall kept the workflow skills current (Linux, macOS)
         if: runner.os != 'Windows'
         run: |
-          "$HOME/.local/bin/t3cm" skills status --json > skills.json || { cat skills.json; exit 1; }
+          "$HOME/.local/bin/inspan" skills status --json > skills.json || { cat skills.json; exit 1; }
           grep -q "\"installed\": \"$VERSION\"" skills.json
       - name: The systemd unit verifies
         if: runner.os == 'Linux'
-        run: systemd-analyze --user verify "$HOME/.config/systemd/user/t3-codemode.service"
+        run: systemd-analyze --user verify "$HOME/.config/systemd/user/inspan.service"
       - name: The launchd agent lints
         if: runner.os == 'macOS'
         run: |
-          plutil -lint "$HOME/Library/LaunchAgents/com.ottoops.t3-codemode.plist"
-          launchctl print "gui/$(id -u)/com.ottoops.t3-codemode" | grep -E 'state|program|path'
-      - name: The reinstalled service answers t3cm status
+          plutil -lint "$HOME/Library/LaunchAgents/com.ottoops.inspan.plist"
+          launchctl print "gui/$(id -u)/com.ottoops.inspan" | grep -E 'state|program|path'
+      - name: The reinstalled service answers inspan status
         if: runner.os != 'Windows' && always()
         run: |
           for _ in $(seq 30); do
-            if "$HOME/.local/bin/t3cm" status; then exit 0; fi
+            if "$HOME/.local/bin/inspan" status; then exit 0; fi
             sleep 1
           done
           case "$RUNNER_OS" in
-            Linux) systemctl --user status t3-codemode --no-pager || true; journalctl --user -u t3-codemode --no-pager || true ;;
-            macOS) cat "$HOME/Library/Logs/t3-codemode/"*.log || true ;;
+            Linux) systemctl --user status inspan --no-pager || true; journalctl --user -u inspan --no-pager || true ;;
+            macOS) cat "$HOME/Library/Logs/inspan/"*.log || true ;;
           esac
           exit 1
       - name: Uninstall (Linux, macOS)
         if: runner.os != 'Windows'
         run: |
           deploy/install.sh --uninstall
+          test ! -e "$HOME/.local/bin/inspan"
+          test ! -L "$HOME/.local/bin/t3cm"
           test ! -e "$HOME/.local/bin/t3cm"
-          test ! -e "$HOME/.config/systemd/user/t3-codemode.service"
-          test ! -e "$HOME/Library/LaunchAgents/com.ottoops.t3-codemode.plist"
+          test ! -e "$HOME/.config/systemd/user/inspan.service"
+          test ! -e "$HOME/Library/LaunchAgents/com.ottoops.inspan.plist"
           sleep 2
-          if curl -fsS http://127.0.0.1:47731/healthz; then echo "::error::t3cm still serves after uninstall"; exit 1; fi
+          if curl -fsS http://127.0.0.1:47731/healthz; then echo "::error::inspan still serves after uninstall"; exit 1; fi
 
       - name: Install the latest release (Windows)
         if: runner.os == 'Windows'
@@ -497,11 +564,11 @@ jobs:
           } finally {
             Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue
           }
-      - name: The downloaded install answers t3cm status (Windows)
+      - name: The downloaded install answers inspan status (Windows)
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          $exe = "$env:LOCALAPPDATA\Programs\t3-codemode\t3cm.exe"
+          $exe = "$env:LOCALAPPDATA\Programs\inspan\inspan.exe"
           for ($i = 0; $i -lt 30; $i++) {
             & $exe status
             if ($LASTEXITCODE -eq 0) { exit 0 }
@@ -513,7 +580,7 @@ jobs:
         shell: powershell
         run: |
           if (-not (Test-Path "$env:USERPROFILE\.agents\skills\t3-workflow\SKILL.md")) { throw 'the t3-workflow skill is not installed' }
-          & "$env:LOCALAPPDATA\Programs\t3-codemode\t3cm.exe" skills status
+          & "$env:LOCALAPPDATA\Programs\inspan\inspan.exe" skills status
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Reinstall from the local archive (Windows)
         if: runner.os == 'Windows'
@@ -523,42 +590,45 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          $st = (& "$env:LOCALAPPDATA\Programs\t3-codemode\t3cm.exe" skills status --json) -join "`n"
+          $st = (& "$env:LOCALAPPDATA\Programs\inspan\inspan.exe" skills status --json) -join "`n"
           if ($LASTEXITCODE -ne 0) { $st; exit 1 }
           if (($st | ConvertFrom-Json).installed -ne $env:VERSION) { throw "the skills record release $(($st | ConvertFrom-Json).installed)" }
       - name: The installed binary runs and the task is registered (Windows)
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          $exe = "$env:LOCALAPPDATA\Programs\t3-codemode\t3cm.exe"
+          $exe = "$env:LOCALAPPDATA\Programs\inspan\inspan.exe"
           $got = & $exe --version
-          if ($got -ne "t3cm $env:VERSION") { throw "t3cm --version printed '$got'" }
-          $task = Get-ScheduledTask -TaskName t3-codemode
+          if ($got -ne "inspan $env:VERSION") { throw "inspan --version printed '$got'" }
+          $shim = & "$env:LOCALAPPDATA\Programs\t3-codemode\t3cm.exe" --version 2> $null
+          if ($shim -ne "t3cm $env:VERSION") { throw "t3cm --version printed '$shim'" }
+          $task = Get-ScheduledTask -TaskName inspan
           $task.Actions[0] | Format-List Execute, Arguments
           $task.Triggers[0].Repetition | Format-List Interval, Duration
           $task.Settings | Format-List ExecutionTimeLimit, MultipleInstances, RestartCount
           if ($task.Actions[0].Execute -ne $exe) { throw "the task runs $($task.Actions[0].Execute)" }
           if ($task.Principal.RunLevel -ne 'Limited') { throw "the task runs elevated" }
-      - name: The reinstalled service answers t3cm status (Windows)
+      - name: The reinstalled service answers inspan status (Windows)
         if: runner.os == 'Windows' && always()
         shell: powershell
         run: |
-          $exe = "$env:LOCALAPPDATA\Programs\t3-codemode\t3cm.exe"
+          $exe = "$env:LOCALAPPDATA\Programs\inspan\inspan.exe"
           for ($i = 0; $i -lt 30; $i++) {
             & $exe status
             if ($LASTEXITCODE -eq 0) { exit 0 }
             Start-Sleep -Seconds 1
           }
-          Get-ScheduledTask -TaskName t3-codemode | Get-ScheduledTaskInfo | Format-List
-          Get-Content "$env:LOCALAPPDATA\t3-codemode\logs\t3cm.log" -ErrorAction SilentlyContinue
+          Get-ScheduledTask -TaskName inspan | Get-ScheduledTaskInfo | Format-List
+          Get-Content "$env:LOCALAPPDATA\inspan\logs\inspan.log" -ErrorAction SilentlyContinue
           exit 1
       - name: Uninstall (Windows)
         if: runner.os == 'Windows'
         shell: powershell
         run: |
           & ./deploy/install.ps1 -Uninstall
-          if (Test-Path "$env:LOCALAPPDATA\Programs\t3-codemode") { throw 'the install folder is still there' }
-          if (Get-ScheduledTask -TaskName t3-codemode -ErrorAction SilentlyContinue) { throw 'the task is still registered' }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\inspan") { throw 'the install folder is still there' }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\t3-codemode") { throw 'the t3cm.exe folder is still there' }
+          if (Get-ScheduledTask -TaskName inspan -ErrorAction SilentlyContinue) { throw 'the task is still registered' }
 
   attest:
     name: attest
@@ -590,7 +660,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          pattern: t3cm-*
+          pattern: inspan-*
           path: dist
           merge-multiple: true
       - uses: actions/download-artifact@v8

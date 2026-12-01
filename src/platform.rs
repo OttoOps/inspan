@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 
 const APP: &str = "inspan";
 const LEGACY_APP: &str = "t3-codemode";
+pub const BIN: &str = "inspan";
+pub const LEGACY_BIN: &str = "t3cm";
 pub const STORE_FILE: &str = "store.db";
 
 #[cfg(target_os = "linux")]
@@ -140,18 +142,68 @@ pub fn take_over_state_dir(new: &Path, legacy: &Path) -> std::io::Result<bool> {
 }
 
 #[cfg(windows)]
-pub fn installed_exe() -> PathBuf {
+fn programs() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join("AppData").join("Local"))
         .join("Programs")
-        .join(LEGACY_APP)
-        .join("t3cm.exe")
+}
+
+#[cfg(windows)]
+pub fn installed_exe() -> PathBuf {
+    programs().join(APP).join(exe_name(BIN))
+}
+
+#[cfg(windows)]
+pub fn legacy_exe() -> PathBuf {
+    programs().join(LEGACY_APP).join(exe_name(LEGACY_BIN))
 }
 
 #[cfg(not(windows))]
 pub fn installed_exe() -> PathBuf {
-    home().join(".local").join("bin").join("t3cm")
+    home().join(".local").join("bin").join(BIN)
+}
+
+#[cfg(not(windows))]
+pub fn legacy_exe() -> PathBuf {
+    home().join(".local").join("bin").join(LEGACY_BIN)
+}
+
+pub fn is_legacy_name(arg0: &std::ffi::OsStr) -> bool {
+    Path::new(arg0).file_stem().is_some_and(|s| s.eq_ignore_ascii_case(LEGACY_BIN))
+}
+
+pub fn invoked_name() -> &'static str {
+    match std::env::args_os().next() {
+        Some(arg0) if is_legacy_name(&arg0) => LEGACY_BIN,
+        _ => BIN,
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn legacy_service_file() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map(PathBuf::from);
+    Some(base.unwrap_or_else(|| home().join(".config")).join("systemd").join("user").join("t3-codemode.service"))
+}
+
+#[cfg(target_os = "macos")]
+pub fn legacy_service_file() -> Option<PathBuf> {
+    Some(home().join("Library").join("LaunchAgents").join("com.ottoops.t3-codemode.plist"))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn legacy_service_file() -> Option<PathBuf> {
+    None
+}
+
+pub fn deprecation_notice() -> String {
+    let mut notice = format!(
+        "{LEGACY_BIN} is now {BIN}, and the {LEGACY_BIN} name goes away in a later release; run {BIN} instead."
+    );
+    if legacy_service_file().is_some_and(|f| f.exists()) {
+        notice.push_str(&format!(" The service still runs as t3-codemode; `{LEGACY_BIN} update` moves it to {BIN}."));
+    }
+    notice
 }
 
 pub struct Service {
@@ -163,26 +215,26 @@ pub struct Service {
 
 #[cfg(target_os = "macos")]
 pub const SERVICE: Service = Service {
-    status: "launchctl print gui/$(id -u)/com.ottoops.t3-codemode",
-    start: "launchctl kickstart gui/$(id -u)/com.ottoops.t3-codemode",
-    restart: "launchctl kickstart -k gui/$(id -u)/com.ottoops.t3-codemode",
-    logs: "~/Library/Logs/t3-codemode/t3cm.log",
+    status: "launchctl print gui/$(id -u)/com.ottoops.inspan",
+    start: "launchctl kickstart gui/$(id -u)/com.ottoops.inspan",
+    restart: "launchctl kickstart -k gui/$(id -u)/com.ottoops.inspan",
+    logs: "~/Library/Logs/inspan/inspan.log",
 };
 
 #[cfg(windows)]
 pub const SERVICE: Service = Service {
-    status: "Get-ScheduledTask t3-codemode | Get-ScheduledTaskInfo",
-    start: "Enable-ScheduledTask t3-codemode; Start-ScheduledTask t3-codemode",
-    restart: "Stop-ScheduledTask t3-codemode; Start-ScheduledTask t3-codemode",
-    logs: "Get-Content \"$env:LOCALAPPDATA\\t3-codemode\\logs\\t3cm.log\"",
+    status: "Get-ScheduledTask inspan | Get-ScheduledTaskInfo",
+    start: "Enable-ScheduledTask inspan; Start-ScheduledTask inspan",
+    restart: "Stop-ScheduledTask inspan; Start-ScheduledTask inspan",
+    logs: "Get-Content \"$env:LOCALAPPDATA\\inspan\\logs\\inspan.log\"",
 };
 
 #[cfg(not(any(target_os = "macos", windows)))]
 pub const SERVICE: Service = Service {
-    status: "systemctl --user status t3-codemode",
-    start: "systemctl --user start t3-codemode",
-    restart: "systemctl --user restart t3-codemode",
-    logs: "journalctl --user -u t3-codemode",
+    status: "systemctl --user status inspan",
+    start: "systemctl --user start inspan",
+    restart: "systemctl --user restart inspan",
+    logs: "journalctl --user -u inspan",
 };
 
 #[cfg(unix)]
@@ -333,7 +385,7 @@ pub fn process_env(pid: u32, name: &str) -> anyhow::Result<Option<String>> {
 
 #[cfg(not(target_os = "linux"))]
 pub fn process_env(_pid: u32, _name: &str) -> anyhow::Result<Option<String>> {
-    anyhow::bail!("t3cm cannot read another process's environment on this platform")
+    anyhow::bail!("{BIN} cannot read another process's environment on this platform")
 }
 
 #[cfg(unix)]

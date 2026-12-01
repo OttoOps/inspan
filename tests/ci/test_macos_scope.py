@@ -31,7 +31,7 @@ class TestMacosScope(unittest.TestCase):
         self.write("src/board.rs", "pub fn board() {}\n")
         self.write("src/platform.rs", '#[cfg(target_os = "macos")]\npub fn launchd() {}\n')
         self.write("deploy/install.sh", "#!/bin/sh\n")
-        self.write("deploy/t3-codemode.service", "[Unit]\n")
+        self.write("deploy/inspan.service", "[Unit]\n")
         self.commit()
         self.base = git(self.repo, "rev-parse", "HEAD")
 
@@ -53,7 +53,7 @@ class TestMacosScope(unittest.TestCase):
 
     def test_linux_only_change_skips_macos(self) -> None:
         self.write("src/board.rs", "pub fn board() { todo!() }\n")
-        self.write("deploy/t3-codemode.service", "[Unit]\nDescription=x\n")
+        self.write("deploy/inspan.service", "[Unit]\nDescription=x\n")
         self.commit()
         self.assertFalse(self.scope())
 
@@ -78,7 +78,7 @@ class TestMacosScope(unittest.TestCase):
         self.assertTrue(self.scope())
 
     def test_macos_named_file_needs_macos(self) -> None:
-        self.write("deploy/com.ottoops.t3-codemode.plist", "<plist/>\n")
+        self.write("deploy/com.ottoops.inspan.plist", "<plist/>\n")
         self.commit()
         self.assertTrue(self.scope())
 

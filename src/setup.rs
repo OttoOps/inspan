@@ -61,20 +61,26 @@ pub fn platform_info() -> Value {
 }
 
 pub fn find_t3cm_binary(home: &Path) -> Option<String> {
-    if let Some(path_var) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            if dir.as_os_str().is_empty() {
-                continue;
-            }
-            for cand in platform::executable_variants(dir.join("t3cm")) {
-                if platform::is_executable(&cand) {
-                    return Some(cand.to_string_lossy().into_owned());
+    for name in [platform::BIN, platform::LEGACY_BIN] {
+        if let Some(path_var) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path_var) {
+                if dir.as_os_str().is_empty() {
+                    continue;
+                }
+                for cand in platform::executable_variants(dir.join(name)) {
+                    if platform::is_executable(&cand) {
+                        return Some(cand.to_string_lossy().into_owned());
+                    }
                 }
             }
         }
     }
-    let local = if cfg!(windows) { platform::installed_exe() } else { home.join(".local").join("bin").join("t3cm") };
-    local.is_file().then(|| local.to_string_lossy().into_owned())
+    let local = |name: &str| if cfg!(windows) { None } else { Some(home.join(".local").join("bin").join(name)) };
+    let candidates = [
+        local(platform::BIN).unwrap_or_else(platform::installed_exe),
+        local(platform::LEGACY_BIN).unwrap_or_else(platform::legacy_exe),
+    ];
+    candidates.into_iter().find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
 }
 
 pub struct T3cmProbe {

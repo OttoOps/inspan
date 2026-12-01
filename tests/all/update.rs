@@ -85,11 +85,11 @@ fn fake_archive(dir: &Path, script: &str, unit: Option<&str>) -> (String, Vec<u8
     let stem = archive_stem(&v, target);
     let inner = dir.join("pack").join(&stem);
     std::fs::create_dir_all(&inner).unwrap();
-    let bin = inner.join("t3cm");
+    let bin = inner.join("inspan");
     std::fs::write(&bin, script).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     if let Some(unit) = unit {
-        std::fs::write(inner.join("t3-codemode.service"), unit).unwrap();
+        std::fs::write(inner.join("inspan.service"), unit).unwrap();
     }
     let name = archive_name(&v, target);
     let out = dir.join(&name);
@@ -99,7 +99,7 @@ fn fake_archive(dir: &Path, script: &str, unit: Option<&str>) -> (String, Vec<u8
 }
 
 fn reports(version: &str) -> String {
-    format!("#!/bin/sh\necho 't3cm {version}'\n")
+    format!("#!/bin/sh\necho 'inspan {version}'\n")
 }
 
 async fn setup(reported: &str, corrupt: bool) -> Env {
@@ -107,6 +107,10 @@ async fn setup(reported: &str, corrupt: bool) -> Env {
 }
 
 async fn serve_release(script: &str, unit: Option<&str>, corrupt: bool, bin_dir: &str) -> Env {
+    serve_release_as(script, unit, corrupt, bin_dir, "inspan").await
+}
+
+async fn serve_release_as(script: &str, unit: Option<&str>, corrupt: bool, bin_dir: &str, bin_name: &str) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let (name, archive) = fake_archive(dir.path(), script, unit);
     let sum = if corrupt { "0".repeat(64) } else { hex(&archive) };
@@ -125,8 +129,8 @@ async fn serve_release(script: &str, unit: Option<&str>, corrupt: bool, bin_dir:
     }
     let bin_dir = dir.path().join(bin_dir);
     std::fs::create_dir_all(&bin_dir).unwrap();
-    let bin = bin_dir.join("t3cm");
-    inspan::fake::copy_executable(Path::new(env!("CARGO_BIN_EXE_t3cm")), &bin);
+    let bin = bin_dir.join(bin_name);
+    inspan::fake::copy_executable(Path::new(env!("CARGO_BIN_EXE_inspan")), &bin);
     Env { dir, bin, url }
 }
 
@@ -172,9 +176,9 @@ async fn update_replaces_the_binary_in_place() {
     let t = text(&out);
     assert!(out.status.success(), "{t}");
     assert!(t.contains("Checksum OK") && t.contains("skipped the provenance check"), "{t}");
-    assert!(t.contains(&format!("Installed t3cm {NEW}")), "{t}");
-    assert_eq!(after, format!("t3cm {NEW}"));
-    assert_eq!(files, ["t3cm", "t3cm.old"], "the old binary is kept until a service has run the new one");
+    assert!(t.contains(&format!("Installed inspan {NEW}")), "{t}");
+    assert_eq!(after, format!("inspan {NEW}"));
+    assert_eq!(files, ["inspan", "inspan.old"], "the old binary is kept until a service has run the new one");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -190,7 +194,7 @@ async fn a_checksum_mismatch_leaves_the_binary_alone() {
     assert!(!out.status.success());
     assert!(text(&out).contains("checksum mismatch"), "{}", text(&out));
     assert!(after == before);
-    assert_eq!(files, ["t3cm"]);
+    assert_eq!(files, ["inspan"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -204,7 +208,7 @@ async fn a_binary_that_misreports_its_version_is_refused() {
     .await
     .unwrap();
     assert!(!out.status.success());
-    assert!(text(&out).contains("not t3cm 9.9.9"), "{}", text(&out));
+    assert!(text(&out).contains("not inspan 9.9.9"), "{}", text(&out));
     assert!(after == before);
 }
 
@@ -220,7 +224,7 @@ async fn an_unpublished_version_fails_cleanly() {
 
 const SKILLS_STUB: &str = r#"#!/bin/sh
 case "$1" in
-  --version) echo 't3cm 9.9.9' ;;
+  --version) echo 'inspan 9.9.9' ;;
   skills) echo "$*" > "$HOME/skills-call"; exit "${STUB_EXIT:-0}" ;;
 esac
 "#;
@@ -269,8 +273,8 @@ async fn a_failed_skills_sync_fails_the_update_but_keeps_the_new_binary() {
     .unwrap();
     let t = text(&out);
     assert!(!out.status.success(), "{t}");
-    assert!(t.contains("skills update failed") && t.contains("run: t3cm skills update"), "{t}");
-    assert_eq!(String::from_utf8_lossy(&after.stdout).trim(), format!("t3cm {NEW}"));
+    assert!(t.contains("skills update failed") && t.contains("run: inspan skills update"), "{t}");
+    assert_eq!(String::from_utf8_lossy(&after.stdout).trim(), format!("inspan {NEW}"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -314,7 +318,7 @@ async fn an_up_to_date_update_waits_for_a_running_update() {
     .unwrap();
     let t = text(&blocked);
     assert!(!blocked.status.success(), "{t}");
-    assert!(t.contains("another t3cm update is running"), "{t}");
+    assert!(t.contains("another inspan update is running"), "{t}");
     assert!(!back_while_held, "no skill file is written while another update holds the lock");
     assert!(after.status.success(), "{}", text(&after));
     assert!(back, "the sync runs once the lock is free");
@@ -325,11 +329,12 @@ mod service {
     use super::*;
     use std::time::{Duration, Instant};
 
-    const SHIPPED_UNIT: &str = include_str!("../../deploy/t3-codemode.service");
+    const SHIPPED_UNIT: &str = include_str!("../../deploy/inspan.service");
+    const LEGACY_UNIT: &str = "t3-codemode.service";
 
     const STUB: &str = r#"#!/bin/sh
 case "$1" in
-  --version) echo 't3cm 9.9.9' ;;
+  --version) echo 'inspan 9.9.9' ;;
   serve) exec python3 -c '
 import http.server, json, sys
 port = int(sys.argv[sys.argv.index("--port") + 1])
@@ -347,7 +352,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
 esac
 "#;
 
-    const CRASHES: &str = "#!/bin/sh\ncase \"$1\" in\n  --version) echo 't3cm 9.9.9' ;;\n  serve) exit 1 ;;\nesac\n";
+    const CRASHES: &str = "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'inspan 9.9.9' ;;\n  serve) exit 1 ;;\nesac\n";
 
     struct Service {
         env: Env,
@@ -359,13 +364,26 @@ esac
             self.env.dir.path().join("systemd")
         }
 
-        fn pid(&self) -> Option<i32> {
-            std::fs::read_to_string(self.fake().join("pid")).ok()?.trim().parse().ok()
+        fn pid_of(&self, key: &str) -> Option<i32> {
+            std::fs::read_to_string(self.fake().join(format!("{key}.pid"))).ok()?.trim().parse().ok()
+        }
+
+        fn alive(&self, key: &str) -> bool {
+            self.pid_of(key).is_some_and(|p| unsafe { libc::kill(p, 0) } == 0)
         }
 
         fn restart(&self) {
-            let out = Command::new(self.env.path().join("systemctl")).args(["--user", "restart"]).output().unwrap();
+            self.restart_unit("inspan.service");
+        }
+
+        fn restart_unit(&self, unit: &str) {
+            let out =
+                Command::new(self.env.path().join("systemctl")).args(["--user", "restart", unit]).output().unwrap();
             assert!(out.status.success(), "{}", text(&out));
+        }
+
+        fn units(&self) -> PathBuf {
+            self.env.dir.path().join(".config/systemd/user")
         }
 
         fn serves(&self, version: &str) -> bool {
@@ -379,8 +397,10 @@ esac
 
     impl Drop for Service {
         fn drop(&mut self) {
-            if let Some(pid) = self.pid() {
-                unsafe { libc::kill(pid, libc::SIGKILL) };
+            for key in ["inspan", "t3-codemode"] {
+                if let Some(pid) = self.pid_of(key) {
+                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                }
             }
         }
     }
@@ -410,19 +430,47 @@ esac
 
     async fn installed(script: &str, unit: Option<&str>) -> Service {
         let env = serve_release(script, unit, false, ".local/bin").await;
+        let svc = fake_systemd(env, "inspan.service");
+        svc.restart();
+        assert!(svc.serves(env!("CARGO_PKG_VERSION")), "the fake service never served the current inspan");
+        svc
+    }
+
+    async fn legacy_installed() -> Service {
+        let env = serve_release_as(STUB, None, false, ".local/bin", "t3cm").await;
+        let svc = fake_systemd(env, LEGACY_UNIT);
+        std::fs::write(svc.units().join(LEGACY_UNIT), legacy_unit()).unwrap();
+        let drop_in = svc.units().join(format!("{LEGACY_UNIT}.d"));
+        std::fs::create_dir_all(&drop_in).unwrap();
+        std::fs::write(drop_in.join("port.conf"), "[Service]\nEnvironment=T3CM_PORT=1\n").unwrap();
+        svc.restart_unit(LEGACY_UNIT);
+        assert!(svc.serves(env!("CARGO_PKG_VERSION")), "the fake legacy service never served the current inspan");
+        svc
+    }
+
+    fn legacy_unit() -> String {
+        SHIPPED_UNIT
+            .replace("Description=inspan:", "Description=t3-codemode:")
+            .replace("/.local/bin/inspan serve", "/.local/bin/t3cm serve")
+            .replace("Nice=5", "Nice=7")
+    }
+
+    fn fake_systemd(env: Env, unit: &str) -> Service {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let fake = env.dir.path().join("systemd");
         std::fs::create_dir_all(&fake).unwrap();
         let units = env.dir.path().join(".config/systemd/user");
         std::fs::create_dir_all(&units).unwrap();
-        std::fs::write(units.join("t3-codemode.service"), SHIPPED_UNIT).unwrap();
+        std::fs::write(units.join(unit), SHIPPED_UNIT).unwrap();
         let home = env.dir.path().display().to_string();
         let f = fake.display().to_string();
+        let u = units.display().to_string();
         inspan::fake::write_executable(
             &fake.join("service"),
             &format!(
                 "#!/bin/sh\nexport T3CODE_HOME='{home}' T3CM_T3_BIN='{home}/no-t3' T3CM_CONFIG='{home}/none.json' T3CM_NO_UPDATE_CHECK=1\n\
-                 exec '{home}/.local/bin/t3cm' serve --no-watcher --port {port} --state-dir '{f}/state'\n"
+                 if [ \"$1\" = inspan ]; then bin=inspan; [ -e '{f}/inspan-crashes' ] && exit 1; else bin=t3cm; fi\n\
+                 exec '{home}/.local/bin/'\"$bin\" serve --no-watcher --port {port} --state-dir '{f}/state'\n"
             ),
         );
         inspan::fake::write_executable(
@@ -431,26 +479,213 @@ esac
                 r#"#!/bin/sh
 PATH=/usr/bin:/bin
 S='{f}'
-alive() {{ p=$(cat "$S/pid" 2>/dev/null) && [ -d "/proc/$p" ] && [ "$(cut -d' ' -f3 "/proc/$p/stat")" != Z ]; }}
+unit=""
+for a in "$@"; do case "$a" in *.service) unit="$a" ;; esac; done
+key="${{unit%.service}}"
+if [ "$key" = inspan ]; then bin=inspan; else bin=t3cm; fi
+alive() {{ p=$(cat "$S/$key.pid" 2>/dev/null) && [ -d "/proc/$p" ] && [ "$(cut -d' ' -f3 "/proc/$p/stat")" != Z ]; }}
+stop() {{ if alive; then kill "$(cat "$S/$key.pid")"; while alive; do sleep 0.05; done; fi; }}
 echo "$*" >> "$S/calls"
 case "$2" in
-  cat) exit 0 ;;
+  cat) [ -e '{u}'/"$unit" ] ;;
   is-active) alive ;;
-  show) if [ "$4" = ExecStart ]; then echo "{{ path=$(cat "$S/exec" 2>/dev/null || echo '{home}/.local/bin/t3cm') ; argv[]=t3cm serve ; }}";
-        elif alive && [ ! -e "$S/hide-pid" ]; then cat "$S/pid"; else echo 0; fi ;;
+  show) if [ "$4" = ExecStart ]; then echo "{{ path=$(cat "$S/$key.exec" 2>/dev/null || cat "$S/exec" 2>/dev/null || echo '{home}/.local/bin/'"$bin") ; argv[]=$bin serve ; }}";
+        elif [ "$4" = FragmentPath ]; then cat "$S/$key.fragment" 2>/dev/null || echo '{u}'/"$unit";
+        elif alive && [ ! -e "$S/hide-pid" ]; then cat "$S/$key.pid"; else echo 0; fi ;;
+  stop) stop ;;
   restart)
-    if alive; then kill "$(cat "$S/pid")"; while alive; do sleep 0.05; done; fi
-    setsid "$S/service" >> "$S/log" 2>&1 < /dev/null &
-    echo $! > "$S/pid" ;;
+    stop
+    setsid "$S/service" "$key" >> "$S/log" 2>&1 < /dev/null &
+    echo $! > "$S/$key.pid" ;;
   *) exit 0 ;;
 esac
 "#
             ),
         );
-        let svc = Service { env, port };
-        svc.restart();
-        assert!(svc.serves(env!("CARGO_PKG_VERSION")), "the fake service never served the current t3cm");
-        svc
+        Service { env, port }
+    }
+
+    fn legacy_update(svc: &Service) -> Output {
+        let current = format!("v{}", env!("CARGO_PKG_VERSION"));
+        svc.env.t3cm(&["update", "--port", &svc.port.to_string(), "--version", &current])
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn update_moves_the_legacy_service_to_inspan() {
+        let svc = legacy_installed().await;
+        let exec = "[Service]\nExecStart=\nExecStart=%h/.local/bin/t3cm serve --port 1\n";
+        let exec_conf = svc.units().join(format!("{LEGACY_UNIT}.d/exec.conf"));
+        std::fs::write(&exec_conf, exec).unwrap();
+        std::fs::set_permissions(&exec_conf, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let (out, svc) = tokio::task::spawn_blocking(move || (legacy_update(&svc), svc)).await.unwrap();
+        let t = text(&out);
+        assert!(out.status.success(), "{t}");
+        assert!(t.contains("t3cm is now inspan"), "the old name prints its notice: {t}");
+        assert!(t.contains("Moved the service to inspan"), "{t}");
+        assert!(t.contains("is up to date"), "{t}");
+        assert_eq!(healthz(svc.port).as_deref(), Some(env!("CARGO_PKG_VERSION")));
+        assert!(svc.alive("inspan") && !svc.alive("t3-codemode"), "only the inspan service runs");
+        assert!(!svc.units().join(LEGACY_UNIT).exists());
+        let unit = std::fs::read_to_string(svc.units().join("inspan.service")).unwrap();
+        assert_eq!(unit, SHIPPED_UNIT.replace("Nice=5", "Nice=7"), "the old unit's settings carry over");
+        assert!(
+            svc.units().join("inspan.service.d/port.conf").is_file()
+                && !svc.units().join("t3-codemode.service.d").exists()
+        );
+        assert_eq!(
+            std::fs::read_to_string(svc.units().join("inspan.service.d/exec.conf")).unwrap(),
+            exec.replace("/t3cm serve", "/inspan serve"),
+            "a drop-in that started t3cm starts inspan"
+        );
+        let mode = std::fs::metadata(svc.units().join("inspan.service.d/exec.conf")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "the rewritten drop-in keeps its mode");
+        let bin = svc.env.dir.path().join(".local/bin");
+        assert!(std::fs::symlink_metadata(bin.join("inspan")).unwrap().is_file());
+        assert_eq!(std::fs::read_link(bin.join("t3cm")).unwrap(), Path::new("inspan"));
+        assert_eq!(leftovers(&bin.join("inspan")), ["inspan", "t3cm"]);
+        let calls = std::fs::read_to_string(svc.fake().join("calls")).unwrap();
+        for call in [
+            "--user disable t3-codemode.service",
+            "--user stop t3-codemode.service",
+            "--user enable inspan.service",
+            "--user restart inspan.service",
+        ] {
+            assert!(calls.contains(call), "{call} missing: {calls}");
+        }
+        let again = svc.env.t3cm(&[
+            "update",
+            "--port",
+            &svc.port.to_string(),
+            "--version",
+            &format!("v{}", env!("CARGO_PKG_VERSION")),
+        ]);
+        assert!(again.status.success(), "{}", text(&again));
+        assert!(
+            !text(&again).contains("Moving the service"),
+            "a second update finds nothing to move: {}",
+            text(&again)
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_legacy_service_that_cannot_move_is_put_back() {
+        let svc = legacy_installed().await;
+        std::fs::write(svc.fake().join("inspan-crashes"), "").unwrap();
+        let legacy_bin = std::fs::read(&svc.env.bin).unwrap();
+        let exec = "[Service]\nExecStart=\nExecStart=%h/.local/bin/t3cm serve\n";
+        let exec_conf = svc.units().join(format!("{LEGACY_UNIT}.d/exec.conf"));
+        std::fs::write(&exec_conf, exec).unwrap();
+        let (out, svc) = tokio::task::spawn_blocking(move || (legacy_update(&svc), svc)).await.unwrap();
+        let t = text(&out);
+        assert!(!out.status.success(), "{t}");
+        assert!(t.contains("the inspan service did not come up"), "{t}");
+        assert_eq!(std::fs::read_to_string(&exec_conf).unwrap(), exec, "the old drop-in comes back unchanged");
+        assert!(t.contains("the t3-codemode service is back as it was"), "{t}");
+        assert!(svc.serves(env!("CARGO_PKG_VERSION")));
+        assert!(svc.alive("t3-codemode") && !svc.alive("inspan"));
+        assert_eq!(std::fs::read_to_string(svc.units().join(LEGACY_UNIT)).unwrap(), legacy_unit());
+        assert!(!svc.units().join("inspan.service").exists());
+        assert!(svc.units().join("t3-codemode.service.d/port.conf").is_file());
+        let bin = svc.env.dir.path().join(".local/bin");
+        assert!(std::fs::read(bin.join("t3cm")).unwrap() == legacy_bin);
+        assert_eq!(leftovers(&svc.env.bin), ["t3cm"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_move_keeps_the_inspan_files_already_there() {
+        let svc = legacy_installed().await;
+        std::fs::write(svc.fake().join("inspan-crashes"), "").unwrap();
+        let bin = svc.env.dir.path().join(".local/bin");
+        std::fs::write(bin.join("inspan"), "an earlier inspan").unwrap();
+        std::fs::write(svc.units().join("inspan.service"), "an earlier unit").unwrap();
+        let (out, svc) = tokio::task::spawn_blocking(move || (legacy_update(&svc), svc)).await.unwrap();
+        let t = text(&out);
+        assert!(!out.status.success(), "{t}");
+        assert!(t.contains("the t3-codemode service is back as it was"), "{t}");
+        assert!(svc.alive("t3-codemode") && !svc.alive("inspan"));
+        assert_eq!(std::fs::read_to_string(bin.join("inspan")).unwrap(), "an earlier inspan");
+        assert_eq!(std::fs::read_to_string(svc.units().join("inspan.service")).unwrap(), "an earlier unit");
+        assert_eq!(leftovers(&svc.env.bin), ["inspan", "t3cm"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_unreadable_inspan_unit_is_left_alone() {
+        let svc = legacy_installed().await;
+        let unit = svc.units().join("inspan.service");
+        std::fs::write(&unit, "an earlier unit").unwrap();
+        std::fs::set_permissions(&unit, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let (out, svc) = tokio::task::spawn_blocking(move || (legacy_update(&svc), svc)).await.unwrap();
+        let t = text(&out);
+        std::fs::set_permissions(&unit, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!out.status.success(), "{t}");
+        assert!(t.contains("inspan.service, so the service was left as it is"), "{t}");
+        assert!(svc.alive("t3-codemode") && !svc.alive("inspan"));
+        assert_eq!(std::fs::read_to_string(&unit).unwrap(), "an earlier unit");
+        assert!(svc.units().join(LEGACY_UNIT).exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_legacy_service_that_runs_another_t3cm_is_left_alone() {
+        let svc = legacy_installed().await;
+        let drop_in = svc.units().join(format!("{LEGACY_UNIT}.d/exec.conf"));
+        std::fs::write(&drop_in, "[Service]\nExecStart=\nExecStart=/opt/local/.local/bin/t3cm serve\n").unwrap();
+        std::fs::write(svc.fake().join("t3-codemode.exec"), "/opt/local/.local/bin/t3cm").unwrap();
+        let (out, svc) = tokio::task::spawn_blocking(move || (legacy_update(&svc), svc)).await.unwrap();
+        let t = text(&out);
+        assert!(!out.status.success(), "{t}");
+        assert!(t.contains("runs a t3cm other than") && t.contains("/opt/local/.local/bin/t3cm"), "{t}");
+        assert!(svc.alive("t3-codemode") && !svc.alive("inspan"));
+        assert_eq!(std::fs::read_to_string(svc.units().join(LEGACY_UNIT)).unwrap(), legacy_unit());
+        assert!(drop_in.is_file());
+        assert!(!svc.units().join("inspan.service").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_legacy_service_is_not_moved_while_inspan_already_runs() {
+        let svc = legacy_installed().await;
+        let mut other = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+        std::fs::write(svc.fake().join("inspan.pid"), other.id().to_string()).unwrap();
+        std::fs::create_dir_all(svc.units().join("inspan.service.d")).unwrap();
+        let (out, svc) = tokio::task::spawn_blocking(move || (legacy_update(&svc), svc)).await.unwrap();
+        let _ = other.kill();
+        let _ = other.wait();
+        let t = text(&out);
+        assert!(!out.status.success(), "{t}");
+        assert!(t.contains("inspan.service already runs next to t3-codemode.service"), "{t}");
+        assert!(svc.alive("t3-codemode"));
+        assert!(svc.units().join(LEGACY_UNIT).exists());
+        let calls = std::fs::read_to_string(svc.fake().join("calls")).unwrap();
+        assert!(!calls.contains("stop t3-codemode.service"), "{calls}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_legacy_unit_outside_the_config_folder_is_left_alone() {
+        let svc = legacy_installed().await;
+        let elsewhere = svc.env.dir.path().join(".local/share/systemd/user").join(LEGACY_UNIT);
+        std::fs::write(svc.fake().join("t3-codemode.fragment"), elsewhere.display().to_string()).unwrap();
+        let (out, svc) = tokio::task::spawn_blocking(move || (legacy_update(&svc), svc)).await.unwrap();
+        let t = text(&out);
+        assert!(!out.status.success(), "{t}");
+        assert!(t.contains(".local/share/systemd/user"), "{t}");
+        assert!(svc.alive("t3-codemode") && !svc.alive("inspan"));
+        assert!(svc.units().join(LEGACY_UNIT).exists());
+        assert!(!svc.units().join("inspan.service").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_legacy_service_is_not_moved_without_a_restart() {
+        let svc = legacy_installed().await;
+        let (out, svc) = tokio::task::spawn_blocking(move || {
+            let current = format!("v{}", env!("CARGO_PKG_VERSION"));
+            (svc.env.t3cm(&["update", "--no-restart", "--port", &svc.port.to_string(), "--version", &current]), svc)
+        })
+        .await
+        .unwrap();
+        let t = text(&out);
+        assert!(!out.status.success(), "{t}");
+        assert!(t.contains("without --no-restart"), "{t}");
+        assert!(svc.alive("t3-codemode"));
+        assert!(svc.units().join(LEGACY_UNIT).exists());
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -460,15 +695,15 @@ esac
         let (out, svc) = tokio::task::spawn_blocking(move || (svc.update(), svc)).await.unwrap();
         let t = text(&out);
         assert!(out.status.success(), "{t}");
-        assert!(t.contains(&format!("t3cm updated: {} -> {NEW}", env!("CARGO_PKG_VERSION"))), "{t}");
+        assert!(t.contains(&format!("inspan updated: {} -> {NEW}", env!("CARGO_PKG_VERSION"))), "{t}");
         assert_eq!(healthz(svc.port).as_deref(), Some(NEW));
-        assert_eq!(leftovers(&svc.env.bin), ["t3cm"], "the backup goes once the new release serves");
+        assert_eq!(leftovers(&svc.env.bin), ["inspan", "t3cm"], "the backup goes once the new release serves");
         let home = svc.env.dir.path();
-        let local = std::fs::read_to_string(home.join(".config/systemd/user/t3-codemode.service")).unwrap();
+        let local = std::fs::read_to_string(home.join(".config/systemd/user/inspan.service")).unwrap();
         assert_eq!(local, SHIPPED_UNIT, "the updater never writes the unit");
-        let saved = std::fs::read_to_string(svc.env.state().join("t3-codemode.service")).unwrap();
+        let saved = std::fs::read_to_string(svc.env.state().join("inspan.service")).unwrap();
         assert_eq!(saved, changed);
-        assert!(t.contains("This release changes t3-codemode.service"), "{t}");
+        assert!(t.contains("This release changes inspan.service"), "{t}");
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -489,7 +724,7 @@ esac
         assert!(t.contains(&format!("Rolled back to {}", env!("CARGO_PKG_VERSION"))), "{t}");
         assert!(svc.serves(env!("CARGO_PKG_VERSION")));
         assert!(std::fs::read(&svc.env.bin).unwrap() == before);
-        assert_eq!(leftovers(&svc.env.bin), ["t3cm"]);
+        assert_eq!(leftovers(&svc.env.bin), ["inspan"], "a failed release leaves the shim alone");
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -506,9 +741,9 @@ esac
         let (out, svc) = tokio::task::spawn_blocking(move || (svc.update(), svc)).await.unwrap();
         let t = text(&out);
         assert!(!out.status.success(), "{t}");
-        assert!(t.contains("a t3cm 0.0.1 answers"), "{t}");
+        assert!(t.contains("an inspan 0.0.1 answers"), "{t}");
         assert!(std::fs::read(&svc.env.bin).unwrap() == before);
-        assert_eq!(leftovers(&svc.env.bin), ["t3cm"]);
+        assert_eq!(leftovers(&svc.env.bin), ["inspan"]);
         let calls = std::fs::read_to_string(svc.fake().join("calls")).unwrap();
         assert_eq!(calls.matches("restart").count(), 2, "{calls}");
     }
@@ -559,7 +794,7 @@ esac
         assert!(out.status.success(), "{t}");
         assert!(t.contains("is up to date"), "{t}");
         assert!(
-            t.contains(&format!("The service still runs t3cm 0.0.1; restarting it on {}", env!("CARGO_PKG_VERSION"))),
+            t.contains(&format!("The service still runs inspan 0.0.1; restarting it on {}", env!("CARGO_PKG_VERSION"))),
             "{t}"
         );
         assert_eq!(healthz(svc.port).as_deref(), Some(env!("CARGO_PKG_VERSION")));
@@ -572,8 +807,8 @@ esac
         let (out, svc) = tokio::task::spawn_blocking(move || (up_to_date(&svc, &["--no-restart"]), svc)).await.unwrap();
         let t = text(&out);
         assert!(!out.status.success(), "{t}");
-        assert!(t.contains("still runs t3cm 0.0.1"), "{t}");
-        assert!(t.contains("systemctl --user restart t3-codemode.service"), "{t}");
+        assert!(t.contains("still runs inspan 0.0.1"), "{t}");
+        assert!(t.contains("systemctl --user restart inspan.service"), "{t}");
         assert!(!t.contains("is up to date"), "{t}");
         assert_eq!(healthz(svc.port).as_deref(), Some("0.0.1"));
     }
@@ -582,7 +817,7 @@ esac
     async fn an_up_to_date_update_leaves_a_service_on_another_binary_alone() {
         let svc = installed(STUB, None).await;
         serve_old(&svc);
-        let other = svc.env.dir.path().join("other/t3cm");
+        let other = svc.env.dir.path().join("other/inspan");
         std::fs::create_dir_all(other.parent().unwrap()).unwrap();
         std::fs::copy(&svc.env.bin, &other).unwrap();
         let (out, svc) = tokio::task::spawn_blocking(move || {
@@ -605,7 +840,7 @@ esac
         let t = text(&out);
         assert!(!out.status.success(), "{t}");
         assert!(t.contains("the service runs") && t.contains("but this is"), "{t}");
-        assert!(t.contains("systemctl --user restart t3-codemode.service"), "{t}");
+        assert!(t.contains("systemctl --user restart inspan.service"), "{t}");
         assert_eq!(healthz(svc.port).as_deref(), Some("0.0.1"));
     }
 
@@ -613,13 +848,13 @@ esac
     async fn an_up_to_date_update_leaves_a_service_that_starts_another_binary_alone() {
         let svc = installed(STUB, None).await;
         serve_old(&svc);
-        let other = svc.env.dir.path().join("other/t3cm");
+        let other = svc.env.dir.path().join("other/inspan");
         std::fs::write(svc.fake().join("exec"), other.display().to_string()).unwrap();
         let (out, svc) = tokio::task::spawn_blocking(move || (up_to_date(&svc, &[]), svc)).await.unwrap();
         let t = text(&out);
         assert!(!out.status.success(), "{t}");
         assert!(t.contains(&format!("the service runs {}", other.display())), "{t}");
-        assert!(t.contains("systemctl --user restart t3-codemode.service"), "{t}");
+        assert!(t.contains("systemctl --user restart inspan.service"), "{t}");
         assert_eq!(healthz(svc.port).as_deref(), Some("0.0.1"));
         let calls = std::fs::read_to_string(svc.fake().join("calls")).unwrap();
         assert_eq!(calls.matches("restart").count(), 2, "{calls}");
@@ -659,7 +894,7 @@ esac
         let t = text(&out);
         assert!(!out.status.success(), "{t}");
         assert!(t.contains(&format!("127.0.0.1:{other_port}")) && t.contains("not the service"), "{t}");
-        assert!(t.contains("systemctl --user restart t3-codemode.service"), "{t}");
+        assert!(t.contains("systemctl --user restart inspan.service"), "{t}");
         let calls = std::fs::read_to_string(svc.fake().join("calls")).unwrap();
         assert_eq!(calls.matches("restart").count(), 1, "{calls}");
         assert_eq!(healthz(svc.port).as_deref(), Some(env!("CARGO_PKG_VERSION")));
@@ -696,7 +931,7 @@ fn assert_take_over_hint_follows_up_to_date(out: &Output) {
     let t = text(out);
     assert!(out.status.success(), "{t}");
     let up = t.find("is up to date").unwrap_or_else(|| panic!("no up-to-date line: {t}"));
-    let hint = t.find("t3cm skills install --take-over").unwrap_or_else(|| panic!("no take-over hint: {t}"));
+    let hint = t.find("inspan skills install --take-over").unwrap_or_else(|| panic!("no take-over hint: {t}"));
     assert!(up < hint, "the hint follows the up-to-date line: {t}");
 }
 
@@ -777,7 +1012,7 @@ async fn status_never_reports_an_older_release_as_latest() {
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port().to_string();
     let home = dir.path().to_path_buf();
     let base = move |args: &[&str]| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_t3cm"));
+        let mut c = Command::new(env!("CARGO_BIN_EXE_inspan"));
         c.args(args)
             .env_clear()
             .env("HOME", &home)

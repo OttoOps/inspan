@@ -74,9 +74,9 @@ fn command(p: &Pair) -> String {
     match p.kind {
         Kind::Repo => {
             let root = p.new.parent().unwrap_or(Path::new("."));
-            format!("t3cm migrate --repo {}", shell_quote(&root.display().to_string()))
+            format!("inspan migrate --repo {}", shell_quote(&root.display().to_string()))
         }
-        _ => "t3cm migrate".into(),
+        _ => "inspan migrate".into(),
     }
 }
 

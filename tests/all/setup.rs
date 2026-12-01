@@ -136,7 +136,7 @@ impl SetupEnv {
     }
 
     fn cmd(&self, args: &[&str], stdin: Option<&str>, extra_env: &[(&str, &str)]) -> Output {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_t3cm"));
+        let mut c = Command::new(env!("CARGO_BIN_EXE_inspan"));
         c.args(args)
             .current_dir(self.dir.path())
             .env("HOME", &self.home)

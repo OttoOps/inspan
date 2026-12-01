@@ -517,7 +517,7 @@ pub fn check_serve_listener(ts: &dyn TailscaleRunner, ip: Ipv4Addr, host: &str, 
         return Ok(());
     }
     let addr = SocketAddrV4::new(ip, https_port);
-    let rerun = "rerun `t3cm board expose --tailscale` (same flags) to re-apply Serve so tailscaled binds IPv4 again";
+    let rerun = "rerun `inspan board expose --tailscale` (same flags) to re-apply Serve so tailscaled binds IPv4 again";
     let reapply = format!("stop the other process listening on {addr}, then {rerun}");
     if let Some(owner) = ts.listener_owner(addr)
         && !owner.is_tailscale()
@@ -988,7 +988,7 @@ fn explain_root_required(err: anyhow::Error, serve: &ServeStatus, https_port: u1
         "{err:#}\n\ntailscaled requires root for any Serve change while {blocker} is configured \
          (`tailscale serve status`); operator access is not enough. Add the board route as root with \
          `sudo tailscale serve --bg --https={https_port} http://127.0.0.1:{local_port}`, \
-         then rerun the same `t3cm board expose --tailscale` command, flags included"
+         then rerun the same `inspan board expose --tailscale` command, flags included"
     )
 }
 
@@ -1075,7 +1075,7 @@ pub fn unexpose_board(
             {
                 bail!(
                     "Tailscale Serve still exposes the configured board on port {cfg_p}; \
-                     run `t3cm board unexpose` without --https-port (or pass --https-port {cfg_p}) \
+                     run `inspan board unexpose` without --https-port (or pass --https-port {cfg_p}) \
                      so the configured route is not left exposed"
                 );
             }
@@ -1261,7 +1261,7 @@ mod tests {
         let ts = crate::fake::FakeTailscale::default();
         let err = check_serve_listener(&ts, Ipv4Addr::LOCALHOST, "box.acme.ts.net", port).unwrap_err();
         assert!(err.contains("nothing accepts connections"), "{err}");
-        assert!(err.contains("rerun `t3cm board expose --tailscale`"), "{err}");
+        assert!(err.contains("rerun `inspan board expose --tailscale`"), "{err}");
     }
 
     #[test]

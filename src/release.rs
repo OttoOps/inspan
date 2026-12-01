@@ -250,7 +250,7 @@ pub fn check_disabled(config_allows: bool) -> bool {
 pub fn notice(current: &Version, latest: &Version, releases: &str) -> Option<String> {
     (latest > current).then(|| {
         format!(
-            "A new t3cm is available: {current} -> {latest}. Run `t3cm update` to install it.\nRelease notes: {}",
+            "A new inspan is available: {current} -> {latest}. Run `inspan update` to install it.\nRelease notes: {}",
             notes_url(releases, latest)
         )
     })
@@ -276,7 +276,7 @@ pub async fn known_latest(state_dir: &Path, releases: &str, within: SignedDurati
 }
 
 pub const UPDATE_COMMAND: &str =
-    if cfg!(windows) { r#"& "$env:LOCALAPPDATA\Programs\t3-codemode\t3cm.exe" update"# } else { "t3cm update" };
+    if cfg!(windows) { r#"& "$env:LOCALAPPDATA\Programs\inspan\inspan.exe" update"# } else { "inspan update" };
 
 pub fn view(current: &Version, latest: Option<&Version>, releases: &str) -> Value {
     match latest {
@@ -323,7 +323,7 @@ mod tests {
     fn the_notice_names_both_versions_and_the_release_notes() {
         let r = "https://example.test/releases";
         let n = notice(&v("0.4.0"), &v("0.5.0"), r).unwrap();
-        assert!(n.contains("0.4.0 -> 0.5.0") && n.contains("t3cm update"), "{n}");
+        assert!(n.contains("0.4.0 -> 0.5.0") && n.contains("inspan update"), "{n}");
         assert!(n.contains("https://example.test/releases/tag/v0.5.0"), "{n}");
         assert!(notice(&v("0.5.0"), &v("0.5.0"), r).is_none());
         assert!(notice(&v("0.6.0"), &v("0.5.0"), r).is_none());

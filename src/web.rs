@@ -144,14 +144,14 @@ impl AuthError {
                 "Sign in to t3 board",
                 "This browser needs a remote pairing session to open the board.".to_string(),
                 "Run on the host, then scan the QR code or open the pairing link:",
-                "t3cm board pair",
+                "inspan board pair",
                 true,
             ),
             AuthErrorKind::SessionInvalid => (
                 "Session expired or revoked",
                 "This browser's remote session is no longer valid. Pair this device again to continue.".to_string(),
                 "Run on the host, then scan the QR code or open the pairing link:",
-                "t3cm board pair",
+                "inspan board pair",
                 true,
             ),
             AuthErrorKind::TailscaleDenied => {
@@ -174,7 +174,7 @@ impl AuthError {
                 "Tailscale sign-in required",
                 "The host could not verify its Tailscale login to authorize this request.".to_string(),
                 "Check Tailscale status and remote board health on the host:",
-                "t3cm doctor",
+                "inspan doctor",
                 false,
             ),
             AuthErrorKind::TailscaleMissing
@@ -184,7 +184,7 @@ impl AuthError {
                 "Tailscale sign-in required",
                 "This request did not carry a Tailscale user identity header.".to_string(),
                 "Open the board through its Tailscale Serve HTTPS URL, or check the host:",
-                "t3cm doctor",
+                "inspan doctor",
                 false,
             ),
         };

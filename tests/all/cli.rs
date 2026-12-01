@@ -13,7 +13,7 @@ impl Drop for Kill {
 }
 
 fn t3cm(home: &std::path::Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_t3cm"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_inspan"));
     cmd.env("T3CODE_HOME", home)
         .env("T3CM_T3_BIN", home.join("no-t3"))
         .env("T3CM_TAILSCALE_BIN", home.join("no-tailscale"))
@@ -21,6 +21,24 @@ fn t3cm(home: &std::path::Path) -> Command {
         .env("T3CM_NO_UPDATE_CHECK", "1")
         .env("RUST_LOG", "info");
     cmd
+}
+
+#[test]
+fn the_t3cm_name_prints_a_notice_and_runs_inspan() {
+    let home = tempfile::tempdir().unwrap();
+    let shim = home.path().join(format!("t3cm{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(env!("CARGO_BIN_EXE_inspan"), &shim).unwrap();
+    let version = env!("CARGO_PKG_VERSION");
+    for (bin, name) in [(shim.as_path(), "t3cm"), (std::path::Path::new(env!("CARGO_BIN_EXE_inspan")), "inspan")] {
+        let out = Command::new(bin).arg("--version").env("HOME", home.path()).output().unwrap();
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "{stderr}");
+        assert_eq!(stdout.trim(), format!("{name} {version}"));
+        assert_eq!(stderr.contains("t3cm is now inspan"), name == "t3cm", "{name}: {stderr}");
+    }
+    let out = Command::new(&shim).arg("nope").env("HOME", home.path()).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && stderr.contains("Usage: t3cm"), "{stderr}");
 }
 
 #[test]
@@ -142,7 +160,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
     let state = home.path().join("state");
     let cfg_path = home.path().join("config.json");
 
-    // 1. With board.remote off, `t3cm board pair` fails with an actionable message.
+    // 1. With board.remote off, `inspan board pair` fails with an actionable message.
     let out = t3cm(home.path())
         .env("T3CM_CONFIG", &cfg_path)
         .args(["board", "pair", "--state-dir"])
@@ -341,7 +359,7 @@ exit 1
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let port_str = port.to_string();
 
-    // 1. `t3cm board expose --tailscale` runs `tailscale serve` and writes config.json.
+    // 1. `inspan board expose --tailscale` runs `tailscale serve` and writes config.json.
     let out = t3cm(home.path())
         .env("T3CM_CONFIG", &cfg_path)
         .env("T3CM_TAILSCALE_BIN", &fake_ts)
@@ -357,7 +375,7 @@ exit 1
     assert_eq!(exposed["hostLogin"], "alice@acme.example");
     assert_eq!(exposed["requirePairing"], false);
 
-    // 2. Without requirePairing, `t3cm board pair` explains that Tailscale-User-Login suffices.
+    // 2. Without requirePairing, `inspan board pair` explains that Tailscale-User-Login suffices.
     let out = t3cm(home.path())
         .env("T3CM_CONFIG", &cfg_path)
         .env("T3CM_TAILSCALE_BIN", &fake_ts)
@@ -369,7 +387,7 @@ exit 1
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("requirePairing"), "{err}");
 
-    // 3. Re-exposing with `--require-pairing` updates config and enables `t3cm board pair`.
+    // 3. Re-exposing with `--require-pairing` updates config and enables `inspan board pair`.
     let out = t3cm(home.path())
         .env("T3CM_CONFIG", &cfg_path)
         .env("T3CM_TAILSCALE_BIN", &fake_ts)
@@ -388,7 +406,7 @@ exit 1
     let minted: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(minted["url"].as_str().unwrap().starts_with("https://box.acme.ts.net:47732/pair#"));
 
-    // 4. `t3cm serve` reports remote state through `t3cm status` and NEVER mutates Tailscale Serve.
+    // 4. `inspan serve` reports remote state through `inspan status` and NEVER mutates Tailscale Serve.
     std::fs::write(&ts_log, "").unwrap();
     let child = t3cm(home.path())
         .env("T3CM_CONFIG", &cfg_path)
@@ -412,7 +430,7 @@ exit 1
         if out.status.success() {
             break serde_json::from_slice::<Value>(&out.stdout).unwrap();
         }
-        assert!(Instant::now() < deadline, "t3cm serve never answered /healthz");
+        assert!(Instant::now() < deadline, "inspan serve never answered /healthz");
         std::thread::sleep(Duration::from_millis(100));
     };
     assert_eq!(status_json["remote"]["mode"], "tailscale", "{status_json}");
@@ -424,11 +442,11 @@ exit 1
     let serve_calls = std::fs::read_to_string(&ts_log).unwrap();
     assert!(
         !serve_calls.lines().any(|l| l.starts_with("serve ")),
-        "`t3cm serve` must never mutate Tailscale Serve, saw:\n{serve_calls}"
+        "`inspan serve` must never mutate Tailscale Serve, saw:\n{serve_calls}"
     );
     drop(_guard);
 
-    // 5. `t3cm doctor` reports no remote problems when Serve matches config, and flags drift when Serve is cleared.
+    // 5. `inspan doctor` reports no remote problems when Serve matches config, and flags drift when Serve is cleared.
     let out = t3cm(home.path())
         .env("HOME", home.path())
         .env("T3CM_CONFIG", &cfg_path)
@@ -470,7 +488,7 @@ exit 1
         "{doc_drift}"
     );
 
-    // 6. `t3cm board unexpose` disables Tailscale Serve with exact --set-path and turns off board.remote in config.json.
+    // 6. `inspan board unexpose` disables Tailscale Serve with exact --set-path and turns off board.remote in config.json.
     // First test when Serve handler is already absent: unexpose still turns off config without calling `off`.
     std::fs::write(&ts_log, "").unwrap();
     let out = t3cm(home.path())

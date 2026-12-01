@@ -46,7 +46,7 @@ jobs:
           code=false
           while IFS= read -r path; do
             case "$path" in
-              .github/workflows/ci.yml|.github/scripts/*.py|deploy/t3-codemode.service) code=true ;;
+              .github/workflows/ci.yml|.github/scripts/*.py|deploy/inspan.service|deploy/com.ottoops.inspan.plist) code=true ;;
               docs/*|deploy/*|.github/*|LICENSE|.coderabbit.yaml|.gitignore) ;;
               */*) code=true ;;
               *.md) ;;
@@ -96,8 +96,8 @@ jobs:
       - name: Verify mold linked the binary
         if: runner.os == 'Linux'
         run: |
-          readelf -p .comment target/debug/t3cm
-          readelf -p .comment target/debug/t3cm | grep -q 'mold '
+          readelf -p .comment target/debug/inspan
+          readelf -p .comment target/debug/inspan | grep -q 'mold '
       - if: matrix.os == 'ubuntu-latest'
         run: python3 -m unittest discover -s tests/skills -v
       - if: matrix.os == 'ubuntu-latest'

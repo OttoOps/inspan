@@ -2221,9 +2221,9 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
     <button class="btn go" type="button" id="launch-open" aria-controls="composer" aria-expanded="false" title="Launch tickets (l)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span>Launch</span></button>
     <span class="upd" id="upd" hidden>
       <button class="btn" type="button" id="upd-btn" aria-expanded="false" aria-controls="upd-pop"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 11V5M5.5 7.5 8 5l2.5 2.5"/></svg><span class="w" id="upd-text">Update</span></button>
-      <div class="fpop upd-pop" id="upd-pop" role="group" aria-label="t3cm update" hidden>
+      <div class="fpop upd-pop" id="upd-pop" role="group" aria-label="inspan update" hidden>
         <p id="upd-msg"></p>
-        <code id="upd-cmd">t3cm update</code>
+        <code id="upd-cmd">inspan update</code>
         <div class="row">
           <button class="btn" type="button" id="upd-copy">Copy command</button>
           <a id="upd-notes" target="_blank" rel="noopener noreferrer">Release notes</a>
@@ -9792,7 +9792,7 @@ const SKILL_STEP_NAMES = { "rule:filed-issues": "The filed-issue rule" };
 function driftOf(k) {
   if (!k || !k.present) return null;
   if (k.error) {
-    return { label: "Skills check failed", lines: ["t3cm could not read the T3 workflow skills: " + k.error], fixes: ["t3cm skills status"] };
+    return { label: "Skills check failed", lines: ["t3cm could not read the T3 workflow skills: " + k.error], fixes: ["inspan skills status"] };
   }
   if (!k.fixes || !k.fixes.length) return null;
   if (k.serviceStale) {
@@ -10395,7 +10395,7 @@ function showAuthScreen(status, data) {
       ? "This browser's remote session is no longer valid. Pair this device again to continue."
       : "This browser needs a remote pairing session to open the board.");
     hint = "Run on the host, then scan the QR code or open the pairing link:";
-    cmd = "t3cm board pair";
+    cmd = "inspan board pair";
     showPair = true;
     if (auth && typeof auth.pairingUrl === "string" && auth.pairingUrl.startsWith("/")) pairHref = auth.pairingUrl;
   } else if (kind === "tailscale_denied") {
@@ -10411,22 +10411,22 @@ function showAuthScreen(status, data) {
     title = "Tailscale sign-in required";
     setText(descEl, "The host could not verify its Tailscale login to authorize this request.");
     hint = "Check Tailscale status and remote board health on the host:";
-    cmd = "t3cm doctor";
+    cmd = "inspan doctor";
   } else if (kind === "tailscale_missing") {
     title = "Tailscale sign-in required";
     setText(descEl, "This request did not carry a Tailscale user identity header.");
     hint = "Open the board through its Tailscale Serve HTTPS URL, or check the host:";
-    cmd = "t3cm doctor";
+    cmd = "inspan doctor";
   } else if (kind === "remote_disabled") {
     title = "Remote access is off";
     setText(descEl, "Remote board access is disabled on the host.");
     hint = "Enable remote access on the host and restart t3cm:";
-    cmd = "t3cm board expose --tailscale";
+    cmd = "inspan board expose --tailscale";
   } else {
     title = "Access denied";
     setText(descEl, errMsg || "This browser is not allowed to access the remote board.");
     hint = "Check your remote access configuration on the host:";
-    cmd = "t3cm doctor";
+    cmd = "inspan doctor";
   }
 
   setText(titleEl, title);
@@ -14437,7 +14437,7 @@ const NOT_NUMBER = "Enter a number. Clear the field and type it again.";
 const CONF_DECIMAL = (1.5).toLocaleString()[1];
 const NUMBER_PART = /^[+-]?\p{Nd}*(?:\.\p{Nd}*)?(?:[eE][+-]?\p{Nd}*)?$/u;
 const CONF_OBJECTS = [["link"], ["board"], ["board", "remote"], ["flow"], ["flow", "optIn"]];
-const TOO_LARGE = "A number here is too large for the browser to keep exactly. Use t3cm config edit for it.";
+const TOO_LARGE = "A number here is too large for the browser to keep exactly. Use inspan config edit for it.";
 
 const conf = {
   data: null,
@@ -14506,7 +14506,7 @@ function sameJson(a, b) {
 function confListText(file) {
   for (const path of CONF_OBJECTS) {
     const v = getAt(file, path);
-    if (Array.isArray(v) && v.length) return pathKey(path) + " is a list where the dialog needs an object. Use t3cm config edit for it.";
+    if (Array.isArray(v) && v.length) return pathKey(path) + " is a list where the dialog needs an object. Use inspan config edit for it.";
   }
   return "";
 }
@@ -15795,7 +15795,7 @@ function confNotes() {
     notes.push({
       tone: "bad", head: "This file can't be edited here.", retry: "Check again",
       text: inexact(d.file) ? TOO_LARGE
-        : confListText(d.file) || [...(d.errors || []).map((e) => e.message), "Run t3cm config edit to repair it, then check again."].join(" "),
+        : confListText(d.file) || [...(d.errors || []).map((e) => e.message), "Run inspan config edit to repair it, then check again."].join(" "),
     });
   }
   if (conf.stale) {
