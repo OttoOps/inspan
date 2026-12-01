@@ -19,6 +19,8 @@ use crate::wf::{ACTIVE, Wf};
 pub const STRATEGIES: &[&str] = &["weighted", "priority", "cheapest", "headroom"];
 const EFFORT_IDS: &[&str] = &["effort", "reasoningEffort", "thinking_level", "thought_level"];
 const THREAD_PAGE: u32 = 200;
+const SUBAGENT: &str = "subagent";
+pub const SAME_DRIVER: &str = "same driver as caller";
 const LIMIT_TITLE: &str = "Usage limit reached";
 const LOOKBACK_MINUTES: f64 = 24.0 * 60.0;
 const STOP_ITEMS: u32 = 20;
@@ -676,11 +678,16 @@ impl Wf {
     }
 
     pub(crate) async fn threads_with(&self, statuses: &[&str]) -> Result<Vec<Thread>> {
+        self.list_all_threads(statuses, false).await
+    }
+
+    async fn list_all_threads(&self, statuses: &[&str], include_subagents: bool) -> Result<Vec<Thread>> {
         let mut out = Vec::new();
         let mut seen = BTreeSet::new();
         let mut query = ListThreads {
             statuses: statuses.iter().map(|s| s.to_string()).collect(),
             limit: Some(THREAD_PAGE),
+            include_subagents,
             ..ListThreads::default()
         };
         loop {
@@ -734,11 +741,31 @@ impl Wf {
         self.pick_avoiding(name, None).await
     }
 
+    pub async fn pick_unlike(&self, name: &str, avoid_driver: Option<&str>) -> Result<Picked> {
+        self.pick_from(name, None, avoid_driver.map(str::trim).filter(|d| !d.is_empty())).await
+    }
+
     pub(crate) async fn pick_avoiding(&self, name: &str, avoid: Option<(&str, &str)>) -> Result<Picked> {
+        self.pick_from(name, avoid, None).await
+    }
+
+    async fn pick_from(&self, name: &str, avoid: Option<(&str, &str)>, avoid_driver: Option<&str>) -> Result<Picked> {
         let mut pool = self.pool(name)?;
         let caps = self.pool_capabilities(&pool).await?;
         check_members(name, &pool, &caps)?;
         let mut avoided = Vec::new();
+        if let Some(driver) = avoid_driver {
+            pool.members.retain(|m| {
+                let same = provider(&caps, &m.instance_id).and_then(|p| p["driverKind"].as_str()) == Some(driver);
+                if same {
+                    avoided.push(Skipped { instance_id: m.instance_id.clone(), reason: SAME_DRIVER.into() });
+                }
+                !same
+            });
+            if pool.members.is_empty() {
+                bail!("pool {name} has no member that is not a {driver} instance, the caller's driver");
+            }
+        }
         if let Some((id, why)) = avoid {
             let driver_of = |i: &str| provider(&caps, i).and_then(|p| p["driverKind"].as_str()).map(String::from);
             let driver = driver_of(id);
@@ -925,7 +952,7 @@ impl Wf {
                 want.insert(id, l);
             }
         };
-        let failed = self.threads_with(&["failed"]).await?;
+        let failed = self.list_all_threads(&["failed"], true).await?;
         for t in &failed {
             match self.limit_from_thread(t, &members).await {
                 Ok(Some((id, l))) => keep(id, l),
@@ -959,7 +986,9 @@ impl Wf {
             }
         }
         drop(_g);
-        actions.extend(self.offer_moves(&failed).await);
+        let top: Vec<Thread> =
+            failed.into_iter().filter(|t| t.relationship_to_parent.as_deref() != Some(SUBAGENT)).collect();
+        actions.extend(self.offer_moves(&top).await);
         if !actions.is_empty() {
             self.changed();
         }

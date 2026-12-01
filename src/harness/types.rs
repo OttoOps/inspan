@@ -229,6 +229,8 @@ pub struct Thread {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item_count: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relationship_to_parent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,

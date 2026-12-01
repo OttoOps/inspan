@@ -121,6 +121,9 @@ impl Harness for T3CodeHarness {
             if let Some(c) = &query.cursor {
                 args["cursor"] = cursor_in(c);
             }
+            if query.include_subagents {
+                args["includeSubagents"] = json!(true);
+            }
             let r = self.call(TOOL, args).await?;
             let items = parse(TOOL, "thread list", r.get("threads").cloned().unwrap_or_else(|| json!([])))?;
             Ok(Page { items, next_cursor: cursor_out(&r["nextCursor"]), total: r["total"].as_u64() })
