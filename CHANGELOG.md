@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0](https://github.com/OttoOps/t3-codemode/compare/v0.23.0...v0.24.0) - 2026-12-01
+
+### Added
+
+- *(config)* move config and state to inspan
+- *(board)* add semantic zoom drawer
+
+### Fixed
+
+- *(board)* keep PR row titles wide on phones
+- *(reconcile)* clear unlinked on wf.init
+- *(reconcile)* clear unlinked without upserts
+- *(reconcile)* skip rows joined mid-pass
+- *(reconcile)* isolate each pending row's errors
+- *(reconcile)* keep launches opened after reinit
+- *(reconcile)* reconcile launched pending rows
+
+### Other
+
+- drop macos-26 from the CI matrix
+- cancel superseded PR runs
+- *(adr)* record the scoped epic launch preview
+- *(flow)* scope epic launch preview to its repos
+- *(adr)* record how harness reads feed the core
+- route T3 reads through the Harness
+- record config file split in ADR-0024
+- *(design)* gate zoom drawer on board
+
 ## [0.23.0](https://github.com/OttoOps/t3-codemode/compare/v0.22.0...v0.23.0) - 2026-12-01
 
 ### Added
