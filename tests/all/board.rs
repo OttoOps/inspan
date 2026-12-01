@@ -14608,3 +14608,30 @@ return {{ queue, dismissed, stale, tracked, off }};
     assert_eq!(r["off"]["shown"], true, "{r}");
     assert_eq!(r["off"]["flow"], true, "{r}");
 }
+
+#[tokio::test]
+async fn the_selected_card_is_framed_inside_its_own_bounds() {
+    let s = start(H::new()).await;
+    let html = s.http.get(format!("{}/", s.base)).send().await.unwrap().text().await.unwrap();
+    let css = &html[html.find("<style>").unwrap()..html.find("</style>").unwrap()];
+    assert!(css.contains(
+        ".card:focus, .card:focus-visible, .card[data-inspected] { outline: 3px solid var(--accent); outline-offset: -3px; }"
+    ));
+    let marks = [".card:focus", ".card:focus-visible", ".card[data-inspected]"];
+    let mut rules = 0;
+    for chunk in css.split('}') {
+        let Some((head, body)) = chunk.rsplit_once('{') else { continue };
+        let head = head.rsplit('{').next().unwrap_or(head);
+        if !head.split(',').any(|sel| marks.iter().any(|m| sel.trim().ends_with(m))) {
+            continue;
+        }
+        rules += 1;
+        let offset = body.split("outline-offset:").nth(1).map(str::trim_start);
+        assert!(
+            offset.is_none_or(|o| o.starts_with('-')),
+            "a selected card's ring sits inside the card, not in the gap between cards: {head} {{{body}}}"
+        );
+        assert!(!body.contains("background"), "a selected card keeps its gate tint: {head} {{{body}}}");
+    }
+    assert_eq!(rules, 1, "one rule draws every selected card");
+}
