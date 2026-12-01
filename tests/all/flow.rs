@@ -1334,7 +1334,8 @@ const pill = (thread) => { const p = q('#open [data-thread="' + thread + '"] [da
 const open = () => [...document.getElementById("open").children].filter((e) => e.dataset.thread && !e.classList.contains("gone")).map((e) => e.dataset.thread);
 const flowRows = (id) => [...document.querySelectorAll("#" + id + " li")].map((li) => ({
   label: li.querySelector(".tl").textContent, hidden: li.hidden,
-  pill: li.querySelector(".spill") ? li.querySelector(".spill").textContent : null }));
+  pill: li.querySelector(".spill") ? li.querySelector(".spill").textContent : null,
+  slot: li.querySelector('[data-part="slot"]') ? li.querySelector('[data-part="slot"]').textContent : null }));
 emitState(base);
 await tick();
 const before = {
@@ -1362,8 +1363,12 @@ return { before, external, ready, held, off };
     assert_eq!(b["pills"], json!([true, false]), "{r}");
     assert_eq!(b["slots"], json!([false, "2/8 slots (6 free) · 0 running"]), "{r}");
     assert_eq!(b["queueTab"], json!(["1", "Queue and Graph, 1 ready to launch"]), "{r}");
-    assert_eq!(b["queue"], json!([{"label": "widgets#1", "hidden": false, "pill": "ready"}]), "{r}");
-    assert_eq!(b["blocked"], json!([{"label": "widgets#2", "hidden": false, "pill": "external"}]), "{r}");
+    assert_eq!(
+        b["queue"],
+        json!([{"label": "widgets#1", "hidden": false, "pill": null, "slot": "Offered free slot (a1)"}]),
+        "a ready row carries no redundant ready pill, only its slot: {r}"
+    );
+    assert_eq!(b["blocked"], json!([{"label": "widgets#2", "hidden": false, "pill": "external", "slot": null}]), "{r}");
     let e = &r["external"];
     assert_eq!(e["open"], json!(["mcp:t3"]), "{r}");
     assert_eq!(e["queue"][0]["hidden"], true, "{r}");

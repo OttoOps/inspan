@@ -187,17 +187,21 @@ below 820 px they always show. Show dismissed, beside the heading when any are
 dismissed, swaps the list for the dismissed issues, each with Restore.
 [New issues](#new-issues) covers what each button does.
 
-**Queue & Graph** holds three panels, each the full width of the page:
+**Queue & Graph** is graph-first. Its panels, each the full width of the page,
+run top to bottom:
 
+- **Dependency graph,** which on arrival sums the graph up by initiative and
+  opens one initiative's dependencies in a click, or draws every open ticket
+  and flow issue in track lanes with the links between them, as
+  [The Queue & Graph view](#the-queue--graph-view) describes.
 - **Flow queue,** when the config has a [`flow` block](config.md#flow): the
-  Ready, Blocked and Skipped issues side by side, Ready in the order the board
-  launches it. [The flow queue](#the-up-next-panel) covers what each row shows.
+  Ready, Blocked by dependency and Skipped issues side by side, Ready in the
+  order the board launches it. [The flow queue](#the-up-next-panel) covers
+  what each row shows. Without a `flow` block a one-line note in its place
+  reads "Flow queue is off", and Launch still starts work.
 - **Launch routing,** once the watcher has read the routing, collapsed until
   you open it: where ticket launches go, over a time range you pick.
   [The routing panel](#the-routing-panel) covers what it shows.
-- **Dependency graph,** which draws the open tickets and the flow's issues
-  in track lanes with the links between them, as
-  [The Queue & Graph view](#the-queue--graph-view) describes.
 
 **Activity & Settled** holds the activity feed beside the finished tickets:
 
@@ -823,7 +827,9 @@ ticket, card or issue, it opens one item:
 
 - **Initiative.** Its health and slots, its progress, the blocker chain (each
   blocked ticket that holds other issues, with its card, the issues it holds
-  directly, the ones it adds further down and an Inspect button), its open
+  directly, the ones it adds further down, an Inspect button and **Trace on
+Graph**, which opens that initiative on Queue & Graph with the blocker
+focused), its open
   tickets in the order Issues in progress shows them, its open pull requests,
   and its other issues by standing: waiting on dependencies, ready, not
   started and done. A ticket or pull request opens that item.
@@ -1123,12 +1129,15 @@ what [`wf.flow()`](globals.md#wfflow) returns. Reading the panel never records
 a skip, raises a card or launches anything.
 
 - The heading counts the ready issues and shows the free slots and the launch
-  mode, such as "1 of 3 slots free · launch: ask".
+  mode, such as "1 of 3 slots free · launch: ask". The Ready column heading
+  splits its count by slot, such as `Ready (13 · 1 offered, 12 wait for
+  slot)`.
 - Each ready issue is a numbered row in queue order: its `repo#n` linked to
   GitHub, its title, its priority (`none` without a priority label), the
   blockers that closed (unblocked by #115), and its milestone and due date.
   A blocker in another repository shows as `repo#n`.
-- **Blocked** lists the opted-in issues that still wait on something. Each row
+- **Blocked by dependency** lists the opted-in issues that still wait on
+  something. Each issue the top bottleneck holds is marked in red. Each row
   names its open blockers from GitHub links or parsed issue bodies, adds "and
   more" when GitHub lists more than 100, notes PR stack holds (with the base
   PR, branch or part), file conflicts with running tickets when
@@ -1142,8 +1151,11 @@ Blocked and Skipped start open, and their headings fold them. Each row is one
 stop for `j`, `k` and the arrow keys, keeps its focus when the queue reloads,
 and opens its issue in [the inspector](#the-inspector) on a click or Enter.
 
-A ready row carries a **ready** pill, and a blocked row that waits on
-something outside the covered repos carries an **external** pill. The filter
+A ready row carries no state pill, since the column already says ready.
+Instead it names its slot: **Offered free slot (a5)** when a launch card for
+it is open in Needs you, **Slot free** when a slot is open for it, and
+**Waits for slot** otherwise. A blocked row that waits on something outside
+the covered repos carries an **external** pill. The filter
 bar narrows these rows like the rest of the page, and while it is on, each
 heading count reads visible/total.
 
@@ -1342,11 +1354,50 @@ external, and the inspector shows the same pill.
 
 ### The Queue & Graph view
 
-The Dependency graph panel in Queue & Graph draws the dependency graph as an SVG
-swimlane view, with no library, reading the graph from `GET /api/flow` even when
-`config.json` has no `flow` block. This browser remembers the view you left
-the board on and opens it there after a reload; `#queue` in the address opens
-Queue & Graph, and an older `#tickets-graph` link still lands there.
+The Dependency graph panel in Queue & Graph reads the graph from
+`GET /api/flow` even when `config.json` has no `flow` block. This browser
+remembers the view you left the board on and opens it there after a reload;
+`#queue` in the address opens Queue & Graph, and an older `#tickets-graph` link
+still lands there.
+
+When `/api/flow` groups the graph into
+[initiatives](#initiatives-bottlenecks-and-waiting-causes), the panel heading
+offers three zoom levels, **Grouped**, **Expand** with an initiative's name
+and **All issues**. A graph of more than 20 issues across two or more
+initiatives arrives Grouped and a smaller one arrives with every issue drawn;
+once you pick Grouped or All issues, this browser keeps that choice.
+
+- **Grouped.** One summary node per initiative, in the order the Initiatives
+  table uses, then initiatives with no open ticket and Standalone last.
+  Together they hold every graph node: each shows its name, derived health,
+  scope and graph node count, progress, slot share, running and waiting counts,
+  and the blocker edges that cross into or out of it, such as
+  `→ Holds 1 cross-group edge to Billing (widgets#103 → ledger#58)` or
+  `← Waiting on Sync engine v2 (widgets#103 blocks ledger#58)`. A Jira or
+  GitLab group reads `local state only (no GitHub dependency edges)`. Above
+  them, one line names the critical holding edge: the top bottleneck, what it
+  blocks directly and in all, and the initiative it crosses into, with Go to
+  card for its Needs you card. The heading counts the issues, edges and
+  active initiatives.
+- **Expanded.** Clicking a summary node, Expand, or **Critical path:
+  widgets#103 (6 held)** folds the summaries into one strip and opens that
+  initiative's dependencies in four columns: Root & epic watcher, Top
+  bottleneck & active, Direct unlocks and Transitive & nested queue. The top
+  bottleneck has a red border, every issue it holds is highlighted, one held
+  in another repository or initiative in red, and the rest are dimmed. A
+  line over the columns names the critical path and how many ready or done
+  issues it leaves out, which the Flow queue lists. A node opens its item in
+  [the inspector](#the-inspector). Collapse group, or the summary node again,
+  goes back.
+- **All issues.** The full SVG swimlane view below, where the sync, triage and
+  trace controls live.
+
+The graph takes the top 52% of the view above the Flow queue, or 67% while an
+initiative is expanded. When the last GitHub read is stale, the heading shows
+`GitHub sync 18m ago`; the live ticket states stay current.
+
+The All issues view draws the dependency graph as an SVG swimlane view, with
+no library:
 
 - **Lanes.** Each lane is a track, by the rules in
   [the dependency graph](#the-dependency-graph): a track label, else a parent
