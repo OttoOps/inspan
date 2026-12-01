@@ -723,7 +723,18 @@ impl Wf {
             }
             "join" => self.join(me, parse(method, args)?).await,
             "issue" => self.report_issue(me, parse::<IssueArgs>(method, args)?).await,
-            "send" => self.send(me, parse(method, args)?).await,
+            "send" => {
+                let a: SendArgs = parse(method, args)?;
+                let closing = CLOSING.contains(&a.kind.as_str());
+                let mut out = self.send(me, a).await?;
+                if closing
+                    && out.is_object()
+                    && let Some(v) = self.settle_ticket_status(me).await
+                {
+                    out["issueStatus"] = v;
+                }
+                Ok(out)
+            }
             "reply" => self.reply(me, parse(method, args)?).await,
             "gate" => self.gate(me, parse(method, args)?).await,
             "pause" => self.pause(me, parse(method, args)?).await,

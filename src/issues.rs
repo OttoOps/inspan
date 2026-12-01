@@ -2294,12 +2294,40 @@ impl Wf {
     ) -> Option<Value> {
         let issue = parse_github_issue_only(issue)?;
         let (owner, repo, number) = issue.github_parts()?;
-        let outcome = github::set_issue_status_from(&*self.github, owner, repo, number, status, only_from).await;
+        let mv = github::StatusMove::WhileOpen { status, only_from };
+        let outcome = github::move_issue_status(&*self.github, owner, repo, number, mv).await;
         if let Err(e) = &outcome {
             tracing::warn!("setting {owner}/{repo}#{number} to {status:?} failed: {}", e.message);
         }
         (!matches!(outcome, Ok(IssueStatusOutcome::NoStatuses)))
             .then(|| status_view(owner, repo, number, status, outcome))
+    }
+
+    pub(crate) async fn settle_ticket_status(&self, me: &str) -> Option<Value> {
+        let ln = self.store.link_get(me).ok().flatten().filter(|l| l.closed && l.role == "ticket")?;
+        let issue = match ln.identity.issue {
+            Some(issue) => issue,
+            None => self
+                .store
+                .links_all()
+                .ok()?
+                .into_iter()
+                .filter(|w| w.parent == ln.child && w.role == "worker" && w.opened >= ln.opened)
+                .find_map(|w| w.identity.parent_issue.or(w.identity.issue))?,
+        };
+        self.settle_closed_status(&issue).await
+    }
+
+    pub(crate) async fn settle_closed_status(&self, issue: &str) -> Option<Value> {
+        let parsed = parse_github_issue_only(issue)?;
+        let (owner, repo, number) = parsed.github_parts()?;
+        let _status = self.issue_status_guard(&format!("{owner}/{repo}"), number).await;
+        let outcome = github::move_issue_status(&*self.github, owner, repo, number, github::StatusMove::Closed).await;
+        if let Err(e) = &outcome {
+            tracing::warn!("settling the Status of closed {owner}/{repo}#{number} failed: {}", e.message);
+        }
+        (!matches!(outcome, Ok(IssueStatusOutcome::NoStatuses | IssueStatusOutcome::StillOpen)))
+            .then(|| status_view(owner, repo, number, CLOSED_STATUSES, outcome))
     }
 
     pub async fn file_issues(&self, caller: Option<&str>, a: FileIssuesArgs) -> Result<Value> {
@@ -2708,6 +2736,7 @@ pub(crate) const STATUS_BACKLOG: &str = "Backlog";
 pub(crate) const STATUS_TODO: &str = "Todo";
 pub(crate) const STATUS_IN_PROGRESS: &str = "In progress";
 pub(crate) const STATUS_IN_REVIEW: &str = "In review";
+const CLOSED_STATUSES: &str = "Done or Not planned";
 
 fn status_view(
     owner: &str,
@@ -2732,9 +2761,17 @@ fn status_view(
             "set": false, "issue": slug, "reason": "noStatuses",
             "message": format!("{owner}/{repo} has no planning statuses; {slug} was left as is"),
         }),
-        Ok(IssueStatusOutcome::UnknownStatus { available }) => json!({
+        Ok(IssueStatusOutcome::UnknownStatus { wanted, available }) => json!({
             "set": false, "issue": slug, "reason": "unknownStatus", "available": available,
-            "message": format!("{owner}/{repo} has no planning status named {status:?}; {slug} was left as is"),
+            "message": format!("{owner}/{repo} has no planning status named {wanted:?}; {slug} was left as is"),
+        }),
+        Ok(IssueStatusOutcome::IssueClosed { status: current }) => json!({
+            "set": false, "issue": slug, "reason": "closed", "status": current,
+            "message": format!("{slug} is closed, so it was not moved to {status:?}"),
+        }),
+        Ok(IssueStatusOutcome::StillOpen) => json!({
+            "set": false, "issue": slug, "reason": "open",
+            "message": format!("{slug} is still open, so it was not moved to {status}"),
         }),
         Err(e) => json!({
             "set": false, "issue": slug, "reason": "failed", "permission": e.permission,

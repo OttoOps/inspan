@@ -725,9 +725,14 @@ on:
 | `wf.launchTicket`, a board launch, or a flow auto-launch starts the ticket | In progress |
 | A worker's `wf.pr` reports `opened` | In review, on the worker link's `issue` |
 | A worker's PR merges while parts of its split remain (`part` n/N with n < N) | In progress |
+| A ticket's `handoff` or `closed` message closes its link while its issue is closed | Done, or Not planned when GitHub's `stateReason` is `NOT_PLANNED` |
 
+The ticket's issue is its link's `issue`, else the `parentIssue` or `issue` of
+a worker it launched. An issue the ticket left open keeps its Status.
 Filing never moves an issue back: Backlog and Todo apply only to an issue with
-no Status yet, or one at Backlog. Each move is best effort and never fails or
+no Status yet, or one at Backlog. No move except the closing one touches a
+closed issue, so a late In review or In progress never overwrites Done; the
+result then carries `reason: "closed"`. Each move is best effort and never fails or
 holds up its caller. The caller's result carries it as `issueStatus`, in the
 shape [`wf.issueStatus`](#wf) returns, with `reason: "kept"` when filing left
 a further-along Status alone. A flow auto-launch whose move fails also posts a
