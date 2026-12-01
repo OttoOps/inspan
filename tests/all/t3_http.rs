@@ -600,3 +600,33 @@ async fn t3_origin_must_be_loopback_http_or_https() {
         refuses(&refusal(shown, &file.display().to_string())).await;
     }
 }
+
+#[tokio::test]
+async fn t3_redirects_are_not_followed() {
+    if !in_child("t3_http::t3_redirects_are_not_followed").await {
+        return;
+    }
+    let hits = Arc::new(Mutex::new(0usize));
+    let counted = hits.clone();
+    let elsewhere = Router::new().route(
+        "/mcp",
+        post(move || {
+            *counted.lock().unwrap() += 1;
+            async { StatusCode::OK }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = format!("http://{}/mcp", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, elsewhere).await.unwrap() });
+
+    let (port, store, _) = signed_in_app();
+    let redirect = Router::new()
+        .route("/mcp", post(move || async move { (StatusCode::TEMPORARY_REDIRECT, [("location", target)]) }));
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    tokio::spawn(async move { axum::serve(listener, redirect).await.unwrap() });
+
+    let t3 = HttpT3::new(store, Arc::new(SystemClock));
+    let err = t3.call("echo", json!({})).await.unwrap_err();
+    assert!(err.message().contains("HTTP 307"), "{}", err.message());
+    assert_eq!(*hits.lock().unwrap(), 0, "t3cm followed T3's redirect with its bearer");
+}

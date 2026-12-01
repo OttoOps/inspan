@@ -180,8 +180,12 @@ fn parse_body(content_type: &str, raw: &str) -> Result<Value, String> {
 
 impl HttpT3 {
     pub fn new(store: Arc<Store>, clock: Arc<dyn Clock>) -> HttpT3 {
-        let http =
-            reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).no_proxy().build().expect("http client");
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("http client");
         let token = store.token_get().ok().flatten();
         let voice = store.voice_token_get().ok().flatten();
         let label = instance_label(store.path());
