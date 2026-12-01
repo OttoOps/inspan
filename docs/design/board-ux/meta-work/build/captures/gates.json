@@ -884,7 +884,8 @@
             "heads": [
               "Initiative",
               "Health",
-              "Progress & live state"
+              "Progress & live state",
+              "Inspect"
             ],
             "rows": 6,
             "clipped": [],
@@ -1267,6 +1268,118 @@
                 true
               ]
             ]
+          }
+        }
+      },
+      "zoom": {
+        "Z1": {
+          "pass": true,
+          "checks": {
+            "level1": true,
+            "mentionsRun": true,
+            "progress": true,
+            "chain": true,
+            "tickets": true,
+            "prs": true,
+            "backlog": true,
+            "level2": true,
+            "downstream": true,
+            "crumbBack": true,
+            "modalKeys": true,
+            "restored": true,
+            "rowClick": true,
+            "crumbClose": true,
+            "backdrop": true
+          },
+          "level1": {
+            "crumb": [
+              "Initiatives",
+              "Sync engine v2"
+            ],
+            "sections": [
+              "Run progress",
+              "Blocker chain",
+              "Open tickets5",
+              "Active PRs4",
+              "Backlog and done"
+            ],
+            "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+            "tix": [
+              "widgets#100Sync engine v2epic watcherBlocked on you",
+              "widgets#103Migrate sync state to the v2 schemaBlocked",
+              "Nested sub-epic widgets#110: Conflict resolution",
+              "widgets#111Detect concurrent editsRunning",
+              "widgets#102Batch outbound sync writesRunning",
+              "widgets#101Add a sync cursor to the change logRunning"
+            ],
+            "prs": [
+              "PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50m",
+              "PR #211Detect concurrent editswidgets#111Ready4h 48m",
+              "PR #202Batch outbound sync writeswidgets#102Draft1h 39m",
+              "PR #201Add a sync cursor to the change logwidgets#101In review1h 40m"
+            ],
+            "backlog": [
+              "Waiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151",
+              "Ready (3): widgets#150, widgets#152, widgets#155",
+              "Done (3): widgets#106, widgets#109, widgets#113"
+            ]
+          },
+          "level2": {
+            "crumb": [
+              "Initiatives",
+              "Sync engine v2",
+              "widgets#103"
+            ],
+            "down": [
+              [
+                "ledger#58cross-repo acme/ledgerBilling (run-2)",
+                "Direct unlock"
+              ],
+              [
+                "widgets#104",
+                "Direct unlock"
+              ],
+              [
+                "widgets#105",
+                "Direct unlock"
+              ],
+              [
+                "widgets#107",
+                "Direct unlock"
+              ],
+              [
+                "widgets#151",
+                "Direct unlock"
+              ],
+              [
+                "widgets#108",
+                "Transitive via widgets#105"
+              ]
+            ],
+            "downN": "5 direct · 6 transitive"
+          },
+          "before": {
+            "view": "dispatch",
+            "open": 48,
+            "prs": 48,
+            "label": "Inspect Sync engine v2",
+            "text": "›"
+          },
+          "closed": {
+            "open": 48,
+            "prs": 48,
+            "main": 0
+          }
+        },
+        "Z3b": {
+          "pass": true,
+          "checks": {
+            "buttons": true,
+            "fromLanding": true,
+            "fromCommandBar": true,
+            "fromQueue": true,
+            "fromPhone": true,
+            "phoneKeys": true
           }
         }
       }
@@ -2156,7 +2269,8 @@
             "heads": [
               "Initiative",
               "Health",
-              "Progress & live state"
+              "Progress & live state",
+              "Inspect"
             ],
             "rows": 6,
             "clipped": [],
@@ -2539,6 +2653,118 @@
                 true
               ]
             ]
+          }
+        }
+      },
+      "zoom": {
+        "Z1": {
+          "pass": true,
+          "checks": {
+            "level1": true,
+            "mentionsRun": true,
+            "progress": true,
+            "chain": true,
+            "tickets": true,
+            "prs": true,
+            "backlog": true,
+            "level2": true,
+            "downstream": true,
+            "crumbBack": true,
+            "modalKeys": true,
+            "restored": true,
+            "rowClick": true,
+            "crumbClose": true,
+            "backdrop": true
+          },
+          "level1": {
+            "crumb": [
+              "Initiatives",
+              "Sync engine v2"
+            ],
+            "sections": [
+              "Run progress",
+              "Blocker chain",
+              "Open tickets5",
+              "Active PRs4",
+              "Backlog and done"
+            ],
+            "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+            "tix": [
+              "widgets#100Sync engine v2epic watcherBlocked on you",
+              "widgets#103Migrate sync state to the v2 schemaBlocked",
+              "Nested sub-epic widgets#110: Conflict resolution",
+              "widgets#111Detect concurrent editsRunning",
+              "widgets#102Batch outbound sync writesRunning",
+              "widgets#101Add a sync cursor to the change logRunning"
+            ],
+            "prs": [
+              "PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50m",
+              "PR #211Detect concurrent editswidgets#111Ready4h 48m",
+              "PR #202Batch outbound sync writeswidgets#102Draft1h 39m",
+              "PR #201Add a sync cursor to the change logwidgets#101In review1h 40m"
+            ],
+            "backlog": [
+              "Waiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151",
+              "Ready (3): widgets#150, widgets#152, widgets#155",
+              "Done (3): widgets#106, widgets#109, widgets#113"
+            ]
+          },
+          "level2": {
+            "crumb": [
+              "Initiatives",
+              "Sync engine v2",
+              "widgets#103"
+            ],
+            "down": [
+              [
+                "ledger#58cross-repo acme/ledgerBilling (run-2)",
+                "Direct unlock"
+              ],
+              [
+                "widgets#104",
+                "Direct unlock"
+              ],
+              [
+                "widgets#105",
+                "Direct unlock"
+              ],
+              [
+                "widgets#107",
+                "Direct unlock"
+              ],
+              [
+                "widgets#151",
+                "Direct unlock"
+              ],
+              [
+                "widgets#108",
+                "Transitive via widgets#105"
+              ]
+            ],
+            "downN": "5 direct · 6 transitive"
+          },
+          "before": {
+            "view": "dispatch",
+            "open": 48,
+            "prs": 48,
+            "label": "Inspect Sync engine v2",
+            "text": "›"
+          },
+          "closed": {
+            "open": 48,
+            "prs": 48,
+            "main": 0
+          }
+        },
+        "Z3b": {
+          "pass": true,
+          "checks": {
+            "buttons": true,
+            "fromLanding": true,
+            "fromCommandBar": true,
+            "fromQueue": true,
+            "fromPhone": true,
+            "phoneKeys": true
           }
         }
       }

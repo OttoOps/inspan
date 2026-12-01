@@ -9,7 +9,9 @@ contract and the 390 px phone layout. PR 1 of
 [#397](https://github.com/OttoOps/t3-codemode/issues/397) builds sections 3.1
 and 3.4: the truthful `#tele` strip, impact-ranked Needs you cards and the
 Top bottleneck row on the top blocker card. PR 2 of #397 builds sections 3.2
-and 3.3: the `#p-init` Initiatives rollup and its derived health. These files
+and 3.3: the `#p-init` Initiatives rollup and its derived health. PR 3 of #397
+builds the Level 1 and Level 2 part of section 3.5: the semantic zoom drawer.
+These files
 check the built board against the gates the
 [mockups](../mockups/README.md) were judged on, using the Phase 2
 [fixture](../fixture/README.md) instead of the mockup's static data.
@@ -43,9 +45,16 @@ Issues, PRs and All tabs of the phone bar. At 1440x900 it drives the keyboard: t
 links, `j`/`k` across Issues in progress, Space and Enter on a group header,
 Enter, Escape and Space on a row, `g s`/`g r`/`g i`, `/`, `1` to `4` and `t`,
 then folds a PR group under a focused row and reads the chevron transition with
-and without reduced motion. `tix_gates.py` reads its `report.json` and writes
+and without reduced motion. Last, it drives the semantic zoom drawer: with
+Issues in progress and PRs in progress scrolled, it opens `Sync engine v2` from
+its `›`, presses Inspect on its blocker chain, steps back through the
+breadcrumb, presses `j` and Escape, opens `Offline mode` by a row click and
+closes it from the breadcrumb, closes by the backdrop, and presses `Needs you`
+in the drawer, in the command bar, from a graph node on Queue & Graph and from
+a 390x844 Issues row, after opening and closing `Sync engine v2` from the keyboard
+at 390x844. `tix_gates.py` reads its `report.json` and writes
 `gates.json`, with the gates under `tix`, `prs`, `new`, `page`, `needs`, `init`,
-`phone` and `keys` for each layout:
+`phone`, `keys` and `zoom` for each layout:
 
 | Pane | Gate | Passes when |
 | --- | --- | --- |
@@ -70,11 +79,11 @@ and without reduced motion. `tix_gates.py` reads its `report.json` and writes
 | `needs` | `M2` | The cards rank `widgets#103`, `atlas#9`, `ledger#40`, `ledger#45`, each with its own prompt as sent. Only the first carries the Top bottleneck row, reading `widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) · 6 total (adds widgets#108 via #105)`, and its Inspect opens `widgets#103` in the drawer without leaving Dispatch, with Escape returning focus to Inspect. The blocker offers `Reply with decision` and no Reply; each option card offers only its options, all styled alike. |
 | `needs` | `M3` | At 1440x900 light and dark and 1280x800, `#tele` reads `13/14 slots (1 free) · 6 running` and `Waiting: 4 person · 11 dep · 12 slot`, never `13 running`. |
 | `needs` | `cardsInView` | All 4 cards sit wholly inside their scroll box and the viewport at 1440x900 light and dark, 1280x800 and 390x844, with nothing scrolling sideways. |
-| `init` | `M1` | At 1440x900 light and dark and 1280x800, `#p-init` sits between Needs you and the lists, and all 6 rows are wholly in view: `Sync engine v2`, `Ledger v2`, `Offline mode`, `Billing` and `Milestone v2.3` in the body and `Standalone` in the footer, under the 5 column headers. Health reads `Blocked on you`, `Needs you`, `Stalled 6h`, `Advancing`, `Advancing`, `Needs you`, each with its glyph. `Sync engine v2` reads `2/12 done · 3 running · 1 blocked · 6 waiting` and `5 (4+w)`, the Slots column sums to 13, and at 1440x900 no Health, Progress, Slots or Attention cell is cut off. Collapse folds the table and Expand opens it again. |
+| `init` | `M1` | At 1440x900 light and dark and 1280x800, `#p-init` sits between Needs you and the lists, and all 6 rows are wholly in view: `Sync engine v2`, `Ledger v2`, `Offline mode`, `Billing` and `Milestone v2.3` in the body and `Standalone` in the footer, under the 5 column headers and a visually hidden `Inspect` header over the `›` buttons. Health reads `Blocked on you`, `Needs you`, `Stalled 6h`, `Advancing`, `Advancing`, `Needs you`, each with its glyph. `Sync engine v2` reads `2/12 done · 3 running · 1 blocked · 6 waiting` and `5 (4+w)`, the Slots column sums to 13, and at 1440x900 no Health, Progress, Slots or Attention cell is cut off. Collapse folds the table and Expand opens it again. |
 | `init` | `M3` | The header slot bar is a `role="img"` named `Slots 13/14 (1 free): ...`, with one segment per row titled with that row's slot count, sized to its share of 14 slots, colored like the row's dot, and one free segment. The header never repeats `13/14` as text. |
 | `init` | `M4` | `Offline mode` is in view with `Stalled 6h`, `1 idle` and `1 paused`, and its attention reads `Silent 6h (gizmo#21/#22) · no card` while no Needs you card belongs to it. |
 | `init` | `G11` | The lowest text contrast inside `#p-init` is at least 4.5:1 in light and dark. |
-| `phone` | `Z3` | At 390x844 a 44 px `role="tablist"` bar sits right under the header, in place of the view tabs and Workspace nav, with All, Initiatives, Issues, PRs and Graph in order. One tap on Initiatives shows only `#p-init`, its top in the first third of the screen, with Initiative, Health and Progress as 3 unclipped columns for all 6 rows. All 4 Needs you cards end above the fold with 30-36 px action buttons. One tap on Issues shows only Issues in progress, its top in the first third of the screen; PRs shows only PRs in progress, and All shows all three. Nothing scrolls sideways. Each ticket and PR row puts its key and whole title on line 1 and its status and right-aligned age below, PR status beside the parent, and each pane header keeps its title above its group-by controls. |
+| `phone` | `Z3` | At 390x844 a 44 px `role="tablist"` bar sits right under the header, in place of the view tabs and Workspace nav, with All, Initiatives, Issues, PRs and Graph in order. One tap on Initiatives shows only `#p-init`, its top in the first third of the screen, with Initiative, Health and Progress as 3 unclipped columns and the `›` buttons for all 6 rows. All 4 Needs you cards end above the fold with 30-36 px action buttons. One tap on Issues shows only Issues in progress, its top in the first third of the screen; PRs shows only PRs in progress, and All shows all three. Nothing scrolls sideways. Each ticket and PR row puts its key and whole title on line 1 and its status and right-aligned age below, PR status beside the parent, and each pane header keeps its title above its group-by controls. |
 | `keys` | `skip` | The skip links read Needs you, Initiatives, Issues in progress and PRs in progress, the first Tab shows the first link, and each link lands focus in its list or, for Initiatives, on `#p-init`. |
 | `keys` | `jk` | `j` walks every visible row and group header of Issues in progress in DOM order, `k` steps back, and each stop shows a 2 px solid focus outline. |
 | `keys` | `toggle` | Space folds a focused group header and Enter opens it again, focus stays on the header and the live region says `collapsed.` |
@@ -83,6 +92,8 @@ and without reduced motion. `tix_gates.py` reads its `report.json` and writes
 | `keys` | `shortcuts` | `/` focuses search and `j` then types into it, `2`, `3`, `4` and `1` switch views, and `t` cycles the theme through light and dark with an announcement each time. |
 | `keys` | `rescue` | Folding the PR group that holds the focused row moves focus to that group's header. |
 | `keys` | `a11y` | The chevron transition is `0s` under reduced motion and not otherwise, every status pill in view has its glyph, and the landmarks, dialog, live region, header buttons and `role="group"` switches carry the section 4.1 roles. |
+| `zoom` | `Z1` | `›` (named `Inspect Sync engine v2`) opens a 540 px `role="dialog"` `aria-modal="true"` drawer over the same view with focus on its title, the breadcrumb `Initiatives / Sync engine v2`, run-1 named, Run progress `2/12 done`, a blocker chain reading `Holds 5 direct`, `ledger#58 (cross-repo acme/ledger, in Billing (run-2))` and `6 transitive total` with `widgets#108 via widgets#105` and one button, `Inspect widgets#103`, 5 open tickets led by `widgets#100` as `epic watcher` with `Blocked on you` and the `widgets#110` sub-epic line, its pull requests and its backlog. Inspect opens `Migrate sync state to the v2 schema` under `Initiatives / Sync engine v2 / widgets#103` with `5 direct · 6 transitive`: `ledger#58` (tagged cross-repo), `widgets#104`, `widgets#105`, `widgets#107` and `widgets#151` as direct unlocks and `widgets#108` transitive via `widgets#105`. The initiative crumb steps back, `j` keeps focus in the drawer, and Escape closes it with the view, the `#open` and `#prs` scroll offsets and focus on the `›` as they were. A row click opens `Offline mode`, and the Initiatives crumb and the backdrop close the drawer with focus back on the row's `›`. |
+| `zoom` | `Z3b` | The drawer and the command bar both show `Needs you 4` while zoomed. Pressing it in the drawer from landing, in the command bar, in a drawer opened from a Queue & Graph node, and in a drawer opened from a 390x844 Issues row closes the drawer, shows Dispatch and focuses the top card, with all 4 cards wholly in view and nothing scrolling sideways. At 390x844, Enter on the `Sync engine v2` `›` opens it and Escape returns focus to that `›`. |
 | | `C5` | Dispatch and Workspace show the same ticket groups and parent chips, the same pull request groups, rows and parents, Recently merged, and the same New issues groups, with at most one context bar and one slot counter. |
 | | `CSP` | No console errors on the board and no request leaves the fixture. |
 
@@ -98,4 +109,5 @@ cover Jira tickets.
 
 `captures/` holds the last run: `report.json`, `gates.json` and, for each
 layout, the landing stills, Expand all, Recently merged opened, New issues
-by repository and the 390x844 landing, Initiatives and Issues tabs.
+by repository and the 390x844 landing, Initiatives and Issues tabs, plus the
+zoom drawer at both levels and on the phone.
