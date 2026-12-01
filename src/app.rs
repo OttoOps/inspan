@@ -295,7 +295,7 @@ impl App {
         Outside { remotes, github, gitlab, desktop, tailscale }: Outside,
     ) -> Arc<App> {
         let runs = Arc::new(Semaphore::new(config.max_concurrent_runs));
-        let wf = Arc::new(Wf::new(store.clone(), t3.clone(), clock.clone(), Arc::new(config), remotes, github, gitlab));
+        let wf = Wf::new(store.clone(), t3.clone(), clock.clone(), Arc::new(config), remotes, github, gitlab);
         let cached: Vec<Value> =
             store.meta_get(TOOLS_CACHE).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let generation = upstreams.generation();
@@ -564,10 +564,14 @@ impl App {
     }
 
     pub async fn ask(self: &Arc<Self>, question: &str) -> anyhow::Result<Value> {
-        let v = self.wf.ask(question).await?;
-        let seq = v["seq"].as_i64().unwrap_or_default();
-        self.spawn_ask_poll(seq);
-        Ok(v)
+        let (app, question) = (self.clone(), question.to_string());
+        self.wf
+            .detached("ask", move |_| async move {
+                let v = app.wf.ask_inline(&question).await?;
+                app.spawn_ask_poll(v["seq"].as_i64().unwrap_or_default());
+                Ok(v)
+            })
+            .await
     }
 
     pub async fn resolve_launch_lines(

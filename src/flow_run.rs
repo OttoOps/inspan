@@ -968,6 +968,12 @@ impl Wf {
     }
 
     pub(crate) async fn run_start_claiming(&self, args: RunArgs, card: Option<i64>) -> Result<Value> {
+        self.detached("flow run start", move |me| async move { me.run_start_claiming_inline(args, card).await }).await
+    }
+
+    async fn run_start_claiming_inline(&self, args: RunArgs, card: Option<i64>) -> Result<Value> {
+        let started = std::time::Instant::now();
+        tracing::info!("flow run start for {:?} starting", args.lane.as_deref().or(args.epic.as_deref()));
         let cfg = self.run_config()?;
         if cfg.launch == Launch::Off {
             bail!("flow.launch is off, so a run would launch nothing");
@@ -1027,6 +1033,16 @@ impl Wf {
             updated_at: now,
         };
         run.seq = self.store.flow_run_add(&serde_json::to_string(&run)?)?;
+        tracing::info!(
+            run = %run.id(),
+            target = %run.target,
+            opt_in = preview.opt_in.len(),
+            prelaunch_ms = started.elapsed().as_millis() as u64,
+            "flow run {} for {} saved paused, opting in {} issues",
+            run.id(),
+            run.target,
+            preview.opt_in.len()
+        );
         let (mut outcomes, mut failed) = (Vec::new(), HashSet::new());
         if let Some(label) = &label {
             for i in &preview.opt_in {
@@ -1055,10 +1071,21 @@ impl Wf {
         run.members.retain(|m| !failed.contains(&m.key()));
         run.state = if run.members.is_empty() { RunState::Cancelled } else { RunState::Active };
         self.save_run(&run)?;
+        if !failed.is_empty() {
+            tracing::warn!(run = %run.id(), "flow run {}: {} issues could not be opted in: {}", run.id(), failed.len(), json!(outcomes));
+        }
         if run.members.is_empty() {
             bail!("nothing to run: no issue in {} could be opted in: {}", run.target, json!(outcomes));
         }
         drop(held);
+        tracing::info!(
+            run = %run.id(),
+            members = run.members.len(),
+            ms = started.elapsed().as_millis() as u64,
+            "flow run {} for {} is active",
+            run.id(),
+            run.target
+        );
         self.flow_event(&format!("Flow run {} started for {}: {} issues", run.id(), run.target, run.members.len()));
         let mut told = Vec::new();
         if let Some(epic) = run.epic() {

@@ -7,6 +7,7 @@ mod board;
 mod cli;
 mod config_edit;
 mod config_reload;
+mod detached;
 mod flow;
 mod flow_chaos;
 mod gitlab;

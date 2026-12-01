@@ -4223,6 +4223,10 @@ impl Wf {
     }
 
     pub(crate) async fn flow_pick(&self, most: Option<usize>) -> Result<Value> {
+        self.detached("flow pick", move |me| async move { me.flow_pick_inline(most).await }).await
+    }
+
+    async fn flow_pick_inline(&self, most: Option<usize>) -> Result<Value> {
         let Some(cfg) = self.config().flow.clone().filter(FlowConfig::queue_enabled) else {
             let _pick = self.flow_lock.lock().await;
             let _g = self.lock.lock().await;
@@ -4507,10 +4511,12 @@ impl Wf {
         }
         self.changed();
         if let Some(why) = refused {
+            let text = format!("card {} is resolved and nothing launched: {why}", card.id);
             if let Some(full) = &at_cap {
                 self.at_ticket_cap(&pick.label, full)?;
+                return Err(crate::detach::Carded(text).into());
             }
-            bail!("card {} is resolved and nothing launched: {why}", card.id);
+            bail!(text);
         }
         if let (true, Some(i)) = (word == LAUNCH, current) {
             drop(g);

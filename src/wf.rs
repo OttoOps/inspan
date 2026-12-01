@@ -354,6 +354,7 @@ pub struct Wf {
     pub(crate) routing: Mutex<Option<Value>>,
     pub(crate) reach: Arc<Reach>,
     pub(crate) sentinels: Sentinels,
+    pub(crate) me: std::sync::Weak<Wf>,
 }
 
 const MAX_PR_PAGES: usize = 20;
@@ -378,7 +379,7 @@ impl Wf {
         remotes: Arc<dyn Remotes>,
         github: Arc<dyn GitHub>,
         gitlab: Arc<dyn crate::gitlab::GitLab>,
-    ) -> Wf {
+    ) -> Arc<Wf> {
         let reach = Arc::new(Reach::new());
         store.report_to(reach.clone());
         if store.node_role(BOARD).ok().flatten().as_deref() != Some("overseer") {
@@ -397,7 +398,8 @@ impl Wf {
             crate::github_host::github_host(github.clone()),
             Arc::new(crate::gitlab_host::GitlabHost::new(gitlab, cli)),
         );
-        Wf {
+        Arc::new_cyclic(|me| Wf {
+            me: me.clone(),
             store,
             t3,
             clock,
@@ -442,7 +444,7 @@ impl Wf {
             routing: Mutex::new(None),
             reach,
             sentinels: Sentinels::new(),
-        }
+        })
     }
 
     pub fn reach(&self) -> &Reach {
