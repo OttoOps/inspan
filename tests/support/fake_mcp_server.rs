@@ -97,6 +97,14 @@ impl Fake {
             "tools/call" => self.call(&msg["params"]).await,
             other => Err((-32601, format!("method not found: {other}"))),
         };
+        if let (Ok(r), Ok(error), "initialize") = (&result, std::env::var("FAKE_MCP_AUTH_AFTER_INIT"), method.as_str())
+        {
+            let reply = json!({"jsonrpc": "2.0", "id": id, "result": r});
+            let refusal =
+                json!({"jsonrpc": "2.0", "id": null, "error": serde_json::from_str::<Value>(&error).unwrap()});
+            let _ = self.out.send(format!("{reply}\n{refusal}"));
+            return;
+        }
         self.reply(id, result);
     }
 

@@ -286,10 +286,14 @@ impl Wire {
         Some(truncate_chars(&self.redact(format!("{}: {}", self.ns, remote_text(&err))), ERROR_CHARS))
     }
 
-    fn mark_initialized(&self) {
+    fn mark_initialized(&self) -> Result<(), String> {
         let mut st = self.state.lock().unwrap();
+        if let Some(reason) = &st.dead {
+            return Err(reason.clone());
+        }
         st.initialized = true;
         st.early_error = None;
+        Ok(())
     }
 
     fn exit_reason(&self, fallback: String) -> String {
@@ -597,7 +601,7 @@ impl StdioClient {
             },
         )?;
         let (_, server) = accept_initialize(ns, &result)?;
-        self.wire.mark_initialized();
+        self.wire.mark_initialized().map_err(UpstreamError::Unavailable)?;
         let note = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
         if let Err(e) = self.wire.write(&note).await {
             return Err(UpstreamError::Unavailable(
