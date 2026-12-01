@@ -152,12 +152,12 @@
             }
           },
           "pageDark": {
-            "min": 7.05,
+            "min": 5.13,
             "worst": {
-              "text": "epic watcher · run-1",
-              "ratio": 7.05,
-              "fg": "rgb(163, 179, 201)",
-              "bg": "rgb(28,39,56)"
+              "text": "Reply with decision",
+              "ratio": 5.13,
+              "fg": "rgb(255, 255, 255)",
+              "bg": "rgb(201,56,48)"
             }
           }
         }
@@ -479,6 +479,159 @@
           ]
         }
       },
+      "needs": {
+        "M2": {
+          "pass": true,
+          "checks": {
+            "order": true,
+            "chain": true,
+            "inCard1Only": true,
+            "inspect": true,
+            "authentic": true,
+            "cta": true,
+            "optionCards": true,
+            "equalWeight": true
+          },
+          "cards": [
+            {
+              "id": "a2",
+              "label": "widgets#103",
+              "kind": "Blocked",
+              "ask": "Decide how the v2 migration treats tenants with null cursors",
+              "full": true,
+              "opts": [],
+              "cta": "Reply with decision",
+              "reply": false,
+              "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) · 6 total (adds widgets#108 via #105)",
+              "inspect": "Inspect"
+            },
+            {
+              "id": "a3",
+              "label": "atlas#9",
+              "kind": "Choice gate",
+              "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+              "full": true,
+              "opts": [
+                {
+                  "text": "streets",
+                  "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+                },
+                {
+                  "text": "satellite",
+                  "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+                }
+              ],
+              "cta": null,
+              "reply": false,
+              "bn": null,
+              "inspect": null
+            },
+            {
+              "id": "a4",
+              "label": "ledger#40",
+              "kind": "Merge gate",
+              "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+              "full": true,
+              "opts": [
+                {
+                  "text": "merge",
+                  "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+                },
+                {
+                  "text": "hold",
+                  "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+                }
+              ],
+              "cta": null,
+              "reply": false,
+              "bn": null,
+              "inspect": null
+            },
+            {
+              "id": "a5",
+              "label": "ledger#45",
+              "kind": "Launch offer",
+              "ask": "Launch ledger#45 next? (priority: high)",
+              "full": true,
+              "opts": [
+                {
+                  "text": "launch",
+                  "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+                },
+                {
+                  "text": "skip",
+                  "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+                }
+              ],
+              "cta": null,
+              "reply": false,
+              "bn": null,
+              "inspect": null
+            }
+          ],
+          "inspect": {
+            "open": true,
+            "title": "Migrate sync state to the v2 schema",
+            "label": true,
+            "view": "dispatch",
+            "back": {
+              "open": false,
+              "focus": "bnbtn"
+            }
+          }
+        },
+        "M3": {
+          "pass": true,
+          "checks": {
+            "1440-light": true,
+            "1440-dark": true,
+            "1280-light": true
+          },
+          "tele": {
+            "1440-light": [
+              "13/14 slots (1 free) · 6 running",
+              "Waiting: 4 person · 11 dep · 12 slot"
+            ],
+            "1440-dark": [
+              "13/14 slots (1 free) · 6 running",
+              "Waiting: 4 person · 11 dep · 12 slot"
+            ],
+            "1280-light": [
+              "13/14 slots (1 free) · 6 running",
+              "Waiting: 4 person · 11 dep · 12 slot"
+            ]
+          }
+        },
+        "cardsInView": {
+          "pass": true,
+          "checks": {
+            "1440-light": true,
+            "1440-dark": true,
+            "1280-light": true,
+            "390-light": true
+          },
+          "full": {
+            "1440-light": [
+              true,
+              true,
+              true,
+              true
+            ],
+            "1440-dark": [
+              true,
+              true,
+              true,
+              true
+            ],
+            "1280-light": [
+              true,
+              true,
+              true,
+              true
+            ]
+          }
+        }
+      },
       "phone": {
         "Z3": {
           "pass": true,
@@ -502,13 +655,13 @@
             "Activity4"
           ],
           "cardBottoms": [
-            419,
-            563,
-            709,
-            834
+            482,
+            604,
+            726,
+            829
           ],
           "cardButtons": [
-            32
+            30
           ],
           "issuesTop": 237,
           "wide": [
@@ -849,7 +1002,7 @@
             "reduce": "0s"
           },
           "glyphs": {
-            "marks": 17,
+            "marks": 19,
             "bare": []
           },
           "landmarks": {
@@ -1375,6 +1528,159 @@
           ]
         }
       },
+      "needs": {
+        "M2": {
+          "pass": true,
+          "checks": {
+            "order": true,
+            "chain": true,
+            "inCard1Only": true,
+            "inspect": true,
+            "authentic": true,
+            "cta": true,
+            "optionCards": true,
+            "equalWeight": true
+          },
+          "cards": [
+            {
+              "id": "a2",
+              "label": "widgets#103",
+              "kind": "Blocked",
+              "ask": "Decide how the v2 migration treats tenants with null cursors",
+              "full": true,
+              "opts": [],
+              "cta": "Reply with decision",
+              "reply": false,
+              "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) · 6 total (adds widgets#108 via #105)",
+              "inspect": "Inspect"
+            },
+            {
+              "id": "a3",
+              "label": "atlas#9",
+              "kind": "Choice gate",
+              "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+              "full": true,
+              "opts": [
+                {
+                  "text": "streets",
+                  "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+                },
+                {
+                  "text": "satellite",
+                  "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+                }
+              ],
+              "cta": null,
+              "reply": false,
+              "bn": null,
+              "inspect": null
+            },
+            {
+              "id": "a4",
+              "label": "ledger#40",
+              "kind": "Merge gate",
+              "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+              "full": true,
+              "opts": [
+                {
+                  "text": "merge",
+                  "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+                },
+                {
+                  "text": "hold",
+                  "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+                }
+              ],
+              "cta": null,
+              "reply": false,
+              "bn": null,
+              "inspect": null
+            },
+            {
+              "id": "a5",
+              "label": "ledger#45",
+              "kind": "Launch offer",
+              "ask": "Launch ledger#45 next? (priority: high)",
+              "full": true,
+              "opts": [
+                {
+                  "text": "launch",
+                  "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+                },
+                {
+                  "text": "skip",
+                  "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+                }
+              ],
+              "cta": null,
+              "reply": false,
+              "bn": null,
+              "inspect": null
+            }
+          ],
+          "inspect": {
+            "open": true,
+            "title": "Migrate sync state to the v2 schema",
+            "label": true,
+            "view": "dispatch",
+            "back": {
+              "open": false,
+              "focus": "bnbtn"
+            }
+          }
+        },
+        "M3": {
+          "pass": true,
+          "checks": {
+            "1440-light": true,
+            "1440-dark": true,
+            "1280-light": true
+          },
+          "tele": {
+            "1440-light": [
+              "13/14 slots (1 free) · 6 running",
+              "Waiting: 4 person · 11 dep · 12 slot"
+            ],
+            "1440-dark": [
+              "13/14 slots (1 free) · 6 running",
+              "Waiting: 4 person · 11 dep · 12 slot"
+            ],
+            "1280-light": [
+              "13/14 slots (1 free) · 6 running",
+              "Waiting: 4 person · 11 dep · 12 slot"
+            ]
+          }
+        },
+        "cardsInView": {
+          "pass": true,
+          "checks": {
+            "1440-light": true,
+            "1440-dark": true,
+            "1280-light": true,
+            "390-light": true
+          },
+          "full": {
+            "1440-light": [
+              true,
+              true,
+              true,
+              true
+            ],
+            "1440-dark": [
+              true,
+              true,
+              true,
+              true
+            ],
+            "1280-light": [
+              true,
+              true,
+              true,
+              true
+            ]
+          }
+        }
+      },
       "phone": {
         "Z3": {
           "pass": true,
@@ -1398,12 +1704,13 @@
             "Activity4"
           ],
           "cardBottoms": [
-            345,
-            493,
-            645,
-            774
+            412,
+            544,
+            676,
+            789
           ],
           "cardButtons": [
+            30,
             32
           ],
           "issuesTop": 203,
@@ -1745,7 +2052,7 @@
             "reduce": "0s"
           },
           "glyphs": {
-            "marks": 11,
+            "marks": 13,
             "bare": []
           },
           "landmarks": {

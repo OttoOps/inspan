@@ -484,7 +484,7 @@
     ],
     [
      "atlas#9",
-     null
+     "Choice gate"
     ],
     [
      "ledger#40",
@@ -492,9 +492,91 @@
     ],
     [
      "ledger#45",
-     null
+     "Launch offer"
     ]
    ],
+   "needs": {
+    "tele": "13/14 slots (1 free) \u00b7 6 running",
+    "teleShown": true,
+    "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+    "cards": [
+     {
+      "id": "a2",
+      "label": "widgets#103",
+      "kind": "Blocked",
+      "ask": "Decide how the v2 migration treats tenants with null cursors",
+      "full": true,
+      "opts": [],
+      "cta": "Reply with decision",
+      "reply": false,
+      "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+      "inspect": "Inspect"
+     },
+     {
+      "id": "a3",
+      "label": "atlas#9",
+      "kind": "Choice gate",
+      "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+      "full": true,
+      "opts": [
+       {
+        "text": "streets",
+        "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+       },
+       {
+        "text": "satellite",
+        "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+       }
+      ],
+      "cta": null,
+      "reply": false,
+      "bn": null,
+      "inspect": null
+     },
+     {
+      "id": "a4",
+      "label": "ledger#40",
+      "kind": "Merge gate",
+      "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+      "full": true,
+      "opts": [
+       {
+        "text": "merge",
+        "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+       },
+       {
+        "text": "hold",
+        "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+       }
+      ],
+      "cta": null,
+      "reply": false,
+      "bn": null,
+      "inspect": null
+     },
+     {
+      "id": "a5",
+      "label": "ledger#45",
+      "kind": "Launch offer",
+      "ask": "Launch ledger#45 next? (priority: high)",
+      "full": true,
+      "opts": [
+       {
+        "text": "launch",
+        "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+       },
+       {
+        "text": "skip",
+        "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+       }
+      ],
+      "cta": null,
+      "reply": false,
+      "bn": null,
+      "inspect": null
+     }
+    ]
+   },
    "n1": {
     "gradients": 0,
     "shadows": 0
@@ -781,12 +863,12 @@
     }
    },
    "contrastPage": {
-    "min": 7.05,
+    "min": 5.13,
     "worst": {
-     "text": "epic watcher \u00b7 run-1",
-     "ratio": 7.05,
-     "fg": "rgb(163, 179, 201)",
-     "bg": "rgb(28,39,56)"
+     "text": "Reply with decision",
+     "ratio": 5.13,
+     "fg": "rgb(255, 255, 255)",
+     "bg": "rgb(201,56,48)"
     }
    },
    "prs": {
@@ -982,7 +1064,7 @@
     ],
     [
      "atlas#9",
-     null
+     "Choice gate"
     ],
     [
      "ledger#40",
@@ -990,9 +1072,91 @@
     ],
     [
      "ledger#45",
-     null
+     "Launch offer"
     ]
    ],
+   "needs": {
+    "tele": "13/14 slots (1 free) \u00b7 6 running",
+    "teleShown": true,
+    "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+    "cards": [
+     {
+      "id": "a2",
+      "label": "widgets#103",
+      "kind": "Blocked",
+      "ask": "Decide how the v2 migration treats tenants with null cursors",
+      "full": true,
+      "opts": [],
+      "cta": "Reply with decision",
+      "reply": false,
+      "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+      "inspect": "Inspect"
+     },
+     {
+      "id": "a3",
+      "label": "atlas#9",
+      "kind": "Choice gate",
+      "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+      "full": true,
+      "opts": [
+       {
+        "text": "streets",
+        "look": "rgb(226, 149, 36)|rgb(226, 149, 36)|rgb(23, 15, 0)|600|28"
+       },
+       {
+        "text": "satellite",
+        "look": "rgb(226, 149, 36)|rgb(226, 149, 36)|rgb(23, 15, 0)|600|28"
+       }
+      ],
+      "cta": null,
+      "reply": false,
+      "bn": null,
+      "inspect": null
+     },
+     {
+      "id": "a4",
+      "label": "ledger#40",
+      "kind": "Merge gate",
+      "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+      "full": true,
+      "opts": [
+       {
+        "text": "merge",
+        "look": "rgb(226, 149, 36)|rgb(226, 149, 36)|rgb(23, 15, 0)|600|28"
+       },
+       {
+        "text": "hold",
+        "look": "rgb(226, 149, 36)|rgb(226, 149, 36)|rgb(23, 15, 0)|600|28"
+       }
+      ],
+      "cta": null,
+      "reply": false,
+      "bn": null,
+      "inspect": null
+     },
+     {
+      "id": "a5",
+      "label": "ledger#45",
+      "kind": "Launch offer",
+      "ask": "Launch ledger#45 next? (priority: high)",
+      "full": true,
+      "opts": [
+       {
+        "text": "launch",
+        "look": "rgb(226, 149, 36)|rgb(226, 149, 36)|rgb(23, 15, 0)|600|28"
+       },
+       {
+        "text": "skip",
+        "look": "rgb(226, 149, 36)|rgb(226, 149, 36)|rgb(23, 15, 0)|600|28"
+       }
+      ],
+      "cta": null,
+      "reply": false,
+      "bn": null,
+      "inspect": null
+     }
+    ]
+   },
    "n1": {
     "gradients": 0,
     "shadows": 0
@@ -1480,7 +1644,7 @@
     ],
     [
      "atlas#9",
-     null
+     "Choice gate"
     ],
     [
      "ledger#40",
@@ -1488,9 +1652,91 @@
     ],
     [
      "ledger#45",
-     null
+     "Launch offer"
     ]
    ],
+   "needs": {
+    "tele": "13/14 slots (1 free) \u00b7 6 running",
+    "teleShown": true,
+    "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+    "cards": [
+     {
+      "id": "a2",
+      "label": "widgets#103",
+      "kind": "Blocked",
+      "ask": "Decide how the v2 migration treats tenants with null cursors",
+      "full": true,
+      "opts": [],
+      "cta": "Reply with decision",
+      "reply": false,
+      "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+      "inspect": "Inspect"
+     },
+     {
+      "id": "a3",
+      "label": "atlas#9",
+      "kind": "Choice gate",
+      "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+      "full": true,
+      "opts": [
+       {
+        "text": "streets",
+        "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+       },
+       {
+        "text": "satellite",
+        "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+       }
+      ],
+      "cta": null,
+      "reply": false,
+      "bn": null,
+      "inspect": null
+     },
+     {
+      "id": "a4",
+      "label": "ledger#40",
+      "kind": "Merge gate",
+      "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+      "full": true,
+      "opts": [
+       {
+        "text": "merge",
+        "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+       },
+       {
+        "text": "hold",
+        "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+       }
+      ],
+      "cta": null,
+      "reply": false,
+      "bn": null,
+      "inspect": null
+     },
+     {
+      "id": "a5",
+      "label": "ledger#45",
+      "kind": "Launch offer",
+      "ask": "Launch ledger#45 next? (priority: high)",
+      "full": true,
+      "opts": [
+       {
+        "text": "launch",
+        "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+       },
+       {
+        "text": "skip",
+        "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+       }
+      ],
+      "cta": null,
+      "reply": false,
+      "bn": null,
+      "inspect": null
+     }
+    ]
+   },
    "n1": {
     "gradients": 0,
     "shadows": 0
@@ -1978,7 +2224,7 @@
     ],
     [
      "atlas#9",
-     null
+     "Choice gate"
     ],
     [
      "ledger#40",
@@ -1986,9 +2232,91 @@
     ],
     [
      "ledger#45",
-     null
+     "Launch offer"
     ]
    ],
+   "needs": {
+    "tele": "13/14 slots (1 free) \u00b7 6 running",
+    "teleShown": true,
+    "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+    "cards": [
+     {
+      "id": "a2",
+      "label": "widgets#103",
+      "kind": "Blocked",
+      "ask": "Decide how the v2 migration treats tenants with null cursors",
+      "full": true,
+      "opts": [],
+      "cta": "Reply with decision",
+      "reply": false,
+      "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+      "inspect": "Inspect"
+     },
+     {
+      "id": "a3",
+      "label": "atlas#9",
+      "kind": "Choice gate",
+      "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+      "full": true,
+      "opts": [
+       {
+        "text": "streets",
+        "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+       },
+       {
+        "text": "satellite",
+        "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+       }
+      ],
+      "cta": null,
+      "reply": false,
+      "bn": null,
+      "inspect": null
+     },
+     {
+      "id": "a4",
+      "label": "ledger#40",
+      "kind": "Merge gate",
+      "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+      "full": true,
+      "opts": [
+       {
+        "text": "merge",
+        "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+       },
+       {
+        "text": "hold",
+        "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+       }
+      ],
+      "cta": null,
+      "reply": false,
+      "bn": null,
+      "inspect": null
+     },
+     {
+      "id": "a5",
+      "label": "ledger#45",
+      "kind": "Launch offer",
+      "ask": "Launch ledger#45 next? (priority: high)",
+      "full": true,
+      "opts": [
+       {
+        "text": "launch",
+        "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+       },
+       {
+        "text": "skip",
+        "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+       }
+      ],
+      "cta": null,
+      "reply": false,
+      "bn": null,
+      "inspect": null
+     }
+    ]
+   },
    "n1": {
     "gradients": 0,
     "shadows": 0
@@ -2476,7 +2804,7 @@
     ],
     [
      "atlas#9",
-     null
+     "Choice gate"
     ],
     [
      "ledger#40",
@@ -2484,9 +2812,91 @@
     ],
     [
      "ledger#45",
-     null
+     "Launch offer"
     ]
    ],
+   "needs": {
+    "tele": "13/14 slots (1 free) \u00b7 6 running",
+    "teleShown": true,
+    "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+    "cards": [
+     {
+      "id": "a2",
+      "label": "widgets#103",
+      "kind": "Blocked",
+      "ask": "Decide how the v2 migration treats tenants with null cursors",
+      "full": true,
+      "opts": [],
+      "cta": "Reply with decision",
+      "reply": false,
+      "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+      "inspect": "Inspect"
+     },
+     {
+      "id": "a3",
+      "label": "atlas#9",
+      "kind": "Choice gate",
+      "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+      "full": true,
+      "opts": [
+       {
+        "text": "streets",
+        "look": "rgb(31, 111, 235)|rgb(31, 111, 235)|rgb(255, 255, 255)|600|28"
+       },
+       {
+        "text": "satellite",
+        "look": "rgb(31, 111, 235)|rgb(31, 111, 235)|rgb(255, 255, 255)|600|28"
+       }
+      ],
+      "cta": null,
+      "reply": false,
+      "bn": null,
+      "inspect": null
+     },
+     {
+      "id": "a4",
+      "label": "ledger#40",
+      "kind": "Merge gate",
+      "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+      "full": true,
+      "opts": [
+       {
+        "text": "merge",
+        "look": "rgb(31, 111, 235)|rgb(31, 111, 235)|rgb(255, 255, 255)|600|28"
+       },
+       {
+        "text": "hold",
+        "look": "rgb(31, 111, 235)|rgb(31, 111, 235)|rgb(255, 255, 255)|600|28"
+       }
+      ],
+      "cta": null,
+      "reply": false,
+      "bn": null,
+      "inspect": null
+     },
+     {
+      "id": "a5",
+      "label": "ledger#45",
+      "kind": "Launch offer",
+      "ask": "Launch ledger#45 next? (priority: high)",
+      "full": true,
+      "opts": [
+       {
+        "text": "launch",
+        "look": "rgb(31, 111, 235)|rgb(31, 111, 235)|rgb(255, 255, 255)|600|28"
+       },
+       {
+        "text": "skip",
+        "look": "rgb(31, 111, 235)|rgb(31, 111, 235)|rgb(255, 255, 255)|600|28"
+       }
+      ],
+      "cta": null,
+      "reply": false,
+      "bn": null,
+      "inspect": null
+     }
+    ]
+   },
    "n1": {
     "gradients": 0,
     "shadows": 0
@@ -2974,7 +3384,7 @@
     ],
     [
      "atlas#9",
-     null
+     "Choice gate"
     ],
     [
      "ledger#40",
@@ -2982,9 +3392,91 @@
     ],
     [
      "ledger#45",
-     null
+     "Launch offer"
     ]
    ],
+   "needs": {
+    "tele": "13/14 slots (1 free) \u00b7 6 running",
+    "teleShown": true,
+    "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+    "cards": [
+     {
+      "id": "a2",
+      "label": "widgets#103",
+      "kind": "Blocked",
+      "ask": "Decide how the v2 migration treats tenants with null cursors",
+      "full": true,
+      "opts": [],
+      "cta": "Reply with decision",
+      "reply": false,
+      "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+      "inspect": "Inspect"
+     },
+     {
+      "id": "a3",
+      "label": "atlas#9",
+      "kind": "Choice gate",
+      "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+      "full": true,
+      "opts": [
+       {
+        "text": "streets",
+        "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+       },
+       {
+        "text": "satellite",
+        "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+       }
+      ],
+      "cta": null,
+      "reply": false,
+      "bn": null,
+      "inspect": null
+     },
+     {
+      "id": "a4",
+      "label": "ledger#40",
+      "kind": "Merge gate",
+      "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+      "full": true,
+      "opts": [
+       {
+        "text": "merge",
+        "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+       },
+       {
+        "text": "hold",
+        "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+       }
+      ],
+      "cta": null,
+      "reply": false,
+      "bn": null,
+      "inspect": null
+     },
+     {
+      "id": "a5",
+      "label": "ledger#45",
+      "kind": "Launch offer",
+      "ask": "Launch ledger#45 next? (priority: high)",
+      "full": true,
+      "opts": [
+       {
+        "text": "launch",
+        "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+       },
+       {
+        "text": "skip",
+        "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+       }
+      ],
+      "cta": null,
+      "reply": false,
+      "bn": null,
+      "inspect": null
+     }
+    ]
+   },
    "n1": {
     "gradients": 0,
     "shadows": 0
@@ -3475,7 +3967,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -3483,9 +3975,91 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": [
+      {
+       "id": "a2",
+       "label": "widgets#103",
+       "kind": "Blocked",
+       "ask": "Decide how the v2 migration treats tenants with null cursors",
+       "full": true,
+       "opts": [],
+       "cta": "Reply with decision",
+       "reply": false,
+       "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+       "inspect": "Inspect"
+      },
+      {
+       "id": "a3",
+       "label": "atlas#9",
+       "kind": "Choice gate",
+       "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+       "full": true,
+       "opts": [
+        {
+         "text": "streets",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "satellite",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a4",
+       "label": "ledger#40",
+       "kind": "Merge gate",
+       "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+       "full": true,
+       "opts": [
+        {
+         "text": "merge",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "hold",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a5",
+       "label": "ledger#45",
+       "kind": "Launch offer",
+       "ask": "Launch ledger#45 next? (priority: high)",
+       "full": true,
+       "opts": [
+        {
+         "text": "launch",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "skip",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      }
+     ]
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -3973,7 +4547,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -3981,9 +4555,91 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": [
+      {
+       "id": "a2",
+       "label": "widgets#103",
+       "kind": "Blocked",
+       "ask": "Decide how the v2 migration treats tenants with null cursors",
+       "full": true,
+       "opts": [],
+       "cta": "Reply with decision",
+       "reply": false,
+       "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+       "inspect": "Inspect"
+      },
+      {
+       "id": "a3",
+       "label": "atlas#9",
+       "kind": "Choice gate",
+       "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+       "full": true,
+       "opts": [
+        {
+         "text": "streets",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "satellite",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a4",
+       "label": "ledger#40",
+       "kind": "Merge gate",
+       "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+       "full": true,
+       "opts": [
+        {
+         "text": "merge",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "hold",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a5",
+       "label": "ledger#45",
+       "kind": "Launch offer",
+       "ask": "Launch ledger#45 next? (priority: high)",
+       "full": true,
+       "opts": [
+        {
+         "text": "launch",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "skip",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      }
+     ]
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -4258,12 +4914,12 @@
      }
     },
     "contrastPage": {
-     "min": 5.73,
+     "min": 5.63,
      "worst": {
-      "text": "Merge gate",
-      "ratio": 5.73,
-      "fg": "rgb(148, 82, 4)",
-      "bg": "rgb(255,248,235)"
+      "text": "Reply with decision",
+      "ratio": 5.63,
+      "fg": "rgb(255, 255, 255)",
+      "bg": "rgb(196,44,34)"
      }
     },
     "prs": {
@@ -4459,7 +5115,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -4467,9 +5123,91 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": [
+      {
+       "id": "a2",
+       "label": "widgets#103",
+       "kind": "Blocked",
+       "ask": "Decide how the v2 migration treats tenants with null cursors",
+       "full": true,
+       "opts": [],
+       "cta": "Reply with decision",
+       "reply": false,
+       "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+       "inspect": "Inspect"
+      },
+      {
+       "id": "a3",
+       "label": "atlas#9",
+       "kind": "Choice gate",
+       "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+       "full": true,
+       "opts": [
+        {
+         "text": "streets",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "satellite",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a4",
+       "label": "ledger#40",
+       "kind": "Merge gate",
+       "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+       "full": true,
+       "opts": [
+        {
+         "text": "merge",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "hold",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a5",
+       "label": "ledger#45",
+       "kind": "Launch offer",
+       "ask": "Launch ledger#45 next? (priority: high)",
+       "full": true,
+       "opts": [
+        {
+         "text": "launch",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "skip",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      }
+     ]
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -4736,12 +5474,12 @@
      }
     },
     "contrastPage": {
-     "min": 5.73,
+     "min": 5.63,
      "worst": {
-      "text": "Merge gate",
-      "ratio": 5.73,
-      "fg": "rgb(148, 82, 4)",
-      "bg": "rgb(255,248,235)"
+      "text": "Reply with decision",
+      "ratio": 5.63,
+      "fg": "rgb(255, 255, 255)",
+      "bg": "rgb(196,44,34)"
      }
     },
     "prs": {
@@ -4937,7 +5675,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -4945,9 +5683,91 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": [
+      {
+       "id": "a2",
+       "label": "widgets#103",
+       "kind": "Blocked",
+       "ask": "Decide how the v2 migration treats tenants with null cursors",
+       "full": true,
+       "opts": [],
+       "cta": "Reply with decision",
+       "reply": false,
+       "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+       "inspect": "Inspect"
+      },
+      {
+       "id": "a3",
+       "label": "atlas#9",
+       "kind": "Choice gate",
+       "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+       "full": true,
+       "opts": [
+        {
+         "text": "streets",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "satellite",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a4",
+       "label": "ledger#40",
+       "kind": "Merge gate",
+       "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+       "full": true,
+       "opts": [
+        {
+         "text": "merge",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "hold",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a5",
+       "label": "ledger#45",
+       "kind": "Launch offer",
+       "ask": "Launch ledger#45 next? (priority: high)",
+       "full": true,
+       "opts": [
+        {
+         "text": "launch",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "skip",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      }
+     ]
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -5435,7 +6255,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -5443,9 +6263,91 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": [
+      {
+       "id": "a2",
+       "label": "widgets#103",
+       "kind": "Blocked",
+       "ask": "Decide how the v2 migration treats tenants with null cursors",
+       "full": true,
+       "opts": [],
+       "cta": "Reply with decision",
+       "reply": false,
+       "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+       "inspect": "Inspect"
+      },
+      {
+       "id": "a3",
+       "label": "atlas#9",
+       "kind": "Choice gate",
+       "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+       "full": true,
+       "opts": [
+        {
+         "text": "streets",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "satellite",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a4",
+       "label": "ledger#40",
+       "kind": "Merge gate",
+       "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+       "full": true,
+       "opts": [
+        {
+         "text": "merge",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "hold",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a5",
+       "label": "ledger#45",
+       "kind": "Launch offer",
+       "ask": "Launch ledger#45 next? (priority: high)",
+       "full": true,
+       "opts": [
+        {
+         "text": "launch",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "skip",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      }
+     ]
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -5456,6 +6358,16 @@
    "jump": {
     "focusedCard": true,
     "key": "a2"
+   },
+   "inspect": {
+    "open": true,
+    "title": "Migrate sync state to the v2 schema",
+    "label": true,
+    "view": "dispatch",
+    "back": {
+     "open": false,
+     "focus": "bnbtn"
+    }
    },
    "mergedOpen": {
     "viewport": [
@@ -5942,7 +6854,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -5950,9 +6862,91 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": [
+      {
+       "id": "a2",
+       "label": "widgets#103",
+       "kind": "Blocked",
+       "ask": "Decide how the v2 migration treats tenants with null cursors",
+       "full": true,
+       "opts": [],
+       "cta": "Reply with decision",
+       "reply": false,
+       "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+       "inspect": "Inspect"
+      },
+      {
+       "id": "a3",
+       "label": "atlas#9",
+       "kind": "Choice gate",
+       "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+       "full": true,
+       "opts": [
+        {
+         "text": "streets",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "satellite",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a4",
+       "label": "ledger#40",
+       "kind": "Merge gate",
+       "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+       "full": true,
+       "opts": [
+        {
+         "text": "merge",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "hold",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a5",
+       "label": "ledger#45",
+       "kind": "Launch offer",
+       "ask": "Launch ledger#45 next? (priority: high)",
+       "full": true,
+       "opts": [
+        {
+         "text": "launch",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "skip",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      }
+     ]
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -6337,7 +7331,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -6345,9 +7339,91 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": [
+      {
+       "id": "a2",
+       "label": "widgets#103",
+       "kind": "Blocked",
+       "ask": "Decide how the v2 migration treats tenants with null cursors",
+       "full": true,
+       "opts": [],
+       "cta": "Reply with decision",
+       "reply": false,
+       "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+       "inspect": "Inspect"
+      },
+      {
+       "id": "a3",
+       "label": "atlas#9",
+       "kind": "Choice gate",
+       "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+       "full": true,
+       "opts": [
+        {
+         "text": "streets",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "satellite",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a4",
+       "label": "ledger#40",
+       "kind": "Merge gate",
+       "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+       "full": true,
+       "opts": [
+        {
+         "text": "merge",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "hold",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a5",
+       "label": "ledger#45",
+       "kind": "Launch offer",
+       "ask": "Launch ledger#45 next? (priority: high)",
+       "full": true,
+       "opts": [
+        {
+         "text": "launch",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "skip",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      }
+     ]
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -6842,7 +7918,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -6850,9 +7926,91 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": [
+      {
+       "id": "a2",
+       "label": "widgets#103",
+       "kind": "Blocked",
+       "ask": "Decide how the v2 migration treats tenants with null cursors",
+       "full": true,
+       "opts": [],
+       "cta": "Reply with decision",
+       "reply": false,
+       "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+       "inspect": "Inspect"
+      },
+      {
+       "id": "a3",
+       "label": "atlas#9",
+       "kind": "Choice gate",
+       "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+       "full": true,
+       "opts": [
+        {
+         "text": "streets",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "satellite",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a4",
+       "label": "ledger#40",
+       "kind": "Merge gate",
+       "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+       "full": true,
+       "opts": [
+        {
+         "text": "merge",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "hold",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a5",
+       "label": "ledger#45",
+       "kind": "Launch offer",
+       "ask": "Launch ledger#45 next? (priority: high)",
+       "full": true,
+       "opts": [
+        {
+         "text": "launch",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "skip",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      }
+     ]
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -7340,7 +8498,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -7348,9 +8506,91 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": [
+      {
+       "id": "a2",
+       "label": "widgets#103",
+       "kind": "Blocked",
+       "ask": "Decide how the v2 migration treats tenants with null cursors",
+       "full": true,
+       "opts": [],
+       "cta": "Reply with decision",
+       "reply": false,
+       "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+       "inspect": "Inspect"
+      },
+      {
+       "id": "a3",
+       "label": "atlas#9",
+       "kind": "Choice gate",
+       "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+       "full": true,
+       "opts": [
+        {
+         "text": "streets",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "satellite",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a4",
+       "label": "ledger#40",
+       "kind": "Merge gate",
+       "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+       "full": true,
+       "opts": [
+        {
+         "text": "merge",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "hold",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a5",
+       "label": "ledger#45",
+       "kind": "Launch offer",
+       "ask": "Launch ledger#45 next? (priority: high)",
+       "full": true,
+       "opts": [
+        {
+         "text": "launch",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        },
+        {
+         "text": "skip",
+         "look": "rgb(217, 130, 24)|rgb(217, 130, 24)|rgb(23, 14, 0)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      }
+     ]
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -7912,7 +9152,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -7920,9 +9160,15 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": []
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -8492,7 +9738,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -8500,9 +9746,15 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": []
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -9059,7 +10311,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -9067,9 +10319,15 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": []
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -9631,7 +10889,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -9639,9 +10897,15 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": []
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -10131,7 +11395,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -10139,9 +11403,91 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": [
+      {
+       "id": "a2",
+       "label": "widgets#103",
+       "kind": "Blocked",
+       "ask": "Decide how the v2 migration treats tenants with null cursors",
+       "full": true,
+       "opts": [],
+       "cta": "Reply with decision",
+       "reply": false,
+       "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+       "inspect": "Inspect"
+      },
+      {
+       "id": "a3",
+       "label": "atlas#9",
+       "kind": "Choice gate",
+       "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+       "full": true,
+       "opts": [
+        {
+         "text": "streets",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "satellite",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a4",
+       "label": "ledger#40",
+       "kind": "Merge gate",
+       "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+       "full": true,
+       "opts": [
+        {
+         "text": "merge",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "hold",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a5",
+       "label": "ledger#45",
+       "kind": "Launch offer",
+       "ask": "Launch ledger#45 next? (priority: high)",
+       "full": true,
+       "opts": [
+        {
+         "text": "launch",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "skip",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      }
+     ]
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -10629,7 +11975,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -10637,9 +11983,91 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": [
+      {
+       "id": "a2",
+       "label": "widgets#103",
+       "kind": "Blocked",
+       "ask": "Decide how the v2 migration treats tenants with null cursors",
+       "full": true,
+       "opts": [],
+       "cta": "Reply with decision",
+       "reply": false,
+       "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+       "inspect": "Inspect"
+      },
+      {
+       "id": "a3",
+       "label": "atlas#9",
+       "kind": "Choice gate",
+       "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+       "full": true,
+       "opts": [
+        {
+         "text": "streets",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "satellite",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a4",
+       "label": "ledger#40",
+       "kind": "Merge gate",
+       "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+       "full": true,
+       "opts": [
+        {
+         "text": "merge",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "hold",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a5",
+       "label": "ledger#45",
+       "kind": "Launch offer",
+       "ask": "Launch ledger#45 next? (priority: high)",
+       "full": true,
+       "opts": [
+        {
+         "text": "launch",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "skip",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      }
+     ]
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -11115,7 +12543,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -11123,9 +12551,91 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": [
+      {
+       "id": "a2",
+       "label": "widgets#103",
+       "kind": "Blocked",
+       "ask": "Decide how the v2 migration treats tenants with null cursors",
+       "full": true,
+       "opts": [],
+       "cta": "Reply with decision",
+       "reply": false,
+       "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+       "inspect": "Inspect"
+      },
+      {
+       "id": "a3",
+       "label": "atlas#9",
+       "kind": "Choice gate",
+       "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+       "full": true,
+       "opts": [
+        {
+         "text": "streets",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "satellite",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a4",
+       "label": "ledger#40",
+       "kind": "Merge gate",
+       "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+       "full": true,
+       "opts": [
+        {
+         "text": "merge",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "hold",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a5",
+       "label": "ledger#45",
+       "kind": "Launch offer",
+       "ask": "Launch ledger#45 next? (priority: high)",
+       "full": true,
+       "opts": [
+        {
+         "text": "launch",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "skip",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      }
+     ]
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -11593,7 +13103,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -11601,9 +13111,91 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": [
+      {
+       "id": "a2",
+       "label": "widgets#103",
+       "kind": "Blocked",
+       "ask": "Decide how the v2 migration treats tenants with null cursors",
+       "full": true,
+       "opts": [],
+       "cta": "Reply with decision",
+       "reply": false,
+       "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+       "inspect": "Inspect"
+      },
+      {
+       "id": "a3",
+       "label": "atlas#9",
+       "kind": "Choice gate",
+       "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+       "full": true,
+       "opts": [
+        {
+         "text": "streets",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "satellite",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a4",
+       "label": "ledger#40",
+       "kind": "Merge gate",
+       "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+       "full": true,
+       "opts": [
+        {
+         "text": "merge",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "hold",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a5",
+       "label": "ledger#45",
+       "kind": "Launch offer",
+       "ask": "Launch ledger#45 next? (priority: high)",
+       "full": true,
+       "opts": [
+        {
+         "text": "launch",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "skip",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      }
+     ]
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -12091,7 +13683,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -12099,9 +13691,91 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": [
+      {
+       "id": "a2",
+       "label": "widgets#103",
+       "kind": "Blocked",
+       "ask": "Decide how the v2 migration treats tenants with null cursors",
+       "full": true,
+       "opts": [],
+       "cta": "Reply with decision",
+       "reply": false,
+       "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+       "inspect": "Inspect"
+      },
+      {
+       "id": "a3",
+       "label": "atlas#9",
+       "kind": "Choice gate",
+       "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+       "full": true,
+       "opts": [
+        {
+         "text": "streets",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "satellite",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a4",
+       "label": "ledger#40",
+       "kind": "Merge gate",
+       "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+       "full": true,
+       "opts": [
+        {
+         "text": "merge",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "hold",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a5",
+       "label": "ledger#45",
+       "kind": "Launch offer",
+       "ask": "Launch ledger#45 next? (priority: high)",
+       "full": true,
+       "opts": [
+        {
+         "text": "launch",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "skip",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      }
+     ]
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -12112,6 +13786,16 @@
    "jump": {
     "focusedCard": true,
     "key": "a2"
+   },
+   "inspect": {
+    "open": true,
+    "title": "Migrate sync state to the v2 schema",
+    "label": true,
+    "view": "dispatch",
+    "back": {
+     "open": false,
+     "focus": "bnbtn"
+    }
    },
    "mergedOpen": {
     "viewport": [
@@ -12598,7 +14282,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -12606,9 +14290,91 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": [
+      {
+       "id": "a2",
+       "label": "widgets#103",
+       "kind": "Blocked",
+       "ask": "Decide how the v2 migration treats tenants with null cursors",
+       "full": true,
+       "opts": [],
+       "cta": "Reply with decision",
+       "reply": false,
+       "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+       "inspect": "Inspect"
+      },
+      {
+       "id": "a3",
+       "label": "atlas#9",
+       "kind": "Choice gate",
+       "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+       "full": true,
+       "opts": [
+        {
+         "text": "streets",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "satellite",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a4",
+       "label": "ledger#40",
+       "kind": "Merge gate",
+       "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+       "full": true,
+       "opts": [
+        {
+         "text": "merge",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "hold",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a5",
+       "label": "ledger#45",
+       "kind": "Launch offer",
+       "ask": "Launch ledger#45 next? (priority: high)",
+       "full": true,
+       "opts": [
+        {
+         "text": "launch",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "skip",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      }
+     ]
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -12993,7 +14759,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -13001,9 +14767,91 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": [
+      {
+       "id": "a2",
+       "label": "widgets#103",
+       "kind": "Blocked",
+       "ask": "Decide how the v2 migration treats tenants with null cursors",
+       "full": true,
+       "opts": [],
+       "cta": "Reply with decision",
+       "reply": false,
+       "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+       "inspect": "Inspect"
+      },
+      {
+       "id": "a3",
+       "label": "atlas#9",
+       "kind": "Choice gate",
+       "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+       "full": true,
+       "opts": [
+        {
+         "text": "streets",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "satellite",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a4",
+       "label": "ledger#40",
+       "kind": "Merge gate",
+       "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+       "full": true,
+       "opts": [
+        {
+         "text": "merge",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "hold",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a5",
+       "label": "ledger#45",
+       "kind": "Launch offer",
+       "ask": "Launch ledger#45 next? (priority: high)",
+       "full": true,
+       "opts": [
+        {
+         "text": "launch",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "skip",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      }
+     ]
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -13498,7 +15346,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -13506,9 +15354,91 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": [
+      {
+       "id": "a2",
+       "label": "widgets#103",
+       "kind": "Blocked",
+       "ask": "Decide how the v2 migration treats tenants with null cursors",
+       "full": true,
+       "opts": [],
+       "cta": "Reply with decision",
+       "reply": false,
+       "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+       "inspect": "Inspect"
+      },
+      {
+       "id": "a3",
+       "label": "atlas#9",
+       "kind": "Choice gate",
+       "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+       "full": true,
+       "opts": [
+        {
+         "text": "streets",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "satellite",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a4",
+       "label": "ledger#40",
+       "kind": "Merge gate",
+       "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+       "full": true,
+       "opts": [
+        {
+         "text": "merge",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "hold",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a5",
+       "label": "ledger#45",
+       "kind": "Launch offer",
+       "ask": "Launch ledger#45 next? (priority: high)",
+       "full": true,
+       "opts": [
+        {
+         "text": "launch",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "skip",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      }
+     ]
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -13996,7 +15926,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -14004,9 +15934,91 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": [
+      {
+       "id": "a2",
+       "label": "widgets#103",
+       "kind": "Blocked",
+       "ask": "Decide how the v2 migration treats tenants with null cursors",
+       "full": true,
+       "opts": [],
+       "cta": "Reply with decision",
+       "reply": false,
+       "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) \u00b7 6 total (adds widgets#108 via #105)",
+       "inspect": "Inspect"
+      },
+      {
+       "id": "a3",
+       "label": "atlas#9",
+       "kind": "Choice gate",
+       "ask": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+       "full": true,
+       "opts": [
+        {
+         "text": "streets",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "satellite",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a4",
+       "label": "ledger#40",
+       "kind": "Merge gate",
+       "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+       "full": true,
+       "opts": [
+        {
+         "text": "merge",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "hold",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      },
+      {
+       "id": "a5",
+       "label": "ledger#45",
+       "kind": "Launch offer",
+       "ask": "Launch ledger#45 next? (priority: high)",
+       "full": true,
+       "opts": [
+        {
+         "text": "launch",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        },
+        {
+         "text": "skip",
+         "look": "rgb(9, 105, 218)|rgb(9, 105, 218)|rgb(255, 255, 255)|600|28"
+        }
+       ],
+       "cta": null,
+       "reply": false,
+       "bn": null,
+       "inspect": null
+      }
+     ]
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -14568,7 +16580,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -14576,9 +16588,15 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": []
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -15148,7 +17166,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -15156,9 +17174,15 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": []
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -15715,7 +17739,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -15723,9 +17747,15 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": []
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -16287,7 +18317,7 @@
      ],
      [
       "atlas#9",
-      null
+      "Choice gate"
      ],
      [
       "ledger#40",
@@ -16295,9 +18325,15 @@
      ],
      [
       "ledger#45",
-      null
+      "Launch offer"
      ]
     ],
+    "needs": {
+     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "teleShown": true,
+     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
+     "cards": []
+    },
     "n1": {
      "gradients": 0,
      "shadows": 0
@@ -16377,60 +18413,61 @@
      "tix": true,
      "prs": true
     },
-    "tixTop": 850,
-    "prsTop": 1966,
+    "tixTop": 845,
+    "prsTop": 1961,
     "cards": [
      {
       "id": "a2",
+      "full": true,
       "top": 283,
-      "bottom": 419,
+      "bottom": 482,
       "left": 12,
       "right": 378,
-      "height": 136
+      "height": 199
      },
      {
       "id": "a3",
-      "top": 429,
-      "bottom": 563,
+      "full": true,
+      "top": 490,
+      "bottom": 604,
       "left": 12,
       "right": 378,
-      "height": 134
+      "height": 114
      },
      {
       "id": "a4",
-      "top": 573,
-      "bottom": 709,
+      "full": true,
+      "top": 612,
+      "bottom": 726,
       "left": 12,
       "right": 378,
-      "height": 136
+      "height": 114
      },
      {
       "id": "a5",
-      "top": 719,
-      "bottom": 834,
+      "full": true,
+      "top": 734,
+      "bottom": 829,
       "left": 12,
       "right": 378,
-      "height": 115
+      "height": 95
      }
     ],
     "cardButtons": [
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32
+     30,
+     30,
+     30,
+     30,
+     30,
+     30,
+     30,
+     30,
+     30,
+     30,
+     30,
+     30,
+     30,
+     30
     ],
     "tixRows": [
      {
@@ -16867,60 +18904,61 @@
      "tix": true,
      "prs": true
     },
-    "tixTop": 850,
-    "prsTop": 1966,
+    "tixTop": 845,
+    "prsTop": 1961,
     "cards": [
      {
       "id": "a2",
+      "full": true,
       "top": 283,
-      "bottom": 419,
+      "bottom": 482,
       "left": 12,
       "right": 378,
-      "height": 136
+      "height": 199
      },
      {
       "id": "a3",
-      "top": 429,
-      "bottom": 563,
+      "full": true,
+      "top": 490,
+      "bottom": 604,
       "left": 12,
       "right": 378,
-      "height": 134
+      "height": 114
      },
      {
       "id": "a4",
-      "top": 573,
-      "bottom": 709,
+      "full": true,
+      "top": 612,
+      "bottom": 726,
       "left": 12,
       "right": 378,
-      "height": 136
+      "height": 114
      },
      {
       "id": "a5",
-      "top": 719,
-      "bottom": 834,
+      "full": true,
+      "top": 734,
+      "bottom": 829,
       "left": 12,
       "right": 378,
-      "height": 115
+      "height": 95
      }
     ],
     "cardButtons": [
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32
+     30,
+     30,
+     30,
+     30,
+     30,
+     30,
+     30,
+     30,
+     30,
+     30,
+     30,
+     30,
+     30,
+     30
     ],
     "tixRows": [
      {
@@ -17101,60 +19139,61 @@
      "tix": true,
      "prs": true
     },
-    "tixTop": 796,
-    "prsTop": 2046,
+    "tixTop": 811,
+    "prsTop": 2061,
     "cards": [
      {
       "id": "a2",
+      "full": true,
       "top": 203,
-      "bottom": 345,
+      "bottom": 412,
       "left": 12,
       "right": 378,
-      "height": 142
+      "height": 209
      },
      {
       "id": "a3",
-      "top": 355,
-      "bottom": 493,
+      "full": true,
+      "top": 420,
+      "bottom": 544,
       "left": 12,
       "right": 378,
-      "height": 138
+      "height": 124
      },
      {
       "id": "a4",
-      "top": 503,
-      "bottom": 645,
+      "full": true,
+      "top": 552,
+      "bottom": 676,
       "left": 12,
       "right": 378,
-      "height": 142
+      "height": 124
      },
      {
       "id": "a5",
-      "top": 655,
-      "bottom": 774,
+      "full": true,
+      "top": 684,
+      "bottom": 789,
       "left": 12,
       "right": 378,
-      "height": 119
+      "height": 105
      }
     ],
     "cardButtons": [
      32,
+     30,
+     30,
      32,
      32,
+     30,
+     30,
      32,
      32,
+     30,
+     30,
      32,
      32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32
+     30
     ],
     "tixRows": [
      {
@@ -17591,60 +19630,61 @@
      "tix": true,
      "prs": true
     },
-    "tixTop": 796,
-    "prsTop": 2046,
+    "tixTop": 811,
+    "prsTop": 2061,
     "cards": [
      {
       "id": "a2",
+      "full": true,
       "top": 203,
-      "bottom": 345,
+      "bottom": 412,
       "left": 12,
       "right": 378,
-      "height": 142
+      "height": 209
      },
      {
       "id": "a3",
-      "top": 355,
-      "bottom": 493,
+      "full": true,
+      "top": 420,
+      "bottom": 544,
       "left": 12,
       "right": 378,
-      "height": 138
+      "height": 124
      },
      {
       "id": "a4",
-      "top": 503,
-      "bottom": 645,
+      "full": true,
+      "top": 552,
+      "bottom": 676,
       "left": 12,
       "right": 378,
-      "height": 142
+      "height": 124
      },
      {
       "id": "a5",
-      "top": 655,
-      "bottom": 774,
+      "full": true,
+      "top": 684,
+      "bottom": 789,
       "left": 12,
       "right": 378,
-      "height": 119
+      "height": 105
      }
     ],
     "cardButtons": [
      32,
+     30,
+     30,
      32,
      32,
+     30,
+     30,
      32,
      32,
+     30,
+     30,
      32,
      32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32,
-     32
+     30
     ],
     "tixRows": [
      {
@@ -18108,7 +20148,7 @@
     "reduce": "0s"
    },
    "glyphs": {
-    "marks": 17,
+    "marks": 19,
     "bare": []
    },
    "landmarks": {
@@ -18503,7 +20543,7 @@
     "reduce": "0s"
    },
    "glyphs": {
-    "marks": 11,
+    "marks": 13,
     "bare": []
    },
    "landmarks": {

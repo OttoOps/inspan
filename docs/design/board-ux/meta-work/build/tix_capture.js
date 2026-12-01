@@ -26,6 +26,17 @@ async (page) => {
       return r.width > 0 && r.height > 0;
     };
     const txt = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+    const fullyInView = (el) => {
+      if (!shown(el)) return false;
+      const r = el.getBoundingClientRect();
+      let top = 0, bottom = vh, left = 0, right = vw;
+      for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+        const cs = getComputedStyle(a), c = a.getBoundingClientRect();
+        if (cs.overflowY !== "visible") { top = Math.max(top, c.top); bottom = Math.min(bottom, c.bottom); }
+        if (cs.overflowX !== "visible") { left = Math.max(left, c.left); right = Math.min(right, c.right); }
+      }
+      return r.top >= top - 1 && r.bottom <= bottom + 1 && r.left >= left - 1 && r.right <= right + 1;
+    };
     const parseRgb = (s) => {
       const m = s.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
       return m ? [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]] : null;
@@ -108,6 +119,24 @@ async (page) => {
       })),
       contrast: shown(document.getElementById("p-new")) ? contrastIn(document.getElementById("p-new")) : null,
     };
+    const part = (el, name) => el.querySelector('[data-part="' + name + '"]');
+    const needs = {
+      tele: txt(document.getElementById("t-slots-n")),
+      teleShown: shown(document.getElementById("t-slots")),
+      wait: shown(document.getElementById("t-wait")) ? txt(document.getElementById("t-wait")) : null,
+      cards: [...document.querySelectorAll("#cards .card")].filter(shown).map((c) => ({
+        id: c.dataset.id, label: txt(part(c, "id")), kind: shown(part(c, "kw")) ? txt(part(c, "kw")) : null, ask: txt(part(c, "ask")),
+        full: fullyInView(c),
+        opts: [...c.querySelectorAll('[data-part="opts"] .btn')].filter(shown).map((b) => {
+          const cs = getComputedStyle(b);
+          return { text: txt(b), look: [cs.backgroundColor, cs.borderColor, cs.color, cs.fontWeight, Math.round(b.getBoundingClientRect().height)].join("|") };
+        }),
+        cta: shown(part(c, "cta")) ? txt(part(c, "cta")) : null,
+        reply: shown(part(c, "replybtn")),
+        bn: shown(part(c, "bn")) ? txt(part(c, "bntext")) : null,
+        inspect: shown(part(c, "bnbtn")) ? txt(part(c, "bnbtn")) : null,
+      })),
+    };
     const cardWords = [...document.querySelectorAll("#cards .card")].map((c) => [txt(c.querySelector('[data-part="id"]')), (() => {
       const k = c.querySelector('[data-part="kw"]');
       return k && !k.hidden ? txt(k) : null;
@@ -151,7 +180,7 @@ async (page) => {
       nestedUnderSub: !!nested && nested.previousElementSibling && nested.previousElementSibling.classList.contains("tsub"),
       contrastTix: shown(document.getElementById("p-tix")) ? contrastIn(document.getElementById("p-tix")) : null,
       contrastPage: contrastIn(document.body),
-      prs, newIssues, cardWords, n1: slop(),
+      prs, newIssues, cardWords, needs, n1: slop(),
       contextBars: [...document.querySelectorAll(".fbar")].filter(shown).length,
       slotCounters: [...document.querySelectorAll("#t-slots")].filter(shown).length,
     };
@@ -190,6 +219,17 @@ async (page) => {
     };
     const txt = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
     const box = (el) => { const r = el.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), height: Math.round(r.height) }; };
+    const fullyInView = (el) => {
+      if (!shown(el)) return false;
+      const r = el.getBoundingClientRect();
+      let top = 0, bottom = vh, left = 0, right = vw;
+      for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+        const cs = getComputedStyle(a), c = a.getBoundingClientRect();
+        if (cs.overflowY !== "visible") { top = Math.max(top, c.top); bottom = Math.min(bottom, c.bottom); }
+        if (cs.overflowX !== "visible") { left = Math.max(left, c.left); right = Math.min(right, c.right); }
+      }
+      return r.top >= top - 1 && r.bottom <= bottom + 1 && r.left >= left - 1 && r.right <= right + 1;
+    };
     const bar = document.getElementById("phone-bar");
     const main = document.getElementById("main");
     const stacked = (row, first, second, age) => {
@@ -222,7 +262,7 @@ async (page) => {
       panes: { dec: shown(document.getElementById("p-dec")), tix: shown(document.getElementById("p-tix")), prs: shown(document.getElementById("p-prs")) },
       tixTop: Math.round(document.getElementById("p-tix").getBoundingClientRect().top),
       prsTop: Math.round(document.getElementById("p-prs").getBoundingClientRect().top),
-      cards: [...document.querySelectorAll("#cards .card")].filter(shown).map((c) => ({ id: c.dataset.id, ...box(c) })),
+      cards: [...document.querySelectorAll("#cards .card")].filter(shown).map((c) => ({ id: c.dataset.id, full: fullyInView(c), ...box(c) })),
       cardButtons: [...document.querySelectorAll("#cards .card .act .btn")].filter(shown).map((b) => Math.round(b.getBoundingClientRect().height)),
       tixRows, prRows,
       phTix: ph("p-tix", "#tix-by"), phPrs: ph("p-prs", "#pr-filter"),
@@ -367,6 +407,17 @@ async (page) => {
       const a = document.activeElement;
       return { focusedCard: !!(a && a.closest && a.closest("#cards")), key: a && a.closest && a.closest("#cards [data-key]") ? a.closest("#cards [data-key]").dataset.key : null };
     });
+    await open({ layout, theme: "light", w: 1440, h: 900 });
+    await click('#cards [data-part="bnbtn"]');
+    steps.inspect = await page.evaluate(() => ({
+      open: document.getElementById("drawer").classList.contains("open"),
+      title: document.querySelector('#drawer [data-part="title"]') ? document.querySelector('#drawer [data-part="title"]').textContent.replace(/\s+/g, " ").trim() : null,
+      label: document.getElementById("drawer").textContent.includes("widgets#103"),
+      view: document.getElementById("app").dataset.view,
+    }));
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(150);
+    steps.inspect.back = await page.evaluate(() => ({ open: document.getElementById("drawer").classList.contains("open"), focus: document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.part || null : null }));
     await open({ layout, theme: "light", w: 1440, h: 900 });
     await click("#merged-hd");
     steps.mergedOpen = await measure();
