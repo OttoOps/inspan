@@ -14377,6 +14377,17 @@ const reopened = {{ body: !el("init-body").hidden, text: el("init-fold").textCon
 emitState({{ ...full, flow: true, cards: [blocker, gate, {{ ...blocker, id: "b2", ticket: "t-acme/l#51", label: "l#51" }}] }});
 await settle();
 const swapped = table().body.find((r) => r[0].startsWith("Billing"))[1];
+const offer = {{ ...gate, id: "f1", kind: "flow", ticket: null, label: "l#45", flow: {{ repo: "acme/l", number: 45, label: "l#45", title: "Rounding" }} }};
+view = flowView({{ initiatives, syncedAt: ago(1), stale: false, graph: {{ nodes: [...graph, node("acme/l#45", {{ initiativeId: "ad_hoc" }})], edges: [], warnings: [] }} }});
+await loadFlow();
+emitState({{ ...full, flow: true, cards: [blocker, gate, offer] }});
+await settle();
+const offered = table().foot[0];
+emitState({{ ...full, flow: true, tree: [...tree, T("beta/w#42", {{ issue: "beta/w#42", lastProgressAt: ago(1) }})], openTickets: 8 }});
+await settle();
+const clashed = [table().body[0][3], table().foot[0][3]];
+view = flowView({{ initiatives, syncedAt: ago(1), stale: false }});
+await loadFlow();
 emitState({{ ...full, flow: true }});
 failing = true;
 await loadFlow();
@@ -14390,7 +14401,7 @@ view = flowView({{ initiatives, syncedAt: ago(18), stale: true }});
 await loadFlow();
 await settle();
 const stale = pane();
-return {{ live, folded, reopened, swapped, failed, recovered, stale }};
+return {{ live, folded, reopened, swapped, offered, clashed, failed, recovered, stale }};
 }}"##
         ),
     );
@@ -14402,6 +14413,7 @@ return {{ live, folded, reopened, swapped, failed, recovered, stale }};
                 "Sync engine v2run-1 · epic w#100",
                 "Blocked on you",
                 "2/6 done · 1 running · 1 blocked · 2 waiting",
+                "w#100 #101 #103",
                 "3 (2+w)",
                 "w#103 holds 2/3 (incl. l#58)"
             ],
@@ -14409,17 +14421,43 @@ return {{ live, folded, reopened, swapped, failed, recovered, stale }};
                 "Offline modeepic g#20 · no run",
                 "Stalled 6h",
                 "0/4 done · 1 idle · 1 paused · 2 waiting",
+                "g#21 #22",
                 "2",
                 "Silent 6h (g#21/#22) · no card"
             ],
-            ["Billingrun-2 · lane Billing", "Advancing", "1/3 done · 1 running · 1 waiting", "1", "l#58 held by w#103"],
+            [
+                "Billingrun-2 · lane Billing",
+                "Advancing",
+                "1/3 done · 1 running · 1 waiting",
+                "l#51",
+                "1",
+                "l#58 held by w#103"
+            ],
         ]),
-        "{r}"
+        "each row names its open tickets: {r}"
     );
     assert_eq!(live["foot"][0][0], "Standalonenon-initiative · 1 ticket", "{r}");
     assert_eq!(live["foot"][0][1], "Needs you", "{r}");
     assert_eq!(live["foot"][0][2], "1 open · 1 needs you", "{r}");
-    assert_eq!(live["foot"][0][4], "acme/x#9 merge gate", "{r}");
+    assert_eq!(live["foot"][0][3], "x#9", "{r}");
+    assert_eq!(live["foot"][0][5], "acme/x#9 merge gate", "{r}");
+    assert_eq!(
+        r["offered"],
+        json!([
+            "Standalonenon-initiative · 1 ticket",
+            "Needs you",
+            "1 open · 1 needs you",
+            "x#9",
+            "1",
+            "acme/x#9 merge gate"
+        ]),
+        "a launch offer stays out of the group's open tickets, count and wording: {r}"
+    );
+    assert_eq!(
+        r["clashed"],
+        json!(["acme/w#100 #101 #103", "x#9 beta/w#42"]),
+        "a repo name two owners share keeps its owner in the Open tickets column: {r}"
+    );
     assert_eq!(
         live["bar"], "Slots 7/8 (1 free): Sync engine v2 3, Offline mode 2, Billing 1, Standalone 1",
         "the slot bar accounts for every used slot, and an initiative with no open ticket stays off the table: {r}"
@@ -14470,21 +14508,23 @@ return {{ older, off, tracked, empty }};
 }}"##
         ),
     );
-    let pick =
-        |p: &Value| -> Vec<Value> { p["body"].as_array().unwrap().iter().map(|r| json!([r[1], r[2], r[3]])).collect() };
+    let pick = |p: &Value| -> Vec<Value> {
+        p["body"].as_array().unwrap().iter().map(|r| json!([r[1], r[2], r[3], r[4]])).collect()
+    };
     assert_eq!(
         pick(&r["older"]),
         vec![
-            json!(["Blocked on you", "2 open · 1 running · 1 blocked", "3 (2+w)"]),
-            json!(["Stalled 6h", "2 open · 1 idle · 1 paused", "2"]),
+            json!(["Blocked on you", "2 open · 1 running · 1 blocked", "w#100 #101 #103", "3 (2+w)"]),
+            json!(["Stalled 6h", "2 open · 1 idle · 1 paused", "g#21 #22", "2"]),
         ],
         "an older /api/flow without initiatives groups by parent epic and derives health: {r}"
     );
-    assert_eq!(r["older"]["body"][1][4], "Silent 6h (g#21/#22) · no card", "{r}");
-    assert_eq!(r["older"]["foot"][0][3], "2", "{r}");
+    assert_eq!(r["older"]["body"][1][5], "Silent 6h (g#21/#22) · no card", "{r}");
+    assert_eq!(r["older"]["foot"][0][3], "l#51 x#9", "{r}");
+    assert_eq!(r["older"]["foot"][0][4], "2", "{r}");
     assert_eq!(pick(&r["off"]), pick(&r["older"]), "flow off keeps the same live rollup: {r}");
     assert_eq!(
-        r["off"]["body"][0][4], "acme/w#103 blocked",
+        r["off"]["body"][0][5], "acme/w#103 blocked",
         "without the graph the blocker is named without a hold count: {r}"
     );
     assert_eq!(r["off"]["bar"], r["older"]["bar"], "{r}");
@@ -14492,8 +14532,8 @@ return {{ older, off, tracked, empty }};
     let tracked = &r["tracked"]["body"][0];
     assert!(tracked[0].as_str().unwrap().ends_with("Jira"), "a Jira initiative carries a scope tag: {r}");
     assert_eq!(
-        (&tracked[1], &tracked[2], &tracked[3]),
-        (&json!("Needs you"), &json!("2 open · 1 running · 1 needs you"), &json!("2")),
+        (&tracked[1], &tracked[2], &tracked[3], &tracked[4]),
+        (&json!("Needs you"), &json!("2 open · 1 running · 1 needs you"), &json!("PROJ-11 PROJ-12"), &json!("2")),
         "Jira tickets show live open-state counts without done/total: {r}"
     );
     assert_eq!(

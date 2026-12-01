@@ -730,15 +730,16 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 #init-fold { height: 24px; font-size: 12px; }
 #init-body[hidden] { display: none; }
 .itab { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; line-height: 16px; }
-.itab th { padding: 3px 10px; text-align: left; font-size: 11px; line-height: 15px; font-weight: 600; color: var(--fg-2); border-bottom: 1px solid var(--border); }
-.itab td { padding: 3px 10px; vertical-align: middle; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.itab th { padding: 3px 8px; text-align: left; font-size: 11px; line-height: 15px; font-weight: 600; color: var(--fg-2); border-bottom: 1px solid var(--border); }
+.itab td { padding: 3px 8px; vertical-align: middle; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .itab tbody tr:last-child td { border-bottom: 0; }
 .itab tfoot td { background: var(--surface-receded); border-top: 1px solid var(--border); border-bottom: 0; }
 .itab tfoot .iname { font-weight: 600; }
-.itab .c-health { width: 148px; }
-.itab .c-prog { width: 36%; }
-.itab .c-slots { width: 76px; }
-.itab .c-att { width: 26%; }
+.itab .c-health { width: 136px; }
+.itab .c-prog { width: 31.5%; }
+.itab .c-open { width: 13%; }
+.itab .c-slots { width: 62px; }
+.itab .c-att { width: 20.5%; }
 .idot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: 0; }
 .iname { font-weight: 700; color: var(--fg); }
 .imeta { margin-left: 6px; color: var(--fg-2); font-size: 11px; }
@@ -757,6 +758,9 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .islots b { font-weight: 600; }
 .islots .w { color: var(--fg-2); font-size: 11px; }
 .iatt { color: var(--fg-2); }
+.itab td:is(.iopen, .iatt) { white-space: normal; text-overflow: clip; }
+.iopen { font-family: var(--mono); font-size: 11px; line-height: 15px; color: var(--fg); }
+.ikey { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 .iatt.a-blk { color: var(--fail); font-weight: 600; }
 .iatt.a-stall { color: var(--pause); font-weight: 600; }
 .s-adv { color: var(--done); --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='4.2'/%3E%3C/svg%3E"); }
@@ -2313,7 +2317,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
       </div>
       <div class="body" id="init-body">
         <table class="itab" aria-labelledby="h-init">
-          <thead><tr><th class="c-name" scope="col">Initiative</th><th class="c-health" scope="col">Health</th><th class="c-prog" scope="col">Progress &amp; live state</th><th class="c-slots" scope="col">Slots</th><th class="c-att" scope="col">Attention</th><th class="c-go" scope="col"><span class="sr">Inspect</span></th></tr></thead>
+          <thead><tr><th class="c-name" scope="col">Initiative</th><th class="c-health" scope="col">Health</th><th class="c-prog" scope="col">Progress &amp; live state</th><th class="c-open" scope="col">Open tickets</th><th class="c-slots" scope="col">Slots</th><th class="c-att" scope="col">Attention</th><th class="c-go" scope="col"><span class="sr">Inspect</span></th></tr></thead>
           <tbody id="init-rows"></tbody>
           <tfoot id="init-foot"></tfoot>
         </table>
@@ -6220,8 +6224,6 @@ function initAttention(g, hl) {
     const c = r.cards[0];
     if (c) facts.push(r.t.label + " " + String(cardWord(c) || "card").toLowerCase());
   }
-  const offer = initOffer(g);
-  if (offer && !g.rows.some((r) => r.cards.includes(offer))) facts.push((offer.label || "issue") + " launch offer");
   if (hl.state === "stalled") {
     const quiet = g.rows.filter((r) => r.st === "idle" || r.st === "pause").map((r) => r.t.issue || r.t.label);
     facts.push("Silent " + minsText(hl.mins || 0) + (quiet.length ? " (" + joinRefs(quiet) + ")" : "") + " · no card");
@@ -6241,6 +6243,27 @@ function initAttention(g, hl) {
   return { text: [...new Set(facts)].slice(0, 2).join(" · "), tone };
 }
 
+function keyClash() {
+  const owners = new Map();
+  for (const t of state ? state.tree : []) {
+    const m = /^(.*)\/([^/\s]+)#\d+$/.exec(String(t.issue || ""));
+    if (!m || t.done) continue;
+    const k = m[2].toLowerCase();
+    if (!owners.has(k)) owners.set(k, new Set());
+    owners.get(k).add(m[1].toLowerCase());
+  }
+  return new Set([...owners].filter(([, o]) => o.size > 1).map(([k]) => k));
+}
+
+function initKeys(g) {
+  const at = (x) => { const m = /^(.*)#(\d+)$/.exec(x); return m ? [m[1].toLowerCase(), +m[2]] : [x.toLowerCase(), 0]; };
+  const refs = g.rows.map((r) => String(r.t.issue || r.t.label || "")).filter(Boolean)
+    .sort((a, b) => { const [ra, na] = at(a), [rb, nb] = at(b); return ra < rb ? -1 : ra > rb ? 1 : na - nb; });
+  const clash = keyClash();
+  const name = (x) => { const m = /([^/\s]+)#\d+$/.exec(x); return m && clash.has(m[1].toLowerCase()) ? x : shortRef(x); };
+  return refs.map((x, i) => { const t = i ? rootTail(refs[i - 1], x) : ""; return t.startsWith("#") ? t : name(x); });
+}
+
 function initRow(g, color) {
   const tag = initTracker(g);
   const hl = initHealth(g);
@@ -6252,7 +6275,7 @@ function initRow(g, color) {
   const name = g.kind === AD_HOC ? "Standalone" : g.name;
   const meta = g.kind === AD_HOC ? "non-initiative · " + g.rows.length + (g.rows.length === 1 ? " ticket" : " tickets") : g.sub;
   return { id: g.id, name, meta, tag, color, mk, word: word + (hl.state === "stalled" ? " " + minsText(hl.mins || 0) : ""),
-    pr, slots: g.rows.length, w, att, foot: g.kind === AD_HOC };
+    pr, keys: initKeys(g), slots: g.rows.length, w, att, foot: g.kind === AD_HOC };
 }
 
 function makeInitRow(x) {
@@ -6268,6 +6291,7 @@ function makeInitRow(x) {
       x.meta ? h("span", { class: "imeta" }, x.meta) : null, x.tag ? h("span", { class: "itag" }, x.tag) : null),
     h("td", {}, mark(x.mk, x.word)),
     h("td", { title: prog }, h("div", { class: "iprog" }, bar, h("span", { class: "itxt num" }, h("b", {}, x.pr.lead), x.pr.rest ? " · " + x.pr.rest : ""))),
+    h("td", { class: "iopen", title: x.keys.join(", ") || null }, x.keys.flatMap((k, i) => [i ? " " : null, h("span", { class: "ikey" }, k)])),
     h("td", { class: "islots num" }, h("b", {}, String(x.slots)), x.w ? [" ", h("span", { class: "w" }, "(" + (x.slots - x.w) + "+w)")] : null),
     h("td", { class: "iatt" + (x.att.tone ? " " + x.att.tone : ""), title: x.att.text || null }, x.att.text),
     h("td", { class: "igo" }, go));
