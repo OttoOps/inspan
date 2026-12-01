@@ -495,10 +495,10 @@ A save can end in these ways:
   the file. You can copy your edits from All keys (JSON) first. An editor that
   saves the file while t3cm writes it can still lose its change, as
   [How t3cm writes the file](config.md#how-t3cm-writes-the-file) explains.
-- A change to `maxConcurrentRuns`, `upstreams` or `board.remote` waits in the
-  saved file for a [restart](config.md#restart-only-keys). The dialog marks
-  those fields **Needs restart** and lists every key that still waits, earlier
-  changes included.
+- A change to `maxConcurrentRuns`, `upstreams`, `board.remote` or `harness`
+  waits in the saved file for a [restart](config.md#restart-only-keys). The
+  dialog marks the first three fields **Needs restart** and lists every key
+  that still waits, earlier changes included.
 
 In Pools, add a pool by name and then choose its driver, model and members.
 The lists hold what T3 offers now. **Type another value** takes one that is

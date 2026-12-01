@@ -120,12 +120,15 @@ at start.
 | `maxConcurrentRuns` | It sets the service's run slots and memory bound at start. |
 | `upstreams` | Every key under it, `allow` and `deny` included, belongs to connections and a catalog built at start. |
 | `board.remote` | It sets who can reach the board from another device. To revoke a login, change it and restart. |
+| `harness` | It picks the agent harness, which owns the connection the service opens at start. |
 
 Every other key takes effect on reload. The service keeps the starting value
-of these three until it restarts, and each reload names the ones whose saved
+of these four until it restarts, and each reload names the ones whose saved
 value differs from that.
 [ADR 0009](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0009-reload-config-in-place.md)
-records why.
+records why, and
+[ADR 0023](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0023-harness-interface.md)
+adds `harness`.
 
 ### How t3cm writes the file
 
@@ -727,6 +730,12 @@ is not tracked, and its ticket follows the repository's own documented steps.
 | `<host>` | | A hostname without scheme, port or path, matched ignoring case. |
 | `<host>.kind` | | `gitlab`, the only kind so far. |
 | `<host>.cli` | `glab` | The command the service runs as `<cli> api --hostname <host>`. Its sign-in for that host decides what the board can read. t3cm holds no GitLab token. |
+
+### Harness
+
+| Key | Default | Does |
+|---|---|---|
+| `harness` | `t3code` | The agent harness the service drives. `t3code`, T3 Code, is the only one so far, and t3cm rejects any other value. It needs a [restart](#restart-only-keys). The shown config leaves it out while it holds the default. |
 
 ### Updates
 
