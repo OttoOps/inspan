@@ -952,10 +952,6 @@ async fn config_validate(file: &Path, check: &CheckArgs) -> Result<()> {
     Ok(())
 }
 
-// The service cuts a long answer, so this asks only for the two provider keys the check reads.
-const MEMBER_CAPS_CODE: &str = "async () => ({ providers: (await t3.orchestrator_capabilities({})).providers\
-    .map(p => ({ providerInstanceId: p.providerInstanceId, driverKind: p.driverKind })) })";
-
 async fn check_pool_members(cfg: &Config, pools: &[&str], check: &CheckArgs) -> Result<()> {
     if pools.is_empty() {
         return Ok(());
@@ -963,12 +959,7 @@ async fn check_pool_members(cfg: &Config, pools: &[&str], check: &CheckArgs) -> 
     let caps = if check.no_t3 {
         Err("skipped with --no-t3".to_string())
     } else {
-        match tokio::time::timeout(
-            config_edit::MEMBER_CHECK_BUDGET,
-            exec_value(check.port.port, MEMBER_CAPS_CODE.into(), None),
-        )
-        .await
-        {
+        match tokio::time::timeout(config_edit::MEMBER_CHECK_BUDGET, service_caps(check.port.port)).await {
             Ok(Ok(caps)) if caps["providers"].is_array() => Ok(caps),
             Ok(Ok(_)) => Err("the service listed no providers".to_string()),
             Ok(Err(e)) => Err(format!("{e:#}")),
@@ -1088,6 +1079,26 @@ async fn exec_value(port: u16, code: String, thread: Option<&str>) -> Result<Val
         bail!("the service answered without a result: {text}");
     };
     Ok(result.clone())
+}
+
+async fn service_caps(port: u16) -> Result<Value> {
+    let r = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_millis(EXEC_BUDGET_MS))
+        .build()?
+        .get(format!("http://127.0.0.1:{port}/capabilities"))
+        .send()
+        .await
+        .with_context(|| not_serving(port))?;
+    let status = r.status();
+    let v: Value = r.json().await.with_context(|| format!("the service answered {status} without JSON"))?;
+    if !status.is_success() {
+        bail!(
+            "the service could not list capabilities ({status}): {}",
+            v["error"].as_str().unwrap_or("no reason given")
+        );
+    }
+    Ok(v)
 }
 
 async fn service_slots(port: u16, root: &Path, thread: Option<&str>) -> Result<Value> {
@@ -1217,7 +1228,7 @@ async fn run_doctor(a: DoctorArgs) -> Result<ExitCode> {
                     }
                     Err(e) => f.extend(doctor::service(None, Some(&format!("{e:#}")))),
                 }
-                caps = exec_value(a.port, "async () => t3.orchestrator_capabilities({})".into(), None).await.ok();
+                caps = service_caps(a.port).await.ok();
                 v
             }
             Err(e) => {
@@ -1280,7 +1291,7 @@ async fn run_setup(cmd: SetupCmd) -> Result<ExitCode> {
     let env = steps::Env::from_env()?;
     let bundle = skills::Bundle::embedded();
     match cmd {
-        SetupCmd::Detect { repo, skills, json: _, no_t3, port, state, thread } => {
+        SetupCmd::Detect { repo, skills, json: _, no_t3, port, state, thread: _ } => {
             let root = repo_root(repo.as_deref())?;
             let listed = setup::parse_listed(skills.as_deref());
             let probe = setup::probe_t3cm(&folders.home, port.as_deref()).await;
@@ -1288,8 +1299,7 @@ async fn run_setup(cmd: SetupCmd) -> Result<ExitCode> {
                 (Caps::Unchecked, json!({"error": "T3 unreachable (skipped with --no-t3)"}))
             } else {
                 let fetched = if let (Some(p), true) = (probe.port, probe.running) {
-                    match exec_value(p, "async () => t3.orchestrator_capabilities({})".into(), thread.as_deref()).await
-                    {
+                    match service_caps(p).await {
                         Ok(c) => Ok(c),
                         Err(_) => direct_caps(&state).await,
                     }
@@ -1319,7 +1329,7 @@ async fn run_setup(cmd: SetupCmd) -> Result<ExitCode> {
             })?;
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
-        SetupCmd::Write { repo, skills, unset, replace, asked, repo_config, no_t3, port, state, thread } => {
+        SetupCmd::Write { repo, skills, unset, replace, asked, repo_config, no_t3, port, state, thread: _ } => {
             let root = repo_root(repo.as_deref())?;
             let listed = setup::parse_listed(skills.as_deref());
             let mut stdin_buf = String::new();
@@ -1347,9 +1357,7 @@ async fn run_setup(cmd: SetupCmd) -> Result<ExitCode> {
                     .ok()
                     .flatten()
                     .unwrap_or(setup::DEFAULT_PORT);
-                match exec_value(port_num, "async () => t3.orchestrator_capabilities({})".into(), thread.as_deref())
-                    .await
-                {
+                match service_caps(port_num).await {
                     Ok(c) => Caps::Got(c),
                     Err(_) => match direct_caps(&state).await {
                         Ok(c) => Caps::Got(c),
