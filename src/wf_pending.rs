@@ -69,7 +69,11 @@ impl Wf {
         if let Some(thread) = p.thread.clone()
             && self.store.link_get(&thread)?.is_none_or(|l| l.closed)
         {
-            match self.seen_pending(&p, &thread).await {
+            let seen = self.seen_pending(&p, &thread).await;
+            if !self.store.pending_exists(&p.parent, &p.label)? {
+                return Ok(());
+            }
+            match seen {
                 Seen::Gone(why) => return self.drop_pending(&p, &thread, why, actions),
                 Seen::Failed(status, ended) if ended >= PENDING_GRACE_MINUTES => {
                     return self.fail_pending(&p, &thread, &status, ended, actions);
@@ -207,15 +211,14 @@ impl Wf {
         Ok(true)
     }
 
-    fn report_never_joined(&self, mut p: Pending, actions: &mut Vec<String>) -> Result<()> {
+    fn report_never_joined(&self, p: Pending, actions: &mut Vec<String>) -> Result<()> {
         if p.reported {
             return Ok(());
         }
         let age = self.mins(Some(&p.at)).unwrap_or(0.0);
-        if age < p.params.down as f64 {
+        if age < p.params.down as f64 || !self.store.pending_exists(&p.parent, &p.label)? {
             return Ok(());
         }
-        p.reported = true;
         if p.parent == BOARD {
             let next = match p.thread {
                 Some(_) => {
@@ -247,7 +250,7 @@ impl Wf {
             );
             self.report_up(&p, &body)?;
         }
-        self.store.pending_put(&p)?;
+        self.store.pending_mark_reported(&p.parent, &p.label)?;
         actions.push(format!("report never-joined {}", p.label));
         Ok(())
     }

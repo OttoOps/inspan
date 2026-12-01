@@ -789,7 +789,7 @@ fn a_join_from_another_handle_during_a_bind_survives() {
 }
 
 #[test]
-fn a_nudge_mark_never_recreates_a_launch_that_joined_meanwhile() {
+fn a_nudge_or_report_mark_never_recreates_a_launch_that_joined_meanwhile() {
     let dir = tempfile::tempdir().unwrap();
     let watcher = Store::open(dir.path()).unwrap();
     let joiner = Store::open(dir.path()).unwrap();
@@ -810,9 +810,13 @@ fn a_nudge_mark_never_recreates_a_launch_that_joined_meanwhile() {
     };
     watcher.pending_put(&row).unwrap();
     assert!(watcher.pending_mark_nudged(TICKET, "w1", T0).unwrap());
-    assert_eq!(joiner.pending_all().unwrap()[0].nudged.as_deref(), Some(T0));
+    assert!(watcher.pending_mark_reported(TICKET, "w1").unwrap());
+    let seen = &joiner.pending_all().unwrap()[0];
+    assert_eq!((seen.nudged.as_deref(), seen.reported), (Some(T0), true));
     joiner.pending_remove(TICKET, "w1").unwrap();
+    assert!(!watcher.pending_exists(TICKET, "w1").unwrap());
     assert!(!watcher.pending_mark_nudged(TICKET, "w1", T0).unwrap());
+    assert!(!watcher.pending_mark_reported(TICKET, "w1").unwrap());
     assert!(watcher.pending_all().unwrap().is_empty());
 }
 

@@ -1118,6 +1118,28 @@ impl Store {
         })? > 0)
     }
 
+    pub fn pending_mark_reported(&self, parent: &str, label: &str) -> Result<bool> {
+        Ok(self.with(|c| {
+            c.execute(
+                "UPDATE pending SET data = json_set(data, '$.reported', json('true')) WHERE parent = ?1 AND label = ?2",
+                params![parent, label],
+            )
+        })? > 0)
+    }
+
+    pub fn pending_exists(&self, parent: &str, label: &str) -> Result<bool> {
+        Ok(self
+            .with(|c| {
+                c.query_row(
+                    "SELECT 1 FROM pending WHERE parent = ?1 AND label = ?2",
+                    params![parent, label],
+                    |_| Ok(()),
+                )
+                .optional()
+            })?
+            .is_some())
+    }
+
     pub fn pending_remove(&self, parent: &str, label: &str) -> Result<bool> {
         Ok(self.with(|c| c.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label]))?
             > 0)
