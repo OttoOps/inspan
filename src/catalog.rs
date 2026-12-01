@@ -695,6 +695,25 @@ impl Catalog {
         Catalog { entries, t3_names, upstream_names, namespaces, json }
     }
 
+    pub fn with_notes(mut self, notes: &[(String, String)]) -> Catalog {
+        if notes.is_empty() {
+            return self;
+        }
+        for (ns, note) in notes {
+            let description = format!("{ns} needs a login: {note}");
+            self.entries.push(Entry {
+                name: ns.clone(),
+                kind: "status",
+                server: ns.clone(),
+                signature: format!("// {description}"),
+                description,
+                input_schema: json!({"type": "object"}),
+            });
+        }
+        self.json = serde_json::to_string(&self.entries).expect("catalog serializes");
+        self
+    }
+
     pub fn tools_of(&self, ns: &str) -> Vec<&str> {
         let prefix_len = ns.len() + 1;
         self.entries.iter().filter(|e| e.kind == "mcp" && e.server == ns).map(|e| &e.name[prefix_len..]).collect()
@@ -722,7 +741,7 @@ impl Catalog {
             s.push_str(&format!("  {CALL_SIGNATURE}\n}};\n"));
         }
         s.push_str(&format!("declare const tools: {{\n  {CALL_SIGNATURE}\n}};\n"));
-        for e in self.entries.iter().filter(|e| e.kind != "t3" && e.kind != "mcp") {
+        for e in self.entries.iter().filter(|e| !matches!(e.kind, "t3" | "mcp" | "status")) {
             s.push_str(&e.signature);
             s.push('\n');
         }

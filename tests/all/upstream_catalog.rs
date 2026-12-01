@@ -11,7 +11,7 @@ use t3_codemode::mcp;
 use t3_codemode::server;
 use t3_codemode::store::Store;
 use t3_codemode::upstream::fake::{FakeConnector, FakeUpstream, tool};
-use t3_codemode::upstream::{MAX_ABOUT_CHARS, ToolDef, UpstreamError, UpstreamManager};
+use t3_codemode::upstream::{BACKOFF_MAX, MAX_ABOUT_CHARS, ToolDef, UpstreamError, UpstreamManager};
 
 const SECRET: &str = "sk-live-7f3a9c2e51";
 const MULTI: &str = "line-one-secret\nline-two-secret";
@@ -720,4 +720,44 @@ async fn initialize_lists_enabled_upstreams_and_tools_carry_the_descriptions() {
         let d = t["description"].as_str().unwrap();
         assert!(d.ends_with("MCP server namespaces: cbm (Code graph search)."), "{d}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn search_shows_an_upstream_that_needs_a_login_before_it_ever_listed_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config::from_value(json!({"upstreams": [
+        {"name": "cbm", "transport": "stdio", "stdio": {"command": FAKE_BIN}}
+    ]}))
+    .unwrap();
+    let conn = FakeConnector::new();
+    conn.needs_login("cbm", Some("token expired. Run 'cbm auth'."));
+    let manager = Arc::new(UpstreamManager::with_connector(config.upstreams.clone(), conn.clone()));
+    let t3 = Arc::new(FakeT3::with_tools(fixture_tools()));
+    let store = Arc::new(Store::open(dir.path()).unwrap());
+    let app = App::with_upstreams(config, store, t3, Arc::new(FakeClock::at(T0)), manager);
+    app.refresh_catalog().await.unwrap();
+
+    let cbm = r#"async () => catalog.filter(t => t.server === "cbm").map(t => [t.kind, t.name, t.description])"#;
+    assert_eq!(
+        result(&app.search(cbm).await),
+        json!([["status", "cbm", "cbm needs a login: token expired. Run 'cbm auth'."]])
+    );
+    assert!(!app.catalog().declarations().contains("needs a login"));
+
+    conn.needs_login("cbm", None);
+    conn.add(FakeUpstream::new("cbm", cbm_tools()));
+    tokio::time::advance(BACKOFF_MAX).await;
+    let caller = |code: &str| ExecuteRequest {
+        code: code.into(),
+        session: None,
+        timeout_ms: None,
+        caller: None,
+        caller_from_arg: false,
+        reported: Default::default(),
+    };
+    result(&app.execute(caller("async () => cbm.call('search_graph', { query: 'x' })")).await);
+    let kinds = result(
+        &app.search(r#"async () => [...new Set(catalog.filter(t => t.server === "cbm").map(t => t.kind))]"#).await,
+    );
+    assert_eq!(kinds, json!(["mcp"]));
 }

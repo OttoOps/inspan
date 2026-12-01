@@ -618,6 +618,10 @@ impl UpstreamManager {
         self.inner.cached()
     }
 
+    pub fn login_notes(&self) -> Vec<(String, String)> {
+        self.inner.enabled().filter_map(|(_, s)| Some((s.name().to_string(), s.lock().login.clone()?))).collect()
+    }
+
     pub fn generation(&self) -> u64 {
         self.inner.generation.load(Ordering::SeqCst)
     }

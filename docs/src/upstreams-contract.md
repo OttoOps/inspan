@@ -330,7 +330,12 @@ Lifecycle per upstream (`UpstreamState`):
   `cached_tools()` keeps the last list, with `Needs a login: <message>`
   ahead of each tool's description, and `descriptions()` adds
   `needs a login: <message>` to the namespace's description. `generation()`
-  increases on entering and leaving `NeedsAuth`.
+  increases on entering and leaving `NeedsAuth`. `login_notes()` lists each
+  parked namespace and its message; `Catalog::with_notes` adds one entry per
+  note (`kind: "status"`, `name` and `server` the namespace, `description`
+  `ns needs a login: <message>`), so `search` reports it even when the
+  namespace never listed a tool. Status entries add nothing to the `execute`
+  declarations.
 - A failed call is never retried automatically (tools need not be
   idempotent). `Tool`, `Timeout`, `Denied` and `UnknownTool` do not touch
   the connection.
