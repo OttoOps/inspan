@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.0](https://github.com/OttoOps/t3-codemode/compare/v0.27.0...v0.28.0) - 2026-12-01
+
+### Added
+
+- *(board)* disclose requested changes in drawer
+- *(board)* retry and drop pending launches
+- *(pools)* avoid a driver and bench subagent limits
+- *(wf)* propagate workflow profiles through links
+
+### Fixed
+
+- *(board)* make initiative rollup counts truthful
+
+### Other
+
+- build with line-tables-only debug info
+- *(skills)* eval review args for both invokes
+- wire workflow profiles into role skills
+- *(board)* gate truthful rollups in M1
+- *(setup)* refuse probe on the reserved port
+- run sentinel_acceptance in its own job
+- install mold with setup-mold
+
 ## [0.27.0](https://github.com/OttoOps/t3-codemode/compare/v0.26.0...v0.27.0) - 2026-12-01
 
 ### Added
