@@ -355,7 +355,12 @@ Every judge scores:
 2. If **two or more judges** independently log the same anti-slop defect on a
    candidate, any new judged criterion (`C7`-`C9`, `M9`-`M11`, `Z6`) that the
    slop element affects is **capped at `3.00`** regardless of raw mean, and the
-   round fails until the defect is removed.
+   round fails until the defect is removed. `calibration/score_calibration.py`
+   counts two judges' flags as one defect when they share two terms after it
+   folds each element's synonyms (`strip` and `mini-bar` to `bar`, `chip` and
+   `badge` to `pill`, `icon` and `cross` to `glyph`) and drops issue keys and
+   still names. Two flags never pair when their locating phrases (`in the
+   Initiatives header`, `on the ticket row`) name different board surfaces.
 3. Candidates must also satisfy the existing `N3`, `N4`, `N5` non-regression
    guard (no drop greater than `0.50` below baseline).
 

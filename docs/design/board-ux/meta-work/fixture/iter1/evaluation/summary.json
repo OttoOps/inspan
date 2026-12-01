@@ -11740,7 +11740,7 @@
           "total_cm": 0
         }
       },
-      "condition3_pass": true,
+      "condition3_pass": false,
       "condition3": {
         "floors": {
           "C7": {
@@ -11793,8 +11793,46 @@
         "m_delta_ge_1_00": true,
         "z_delta_ge_0_75": true,
         "judges_logging_any_slop_flags": 2,
-        "shared_slop_defects_ge_2_judges": 0,
-        "shared_slop_defects": [],
+        "shared_slop_defects_ge_2_judges": 2,
+        "shared_slop_defects": [
+          {
+            "judges": [
+              "claude_opus",
+              "gpt_sol"
+            ],
+            "shared_tokens": [
+              "bar",
+              "unlabeled"
+            ],
+            "flags": {
+              "claude_opus": [
+                "Multicolor segmented strip beside the Initiatives 'Collapse' control has no labels"
+              ],
+              "gpt_sol": [
+                "T-1.png repeats the allocation visually in an unlabeled header mini-bar."
+              ]
+            }
+          },
+          {
+            "judges": [
+              "claude_opus",
+              "gpt_sol"
+            ],
+            "shared_tokens": [
+              "blocked",
+              "glyph",
+              "pill"
+            ],
+            "flags": {
+              "claude_opus": [
+                "Triple state marking on widgets#103 rows (X icon + BLOCKED chip + 'Blocked - a2')"
+              ],
+              "gpt_sol": [
+                "T-1.png gives blocked issue rows both a leading red cross and a red Blocked pill."
+              ]
+            }
+          }
+        ],
         "slop_flags_raw": {
           "claude_opus": [
             "Multicolor segmented strip beside the Initiatives 'Collapse' control has no labels",
@@ -11927,7 +11965,7 @@
           "total_cm": 0
         }
       },
-      "condition3_pass": true,
+      "condition3_pass": false,
       "condition3": {
         "floors": {
           "C7": {
@@ -11980,8 +12018,27 @@
         "m_delta_ge_1_00": true,
         "z_delta_ge_0_75": true,
         "judges_logging_any_slop_flags": 2,
-        "shared_slop_defects_ge_2_judges": 0,
-        "shared_slop_defects": [],
+        "shared_slop_defects_ge_2_judges": 1,
+        "shared_slop_defects": [
+          {
+            "judges": [
+              "claude_opus",
+              "gpt_sol"
+            ],
+            "shared_tokens": [
+              "bar",
+              "unlabeled"
+            ],
+            "flags": {
+              "claude_opus": [
+                "Multicolor segmented strip beside the Initiatives 'Collapse' control has no labels"
+              ],
+              "gpt_sol": [
+                "F-1.png shows an unlabeled allocation mini-bar above a Slots column that already provides the breakdown."
+              ]
+            }
+          }
+        ],
         "slop_flags_raw": {
           "claude_opus": [
             "Multicolor segmented strip beside the Initiatives 'Collapse' control has no labels",
