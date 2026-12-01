@@ -2,7 +2,7 @@ use crate::common::*;
 use serde_json::{Value, json};
 use t3_codemode::board::BOARD;
 use t3_codemode::config::Config;
-use t3_codemode::fake::{Failure, Rule, github_issue, project};
+use t3_codemode::fake::{Failure, Gate, Rule, github_issue, project};
 use t3_codemode::field;
 use t3_codemode::store::Pending;
 
@@ -8598,6 +8598,244 @@ async fn a_plain_issue_launches_with_the_plain_brief() {
     assert!(r.get("epicRun").is_none(), "{r}");
     assert!(run_cards(&h).is_empty());
     assert!(!h.fake.launched()[0]["message"].as_str().unwrap().contains("Epic runs"));
+}
+
+fn board_rows(h: &H) -> Vec<String> {
+    h.app.store.pending_all().unwrap().into_iter().filter(|p| p.parent == BOARD).map(|p| p.label).collect()
+}
+
+async fn within<T>(what: &str, f: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(20), f).await.unwrap_or_else(|_| panic!("{what} hung"))
+}
+
+#[tokio::test]
+async fn a_slow_epic_preview_reserves_nothing_and_holds_up_no_other_launch() {
+    let h = flowing(2);
+    epic(&h);
+    issue(&h, REPO, 13, &[], 4);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues.unlabelledOpen").call(1).gate(&gate));
+
+    let (out, ()) = within("the epic launch", async {
+        tokio::join!(h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })"), async {
+            gate.arrived().await;
+            assert!(board_rows(&h).is_empty(), "no pending row while the preview runs");
+            assert!(h.fake.launched().is_empty());
+            let twice = h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await;
+            assert!(err_text(&twice).contains("widgets#10 is launching now"), "{}", err_text(&twice));
+            let other = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#13' })").await);
+            assert_eq!(other["ok"], true, "{other}");
+            let picked = next(&h).await;
+            assert_eq!(picked["picked"], json!([]), "{picked}");
+            assert_eq!(titles(&h), ["widgets#13: https://github.com/acme/widgets/issues/13"]);
+            gate.release();
+        })
+    })
+    .await;
+
+    let r = result(&out);
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(entry_labels(&r["epicRun"]["preview"]["start"]), ["widgets#11"], "{r}");
+    assert!(h.fake.launched()[1]["message"].as_str().unwrap().contains("widgets#10 is an epic with open sub-issues"));
+    join_launched(&h, 10).await;
+    assert_eq!(run_cards(&h).len(), 1, "the joined epic still raises its run card");
+}
+
+#[tokio::test]
+async fn an_epic_preview_past_its_budget_launches_a_plain_ticket() {
+    let h = flowing(2);
+    epic(&h);
+    h.app.wf.set_epic_preview_budget(std::time::Duration::from_millis(50));
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues.unlabelledOpen").call(1).gate(&gate));
+
+    let r =
+        result(&within("the epic launch", h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })")).await);
+    gate.release();
+
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(r.get("epicRun").is_none(), "{r}");
+    assert!(!h.fake.launched()[0]["message"].as_str().unwrap().contains("Epic runs"));
+    join_launched(&h, 10).await;
+    assert!(run_cards(&h).is_empty());
+    assert!(board_rows(&h).is_empty(), "{:?}", board_rows(&h));
+}
+
+#[tokio::test]
+async fn a_failed_epic_preview_launches_a_plain_ticket() {
+    let h = flowing(2);
+    epic(&h);
+    h.github.fault(Rule::on("flowIssues.unlabelledOpen").fail(Failure::down("gh: timed out")));
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(r.get("epicRun").is_none(), "{r}");
+    assert_eq!(titles(&h), ["widgets#10: https://github.com/acme/widgets/issues/10"]);
+}
+
+#[tokio::test]
+async fn an_epic_launch_whose_caller_leaves_mid_preview_launches_once_with_its_run() {
+    let h = flowing(2);
+    epic(&h);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues.unlabelledOpen").call(1).gate(&gate));
+
+    tokio::select! {
+        _ = h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })") => panic!("the preview should hold"),
+        () = gate.arrived() => {}
+    }
+    assert!(board_rows(&h).is_empty(), "{:?}", board_rows(&h));
+    let twice = h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await;
+    assert!(err_text(&twice).contains("widgets#10 is launching now"), "{}", err_text(&twice));
+    gate.release();
+
+    within("the left launch", async {
+        while h.fake.launched().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+    })
+    .await;
+    assert_eq!(h.fake.launched().len(), 1, "the epic launched once");
+    assert!(h.fake.launched()[0]["message"].as_str().unwrap().contains("widgets#10 is an epic with open sub-issues"));
+    join_launched(&h, 10).await;
+    assert_eq!(run_cards(&h).len(), 1, "the joined epic still raises its run card");
+}
+
+#[tokio::test]
+async fn a_flow_launch_previews_its_epic_without_holding_the_flow() {
+    let h = flowing_with(2, "auto");
+    epic(&h);
+    issue(&h, REPO, 13, &[], 4);
+    h.github.set_issue(REPO, github_issue(10, "Issue 10", &[FLOW], "2026-10-01T09:00:00Z"));
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues.unlabelledOpen").call(1).gate(&gate));
+
+    let (picked, ()) = within("the flow pick", async {
+        tokio::join!(next(&h), async {
+            gate.arrived().await;
+            assert!(board_rows(&h).is_empty(), "no pending row while the preview runs");
+            let again = next(&h).await;
+            assert_eq!(again["picked"], json!([]), "the epic is claimed, so a second pick leaves it: {again}");
+            let other = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#13' })").await);
+            assert_eq!(other["ok"], true, "{other}");
+            gate.release();
+        })
+    })
+    .await;
+
+    assert_eq!(picked["picked"][0]["launched"]["ok"], true, "{picked}");
+    assert!(picked["picked"][0]["launched"]["epicRun"]["preview"]["start"].is_array(), "{picked}");
+    assert_eq!(
+        titles(&h),
+        ["widgets#13: https://github.com/acme/widgets/issues/13", "widgets#10: Issue 10"],
+        "the epic launched once"
+    );
+}
+
+#[tokio::test]
+async fn an_epic_picked_with_its_only_child_still_offers_the_run() {
+    let h = flowing_with(2, "auto");
+    h.github.set_issue(REPO, github_issue(10, "Issue 10", &[FLOW], "2026-10-01T09:00:00Z"));
+    h.github.set_issue(REPO, github_issue(11, "Issue 11", &[FLOW], "2026-10-02T09:00:00Z"));
+    h.github.set_parent(REPO, 11, (REPO, 10));
+
+    h.app.wf.reconcile().await.unwrap();
+
+    assert_eq!(titles(&h), ["widgets#10: Issue 10"], "the child waits for its parent's ticket");
+    let brief = h.fake.launched()[0]["message"].as_str().unwrap().to_string();
+    assert!(brief.contains("widgets#10 is an epic with open sub-issues"), "{brief}");
+    join_launched(&h, 10).await;
+    assert_eq!(run_cards(&h).len(), 1);
+}
+
+#[tokio::test]
+async fn a_pick_during_a_launch_cards_preview_leaves_the_answer_standing() {
+    let h = flowing(2);
+    epic(&h);
+    h.github.set_issue(REPO, github_issue(10, "Issue 10", &[FLOW], "2026-10-01T09:00:00Z"));
+    let id = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues.unlabelledOpen").call(1).gate(&gate));
+
+    let (answered, ()) = within("the card answer", async {
+        tokio::join!(h.app.wf.answer(&id, "launch"), async {
+            gate.arrived().await;
+            assert!(board_rows(&h).is_empty(), "no pending row while the preview runs");
+            let again = next(&h).await;
+            assert_eq!(again["picked"], json!([]), "{again}");
+            gate.release();
+        })
+    })
+    .await;
+
+    let r = answered.unwrap();
+    assert_eq!(r["launched"]["ok"], true, "{r}");
+    assert!(r["launched"]["epicRun"]["preview"]["start"].is_array(), "{r}");
+    assert_eq!(titles(&h), ["widgets#10: Issue 10"]);
+}
+
+#[tokio::test]
+async fn a_launch_card_leaves_an_issue_a_run_took_during_its_preview() {
+    let h = flowing(2);
+    issue(&h, REPO, 20, &[], 1);
+    h.github.set_issue(REPO, github_issue(21, "Issue 21", &[FLOW], "2026-10-02T09:00:00Z"));
+    issue(&h, REPO, 22, &[], 3);
+    h.github.set_parent(REPO, 21, (REPO, 20));
+    h.github.set_parent(REPO, 22, (REPO, 21));
+    let id = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues.unlabelledOpen").call(1).gate(&gate));
+
+    let (answered, ()) = within("the card answer", async {
+        tokio::join!(h.app.wf.answer(&id, "launch"), async {
+            gate.arrived().await;
+            let started = result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#20' })").await);
+            assert_eq!(started["run"]["state"], "active", "{started}");
+            gate.release();
+        })
+    })
+    .await;
+
+    let e = format!("{:#}", answered.unwrap_err());
+    assert!(e.contains("widgets#21 belongs to flow run run-1"), "{e}");
+    assert!(!titles(&h).iter().any(|t| t.starts_with("widgets#21:")), "{:?}", titles(&h));
+}
+
+#[tokio::test]
+async fn a_run_started_during_a_childs_launch_keeps_the_child() {
+    let h = flowing(2);
+    epic(&h);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowTickets").call(1).gate(&gate));
+
+    let (launched, ()) = within("the child launch", async {
+        tokio::join!(h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#11' })"), async {
+            gate.arrived().await;
+            let started = result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+            assert_eq!(started["run"]["state"], "active", "{started}");
+            gate.release();
+        })
+    })
+    .await;
+
+    assert_eq!(result(&launched)["ok"], true, "{}", result(&launched));
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    let members: Vec<&str> =
+        runs[0]["members"].as_array().unwrap().iter().filter_map(|m| m["label"].as_str()).collect();
+    assert_eq!(members, ["widgets#11", "widgets#12"], "a claim without a ticket keeps the child in the run: {runs}");
+}
+
+#[tokio::test]
+async fn a_launch_card_takes_the_last_free_slot() {
+    let h = capped(1, 1, "ask");
+    h.github.set_issue(REPO, github_issue(13, "Issue 13", &[FLOW], "2026-10-01T09:00:00Z"));
+    let id = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+
+    let r = h.app.wf.answer(&id, "launch").await.unwrap();
+
+    assert_eq!(r["launched"]["ok"], true, "{r}");
+    assert_eq!(titles(&h), ["widgets#13: Issue 13"]);
 }
 
 #[tokio::test]

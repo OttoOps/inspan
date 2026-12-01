@@ -6,14 +6,14 @@ use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::board::{BOARD, Card, LaunchArgs, card_text, chip};
+use crate::board::{BOARD, Card, LaunchArgs, Prelaunch, card_text, chip};
 use crate::config::{FlowConfig, Launch, OptIn};
 use crate::flow_body::{self, BodyRef, Candidate, ParsedBody, RefRole, ResolveOutcome};
 use crate::flow_git::{
     self, ActiveBranchLink, ActivePartLink, CodeDepEdge, FileConflictEdge, IssueFileInput, LiveConflictInput,
     LocalRepoInfo, OpenPr, PrStackEdge, RepoPrs, SourceControlInput, TargetPath,
 };
-use crate::flow_run::{FlowRun, RunTarget, RunViews, plan_active_runs};
+use crate::flow_run::{FlowRun, RunState, RunTarget, RunViews, plan_active_runs};
 use crate::github::{FLOW_BRANCH_MERGED, FLOW_OPEN_PRS, FLOW_PR_FILES, errors};
 use crate::wf::Wf;
 
@@ -432,6 +432,14 @@ struct ResolvedRepos {
     repos: Vec<ResolvedRepo>,
     unavailable_projects: Vec<String>,
     workspaces: BTreeMap<String, Vec<PathBuf>>,
+}
+
+struct LiveChecks {
+    covered: CoveredRepos,
+    aliases: std::collections::HashMap<String, String>,
+    closed: HashSet<String>,
+    sc: SourceControlEdges,
+    serialize: bool,
 }
 
 #[derive(Clone, Default)]
@@ -3286,6 +3294,30 @@ impl Wf {
     }
 
     fn open_tickets(&self) -> Result<Vec<Ticket>> {
+        self.open_tickets_but(&[])
+    }
+
+    fn open_tickets_but(&self, except: &[u64]) -> Result<Vec<Ticket>> {
+        let mut out = self.stored_tickets()?;
+        let held: Vec<String> = out.iter().filter_map(|t| t.issue.clone()).collect();
+        out.extend(
+            self.claimed_launches(except)
+                .into_iter()
+                .filter(|(_, issue)| !held.iter().any(|h| self.same_issue_slug(h, issue)))
+                .map(|(label, issue)| Ticket {
+                    label,
+                    thread: None,
+                    link: None,
+                    repo: issue.rsplit_once('#').map(|(r, _)| r.to_string()),
+                    project: None,
+                    issue: Some(issue),
+                    status: "launching".to_string(),
+                }),
+        );
+        Ok(out)
+    }
+
+    fn stored_tickets(&self) -> Result<Vec<Ticket>> {
         let mut out: Vec<Ticket> = self
             .store
             .children(BOARD, true)?
@@ -3823,7 +3855,7 @@ impl Wf {
             ));
         }
         let mut reads = self.flow_reads(cfg.as_ref(), with_graph).await?;
-        let tickets = self.open_tickets()?;
+        let tickets = self.stored_tickets()?;
         let (closed, mut extra) = self.ticket_reads(&reads, &tickets, with_graph).await?;
         let aliases = self.repo_aliases_snapshot();
         reads.aliases = aliases;
@@ -3919,6 +3951,50 @@ impl Wf {
         };
         view.graph = Some(g);
         Ok((view, triage, run))
+    }
+
+    async fn launch_blocked(
+        &self,
+        i: &FlowIssue,
+        run: Option<&str>,
+        live: &LiveChecks,
+        except: &[u64],
+    ) -> Result<Option<String>> {
+        let key = node_key(&i.repo, i.number);
+        if run.is_none()
+            && let Some(r) = self.flow_runs()?.iter().find(|r| r.held_keys().contains(&key))
+        {
+            return Ok(Some(format!("{} belongs to flow run {}, which launches it", i.label, r.id())));
+        }
+        if i.parent.is_none() && !live.serialize {
+            return Ok(None);
+        }
+        let open = self.open_tickets_but(except)?;
+        if let Some(p) = &i.parent {
+            let unheld = crate::flow_run::unheld_keys(&self.flow_runs()?);
+            let parent = node_key(&p.repo, p.number);
+            let has_ticket = open
+                .iter()
+                .filter_map(|t| ticket_repo_canonical(&live.covered, &live.aliases, t))
+                .map(|(r, n)| node_key(&r, n))
+                .any(|k| k == parent && !live.closed.contains(&k));
+            if has_ticket && !unheld.contains(&node_key(&i.repo, i.number)) {
+                return Ok(Some(format!("its parent {} has a ticket now", p.label)));
+            }
+        }
+        if live.serialize {
+            let holds = self
+                .revalidate_live_file_conflicts(i, &live.covered, &live.aliases, &live.closed, &open, &live.sc)
+                .await?;
+            if let Some(first) = holds.first() {
+                return Ok(Some(format!(
+                    "conflicts with running ticket {} on {}",
+                    first.label,
+                    first.files.join(", ")
+                )));
+            }
+        }
+        Ok(None)
     }
 
     async fn revalidate_live_file_conflicts(
@@ -4198,7 +4274,7 @@ impl Wf {
         if !self.flow_due.swap(false, std::sync::atomic::Ordering::AcqRel) {
             return;
         }
-        match self.flow_pick(None).await {
+        match Box::pin(self.flow_pick(None)).await {
             Ok(v) if v["picked"].as_array().is_some_and(|p| !p.is_empty()) => tracing::info!(pick = %v, "flow pick"),
             Ok(_) => {}
             Err(e) => tracing::warn!("flow pick failed: {e:#}"),
@@ -4206,7 +4282,7 @@ impl Wf {
     }
 
     pub async fn flow_next(&self) -> Result<Value> {
-        self.flow_pick(Some(1)).await
+        Box::pin(self.flow_pick(Some(1))).await
     }
 
     fn retire_all_flow_cards(&self, note: &str) -> Result<Vec<String>> {
@@ -4265,7 +4341,6 @@ impl Wf {
         let view = self.flow_build(&cfg, reads, self.open_tickets()?, &closed, &sc, Build::Write)?;
         let runs = self.flow_runs()?;
         let held: HashSet<String> = runs.iter().flat_map(FlowRun::held_keys).collect();
-        let unheld = crate::flow_run::unheld_keys(&runs);
         let cap_free = self.config().max_tickets_total.saturating_sub(self.open_ticket_count()?);
         let mut chosen: HashSet<String> = HashSet::new();
         let active =
@@ -4310,7 +4385,7 @@ impl Wf {
             out["picked"] = json!([]);
             out["reason"] = if free > offered.len() {
                 json!("no ready issue to launch")
-            } else if let Some(full) = self.ticket_cap_full()? {
+            } else if let Some(full) = self.ticket_cap_full(None)? {
                 json!(format!("no free ticket slot: {full}"))
             } else {
                 json!("no free ticket slot")
@@ -4330,42 +4405,50 @@ impl Wf {
             launches.extend(picks.into_iter().map(|i| (i, None)));
         }
         drop(g);
+        let live = LiveChecks { covered, aliases, closed, sc, serialize: cfg.serialize_file_conflicts };
+        let mut claims = Vec::with_capacity(launches.len());
+        for (i, _) in &launches {
+            claims.push(self.claim_launch(&i.url).await?);
+        }
+        let batch: Vec<u64> = claims.iter().flatten().map(|c| c.id()).collect();
+        let mut flow_held = Some(flow_held);
         let looped: Result<()> = async {
-            for (i, run) in &launches {
+            for ((i, run), claim) in launches.iter().zip(claims) {
+                let epic = match &claim {
+                    Some(c) => {
+                        flow_held = None;
+                        let epic = Box::pin(c.preview()).await;
+                        flow_held = Some(self.flow_lock.lock().await);
+                        epic
+                    }
+                    None => None,
+                };
                 let mut v = picked(i);
                 if let Some(run) = run {
                     v["run"] = json!(run);
                 }
                 let by = run.as_ref().map_or_else(|| "Flow".to_string(), |r| format!("Flow run {r}"));
-                if i.parent.is_some() || cfg.serialize_file_conflicts {
-                    let open = self.open_tickets()?;
-                    let open_keys: HashSet<String> = open
+                if claim.is_none() && self.launch_taken(&i.url) {
+                    self.flow_event(&format!("{by} deferred {}: another launch of it is under way", i.label));
+                    v["reason"] = json!("another launch of it is under way");
+                    done.push(v);
+                    continue;
+                }
+                let runs = self.flow_runs()?;
+                let key = node_key(&i.repo, i.number);
+                if let Some(run) = run
+                    && !runs
                         .iter()
-                        .filter_map(|t| ticket_repo_canonical(&covered, &aliases, t))
-                        .map(|(r, n)| node_key(&r, n))
-                        .filter(|k| !closed.contains(k))
-                        .collect();
-                    if let Some(p) = &i.parent
-                        && open_keys.contains(&node_key(&p.repo, p.number))
-                        && !unheld.contains(&node_key(&i.repo, i.number))
-                    {
-                        v["reason"] = json!(format!("its parent {} has a ticket now", p.label));
-                        done.push(v);
-                        continue;
-                    }
-                    if cfg.serialize_file_conflicts {
-                        let holds =
-                            self.revalidate_live_file_conflicts(i, &covered, &aliases, &closed, &open, &sc).await?;
-                        if let Some(first) = holds.first() {
-                            v["reason"] = json!(format!(
-                                "conflicts with running ticket {} on {}",
-                                first.label,
-                                first.files.join(", ")
-                            ));
-                            done.push(v);
-                            continue;
-                        }
-                    }
+                        .any(|r| r.id() == *run && r.state == RunState::Active && r.held_keys().contains(&key))
+                {
+                    v["reason"] = json!(format!("flow run {run} is no longer active"));
+                    done.push(v);
+                    continue;
+                }
+                if let Some(why) = Box::pin(self.launch_blocked(i, run.as_deref(), &live, &batch)).await? {
+                    v["reason"] = json!(why);
+                    done.push(v);
+                    continue;
                 }
                 let title = Some(i.title.clone()).filter(|t| !t.trim().is_empty());
                 let args = LaunchArgs {
@@ -4377,7 +4460,7 @@ impl Wf {
                     model: None,
                     effort: None,
                 };
-                match self.launch_unlocked(args).await {
+                match Box::pin(self.launch_unlocked(args, Prelaunch::new(claim, epic))).await {
                     Ok((r, moved)) if r["ok"] == true => {
                         self.flow_event(&format!("{by} launched {} ({})", i.label, why(i)));
                         v["launched"] = r;
@@ -4387,6 +4470,10 @@ impl Wf {
                         let e = r["error"].as_str().unwrap_or("transient launch failure");
                         self.flow_event(&format!("{by} deferred {} for retry: {e}", i.label));
                         v["launched"] = r;
+                    }
+                    _ if self.launch_taken(&i.url) => {
+                        self.flow_event(&format!("{by} deferred {}: another launch of it is under way", i.label));
+                        v["reason"] = json!("another launch of it is under way");
                     }
                     Ok((r, _)) => {
                         self.store.meta_set(&skip_key(&i.repo, i.number), &i.key)?;
@@ -4430,7 +4517,7 @@ impl Wf {
         if word != LAUNCH && word != SKIP {
             bail!("card {} takes \"{LAUNCH}\" or \"{SKIP}\"", card.id);
         }
-        let held = self.flow_lock.lock().await;
+        let mut held = self.flow_lock.lock().await;
         let cfg = self.config().flow.clone().filter(|c| c.queue_enabled() && c.launch != Launch::Off);
         let fresh = match &cfg {
             Some(c) => {
@@ -4463,11 +4550,13 @@ impl Wf {
             .as_ref()
             .zip(fresh.as_ref())
             .and_then(|(c, (_, _, sc))| c.serialize_file_conflicts.then(|| sc.conflict_adj()));
-        let view = match (&cfg, fresh) {
+        let (view, live) = match (&cfg, fresh) {
             (Some(c), Some((reads, closed, sc))) => {
-                Some(self.flow_build(c, reads, self.open_tickets()?, &closed, &sc, Build::Write)?)
+                let (covered, aliases) = (reads.capacity_repos(), reads.aliases.clone());
+                let view = self.flow_build(c, reads, self.open_tickets()?, &closed, &sc, Build::Write)?;
+                (Some(view), Some(LiveChecks { covered, aliases, closed, sc, serialize: c.serialize_file_conflicts }))
             }
-            _ => None,
+            _ => (None, None),
         };
         let current = view.as_ref().and_then(|v| v.queue.iter().find(|i| same(pick, i))).cloned();
         let pick_key = node_key(&pick.repo, pick.number);
@@ -4487,7 +4576,7 @@ impl Wf {
             _ => (false, false),
         };
         let at_cap = match (&view, &current) {
-            (Some(_), Some(_)) if word == LAUNCH && !conflict_retired && !holds => self.ticket_cap_full()?,
+            (Some(_), Some(_)) if word == LAUNCH && !conflict_retired && !holds => self.ticket_cap_full(None)?,
             _ => None,
         };
         let refused = match (&view, &current) {
@@ -4530,7 +4619,24 @@ impl Wf {
                 model: None,
                 effort: None,
             };
-            let (mut launched, moved) = self.launch_unlocked(args).await?;
+            let claim = self.claim_launch(&args.issue).await?;
+            let own: Vec<u64> = claim.iter().map(|c| c.id()).collect();
+            let epic = match &claim {
+                Some(c) => {
+                    drop(held);
+                    let epic = Box::pin(c.preview()).await;
+                    held = self.flow_lock.lock().await;
+                    epic
+                }
+                None => None,
+            };
+            if let Some(live) = &live
+                && let Some(why) = Box::pin(self.launch_blocked(&i, None, live, &own)).await?
+            {
+                self.flow_event(&format!("Flow did not launch {} from its card: {why}", i.label));
+                bail!("card {} is resolved and nothing launched: {why}", card.id);
+            }
+            let (mut launched, moved) = Box::pin(self.launch_unlocked(args, Prelaunch::new(claim, epic))).await?;
             drop(held);
             self.move_launched_status(&mut launched, moved).await;
             return Ok(json!({"card": card.id, "launched": launched}));
@@ -4539,7 +4645,7 @@ impl Wf {
         self.store.meta_set(&skip_key(&pick.repo, pick.number), key)?;
         drop(g);
         drop(held);
-        let next = match self.flow_pick(None).await {
+        let next = match Box::pin(self.flow_pick(None)).await {
             Ok(v) => v,
             Err(e) => json!({"error": format!("{e:#}")}),
         };

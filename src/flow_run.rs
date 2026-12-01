@@ -865,17 +865,31 @@ impl Wf {
         Ok(id)
     }
 
-    pub(crate) async fn epic_launch(&self, repo: &str, number: u64) -> Option<EpicLaunch> {
-        let cfg = self.config().flow.clone().filter(|c| c.queue_enabled() && c.launch != Launch::Off)?;
-        let epic = format!("{repo}#{number}");
+    fn epic_flow(&self) -> Option<FlowConfig> {
+        self.config().flow.clone().filter(|c| c.queue_enabled() && c.launch != Launch::Off)
+    }
+
+    pub(crate) fn epic_preview_on(&self) -> bool {
+        self.epic_flow().is_some()
+    }
+
+    pub(crate) fn epic_run_holding(&self, repo: &str, number: u64) -> Option<String> {
+        self.epic_flow()?;
         let key = canon_key(&self.repo_aliases_snapshot(), &node_key(repo, number));
         match self.flow_runs() {
-            Ok(runs) => {
-                if let Some(r) = runs.iter().find(|r| r.holds() && self.run_on_epic(r, &key)) {
-                    return Some(EpicLaunch::Running(r.id()));
-                }
+            Ok(runs) => runs.iter().find(|r| r.holds() && self.run_on_epic(r, &key)).map(FlowRun::id),
+            Err(e) => {
+                tracing::warn!("flow: reading the runs for {repo}#{number} failed: {e:#}");
+                None
             }
-            Err(e) => tracing::warn!("flow: reading the runs for {epic} failed: {e:#}"),
+        }
+    }
+
+    pub(crate) async fn epic_launch(&self, repo: &str, number: u64) -> Option<EpicLaunch> {
+        let cfg = self.epic_flow()?;
+        let epic = format!("{repo}#{number}");
+        if let Some(run) = self.epic_run_holding(repo, number) {
+            return Some(EpicLaunch::Running(run));
         }
         match self.open_sub_issues(repo, number).await {
             Ok(0) => return None,
@@ -1094,7 +1108,7 @@ impl Wf {
                 .tell_epic_watchers(epic, &started_body(&run), Some(&format!("answered: {START_RUN} ({})", run.id())))
                 .await?;
         }
-        let pick = match self.flow_pick(None).await {
+        let pick = match Box::pin(self.flow_pick(None)).await {
             Ok(v) => v,
             Err(e) => json!({"error": format!("{e:#}")}),
         };
@@ -1143,7 +1157,7 @@ impl Wf {
             self.tell_epic_watchers(epic, &body, Some("the run was cancelled")).await?;
         }
         if action == RunAction::Resume {
-            out["pick"] = match self.flow_pick(None).await {
+            out["pick"] = match Box::pin(self.flow_pick(None)).await {
                 Ok(v) => v,
                 Err(e) => json!({"error": format!("{e:#}")}),
             };

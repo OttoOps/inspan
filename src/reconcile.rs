@@ -377,7 +377,7 @@ impl Wf {
             self.flush_to(t).await?;
         }
         self.flow_due.store(false, std::sync::atomic::Ordering::Release);
-        match self.flow_pick(None).await {
+        match Box::pin(self.flow_pick(None)).await {
             Ok(v) => pass.actions.extend(
                 v["picked"]
                     .as_array()
