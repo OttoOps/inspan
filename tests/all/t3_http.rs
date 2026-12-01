@@ -8,12 +8,12 @@ use axum::routing::post;
 use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use inspan::clock::SystemClock;
+use inspan::store::Store;
+use inspan::t3::{T3Client, T3Error};
+use inspan::t3_http::HttpT3;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use t3_codemode::clock::SystemClock;
-use t3_codemode::store::Store;
-use t3_codemode::t3::{T3Client, T3Error};
-use t3_codemode::t3_http::HttpT3;
 
 #[derive(Default)]
 struct Fake {
@@ -113,7 +113,7 @@ async fn oauth_session_calls_reauth_and_revoke() {
     if std::env::var_os("T3CM_T3_HTTP_CHILD").is_none() {
         let home = tempfile::tempdir().unwrap();
         let store = Store::open(&home.path().join("state")).unwrap();
-        let label = t3_codemode::t3_http::instance_label(store.path());
+        let label = inspan::t3_http::instance_label(store.path());
         drop(store);
         let log = home.path().join("t3.log");
         let bin = std::path::PathBuf::from(env!("CARGO_BIN_EXE_t3cm-fake-mcp"));
@@ -161,7 +161,7 @@ async fn oauth_session_calls_reauth_and_revoke() {
     )
     .unwrap();
     let store = Arc::new(Store::open(&home.join("state")).unwrap());
-    let label = t3_codemode::t3_http::instance_label(store.path());
+    let label = inspan::t3_http::instance_label(store.path());
 
     let t3 = HttpT3::new(store.clone(), Arc::new(SystemClock));
     let r = t3.call("t3_thread_read", json!({"threadId": "x"})).await.unwrap();
@@ -277,9 +277,9 @@ fn t3_runtime_on_free_port() -> u16 {
     port
 }
 
-fn signed_in_app() -> (u16, Arc<Store>, Arc<t3_codemode::app::App>) {
-    use t3_codemode::fake::{FakeDesktop, FakeGitHub, FakeGitLab, FakeRemotes, FakeTailscale};
-    use t3_codemode::store::StoredToken;
+fn signed_in_app() -> (u16, Arc<Store>, Arc<inspan::app::App>) {
+    use inspan::fake::{FakeDesktop, FakeGitHub, FakeGitLab, FakeRemotes, FakeTailscale};
+    use inspan::store::StoredToken;
 
     let port = t3_runtime_on_free_port();
     let home = std::path::PathBuf::from(std::env::var_os("T3CODE_HOME").unwrap());
@@ -292,8 +292,8 @@ fn signed_in_app() -> (u16, Arc<Store>, Arc<t3_codemode::app::App>) {
             obtained_at: "2026-11-28T00:00:00.000Z".into(),
         })
         .unwrap();
-    let app = t3_codemode::app::App::with_forges(
-        t3_codemode::config::Config::default(),
+    let app = inspan::app::App::with_forges(
+        inspan::config::Config::default(),
         store.clone(),
         Arc::new(HttpT3::new(store.clone(), Arc::new(SystemClock))),
         Arc::new(SystemClock),
@@ -308,8 +308,8 @@ fn signed_in_app() -> (u16, Arc<Store>, Arc<t3_codemode::app::App>) {
 
 #[tokio::test]
 async fn reconnects_when_t3_starts_after_t3cm_and_restarts() {
+    use inspan::connect::{self, Retry};
     use std::time::Duration;
-    use t3_codemode::connect::{self, Retry};
 
     if !in_child("t3_http::reconnects_when_t3_starts_after_t3cm_and_restarts").await {
         return;
@@ -319,7 +319,7 @@ async fn reconnects_when_t3_starts_after_t3cm_and_restarts() {
     let state: S = Arc::new(Mutex::new(Fake { issued: vec!["tok-1".into()], ..Fake::default() }));
 
     let retry = Retry { first: Duration::from_millis(50), max: Duration::from_millis(250) };
-    t3_codemode::watcher::spawn(app.clone());
+    inspan::watcher::spawn(app.clone());
     connect::spawn(app.clone(), retry);
     let banner = || app.wf.service_view()["t3"].clone();
 
@@ -358,8 +358,8 @@ async fn reconnects_when_t3_starts_after_t3cm_and_restarts() {
 }
 
 async fn recovers_from_a_stalled(method: &'static str, slow_initialize: Option<std::time::Duration>) {
+    use inspan::connect::{self, Retry};
     use std::time::Duration;
-    use t3_codemode::connect::{self, Retry};
 
     let (port, store, app) = signed_in_app();
     store.outbox_push("mcp:launch:1", "hello", "m1", "2026-11-28T00:00:00.000Z").unwrap();
@@ -371,7 +371,7 @@ async fn recovers_from_a_stalled(method: &'static str, slow_initialize: Option<s
     }));
     let server = t3_up(port, state.clone()).await;
     let retry = Retry { first: Duration::from_millis(50), max: Duration::from_millis(250) };
-    t3_codemode::watcher::spawn(app.clone());
+    inspan::watcher::spawn(app.clone());
     connect::spawn(app.clone(), retry);
 
     let took = until("recovery from a stalled handshake", Duration::from_secs(20), || app.t3.status().connected).await;
@@ -397,13 +397,13 @@ async fn recovers_when_t3_never_answers_initialized() {
 
 #[tokio::test]
 async fn voice_session_is_lazy_stored_refreshed_rotated_and_redacted() {
-    use t3_codemode::clock::FakeClock;
+    use inspan::clock::FakeClock;
 
     if std::env::var_os("T3CM_T3_HTTP_CHILD").is_none() {
         let home = tempfile::tempdir().unwrap();
         let store = Store::open(&home.path().join("state")).unwrap();
-        let mcp_label = t3_codemode::t3_http::instance_label(store.path());
-        let voice_label = t3_codemode::t3_http::voice_label(store.path());
+        let mcp_label = inspan::t3_http::instance_label(store.path());
+        let voice_label = inspan::t3_http::voice_label(store.path());
         drop(store);
         let list = json!([
             {"sessionId": "voice-stale", "client": {"label": voice_label}, "issuedAt": "2026-11-01T00:00:00.000Z"},
@@ -442,7 +442,7 @@ async fn voice_session_is_lazy_stored_refreshed_rotated_and_redacted() {
     )
     .unwrap();
     let store = Arc::new(Store::open(&home.join("state")).unwrap());
-    let voice_label = t3_codemode::t3_http::voice_label(store.path());
+    let voice_label = inspan::t3_http::voice_label(store.path());
     let clock = Arc::new(FakeClock::at("2026-12-01T00:00:00.000Z"));
     let calls = || std::fs::read_to_string(&log).unwrap_or_default();
     let issues = || calls().lines().filter(|l| l.starts_with("auth session issue")).count();
@@ -474,8 +474,8 @@ async fn voice_session_is_lazy_stored_refreshed_rotated_and_redacted() {
     assert_eq!(again.voice_session().await.unwrap().token, "vtok-1");
     assert_eq!(issues(), 1, "a fresh stored voice session is reused");
 
-    let app = t3_codemode::app::App::new(
-        t3_codemode::config::Config::default(),
+    let app = inspan::app::App::new(
+        inspan::config::Config::default(),
         store.clone(),
         Arc::new(HttpT3::new(store.clone(), clock.clone())),
         clock.clone(),
@@ -512,7 +512,7 @@ async fn voice_session_is_lazy_stored_refreshed_rotated_and_redacted() {
 
 #[tokio::test]
 async fn t3_origin_must_be_loopback_http_or_https() {
-    use t3_codemode::store::StoredToken;
+    use inspan::store::StoredToken;
 
     const TEST: &str = "t3_http::t3_origin_must_be_loopback_http_or_https";
     if std::env::var_os("T3CM_T3_HTTP_CHILD").is_none() {
@@ -568,7 +568,7 @@ async fn t3_origin_must_be_loopback_http_or_https() {
             let st = t3.status();
             assert_eq!((st.connected, st.origin, st.last_error.as_deref()), (false, None, Some(want)));
         }
-        assert_eq!(t3_codemode::t3_http::t3_pid(), None);
+        assert_eq!(inspan::t3_http::t3_pid(), None);
         let log = std::fs::read_to_string(home.join("t3.log")).unwrap_or_default();
         assert!(log.is_empty(), "no pairing code was minted for a refused origin: {log}");
     };

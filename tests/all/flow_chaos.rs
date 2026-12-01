@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use crate::common::*;
+use inspan::board::{BOARD, Card, CardRef, LaunchArgs};
+use inspan::clock::{Clock, iso};
+use inspan::config::{Config, Launch};
+use inspan::fake::{check_run, github_issue, github_pr, pending_check, project, thread};
 use serde_json::{Value, json};
-use t3_codemode::board::{BOARD, Card, CardRef, LaunchArgs};
-use t3_codemode::clock::{Clock, iso};
-use t3_codemode::config::{Config, Launch};
-use t3_codemode::fake::{check_run, github_issue, github_pr, pending_check, project, thread};
 
 const REPO: &str = "acme/widgets";
 const TOOLS: &str = "acme/tools";

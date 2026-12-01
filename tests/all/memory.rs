@@ -51,7 +51,7 @@ async fn vars_persist_across_executes_and_a_restart() {
 async fn an_explicit_session_names_the_namespace() {
     let h = H::new();
     let run = |session: &'static str| {
-        h.app.execute(t3_codemode::app::ExecuteRequest {
+        h.app.execute(inspan::app::ExecuteRequest {
             code: "async () => { vars.n = (vars.n ?? 0) + 1; return vars.n }".into(),
             session: Some(session.into()),
             timeout_ms: None,

@@ -1,11 +1,11 @@
 use std::time::Duration;
 
 use crate::common::*;
+use inspan::board::BOARD;
+use inspan::config::Config;
+use inspan::fake::{Failure, Rule, check_run, github_pr, project, pull_request};
+use inspan::server;
 use serde_json::{Value, json};
-use t3_codemode::board::BOARD;
-use t3_codemode::config::Config;
-use t3_codemode::fake::{Failure, Rule, check_run, github_pr, project, pull_request};
-use t3_codemode::server;
 
 const REPO: &str = "acme/widgets";
 const URL: &str = "https://github.com/acme/widgets/pull/7";
@@ -659,12 +659,12 @@ async fn a_pr_queued_outside_t3_still_wakes_its_ticket_after_the_worker_hands_of
 #[test]
 fn only_github_hosted_pr_links_with_an_int_sized_number_are_tracked() {
     let one = vec![("acme".to_string(), "widgets".to_string(), 7)];
-    assert_eq!(t3_codemode::reconcile::pr_refs(URL), one);
-    assert_eq!(t3_codemode::reconcile::pr_refs("see https://www.github.com/acme/widgets/pull/7."), one);
-    assert_eq!(t3_codemode::reconcile::pr_refs("merge github.com/acme/widgets/pull/7 now"), one);
-    assert!(t3_codemode::reconcile::pr_refs("https://example.org/github.com/acme/widgets/pull/7").is_empty());
-    assert!(t3_codemode::reconcile::pr_refs("https://notgithub.com/acme/widgets/pull/7").is_empty());
-    assert!(t3_codemode::reconcile::pr_refs("https://github.com/acme/widgets/pull/2147483648").is_empty());
+    assert_eq!(inspan::reconcile::pr_refs(URL), one);
+    assert_eq!(inspan::reconcile::pr_refs("see https://www.github.com/acme/widgets/pull/7."), one);
+    assert_eq!(inspan::reconcile::pr_refs("merge github.com/acme/widgets/pull/7 now"), one);
+    assert!(inspan::reconcile::pr_refs("https://example.org/github.com/acme/widgets/pull/7").is_empty());
+    assert!(inspan::reconcile::pr_refs("https://notgithub.com/acme/widgets/pull/7").is_empty());
+    assert!(inspan::reconcile::pr_refs("https://github.com/acme/widgets/pull/2147483648").is_empty());
 }
 
 #[tokio::test]
@@ -1171,7 +1171,7 @@ async fn events_from_before_the_first_check_after_install_stay_quiet() {
     ticket_with_worker(&h, 0).await;
     h.fake.set_prs(WORKER, vec![pull_request(REPO, 7, "open"), pull_request(REPO, 8, "open")]);
     h.tick(0).await;
-    h.app.store.meta_set(t3_codemode::reconcile::SINCE, &at(30)).unwrap();
+    h.app.store.meta_set(inspan::reconcile::SINCE, &at(30)).unwrap();
     let mut old = github_pr(HEAD, "UNKNOWN", true);
     old["state"] = json!("MERGED");
     old["mergeCommit"] = json!({"oid": MERGED});
@@ -1260,7 +1260,7 @@ async fn a_card_from_before_this_version_is_tracked_from_its_message() {
     h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", true));
     let body = format!("**ACTION NEEDED:** reply \"merge\" to merge #7, here: {URL}");
     let handle = h.app.store.msg_new(TICKET, BOARD, "gate", &body, &at(0)).unwrap();
-    let item = t3_codemode::store::WaitingItem {
+    let item = inspan::store::WaitingItem {
         id: "a1".into(),
         text: "merge #7".into(),
         from: Some("widgets#41".into()),
@@ -1686,7 +1686,7 @@ async fn a_row_saved_before_readiness_was_read_shows_no_readiness_but_keeps_queu
     ticket_with_worker(&h, 0).await;
     h.app
         .store
-        .pr_seen_put(&t3_codemode::store::PrSeen {
+        .pr_seen_put(&inspan::store::PrSeen {
             repo: REPO.into(),
             pr: 7,
             state: "OPEN".into(),
@@ -1857,7 +1857,7 @@ async fn a_pre_tracking_merge_with_a_later_ready_card_does_not_trigger_after_mer
     );
     assert!(h.sent().is_empty(), "pre-tracking merge must not wake worker or ticket: {:?}", h.sent());
     assert_eq!(cards(&h, false).len(), 1, "ready card created after the pre-tracking merge must stay untouched");
-    assert_eq!(h.app.wf.reach().count(t3_codemode::reach::ReachPoint::MergeEventPredatesTracking), 1);
+    assert_eq!(h.app.wf.reach().count(inspan::reach::ReachPoint::MergeEventPredatesTracking), 1);
 }
 
 #[tokio::test]
@@ -1911,7 +1911,7 @@ async fn answering_a_moved_approval_card_then_clearing_gate_keeps_another_prs_re
         std::fs::create_dir_all(&repo).unwrap();
         h.fake.set_projects(vec![project("proj:widgets", &repo.to_string_lossy())]);
         let worker2 = "mcp:worker-2";
-        let mut th2 = t3_codemode::fake::thread(worker2, "idle", T0);
+        let mut th2 = inspan::fake::thread(worker2, "idle", T0);
         th2["projectId"] = json!("proj:widgets");
         h.fake.put(th2);
         h.fake.update(TICKET, json!({"projectId": "proj:widgets"}));
@@ -2324,10 +2324,10 @@ async fn a_sent_wait_retired_by_failed_after_exit_window_reconciles_idempotently
     {
         let h = H::new();
         ticket_with_worker(&h, 0).await;
-        h.fake.put(t3_codemode::fake::thread("mcp:ticket2", "idle", T0));
+        h.fake.put(inspan::fake::thread("mcp:ticket2", "idle", T0));
         h.wf("mcp:ticket2", "join", json!({"parent": BOARD, "label": "widgets#42", "role": "ticket"})).await;
         let worker2 = "mcp:worker-2";
-        h.fake.put(t3_codemode::fake::thread(worker2, "idle", T0));
+        h.fake.put(inspan::fake::thread(worker2, "idle", T0));
         h.wf(worker2, "join", json!({"parent": "mcp:ticket2", "label": "#42 PR 1/1", "role": "worker"})).await;
         h.fake.set_prs(worker2, vec![pull_request(REPO, 7, "open")]);
         h.tick(0).await;

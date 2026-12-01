@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use inspan::skills::Bundle;
+use inspan::steps::{self, Env, Kind, RULE_END, RULE_START};
 use serde_json::{Value, json};
-use t3_codemode::skills::Bundle;
-use t3_codemode::steps::{self, Env, Kind, RULE_END, RULE_START};
 
 const SLOT_STEPS: [&str; 5] = ["slot:review", "slot:passes", "slot:credentials", "slot:delivery", "slot:models"];
 
@@ -26,7 +26,7 @@ fn text(out: &Output) -> String {
 }
 
 fn config_path(home: &Path) -> PathBuf {
-    t3_codemode::platform::config_dir_under(home, None).join("workflow.json")
+    inspan::platform::config_dir_under(home, None).join("workflow.json")
 }
 
 fn write_config(home: &Path, cfg: &Value) {
@@ -251,7 +251,7 @@ fn fake_claude(dir: &Path, claude_json: &Path, fail_add: bool) -> PathBuf {
     } else {
         format!(r#"printf '{{"mcpServers":{{"t3cm":%s}}}}' "$6" > '{}'"#, claude_json.display())
     };
-    t3_codemode::fake::write_executable(
+    inspan::fake::write_executable(
         &script,
         &format!(
             "#!/bin/sh\necho \"$2 ${{CLAUDE_CONFIG_DIR:-unset}}\" >> '{}'\ncase \"$2\" in\n  add-json) {add} ;;\nesac\n",
@@ -390,7 +390,7 @@ fn retire_t3wf_removes_timers_shim_and_pycache_and_keeps_registry_data() {
     let bin = tempfile::tempdir().unwrap();
     let log = bin.path().join("systemctl.log");
     let fake_sysctl = bin.path().join("systemctl");
-    t3_codemode::fake::write_executable(&fake_sysctl, &format!("#!/bin/sh\necho \"$*\" >> '{}'\n", log.display()));
+    inspan::fake::write_executable(&fake_sysctl, &format!("#!/bin/sh\necho \"$*\" >> '{}'\n", log.display()));
 
     let mut env = Env::under(home.path(), None);
     env.systemctl_cmd = Some(fake_sysctl);
@@ -434,8 +434,8 @@ fn retire_t3wf_removes_timers_shim_and_pycache_and_keeps_registry_data() {
 #[cfg(unix)]
 #[test]
 fn retire_t3wf_warns_and_nudges_open_links_without_blocking() {
-    use t3_codemode::config::LinkParams;
-    use t3_codemode::store::{Link, Store};
+    use inspan::config::LinkParams;
+    use inspan::store::{Link, Store};
 
     let home = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
@@ -504,7 +504,7 @@ fn retire_t3wf_warns_and_nudges_open_links_without_blocking() {
 
     let log = bin.path().join("t3.log");
     let fake_t3 = bin.path().join("t3");
-    t3_codemode::fake::write_executable(
+    inspan::fake::write_executable(
         &fake_t3,
         &format!("#!/bin/sh\nmsg=$(cat)\necho \"$1 $2 $3|$msg\" >> '{}'\n", log.display()),
     );
@@ -527,7 +527,7 @@ fn retire_t3wf_surfaces_systemctl_failure_and_leaves_unit_detectable_for_retry()
     let home = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();
     let fake_sysctl = bin.path().join("systemctl");
-    t3_codemode::fake::write_executable(&fake_sysctl, "#!/bin/sh\necho 'Failed to connect to bus' >&2\nexit 1\n");
+    inspan::fake::write_executable(&fake_sysctl, "#!/bin/sh\necho 'Failed to connect to bus' >&2\nexit 1\n");
 
     let mut env = Env::under(home.path(), None);
     env.systemctl_cmd = Some(fake_sysctl);

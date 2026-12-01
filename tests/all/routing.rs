@@ -1,11 +1,11 @@
+use inspan::clock::local_clock;
+use inspan::config::Config;
 use serde_json::{Value, json};
 use std::sync::Arc;
-use t3_codemode::clock::local_clock;
-use t3_codemode::config::Config;
 
-use t3_codemode::fake::{Failure, FakeTokens, Rule, disabled_provider, project, provider, thread};
-use t3_codemode::server;
-use t3_codemode::store::{Limit, PickRecord};
+use inspan::fake::{Failure, FakeTokens, Rule, disabled_provider, project, provider, thread};
+use inspan::server;
+use inspan::store::{Limit, PickRecord};
 
 use crate::board::run_page_async_with;
 use crate::common::*;
@@ -862,7 +862,7 @@ async fn named_board() -> Board {
     let instances =
         json!({"providerInstances": {"claude-b": {"driver": "claudeAgent", "config": {"homePath": "~/.claude-2"}}}});
     std::fs::write(&settings, instances.to_string()).unwrap();
-    h.app.wf.set_usage_source(Some(Arc::new(t3_codemode::usage::T3Usage::new(settings))));
+    h.app.wf.set_usage_source(Some(Arc::new(inspan::usage::T3Usage::new(settings))));
     for n in 1..=3 {
         launch(&h, n).await;
     }

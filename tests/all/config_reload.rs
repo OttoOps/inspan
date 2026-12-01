@@ -1,12 +1,12 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use inspan::config::Config;
+use inspan::config_edit::{Document, effective, lookup};
+use inspan::fake::provider;
+use inspan::release::Version;
+use inspan::{field, server, watcher};
 use serde_json::{Value, json};
-use t3_codemode::config::Config;
-use t3_codemode::config_edit::{Document, effective, lookup};
-use t3_codemode::fake::provider;
-use t3_codemode::release::Version;
-use t3_codemode::{field, server, watcher};
 
 use crate::common::*;
 use crate::config_edit::{Cfg, apply, every_kind_of_key, set};
@@ -364,7 +364,7 @@ async fn the_reload_route_takes_the_workflow_config_too() {
     let url = format!("http://127.0.0.1:{}/reload", serve(&h).await);
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
     let home = h.dir.path().join("home");
-    let workflow = t3_codemode::platform::config_dir_under(&home, None).join("workflow.json");
+    let workflow = inspan::platform::config_dir_under(&home, None).join("workflow.json");
     let legacy = home.join(".config").join("t3-workflow").join("config.json");
     std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
     std::fs::write(&legacy, r#"{"version": 1}"#).unwrap();
@@ -388,7 +388,7 @@ async fn the_reload_route_takes_the_workflow_config_too() {
 async fn a_service_config_that_is_also_the_workflow_file_reloads_as_the_service_config() {
     let h = H::new();
     let url = format!("http://127.0.0.1:{}/reload", serve(&h).await);
-    let workflow = t3_codemode::platform::config_dir_under(&h.dir.path().join("home"), None).join("workflow.json");
+    let workflow = inspan::platform::config_dir_under(&h.dir.path().join("home"), None).join("workflow.json");
     std::fs::create_dir_all(workflow.parent().unwrap()).unwrap();
     std::fs::write(file(&h), "{").unwrap();
     std::os::unix::fs::symlink(file(&h), &workflow).unwrap();

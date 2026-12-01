@@ -8,10 +8,10 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use futures_util::{SinkExt, StreamExt};
+use inspan::clock::Clock;
+use inspan::config::{Config, RemoteOrigin};
+use inspan::pairing;
 use serde_json::{Value, json};
-use t3_codemode::clock::Clock;
-use t3_codemode::config::{Config, RemoteOrigin};
-use t3_codemode::pairing;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{self, Message as WsMessage};
 
@@ -391,7 +391,7 @@ async fn a_stream_needs_a_fresh_one_time_ticket_minted_with_csrf() {
     let (code, body) = s.voice_post("/api/voice/stream-ticket", Vec::new(), true).await;
     assert_eq!(code, 429, "{body}");
     let later = s.h.clock.now() + jiff::SignedDuration::from_secs(31);
-    s.h.clock.set(&t3_codemode::clock::iso(later));
+    s.h.clock.set(&inspan::clock::iso(later));
     assert_eq!(open(&s.stream_url(Some(&stale)), &[]).await.err(), Some(403));
 }
 
@@ -438,7 +438,7 @@ async fn a_remote_ticket_opens_a_stream_only_for_the_session_that_minted_it() {
     ws.send(WsMessage::Text(json!({"type": "start", "options": {}}).to_string().into())).await.unwrap();
     assert_eq!(next_json(&mut ws).await, json!({"type": "ready"}));
 
-    s.h.app.store.board_session_revoke_all(&t3_codemode::clock::iso(s.h.clock.now())).unwrap();
+    s.h.app.store.board_session_revoke_all(&inspan::clock::iso(s.h.clock.now())).unwrap();
     let ended = tokio::time::timeout(std::time::Duration::from_secs(5), next_json(&mut ws)).await.unwrap();
     assert_eq!(ended, json!({"type": "error", "message": "this board session has ended"}));
     let close = tokio::time::timeout(std::time::Duration::from_secs(5), ws.next()).await.unwrap();

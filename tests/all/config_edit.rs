@@ -1,13 +1,13 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
+use inspan::config::Config;
+use inspan::config_edit::{Document, Edit, Rejected, Stale, effective, lookup};
+use inspan::fake::{FakeTailscale, provider};
+use inspan::pools::Reserve;
+use inspan::tailscale::{ExposeOptions, expose_tailscale, unexpose_board};
+use inspan::{field, server};
 use serde_json::{Value, json};
-use t3_codemode::config::Config;
-use t3_codemode::config_edit::{Document, Edit, Rejected, Stale, effective, lookup};
-use t3_codemode::fake::{FakeTailscale, provider};
-use t3_codemode::pools::Reserve;
-use t3_codemode::tailscale::{ExposeOptions, expose_tailscale, unexpose_board};
-use t3_codemode::{field, server};
 
 use crate::common::H;
 

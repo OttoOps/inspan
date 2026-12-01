@@ -2,8 +2,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
 use crate::common::*;
+use inspan::server;
 use serde_json::{Value, json};
-use t3_codemode::server;
 
 struct Srv {
     base: String,
@@ -204,7 +204,7 @@ async fn the_capabilities_route_lists_the_harness_providers() {
 #[tokio::test]
 async fn the_capabilities_route_passes_a_search_to_the_catalog() {
     let s = start(H::new()).await;
-    s._h.fake.set_providers(vec![t3_codemode::fake::provider(
+    s._h.fake.set_providers(vec![inspan::fake::provider(
         "claudeAgent",
         "claudeAgent",
         &["claude-opus-5-5", "claude-catalog-only"],
@@ -234,7 +234,7 @@ async fn the_capabilities_route_passes_a_search_to_the_catalog() {
 
 #[tokio::test]
 async fn mcp_and_healthz_refuse_remote_hosts_origins_and_proxy_headers() {
-    let cfg = t3_codemode::config::Config::from_value(json!({
+    let cfg = inspan::config::Config::from_value(json!({
         "board": {
             "remote": {
                 "mode": "tailscale",

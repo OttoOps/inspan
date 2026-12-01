@@ -1,8 +1,8 @@
+use inspan::board::CardRef;
+use inspan::fake::{Failure, Gate, Rule};
+use inspan::reach::{ReachPoint, ReachSnapshot};
+use inspan::wf::LAST_PASS;
 use serde_json::json;
-use t3_codemode::board::CardRef;
-use t3_codemode::fake::{Failure, Gate, Rule};
-use t3_codemode::reach::{ReachPoint, ReachSnapshot};
-use t3_codemode::wf::LAST_PASS;
 
 use super::races::{ready_card, setup_waiting_merge};
 use super::sweeps::{Inject, reach_of};

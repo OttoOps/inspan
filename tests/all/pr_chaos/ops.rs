@@ -1,8 +1,8 @@
 use std::fmt;
 
 use arbitrary::Unstructured;
+use inspan::board::Card;
 use serde::{Deserialize, Serialize};
-use t3_codemode::board::Card;
 
 use super::{PRS, Rng, TICKETS, WORKERS};
 

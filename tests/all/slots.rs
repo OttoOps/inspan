@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 
 use crate::common::{self, H, ok_json};
+use inspan::app::{ExecuteRequest, ToolOutput};
+use inspan::fake::{project, provider, thread};
+use inspan::slots::Folders;
+use inspan::wf_slots::Reported;
 use serde_json::{Value, json};
-use t3_codemode::app::{ExecuteRequest, ToolOutput};
-use t3_codemode::fake::{project, provider, thread};
-use t3_codemode::slots::Folders;
-use t3_codemode::wf_slots::Reported;
 
 const ME: &str = "mcp:slot-user";
 
@@ -366,7 +366,7 @@ async fn repo_overrides_the_project_and_finds_its_git_root() {
     let s = S::new("claudeAgent");
     let other = s.h.dir.path().join("worktree");
     std::fs::create_dir_all(other.join("sub")).unwrap();
-    let git = t3_codemode::platform::git().arg("init").arg("-q").arg(&other).status();
+    let git = inspan::platform::git().arg("init").arg("-q").arg(&other).status();
     if !git.is_ok_and(|g| g.success()) {
         return;
     }
@@ -381,7 +381,7 @@ async fn repo_overrides_the_project_and_finds_its_git_root() {
 fn an_inherited_git_dir_leaves_the_callers_repo_untouched() {
     let dir = tempfile::tempdir().unwrap();
     let decoy = dir.path().join("decoy");
-    if !t3_codemode::platform::git().args(["init", "-q"]).arg(&decoy).status().is_ok_and(|g| g.success()) {
+    if !inspan::platform::git().args(["init", "-q"]).arg(&decoy).status().is_ok_and(|g| g.success()) {
         return;
     }
     let config = decoy.join(".git").join("config");
@@ -408,11 +408,11 @@ async fn without_a_caller_the_repo_is_required() {
 }
 
 async fn serve(s: &S) -> (u16, tokio::sync::oneshot::Sender<()>) {
-    let (listener, addr) = t3_codemode::server::bind(0).await.unwrap();
+    let (listener, addr) = inspan::server::bind(0).await.unwrap();
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let app = s.h.app.clone();
     tokio::spawn(async move {
-        t3_codemode::server::serve(app, listener, async move {
+        inspan::server::serve(app, listener, async move {
             let _ = rx.await;
         })
         .await
@@ -1357,7 +1357,7 @@ async fn a_profile_can_switch_review_off_and_back_on_across_layers() {
 
 #[test]
 fn profile_selection_prefers_the_argument_then_the_link_then_routes() {
-    use t3_codemode::slots::{Resolved, select_profile};
+    use inspan::slots::{Resolved, select_profile};
     let home = tempfile::tempdir().unwrap();
     let folders = Folders::under(home.path(), None);
     std::fs::create_dir_all(folders.config.parent().unwrap()).unwrap();
@@ -1473,7 +1473,7 @@ fn doctor_validates_profiles_routes_and_their_targets() {
 
 #[test]
 fn doctor_warns_when_worker_and_reviewer_share_a_driver() {
-    use t3_codemode::doctor::drivers;
+    use inspan::doctor::drivers;
     let caps = json!({"providers": [
         provider("claudeAgent", "claudeAgent", &["claude-opus-5-5"]),
         provider("claude-2", "claudeAgent", &["claude-opus-5-5"]),

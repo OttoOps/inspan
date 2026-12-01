@@ -300,9 +300,9 @@ fn the_repo_command_quotes_a_path_with_spaces() {
     let root = dir.path().join("my repo");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join(".t3-workflow.json"), "{}").unwrap();
-    let folders = t3_codemode::slots::Folders::under(dir.path(), None);
-    let pairs = t3_codemode::migrate::paths(&folders, Some(&root)).pairs;
-    let f = t3_codemode::migrate::doctor(&pairs);
+    let folders = inspan::slots::Folders::under(dir.path(), None);
+    let pairs = inspan::migrate::paths(&folders, Some(&root)).pairs;
+    let f = inspan::migrate::doctor(&pairs);
     let w = f.warnings.iter().find(|w| w.contains(".t3-workflow.json has not moved")).unwrap();
     assert!(w.ends_with(&format!("`t3cm migrate --repo '{}'`", root.display())), "{w}");
 }

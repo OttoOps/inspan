@@ -1,14 +1,14 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use inspan::clock::Clock;
+use inspan::config::{Config, RemoteOrigin};
+use inspan::config_edit::{Document, Stale, effective};
+use inspan::fake::provider;
+use inspan::store::Limit;
+use inspan::{pairing, server};
 use reqwest::Method;
 use serde_json::{Value, json};
-use t3_codemode::clock::Clock;
-use t3_codemode::config::{Config, RemoteOrigin};
-use t3_codemode::config_edit::{Document, Stale, effective};
-use t3_codemode::fake::provider;
-use t3_codemode::store::Limit;
-use t3_codemode::{pairing, server};
 
 use crate::board::run_page_async_with;
 use crate::common::*;
@@ -328,10 +328,10 @@ fn changed_keys_name_each_leaf_that_differs() {
     let old = json!({"board": {"feed": 10, "remote": {"mode": "off"}}, "deny": ["a"], "pools": {"a.b": {"x": 1}}});
     let new = json!({"board": {"feed": 10, "remote": {"mode": "tailscale", "origin": "o"}}, "deny": ["a", "b"], "maxConcurrentRuns": 2});
     assert_eq!(
-        t3_codemode::config_edit::changed_keys(&old, &new),
+        inspan::config_edit::changed_keys(&old, &new),
         ["board.remote.mode", "board.remote.origin", "deny", "maxConcurrentRuns", "pools"]
     );
-    assert!(t3_codemode::config_edit::changed_keys(&old, &old).is_empty());
+    assert!(inspan::config_edit::changed_keys(&old, &old).is_empty());
 }
 
 #[tokio::test]
@@ -1808,7 +1808,7 @@ fn opus_pool() -> Value {
 }
 
 fn workflow_config(b: &Board) -> PathBuf {
-    t3_codemode::slots::Folders::under(&b.h.dir.path().join("home"), None).config
+    inspan::slots::Folders::under(&b.h.dir.path().join("home"), None).config
 }
 
 fn write_workflow_models(b: &Board, models: Value) {

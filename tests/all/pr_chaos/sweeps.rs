@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use futures_util::FutureExt;
 use futures_util::future::LocalBoxFuture;
+use inspan::fake::{Failure, Rule, SeqIds};
+use inspan::reach::ReachSnapshot;
+use inspan::store::StoreCrash;
 use serde_json::{Value, json};
-use t3_codemode::fake::{Failure, Rule, SeqIds};
-use t3_codemode::reach::ReachSnapshot;
-use t3_codemode::store::StoreCrash;
 
 use super::races::{board_in, safety_faults, state};
 use super::{REPO, TICKETS, WORKERS};
@@ -154,11 +154,11 @@ fn status(r: anyhow::Result<Value>) -> String {
     }
 }
 
-fn ready_card(h: &H, pr: u64) -> Option<t3_codemode::board::Card> {
+fn ready_card(h: &H, pr: u64) -> Option<inspan::board::Card> {
     h.app.wf.cards().unwrap().into_iter().find(|c| c.kind == "gate" && c.pr.as_ref().is_some_and(|p| p.number == pr))
 }
 
-fn ticket_card(h: &H, gate: &str) -> Option<t3_codemode::board::Card> {
+fn ticket_card(h: &H, gate: &str) -> Option<inspan::board::Card> {
     h.app.wf.cards().unwrap().into_iter().find(|c| c.kind == "gate" && c.pr.is_none() && c.text.contains(gate))
 }
 
@@ -252,7 +252,7 @@ fn no_setup(_: &H) -> LocalBoxFuture<'_, ()> {
 fn worker_busy(h: &H) -> LocalBoxFuture<'_, ()> {
     Box::pin(async move {
         h.fake.start_run(WORKERS[0], Some(30));
-        h.app.store.meta_set(t3_codemode::wf::LAST_PASS, T0).unwrap();
+        h.app.store.meta_set(inspan::wf::LAST_PASS, T0).unwrap();
     })
 }
 

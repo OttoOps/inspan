@@ -2,16 +2,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::join_all;
-use jiff::Timestamp;
-use serde_json::{Value, json};
-use t3_codemode::config::Config;
-use t3_codemode::upstream::config::{glob_match, has_reference, parse_references, resolve, resolve_value};
-use t3_codemode::upstream::fake::{FakeConnector, FakeUpstream, tool};
-use t3_codemode::upstream::{
+use inspan::config::Config;
+use inspan::upstream::config::{glob_match, has_reference, parse_references, resolve, resolve_value};
+use inspan::upstream::fake::{FakeConnector, FakeUpstream, tool};
+use inspan::upstream::{
     BACKOFF_MAX, BoxFut, Connector, MAX_ABOUT_CHARS, REDACTED, RESERVED_JS, RESERVED_NAMES, Reference,
     ResolvedTransport, ResolvedUpstream, ToolDef, ToolFilter, Transport, Upstream, UpstreamConfig, UpstreamError,
     UpstreamManager, UpstreamState,
 };
+use jiff::Timestamp;
+use serde_json::{Value, json};
 
 fn example() -> Value {
     json!({
@@ -85,7 +85,7 @@ fn manager(configs: Vec<Value>, fakes: &[&Arc<FakeUpstream>]) -> (UpstreamManage
     (UpstreamManager::with_connector(configs, connector.clone()), connector)
 }
 
-fn state(m: &UpstreamManager, name: &str) -> t3_codemode::upstream::UpstreamStatus {
+fn state(m: &UpstreamManager, name: &str) -> inspan::upstream::UpstreamStatus {
     m.status().into_iter().find(|s| s.name == name).unwrap()
 }
 
@@ -355,7 +355,7 @@ fn resolves_stdio_command_cwd_and_env() {
     assert!(command.is_absolute(), "{command:?}");
     assert!(command.file_stem().is_some_and(|s| s.eq_ignore_ascii_case(SHELL)), "{command:?}");
     assert_eq!(args, &vec!["-c".to_string(), "true".to_string()]);
-    assert_eq!(cwd.clone(), t3_codemode::platform::home_dir());
+    assert_eq!(cwd.clone(), inspan::platform::home_dir());
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.expose())).collect();
     assert_eq!(env, vec![("API_TOKEN", "stdio-secret-9"), ("PLAIN", "1")]);
     assert_eq!(r.secrets.len(), 1);
@@ -896,10 +896,10 @@ async fn repeated_timeouts_recycle_the_connection() {
     let (m, conn) = manager(vec![with(http_up("a"), json!({"timeout_ms": 100}))], &[&fake]);
     m.tools().await;
     fake.set_delay(Duration::from_millis(500));
-    for i in 1..=t3_codemode::upstream::manager::MAX_TIMEOUTS {
+    for i in 1..=inspan::upstream::manager::MAX_TIMEOUTS {
         assert!(matches!(m.call("a", "slow", json!({})).await, Err(UpstreamError::Timeout(_))));
         let s = state(&m, "a");
-        if i < t3_codemode::upstream::manager::MAX_TIMEOUTS {
+        if i < inspan::upstream::manager::MAX_TIMEOUTS {
             assert_eq!((s.state, s.restarts), (UpstreamState::Ready, 0), "after {i}");
         } else {
             assert_eq!((s.state, s.restarts), (UpstreamState::Backoff, 1), "after {i}");

@@ -1,8 +1,8 @@
 use crate::common::*;
+use inspan::board::BOARD;
+use inspan::config::Config;
+use inspan::fake::{Failure, Rule, check_run, github_pr, project, pull_request, thread};
 use serde_json::{Value, json};
-use t3_codemode::board::BOARD;
-use t3_codemode::config::Config;
-use t3_codemode::fake::{Failure, Rule, check_run, github_pr, project, pull_request, thread};
 
 const REPO: &str = "acme/widgets";
 const HEAD: &str = "1111111111111111111111111111111111111111";
@@ -1223,8 +1223,7 @@ async fn a_waiting_ready_preserves_reported_config_dir_for_reconcile() {
     open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
     h.github.set_checks(REPO, 7, json!([pending_check("test")]));
 
-    let rep =
-        t3_codemode::wf_slots::Reported { own: Some(custom.to_string_lossy().into_owned()), ..Default::default() };
+    let rep = inspan::wf_slots::Reported { own: Some(custom.to_string_lossy().into_owned()), ..Default::default() };
     let r = h.app.wf.dispatch_from("pr", Some(WORKER), &rep, ready(HEAD)).await.unwrap();
     assert_eq!(r["status"], "waiting", "{r}");
 
@@ -1237,7 +1236,7 @@ async fn a_waiting_ready_preserves_reported_config_dir_for_reconcile() {
 
 #[test]
 fn open_child_pr_schema_rejects_unknown_fields() {
-    let entry = t3_codemode::catalog::builtins().into_iter().find(|e| e.name == "wf.openChild").unwrap();
+    let entry = inspan::catalog::builtins().into_iter().find(|e| e.name == "wf.openChild").unwrap();
     assert_eq!(entry.input_schema["properties"]["pr"]["additionalProperties"], json!(false));
 }
 

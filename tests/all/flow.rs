@@ -1,10 +1,10 @@
 use crate::common::*;
+use inspan::board::BOARD;
+use inspan::config::Config;
+use inspan::fake::{Failure, Gate, Rule, github_issue, project};
+use inspan::field;
+use inspan::store::Pending;
 use serde_json::{Value, json};
-use t3_codemode::board::BOARD;
-use t3_codemode::config::Config;
-use t3_codemode::fake::{Failure, Gate, Rule, github_issue, project};
-use t3_codemode::field;
-use t3_codemode::store::Pending;
 
 const REPO: &str = "acme/widgets";
 const TOOLS: &str = "acme/tools";
@@ -49,7 +49,7 @@ fn labels(list: &Value) -> Vec<String> {
 }
 
 async fn ticket(h: &H, thread: &str, label: &str) {
-    h.fake.put(t3_codemode::fake::thread(thread, "running", T0));
+    h.fake.put(inspan::fake::thread(thread, "running", T0));
     h.wf(thread, "join", json!({"parent": BOARD, "label": label, "role": "ticket"})).await;
 }
 
@@ -206,7 +206,7 @@ async fn gadget_ticket(h: &H) {
     h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-gadgets", "/src/gadgets")]);
     h.remotes.set("/src/gadgets", "git@github.com:acme/gadgets.git");
     h.github.set_issue("acme/gadgets", github_issue(3, "Gadget work", &[], "2026-10-20T09:00:00Z"));
-    let mut th = t3_codemode::fake::thread("mcp:g3", "running", T0);
+    let mut th = inspan::fake::thread("mcp:g3", "running", T0);
     th["projectId"] = json!("p-gadgets");
     h.fake.put(th);
     h.wf("mcp:g3", "join", json!({"parent": BOARD, "label": "gadgets#3", "role": "ticket"})).await;
@@ -376,7 +376,7 @@ async fn with_no_flow_block_the_graph_discovers_t3_project_repos_and_reads_their
     issue(&h, REPO, 1, &[], 1);
     issue(&h, REPO, 2, &[], 2);
     h.github.set_blockers(REPO, 2, &[(REPO, 1)]);
-    let mut th = t3_codemode::fake::thread("mcp:t1", "running", T0);
+    let mut th = inspan::fake::thread("mcp:t1", "running", T0);
     th["projectId"] = json!("p-widgets");
     h.fake.put(th);
     h.wf("mcp:t1", "join", json!({"parent": BOARD, "label": "widgets#1", "role": "ticket"})).await;
@@ -455,13 +455,13 @@ fn the_flow_block_is_validated() {
     let ok = json!({"repos": [REPO], "optIn": {"label": FLOW}, "maxTickets": 2});
     let cfg = Config::from_value(json!({ "flow": ok })).unwrap();
     let flow = cfg.flow.unwrap();
-    assert_eq!(flow.launch, t3_codemode::config::Launch::Ask);
+    assert_eq!(flow.launch, inspan::config::Launch::Ask);
     assert_eq!(flow.max_tickets, Some(2));
 
     let auto = Config::from_value(
         json!({"flow": {"repos": [REPO], "optIn": {"label": FLOW}, "maxTickets": 1, "launch": "auto"}}),
     );
-    assert_eq!(auto.unwrap().flow.unwrap().launch, t3_codemode::config::Launch::Auto);
+    assert_eq!(auto.unwrap().flow.unwrap().launch, inspan::config::Launch::Auto);
 
     let (at, msg) = config_error(json!({"repos": [], "optIn": {"label": FLOW}, "maxTickets": 1}));
     assert_eq!(at, "flow.repos");
@@ -487,7 +487,7 @@ fn the_flow_block_is_validated() {
     // Optional repos, optIn, includeRepos/excludeRepos, and graph-only flow blocks.
     let no_opt_in = Config::from_value(json!({"flow": {"repos": [REPO], "maxTickets": 1}})).unwrap().flow.unwrap();
     assert!(no_opt_in.opt_in.is_none());
-    assert_eq!(no_opt_in.launch, t3_codemode::config::Launch::Ask);
+    assert_eq!(no_opt_in.launch, inspan::config::Launch::Ask);
     assert!(no_opt_in.queue_enabled());
 
     let discovered = Config::from_value(
@@ -500,11 +500,11 @@ fn the_flow_block_is_validated() {
     assert_eq!(discovered.include_repos, [REPO]);
     assert_eq!(discovered.exclude_repos, [TOOLS]);
     assert_eq!(discovered.opt_in.as_ref().unwrap().milestone.as_deref(), Some("v1.0"));
-    assert_eq!(discovered.launch, t3_codemode::config::Launch::Ask);
+    assert_eq!(discovered.launch, inspan::config::Launch::Ask);
 
     let graph_only = Config::from_value(json!({"flow": {"excludeRepos": [TOOLS]}})).unwrap().flow.unwrap();
     assert!(!graph_only.queue_enabled());
-    assert_eq!(graph_only.launch, t3_codemode::config::Launch::Off);
+    assert_eq!(graph_only.launch, inspan::config::Launch::Off);
 
     let (at, _) = config_error(json!({"launch": "ask"}));
     assert_eq!(at, "flow.maxTickets");
@@ -1009,7 +1009,7 @@ async fn an_auto_pick_launches_a_sub_issue_when_only_a_fork_ticket_shares_its_pa
     h.github.set_parent(REPO, 2, (REPO, 1));
     h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-other", "/src/other")]);
     h.remotes.set("/src/other", "git@github.com:other/widgets.git");
-    let mut th = t3_codemode::fake::thread("mcp:o1", "running", T0);
+    let mut th = inspan::fake::thread("mcp:o1", "running", T0);
     th["projectId"] = json!("p-other");
     h.fake.put(th);
     h.wf("mcp:o1", "join", json!({"parent": BOARD, "label": "widgets#1", "role": "ticket"})).await;
@@ -1027,7 +1027,7 @@ async fn an_auto_pick_launches_an_issue_whose_label_a_fork_ticket_holds_and_refu
     issue(&h, REPO, 5, &[FLOW], 1);
     h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-other", "/src/other")]);
     h.remotes.set("/src/other", "git@github.com:other/widgets.git");
-    let mut th = t3_codemode::fake::thread("mcp:o5", "running", T0);
+    let mut th = inspan::fake::thread("mcp:o5", "running", T0);
     th["projectId"] = json!("p-other");
     h.fake.put(th);
     h.wf(
@@ -1464,7 +1464,7 @@ async fn a_ticket_whose_repo_the_board_knows_is_read_there_and_picks_read_only_s
     h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-other", "/src/other")]);
     h.remotes.set("/src/other", "git@github.com:other/widgets.git");
     h.github.set_issue("other/widgets", github_issue(5, "Fork work", &[], "2026-10-20T09:00:00Z"));
-    let mut th = t3_codemode::fake::thread("mcp:o5", "running", T0);
+    let mut th = inspan::fake::thread("mcp:o5", "running", T0);
     th["projectId"] = json!("p-other");
     h.fake.put(th);
     h.wf("mcp:o5", "join", json!({"parent": BOARD, "label": "widgets#5", "role": "ticket"})).await;
@@ -2308,7 +2308,7 @@ async fn discovery_does_not_overwrite_cached_project_repo_for_legacy_tickets() {
     h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
 
     // Open a legacy ticket without a stored issue URL, placed in p-widgets, and learn its repo.
-    let mut th = t3_codemode::fake::thread("mcp:legacy41", "running", T0);
+    let mut th = inspan::fake::thread("mcp:legacy41", "running", T0);
     th["projectId"] = json!("p-widgets");
     h.fake.put(th);
     h.wf("mcp:legacy41", "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket"})).await;
@@ -2373,7 +2373,7 @@ async fn unreadable_discovered_repo_preserves_running_ticket_capacity() {
     issue(&h, TOOLS, 2, &[], 1);
 
     // Open running ticket in acme/widgets fills the single maxTickets slot.
-    let mut th = t3_codemode::fake::thread("mcp:w1", "running", T0);
+    let mut th = inspan::fake::thread("mcp:w1", "running", T0);
     th["projectId"] = json!("p-widgets");
     h.fake.put(th);
     h.wf(
@@ -2447,7 +2447,7 @@ async fn recreated_old_repo_evicts_cached_alias_during_launch_routing() {
     let res = h
         .app
         .wf
-        .launch_ticket(t3_codemode::board::LaunchArgs {
+        .launch_ticket(inspan::board::LaunchArgs {
             issue: format!("{REPO}#7"),
             parent_issue: None,
             part: None,
@@ -2475,7 +2475,7 @@ async fn pre_rename_open_ticket_matches_canonical_issue_in_plan_graph_and_launch
     issue(&h, REPO, 2, &[], 2);
 
     // Existing open ticket still stores the pre-rename URL acme/old#1.
-    let mut th = t3_codemode::fake::thread("mcp:old1", "running", T0);
+    let mut th = inspan::fake::thread("mcp:old1", "running", T0);
     th["projectId"] = json!("p-old");
     h.fake.put(th);
     h.wf(
@@ -2500,7 +2500,7 @@ async fn pre_rename_open_ticket_matches_canonical_issue_in_plan_graph_and_launch
     let dup = h
         .app
         .wf
-        .launch_ticket(t3_codemode::board::LaunchArgs {
+        .launch_ticket(inspan::board::LaunchArgs {
             issue: format!("{REPO}#1"),
             parent_issue: None,
             part: None,
@@ -2548,7 +2548,7 @@ async fn unavailable_origin_during_discovery_preserves_running_ticket_capacity()
     issue(&h, TOOLS, 2, &[], 1);
 
     // Open running ticket occupies the single slot on p-widgets whose origin lookup timed out.
-    let mut th = t3_codemode::fake::thread("mcp:w1", "running", T0);
+    let mut th = inspan::fake::thread("mcp:w1", "running", T0);
     th["projectId"] = json!("p-widgets");
     h.fake.put(th);
     h.wf(
@@ -3594,15 +3594,11 @@ async fn board_sync_links_writes_graph_primary_parent_and_conflicts_lower_preced
     // S6: if GitHub acquires a secondary parent candidate between the graph snapshot and readIssue,
     // sync must report that secondary candidate as alreadyLinked rather than conflicting with itself.
     struct ParentRaceGitHub {
-        inner: std::sync::Arc<t3_codemode::fake::FakeGitHub>,
+        inner: std::sync::Arc<inspan::fake::FakeGitHub>,
         triggered: std::sync::atomic::AtomicBool,
     }
-    impl t3_codemode::github::GitHub for ParentRaceGitHub {
-        fn graphql<'a>(
-            &'a self,
-            query: &'a str,
-            variables: Value,
-        ) -> t3_codemode::t3::BoxFut<'a, anyhow::Result<Value>> {
+    impl inspan::github::GitHub for ParentRaceGitHub {
+        fn graphql<'a>(&'a self, query: &'a str, variables: Value) -> inspan::t3::BoxFut<'a, anyhow::Result<Value>> {
             self.graphql_with_headers(query, variables, &[])
         }
         fn graphql_with_headers<'a>(
@@ -3610,7 +3606,7 @@ async fn board_sync_links_writes_graph_primary_parent_and_conflicts_lower_preced
             query: &'a str,
             variables: Value,
             headers: &'a [(&'a str, &'a str)],
-        ) -> t3_codemode::t3::BoxFut<'a, anyhow::Result<Value>> {
+        ) -> inspan::t3::BoxFut<'a, anyhow::Result<Value>> {
             if query.starts_with("query IssueNode(") && !self.triggered.swap(true, std::sync::atomic::Ordering::SeqCst)
             {
                 self.inner.set_parent(REPO, 3, (REPO, 10));
@@ -3629,9 +3625,9 @@ async fn board_sync_links_writes_graph_primary_parent_and_conflicts_lower_preced
         inner: rh.github.clone(),
         triggered: std::sync::atomic::AtomicBool::new(false),
     });
-    let racy_app = t3_codemode::app::App::with_host_and_tailscale(
+    let racy_app = inspan::app::App::with_host_and_tailscale(
         rh.config.clone(),
-        std::sync::Arc::new(t3_codemode::store::Store::open(rh.dir.path()).unwrap()),
+        std::sync::Arc::new(inspan::store::Store::open(rh.dir.path()).unwrap()),
         rh.fake.clone(),
         rh.clock.clone(),
         rh.remotes.clone(),
@@ -3656,15 +3652,11 @@ async fn board_sync_links_writes_graph_primary_parent_and_conflicts_lower_preced
     // When the graph already selected a native parent (#20) and the body mentions a conflicting parent (#10),
     // sync must never promote #10 even if native parent #20 is removed between the graph snapshot and readIssue.
     struct NativeParentRemovedRaceGitHub {
-        inner: std::sync::Arc<t3_codemode::fake::FakeGitHub>,
+        inner: std::sync::Arc<inspan::fake::FakeGitHub>,
         triggered: std::sync::atomic::AtomicBool,
     }
-    impl t3_codemode::github::GitHub for NativeParentRemovedRaceGitHub {
-        fn graphql<'a>(
-            &'a self,
-            query: &'a str,
-            variables: Value,
-        ) -> t3_codemode::t3::BoxFut<'a, anyhow::Result<Value>> {
+    impl inspan::github::GitHub for NativeParentRemovedRaceGitHub {
+        fn graphql<'a>(&'a self, query: &'a str, variables: Value) -> inspan::t3::BoxFut<'a, anyhow::Result<Value>> {
             self.graphql_with_headers(query, variables, &[])
         }
         fn graphql_with_headers<'a>(
@@ -3672,7 +3664,7 @@ async fn board_sync_links_writes_graph_primary_parent_and_conflicts_lower_preced
             query: &'a str,
             variables: Value,
             headers: &'a [(&'a str, &'a str)],
-        ) -> t3_codemode::t3::BoxFut<'a, anyhow::Result<Value>> {
+        ) -> inspan::t3::BoxFut<'a, anyhow::Result<Value>> {
             if query.starts_with("query IssueNode(") && !self.triggered.swap(true, std::sync::atomic::Ordering::SeqCst)
             {
                 self.inner.update_issue(REPO, 3, json!({"parentRef": Value::Null}));
@@ -3691,9 +3683,9 @@ async fn board_sync_links_writes_graph_primary_parent_and_conflicts_lower_preced
         inner: nh.github.clone(),
         triggered: std::sync::atomic::AtomicBool::new(false),
     });
-    let native_app = t3_codemode::app::App::with_host_and_tailscale(
+    let native_app = inspan::app::App::with_host_and_tailscale(
         nh.config.clone(),
-        std::sync::Arc::new(t3_codemode::store::Store::open(nh.dir.path()).unwrap()),
+        std::sync::Arc::new(inspan::store::Store::open(nh.dir.path()).unwrap()),
         nh.fake.clone(),
         nh.clock.clone(),
         nh.remotes.clone(),
@@ -4324,7 +4316,7 @@ async fn sequential_ticket_part_chains_emit_pr_stack_and_unblock_when_earlier_pa
     issue(&h, REPO, 103, &[FLOW], 4);
 
     // Ticket thread for part 1/3 is open; worker/pending links hold parts 2/3 and 3/3 under parentIssue #100.
-    h.fake.put(t3_codemode::fake::thread("mcp:t101", "running", T0));
+    h.fake.put(inspan::fake::thread("mcp:t101", "running", T0));
     h.wf(
         "mcp:t101",
         "join",
@@ -4352,7 +4344,7 @@ async fn sequential_ticket_part_chains_emit_pr_stack_and_unblock_when_earlier_pa
                 thread: None,
                 link: None,
                 project: None,
-                identity: t3_codemode::store::Identity {
+                identity: inspan::store::Identity {
                     issue: Some(format!("acme/widgets#{num}")),
                     parent_issue: Some("acme/widgets#100".into()),
                     part: Some(part.into()),
@@ -4917,7 +4909,7 @@ async fn exact_spaced_paths_pending_worktrees_priority_displacement_optional_pr_
     h.github.set_pr_file_page(1);
 
     // Put live thread for pending ticket #10 (with worktreePath, branch without issue number, never joined).
-    let mut th10 = t3_codemode::fake::thread("mcp:p10", "running", T0);
+    let mut th10 = inspan::fake::thread("mcp:p10", "running", T0);
     th10["projectId"] = json!("p-widgets");
     th10["branch"] = json!("wip/scratch");
     th10["worktreePath"] = json!(wt10.to_str().unwrap());
@@ -4935,11 +4927,7 @@ async fn exact_spaced_paths_pending_worktrees_priority_displacement_optional_pr_
             thread: Some("mcp:p10".into()),
             link: Some("https://t3/mcp:p10".into()),
             project: Some("p-widgets".into()),
-            identity: t3_codemode::store::Identity {
-                issue: Some("acme/widgets#10".into()),
-                parent_issue: None,
-                part: None,
-            },
+            identity: inspan::store::Identity { issue: Some("acme/widgets#10".into()), parent_issue: None, part: None },
             brief: None,
             nudged: None,
             unlinked: false,
@@ -5093,23 +5081,23 @@ async fn exact_spaced_paths_pending_worktrees_priority_displacement_optional_pr_
     run_git(&repo2, &["worktree", "add", "-b", "feat/1-running", wt_run.to_str().unwrap(), "main"]);
 
     struct DirtyWorktreeOnLaunchT3 {
-        inner: std::sync::Arc<t3_codemode::fake::FakeT3>,
+        inner: std::sync::Arc<inspan::fake::FakeT3>,
         file_to_dirty: std::path::PathBuf,
         dirtied: std::sync::atomic::AtomicBool,
     }
-    impl t3_codemode::t3::T3Client for DirtyWorktreeOnLaunchT3 {
+    impl inspan::t3::T3Client for DirtyWorktreeOnLaunchT3 {
         fn call<'a>(
             &'a self,
             tool: &'a str,
             args: Value,
-        ) -> t3_codemode::t3::BoxFut<'a, Result<Value, t3_codemode::t3::T3Error>> {
+        ) -> inspan::t3::BoxFut<'a, Result<Value, inspan::t3::T3Error>> {
             if tool == "t3_thread_launch" && !self.dirtied.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 std::fs::write(&self.file_to_dirty, "pub fn b() { /* edited mid-pick */ }\n").unwrap();
             }
             self.inner.call(tool, args)
         }
 
-        fn list_tools(&self) -> t3_codemode::t3::BoxFut<'_, Result<Vec<Value>, t3_codemode::t3::T3Error>> {
+        fn list_tools(&self) -> inspan::t3::BoxFut<'_, Result<Vec<Value>, inspan::t3::T3Error>> {
             self.inner.list_tools()
         }
     }
@@ -5140,9 +5128,9 @@ async fn exact_spaced_paths_pending_worktrees_priority_displacement_optional_pr_
         file_to_dirty: wt_run.join("src/beta.rs"),
         dirtied: std::sync::atomic::AtomicBool::new(false),
     });
-    let live_app = t3_codemode::app::App::with_host_and_tailscale(
+    let live_app = inspan::app::App::with_host_and_tailscale(
         hl.config.clone(),
-        std::sync::Arc::new(t3_codemode::store::Store::open(hl.dir.path()).unwrap()),
+        std::sync::Arc::new(inspan::store::Store::open(hl.dir.path()).unwrap()),
         live_t3,
         hl.clock.clone(),
         hl.remotes.clone(),
@@ -5150,8 +5138,8 @@ async fn exact_spaced_paths_pending_worktrees_priority_displacement_optional_pr_
         hl.desktop.clone(),
         hl.tailscale.clone(),
     );
-    live_app.wf.set_skills_home(t3_codemode::drift::Home::under(&hl.dir.path().join("home")));
-    live_app.wf.set_slot_folders(t3_codemode::slots::Folders::under(&hl.dir.path().join("home"), None));
+    live_app.wf.set_skills_home(inspan::drift::Home::under(&hl.dir.path().join("home")));
+    live_app.wf.set_slot_folders(inspan::slots::Folders::under(&hl.dir.path().join("home"), None));
     live_app.wf.set_config_path(hl.dir.path().join("t3cm-config.json"));
     live_app.wf.reconcile().await.unwrap();
 
@@ -5168,7 +5156,7 @@ async fn exact_spaced_paths_pending_worktrees_priority_displacement_optional_pr_
 async fn a_flow_read_gives_a_url_titled_ticket_its_issue_title_with_no_extra_read() {
     let h = flowing(3);
     issue(&h, REPO, 1, &[FLOW], 1);
-    h.fake.put(t3_codemode::fake::thread("mcp:t1", "running", T0));
+    h.fake.put(inspan::fake::thread("mcp:t1", "running", T0));
     h.fake.update("mcp:t1", json!({"title": "widgets#1: https://github.com/acme/widgets/issues/1"}));
     h.wf("mcp:t1", "join", json!({"parent": BOARD, "label": "widgets#1", "role": "ticket", "issue": "acme/widgets#1"}))
         .await;
@@ -5724,7 +5712,7 @@ async fn board_flow_edge_edits_confirm_dismiss_restore_add_remove_and_persist() 
     h.github.set_body(REPO, 3, "## Flow\n- Touches: `src/shared.rs`\n");
     h.github.set_body(REPO, 4, "## Flow\n- Touches: `src/shared.rs`\n");
     // Open a running board ticket on #3 so serializeFileConflicts blocks #4 until dismissed.
-    h.fake.put(t3_codemode::fake::thread("t-3", "running", "2026-10-18T10:00:00Z"));
+    h.fake.put(inspan::fake::thread("t-3", "running", "2026-10-18T10:00:00Z"));
     h.wf("t-3", "join", json!({"parent": BOARD, "label": "widgets#3", "role": "ticket", "issue": "acme/widgets#3"}))
         .await;
 
@@ -5922,7 +5910,7 @@ async fn board_flow_edge_edits_confirm_dismiss_restore_add_remove_and_persist() 
     );
 
     // 6. Durable persistence: reopening store.db still holds the dismissed fileConflict edge.
-    let reopened = t3_codemode::store::Store::open(&store_dir).unwrap();
+    let reopened = inspan::store::Store::open(&store_dir).unwrap();
     let persisted = reopened.flow_dismissed_edges().unwrap();
     assert!(
         persisted
@@ -6801,7 +6789,7 @@ async fn board_triage_dag_safety_guards_cycles_vars_and_scope() {
     issue(&h, REPO, 2, &[FLOW], 2);
     issue(&h, "acme/other", 9, &[FLOW], 3);
     h.github.set_body("acme/other", 9, "TOP_SECRET_OTHER_REPO\n- Blocked by: #1\n");
-    h.fake.put(t3_codemode::fake::thread("t-other-repo", "running", "2026-10-18T10:00:00Z"));
+    h.fake.put(inspan::fake::thread("t-other-repo", "running", "2026-10-18T10:00:00Z"));
     h.wf(
         "t-other-repo",
         "join",
@@ -6832,12 +6820,12 @@ async fn board_triage_dag_safety_guards_cycles_vars_and_scope() {
     // 2. Session vars persistence is blocked for both the triage thread and caller-less runs while triage is live (CR#1).
     let _ = s.h.exec_as("launch:1", "async () => { vars.pwn = 1; return 1; }").await;
     assert!(
-        s.h.app.store.kv_get("thread:launch:1", t3_codemode::app::VARS_KEY).unwrap().is_none(),
+        s.h.app.store.kv_get("thread:launch:1", inspan::app::VARS_KEY).unwrap().is_none(),
         "triage thread must not persist session vars"
     );
     let _ = s.h.exec("async () => { vars.anon = 1; return 1; }").await;
     assert!(
-        s.h.app.store.kv_get("default", t3_codemode::app::VARS_KEY).unwrap().is_none(),
+        s.h.app.store.kv_get("default", inspan::app::VARS_KEY).unwrap().is_none(),
         "anonymous run must not persist session vars while triage is live"
     );
 
@@ -6878,7 +6866,7 @@ async fn board_triage_dag_safety_guards_cycles_vars_and_scope() {
     )
     .await;
     assert_eq!(spoof_triage_hdr["isError"], true, "{spoof_triage_hdr}");
-    assert!(s.h.app.store.kv_get("thread:mcp:worker", t3_codemode::app::VARS_KEY).unwrap().is_none());
+    assert!(s.h.app.store.kv_get("thread:mcp:worker", inspan::app::VARS_KEY).unwrap().is_none());
     assert!(s.h.app.store.kv_get("thread:mcp:worker", "spoof").unwrap().is_none());
     // Header-authenticated non-triage thread still works while triage is live.
     let legit_hdr =
@@ -6886,7 +6874,7 @@ async fn board_triage_dag_safety_guards_cycles_vars_and_scope() {
             .await;
     assert!(legit_hdr.get("isError").is_none(), "{legit_hdr}");
     assert_eq!(s.h.app.store.kv_get("thread:mcp:worker", "ok").unwrap(), Some(json!(1)));
-    assert_eq!(s.h.app.store.kv_get("thread:mcp:worker", t3_codemode::app::VARS_KEY).unwrap(), Some(json!({"ok": 1})));
+    assert_eq!(s.h.app.store.kv_get("thread:mcp:worker", inspan::app::VARS_KEY).unwrap(), Some(json!({"ok": 1})));
 
     // 3. Omitted blockedOnThreadWait / pendingBackgroundTasks in terminal thread reply keeps triage open (CR#10).
     s.h.fake.put(json!({
@@ -6908,7 +6896,7 @@ async fn board_triage_dag_safety_guards_cycles_vars_and_scope() {
     assert!(open1);
 
     // Explicitly empty pending-work fields allow completion.
-    s.h.fake.put(t3_codemode::fake::thread("launch:1", "completed", "2026-10-18T10:01:00Z"));
+    s.h.fake.put(inspan::fake::thread("launch:1", "completed", "2026-10-18T10:01:00Z"));
     assert!(!s.h.app.wf.check_asks(None).await.unwrap());
 
     // Once no triage run is live, body `thread` fallback works again for non-triage threads.
@@ -7063,7 +7051,7 @@ async fn launching_pending_tickets_render_and_click_identically_in_flow_mode_and
             thread: None,
             link: None,
             project: Some("p-widgets".into()),
-            identity: t3_codemode::store::Identity { issue: Some("acme/widgets#2".into()), ..Default::default() },
+            identity: inspan::store::Identity { issue: Some("acme/widgets#2".into()), ..Default::default() },
             brief: None,
             nudged: None,
             unlinked: false,
@@ -9539,7 +9527,7 @@ async fn a_short_label_ticket_still_watches_its_epic_after_the_repo_is_renamed()
     let h = flowing(2);
     issue(&h, REPO, 5, &[], 1);
     result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#5' })").await);
-    let mut t = t3_codemode::fake::thread("mcp:t10", "running", T0);
+    let mut t = inspan::fake::thread("mcp:t10", "running", T0);
     t["projectId"] = json!("p-widgets");
     h.fake.put(t);
     h.wf("mcp:t10", "join", json!({"parent": BOARD, "label": "widgets#10", "role": "ticket"})).await;
@@ -9671,7 +9659,7 @@ async fn a_triage_launch_whose_reply_was_lost_records_one_read_only_thread_when_
     let stored = h.app.store.ask_launches().unwrap();
     assert_eq!(stored.len(), 1, "{stored:?}");
     let again = h.app.wf.start_flow_triage().await.unwrap_err();
-    assert!(again.is::<t3_codemode::flow_triage::TriageRunning>(), "{again:#}");
+    assert!(again.is::<inspan::flow_triage::TriageRunning>(), "{again:#}");
 
     h.app.wf.resume_launches().await.unwrap();
     let launches = || h.fake.calls().iter().filter(|c| *c == "t3_thread_launch").count();
@@ -9695,7 +9683,7 @@ async fn a_triage_launch_whose_reply_was_lost_records_one_read_only_thread_when_
 #[tokio::test]
 async fn a_profile_label_launches_with_its_profile_and_an_unknown_one_launches_without() {
     let h = flowing_with(2, "auto");
-    let cfg = t3_codemode::platform::config_dir_under(&h.dir.path().join("home"), None).join("workflow.json");
+    let cfg = inspan::platform::config_dir_under(&h.dir.path().join("home"), None).join("workflow.json");
     std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
     std::fs::write(cfg, json!({"profiles": {"docs": {"passes": []}}}).to_string()).unwrap();
     issue(&h, REPO, 1, &[FLOW, "Profile: DOCS"], 1);

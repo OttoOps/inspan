@@ -4,14 +4,14 @@ use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use inspan::fake::provider;
+use inspan::server;
+use inspan::setup::{self, WriteOpts};
+use inspan::skills::Bundle;
+use inspan::slots::{Folders, realpath};
+use inspan::steps::{Env, RULE_END, RULE_START};
 use serde_json::{Value, json};
 use socket2::{Domain, Socket, Type};
-use t3_codemode::fake::provider;
-use t3_codemode::server;
-use t3_codemode::setup::{self, WriteOpts};
-use t3_codemode::skills::Bundle;
-use t3_codemode::slots::{Folders, realpath};
-use t3_codemode::steps::{Env, RULE_END, RULE_START};
 
 use crate::common::H;
 
@@ -70,7 +70,7 @@ impl SetupEnv {
         // Put git in bin if found on PATH so git_root works even with a minimal PATH.
         if let Some(path_var) = std::env::var_os("PATH") {
             for d in std::env::split_paths(&path_var) {
-                let g = d.join(t3_codemode::platform::exe_name("git"));
+                let g = d.join(inspan::platform::exe_name("git"));
                 if g.is_file() {
                     #[cfg(unix)]
                     let _ = std::os::unix::fs::symlink(&g, bin.join("git"));
@@ -85,7 +85,7 @@ impl SetupEnv {
         let port = closed.local_addr().unwrap().as_socket().unwrap().port();
         let claude = home.join(".claude");
         let codex = home.join(".codex");
-        let config = t3_codemode::platform::config_dir_under(&home, None).join("workflow.json");
+        let config = inspan::platform::config_dir_under(&home, None).join("workflow.json");
         SetupEnv { dir, home, repo, bin, claude, codex, config, _closed: closed, port }
     }
 
@@ -519,7 +519,7 @@ fn detect_platform_reports_systemd_user_units() {
     #[cfg(target_os = "linux")]
     {
         let fake_systemctl = s.bin.join("systemctl");
-        t3_codemode::fake::write_executable(&fake_systemctl, "#!/bin/sh\nexit 0\n");
+        inspan::fake::write_executable(&fake_systemctl, "#!/bin/sh\nexit 0\n");
         let plat = s.detect(&[])["platform"].clone();
         assert_eq!(plat["systemdUser"], true);
         assert_eq!(plat["t3cmSupported"], true);
@@ -541,8 +541,8 @@ fn t3cm_missing_and_stopped() {
 #[test]
 fn t3cm_running_and_connected() {
     let mut s = SetupEnv::new();
-    let fake_bin = s.bin.join(t3_codemode::platform::exe_name("t3cm"));
-    t3_codemode::fake::write_executable(&fake_bin, "#!/bin/sh\n");
+    let fake_bin = s.bin.join(inspan::platform::exe_name("t3cm"));
+    inspan::fake::write_executable(&fake_bin, "#!/bin/sh\n");
     s.port = serve_health(json!({"version": "9.9.9", "t3": {"connected": true}}).to_string());
     let t = s.detect(&["--no-t3"])["t3cm"].clone();
     assert_eq!(t["binary"], fake_bin.to_string_lossy().as_ref());
@@ -613,8 +613,8 @@ fn write_records_the_bare_choice() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("review: sol-loop (Skill tool) [user]"), "{stdout}");
     let folders = Folders::under(&s.home, None);
-    let enabled = t3_codemode::slots::Enabled::load(&folders.claude, &s.repo);
-    let resolved = t3_codemode::slots::Resolved::build(&t3_codemode::slots::Inputs {
+    let enabled = inspan::slots::Enabled::load(&folders.claude, &s.repo);
+    let resolved = inspan::slots::Resolved::build(&inspan::slots::Inputs {
         folders: &folders,
         root: &s.repo,
         listed: &["cbrip:sol-loop".into()],
@@ -1121,8 +1121,8 @@ fn steps_stamped_bundle_records_its_release() {
     let s = SetupEnv::new();
     let embedded = Bundle::embedded();
     let files = [
-        (t3_codemode::steps::CATALOG.to_string(), embedded.raw(t3_codemode::steps::CATALOG).unwrap().to_vec()),
-        (t3_codemode::steps::RULE.to_string(), embedded.raw(t3_codemode::steps::RULE).unwrap().to_vec()),
+        (inspan::steps::CATALOG.to_string(), embedded.raw(inspan::steps::CATALOG).unwrap().to_vec()),
+        (inspan::steps::RULE.to_string(), embedded.raw(inspan::steps::RULE).unwrap().to_vec()),
     ];
     let custom = Bundle::new("9.8.7", files);
     let folders = Folders::under(&s.home, None);

@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::common::*;
+use inspan::board::{BOARD, LaunchArgs};
+use inspan::config::Config;
+use inspan::fake::{Failure, Gate, Rule, project, provider};
+use inspan::store::{LaunchStage, Pending, PendingLaunch};
 use serde_json::json;
-use t3_codemode::board::{BOARD, LaunchArgs};
-use t3_codemode::config::Config;
-use t3_codemode::fake::{Failure, Gate, Rule, project, provider};
-use t3_codemode::store::{LaunchStage, Pending, PendingLaunch};
 
 const OPUS: &str = "claude-opus-5-5";
 
@@ -449,7 +449,7 @@ async fn an_old_ticket_rejoining_leaves_a_relaunchs_unconfirmed_reservation_alon
     let msg = h.fake.launched()[0]["message"].as_str().unwrap().to_string();
     let call = msg.lines().find(|l| l.starts_with("async () =>")).expect("join call in brief").to_string();
     h.exec_as("launch:1", &call).await;
-    h.fake.put(t3_codemode::fake::thread("launch:1", "idle", T0));
+    h.fake.put(inspan::fake::thread("launch:1", "idle", T0));
     assert_eq!(h.app.wf.close_ticket("launch:1", false).await.unwrap()["closed"], true);
     lose_reply(&h, 1);
     let relaunch = h.app.wf.launch_ticket(args(1)).await.unwrap();

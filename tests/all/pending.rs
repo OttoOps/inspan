@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
-use t3_codemode::board::BOARD;
-use t3_codemode::config::{Config, LinkParams};
-use t3_codemode::doctor;
-use t3_codemode::fake::{Gate, Rule, project};
-use t3_codemode::store::{
+use inspan::board::BOARD;
+use inspan::config::{Config, LinkParams};
+use inspan::doctor;
+use inspan::fake::{Gate, Rule, project};
+use inspan::store::{
     AskLaunch, Bind, Identity, LEGACY_LAUNCH_ID, LaunchStage, Pending, PendingLaunch, PickHold, PickRecord, Store,
 };
+use serde_json::{Value, json};
 
 use crate::board::start;
 use crate::common::*;

@@ -1,10 +1,10 @@
 use std::time::Instant;
 
 use crate::common::*;
+use inspan::config::Config;
+use inspan::js::normalize_code;
+use inspan::truncate::{self, MARKER, MAX_CHARS};
 use serde_json::{Value, json};
-use t3_codemode::config::Config;
-use t3_codemode::js::normalize_code;
-use t3_codemode::truncate::{self, MARKER, MAX_CHARS};
 
 #[tokio::test]
 async fn returns_the_result_as_json() {
