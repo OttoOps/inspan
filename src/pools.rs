@@ -648,6 +648,11 @@ impl Wf {
         }
     }
 
+    pub(crate) fn instance_settings(&self) -> Value {
+        let source = self.usage.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        source.map_or(Value::Null, |s| s.instance_settings())
+    }
+
     async fn capabilities(&self, model: Option<&str>) -> Result<Value> {
         Ok(to_json(&self.harness().capabilities(model).await?))
     }

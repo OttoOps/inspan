@@ -9916,8 +9916,8 @@ function routeReset(m) {
 }
 
 function routeLabel(r, m, short) {
-  if (r.mode !== "pool") return [m.instanceId].concat(short ? [] : [m.model, m.effort]).filter(Boolean).join(" · ") + " (no pool)";
-  return [m.instanceId, routePct(m), routeReset(m)].filter(Boolean).join(" ");
+  if (r.mode !== "pool") return [instanceName(m.instanceId)].concat(short ? [] : [m.model, m.effort]).filter(Boolean).join(" · ") + " (no pool)";
+  return [instanceName(m.instanceId), routePct(m), routeReset(m)].filter(Boolean).join(" ");
 }
 
 function routeItem(r, m, short) {
@@ -9940,11 +9940,11 @@ function routeTip(r) {
     rows.push(h("p", {}, "Pool " + r.pool + ", strategy " + (r.strategy || "unknown") + "; " + basis + "."));
   } else {
     const m = ms[0];
-    rows.push(h("p", {}, m ? "No pool: launches run on " + m.instanceId + (m.model ? ", " + m.model : "") +
+    rows.push(h("p", {}, m ? "No pool: launches run on " + instanceName(m.instanceId) + (m.model ? ", " + m.model : "") +
       (m.effort ? ", effort " + m.effort : "") + "." : "No pool."));
   }
   for (const m of ms) {
-    const bits = [m.instanceId, ROUTE_STATUS[m.status] || m.status];
+    const bits = [instanceName(m.instanceId), ROUTE_STATUS[m.status] || m.status];
     if (r.mode === "pool") bits.push(routePct(m));
     if (typeof m.running === "number") bits.push(m.running + " running");
     const why = [];
@@ -9965,6 +9965,7 @@ function setRouteTip(on) {
 
 function paintRouting(s) {
   const r = s && s.routing;
+  if (r && !instanceNamesReady()) return;
   const wrap = $("route");
   wrap.hidden = !r;
   if (!r) { routing.key = ""; routing.pinned = false; setRouteTip(false); rpShow(false); return; }
@@ -10107,7 +10108,7 @@ function rpLive(r) {
   const run = Array.isArray(r.running) ? r.running.filter((x) => x.threads > 0) : null;
   setText($("rp-running"), r.runningError ? "Running threads unknown: " + r.runningError
     : !run ? "Running threads unknown."
-    : run.length ? run.map((x) => x.instanceId + " " + x.threads).join(" · ") : "No threads running.");
+    : run.length ? run.map((x) => instanceName(x.instanceId) + " " + x.threads).join(" · ") : "No threads running.");
   if (rpanel.data) rpPaint(rpanel.data);
   rpDue();
 }
@@ -10133,7 +10134,7 @@ function rpMember(d, m) {
     picked ? "picked by " + picked : null, skipped ? "skipped: " + skipped : null].filter(Boolean).join(". ");
   return h("li", { class: "rp-mem " + m.status, "data-member": m.instanceId || "" },
     h("span", { class: "rdot " + m.status, "aria-hidden": "true" }),
-    h("span", { class: "rp-name", title: m.instanceId || null }, m.instanceId || "no instance"),
+    h("span", { class: "rp-name", title: instanceName(m.instanceId) || null }, instanceName(m.instanceId) || "no instance"),
     h("span", { class: "rp-pct" }, pct === null ? "" : pct + "%"),
     pool && pct !== null ? h("span", { class: "rp-meter", "aria-hidden": "true" }, rpBar(pct)) : null,
     h("span", { class: "meta", "data-part": "facts" }, facts.join(" · "), until ? " · " : null, until),
@@ -10182,7 +10183,7 @@ function rpSeries(d, ids) {
   setAttr($("rp-series"), "aria-label", d.picks + (d.picks === 1 ? " pick" : " picks") + " " + rpSpan(d) + " in " + buckets.length + " bars of " + rpWidth(s.bucketMinutes) + ", at most " + most + " in one bar");
   setText($("rp-from"), d.sinceLocal ? clock(d.sinceLocal) : "first pick");
   setText($("rp-to"), "now");
-  $("rp-key").replaceChildren(...ids.map((id) => h("li", {}, h("span", { class: "rp-sw " + rpColor(ids, id), "aria-hidden": "true" }), id)));
+  $("rp-key").replaceChildren(...ids.map((id) => h("li", {}, h("span", { class: "rp-sw " + rpColor(ids, id), "aria-hidden": "true" }), instanceName(id))));
 }
 
 function rpTok(n) {
@@ -10232,7 +10233,7 @@ function rpTokens(d, colors) {
   const most = rpBars($("rp-tok-series"), buckets, ids, colors, value, (n) => rpTok(n) + " tokens");
   setAttr($("rp-tok-series"), "aria-label", rpTok(sum(t)) + " tokens " + span + " in " + buckets.length + " bars of " + rpWidth(s.bucketMinutes) + ", at most " + rpTok(most) + " in one bar");
   setText($("rp-tok-from"), d.sinceLocal ? clock(d.sinceLocal) : "first run");
-  $("rp-tok-key").replaceChildren(...ids.map((id) => h("li", {}, h("span", { class: "rp-sw " + rpColor(colors, id), "aria-hidden": "true" }), id + " " + rpTok(sum(by[id])))));
+  $("rp-tok-key").replaceChildren(...ids.map((id) => h("li", {}, h("span", { class: "rp-sw " + rpColor(colors, id), "aria-hidden": "true" }), instanceName(id) + " " + rpTok(sum(by[id])))));
 }
 
 function rpPaint(d) {
@@ -10268,7 +10269,7 @@ function rpPaint(d) {
   const recent = (d.recent || []).slice(0, 5);
   $("rp-recent-sec").hidden = !recent.length;
   $("rp-recent").replaceChildren(...recent.map((p) => h("li", {}, h("span", { class: "tm" }, clock(p.atLocal)),
-    h("span", { class: "clip" }, p.instanceId + " · " + (RP_PICK[p.kind] || p.kind)))));
+    h("span", { class: "clip" }, instanceName(p.instanceId) + " · " + (RP_PICK[p.kind] || p.kind)))));
 }
 
 function initRoutePanel() {
@@ -13152,6 +13153,39 @@ function wire() {
 }
 
 const MAX_MODEL_RETRIES = 3;
+
+function instanceNamesReady() {
+  return !!(modelsState.data || modelsState.refreshErr);
+}
+
+function relabelInstances() {
+  for (const el of document.querySelectorAll("[data-instance]")) setText(el, instanceName(el.getAttribute("data-instance")));
+  if (state && state.routing) {
+    routing.key = "";
+    paintRouting(state);
+  }
+}
+
+function instanceName(id) {
+  if (!instanceNamesReady()) return id ? "..." : "";
+  const labels = modelsState.data && modelsState.data.instanceLabels;
+  const name = id && labels && labels[id];
+  return typeof name === "string" && name ? name : id || "";
+}
+
+function instanceNamesKey() {
+  const d = modelsState.data || {};
+  return JSON.stringify([d.instanceLabels || {}, d.sharedInstanceNames || []]);
+}
+
+function instanceNameHint() {
+  const shared = (modelsState.data && modelsState.data.sharedInstanceNames) || [];
+  if (!shared.length) return null;
+  const names = shared.map((n) => "\u201c" + n + "\u201d").join(", ");
+  return h("p", { class: "meta", "data-part": "shared-names" },
+    (shared.length === 1 ? "Two or more instances share the name " : "Instances share the names ") + names +
+    ", so their labels add the driver and home folder. Rename one of them in T3 to tell them apart.");
+}
 const modelsState = {
   data: null,
   appliedRev: -1,
@@ -13188,7 +13222,7 @@ function formatModelChoice(m) {
     const detail = [m.model, m.effort].filter(Boolean).join(" · ");
     return detail ? base + " (" + detail + ")" : base;
   }
-  return [m.instanceId || m.provider, m.model, m.effort].filter(Boolean).join(" · ") || "unset";
+  return [instanceName(m.instanceId || m.provider), m.model, m.effort].filter(Boolean).join(" · ") || "unset";
 }
 
 const launchProjectPicks = new Map();
@@ -13713,7 +13747,7 @@ function paintPoolInfo(which) {
   const count = (chosen.members || []).length;
   const membersWord = count === 1 ? "1 member" : count + " members";
   if (chosen.mixed) {
-    const desc = (chosen.members || []).map((m) => m.instanceId + ": " + m.model + (m.effort ? " " + m.effort : "")).join(", ");
+    const desc = (chosen.members || []).map((m) => instanceName(m.instanceId) + ": " + m.model + (m.effort ? " " + m.effort : "")).join(", ");
     setText(info, "Mixed pool · " + chosen.strategy + " (" + membersWord + "): " + desc);
   } else {
     const parts = [chosen.driver, chosen.model, chosen.effort, chosen.strategy + " (" + membersWord + ")"].filter(Boolean);
@@ -13764,7 +13798,7 @@ function syncPickerSection(which, force) {
     psel.disabled = false;
     const pOpts = providers.map((x) => ({
       value: x.id,
-      label: x.name && x.name !== x.id ? x.name + " (" + x.id + ")" : x.id,
+      label: instanceName(x.id),
     }));
     const wantProv = cfg.instanceId || cfg.provider || "";
     populateOptions(psel, pOpts, wantProv);
@@ -13818,6 +13852,7 @@ function paintModels(forceForm) {
   paintRepoOverrides("md-repo-overrides", "md-repo-list", "repoOverrides");
   paintRepoOverrides("md-worker-overrides", "md-worker-list", "workerRepoOverrides");
   settingsModelsChanged();
+  relabelInstances();
 }
 
 function applyModelsSnapshot(d, seq, forceForm) {
@@ -14443,6 +14478,7 @@ const conf = {
   liveBusy: false,
   newPool: "",
   instanceIds: [],
+  instanceNames: "",
   renames: new Map(),
   renaming: null,
   renameText: "",
@@ -14853,7 +14889,7 @@ function confChoice(sec, path, o) {
       const listed = o.list();
       const items = [{ value: "", label: o.empty }, ...listed];
       if (cur && !listed.some((it) => it.value === cur)) {
-        items.push({ value: cur, label: cur + (listed.length ? " (not in T3's list)" : "") });
+        items.push({ value: cur, label: (o.show ? o.show(cur) : cur) + (listed.length ? " (not in T3's list)" : "") });
       }
       items.push({ value: OPT_TYPED, label: "Type another value..." });
       const want = typed.hidden ? cur : OPT_TYPED;
@@ -15199,7 +15235,7 @@ function confInstanceReserve(id) {
 
 function confInheritedReserve(id, overridden) {
   const v = confInstanceReserve(id);
-  const from = v === null ? "0%, as no instance default is set" : v + "% from instance " + id;
+  const from = v === null ? "0%, as no instance default is set" : v + "% from instance " + instanceName(id);
   return { placeholder: String(v === null ? 0 : v), note: (overridden ? "Overrides " : "Unset, so it inherits ") + from + "." };
 }
 
@@ -15224,12 +15260,11 @@ function confInstances() {
     confSlot(sec, [["instances"]]),
     ...kids);
   conf.instanceIds = confInstanceIds();
+  conf.instanceNames = instanceNamesKey();
   if (all !== undefined && !isObj(all)) return group(h("p", { class: "meta" }, "instances is not an object. Fix it under All keys (JSON)."));
   if (!conf.instanceIds.length) return group(h("p", { class: "meta" }, "No instances yet. The instances T3 lists show here."));
-  const names = new Map(confProviders().map((p) => [p.id, p.name]));
-  return group(h("div", { class: "conf-grid" }, conf.instanceIds.map((id) => {
-    const name = names.get(id);
-    const label = name && name !== id ? name + " (" + id + ")" : id;
+  return group(instanceNameHint(), h("div", { class: "conf-grid" }, conf.instanceIds.map((id) => {
+    const label = instanceName(id);
     const entry = getAt(all, [id]);
     if (entry !== undefined && !isObj(entry)) {
       return h("div", { class: "conf-field" }, h("span", { class: "conf-name" }, label), confSlot(sec, [["instances", id]]),
@@ -15406,9 +15441,9 @@ function confMember(name, pool, member, i, count) {
   const driver = () => mixed ? null : getAt(conf.draft, ["pools", name, "driver"]);
   return h("li", { class: "conf-member" }, head, slot, h("div", { class: "conf-grid" },
     confChoice(sec, at("instanceId"), {
-      label: "Instance", name: "Instance of " + who, empty: "Choose an instance",
+      label: "Instance", name: "Instance of " + who, empty: "Choose an instance", show: instanceName,
       list: () => confProviders().filter((p) => !driver() || p.driver === driver())
-        .map((p) => ({ value: p.id, label: p.name && p.name !== p.id ? p.name + " (" + p.id + ")" : p.id })),
+        .map((p) => ({ value: p.id, label: instanceName(p.id) })),
       after: () => {
         const p = provider()[0];
         if (!mixed && !driver() && p && p.driver) confSet(["pools", name, "driver"], p.driver);
@@ -16091,7 +16126,7 @@ function closeSettings() {
 
 function settingsModelsChanged() {
   if (!SETTINGS || !$("settings-dlg").open) return;
-  if (conf.draft && !sameJson(conf.instanceIds, confInstanceIds())) {
+  if (conf.draft && (!sameJson(conf.instanceIds, confInstanceIds()) || conf.instanceNames !== instanceNamesKey())) {
     buildSection("pools");
     paintFields();
   }
@@ -16217,10 +16252,13 @@ function launchDone(x) {
 
 function launchedRow(x) {
   if (!x.ok) return h("li", { class: "bad" }, h("span", {}, launchFailure(x) + (x.card ? " (card " + x.card + ")" : "")));
-  const via = [x.instanceId, x.model, x.effort].filter(Boolean).join(" · ");
-  const tail = via ? " (" + via + (x.modelSource ? ", " + sourceLabel(x.modelSource) : "") + ")" : "";
+  const rest = [x.model, x.effort].filter(Boolean);
+  const who = x.instanceId ? h("span", { "data-instance": x.instanceId }, instanceName(x.instanceId)) : null;
+  const tail = who || rest.length
+    ? [" (", who, (who && rest.length ? " · " : "") + rest.join(" · ") + (x.modelSource ? ", " + sourceLabel(x.modelSource) : "") + ")"]
+    : [];
   const from = x.resolved ? " from " + x.issue : "";
-  return h("li", { class: "good" }, h("span", {}, "Launched " + x.label + from + tail), threadLink(x.link, "thread", "Open thread for " + x.label));
+  return h("li", { class: "good" }, h("span", {}, "Launched " + x.label + from, ...tail), threadLink(x.link, "thread", "Open thread for " + x.label));
 }
 
 function launchRows(x) {

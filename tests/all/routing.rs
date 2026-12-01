@@ -394,6 +394,8 @@ async fn the_usage_stats_route_takes_a_window() {
     }
 }
 
+const NAMES_LOADED: &str = "modelsState.data = { instanceLabels: {} };";
+
 const HEADER: &str = r#"
 const text = (id) => document.getElementById(id).textContent;
 const tip = () => document.getElementById("route-tip");
@@ -405,7 +407,7 @@ async fn header(h: H, before: impl FnOnce(&H), scenario: &str) -> Value {
     b.h.app.wf.refresh_routing().await.unwrap();
     let html = b.page().await;
     let (_, st) = b.get("/api/state").await;
-    run_page_async_with(&html, "", &format!("() => {{\n{HEADER}\nconst base = {st};\n{scenario}\n}}"))
+    run_page_async_with(&html, "", &format!("() => {{\n{HEADER}\n{NAMES_LOADED}\nconst base = {st};\n{scenario}\n}}"))
 }
 
 #[tokio::test]
@@ -521,7 +523,7 @@ fn panel_page(html: &str, prelude: &str, st: &Value, views: &Value, extra: &str,
         html,
         prelude,
         &format!(
-            "async () => {{\n{PANEL}\nconst base = {st};\nlet views = {views};\n{extra}\nfetchReply = (url) => {{ const m = /^\\/api\\/usage-stats\\?window=(\\w+)$/.exec(url); return m ? reply(200, views[m[1]]) : new Promise(() => {{}}); }};\n{scenario}\n}}"
+            "async () => {{\n{PANEL}\n{NAMES_LOADED}\nconst base = {st};\nlet views = {views};\n{extra}\nfetchReply = (url) => {{ const m = /^\\/api\\/usage-stats\\?window=(\\w+)$/.exec(url); return m ? reply(200, views[m[1]]) : new Promise(() => {{}}); }};\n{scenario}\n}}"
         ),
     )
 }
@@ -840,4 +842,112 @@ return {{ before, after, again: asked().length }};
         (r["before"]["asked"].clone(), r["after"]["asked"].clone(), r["again"].clone()),
         (json!(1), json!(2), json!(2))
     );
+}
+
+fn named(id: &str, name: &str) -> Value {
+    let mut p = provider(id, "claudeAgent", &[OPUS]);
+    p["displayName"] = json!(name);
+    p
+}
+
+async fn named_board() -> Board {
+    let members = json!([{"instanceId": "claude-a"}, {"instanceId": "claude-b"}, {"instanceId": "claude-c"}]);
+    let h = pooled(members);
+    h.fake.set_providers(vec![
+        named("claude-a", "Claude Prime"),
+        named("claude-b", "Claude"),
+        named("claude-c", "Claude"),
+    ]);
+    let settings = h.dir.path().join("t3-settings.json");
+    let instances =
+        json!({"providerInstances": {"claude-b": {"driver": "claudeAgent", "config": {"homePath": "~/.claude-2"}}}});
+    std::fs::write(&settings, instances.to_string()).unwrap();
+    h.app.wf.set_usage_source(Some(Arc::new(t3_codemode::usage::T3Usage::new(settings))));
+    for n in 1..=3 {
+        launch(&h, n).await;
+    }
+    let b = Board::start(h).await;
+    b.h.app.wf.refresh_routing().await.unwrap();
+    b
+}
+
+#[tokio::test]
+async fn the_models_view_names_each_instance_and_tells_shared_names_apart() {
+    let b = named_board().await;
+    let (status, v) = b.get("/api/models").await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        v["instanceLabels"],
+        json!({
+            "claude-a": "Claude Prime",
+            "claude-b": "Claude · claudeAgent driver · ~/.claude-2",
+            "claude-c": "Claude · claudeAgent driver · default home",
+        })
+    );
+    assert_eq!(v["sharedInstanceNames"], json!(["Claude"]));
+}
+
+#[tokio::test]
+async fn the_board_labels_instances_by_display_name_not_id() {
+    let b = named_board().await;
+    let html = b.page().await;
+    let (st, views) = snapshot(&b).await;
+    let models = b.get("/api/models").await.1;
+    let r = panel_page(
+        &html,
+        "",
+        &st,
+        &views,
+        &format!(
+            "const models = {models};\nconst ids = /claude-[abc]/;\nconst attrs = (sel, a) => document.querySelectorAll(sel).map((e) => e.getAttribute(a) || \"\");"
+        ),
+        r##"
+modelsState.data = null;
+const views0 = fetchReply;
+fetchReply = (url, opts) => url === "/api/models" ? reply(200, models) : views0(url, opts);
+const row = launchedRow({ ok: true, label: "acme/widgets#9", issue: "acme/widgets#9", instanceId: "claude-b", model: "m" });
+document.getElementById("launch-out").append(row);
+emitState(base);
+const el = (id) => document.getElementById(id);
+const early = { wide: el("route-wide").textContent, aria: el("route-btn").getAttribute("aria-label") || "", row: row.textContent };
+await refreshModels(true);
+document.getElementById("route-btn").dispatch("click");
+await tick();
+const launched = row.textContent;
+const shown = {
+  wide: q("#route-wide").textContent,
+  aria: q("#route-btn").getAttribute("aria-label"),
+  tip: q("#route-tip").textContent,
+  members: members().join("\n"),
+  titles: attrs("#rp-members .rp-name", "title").join("\n"),
+  running: q("#rp-running").textContent,
+  recent: q("#rp-recent").textContent,
+  key: q("#rp-key").textContent,
+  picker: document.querySelectorAll("#" + pickerPrefix("ticket") + "-provider option").map((o) => o.textContent).join("\n"),
+  choice: formatModelChoice({ mode: "model", instanceId: "claude-a", model: "m" }),
+  hint: (instanceNameHint() || { textContent: "" }).textContent,
+  launched,
+};
+const leaks = Object.entries(shown).filter(([, v]) => ids.test(v)).map(([k, v]) => k + ": " + v);
+return { shown, leaks, early, data: document.querySelectorAll("#rp-members li").map((li) => li.getAttribute("data-member")) };
+"##,
+    );
+    assert_eq!(r["leaks"], json!([]), "{r}");
+    let s = &r["shown"];
+    let b2 = "Claude · claudeAgent driver · ~/.claude-2";
+    let c = "Claude · claudeAgent driver · default home";
+    for key in ["wide", "aria", "tip", "members", "titles", "key"] {
+        let text = s[key].as_str().unwrap();
+        for name in ["Claude Prime", b2, c] {
+            assert!(text.contains(name), "{key} lacks {name}: {text}");
+        }
+    }
+    assert!(s["running"].as_str().unwrap().contains("Claude Prime 1"), "{r}");
+    assert!(s["recent"].as_str().unwrap().contains("Claude Prime"), "{r}");
+    assert_eq!(s["picker"], format!("Claude Prime\n{b2}\n{c}"), "{r}");
+    assert_eq!(s["choice"], "Claude Prime · m", "{r}");
+    assert!(s["hint"].as_str().unwrap().contains("Rename one of them in T3"), "{r}");
+    assert_eq!(s["launched"], format!("Launched acme/widgets#9 ({b2} · m)"), "{r}");
+    assert_eq!(r["data"], json!(["claude-a", "claude-b", "claude-c"]), "{r}");
+    assert_eq!(r["early"], json!({"wide": "", "aria": "", "row": "Launched acme/widgets#9 (... · m)"}), "{r}");
 }

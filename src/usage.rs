@@ -20,6 +20,10 @@ pub struct Usage {
 /// so t3cm drops it and treats the instance as reporting no usage.
 pub trait UsageSource: Send + Sync {
     fn usage<'a>(&'a self, instances: &'a [String]) -> BoxFut<'a, Result<BTreeMap<String, Usage>>>;
+
+    fn instance_settings(&self) -> Value {
+        Value::Null
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -85,6 +89,13 @@ impl UsageSource for T3Usage {
                 }
             }
             Ok(out)
+        })
+    }
+
+    fn instance_settings(&self) -> Value {
+        self.instances().unwrap_or_else(|e| {
+            tracing::warn!("could not read T3's instance settings: {e:#}");
+            Value::Null
         })
     }
 }
