@@ -968,11 +968,11 @@ impl Wf {
                 pr: old.as_ref().and_then(|o| o.pr.clone()),
             })
         })?;
+        self.store.pending_mark_linked(me)?;
         let ln = match bound {
             Bind::Kept(l) => return Ok(json!({"parent": l.parent, "label": l.label})),
             Bind::Saved(l) => l,
         };
-        self.store.pending_mark_linked(me)?;
         if let Err(e) = self.epic_offer_on_join(&ln) {
             tracing::warn!("{} joined, but raising its run preview card failed: {e:#}", ln.label);
         }

@@ -1558,9 +1558,9 @@ impl Store {
     }
 
     pub fn pending_mark_linked(&self, parent: &str) -> Result<()> {
-        for p in self.pending_all()?.into_iter().filter(|p| p.parent == parent && p.unlinked) {
-            self.pending_put(&Pending { unlinked: false, ..p })?;
-        }
+        self.with(|c| {
+            c.execute("UPDATE pending SET data = json_remove(data, '$.unlinked') WHERE parent = ?1", params![parent])
+        })?;
         Ok(())
     }
 
