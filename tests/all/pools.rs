@@ -2,12 +2,14 @@ use crate::common::*;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use t3_codemode::board::BOARD;
+use t3_codemode::board::{BOARD, DispatchArgs, LaunchArgs};
 use t3_codemode::clock::local_clock;
 use t3_codemode::config::Config;
 
 use t3_codemode::app::App;
-use t3_codemode::fake::{FakeUsage, disabled_provider, project, provider, thread, usage_limit_item};
+use t3_codemode::fake::{
+    Failure, FakeUsage, Gate, Rule, disabled_provider, project, provider, thread, usage_limit_item,
+};
 use t3_codemode::pools::{Inputs, PoolConfig, PoolMember, Reserve, choose};
 use t3_codemode::store::{Limit, Store};
 use t3_codemode::usage::Usage;
@@ -1756,4 +1758,142 @@ async fn usage_stats_holds_a_member_at_its_inherited_reserve() {
     assert_eq!(m[0]["status"], "reserve");
     assert_eq!(reserve_of(&m[0]), (30.0, true));
     assert_eq!(m[1]["status"], "ready");
+}
+
+fn credits(h: &H) -> BTreeMap<String, i64> {
+    h.app.store.pool_credits("opus").unwrap().into_iter().filter(|(_, c)| *c != 0).collect()
+}
+
+fn unbound_picks(h: &H) -> usize {
+    h.app.store.picks("opus", 100).unwrap().iter().filter(|p| p.thread.is_none()).count()
+}
+
+fn bound_threads(h: &H) -> Vec<String> {
+    let mut picks = h.app.store.picks("opus", 100).unwrap();
+    picks.reverse();
+    picks.into_iter().filter_map(|p| p.thread).collect()
+}
+
+async fn hold_and_drop<F: std::future::Future>(fut: F, gate: &Gate) {
+    tokio::select! {
+        _ = fut => panic!("the caller finished while a fake still held its call"),
+        _ = gate.arrived() => {}
+    }
+}
+
+async fn settle(what: &str, mut done: impl FnMut() -> bool) {
+    for _ in 0..2_500 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+    panic!("{what} never settled");
+}
+
+fn refuse_launch(h: &H) {
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::refused("t3_thread_launch: launch refused")));
+}
+
+#[tokio::test]
+async fn a_failed_board_launch_rolls_back_its_pick() {
+    let steady = pooled("weighted", two(1, 3));
+    let all = launches(&steady, 1, 2).await;
+    let h = pooled("weighted", two(1, 3));
+    let first = launch(&h, 1).await;
+    assert_eq!(bound_threads(&h), vec![first["thread"].as_str().unwrap().to_string()]);
+    let before = credits(&h);
+    assert!(!before.is_empty());
+    refuse_launch(&h);
+    let failed = h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#2' })").await;
+    assert!(err_text(&failed).contains("launch refused"), "{}", failed.text);
+    assert_eq!(credits(&h), before);
+    assert_eq!(unbound_picks(&h), 0);
+    assert_eq!(h.app.store.picks("opus", 100).unwrap().len(), 1);
+    let next = launch(&h, 3).await;
+    assert_eq!([first["instanceId"].as_str().unwrap(), next["instanceId"].as_str().unwrap()], [&all[0], &all[1]]);
+    assert_eq!(credits(&h), credits(&steady));
+    assert_eq!(bound_threads(&h).len(), 2);
+}
+
+#[tokio::test]
+async fn a_board_launch_t3_answers_without_a_thread_rolls_back_its_pick() {
+    let h = pooled("weighted", two(1, 3));
+    h.fake.set_launch_without_thread(true);
+    let failed = h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#1' })").await;
+    assert!(err_text(&failed).contains("returned no threadId"), "{}", failed.text);
+    assert!(credits(&h).is_empty(), "{:?}", credits(&h));
+    assert!(h.app.store.picks("opus", 100).unwrap().is_empty());
+    let ask = h.app.wf.ask("Anything waiting?").await.unwrap_err();
+    assert!(format!("{ask:#}").contains("returned no threadId"), "{ask:#}");
+    assert!(credits(&h).is_empty(), "{:?}", credits(&h));
+    assert!(h.app.store.picks("opus", 100).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_board_ask_and_dispatch_roll_back_their_picks() {
+    let h = pooled("weighted", two(1, 3));
+    refuse_launch(&h);
+    assert!(h.app.wf.ask("Anything waiting?").await.is_err());
+    assert!(credits(&h).is_empty(), "{:?}", credits(&h));
+    assert!(h.app.store.picks("opus", 100).unwrap().is_empty());
+    refuse_launch(&h);
+    let args = DispatchArgs { project: "p-widgets".into(), request: "Cut a release.".into(), title: None };
+    let out = h.app.wf.dispatch_request(None, args).await.unwrap();
+    assert_eq!(out["ok"], false, "{out}");
+    assert!(credits(&h).is_empty(), "{:?}", credits(&h));
+    assert!(h.app.store.picks("opus", 100).unwrap().is_empty());
+    assert!(h.app.store.pending_all().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_launch_refused_at_its_reservation_rolls_back_its_pick() {
+    let mut c = config("weighted", two(1, 3), true);
+    c.max_tickets_total = 1;
+    let h = pooled_on(c);
+    let seen = h.fake.calls().iter().filter(|op| *op == "orchestrator_capabilities").count();
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("orchestrator_capabilities").call(seen + 1).gate(&gate));
+    let args = LaunchArgs {
+        issue: "acme/widgets#1".into(),
+        parent_issue: None,
+        part: None,
+        project: None,
+        title: None,
+        model: None,
+        effort: None,
+    };
+    hold_and_drop(h.app.wf.launch_ticket(args), &gate).await;
+    let request = DispatchArgs { project: "p-widgets".into(), request: "Cut a release.".into(), title: None };
+    let other = h.app.wf.dispatch_request(None, request).await.unwrap();
+    assert_eq!(other["ok"], true, "{other}");
+    gate.release();
+    settle("refused launch", || {
+        h.app.wf.cards().unwrap().iter().any(|c| c.kind == "error" && c.text.contains("maxTicketsTotal"))
+    })
+    .await;
+    settle("refused launch rollback", || h.app.store.picks("opus", 100).unwrap().len() == 1).await;
+    let steady = pooled("weighted", two(1, 3));
+    launch(&steady, 1).await;
+    assert_eq!(credits(&h), credits(&steady));
+    assert_eq!(unbound_picks(&h), 0);
+    assert_eq!(h.fake.launched().len(), 1);
+}
+
+#[tokio::test]
+async fn a_launch_that_fails_after_its_caller_left_rolls_back_only_its_own_debit() {
+    let h = pooled("weighted", two(1, 1));
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+    refuse_launch(&h);
+    hold_and_drop(launch(&h, 1), &gate).await;
+    let held = credits(&h);
+    assert_eq!(held, BTreeMap::from([("claude-a".into(), -1), ("claude-b".into(), 1)]));
+    let asked = h.app.wf.ask("Anything waiting?").await.unwrap();
+    assert_eq!(asked["instanceId"], "claude-b", "{asked}");
+    gate.release();
+    settle("failed launch rollback", || unbound_picks(&h) == 0).await;
+    assert_eq!(credits(&h), BTreeMap::from([("claude-a".into(), 1), ("claude-b".into(), -1)]));
+    assert_eq!(h.app.store.picks("opus", 100).unwrap().len(), 1);
+    assert_eq!(launch(&h, 2).await["instanceId"], "claude-a");
 }

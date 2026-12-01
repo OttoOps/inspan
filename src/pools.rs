@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Deref;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Result, anyhow, bail};
 use jiff::Timestamp;
@@ -9,7 +11,7 @@ use serde_json::{Value, json};
 use crate::clock::{iso, local_clock, local_datetime, parse_ts, plus_minutes};
 use crate::config::{Config, Instances};
 use crate::field::{self, invalid, within};
-use crate::store::{Limit, LimitStop, PickRecord};
+use crate::store::{Limit, LimitStop, PickRecord, Store};
 use crate::usage::{Usage, UsageSource};
 use crate::wf::{ACTIVE, Wf};
 
@@ -541,11 +543,49 @@ pub struct Picked {
     pub model_selection: Value,
     #[serde(rename = "pick")]
     pub seq: i64,
+    #[serde(skip)]
+    pub(crate) debit: BTreeMap<String, i64>,
 }
 
 impl Picked {
     pub fn summary(&self) -> String {
         format!("on {} ({})", self.instance_id, self.reason)
+    }
+}
+
+pub(crate) struct HeldPick {
+    picked: Picked,
+    store: Arc<Store>,
+    held: AtomicBool,
+}
+
+impl HeldPick {
+    pub(crate) fn keep(&self) {
+        self.held.store(false, Ordering::Release);
+    }
+}
+
+impl Deref for HeldPick {
+    type Target = Picked;
+
+    fn deref(&self) -> &Picked {
+        &self.picked
+    }
+}
+
+impl Drop for HeldPick {
+    fn drop(&mut self) {
+        if !self.held.load(Ordering::Acquire) {
+            return;
+        }
+        let p = &self.picked;
+        match self.store.pick_rollback(p.seq, &p.pool, &p.debit) {
+            Ok(true) => {
+                tracing::info!(pool = %p.pool, "pick {} on {} launched nothing, rolled back", p.seq, p.instance_id)
+            }
+            Ok(false) => {}
+            Err(e) => tracing::warn!(pool = %p.pool, "rolling back pick {} on {} failed: {e:#}", p.seq, p.instance_id),
+        }
     }
 }
 
@@ -741,19 +781,27 @@ impl Wf {
             c.skipped.push(s);
         }
         let at = self.now();
-        self.store.pool_credits_put(name, &c.credits)?;
-        let seq = self.store.pick_add(&PickRecord {
-            pool: name.into(),
-            instance_id: c.instance_id.clone(),
-            model: c.model.clone(),
-            strategy: pool.strategy.clone(),
-            reason: c.reason.clone(),
-            skipped: serde_json::to_value(&c.skipped)?,
-            at,
-            handle: None,
-            thread: None,
-            moved_from: None,
-        })?;
+        let debit: BTreeMap<String, i64> = c
+            .credits
+            .iter()
+            .map(|(id, after)| (id.clone(), after - credits.get(id).copied().unwrap_or(0)))
+            .filter(|(_, d)| *d != 0)
+            .collect();
+        let seq = self.store.pick_add(
+            &PickRecord {
+                pool: name.into(),
+                instance_id: c.instance_id.clone(),
+                model: c.model.clone(),
+                strategy: pool.strategy.clone(),
+                reason: c.reason.clone(),
+                skipped: serde_json::to_value(&c.skipped)?,
+                at,
+                handle: None,
+                thread: None,
+                moved_from: None,
+            },
+            &debit,
+        )?;
         Ok(Picked {
             pool: name.into(),
             model_selection: model_selection(&c.instance_id, &c.model, &c.options),
@@ -765,7 +813,12 @@ impl Wf {
             reason: c.reason,
             skipped: c.skipped,
             seq,
+            debit,
         })
+    }
+
+    pub(crate) fn hold(&self, picked: Picked) -> HeldPick {
+        HeldPick { picked, store: self.store.clone(), held: AtomicBool::new(true) }
     }
 
     pub fn picked(&self, seq: i64, thread: &str) -> Result<Value> {

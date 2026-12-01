@@ -53,6 +53,7 @@ struct State {
     faults: Faults,
     pr_page: usize,
     short_list: usize,
+    launch_without_thread: bool,
     delay: Duration,
     clock: Option<Arc<dyn Clock>>,
     run_on_send: BTreeMap<String, i64>,
@@ -399,6 +400,10 @@ impl FakeT3 {
         self.st().delay = delay;
     }
 
+    pub fn set_launch_without_thread(&self, on: bool) {
+        self.st().launch_without_thread = on;
+    }
+
     pub fn fault(&self, rule: Rule) {
         self.st().faults.add(rule);
     }
@@ -578,6 +583,7 @@ impl FakeT3 {
                     .collect();
                 Ok(json!({"parentThreadId": null, "runtimeMode": "full-access", "providers": providers}))
             }
+            "t3_thread_launch" if st.launch_without_thread => Ok(json!({"status": "queued"})),
             "t3_thread_launch" => {
                 st.launched.push(args.clone());
                 let id = format!("launch:{}", st.launched.len());
