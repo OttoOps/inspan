@@ -4,6 +4,7 @@ use anyhow::Result;
 use serde_json::json;
 
 use crate::board::{BOARD, NewCard, board_join_call};
+use crate::harness::Thread;
 use crate::store::Pending;
 use crate::wf::{ENDED_BADLY, WATCHER, Wf, child_join_call, header, thread_is_busy, thread_is_stopped};
 
@@ -116,7 +117,10 @@ impl Wf {
         if th["settled"] == true {
             return Seen::Gone("was settled");
         }
-        if thread_is_busy(&th) || !thread_is_stopped(&th) {
+        let Ok(typed) = serde_json::from_value::<Thread>(th.clone()) else {
+            return Seen::Alive;
+        };
+        if thread_is_busy(&typed) || !thread_is_stopped(&typed) {
             return Seen::Alive;
         }
         let ended = self.mins(th["updatedAt"].as_str()).or_else(|| self.mins(Some(&p.at))).unwrap_or(0.0);
