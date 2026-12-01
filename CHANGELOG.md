@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.1](https://github.com/OttoOps/t3-codemode/compare/v0.25.0...v0.25.1) - 2026-12-01
+
+### Fixed
+
+- *(launch)* resend unconfirmed launches by id
+- *(board)* keep the selected card ring inside
+- *(board)* restore Reply on cards with options
+
+### Other
+
+- use macOS runners only for macOS changes
+- *(design)* narrow full-tier C6 evidence claim
+- *(design)* split C6 result by tier
+- *(design)* mark Condition 1 incomplete
+- *(design)* record Iteration 1 ship verdict
+- *(board)* record Iteration 1 blind evaluation
+- *(board)* capture Iteration 1 build for eval
+- *(adr)* record resending unconfirmed launches
+- *(design)* refresh board captures for Reply
+
 ## [0.25.0](https://github.com/OttoOps/t3-codemode/compare/v0.24.1...v0.25.0) - 2026-12-01
 
 ### Added
