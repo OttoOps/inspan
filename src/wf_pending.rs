@@ -39,13 +39,13 @@ impl Parent {
 impl Wf {
     pub async fn drop_launch(&self, label: &str, launch_id: &str) -> Result<Value> {
         let d = self.drop_board_launch(label, launch_id, false).await?;
-        self.dropped_by_hand(d)
+        Ok(self.dropped_by_hand(d))
     }
 
     pub async fn retry_launch(&self, label: &str, launch_id: &str) -> Result<Value> {
         let d = self.drop_board_launch(label, launch_id, true).await?;
         let p = d.pending.clone();
-        let dropped = self.dropped_by_hand(d)?;
+        let dropped = self.dropped_by_hand(d);
         let launch = self
             .launch_ticket(LaunchArgs {
                 issue: p.identity.issue.unwrap_or_default(),
@@ -80,18 +80,23 @@ impl Wf {
         self.store.pending_drop(BOARD, &seen, DROPPED_BY_HAND, &self.now())?.ok_or_else(missing)
     }
 
-    fn dropped_by_hand(&self, d: DroppedLaunch) -> Result<Value> {
+    fn dropped_by_hand(&self, d: DroppedLaunch) -> Value {
         let label = d.pending.label.as_str();
         let mut cards = d.cards;
         if let Some(thread) = &d.pending.thread {
-            cards.extend(self.resolve_ticket_cards(thread, DROPPED_BY_HAND)?);
+            match self.resolve_ticket_cards(thread, DROPPED_BY_HAND) {
+                Ok(more) => cards.extend(more),
+                Err(e) => tracing::warn!(label, "dropped {label}, but resolving its thread's cards failed: {e:#}"),
+            }
         }
         let body = format!("{label}'s launch was dropped by hand before it joined, so its slot is free.");
-        self.store.msg_new(WATCHER, BOARD, "note", &body, &self.now())?;
+        if let Err(e) = self.store.msg_new(WATCHER, BOARD, "note", &body, &self.now()) {
+            tracing::warn!(label, "dropped {label}, but noting it on the board failed: {e:#}");
+        }
         tracing::info!(label, "dropped pending launch {label} by hand");
         self.changed();
         self.flow_soon();
-        Ok(json!({
+        json!({
             "ok": true,
             "label": label,
             "issue": d.pending.identity.issue,
@@ -99,7 +104,7 @@ impl Wf {
             "link": d.pending.link,
             "picks": d.picks,
             "cards": cards,
-        }))
+        })
     }
 
     pub(crate) async fn reconcile_pending(&self, actions: &mut Vec<String>) -> Result<()> {
