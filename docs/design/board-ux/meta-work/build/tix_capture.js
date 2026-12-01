@@ -2,7 +2,7 @@ async (page) => {
   const base = "__BOARD_URL__";
   const out = "__CAPTURE_DIR__";
   const now = "2026-11-25T18:00:00Z";
-  const report = { base, now, consoleErrors: [], externalRequests: [], stills: {}, probes: {}, phone: {}, keys: {}, zoom: {}, graph: {} };
+  const report = { base, now, consoleErrors: [], externalRequests: [], stills: {}, tixScroll: {}, probes: {}, phone: {}, keys: {}, zoom: {}, graph: {} };
 
   page.on("console", (msg) => { if (msg.type() === "error" && page.url().startsWith(base)) report.consoleErrors.push(msg.text()); });
   page.on("pageerror", (err) => report.consoleErrors.push(String(err)));
@@ -164,7 +164,9 @@ async (page) => {
         return {
           id: tr.dataset.init, foot: !!tr.closest("tfoot"), full: fullyInView(tr), name: txt(tr.querySelector(".iname")), meta: txt(tr.querySelector(".imeta")),
           dot: tr.querySelector(".idot") ? getComputedStyle(tr.querySelector(".idot")).backgroundColor : null,
-          health: txt(td[1]), glyph: !!mk && getComputedStyle(mk, "::before").content !== "none", progress: txt(td[2]), slots: txt(td[3]), attention: txt(td[4]),
+          health: txt(td[1]), glyph: !!mk && getComputedStyle(mk, "::before").content !== "none", progress: txt(td[2]),
+          slots: txt(tr.querySelector(".islots")), attention: txt(tr.querySelector(".iatt")),
+          open: [...tr.querySelectorAll(".iopen .ikey")].map((k) => ({ key: txt(k), full: fullyInView(k) })),
           clipped: [...td.slice(1), ...tr.querySelectorAll(".itxt")].filter(shown).filter((c) => c.scrollWidth > c.clientWidth + 1).map(txt),
           nameWhole: (() => { const n = tr.querySelector(".iname"); return !!n && n.getBoundingClientRect().right <= td[0].getBoundingClientRect().right; })(),
         };
@@ -236,6 +238,56 @@ async (page) => {
     await page.click(sel);
     await page.waitForTimeout(150);
     await page.mouse.move(0, 0);
+  };
+
+  const tixKeys = () => page.evaluate(() => {
+    const vh = innerHeight, vw = innerWidth;
+    const txt = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+    const fullyInView = (el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0 || el.closest("[hidden]")) return false;
+      let top = 0, bottom = vh, left = 0, right = vw;
+      for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+        const cs = getComputedStyle(a), c = a.getBoundingClientRect();
+        if (cs.overflowY !== "visible") { top = Math.max(top, c.top); bottom = Math.min(bottom, c.bottom); }
+        if (cs.overflowX !== "visible") { left = Math.max(left, c.left); right = Math.min(right, c.right); }
+      }
+      return r.top >= top - 1 && r.bottom <= bottom + 1 && r.left >= left - 1 && r.right <= right + 1;
+    };
+    const open = document.getElementById("open");
+    const keys = [];
+    let group = null;
+    const legible = (el) => !!el && fullyInView(el) && el.scrollWidth <= el.clientWidth + 1;
+    for (const el of open.children) {
+      if (el.classList.contains("tgroup")) group = el.dataset.group;
+      const [kind, parts] = el.classList.contains("tk") ? ["row", [el.querySelector('[data-part="label"]')]]
+        : el.classList.contains("tgroup") ? ["header", [el.querySelector('[data-part="gkeys"]')]]
+        : el.classList.contains("tquiet") ? ["quiet", [...el.querySelectorAll(".mono")]] : [null, []];
+      for (const part of parts.filter(legible)) {
+        for (const m of txt(part).matchAll(/[a-z]+#\d+/g)) keys.push([m[0], group, kind]);
+      }
+    }
+    return { top: Math.round(open.scrollTop), height: open.clientHeight, total: open.scrollHeight, keys };
+  });
+
+  const tixScroll = async (layout) => {
+    const landing = await tixKeys();
+    const slices = [];
+    for (let k = 1, at = landing; k <= 12 && at.top + at.height < at.total - 1; k++) {
+      await page.evaluate(() => {
+        const open = document.getElementById("open");
+        const edge = open.getBoundingClientRect().top + open.clientHeight;
+        const next = [...open.children].find((el) => el.getBoundingClientRect().bottom > edge + 1);
+        const d = next ? next.getBoundingClientRect().top - open.getBoundingClientRect().top : 0;
+        open.scrollTop += d >= 2 ? d : open.clientHeight;
+      });
+      await page.waitForTimeout(150);
+      await page.mouse.move(0, 0);
+      await page.screenshot({ path: `${out}/${layout}-tix-scroll-${k}.png` });
+      at = { scrolls: k, ...(await tixKeys()) };
+      slices.push(at);
+    }
+    return { landing, slices };
   };
 
   const phone = () => page.evaluate(() => {
@@ -666,6 +718,8 @@ async (page) => {
     }
     await open({ layout, theme: "light", w: 1280, h: 800 });
     report.stills[`${layout}-1280-light`] = await measure();
+    await open({ layout, theme: "light", w: 1440, h: 900 });
+    report.tixScroll[layout] = await tixScroll(layout);
     await open({ layout, theme: "light", w: 1440, h: 900 });
     const steps = {};
     await click("#init-fold");

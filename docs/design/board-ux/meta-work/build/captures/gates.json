@@ -160,6 +160,56 @@
               "bg": "rgb(201,56,48)"
             }
           }
+        },
+        "scroll": {
+          "pass": true,
+          "checks": {
+            "everyKey": true,
+            "bottom": true,
+            "scrolls": true
+          },
+          "slices": 3,
+          "seen": {
+            "widgets#100": [
+              "run:run-1"
+            ],
+            "widgets#103": [
+              "run:run-1"
+            ],
+            "widgets#111": [
+              "run:run-1"
+            ],
+            "widgets#102": [
+              "run:run-1"
+            ],
+            "widgets#101": [
+              "run:run-1"
+            ],
+            "ledger#40": [
+              "track:ledger-v2"
+            ],
+            "gizmo#21": [
+              "epic:acme/gizmo#20"
+            ],
+            "gizmo#22": [
+              "epic:acme/gizmo#20"
+            ],
+            "ledger#51": [
+              "run:run-2"
+            ],
+            "ledger#52": [
+              "run:run-2"
+            ],
+            "atlas#7": [
+              "milestone:v2.3"
+            ],
+            "atlas#9": [
+              "ad_hoc"
+            ],
+            "widgets#140": [
+              "ad_hoc"
+            ]
+          }
         }
       },
       "prs": {
@@ -659,6 +709,28 @@
               "progress": "2/12 done · 3 running · 1 blocked · 6 waiting",
               "slots": "5 (4+w)",
               "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+              "open": [
+                {
+                  "key": "widgets#100",
+                  "full": true
+                },
+                {
+                  "key": "#101",
+                  "full": true
+                },
+                {
+                  "key": "#102",
+                  "full": true
+                },
+                {
+                  "key": "#103",
+                  "full": true
+                },
+                {
+                  "key": "#111",
+                  "full": true
+                }
+              ],
               "clipped": [],
               "nameWhole": true
             },
@@ -674,6 +746,12 @@
               "progress": "Step 2/3 · 1 merged · 1 needs you · 1 ready",
               "slots": "1",
               "attention": "ledger#40 merge gate",
+              "open": [
+                {
+                  "key": "ledger#40",
+                  "full": true
+                }
+              ],
               "clipped": [],
               "nameWhole": true
             },
@@ -689,6 +767,16 @@
               "progress": "0/4 done · 1 idle · 1 paused · 2 waiting",
               "slots": "2",
               "attention": "Silent 6h (gizmo#21/#22) · no card",
+              "open": [
+                {
+                  "key": "gizmo#21",
+                  "full": true
+                },
+                {
+                  "key": "#22",
+                  "full": true
+                }
+              ],
               "clipped": [],
               "nameWhole": true
             },
@@ -704,6 +792,16 @@
               "progress": "1/6 done · 2 running · 3 waiting",
               "slots": "2",
               "attention": "ledger#58 held by widgets#103",
+              "open": [
+                {
+                  "key": "ledger#51",
+                  "full": true
+                },
+                {
+                  "key": "#52",
+                  "full": true
+                }
+              ],
               "clipped": [],
               "nameWhole": true
             },
@@ -719,6 +817,12 @@
               "progress": "1 open · 1 running · 1 ready",
               "slots": "1",
               "attention": "atlas#7 running",
+              "open": [
+                {
+                  "key": "atlas#7",
+                  "full": true
+                }
+              ],
               "clipped": [],
               "nameWhole": true
             },
@@ -733,7 +837,17 @@
               "glyph": true,
               "progress": "2 open · 1 needs you · 1 idle",
               "slots": "2",
-              "attention": "atlas#9 choice gate · ledger#45 launch offer",
+              "attention": "atlas#9 choice gate · widgets#140 idle 5m",
+              "open": [
+                {
+                  "key": "atlas#9",
+                  "full": true
+                },
+                {
+                  "key": "widgets#140",
+                  "full": true
+                }
+              ],
               "clipped": [],
               "nameWhole": true
             }
@@ -814,8 +928,53 @@
             "progress": "0/4 done · 1 idle · 1 paused · 2 waiting",
             "slots": "2",
             "attention": "Silent 6h (gizmo#21/#22) · no card",
+            "open": [
+              {
+                "key": "gizmo#21",
+                "full": true
+              },
+              {
+                "key": "#22",
+                "full": true
+              }
+            ],
             "clipped": [],
             "nameWhole": true
+          }
+        },
+        "C6": {
+          "pass": true,
+          "checks": {
+            "named": true,
+            "inView": true,
+            "offerOut": true
+          },
+          "named": {
+            "run:run-1": [
+              "widgets#100",
+              "widgets#101",
+              "widgets#102",
+              "widgets#103",
+              "widgets#111"
+            ],
+            "track:ledger-v2": [
+              "ledger#40"
+            ],
+            "epic:acme/gizmo#20": [
+              "gizmo#21",
+              "gizmo#22"
+            ],
+            "run:run-2": [
+              "ledger#51",
+              "ledger#52"
+            ],
+            "milestone:v2.3": [
+              "atlas#7"
+            ],
+            "ad_hoc": [
+              "atlas#9",
+              "widgets#140"
+            ]
           }
         },
         "G11": {
@@ -1469,7 +1628,7 @@
                 "StandaloneNeeds you",
                 "non-initiative · 2 tickets · 9 graph nodes",
                 "2 open · 2 slots · 0 run · 0 wait",
-                "atlas#9 choice gate · ledger#45 launch offer"
+                "atlas#9 choice gate · widgets#140 idle 5m"
               ]
             ]
           ],
@@ -1713,6 +1872,56 @@
               "fg": "rgb(255, 255, 255)",
               "bg": "rgb(31,111,235)"
             }
+          }
+        },
+        "scroll": {
+          "pass": true,
+          "checks": {
+            "everyKey": true,
+            "bottom": true,
+            "scrolls": true
+          },
+          "slices": 6,
+          "seen": {
+            "widgets#100": [
+              "run:run-1"
+            ],
+            "widgets#103": [
+              "run:run-1"
+            ],
+            "widgets#111": [
+              "run:run-1"
+            ],
+            "widgets#102": [
+              "run:run-1"
+            ],
+            "widgets#101": [
+              "run:run-1"
+            ],
+            "ledger#40": [
+              "track:ledger-v2"
+            ],
+            "gizmo#21": [
+              "epic:acme/gizmo#20"
+            ],
+            "gizmo#22": [
+              "epic:acme/gizmo#20"
+            ],
+            "ledger#51": [
+              "run:run-2"
+            ],
+            "ledger#52": [
+              "run:run-2"
+            ],
+            "atlas#7": [
+              "milestone:v2.3"
+            ],
+            "atlas#9": [
+              "ad_hoc"
+            ],
+            "widgets#140": [
+              "ad_hoc"
+            ]
           }
         }
       },
@@ -2213,6 +2422,28 @@
               "progress": "2/12 done · 3 running · 1 blocked · 6 waiting",
               "slots": "5 (4+w)",
               "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+              "open": [
+                {
+                  "key": "widgets#100",
+                  "full": true
+                },
+                {
+                  "key": "#101",
+                  "full": true
+                },
+                {
+                  "key": "#102",
+                  "full": true
+                },
+                {
+                  "key": "#103",
+                  "full": true
+                },
+                {
+                  "key": "#111",
+                  "full": true
+                }
+              ],
               "clipped": [],
               "nameWhole": true
             },
@@ -2228,6 +2459,12 @@
               "progress": "Step 2/3 · 1 merged · 1 needs you · 1 ready",
               "slots": "1",
               "attention": "ledger#40 merge gate",
+              "open": [
+                {
+                  "key": "ledger#40",
+                  "full": true
+                }
+              ],
               "clipped": [],
               "nameWhole": true
             },
@@ -2243,6 +2480,16 @@
               "progress": "0/4 done · 1 idle · 1 paused · 2 waiting",
               "slots": "2",
               "attention": "Silent 6h (gizmo#21/#22) · no card",
+              "open": [
+                {
+                  "key": "gizmo#21",
+                  "full": true
+                },
+                {
+                  "key": "#22",
+                  "full": true
+                }
+              ],
               "clipped": [],
               "nameWhole": true
             },
@@ -2258,6 +2505,16 @@
               "progress": "1/6 done · 2 running · 3 waiting",
               "slots": "2",
               "attention": "ledger#58 held by widgets#103",
+              "open": [
+                {
+                  "key": "ledger#51",
+                  "full": true
+                },
+                {
+                  "key": "#52",
+                  "full": true
+                }
+              ],
               "clipped": [],
               "nameWhole": true
             },
@@ -2273,6 +2530,12 @@
               "progress": "1 open · 1 running · 1 ready",
               "slots": "1",
               "attention": "atlas#7 running",
+              "open": [
+                {
+                  "key": "atlas#7",
+                  "full": true
+                }
+              ],
               "clipped": [],
               "nameWhole": true
             },
@@ -2287,7 +2550,17 @@
               "glyph": true,
               "progress": "2 open · 1 needs you · 1 idle",
               "slots": "2",
-              "attention": "atlas#9 choice gate · ledger#45 launch offer",
+              "attention": "atlas#9 choice gate · widgets#140 idle 5m",
+              "open": [
+                {
+                  "key": "atlas#9",
+                  "full": true
+                },
+                {
+                  "key": "widgets#140",
+                  "full": true
+                }
+              ],
               "clipped": [],
               "nameWhole": true
             }
@@ -2368,8 +2641,53 @@
             "progress": "0/4 done · 1 idle · 1 paused · 2 waiting",
             "slots": "2",
             "attention": "Silent 6h (gizmo#21/#22) · no card",
+            "open": [
+              {
+                "key": "gizmo#21",
+                "full": true
+              },
+              {
+                "key": "#22",
+                "full": true
+              }
+            ],
             "clipped": [],
             "nameWhole": true
+          }
+        },
+        "C6": {
+          "pass": true,
+          "checks": {
+            "named": true,
+            "inView": true,
+            "offerOut": true
+          },
+          "named": {
+            "run:run-1": [
+              "widgets#100",
+              "widgets#101",
+              "widgets#102",
+              "widgets#103",
+              "widgets#111"
+            ],
+            "track:ledger-v2": [
+              "ledger#40"
+            ],
+            "epic:acme/gizmo#20": [
+              "gizmo#21",
+              "gizmo#22"
+            ],
+            "run:run-2": [
+              "ledger#51",
+              "ledger#52"
+            ],
+            "milestone:v2.3": [
+              "atlas#7"
+            ],
+            "ad_hoc": [
+              "atlas#9",
+              "widgets#140"
+            ]
           }
         },
         "G11": {
@@ -3024,7 +3342,7 @@
                 "StandaloneNeeds you",
                 "non-initiative · 2 tickets · 9 graph nodes",
                 "2 open · 2 slots · 0 run · 0 wait",
-                "atlas#9 choice gate · ledger#45 launch offer"
+                "atlas#9 choice gate · widgets#140 idle 5m"
               ]
             ]
           ],
