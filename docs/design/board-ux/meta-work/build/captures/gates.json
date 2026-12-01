@@ -522,7 +522,7 @@
                 }
               ],
               "cta": null,
-              "reply": false,
+              "reply": true,
               "bn": null,
               "inspect": null
             },
@@ -543,7 +543,7 @@
                 }
               ],
               "cta": null,
-              "reply": false,
+              "reply": true,
               "bn": null,
               "inspect": null
             },
@@ -564,7 +564,7 @@
                 }
               ],
               "cta": null,
-              "reply": false,
+              "reply": true,
               "bn": null,
               "inspect": null
             }
@@ -2076,7 +2076,7 @@
                 }
               ],
               "cta": null,
-              "reply": false,
+              "reply": true,
               "bn": null,
               "inspect": null
             },
@@ -2097,7 +2097,7 @@
                 }
               ],
               "cta": null,
-              "reply": false,
+              "reply": true,
               "bn": null,
               "inspect": null
             },
@@ -2118,7 +2118,7 @@
                 }
               ],
               "cta": null,
-              "reply": false,
+              "reply": true,
               "bn": null,
               "inspect": null
             }
