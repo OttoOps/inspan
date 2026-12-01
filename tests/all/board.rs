@@ -283,7 +283,7 @@ async fn launch_ticket_maps_the_repo_to_a_project_and_preregisters_the_link() {
     assert_eq!(pending[0].thread.as_deref(), Some("launch:1"));
     let tree = h.app.wf.tree().unwrap();
     assert_eq!(tree[0]["joined"], false);
-    assert_eq!(tree[0]["status"], "running");
+    assert_eq!((&tree[0]["status"], &tree[0]["launch"]), (&json!("launching"), &json!("joining")));
     assert_eq!(tree[0]["repo"], "acme/WIDGETS");
     assert_eq!(tree[0]["project"], json!({"id": "p-widgets", "title": "p-widgets"}));
     assert_eq!(tree[0]["title"], "widgets#41: Fix the grader");
@@ -2659,6 +2659,150 @@ return {{
     assert_eq!(r["inDoneSettle"], true, "{r}");
     assert_eq!(r["inDoneClose"], false, "{r}");
     assert_eq!(r["posts"], json!(["/api/tickets/mcp%3Aidle/close"]), "{r}");
+}
+
+fn pending_launch(h: &H, label: &str, thread: Option<&str>, reported: bool) {
+    let mut params = h.app.wf.config().link_params("overseer", "ticket").unwrap();
+    params.down = 30;
+    h.app
+        .store
+        .pending_put(&t3_codemode::store::Pending {
+            parent: BOARD.into(),
+            label: label.into(),
+            role: "ticket".into(),
+            params,
+            at: T0.into(),
+            reported,
+            thread: thread.map(String::from),
+            link: None,
+            project: None,
+            identity: Default::default(),
+            brief: None,
+        })
+        .unwrap();
+}
+
+fn launch_rows(h: &H) -> Vec<(String, Value, Value, Value)> {
+    let mut rows: Vec<_> = h
+        .app
+        .wf
+        .tree()
+        .unwrap()
+        .into_iter()
+        .map(|t| {
+            (t["label"].as_str().unwrap().to_string(), t["status"].clone(), t["launch"].clone(), t["hasThread"].clone())
+        })
+        .collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    rows
+}
+
+#[tokio::test]
+async fn a_pending_launch_reports_its_stage_and_whether_a_thread_exists() {
+    let h = H::new();
+    h.clock.set(T0);
+    pending_launch(&h, "widgets#1", None, false);
+    pending_launch(&h, "widgets#2", Some("mcp:joining"), false);
+    pending_launch(&h, "widgets#3", Some("mcp:reported"), true);
+    let preparing = launch_rows(&h);
+    assert_eq!(preparing[0], ("widgets#1".into(), json!("launching"), json!("preparing"), json!(false)));
+    assert_eq!((&preparing[1].2, &preparing[1].3), (&json!("joining"), &json!(true)));
+    assert_ne!(preparing[1].1, json!("launching"));
+    assert_eq!(preparing[2], ("widgets#3".into(), json!("stuck"), json!("stuck"), json!(true)));
+
+    h.clock.set(&at(30));
+    let late = launch_rows(&h);
+    assert_eq!(late[0], ("widgets#1".into(), json!("stuck"), json!("stuck"), json!(false)));
+    assert_eq!(late[1], ("widgets#2".into(), json!("stuck"), json!("stuck"), json!(true)));
+}
+
+#[tokio::test]
+async fn pending_launches_get_their_own_chips_and_honest_copy() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+fetchReply = async () => ({{ ok: true, json: async () => ({{}}) }});
+const mk = (id, label, extra) => ({{ ...base.tree[0], ticket: id, thread: id, label, workers: [], last: null, pr: null, paused: false, done: false, ...extra }});
+const tree = [
+  mk("mcp:run", "widgets#1", {{ status: "running", joined: true }}),
+  mk(null, "widgets#2", {{ status: "launching", launch: "preparing", hasThread: false, joined: false }}),
+  mk(null, "widgets#3", {{ status: "stuck", launch: "stuck", hasThread: false, joined: false }}),
+  mk("mcp:join", "widgets#4", {{ status: "launching", launch: "joining", hasThread: true, joined: false }}),
+  mk("mcp:stuck", "widgets#5", {{ status: "stuck", launch: "stuck", hasThread: true, joined: false }}),
+];
+const report = {{ ...base.cards[0], id: "a9", kind: "report", ticket: "mcp:stuck", label: "widgets#5", text: "widgets#5 was opened 46 min ago and never joined." }};
+emitState({{ ...base, tree, cards: [report] }});
+const row = (key) => q('#open [data-key="' + key + '"]');
+const bit = (key, name) => row(key).querySelector('[data-part="' + name + '"]');
+const look = (key) => ({{
+  pill: bit(key, "stp").className.split(" ").find((c) => c.startsWith("s-")),
+  word: bit(key, "stp").textContent,
+  mark: row(key).querySelector(".mk .mark").className.split(" ").find((c) => c.startsWith("s-")),
+  note: bit(key, "note").textContent,
+  tag: bit(key, "nj").hidden ? null : [bit(key, "nj").textContent, bit(key, "nj").className],
+  needs: bit(key, "needs").hidden ? null : bit(key, "needs").textContent,
+}});
+return {{
+  run: look("mcp:run"),
+  preparing: look("pending:widgets#2"),
+  stuck: look("pending:widgets#3"),
+  joining: look("mcp:join"),
+  neverJoined: look("mcp:stuck"),
+}};
+}}"##
+        ),
+    );
+    assert_eq!(r["run"]["pill"], "s-run", "{r}");
+    assert_eq!(
+        r["preparing"],
+        json!({"pill": "s-launch", "word": "Launching", "mark": "s-launch", "note": "Preparing launch…", "tag": ["not joined yet", "tag"], "needs": null}),
+        "{r}"
+    );
+    assert_eq!(
+        r["stuck"],
+        json!({"pill": "s-fail", "word": "Stuck", "mark": "s-fail", "note": "Launch did not start", "tag": ["did not start", "tag t-stuck"], "needs": null}),
+        "{r}"
+    );
+    assert_eq!(r["joining"]["note"], "Launched, waiting for the thread to join", "{r}");
+    assert_eq!(
+        (&r["neverJoined"]["pill"], &r["neverJoined"]["word"], &r["neverJoined"]["tag"], &r["neverJoined"]["needs"]),
+        (&json!("s-fail"), &json!("Stuck"), &json!(["never joined", "tag t-stuck"]), &json!("Needs you · a9")),
+        "a stuck launch keeps its Stuck pill while its never-joined report stays linked: {r}"
+    );
+    for k in ["preparing", "stuck", "joining", "neverJoined"] {
+        assert_ne!(r[k]["pill"], "s-run", "{k} must not show the green Running chip: {r}");
+    }
+}
+
+#[tokio::test]
+async fn a_null_thread_ticket_drawer_attaches_no_unthreaded_cards() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+fetchReply = async () => ({{ ok: true, json: async () => ({{}}) }});
+const pending = {{ ...base.tree[0], ticket: null, thread: null, link: null, label: "widgets#2", status: "launching", launch: "preparing", hasThread: false, joined: false, workers: [], last: null, pr: null }};
+const stray = {{ ...base.cards[0], id: "a9", ticket: null, label: "loose", text: "Unrelated report", kind: "report" }};
+emitState({{ ...base, tree: [...base.tree, pending], cards: [...base.cards, stray] }});
+openDrawer({{ kind: "ticket", key: null }});
+const dp = (name) => q('#drawer [data-part="' + name + '"]');
+return {{
+  open: q("#drawer").classList.contains("open"),
+  st: dp("st").textContent,
+  needsHidden: dp("needs").hidden,
+  needs: dp("needs-l").children.length,
+}};
+}}"##
+        ),
+    );
+    assert_eq!(r, json!({"open": true, "st": "launching", "needsHidden": true, "needs": 0}), "{r}");
 }
 
 #[tokio::test]

@@ -244,6 +244,7 @@ select:disabled { opacity: 0.55; cursor: default; }
 .s-fail { color: var(--fail); --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 2l8 8M10 2l-8 8' stroke='%23000' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E"); }
 .s-run { color: var(--fg); --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='4.6' fill='none' stroke='%23000' stroke-width='1.6'/%3E%3Cpath d='M6 1.4a4.6 4.6 0 0 1 0 9.2z'/%3E%3C/svg%3E"); }
 .s-wait { color: var(--fg-2); font-weight: 500; --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='4.6' fill='none' stroke='%23000' stroke-width='1.8' stroke-dasharray='1.8 2.2'/%3E%3C/svg%3E"); }
+.s-launch { color: var(--review); --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='4.6' fill='none' stroke='%23000' stroke-width='1.6' stroke-dasharray='2.4 1.6'/%3E%3Ccircle cx='6' cy='6' r='1.6'/%3E%3C/svg%3E"); }
 .s-pause { color: var(--pause); --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3.75 2v8M8.25 2v8' stroke='%23000' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E"); }
 .s-idle { color: var(--fg-2); font-weight: 500; --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='4.4' fill='none' stroke='%23000' stroke-width='1.4'/%3E%3C/svg%3E"); }
 .s-done { color: var(--done); --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.5 6.5l3 3 6-7' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
@@ -865,6 +866,7 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .tr .ttl:empty { display: none; }
 .done-rows .tr .ttl, #settled .ttl { font-size: 14px; font-weight: 600; }
 .tr .tag { font-size: 12px; line-height: 16px; color: var(--fg-2); white-space: nowrap; flex: none; }
+.tr .tag.t-stuck { color: var(--fail); }
 .tr .pr { font-size: 13px; line-height: 18px; white-space: nowrap; flex: none; }
 .tr .tn { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; min-width: 0; }
 .tr .tn[hidden] { display: none; }
@@ -1654,6 +1656,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
 :root[data-layout="workspace"] .tr .t1 { display: block; grid-column: 1; grid-row: 1; }
 :root[data-layout="workspace"] .tr .t1 > :not(.ids) { display: inline; }
 :root[data-layout="workspace"] .tr .t1 > [hidden] { display: none; }
+:root[data-layout="workspace"] .tr .t1 > .tag { margin-left: 6px; }
 :root[data-layout="workspace"] .tr .tl { margin-right: 6px; }
 :root[data-layout="workspace"] .tr .tn { grid-column: 1; grid-row: 2; flex-wrap: nowrap; }
 :root[data-layout="workspace"] .tr .side { grid-column: 2; grid-row: 1 / span 2; max-width: 136px; gap: 4px 8px; }
@@ -1680,6 +1683,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
 :root[data-layout="workspace"] .spill { height: 22px; padding: 0 10px; border: 0; border-radius: 11px; background: color-mix(in srgb, currentColor 15%, transparent); }
 :root[data-layout="workspace"] .stp .w, :root[data-layout="workspace"] .pv .w, :root[data-layout="workspace"] .wstep .w { font-family: var(--sans); font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0; }
 :root[data-layout="workspace"] .spill.s-run { color: var(--emerald-text); }
+:root[data-layout="workspace"] .spill.s-launch { color: var(--review); }
 :root[data-layout="workspace"] .spill.s-wait, :root[data-layout="workspace"] .spill.s-idle, :root[data-layout="workspace"] .spill.s-pr-open { color: var(--fg-2); }
 @media (min-width: 721px) {
   :root[data-layout="workspace"] .app[data-wsnav="needs"] .dgrid,
@@ -1845,6 +1849,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
   .tr .t1, :root[data-layout="workspace"] .tr .t1 { display: block; flex: 1 1 100%; min-width: 0; line-height: 20px; }
   .tr .t1 > *, :root[data-layout="workspace"] .tr .t1 > * { display: inline; }
   .tr .t1 > [hidden], :root[data-layout="workspace"] .tr .t1 > [hidden] { display: none; }
+  .tr .t1 > .tag, :root[data-layout="workspace"] .tr .t1 > .tag { margin-left: 6px; }
   .tr .tl { margin-right: 6px; }
   .tr .ttl, .tr .ttl.clip, :root[data-layout="workspace"] .tr .ttl.clip { display: inline; white-space: normal; overflow: visible; -webkit-line-clamp: none; text-overflow: clip; overflow-wrap: anywhere; font-size: 14px; line-height: 20px; }
   .tr .side, .tr .tn, :root[data-layout="workspace"] .tr .side, :root[data-layout="workspace"] .tr .tn { display: contents; }
@@ -3000,13 +3005,14 @@ const numOf = (x) => typeof x === "number" ? x : null;
 const FAIL_KINDS = new Set(["blocker", "error", "escalate"]);
 const KIND_WORD = { blocker: "Blocked", error: "Error", escalate: "Escalated", report: "Report" };
 const MERGE_GATE = "Merge gate";
-const WORDS = { need: "needs you", fail: "failed", run: "running", wait: "waiting", idle: "idle", pause: "paused", done: "done" };
-const GROUPS = { need: "Needs you", fail: "Failed", run: "Running", wait: "Waiting", idle: "Idle", pause: "Paused", done: "Done" };
-const ORDER = ["need", "fail", "run", "wait", "idle", "pause", "done"];
+const WORDS = { need: "needs you", fail: "failed", run: "running", launch: "launching", wait: "waiting", idle: "idle", pause: "paused", done: "done" };
+const GROUPS = { need: "Needs you", fail: "Failed", run: "Running", launch: "Launching", wait: "Waiting", idle: "Idle", pause: "Paused", done: "Done" };
+const ORDER = ["need", "fail", "run", "launch", "wait", "idle", "pause", "done"];
 
 function ownState(s) {
-  if (s === "failed" || s === "gone") return "fail";
-  if (s === "running" || s === "launching") return "run";
+  if (s === "failed" || s === "gone" || s === "stuck") return "fail";
+  if (s === "running") return "run";
+  if (s === "launching") return "launch";
   if (s === "waiting") return "wait";
   if (s === "paused") return "pause";
   return s === "done" ? "done" : "idle";
@@ -3020,11 +3026,22 @@ function workerState(w, cards) {
 }
 
 function ticketState(t, cards) {
+  if (t.status === "stuck") return "fail";
   if (cards.length) return "need";
   if (t.done) return "done";
   const all = [ownState(t.status), ...(t.workers || []).filter((w) => !w.done).map((w) => workerState(w, cards))];
-  for (const k of ["fail", "run", "wait"]) if (all.includes(k)) return k;
+  for (const k of ["fail", "run", "launch", "wait"]) if (all.includes(k)) return k;
   return all[0] === "pause" ? "pause" : "idle";
+}
+
+function stateWord(t, st) {
+  return st === "fail" && t && t.status === "stuck" ? "stuck" : WORDS[st];
+}
+
+function launchNote(t) {
+  const stuck = t.status === "stuck";
+  if (!t.thread) return stuck ? "Launch did not start" : "Preparing launch…";
+  return stuck ? "Launched, but the thread never joined" : "Launched, waiting for the thread to join";
 }
 
 function markOf(state, cards) {
@@ -4551,7 +4568,7 @@ function lastAt(t, cards) {
 function patchRow(row, t, cards, st) {
   const mk = row.querySelector(".mk");
   setMark(mk.firstChild, markOf(st, cards));
-  setAttr(mk, "title", WORDS[st]);
+  setAttr(mk, "title", stateWord(t, st));
   const lab = part(row, "label");
   if (safeUrl(t.link)) setLink(lab, t.link, t.label, "Open thread " + t.label);
   else plainText(lab, t.label);
@@ -4560,7 +4577,10 @@ function patchRow(row, t, cards, st) {
   const ttl = part(row, "title");
   setText(ttl, title);
   setAttr(ttl, "title", title || null);
-  part(row, "nj").hidden = t.joined !== false;
+  const nj = part(row, "nj");
+  nj.hidden = t.joined !== false;
+  setAttr(nj, "class", "tag" + (t.status === "stuck" ? " t-stuck" : ""));
+  setText(nj, t.status === "stuck" ? (t.thread ? "never joined" : "did not start") : "not joined yet");
   setPrChip(part(row, "pr"), t.pr, t.label, true);
   setIds(part(row, "ids"), ticketIds(t), t.label);
   const at = lastAt(t, cards);
@@ -4650,7 +4670,7 @@ function needsLink(cards) {
 }
 
 function noteOf(t) {
-  if (!t.last) return t.joined === false ? "Launched, waiting for the thread to join" : "No messages yet";
+  if (!t.last) return t.joined === false ? launchNote(t) : "No messages yet";
   if (t.last.kind === "gate") return (t.last.dismissed ? "Dismissed: " : "Answered: ") + answeredText(t.last.head);
   return tidy(t.last.head);
 }
@@ -4668,7 +4688,7 @@ function patchTicket(el, t, ctx) {
   setAttr(el, "data-state", st);
   setAttr(el, "data-init", d ? d.gid : null);
   setAttr(el, "data-receded", d && d.receded ? "" : null);
-  setAttr(el, "aria-label", t.label + ", " + (d && d.inherit ? "epic watcher, " + d.inherit[1].toLowerCase() : WORDS[st]));
+  setAttr(el, "aria-label", t.label + ", " + (d && d.inherit ? "epic watcher, " + d.inherit[1].toLowerCase() : stateWord(t, st)));
   const row = el.querySelector(".tr");
   patchRow(row, t, cards, st);
   if (d && d.inherit) setMark(row.querySelector(".mk").firstChild, d.inherit[0]);
@@ -4803,9 +4823,9 @@ function patchChip(row, name, text, tip) {
 const TIX_BY_KEY = "t3board.tixBy";
 const TIX_BY = ["initiative", "state", "repo"];
 const TIX_BY_WORD = { initiative: "initiative", state: "state", repo: "repository" };
-const TIX_RANK = { blocked: 0, need: 1, fail: 2, run: 3, wait: 4, pause: 5, idle: 6 };
-const TIX_STATE = { blocked: "Blocked", need: "Needs you", fail: "Failed", run: "Running", wait: "Waiting", pause: "Paused", idle: "Idle" };
-const TIX_TALLY = { blocked: "blocked", need: "needs you", fail: "failed", run: "running", wait: "waiting", pause: "paused", idle: "idle" };
+const TIX_RANK = { blocked: 0, need: 1, fail: 2, run: 3, launch: 4, wait: 5, pause: 6, idle: 7 };
+const TIX_STATE = { blocked: "Blocked", need: "Needs you", fail: "Failed", run: "Running", launch: "Launching", wait: "Waiting", pause: "Paused", idle: "Idle" };
+const TIX_TALLY = { blocked: "blocked", need: "needs you", fail: "failed", run: "running", launch: "launching", wait: "waiting", pause: "paused", idle: "idle" };
 const AD_HOC = "ad_hoc";
 const tix = { by: "initiative", open: new Map(), quiet: new Map(), layout: null };
 try { const v = localStorage.getItem(TIX_BY_KEY); if (TIX_BY.includes(v)) tix.by = v; } catch (_) {}
@@ -4973,6 +4993,7 @@ function inherited(rows) {
   if (has("fail")) return ["fail", "Failed"];
   if (has("need")) return ["need", "Needs you"];
   if (has("run") || has("wait")) return ["run", "Running"];
+  if (has("launch")) return ["launch", "Launching"];
   if (has("pause")) return ["pause", "Paused"];
   return ["idle", "Idle"];
 }
@@ -5031,7 +5052,7 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
     return g;
   });
   const tier = (g) => g.kind === AD_HOC ? 5 : g.rows.some((r) => r.st === "blocked" || r.st === "fail") ? 0
-    : g.attention ? 1 : g.stall !== null ? 2 : g.rows.some((r) => r.st === "run" || r.st === "wait") ? 3 : 4;
+    : g.attention ? 1 : g.stall !== null ? 2 : g.rows.some((r) => r.st === "run" || r.st === "launch" || r.st === "wait") ? 3 : 4;
   const most = (g) => Math.max(0, ...g.rows.filter((r) => r.st === "blocked" || r.st === "fail").map(holdsOf));
   const slots = (g) => g.init && g.init.slots ? g.init.slots.used : g.rows.length;
   const due = (g) => (g.init && g.init.dueOn) || "9999";
@@ -5455,8 +5476,9 @@ function routeOf(t) {
 function ticketPill(t, cards, st) {
   if (st === "need") return cards.some((c) => FAIL_KINDS.has(c.kind)) ? ["fail", "Blocked"] : ["need", "Needs you"];
   if (st === "pause" || t.paused) return ["pause", "Paused"];
-  if (st === "fail") return ["fail", "Failed"];
+  if (st === "fail") return ["fail", t.status === "stuck" ? "Stuck" : "Failed"];
   if (st === "run") return ["run", "Running"];
+  if (st === "launch") return ["launch", "Launching"];
   const live = [t, ...(t.workers || []).filter((w) => !w.done)].map((x) => livePr(x.pr)).filter(Boolean).map(prVerdict);
   if (live.some((v) => v === "ready" || v === "queued")) return ["pr-green", "Ready"];
   if (live.some((v) => PR_KIND[v] && PR_KIND[v][0] === "blocked")) return ["alert", "Attention"];
@@ -7399,13 +7421,13 @@ function graphState(n, ctx) {
   if (t) {
     const cards = ctx.needs.get(t.thread) || [];
     const st = ticketState(t, cards);
-    return [markOf(st, cards), WORDS[st]];
+    return [markOf(st, cards), stateWord(t, st)];
   }
   if (n.ticket) {
     if (state && state.settled.tickets.some((x) => x.thread && x.thread === n.ticket.thread)) return ["done", WORDS.done];
     const status = n.ticket.status || (n.ticket.thread ? "" : "launching");
     const st = ownState(status);
-    return [st, status === "launching" ? "launching" : WORDS[st]];
+    return [st, stateWord({ status }, st)];
   }
   if (n.state === "closed") return ["done", "closed"];
   if (n.ready) return ["ready", "ready"];
@@ -7429,7 +7451,7 @@ function graphDesc(n, ctx) {
   const phase = [];
   if (isPendingGraphNode(n)) {
     const st = ownState(n.ticket.status || "launching");
-    if (st === "run") phase.push("running");
+    if (st === "run" || st === "launch") phase.push("running");
     else if (st === "fail") phase.push("blocked");
     else if (st === "pause") phase.push("paused");
     else if (st === "done") phase.push("done");
@@ -9757,7 +9779,7 @@ function openDrawer(sub, from) {
   paintScrim();
   if (fresh) $("dr-err").hidden = true;
   paintDrawer();
-  if (pending) announce((hit.n.label || hit.n.id) + " is launching; the thread has not joined yet.");
+  if (pending) announce((hit.n.label || hit.n.id) + ": " + pendingSaid(hit.n.ticket || {}));
   else if (fresh) announce("Details opened: " + (drPart("title").textContent || sub.key) + ".");
   if (fresh) {
     drPart("body").scrollTop = 0;
@@ -10043,14 +10065,14 @@ function drClear(...names) {
 function paintTicketDrawer(t, settled) {
   const s = state;
   const sub = dr.sub;
-  const cards = settled ? [] : sortCards(s.cards.filter((c) => c.ticket === t.thread));
+  const cards = settled ? [] : sortCards(s.cards.filter((c) => t.thread && c.ticket === t.thread));
   const st = settled ? "done" : ticketState(t, cards);
   const ws = t.workers || [];
   const fw = sub.worker ? ws.find((w) => (w.thread || w.label) === sub.worker) || null : null;
   const live = ws.filter((w) => !w.done && w.pr && safeUrl(w.pr.url));
   const pr = (fw && fw.pr && safeUrl(fw.pr.url) ? fw.pr : null) || (t.pr && safeUrl(t.pr.url) ? t.pr : null) || (live.length ? live[live.length - 1].pr : null);
   drHead(t.label, partTag(t, fw), titleOf(t), fw ? workerIds(fw) : ticketIds(t));
-  drPills(markOf(st, cards), settled ? "settled" : WORDS[st], pr, t.label, !settled && !t.done && !!t.paused, t);
+  drPills(markOf(st, cards), settled ? "settled" : stateWord(t, st), pr, t.label, !settled && !t.done && !!t.paused, t);
   drPart("ext").hidden = settled || !!t.done || !t.thread || !flow.ext.has(t.thread);
   const gn = (t.thread && graph.byThread.get(t.thread)) || null;
   drOptIn(settled ? null : gn);
@@ -10694,11 +10716,17 @@ function drJump(id) {
   if (n) openDrawer(graphSub(n));
 }
 
+function pendingSaid(tk) {
+  const stuck = tk.status === "stuck";
+  if (!tk.thread) return (stuck ? "Launch did not start" : "Preparing launch") + "; the thread has not joined yet.";
+  return stuck ? "Launched, but the thread never joined." : "Launched; the thread has not joined yet.";
+}
+
 function flowSaid(n) {
   const out = [];
   const warns = n.warnings || [];
   if (n.state === "closed") out.push("Closed on GitHub.");
-  if (isPendingGraphNode(n)) out.push("Launched; the thread has not joined yet.");
+  if (isPendingGraphNode(n)) out.push(pendingSaid(n.ticket));
   else if (n.flowList === "queue") out.push("In the ready queue: opted in, no open blocker and no ticket yet.");
   else if (n.flowList === "blocked") {
     const blockedEntry = flow.view && (flow.view.blocked || []).find((b) => (b.repo + "#" + b.number).toLowerCase() === String(n.id || "").toLowerCase());

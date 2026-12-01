@@ -3662,12 +3662,21 @@ impl Wf {
         let mut pending = Vec::new();
         for p in self.store.pending_all()?.into_iter().filter(|p| p.parent == BOARD) {
             let live = p.thread.as_deref().and_then(|t| self.live_of(t));
-            let status = if p.thread.is_none() { "launching" } else { chip(live.as_ref()) };
+            let stuck = p.reported
+                || crate::clock::minutes_since(&*self.clock, Some(&p.at)).is_some_and(|m| m >= p.params.down as f64);
+            let (launch, status) = match (&p.thread, stuck) {
+                (_, true) => ("stuck", "stuck"),
+                (None, false) => ("preparing", "launching"),
+                (Some(_), false) => {
+                    ("joining", Some(chip(live.as_ref())).filter(|c| *c != "running").unwrap_or("launching"))
+                }
+            };
             let live = live.unwrap_or(Value::Null);
             let (repo, project) = self.place(p.project.as_deref(), &live);
             let v = json!({
                 "title": live["title"], "repo": repo, "project": project,
-                "ticket": p.thread, "thread": p.thread, "label": p.label, "status": status,
+                "ticket": p.thread, "thread": p.thread, "hasThread": p.thread.is_some(), "launch": launch,
+                "label": p.label, "status": status,
                 "t3Status": live["status"], "gate": null,
                 "link": web_link(p.link.clone().or_else(|| live["link"].as_str().map(String::from))),
                 "pr": self.pr_view(&live["pr"]), "done": false, "closedHow": null, "joined": false, "workers": [],
