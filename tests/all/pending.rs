@@ -118,6 +118,45 @@ async fn dropping_a_stuck_launch_frees_its_slot_and_resolves_its_card() {
 }
 
 #[tokio::test]
+async fn the_board_state_gives_a_stuck_launch_the_id_its_drop_and_retry_need() {
+    let h = one_ticket_board();
+    launch(&h, json!({"issue": "o/widgets#9"})).await;
+    h.tick(76).await;
+    let report = cards(&h)[0]["text"].as_str().unwrap().to_string();
+    assert!(
+        report.ends_with(
+            "Retry on its board row launches it again, and Drop frees its slot. Archiving or deleting that thread frees the slot too."
+        ),
+        "{report}"
+    );
+    let s = start(h).await;
+    let st = s.get("/api/state").await;
+    let row = st["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#9").unwrap().clone();
+    assert_eq!((&row["launch"], &row["joined"]), (&json!("stuck"), &json!(false)), "{row}");
+    assert_eq!(row["launchId"], json!(launch_id(&s.h, "widgets#9")), "{row}");
+    let r = s.post("/api/pending/widgets%239/retry", json!({"launchId": row["launchId"]}), Some(&s.csrf()), None).await;
+    assert_eq!(r.status(), 200);
+    let st = s.get("/api/state").await;
+    let again = st["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#9").unwrap().clone();
+    assert_eq!((&again["thread"], &again["launch"]), (&json!("launch:2"), &json!("joining")), "{again}");
+    assert_ne!(again["launchId"], row["launchId"], "the relaunch gets a fresh launch id");
+    let r =
+        s.post("/api/pending/widgets%239/drop", json!({"launchId": again["launchId"]}), Some(&s.csrf()), None).await;
+    assert_eq!(r.status(), 200);
+    let st = s.get("/api/state").await;
+    assert!(st["tree"].as_array().unwrap().iter().all(|t| t["label"] != "widgets#9"), "{st}");
+}
+
+#[tokio::test]
+async fn a_never_joined_dispatch_points_only_at_drop() {
+    let h = one_ticket_board();
+    h.app.store.pending_put(&row(BOARD, "widgets: release", T0, None)).unwrap();
+    h.tick(76).await;
+    let report = cards(&h)[0]["text"].as_str().unwrap().to_string();
+    assert!(report.ends_with("Its launch never returned a thread. Drop on its board row frees its slot."), "{report}");
+}
+
+#[tokio::test]
 async fn dropping_a_launch_that_never_returned_a_thread_gives_back_its_pool_pick() {
     let h = one_ticket_board();
     let mine = pick(&h, T0);

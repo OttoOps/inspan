@@ -2968,6 +2968,176 @@ return {{
 }
 
 #[tokio::test]
+async fn pending_launches_offer_retry_and_drop_on_the_row_and_in_the_drawer() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+const flush = async () => {{ for (let i = 0; i < 20; i++) await Promise.resolve(); }};
+const ok = (body) => ({{ ok: true, status: 200, json: async () => body }});
+fetchReply = async () => ok({{}});
+const mk = (id, label, extra) => ({{ ...base.tree[0], ticket: id, thread: id, label, workers: [], last: null, pr: null, paused: false, done: false, ...extra }});
+const pend = (id, label, launch, extra) => mk(id, label, {{ status: launch === "stuck" ? "stuck" : "launching", launch, hasThread: !!id, joined: false, issue: "acme/widgets#" + label.split("#")[1], launchId: "lid-" + label, ...extra }});
+const tree = [
+  mk("mcp:run", "widgets#1", {{ status: "running", joined: true, issue: "acme/widgets#1" }}),
+  pend(null, "widgets#2", "preparing"),
+  pend(null, "widgets#3", "stuck"),
+  pend("mcp:join", "widgets#4", "joining"),
+  pend("mcp:stuck", "widgets#5", "stuck"),
+  pend(null, "widgets#6", "stuck", {{ issue: null }}),
+];
+emitState({{ ...base, rev: 5, tree, cards: [] }});
+const row = (key) => q('#open [data-key="' + key + '"]');
+const btn = (key, name) => {{ const b = row(key).querySelector('.side [data-part="' + name + '"]'); return b && !b.hidden ? b : null; }};
+const shows = (key) => ["retry", "drop"].filter((n) => btn(key, n));
+const rows = {{
+  running: shows("mcp:run"),
+  preparing: shows("pending:widgets#2"),
+  stuck: shows("pending:widgets#3"),
+  joining: shows("mcp:join"),
+  neverJoined: shows("mcp:stuck"),
+  dispatch: shows("pending:widgets#6"),
+  label: btn("pending:widgets#3", "retry").getAttribute("aria-label"),
+  menu: ticketMenu(row("pending:widgets#3")).items.filter((i) => i && !i.sep).map((i) => i.label).filter((l) => / launch$/.test(l)),
+}};
+const writes = () => fetches.filter((f) => f.method === "POST").map((f) => [f.url, JSON.parse(f.body)]);
+const gets = () => fetches.filter((f) => f.method === "GET" && f.url === "/api/state").length;
+fetches.length = 0;
+fetchReply = async (url) => url === "/api/state" ? ok({{ ...base, rev: 6, tree: tree.filter((t) => t.label !== "widgets#3"), cards: [] }}) : ok({{ ok: true, launch: {{ ok: true, thread: "launch:9" }} }});
+btn("pending:widgets#3", "retry").dispatch("click");
+await flush();
+advance(100);
+const retried = {{ writes: writes(), refreshed: gets(), gone: !row("pending:widgets#3"), said: document.getElementById("live").textContent }};
+emitState({{ ...base, rev: 5, tree, cards: [] }});
+retried.staleEventIgnored = !row("pending:widgets#3");
+emitState({{ ...base, rev: 7, tree, cards: [] }});
+fetches.length = 0;
+fetchReply = async () => ({{ ok: false, status: 400, json: async () => ({{ error: "widgets#3 is still launching: T3 has not answered its launch request yet, so drop it once that call ends" }}) }});
+btn("pending:widgets#3", "drop").dispatch("click");
+await flush();
+const refused = {{ writes: writes(), refreshed: gets(), shown: !document.getElementById("act-err").hidden, text: document.getElementById("act-err-text").textContent, kept: !!row("pending:widgets#3") }};
+document.getElementById("act-err-close").dispatch("click");
+fetches.length = 0;
+fetchReply = async (url) => url === "/api/state" ? ok({{ ...base, rev: 8, tree, cards: [] }}) : ok({{ ok: true, launch: {{ ok: false, error: "the board is at its cap of 1 open tickets" }} }});
+btn("pending:widgets#3", "retry").dispatch("click");
+await flush();
+const relaunchFailed = {{ refreshed: gets(), text: document.getElementById("act-err-text").textContent }};
+document.getElementById("act-err-close").dispatch("click");
+const dp = (name) => q('#drawer [data-part="' + name + '"]');
+const vis = (name) => !dp(name).hidden;
+openDrawer({{ kind: "ticket", key: "mcp:stuck" }});
+const drawerStuck = {{ retry: vis("retry"), drop: vis("drop"), retryText: dp("retry").textContent, dropLabel: dp("drop").getAttribute("aria-label") }};
+fetches.length = 0;
+fetchReply = async () => ({{ ok: false, status: 404, json: async () => ({{ error: "no pending launch \"widgets#5\" with launch id lid-widgets#5 on the board" }}) }});
+dp("drop").dispatch("click");
+await flush();
+const drawerRefused = {{ writes: writes(), text: document.getElementById("dr-err-text").textContent, shown: !document.getElementById("dr-err").hidden }};
+document.getElementById("dr-err-close").dispatch("click");
+openDrawer({{ kind: "ticket", key: "mcp:join" }});
+const drawerJoining = {{ retry: vis("retry"), drop: vis("drop") }};
+openDrawer({{ kind: "ticket", key: "mcp:run" }});
+const drawerRunning = {{ retry: vis("retry"), drop: vis("drop") }};
+closeDrawer(false);
+selectView("queue");
+openDrawer({{ kind: "issue", key: "pending:widgets#3" }});
+const graphDrawer = {{ retry: vis("retry"), drop: vis("drop") }};
+fetches.length = 0;
+fetchReply = async () => ok({{ ok: true }});
+dp("drop").dispatch("click");
+await flush();
+graphDrawer.writes = writes();
+closeDrawer(false);
+selectView("dispatch");
+fetches.length = 0;
+const menu = ticketMenu(row("pending:widgets#3"));
+emitState({{ ...base, rev: 9, tree: tree.map((t) => t.label === "widgets#3" ? {{ ...t, launchId: "lid-replacement" }} : t), cards: [] }});
+menu.items.find((i) => i && i.label === "Drop launch").run();
+await flush();
+const staleMenu = writes();
+fetchReply = async (url) => url === "/api/state" ? ok({{ ...base, rev: 10, tree: tree.filter((t) => t.label !== "widgets#3"), cards: [] }}) : ok({{ ok: true }});
+btn("pending:widgets#3", "drop").dispatch("click");
+await flush();
+location.hostname = "board.example";
+fetchReply = async () => ok({{ ...base, rev: 9, tree, cards: [] }});
+eventSource.onerror();
+await flush();
+const staleProbe = {{ probed: gets(), gone: !row("pending:widgets#3") }};
+location.hostname = "127.0.0.1";
+return {{ rows, retried, refused, relaunchFailed, drawerStuck, drawerRefused, drawerJoining, drawerRunning, graphDrawer, staleMenu, staleProbe }};
+}}"##
+        ),
+    );
+    assert_eq!(
+        r["rows"],
+        json!({
+            "running": [], "preparing": [], "stuck": ["retry", "drop"], "joining": ["drop"],
+            "neverJoined": ["retry", "drop"], "dispatch": ["drop"], "label": "Retry the launch of widgets#3",
+            "menu": ["Retry launch", "Drop launch"],
+        }),
+        "{r}"
+    );
+    assert_eq!(
+        r["retried"]["writes"],
+        json!([["/api/pending/widgets%233/retry", {"launchId": "lid-widgets#3"}]]),
+        "{r}"
+    );
+    assert_eq!((&r["retried"]["refreshed"], &r["retried"]["gone"]), (&json!(1), &json!(true)), "{r}");
+    assert_eq!(r["retried"]["said"], "Launching widgets#3 again.", "{r}");
+    assert_eq!(
+        r["retried"]["staleEventIgnored"], true,
+        "a state event older than the refresh cannot bring the row back: {r}"
+    );
+    assert_eq!(
+        r["refused"]["writes"],
+        json!([["/api/pending/widgets%233/drop", {"launchId": "lid-widgets#3"}]]),
+        "{r}"
+    );
+    assert_eq!(
+        (&r["refused"]["refreshed"], &r["refused"]["shown"], &r["refused"]["kept"]),
+        (&json!(0), &json!(true), &json!(true)),
+        "{r}"
+    );
+    assert!(r["refused"]["text"].as_str().unwrap().contains("is still launching"), "{r}");
+    assert_eq!(r["relaunchFailed"]["refreshed"], 1, "{r}");
+    assert_eq!(
+        r["relaunchFailed"]["text"],
+        "Dropped widgets#3, but launching it again failed: the board is at its cap of 1 open tickets",
+        "{r}"
+    );
+    assert_eq!(
+        r["drawerStuck"],
+        json!({"retry": true, "drop": true, "retryText": "Retry launch", "dropLabel": "Drop the launch of widgets#5"}),
+        "{r}"
+    );
+    assert_eq!(
+        r["drawerRefused"]["writes"],
+        json!([["/api/pending/widgets%235/drop", {"launchId": "lid-widgets#5"}]]),
+        "{r}"
+    );
+    assert_eq!(r["drawerRefused"]["shown"], true, "{r}");
+    assert!(
+        r["drawerRefused"]["text"].as_str().unwrap().starts_with("Drop the launch of widgets#5: no pending launch"),
+        "{r}"
+    );
+    assert_eq!(r["drawerJoining"], json!({"retry": false, "drop": true}), "{r}");
+    assert_eq!(r["drawerRunning"], json!({"retry": false, "drop": false}), "{r}");
+    assert_eq!(
+        r["graphDrawer"],
+        json!({"retry": true, "drop": true, "writes": [["/api/pending/widgets%233/drop", {"launchId": "lid-widgets#3"}]]}),
+        "a thread-less launch gets the actions in its queue drawer: {r}"
+    );
+    assert_eq!(r["staleMenu"], json!([]), "a menu opened on a replaced launch acts on nothing: {r}");
+    assert_eq!(
+        r["staleProbe"],
+        json!({"probed": 2, "gone": true}),
+        "a reconnect probe older than the refresh cannot bring the row back: {r}"
+    );
+}
+
+#[tokio::test]
 async fn state_carries_the_flow_cap_only_when_a_flow_is_configured() {
     assert_eq!(snapshot(&H::new())["flowMaxTickets"], Value::Null);
     let cfg = Config::from_value(
