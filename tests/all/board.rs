@@ -14477,6 +14477,62 @@ return {{ live, folded, reopened, swapped, offered, clashed, failed, recovered, 
 }
 
 #[tokio::test]
+async fn rollups_name_unstarted_steps_full_due_dates_and_the_watchers_split() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{INITS}
+const more = [
+  {{ id: "track:ledger-v2", name: "Ledger v2", kind: "track", repo: "acme/l", progress: prog({{ needsYou: 1, ready: 1 }}),
+    slots: {{ used: 1, activeWorkers: 0, includesWatcher: false }}, health: health("needs_you") }},
+  {{ id: "milestone:v2.3", name: "Milestone v2.3", kind: "milestone", repo: "acme/a", dueOn: "2026-12-05", progress: prog({{ running: 1, ready: 1 }}),
+    slots: {{ used: 1, activeWorkers: 1, includesWatcher: false }}, health: health("advancing") }},
+];
+const nodes = [...graph,
+  node("acme/l#40", {{ initiativeId: "track:ledger-v2", ticket: {{ thread: "t-acme/l#40" }} }}),
+  node("acme/l#73", {{ initiativeId: "track:ledger-v2", flowList: "queue", ready: true }}),
+  node("acme/a#7", {{ initiativeId: "milestone:v2.3", ticket: {{ thread: "t-acme/a#7" }} }}),
+  node("acme/a#11", {{ initiativeId: "milestone:v2.3", flowList: "queue", ready: true }}),
+];
+view = flowView({{ initiatives: [...initiatives, ...more], syncedAt: ago(1), stale: false, graph: {{ nodes, edges: [], warnings: [] }} }});
+const said = {{ handle: "m3", kind: "note", head: "run-1: 2 done, 4 running, 6 waiting", at: "10:15 MST" }};
+const ledger = T("acme/l#40", {{ issue: "acme/l#40", progress: {{ step: 2, of: 3, merged: 1 }}, lastProgressAt: ago(4),
+  workers: [W("#40 PR 1/3", "done", {{ step: {{ n: 1, of: 3 }} }}), W("#40 PR 2/3", "idle", {{ step: {{ n: 2, of: 3 }} }})] }});
+const atlas = T("acme/a#7", {{ issue: "acme/a#7", workers: [W("#7 PR 1/1", "running")], lastProgressAt: ago(2) }});
+const merge = {{ ...gate, id: "g2", ticket: "t-acme/l#40", label: "l#40" }};
+emitState({{ ...full, flow: true, cards: [blocker, gate, merge], openTickets: 9,
+  tree: [...tree.map((t) => t.issue === "acme/w#100" ? {{ ...t, last: said }} : t), ledger, atlas] }});
+await settle();
+const line = (name) => table().body.find((x) => x[0].startsWith(name));
+const note = row("acme/w#100").querySelector('[data-part="note"]');
+return {{ ledger: line("Ledger v2"), milestone: line("Milestone v2.3"), sync: line("Sync engine v2")[2],
+  watcher: [note.textContent, note.getAttribute("title"), note.classList.contains("run")] }};
+}}"##
+        ),
+    );
+    assert_eq!(
+        r["ledger"][2], "Step 2/3 · 1 merged · 1 needs you · 1 to go · 1 ready",
+        "a PR step that has not started is still to go, and ready counts only the track's queue issue: {r}"
+    );
+    assert_eq!(
+        (&r["milestone"][0], &r["milestone"][2]),
+        (&json!("Milestone v2.3milestone"), &json!("1 open · 1 running · 1 ready · due 2026-12-05")),
+        "a milestone shows its whole due date in the progress cell and no done/total: {r}"
+    );
+    assert_eq!(r["sync"], "2/6 done · 1 running · 1 blocked · 2 waiting", "{r}");
+    assert_eq!(
+        r["watcher"],
+        json!(["2/6 done · 1 running · 1 blocked · 2 waiting", "2/6 done · 1 running · 1 blocked · 2 waiting", true]),
+        "the epic watcher's run line uses the rollup's split, not the watcher's own tally: {r}"
+    );
+}
+
+#[tokio::test]
 async fn initiatives_derive_groups_and_health_without_the_server_rollup() {
     let (html, st) = two_gate_page().await;
     let r = run_page_async(

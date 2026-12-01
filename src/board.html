@@ -736,10 +736,10 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .itab tfoot td { background: var(--surface-receded); border-top: 1px solid var(--border); border-bottom: 0; }
 .itab tfoot .iname { font-weight: 600; }
 .itab .c-health { width: 136px; }
-.itab .c-prog { width: 31.5%; }
-.itab .c-open { width: 13%; }
+.itab .c-prog { width: 36%; }
+.itab .c-open { width: 11.5%; }
 .itab .c-slots { width: 62px; }
-.itab .c-att { width: 20.5%; }
+.itab .c-att { width: 17.5%; }
 .idot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: 0; }
 .iname { font-weight: 700; color: var(--fg); }
 .imeta { margin-left: 6px; color: var(--fg-2); font-size: 11px; }
@@ -973,6 +973,7 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .tr .needs.r-fail { color: var(--fail); }
 .tr .needs.r-report { color: var(--accent); }
 .tr .note { flex: 1 1 0; min-width: 96px; }
+.tr .note.run { white-space: normal; overflow: visible; }
 .ws { display: inline-flex; flex: none; align-items: baseline; gap: 12px; font-size: 13px; line-height: 18px; color: var(--fg-2); white-space: nowrap; }
 .ws[hidden] { display: none; }
 .wl { display: contents; }
@@ -5042,8 +5043,9 @@ function patchTicket(el, t, ctx) {
     } else {
       needs.hidden = true;
       note.hidden = false;
-      setText(note, noteOf(t));
-      setAttr(note, "title", t.last ? plain(t.last.head) : null);
+      setText(note, d && d.run ? d.run : noteOf(t));
+      setAttr(note, "title", d && d.run ? d.run : t.last ? plain(t.last.head) : null);
+      note.classList.toggle("run", !!(d && d.run));
     }
   }
   const ws = ctx.done ? [] : t.workers || [];
@@ -5375,6 +5377,7 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
         chip: r.chip || (r.t.parentIssue ? "of " + shortRef(r.t.parentIssue) : null),
         chipTip: r.t.parentIssue ? "Sub-issue of " + r.t.parentIssue : null,
         watch: r.watcher ? "epic watcher" + (g.init && g.init.runId ? " · " + g.init.runId : "") : null,
+        run: r.watcher && by === "initiative" && g.init && g.init.runId ? runLine(g) : null,
         inherit: r === (lead && lead.r) && !r.cards.length && by === "initiative" ? inherited(g.rows) : null,
         holds: blocked && holdsOf(r) > 0 ? [r.n.directUnlocksCount || 0, holdsOf(r)] : null,
       });
@@ -6197,10 +6200,18 @@ function initProgress(g, c) {
   const lead = c.total !== null ? [c.done + "/" + c.total + " done"]
     : route ? ["Step " + route.step + "/" + route.of]
     : [open.length + " open"];
-  const parts = [[route && c.total === null ? route.merged : 0, "merged"], [c.running, "running"], [c.blocked, "blocked"], [c.needs, "needs you"], [c.idle, "idle"], [c.paused, "paused"], [c.waiting, "waiting"], [c.ready, "ready"]]
+  const parts = [[route && c.total === null ? route.merged : 0, "merged"], [c.running, "running"], [c.blocked, "blocked"], [c.needs, "needs you"], [c.idle, "idle"], [c.paused, "paused"],
+    [route && c.total === null ? Math.max(0, route.of - route.step) : 0, "to go"], [c.waiting, "waiting"], [c.ready, "ready"]]
     .filter(([n]) => n > 0).map(([n, w]) => n + " " + w);
+  const due = g.kind === "milestone" && g.init && g.init.dueOn ? String(g.init.dueOn).slice(0, 10) : "";
+  if (due) parts.push("due " + due);
   const segs = [["g-done", c.done], ["g-run", c.running], ["g-blk", c.blocked], ["g-need", c.needs], ["g-stall", c.idle + c.paused], ["g-wait", c.waiting + c.ready]];
   return { lead: lead.join(" · "), rest: parts.join(" · "), segs: segs.filter(([, n]) => n > 0), sum: segs.reduce((a, [, n]) => a + n, 0) };
+}
+
+function runLine(g) {
+  const pr = initProgress(g, initCounts(g, initTracker(g)));
+  return pr.lead + (pr.rest ? " · " + pr.rest : "");
 }
 
 function joinRefs(refs) {
@@ -6273,7 +6284,7 @@ function initRow(g, color) {
   const w = g.rows.filter((r) => r.watcher).length;
   const [mk, word] = INIT_HEALTH[hl.state];
   const name = g.kind === AD_HOC ? "Standalone" : g.name;
-  const meta = g.kind === AD_HOC ? "non-initiative · " + g.rows.length + (g.rows.length === 1 ? " ticket" : " tickets") : g.sub;
+  const meta = g.kind === AD_HOC ? "non-initiative · " + g.rows.length + (g.rows.length === 1 ? " ticket" : " tickets") : g.kind === "milestone" ? "milestone" : g.sub;
   return { id: g.id, name, meta, tag, color, mk, word: word + (hl.state === "stalled" ? " " + minsText(hl.mins || 0) : ""),
     pr, keys: initKeys(g), slots: g.rows.length, w, att, foot: g.kind === AD_HOC };
 }
