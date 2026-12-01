@@ -12,6 +12,7 @@ mod flow_chaos;
 mod gitlab;
 mod gitlab_merge;
 mod gitlab_pr;
+mod harness;
 mod issues;
 mod lifecycle;
 mod live_github;

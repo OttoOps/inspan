@@ -1,0 +1,510 @@
+use std::sync::Arc;
+
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use super::{
+    Capabilities, Delivery, Features, Harness, HarnessError, Interrupt, Launch, Launched, ListThreads, Message,
+    ModelSelection, Organize, Page, Place, Project, ReadThread, Repository, Result, Thread, ThreadRead, View,
+};
+use crate::t3::{BoxFut, T3Client};
+
+pub struct T3CodeHarness {
+    t3: Arc<dyn T3Client>,
+}
+
+impl T3CodeHarness {
+    pub fn new(t3: Arc<dyn T3Client>) -> T3CodeHarness {
+        T3CodeHarness { t3 }
+    }
+
+    async fn call(&self, tool: &str, args: Value) -> Result<Value> {
+        Ok(self.t3.call(tool, args).await?)
+    }
+}
+
+fn parse<T: DeserializeOwned>(tool: &str, what: &str, v: Value) -> Result<T> {
+    serde_json::from_value(v).map_err(|e| HarnessError::Malformed(format!("{tool} returned a malformed {what}: {e}")))
+}
+
+fn cursor_out(v: &Value) -> Option<String> {
+    match v {
+        Value::Number(n) => Some(n.to_string()),
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        _ => None,
+    }
+}
+
+fn cursor_in(c: &str) -> Value {
+    c.parse::<u64>().map_or_else(|_| json!(c), |n| json!(n))
+}
+
+fn project(tool: &str, raw: &Value) -> Result<Project> {
+    let id = &raw["repositoryIdentity"];
+    let repository = id.is_object().then(|| Repository {
+        canonical_key: id["canonicalKey"].as_str().map(String::from),
+        owner: id["owner"].as_str().map(String::from),
+        name: id["name"].as_str().map(String::from),
+        remote_url: id["locator"]["remoteUrl"].as_str().map(String::from),
+    });
+    let text = |k: &str| raw[k].as_str().map(String::from);
+    Ok(Project {
+        id: text("id").ok_or_else(|| HarnessError::Malformed(format!("{tool} returned a project with no id")))?,
+        title: text("title").unwrap_or_default(),
+        workspace_root: text("workspaceRoot"),
+        repository,
+        archived_at: text("archivedAt"),
+        deleted_at: text("deletedAt"),
+    })
+}
+
+fn organize_action(action: Organize) -> &'static str {
+    match action {
+        Organize::Settle => "settle",
+        Organize::Unsettle => "unsettle",
+        Organize::Archive => "archive",
+    }
+}
+
+impl Harness for T3CodeHarness {
+    fn name(&self) -> &'static str {
+        "t3code"
+    }
+
+    fn capabilities<'a>(&'a self, search: Option<&'a str>) -> BoxFut<'a, Result<Capabilities>> {
+        Box::pin(async move {
+            let args = search.map_or_else(|| json!({}), |s| json!({"search": s}));
+            let r = self.call("orchestrator_capabilities", args).await?;
+            parse("orchestrator_capabilities", "capability list", r)
+        })
+    }
+
+    fn list_projects<'a>(&'a self, cursor: Option<&'a str>, limit: u32) -> BoxFut<'a, Result<Page<Project>>> {
+        Box::pin(async move {
+            const TOOL: &str = "t3_project_list";
+            let mut args = json!({"limit": limit});
+            if let Some(c) = cursor {
+                args["cursor"] = cursor_in(c);
+            }
+            let r = self.call(TOOL, args).await?;
+            let items =
+                r["projects"].as_array().into_iter().flatten().map(|p| project(TOOL, p)).collect::<Result<_>>()?;
+            Ok(Page { items, next_cursor: cursor_out(&r["nextCursor"]), total: None })
+        })
+    }
+
+    fn list_threads<'a>(&'a self, query: &'a ListThreads) -> BoxFut<'a, Result<Page<Thread>>> {
+        Box::pin(async move {
+            const TOOL: &str = "t3_thread_list";
+            let mut args = match &query.project_id {
+                Some(p) => json!({"projectId": p}),
+                None => json!({"allProjects": true}),
+            };
+            if !query.statuses.is_empty() {
+                args["statuses"] = json!(query.statuses);
+            }
+            if let Some(l) = query.limit {
+                args["limit"] = json!(l);
+            }
+            if let Some(c) = &query.cursor {
+                args["cursor"] = cursor_in(c);
+            }
+            let r = self.call(TOOL, args).await?;
+            let items = parse(TOOL, "thread list", r.get("threads").cloned().unwrap_or_else(|| json!([])))?;
+            Ok(Page { items, next_cursor: cursor_out(&r["nextCursor"]), total: r["total"].as_u64() })
+        })
+    }
+
+    fn read_thread<'a>(&'a self, read: &'a ReadThread) -> BoxFut<'a, Result<ThreadRead>> {
+        Box::pin(async move {
+            let mut args = json!({"threadId": read.thread_id});
+            if let Some(v) = read.view {
+                args["view"] = json!(match v {
+                    View::Messages => "messages",
+                    View::Activity => "activity",
+                });
+            }
+            for (k, v) in [
+                ("limit", read.limit.map(u64::from)),
+                ("maxCharsPerItem", read.max_chars_per_item.map(u64::from)),
+                ("beforePosition", read.before_position),
+                ("runLimit", read.run_limit.map(u64::from)),
+            ] {
+                if let Some(v) = v {
+                    args[k] = json!(v);
+                }
+            }
+            let r = self.call("t3_thread_read", args).await?;
+            parse("t3_thread_read", "thread", r)
+        })
+    }
+
+    fn launch_thread<'a>(&'a self, launch: &'a Launch) -> BoxFut<'a, Result<Launched>> {
+        Box::pin(async move {
+            let mut args = json!({"title": launch.title, "modelSelection": launch.model});
+            match &launch.place {
+                Place::Project(id) => args["projectId"] = json!(id),
+                Place::Scratch => args["scratch"] = json!(true),
+            }
+            for (k, v) in [
+                ("message", &launch.message),
+                ("runtimeMode", &launch.runtime_mode),
+                ("interactionMode", &launch.interaction_mode),
+                ("clientRequestId", &launch.client_request_id),
+            ] {
+                if let Some(v) = v {
+                    args[k] = json!(v);
+                }
+            }
+            let r = self.call("t3_thread_launch", args).await?;
+            parse("t3_thread_launch", "launch", r)
+        })
+    }
+
+    fn send<'a>(&'a self, send: &'a Message) -> BoxFut<'a, Result<()>> {
+        Box::pin(async move {
+            let mode = match send.delivery {
+                Delivery::Auto => "auto",
+                Delivery::Queue => "queue",
+            };
+            let mut args = json!({"threadId": send.thread_id, "message": send.message, "mode": mode});
+            if let Some(id) = &send.client_request_id {
+                args["clientRequestId"] = json!(id);
+            }
+            self.call("t3_thread_send", args).await.map(drop)
+        })
+    }
+
+    fn organize<'a>(&'a self, thread_id: &'a str, action: Organize) -> BoxFut<'a, Result<()>> {
+        Box::pin(async move {
+            let args = json!({"threadId": thread_id, "action": organize_action(action)});
+            self.call("t3_thread_organize", args).await.map(drop)
+        })
+    }
+
+    fn features(&self) -> Features {
+        Features { interrupt: true, pool_moves: true }
+    }
+
+    fn interrupt<'a>(&'a self, interrupt: &'a Interrupt) -> BoxFut<'a, Result<()>> {
+        Box::pin(async move {
+            let mut args = json!({"threadId": interrupt.thread_id, "stop": true});
+            if let Some(r) = &interrupt.reason {
+                args["reason"] = json!(r);
+            }
+            if let Some(id) = &interrupt.client_request_id {
+                args["clientRequestId"] = json!(id);
+            }
+            self.call("t3_thread_interrupt", args).await.map(drop)
+        })
+    }
+
+    fn configure<'a>(&'a self, thread_id: &'a str, model: &'a ModelSelection) -> BoxFut<'a, Result<()>> {
+        Box::pin(async move {
+            let args = json!({"threadId": thread_id, "modelSelection": model});
+            self.call("t3_thread_configure", args).await.map(drop)
+        })
+    }
+
+    fn transfer<'a>(&'a self, thread_id: &'a str, title: &'a str) -> BoxFut<'a, Result<String>> {
+        Box::pin(async move {
+            const TOOL: &str = "t3_thread_transfer";
+            let r = self.call(TOOL, json!({"action": "fork", "threadId": thread_id, "title": title})).await?;
+            r["targetThreadId"]
+                .as_str()
+                .map(String::from)
+                .ok_or_else(|| HarnessError::Malformed(format!("{TOOL} returned no fork thread for {thread_id}")))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::{FakeT3, disabled_provider, project as fake_project, provider, pull_request, thread};
+    use crate::harness::{ChosenOption, OptionValue};
+    use crate::t3::T3Error;
+
+    fn harness() -> (Arc<FakeT3>, T3CodeHarness) {
+        let fake = Arc::new(FakeT3::new());
+        (fake.clone(), T3CodeHarness::new(fake))
+    }
+
+    fn selection() -> ModelSelection {
+        ModelSelection {
+            instance_id: "claude-a".into(),
+            model: "claude-opus-5-5".into(),
+            options: vec![ChosenOption { id: "effort".into(), value: OptionValue::Text("high".into()) }],
+        }
+    }
+
+    #[tokio::test]
+    async fn capabilities_type_each_provider_and_pass_the_search() {
+        let (fake, h) = harness();
+        fake.set_providers(vec![
+            provider("claude-a", "claudeAgent", &["claude-opus-5-5", "claude-haiku-5-5"]),
+            disabled_provider("codex-a", "codex"),
+        ]);
+
+        let caps = h.capabilities(None).await.unwrap();
+
+        assert_eq!(caps.runtime_mode.as_deref(), Some("full-access"));
+        let claude = &caps.providers[0];
+        assert_eq!((claude.instance_id.as_str(), claude.driver.as_str()), ("claude-a", "claudeAgent"));
+        assert_eq!(claude.display_name.as_deref(), Some("claude-a"));
+        assert!(!claude.disabled());
+        let opus = &claude.models[0];
+        assert_eq!(opus.id, "claude-opus-5-5");
+        assert_eq!(opus.options[0].id, "effort");
+        assert_eq!(opus.options[0].values[2], OptionValue::Text("high".into()));
+        assert_eq!(opus.options[0].default, Some(OptionValue::Text("medium".into())));
+        assert!(caps.providers[1].disabled());
+        assert!(caps.providers[1].models.is_empty());
+
+        let found = h.capabilities(Some("haiku")).await.unwrap();
+        let ids: Vec<&str> = found.providers[0].models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["claude-haiku-5-5"]);
+    }
+
+    #[tokio::test]
+    async fn projects_carry_their_repository_identity() {
+        let (fake, h) = harness();
+        let mut known = fake_project("p1", "/src/widgets");
+        known["repositoryIdentity"] = json!({
+            "canonicalKey": "github.com/acme/widgets", "owner": "acme", "name": "widgets",
+            "locator": {"remoteUrl": "git@github.com:acme/widgets.git"}
+        });
+        let mut gone = fake_project("p2", "/src/old");
+        gone["archivedAt"] = json!("2026-11-02T00:00:00Z");
+        fake.set_projects(vec![known, gone]);
+
+        let page = h.list_projects(None, 100).await.unwrap();
+
+        assert_eq!(page.next_cursor, None);
+        let p = &page.items[0];
+        assert_eq!((p.id.as_str(), p.title.as_str(), p.workspace_root.as_deref()), ("p1", "p1", Some("/src/widgets")));
+        assert!(p.active());
+        let repo = p.repository.as_ref().unwrap();
+        assert_eq!(repo.canonical_key.as_deref(), Some("github.com/acme/widgets"));
+        assert_eq!((repo.owner.as_deref(), repo.name.as_deref()), (Some("acme"), Some("widgets")));
+        assert_eq!(repo.remote_url.as_deref(), Some("git@github.com:acme/widgets.git"));
+        assert_eq!(page.items[1].repository, None);
+        let mut rootless = fake_project("p3", "/x");
+        rootless.as_object_mut().unwrap().remove("workspaceRoot");
+        fake.set_projects(vec![rootless]);
+        assert_eq!(h.list_projects(None, 100).await.unwrap().items[0].workspace_root, None);
+        assert!(!page.items[1].active());
+    }
+
+    #[tokio::test]
+    async fn thread_lists_filter_by_status_and_page_with_an_opaque_cursor() {
+        let (fake, h) = harness();
+        for id in ["a", "b", "c"] {
+            fake.put(thread(id, "running", "2026-11-17T12:00:00Z"));
+        }
+        fake.put(thread("d", "idle", "2026-11-17T12:00:00Z"));
+        let mut query = ListThreads { statuses: vec!["running".into()], limit: Some(2), ..ListThreads::default() };
+
+        let first = h.list_threads(&query).await.unwrap();
+        query.cursor = first.next_cursor.clone();
+        let second = h.list_threads(&query).await.unwrap();
+
+        let ids = |p: &Page<Thread>| p.items.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&first), ["a", "b"]);
+        assert_eq!(first.next_cursor.as_deref(), Some("2"));
+        assert_eq!(first.total, Some(3));
+        assert_eq!(ids(&second), ["c"]);
+        assert_eq!(second.next_cursor, None);
+        let a = &first.items[0];
+        assert_eq!(a.status, "running");
+        assert_eq!(a.link.as_deref(), Some("https://t3/a"));
+        assert_eq!(a.pending_request_count, Some(0));
+        assert_eq!(a.pending_background_tasks.as_deref(), Some(&[][..]));
+        assert_eq!(a.blocked_on_thread_wait, Some(false));
+    }
+
+    #[tokio::test]
+    async fn a_thread_read_types_the_thread_its_items_runs_and_pull_requests() {
+        let (fake, h) = harness();
+        let mut th = thread("w", "idle", "2026-11-17T12:00:00Z");
+        th["providerInstanceId"] = json!("claude-a");
+        th["model"] = json!("claude-opus-5-5");
+        th["projectId"] = json!("p1");
+        th["branch"] = json!("fix/7");
+        th["settled"] = json!(true);
+        fake.put(th);
+        fake.set_prs("w", vec![pull_request("acme/widgets", 7, "open"), pull_request("acme/widgets", 6, "merged")]);
+        fake.set_items("w", vec![json!({"position": 3, "itemId": "i3", "type": "assistant_message", "status": "completed", "text": "done"})]);
+        fake.set_runs("w", vec![json!({"runId": "run:w:1", "status": "completed", "providerInstanceId": "claude-a", "completedAt": "2026-11-17T12:05:00Z"})]);
+
+        let r = h.read_thread(&ReadThread::latest("w")).await.unwrap();
+
+        let t = &r.thread;
+        assert_eq!(t.id, "w");
+        assert_eq!(t.provider_instance_id.as_deref(), Some("claude-a"));
+        assert_eq!(t.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(t.project_id.as_deref(), Some("p1"));
+        assert_eq!(t.branch.as_deref(), Some("fix/7"));
+        assert_eq!((t.archived, t.settled), (Some(false), Some(true)));
+        assert_eq!((t.pull_request_count, t.open_pull_request_count), (Some(2), Some(1)));
+        let pr = &t.pull_requests.as_ref().unwrap()[0];
+        assert_eq!(pr.url, "https://github.com/acme/widgets/pull/7");
+        assert_eq!((pr.number, pr.state.as_deref()), (Some(7), Some("open")));
+        assert_eq!(r.items[0].kind, "assistant_message");
+        assert_eq!(r.items[0].text.as_deref(), Some("done"));
+        assert_eq!(r.recent_runs[0].run_id, "run:w:1");
+        assert_eq!(r.recent_runs[0].completed_at.as_deref(), Some("2026-11-17T12:05:00Z"));
+        assert_eq!(r.earlier_position, None);
+
+        let missing = h.read_thread(&ReadThread::latest("nope")).await.unwrap_err();
+        assert!(missing.is_not_found(), "{missing}");
+    }
+
+    #[tokio::test]
+    async fn launches_send_the_place_model_and_optional_fields() {
+        let (fake, h) = harness();
+        let launch = Launch {
+            place: Place::Project("p1".into()),
+            title: "#7: fix".into(),
+            model: selection(),
+            message: Some("go".into()),
+            runtime_mode: Some("full-access".into()),
+            interaction_mode: None,
+            client_request_id: Some("req-1".into()),
+        };
+
+        let launched = h.launch_thread(&launch).await.unwrap();
+        let scratch = Launch { place: Place::Scratch, message: None, ..launch.clone() };
+        h.launch_thread(&scratch).await.unwrap();
+
+        assert_eq!(launched.thread_id, "launch:1");
+        assert_eq!(launched.link.as_deref(), Some("https://t3/launch:1"));
+        assert_eq!(launched.status.as_deref(), Some("running"));
+        let sent = fake.launched();
+        assert_eq!(
+            sent[0],
+            json!({"projectId": "p1", "title": "#7: fix", "message": "go", "runtimeMode": "full-access",
+                   "clientRequestId": "req-1",
+                   "modelSelection": {"instanceId": "claude-a", "model": "claude-opus-5-5",
+                                      "options": [{"id": "effort", "value": "high"}]}})
+        );
+        assert_eq!(sent[1]["scratch"], true);
+        assert!(sent[1].get("projectId").is_none() && sent[1].get("message").is_none());
+    }
+
+    #[tokio::test]
+    async fn send_and_organize_map_onto_t3_modes_and_actions() {
+        let (fake, h) = harness();
+        fake.put(thread("w", "idle", "2026-11-17T12:00:00Z"));
+
+        h.send(&Message {
+            thread_id: "w".into(),
+            message: "hi".into(),
+            delivery: Delivery::Queue,
+            client_request_id: None,
+        })
+        .await
+        .unwrap();
+        h.send(&Message {
+            thread_id: "w".into(),
+            message: "go".into(),
+            delivery: Delivery::Auto,
+            client_request_id: Some("req-2".into()),
+        })
+        .await
+        .unwrap();
+        for action in [Organize::Settle, Organize::Unsettle, Organize::Archive] {
+            h.organize("w", action).await.unwrap();
+        }
+
+        assert_eq!(
+            fake.sent(),
+            [
+                json!({"threadId": "w", "message": "hi", "mode": "queue"}),
+                json!({"threadId": "w", "message": "go", "mode": "auto", "clientRequestId": "req-2"}),
+            ]
+        );
+        let actions: Vec<Value> = fake.organized().iter().map(|o| o["action"].clone()).collect();
+        assert_eq!(actions, [json!("settle"), json!("unsettle"), json!("archive")]);
+        assert_eq!(fake.thread("w").unwrap()["archived"], true);
+    }
+
+    #[tokio::test]
+    async fn t3_code_offers_interrupt_and_pool_moves() {
+        let (fake, h) = harness();
+        let mut th = thread("old", "failed", "2026-11-17T12:00:00Z");
+        th["providerInstanceId"] = json!("claude-b");
+        fake.put(th);
+
+        assert_eq!(h.features(), Features { interrupt: true, pool_moves: true });
+        let new = h.transfer("old", "#7: fix").await.unwrap();
+        h.configure(&new, &selection()).await.unwrap();
+        let stop = Interrupt { thread_id: "old".into(), reason: Some("superseded".into()), client_request_id: None };
+        h.interrupt(&stop).await.unwrap();
+
+        assert_eq!(new, "fork:1");
+        let forked = fake.thread("fork:1").unwrap();
+        assert_eq!((forked["title"].as_str(), forked["forkedFrom"].as_str()), (Some("#7: fix"), Some("old")));
+        assert_eq!(forked["providerInstanceId"], "claude-a");
+        assert_eq!(fake.interrupted(), [json!({"threadId": "old", "stop": true, "reason": "superseded"})]);
+        assert!(h.transfer("nope", "x").await.unwrap_err().is_not_found());
+    }
+
+    #[tokio::test]
+    async fn t3_errors_keep_their_kind() {
+        let (fake, h) = harness();
+        fake.fail_tool("t3_thread_send");
+        let send =
+            Message { thread_id: "w".into(), message: "hi".into(), delivery: Delivery::Queue, client_request_id: None };
+
+        let err = h.send(&send).await.unwrap_err();
+
+        assert!(matches!(err, HarnessError::Tool(_) | HarnessError::Unavailable(_)), "{err:?}");
+    }
+
+    struct Canned(Value);
+
+    impl T3Client for Canned {
+        fn call<'a>(&'a self, _tool: &'a str, _args: Value) -> BoxFut<'a, std::result::Result<Value, T3Error>> {
+            let v = self.0.clone();
+            Box::pin(async move { Ok(v) })
+        }
+
+        fn list_tools(&self) -> BoxFut<'_, std::result::Result<Vec<Value>, T3Error>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_result_missing_its_id_is_malformed() {
+        let h = T3CodeHarness::new(Arc::new(Canned(json!({"link": "https://t3/x", "status": "running"}))));
+
+        let launch = Launch {
+            place: Place::Scratch,
+            title: "t".into(),
+            model: selection(),
+            message: None,
+            runtime_mode: None,
+            interaction_mode: None,
+            client_request_id: None,
+        };
+        let err = h.launch_thread(&launch).await.unwrap_err();
+        assert!(matches!(&err, HarnessError::Malformed(m) if m.contains("t3_thread_launch")), "{err:?}");
+        assert!(matches!(h.transfer("w", "t").await, Err(HarnessError::Malformed(_))));
+        assert!(matches!(h.list_projects(None, 10).await, Ok(p) if p.items.is_empty()));
+        assert!(matches!(h.capabilities(None).await, Err(HarnessError::Malformed(_))));
+    }
+
+    #[tokio::test]
+    async fn string_cursors_pass_through_both_ways() {
+        let h = T3CodeHarness::new(Arc::new(Canned(json!({"projects": [], "nextCursor": "abc"}))));
+
+        let page = h.list_projects(Some("abc"), 10).await.unwrap();
+
+        assert_eq!(page.next_cursor.as_deref(), Some("abc"));
+        assert_eq!(cursor_in("abc"), json!("abc"));
+        assert_eq!(cursor_in("40"), json!(40));
+        assert_eq!(cursor_out(&json!("")), None);
+        assert_eq!(cursor_out(&Value::Null), None);
+    }
+}

@@ -318,6 +318,7 @@ pub struct Wf {
     pub(crate) remotes: Arc<dyn Remotes>,
     pub(crate) github: Arc<dyn GitHub>,
     pub(crate) host: Arc<dyn CodeHost>,
+    pub(crate) harness: Arc<dyn crate::harness::Harness>,
     pub(crate) live: Mutex<HashMap<String, (u64, Value)>>,
     pub(crate) live_seq: AtomicU64,
     pub(crate) closed_prs: Mutex<HashMap<String, ClosedPrs>>,
@@ -387,6 +388,7 @@ impl Wf {
             let _ = store.meta_set(crate::reconcile::SINCE, &iso(clock.now()));
         }
         let rev = crate::board::clock_rev(&*clock);
+        let harness = crate::harness::build(config.harness, t3.clone());
         let config = tokio::sync::watch::Sender::new(config);
         let running = config.subscribe();
         let cli: crate::gitlab_host::CliFor =
@@ -403,6 +405,7 @@ impl Wf {
             lock: tokio::sync::Mutex::new(()),
             remotes,
             host: Arc::new(host),
+            harness,
             github,
             live: Mutex::new(HashMap::new()),
             live_seq: AtomicU64::new(0),
@@ -462,6 +465,10 @@ impl Wf {
         } else {
             self.store.merge_wait_retire(w)
         }
+    }
+
+    pub fn harness(&self) -> Arc<dyn crate::harness::Harness> {
+        self.harness.clone()
     }
 
     pub fn config(&self) -> Arc<Config> {
