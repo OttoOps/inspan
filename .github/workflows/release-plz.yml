@@ -24,11 +24,17 @@ jobs:
           persist-credentials: false
           token: ${{ steps.token.outputs.token }}
       - uses: dtolnay/rust-toolchain@stable
-      - uses: release-plz/action@v0.5
+      - uses: taiki-e/install-action@v2
         with:
-          command: release
+          tool: release-plz@0.4
+          fallback: none
+      - uses: release-plz/git-config@v0.1
         env:
           GITHUB_TOKEN: ${{ steps.token.outputs.token }}
+      - name: Run release-plz release
+        env:
+          GITHUB_TOKEN: ${{ steps.token.outputs.token }}
+        run: release-plz release --git-token "$GITHUB_TOKEN" --forge github
 
   release-pr:
     name: release PR
@@ -50,8 +56,18 @@ jobs:
           persist-credentials: false
           token: ${{ steps.token.outputs.token }}
       - uses: dtolnay/rust-toolchain@stable
-      - uses: release-plz/action@v0.5
+      - uses: taiki-e/install-action@v2
         with:
-          command: release-pr
+          tool: release-plz@0.4
+          fallback: none
+      - uses: release-plz/git-config@v0.1
         env:
           GITHUB_TOKEN: ${{ steps.token.outputs.token }}
+      - name: Run release-plz release-pr
+        env:
+          GITHUB_TOKEN: ${{ steps.token.outputs.token }}
+        run: >-
+          release-plz release-pr
+          --git-token "$GITHUB_TOKEN"
+          --repo-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          --forge github
