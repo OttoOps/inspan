@@ -645,6 +645,28 @@ fn run_skills(cmd: SkillsCmd) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn take_over_legacy_state() -> Result<Option<(PathBuf, PathBuf)>> {
+    let (new, legacy) = (platform::new_state_dir(), platform::legacy_state_dir());
+    let config = config::default_path();
+    let referenced = std::fs::read_to_string(&config)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .map(|v| t3_codemode::upstream::config::referenced_files(&v))
+        .unwrap_or_default();
+    let watched: Vec<PathBuf> = std::iter::once(config).chain(referenced).collect();
+    if watched.iter().any(|p| platform::lies_in(p, &legacy)) {
+        return Ok(None);
+    }
+    let found: Vec<&PathBuf> = watched.iter().filter(|p| p.exists()).collect();
+    let moved = platform::take_over_state_dir(&new, &legacy)
+        .with_context(|| format!("moving {} to {}", legacy.display(), new.display()))?;
+    if let Some(lost) = found.into_iter().find(|p| moved && !p.exists()) {
+        std::fs::rename(&new, &legacy).with_context(|| format!("moving {} back", new.display()))?;
+        bail!("{} reaches into {}", lost.display(), legacy.display());
+    }
+    Ok(moved.then_some((legacy, new)))
+}
+
 fn state_dir(a: &StateArgs) -> PathBuf {
     a.state_dir.clone().unwrap_or_else(platform::state_dir)
 }
@@ -1347,7 +1369,15 @@ async fn run_setup(cmd: SetupCmd) -> Result<ExitCode> {
 async fn run(cli: Cli) -> Result<ExitCode> {
     match cli.cmd {
         Cmd::Serve { port, state, no_watcher, log_file } => {
+            let takeover = state.state_dir.is_none().then(take_over_legacy_state);
             init_logging(log_file.as_deref())?;
+            match takeover {
+                Some(Ok(Some((from, to)))) => {
+                    tracing::info!(from = %from.display(), to = %to.display(), "moved the legacy state directory");
+                }
+                Some(Err(e)) => tracing::warn!("legacy state directory takeover: {e:#}"),
+                _ => {}
+            }
             if log_file.is_some() {
                 release_own_console();
             }

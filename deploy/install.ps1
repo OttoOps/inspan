@@ -621,7 +621,7 @@ function Uninstall-T3cm {
     if (-not $agyOk) {
         Fail 'Antigravity MCP cleanup did not complete; fix permissions and run -Uninstall again.'
     }
-    Write-Host "t3-codemode removed. Its store and logs stay in $StoreDir; delete it to drop memory and links."
+    Write-Host "t3-codemode removed. Its store stays in $(Join-Path $env:LOCALAPPDATA 'inspan') and its logs in $StoreDir; delete them to drop memory and links."
 }
 
 if ($Uninstall) {

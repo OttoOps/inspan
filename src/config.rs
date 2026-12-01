@@ -697,11 +697,17 @@ pub(crate) fn with_defaults(over: Value) -> Value {
     v
 }
 
+const FILE: &str = "config.json";
+
 pub fn default_path() -> PathBuf {
     if let Ok(p) = std::env::var("T3CM_CONFIG") {
         return PathBuf::from(p);
     }
-    crate::platform::config_dir().join("config.json")
+    pick_path(crate::platform::config_dir().join(FILE), crate::platform::legacy_config_dir().join(FILE))
+}
+
+pub fn pick_path(new: PathBuf, legacy: PathBuf) -> PathBuf {
+    if !new.exists() && legacy.exists() { legacy } else { new }
 }
 
 impl Default for Config {

@@ -8,9 +8,18 @@ the built-in defaults, so a file only needs the keys you change:
 
 | OS | Config and state directory |
 |---|---|
-| Linux | `$XDG_CONFIG_HOME/t3-codemode/` (default `~/.config/t3-codemode/`) for config, `$XDG_STATE_HOME/t3-codemode/` (default `~/.local/state/t3-codemode/`) for state |
-| macOS | `~/Library/Application Support/t3-codemode/` for both |
-| Windows | `%LOCALAPPDATA%\t3-codemode\` for both |
+| Linux | `$XDG_CONFIG_HOME/inspan/` (default `~/.config/inspan/`) for config, `$XDG_STATE_HOME/inspan/` (default `~/.local/state/inspan/`) for state |
+| macOS | `~/Library/Application Support/inspan/` for both |
+| Windows | `%LOCALAPPDATA%\inspan\` for both |
+
+Earlier releases used a `t3-codemode` directory in the same places. When
+`inspan/config.json` does not exist, t3cm reads and edits
+`t3-codemode/config.json` instead. When both exist, `inspan/config.json` wins,
+and t3cm ignores the other file; it never merges the two. On its first start,
+`t3cm serve` moves the `t3-codemode` state directory to `inspan` when the
+`inspan` one is empty or absent, and neither the config file it reads nor a
+`${file:}` reference in it points inside the `t3-codemode` directory. While `inspan` holds no `store.db` and
+`t3-codemode` does, the service keeps using the old store ([ADR 0024](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0024-service-and-workflow-config-files.md)).
 
 The service reads the file at start, and again when
 [`t3cm config`](#change-the-config) or the board's

@@ -34,7 +34,7 @@ manager owns only configured upstreams. Routing in `App`:
 
 ## 2. Config schema
 
-`~/.config/t3-codemode/config.json` (or `$T3CM_CONFIG`) gains a top-level
+`~/.config/inspan/config.json` (or `$T3CM_CONFIG`) gains a top-level
 `upstreams` array. Arrays replace the built-in default (`[]`) in the deep
 merge. Keys inside an upstream are snake_case, as below.
 

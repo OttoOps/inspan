@@ -366,6 +366,22 @@ fn push_secret(secrets: &mut Vec<Secret>, value: String) {
     }
 }
 
+pub fn referenced_files(value: &serde_json::Value) -> Vec<PathBuf> {
+    match value {
+        serde_json::Value::String(s) => parse_references(s)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|r| match r {
+                Reference::File(p) => Some(expand_tilde(&p.display().to_string())),
+                _ => None,
+            })
+            .collect(),
+        serde_json::Value::Array(a) => a.iter().flat_map(referenced_files).collect(),
+        serde_json::Value::Object(o) => o.values().flat_map(referenced_files).collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn expand_tilde(raw: &str) -> PathBuf {
     let rest =
         raw.strip_prefix('~').filter(|r| r.is_empty() || r.starts_with('/') || (cfg!(windows) && r.starts_with('\\')));

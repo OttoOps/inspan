@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-const APP: &str = "t3-codemode";
+const APP: &str = "inspan";
+const LEGACY_APP: &str = "t3-codemode";
+pub const STORE_FILE: &str = "store.db";
 
 #[cfg(target_os = "linux")]
 pub fn home_dir() -> Option<PathBuf> {
@@ -13,13 +15,13 @@ pub fn home() -> PathBuf {
 }
 
 #[cfg(target_os = "linux")]
-pub fn config_dir() -> PathBuf {
-    std::env::var("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|_| home().join(".config")).join(APP)
+fn config_base() -> PathBuf {
+    std::env::var("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|_| home().join(".config"))
 }
 
 #[cfg(target_os = "linux")]
-pub fn state_dir() -> PathBuf {
-    std::env::var("XDG_STATE_HOME").map(PathBuf::from).unwrap_or_else(|_| home().join(".local").join("state")).join(APP)
+fn state_base() -> PathBuf {
+    std::env::var("XDG_STATE_HOME").map(PathBuf::from).unwrap_or_else(|_| home().join(".local").join("state"))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -38,16 +40,87 @@ pub fn home() -> PathBuf {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn config_dir() -> PathBuf {
-    base_dirs().map(|b| b.config_local_dir().to_path_buf()).unwrap_or_else(|| home().join(".config")).join(APP)
+fn config_base() -> PathBuf {
+    base_dirs().map(|b| b.config_local_dir().to_path_buf()).unwrap_or_else(|| home().join(".config"))
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn state_dir() -> PathBuf {
+fn state_base() -> PathBuf {
     base_dirs()
         .map(|b| b.state_dir().unwrap_or(b.data_local_dir()).to_path_buf())
         .unwrap_or_else(|| home().join(".local").join("state"))
-        .join(APP)
+}
+
+pub fn config_dir() -> PathBuf {
+    config_base().join(APP)
+}
+
+pub fn legacy_config_dir() -> PathBuf {
+    config_base().join(LEGACY_APP)
+}
+
+pub fn new_state_dir() -> PathBuf {
+    state_base().join(APP)
+}
+
+pub fn legacy_state_dir() -> PathBuf {
+    state_base().join(LEGACY_APP)
+}
+
+pub fn state_dir() -> PathBuf {
+    pick_state_dir(new_state_dir(), legacy_state_dir())
+}
+
+pub fn pick_state_dir(new: PathBuf, legacy: PathBuf) -> PathBuf {
+    let holds_store = |dir: &Path| dir.join(STORE_FILE).exists();
+    if !holds_store(&new) && holds_store(&legacy) { legacy } else { new }
+}
+
+pub fn lies_in(path: &Path, dir: &Path) -> bool {
+    let lexical = |p: &Path| {
+        let mut out = PathBuf::new();
+        for c in std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()).components() {
+            match c {
+                std::path::Component::ParentDir => {
+                    out.pop();
+                }
+                std::path::Component::CurDir => {}
+                c => out.push(c),
+            }
+        }
+        out
+    };
+    if lexical(path).starts_with(lexical(dir)) {
+        return true;
+    }
+    let Ok(dir) = std::fs::canonicalize(dir) else { return false };
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let link = std::fs::canonicalize(parent).map(|p| p.join(path.file_name().unwrap_or_default()));
+    [link, std::fs::canonicalize(path)].into_iter().flatten().any(|p| p.starts_with(&dir))
+}
+
+pub fn take_over_state_dir(new: &Path, legacy: &Path) -> std::io::Result<bool> {
+    let empty = |dir: &Path| -> std::io::Result<Option<bool>> {
+        match std::fs::read_dir(dir) {
+            Ok(mut entries) => Ok(Some(entries.next().is_none())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    };
+    if empty(legacy)? != Some(false) {
+        return Ok(false);
+    }
+    match empty(new)? {
+        Some(false) => return Ok(false),
+        Some(true) => std::fs::remove_dir(new)?,
+        None => {
+            if let Some(parent) = new.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+    }
+    std::fs::rename(legacy, new)?;
+    Ok(true)
 }
 
 #[cfg(windows)]
@@ -56,7 +129,7 @@ pub fn installed_exe() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join("AppData").join("Local"))
         .join("Programs")
-        .join(APP)
+        .join(LEGACY_APP)
         .join("t3cm.exe")
 }
 
@@ -383,6 +456,69 @@ fn resume_threads(pid: u32) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    fn dirs() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let root = tempfile::tempdir().unwrap();
+        let (new, legacy) = (root.path().join("inspan"), root.path().join("t3-codemode"));
+        (root, new, legacy)
+    }
+
+    fn put(dir: &Path, name: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join(name), name).unwrap();
+    }
+
+    #[test]
+    fn an_absent_state_dir_takes_over_the_legacy_one() {
+        let (_root, new, legacy) = dirs();
+        put(&legacy, super::STORE_FILE);
+        put(&legacy.join("logs"), "t3cm.log");
+        assert!(super::take_over_state_dir(&new, &legacy).unwrap());
+        assert!(!legacy.exists());
+        assert_eq!(std::fs::read_to_string(new.join(super::STORE_FILE)).unwrap(), super::STORE_FILE);
+        assert!(new.join("logs").join("t3cm.log").is_file());
+        assert_eq!(super::pick_state_dir(new.clone(), legacy), new);
+    }
+
+    #[test]
+    fn an_empty_state_dir_takes_over_the_legacy_one() {
+        let (_root, new, legacy) = dirs();
+        std::fs::create_dir_all(&new).unwrap();
+        put(&legacy, super::STORE_FILE);
+        assert!(super::take_over_state_dir(&new, &legacy).unwrap());
+        assert!(new.join(super::STORE_FILE).is_file());
+    }
+
+    #[test]
+    fn a_state_dir_in_use_keeps_both() {
+        let (_root, new, legacy) = dirs();
+        put(&new, super::STORE_FILE);
+        put(&legacy, super::STORE_FILE);
+        assert!(!super::take_over_state_dir(&new, &legacy).unwrap());
+        assert!(legacy.join(super::STORE_FILE).is_file());
+        assert_eq!(super::pick_state_dir(new.clone(), legacy), new);
+    }
+
+    #[test]
+    fn no_legacy_state_moves_nothing() {
+        let (_root, new, legacy) = dirs();
+        assert!(!super::take_over_state_dir(&new, &legacy).unwrap());
+        std::fs::create_dir_all(&legacy).unwrap();
+        assert!(!super::take_over_state_dir(&new, &legacy).unwrap());
+        assert!(!new.exists());
+        assert_eq!(super::pick_state_dir(new.clone(), legacy), new);
+    }
+
+    #[test]
+    fn a_legacy_store_is_used_until_it_moves() {
+        let (_root, new, legacy) = dirs();
+        put(&new, "update-check.json");
+        put(&legacy, super::STORE_FILE);
+        assert!(!super::take_over_state_dir(&new, &legacy).unwrap());
+        assert_eq!(super::pick_state_dir(new, legacy.clone()), legacy);
+    }
+
     #[test]
     fn git_repo_env_covers_every_local_env_var_git_names() {
         let Ok(out) = super::git().args(["rev-parse", "--local-env-vars"]).output() else {

@@ -632,7 +632,7 @@ install_source() {
 }
 
 uninstall_all() {
-  local store
+  local state logs="" store="" dir
   case "$OS" in
     linux)
       if [ -z "$FILES_ONLY" ] && has_user_systemd; then
@@ -645,14 +645,15 @@ uninstall_all() {
       if [ -z "$FILES_ONLY" ] && has_user_systemd; then
         systemctl --user daemon-reload
       fi
-      store="${XDG_STATE_HOME:-$HOME/.local/state}/t3-codemode"
+      state="${XDG_STATE_HOME:-$HOME/.local/state}"
       ;;
     macos)
       if [ -z "$FILES_ONLY" ] && launchd_loaded; then
         launchd_unload
       fi
       rm -f "$AGENT_DIR/$LABEL.plist"
-      store="$HOME/Library/Application Support/t3-codemode (logs: $MAC_LOGS)"
+      state="$HOME/Library/Application Support"
+      logs="$MAC_LOGS"
       ;;
   esac
   local agy_rc=0
@@ -670,7 +671,15 @@ uninstall_all() {
   if [ "$agy_rc" -ne 0 ]; then
     die "Antigravity MCP cleanup did not complete; fix permissions and run --uninstall again."
   fi
-  echo "t3-codemode removed. Its store stays in $store; delete it to drop memory and links."
+  for dir in "$state/inspan" "$state/t3-codemode"; do
+    if [ -e "$dir/store.db" ]; then
+      store="${store:+$store and }$dir"
+    fi
+  done
+  echo "t3-codemode removed. Its store stays in ${store:-$state/inspan}; delete it to drop memory and links."
+  if [ -n "$logs" ]; then
+    echo "Its logs stay in $logs."
+  fi
 }
 
 case "$MODE" in
