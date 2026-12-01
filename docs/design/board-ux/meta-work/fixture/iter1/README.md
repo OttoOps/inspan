@@ -24,8 +24,8 @@ misread. On the landing tier C6 scored 3 partial and 3 wrong, because the
 `Issues in progress` pane shows about two and a half rows at 1440x900 and
 nothing on the landing names Billing's open tickets or the idle standalone
 `widgets#140`. The full tier also scored 3 partial and 3 wrong, on the
-seven-still packet, where no still names Billing's or the standalone
-group's open tickets.
+seven-still packet, which names `atlas#9` but no other ticket-level evidence
+for Billing's open tickets or the standalone `widgets#140`.
 That packet lacks the scrolled pane `judging-strategy.md` asks for, so C6
 with that evidence is still unmeasured. M5 scored 12
 wrong because the rollup prints `1 ready` for Ledger v2's unstarted third PR,
