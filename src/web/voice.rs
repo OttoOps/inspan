@@ -19,7 +19,7 @@ use crate::clock::iso;
 use crate::pairing;
 use crate::server::RequestKind;
 use crate::t3::{T3Error, VoiceSession, truncate_chars};
-use crate::upstream::is_loopback_host;
+use crate::t3_http::private_origin;
 
 pub(super) const TRANSCRIBE_BODY_LIMIT: usize = 20 * 1024 * 1024;
 const TICKET_TTL: SignedDuration = SignedDuration::from_secs(30);
@@ -119,14 +119,6 @@ where
         .send()
         .await
         .map_err(|e| Failure::Unreachable(e.without_url().to_string()))
-}
-
-fn private_origin(origin: &str) -> bool {
-    reqwest::Url::parse(origin).is_ok_and(|u| match u.scheme() {
-        "https" => true,
-        "http" => is_loopback_host(u.host_str().unwrap_or_default()),
-        _ => false,
-    })
 }
 
 async fn relay(web: &Web, resp: reqwest::Response) -> Response {

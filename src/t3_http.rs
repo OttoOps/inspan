@@ -12,6 +12,7 @@ use crate::clock::{Clock, iso, minutes_since, parse_ts, plus_minutes};
 use crate::platform::{exe_name, home, process_exe};
 use crate::store::{Store, StoredToken, StoredVoiceToken};
 use crate::t3::{BoxFut, T3Client, T3Error, T3Status, VoiceSession, truncate_chars, unwrap_tool_result};
+use crate::upstream::is_loopback_host;
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 pub const LABEL: &str = "t3-codemode";
@@ -41,7 +42,7 @@ fn runtime() -> Result<Runtime, T3Error> {
     let parsed = std::fs::read_to_string(&path).ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
     if let Some(origin) = explicit {
         let pid = parsed.as_ref().and_then(|v| v["pid"].as_u64()).map(|p| p as u32);
-        return Ok(Runtime { origin: origin.trim_end_matches('/').to_string(), pid });
+        return checked(origin, pid, "T3CM_T3_ORIGIN");
     }
     let raw = std::fs::read_to_string(&path)
         .map_err(|_| T3Error::Unavailable(format!("T3 Code is not running here: no readable {}", path.display())))?;
@@ -50,7 +51,32 @@ fn runtime() -> Result<Runtime, T3Error> {
         .as_str()
         .map(String::from)
         .unwrap_or_else(|| format!("http://127.0.0.1:{}", v["port"].as_u64().unwrap_or(3773)));
-    Ok(Runtime { origin: origin.trim_end_matches('/').to_string(), pid: v["pid"].as_u64().map(|p| p as u32) })
+    checked(origin, v["pid"].as_u64().map(|p| p as u32), &path.display().to_string())
+}
+
+fn checked(origin: String, pid: Option<u32>, source: &str) -> Result<Runtime, T3Error> {
+    let origin = origin.trim_end_matches('/').to_string();
+    if private_origin(&origin) {
+        return Ok(Runtime { origin, pid });
+    }
+    let shown = reqwest::Url::parse(&origin).ok().filter(|u| matches!(u.scheme(), "http" | "https")).and_then(|u| {
+        Some(format!("{}://{}{}", u.scheme(), u.host_str()?, u.port().map(|p| format!(":{p}")).unwrap_or_default()))
+    });
+    let what = match shown {
+        Some(o) => format!("the T3 Code origin {o}"),
+        None => "a T3 Code origin that is not an http:// or https:// URL".into(),
+    };
+    Err(T3Error::Unavailable(format!(
+        "t3cm refuses {what} from {source}: it sends its T3 bearer tokens only to a loopback http:// or an https:// origin; point it at a loopback or https:// T3 Code"
+    )))
+}
+
+pub fn private_origin(origin: &str) -> bool {
+    reqwest::Url::parse(origin).is_ok_and(|u| match u.scheme() {
+        "https" => u.host_str().is_some(),
+        "http" => is_loopback_host(u.host_str().unwrap_or_default()),
+        _ => false,
+    })
 }
 
 pub fn t3_pid() -> Option<u32> {
@@ -114,6 +140,7 @@ async fn run_t3(bin: &PathBuf, args: &[&str]) -> Result<String, T3Error> {
 enum PostError {
     Status(u16, String),
     Transport(String),
+    Runtime(String),
 }
 
 struct Session {
@@ -340,7 +367,7 @@ impl HttpT3 {
     }
 
     async fn session(&self, token: &StoredToken) -> Result<(String, Option<String>), PostError> {
-        let origin = runtime().map_err(|e| PostError::Transport(e.to_string()))?.origin;
+        let origin = runtime().map_err(|e| PostError::Runtime(e.message().to_string()))?.origin;
         let mut guard = self.session.lock().await;
         if let Some(s) = guard.as_ref().filter(|s| s.token == token.access_token && s.origin == origin) {
             return Ok((s.origin.clone(), s.id.clone()));
@@ -417,6 +444,7 @@ impl HttpT3 {
                     let msg = match e {
                         PostError::Status(code, body) => format!("T3 /mcp HTTP {code}: {body}"),
                         PostError::Transport(m) => format!("T3 is unreachable: {m}"),
+                        PostError::Runtime(m) => m,
                     };
                     let msg = self.redact(msg);
                     self.note_status(Some(&msg));
@@ -601,7 +629,13 @@ impl T3Client for HttpT3 {
 
     fn status(&self) -> T3Status {
         let mut st = self.status.lock().unwrap().clone();
-        st.origin = runtime().ok().map(|r| r.origin);
+        match runtime() {
+            Ok(r) => st.origin = Some(r.origin),
+            Err(e) => {
+                st.connected = false;
+                st.last_error = Some(self.redact(e.message().to_string()));
+            }
+        }
         st.token_expires_at = self.token_expiry();
         st
     }

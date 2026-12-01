@@ -245,8 +245,9 @@ every other board route, so the browser never holds a T3 credential:
   for the loopback client or remote session that minted it.
 - For each stream, t3cm mints its own T3 media ticket and connects
   to `/ws/voice` at the T3 origin it already uses for MCP, and only over
-  loopback `http://`. t3cm sends no voice request, bearer or audio to a T3
-  origin that is neither loopback nor `https://`. While the stream is
+  loopback `http://`. Like every T3 request, voice goes only to a loopback
+  `http://` or an `https://` T3 origin (see [T3 sign-in](#t3-sign-in)), and
+  the voice proxy checks the origin again before each request. While the stream is
   open, t3cm re-checks a remote session every second, as `/api/events` does,
   and closes the stream when the session is revoked or expires. A write to
   either side that stalls for 10 seconds also ends the stream.
@@ -266,6 +267,19 @@ moves `~/.t3`, and `T3CM_T3_ORIGIN` overrides the origin). The `t3` binary is
 `$T3CM_T3_BIN`, else the running server's executable when it is named `t3`
 (`t3.exe` on Windows), else the newest `~/.t3/wsl-runtime/sha256-*/t3`, else the
 newest `~/.t3/runtime/versions/*/t3` that T3's installer unpacks.
+
+t3cm accepts the T3 origin, from either source, only when its host is loopback
+(`localhost`, `*.localhost`, `127.0.0.0/8` or `::1`) or its scheme is
+`https://`. This is the rule upstreams follow, without their
+`allow_insecure` opt-out. A plain `http://` origin on any other host would carry
+the MCP bearer, the voice bearer and voice audio across the network in
+cleartext, so t3cm sends no request, mints no pairing code, and reads no
+server pid for it. `t3cm status` and `t3cm doctor` then report why, naming the
+origin without any user name or password and naming where it came from
+(`T3CM_T3_ORIGIN` or the `server-runtime.json` path). t3cm signs in with a
+pairing code from the local `t3` CLI, so it serves a T3 Code on the same
+machine. To reach one through another address, put it behind `https://` or
+forward it to a loopback port.
 
 `t3cm auth` runs the flow on demand and prints only the new token's expiry.
 

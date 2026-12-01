@@ -790,7 +790,7 @@ is not tracked, and its ticket follows the repository's own documented steps.
 | `T3CM_PORT` | Port for `serve`, `status`, `exec` and `search` (default `47731`) |
 | `T3CM_T3_BIN` | The `t3` binary used to mint pairing codes; see [Security model](security.md#t3-sign-in) |
 | `T3CM_TAILSCALE_BIN` | Override path to the `tailscale` CLI used by `board expose`, `board unexpose`, `doctor`, and Tailscale identity mode (otherwise discovered on `PATH`, in `/Applications/Tailscale.app` on macOS, or under `Program Files\Tailscale\tailscale.exe` on Windows/WSL) |
-| `T3CM_T3_ORIGIN` | T3's origin, when `server-runtime.json` has the wrong one |
+| `T3CM_T3_ORIGIN` | T3's origin, when `server-runtime.json` has the wrong one. It must be loopback `http://` or `https://`; see [Security model](security.md#t3-sign-in) |
 | `T3CODE_HOME` | T3's home directory (default `~/.t3`) |
 | `T3CM_TZ` | Time zone for times the board and `wf` show (default `America/Denver`; an unknown zone falls back to UTC) |
 | `T3CM_NO_UPDATE_CHECK` | Any value but `0` or `false` turns the release checks off, like `updateCheck: false`. `CI` does the same. |
