@@ -42,9 +42,9 @@ Chosen: option 2.
   the caps. After each round of reads it walks the epic's tree: sub-issues,
   whether GitHub links them or a body lists them, and issues whose own body
   names a read issue as their parent. For each issue it reaches, it adds the
-  repositories of its blockers and parents, and it follows each blocker's own
-  blockers, so a dependency cycle through other repositories still shows as
-  a cycle. It then
+  repositories of its blockers and parents, and it follows the blockers and
+  parents of each of those in turn, so a dependency cycle through other
+  repositories still shows as a cycle. It then
   reads any of those repositories that `flow.repos` holds and that it has not
   read yet, and walks again, until no new repository turns up. A blocker in a
   repository it reads stays a blocker and is not treated as external.
