@@ -261,6 +261,19 @@ fn quote_label(label: &str) -> String {
     }
 }
 
+pub(crate) fn child_join_call(parent: &str, label: &str, role: &str, params: LinkParams, id: &Identity) -> String {
+    format!(
+        "async () => wf.join({{ parent: {}, label: {}, role: {}, down: {}, miss: {}, stall: {}{} }})",
+        json!(parent),
+        json!(label),
+        json!(role),
+        params.down,
+        params.miss,
+        params.stall,
+        identity_args(id)
+    )
+}
+
 pub fn header(kind: &str, from: &str, handle: &str, gate: Option<&str>) -> String {
     let gate = gate.map(|g| format!(" gate={g}")).unwrap_or_default();
     format!("[t3cm {kind} from={} msg={handle}{gate}]", quote_label(from))
@@ -849,17 +862,9 @@ impl Wf {
             project: None,
             identity: identity.clone(),
             brief,
+            nudged: None,
         })?;
-        let call = format!(
-            "async () => wf.join({{ parent: {}, label: {}, role: {}, down: {}, miss: {}, stall: {}{} }})",
-            json!(me),
-            json!(label),
-            json!(role),
-            params.down,
-            params.miss,
-            params.stall,
-            identity_args(&identity)
-        );
+        let call = child_join_call(me, label, role, params, &identity);
         let brief = format!(
             "## t3-codemode link\n\
              This thread is a child on a t3-codemode link. Before anything else, call the t3cm `execute` tool with:\n\
@@ -1936,45 +1941,7 @@ impl Wf {
             self.tick_link(&mut ln, &mut actions).await?;
             self.store.link_save(&ln)?;
         }
-        for mut p in pending.into_iter().filter(|p| !p.reported) {
-            let age = self.mins(Some(&p.at)).unwrap_or(0.0);
-            if age < p.params.down as f64 {
-                continue;
-            }
-            p.reported = true;
-            let thread = p
-                .link
-                .as_deref()
-                .filter(|_| p.parent != BOARD)
-                .map(|l| format!(" Its thread: {l}."))
-                .unwrap_or_default();
-            let body = format!(
-                "{} was opened {age:.0} min ago and never joined.{thread} Check its launch; wf.sweep() drops it.",
-                p.label
-            );
-            let now = self.now();
-            let handle = self.store.msg_new(WATCHER, &p.parent, "report", &body, &now)?;
-            if p.parent == BOARD {
-                self.board_card(NewCard {
-                    kind: "report",
-                    label: Some(&p.label),
-                    ticket: p.thread.as_deref(),
-                    link: p.link.as_deref(),
-                    body: &body,
-                    handle: Some(&handle),
-                    options: None,
-                    pr: None,
-                    approval: None,
-                    offer: None,
-                    worker: None,
-                })?;
-            } else {
-                let msg = format!("{}\n{body}", header("report", &p.label, &handle, None));
-                self.store.outbox_push(&p.parent, &msg, &handle, &now)?;
-            }
-            self.store.pending_put(&p)?;
-            actions.push(format!("report never-joined {}", p.label));
-        }
+        self.reconcile_pending(&mut actions).await?;
         let f = self.flush_outbox(None, false).await?;
         actions.extend(f.sent.iter().map(|(to, h)| format!("delivered {} to {to}", h.join("+"))));
         actions.extend(f.errors.iter().map(|e| format!("delivery failed: {e}")));

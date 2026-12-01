@@ -798,16 +798,23 @@ pub fn identity_args(id: &Identity) -> String {
         .collect()
 }
 
+pub(crate) fn board_join_call(label: &str, id: &Identity) -> String {
+    format!(
+        "async () => {{ await wf.join({{ parent: \"board\", label: {}, role: \"ticket\"{} }}); return \"joined\"; }}",
+        json!(label),
+        identity_args(id)
+    )
+}
+
 fn board_link(label: &str, id: &Identity) -> String {
     format!(
         "## t3-codemode link\n\
          This thread reports to the t3-codemode board, not to a parent thread. Before anything else, call \
          mcp__t3cm__execute with:\n\
-         async () => {{ await wf.join({{ parent: \"board\", label: {}, role: \"ticket\"{} }}); return \"joined\"; }}\n\
+         {}\n\
          Send gates, blockers and the handoff with wf.send; the user answers them on the board and the answer \
          arrives here as a [t3cm reply]. Progress is wf.send({{ kind: \"note\" }}).",
-        json!(label),
-        identity_args(id)
+        board_join_call(label, id)
     )
 }
 
@@ -3071,6 +3078,7 @@ impl Wf {
             project: project.map(String::from),
             identity: identity.clone(),
             brief: None,
+            nudged: None,
         })?;
         if let Some(id) = own {
             self.unclaim(id);
