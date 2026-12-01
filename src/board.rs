@@ -26,7 +26,7 @@ use crate::pools::{HeldPick, Picked};
 use crate::reconcile::{CardPr, card_pr};
 use crate::slots::{self, Caps, REPO_CONFIG_FILE};
 use crate::store::{
-    AfterLaunch, AskLaunch, Identity, LaunchAfter, LaunchStage, Link, Pending, PendingLaunch, PickHold,
+    AfterLaunch, AskLaunch, Identity, LaunchAfter, LaunchStage, Link, LinkPr, Pending, PendingLaunch, PickHold,
 };
 use crate::t3::{BoxFut, truncate_chars};
 use crate::wf::{ACTIVE, ENDED_BADLY, HANDLED, WATCHER, Wf, capped, count, header};
@@ -1102,16 +1102,48 @@ fn kept(mut items: Vec<Value>, filter: Option<&ProjectFilter>) -> Vec<Value> {
     items
 }
 
-pub fn pr_of(th: &Value) -> Value {
-    let last = th["pullRequests"].as_array().and_then(|a| a.last()).cloned();
-    let pr = last.or_else(|| Some(th["linkedPullRequest"].clone()).filter(Value::is_object));
-    match pr {
-        Some(p) if p["url"].is_string() => json!({
-            "number": p["number"], "url": p["url"], "state": p.get("state").cloned().unwrap_or(Value::Null),
-            "repository": p["repository"],
-        }),
-        _ => Value::Null,
+fn compact_pr(p: &Value) -> Value {
+    if !p["url"].is_string() {
+        return Value::Null;
     }
+    json!({
+        "number": p["number"], "url": p["url"], "state": p.get("state").cloned().unwrap_or(Value::Null),
+        "repository": p["repository"],
+    })
+}
+
+fn pr_open(p: &Value) -> bool {
+    !matches!(p["state"].as_str().map(str::to_ascii_lowercase).as_deref(), Some("merged" | "closed"))
+}
+
+fn pr_is(p: &Value, repo: &str, number: u64) -> bool {
+    let host = p["url"].as_str().and_then(|u| u.split_once("://")).and_then(|(_, rest)| rest.split('/').next());
+    p["number"].as_u64() == Some(number)
+        && p["repository"].as_str().is_some_and(|r| {
+            r.eq_ignore_ascii_case(repo) || host.is_some_and(|h| format!("{h}/{r}").eq_ignore_ascii_case(repo))
+        })
+}
+
+pub fn pr_list(th: &Value) -> Vec<Value> {
+    th["pullRequests"].as_array().into_iter().flatten().map(compact_pr).filter(Value::is_object).collect()
+}
+
+pub fn pr_of(th: &Value) -> Value {
+    let prs = pr_list(th);
+    let pr = prs.iter().rev().find(|p| pr_open(p)).or(prs.last()).cloned();
+    pr.or_else(|| Some(compact_pr(&th["linkedPullRequest"])).filter(Value::is_object)).unwrap_or(Value::Null)
+}
+
+fn primary_pr(primary: Option<&LinkPr>, live: &Value) -> Value {
+    let Some(p) = primary else { return live["pr"].clone() };
+    let prs = live["prList"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let primary = prs.iter().filter(|x| pr_open(x)).find(|x| pr_is(x, &p.repo, p.number));
+    let tracked = || prs.iter().rev().find(|x| tracks(p, x));
+    primary.or_else(|| (!pr_open(&live["pr"])).then(tracked).flatten()).cloned().unwrap_or_else(|| live["pr"].clone())
+}
+
+fn tracks(p: &LinkPr, pr: &Value) -> bool {
+    std::iter::once((&p.repo, p.number)).chain(p.followups.iter().map(|(r, n)| (r, *n))).any(|(r, n)| pr_is(pr, r, n))
 }
 
 pub fn chip(live: Option<&Value>) -> &'static str {
@@ -1219,7 +1251,10 @@ fn progress_of(workers: &[Value]) -> Value {
         .map(|(_, n, _)| *n)
         .unwrap_or_else(|| steps.iter().map(|(_, n, _)| *n).max().unwrap_or(1));
     let of = steps.iter().map(|(.., of)| *of).max().unwrap_or(step).max(step);
-    let merged = workers.iter().filter(|w| w["pr"]["state"] == "merged").count();
+    let merged = workers
+        .iter()
+        .filter(|w| w["pr"]["state"] == "merged" && (w["done"] != false || w["prTracked"] != false))
+        .count();
     json!({"step": step, "of": of, "merged": merged})
 }
 
@@ -1492,6 +1527,7 @@ impl Wf {
             "status": th["status"], "asks": count(&th["pendingRequestCount"]), "link": th["link"],
             "pr": pr_of(th), "title": th["title"], "prStale": th["pullRequestsStale"] == true,
             "prs": th["pullRequests"].as_array().map(|a| a.iter().filter_map(|p| p["url"].as_str()).collect::<Vec<_>>()),
+            "prList": pr_list(th),
             "project": th["projectId"],
             "branch": th["branch"],
             "worktreePath": th["worktreePath"],
@@ -4324,6 +4360,15 @@ impl Wf {
         };
         let live = live.unwrap_or(Value::Null);
         let (repo, project) = self.place(ln.project.as_deref(), &live);
+        let pr = primary_pr(ln.pr.as_ref(), &live);
+        let others: Vec<Value> = live["prList"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|p| p["url"] != pr["url"])
+            .map(|p| self.pr_view(p))
+            .collect();
+        let tracked = ln.pr.as_ref().map(|p| tracks(p, &pr));
         let v = json!({
             "title": live["title"], "repo": repo, "project": project,
             "thread": ln.child, "label": ln.label, "status": status, "t3Status": live["status"],
@@ -4331,7 +4376,7 @@ impl Wf {
             "paused": paused, "pausedAt": if paused { ln.paused_at.clone() } else { None },
             "issue": ln.identity.issue, "parentIssue": ln.identity.parent_issue, "part": ln.identity.part,
             "link": web_link(ln.link.clone().or_else(|| live["link"].as_str().map(String::from))),
-            "pr": self.pr_view(&live["pr"]), "done": ln.closed, "closedHow": ln.closed_how, "lastUp": local_clock(&ln.last_up),
+            "pr": self.pr_view(&pr), "done": ln.closed, "closedHow": ln.closed_how, "lastUp": local_clock(&ln.last_up),
             "upAt": ln.last_up, "lastProgressAt": ln.last_up,
         });
         let mut v = self.titled(v, &ln.label, ln.identity.issue.as_deref(), ln.identity.part.as_deref());
@@ -4343,6 +4388,8 @@ impl Wf {
             ("nudges", Some(json!(ln.nudges))),
             ("escalated", Some(json!(ln.escalated))),
             ("tracker", tracker_of(ln.identity.issue.as_deref())),
+            ("otherPrs", (!others.is_empty()).then(|| json!(others))),
+            ("prTracked", tracked.map(|t| json!(t))),
         ];
         for (k, x) in extra {
             if let Some(x) = x {
