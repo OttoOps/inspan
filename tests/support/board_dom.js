@@ -97,6 +97,8 @@ class Element extends Node {
     }
     return ev;
   }
+  dispatchEvent(ev) { this.dispatch(ev.type); return true; }
+  requestSubmit() { this.dispatch("submit"); }
   focus() { if (this.isConnected && !this.disabled) document.activeElement = this; }
   click() { if (!this.disabled) this.dispatch("click", { button: 0 }); }
   matches(sel) { return sel.split(",").some((s) => matchChain(this, s.trim().split(/\s+/))); }
@@ -130,6 +132,10 @@ function matchChain(el, parts) {
   return false;
 }
 
+class Event {
+  constructor(type, init) { this.type = type; Object.assign(this, init || {}); }
+}
+
 const document = {
   documentElement: new Element("html"),
   hidden: false,
@@ -138,7 +144,7 @@ const document = {
   createElement: (t) => new Element(t),
   createElementNS: (_, t) => new Element(t),
   createTextNode: (t) => new Text(t),
-  addEventListener(t, f) { (this.listeners[t] ||= []).push(f); },
+  addEventListener(t, f, o) { const l = (this.listeners[t] ||= []); if (o === true || (o && o.capture)) l.unshift(f); else l.push(f); },
   getElementById(id) {
     let el = this.body.querySelector("#" + id);
     if (!el) {
