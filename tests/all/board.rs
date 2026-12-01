@@ -2145,7 +2145,7 @@ return { shown, back, unfocusable, hidden: err.hidden, fallback, arch };
 }
 
 #[tokio::test]
-async fn a_merge_gate_reads_as_its_pull_request_and_title_whatever_its_options() {
+async fn a_merge_gate_reads_its_own_prompt_whatever_its_options() {
     let (html, st) = two_gate_page().await;
     let r = page_scenario(
         &html,
@@ -2161,8 +2161,8 @@ const ask = (opts) => {
 return { two: ask(["merge", "merge and deploy"]), one: ask(["merge"]), plain: (emitState({ ...base, cards: [c0] }), card(c0.id).querySelector('[data-part="ask"]').textContent) };
 "##,
     );
-    assert_eq!(r["two"], "Merge PR #81: Fix the grader", "{r}");
-    assert_eq!(r["one"], "Merge PR #81: Fix the grader", "{r}");
+    assert_eq!(r["two"], "Reply \"merge\" to merge #81, or reply \"merge and deploy\" to ship it too", "{r}");
+    assert_eq!(r["one"], r["two"], "a single option keeps the prompt as sent: {r}");
     assert!(r["plain"].as_str().unwrap().contains("merge #81"), "{r}");
 }
 
@@ -6038,7 +6038,11 @@ return out;
 "##,
     );
     assert_eq!(r["order"], json!(["a2", "a1"]), "{r}");
-    assert_eq!(r["ask"], json!(["Merge #64", "Worker cannot reach the registry; fix the token"]), "{r}");
+    assert_eq!(
+        r["ask"],
+        json!(["Reply \"merge\" to merge #64", "Worker cannot reach the registry; fix the token"]),
+        "a card shows the prompt as sent: {r}"
+    );
     assert_eq!(r["word"], json!(["Merge gate", "Blocked"]), "a merge gate card names its kind: {r}");
     assert_eq!(r["detail"], "Verified: approved at 905fcaa.", "{r}");
     assert_eq!((&r["review"], &r["open"]), (&json!("Review #64"), &json!("Open link")), "{r}");
@@ -13569,4 +13573,148 @@ async fn a_restart_mid_batch_resumes_unsent_issues_and_reports_the_uncertain_one
         ],
         "the uncertain issue is never retried"
     );
+}
+
+const NEEDS: &str = r##"
+const tele = () => [q("#t-slots-n").textContent, q("#t-wait").hidden ? null : q("#t-wait").textContent];
+const order = () => [...document.getElementById("cards").children].map((c) => c.dataset.key);
+const bnOf = (id) => { const b = card(id).querySelector('[data-part="bn"]'); return b.hidden ? null : b.querySelector('[data-part="bntext"]').textContent; };
+const shownPart = (id, p) => !card(id).querySelector('[data-part="' + p + '"]').hidden;
+const node = (id, extra) => ({ id, repo: id.split("#")[0], number: +id.split("#")[1], label: id.split("/")[1], state: "open", tracked: true, labels: [],
+  parent: null, subIssues: [], blockedBy: [], unlocks: [], warnings: [], ...extra });
+const graph = [
+  node("acme/w#103", { initiativeId: "run:run-1", unlocks: ["acme/l#58", "acme/w#105"], ticket: { thread: "t-acme/w#103" } }),
+  node("acme/w#105", { initiativeId: "run:run-1", unlocks: ["acme/w#108"] }),
+  node("acme/w#108", { initiativeId: "run:run-1" }),
+  node("acme/l#58", { initiativeId: "run:run-2" }),
+  node("acme/w#120", { initiativeId: "run:run-1", unlocks: ["acme/w#121"], ticket: { thread: "t-acme/w#120" } }),
+  node("acme/w#121", { initiativeId: "run:run-1" }),
+];
+const flowView = (extra) => ({ enabled: true, launch: "ask", maxTickets: 4, maxTicketsTotal: 4, free: 1, running: [], skipped: [],
+  queue: [{ repo: "acme/w", number: 130 }, { repo: "acme/w", number: 131 }, { repo: "acme/w", number: 132 }],
+  blocked: [{ repo: "acme/w", number: 105, blockers: [{ repo: "acme/w", number: 103 }] }, { repo: "acme/w", number: 140, blockers: [] }],
+  initiatives: [{ id: "run:run-1", name: "Sync engine v2" }, { id: "run:run-2", name: "Billing" }], graph: { nodes: graph, edges: [], warnings: [] }, ...extra });
+let view = null;
+fetchReply = async (url) => url === "/api/flow" && view ? { ok: true, status: 200, json: async () => view } : new Promise(() => {});
+const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+const old = (min) => new Date(Date.parse("2026-11-25T18:00:00Z") - min * 60000).toISOString();
+const big = { ...base.cards[0], id: "b1", kind: "blocker", text: "decide the cursor backfill", options: [], ticket: "t-acme/w#103", label: "w#103", at: old(5) };
+const small = { ...base.cards[0], id: "b2", kind: "blocker", text: "pick a retry budget", options: [], ticket: "t-acme/w#120", label: "w#120", at: old(50) };
+const gate = { ...base.cards[1], id: "g1", ticket: "t-acme/w#150", label: "w#150", at: old(90) };
+const offer = { ...base.cards[1], id: "f1", kind: "flow", ticket: null, label: "w#130", options: ["launch", "skip"], flow: { repo: "acme/w", number: 130 }, at: old(1) };
+const tree = ["acme/w#103", "acme/w#120", "acme/w#150"].map((i) => T(i, { repo: "acme/w", issue: i }));
+tree[1].workers = [W("#120 PR 1/1", "running")];
+const capacity = { slotsUsed: 3, slotsCap: 4, slotsFree: 1, activeRunningWorkers: 1, waitingPersonOpenTickets: 3, waitingPersonLaunchOffers: 1 };
+const full = { ...base, cards: [gate, offer, small, big], tree, capacity, openTickets: 3, maxTicketsTotal: 4 };
+"##;
+
+#[tokio::test]
+async fn the_strip_separates_slots_from_running_and_waits_by_cause() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{NEEDS}
+view = flowView({{ waitingByCause: {{ personOpenTickets: 3, personLaunchOffers: 1, dependency: 7, slot: 2 }} }});
+emitState({{ ...full, flow: true }});
+await settle();
+const live = tele();
+view = flowView({{ stale: true, waitingByCause: {{ personOpenTickets: 3, personLaunchOffers: 1, dependency: 7, slot: 2 }} }});
+emitState({{ ...full, flow: true, rev: 2 }});
+await settle();
+const stale = tele();
+view = flowView({{}});
+emitState({{ ...full, flow: true, tree: [...tree, T("acme/w#160")], rev: 3 }});
+await settle();
+const derived = tele();
+emitState({{ ...full, flow: false }});
+await settle();
+const off = tele();
+const {{ capacity: _, ...older }} = full;
+emitState({{ ...older, flow: false }});
+const fallback = tele();
+emitState({{ ...base, flow: false, cards: [], tree: [], openTickets: 0, maxTicketsTotal: 14,
+  capacity: {{ slotsUsed: 0, slotsCap: 14, slotsFree: 14, activeRunningWorkers: 0, waitingPersonOpenTickets: 0, waitingPersonLaunchOffers: 0 }} }});
+const empty = {{ tele: tele(), clear: q("#p-dec").hasAttribute("data-clear"), bar: !q("#cards-empty").hidden, cards: order().length }};
+return {{ live, stale, derived, off, fallback, empty }};
+}}"##
+        ),
+    );
+    assert_eq!(r["live"], json!(["3/4 slots (1 free) · 1 running", "Waiting: 4 person · 7 dep · 2 slot"]), "{r}");
+    assert_eq!(r["stale"], r["live"], "a stale flow cache still serves its last counts: {r}");
+    assert_eq!(
+        r["derived"],
+        json!(["3/4 slots (1 free) · 1 running", "Waiting: 4 person · 1 dep · 2 slot"]),
+        "an older /api/flow without waitingByCause derives dep and slot from its lists: {r}"
+    );
+    assert_eq!(
+        r["off"],
+        json!(["3/4 slots (1 free) · 1 running", "Waiting: 4 person"]),
+        "flow off drops dep and slot: {r}"
+    );
+    assert_eq!(
+        r["fallback"],
+        json!(["3/4 slots (1 free) · 1 running", "Waiting: 4 person"]),
+        "an older /api/state without capacity counts open tickets and running workers itself: {r}"
+    );
+    assert_eq!(
+        r["empty"],
+        json!({"tele": ["0/14 slots (14 free) · 0 running", null], "clear": true, "bar": true, "cards": 0}),
+        "an empty board shows its free slots and one All clear bar: {r}"
+    );
+}
+
+#[tokio::test]
+async fn needs_you_ranks_by_impact_and_names_the_top_bottleneck_on_its_card() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{NEEDS}
+emitState({{ ...full, flow: false }});
+const off = {{ order: order(), bn: bnOf("b1") }};
+view = flowView({{ topBottleneck: {{ issueId: "acme/w#103", cardId: "b1", initiativeId: "run:run-1", directCount: 2, directIssues: ["acme/l#58", "acme/w#105"],
+  transitiveCount: 3, transitiveIssues: ["acme/l#58", "acme/w#105", "acme/w#108"],
+  crossScopeIssues: [{{ issueId: "acme/l#58", repo: "acme/l", initiativeId: "run:run-2" }}] }} }});
+emitState({{ ...full, flow: true }});
+await settle();
+const on = {{ order: order(), bn: bnOf("b1"), other: bnOf("b2") }};
+view = flowView({{}});
+emitState({{ ...full, flow: true, rev: 2 }});
+await settle();
+const derived = bnOf("b1");
+const acts = (id) => ["cta", "replybtn"].filter((p) => shownPart(id, p)).concat([...card(id).querySelectorAll('[data-part="opts"] button')].map((b) => b.textContent));
+const words = order().map((id) => card(id).querySelector('[data-part="kw"]').textContent);
+const ask = card("b1").querySelector('[data-part="ask"]').textContent;
+card("b1").querySelector('[data-part="cta"]').dispatch("click");
+const replying = !card("b1").querySelector('[data-part="reply"]').hidden;
+return {{ off, on, derived, acts: {{ b1: acts("b1"), g1: acts("g1"), f1: acts("f1") }}, words, ask, replying }};
+}}"##
+        ),
+    );
+    assert_eq!(
+        r["off"],
+        json!({"order": ["b2", "b1", "g1", "f1"], "bn": null}),
+        "with the flow off, blockers still lead, oldest first, and no chain shows: {r}"
+    );
+    assert_eq!(r["on"]["order"], json!(["b1", "b2", "g1", "f1"]), "the blocker holding more work leads: {r}");
+    assert_eq!(r["on"]["bn"], "w#103 holds 2 direct (l#58 in Billing, w#105) · 3 total (adds w#108 via #105)", "{r}");
+    assert_eq!(r["on"]["other"], Value::Null, "only the top blocker carries the chain: {r}");
+    assert_eq!(r["derived"], r["on"]["bn"], "an older /api/flow derives the same chain from the graph: {r}");
+    assert_eq!(
+        r["acts"],
+        json!({"b1": ["cta"], "g1": ["merge", "merge and deploy"], "f1": ["launch", "skip"]}),
+        "a free-text blocker asks for a decision; option cards offer only their options: {r}"
+    );
+    assert_eq!(r["words"], json!(["Blocked", "Blocked", "Merge gate", "Launch offer"]), "{r}");
+    assert_eq!(r["ask"], "Decide the cursor backfill", "{r}");
+    assert_eq!(r["replying"], true, "{r}");
 }

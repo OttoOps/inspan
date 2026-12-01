@@ -200,10 +200,10 @@ ol, ul { list-style: none; }
 .btn svg { width: 16px; height: 16px; flex: none; }
 .btn[aria-disabled="true"], .btn:disabled { cursor: default; opacity: 0.55; }
 .btn[aria-disabled="true"]:hover, .btn:disabled:hover { background: transparent; }
-.btn.go, .btn.answer { background: var(--go); border-color: var(--go); color: var(--go-ink); font-weight: 600; }
-.btn.go:hover, .btn.answer:hover { background: var(--go-hover); border-color: var(--go-hover); }
-.btn.go[aria-disabled="true"]:hover, .btn.answer[aria-disabled="true"]:hover { background: var(--go); }
-.btn.answer { height: 28px; padding: 0 12px; font-size: 14px; line-height: 20px; }
+.btn.go, .btn:is(.answer, .cta) { background: var(--go); border-color: var(--go); color: var(--go-ink); font-weight: 600; }
+.btn.go:hover, .btn:is(.answer, .cta):hover { background: var(--go-hover); border-color: var(--go-hover); }
+.btn.go[aria-disabled="true"]:hover, .btn:is(.answer, .cta)[aria-disabled="true"]:hover { background: var(--go); }
+.btn:is(.answer, .cta) { height: 28px; padding: 0 12px; font-size: 14px; line-height: 20px; }
 .btn.ic { width: 28px; padding: 0; justify-content: center; }
 .btn.ic::before {
   content: ""; width: 12px; height: 12px; background: currentColor;
@@ -741,8 +741,15 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .act .tail { margin-left: auto; display: flex; align-items: center; gap: 2px; }
 .act .tail .btn { background: transparent; }
 .act .tail .mono { font-size: 12px; }
-.card.k-fail .btn.answer { background: var(--red-fill); border-color: var(--red-fill); color: #ffffff; }
-.card.k-fail .btn.answer:hover { background: var(--red-fill-hover); border-color: var(--red-fill-hover); }
+.card.k-fail .btn:is(.answer, .cta) { background: var(--red-fill); border-color: var(--red-fill); color: #ffffff; }
+.card.k-fail .btn:is(.answer, .cta):hover { background: var(--red-fill-hover); border-color: var(--red-fill-hover); }
+.card > .bn {
+  display: flex; align-items: center; gap: 4px 10px; min-width: 0; margin: 0; padding-top: 5px; border-top: 1px solid var(--red-bd);
+  font-size: 13px; line-height: 18px; color: var(--fg);
+}
+.bn .btag { flex: none; font-weight: 700; color: var(--red-text); }
+.bn .bchain { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bn .btn { flex: none; height: 26px; padding: 0 8px; background: transparent; color: var(--red-text); font-weight: 700; }
 .sending { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 12px; min-height: 32px; margin-top: 4px; font-size: 13px; line-height: 18px; font-weight: 600; min-width: 0; }
 .sending .what { min-width: 0; }
 .sending .btn { height: 32px; border-color: var(--accent); color: var(--accent); font-weight: 700; }
@@ -1175,7 +1182,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
   .view { padding: 12px 12px 24px; }
   .top h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .top .tools { gap: 4px; flex-wrap: nowrap; }
-  #density-btn, #t-merged { display: none; }
+  #density-btn, #t-merged, #t-wait { display: none; }
   .facets { flex-wrap: wrap; }
   .tr { grid-template-columns: 16px minmax(0, 1fr); }
   .tr .side { grid-column: 2; justify-content: flex-start; }
@@ -1185,7 +1192,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
   .btn, .tab, .linkish, .mode .btn, .t-btn { min-height: 36px; }
   .top .btn { min-height: 34px; }
   .top .btn.ib, .top :is(.tools, .upd) > .btn:not(.go) { width: 34px; }
-  .btn.answer { padding: 0 12px; white-space: normal; text-align: center; }
+  .btn:is(.answer, .cta) { padding: 0 12px; white-space: normal; text-align: center; }
   .act .opts { flex: 1 1 100%; min-width: 0; max-width: 100%; }
   .act .opts .btn.answer:first-child { flex: 1 1 100%; }
   .act .tail { flex: 1 1 100%; margin-left: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
@@ -1624,7 +1631,6 @@ kbd { font-family: var(--mono); font-size: 12px; }
 :root[data-layout="workspace"] #p-dec > .ph { min-height: 0; padding: 0 0 8px; border: 0; }
 :root[data-layout="workspace"] .app:not([data-wsnav="needs"]) #p-dec > .ph h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 :root[data-layout="workspace"] .app:not([data-wsnav="needs"]) #p-dec > .ph:not(:has(.newbtn:not(.off))) { display: none; }
-:root[data-layout="workspace"] .app:not([data-wsnav="needs"]) #p-dec[data-clear] { display: none; }
 :root[data-layout="workspace"] .card {
   grid-template-columns: minmax(0, 1fr) auto; column-gap: 20px; row-gap: 2px; align-items: center; padding: 12px 18px; border-radius: 8px;
 }
@@ -1637,14 +1643,10 @@ kbd { font-family: var(--mono); font-size: 12px; }
 :root[data-layout="workspace"] .ctx .age { margin-left: 0; }
 :root[data-layout="workspace"] .act { flex-wrap: nowrap; justify-content: flex-end; }
 :root[data-layout="workspace"] .act .tail { margin-left: 0; }
-:root[data-layout="workspace"] .card .btn.answer, :root[data-layout="workspace"] .card.k-fail .btn.answer {
+:root[data-layout="workspace"] .card .btn:is(.answer, .cta), :root[data-layout="workspace"] .card.k-fail .btn:is(.answer, .cta) {
   height: 32px; padding: 0 14px; border-radius: 6px; background: var(--go); border-color: var(--go); color: var(--go-ink); font-size: 13px;
 }
-:root[data-layout="workspace"] .card .btn.answer:hover, :root[data-layout="workspace"] .card.k-fail .btn.answer:hover { background: var(--go-hover); border-color: var(--go-hover); }
-:root[data-layout="workspace"] .card .btn.answer + .btn.answer, :root[data-layout="workspace"] .card.k-fail .btn.answer + .btn.answer {
-  background: transparent; border-color: var(--border-strong); color: var(--fg);
-}
-:root[data-layout="workspace"] .card .btn.answer + .btn.answer:hover { background: var(--surface-hover); }
+:root[data-layout="workspace"] .card .btn:is(.answer, .cta):hover, :root[data-layout="workspace"] .card.k-fail .btn:is(.answer, .cta):hover { background: var(--go-hover); border-color: var(--go-hover); }
 :root[data-layout="workspace"] .undo-fill { background: var(--go); }
 :root[data-layout="workspace"] .tr { grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; row-gap: 2px; align-items: center; padding: var(--row-pad) 18px; }
 :root[data-layout="workspace"] .tr .mk, :root[data-layout="workspace"] .tr .ids, :root[data-layout="workspace"] .tr .pr,
@@ -1696,6 +1698,19 @@ kbd { font-family: var(--mono); font-size: 12px; }
 :root[data-layout="workspace"] .top .brand-mark { border-color: var(--border-strong); }
 :root[data-layout="workspace"] .top .brand-sig { stroke: var(--go); }
 :root[data-layout="workspace"] .archive-find input[type=search] { border-color: var(--border); border-radius: 6px; }
+@media (min-width: 1181px) {
+  :root[data-layout="workspace"] .app { grid-template-rows: 56px auto minmax(0, 1fr); }
+  :root[data-layout="workspace"] .tele { display: contents; }
+  :root[data-layout="workspace"] .tele .fbar {
+    grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 14px; min-width: 0; height: 56px; padding: 0 16px 0 24px;
+    background: var(--bg); border-bottom: 1px solid var(--border);
+  }
+  :root[data-layout="workspace"] .tele .search { flex: 1 1 auto; max-width: 420px; }
+  :root[data-layout="workspace"] .tele .t-group {
+    grid-column: 2 / -1; grid-row: 2; min-height: 36px; padding: 6px 24px; gap: 4px 14px; flex-wrap: wrap; background: var(--bg); border-bottom: 1px solid var(--border);
+  }
+  :root[data-layout="workspace"] .views-main { grid-row: 3; }
+}
 @media (max-width: 1180px) {
   :root[data-layout="workspace"] .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: 56px auto auto minmax(0, 1fr); }
   :root[data-layout="workspace"] .top { grid-column: 1; grid-row: 1; padding: 0 16px; }
@@ -1729,6 +1744,27 @@ kbd { font-family: var(--mono); font-size: 12px; }
   :root[data-layout="workspace"] .wni { padding: 0 8px; font-size: 13px; gap: 6px; }
   :root[data-layout="workspace"] .tr, :root[data-layout="workspace"] .prow { padding: var(--row-pad) 12px; }
   :root[data-layout="workspace"] .ph { padding: 10px 12px; }
+}
+@media (min-width: 1121px) {
+  :root[data-layout] .card {
+    grid-template-columns: auto auto minmax(0, 1fr) auto auto; column-gap: 10px; row-gap: 4px; align-items: center;
+    padding: 4px 8px 4px 12px; border-radius: 4px;
+  }
+  :root[data-layout] .card > .q:not([hidden]), :root[data-layout] .card > .ctx { display: contents; }
+  :root[data-layout] .card .q .kw { grid-column: 1; grid-row: 1; margin: 0; }
+  :root[data-layout] .card .ctx .lbl { grid-column: 2; grid-row: 1; max-width: none; }
+  :root[data-layout] .card [data-part="ask"] {
+    grid-column: 3; grid-row: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+    overflow-wrap: anywhere; font-size: 14px; line-height: 20px; font-weight: 700;
+  }
+  :root[data-layout] .card .bn .bchain { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  :root[data-layout] .card .ctx .ttl, :root[data-layout] .card > .detail { display: none; }
+  :root[data-layout] .card .ctx .age { grid-column: 4; grid-row: 1; margin: 0; }
+  :root[data-layout] .card > .act, :root[data-layout] .card > .sending { grid-column: 5; grid-row: 1; margin-top: 0; min-height: 0; flex-wrap: nowrap; }
+  :root[data-layout] .card > .sending { min-width: 280px; }
+  :root[data-layout] .card > .bn, :root[data-layout] .card > .reply, :root[data-layout] .card > .fullbox, :root[data-layout] .card > .err { grid-column: 1 / -1; margin-top: 0; }
+  :root[data-layout] .card .act .btn, :root[data-layout] .card .act .btn.answer { height: 28px; }
+  #cards { gap: 6px; }
 }
 .pbar { display: none; }
 @media (max-width: 720px) {
@@ -1769,14 +1805,29 @@ kbd { font-family: var(--mono); font-size: 12px; }
   .q, :root[data-layout="workspace"] .q, :root[data-layout="workspace"] .app[data-wsnav="needs"] .q { font-size: 14px; line-height: 19px; -webkit-line-clamp: 2; }
   .q .kw { margin-right: 6px; }
   .card > .detail, :root[data-layout="workspace"] .app[data-wsnav="needs"] .card > .detail { display: none; }
+  :root[data-layout] .card { grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; column-gap: 8px; row-gap: 4px; }
+  :root[data-layout] .card > .q:not([hidden]), :root[data-layout] .card > .ctx { display: contents; }
+  :root[data-layout] .card .q .kw { grid-column: 1; grid-row: 1; margin: 0; }
+  :root[data-layout] .card .ctx .lbl { grid-column: 2; grid-row: 1; justify-self: start; max-width: 100%; min-height: 0; }
+  :root[data-layout] .card .ctx .ttl { display: none; }
+  :root[data-layout] .card .ctx .age { grid-column: 4; grid-row: 1; }
+  :root[data-layout] .card [data-part="ask"] {
+    grid-column: 1 / -1; grid-row: 2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
+  }
+  :root[data-layout] .card > :is(.act, .sending, .bn, .reply, .fullbox, .err, .detail) { grid-column: 1 / -1; }
+  .card > .bn { display: block; padding-top: 4px; font-size: 12px; line-height: 16px; }
+  .bn .btag { margin-right: 6px; }
+  .bn .bchain { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+  .bn .btn { float: right; height: 30px; min-height: 30px; margin: -2px 0 0 8px; padding: 0 6px; }
+  #cards { gap: 8px; }
   .ctx { flex-wrap: nowrap; gap: 8px; font-size: 12.5px; line-height: 17px; }
   .ctx .ttl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .act, :root[data-layout="workspace"] .act { margin-top: 2px; gap: 6px; min-height: 0; flex-wrap: wrap; justify-content: flex-start; }
   .act .opts, :root[data-layout="workspace"] .act .opts { flex: 0 1 auto; gap: 6px; }
   .act .opts .btn.answer:first-child { flex: 0 1 auto; }
   .act .tail, :root[data-layout="workspace"] .act .tail { flex: 0 0 auto; display: flex; margin-left: auto; }
-  .card .act .btn, .card .act .btn.answer { height: auto; min-height: 32px; padding: 0 10px; font-size: 13px; }
-  .card .act .btn.ic { width: 32px; padding: 0; }
+  .card .act .btn, .card .act .btn.answer { height: auto; min-height: 30px; padding: 0 10px; font-size: 13px; }
+  .card .act .btn.ic { width: 30px; padding: 0; }
   .card .act .tail { gap: 0; }
   .card .act [data-part="replybtn"], .card .act [data-part="dismiss"] { width: 32px; padding: 0; font-size: 0; }
   .card .act [data-part="replybtn"]::before, .card .act [data-part="dismiss"]::before {
@@ -1891,6 +1942,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
       <span class="short" id="svc-short">Connecting</span>
     </span>
     <button class="t-btn" type="button" id="t-slots" hidden title="Open Queue and Graph"><span class="dot info" id="t-slots-dot" aria-hidden="true"></span><span class="num" id="t-slots-n"></span></button>
+    <span class="t-item t-wait" id="t-wait" hidden></span>
     <span class="t-item" id="t-merged" hidden><span class="dot ok" aria-hidden="true"></span><span><b class="num" id="t-merged-n"></b> merged</span></span>
     <span class="route" id="route" hidden>
       <button class="route-btn t-btn" type="button" id="route-btn" aria-describedby="route-tip">
@@ -2705,7 +2757,7 @@ function linkOf(raw) {
   return u ? { href: u[0].replace(/[.]+$/, ""), text: "Open link" } : null;
 }
 
-function parseAsk(c) {
+function parseAsk(c, asSent) {
   const { pre, line } = actionOf(c.text);
   const code = [];
   const keep = (t) => t.replace(/`([^`]+)`/g, (_, x) => "\uE000" + (code.push(x) - 1) + "\uE001");
@@ -2715,7 +2767,7 @@ function parseAsk(c) {
   const here = /^(.*?),? here: https?:\/\/\S+?(?:\s*\.)?(?:\s+(.*))?$/s.exec(s);
   if (here) { s = here[1]; if (here[2]) detail = (detail ? detail + " " : "") + tidy(here[2]); }
   const opts = c.options || [];
-  if (opts.length === 1) {
+  if (opts.length === 1 && !asSent) {
     const one = /^reply "[^"]+" to (.+)$/s.exec(s);
     if (one) s = one[1];
   }
@@ -2944,6 +2996,7 @@ function announce(text, urgent) {
 }
 
 const KIND_RANK = { blocker: 0, error: 0, escalate: 0, gate: 1, report: 2 };
+const numOf = (x) => typeof x === "number" ? x : null;
 const FAIL_KINDS = new Set(["blocker", "error", "escalate"]);
 const KIND_WORD = { blocker: "Blocked", error: "Error", escalate: "Escalated", report: "Report" };
 const MERGE_GATE = "Merge gate";
@@ -3414,6 +3467,7 @@ function makeCard(c) {
   const detail = h("p", { class: "detail clip", "data-part": "detail", hidden: true });
   const act = h("div", { class: "act", "data-part": "act" },
     h("span", { class: "opts", "data-part": "opts" }),
+    h("button", { class: "btn cta", type: "button", "data-part": "cta", hidden: true, onclick: () => openReply(card) }, "Reply with decision"),
     h("span", { "data-part": "rev" }),
     h("span", { class: "tail" },
       h("button", { class: "btn quiet", type: "button", "data-part": "replybtn", onclick: () => openReply(card) }, "Reply"),
@@ -3442,7 +3496,11 @@ function makeCard(c) {
   const pre = h("pre", {}, "Loading...");
   const full = h("div", { class: "fullbox", "data-part": "full", hidden: true }, pre, h("p", { class: "meta", "data-part": "th" }));
   const err = h("p", { class: "err", "data-part": "err", hidden: true });
-  card.append(q, ctx, detail, act, sending, form, full, err);
+  const bnbtn = h("button", { class: "btn quiet", type: "button", "data-part": "bnbtn",
+    onclick: () => { if (card._card) openDrawer({ kind: "card", key: card._card.id }, { el: bnbtn, item: card }); } }, "Inspect");
+  const bn = h("p", { class: "bn", "data-part": "bn", hidden: true },
+    h("span", { class: "btag" }, "Top bottleneck:"), h("span", { class: "bchain", "data-part": "bntext" }), bnbtn);
+  card.append(q, ctx, detail, act, bn, sending, form, full, err);
   return card;
 }
 
@@ -3505,14 +3563,12 @@ function patchCard(card, c) {
   setAttr(fb, "title", "Full message");
   const ag = part(card, "age");
   paintAge(ag, c.at, c.atLocal);
-  const p = parseAsk(c);
+  const p = parseAsk(c, true);
   const kw = part(card, "kw");
   const word = cardWord(c);
   kw.hidden = !word;
-  if (word) setStatusPill(kw, fail ? "fail" : isMergeGate(c) ? "need" : "report", word, "kw");
-  const head = gateHeadline(c, p.ask);
-  if (head !== p.ask) p.detail = [p.ask.replace(/:\s*reply .*$/i, ""), p.detail].filter(Boolean).join(". ");
-  setText(part(card, "ask"), head);
+  if (word) setStatusPill(kw, fail ? "fail" : c.kind === "report" ? "report" : "need", word, "kw");
+  setText(part(card, "ask"), p.ask);
   const q = part(card, "q");
   setAttr(q, "title", plain(c.text));
   setAttr(q, "id", "q-" + c.id);
@@ -3536,7 +3592,12 @@ function patchCard(card, c) {
       "aria-label": o + ", reply to " + cardLabel(c),
       onclick: (e) => { if (!blocked(card)) startSend(card._card, "answer", o); else e.preventDefault(); } }, o)) : []));
   }
+  const optioned = answerable(c) && c.options.length > 0;
+  const cta = part(card, "cta");
+  cta.hidden = optioned || c.kind === "report" || !c.ticket;
+  setAttr(cta, "aria-label", "Reply with decision to " + cardLabel(c));
   const rb = part(card, "replybtn");
+  rb.hidden = optioned || !cta.hidden;
   setAttr(rb, "aria-label", "Reply in your own words to " + cardLabel(c));
   setAttr(rb, "aria-disabled", c.ticket ? null : "true");
   setAttr(rb, "title", c.ticket ? null : "This card has no ticket to answer");
@@ -3550,6 +3611,12 @@ function patchCard(card, c) {
   if (d && input.value !== d.value) input.value = d.value;
   if (d && d.value) part(card, "reply").hidden = false;
   setAttr(part(card, "send"), "aria-label", "Send reply to " + cardLabel(c));
+  const bn = part(card, "bn");
+  const tb = cardBn && cardBn.cardId === c.id ? cardBn : null;
+  bn.hidden = !tb;
+  setText(part(card, "bntext"), tb ? tb.text : "");
+  setAttr(part(card, "bntext"), "title", tb ? tb.text : null);
+  setAttr(part(card, "bnbtn"), "aria-label", "Inspect " + (c.label || c.id) + ", the top bottleneck");
   paintSending(card);
 }
 
@@ -3560,7 +3627,7 @@ function paintSending(card) {
   const box = part(card, "sending");
   const off = !connected || card.classList.contains("stale-item");
   for (const b of act.querySelectorAll("button")) {
-    if (b.dataset.part === "replybtn" || b.dataset.part === "fullbtn") continue;
+    if (b.dataset.part === "replybtn" || b.dataset.part === "cta" || b.dataset.part === "fullbtn") continue;
     setAttr(b, "aria-disabled", off ? "true" : null);
   }
   setAttr(part(card, "send"), "aria-disabled", off ? "true" : null);
@@ -3680,21 +3747,6 @@ async function fire(id) {
   }
 }
 
-function gateHeadline(c, ask) {
-  const m = /^(?:reply .+? to )?merge (?:pr )?#(\d+)\b/i.exec(ask);
-  if (!m || c.kind !== "gate" || !state) return ask;
-  for (const t of state.tree) {
-    if (c.ticket && t.thread !== c.ticket) continue;
-    for (const x of [...(t.workers || []), t]) {
-      const pr = livePr(x.pr);
-      if (!pr || String(pr.number) !== m[1]) continue;
-      const title = (x !== t && (x.humanTitle || x.issueTitle)) || titleOf(t);
-      return title ? "Merge PR #" + m[1] + ": " + title : ask;
-    }
-  }
-  return ask;
-}
-
 function cardEl(id) {
   return $("cards").querySelector('[data-key="' + CSS.escape(id) + '"]');
 }
@@ -3709,8 +3761,8 @@ function openReply(card) {
 
 function closeReply(card) {
   part(card, "reply").hidden = true;
-  const rb = part(card, "replybtn");
-  if (rb) rb.focus();
+  const rb = [part(card, "cta"), part(card, "replybtn")].find((b) => b && !b.hidden);
+  (rb || card).focus();
 }
 
 function toggleFull(card) {
@@ -3760,10 +3812,13 @@ function emptyState(id, show, filtered) {
   if (msg) setText(el, msg);
 }
 
+let cardBn = null;
+
 function sortCards(cards) {
-  return cards.map((c, i) => [c, i])
-    .sort((a, b) => ((KIND_RANK[a[0].kind] ?? 2) - (KIND_RANK[b[0].kind] ?? 2)) || (a[1] - b[1]))
-    .map((x) => x[0]);
+  return cards.map((c, i) => {
+    const [tr, di] = cardImpact(c);
+    return { c, i, k: KIND_RANK[c.kind] ?? 2, tr, di, at: Date.parse(c.at) || Infinity };
+  }).sort((a, b) => (a.k - b.k) || (b.tr - a.tr) || (b.di - a.di) || (a.at - b.at) || (a.i - b.i)).map((x) => x.c);
 }
 
 function syncCards(cards, all) {
@@ -3771,6 +3826,7 @@ function syncCards(cards, all) {
   const p = panels.cards;
   const live = firstState || isLive(p);
   const sorted = sortCards(cards);
+  cardBn = bottleneckOf(cards);
   const refocus = [];
   let handoff = null;
   for (const [id, p] of pending) {
@@ -4788,8 +4844,82 @@ function flowIndex() {
   for (const n of flow.nodes.values()) if (n.ticket && n.ticket.thread) byThread.set(n.ticket.thread, n);
   const inits = new Map(v && Array.isArray(v.initiatives) ? v.initiatives.map((i) => [i.id, i]) : []);
   const lanes = new Map(((v && v.runs) || []).map((r) => [r.id, r.target && r.target.lane]));
-  flow.idx = { v, nodes: flow.nodes, byThread, inits, lanes };
+  flow.idx = { v, nodes: flow.nodes, byThread, inits, lanes, reach: new Map() };
   return flow.idx;
+}
+
+function reachOf(id) {
+  const fx = flowIndex();
+  const k = refKey(id);
+  if (fx.reach.has(k)) return fx.reach.get(k);
+  const n = flow.nodes.get(k);
+  const direct = (n && n.unlocks) || [];
+  const seen = new Set([k]);
+  const trans = [];
+  const via = new Map();
+  let edge = [];
+  for (const d of direct) if (!seen.has(refKey(d))) { seen.add(refKey(d)); trans.push(d); edge.push([d, d]); }
+  while (edge.length) {
+    const next = [];
+    for (const [x, from] of edge) {
+      const m = flow.nodes.get(refKey(x));
+      for (const y of (m && m.unlocks) || []) {
+        if (seen.has(refKey(y))) continue;
+        seen.add(refKey(y));
+        trans.push(y);
+        via.set(refKey(y), from);
+        next.push([y, from]);
+      }
+    }
+    edge = next;
+  }
+  const r = { direct, trans, via };
+  fx.reach.set(k, r);
+  return r;
+}
+
+function cardNode(c) {
+  if (!flow.view || !flow.view.enabled) return null;
+  const fx = flowIndex();
+  const t = ticketOfCard(c);
+  return (c.ticket && fx.byThread.get(c.ticket)) || (t && t.issue && flow.nodes.get(refKey(t.issue)))
+    || (c.flow && c.flow.repo && flow.nodes.get(refKey(c.flow.repo + "#" + c.flow.number))) || null;
+}
+
+function cardImpact(c) {
+  const n = cardNode(c);
+  if (!n) return [0, 0];
+  return [numOf(n.transitiveUnlocksCount) ?? reachOf(n.id).trans.length, numOf(n.directUnlocksCount) ?? (n.unlocks || []).length];
+}
+
+function bottleneckOf(cards) {
+  const v = flow.view;
+  if (!v || !v.enabled) return null;
+  let tb = v.topBottleneck;
+  let host = tb && cards.find((c) => c.id === tb.cardId) || tb && cards.find((c) => { const n = cardNode(c); return n && refKey(n.id) === refKey(tb.issueId); });
+  if (!tb) {
+    host = sortCards(cards.filter((c) => FAIL_KINDS.has(c.kind)))[0];
+    const n = host && cardNode(host);
+    const r = n && reachOf(n.id);
+    if (!r || !r.trans.length) return null;
+    const root = n.initiativeId;
+    const cross = r.trans.map((x) => flow.nodes.get(refKey(x))).filter((m) => m && ((root && m.initiativeId && m.initiativeId !== root) || refKey(m.repo) !== refKey(n.repo)))
+      .map((m) => ({ issueId: m.id, repo: m.repo, initiativeId: m.initiativeId }));
+    tb = { issueId: n.id, directIssues: r.direct, transitiveIssues: r.trans, crossScopeIssues: cross };
+  }
+  if (!host || !(tb.transitiveIssues || []).length) return null;
+  const inits = flowIndex().inits;
+  const cross = new Map((tb.crossScopeIssues || []).map((x) => [refKey(x.issueId), inits.get(x.initiativeId)]));
+  const label = (x) => { const i = cross.get(refKey(x)); return shortRef(x) + (i ? " in " + i.name : ""); };
+  const direct = [...tb.directIssues].sort((a, b) => cross.has(refKey(b)) - cross.has(refKey(a)));
+  const dset = new Set(direct.map(refKey));
+  const via = reachOf(tb.issueId).via;
+  const adds = tb.transitiveIssues.filter((x) => !dset.has(refKey(x)))
+    .map((x) => label(x) + (via.has(refKey(x)) ? " via " + rootTail(x, via.get(refKey(x))) : ""));
+  const total = numOf(tb.transitiveCount) ?? tb.transitiveIssues.length;
+  const text = shortRef(tb.issueId) + " holds " + (numOf(tb.directCount) ?? direct.length) + " direct (" + direct.map(label).join(", ") + ")"
+    + " · " + total + " total" + (adds.length ? " (adds " + adds.join(", ") + ")" : "");
+  return { cardId: host.id, text };
 }
 
 function initiativeOf(t, fx, n, parents, rootOf) {
@@ -5276,7 +5406,7 @@ function isMergeGate(c) {
 }
 
 function cardWord(c) {
-  return KIND_WORD[c.kind] || (isMergeGate(c) ? MERGE_GATE : null);
+  return KIND_WORD[c.kind] || (isMergeGate(c) ? MERGE_GATE : c.flow ? "Launch offer" : c.kind === "gate" && (c.options || []).length ? "Choice gate" : null);
 }
 
 function gateFor(pr, t, cards) {
@@ -5592,17 +5722,54 @@ function paintViews(s, v) {
   phoneCount("activity", s.tree.filter((t) => t.done).length, "to settle");
 }
 
+function capacityOf(s) {
+  const c = s.capacity || {};
+  const open = s.tree.filter((t) => !t.done);
+  const used = numOf(c.slotsUsed) ?? numOf(s.openTickets) ?? open.length;
+  const cap = numOf(c.slotsCap) ?? numOf(s.maxTicketsTotal);
+  const offers = numOf(c.waitingPersonLaunchOffers) ?? s.cards.filter((x) => x.flow).length;
+  return {
+    used, cap, free: numOf(c.slotsFree) ?? (cap === null ? null : Math.max(0, cap - used)),
+    running: numOf(c.activeRunningWorkers) ?? open.filter((t) => (t.workers || []).some((w) => w.status === "running")).length,
+    person: (numOf(c.waitingPersonOpenTickets) ?? s.cards.length - offers) + offers, offers,
+  };
+}
+
+function holdsOnWork(b) {
+  return !!(b.external || b.moreBlockers || [b.blockers, b.unresolved, b.prStack, b.fileConflicts].some((x) => x && x.length));
+}
+
+function waitingOf(c) {
+  const v = flow.view && flow.view.enabled ? flow.view : null;
+  const w = v && v.waitingByCause;
+  return {
+    person: c.person,
+    dep: !v ? null : w ? w.dependency : (v.blocked || []).filter(holdsOnWork).length,
+    slot: !v ? null : w ? w.slot : Math.max(0, (v.queue || []).length - c.offers),
+  };
+}
+
 function paintTele(s) {
   const max = s.flowMaxTickets;
-  const cap = s.maxTicketsTotal;
+  const c = capacityOf(s);
   const slots = $("t-slots");
-  slots.hidden = !cap;
-  if (cap) {
-    const open = typeof s.openTickets === "number" ? s.openTickets : s.tree.filter((t) => !t.done).length;
-    setText($("t-slots-n"), [open + " running", max ? "flow " + max : "", "cap " + cap].filter(Boolean).join(" · "));
-    setAttr($("t-slots-dot"), "class", "dot " + (open >= cap ? "warn" : "info"));
-    setAttr(slots, "aria-label", open + " " + (open === 1 ? "ticket" : "tickets") + " running"
-      + (max ? ", flow limit " + max : "") + ", ticket cap " + cap + (open >= cap ? ", at the cap" : "") + ". Open Queue and Graph");
+  slots.hidden = c.cap === null;
+  if (c.cap !== null) {
+    setText($("t-slots-n"), c.used + "/" + c.cap + " slots (" + c.free + " free) · " + c.running + " running");
+    setAttr($("t-slots-dot"), "class", "dot " + (c.used >= c.cap ? "warn" : "info"));
+    setAttr(slots, "aria-label", c.used + " of " + c.cap + " ticket slots used, " + c.free + " free, " + c.running + " "
+      + (c.running === 1 ? "ticket" : "tickets") + " running" + (max ? ", flow limit " + max : "") + (c.used >= c.cap ? ", at the cap" : "")
+      + ". Open Queue and Graph");
+  }
+  const w = waitingOf(c);
+  const parts = [[w.person, "person"], [w.dep, "dep"], [w.slot, "slot"]].filter(([n]) => n !== null);
+  const wait = $("t-wait");
+  wait.hidden = !parts.some(([n]) => n > 0);
+  const sig = JSON.stringify(parts);
+  if (wait.getAttribute("data-sig") !== sig) {
+    setAttr(wait, "data-sig", sig);
+    wait.replaceChildren(h("span", {}, "Waiting: ", parts.flatMap(([n, what], i) => [i ? " · " : null, h("b", { class: "num" }, String(n)), " " + what])));
+    setAttr(wait, "aria-label", "Waiting: " + parts.map(([n, what]) => n + " on " + { person: "a person", dep: "a dependency", slot: "a free slot" }[what]).join(", "));
   }
   $("t-merged").hidden = !prs.merged;
   setText($("t-merged-n"), String(prs.merged));
@@ -6033,7 +6200,9 @@ function flowGraph(v) {
   const ready = v && v.enabled ? nodes.filter((n) => n.ready).length : 0;
   const waiting = v && v.enabled ? nodes.filter((n) => n.external && n.flowList === "blocked").length : 0;
   const gsig = JSON.stringify([(v && v.initiatives) || null, nodes.filter((n) => n.ticket || (n.subIssues && n.subIssues.length))
-    .map((n) => [n.id, n.initiativeId, n.rootEpic, n.parent, n.directUnlocksCount, n.transitiveUnlocksCount, n.ticket && n.ticket.thread])]);
+    .map((n) => [n.id, n.initiativeId, n.rootEpic, n.parent, n.directUnlocksCount, n.transitiveUnlocksCount, n.ticket && n.ticket.thread]),
+    v ? [!!v.enabled, v.topBottleneck || null, v.waitingByCause || null, (v.queue || []).length, (v.blocked || []).filter(holdsOnWork).length] : null,
+    nodes.filter((n) => n.unlocks && n.unlocks.length).map((n) => [n.id, n.unlocks])]);
   const same = ready === flow.ready && waiting === flow.waiting && ext.size === flow.ext.size && [...ext].every((x) => flow.ext.has(x)) && gsig === flow.gsig;
   flow.gsig = gsig;
   flow.waiting = waiting;
@@ -11089,6 +11258,13 @@ function queueMenu(el) {
   };
 }
 
+function replyItem(el, ctl) {
+  const c = el._card, cta = part(el, "cta"), rb = part(el, "replybtn");
+  if (!cta.hidden) return ctl(cta, "Reply…");
+  if (!rb.hidden || !c.ticket) return ctl(rb, "Reply…");
+  return { label: "Reply…", name: "Reply in your own words to " + cardLabel(c), disabled: false, run: () => { if (el._card === c) openReply(el); } };
+}
+
 function cardMenu(el) {
   const c = el._card;
   if (!c || el.classList.contains("gone")) return null;
@@ -11105,7 +11281,7 @@ function cardMenu(el) {
     from: el,
     items: [
       ...[...part(el, "opts").children].map((b) => ctl(b)),
-      ctl(part(el, "replybtn"), "Reply…"),
+      replyItem(el, ctl),
       ctl(part(el, "dismiss")),
       { sep: true },
       inspect,

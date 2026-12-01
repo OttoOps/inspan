@@ -1358,7 +1358,7 @@ return { before, external, ready, held, off };
 
     let b = &r["before"];
     assert_eq!(b["pills"], json!([true, false]), "{r}");
-    assert_eq!(b["slots"], json!([false, "2 running · flow 3 · cap 8"]), "{r}");
+    assert_eq!(b["slots"], json!([false, "2/8 slots (6 free) · 0 running"]), "{r}");
     assert_eq!(b["queueTab"], json!(["1", "Queue and Graph, 1 ready to launch"]), "{r}");
     assert_eq!(b["queue"], json!([{"label": "widgets#1", "hidden": false, "pill": "ready"}]), "{r}");
     assert_eq!(b["blocked"], json!([{"label": "widgets#2", "hidden": false, "pill": "external"}]), "{r}");
@@ -1372,7 +1372,7 @@ return { before, external, ready, held, off };
     assert_eq!(rd["queue"][0]["hidden"], false, "{r}");
     assert_eq!((rd["n"].as_str(), rd["nb"].as_str()), (Some("1/1"), Some("0/1")), "{r}");
     assert_eq!(r["held"], json!(["mcp:t3"]), "{r}");
-    assert_eq!(r["off"], json!({"pill": false, "slots": [false, "2 running · cap 8"]}), "{r}");
+    assert_eq!(r["off"], json!({"pill": false, "slots": [false, "2/8 slots (6 free) · 0 running"]}), "{r}");
 }
 
 #[tokio::test]
@@ -1414,28 +1414,32 @@ const read = () => ({ text: byId("t-slots-n").textContent, dot: byId("t-slots-do
 emitState(base);
 await tick();
 const full = read();
-emitState({ ...base, openTickets: 1 });
+const freed = { ...base, openTickets: 1, capacity: { ...base.capacity, slotsUsed: 1, slotsFree: 2 } };
+emitState(freed);
 await tick();
 const one = read();
-emitState({ ...base, openTickets: 1, flowMaxTickets: 3 });
+emitState({ ...freed, flowMaxTickets: 3 });
 await tick();
-const raised = read().text;
+const raised = read().label;
 return { full, one, raised };
 "##,
     );
     assert_eq!(
         r["full"],
-        json!({"text": "3 running · flow 2 · cap 3", "dot": "dot warn",
-               "label": "3 tickets running, flow limit 2, ticket cap 3, at the cap. Open Queue and Graph"}),
+        json!({"text": "3/3 slots (0 free) · 0 running", "dot": "dot warn",
+               "label": "3 of 3 ticket slots used, 0 free, 0 tickets running, flow limit 2, at the cap. Open Queue and Graph"}),
         "{r}"
     );
     assert_eq!(
         r["one"],
-        json!({"text": "1 running · flow 2 · cap 3", "dot": "dot info",
-               "label": "1 ticket running, flow limit 2, ticket cap 3. Open Queue and Graph"}),
+        json!({"text": "1/3 slots (2 free) · 0 running", "dot": "dot info",
+               "label": "1 of 3 ticket slots used, 2 free, 0 tickets running, flow limit 2. Open Queue and Graph"}),
         "{r}"
     );
-    assert_eq!(r["raised"], "1 running · flow 3 · cap 3", "the latest state wins over the loaded flow view: {r}");
+    assert_eq!(
+        r["raised"], "1 of 3 ticket slots used, 2 free, 0 tickets running, flow limit 3. Open Queue and Graph",
+        "the latest state wins over the loaded flow view: {r}"
+    );
 }
 
 #[tokio::test]
