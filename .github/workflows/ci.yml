@@ -78,8 +78,12 @@ jobs:
           components: rustfmt, clippy
       - name: Install mold
         if: runner.os == 'Linux'
+        uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+        with:
+          make-default: false
+      - name: Link with mold
+        if: runner.os == 'Linux'
         run: |
-          sudo apt-get update && sudo apt-get install -y mold
           mold --version
           echo "RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
