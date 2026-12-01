@@ -321,6 +321,8 @@ pub struct Pending {
     pub identity: Identity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief: Option<PrBrief>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nudged: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]

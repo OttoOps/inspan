@@ -340,6 +340,143 @@ async fn a_never_joined_child_is_reported() {
     assert_eq!(h.sent().len(), n);
 }
 
+type EndCase = (&'static str, fn(&H), i64, &'static str, &'static str);
+
+async fn launch_worker(h: &H, parent: &str, label: &str) {
+    let brief = h.wf(parent, "openChild", json!({"role": "worker", "label": label})).await["brief"].clone();
+    let code = format!(
+        "async () => t3.call('t3_thread_launch', {{ projectId: 'p', title: {}, message: {} }})",
+        json!(label),
+        json!(brief)
+    );
+    assert!(result(&h.exec_as(parent, &code).await)["threadId"].is_string());
+}
+
+fn sent_to(h: &H, id: &str) -> Vec<String> {
+    h.sent().into_iter().filter(|s| s["threadId"] == id).map(|s| s["message"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test]
+async fn a_launched_worker_whose_thread_ends_before_joining_is_reported_to_its_parent() {
+    let cases: [EndCase; 4] = [
+        (
+            "gone",
+            |h| h.fake.remove("launch:1"),
+            1,
+            "dropped pending w1: thread was deleted",
+            "w1's thread was deleted before it joined",
+        ),
+        (
+            "archived",
+            |h| h.fake.archive("launch:1"),
+            1,
+            "dropped pending w1: thread was archived",
+            "w1's thread was archived before it joined",
+        ),
+        (
+            "settled",
+            |h| h.fake.update("launch:1", json!({"settled": true})),
+            1,
+            "dropped pending w1: thread was settled",
+            "w1's thread was settled before it joined",
+        ),
+        (
+            "cancelled",
+            |h| h.fake.update("launch:1", json!({"status": "cancelled"})),
+            5,
+            "dropped pending w1: ended cancelled",
+            "w1's thread ended cancelled 5 min ago before it joined",
+        ),
+    ];
+    for (case, end, minutes, action, says) in cases {
+        let h = H::new();
+        h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
+        launch_worker(&h, TICKET, "w1").await;
+        end(&h);
+        let out = h.tick(minutes).await;
+        assert_eq!(out.first(), Some(&action.to_string()), "{case}: {out:?}");
+        assert!(h.app.store.pending_all().unwrap().is_empty(), "{case}");
+        let m = sent_to(&h, TICKET).pop().unwrap_or_default();
+        assert!(m.contains(says), "{case}: {m}");
+        assert!(!m.contains("wf.sweep"), "{case}: {m}");
+        let n = h.sent().len();
+        assert!(h.tick(200).await.is_empty(), "{case}");
+        assert_eq!(h.sent().len(), n, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_launched_worker_that_fails_inside_the_grace_is_still_tracked() {
+    let h = H::new();
+    h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
+    launch_worker(&h, TICKET, "w1").await;
+    h.fake.update("launch:1", json!({"status": "rolled_back", "updatedAt": at(10)}));
+    assert!(h.tick(14).await.is_empty());
+    assert_eq!(h.app.store.pending_all().unwrap().len(), 1);
+    assert_eq!(h.tick(15).await.first().map(String::as_str), Some("dropped pending w1: ended rolled_back"));
+}
+
+#[tokio::test]
+async fn a_launched_worker_that_goes_idle_is_nudged_once_with_its_own_join_call() {
+    let h = H::new();
+    h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
+    launch_worker(&h, TICKET, "w1").await;
+    h.fake.update("launch:1", json!({"status": "idle"}));
+    assert_eq!(h.tick(5).await, vec!["nudge pending w1"]);
+    let m = sent_to(&h, "launch:1");
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(
+        m[0].contains(
+            r#"wf.join({ parent: "mcp:ticket", label: "w1", role: "worker", down: 45, miss: 2, stall: 240 })"#
+        ),
+        "{}",
+        m[0]
+    );
+    assert!(h.tick(20).await.is_empty());
+    assert_eq!(sent_to(&h, "launch:1").len(), 1);
+    h.wf("launch:1", "join", json!({"parent": TICKET, "label": "w1", "role": "worker"})).await;
+    assert!(h.app.store.pending_all().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_join_nudge_that_fails_to_send_is_retried_for_the_current_parent() {
+    let h = H::new();
+    h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
+    launch_worker(&h, TICKET, "w1").await;
+    h.fake.update("launch:1", json!({"status": "idle"}));
+    h.fake.fail_tool("t3_thread_send");
+    assert!(h.tick(5).await.is_empty());
+    assert!(h.app.store.outbox_all().unwrap().is_empty());
+    h.fake.clear_faults_on("t3_thread_send");
+    h.wf(BOSS, "init", json!({"role": "ticket", "root": true})).await;
+    h.wf(BOSS, "adopt", json!({"from": TICKET})).await;
+    assert_eq!(h.tick(6).await, vec!["nudge pending w1"]);
+    let m = sent_to(&h, "launch:1");
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(m[0].contains(r#"wf.join({ parent: "mcp:boss", label: "w1""#), "{}", m[0]);
+}
+
+#[tokio::test]
+async fn pending_workers_of_a_closed_or_gone_parent_are_dropped() {
+    let h = H::new();
+    h.wf(TICKET, "join", json!({"parent": BOSS, "label": "t", "role": "ticket"})).await;
+    h.wf(TICKET, "openChild", json!({"role": "worker", "label": "never-launched"})).await;
+    launch_worker(&h, TICKET, "launched").await;
+    assert!(h.tick(1).await.is_empty());
+    h.wf(TICKET, "send", json!({"kind": "handoff", "body": "done"})).await;
+    let mut out = h.tick(2).await;
+    out.sort();
+    assert_eq!(out, vec!["dropped pending launched: parent closed", "dropped pending never-launched: parent closed"]);
+    assert!(h.app.store.pending_all().unwrap().is_empty());
+
+    let h = H::new();
+    h.wf(BOSS, "init", json!({"role": "ticket", "root": true})).await;
+    h.wf(BOSS, "openChild", json!({"role": "worker", "label": "w1"})).await;
+    assert!(h.tick(1).await.is_empty());
+    h.fake.remove(BOSS);
+    assert_eq!(h.tick(2).await, vec!["dropped pending w1: parent closed"]);
+}
+
 #[tokio::test]
 async fn a_gone_thread_closes_its_link() {
     let h = H::new();
@@ -624,8 +761,12 @@ async fn init_leaves_another_launchs_pending_row_alone() {
                 project: None,
                 identity: t3_codemode::store::Identity { issue: Some("acme/widgets#41".into()), ..Default::default() },
                 brief: None,
+                nudged: None,
             })
             .unwrap();
+        if let Some(t) = thread {
+            h.fake.put(t3_codemode::fake::thread(t, "running", T0));
+        }
         h.fake.update(TICKET, json!({"title": "widgets#41"}));
         let r = h.wf(TICKET, "init", json!({"role": "ticket"})).await;
         assert_eq!(r["label"], "widgets#41", "{r}");

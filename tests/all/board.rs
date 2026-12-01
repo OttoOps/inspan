@@ -629,6 +629,114 @@ async fn a_never_joined_board_ticket_becomes_a_card() {
     assert!(sent_to(&h, BOARD).is_empty());
 }
 
+type EndCase = (&'static str, fn(&H), i64, &'static str);
+
+fn one_ticket_board() -> H {
+    let h = H::build(Vec::new(), Config::from_value(json!({"maxTicketsTotal": 1})).unwrap());
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:o/widgets.git");
+    h
+}
+
+async fn launch_issue(h: &H, issue: &str) -> Value {
+    h.app.wf.launch_ticket(serde_json::from_value(json!({"issue": issue})).unwrap()).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_launched_ticket_whose_thread_ends_before_joining_frees_its_slot() {
+    let cases: [EndCase; 4] = [
+        ("gone", |h| h.fake.remove("launch:1"), 1, "dropped pending widgets#9: thread was deleted"),
+        ("archived", |h| h.fake.archive("launch:1"), 1, "dropped pending widgets#9: thread was archived"),
+        (
+            "settled",
+            |h| h.fake.update("launch:1", json!({"settled": true})),
+            1,
+            "dropped pending widgets#9: thread was settled",
+        ),
+        (
+            "failed",
+            |h| h.fake.update("launch:1", json!({"status": "failed"})),
+            6,
+            "dropped pending widgets#9: ended failed",
+        ),
+    ];
+    for (case, end, minutes, action) in cases {
+        let h = one_ticket_board();
+        assert_eq!(launch_issue(&h, "o/widgets#9").await["thread"], "launch:1", "{case}");
+        assert_eq!(launch_issue(&h, "o/widgets#8").await["atCap"], true, "{case}");
+        end(&h);
+        assert_eq!(h.tick(minutes).await, vec![action.to_string()], "{case}");
+        assert!(h.app.store.pending_all().unwrap().is_empty(), "{case}");
+        assert!(h.tick(200).await.is_empty(), "{case}");
+        assert_eq!(launch_issue(&h, "o/widgets#9").await["thread"], "launch:2", "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_launched_ticket_that_fails_before_joining_waits_out_the_grace_then_leaves_a_card() {
+    let h = one_ticket_board();
+    launch_issue(&h, "o/widgets#9").await;
+    h.fake.update("launch:1", json!({"status": "failed", "updatedAt": at(2)}));
+    assert!(h.tick(6).await.is_empty());
+    assert_eq!(h.tick(7).await, vec!["dropped pending widgets#9: ended failed"]);
+    let c = cards(&h);
+    assert_eq!(c.len(), 1, "{c:?}");
+    assert_eq!((c[0]["kind"].as_str(), c[0]["ticket"].as_str()), (Some("report"), Some("launch:1")));
+    let text = c[0]["text"].as_str().unwrap();
+    assert!(text.contains("widgets#9's thread ended failed 5 min ago before it joined"), "{text}");
+    assert!(!text.contains("wf.sweep"), "{text}");
+}
+
+#[tokio::test]
+async fn dropping_a_reported_launch_resolves_its_never_joined_card() {
+    let h = one_ticket_board();
+    launch_issue(&h, "o/widgets#9").await;
+    assert_eq!(h.tick(76).await, vec!["report never-joined widgets#9"]);
+    let c = cards(&h);
+    assert_eq!(c.len(), 1, "{c:?}");
+    let text = c[0]["text"].as_str().unwrap();
+    assert!(text.contains("never joined. Open its thread"), "{text}");
+    assert!(!text.contains("wf.sweep"), "{text}");
+    h.fake.archive("launch:1");
+    assert_eq!(h.tick(77).await, vec!["dropped pending widgets#9: thread was archived"]);
+    assert!(cards(&h).is_empty(), "{:?}", cards(&h));
+    assert_eq!(launch_issue(&h, "o/widgets#9").await["thread"], "launch:2");
+}
+
+#[tokio::test]
+async fn a_launched_ticket_that_stops_without_joining_is_nudged_once_with_its_join_call() {
+    for status in ["idle", "completed"] {
+        let h = one_ticket_board();
+        launch_issue(&h, "o/widgets#9").await;
+        h.fake.update("launch:1", json!({"status": status}));
+        assert!(h.tick(4).await.is_empty(), "{status}");
+        assert_eq!(h.tick(5).await, vec!["nudge pending widgets#9"], "{status}");
+        let nudge = sent_to(&h, "launch:1");
+        assert_eq!(nudge.len(), 1, "{status}");
+        let m = nudge[0]["message"].as_str().unwrap();
+        assert!(m.starts_with("[t3cm nudge from=watcher"), "{m}");
+        assert!(
+            m.contains(r#"wf.join({ parent: "board", label: "widgets#9", role: "ticket", issue: "o/widgets#9" })"#),
+            "{m}"
+        );
+        assert!(h.tick(30).await.is_empty(), "{status}");
+        assert_eq!(h.tick(76).await, vec!["report never-joined widgets#9"], "{status}");
+        assert_eq!(sent_to(&h, "launch:1").len(), 1, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn a_running_launched_ticket_is_tracked_until_its_deadline() {
+    let h = one_ticket_board();
+    launch_issue(&h, "o/widgets#9").await;
+    for status in ["preparing", "queued", "starting", "running"] {
+        h.fake.update("launch:1", json!({"status": status}));
+        assert!(h.tick(30).await.is_empty(), "{status}");
+    }
+    assert!(sent_to(&h, "launch:1").is_empty());
+    assert_eq!(h.app.store.pending_all().unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn watcher_escalations_about_board_children_are_cards_never_sends() {
     let h = H::new();
@@ -2678,6 +2786,7 @@ fn pending_launch(h: &H, label: &str, thread: Option<&str>, reported: bool) {
             project: None,
             identity: Default::default(),
             brief: None,
+            nudged: None,
         })
         .unwrap();
 }

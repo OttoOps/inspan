@@ -309,6 +309,21 @@ pending requests once, escalates after repeated misses, closes links whose
 thread was deleted or archived, and marks [pool](config.md#limits) members
 limited when one of their threads stops on a usage limit.
 
+The watcher also checks each launched thread that has not joined yet:
+- **Deleted, archived or settled thread:** it drops the launch on the next
+  pass.
+- **Run ended `failed`, `cancelled`, `interrupted` or `rolled_back`:** it
+  drops the launch 5 minutes after the run ended. A board ticket gets a report
+  card and a worker's parent gets a report.
+- **Run stopped `idle` or `completed`:** after 5 minutes it sends the thread
+  one nudge with its join call.
+- **Parent link closed, or root parent thread deleted or archived:** it drops
+  the worker's launch.
+
+A dropped launch frees its [ticket cap](config.md#the-ticket-cap) slot, so its
+issue can launch again, and its never-joined card closes. A launch that is
+still running gets the never-joined report once it has waited `down` minutes.
+
 ```js
 async () => {
   const p = await wf.pick({ pool: "opus" });
