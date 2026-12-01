@@ -290,6 +290,7 @@ OPEN_KEYS = {
 OFFER = "ledger#45"
 INIT_HEALTH = ["Blocked on you", "Needs you", "Stalled 6h", "Advancing", "Advancing", "Needs you"]
 SLOTS_USED, SLOTS_CAP = 13, 14
+LEDGER_PROGRESS = "Step 2/3 · 1 merged · 1 needs you · 1 to go · 1 ready"
 
 
 def lead_int(text: str) -> int:
@@ -341,6 +342,9 @@ def init_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
     foot = [r["name"] for r in rows if r["foot"]]
     sync = next((r for r in rows if r["name"] == "Sync engine v2"), {})
     off = next((r for r in rows if r["name"] == "Offline mode"), {})
+    ledger = next((r for r in rows if r["name"] == "Ledger v2"), {})
+    due = next((r for r in rows if r["name"] == "Milestone v2.3"), {})
+    watcher = next((r for r in report["stills"][f"{layout}-1440-light"]["rows"] if r["label"] == "widgets#100"), {})
     slots = [lead_int(r["slots"]) for r in rows]
     m1 = {
         "between": all(s["shown"] and s["between"] for s in st.values()),
@@ -349,6 +353,9 @@ def init_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
         "health": [r["health"] for r in rows] == INIT_HEALTH and all(r["glyph"] for r in rows),
         "progress": all(t in sync.get("progress", "") for t in ("2/12 done", "3 running", "1 blocked", "6 waiting")) and "4 running" not in sync.get("progress", ""),
         "slots": sync.get("slots") == "5 (4+w)" and sum(slots) == SLOTS_USED,
+        "ledger": ledger.get("progress") == LEDGER_PROGRESS,
+        "due": due.get("progress", "").endswith(" · due 2026-12-05"),
+        "watcher": watcher.get("note") == "2/12 done · 3 running · 1 blocked · 6 waiting" and watcher.get("noteWhole") is True,
         "unclipped1440": not any(r["clipped"] for r in rows) and all(r["nameWhole"] for r in rows),
         "collapse": light["fold"] == ["Collapse", "true", "init-body"] and light["body"]
         and p["initFolded"]["init"]["fold"][:2] == ["Expand", "false"] and not p["initFolded"]["init"]["body"]
