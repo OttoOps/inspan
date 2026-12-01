@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::net::TcpListener;
+use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
+use socket2::{Domain, Socket, Type};
 use t3_codemode::fake::provider;
 use t3_codemode::server;
 use t3_codemode::setup::{self, WriteOpts};
@@ -53,7 +54,7 @@ struct SetupEnv {
     claude: PathBuf,
     codex: PathBuf,
     config: PathBuf,
-    closed: TcpListener,
+    _closed: Socket,
     port: u16,
 }
 
@@ -79,12 +80,13 @@ impl SetupEnv {
                 }
             }
         }
-        let closed = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = closed.local_addr().unwrap().port();
+        let closed = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        closed.bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into()).unwrap();
+        let port = closed.local_addr().unwrap().as_socket().unwrap().port();
         let claude = home.join(".claude");
         let codex = home.join(".codex");
         let config = t3_codemode::platform::config_dir_under(&home, None).join("workflow.json");
-        SetupEnv { dir, home, repo, bin, claude, codex, config, closed, port }
+        SetupEnv { dir, home, repo, bin, claude, codex, config, _closed: closed, port }
     }
 
     fn skill(&self, base: &Path, name: &str, inline: bool) -> PathBuf {
@@ -534,7 +536,6 @@ fn t3cm_missing_and_stopped() {
     assert_eq!(t["running"], false);
     assert_eq!(t["connected"], false);
     assert_eq!(t["url"], format!("http://127.0.0.1:{}/", s.port));
-    drop(s.closed);
 }
 
 #[test]

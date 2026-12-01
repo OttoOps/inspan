@@ -70,6 +70,7 @@ t3-codemode = { path = ".", features = ["test-faults"] }
 arbitrary = "1"
 arbtest = "0.3"
 axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "tokio", "ws"] }
+socket2 = "0.6"
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 
