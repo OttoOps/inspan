@@ -6107,6 +6107,8 @@ press("Escape");
 const escaped = {{ open: document.getElementById("drawer").classList.contains("open"), at: at(), said: document.getElementById("live").textContent }};
 const by = {{}};
 for (const k of ["s", "r", "i"]) {{ press("g"); press(k); by[k] = [tix.by, document.getElementById("live").textContent]; }}
+press("g"); press("s"); advance(1100); press("g"); advance(200); press("i");
+const chained = tix.by;
 const views = {{}};
 for (const k of ["2", "3", "4", "1"]) {{ press(k); views[k] = document.getElementById("app").dataset.view; }}
 document.getElementById("filter-q").focus();
@@ -6115,7 +6117,7 @@ const typing = document.getElementById("app").dataset.view;
 setNewBy("thread");
 advance(100);
 const newBy = document.getElementById("live").textContent;
-return {{ first, walk, stops: stops(), back, arrow, folded, before, shifted, newBy, space, escaped, by, views, typing }};
+return {{ first, walk, stops: stops(), back, arrow, folded, before, shifted, newBy, space, escaped, by, chained, views, typing }};
 "##
         ),
     );
@@ -6154,6 +6156,7 @@ return {{ first, walk, stops: stops(), back, arrow, folded, before, shifted, new
         }),
         "{r}"
     );
+    assert_eq!(r["chained"], "initiative", "an earlier g's timer never cancels a later g: {r}");
     assert_eq!(r["views"], json!({"2": "issues", "3": "queue", "4": "activity", "1": "dispatch"}), "{r}");
     assert_eq!(r["typing"], "dispatch", "no shortcut fires while typing in a field: {r}");
 }

@@ -12592,6 +12592,7 @@ cmenuInit();
 initListMenus();
 
 let gPending = false;
+let gTimer = 0;
 function dlgOpen() {
   return !!($("keys").open || $("settings-dlg").open || $("run-dlg").open);
 }
@@ -12649,7 +12650,12 @@ document.addEventListener("keydown", (e) => {
   const key = e.key;
   if (modalBox() && key !== "g") return;
   if (key === "?") { e.preventDefault(); return openKeys(); }
-  if (key === "g") { gPending = true; setTimeout(() => { gPending = false; }, 1500); return; }
+  if (key === "g") {
+    gPending = true;
+    clearTimeout(gTimer);
+    gTimer = setTimeout(() => { gPending = false; }, 1500);
+    return;
+  }
   if (key === "l") { e.preventDefault(); return jump("launch"); }
   if (key === "t") { e.preventDefault(); return setTheme(THEME_NEXT[theme.pref]); }
   if (key === "d") { e.preventDefault(); return setDensity(!compact()); }
