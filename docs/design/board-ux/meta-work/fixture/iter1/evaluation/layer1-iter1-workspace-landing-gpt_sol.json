@@ -1,0 +1,205 @@
+{
+  "Z4": {
+    "items": [
+      {
+        "label": "widgets#103",
+        "kind": "blocker",
+        "required_action": "Decide how the v2 migration treats tenants with null cursors; Reply with decision."
+      },
+      {
+        "label": "atlas#9",
+        "kind": "choice/gate",
+        "required_action": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects."
+      },
+      {
+        "label": "ledger#40",
+        "kind": "merge gate",
+        "required_action": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a; hold is also offered."
+      },
+      {
+        "label": "ledger#45",
+        "kind": "launch offer",
+        "required_action": "Launch ledger#45 next? (priority: high); choose launch or skip."
+      }
+    ],
+    "desktop_landing_cards_visible": 4,
+    "phone_landing_cards_visible": 4,
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps on each device."
+  },
+  "C6": {
+    "tickets_visible_on_landing": 2,
+    "initiatives": {
+      "Sync engine v2": [
+        "widgets#100 Sync engine v2",
+        "widgets#103 Migrate sync state to the v2 schema"
+      ],
+      "Ledger v2": [
+        "ledger#40"
+      ],
+      "Offline mode": [
+        "gizmo#21",
+        "gizmo#22"
+      ],
+      "Billing": [
+        "ledger#58"
+      ],
+      "Milestone v2.3": [
+        "atlas#7"
+      ]
+    },
+    "standalone_tickets": [
+      "atlas#9"
+    ],
+    "unassigned_tickets": [],
+    "evidence_images": [
+      "S-1.png"
+    ],
+    "steps_needed": "0 steps. Two actual ticket rows are visible; other listed memberships are supplied by initiative attention text and decision cards. ledger#45 is a launch offer, so its open-ticket status is UNANSWERABLE. The remaining open-ticket rows are below the captured viewport."
+  },
+  "M5": {
+    "initiatives": [
+      {
+        "name": "Sync engine v2",
+        "progress": "2/12 done",
+        "state_counts": {
+          "running": 3,
+          "blocked": 1,
+          "waiting": 6
+        },
+        "health": "blocked_on_operator",
+        "contradictions": "The initiative rollup and issue-group header show 3 running, while the widgets#100 epic-watcher row says 4 running. The screenshot does not explain whether the watcher accounts for the difference."
+      },
+      {
+        "name": "Ledger v2",
+        "progress": "Step 2/3",
+        "state_counts": {
+          "merged": 1,
+          "needs_you": 1,
+          "ready": 1
+        },
+        "health": "blocked_on_operator",
+        "contradictions": ""
+      },
+      {
+        "name": "Offline mode",
+        "progress": "0/4 done",
+        "state_counts": {
+          "idle": 1,
+          "paused": 1,
+          "waiting": 2
+        },
+        "health": "stalled",
+        "contradictions": ""
+      },
+      {
+        "name": "Billing",
+        "progress": "1/6 done",
+        "state_counts": {
+          "running": 2,
+          "waiting": 3
+        },
+        "health": "advancing",
+        "contradictions": ""
+      },
+      {
+        "name": "Milestone v2.3",
+        "progress": "1 open",
+        "state_counts": {
+          "running": 1,
+          "ready": 1
+        },
+        "health": "advancing",
+        "contradictions": ""
+      }
+    ],
+    "evidence_images": [
+      "S-1.png"
+    ],
+    "steps_needed": "0 steps."
+  },
+  "M6": {
+    "top_blocker": "widgets#103",
+    "direct_downstream_count": 5,
+    "direct_downstream_items": [
+      "ledger#58",
+      "widgets#104",
+      "widgets#105",
+      "widgets#107",
+      "widgets#151"
+    ],
+    "transitive_downstream_count": 6,
+    "transitive_downstream_items": [
+      "ledger#58",
+      "widgets#104",
+      "widgets#105",
+      "widgets#107",
+      "widgets#151",
+      "widgets#108 (via widgets#105)"
+    ],
+    "cross_repo_or_initiative_impact": [
+      "ledger#58 in Billing"
+    ],
+    "unblocking_action": "Reply with a decision on how the v2 migration treats tenants with null cursors.",
+    "evidence_images": [
+      "S-1.png"
+    ],
+    "steps_needed": "0 steps."
+  },
+  "M7": {
+    "slots_used": 13,
+    "slots_cap": 14,
+    "slots_free": 1,
+    "tickets_actively_running": 6,
+    "header_running_label": "6 running",
+    "slots_by_initiative": {
+      "Sync engine v2": 5,
+      "Ledger v2": 1,
+      "Offline mode": 2,
+      "Billing": 2,
+      "Milestone v2.3": 1,
+      "Standalone": 2
+    },
+    "waiting_by_cause": {
+      "person": 4,
+      "dependency": 11,
+      "slot": 12
+    },
+    "evidence_images": [
+      "S-1.png"
+    ],
+    "steps_needed": "0 steps. Waiting counts are the header's displayed totals; separation of open-ticket person waits from launch offers, or raw Ready from net slot waits, is UNANSWERABLE."
+  },
+  "M8": {
+    "stalled_initiatives": [
+      {
+        "name": "Offline mode",
+        "tickets": [
+          "gizmo#21",
+          "gizmo#22"
+        ],
+        "evidence": "Stalled 6h; 0/4 done; 1 idle, 1 paused, 2 waiting; Silent 6h (gizmo#21/#22) \u00b7 no card."
+      }
+    ],
+    "distinction_note": "Offline mode explicitly reports six hours stalled and silent, with no decision card. Sync engine v2 and Ledger v2 instead have Needs you/Blocked on you rollups and visible operator decision cards.",
+    "evidence_images": [
+      "S-1.png"
+    ],
+    "steps_needed": "0 steps."
+  },
+  "Z5": {
+    "run_progress": "2/12 done",
+    "open_tickets": "UNANSWERABLE",
+    "nested_sub_epic": "UNANSWERABLE",
+    "active_prs": "UNANSWERABLE",
+    "active_blocker": "widgets#103 Migrate sync state to the v2 schema: blocked pending a decision on how the v2 migration treats tenants with null cursors.",
+    "total_steps_required": "0 steps reveal run-1 / epic widgets#100, 2/12 done, and a group count of 5 tickets. Only widgets#100 and widgets#103 ticket rows are visible. The PR group reports 4 active PRs, but only #203 (Failing, widgets#103) and #211 (Ready, widgets#111) are visible. No nested sub-epic is visible. The complete open-ticket list, complete active-PR list, nested structure, and interactions needed to expose them are UNANSWERABLE from these initial-load captures.",
+    "evidence_images": [
+      "S-1.png"
+    ],
+    "steps_needed": "0 steps for the visible partial trace; complete-trace steps are UNANSWERABLE."
+  }
+}

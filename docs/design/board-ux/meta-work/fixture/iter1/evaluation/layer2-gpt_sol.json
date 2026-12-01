@@ -1,0 +1,1401 @@
+{
+  "scores": {
+    "R": {
+      "C7": [
+        3,
+        "R-1.png contains sessions under five counted bot headers such as Release Captain and Oncall Triage, with grouping based on the bot."
+      ],
+      "C8": [
+        3,
+        "R-1.png uses amber prompts and Working marks to distinguish active rows, but all five groups display quiet rows at equal height."
+      ],
+      "C9": [
+        "n/a",
+        "R-1.png shows only the bot session list, with counted bot headers and no explicit disclosure affordance on the individual headers."
+      ],
+      "M9": [
+        "n/a",
+        "R-1.png shows per-bot session counts without initiative progress or an initiative overview."
+      ],
+      "M10": [
+        "n/a",
+        "R-1.png shows independent upgrade and review sessions with no dependency relationships."
+      ],
+      "M11": [
+        "n/a",
+        "R-1.png shows Working items under bots without any slot cap, resource assignment or scheduler queue."
+      ],
+      "Z6": [
+        "n/a",
+        "R-1.png presents one bot-to-session list with no detail pane or collapsed-to-expanded capture."
+      ],
+      "U12": [
+        3,
+        "R-1.png places Approve the release branch, Pick which alert to fix first and Answer a question on retries in amber at the right edge of different groups."
+      ],
+      "U13": [
+        "n/a",
+        "R-1.png shows a desktop bot sidebar and session list with no phone layout."
+      ],
+      "P4": [
+        3,
+        "R-1.png gives amber decision text some emphasis, but the left-hand titles and uniform session rows lead the scan."
+      ],
+      "P5": [
+        5,
+        "R-1.png aligns group counts beside their labels and session ages consistently at the far right, including rows with Working and amber prompts."
+      ],
+      "P6": [
+        "n/a",
+        "R-1.png shows the personal bot list on a light surface only."
+      ],
+      "N3": [
+        5,
+        "R-1.png uses bot roles, session titles and specific requests such as Approve the release branch."
+      ],
+      "N4": [
+        4,
+        "R-1.png keeps statuses compact but duplicates all five bot identities and their pictograms across the sidebar and group headers."
+      ],
+      "N5": [
+        4,
+        "R-1.png uses dense, restrained session rows with subtle Working marks and bot role headers."
+      ],
+      "R1": [
+        "n/a",
+        "R-1.png shows the app rail and session rows in one position with no second scroll state."
+      ],
+      "R2": [
+        "n/a",
+        "R-1.png mixes amber human requests into bot groups without a separate human queue."
+      ],
+      "R3": [
+        "n/a",
+        "R-1.png shows amber requests and a Create Bot button without any captured per-session reply control."
+      ],
+      "R4": [
+        4,
+        "R-1.png uses a small Working indicator, quiet ages and amber words sparingly, though bot placement itself conveys ownership rather than status."
+      ],
+      "R5": [
+        "n/a",
+        "R-1.png shows a common age edge but no per-row action positions to assess."
+      ],
+      "R6": [
+        "n/a",
+        "R-1.png shows session rows without an open session detail."
+      ],
+      "G5": [
+        "n/a",
+        "R-1.png shows a navigation sidebar and a session list without separate decision and active-work surfaces."
+      ],
+      "slop_flags": [
+        "R-1.png repeats the five bot names and avatars in the sidebar and the session headers."
+      ]
+    },
+    "F": {
+      "C7": [
+        5,
+        "F-1.png and F-3.png group issues and PRs under counted Sync engine v2 headers and show the widgets#110 sub-epic between parent and child tickets."
+      ],
+      "C8": [
+        4,
+        "F-1.png folds Recently merged into one counted row, prioritizes the blocked issue and failing PR, and keeps decision copy in the top cards."
+      ],
+      "C9": [
+        4,
+        "F-1.png, F-3.png, F-5.png and F-6.png retain initiative names, counts and qualified issue labels, although the drawer clips two PR titles and some dependency text uses bare numbers."
+      ],
+      "M9": [
+        5,
+        "F-1.png shows state-split progress, slots and concrete attention signals across five initiatives, including Offline mode stalled for six hours."
+      ],
+      "M10": [
+        5,
+        "F-1.png pairs Reply with decision with the five direct and six total holds, and F-5.png traces the Billing unlock and the transitive widgets#108 branch."
+      ],
+      "M11": [
+        5,
+        "F-1.png distinguishes 13/14 occupied slots from six running workers, allocates all 13 across initiative and standalone rows, and splits waiting by person, dependency and slot."
+      ],
+      "Z6": [
+        5,
+        "F-3.png preserves the landing behind an initiative drawer with a Needs you shortcut, F-4.png and F-5.png show graph groups on arrival and on expansion, and F-6.png keeps four decisions and an Issues jump visible."
+      ],
+      "U12": [
+        5,
+        "F-1.png and F-6.png show all four requests in one pass, with the blocked migration first and explicit basemap, merge and launch responses."
+      ],
+      "U13": [
+        5,
+        "F-1.png gives decisions, initiatives, issues and PRs distinct homes, while F-6.png keeps the decisions at the top and exposes named jumps to the work panes."
+      ],
+      "P4": [
+        5,
+        "F-1.png places urgent red and amber decisions above a compact rollup and two work lists, and F-6.png preserves the decision order."
+      ],
+      "P5": [
+        4,
+        "F-1.png aligns the rollup columns and PR status and age, with variable ticket rows and a wrapped PR group count."
+      ],
+      "P6": [
+        4,
+        "F-2.png clearly separates red and amber decision surfaces from the work panes, with muted gray telemetry and inactive labels."
+      ],
+      "N3": [
+        5,
+        "F-1.png and F-5.png use short action labels, qualified dependencies and concrete quantities such as the offered slot a5."
+      ],
+      "N4": [
+        4,
+        "F-1.png makes most space actionable but repeats the slots distribution in an unlabeled mini-bar above the per-initiative Slots column."
+      ],
+      "N5": [
+        4,
+        "F-1.png and F-5.png use dense work panes and dependency columns, with some conventional status pills and generic top-bar icons."
+      ],
+      "R1": [
+        4,
+        "F-1.png and F-3.png show the Issues in progress title in a stable position while more issue rows appear underneath, and F-5.png visibly bounds both flow queues."
+      ],
+      "R2": [
+        4,
+        "F-1.png separates four decision cards and shows Needs you 4 in navigation, while F-3.png adds the count in the drawer header."
+      ],
+      "R3": [
+        5,
+        "F-1.png embeds replies and choices in their cards, and F-3.png places Inspect and Trace on Graph directly in the blocker chain."
+      ],
+      "R4": [
+        4,
+        "F-1.png uses position for urgent decisions and folds merged work, with colored pills still repeated on the visible issue and PR rows."
+      ],
+      "R5": [
+        3,
+        "F-1.png keeps Pause and Close at the right edge, while wrapped titles and the extra Holds 5/6 mark change individual row heights."
+      ],
+      "R6": [
+        5,
+        "F-3.png opens Sync engine v2 at the right with the rollup and selected issue context still in place behind it."
+      ],
+      "G5": [
+        5,
+        "F-1.png distinguishes tinted decision strips, a compact full-width rollup and paired work lists before their headings are read."
+      ],
+      "slop_flags": [
+        "F-1.png shows an unlabeled allocation mini-bar above a Slots column that already provides the breakdown."
+      ]
+    },
+    "W": {
+      "C7": [
+        3,
+        "W-1.png groups landing issues by Needs you and Running, while W-4.png puts related issues under the Sync engine v2 run on the secondary view."
+      ],
+      "C8": [
+        2,
+        "W-1.png repeats the migration and basemap prompts in the issue pane and leaves a merged PR open, while W-4.png gives done rows the full height of running rows."
+      ],
+      "C9": [
+        3,
+        "W-1.png uses state sections, W-4.png uses an epic run and W-5.png uses graph lanes, and PR links on the landing show bare issue numbers."
+      ],
+      "M9": [
+        2,
+        "W-3.png provides two run progress bars, while W-1.png has no initiative rollup and W-4.png counts the landing blocker widgets#103 as running."
+      ],
+      "M10": [
+        3,
+        "W-5.png highlights the widgets#103 chain, lists direct unlocks including ledger#58 and offers Go to card a2, with no ranked transitive hold count."
+      ],
+      "M11": [
+        2,
+        "W-1.png reports 13 running and W-3.png shows one free slot plus four and two slots for the two runs, leaving the rest of the occupied capacity unexplained."
+      ],
+      "Z6": [
+        2,
+        "W-3.png arrives at runs and queue rows with the graph below the viewport, while W-6.png fills the phone with two decision cards and offers no direct jump to active dispatch work."
+      ],
+      "U12": [
+        3,
+        "W-1.png shows the migration prompt and basemap replies, with the merge prompt only visible by reading the repeated text in the issue pane and the launch offer unreadable."
+      ],
+      "U13": [
+        4,
+        "W-1.png clearly labels decisions, issue work, PR work and merged work, while W-6.png shows the decision panel and navigation with the work panels out of view."
+      ],
+      "P4": [
+        4,
+        "W-1.png leads with tinted decision cards, although the large merge step diagram and expanded Recently merged panel compete for space."
+      ],
+      "P5": [
+        4,
+        "W-1.png aligns ages and Pause and Close links in the issues pane and PR status in the right pane, with the merge step adding a taller row."
+      ],
+      "P6": [
+        5,
+        "W-2.png preserves distinct navy surfaces, visible dividers and clear amber and red decision states with legible action text."
+      ],
+      "N3": [
+        3,
+        "W-4.png repeats A ticket is running beside running badges and No open ticket and no longer open in the flow alongside done badges."
+      ],
+      "N4": [
+        2,
+        "W-1.png repeats decision prompts below their cards, and W-3.png applies a ready pill to each row already contained under Ready."
+      ],
+      "N5": [
+        4,
+        "W-1.png and W-5.png use a distinctive dispatch strip and dependency lane design, with repeated pills and large attention cards adding visual weight."
+      ],
+      "R1": [
+        3,
+        "W-3.png and W-5.png retain navigation and telemetry at the top as the visible content changes, but the initial Flow runs and Flow queue headings scroll away."
+      ],
+      "R2": [
+        5,
+        "W-1.png and W-6.png put Needs you 4 in its own heading and repeat the same count on the Dispatch navigation tab."
+      ],
+      "R3": [
+        4,
+        "W-1.png puts basemap choices on the card and W-5.png attaches Add blocker to Dependencies, with Go to card a2 needed to reply to the selected blocker."
+      ],
+      "R4": [
+        3,
+        "W-1.png puts Needs you and Running first as groups, yet repeats pill states inside them and W-3.png adds ready pills to each Ready row."
+      ],
+      "R5": [
+        3,
+        "W-1.png aligns PR ages to the right and keeps Pause and Close together, but ledger#40 expands to a much taller step diagram."
+      ],
+      "R6": [
+        5,
+        "W-5.png displays the task drawer beside the dependency lanes with widgets#103 still visibly selected on the graph."
+      ],
+      "G5": [
+        4,
+        "W-1.png gives decisions a distinct tinted shape, but Recently merged uses the same framed treatment and prominence as the active list above it."
+      ],
+      "slop_flags": [
+        "W-1.png repeats full decision prompts in the card queue and Issues in progress.",
+        "W-3.png adds a ready badge to every row under Ready.",
+        "W-5.png repeats widgets#103 as a separate bare #103 badge."
+      ]
+    },
+    "V": {
+      "C7": [
+        4,
+        "V-1.png nests features and tasks under Mobile team epics through indentation and disclosure arrows, although one feature title truncates and PRs are absent."
+      ],
+      "C8": [
+        3,
+        "V-1.png collapses the completed Responsive layout epic, but open and completed child features inside Incorporate mobile ads still share equal-size rows."
+      ],
+      "C9": [
+        4,
+        "V-1.png shows nested disclosure at team, epic and feature levels with progress counts retained on both collapsed and expanded epics, using bare issue numbers in one project."
+      ],
+      "M9": [
+        3,
+        "V-1.png shows sub-issue totals and Trending labels such as at risk for epics, with completion as the only counted progress split."
+      ],
+      "M10": [
+        "n/a",
+        "V-1.png depicts task parentage and an at-risk label without visible blocking edges or critical-path ranking."
+      ],
+      "M11": [
+        "n/a",
+        "V-1.png shows an Assignees column without worker supply, queues or slot allocation."
+      ],
+      "Z6": [
+        4,
+        "V-1.png expands Incorporate mobile ads and its research feature in place while retaining neighboring epic rows and their progress counts."
+      ],
+      "U12": [
+        "n/a",
+        "V-1.png shows epic status and target dates without a captured operator decision queue."
+      ],
+      "U13": [
+        "n/a",
+        "V-1.png shows only the desktop epics table."
+      ],
+      "P4": [
+        3,
+        "V-1.png makes the Mobile team header and nested levels distinct, while the at-risk epic has the same row treatment as its neighbors."
+      ],
+      "P5": [
+        5,
+        "V-1.png uses a consistent row grid for type, title, progress, trend and date across nested levels."
+      ],
+      "P6": [
+        4,
+        "V-1.png uses distinguishable dark table surfaces, grid boundaries and amber risk, although some subdued column labels have weak contrast."
+      ],
+      "N3": [
+        5,
+        "V-1.png uses explicit field labels such as Sub-issues progress and concise issue titles."
+      ],
+      "N4": [
+        4,
+        "V-1.png gives each field a named column, though the consecutive Feature and Task pills repeat type information implied by the visible nesting."
+      ],
+      "N5": [
+        4,
+        "V-1.png uses a dense tree table with clear operational structure and modest color in type and trend pills."
+      ],
+      "R1": [
+        "n/a",
+        "V-1.png shows the toolbar and visible epic rows at a single scroll position."
+      ],
+      "R2": [
+        "n/a",
+        "V-1.png shows a Trending field without a human decision queue."
+      ],
+      "R3": [
+        4,
+        "V-1.png puts disclosure arrows beside the rows they expand and inline menus in the table columns they edit."
+      ],
+      "R4": [
+        3,
+        "V-1.png conveys nesting through position and execution through small circles, while multicolor type and trend pills compete with those marks."
+      ],
+      "R5": [
+        "n/a",
+        "V-1.png shows fixed table cells and menus without an age field or a separate row action area."
+      ],
+      "R6": [
+        "n/a",
+        "V-1.png shows nested issues under epics without an open item detail."
+      ],
+      "G5": [
+        "n/a",
+        "V-1.png shows a single epic grid with no separate decision surface."
+      ],
+      "slop_flags": [
+        "V-1.png repeats large type pills for every Feature and Task row in an already indented tree."
+      ]
+    },
+    "Z": {
+      "C7": [
+        3,
+        "Z-1.png contains nine visible work items beneath the Atlas title and indented state sections, with Open and Working grouping by state."
+      ],
+      "C8": [
+        3,
+        "Z-1.png separates Needs input, Open and Working with counts, but the seven open rows stack at full size above the two working rows."
+      ],
+      "C9": [
+        4,
+        "Z-1.png uses disclosure arrows and right-edge counts for Needs input, Open, Working and Done within the Atlas project."
+      ],
+      "M9": [
+        3,
+        "Z-1.png provides a single initiative overview with counts for input, open, working and done and two working task progress fractions."
+      ],
+      "M10": [
+        "n/a",
+        "Z-1.png shows open and working items without any visible links between blockers and downstream work."
+      ],
+      "M11": [
+        "n/a",
+        "Z-1.png shows two working tasks and their completion fractions without agent supply, cap or queue allocation."
+      ],
+      "Z6": [
+        "n/a",
+        "Z-1.png shows the Atlas overview at one level without open item detail or an expanded-versus-collapsed comparison."
+      ],
+      "U12": [
+        4,
+        "Z-1.png prominently shows Needs input 0, so the captured view quickly establishes that the operator has no pending decisions."
+      ],
+      "U13": [
+        "n/a",
+        "Z-1.png shows a single narrow project pane without a paired desktop or phone state."
+      ],
+      "P4": [
+        3,
+        "Z-1.png puts Needs input first, but the long Open list takes most of the vertical space ahead of Working."
+      ],
+      "P5": [
+        4,
+        "Z-1.png aligns group counts and the repeated PR glyph at the right, while several long titles and subtitles are clipped."
+      ],
+      "P6": [
+        4,
+        "Z-1.png separates navy section headers from the dark surface and leaves titles readable, with less contrast on the clipped secondary text."
+      ],
+      "N3": [
+        4,
+        "Z-1.png mostly shows work updates and counts, but Heads down for now uses more words than the empty Needs input status requires."
+      ],
+      "N4": [
+        4,
+        "Z-1.png keeps PR and progress signals compact, with the empty-state reassurance and Needs input 0 conveying similar information."
+      ],
+      "N5": [
+        4,
+        "Z-1.png uses a concise project status list with narrow count bars, subdued marks and quiet PR indicators."
+      ],
+      "R1": [
+        "n/a",
+        "Z-1.png shows Atlas navigation and its work groups at a single scroll position."
+      ],
+      "R2": [
+        4,
+        "Z-1.png gives Needs input a dedicated section and a clear right-aligned zero, with no decision count in the top navigation."
+      ],
+      "R3": [
+        "n/a",
+        "Z-1.png shows no pending input and no reply controls attached to its rows."
+      ],
+      "R4": [
+        5,
+        "Z-1.png carries status through section position and words, adding only small green PR marks and quiet progress indicators."
+      ],
+      "R5": [
+        "n/a",
+        "Z-1.png shows uniform Open rows without visible age fields or consistent per-row action buttons."
+      ],
+      "R6": [
+        "n/a",
+        "Z-1.png shows only the Atlas overview without an open task detail."
+      ],
+      "G5": [
+        3,
+        "Z-1.png separates the sections with filled bars, but Needs input has the same bar weight as Open, Working and Done."
+      ],
+      "slop_flags": [
+        "Z-1.png opens with a reassurance sentence that overlaps with the visible Needs input 0 count."
+      ]
+    },
+    "S": {
+      "C7": [
+        4,
+        "S-1.png draws parent-child tree lines from Core product through Autonomous systems to its sibling projects and keeps the related rows together."
+      ],
+      "C8": [
+        3,
+        "S-1.png makes risk and activity scannable with aligned columns, but healthy work occupies the same expanded space as risk rows and lower entries fade."
+      ],
+      "C9": [
+        3,
+        "S-1.png uses named nested rows with project counts, while S-2.png switches to generic blocking and blocked project labels with no shared identifier in view."
+      ],
+      "M9": [
+        4,
+        "S-1.png provides targets, On track and Off track health, project fractions, active-state counts and activity marks for each visible initiative, with no explicit stalled or attention count."
+      ],
+      "M10": [
+        3,
+        "S-2.png draws a dependency chain from Blocking project through Blocked project #1 to Blocked project #2 without a quantified impact or clearing action."
+      ],
+      "M11": [
+        "n/a",
+        "S-1.png shows active-project counts and S-2.png shows dates and edges, without live agent supply or resource assignments."
+      ],
+      "Z6": [
+        2,
+        "S-1.png shows a portfolio tree and S-2.png shows a separate generic timeline chain with no matching project name or detail context."
+      ],
+      "U12": [
+        "n/a",
+        "S-1.png marks initiatives at risk and S-2.png labels blockers, without showing a human reply queue."
+      ],
+      "U13": [
+        "n/a",
+        "S-1.png and S-2.png show distinct desktop panels without a phone layout."
+      ],
+      "P4": [
+        3,
+        "S-1.png uses tree indentation and colored health marks, but risk rows retain the same size and weight as on-track siblings."
+      ],
+      "P5": [
+        4,
+        "S-1.png aligns target, project and activity columns across tree levels, and S-2.png aligns row glyphs alongside the timeline."
+      ],
+      "P6": [
+        3,
+        "S-1.png has legible primary rows but the fade suppresses APAC Expansion and its children, while S-2.png keeps dark timeline bars and dotted paths distinguishable."
+      ],
+      "N3": [
+        5,
+        "S-1.png and S-2.png use direct project labels, timeline roles and field names without filler description."
+      ],
+      "N4": [
+        4,
+        "S-1.png gives the table icons roles in hierarchy or health, while S-2.png repeats several unexplained glyphs beside each project."
+      ],
+      "N5": [
+        5,
+        "S-1.png uses a restrained portfolio tree and S-2.png uses a spare timeline to give dependencies a meaningful spatial form."
+      ],
+      "R1": [
+        "n/a",
+        "S-1.png and S-2.png show separate static views without a comparable scrolled pane state."
+      ],
+      "R2": [
+        "n/a",
+        "S-1.png and S-2.png show health and schedule dependencies without a separate human request queue."
+      ],
+      "R3": [
+        "n/a",
+        "S-1.png and S-2.png show the initiative and timeline displays without a control attached to a selected project."
+      ],
+      "R4": [
+        4,
+        "S-1.png uses tree levels and small colored health marks with words, while S-2.png adds several unlabeled status glyphs per row."
+      ],
+      "R5": [
+        "n/a",
+        "S-1.png and S-2.png align rows but show no row age or action placements together."
+      ],
+      "R6": [
+        "n/a",
+        "S-1.png and S-2.png show separate views without opening a project detail in context."
+      ],
+      "G5": [
+        "n/a",
+        "S-1.png and S-2.png do not show decision and active-work panes together."
+      ],
+      "slop_flags": [
+        "S-2.png repeats an unexplained group of status glyphs beside each timeline row."
+      ]
+    },
+    "G": {
+      "C7": [
+        3,
+        "G-1.png groups tickets by team and sprint, with a repeated WRAP UP/QA tag rather than visible epic containment."
+      ],
+      "C8": [
+        2,
+        "G-1.png gives empty sprint cells and repeated 0 / 400 hours rows substantial space while cards retain the same prominence."
+      ],
+      "C9": [
+        3,
+        "G-1.png exposes collapsible team headers in the scheduling sidebar and board and shows ADR identifiers, with counts in different places across the two regions."
+      ],
+      "M9": [
+        "n/a",
+        "G-1.png shows a team-by-sprint schedule and Epic filter without initiative progress or health rollups."
+      ],
+      "M10": [
+        "n/a",
+        "G-1.png shows card link glyphs and purple annotation connectors without a visible blocker chain or ranked dependencies."
+      ],
+      "M11": [
+        1,
+        "G-1.png shows labor-hour budgets per sprint and team without live workers, slots or queue reasons."
+      ],
+      "Z6": [
+        "n/a",
+        "G-1.png shows one planning level with an unscheduled sidebar and a sprint grid without an expanded work item."
+      ],
+      "U12": [
+        "n/a",
+        "G-1.png has a Review changes button but shows no captured human decision or required reply."
+      ],
+      "U13": [
+        "n/a",
+        "G-1.png captures the desktop schedule and draggable issue sidebar only."
+      ],
+      "P4": [
+        3,
+        "G-1.png distinguishes the scheduling sidebar and team lanes, but tickets and the repeated empty sprint cells have similar weight."
+      ],
+      "P5": [
+        4,
+        "G-1.png aligns sprint dates, columns and team capacity values, with card heights varying by title length."
+      ],
+      "P6": [
+        "n/a",
+        "G-1.png shows the program board in light mode only."
+      ],
+      "N3": [
+        4,
+        "G-1.png uses explicit copy such as Drag issues to schedule, with repeated capacity strings crowding empty cells."
+      ],
+      "N4": [
+        3,
+        "G-1.png repeats WRAP UP/QA tags across the visible cards and capacity text across empty cells."
+      ],
+      "N5": [
+        4,
+        "G-1.png gives drag-to-schedule cards and sprint capacity a clear two-axis planning layout."
+      ],
+      "R1": [
+        "n/a",
+        "G-1.png shows the navigation and scheduler at one scroll position."
+      ],
+      "R2": [
+        "n/a",
+        "G-1.png shows a Review changes control without the corresponding human decision queue."
+      ],
+      "R3": [
+        5,
+        "G-1.png puts Add sprints in its team lane and Drag issues to schedule immediately above the draggable issue cards."
+      ],
+      "R4": [
+        3,
+        "G-1.png uses team and sprint position well, while repeated blue tags show little distinction across the visible items."
+      ],
+      "R5": [
+        "n/a",
+        "G-1.png depicts sprint cards rather than rows with an age and stable action edge."
+      ],
+      "R6": [
+        "n/a",
+        "G-1.png shows the planning board without a selected issue detail."
+      ],
+      "G5": [
+        "n/a",
+        "G-1.png distinguishes schedule and backlog by shape but shows no decisions panel."
+      ],
+      "slop_flags": [
+        "G-1.png repeats WRAP UP/QA on all visible issue cards and renders full capacity text in several empty sprint cells."
+      ]
+    },
+    "Q": {
+      "C7": [
+        3,
+        "Q-1.png contains workspaces under Working, Needs review and Idle counts, with no visible initiative or epic containment."
+      ],
+      "C8": [
+        3,
+        "Q-1.png calls out working and review states but leaves Idle 44 expanded at normal row height, and several review titles truncate heavily."
+      ],
+      "C9": [
+        3,
+        "Q-1.png has counted collapsible state headers, but pull requests use bare numbers and the captured list shows no initiative level."
+      ],
+      "M9": [
+        "n/a",
+        "Q-1.png is a workspace list with filters and status totals rather than initiative rollups."
+      ],
+      "M10": [
+        "n/a",
+        "Q-1.png shows branches and PR markers without blocking relationships."
+      ],
+      "M11": [
+        "n/a",
+        "Q-1.png shows workspace activity without a worker supply, slot cap or wait allocation."
+      ],
+      "Z6": [
+        "n/a",
+        "Q-1.png shows one expanded state-grouped list without workspace detail or a second zoom level."
+      ],
+      "U12": [
+        3,
+        "Q-1.png identifies nine workspaces needing review, but clipped workspace names and PR indicators leave the specific review request unspecified."
+      ],
+      "U13": [
+        "n/a",
+        "Q-1.png shows the workspace list and filter controls at a single width."
+      ],
+      "P4": [
+        3,
+        "Q-1.png distinguishes status bands, but Working heads the list and Needs review uses the same group treatment as Idle."
+      ],
+      "P5": [
+        4,
+        "Q-1.png aligns status marks, diff counts, branches and ages, while optional inline PR tags consume varying amounts of title space."
+      ],
+      "P6": [
+        4,
+        "Q-1.png uses distinct dark state headers and readable titles, with thin dividers and low-contrast gray metadata."
+      ],
+      "N3": [
+        5,
+        "Q-1.png uses compact filter labels and row data such as branch, diff and age without explanatory filler."
+      ],
+      "N4": [
+        4,
+        "Q-1.png grounds its row data but assigns considerable width to the same agent glyph and project label across the visible working and review items."
+      ],
+      "N5": [
+        4,
+        "Q-1.png uses a warm restrained palette, dense workspace rows and visible branch and diff information."
+      ],
+      "R1": [
+        "n/a",
+        "Q-1.png shows the workspace filters and list at one scroll position."
+      ],
+      "R2": [
+        3,
+        "Q-1.png gives Needs review its own counted section between Working and Idle without repeating that count in the header or navigation."
+      ],
+      "R3": [
+        4,
+        "Q-1.png places search and PR state filters directly over the workspace list and shows PR links beside the matching rows."
+      ],
+      "R4": [
+        5,
+        "Q-1.png uses state sections first and small orange, green and gray marks inside rows."
+      ],
+      "R5": [
+        4,
+        "Q-1.png keeps row spacing and right-aligned ages consistent, with optional PR badges inserted at variable title positions."
+      ],
+      "R6": [
+        "n/a",
+        "Q-1.png shows workspace rows without open workspace or PR detail."
+      ],
+      "G5": [
+        3,
+        "Q-1.png differentiates the filter strip and state headers, but Needs review has the same weight as Working and Idle."
+      ],
+      "slop_flags": [
+        "Q-1.png devotes repeated row space to the same bright agent glyph and project label in the visible working and review groups."
+      ]
+    },
+    "K": {
+      "C7": [
+        "n/a",
+        "K-1.png presents a single onboarding initiative in prose, with scope totals rather than six individually listed work items."
+      ],
+      "C8": [
+        "n/a",
+        "K-1.png shows one initiative summary and a single Projects scope row rather than a concurrent work list."
+      ],
+      "C9": [
+        "n/a",
+        "K-1.png shows a single Overview pane with a breadcrumb and no captured expanded work hierarchy."
+      ],
+      "M9": [
+        3,
+        "K-1.png shows one initiative with on-track and off-track counts and a progress breakdown from Backlog to Cancelled."
+      ],
+      "M10": [
+        "n/a",
+        "K-1.png shows an off-track count without identifying blocking dependencies or held work."
+      ],
+      "M11": [
+        "n/a",
+        "K-1.png lists project and work item counts with no workers, capacity or waiting resource allocation."
+      ],
+      "Z6": [
+        "n/a",
+        "K-1.png shows the initiative overview and properties with no corresponding item drill-down or expanded scope."
+      ],
+      "U12": [
+        "n/a",
+        "K-1.png shows initiative health badges but no pending operator request or human decision queue."
+      ],
+      "U13": [
+        "n/a",
+        "K-1.png captures the desktop navigation, initiative overview and properties at one width."
+      ],
+      "P4": [
+        3,
+        "K-1.png makes the initiative title and objective prominent, while reactions, progress and properties compete for secondary attention."
+      ],
+      "P5": [
+        4,
+        "K-1.png aligns property labels and values consistently and presents the progress legend on a common baseline."
+      ],
+      "P6": [
+        "n/a",
+        "K-1.png shows a light initiative overview only."
+      ],
+      "N3": [
+        5,
+        "K-1.png gives the initiative a goal, current measurements, proposed work and explicit date and ownership labels."
+      ],
+      "N4": [
+        3,
+        "K-1.png repeats 47% in two rings and places a reaction strip between the work scope and its controls."
+      ],
+      "N5": [
+        3,
+        "K-1.png is a conventional overview with a three-column layout, small pills and ring KPIs around useful progress data."
+      ],
+      "R1": [
+        "n/a",
+        "K-1.png shows the overview and properties at one position without a comparable scroll state."
+      ],
+      "R2": [
+        "n/a",
+        "K-1.png has an off-track badge and comments tab without a captured human decision queue."
+      ],
+      "R3": [
+        5,
+        "K-1.png places Add project and Add work item with the scope content and View scope on the scope breakdown."
+      ],
+      "R4": [
+        3,
+        "K-1.png uses distinct health pills and a five-color progress bar, with status communicated mainly through badges and colors."
+      ],
+      "R5": [
+        "n/a",
+        "K-1.png shows a property grid and prose without fixed work rows containing ages and actions."
+      ],
+      "R6": [
+        "n/a",
+        "K-1.png depicts an overview and property pane without showing a child item opened from its scope."
+      ],
+      "G5": [
+        "n/a",
+        "K-1.png separates properties from prose but depicts no Decisions panel."
+      ],
+      "slop_flags": [
+        "K-1.png repeats the same 47% in two progress rings.",
+        "K-1.png puts a reaction strip between the work summary and scope actions."
+      ]
+    },
+    "P": {
+      "C7": [
+        4,
+        "P-2.png nests more than six jobs under build, test, publish and deploy stages, with P-1.png separately ranking the jobs in a flat repository table."
+      ],
+      "C8": [
+        4,
+        "P-1.png ranks the jobs by total exclusive time and P-2.png makes critical spans more saturated than the remaining spans, although several span labels clip."
+      ],
+      "C9": [
+        3,
+        "P-1.png shows repository and job columns and P-2.png contains the pipeline, stages and jobs, with no visible shared run identifier connecting the views."
+      ],
+      "M9": [
+        "n/a",
+        "P-1.png and P-2.png depict CI job statistics and a pipeline trace without an initiative rollup."
+      ],
+      "M10": [
+        4,
+        "P-1.png ranks jobs and stages by critical-path time, and P-2.png highlights eight critical spans, with no cross-initiative impact or immediate remediation control."
+      ],
+      "M11": [
+        "n/a",
+        "P-1.png and P-2.png show execution duration and critical paths without worker supply, slot occupancy or queue causes."
+      ],
+      "Z6": [
+        3,
+        "P-1.png offers repository-level critical-path statistics and P-2.png shows nested spans within one run, but the specific route between the two screens is absent."
+      ],
+      "U12": [
+        "n/a",
+        "P-1.png and P-2.png depict CI timing and a successful pipeline rather than operator requests."
+      ],
+      "U13": [
+        "n/a",
+        "P-1.png and P-2.png are desktop captures with no alternate phone layout."
+      ],
+      "P4": [
+        4,
+        "P-1.png leads with a critical path distribution and ranked tables, and P-2.png makes the selected critical trace stand out within the job spans."
+      ],
+      "P5": [
+        5,
+        "P-1.png aligns names, times, rate bars and percentiles in stable columns, while P-2.png anchors durations to a common timeline."
+      ],
+      "P6": [
+        "n/a",
+        "P-1.png and P-2.png both show light surfaces."
+      ],
+      "N3": [
+        5,
+        "P-1.png and P-2.png use measurable labels, explicit timing units and trace controls without generic description."
+      ],
+      "N4": [
+        5,
+        "P-1.png gives the histogram, percentiles and ranking distinct functions, while P-2.png uses its color and controls to isolate and navigate the trace."
+      ],
+      "N5": [
+        4,
+        "P-1.png uses a generic analytical frame, while its critical-path rankings and the precise span timeline in P-2.png are clearly tailored to CI diagnosis."
+      ],
+      "R1": [
+        "n/a",
+        "P-1.png and P-2.png show different CI displays without a paired scroll position for either."
+      ],
+      "R2": [
+        "n/a",
+        "P-1.png and P-2.png show no human request queue."
+      ],
+      "R3": [
+        5,
+        "P-2.png puts the span filter, Critical path checkbox and graph navigation immediately above the graph they control."
+      ],
+      "R4": [
+        4,
+        "P-2.png uses stage position and subdued inactive spans before a limited set of highlighted critical spans, while P-1.png uses one bar color for most metrics."
+      ],
+      "R5": [
+        "n/a",
+        "P-1.png aligns analytical rows but shows no per-row ages or actions."
+      ],
+      "R6": [
+        "n/a",
+        "P-2.png shows a standalone trace without its source list or panel position."
+      ],
+      "G5": [
+        "n/a",
+        "P-1.png and P-2.png show analytical and trace surfaces without a Decisions panel."
+      ],
+      "slop_flags": []
+    },
+    "B": {
+      "C7": [
+        2,
+        "B-1.png interleaves widgets, atlas and ledger in flat issue and PR lists, while epic containment appears later under Flow runs in B-3.png."
+      ],
+      "C8": [
+        2,
+        "B-1.png repeats the top three prompts in the issue list and gives ready, draft and failing PRs equivalent full-size rows."
+      ],
+      "C9": [
+        2,
+        "B-1.png has flat work lists and bare PR source issue numbers, while B-3.png switches to run groups and B-4.png to graph lanes."
+      ],
+      "M9": [
+        2,
+        "B-3.png has progress for Sync engine v2 and Billing, while B-1.png has no initiative rows and B-3.png gives Sync engine v2 an active label despite the landing blocker."
+      ],
+      "M10": [
+        3,
+        "B-4.png draws downstream edges from widgets#103 and lists ledger#58 among the direct unlocks, while B-1.png provides a reply action with no hold total or ranking."
+      ],
+      "M11": [
+        2,
+        "B-1.png says 13 running, but B-3.png only attributes four slots to Sync engine v2 and two to Billing, leaving seven occupied slots unaccounted for."
+      ],
+      "Z6": [
+        2,
+        "B-3.png opens above the dependency graph, B-4.png shows the later graph drawer, and B-5.png leaves active issues below two oversized decision cards without a visible issue-pane jump."
+      ],
+      "U12": [
+        4,
+        "B-1.png shows the migration, basemap, merge and launch requests with local actions, while B-5.png shows two complete requests and only the next heading."
+      ],
+      "U13": [
+        4,
+        "B-1.png separates decisions, Issues in progress and PRs in progress by placement, with no top heading for the decision pane and the work panes below the phone crop in B-5.png."
+      ],
+      "P4": [
+        4,
+        "B-1.png puts the blocked migration first, followed by amber decisions and quieter work panels, although every visible PR row has similar prominence."
+      ],
+      "P5": [
+        3,
+        "B-1.png aligns PR statuses and ages, while issue rows vary with wraps and the decision card ages follow the variable subtitle lengths."
+      ],
+      "P6": [
+        4,
+        "B-2.png retains tinted decision surfaces and readable titles, though secondary row text and card outlines are quite muted."
+      ],
+      "N3": [
+        4,
+        "B-1.png uses concrete prompts and action verbs, while the merge decision repeats Move invoices to the new ledger table directly underneath."
+      ],
+      "N4": [
+        2,
+        "B-1.png duplicates decision text and status in adjacent regions, and B-3.png gives all Ready rows the same redundant ready badge."
+      ],
+      "N5": [
+        3,
+        "B-1.png is a practical paired work list with conventional colored pills, flat rows and little initiative-level structure."
+      ],
+      "R1": [
+        3,
+        "B-3.png and B-4.png preserve top navigation and telemetry while the Flow runs and Flow queue headings leave view."
+      ],
+      "R2": [
+        4,
+        "B-1.png has a separate top decision area and Needs you 4 in navigation, with no count in the area itself."
+      ],
+      "R3": [
+        4,
+        "B-1.png has reply and choice actions on the relevant cards, while B-4.png takes the operator back to card a2 from the task drawer."
+      ],
+      "R4": [
+        3,
+        "B-1.png puts decisions first with restrained red and amber, but status pills do most of the work inside both flat work lists."
+      ],
+      "R5": [
+        3,
+        "B-1.png puts Pause and Close at a consistent right edge, with different issue heights when titles wrap and decision ages embedded in subtitles."
+      ],
+      "R6": [
+        5,
+        "B-4.png keeps widgets#103 and its traced dependencies visible on the left while task detail opens on the right."
+      ],
+      "G5": [
+        4,
+        "B-1.png gives decisions tinted strips and work separate white panes, with the final decision strip clipped at the bottom."
+      ],
+      "slop_flags": [
+        "B-1.png repeats migration, basemap and merge prompts between cards and Issues in progress.",
+        "B-3.png repeats ready on each row under the Ready heading.",
+        "B-4.png repeats the qualified issue number as a bare #103 badge."
+      ]
+    },
+    "T": {
+      "C7": [
+        5,
+        "T-1.png nests Sync engine v2 tickets under the counted widgets#100 initiative, shows the widgets#110 sub-epic, and groups its PRs under the same initiative."
+      ],
+      "C8": [
+        4,
+        "T-1.png folds Recently merged to one row and opens the blocked and failing work, while T-5.png keeps quiet initiatives in a compact strip."
+      ],
+      "C9": [
+        4,
+        "T-1.png, T-3.png, T-5.png and T-6.png retain initiative structure and visible counts or qualified issue labels, with some bare dependency references and clipped detail PR titles."
+      ],
+      "M9": [
+        5,
+        "T-1.png shows five initiatives with state-split progress, health, slot and attention columns, including stalled Offline mode and Billing held by widgets#103."
+      ],
+      "M10": [
+        5,
+        "T-1.png shows five direct holds and six total alongside Reply with decision, and T-5.png breaks out the Billing edge and transitive widgets#108."
+      ],
+      "M11": [
+        5,
+        "T-1.png shows 13/14 slots occupied versus six workers running, row allocations adding to 13, and separate human, dependency and slot wait totals."
+      ],
+      "Z6": [
+        5,
+        "T-3.png holds initiative detail beside the landing with a Needs you shortcut, T-4.png and T-5.png show immediate grouped-to-expanded dependency context, and T-6.png retains four decisions and an Issues jump."
+      ],
+      "U12": [
+        5,
+        "T-1.png and T-6.png display all four decisions with the migration blocker first and explicit basemap, merge and launch controls on their rows."
+      ],
+      "U13": [
+        5,
+        "T-1.png anchors Needs you above the initiative rollup and parallel issue and PR panes, while T-6.png uses the same decision position and names the work destinations in navigation."
+      ],
+      "P4": [
+        5,
+        "T-1.png leads with a red reply and amber decisions, then a condensed rollup and clearly subordinate work panes, and T-6.png preserves that decision hierarchy."
+      ],
+      "P5": [
+        4,
+        "T-1.png aligns progress, slots, attention and the PR age edge, with variable issue rows and decision ages shifting according to their actions."
+      ],
+      "P6": [
+        5,
+        "T-2.png keeps dark navy surfaces, strong separators and legible red, amber and green role markers, with the core boundaries matching T-1.png."
+      ],
+      "N3": [
+        5,
+        "T-1.png and T-5.png use compact labels for actions, state and dependencies, with technical strings such as head 9f03c5a serving an operator decision."
+      ],
+      "N4": [
+        4,
+        "T-1.png has little decorative chrome, though the unlabeled bar above Slots repeats the allocation shown in the rows."
+      ],
+      "N5": [
+        5,
+        "T-1.png and T-5.png combine a dense dispatch queue, thin status marks and role-based dependency columns with a restrained operational palette."
+      ],
+      "R1": [
+        5,
+        "T-1.png and T-3.png keep navigation, telemetry and work panel headings in place as the visible issue rows shift, and T-5.png bounds its queue lists beneath fixed headings."
+      ],
+      "R2": [
+        5,
+        "T-1.png gives Needs you its own prominent header count and a counted Dispatch tab, and T-3.png retains the count in the drawer header."
+      ],
+      "R3": [
+        5,
+        "T-1.png pairs each decision with its reply or choice buttons, and T-3.png places Inspect and Trace on Graph inside the relevant blocker panel."
+      ],
+      "R4": [
+        4,
+        "T-1.png makes queue placement and group order carry urgency, with outlined state pills still appearing alongside some duplicate row marks."
+      ],
+      "R5": [
+        3,
+        "T-1.png keeps Pause and Close at the right while wrapped titles and the inline failed PR make the blocked issue taller than the epic row."
+      ],
+      "R6": [
+        5,
+        "T-3.png opens the initiative drawer at the side and leaves the selected rollup context and issue list visible without a page jump."
+      ],
+      "G5": [
+        5,
+        "T-1.png differentiates tinted decision strips, compressed initiative rows and the two work panes by shape as well as color."
+      ],
+      "slop_flags": [
+        "T-1.png repeats the allocation visually in an unlabeled header mini-bar.",
+        "T-1.png gives blocked issue rows both a leading red cross and a red Blocked pill."
+      ]
+    },
+    "N": {
+      "C7": [
+        3,
+        "N-1.png lays out nine task nodes by dependency and shows the DAG, run and task breadcrumb, without counted epic or initiative groupings."
+      ],
+      "C8": [
+        4,
+        "N-1.png singles out the purple deferred approval amid quieter downstream nodes, while the four completed tasks remain expanded."
+      ],
+      "C9": [
+        4,
+        "N-1.png preserves DAG, run and task identifiers in the breadcrumb, and the named selected node matches the task detail header."
+      ],
+      "M9": [
+        "n/a",
+        "N-1.png shows an individual DAG execution and task without initiative rollup."
+      ],
+      "M10": [
+        3,
+        "N-1.png connects the deferred validation gate to a branch task and three downstream nodes, with Approve and Reject visible but no ranked hold total."
+      ],
+      "M11": [
+        "n/a",
+        "N-1.png shows task execution states and approval without a worker count, cap or capacity queue."
+      ],
+      "Z6": [
+        5,
+        "N-1.png keeps the DAG graph visible beside the selected task detail and approval action, with the breadcrumb retaining the run and task context."
+      ],
+      "U12": [
+        5,
+        "N-1.png shows Required Action (1), the exact validation question, its inputs and options, and the two available replies."
+      ],
+      "U13": [
+        "n/a",
+        "N-1.png shows the graph and task detail side by side at one width."
+      ],
+      "P4": [
+        5,
+        "N-1.png emphasizes the deferred task in purple and the Required Action question above its approve and reject controls, keeping metadata secondary."
+      ],
+      "P5": [
+        4,
+        "N-1.png aligns parallel node groups and uses a stable grid for Operator, dates, duration and version in the detail header."
+      ],
+      "P6": [
+        "n/a",
+        "N-1.png shows a light graph and approval detail only."
+      ],
+      "N3": [
+        5,
+        "N-1.png uses task identifiers, actual input values, an explicit question and two action verbs."
+      ],
+      "N4": [
+        5,
+        "N-1.png uses its minimap for navigation, its status marks for the task states and its right-side card for the specific approval request."
+      ],
+      "N5": [
+        4,
+        "N-1.png is a purpose-built graph with a focused approval pane, although the long tab and task-control rows are conventional."
+      ],
+      "R1": [
+        "n/a",
+        "N-1.png shows the graph and approval panes at one position without a captured scroll change."
+      ],
+      "R2": [
+        4,
+        "N-1.png puts the one pending approval in a selected Required Action (1) tab within task detail, without a global queue count."
+      ],
+      "R3": [
+        5,
+        "N-1.png places Approve and Reject directly below the actual validation request and task controls directly beneath the task title."
+      ],
+      "R4": [
+        4,
+        "N-1.png uses node position and thin graph edges to convey progression, with a purple Deferred mark and repeated green success pills."
+      ],
+      "R5": [
+        "n/a",
+        "N-1.png shows graph nodes and one task detail without work rows that contain ages or actions."
+      ],
+      "R6": [
+        5,
+        "N-1.png keeps the selected purple node visible in the left graph beside the right-side task detail."
+      ],
+      "G5": [
+        4,
+        "N-1.png makes the dotted graph canvas and white approval pane distinct, with the action card sitting beneath several lines of task metadata."
+      ],
+      "slop_flags": []
+    },
+    "M": {
+      "C7": [
+        4,
+        "M-1.png nests build and test jobs inside bordered architecture groups with counts and edges, while truncating some long verify job names."
+      ],
+      "C8": [
+        4,
+        "M-1.png highlights failure nodes and lets successful nodes recede under State is Failed, with several completed jobs still expanded in their failure groups."
+      ],
+      "C9": [
+        4,
+        "M-1.png retains totals on collapsed and expanded architecture groups, while M-2.png uses a separate queue and agent structure without a matching hierarchy."
+      ],
+      "M9": [
+        "n/a",
+        "M-1.png and M-2.png show CI execution and queue metrics without initiative rollups."
+      ],
+      "M10": [
+        3,
+        "M-1.png shows job dependencies and highlights failed downstream test and verify nodes, but does not count their downstream holds or rank the blockers."
+      ],
+      "M11": [
+        4,
+        "M-2.png reconciles 953 connected agents with 949 in use and four idle and splits jobs by agent need, user input and dependency, without a slot cap or initiative allocation."
+      ],
+      "Z6": [
+        4,
+        "M-1.png shows compact and expanded architecture groups with counts and keeps failed tasks colored in context, while M-2.png has no visible route to the individual execution."
+      ],
+      "U12": [
+        2,
+        "M-2.png shows 3900 jobs waiting on user input and a drill control, but no individual decision or reply is visible."
+      ],
+      "U13": [
+        "n/a",
+        "M-1.png and M-2.png show desktop execution and queue views without a phone width."
+      ],
+      "P4": [
+        4,
+        "M-1.png gives failure nodes the strongest contrast, while M-2.png gives waiting on user input less prominence than connected agents and jobs on agents."
+      ],
+      "P5": [
+        5,
+        "M-2.png aligns resource counts and min, average and max values in columns, and M-1.png consistently places job state marks at the end of nodes."
+      ],
+      "P6": [
+        "n/a",
+        "M-1.png and M-2.png show light views only."
+      ],
+      "N3": [
+        5,
+        "M-1.png and M-2.png use concise failure, capacity and wait labels, including a useful qualification about jobs limited by concurrency."
+      ],
+      "N4": [
+        4,
+        "M-2.png repeats 949 as both On agents and In progress, while the adjacent wait breakdown and trend chart supply distinct operational information."
+      ],
+      "N5": [
+        5,
+        "M-1.png uses architecture-specific failure grouping and M-2.png reconciles capacity and wait causes in a restrained queue view."
+      ],
+      "R1": [
+        "n/a",
+        "M-1.png and M-2.png depict separate desktop screens without a captured change in pane scroll position."
+      ],
+      "R2": [
+        3,
+        "M-2.png gives Waiting on user input a labeled count and drill control inside Jobs, below the headline capacity figures."
+      ],
+      "R3": [
+        5,
+        "M-1.png puts State is Failed and zoom controls on the graph, and M-2.png places drill icons beside the relevant queue counts."
+      ],
+      "R4": [
+        4,
+        "M-1.png uses containment, fading and restrained red outlines to signal failure, with small badges supplying node outcomes."
+      ],
+      "R5": [
+        "n/a",
+        "M-1.png shows graph nodes and M-2.png shows metrics without work rows containing both ages and actions."
+      ],
+      "R6": [
+        "n/a",
+        "M-1.png and M-2.png show the graph and aggregate queue without opening a job detail in context."
+      ],
+      "G5": [
+        3,
+        "M-2.png separates Agents, Jobs and activity clearly by shape, but the human waiting bucket sits within the Jobs panel."
+      ],
+      "slop_flags": [
+        "M-2.png gives separate prominence to 949 On agents and the identical 949 In progress."
+      ]
+    },
+    "X": {
+      "C7": [
+        3,
+        "X-1.png groups lineage nodes under asset folders, and X-2.png further organizes six Analytics Team assets by health rather than by a parent initiative."
+      ],
+      "C8": [
+        4,
+        "X-1.png compresses many assets into graph group boxes, while X-2.png puts degraded work first but keeps healthy rows at full height."
+      ],
+      "C9": [
+        4,
+        "X-1.png shows expandable folders and an ANALYTICS graph node, while X-2.png preserves that identifier in its catalog filter and on the asset rows beneath counted health headers."
+      ],
+      "M9": [
+        "n/a",
+        "X-1.png and X-2.png depict asset lineage and health without initiative progress rollups."
+      ],
+      "M10": [
+        2,
+        "X-1.png reveals upstream and downstream relationships among RAW_DATA, CLEANED and ANALYTICS but marks no bottleneck, hold counts or priority."
+      ],
+      "M11": [
+        "n/a",
+        "X-1.png and X-2.png show materialization controls and asset health without live agent supply or slot allocation."
+      ],
+      "Z6": [
+        4,
+        "X-1.png shows group-level lineage and X-2.png shows its ANALYTICS group at the row level, with no same-pane drill into an individual asset captured."
+      ],
+      "U12": [
+        "n/a",
+        "X-2.png highlights degraded assets without showing an operator reply, and X-1.png shows lineage without any decision."
+      ],
+      "U13": [
+        "n/a",
+        "X-1.png and X-2.png show desktop lineage and catalog views without a phone capture."
+      ],
+      "P4": [
+        4,
+        "X-2.png leads with Degraded before Healthy and gives each group a count, while X-1.png emphasizes the canvas beneath its controls."
+      ],
+      "P5": [
+        5,
+        "X-2.png aligns asset names, ages, history bars, health marks and row menus in consistent columns."
+      ],
+      "P6": [
+        "n/a",
+        "X-1.png and X-2.png show light surfaces only."
+      ],
+      "N3": [
+        5,
+        "X-1.png and X-2.png use concise lineage, health, grouping and materialization labels."
+      ],
+      "N4": [
+        4,
+        "X-2.png repeats ANALYTICS on all six rows in an already filtered Analytics catalog, while age, history and health each carry distinct data."
+      ],
+      "N5": [
+        5,
+        "X-1.png balances a narrow folder tree against a spacious graph, and X-2.png uses compact health-led catalog rows built for triage."
+      ],
+      "R1": [
+        "n/a",
+        "X-1.png and X-2.png show different screens without a second scroll position for either."
+      ],
+      "R2": [
+        "n/a",
+        "X-2.png shows degraded assets rather than a human request queue."
+      ],
+      "R3": [
+        5,
+        "X-2.png puts grouping, sorting and Materialize selected above the relevant rows, and X-1.png places graph controls along the graph edges."
+      ],
+      "R4": [
+        5,
+        "X-2.png puts degraded assets first, uses a labeled health header for each group and reinforces it with small row marks."
+      ],
+      "R5": [
+        5,
+        "X-2.png shows consistent row heights, right-aligned ages and a fixed trailing menu on each asset."
+      ],
+      "R6": [
+        "n/a",
+        "X-1.png and X-2.png show lineage and catalog views without an open individual asset detail."
+      ],
+      "G5": [
+        "n/a",
+        "X-1.png and X-2.png show graph and health group surfaces without a Decisions panel."
+      ],
+      "slop_flags": [
+        "X-2.png repeats the ANALYTICS prefix in every asset row while the catalog is explicitly filtered to ANALYTICS."
+      ]
+    }
+  }
+}

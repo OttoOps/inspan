@@ -1,0 +1,72 @@
+{
+  "Z4": {
+    "items": [
+      {"label": "Decide how the v2 migration treats tenants with null cursors (widgets#103)", "kind": "blocker", "required_action": "Reply with a decision (card offers Review #203 / Reply / Dismiss); exact reply text not shown"},
+      {"label": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects (atlas#9)", "kind": "choice/gate", "required_action": "Reply \"streets\" or \"satellite\""},
+      {"label": "Merge PR #44: Move invoices to the new ledger table (ledger#40)", "kind": "merge gate", "required_action": "Reply \"merge\" (or \"hold\")"},
+      {"label": "Launch ledger#45 next? (priority: high)", "kind": "launch offer", "required_action": "Click \"launch\" (or \"skip\")"}
+    ],
+    "desktop_landing_cards_visible": 4,
+    "phone_landing_cards_visible": 2,
+    "evidence_images": ["S-1.png", "S-2.png"],
+    "steps_needed": "0 steps. Desktop shows all 4 cards (sidebar 'Needs you 4'). Phone shows 2 full cards plus the top of a 3rd (Merge PR #44), cut off; scrolling needed for the rest."
+  },
+  "C6": {
+    "tickets_visible_on_landing": 5,
+    "initiatives": {},
+    "standalone_tickets": [],
+    "unassigned_tickets": [
+      "widgets#103 Migrate sync state to the v2 schema",
+      "atlas#9 Choose a default basemap for new projects",
+      "ledger#40 Move invoices to the new ledger table",
+      "widgets#111 Detect concurrent edits",
+      "atlas#7 Map tiles 404 behind the proxy"
+    ],
+    "evidence_images": ["S-1.png"],
+    "steps_needed": "0 steps for the 5 visible rows; header says 13 issues in progress, so 8 more need scrolling. No initiative/epic grouping is rendered on the landing view."
+  },
+  "M5": {
+    "initiatives": [
+      {"name": "UNANSWERABLE", "progress": "UNANSWERABLE", "state_counts": "UNANSWERABLE", "health": "UNANSWERABLE", "contradictions": "No initiative rollups shown. Only fleet-level: header '13 running · flow 14 · cap 14' while visible rows include Blocked and Needs-you tickets, so '13 running' does not mean 13 actively working."}
+    ],
+    "evidence_images": ["S-1.png"],
+    "steps_needed": "0 steps; no initiative/epic/run progress is visible on the landing view."
+  },
+  "M6": {
+    "top_blocker": "UNANSWERABLE",
+    "direct_downstream_count": "UNANSWERABLE",
+    "direct_downstream_items": [],
+    "transitive_downstream_count": "UNANSWERABLE",
+    "transitive_downstream_items": [],
+    "cross_repo_or_initiative_impact": "UNANSWERABLE",
+    "unblocking_action": "UNANSWERABLE",
+    "evidence_images": ["S-1.png"],
+    "steps_needed": "0 steps. widgets#103 is the only ticket marked Blocked (waiting on the null-cursor decision; PR #203 failing), but no dependency edges are shown, so downstream impact cannot be determined. A 'Graph 13' view exists but is not captured."
+  },
+  "M7": {
+    "slots_used": 13,
+    "slots_cap": 14,
+    "slots_free": 1,
+    "tickets_actively_running": "UNANSWERABLE",
+    "header_running_label": "13 running · flow 14 · cap 14",
+    "slots_by_initiative": "UNANSWERABLE",
+    "waiting_by_cause": {"person": "UNANSWERABLE", "dependency": "UNANSWERABLE", "slot": "UNANSWERABLE"},
+    "evidence_images": ["S-1.png", "S-2.png"],
+    "steps_needed": "0 steps for the header. Of the 5 visible rows, 2 show 'Running' (widgets#111, atlas#7; atlas#7 is waiting on review) and 3 are Blocked or waiting on a choice. The other 8 rows are not visible, so the total actively running cannot be determined. Slot meaning inferred from the header: 13 used, cap 14."
+  },
+  "M8": {
+    "stalled_initiatives": "UNANSWERABLE",
+    "distinction_note": "No initiative grouping or last-progress timestamps per initiative are shown. Visible tickets that wait on the operator (widgets#103 Blocked, atlas#9 Choose, ledger#40 Choose) are on the decision cards, which marks them as operator-gated rather than stalled. Nothing marks any group as stalled.",
+    "evidence_images": ["S-1.png"],
+    "steps_needed": "0 steps; insufficient evidence."
+  },
+  "Z5": {
+    "run_progress": "UNANSWERABLE",
+    "open_tickets": "UNANSWERABLE",
+    "active_prs": "UNANSWERABLE",
+    "active_blocker": "UNANSWERABLE",
+    "total_steps_required": "Neither 'Sync engine v2', widgets#100 nor run-1 appears in the captured states. Related-looking widgets items are visible (widgets#103 Blocked on the null-cursor decision with PR #203 failing; widgets#111 Running with PR #211 ready; PR #202 Batch outbound sync writes for #102, draft), but nothing shows they belong to that run. Other views (Graph, scrolling, drill-in) would be needed and are not captured.",
+    "evidence_images": ["S-1.png"],
+    "steps_needed": "Not reachable from the provided 0-step captures."
+  }
+}

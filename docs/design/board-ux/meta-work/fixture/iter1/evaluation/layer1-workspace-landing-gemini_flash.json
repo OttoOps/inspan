@@ -1,0 +1,110 @@
+{
+  "Z4": {
+    "items": [
+      {
+        "label": "Decide how the v2 migration treats tenants with null cursors",
+        "kind": "blocker",
+        "required_action": "Decide how the v2 migration treats tenants with null cursors (Review #203 / Reply)"
+      },
+      {
+        "label": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects",
+        "kind": "choice/gate",
+        "required_action": "Reply \"streets\" or \"satellite\""
+      },
+      {
+        "label": "Merge PR #44: Move invoices to the new ledger table",
+        "kind": "merge gate",
+        "required_action": "Reply \"merge\" to merge #44 (PR 2 of 3) or hold"
+      },
+      {
+        "label": "Launch ledger#45 next? (priority: high)",
+        "kind": "launch offer",
+        "required_action": "Choose launch or skip"
+      }
+    ],
+    "desktop_landing_cards_visible": 4,
+    "phone_landing_cards_visible": 2,
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps (initial load)"
+  },
+  "C6": {
+    "tickets_visible_on_landing": 5,
+    "initiatives": {},
+    "standalone_tickets": [],
+    "unassigned_tickets": [
+      "widgets#103 Migrate sync state to the v2 schema",
+      "atlas#9 Choose a default basemap for new projects",
+      "ledger#40 Move invoices to the new ledger table",
+      "widgets#111 Detect concurrent edits",
+      "atlas#7 Map tiles 404 behind the proxy"
+    ],
+    "evidence_images": [
+      "S-1.png"
+    ],
+    "steps_needed": "0 steps (initial load)"
+  },
+  "M5": {
+    "initiatives": [],
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps (initial load)"
+  },
+  "M6": {
+    "top_blocker": "UNANSWERABLE",
+    "direct_downstream_count": "UNANSWERABLE",
+    "direct_downstream_items": [],
+    "transitive_downstream_count": "UNANSWERABLE",
+    "transitive_downstream_items": [],
+    "cross_repo_or_initiative_impact": [],
+    "unblocking_action": "UNANSWERABLE",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps (initial load)"
+  },
+  "M7": {
+    "slots_used": 14,
+    "slots_cap": 14,
+    "slots_free": 0,
+    "tickets_actively_running": "UNANSWERABLE",
+    "header_running_label": "13 running · flow 14 · cap 14",
+    "slots_by_initiative": "UNANSWERABLE",
+    "waiting_by_cause": {
+      "person": "UNANSWERABLE",
+      "dependency": "UNANSWERABLE",
+      "slot": "UNANSWERABLE"
+    },
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps (initial load)"
+  },
+  "M8": {
+    "stalled_initiatives": [],
+    "distinction_note": "UNANSWERABLE: No initiatives or initiative-level progress histories are displayed on the landing page; only 5 in-progress tickets are visible with no stalled vs progressing status.",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps (initial load)"
+  },
+  "Z5": {
+    "run_progress": "UNANSWERABLE",
+    "open_tickets": [],
+    "active_prs": [],
+    "active_blocker": "UNANSWERABLE",
+    "total_steps_required": "UNANSWERABLE: Sync engine v2 (widgets#100 / run-1) is not rendered or identifiable on the landing view (0 steps).",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps (initial load)"
+  }
+}

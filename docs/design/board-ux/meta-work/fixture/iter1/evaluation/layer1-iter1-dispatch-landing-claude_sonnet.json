@@ -1,0 +1,80 @@
+{
+  "Z4": {
+    "items": [
+      {"label": "widgets#103 Decide how the v2 migration treats tenants with null cursors", "kind": "blocker", "required_action": "Reply with decision (button 'Reply with decision'; Review #203 link) on how the v2 migration treats tenants with null cursors"},
+      {"label": "atlas#9 Choice gate", "kind": "choice/gate", "required_action": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects"},
+      {"label": "ledger#40 Merge gate", "kind": "merge gate", "required_action": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a (or \"hold\")"},
+      {"label": "ledger#45 Launch offer", "kind": "launch offer", "required_action": "Launch ledger#45 next? (priority: high) - reply launch or skip"}
+    ],
+    "desktop_landing_cards_visible": 4,
+    "phone_landing_cards_visible": 4,
+    "evidence_images": ["S-1.png", "S-2.png"],
+    "steps_needed": "0 steps (initial load on both desktop and phone)"
+  },
+  "C6": {
+    "tickets_visible_on_landing": 2,
+    "initiatives": {
+      "Sync engine v2 (run-1, epic widgets#100)": ["widgets#103", "widgets#111 (partially clipped at bottom; nested under sub-epic widgets#110 Conflict resolution)"],
+      "Ledger v2 (track ledger-v2)": ["ledger#40 (inferred from attention text 'ledger#40 merge gate')"],
+      "Billing (run-2, lane billing)": ["ledger#58 (inferred from attention text 'ledger#58 held by widgets#103' and 'ledger#58 in Billing')"],
+      "Milestone v2.3": ["atlas#7 (inferred from attention text 'atlas#7 running')"],
+      "Offline mode (epic gizmo#20, no run)": ["gizmo#21", "gizmo#22 (inferred from attention text 'Silent 6h (gizmo#21/#22)')"]
+    },
+    "standalone_tickets": ["atlas#9", "ledger#45"],
+    "unassigned_tickets": ["Remaining ~7 of the 13 'Issues in progress' rows are not visible on the landing (list is clipped; no scrolling shown), including other Sync engine v2 tickets (5 tickets total per header), widgets#104/#105/#107/#151/#108 (waiting, not shown as rows)"],
+    "evidence_images": ["S-1.png"],
+    "steps_needed": "0 steps for what is visible; full ticket list would need scrolling/expand (not shown). Count of 2 = fully visible open ticket rows (widgets#103 plus the widgets#100 epic row is the epic itself; widgets#111 is cut off)"
+  },
+  "M5": {
+    "initiatives": [
+      {"name": "Sync engine v2 (run-1, epic widgets#100)", "progress": "2/12 done", "state_counts": "3 running, 1 blocked, 6 waiting", "health": "blocked_on_operator", "contradictions": "Epic watcher row says 'run-1: 2 done, 4 running, 6 waiting' while the initiative rollup says 3 running, 1 blocked, 6 waiting; the Initiatives header says 5 but 6 rows are listed."},
+      {"name": "Ledger v2 (track ledger-v2)", "progress": "Step 2/3", "state_counts": "1 merged, 1 needs you, 1 ready", "health": "blocked_on_operator", "contradictions": ""},
+      {"name": "Offline mode (epic gizmo#20, no run)", "progress": "0/4 done", "state_counts": "1 idle, 1 paused, 2 waiting", "health": "stalled", "contradictions": "Holds 2 slots although nothing is running (1 idle, 1 paused); 'Stalled 6h' with no card."},
+      {"name": "Billing (run-2, lane billing)", "progress": "0/6 done", "state_counts": "2 running, 3 waiting", "health": "advancing", "contradictions": "Marked Advancing, but ledger#58 is held by widgets#103 (blocked on operator); 2+3 = 5 of 6 tickets accounted."},
+      {"name": "Milestone v2.3 (milestone, due 2026-...)", "progress": "1 open", "state_counts": "1 running, 1 ready", "health": "advancing", "contradictions": "'1 open' but 1 running + 1 ready = 2."},
+      {"name": "Standalone (non-initiative, 2 tickets)", "progress": "2 open", "state_counts": "1 needs you, 1 idle", "health": "blocked_on_operator", "contradictions": ""}
+    ],
+    "evidence_images": ["S-1.png"],
+    "steps_needed": "0 steps"
+  },
+  "M6": {
+    "top_blocker": "widgets#103 (Migrate sync state to the v2 schema)",
+    "direct_downstream_count": 5,
+    "direct_downstream_items": ["ledger#58 (Billing)", "widgets#104", "widgets#105", "widgets#107", "widgets#151"],
+    "transitive_downstream_count": 6,
+    "transitive_downstream_items": ["ledger#58", "widgets#104", "widgets#105", "widgets#107", "widgets#151", "widgets#108 (via #105)"],
+    "cross_repo_or_initiative_impact": ["ledger#58 (ledger repo, Billing initiative)"],
+    "unblocking_action": "Reply with decision: decide how the v2 migration treats tenants with null cursors (Needs-you blocker card, 'Reply with decision' button; Review #203)",
+    "evidence_images": ["S-1.png"],
+    "steps_needed": "0 steps"
+  },
+  "M7": {
+    "slots_used": 13,
+    "slots_cap": 14,
+    "slots_free": 1,
+    "tickets_actively_running": 6,
+    "header_running_label": "13/14 slots (1 free) · 6 running",
+    "slots_by_initiative": {"Sync engine v2": 5, "Ledger v2": 1, "Offline mode": 2, "Billing": 2, "Milestone v2.3": 1, "Standalone": 2},
+    "waiting_by_cause": {"person": 4, "dependency": 11, "slot": 12},
+    "evidence_images": ["S-1.png"],
+    "steps_needed": "0 steps"
+  },
+  "M8": {
+    "stalled_initiatives": [
+      {"name": "Offline mode (epic gizmo#20, no run)", "tickets": ["gizmo#21", "gizmo#22"], "evidence": "Health 'Stalled 6h'; 0/4 done, 1 idle, 1 paused, 2 waiting; attention 'Silent 6h (gizmo#21/#22) - no card'; holds 2 slots"}
+    ],
+    "distinction_note": "Stalled item has no Needs-you card and no operator action requested (purple 'Silent ... no card'); items waiting on the operator (Sync engine v2, Ledger v2, Standalone) show 'Blocked on you'/'Needs you' health with a matching card in the Needs you section.",
+    "evidence_images": ["S-1.png"],
+    "steps_needed": "0 steps"
+  },
+  "Z5": {
+    "run_progress": "2/12 done; initiative rollup: 3 running, 1 blocked, 6 waiting; 5 tickets, 5 slots (4+w); epic watcher row says 'run-1: 2 done, 4 running, 6 waiting'; health Blocked on you",
+    "open_tickets": ["widgets#103 (Blocked, a2)", "widgets#111 Detect concurrent edits (running, partially clipped; under sub-epic widgets#110)"],
+    "nested_sub_epic": "Sub-epic widgets#110 Conflict resolution (of widgets#100); visible child open ticket: widgets#111 Detect concurrent edits (partially clipped, shows RUNNING)",
+    "active_prs": ["#203", "#211", "#202"],
+    "active_blocker": "widgets#103 Migrate sync state to the v2 schema - blocked on operator decision on how the v2 migration treats tenants with null cursors; holds 5/6 (incl. ledger#58); PR #203 failing",
+    "total_steps_required": "0 steps for what is visible on the landing; the 5-ticket list and 4th PR (4 PRs: 1 failing, 1 ready, 1 draft, 1 in review) are clipped and would need scrolling not shown in the captions",
+    "evidence_images": ["S-1.png"],
+    "steps_needed": "0 steps for visible items; full set cannot be collected from provided images"
+  }
+}
