@@ -13,6 +13,8 @@ on:
       - skills/**
       - deploy/**
       - .github/scripts/fake_releases.py
+      - .github/scripts/is_release_bump.py
+      - .github/scripts/changelog_notes.py
 
 permissions: {}
 
@@ -31,6 +33,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.scope.outputs.build }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -50,10 +53,27 @@ jobs:
             echo "::error::tag $TAG does not match the Cargo.toml version $VERSION (expected v$VERSION)"
             exit 1
           fi
+      - name: Skip the build matrix on pure release version bumps
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ] || [ -z "$BASE" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags --depth=1 origin "$BASE"
+          if python3 .github/scripts/is_release_bump.py "$BASE"; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
 
   build:
     name: build (${{ matrix.target }})
     needs: version
+    if: needs.version.outputs.build == 'true'
     permissions:
       contents: read
     strategy:
@@ -554,11 +574,14 @@ jobs:
   publish:
     name: publish
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [attest, install]
+    needs: [version, attest, install]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           pattern: t3cm-*
@@ -573,6 +596,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          gh release create "$TAG" --repo "$REPO" --verify-tag --title "$TAG" \
-            --generate-notes dist/*
+          notes="$RUNNER_TEMP/release-notes.md"
+          if python3 .github/scripts/changelog_notes.py CHANGELOG.md "$VERSION" > "$notes"; then
+            gh release create "$TAG" --repo "$REPO" --verify-tag --title "$TAG" \
+              --notes-file "$notes" dist/*
+          else
+            echo "::warning::no CHANGELOG.md entry for $VERSION; falling back to GitHub generated notes"
+            gh release create "$TAG" --repo "$REPO" --verify-tag --title "$TAG" \
+              --generate-notes dist/*
+          fi
