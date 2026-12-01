@@ -827,6 +827,7 @@ impl Wf {
         self.store.node_set(me, &a.role, &self.now())?;
         let mut out = json!({"thread": me, "role": a.role, "root": open.is_none(), "watcher": self.watcher_line()});
         if let Some(l) = open {
+            self.store.pending_mark_linked(me)?;
             out["parent"] = json!(l.parent);
             out["label"] = json!(l.label);
         }
