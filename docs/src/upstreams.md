@@ -158,7 +158,9 @@ back off from 1 s doubling to 60 s. A stdio server that reports, before
 `initialize`, that it needs a login (a JSON-RPC error with code 401 or 403, or
 `data.token_expired`, `data.login_required` or `data.auth_required` set) goes to
 `needs_auth` instead: t3cm logs its message once, background refreshes leave it
-alone, and calls into it fail at once with that message. The first call at
+alone, and calls into it fail at once with that message. The catalog keeps
+its last tool list and adds an entry of kind `status` that carries the message,
+so `search` shows it even for a server that never listed a tool. The first call at
 least 60 s after the last attempt starts it again, so logging in is enough to
 bring it back. Its last tool list stays in the catalog. A
 failed call is never retried, with one exception: when an HTTP upstream answers

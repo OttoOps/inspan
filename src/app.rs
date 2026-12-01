@@ -299,7 +299,8 @@ impl App {
         let cached: Vec<Value> =
             store.meta_get(TOOLS_CACHE).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let generation = upstreams.generation();
-        let catalog = Arc::new(Catalog::build_with(&cached, &upstreams.cached_tools()));
+        let catalog =
+            Arc::new(Catalog::build_with(&cached, &upstreams.cached_tools()).with_notes(&upstreams.login_notes()));
         Arc::new(App {
             store,
             t3,
@@ -337,7 +338,8 @@ impl App {
         let generation = self.upstreams.generation();
         let upstream_tools = self.upstreams.cached_tools();
         let t3_tools = t3_tools.map(Arc::new).unwrap_or_else(|| self.built.read().unwrap().t3_tools.clone());
-        let catalog = Arc::new(Catalog::build_with(&t3_tools, &upstream_tools));
+        let catalog =
+            Arc::new(Catalog::build_with(&t3_tools, &upstream_tools).with_notes(&self.upstreams.login_notes()));
         *self.built.write().unwrap() = Built { catalog: catalog.clone(), t3_tools, generation };
         catalog
     }
