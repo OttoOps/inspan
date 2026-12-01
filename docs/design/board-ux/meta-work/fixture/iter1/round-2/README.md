@@ -88,9 +88,11 @@ the `widgets#103` row.
 | Shared slop defects | `2` / `1` | `1` / `0` | `1` / `0` |
 
 #477's Open tickets column fixed C6: every reader named all 13 tickets from
-the landing Initiatives table. #478's rollup strings are now truthful, and the
-readers report them correctly, but the scorer's M5 key still expects the old
-string.
+the landing Initiatives table. #478's rollup strings are now truthful, and 10
+of 12 readers reported Ledger v2's `1 to go` and `1 ready` as counts, but the
+scorer's M5 key still expects the old string. Claude's Dispatch full-tier
+reply left those counts out, and two Claude replies read the four counts
+against `Step 2/3` as a contradiction.
 
 ## Panel
 
@@ -138,15 +140,20 @@ The owner's timed cold look: pending.
 ```sh
 M=docs/design/board-ux/meta-work
 R=$M/fixture/iter1/round-2
-bash $M/build/run.sh $R/captures
-python3 $M/fixture/iter1/make_bundle.py $R/captures
-python3 $M/calibration/score_calibration.py $R/evaluation
-python3 $M/calibration/build_packets.py $M /tmp/meta-work-iter1-r2-replay \
+out=$(mktemp -d)
+bash $M/build/run.sh $out/captures
+python3 $M/fixture/iter1/make_bundle.py $out/captures
+cp -r $R/evaluation $out/evaluation
+python3 $M/calibration/score_calibration.py $out/evaluation
+python3 $M/calibration/build_packets.py $M $out/replay \
   --candidate-dir $R/captures --candidate-label iter1 --key $R/evaluation/key.json
 ```
 
-The `--key` replay matches the packets the panel read byte for byte,
-`key.json` and `manifest.json` included. For the hand read, apply
+The first two commands recapture the board into a scratch folder and leave
+the committed captures alone. The scorer writes `summary.json` into the
+folder it reads, so it runs on a copy. The `--key` replay reads the committed
+captures and matches the packets the panel read byte for byte, `key.json` and
+`manifest.json` included. For the hand read, apply
 `hand-read/scorer.patch` to a copy of the scorer and run it on a copy of
 `evaluation/`.
 
