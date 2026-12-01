@@ -1,6 +1,6 @@
 ---
 name: setup-t3-workflow
-description: Set up or change the T3 workflow's slots - the reviewer that checks a PR before it opens, the worker's passes, credential renewal, delivery (merge, tag-deploy, or multi-step pipelines in .inspan.json), the ticket and worker models, project flow, and remote board access - by detecting what is installed and interviewing the user one slot at a time, then writing the config. Use when the user asks to set up the T3 workflow, change the reviewer, use a different model for workers or tickets, add a cleanup or voice pass, renew a credential, deploy with tags, or configure multi-stage delivery or .inspan.json (formerly .t3-workflow.json), configure project flow or auto-launching issues, open the board from a phone or another device, and when a role reports no T3 workflow config yet. Safe to run again to change one slot.
+description: Set up or change the T3 workflow's slots - the reviewer that checks a PR before it opens (its skill, model and arguments), the worker's passes, credential renewal, delivery (merge, tag-deploy, or multi-step pipelines in .inspan.json), the ticket and worker models, work profiles for kinds of work, project flow, and remote board access - by detecting what is installed and interviewing the user one slot at a time, then writing the config. Use when the user asks to set up the T3 workflow, change the reviewer or its model, use a different model for workers or tickets, add a work profile (such as security or docs), add a cleanup or voice pass, renew a credential, deploy with tags, or configure multi-stage delivery or .inspan.json (formerly .t3-workflow.json), configure project flow or auto-launching issues, open the board from a phone or another device, and when a role reports no T3 workflow config yet. Safe to run again to change one slot.
 ---
 
 The T3 workflow's roles name capabilities, not skills. Each **slot** holds
@@ -73,7 +73,8 @@ carry into the write each setting the user wants to keep.
 ## 2. Interview
 
 Ask about one slot per question, in this order: review, passes, credentials,
-delivery, model ticket, model worker, flow, remote board. Use the session's question tool when
+delivery, model ticket, model worker, model reviewer, profiles, flow,
+remote board. Use the session's question tool when
 it has one; otherwise ask in chat. Wait for each answer before the next
 question. When the user asked to change one slot ("change the reviewer"),
 ask about that slot alone. When the config exists and `steps.missing` names
@@ -114,14 +115,17 @@ as `--asked review,passes,credentials,delivery,models,flow,remote` after a full
 interview, and write `{}` when every slot was kept. The write records those
 slots as done setup steps, so a later release names only the slots it adds.
 
-It merges into the user config at `config.path` (`models` by role), checks
-the result, and prints the new `t3cm slots` lines. `--unset <slot>` (or
-`--unset models.worker`) returns a slot to its default. `--replace` starts
-from an empty file.
+It merges into the user config at `config.path` (`models` by role,
+`profiles` by name, where `null` deletes a profile), checks the result, and
+prints the new `t3cm slots` lines. `--unset <slot>` (or
+`--unset models.worker`) returns a slot to its default; `--unset` also
+takes `models.reviewer`, `profiles.<name>`, `profiles` and `routes`.
+`--replace` starts from an empty file. The model reviewer and profile
+answers go under `--asked models`.
 
 To write repository-level settings (such as a multi-step `delivery.steps`
-pipeline) to the repository's `.inspan.json` instead of the user
-config, pass `--repo-config` (with the same `--repo <dir>` when targeting
+pipeline, or a profile's portable `review.args`, `passes` and `routes`) to
+the repository's `.inspan.json` instead of the user config, pass `--repo-config` (with the same `--repo <dir>` when targeting
 another repository, and without `--asked`, which applies only to the user
 config):
 
@@ -133,8 +137,8 @@ JSON
 
 `--repo-config` validates the file, merges into `config.repoPath`, omits
 per-machine `steps` and `writtenBy`, and prints the new `t3cm slots` lines.
-When the user sets a repo-level delivery pipeline in `.inspan.json`
-during a full interview, still write the user config (passing `--asked` for
+When the user sets a repo-level delivery pipeline or profile intent in
+`.inspan.json` during a full interview, still write the user config (passing `--asked` for
 the interviewed slots) and run the `--repo-config` write as a second
 command.
 

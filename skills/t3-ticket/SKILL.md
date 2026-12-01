@@ -297,6 +297,28 @@ the repo's rules call for that is not installed as skipped. These are this
 PR's own passes; the `passes` slot, which every worker runs on what it
 publishes, stays out of the line.
 
+Each PR also gets a **work profile**: a named overlay from the workflow
+config that moves the worker model, the reviewer model, the review
+arguments and the passes together. Take the first that applies:
+
+1. A profile the user's request or this thread's brief names.
+2. With tracker `github-issues`, the issue's first `profile:<name>` label
+   (prefix in any case, name trimmed).
+3. The profile on this thread's own link, set by a board or flow launch:
+   `wf.slot("models")` with no `profile` returns it as
+   `profile: { name, source: "link" }`.
+4. Per PR, a route the PR's expected paths match:
+   `await wf.slot("models", { files: [<expected paths>] })` returns it as
+   `profile: { name, source: "route", matchedPaths }`.
+5. None: the base slots.
+
+A split that spans kinds of work, such as code and its docs, may give a PR
+its own profile in place of the ticket's; the PR's entry then carries
+`Profile: <name>`. Check each name with
+`await wf.slot("models", { profile: "<name>" })`. An unknown name throws
+and lists the configured profiles: say under the split that the label or
+request names no configured profile, and go on without it.
+
 Each branch name must be unused. T3 creates the worker's branch and fails
 the launch with `branch_already_exists` when the name is taken, and work
 that runs more than once reuses slugs easily. A name is taken when any of
@@ -318,7 +340,11 @@ each stage's `scope`, `gate`, `paths` filter and `watch`, plus `closeAfter`,
 and for a deploy skill with tag families, the family its rules pick for the
 expected paths), each `Passes:` line (approval runs the passes,
 but anything they lead to that the repo's rules reserve for a person, and
-any GPU use, still comes back as a gate), and, with tracker `github-issues`,
+any GPU use, still comes back as a gate), each work profile the PRs use
+with where it came from and what it resolves to (the `worker` and
+`reviewer` models from `wf.slot("models", { profile })`, a reviewer with
+`spec: null` shown as "the review skill's default", and the skills from
+`wf.slot("passes", { profile })`), and, with tracker `github-issues`,
 what approval also does to the issue: any new sub-issues the split proposes to
 create, the split posted as a comment, the
 issue assigned to the user when it has no assignee, the in-progress label
@@ -416,7 +442,9 @@ For PR n:
    other work can take the name between the split and the launch. When it
    is taken now, give it the next free suffix and tell the user. Then fill
    in the launch brief below with the final name.
-2. Look up the worker model with `await wf.slot("models")` as
+2. Look up the worker model with `await wf.slot("models", { profile })`,
+   passing PR n's work profile from the split (leave `profile` out when it
+   has none), as
    [Looking up slots in a role](../t3-workflow/slots.md#looking-up-slots-in-a-role)
    says. Its `worker` entry carries `modelSelection` (or `null` for
    provider default, or `{ pool: "<name>" }` for a pool). A `problem` on it
@@ -424,9 +452,11 @@ For PR n:
    the instance now with `await wf.pick({ pool: "<name>" })`, as
    [A pool on a model slot](../t3-workflow/slots.md#a-pool-on-a-model-slot)
    says.
-3. `const { brief } = await wf.openChild({ role: "worker", label, issue, parentIssue, part, pr })`,
-   with the worker's **label**, identity and **PR format** (`pr`, below the
-   table):
+3. `const { brief } = await wf.openChild({ role: "worker", label, issue, parentIssue, part, profile, pr })`,
+   with the worker's **label**, identity, **profile** (PR n's work profile,
+   left out when it has none) and **PR format** (`pr`, below the table).
+   The `profile` goes onto the worker's link, so its review, passes and
+   `wf.pr` checks resolve through it:
 
    | Field | GitHub sub-issue `#<s>` | GitHub issue, or no issue | Non-GitHub ticket (Jira, GitLab) |
    |---|---|---|---|
@@ -498,6 +528,7 @@ stage; you never merge, tag, or deploy. You hand off once your PR's
 `pr`-scoped stages finish.
 Later PRs (out of scope): <titles of PRs n+1..N, or "none">
 Passes: <the PR's `Passes:` line from the split, in order, or "none">
+Profile: <the PR's work profile, or "none"; its link carries it>
 
 ## Previous handoff
 <the previous worker's handoff block, verbatim, or "none">

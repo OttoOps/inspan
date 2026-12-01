@@ -74,7 +74,7 @@ async () => {
 `wf` is the thread-workflow layer. Threads form a tree of links, each between a
 parent and a child, and the service keeps every link and message in its store.
 
-- `wf.init({role, label?, root?, issue?, parentIssue?, part?})` starts a thread with no parent link. A role
+- `wf.init({role, label?, root?, issue?, parentIssue?, part?, profile?})` starts a thread with no parent link. A role
   that `roles.overseer.children` lists, which is only `ticket` by default, joins
   the board the way `wf.join({ parent: "board", label, role: "ticket" })` does,
   under the board launch's label, `label`, or its T3 title, in that order. The
@@ -103,6 +103,29 @@ parent and a child, and the service keeps every link and message in its store.
   when unset. A worker link with no `issue` takes one from its pull request's
   closing references (`Closes #N`) at the next
   [GitHub reconcile](board.md#github-reconcile).
+- `wf.launchTicket`, `wf.dispatch`, `wf.init`, `wf.join` and `wf.openChild`
+  take an optional `profile`, the name of a
+  [work profile](config.md#work-profiles). The link stores it, and
+  `wf.slot` resolves `review`, `passes` and `models` through the caller's
+  link profile, else its parent link's, so a ticket's profile reaches its
+  workers unless `wf.openChild` names another for one of them.
+  `wf.launchTicket` and `wf.dispatch` check the name against the project's
+  resolved slots: an unknown or blank name throws, listing the profiles, and
+  leaves an error card. They resolve `models.ticket` through the profile.
+  A profile's `models.ticket` merges over the base ticket model, so the
+  result's `modelSource` is `profile <name>` whenever the profile sets it,
+  even to an effort alone, and `argument` when `wf.launchTicket`'s `model`
+  or `effort` overrides it. A profile that sets `models.ticket` to `null`
+  falls back as an unset slot does.
+  `wf.openChild`, `wf.join` and `wf.init` check only the name's form
+  (letters, digits, `-`, `_`, `.`, starting with a letter or digit); a name the config lacks warns at the
+  child's next `wf.slot` and resolves the base slots. `wf.openChild` writes
+  `profile` into the `wf.join` call in its brief, and a rejoin without it
+  keeps the link's. `wf.init` with `profile` sets it on the link the thread
+  joins or already holds, and throws for a thread with no link. `wf.board()`
+  returns `profile` on its `parent` and on each child, `null` when unset, and
+  the board's `/api/state` returns it on each ticket, worker and pending
+  launch that has one.
 - `wf.openChild` also takes `pr: { format?, sections?, passes?, mergeOnly?, method? }`,
   the PR description format a worker's [`wf.pr`](#wfpr) `opened` event is
   checked against. It is stored on the child's link when the child joins.
@@ -173,7 +196,7 @@ parent and a child, and the service keeps every link and message in its store.
 - `wf.fileIssues({ repo?, parent?, track?, priority?, labels?, queue?, report?, sync?, issues })`
   creates a batch of GitHub issues forming a dependency DAG in one call. See
   [wf.fileIssues](#wffileissues).
-- `wf.pick({ pool })` picks a member of a configured [pool](config.md#pools)
+- `wf.pick({ pool, avoidDriver? })` picks a member of a configured [pool](config.md#pools)
   for one launch and returns `{ pool, pick, instanceId, driver, model, effort,
   options, reason, skipped, modelSelection }`. Pass `modelSelection` to
   `t3_thread_launch`. `reason` names the driver, model and effort chosen and
@@ -182,7 +205,10 @@ parent and a child, and the service keeps every link and message in its store.
   strategy, `reason` names the cost, as in
   `claudeAgent claude-opus-5-5, effort high; cheapest: cost 0, weighted: weight 1 of 2`.
   The service records each pick, and `pick` is its id. When no member can
-  run, it throws and names the pool.
+  run, it throws and names the pool. `avoidDriver` skips every member of
+  that driver, such as `codex` or `claudeAgent`, each listed in `skipped`
+  with the reason `same driver as caller`, so a reviewer picked from a
+  mixed pool runs on another provider than the worker.
 - `wf.picked({ pick, thread })` records the thread a pick launched. The board
   offers to move a thread to another member when it stops on a usage limit,
   as [Moving a limited thread](config.md#moving-a-limited-thread) describes,
@@ -253,7 +279,7 @@ parent and a child, and the service keeps every link and message in its store.
   `skills`, the check of the installed T3 workflow skills and setup steps
   described in [Install the skills with t3cm](getting-started.md#install-the-skills-with-t3cm).
   It needs no caller and reads the skills fresh.
-- `wf.slot(name, { repo?, instance?, skills?, files? })` returns one
+- `wf.slot(name, { repo?, instance?, skills?, files?, profile? })` returns one
   [slot](getting-started.md#slots), `review`, `passes`, `delivery`, `models` or
   `credentials`, resolved for the caller's T3 instance and project: its
   `source` layer, each skill with `how` to run it (`Skill tool`, or
@@ -261,14 +287,36 @@ parent and a child, and the service keeps every link and message in its store.
   and `warnings`. For `delivery`, `files` filters steps with `paths` globs
   against changed repo-relative paths and returns unmatched steps in `skipped`.
   For an Antigravity thread, which has no Skill tool, every
-  skill found on disk is `inline`. For `models`, each role carries a
-  `modelSelection` for `t3_thread_launch`, or the pool to pass to `wf.pick`. `repo` overrides the
+  skill found on disk is `inline`. For `models`, each role, `ticket`,
+  `worker` and `reviewer`, carries a `modelSelection` for
+  `t3_thread_launch`, or the pool to pass to `wf.pick`. `repo` overrides the
   project's workspace root, for example with a worktree.
+- `review`, `passes` and `models` resolve through a
+  [work profile](config.md#work-profiles): the `profile` argument (an
+  unknown name throws, listing the profiles), else the profile on the
+  caller's link, else on its parent's link, else the first route whose
+  `paths` globs match one of `files`, else none. The result's `profile` is
+  `{ name, source }`, with `source` one of `argument`, `link`, `parent` or
+  `route` (adding `matchedPaths`), or `null`. `files` works on `delivery`,
+  `review`, `passes` and `models`, and `profile` on `review`, `passes` and
+  `models`; elsewhere either throws.
+- `wf.slot("review")` also returns `args`, the review skill's own
+  arguments (`null` when unset), and `model`, the `models.reviewer` slot
+  with its `modelSelection`, or `null` when unset so the review skill uses
+  its own default. When that is a mixed pool with members of another
+  driver than the caller's, and the call names no `instance`, its
+  `modelSelection` is `{ pool, avoidDriver, pick }`, with the caller's
+  driver to pass to `wf.pick`.
 - `wf.renewal({ output, repo? })` matches a failed command's output against
   the `credentials` patterns and returns `{ match, skill, how, skipped }`, or
   `null` when none matches.
-- `wf.slots({ repo?, instance? })` returns every slot at once, as
-  `t3cm slots --json` prints it, with the caller `context` and `warnings`.
+- `wf.slots({ repo?, instance?, skills?, files?, profile? })` returns every
+  slot at once, as `t3cm slots --json` prints it, with the caller `context`
+  and `warnings`. `profile`, or a route matching `files`, overlays a work
+  profile as `wf.slot` does, and `profile` names the one that applied.
+  `profiles` lists every configured profile with its `source`, the slots it
+  `sets`, a `summary`, and the `review`, `passes` and `models` it resolves
+  to; `routes` lists the routes in match order, `.inspan.json` first.
 - `wf.waiting.add`, `wf.waiting.resolve` and `wf.waiting.list` keep an overseer
   thread's waiting list.
 - `wf.flow()` returns the [flow](config.md#flow)'s ready queue, the flow

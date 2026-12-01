@@ -46,8 +46,9 @@ and it has to repeat the two default entries to keep them.
 
 ## The workflow config
 
-The workflow slots (review, passes, credentials, delivery and models) live in
-two other files, checked by the same rules:
+The workflow slots (review, passes, credentials, delivery and models), and
+the [work profiles](#work-profiles) that overlay them, live in two other
+files, checked by the same rules:
 
 - `workflow.json` in the same config directory, for the user. `$T3WF_CONFIG`
   points at a different file. `t3cm setup write` and the board's
@@ -105,6 +106,74 @@ On macOS and Windows, where config and state share one directory, `migrate`
 moves only the config. Once `inspan` holds the copied config files, `serve`
 no longer moves the `t3-codemode` state directory, so the service keeps its
 store there.
+
+### Work profiles
+
+A work profile is a named overlay on the `review`, `passes` and `models`
+slots for one kind of work, so one name moves the worker model, the
+reviewer model, the review skill's arguments and the passes together. Three
+keys carry it, beside the base slots:
+
+- `review` takes `null` (off), a skill name, or `{ "skill", "args"? }`,
+  where `args` is a non-empty string the worker passes to the review skill.
+  t3cm never parses it.
+- `models.reviewer` is the model the review skill runs its reviewer on,
+  with the same shape as `ticket` and `worker`: `model` with optional
+  `effort` and `provider`, or `pool` alone. Unset, it resolves to `null`,
+  and the review skill picks its own reviewer.
+- `profiles` maps a name to an overlay that sets one or more of `models`,
+  `review` and `passes`. Names use letters, digits, `-`, `_` and `.`,
+  start with a letter or digit, and are unique ignoring case. In an overlay, a `null` model role clears the
+  inherited one; `review: null` turns review off; a skill name switches
+  skill and drops inherited `args`; `{ "skill"?, "args"? }` sets either,
+  and `"args": null` drops inherited `args`. `passes` replaces the list.
+- `routes` is an ordered list of `{ "paths": [<globs>], "profile": <name> }`,
+  with globs as in delivery steps (`*`, `**`, `?`, `[...]`, `{a,b}`).
+
+```json
+{
+  "version": 1,
+  "review": { "skill": "review-loop", "args": "rounds=3" },
+  "models": { "worker": { "pool": "opus" }, "reviewer": { "pool": "codex-high" } },
+  "profiles": {
+    "security": {
+      "models": { "reviewer": { "pool": "codex-xhigh" } },
+      "review": { "args": "rounds=5 focus=auth" }
+    },
+    "docs": {
+      "models": { "worker": { "model": "claude-sonnet-5-5", "effort": "medium" } },
+      "passes": ["pr"]
+    }
+  },
+  "routes": [{ "paths": ["**/auth/**"], "profile": "security" }]
+}
+```
+
+These keys live only in `workflow.json` and `.inspan.json` (or its legacy
+`.t3-workflow.json`); the `AGENTS.md` block has no bullets for them.
+Profiles merge across the two files by name, ignoring case, and slot by
+slot within a profile: `models` per role, `review` per field, `passes`
+whole. Routes from `.inspan.json` come before the user's, and the first
+match wins. A route may name a profile only the other file defines; one
+that names no profile is reported as a problem and ignored on its own. Keep
+the portable intent, `review.args`, `passes` and `routes`, in the
+repository's `.inspan.json`, and the machine-specific models and pools in
+your `workflow.json`.
+
+`wf.slot` and `wf.slots` pick the profile per call: the `profile`
+argument, else the profile on the caller's link or its parent's, else the
+first route matching the call's `files`, else the base slots
+([wf](globals.md#wf)). `wf.launchTicket`, `wf.dispatch` and the flow store
+a profile on a ticket's link, and a GitHub issue's `profile:<name>` label
+gives a flow launch its profile. `t3cm slots --profile <name>` or
+`--files <path,...>` prints the overlay. `t3cm doctor` checks each
+profile's schema, skills, models, efforts and pools, each route's globs and
+target, and warns when a worker and its reviewer resolve to the same
+driver, in the base slots or in a profile that sets either. `t3cm setup
+write` merges `profiles` by name, where `null` deletes one, and `--unset`
+takes `models.reviewer`, `profiles.<name>`, `profiles` and `routes`.
+[ADR 0027](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0027-first-class-workflow-profiles.md)
+records the design.
 
 ## Change the config
 
@@ -589,7 +658,9 @@ board's Settings does the same for `review`, `passes`, `credentials` and
 `delivery`. Skills pick from a pool with
 [`wf.pick`](globals.md#wf).
 The workflow skills do that for each launch when their `model worker` or
-`model ticket` slot names a pool, as `"worker": {"pool": "opus"}`; see
+`model ticket` slot names a pool, as `"worker": {"pool": "opus"}`, and the
+worker does it for its reviewer when `model reviewer` names one, passing
+`avoidDriver` so a mixed pool gives it another provider; see
 [A pool on a model slot](https://github.com/OttoOps/t3-codemode/blob/main/skills/t3-workflow/slots.md#a-pool-on-a-model-slot).
 Pools are per T3 environment, since instance ids belong to one T3 server.
 
@@ -742,6 +813,11 @@ The queue runs by `priority:` label first, from `priority: high` through
 `medium` and `low` to issues with no priority label. Ties go to the earlier
 milestone due date, with issues that have no due date last, and then to the
 oldest issue.
+
+An issue with a `profile:<name>` label launches with that
+[work profile](#work-profiles). When the repository's slots have no profile
+of that name, or t3cm cannot read them, the flow launches it without one
+and says so in the activity feed.
 
 A flow ticket is an open board ticket, or a launch still waiting to join, for
 an open issue in a covered repo. A ticket whose issue has closed no longer takes
