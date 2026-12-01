@@ -80,6 +80,13 @@
   --s2: #f0a46a;
   --s3: #5fd0c4;
   --s4: #c99bf0;
+  --slot-0: #62748d;
+  --slot-1: #5299e0;
+  --slot-2: #e26aa6;
+  --slot-3: #4fb3c9;
+  --slot-4: #8b98aa;
+  --slot-5: #a8b54a;
+  --slot-free: #233044;
 }
 :root[data-theme="light"] {
   color-scheme: light;
@@ -129,6 +136,13 @@
   --s2: #b4560f;
   --s3: #0f7c74;
   --s4: #8e3fb0;
+  --slot-0: #8c959f;
+  --slot-1: #1f6feb;
+  --slot-2: #bf3989;
+  --slot-3: #0e7490;
+  --slot-4: #57606a;
+  --slot-5: #6f7d1c;
+  --slot-free: #dfe5ec;
 }
 :root {
   --accent: var(--blue-text);
@@ -702,6 +716,49 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .empty { padding: 16px; color: var(--fg-2); font-size: 13px; line-height: 18px; }
 .empty[hidden] { display: none; }
 .stale .list, .stale .rows, .stale #feed { opacity: 0.8; }
+#p-init { flex: none; }
+#p-init > .ph { min-height: 0; padding: 6px 16px; }
+#p-init .ilead { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+#p-init[data-empty] .sbar, #p-init[data-empty] #init-fold { display: none; }
+.isum { color: var(--fg-2); font-size: 12px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ifresh { color: var(--fg-2); font-size: 12px; line-height: 16px; white-space: nowrap; }
+.ifresh[hidden] { display: none; }
+.sbar { display: flex; flex: none; width: 160px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--slot-free); border: 1px solid var(--border); }
+.sbar > span { display: block; height: 100%; flex: none; }
+.sbar > span + span { border-left: 1px solid var(--surface); }
+#init-fold { height: 24px; font-size: 12px; }
+#init-body[hidden] { display: none; }
+.itab { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; line-height: 16px; }
+.itab th { padding: 3px 10px; text-align: left; font-size: 11px; line-height: 15px; font-weight: 600; color: var(--fg-2); border-bottom: 1px solid var(--border); }
+.itab td { padding: 3px 10px; vertical-align: middle; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.itab tbody tr:last-child td { border-bottom: 0; }
+.itab tfoot td { background: var(--surface-receded); border-top: 1px solid var(--border); border-bottom: 0; }
+.itab tfoot .iname { font-weight: 600; }
+.itab .c-health { width: 148px; }
+.itab .c-prog { width: 36%; }
+.itab .c-slots { width: 76px; }
+.itab .c-att { width: 26%; }
+.idot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: 0; }
+.iname { font-weight: 700; color: var(--fg); }
+.imeta { margin-left: 6px; color: var(--fg-2); font-size: 11px; }
+.itag { margin-left: 6px; padding: 0 5px; border: 1px solid var(--border-strong); border-radius: 3px; color: var(--fg-2); font-size: 10.5px; line-height: 14px; }
+.iprog { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ibar { display: flex; flex: none; width: 64px; height: 7px; border-radius: 3px; overflow: hidden; background: var(--code-bg); }
+.ibar > span { display: block; height: 100%; flex: none; }
+.ibar .g-done { background: var(--emerald); }
+.ibar .g-run { background: var(--blue); }
+.ibar .g-blk { background: var(--red); }
+.ibar .g-need { background: var(--ochre); }
+.ibar .g-stall { background: var(--violet); }
+.ibar .g-wait { background: var(--border-strong); }
+.itxt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); }
+.itxt b { color: var(--fg); font-weight: 600; }
+.islots b { font-weight: 600; }
+.islots .w { color: var(--fg-2); font-size: 11px; }
+.iatt { color: var(--fg-2); }
+.iatt.a-blk { color: var(--fail); font-weight: 600; }
+.iatt.a-stall { color: var(--pause); font-weight: 600; }
+.s-adv { color: var(--done); --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='4.2'/%3E%3C/svg%3E"); }
 
 #cards { display: flex; flex-direction: column; gap: 10px; }
 #cards-empty { padding: 0; }
@@ -1621,6 +1678,8 @@ kbd { font-family: var(--mono); font-size: 12px; }
 :root[data-layout="workspace"] .ph { min-height: 0; padding: 12px 18px; border-bottom: 1px solid var(--border); }
 :root[data-layout="workspace"] .ph h2 { font-size: 18px; line-height: 26px; font-weight: 700; }
 :root[data-layout="workspace"] .ph h2 .n { font: 400 13px/18px var(--sans); }
+:root[data-layout="workspace"] #p-init > .ph { padding: 8px 18px; }
+:root[data-layout="workspace"] .itab :is(th, td):first-child { padding-left: 18px; }
 :root[data-layout="workspace"] .tgroup { background: var(--surface); }
 :root[data-layout="workspace"] .tgroup[data-kind="ad_hoc"] { background: var(--surface-receded); }
 :root[data-layout="workspace"] .grp-hd, :root[data-layout="workspace"] .tquiet button { padding: 6px 18px; font-size: 13px; line-height: 18px; }
@@ -1684,7 +1743,8 @@ kbd { font-family: var(--mono); font-size: 12px; }
 @media (min-width: 721px) {
   :root[data-layout="workspace"] .app[data-wsnav="needs"] .dgrid,
   :root[data-layout="workspace"] .app[data-wsnav="prs"] #p-dec,
-  :root[data-layout="workspace"] .app[data-wsnav="prs"] #p-tix { display: none; }
+  :root[data-layout="workspace"] .app[data-wsnav="prs"] #p-tix,
+  :root[data-layout="workspace"] .app:is([data-wsnav="needs"], [data-wsnav="prs"]) #p-init { display: none; }
 }
 :root[data-layout="workspace"] .app[data-wsnav="needs"] #p-dec { flex: 1 1 auto; max-height: none; }
 :root[data-layout="workspace"] .app[data-wsnav="needs"] #p-dec > .ph { min-height: 0; padding: 0 0 4px; }
@@ -1798,8 +1858,8 @@ kbd { font-family: var(--mono); font-size: 12px; }
   :root[data-layout="workspace"] .pbn.on { background: var(--ochre-bg); color: var(--ochre-text); font-weight: 600; }
   .tele, :root[data-layout="workspace"] .tele { grid-column: 1; grid-row: 3; }
   .views-main, :root[data-layout="workspace"] .views-main { grid-column: 1; grid-row: 4; }
-  .app[data-ptab="issues"] #p-dec, .app[data-ptab="issues"] .rstack,
-  .app[data-ptab="prs"] #p-dec, .app[data-ptab="prs"] #p-tix,
+  .app[data-ptab="issues"] #p-dec, .app[data-ptab="issues"] .rstack, .app[data-ptab="issues"] #p-init,
+  .app[data-ptab="prs"] #p-dec, .app[data-ptab="prs"] #p-tix, .app[data-ptab="prs"] #p-init,
   .app[data-ptab="initiatives"] #p-dec, .app[data-ptab="initiatives"] .dgrid { display: none !important; }
   .card, :root[data-layout="workspace"] .card { padding: 8px 10px; gap: 4px; }
   .q, :root[data-layout="workspace"] .q, :root[data-layout="workspace"] .app[data-wsnav="needs"] .q { font-size: 14px; line-height: 19px; -webkit-line-clamp: 2; }
@@ -1864,13 +1924,23 @@ kbd { font-family: var(--mono); font-size: 12px; }
   .prow .pv, :root[data-layout="workspace"] .prow .pv { grid-area: pv; justify-self: start; margin-left: 0; }
   .prow .p2 .pp, .mrow .p2 .pp { grid-area: pp; max-width: 100%; }
   .prow .p2 .age, .mrow .p2 .age { grid-area: age; margin-left: 0; }
+  #p-init > .ph { padding: 6px 12px; }
+  #p-init .sbar, #p-init .imeta, #p-init .ibar { display: none; }
+  .itab th, .itab td { padding: 4px 6px; font-size: 12px; }
+  .itab th:nth-child(n+4), .itab td:nth-child(n+4) { display: none; }
+  .itab .c-health { width: 30%; }
+  .itab .c-prog { width: 38%; }
+  .itab td { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+  .itab .itxt { white-space: normal; }
+  .itab .mark { white-space: normal; align-items: flex-start; }
+  .itab .mark::before { margin-top: 2px; }
 }
 </style>
 </head>
 <body>
 <nav class="skip" aria-label="Skip links">
   <a href="#cards" data-jump="decisions">Skip to Needs you</a>
-  <a href="#p-init" data-jump="initiatives" id="skip-init" hidden>Skip to Initiatives</a>
+  <a href="#p-init" data-jump="initiatives">Skip to Initiatives</a>
   <a href="#open" data-jump="tickets">Skip to Issues in progress</a>
   <a href="#prs" data-jump="prs">Skip to PRs in progress</a>
 </nav>
@@ -1927,7 +1997,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
 </header>
 <nav class="pbar" id="phone-bar" role="tablist" aria-label="Sections">
   <button class="pbtab" role="tab" type="button" data-ptab="all" aria-controls="view-dispatch" aria-selected="true" tabindex="0"><span>All</span><span class="pbn num" id="pn-all"></span></button>
-  <button class="pbtab" role="tab" type="button" data-ptab="initiatives" aria-controls="view-dispatch" aria-selected="false" tabindex="-1" hidden><span>Initiatives</span><span class="pbn num" id="pn-initiatives"></span></button>
+  <button class="pbtab" role="tab" type="button" data-ptab="initiatives" aria-controls="view-dispatch" aria-selected="false" tabindex="-1"><span>Initiatives</span><span class="pbn num" id="pn-initiatives"></span></button>
   <button class="pbtab" role="tab" type="button" data-ptab="issues" aria-controls="view-dispatch" aria-selected="false" tabindex="-1"><span>Issues</span><span class="pbn num" id="pn-issues"></span></button>
   <button class="pbtab" role="tab" type="button" data-ptab="prs" aria-controls="view-dispatch" aria-selected="false" tabindex="-1"><span>PRs</span><span class="pbn num" id="pn-prs"></span></button>
   <button class="pbtab" role="tab" type="button" data-ptab="graph" aria-controls="view-queue" aria-selected="false" tabindex="-1"><span>Graph</span></button>
@@ -2020,6 +2090,24 @@ kbd { font-family: var(--mono); font-size: 12px; }
       <div class="body">
         <div class="scroll list" id="cards" aria-label="Needs you" aria-busy="true"></div>
         <p class="empty" id="cards-empty" data-empty="All clear - nothing waiting on your approval">Loading decisions...</p>
+      </div>
+    </section>
+    <section class="pane" id="p-init" aria-labelledby="h-init">
+      <div class="ph">
+        <h2 id="h-init">Initiatives<span class="n num" id="n-init"></span></h2>
+        <div class="ilead">
+          <span class="isum" id="init-sum"></span>
+          <span class="ifresh" id="init-fresh" hidden></span>
+          <div class="sbar" id="init-bar" role="img"></div>
+        </div>
+        <button class="btn quiet" type="button" id="init-fold" aria-expanded="true" aria-controls="init-body">Collapse</button>
+      </div>
+      <div class="body" id="init-body">
+        <table class="itab" aria-labelledby="h-init">
+          <thead><tr><th class="c-name" scope="col">Initiative</th><th class="c-health" scope="col">Health</th><th class="c-prog" scope="col">Progress &amp; live state</th><th class="c-slots" scope="col">Slots</th><th class="c-att" scope="col">Attention</th></tr></thead>
+          <tbody id="init-rows"></tbody>
+          <tfoot id="init-foot"></tfoot>
+        </table>
       </div>
     </section>
     <div class="dgrid">
@@ -2886,8 +2974,6 @@ const PT_VIEW = { graph: "queue", new: "issues", activity: "activity" };
 const PT_SHOWS = { all: null, initiatives: ["p-init"], issues: ["open", "p-tix"], prs: ["prs", "merged", "p-prs"] };
 const PT_LISTS = ["cards", "open", "prs", "merged", "p-init", "p-tix", "p-prs", "p-dec"];
 
-function initPane() { return document.querySelector("#p-init"); }
-
 function ptTab(key) { return $("phone-bar").querySelector('[data-ptab="' + key + '"]'); }
 
 function ptReveal(el) {
@@ -2917,17 +3003,13 @@ function setPhoneTab(key, focus) {
 
 function paintPhoneBar() {
   const view = $("app").dataset.view;
-  const init = !!initPane();
-  if (ptab.on === "initiatives" && !init) ptab.on = "all";
   const sel = view === "dispatch" ? ptab.on : Object.keys(PT_VIEW).find((k) => PT_VIEW[k] === view) || "";
   setAttr($("app"), "data-ptab", view === "dispatch" ? ptab.on : null);
   for (const b of $("phone-bar").querySelectorAll("[data-ptab]")) {
     const on = b.dataset.ptab === sel;
-    if (b.dataset.ptab === "initiatives") setAttr(b, "hidden", !init);
     setAttr(b, "aria-selected", on ? "true" : "false");
     setAttr(b, "tabindex", on ? "0" : "-1");
   }
-  setAttr($("skip-init"), "hidden", !init);
 }
 
 function phoneCount(key, n, label) {
@@ -5716,6 +5798,7 @@ function paintViews(s, v) {
   wsCount("graph", flow.view && flow.view.enabled ? flow.ready : 0, "ready to launch");
   wsCount("activity", s.tree.filter((t) => t.done).length, "to settle");
   phoneCount("all", s.cards.length, "waiting on you");
+  phoneCount("initiatives", inits.active, "active");
   phoneCount("issues", s.tree.filter((t) => !t.done).length, "in progress");
   phoneCount("prs", prs.active, "in progress");
   phoneCount("new", (s.newIssues || []).length, "new");
@@ -5773,6 +5856,201 @@ function paintTele(s) {
   }
   $("t-merged").hidden = !prs.merged;
   setText($("t-merged-n"), String(prs.merged));
+}
+
+const INIT_FOLD_KEY = "t3board.initFold";
+const INIT_HEALTH = {
+  blocked_on_operator: ["fail", "Blocked on you"],
+  needs_you: ["need", "Needs you"],
+  stalled: ["pause", "Stalled"],
+  advancing: ["adv", "Advancing"],
+  idle: ["idle", "Idle"],
+};
+const inits = { active: 0, fold: false, sig: "" };
+try { inits.fold = localStorage.getItem(INIT_FOLD_KEY) === "1"; } catch (_) {}
+
+function initGroups(s) {
+  const all = s.tree.filter((t) => !t.done);
+  const needs = needsOf(s.cards);
+  const cardRank = new Map(sortCards(s.cards).map((c, i) => [c.id, i]));
+  return tixLayout(openByRank(s.tree, needs, cardRank), needs, cardRank, all, "initiative").groups;
+}
+
+function initHealth(g) {
+  const has = (k) => g.rows.some((r) => r.st === k);
+  if (has("blocked")) return { state: "blocked_on_operator" };
+  if (has("need")) return { state: "needs_you" };
+  const h0 = g.init && g.init.health;
+  if (h0 && INIT_HEALTH[h0.state] && h0.state !== "blocked_on_operator") return { state: h0.state, mins: numOf(h0.stalledMins) };
+  if (initOffer(g)) return { state: "needs_you" };
+  if (g.rows.some((r) => (r.t.workers || []).some((w) => !w.done && w.status === "running"))) return { state: "advancing" };
+  const lim = (state && state.stallThresholdMins) || 120;
+  const ms = g.rows.map((r) => sinceMins(r.t)).filter((m) => m !== null);
+  const m = ms.length ? Math.min(...ms) : null;
+  return m !== null && m >= lim ? { state: "stalled", mins: m } : { state: "idle" };
+}
+
+function initOffer(g) {
+  if (!flow.view || !flow.view.enabled || !state) return null;
+  return state.cards.find((c) => {
+    if (!c.flow || !c.flow.repo) return false;
+    const n = flow.nodes.get(refKey(c.flow.repo + "#" + c.flow.number));
+    return n && n.initiativeId === g.id;
+  }) || null;
+}
+
+function initTracker(g) {
+  if (g.init) return null;
+  const ts = new Set(g.rows.map((r) => r.t.tracker || "github"));
+  if (ts.size !== 1) return null;
+  const t = [...ts][0];
+  return t === "jira" ? "Jira" : t === "gitlab" ? "GitLab" : null;
+}
+
+function initCounts(g, tag) {
+  const p = g.init && g.init.progress;
+  if (p && !tag) {
+    return { done: p.done || 0, total: numOf(p.total), running: p.running || 0, blocked: p.blocked || 0, needs: p.needsYou || 0,
+      idle: p.idle || 0, paused: p.paused || 0, waiting: p.waiting || 0, ready: p.ready || 0 };
+  }
+  const c = { done: 0, total: null, running: 0, blocked: 0, needs: 0, idle: 0, paused: 0, waiting: 0, ready: 0 };
+  const key = { run: "running", blocked: "blocked", fail: "blocked", need: "needs", idle: "idle", pause: "paused", wait: "waiting" };
+  for (const r of g.rows) if (!r.watcher) c[key[r.st] || "idle"]++;
+  return c;
+}
+
+function initProgress(g, c) {
+  const open = g.rows.filter((r) => !r.watcher);
+  const route = open.length === 1 && !initTracker(g) ? routeOf(open[0].t) : null;
+  const lead = c.total !== null ? [c.done + "/" + c.total + " done"]
+    : route ? ["Step " + route.step + "/" + route.of]
+    : [open.length + " open"];
+  const parts = [[route && c.total === null ? route.merged : 0, "merged"], [c.running, "running"], [c.blocked, "blocked"], [c.needs, "needs you"], [c.idle, "idle"], [c.paused, "paused"], [c.waiting, "waiting"], [c.ready, "ready"]]
+    .filter(([n]) => n > 0).map(([n, w]) => n + " " + w);
+  const segs = [["g-done", c.done], ["g-run", c.running], ["g-blk", c.blocked], ["g-need", c.needs], ["g-stall", c.idle + c.paused], ["g-wait", c.waiting + c.ready]];
+  return { lead: lead.join(" · "), rest: parts.join(" · "), segs: segs.filter(([, n]) => n > 0), sum: segs.reduce((a, [, n]) => a + n, 0) };
+}
+
+function joinRefs(refs) {
+  return refs.map((x, i) => i ? rootTail(refs[i - 1], x) : shortRef(x)).join("/");
+}
+
+function initAttention(g, hl) {
+  const facts = [];
+  let tone = "";
+  const blocked = g.rows.filter((r) => r.st === "blocked" && r.n);
+  const top = blocked.map((r) => [r, reachOf(r.n.id)]).filter(([, x]) => x.trans.length)
+    .sort((a, b) => (b[1].trans.length - a[1].trans.length) || (b[1].direct.length - a[1].direct.length))[0];
+  if (top) {
+    const [r, x] = top;
+    const out = ((g.init && g.init.crossGroupEdgesOut) || []).filter((e) => refKey(e.fromIssue) === refKey(r.n.id)).map((e) => shortRef(e.toIssue));
+    facts.push(shortRef(r.n.id) + " holds " + x.direct.length + "/" + x.trans.length + (out.length ? " (incl. " + out.join(", ") + ")" : ""));
+    tone = "a-blk";
+  }
+  for (const r of g.rows) {
+    if (top && r === top[0]) continue;
+    const c = r.cards[0];
+    if (c) facts.push(r.t.label + " " + String(cardWord(c) || "card").toLowerCase());
+  }
+  const offer = initOffer(g);
+  if (offer && !g.rows.some((r) => r.cards.includes(offer))) facts.push((offer.label || "issue") + " launch offer");
+  if (hl.state === "stalled") {
+    const quiet = g.rows.filter((r) => r.st === "idle" || r.st === "pause").map((r) => r.t.issue || r.t.label);
+    facts.push("Silent " + minsText(hl.mins || 0) + (quiet.length ? " (" + joinRefs(quiet) + ")" : "") + " · no card");
+    tone = tone || "a-stall";
+  }
+  for (const i of flowIndex().inits.values()) {
+    if (i.id === g.id) continue;
+    for (const e of i.crossGroupEdgesOut || []) if (e.toInitiativeId === g.id) facts.push(shortRef(e.toIssue) + " held by " + shortRef(e.fromIssue));
+  }
+  if (hl.state !== "stalled") {
+    for (const r of g.rows) if (!r.watcher && (r.st === "idle" || r.st === "pause") && !r.cards.length) {
+      const m = sinceMins(r.t);
+      facts.push(r.t.label + " " + TIX_TALLY[r.st] + (m !== null ? " " + minsText(m) : ""));
+    }
+  }
+  if (!facts.length) for (const r of g.rows) if (!r.watcher && r.st === "run") facts.push(r.t.label + " running");
+  return { text: [...new Set(facts)].slice(0, 2).join(" · "), tone };
+}
+
+function initRow(g, color) {
+  const tag = initTracker(g);
+  const hl = initHealth(g);
+  const c = initCounts(g, tag);
+  const pr = initProgress(g, c);
+  const att = initAttention(g, hl);
+  const w = g.rows.filter((r) => r.watcher).length;
+  const [mk, word] = INIT_HEALTH[hl.state];
+  const name = g.kind === AD_HOC ? "Standalone" : g.name;
+  const meta = g.kind === AD_HOC ? "non-initiative · " + g.rows.length + (g.rows.length === 1 ? " ticket" : " tickets") : g.sub;
+  return { id: g.id, name, meta, tag, color, mk, word: word + (hl.state === "stalled" ? " " + minsText(hl.mins || 0) : ""),
+    pr, slots: g.rows.length, w, att, foot: g.kind === AD_HOC };
+}
+
+function makeInitRow(x) {
+  const bar = x.pr.sum && x.pr.segs.length ? h("span", { class: "ibar", "aria-hidden": "true" },
+    x.pr.segs.map(([cls, n]) => { const e = h("span", { class: cls }); e.style.width = (n / x.pr.sum * 100).toFixed(2) + "%"; return e; })) : null;
+  const dot = h("span", { class: "idot", "aria-hidden": "true" });
+  dot.style.background = "var(" + x.color + ")";
+  const prog = x.pr.lead + (x.pr.rest ? " · " + x.pr.rest : "");
+  return h("tr", { "data-init": x.id },
+    h("td", { title: x.name + (x.meta ? " · " + x.meta : "") }, dot, h("span", { class: "iname" }, x.name),
+      x.meta ? h("span", { class: "imeta" }, x.meta) : null, x.tag ? h("span", { class: "itag" }, x.tag) : null),
+    h("td", {}, mark(x.mk, x.word)),
+    h("td", { title: prog }, h("div", { class: "iprog" }, bar, h("span", { class: "itxt num" }, h("b", {}, x.pr.lead), x.pr.rest ? " · " + x.pr.rest : ""))),
+    h("td", { class: "islots num" }, h("b", {}, String(x.slots)), x.w ? [" ", h("span", { class: "w" }, "(" + (x.slots - x.w) + "+w)")] : null),
+    h("td", { class: "iatt" + (x.att.tone ? " " + x.att.tone : ""), title: x.att.text || null }, x.att.text));
+}
+
+function paintInit(s) {
+  const pane = $("p-init");
+  const groups = s.tree.some((t) => !t.done) ? initGroups(s) : [];
+  const body = groups.filter((g) => g.kind !== AD_HOC);
+  const foot = groups.filter((g) => g.kind === AD_HOC);
+  const rows = [...body.map((g, i) => initRow(g, "--slot-" + (i % 5 + 1))), ...foot.map((g) => initRow(g, "--slot-0"))];
+  inits.active = body.length;
+  const c = capacityOf(s);
+  const v = flow.view && flow.view.enabled ? flow.view : null;
+  const fresh = v && (v.stale || flow.failed) ? "GitHub sync " + (v.syncedAt ? age(v.syncedAt) + " ago" : "stale") : "";
+  const sig = JSON.stringify([rows, c.used, c.cap, fresh, inits.fold]);
+  if (sig === inits.sig) return;
+  inits.sig = sig;
+  setAttr(pane, "data-empty", rows.length ? null : "");
+  setText($("n-init"), body.length ? String(body.length) : "");
+  const fr = $("init-fresh");
+  fr.hidden = !fresh;
+  setText(fr, fresh);
+  setAttr(fr, "title", fresh && v.syncedAt ? "Last GitHub sync " + stamp(v.syncedAt) + ". Live ticket state is current." : null);
+  const bar = $("init-bar");
+  const total = c.cap !== null ? Math.max(c.cap, c.used) : c.used;
+  const segs = rows.filter((x) => x.slots).map((x) => {
+    const e = h("span", { title: x.name + ": " + x.slots + (x.slots === 1 ? " slot" : " slots") });
+    e.style.width = (x.slots / Math.max(1, total) * 100).toFixed(2) + "%";
+    e.style.background = "var(" + x.color + ")";
+    return e;
+  });
+  if (c.free) segs.push(h("span", { title: c.free + (c.free === 1 ? " free slot" : " free slots") }));
+  if (segs.length && c.free) segs[segs.length - 1].style.width = (c.free / Math.max(1, total) * 100).toFixed(2) + "%";
+  bar.replaceChildren(...segs);
+  setAttr(bar, "aria-label", "Slots " + c.used + (c.cap !== null ? "/" + c.cap + " (" + c.free + " free)" : "") + ": "
+    + rows.filter((x) => x.slots).map((x) => x.name + " " + x.slots).join(", "));
+  const sum = $("init-sum");
+  setText(sum, rows.length ? "" : "No active initiatives");
+  sum.hidden = !!rows.length;
+  $("init-rows").replaceChildren(...rows.filter((x) => !x.foot).map(makeInitRow));
+  $("init-foot").replaceChildren(...rows.filter((x) => x.foot).map(makeInitRow));
+  const fold = $("init-fold");
+  $("init-body").hidden = !rows.length || inits.fold;
+  setText(fold, inits.fold ? "Expand" : "Collapse");
+  setAttr(fold, "aria-expanded", inits.fold ? "false" : "true");
+  setAttr(fold, "aria-label", (inits.fold ? "Expand" : "Collapse") + " Initiatives");
+}
+
+function toggleInit() {
+  inits.fold = !inits.fold;
+  try { localStorage.setItem(INIT_FOLD_KEY, inits.fold ? "1" : "0"); } catch (_) {}
+  if (state) paintInit(state);
+  announce("Initiatives " + (inits.fold ? "collapsed." : "expanded."));
 }
 
 const isClosedAsk = (a) => a.status !== "running" && a.status !== "waiting";
@@ -6271,6 +6549,7 @@ async function loadFlow() {
     }
     paintFlow(data);
     paintGraph();
+    paintInit(state);
   } catch (e) {
     if (seq !== flow.seq || graph.syncing || graph.editing) return;
     if (!state || !flowNeeded(state)) return;
@@ -6281,7 +6560,7 @@ async function loadFlow() {
       flowShow(true);
     }
     flow.failed = true;
-    if (state) paintGraph();
+    if (state) { paintGraph(); paintInit(state); }
   } finally {
     flow.busy = false;
     setAttr(btn, "aria-disabled", null);
@@ -6792,6 +7071,7 @@ function paintFlow(v) {
   flowShow(!!v.enabled);
   paintRuns(v);
   if (moved && state) render(state);
+  else if (state) paintInit(state);
   if (!v.enabled) { if (state) { paintGraph(); if (dr.open) paintDrawer(); } return; }
   const queue = v.queue || [], blocked = v.blocked || [], skipped = v.skipped || [];
   const a = document.activeElement;
@@ -9142,6 +9422,7 @@ function render(s) {
   setText(nc, shown(v.cards.length, s.cards.length));
   nc.classList.toggle("on", v.cards.length > 0);
   syncPrs(s);
+  paintInit(s);
   paintViews(s, v);
   paintTele(s);
   paintService(s);
@@ -9619,8 +9900,8 @@ function jump(where) {
   if (["decisions", "initiatives", "tickets", "prs", "issues", "queue", "activity"].includes(where)) closeModals();
   if (where === "decisions") { layout.nav = "needs"; selectView("dispatch"); focusList($("cards")); }
   else if (where === "initiatives") {
-    const p = initPane();
-    if (!p) return;
+    const p = $("p-init");
+    layout.nav = "overview";
     selectView("dispatch");
     ptReveal(p);
     setAttr(p, "tabindex", "-1");
@@ -11412,6 +11693,7 @@ function wire() {
   track("open", $("open"), $("new-tix"));
   for (const b of $("tix-by").querySelectorAll("[data-by]")) b.addEventListener("click", () => setTixBy(b.dataset.by));
   $("tix-fold").addEventListener("click", tixFold);
+  $("init-fold").addEventListener("click", toggleInit);
   paintTixCtl(null);
   track("done", $("done"), $("new-done"));
   track("settled", $("settled"), null);

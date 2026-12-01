@@ -1759,7 +1759,7 @@ async fn the_page_is_a_fixed_shell_with_view_tabs_and_skip_links() {
         r#"aria-live="polite""#,
         r#"role="alert""#,
         r##"<a href="#cards" data-jump="decisions">Skip to Needs you</a>"##,
-        r##"<a href="#p-init" data-jump="initiatives" id="skip-init" hidden>Skip to Initiatives</a>"##,
+        r##"<a href="#p-init" data-jump="initiatives">Skip to Initiatives</a>"##,
         r##"<a href="#open" data-jump="tickets">Skip to Issues in progress</a>"##,
         r##"<a href="#prs" data-jump="prs">Skip to PRs in progress</a>"##,
         r#"<aside id="composer" class="drawer cdr" role="dialog" aria-modal="true" aria-labelledby="composer-h""#,
@@ -4249,7 +4249,8 @@ globalThis.__storage = {{ "t3board.layout": "workspace" }};"#,
     for rule in [
         r#":root[data-layout="workspace"] .app[data-wsnav="needs"] .dgrid,"#,
         r#":root[data-layout="workspace"] .app[data-wsnav="prs"] #p-dec,"#,
-        r#":root[data-layout="workspace"] .app[data-wsnav="prs"] #p-tix { display: none; }"#,
+        r#":root[data-layout="workspace"] .app[data-wsnav="prs"] #p-tix,"#,
+        r#":root[data-layout="workspace"] .app:is([data-wsnav="needs"], [data-wsnav="prs"]) #p-init { display: none; }"#,
         r#":root[data-layout="workspace"] .app:not([data-wsnav="needs"]) #p-dec > .ph h2 { position: absolute;"#,
         r#":root[data-layout="workspace"] .app[data-wsnav="needs"] .card > .detail { display: block;"#,
         r#":root[data-layout="workspace"] .tr { grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; row-gap: 2px; align-items: center; padding: var(--row-pad) 18px; }"#,
@@ -5911,7 +5912,7 @@ async fn the_phone_bar_reaches_each_section_in_one_tap() {
     for needle in [
         r#"<nav class="pbar" id="phone-bar" role="tablist" aria-label="Sections">"#,
         r#"data-ptab="issues" aria-controls="view-dispatch" aria-selected="false" tabindex="-1"><span>Issues</span><span class="pbn num" id="pn-issues"></span>"#,
-        r#"data-ptab="initiatives" aria-controls="view-dispatch" aria-selected="false" tabindex="-1" hidden>"#,
+        r#"data-ptab="initiatives" aria-controls="view-dispatch" aria-selected="false" tabindex="-1"><span>Initiatives</span>"#,
         "@media (max-width: 720px) {",
         r#".app[data-ptab="issues"] #p-dec, .app[data-ptab="issues"] .rstack,"#,
         "grid-template-areas: \"pb pt pt\" \"pp pv age\";",
@@ -5946,7 +5947,11 @@ setPhoneTab("new");
 const fresh = now();
 setPhoneTab("all");
 const all = now();
-return { landing, count, issues, back, prs, graph, fresh, all, skipInit: document.getElementById("skip-init").hasAttribute("hidden") };
+setPhoneTab("initiatives");
+const inits = [...now(), document.getElementById("pn-initiatives").textContent];
+jump("initiatives");
+const focus = document.activeElement.id;
+return { landing, count, issues, back, prs, graph, fresh, all, inits, focus };
 "##,
     );
     assert_eq!(r["landing"], json!(["dispatch", "all"]), "{r}");
@@ -5958,7 +5963,8 @@ return { landing, count, issues, back, prs, graph, fresh, all, skipInit: documen
     assert_eq!(r["graph"], json!(["queue", null]), "{r}");
     assert_eq!(r["fresh"], json!(["issues", null]), "{r}");
     assert_eq!(r["all"], json!(["dispatch", "all"]), "{r}");
-    assert_eq!(r["skipInit"], true, "Initiatives stays hidden until its pane exists: {r}");
+    assert_eq!(r["inits"], json!(["dispatch", "initiatives", ""]), "{r}");
+    assert_eq!(r["focus"], "p-init", "the Initiatives jump lands on its pane: {r}");
 }
 
 #[tokio::test]
@@ -13717,4 +13723,206 @@ return {{ off, on, derived, acts: {{ b1: acts("b1"), g1: acts("g1"), f1: acts("f
     assert_eq!(r["words"], json!(["Blocked", "Blocked", "Merge gate", "Launch offer"]), "{r}");
     assert_eq!(r["ask"], "Decide the cursor backfill", "{r}");
     assert_eq!(r["replying"], true, "{r}");
+}
+
+const INITS: &str = r##"
+const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
+const el = (id) => document.getElementById(id);
+const cells = (tr) => tr.children.map((td) => td.textContent);
+const table = () => ({ body: el("init-rows").children.map(cells), foot: el("init-foot").children.map(cells) });
+const pane = () => ({ ...table(), count: el("n-init").textContent, bar: el("init-bar").getAttribute("aria-label"), fresh: el("init-fresh").hidden ? null : el("init-fresh").textContent,
+  empty: el("p-init").hasAttribute("data-empty"), open: !el("init-body").hidden, sum: el("init-sum").hidden ? null : el("init-sum").textContent, tab: el("pn-initiatives").textContent });
+const node = (id, extra) => ({ id, repo: id.split("#")[0], number: +id.split("#")[1], label: id.split("/")[1], state: "open", tracked: true, labels: [],
+  parent: null, subIssues: [], blockedBy: [], unlocks: [], warnings: [], ...extra });
+const graph = [
+  node("acme/w#100", { initiativeId: "run:run-1", subIssues: ["acme/w#101", "acme/w#103"], ticket: { thread: "t-acme/w#100" } }),
+  node("acme/w#101", { initiativeId: "run:run-1", parent: "acme/w#100", ticket: { thread: "t-acme/w#101" } }),
+  node("acme/w#103", { initiativeId: "run:run-1", parent: "acme/w#100", unlocks: ["acme/l#58", "acme/w#105"], ticket: { thread: "t-acme/w#103" } }),
+  node("acme/w#105", { initiativeId: "run:run-1", unlocks: ["acme/w#108"] }),
+  node("acme/w#108", { initiativeId: "run:run-1" }),
+  node("acme/l#51", { initiativeId: "run:run-2", ticket: { thread: "t-acme/l#51" } }),
+  node("acme/l#58", { initiativeId: "run:run-2" }),
+  node("acme/g#21", { initiativeId: "epic:acme/g#20", parent: "acme/g#20", ticket: { thread: "t-acme/g#21" } }),
+  node("acme/g#22", { initiativeId: "epic:acme/g#20", parent: "acme/g#20", ticket: { thread: "t-acme/g#22" } }),
+];
+const health = (state, extra) => ({ state, reason: state, ...extra });
+const prog = (extra) => ({ done: 0, running: 0, blocked: 0, needsYou: 0, idle: 0, paused: 0, waiting: 0, ready: 0, ...extra });
+const initiatives = [
+  { id: "run:run-1", name: "Sync engine v2", kind: "epic_run", repo: "acme/w", runId: "run-1", epicId: "acme/w#100",
+    progress: prog({ done: 2, total: 6, running: 1, blocked: 1, waiting: 2 }), slots: { used: 3, activeWorkers: 1, includesWatcher: true },
+    health: health("blocked_on_operator"), crossGroupEdgesOut: [{ toInitiativeId: "run:run-2", fromIssue: "acme/w#103", toIssue: "acme/l#58" }] },
+  { id: "run:run-2", name: "Billing", kind: "lane_run", repo: "acme/l", runId: "run-2", progress: prog({ done: 1, total: 3, running: 1, waiting: 1 }),
+    slots: { used: 1, activeWorkers: 1, includesWatcher: false }, health: health("advancing") },
+  { id: "epic:acme/g#20", name: "Offline mode", kind: "epic", repo: "acme/g", epicId: "acme/g#20", progress: prog({ total: 4, idle: 1, paused: 1, waiting: 2 }),
+    slots: { used: 2, activeWorkers: 0, includesWatcher: false }, health: health("stalled", { stalledMins: 370 }) },
+  { id: "track:ci", name: "Ci", kind: "track", repo: "acme/w", progress: prog({ ready: 2 }), slots: { used: 0, activeWorkers: 0, includesWatcher: false }, health: health("idle") },
+];
+const flowView = (extra) => ({ enabled: true, launch: "ask", maxTickets: 8, maxTicketsTotal: 8, free: 1, running: [], skipped: [], queue: [], blocked: [],
+  graph: { nodes: graph, edges: [], warnings: [] }, ...extra });
+let view = null, failing = false;
+fetchReply = async (url) => url !== "/api/flow" || !view ? new Promise(() => {})
+  : failing ? { ok: false, status: 500, json: async () => ({ error: "boom" }) } : { ok: true, status: 200, json: async () => view };
+const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+const blocker = { ...base.cards[0], id: "b1", kind: "blocker", text: "decide the cursor backfill", options: [], ticket: "t-acme/w#103", label: "w#103", at: ago(5) };
+const gate = { ...base.cards[1], id: "g1", ticket: "t-acme/x#9", label: "x#9", at: ago(9) };
+const tree = [
+  T("acme/w#100", { issue: "acme/w#100", isEpicWatcher: true, gate: "epic_run", lastProgressAt: ago(3) }),
+  T("acme/w#101", { issue: "acme/w#101", parentIssue: "acme/w#100", workers: [W("#101 PR 1/1", "running")], lastProgressAt: ago(2) }),
+  T("acme/w#103", { issue: "acme/w#103", parentIssue: "acme/w#100", lastProgressAt: ago(30) }),
+  T("acme/g#21", { issue: "acme/g#21", parentIssue: "acme/g#20", lastProgressAt: ago(371) }),
+  T("acme/g#22", { issue: "acme/g#22", parentIssue: "acme/g#20", paused: true, status: "paused", lastProgressAt: ago(370) }),
+  T("acme/l#51", { issue: "acme/l#51", workers: [W("#51 PR 1/1", "running")], lastProgressAt: ago(1) }),
+  T("acme/x#9", { issue: "acme/x#9", lastProgressAt: ago(9) }),
+];
+const capacity = { slotsUsed: 7, slotsCap: 8, slotsFree: 1, activeRunningWorkers: 2, waitingPersonOpenTickets: 2, waitingPersonLaunchOffers: 0 };
+const full = { ...base, cards: [blocker, gate], tree, capacity, openTickets: 7, maxTicketsTotal: 8, stallThresholdMins: 120 };
+"##;
+
+#[tokio::test]
+async fn initiatives_roll_up_health_progress_and_every_slot() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{INITS}
+view = flowView({{ initiatives, syncedAt: ago(1), stale: false }});
+emitState({{ ...full, flow: true }});
+await settle();
+const live = pane();
+el("init-fold").dispatch("click");
+const folded = {{ body: !el("init-body").hidden, text: el("init-fold").textContent, expanded: el("init-fold").getAttribute("aria-expanded"), saved: localStorage.getItem("t3board.initFold") }};
+el("init-fold").dispatch("click");
+const reopened = {{ body: !el("init-body").hidden, text: el("init-fold").textContent }};
+emitState({{ ...full, flow: true, cards: [blocker, gate, {{ ...blocker, id: "b2", ticket: "t-acme/l#51", label: "l#51" }}] }});
+await settle();
+const swapped = table().body.find((r) => r[0].startsWith("Billing"))[1];
+emitState({{ ...full, flow: true }});
+failing = true;
+await loadFlow();
+await settle();
+const failed = pane().fresh;
+failing = false;
+await loadFlow();
+await settle();
+const recovered = pane().fresh;
+view = flowView({{ initiatives, syncedAt: ago(18), stale: true }});
+await loadFlow();
+await settle();
+const stale = pane();
+return {{ live, folded, reopened, swapped, failed, recovered, stale }};
+}}"##
+        ),
+    );
+    let live = &r["live"];
+    assert_eq!(
+        live["body"],
+        json!([
+            [
+                "Sync engine v2run-1 · epic w#100",
+                "Blocked on you",
+                "2/6 done · 1 running · 1 blocked · 2 waiting",
+                "3 (2+w)",
+                "w#103 holds 2/3 (incl. l#58)"
+            ],
+            [
+                "Offline modeepic g#20 · no run",
+                "Stalled 6h",
+                "0/4 done · 1 idle · 1 paused · 2 waiting",
+                "2",
+                "Silent 6h (g#21/#22) · no card"
+            ],
+            ["Billingrun-2 · lane Billing", "Advancing", "1/3 done · 1 running · 1 waiting", "1", "l#58 held by w#103"],
+        ]),
+        "{r}"
+    );
+    assert_eq!(live["foot"][0][0], "Standalonenon-initiative · 1 ticket", "{r}");
+    assert_eq!(live["foot"][0][1], "Needs you", "{r}");
+    assert_eq!(live["foot"][0][2], "1 open · 1 needs you", "{r}");
+    assert_eq!(live["foot"][0][4], "acme/x#9 merge gate", "{r}");
+    assert_eq!(
+        live["bar"], "Slots 7/8 (1 free): Sync engine v2 3, Offline mode 2, Billing 1, Standalone 1",
+        "the slot bar accounts for every used slot, and an initiative with no open ticket stays off the table: {r}"
+    );
+    assert_eq!((&live["count"], &live["tab"], &live["fresh"]), (&json!("3"), &json!("3"), &Value::Null), "{r}");
+    assert_eq!(
+        r["folded"],
+        json!({"body": false, "text": "Expand", "expanded": "false", "saved": "1"}),
+        "Collapse folds the table and remembers it: {r}"
+    );
+    assert_eq!(r["reopened"], json!({"body": true, "text": "Collapse"}), "{r}");
+    assert_eq!(r["swapped"], "Blocked on you", "a live blocker card outranks the cached rollup health: {r}");
+    assert_eq!(r["failed"], "GitHub sync 1m ago", "a failed flow refresh shows the freshness note: {r}");
+    assert_eq!(r["recovered"], Value::Null, "a good refresh of the same payload clears it: {r}");
+    assert_eq!(r["stale"]["fresh"], "GitHub sync 18m ago", "a stale flow cache shows a neutral freshness note: {r}");
+    assert_eq!(r["stale"]["body"], live["body"], "and keeps serving the cached rollup: {r}");
+}
+
+#[tokio::test]
+async fn initiatives_derive_groups_and_health_without_the_server_rollup() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{INITS}
+view = flowView({{}});
+emitState({{ ...full, flow: true }});
+await settle();
+const older = pane();
+emitState({{ ...full, flow: false, rev: 2 }});
+await settle();
+const off = pane();
+const jira = [
+  T("PROJ-11", {{ issue: "PROJ-11", parentIssue: "PROJ-10", tracker: "jira", workers: [W("PROJ-11 PR 1/1", "running")], lastProgressAt: ago(4) }}),
+  T("PROJ-12", {{ issue: "PROJ-12", parentIssue: "PROJ-10", tracker: "jira", lastProgressAt: ago(6) }}),
+];
+emitState({{ ...full, flow: false, cards: [{{ ...gate, ticket: "t-PROJ-12", label: "PROJ-12" }}], tree: jira, openTickets: 2,
+  capacity: {{ ...capacity, slotsUsed: 2, slotsFree: 6 }}, rev: 3 }});
+const tracked = pane();
+emitState({{ ...base, flow: false, cards: [], tree: [], openTickets: 0, maxTicketsTotal: 8,
+  capacity: {{ slotsUsed: 0, slotsCap: 8, slotsFree: 8, activeRunningWorkers: 0, waitingPersonOpenTickets: 0, waitingPersonLaunchOffers: 0 }} }});
+const empty = pane();
+return {{ older, off, tracked, empty }};
+}}"##
+        ),
+    );
+    let pick =
+        |p: &Value| -> Vec<Value> { p["body"].as_array().unwrap().iter().map(|r| json!([r[1], r[2], r[3]])).collect() };
+    assert_eq!(
+        pick(&r["older"]),
+        vec![
+            json!(["Blocked on you", "2 open · 1 running · 1 blocked", "3 (2+w)"]),
+            json!(["Stalled 6h", "2 open · 1 idle · 1 paused", "2"]),
+        ],
+        "an older /api/flow without initiatives groups by parent epic and derives health: {r}"
+    );
+    assert_eq!(r["older"]["body"][1][4], "Silent 6h (g#21/#22) · no card", "{r}");
+    assert_eq!(r["older"]["foot"][0][3], "2", "{r}");
+    assert_eq!(pick(&r["off"]), pick(&r["older"]), "flow off keeps the same live rollup: {r}");
+    assert_eq!(
+        r["off"]["body"][0][4], "acme/w#103 blocked",
+        "without the graph the blocker is named without a hold count: {r}"
+    );
+    assert_eq!(r["off"]["bar"], r["older"]["bar"], "{r}");
+    assert_eq!(r["off"]["bar"], "Slots 7/8 (1 free): Epic run 3, g#20 2, Standalone 2", "{r}");
+    let tracked = &r["tracked"]["body"][0];
+    assert!(tracked[0].as_str().unwrap().ends_with("Jira"), "a Jira initiative carries a scope tag: {r}");
+    assert_eq!(
+        (&tracked[1], &tracked[2], &tracked[3]),
+        (&json!("Needs you"), &json!("2 open · 1 running · 1 needs you"), &json!("2")),
+        "Jira tickets show live open-state counts without done/total: {r}"
+    );
+    assert_eq!(
+        r["empty"],
+        json!({"body": [], "foot": [], "count": "", "bar": "Slots 0/8 (8 free): ", "fresh": null, "empty": true, "open": false,
+            "sum": "No active initiatives", "tab": ""}),
+        "an empty board collapses Initiatives to one line: {r}"
+    );
 }
