@@ -444,6 +444,27 @@ async fn doctor_finds_stuck_and_orphaned_launches_and_repairs_them() {
 }
 
 #[test]
+fn releasing_a_pick_leaves_one_a_launch_or_question_holds() {
+    let h = H::new();
+    let launching = pick(&h, T0);
+    let asked = pick(&h, T0);
+    let loose = pick(&h, T0);
+    h.app.store.pending_put(&dispatching("widgets#9", T0, Some(launching))).unwrap();
+    let ask = AskLaunch {
+        client_request_id: "t3cm-ask-1".into(),
+        question: "why?".into(),
+        request: json!({}),
+        pick: Some(hold(asked)),
+    };
+    h.app.store.ask_launch_put(&ask).unwrap();
+    assert_eq!(credits(&h), vec![-9, 9]);
+    assert!(!h.app.store.pick_release(launching).unwrap());
+    assert!(!h.app.store.pick_release(asked).unwrap());
+    assert!(h.app.store.pick_release(loose).unwrap());
+    assert_eq!(credits(&h), vec![-6, 6]);
+}
+
+#[test]
 fn doctor_leaves_a_launch_t3_has_not_confirmed_to_the_resend_loop() {
     let h = H::new();
     let short = LinkParams { down: 30, miss: 2, stall: 240 };
