@@ -1,0 +1,1409 @@
+{
+  "scores": {
+    "R": {
+      "C7": [
+        5,
+        "R-1.png Issues in progress defaults to Initiative grouping with 'Sync engine v2 run-1 epic widgets#100 - 5 tickets, 1 blocked, 3 running, 2/12 done' headers and nested sub-epic widgets#110; PRs pane is grouped by initiative too."
+      ],
+      "C8": [
+        4,
+        "R-1.png folds 'Recently merged' and keeps Needs-you rows single-line, but widgets#103 repeats in Needs you, the Initiatives Attention column and the Issues list, and issue rows stay at full height."
+      ],
+      "C9": [
+        5,
+        "R-1.png, R-4.png, R-5.png and R-6.png keep repo-qualified IDs (widgets#103, ledger#58) and count-bearing headers across landing, grouped graph, expanded group and the phone tabs 'All 4 / Initiatives 5 / Issues 13 / PRs 10'."
+      ],
+      "M9": [
+        5,
+        "R-1.png Initiatives table lists all 6 rows with Health (Blocked on you, Stalled 6h, Advancing), state-split progress '2/12 done - 3 running - 1 blocked - 6 waiting', Slots and Attention."
+      ],
+      "M10": [
+        5,
+        "R-1.png 'Top bottleneck: widgets#103 holds 5 direct (ledger#58 in Billing ...) - 6 total' sits on the Needs-you card beside 'Reply with decision', and R-5.png traces it as TOP BOTTLENECK, DIRECT UNLOCKS (5) and TRANSITIVE (+1)."
+      ],
+      "M11": [
+        5,
+        "R-1.png header reads '13/14 slots (1 free) - 6 running' and 'Waiting: 4 person - 11 dep - 12 slot', and the Slots column (5 (4+w), 1, 2, 2, 1, 2) reconciles to 13."
+      ],
+      "Z6": [
+        5,
+        "R-3.png opens initiative detail beside the dimmed landing with a 'Needs you 4' chip and 'Trace on Graph', R-5.png expands one group in place, and R-6.png puts Needs you first on phone."
+      ],
+      "U12": [
+        5,
+        "R-1.png 'Needs you 4' leads with typed rows (Blocked, Choice gate, Merge gate, Launch offer), each with its reply buttons (streets/satellite, merge/hold, launch/skip) and age."
+      ],
+      "U13": [
+        5,
+        "R-1.png and R-6.png keep Needs you, Initiatives, Issues in progress and PRs in progress as titled, bounded panels in the same order at desktop and phone widths."
+      ],
+      "P4": [
+        5,
+        "R-1.png eye lands on the tinted Needs-you block, then the Initiatives rollup with red/amber attention text, then the two work lists."
+      ],
+      "P5": [
+        4,
+        "R-1.png Initiatives and Needs-you columns align cleanly, but issue rows wrap titles ('Migrate sync state to the v2 schema') and stack chip/age differently from single-line rows."
+      ],
+      "P6": [
+        5,
+        "R-2.png dark mode keeps tinted red/amber Needs-you cards, distinct panel borders and readable health colors on a designed dark surface."
+      ],
+      "N3": [
+        5,
+        "R-1.png strings are IDs, states, counts and instructions ('Reply with decision', 'Waiting: 4 person'), with no explanatory padding."
+      ],
+      "N4": [
+        4,
+        "R-1.png mostly earns its space, though widgets#103 carries an X icon, a BLOCKED chip and 'Blocked - a2' together, and the multicolor strip beside 'Collapse' has no label."
+      ],
+      "N5": [
+        5,
+        "R-1.png reads as a purpose-built dispatch console: dense tables, monospaced IDs, restrained palette and a clear top-down hierarchy."
+      ],
+      "R1": [
+        4,
+        "R-1.png and R-3.png keep the nav and telemetry bars fixed while Issues and PRs scroll inside bounded panes, though the Needs-you and Initiatives blocks appear to scroll with the page."
+      ],
+      "R2": [
+        5,
+        "R-1.png shows 'Dispatch 4' in the top nav and 'Needs you 4' as its own header, R-3.png repeats a 'Needs you 4' chip and R-6.png a tab 'All 4'."
+      ],
+      "R3": [
+        5,
+        "R-1.png puts streets/satellite, merge/hold and launch/skip on each Needs-you row and Pause/Close on each issue row."
+      ],
+      "R4": [
+        4,
+        "R-1.png carries status mostly by queue and group position, but adds chips (BLOCKED ON YOU, Holds 5/6, FAILING, READY, DRAFT) in four hues."
+      ],
+      "R5": [
+        4,
+        "R-1.png Needs-you rows are fixed height with age and actions right-aligned, while issue rows vary when titles wrap."
+      ],
+      "R6": [
+        5,
+        "R-3.png opens the initiative detail as a right drawer over the dimmed landing, keeping list position and context."
+      ],
+      "G5": [
+        5,
+        "R-1.png Needs-you tinted cards read first, then the tabular Initiatives panel, then the two bordered lists, each recognizable by shape."
+      ],
+      "slop_flags": [
+        "Multicolor segmented strip beside the Initiatives 'Collapse' control has no labels",
+        "Triple state marking on widgets#103 rows (X icon + BLOCKED chip + 'Blocked - a2')"
+      ]
+    },
+    "T": {
+      "C7": [
+        5,
+        "T-1.png Issues in progress groups by Initiative with 'Sync engine v2 run-1 epic widgets#100 - 5 tickets - 1 blocked - 3 running - 2/12 done' and nested children, and PRs are grouped the same way."
+      ],
+      "C8": [
+        4,
+        "T-1.png folds 'Recently merged' and keeps Needs-you rows compact, but widgets#103 repeats across Needs you, Initiatives Attention and Issues, and issue rows stay tall."
+      ],
+      "C9": [
+        5,
+        "T-1.png, T-4.png, T-5.png and T-6.png keep repo-qualified IDs and counted headers across landing, grouped and expanded graph, and phone tabs 'All 4 / Initiatives 5 / Issues 13'."
+      ],
+      "M9": [
+        5,
+        "T-1.png Initiatives table shows every initiative with Health including 'Stalled 6h', split progress '2/12 done - 3 running - 1 blocked - 6 waiting', Slots and Attention."
+      ],
+      "M10": [
+        5,
+        "T-1.png 'Top bottleneck: widgets#103 holds 5 direct (ledger#58 in Billing ...) - 6 total' sits with 'Reply with decision' and 'Inspect', and T-5.png ranks TOP BOTTLENECK, DIRECT UNLOCKS (5) and TRANSITIVE (+1)."
+      ],
+      "M11": [
+        5,
+        "T-1.png telemetry '13/14 slots (1 free) - 6 running' and 'Waiting: 4 person - 11 dep - 12 slot' with per-initiative Slots column (5 (4+w), 1, 2, 2, 1, 2) reconciling to 13."
+      ],
+      "Z6": [
+        5,
+        "T-3.png drawer keeps a 'Needs you 4' chip and 'Trace on Graph', T-5.png expands a group in place with counts, and T-6.png leads with Needs-you cards on phone."
+      ],
+      "U12": [
+        5,
+        "T-1.png top block lists four typed decisions (Blocked, Choice gate, Merge gate, Launch offer) with their reply buttons and ages, the blocker first."
+      ],
+      "U13": [
+        5,
+        "T-1.png and T-6.png keep the decision block, Initiatives, Issues and PRs as bounded titled panels in a stable order, with sidebar nav on desktop and tabs on phone."
+      ],
+      "P4": [
+        5,
+        "T-1.png decisions dominate, then the Initiatives rollup with colored attention, then work lists."
+      ],
+      "P5": [
+        4,
+        "T-1.png Initiatives columns align, but the widgets#103 issue row stacks 'Holds 5/6 36m' and 'Pause Close' on separate lines unlike its neighbours."
+      ],
+      "P6": [
+        5,
+        "T-2.png dark mode preserves tinted decision cards, panel boundaries and health colors on a designed dark surface."
+      ],
+      "N3": [
+        5,
+        "T-1.png strings are data, labels or instructions ('Reply with decision', 'Silent 6h (gizmo#21/#22) - no card')."
+      ],
+      "N4": [
+        4,
+        "T-1.png is lean, but repeated blocked marks (X + Blocked chip + 'Blocked - a2') and an unlabeled multicolor strip by 'Collapse' add redundancy."
+      ],
+      "N5": [
+        5,
+        "T-1.png is a dense, restrained operational console with monospaced IDs and a deliberate decision-first layout."
+      ],
+      "R1": [
+        4,
+        "T-1.png and T-3.png keep the top bar, telemetry and sidebar fixed while the Issues and PRs panes scroll inside, though the upper blocks scroll with the page."
+      ],
+      "R2": [
+        5,
+        "T-1.png sidebar shows 'Needs you 4', telemetry shows 'Waiting: 4 person', T-3.png adds a 'Needs you 4' chip and T-6.png a tab 'All 4'."
+      ],
+      "R3": [
+        5,
+        "T-1.png puts Reply with decision, streets/satellite, merge/hold and launch/skip on each decision row and Pause/Close on each issue."
+      ],
+      "R4": [
+        4,
+        "T-1.png lets group position carry much of the status but still chips many rows (Blocked on you, Holds 5/6, Failing, Ready) in several hues."
+      ],
+      "R5": [
+        3,
+        "T-1.png issue rows vary in height and the widgets#103 row moves its age and actions onto extra lines, while the Choice gate row wraps to two lines."
+      ],
+      "R6": [
+        5,
+        "T-3.png opens initiative detail as a side drawer over the dimmed landing with list context intact."
+      ],
+      "G5": [
+        5,
+        "T-1.png tinted decision cards read first, then the tabular Initiatives panel, then the bordered lists."
+      ],
+      "slop_flags": [
+        "Multicolor segmented strip beside the Initiatives 'Collapse' control has no labels",
+        "Triple state marking on widgets#103 rows (X icon + Blocked chip + 'Blocked - a2')"
+      ]
+    },
+    "M": {
+      "C7": [
+        2,
+        "M-1.png 'Issues in progress 13' is a flat list mixing widgets#103, atlas#9 and ledger#40 with no initiative headers, and containment appears only in the M-4.png graph lanes."
+      ],
+      "C8": [
+        3,
+        "M-1.png chips separate Blocked, Needs you and Running, but the three Needs-you cards repeat as full-height issue rows (widgets#103, atlas#9, ledger#40) without folding."
+      ],
+      "C9": [
+        3,
+        "M-1.png issues use repo-qualified IDs, but PR rows fall back to bare '#40' and '#103', and M-3.png blocked rows say 'blocked by #103'."
+      ],
+      "M9": [
+        2,
+        "M-1.png has no initiative rollup, and M-3.png 'Flow runs 2' shows only two runs with done/running/waiting bars and no health or stall signal."
+      ],
+      "M10": [
+        3,
+        "M-4.png drawer lists Unlocks (ledger#58, widgets#104, #105, #107, #151) and highlights edges, but M-3.png blocked rows are unranked and nothing on M-1.png names the top blocker."
+      ],
+      "M11": [
+        2,
+        "M-1.png header '13 running - flow 14 - cap 14' labels occupied slots as running, and M-3.png run slots (4 + 2) leave the other 7 unaccounted."
+      ],
+      "Z6": [
+        3,
+        "M-4.png opens the detail beside the graph after a view switch and two scrolls, and M-1.png clips the fourth Needs-you card (Launch ledger#45) at the panel edge."
+      ],
+      "U12": [
+        4,
+        "M-1.png top cards show each decision with its reply buttons (streets/satellite, merge/hold, launch/skip) and ages, but they have no section header and only the first is typed."
+      ],
+      "U13": [
+        4,
+        "M-1.png and M-5.png give the work lists titled bordered panels, but the decision cards float with no panel title."
+      ],
+      "P4": [
+        4,
+        "M-1.png decision cards lead, then the two lists, though issue-row chips compete with the cards' colors."
+      ],
+      "P5": [
+        3,
+        "M-1.png issue titles wrap to two lines while others take one, shifting the chip, age and Pause/Close positions between rows."
+      ],
+      "P6": [
+        4,
+        "M-2.png dark mode is correct and readable with tinted decision cards, though panel surfaces barely separate from the page."
+      ],
+      "N3": [
+        4,
+        "M-1.png strings are mostly data, though issue subtitles like 'sol-loop agreed after 2 rounds' and 'PR open, waiting on review' add little."
+      ],
+      "N4": [
+        3,
+        "M-1.png gives every card both generic 'Reply/Dismiss' and specific buttons, and repeats the decisions as issue rows."
+      ],
+      "N5": [
+        4,
+        "M-1.png is a competent dense tool with a restrained palette, though the sidebar plus card stack reads closer to a standard app shell."
+      ],
+      "R1": [
+        3,
+        "M-1.png shows fixed sidebar and top bar, but the decision block and both lists appear to share one page scroll with panes clipped at the fold."
+      ],
+      "R2": [
+        4,
+        "M-1.png sidebar shows 'Needs you 4' and M-5.png a 'Needs you 4' tab, but the landing decision block has no header count."
+      ],
+      "R3": [
+        5,
+        "M-1.png places reply buttons on each decision card and Pause/Close on each issue row."
+      ],
+      "R4": [
+        3,
+        "M-1.png puts a colored chip on every issue and PR row (Blocked, Needs you, Step 2/3, Running, merge gate, failing, ready, CI running, draft)."
+      ],
+      "R5": [
+        3,
+        "M-1.png issue rows vary from one to two title lines and PR rows share a fixed shape."
+      ],
+      "R6": [
+        4,
+        "M-4.png opens the detail drawer beside the graph, but it covers the unlock nodes it describes (widgets#105 is cut off)."
+      ],
+      "G5": [
+        4,
+        "M-1.png tinted decision cards stand out first, but the untitled block and the two list panels share similar weights."
+      ],
+      "slop_flags": [
+        "Generic 'Reply' and 'Dismiss' on every decision card beside the specific answer buttons",
+        "Needs-you items duplicated as full issue rows in Issues in progress",
+        "'not in flow' chip repeated on most graph nodes in M-4.png"
+      ]
+    },
+    "P": {
+      "C7": [
+        3,
+        "P-1.png groups Issues in progress by state ('Needs you 3', 'Running 6'), and epic containment appears only on the secondary P-4.png run list."
+      ],
+      "C8": [
+        3,
+        "P-1.png state groups help, but the decision cards are very tall and repeat as 'Needs you 3' issue rows, and P-4.png keeps done rows (widgets#106, #109) at full height."
+      ],
+      "C9": [
+        3,
+        "P-1.png issues use repo-qualified IDs but PR rows show bare '#40' and '#103', and P-3.png blocked rows use 'blocked by #103'."
+      ],
+      "M9": [
+        2,
+        "P-1.png has no initiative rollup, and P-3.png 'Flow runs 2' shows two runs with split bars and no health or stall signal."
+      ],
+      "M10": [
+        3,
+        "P-5.png drawer lists Unlocks and highlights edges from widgets#103, but P-3.png blocked rows are unranked and the landing names no top blocker."
+      ],
+      "M11": [
+        2,
+        "P-1.png header '13 running - flow 14 - cap 14' labels slots as running, and P-3.png run slots (4 + 2) do not reconcile to 13."
+      ],
+      "Z6": [
+        2,
+        "P-1.png shows only two of four Needs-you cards above the lists with the third clipped, P-6.png shows barely more than one, and the graph needs a view switch plus two scrolls (P-5.png)."
+      ],
+      "U12": [
+        3,
+        "P-1.png 'Needs you 4' header leads, but the tall cards show only two of four decisions without scrolling."
+      ],
+      "U13": [
+        4,
+        "P-1.png and P-6.png keep Needs you, Issues in progress, PRs in progress and Recently merged as titled panels with consistent placement."
+      ],
+      "P4": [
+        4,
+        "P-1.png puts decisions first and state-grouped work next, though the oversized cards crowd out the active lists."
+      ],
+      "P5": [
+        4,
+        "P-1.png issue rows align chip, age and Pause/Close columns and PR rows align status and age."
+      ],
+      "P6": [
+        4,
+        "P-2.png dark mode is correct and readable with tinted decision cards and visible panel borders."
+      ],
+      "N3": [
+        3,
+        "P-4.png repeats 'A ticket is running' and 'No open ticket and no longer open in the flow' on most rows, adding no information."
+      ],
+      "N4": [
+        3,
+        "P-1.png doubles state on rows (diamond icon + NEEDS YOU chip, X + BLOCKED) and gives each card generic Reply/Dismiss beside the specific buttons."
+      ],
+      "N5": [
+        4,
+        "P-1.png is a restrained, dense tool with monospaced IDs and a clear decision-first layout."
+      ],
+      "R1": [
+        3,
+        "P-1.png keeps nav and telemetry fixed, but the tall decision cards and lists appear to share one page scroll."
+      ],
+      "R2": [
+        5,
+        "P-1.png shows 'Dispatch 4' in the nav and a 'Needs you 4' header, and P-6.png repeats 'Dispatch 4' on phone."
+      ],
+      "R3": [
+        5,
+        "P-1.png places streets/satellite on the card and Pause/Close on each issue row."
+      ],
+      "R4": [
+        3,
+        "P-1.png state grouping carries some status, but nearly every row still has a chip in several hues (BLOCKED, NEEDS YOU, RUNNING, MERGE GATE, FAILING, READY)."
+      ],
+      "R5": [
+        3,
+        "P-1.png decision cards are tall and uneven and the ledger#40 row expands with a step tracker, so row heights vary."
+      ],
+      "R6": [
+        4,
+        "P-5.png opens the detail drawer beside the graph, while P-4.png expands the run inline and grows the list."
+      ],
+      "G5": [
+        4,
+        "P-1.png Needs you reads first with tinted cards, but its size pushes the active panels below the fold."
+      ],
+      "slop_flags": [
+        "'A ticket is running' subtitle repeated on every running row in P-4.png",
+        "Generic 'Reply/Dismiss' on every decision card beside specific answer buttons",
+        "Duplicate state marks (left icon + chip) on issue rows"
+      ]
+    },
+    "G": {
+      "C7": [
+        4,
+        "G-1.png nests sub-initiatives (Infra stability, Autonomous systems > Vehicle intelligence) under parent initiatives with tree lines and project counts, though no tickets or PRs are shown."
+      ],
+      "C8": [
+        3,
+        "G-1.png rows carry equal weight, and only health color separates At risk and Off track rows from healthy ones."
+      ],
+      "C9": [
+        4,
+        "G-1.png keeps one tree with indentation and identical columns across levels, and G-2.png shows a second, timeline view."
+      ],
+      "M9": [
+        4,
+        "G-1.png shows every initiative with Health (On track/At risk/Off track), projects completed/total and active-project state dots, but no live attention counts."
+      ],
+      "M10": [
+        2,
+        "G-2.png draws dotted edges from 'Blocking project' to Blocked #1 and #2, with no hold count, ranking or clearing action."
+      ],
+      "M11": [
+        "n/a",
+        "No still depicts live slot or resource capacity."
+      ],
+      "Z6": [
+        3,
+        "G-1.png shows a collapsible initiative hierarchy and G-2.png a separate timeline, with no detail pane or attention queue linking them."
+      ],
+      "U12": [
+        "n/a",
+        "Neither G-1.png nor G-2.png depicts a human-interrupt queue."
+      ],
+      "U13": [
+        3,
+        "G-1.png is a single clear table, but G-2.png floats icon rows with no panel titles."
+      ],
+      "P4": [
+        4,
+        "G-1.png bolds parent initiatives and lets red/yellow health stand out against muted data."
+      ],
+      "P5": [
+        5,
+        "G-1.png Target, Health, Projects and Active columns align across every tree level."
+      ],
+      "P6": [
+        4,
+        "G-1.png and G-2.png are designed for dark with clear hierarchy, though muted secondary text runs low-contrast."
+      ],
+      "N3": [
+        5,
+        "G-1.png text is names, dates, health words and counts."
+      ],
+      "N4": [
+        3,
+        "G-2.png puts four unlabeled icons on every row, and G-1.png Activity chevrons are unexplained."
+      ],
+      "N5": [
+        4,
+        "G-1.png is a disciplined, restrained portfolio table with a clear point of view."
+      ],
+      "R1": [
+        "n/a",
+        "A static still cannot show pane scrolling."
+      ],
+      "R2": [
+        "n/a",
+        "No human-interrupt queue is depicted."
+      ],
+      "R3": [
+        "n/a",
+        "G-1.png and G-2.png show no inputs or row actions."
+      ],
+      "R4": [
+        4,
+        "G-1.png states health with one small icon and a word in a restrained palette."
+      ],
+      "R5": [
+        4,
+        "G-1.png rows are fixed height and aligned, though there is no age column."
+      ],
+      "R6": [
+        "n/a",
+        "No detail opening is depicted."
+      ],
+      "G5": [
+        "n/a",
+        "G-1.png is one panel, so there are no panels to tell apart."
+      ],
+      "slop_flags": [
+        "Four unlabeled status icons per row in G-2.png"
+      ]
+    },
+    "H": {
+      "C7": [
+        "n/a",
+        "H-1.png is a single-initiative overview without a multi-item work list."
+      ],
+      "C8": [
+        "n/a",
+        "H-1.png is a single-initiative overview without a multi-item work list."
+      ],
+      "C9": [
+        "n/a",
+        "H-1.png shows one view with no collapsible hierarchy headers."
+      ],
+      "M9": [
+        3,
+        "H-1.png shows a single initiative's state-split progress (Backlog 17, Unstarted 22, Started 15, Completed 48, Cancelled 2), a 47% ring and '3 On track / 1 Off track'."
+      ],
+      "M10": [
+        "n/a",
+        "H-1.png depicts no dependencies or blockers."
+      ],
+      "M11": [
+        "n/a",
+        "H-1.png depicts no capacity."
+      ],
+      "Z6": [
+        "n/a",
+        "H-1.png is one summary page with no multi-level zoom."
+      ],
+      "U12": [
+        "n/a",
+        "H-1.png has no human-interrupt queue."
+      ],
+      "U13": [
+        4,
+        "H-1.png separates nav sidebar, overview body and Properties panel clearly at desktop width."
+      ],
+      "P4": [
+        4,
+        "H-1.png title, status chips and progress lead, with properties secondary."
+      ],
+      "P5": [
+        4,
+        "H-1.png Properties labels and values align, and progress legend columns align."
+      ],
+      "P6": [
+        "n/a",
+        "Only a light still is shown."
+      ],
+      "N3": [
+        4,
+        "H-1.png body is goal content and labels, though reactions and 'AI assistant' add little."
+      ],
+      "N4": [
+        3,
+        "H-1.png duplicates progress in a 47% ring and a bar and adds emoji reactions and an empty icon tile."
+      ],
+      "N5": [
+        3,
+        "H-1.png is a neutral, generic SaaS work-item page."
+      ],
+      "R1": [
+        "n/a",
+        "A static still cannot show pane scrolling."
+      ],
+      "R2": [
+        "n/a",
+        "No human-interrupt queue is depicted."
+      ],
+      "R3": [
+        3,
+        "H-1.png places Add project / Add work item in the body, detached from the Scope breakdown they affect."
+      ],
+      "R4": [
+        3,
+        "H-1.png uses restrained colors, but status mixes chips, icons and the progress palette."
+      ],
+      "R5": [
+        "n/a",
+        "H-1.png has no list rows."
+      ],
+      "R6": [
+        "n/a",
+        "No detail opening is depicted."
+      ],
+      "G5": [
+        3,
+        "H-1.png panels are separable by layout, but there is no decision panel to lead."
+      ],
+      "slop_flags": [
+        "Emoji reaction bar",
+        "47% ring duplicates the progress bar",
+        "Decorative compass icon tile above the title"
+      ]
+    },
+    "S": {
+      "C7": [
+        4,
+        "S-1.png groups steps under platform headers (x64-musl-baseline, aarch64-musl) with counts like 5/5 and 6/6."
+      ],
+      "C8": [
+        4,
+        "S-1.png 'State is Failed' filter outlines failing steps in red while passing steps recede in muted green."
+      ],
+      "C9": [
+        3,
+        "S-1.png groups have collapse toggles and counts, but the Table/Canvas/Waterfall alternatives are not shown."
+      ],
+      "M9": [
+        "n/a",
+        "S-1.png is a CI trace and S-2.png queue metrics, with no initiative rollup."
+      ],
+      "M10": [
+        2,
+        "S-1.png draws build-to-test edges with no ranking of which failure holds the most downstream work."
+      ],
+      "M11": [
+        4,
+        "S-2.png shows Agents 953 connected / 949 in use / 4 idle, 17 scheduled (needs agent), and waiting split into 'Waiting on user input 3900' and 'Waiting on dependency 885', but no per-group allocation."
+      ],
+      "Z6": [
+        3,
+        "S-1.png offers grouped collapse with zoom and Follow mode, but S-2.png metrics are a separate, unlinked view."
+      ],
+      "U12": [
+        "n/a",
+        "No human-interrupt queue is depicted."
+      ],
+      "U13": [
+        4,
+        "S-2.png Agents and Jobs cards and the activity chart each have clear titles and places."
+      ],
+      "P4": [
+        4,
+        "S-1.png failing red nodes and S-2.png big counts lead clearly."
+      ],
+      "P5": [
+        4,
+        "S-2.png metric rows align numbers right, and S-1.png group boxes align."
+      ],
+      "P6": [
+        "n/a",
+        "Only light stills are shown."
+      ],
+      "N3": [
+        4,
+        "S-2.png text is labels and counts, plus one clarifying note about concurrency limits."
+      ],
+      "N4": [
+        4,
+        "S-2.png has a decorative ring beside '953 Connected'."
+      ],
+      "N5": [
+        4,
+        "S-1.png and S-2.png are purpose-built CI operations views with restrained palettes."
+      ],
+      "R1": [
+        "n/a",
+        "A static still cannot show pane scrolling."
+      ],
+      "R2": [
+        "n/a",
+        "No human-interrupt queue is depicted."
+      ],
+      "R3": [
+        4,
+        "S-2.png puts a search button beside each count, and S-1.png has Rebuild in the header."
+      ],
+      "R4": [
+        4,
+        "S-1.png uses red outlines and small icons on a muted base."
+      ],
+      "R5": [
+        4,
+        "S-2.png metric rows are fixed with right-aligned values."
+      ],
+      "R6": [
+        "n/a",
+        "No detail opening is depicted."
+      ],
+      "G5": [
+        3,
+        "S-2.png cards are separable but share one surface weight."
+      ],
+      "slop_flags": [
+        "Decorative progress ring beside '953 Connected' in S-2.png"
+      ]
+    },
+    "C": {
+      "C7": [
+        3,
+        "C-1.png groups issues by team (J. Peterman and Assoc., Junior Mints) and sprint, with no initiative/epic headers."
+      ],
+      "C8": [
+        2,
+        "C-1.png fills full-height empty sprint columns ('0 / 400 hours (0 issues)') and gives every card equal weight."
+      ],
+      "C9": [
+        3,
+        "C-1.png team headers collapse and show hours/issue counts, but there is only one view."
+      ],
+      "M9": [
+        "n/a",
+        "C-1.png shows no initiative rollup."
+      ],
+      "M10": [
+        "n/a",
+        "C-1.png shows only link icons, not dependencies."
+      ],
+      "M11": [
+        2,
+        "C-1.png capacity is hours-only ('0 / 400 hours', '5 / 400 hours') per team sprint."
+      ],
+      "Z6": [
+        "n/a",
+        "C-1.png is a single board view."
+      ],
+      "U12": [
+        "n/a",
+        "No human-interrupt queue is depicted."
+      ],
+      "U13": [
+        3,
+        "C-1.png backlog panel and board are clear, but tutorial callouts 1-5 obscure panel edges."
+      ],
+      "P4": [
+        3,
+        "C-1.png sprint headers and cards are similar in weight."
+      ],
+      "P5": [
+        4,
+        "C-1.png sprint columns align in a regular grid."
+      ],
+      "P6": [
+        "n/a",
+        "Only a light still is shown."
+      ],
+      "N3": [
+        3,
+        "C-1.png has instructional strings like 'Associate this team with an issue source to view its iterations'."
+      ],
+      "N4": [
+        2,
+        "C-1.png repeats a 'WRAP UP/QA' chip on every card and overlays numbered tutorial callouts."
+      ],
+      "N5": [
+        3,
+        "C-1.png is a standard planning board."
+      ],
+      "R1": [
+        "n/a",
+        "A static still cannot show pane scrolling."
+      ],
+      "R2": [
+        "n/a",
+        "No human-interrupt queue is depicted."
+      ],
+      "R3": [
+        3,
+        "C-1.png puts 'Change sprints' beside a team header, but 'Review changes' sits detached at top right."
+      ],
+      "R4": [
+        2,
+        "C-1.png puts a chip on every card plus colored edge bars."
+      ],
+      "R5": [
+        3,
+        "C-1.png cards are similar but vary in height with title length."
+      ],
+      "R6": [
+        "n/a",
+        "No detail opening is depicted."
+      ],
+      "G5": [
+        3,
+        "C-1.png backlog and board are separable, but nothing leads."
+      ],
+      "slop_flags": [
+        "Repeated 'WRAP UP/QA' chip on every card",
+        "Numbered tutorial callouts overlay",
+        "Empty sprint columns showing '0 / 400 hours (0 issues)'"
+      ]
+    },
+    "Q": {
+      "C7": [
+        3,
+        "Q-2.png groups assets into 'Degraded (4)' and 'Healthy (2)', and Q-1.png nests groups in folders."
+      ],
+      "C8": [
+        4,
+        "Q-2.png leads with the Degraded group and its count, while compact Healthy rows sit below with a collapse caret."
+      ],
+      "C9": [
+        3,
+        "Q-2.png group headers keep counts, but Q-1.png graph nodes carry no status or counts."
+      ],
+      "M9": [
+        "n/a",
+        "No initiative rollup is depicted."
+      ],
+      "M10": [
+        2,
+        "Q-1.png lineage edges are unlabeled, with no blocker or impact ranking."
+      ],
+      "M11": [
+        "n/a",
+        "No capacity is depicted."
+      ],
+      "Z6": [
+        3,
+        "Q-1.png puts a folder tree beside the graph with zoom, but nodes show no state."
+      ],
+      "U12": [
+        "n/a",
+        "No human-interrupt queue is depicted."
+      ],
+      "U13": [
+        4,
+        "Q-1.png and Q-2.png have clearly titled panes and tabs."
+      ],
+      "P4": [
+        3,
+        "Q-1.png nodes all carry equal weight, while Q-2.png's degraded group leads."
+      ],
+      "P5": [
+        5,
+        "Q-2.png aligns age, history sparkbars, health icon and the '...' menu on every row."
+      ],
+      "P6": [
+        "n/a",
+        "Only light stills are shown."
+      ],
+      "N3": [
+        5,
+        "Q-2.png text is asset names, ages and labels."
+      ],
+      "N4": [
+        4,
+        "Q-2.png per-row sparkbars carry history but duplicate the health icon."
+      ],
+      "N5": [
+        4,
+        "Q-2.png is a disciplined, restrained catalog with grouping by health."
+      ],
+      "R1": [
+        "n/a",
+        "A static still cannot show pane scrolling."
+      ],
+      "R2": [
+        "n/a",
+        "No human-interrupt queue is depicted."
+      ],
+      "R3": [
+        4,
+        "Q-2.png has row checkboxes with 'Materialize selected' and a per-row '...' menu."
+      ],
+      "R4": [
+        5,
+        "Q-2.png lets the Degraded/Healthy groups carry status, with a small icon per row."
+      ],
+      "R5": [
+        5,
+        "Q-2.png rows are fixed height with right-aligned age and the action in the same place."
+      ],
+      "R6": [
+        "n/a",
+        "No detail opening is depicted."
+      ],
+      "G5": [
+        3,
+        "Q-1.png tree and graph panes are separable, but there is no decision pane."
+      ],
+      "slop_flags": []
+    },
+    "B": {
+      "C7": [
+        4,
+        "B-1.png nests each task under its bot header with counts ('Release Captain 4', 'Oncall Triage 3')."
+      ],
+      "C8": [
+        3,
+        "B-1.png rows are compact, but asks appear only as orange right-side text, and idle rows carry the same weight as working ones."
+      ],
+      "C9": [
+        3,
+        "B-1.png group headers keep counts, but there is a single view."
+      ],
+      "M9": [
+        "n/a",
+        "No initiative rollup is depicted."
+      ],
+      "M10": [
+        "n/a",
+        "No dependencies are depicted."
+      ],
+      "M11": [
+        "n/a",
+        "B-1.png shows per-task 'Working' markers, but not slot capacity."
+      ],
+      "Z6": [
+        "n/a",
+        "B-1.png is a single grouped list."
+      ],
+      "U12": [
+        3,
+        "B-1.png shows asks such as 'Approve the release branch' and 'Pick which alert to fix first' in orange, but scattered across groups instead of first."
+      ],
+      "U13": [
+        4,
+        "B-1.png bot sidebar and task list have clear places."
+      ],
+      "P4": [
+        3,
+        "B-1.png asks do not lead and group headers dominate."
+      ],
+      "P5": [
+        5,
+        "B-1.png ages and statuses are right-aligned across rows."
+      ],
+      "P6": [
+        "n/a",
+        "Only a light still is shown."
+      ],
+      "N3": [
+        5,
+        "B-1.png text is task titles, asks and ages."
+      ],
+      "N4": [
+        4,
+        "B-1.png bot sidebar duplicates the group headers."
+      ],
+      "N5": [
+        4,
+        "B-1.png is a restrained, compact list with a clear point of view."
+      ],
+      "R1": [
+        "n/a",
+        "A static still cannot show pane scrolling."
+      ],
+      "R2": [
+        2,
+        "B-1.png mixes asks into the bot groups, with no separate queue or count."
+      ],
+      "R3": [
+        "n/a",
+        "B-1.png shows no per-row inputs."
+      ],
+      "R4": [
+        4,
+        "B-1.png carries status by group, a small spinner and a word ('Working')."
+      ],
+      "R5": [
+        5,
+        "B-1.png rows are fixed height with right-aligned status and age."
+      ],
+      "R6": [
+        "n/a",
+        "No detail opening is depicted."
+      ],
+      "G5": [
+        3,
+        "B-1.png sidebar and list are separable, but asks have no panel."
+      ],
+      "slop_flags": [
+        "Bot sidebar duplicates the list's group headers"
+      ]
+    },
+    "K": {
+      "C7": [
+        2,
+        "K-1.png shows a flat DAG of about 9 task nodes with no grouping containers."
+      ],
+      "C8": [
+        3,
+        "K-1.png success/deferred chips separate states, and the deferred node is highlighted."
+      ],
+      "C9": [
+        3,
+        "K-1.png breadcrumb Dag > Dag Run > Task keeps context beside the graph."
+      ],
+      "M9": [
+        "n/a",
+        "No initiative rollup is depicted."
+      ],
+      "M10": [
+        2,
+        "K-1.png draws edges between tasks with no blocker ranking."
+      ],
+      "M11": [
+        "n/a",
+        "No capacity is depicted."
+      ],
+      "Z6": [
+        4,
+        "K-1.png puts the graph beside the task detail, with breadcrumb, minimap and the action pane."
+      ],
+      "U12": [
+        3,
+        "K-1.png 'Required Action (1)' tab shows the question with Approve/Reject, but for one task only."
+      ],
+      "U13": [
+        4,
+        "K-1.png graph and detail panes have clear homes."
+      ],
+      "P4": [
+        4,
+        "K-1.png question and Approve/Reject stand out in the detail pane."
+      ],
+      "P5": [
+        3,
+        "K-1.png tabs wrap onto two lines ('Required Action', 'Rendered Templates')."
+      ],
+      "P6": [
+        "n/a",
+        "Only a light still is shown."
+      ],
+      "N3": [
+        4,
+        "K-1.png text is task data, though a 'React Flow' watermark adds nothing."
+      ],
+      "N4": [
+        4,
+        "K-1.png minimap and watermark add a little noise."
+      ],
+      "N5": [
+        3,
+        "K-1.png is a competent workflow tool with a standard look."
+      ],
+      "R1": [
+        "n/a",
+        "A static still cannot show pane scrolling."
+      ],
+      "R2": [
+        3,
+        "K-1.png counts the ask only as a 'Required Action (1)' tab inside the detail."
+      ],
+      "R3": [
+        5,
+        "K-1.png puts Approve/Reject directly under the question they answer."
+      ],
+      "R4": [
+        4,
+        "K-1.png uses small state chips on a restrained palette."
+      ],
+      "R5": [
+        "n/a",
+        "K-1.png has no list rows."
+      ],
+      "R6": [
+        5,
+        "K-1.png opens the task detail beside the graph, keeping the graph visible."
+      ],
+      "G5": [
+        3,
+        "K-1.png panes are separable, but the decision sits inside a tab."
+      ],
+      "slop_flags": []
+    },
+    "D": {
+      "C7": [
+        3,
+        "D-1.png groups items by state ('Needs input 0', 'Open 7', 'Working 2', 'Done 0') with counts, but not by initiative."
+      ],
+      "C8": [
+        3,
+        "D-1.png Open rows each take two lines at full height, and the empty Done group folds."
+      ],
+      "C9": [
+        3,
+        "D-1.png has collapsible headers with counts in a single pane."
+      ],
+      "M9": [
+        2,
+        "D-1.png shows per-item step progress ('4/6', '1/5') but no project-level rollup or health."
+      ],
+      "M10": [
+        "n/a",
+        "No dependencies are depicted."
+      ],
+      "M11": [
+        "n/a",
+        "No capacity is depicted."
+      ],
+      "Z6": [
+        "n/a",
+        "D-1.png is a single pane."
+      ],
+      "U12": [
+        4,
+        "D-1.png leads with 'Needs input 0', making it plain that nothing waits on the operator."
+      ],
+      "U13": [
+        4,
+        "D-1.png sections have clear banded headers."
+      ],
+      "P4": [
+        4,
+        "D-1.png section bands lead and items sit below."
+      ],
+      "P5": [
+        4,
+        "D-1.png rows align, with PR icons in a right column."
+      ],
+      "P6": [
+        4,
+        "D-1.png is designed for dark with clear bands, though descriptions truncate."
+      ],
+      "N3": [
+        3,
+        "D-1.png adds filler such as 'Heads down for now. I'll check in when it's your turn.' and 'Decisions, reviews, and permission requests'."
+      ],
+      "N4": [
+        4,
+        "D-1.png repeats an identical PR icon on every Open row."
+      ],
+      "N5": [
+        4,
+        "D-1.png is restrained and purposeful."
+      ],
+      "R1": [
+        "n/a",
+        "A static still cannot show pane scrolling."
+      ],
+      "R2": [
+        4,
+        "D-1.png makes 'Needs input' the first section with its count."
+      ],
+      "R3": [
+        "n/a",
+        "D-1.png shows no inputs."
+      ],
+      "R4": [
+        4,
+        "D-1.png carries status by section position, with small icons."
+      ],
+      "R5": [
+        4,
+        "D-1.png rows are consistently two lines with truncation."
+      ],
+      "R6": [
+        "n/a",
+        "No detail opening is depicted."
+      ],
+      "G5": [
+        3,
+        "D-1.png sections are separable bands of the same weight."
+      ],
+      "slop_flags": [
+        "Filler tagline 'Heads down for now. I'll check in when it's your turn.'"
+      ]
+    },
+    "N": {
+      "C7": [
+        3,
+        "N-1.png groups by state (WORKING 2, NEEDS REVIEW 9, IDLE 44), and every row shows the same project, 'Superset'."
+      ],
+      "C8": [
+        2,
+        "N-1.png truncates titles to 'Add ...' and 'feat(...' while the IDLE 44 group stays expanded."
+      ],
+      "C9": [
+        2,
+        "N-1.png collapsible headers keep counts, but PR identifiers are bare (#6519, #5844) with no repo."
+      ],
+      "M9": [
+        "n/a",
+        "No initiative rollup is depicted."
+      ],
+      "M10": [
+        "n/a",
+        "No dependencies are depicted."
+      ],
+      "M11": [
+        "n/a",
+        "No slot capacity is depicted."
+      ],
+      "Z6": [
+        "n/a",
+        "N-1.png is a single flat grouped list."
+      ],
+      "U12": [
+        3,
+        "N-1.png has a NEEDS REVIEW 9 group, but it does not say what each item wants."
+      ],
+      "U13": [
+        4,
+        "N-1.png filter bar and list have clear places."
+      ],
+      "P4": [
+        3,
+        "N-1.png group headers are muted and repeated icons compete with titles."
+      ],
+      "P5": [
+        4,
+        "N-1.png diff, branch, project and age columns align."
+      ],
+      "P6": [
+        4,
+        "N-1.png is designed for dark with clear group bands."
+      ],
+      "N3": [
+        5,
+        "N-1.png text is data and labels."
+      ],
+      "N4": [
+        2,
+        "N-1.png repeats the same agent asterisk icon and 'Superset' on every row, plus redacted gray boxes."
+      ],
+      "N5": [
+        4,
+        "N-1.png is dense and restrained, purpose-built for workspaces."
+      ],
+      "R1": [
+        "n/a",
+        "A static still cannot show pane scrolling."
+      ],
+      "R2": [
+        3,
+        "N-1.png gives NEEDS REVIEW its own section with a count in the group header only."
+      ],
+      "R3": [
+        "n/a",
+        "N-1.png shows no per-row actions."
+      ],
+      "R4": [
+        4,
+        "N-1.png carries status by group and a colored dot."
+      ],
+      "R5": [
+        5,
+        "N-1.png rows are fixed height with right-aligned age."
+      ],
+      "R6": [
+        "n/a",
+        "No detail opening is depicted."
+      ],
+      "G5": [
+        "n/a",
+        "N-1.png is a single panel."
+      ],
+      "slop_flags": [
+        "Identical agent asterisk icon on every row",
+        "'Superset' repeated in every row's project column",
+        "Redacted gray boxes in the branch column"
+      ]
+    },
+    "F": {
+      "C7": [
+        3,
+        "F-2.png groups jobs under their stages (build, test, publish_image, deploy), while F-1.png lists jobs flat."
+      ],
+      "C8": [
+        3,
+        "F-1.png sorts jobs by exclusive time, but every row carries equal weight."
+      ],
+      "C9": [
+        3,
+        "F-2.png offers Flame Graph/Span List and a critical-path stepper '1/8', while F-1.png is a separate dashboard."
+      ],
+      "M9": [
+        "n/a",
+        "F-1.png and F-2.png are CI traces with no initiative rollup."
+      ],
+      "M10": [
+        3,
+        "F-1.png ranks jobs by total exclusive time on the critical path and F-2.png highlights 8 critical-path spans, all for a single pipeline with no clearing action."
+      ],
+      "M11": [
+        "n/a",
+        "No capacity is depicted."
+      ],
+      "Z6": [
+        3,
+        "F-1.png dashboard and F-2.png trace are linked only by a view change."
+      ],
+      "U12": [
+        "n/a",
+        "No human-interrupt queue is depicted."
+      ],
+      "U13": [
+        4,
+        "F-1.png widgets and F-2.png trace header are titled and bounded."
+      ],
+      "P4": [
+        3,
+        "F-1.png histogram and tables share similar weight."
+      ],
+      "P5": [
+        4,
+        "F-1.png table columns align with right-aligned numbers."
+      ],
+      "P6": [
+        "n/a",
+        "Only light stills are shown."
+      ],
+      "N3": [
+        4,
+        "F-1.png text is labels and data."
+      ],
+      "N4": [
+        3,
+        "F-1.png adds a mini bar beside every number, duplicating the figure."
+      ],
+      "N5": [
+        3,
+        "F-1.png is a generic dashboard widget layout."
+      ],
+      "R1": [
+        "n/a",
+        "A static still cannot show pane scrolling."
+      ],
+      "R2": [
+        "n/a",
+        "No human-interrupt queue is depicted."
+      ],
+      "R3": [
+        3,
+        "F-2.png keeps actions in the header ('Open in Provider', 'Actions'), detached from the spans."
+      ],
+      "R4": [
+        3,
+        "F-2.png colors spans by stage in four hues."
+      ],
+      "R5": [
+        4,
+        "F-1.png table rows are fixed height."
+      ],
+      "R6": [
+        "n/a",
+        "No detail opening is depicted."
+      ],
+      "G5": [
+        3,
+        "F-1.png widgets are separable but equally weighted."
+      ],
+      "slop_flags": [
+        "Inline bar beside every table number duplicating the value"
+      ]
+    },
+    "V": {
+      "C7": [
+        4,
+        "V-1.png nests Features and Tasks under the epic 'Incorporate mobile ads #33' inside a 'Mobile team 3' group header."
+      ],
+      "C8": [
+        2,
+        "V-1.png puts a Type chip on every row, and expanded children carry the same weight as epics."
+      ],
+      "C9": [
+        3,
+        "V-1.png epics expand and collapse with sub-issue counts, but identifiers are bare (#32, #145)."
+      ],
+      "M9": [
+        3,
+        "V-1.png shows done-only sub-issue progress ('8/8 100%', '2/7 28%') plus a Trending field (done, at risk, on track)."
+      ],
+      "M10": [
+        "n/a",
+        "No dependencies are depicted."
+      ],
+      "M11": [
+        "n/a",
+        "No capacity is depicted."
+      ],
+      "Z6": [
+        3,
+        "V-1.png expands epics into nested children within one table."
+      ],
+      "U12": [
+        "n/a",
+        "No human-interrupt queue is depicted."
+      ],
+      "U13": [
+        4,
+        "V-1.png view tabs, filter and table have clear places."
+      ],
+      "P4": [
+        3,
+        "V-1.png Type chips compete with titles."
+      ],
+      "P5": [
+        5,
+        "V-1.png columns align on every row."
+      ],
+      "P6": [
+        4,
+        "V-1.png is designed for dark and readable."
+      ],
+      "N3": [
+        5,
+        "V-1.png text is titles and data."
+      ],
+      "N4": [
+        2,
+        "V-1.png shows a Type chip and caret on every row, empty Trending carets and a blank Assignees column."
+      ],
+      "N5": [
+        3,
+        "V-1.png is a neutral, generic project table."
+      ],
+      "R1": [
+        "n/a",
+        "A static still cannot show pane scrolling."
+      ],
+      "R2": [
+        "n/a",
+        "No human-interrupt queue is depicted."
+      ],
+      "R3": [
+        3,
+        "V-1.png puts per-cell dropdowns on rows but generic toolbar actions on top."
+      ],
+      "R4": [
+        2,
+        "V-1.png puts a colored chip on every row (Epic, Feature, Task)."
+      ],
+      "R5": [
+        5,
+        "V-1.png rows are fixed height."
+      ],
+      "R6": [
+        "n/a",
+        "No detail opening is depicted."
+      ],
+      "G5": [
+        "n/a",
+        "V-1.png is a single table panel."
+      ],
+      "slop_flags": [
+        "Type chip with caret on every row",
+        "Empty Trending dropdown carets on child rows",
+        "Blank Assignees column"
+      ]
+    }
+  }
+}

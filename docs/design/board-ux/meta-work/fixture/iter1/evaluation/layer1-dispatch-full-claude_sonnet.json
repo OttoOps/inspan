@@ -1,0 +1,109 @@
+{
+  "Z4": {
+    "items": [
+      {"label": "widgets#103 - Decide how the v2 migration treats tenants with null cursors", "kind": "blocker", "required_action": "Reply with a decision on how the v2 migration treats tenants with null cursors (Reply / Review #203); exact reply text not shown"},
+      {"label": "atlas#9 - Choose a default basemap for new projects", "kind": "choice/gate", "required_action": "Reply \"streets\" or \"satellite\""},
+      {"label": "ledger#40 - Merge PR #44: Move invoices to the new ledger table", "kind": "merge gate", "required_action": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a, or \"hold\""},
+      {"label": "ledger#45 - Launch ledger#45 next? (priority: high)", "kind": "launch offer", "required_action": "launch or skip"}
+    ],
+    "desktop_landing_cards_visible": 2,
+    "phone_landing_cards_visible": 2,
+    "evidence_images": ["S-1.png", "S-6.png", "S-7-1.png", "S-7-2.png"],
+    "steps_needed": "Count of 4 and first 2 cards: 0 steps (S-1/S-6). Cards 3-4 (ledger#40 merge gate, ledger#45 launch offer): 2+ pane scrolls on phone (S-7-1, S-7-2); a third card edge peeks on both landings but its content is not readable without scrolling."
+  },
+  "C6": {
+    "tickets_visible_on_landing": 4,
+    "initiatives": {
+      "Sync engine v2 (epic widgets#100, run-1)": ["widgets#100 (epic, idle)", "widgets#101", "widgets#102", "widgets#103", "widgets#111"],
+      "Lane billing (run-2)": "UNANSWERABLE - member list not expanded"
+    },
+    "standalone_tickets": ["atlas#9", "ledger#40", "atlas#7", "gizmo#21", "widgets#140", "gizmo#22"],
+    "unassigned_tickets": ["ledger#51 (Billing: proration rules - likely Lane billing but membership not shown)", "ledger#52 (Billing: tax lookup service - likely Lane billing but membership not shown)"],
+    "evidence_images": ["S-1.png", "S-2.png", "S-4.png", "S-5.png", "S-7-2.png", "S-7-3.png", "S-7-4.png"],
+    "steps_needed": "Landing count: 0 steps (S-1; 4th row widgets#111 partially cut). Full open list: 2+ phone pane scrolls (S-7-2..S-7-4). Run-1 membership: 1 view switch + 1 click (S-4). Lane billing membership never shown. gizmo tickets shown as 'not in flow' in offline lane: 1 view switch + 2 scrolls + 1 click (S-5)."
+  },
+  "M5": {
+    "initiatives": [
+      {
+        "name": "Sync engine v2 (Epic widgets#100, run-1, 4 slots)",
+        "progress": "2 of 12 done",
+        "state_counts": {"running": 4, "blocked": "UNANSWERABLE in rollup (0 ready, 6 waiting)", "waiting": 6},
+        "health": "blocked_on_operator",
+        "contradictions": "Rollup and member list count widgets#103 as 'running' ('A ticket is running'), but landing shows it BLOCKED / needs you with its single worker idle and PR #203 failing. The epic widgets#100 itself shows IDLE on landing while its run is 'active'. Members marked 'waiting' in the run appear as 'blocked' in the queue/graph. widgets#151 sits in the sync lane and is unlocked by #103 but is not in the run-1 member list."
+      },
+      {
+        "name": "Lane billing (run-2, 2 slots)",
+        "progress": "1 of 6 done",
+        "state_counts": {"running": 2, "blocked": "UNANSWERABLE", "waiting": 3},
+        "health": "advancing",
+        "contradictions": ""
+      },
+      {
+        "name": "ledger#40 PR stack (Move invoices to the new ledger table)",
+        "progress": "Step 2 of 3, 1 merged, 33% landed",
+        "state_counts": {"running": 0, "blocked": 0, "waiting": 1},
+        "health": "blocked_on_operator",
+        "contradictions": ""
+      }
+    ],
+    "evidence_images": ["S-1.png", "S-2.png", "S-4.png", "S-3.png", "S-7-3.png"],
+    "steps_needed": "Run rollups: 1 view switch (S-2). Run-1 members: 1 view switch + 1 click (S-4). widgets#103 actual state: 1 click from landing (S-3). ledger#40 stack: 0 steps (S-1)."
+  },
+  "M6": {
+    "top_blocker": "widgets#103 - Migrate sync state to the v2 schema (blocked: decide how the v2 migration treats tenants with null cursors; PR #203 failing)",
+    "direct_downstream_count": 5,
+    "direct_downstream_items": ["ledger#58", "widgets#104", "widgets#105", "widgets#107", "widgets#151"],
+    "transitive_downstream_count": 6,
+    "transitive_downstream_items": ["ledger#58", "widgets#104", "widgets#105", "widgets#107", "widgets#151", "widgets#108"],
+    "cross_repo_or_initiative_impact": ["ledger#58 - Billing: sync invoices to the widgets tenant (ledger repo, blocked by widgets#103)"],
+    "unblocking_action": "Reply on the widgets#103 Blocked needs-you card (card a2) with a decision on how the v2 migration treats tenants with null cursors; PR #203 is also failing and needs review",
+    "evidence_images": ["S-3.png", "S-5.png", "S-2.png", "S-1.png"],
+    "steps_needed": "Direct unlocks: 1 click from landing (S-3). Transitive chain (#105 -> #108): 1 view switch (S-2 blocked list) or 1 view switch + 2 scrolls + 1 click (S-5). Queue blocked list shows 11 but only 7 visible, so further transitive items may exist."
+  },
+  "M7": {
+    "slots_used": 13,
+    "slots_cap": 14,
+    "slots_free": 1,
+    "tickets_actively_running": 6,
+    "header_running_label": "13 running · flow 14 · cap 14",
+    "slots_by_initiative": {"Sync engine v2 (run-1)": 4, "Lane billing (run-2)": 2},
+    "waiting_by_cause": {"person": 3, "dependency": 11, "slot": 13},
+    "evidence_images": ["S-1.png", "S-2.png", "S-7-2.png", "S-7-3.png", "S-7-4.png"],
+    "steps_needed": "Header: 0 steps. Slots free and ready/blocked counts: 1 view switch (S-2). Running vs needs-you/idle/paused grouping: landing, 2+ phone scrolls (S-7-2..S-7-4). Header '13 running' counts all 13 in-progress issues, of which only 6 are in the Running group (3 needs you, 3 idle, 1 paused). Person count excludes paused gizmo#22 (needs a decision on queue persistence) and the ledger#45 launch offer."
+  },
+  "M8": {
+    "stalled_initiatives": [
+      {
+        "name": "offline track (gizmo)",
+        "tickets": ["gizmo#20", "gizmo#21", "gizmo#22", "gizmo#23", "gizmo#24", "gizmo#30", "gizmo#31"],
+        "evidence": "gizmo#21 idle/IN REVIEW 6h 11m, draft PR #31 waiting on device test (PR age 6h 55m); gizmo#22 PAUSED 6h 2m ('needs a decision on queue persistence'), not in a needs-you card; gizmo#20/23/24 open and 'not in flow'; gizmo#30/31 ready but unlaunched. No flow run covers this track."
+      }
+    ],
+    "distinction_note": "Stalled = long age (6h+) with idle/paused/not-in-flow status and no needs-you card driving it. Items waiting on an active operator decision have a Needs-you card with a concrete reply (widgets#103, atlas#9, ledger#40, ledger#45) and recent ages (11-36m), so Sync engine v2 is classed blocked_on_operator rather than stalled.",
+    "evidence_images": ["S-5.png", "S-7-3.png", "S-7-4.png", "S-2.png"],
+    "steps_needed": "Idle/paused rows: 2+ phone pane scrolls (S-7-3, S-7-4). Offline lane: 1 view switch + 2 scrolls + 1 click (S-5)."
+  },
+  "Z5": {
+    "run_progress": "run-1 active, 4 slots: 2 of 12 done · 4 running · 0 ready · 6 waiting (epic widgets#100 itself shows IDLE 3m, 'run-1: 2 done, 4 running, 6 waiting')",
+    "open_tickets": [
+      "widgets#100 Sync engine v2 (epic watcher, IDLE, not in flow)",
+      "widgets#101 Add a sync cursor to the change log (running)",
+      "widgets#102 Batch outbound sync writes (running)",
+      "widgets#103 Migrate sync state to the v2 schema (run says running; actually BLOCKED/needs you, worker idle)",
+      "widgets#104 Backfill cursors for existing tenants (waiting on #103)",
+      "widgets#105 Drop the v1 sync tables (waiting on #103, #104)",
+      "widgets#107 Resume sync after a crash (waiting on #103)",
+      "widgets#108 Sync settings page (waiting on #105)",
+      "widgets#111 Detect concurrent edits (running)",
+      "widgets#112 Last-writer-wins merge policy (waiting on #111)",
+      "widgets#114 Show conflicts in the activity log (waiting on #112)",
+      "widgets#151 Add a dry-run flag (blocked by #103; in sync lane but not in run-1 list)",
+      "Done/closed: widgets#106, widgets#109. No nested sub-epic children visible."
+    ],
+    "active_prs": [201, 202, 203, 211],
+    "active_blocker": "widgets#103 - Blocked: 'Decide how the v2 migration treats tenants with null cursors'; PR #203 FAILING; latest note 'retrying the migration test (2 of 2) failed again' (10:30)",
+    "total_steps_required": "1 click from landing for the #103 drawer (S-3); 1 view switch + 1 click to expand run-1 members (S-4); 1 view switch + 2 scrolls + 1 click for the graph trace (S-5); PR list visible at 0 steps on desktop for #203/#211 (S-1) but #201/#202 need 2+ phone pane scrolls (S-7-3, S-7-4). Total roughly 2 view switches, 4+ scrolls, 3 clicks.",
+    "evidence_images": ["S-1.png", "S-2.png", "S-3.png", "S-4.png", "S-5.png", "S-7-3.png", "S-7-4.png"],
+    "steps_needed": "2 view switches + 4+ scrolls + 3 clicks combined"
+  }
+}

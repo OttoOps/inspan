@@ -1,0 +1,230 @@
+{
+  "Z4": {
+    "items": [
+      {
+        "label": "widgets#103",
+        "kind": "blocker",
+        "required_action": "Decide how the v2 migration treats tenants with null cursors"
+      },
+      {
+        "label": "atlas#9",
+        "kind": "choice/gate",
+        "required_action": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects"
+      },
+      {
+        "label": "ledger#40",
+        "kind": "merge gate",
+        "required_action": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a"
+      },
+      {
+        "label": "ledger#45",
+        "kind": "launch offer",
+        "required_action": "Decide whether to launch ledger#45 next (click launch or skip)"
+      }
+    ],
+    "desktop_landing_cards_visible": 2,
+    "phone_landing_cards_visible": 2,
+    "evidence_images": [
+      "S-1.png",
+      "S-6.png",
+      "S-7-1.png",
+      "S-7-2.png"
+    ],
+    "steps_needed": "0 steps for S-1.png and S-6.png; 2+ pane scrolls from landing for S-7-1.png and S-7-2.png"
+  },
+  "C6": {
+    "tickets_visible_on_landing": 4,
+    "initiatives": {
+      "Sync engine v2": [
+        "widgets#100",
+        "widgets#101",
+        "widgets#102",
+        "widgets#103",
+        "widgets#104",
+        "widgets#105",
+        "widgets#107",
+        "widgets#108",
+        "widgets#111",
+        "widgets#112",
+        "widgets#114"
+      ],
+      "Lane billing": [
+        "ledger#51",
+        "ledger#52",
+        "ledger#53",
+        "ledger#54",
+        "ledger#58"
+      ]
+    },
+    "standalone_tickets": [
+      "atlas#7",
+      "atlas#9",
+      "atlas#11",
+      "ledger#40",
+      "ledger#45",
+      "widgets#140",
+      "widgets#141",
+      "widgets#142",
+      "widgets#152",
+      "gizmo#20",
+      "gizmo#21",
+      "gizmo#22",
+      "gizmo#23",
+      "gizmo#24",
+      "gizmo#30",
+      "gizmo#31"
+    ],
+    "unassigned_tickets": [],
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png",
+      "S-4.png",
+      "S-5.png",
+      "S-7-2.png",
+      "S-7-3.png",
+      "S-7-4.png"
+    ],
+    "steps_needed": "0 steps (S-1.png), 1 view switch (S-2.png), 1 view switch + 1 click (S-4.png), 1 view switch + 2 scrolls + 1 click (S-5.png), 2+ pane scrolls from landing (S-7-2.png to S-7-4.png)"
+  },
+  "M5": {
+    "initiatives": [
+      {
+        "name": "Sync engine v2",
+        "progress": "2 of 12 done",
+        "state_counts": "4 running · 0 ready · 6 waiting",
+        "health": "blocked_on_operator",
+        "contradictions": "Rollup in S-2 and S-4 reports 4 running and 0 blocked, counting widgets#103 as running ('A ticket is running'), whereas in S-1, S-3, and S-5, widgets#103 is blocked on an operator decision ('X BLOCKED' / 'needs you') with its worker idle and PR #203 failing."
+      },
+      {
+        "name": "Lane billing",
+        "progress": "1 of 6 done",
+        "state_counts": "2 running · 0 ready · 3 waiting",
+        "health": "advancing",
+        "contradictions": ""
+      }
+    ],
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png",
+      "S-3.png",
+      "S-4.png",
+      "S-5.png"
+    ],
+    "steps_needed": "0 steps (S-1.png); 1 view switch (S-2.png); 1 click from landing (S-3.png); 1 view switch + 1 click (S-4.png); 1 view switch + 2 scrolls + 1 click (S-5.png)"
+  },
+  "M6": {
+    "top_blocker": "widgets#103",
+    "direct_downstream_count": 5,
+    "direct_downstream_items": [
+      "ledger#58",
+      "widgets#104",
+      "widgets#105",
+      "widgets#107",
+      "widgets#151"
+    ],
+    "transitive_downstream_count": 6,
+    "transitive_downstream_items": [
+      "ledger#58",
+      "widgets#104",
+      "widgets#105",
+      "widgets#107",
+      "widgets#151",
+      "widgets#108"
+    ],
+    "cross_repo_or_initiative_impact": [
+      "ledger#58"
+    ],
+    "unblocking_action": "Decide how the v2 migration treats tenants with null cursors",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png",
+      "S-3.png",
+      "S-5.png"
+    ],
+    "steps_needed": "0 steps (S-1.png), 1 click from landing (S-3.png), 1 view switch (S-2.png), 1 view switch + 2 scrolls + 1 click (S-5.png)"
+  },
+  "M7": {
+    "slots_used": 13,
+    "slots_cap": 14,
+    "slots_free": 1,
+    "tickets_actively_running": 6,
+    "header_running_label": "13 running · flow 14 · cap 14",
+    "slots_by_initiative": {
+      "Sync engine v2": 4,
+      "Lane billing": 2
+    },
+    "waiting_by_cause": {
+      "person": "UNANSWERABLE",
+      "dependency": "UNANSWERABLE",
+      "slot": "UNANSWERABLE"
+    },
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png",
+      "S-7-2.png",
+      "S-7-3.png"
+    ],
+    "steps_needed": "0 steps (S-1.png), 1 view switch (S-2.png), 2+ pane scrolls from landing (S-7-2.png, S-7-3.png)"
+  },
+  "M8": {
+    "stalled_initiatives": [
+      {
+        "name": "offline track (gizmo)",
+        "tickets": [
+          "gizmo#20",
+          "gizmo#21",
+          "gizmo#22",
+          "gizmo#23",
+          "gizmo#24",
+          "gizmo#30",
+          "gizmo#31"
+        ],
+        "evidence": "No active flow run ('not in flow' in S-5); gizmo#21 has been idle in review for 6h 11m, gizmo#22 has been paused for 6h 2m, and no workers are actively advancing them."
+      }
+    ],
+    "distinction_note": "Items waiting on an active operator decision appear in the top-level 'Needs you' section with actionable decision cards, reply/choice buttons, and recent timestamps (<1 hour, e.g., 11m, 25m, 36m). Stalled items are not in flow, have long elapsed times (>6 hours) with no active workers advancing them, and gizmo#22 is paused without an active Needs You card in the operator's queue.",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png",
+      "S-5.png",
+      "S-7-3.png",
+      "S-7-4.png"
+    ],
+    "steps_needed": "0 steps (S-1.png), 1 view switch (S-2.png), 1 view switch + 2 scrolls + 1 click (S-5.png), 2+ pane scrolls from landing (S-7-3.png, S-7-4.png)"
+  },
+  "Z5": {
+    "run_progress": "2 of 12 done · 4 running · 0 ready · 6 waiting",
+    "open_tickets": [
+      "widgets#100 (Epic watcher)",
+      "widgets#101",
+      "widgets#102",
+      "widgets#103",
+      "widgets#104",
+      "widgets#105",
+      "widgets#107",
+      "widgets#108",
+      "widgets#111",
+      "widgets#112",
+      "widgets#114"
+    ],
+    "active_prs": [
+      "#201",
+      "#202",
+      "#203",
+      "#211"
+    ],
+    "active_blocker": "widgets#103: PR #203 failing migration tests; blocked waiting on operator decision 'Decide how the v2 migration treats tenants with null cursors'",
+    "total_steps_required": "1 view switch to Queue & Graph (S-2), 1 click to expand run-1 member list (S-4), and 1 click to open widgets#103 detail drawer from landing (S-3) [or 1 view switch + 2 scrolls + 1 click in S-5]",
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png",
+      "S-3.png",
+      "S-4.png",
+      "S-5.png",
+      "S-7-2.png",
+      "S-7-3.png",
+      "S-7-4.png"
+    ],
+    "steps_needed": "0 steps (S-1.png), 1 view switch (S-2.png), 1 click from landing (S-3.png), 1 view switch + 1 click (S-4.png), 1 view switch + 2 scrolls + 1 click (S-5.png), 2+ pane scrolls from landing (S-7-2.png to S-7-4.png)"
+  }
+}
