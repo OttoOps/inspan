@@ -1,6 +1,6 @@
 ---
 name: setup-t3-workflow
-description: Set up or change the T3 workflow's slots - the reviewer that checks a PR before it opens, the worker's passes, credential renewal, delivery (merge, tag-deploy, or multi-step pipelines in .t3-workflow.json), the ticket and worker models, project flow, and remote board access - by detecting what is installed and interviewing the user one slot at a time, then writing the config. Use when the user asks to set up the T3 workflow, change the reviewer, use a different model for workers or tickets, add a cleanup or voice pass, renew a credential, deploy with tags, or configure multi-stage delivery or .t3-workflow.json, configure project flow or auto-launching issues, open the board from a phone or another device, and when a role reports no T3 workflow config yet. Safe to run again to change one slot.
+description: Set up or change the T3 workflow's slots - the reviewer that checks a PR before it opens, the worker's passes, credential renewal, delivery (merge, tag-deploy, or multi-step pipelines in .inspan.json), the ticket and worker models, project flow, and remote board access - by detecting what is installed and interviewing the user one slot at a time, then writing the config. Use when the user asks to set up the T3 workflow, change the reviewer, use a different model for workers or tickets, add a cleanup or voice pass, renew a credential, deploy with tags, or configure multi-stage delivery or .inspan.json (formerly .t3-workflow.json), configure project flow or auto-launching issues, open the board from a phone or another device, and when a role reports no T3 workflow config yet. Safe to run again to change one slot.
 ---
 
 The T3 workflow's roles name capabilities, not skills. Each **slot** holds
@@ -41,10 +41,12 @@ one. The JSON it prints is the interview's only source of facts:
 - `steps`: the setup steps `recorded` in the config, and those `missing`,
   each with its `id`, its `kind` (`interview`, naming a `slot`, or `auto`)
   and, for an interview step, the slot setup has not asked about yet.
-- `platform`, and `config`: its `path`, whether it `exists`, its `repoPath`
-  (`.t3-workflow.json`) and `repoExists`, its `problems`, and `repoProblems`
-  from the repository's `AGENTS.md` block and `.t3-workflow.json`, which
-  the user fixes in those files.
+- `platform`, and `config`: its `path` (where a write goes), whether it
+  `exists`, its `readPath` (the file read now, which on an older install is
+  the legacy file, or `null`), its `repoPath` (`.inspan.json`), `repoExists`
+  and `repoReadPath`, its `problems`, and `repoProblems`
+  from the repository's `AGENTS.md` block and `.inspan.json` (or an older
+  repository's `.t3-workflow.json`), which the user fixes in those files.
 
 Also read t3cm's pools (the groups of provider instances a launch can be
 spread across), through `mcp__t3cm__execute` or `t3cm exec -`:
@@ -114,7 +116,7 @@ the result, and prints the new `t3cm slots` lines. `--unset <slot>` (or
 from an empty file.
 
 To write repository-level settings (such as a multi-step `delivery.steps`
-pipeline) to the repository's `.t3-workflow.json` instead of the user
+pipeline) to the repository's `.inspan.json` instead of the user
 config, pass `--repo-config` (with the same `--repo <dir>` when targeting
 another repository, and without `--asked`, which applies only to the user
 config):
@@ -127,7 +129,7 @@ JSON
 
 `--repo-config` validates the file, merges into `config.repoPath`, omits
 per-machine `steps` and `writtenBy`, and prints the new `t3cm slots` lines.
-When the user sets a repo-level delivery pipeline in `.t3-workflow.json`
+When the user sets a repo-level delivery pipeline in `.inspan.json`
 during a full interview, still write the user config (passing `--asked` for
 the interviewed slots) and run the `--repo-config` write as a second
 command.
@@ -138,9 +140,9 @@ command.
   get the skill, and that the roles skip it until it is installed.
 
 Show the user the printed slot lines as the summary. A slot whose line ends
-in `[.t3-workflow.json]` or `[AGENTS.md]` is set by that repository, which
-wins over the user config there (`.t3-workflow.json` wins over `AGENTS.md`);
-tell the user, and offer to update `.t3-workflow.json` (with
+in `[.inspan.json]`, `[.t3-workflow.json]` or `[AGENTS.md]` is set by that
+repository, which wins over the user config there (the JSON file wins over
+`AGENTS.md`); tell the user, and offer to update `.inspan.json` (with
 `--repo-config`) or the `AGENTS.md` block when they want the change in that
 repository.
 

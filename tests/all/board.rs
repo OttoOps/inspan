@@ -7037,13 +7037,14 @@ fn install_skills(home: &std::path::Path, release: &str) {
 
 fn setup_done(home: &std::path::Path) {
     std::fs::create_dir_all(home.join(".claude")).unwrap();
-    let cfg = home.join(".config").join("t3-workflow").join("config.json");
+    let cfg = t3_codemode::platform::config_dir_under(home, None).join("workflow.json");
     let steps: Vec<String> = t3_codemode::steps::catalog(&t3_codemode::skills::Bundle::embedded())
         .unwrap()
         .into_iter()
         .filter(|s| s.kind == t3_codemode::steps::Kind::Interview)
         .map(|s| s.id)
         .collect();
+    std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
     std::fs::write(cfg, json!({"version": 1, "passes": ["pr"], "steps": steps}).to_string()).unwrap();
 }
 
@@ -7255,7 +7256,7 @@ async fn a_new_slot_or_a_broken_config_names_the_setup_skill() {
     let k = result(&s.h.exec("async () => (await wf.status()).skills").await);
     assert_eq!(k["configState"], "problem", "{k}");
     let fix = k["fixes"][0].as_str().unwrap();
-    assert!(fix.starts_with("fix ") && fix.ends_with("config.json, then run setup-t3-workflow"), "{k}");
+    assert!(fix.starts_with("fix ") && fix.ends_with("workflow.json, then run setup-t3-workflow"), "{k}");
     let (st, _) = state_and_health(&s).await;
     let r = drift_page(&html, &st);
     assert_eq!(r["label"], "Workflow config ignored", "{r}");
@@ -7263,7 +7264,7 @@ async fn a_new_slot_or_a_broken_config_names_the_setup_skill() {
 }
 
 fn write_workflow_config(h: &H, cfg: Value) {
-    let p = h.dir.path().join("home/.config/t3-workflow/config.json");
+    let p = t3_codemode::platform::config_dir_under(&h.dir.path().join("home"), None).join("workflow.json");
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     std::fs::write(p, cfg.to_string()).unwrap();
 }
@@ -7545,12 +7546,19 @@ async fn board_launch_fails_with_error_card_on_invalid_slot_choices_never_fallin
 
     // 6. Broken user workflow config never falls back silently to default.
     std::fs::remove_file(repo.join("AGENTS.md")).unwrap();
-    std::fs::write(s.h.dir.path().join("home/.config/t3-workflow/config.json"), "{broken json").unwrap();
+    std::fs::write(
+        t3_codemode::platform::config_dir_under(&s.h.dir.path().join("home"), None).join("workflow.json"),
+        "{broken json",
+    )
+    .unwrap();
     let out = s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#6' })").await;
     assert!(err_text(&out).contains("workflow config problem"), "{}", out.text);
 
     // 7. No config and T3 offers no Claude -> fails with error card instead of sending claudeAgent.
-    std::fs::remove_file(s.h.dir.path().join("home/.config/t3-workflow/config.json")).unwrap();
+    std::fs::remove_file(
+        t3_codemode::platform::config_dir_under(&s.h.dir.path().join("home"), None).join("workflow.json"),
+    )
+    .unwrap();
     s.h.fake.set_providers(vec![codex_provider("codex", &["gpt-6.2-sol"])]);
     let out = s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#7' })").await;
     assert!(err_text(&out).contains("no enabled Claude provider"), "{}", out.text);
@@ -7739,7 +7747,7 @@ async fn board_ticket_model_picker_persists_both_modes_and_launches_follow_witho
     assert_eq!(models["modelsRev"], 1);
 
     // Persisted to workflow user config while preserving unrelated slots and worker model.
-    let wf_path = s.h.dir.path().join("home/.config/t3-workflow/config.json");
+    let wf_path = t3_codemode::platform::config_dir_under(&s.h.dir.path().join("home"), None).join("workflow.json");
     let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&wf_path).unwrap()).unwrap();
     assert_eq!(on_disk["review"], "cbrip:sol-loop");
     assert_eq!(on_disk["passes"], json!(["unslop", "pr"]));
@@ -7980,7 +7988,7 @@ async fn worker_model_server() -> Srv {
 }
 
 fn workflow_config_path(h: &H) -> std::path::PathBuf {
-    h.dir.path().join("home/.config/t3-workflow/config.json")
+    t3_codemode::platform::config_dir_under(&h.dir.path().join("home"), None).join("workflow.json")
 }
 
 fn read_workflow_config(h: &H) -> Value {
@@ -8159,7 +8167,7 @@ async fn board_worker_model_rejects_invalid_input_and_leaves_the_file_as_it_was(
     let err: Value = r.json().await.unwrap();
     let msg = err["error"].as_str().unwrap();
     assert!(
-        msg.starts_with("workflow config invalid: config.json.credentials[0].match: not a regular expression"),
+        msg.starts_with("workflow config invalid: workflow.json.credentials[0].match: not a regular expression"),
         "{msg}"
     );
     assert_eq!(std::fs::read(workflow_config_path(&s.h)).unwrap(), before);
@@ -12931,25 +12939,29 @@ async fn board_workflow_route_rejects_invalid_input_and_leaves_the_file_as_it_wa
     let before = std::fs::read(workflow_config_path(&s.h)).unwrap();
 
     let cases: Vec<(&str, Value, &str)> = vec![
-        ("review", json!("not a skill!"), "config.json.review: 'not a skill!' is not a skill name"),
-        ("review", json!(5), "config.json.review: 5 is not a skill name"),
+        ("review", json!("not a skill!"), "workflow.json.review: 'not a skill!' is not a skill name"),
+        ("review", json!(5), "workflow.json.review: 5 is not a skill name"),
         ("review", json!("ghost"), "review: skill ghost is not installed"),
-        ("passes", json!("pr"), "config.json.passes: must be a list of skill names"),
+        ("passes", json!("pr"), "workflow.json.passes: must be a list of skill names"),
         ("passes", json!(["pr", "ghost"]), "passes[1]: skill ghost is not installed"),
         (
             "credentials",
             json!([{"match": "ok", "skill": "aws-renew"}, {"match": "(", "skill": "aws-renew"}]),
-            "workflow config invalid: config.json.credentials[1].match: not a regular expression",
+            "workflow config invalid: workflow.json.credentials[1].match: not a regular expression",
         ),
-        ("credentials", json!([{"match": "x"}]), "config.json.credentials[0]: needs exactly the keys match and skill"),
+        (
+            "credentials",
+            json!([{"match": "x"}]),
+            "workflow.json.credentials[0]: needs exactly the keys match and skill",
+        ),
         ("credentials", json!([{"match": "x", "skill": "ghost"}]), "credentials[0]: skill ghost is not installed"),
         (
             "delivery",
             json!({"mode": "merge", "steps": [{"id": "merge"}]}),
-            "config.json.delivery: cannot mix steps/closeAfter with legacy mode/skill",
+            "workflow.json.delivery: cannot mix steps/closeAfter with legacy mode/skill",
         ),
-        ("delivery", json!({"mode": "tag-deploy"}), "config.json.delivery: tag-deploy needs a deploy skill"),
-        ("delivery", json!({"mode": "ship"}), "config.json.delivery.mode: 'ship' is not one of merge, tag-deploy"),
+        ("delivery", json!({"mode": "tag-deploy"}), "workflow.json.delivery: tag-deploy needs a deploy skill"),
+        ("delivery", json!({"mode": "ship"}), "workflow.json.delivery.mode: 'ship' is not one of merge, tag-deploy"),
         (
             "delivery",
             json!({"steps": [{"id": "deploy", "kind": "skill", "skill": "ghost", "gate": "always", "scope": "pr"}]}),
@@ -13082,7 +13094,7 @@ async fn board_page_workflow_tab_edits_saves_and_clears_each_slot() {
         .map(|n| json!({"name": n, "where": "~/.claude/skills", "inline": false}))
         .collect();
     let view = json!({
-        "configPath": "~/.config/t3-workflow/config.json",
+        "configPath": "~/.config/inspan/workflow.json",
         "configError": null,
         "configProblems": [],
         "slots": {
@@ -13106,7 +13118,7 @@ async fn board_page_workflow_tab_edits_saves_and_clears_each_slot() {
             r##"
 const tick = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 let cur = JSON.parse(JSON.stringify(view));
-const regexErr = "workflow config invalid: config.json.credentials[1].match: not a regular expression: regex parse error:\n    (a; b\n    ^\nerror: unclosed group";
+const regexErr = "workflow config invalid: workflow.json.credentials[1].match: not a regular expression: regex parse error:\n    (a; b\n    ^\nerror: unclosed group";
 fetchReply = (url, opts) => {
   const m = (opts && opts.method) || "GET";
   const reply = (code, data) => Promise.resolve({ ok: code < 300, status: code, json: async () => JSON.parse(JSON.stringify(data)) });
@@ -14634,4 +14646,23 @@ async fn the_selected_card_is_framed_inside_its_own_bounds() {
         assert!(!body.contains("background"), "a selected card keeps its gate tint: {head} {{{body}}}");
     }
     assert_eq!(rules, 1, "one rule draws every selected card");
+}
+
+#[tokio::test]
+async fn board_workflow_save_on_a_legacy_only_install_writes_workflow_json() {
+    let s = workflow_server().await;
+    let base: Value = serde_json::from_str(WORKFLOW_BASE).unwrap();
+    let legacy = s.h.dir.path().join("home/.config/t3-workflow/config.json");
+    std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+    std::fs::write(&legacy, base.to_string()).unwrap();
+    let view = s.get("/api/settings/workflow").await;
+    assert_eq!(view["slots"]["review"]["value"], "sol-loop", "the legacy file is read: {view}");
+    assert_eq!(view["configPath"].as_str(), workflow_config_path(&s.h).to_str(), "saves go to workflow.json");
+
+    let r = s.put("/api/settings/workflow/review", json!({"value": "pr"}), Some(&s.csrf())).await;
+    assert_eq!(r.status(), 200);
+    let mut want = base.clone();
+    want["review"] = json!("pr");
+    assert_eq!(read_workflow_config(&s.h), want, "workflow.json starts from the legacy file's keys");
+    assert_eq!(std::fs::read_to_string(&legacy).unwrap(), base.to_string(), "the legacy file is left as it was");
 }

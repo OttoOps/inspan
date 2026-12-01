@@ -47,3 +47,4 @@ mod upstream_e2e;
 mod upstream_manager;
 mod voice;
 mod wf;
+mod workflow_paths;

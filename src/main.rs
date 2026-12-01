@@ -245,7 +245,7 @@ enum SetupCmd {
         #[arg(long, env = "T3CODE_THREAD_ID")]
         thread: Option<String>,
     },
-    /// Merge slot settings from stdin into the user config file and print the resulting slots
+    /// Merge slot settings from stdin into the user workflow.json and print the resulting slots
     Write {
         /// The repository (default: the current directory's)
         #[arg(long)]
@@ -262,7 +262,7 @@ enum SetupCmd {
         /// A slot the user was asked about, kept ones too, recorded as a done setup step
         #[arg(long, value_name = "SLOT[,SLOT]")]
         asked: Vec<String>,
-        /// Write to the repository's .t3-workflow.json instead of the user config file
+        /// Write to the repository's .inspan.json instead of the user workflow.json
         #[arg(long)]
         repo_config: bool,
         /// Skip querying T3 capabilities through the running service
@@ -1228,7 +1228,7 @@ async fn run_doctor(a: DoctorArgs) -> Result<ExitCode> {
     let (cfg, found) = doctor::t3cm_config(&config::default_path());
     f.extend(found);
     f.extend(doctor::pools(&eff, cfg.as_ref()));
-    f.extend(doctor::legacy_board(cfg.as_ref()));
+    f.extend(doctor::legacy_board(cfg.as_ref(), &folders.config));
     f.extend(doctor::remote_board(cfg.as_ref(), a.port, health_val.as_ref(), &TailscaleCli::from_env()));
     let home = t3_codemode::drift::Home::from_env()?;
     let bundle = skills::Bundle::embedded();

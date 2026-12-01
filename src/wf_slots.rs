@@ -116,7 +116,7 @@ impl Ctx {
             "codexHome": self.folders.codex.to_string_lossy(),
             "geminiHome": self.folders.gemini.to_string_lossy(),
             "folderFrom": self.folder_source,
-            "config": self.folders.config.to_string_lossy(),
+            "config": self.folders.user_config().to_string_lossy(),
         })
     }
 }

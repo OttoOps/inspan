@@ -9,7 +9,18 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 pub const CONFIG_VERSION: u64 = 1;
-pub const REPO_CONFIG_FILE: &str = ".t3-workflow.json";
+pub const REPO_CONFIG_FILE: &str = ".inspan.json";
+pub const LEGACY_REPO_CONFIG_FILE: &str = ".t3-workflow.json";
+pub const REPO_CONFIG_FILES: [&str; 2] = [REPO_CONFIG_FILE, LEGACY_REPO_CONFIG_FILE];
+pub const USER_CONFIG_FILE: &str = "workflow.json";
+
+pub fn repo_config_path(root: &Path) -> PathBuf {
+    crate::config::pick_path(root.join(REPO_CONFIG_FILE), root.join(LEGACY_REPO_CONFIG_FILE))
+}
+
+pub fn names_repo_config(text: &str) -> bool {
+    REPO_CONFIG_FILES.iter().any(|f| text.contains(f))
+}
 pub const SLOTS: &[&str] = &["review", "passes", "credentials", "delivery", "models"];
 const TOP_KEYS: &[&str] = &["version", "review", "passes", "credentials", "delivery", "models", "writtenBy", "steps"];
 pub const DELIVERY_MODES: &[&str] = &["merge", "tag-deploy"];
@@ -539,6 +550,8 @@ pub struct Folders {
     pub codex: PathBuf,
     pub gemini: PathBuf,
     pub config: PathBuf,
+    #[serde(default)]
+    pub legacy_config: PathBuf,
 }
 
 impl Folders {
@@ -546,8 +559,13 @@ impl Folders {
         let var = |k| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
         let home = crate::skills::user_home().context("no home folder: set HOME (USERPROFILE on Windows)")?;
         let mut f = Folders::under(&home, var("XDG_CONFIG_HOME").as_deref());
+        #[cfg(not(target_os = "linux"))]
+        if crate::platform::home_dir().as_deref() == Some(home.as_path()) {
+            f.config = crate::platform::config_dir().join(USER_CONFIG_FILE);
+        }
         if let Some(p) = var("T3WF_CONFIG") {
-            f.config = p;
+            f.config = p.clone();
+            f.legacy_config = p;
         }
         if let Some(p) = var("CLAUDE_CONFIG_DIR") {
             f.claude = p;
@@ -568,8 +586,13 @@ impl Folders {
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             gemini: home.join(".gemini"),
-            config: config.join("t3-workflow").join("config.json"),
+            config: crate::platform::config_dir_under(home, config_home).join(USER_CONFIG_FILE),
+            legacy_config: config.join("t3-workflow").join("config.json"),
         }
+    }
+
+    pub fn user_config(&self) -> PathBuf {
+        crate::config::pick_path(self.config.clone(), self.legacy_config.clone())
     }
 
     pub fn default_claude(&self) -> PathBuf {
@@ -581,7 +604,7 @@ impl Folders {
     }
 
     pub fn manifest(&self) -> PathBuf {
-        self.config.parent().map_or_else(|| PathBuf::from("installed.json"), |d| d.join("installed.json"))
+        self.legacy_config.parent().map_or_else(|| PathBuf::from("installed.json"), |d| d.join("installed.json"))
     }
 }
 
@@ -1318,11 +1341,11 @@ pub fn parse_agent_workflow(text: &str) -> (Map<String, Value>, Vec<String>) {
 
 pub fn repo_delivery_lacks_skill(root: &Path, user_delivery: Option<&Value>) -> bool {
     let (block, _) = repo_override(root);
-    let repo_path = root.join(REPO_CONFIG_FILE);
+    let repo_path = repo_config_path(root);
     let repo_json = std::fs::read(&repo_path)
         .ok()
         .and_then(|raw| parse_user_config(&repo_path, &raw).ok())
-        .filter(|c| validate_config(c, REPO_CONFIG_FILE).is_empty())
+        .filter(|c| validate_config(c, &file_label(&repo_path)).is_empty())
         .unwrap_or_default();
     let mut d: Map<String, Value> = [("mode".to_string(), json!("merge"))].into_iter().collect();
     for layer in [user_delivery, block.get("delivery"), repo_json.get("delivery")] {
@@ -1846,7 +1869,16 @@ fn merge_delivery_layer(prev: &Map<String, Value>, next_layer: &Map<String, Valu
     None
 }
 
-fn merged(user: &Map<String, Value>, block: &Map<String, Value>, repo_json: &Map<String, Value>) -> Eff {
+fn file_label(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn merged(
+    user: &Map<String, Value>,
+    block: &Map<String, Value>,
+    repo_json: &Map<String, Value>,
+    repo_label: &str,
+) -> Eff {
     let mut eff = Eff {
         review: (Value::Null, "default".into()),
         passes: (Vec::new(), "default".into()),
@@ -1855,7 +1887,7 @@ fn merged(user: &Map<String, Value>, block: &Map<String, Value>, repo_json: &Map
         models: MODEL_ROLES.iter().map(|r| (r.to_string(), (None, "default".to_string()))).collect(),
         review_set: false,
     };
-    for (src, cfg) in [("user", user), ("AGENTS.md", block), (REPO_CONFIG_FILE, repo_json)] {
+    for (src, cfg) in [("user", user), ("AGENTS.md", block), (repo_label, repo_json)] {
         if let Some(r) = cfg.get("review") {
             eff.review = (r.clone(), src.into());
             eff.review_set = true;
@@ -2092,16 +2124,18 @@ impl Resolved {
     }
 
     pub fn build_user_with(folders: &Folders, skills: Vec<Skill>) -> Resolved {
-        let config_raw = read_optional(&folders.config);
+        let config_path = folders.user_config();
+        let config_raw = read_optional(&config_path);
         let config_exists = !matches!(config_raw, Ok(None));
         let snap = Snapshot {
             fingerprint: String::new(),
-            folders: folders.clone(),
             root: PathBuf::new(),
             listed: Vec::new(),
+            config_path,
             config_exists,
             config_raw,
             agents_md_raw: Ok(None),
+            repo_config_path: PathBuf::from(REPO_CONFIG_FILE),
             repo_config_exists: false,
             repo_config_raw: Ok(None),
             skills,
@@ -2110,7 +2144,7 @@ impl Resolved {
     }
 
     fn build_from_snapshot(s: &Snapshot) -> Resolved {
-        let config_file = &s.folders.config;
+        let config_file = &s.config_path;
         let mut config_problems = Vec::new();
         let mut user = match &s.config_raw {
             Ok(Some(raw)) => match parse_user_config(config_file, raw) {
@@ -2127,8 +2161,7 @@ impl Resolved {
             }
         };
         if !user.is_empty() {
-            let base = config_file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            config_problems.extend(validate_config(&user, &base));
+            config_problems.extend(validate_config(&user, &file_label(config_file)));
         }
         if !config_problems.is_empty() {
             user = Map::new();
@@ -2138,10 +2171,11 @@ impl Resolved {
             Ok(None) => (Map::new(), Vec::new()),
             Err(e) => (Map::new(), vec![e.clone()]),
         };
-        let repo_config_path = s.root.join(REPO_CONFIG_FILE);
+        let repo_config_path = &s.repo_config_path;
+        let repo_label = file_label(repo_config_path);
         let mut repo_json_problems = Vec::new();
         let mut repo_json = match &s.repo_config_raw {
-            Ok(Some(raw)) => match parse_user_config(&repo_config_path, raw) {
+            Ok(Some(raw)) => match parse_user_config(repo_config_path, raw) {
                 Ok(c) => c,
                 Err(e) => {
                     repo_json_problems.push(e);
@@ -2155,13 +2189,13 @@ impl Resolved {
             }
         };
         if !repo_json.is_empty() {
-            repo_json_problems.extend(validate_config(&repo_json, REPO_CONFIG_FILE));
+            repo_json_problems.extend(validate_config(&repo_json, &repo_label));
         }
         if !repo_json_problems.is_empty() {
             repo_json = Map::new();
         }
         repo_problems.extend(repo_json_problems);
-        let eff = merged(&user, &block, &repo_json);
+        let eff = merged(&user, &block, &repo_json, &repo_label);
         let resolver = Resolver::from_disk(s.skills.clone(), &s.listed);
         let review = if !eff.review_set {
             let hit = resolver.resolve(DEFAULT_REVIEW);
@@ -2189,7 +2223,7 @@ impl Resolved {
         Resolved {
             repo: text(&s.root),
             config: s.config_exists.then(|| text(config_file)),
-            repo_config: s.repo_config_exists.then(|| text(&repo_config_path)),
+            repo_config: s.repo_config_exists.then(|| text(repo_config_path)),
             review,
             passes,
             credentials,
@@ -2774,12 +2808,13 @@ fn read_skill_file(p: &Path) -> Option<(std::fs::Metadata, Vec<u8>)> {
 
 pub struct Snapshot {
     pub fingerprint: String,
-    folders: Folders,
     root: PathBuf,
     listed: Vec<String>,
+    config_path: PathBuf,
     config_exists: bool,
     config_raw: std::result::Result<Option<Vec<u8>>, String>,
     agents_md_raw: std::result::Result<Option<Vec<u8>>, String>,
+    repo_config_path: PathBuf,
     repo_config_exists: bool,
     repo_config_raw: std::result::Result<Option<Vec<u8>>, String>,
     skills: Vec<Skill>,
@@ -2803,15 +2838,16 @@ impl Snapshot {
             h.update(s.as_bytes());
             h.update(b",");
         }
-        let config_raw = read_optional(&folders.config);
+        let config_path = folders.user_config();
+        let config_raw = read_optional(&config_path);
         let config_exists = !matches!(config_raw, Ok(None));
-        stamp_bytes(&mut h, &folders.config, &config_raw);
+        stamp_bytes(&mut h, &config_path, &config_raw);
 
         let agents_path = root.join("AGENTS.md");
         let agents_md_raw = read_optional(&agents_path);
         stamp_bytes(&mut h, &agents_path, &agents_md_raw);
 
-        let repo_config_path = root.join(REPO_CONFIG_FILE);
+        let repo_config_path = repo_config_path(root);
         let repo_config_raw = read_optional(&repo_config_path);
         let repo_config_exists = !matches!(repo_config_raw, Ok(None));
         stamp_bytes(&mut h, &repo_config_path, &repo_config_raw);
@@ -2886,12 +2922,13 @@ impl Snapshot {
         let fingerprint = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
         Snapshot {
             fingerprint,
-            folders: folders.clone(),
             root: root.to_path_buf(),
             listed: listed.to_vec(),
+            config_path,
             config_exists,
             config_raw,
             agents_md_raw,
+            repo_config_path,
             repo_config_exists,
             repo_config_raw,
             skills,

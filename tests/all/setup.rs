@@ -83,7 +83,7 @@ impl SetupEnv {
         let port = closed.local_addr().unwrap().port();
         let claude = home.join(".claude");
         let codex = home.join(".codex");
-        let config = home.join(".config").join("t3-workflow").join("config.json");
+        let config = t3_codemode::platform::config_dir_under(&home, None).join("workflow.json");
         SetupEnv { dir, home, repo, bin, claude, codex, config, closed, port }
     }
 
@@ -808,7 +808,7 @@ fn write_leaves_no_staged_file_on_failed_save() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     entries.sort();
-    assert_eq!(entries, vec!["config.json"]);
+    assert_eq!(entries, vec!["workflow.json"]);
 }
 
 #[test]
@@ -1187,7 +1187,7 @@ fn steps_malformed_claude_headers_does_not_abort_steps_status() {
     assert!(!s.missing_steps().contains(&"mcp:config-dir-header".to_string()));
 }
 
-// ---------------------------------------------------------------- Composable delivery & .t3-workflow.json
+// ---------------------------------------------------------------- Composable delivery & .inspan.json
 
 #[test]
 fn setup_detect_and_write_handle_delivery_steps_and_repo_config() {
@@ -1210,15 +1210,15 @@ fn setup_detect_and_write_handle_delivery_steps_and_repo_config() {
     let out = s.write_err(&lms_delivery, &["--no-t3", "--repo-config", "--asked", "delivery"]);
     assert!(String::from_utf8_lossy(&out.stderr).contains("--asked only applies to the user config"));
 
-    // Write lms delivery steps to repo .t3-workflow.json
+    // Write lms delivery steps to repo .inspan.json
     let out = s.write_ok(&lms_delivery, &["--no-t3", "--repo-config"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let repo_cfg = s.repo.join(".t3-workflow.json");
+    let repo_cfg = s.repo.join(".inspan.json");
     assert!(repo_cfg.exists());
     assert!(!s.config.exists(), "writing --repo-config must not touch user config");
     assert!(stdout.contains(&format!("wrote {}", realpath(&repo_cfg).display())), "{stdout}");
     assert!(stdout.contains("publish via lms-publish"), "{stdout}");
-    assert!(stdout.contains("[.t3-workflow.json]"), "{stdout}");
+    assert!(stdout.contains("[.inspan.json]"), "{stdout}");
 
     let saved_repo: Value = serde_json::from_str(&std::fs::read_to_string(&repo_cfg).unwrap()).unwrap();
     assert_eq!(saved_repo["version"], 1);
@@ -1226,7 +1226,7 @@ fn setup_detect_and_write_handle_delivery_steps_and_repo_config() {
     assert!(saved_repo.get("steps").is_none(), "repo config must not record per-machine setup steps");
     assert!(saved_repo.get("writtenBy").is_none());
 
-    // detect reads .t3-workflow.json and searches every configured delivery step skill
+    // detect reads .inspan.json and searches every configured delivery step skill
     let detected = s.detect(&["--no-t3"]);
     assert_eq!(detected["config"]["repoExists"], true);
     assert_eq!(detected["config"]["repoProblems"], json!([]));
@@ -1307,4 +1307,39 @@ fn steps_detect_reports_missing_antigravity_step_until_registered() {
     )
     .unwrap();
     assert!(!s.missing_steps().contains(&"mcp:antigravity".to_string()));
+}
+
+#[test]
+fn write_moves_a_legacy_only_user_config_into_workflow_json() {
+    let s = SetupEnv::new();
+    s.skill(&s.home.join(".agents/skills"), "pr", false);
+    s.skill(&s.home.join(".agents/skills"), "unslop", false);
+    let legacy = s.home.join(".config").join("t3-workflow").join("config.json");
+    std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+    let before = json!({"version": 1, "review": "pr", "passes": ["pr"]}).to_string();
+    std::fs::write(&legacy, &before).unwrap();
+    let detected = s.detect(&["--no-t3"])["config"].clone();
+    assert_eq!(detected["exists"], true, "the legacy file is read");
+    assert_eq!(detected["readPath"].as_str(), legacy.to_str());
+    assert_eq!(detected["path"].as_str(), s.config.to_str(), "writes go to workflow.json");
+
+    let out = s.write_ok(&json!({"passes": ["unslop"]}), &["--no-t3"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(&format!("wrote {}", realpath(&s.config).display())));
+    assert_eq!(s.saved(), json!({"version": 1, "review": "pr", "passes": ["unslop"]}));
+    assert_eq!(std::fs::read_to_string(&legacy).unwrap(), before, "the legacy file is left as it was");
+}
+
+#[test]
+fn write_repo_config_moves_a_legacy_repo_file_into_inspan_json() {
+    let s = SetupEnv::new();
+    s.skill(&s.home.join(".agents/skills"), "pr", false);
+    let legacy = s.repo.join(".t3-workflow.json");
+    let before = json!({"version": 1, "review": "pr"}).to_string();
+    std::fs::write(&legacy, &before).unwrap();
+
+    s.write_ok(&json!({"passes": ["pr"]}), &["--no-t3", "--repo-config"]);
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(s.repo.join(".inspan.json")).unwrap()).unwrap();
+    assert_eq!(saved, json!({"version": 1, "review": "pr", "passes": ["pr"]}));
+    assert_eq!(std::fs::read_to_string(&legacy).unwrap(), before, "the legacy file is left as it was");
+    assert!(!s.config.exists(), "--repo-config leaves the user config alone");
 }

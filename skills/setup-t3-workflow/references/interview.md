@@ -100,17 +100,17 @@ and a multi-step pipeline (ask for each stage's `id`, runner, `gate`,
 `scope`, optional `paths`, optional `watch`, and `closeAfter`). Delivery
 usually differs by repository: when it does, leave the user config on
 `merge` and write the repository's multi-step pipeline to its repo-root
-`.t3-workflow.json` using `t3cm setup write --repo-config` (step 3; do not
+`.inspan.json` using `t3cm setup write --repo-config` (step 3; do not
 pass `--asked` with `--repo-config`). Existing `Delivery:` and `Deploy
 skill:` bullets in `AGENTS.md` still work for simple `tag-deploy`, and
-`.t3-workflow.json` wins over `AGENTS.md` when present
+`.inspan.json` wins over `AGENTS.md` when present
 ([slots.md](../../t3-workflow/slots.md#where-settings-live)).
 
 **Records**
 
 - Single merge: `"delivery": {"mode": "merge"}`
 - Legacy tag-deploy: `"delivery": {"mode": "tag-deploy", "skill": "<name>"}`
-- Multi-step pipeline (usually written to `.t3-workflow.json` via
+- Multi-step pipeline (usually written to `.inspan.json` via
   `t3cm setup write --repo-config`):
 
 ```json

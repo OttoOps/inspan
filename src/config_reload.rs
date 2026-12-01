@@ -19,6 +19,15 @@ impl Wf {
         self.reload_locked()
     }
 
+    pub async fn reload_workflow(&self) -> Reloaded {
+        let _g = self.config_lock.lock().await;
+        self.models_rev.fetch_add(1, Ordering::AcqRel);
+        self.refresh_skills();
+        self.changed();
+        tracing::info!("workflow config reloaded");
+        Reloaded { restart: Vec::new() }
+    }
+
     pub(crate) fn reload_locked(&self) -> Result<Reloaded> {
         let path = self.config_path();
         let mut next: Config = Document::read(&path)

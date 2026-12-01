@@ -26,7 +26,7 @@ fn text(out: &Output) -> String {
 }
 
 fn config_path(home: &Path) -> PathBuf {
-    home.join(".config").join("t3-workflow").join("config.json")
+    t3_codemode::platform::config_dir_under(home, None).join("workflow.json")
 }
 
 fn write_config(home: &Path, cfg: &Value) {
@@ -992,4 +992,28 @@ fn write_antigravity_serializes_concurrent_writers() {
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
     assert_eq!(saved["mcpServers"]["other"], json!({"command": "other"}));
     assert_eq!(saved["mcpServers"]["t3cm"], steps::antigravity_entry(&bin));
+}
+
+#[test]
+fn update_records_steps_from_a_legacy_config_into_workflow_json_only_when_it_is_valid() {
+    let home = tempfile::tempdir().unwrap();
+    assert!(t3cm(home.path(), &["skills", "install"]).status.success());
+    std::fs::create_dir(home.path().join(".claude")).unwrap();
+    let legacy = home.path().join(".config").join("t3-workflow").join("config.json");
+
+    let broken = json!({"version": 1, "review": 5}).to_string();
+    std::fs::write(&legacy, &broken).unwrap();
+    let out = t3cm(home.path(), &["skills", "update"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(!config_path(home.path()).exists(), "an invalid legacy config is not copied into workflow.json");
+    assert_eq!(std::fs::read_to_string(&legacy).unwrap(), broken);
+
+    let valid = json!({"version": 1, "passes": ["pr"]}).to_string();
+    std::fs::write(&legacy, &valid).unwrap();
+    let out = t3cm(home.path(), &["skills", "update"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let saved = read_config(home.path());
+    assert_eq!(saved["passes"], json!(["pr"]), "{saved}");
+    assert!(saved["steps"].as_array().is_some_and(|s| !s.is_empty()), "{saved}");
+    assert_eq!(std::fs::read_to_string(&legacy).unwrap(), valid, "the legacy file is left as it was");
 }

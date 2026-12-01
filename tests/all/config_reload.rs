@@ -357,3 +357,28 @@ async fn the_cli_says_when_the_service_did_not_reload() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn the_reload_route_takes_the_workflow_config_too() {
+    let h = H::new();
+    let url = format!("http://127.0.0.1:{}/reload", serve(&h).await);
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let home = h.dir.path().join("home");
+    let workflow = t3_codemode::platform::config_dir_under(&home, None).join("workflow.json");
+    let legacy = home.join(".config").join("t3-workflow").join("config.json");
+    std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+    std::fs::write(&legacy, r#"{"version": 1}"#).unwrap();
+    std::fs::write(file(&h), "{").unwrap();
+
+    for path in [&workflow, &legacy] {
+        let body = json!({"path": Document::location(path).to_string_lossy()});
+        let done = http.post(&url).json(&body).send().await.unwrap();
+        assert_eq!(done.status(), 200, "{}", path.display());
+        assert_eq!(done.json::<Value>().await.unwrap(), json!({"restart": []}), "a broken config.json is not read");
+    }
+
+    let other = http.post(&url).json(&json!({"path": "/elsewhere/workflow.json"})).send().await.unwrap();
+    assert_eq!(other.status(), 409);
+    let reply: Value = other.json().await.unwrap();
+    assert_eq!(reply["workflowPath"].as_str(), Document::location(&workflow).to_str());
+}

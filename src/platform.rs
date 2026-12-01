@@ -59,6 +59,22 @@ pub fn legacy_config_dir() -> PathBuf {
     config_base().join(LEGACY_APP)
 }
 
+pub fn config_dir_under(home: &Path, xdg_config: Option<&Path>) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    let base = {
+        let _ = xdg_config;
+        home.join("Library").join("Application Support")
+    };
+    #[cfg(windows)]
+    let base = {
+        let _ = xdg_config;
+        home.join("AppData").join("Local")
+    };
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let base = xdg_config.map(Path::to_path_buf).unwrap_or_else(|| home.join(".config"));
+    base.join(APP)
+}
+
 pub fn new_state_dir() -> PathBuf {
     state_base().join(APP)
 }
