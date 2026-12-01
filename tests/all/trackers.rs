@@ -216,7 +216,7 @@ async fn launches_jira_ref_via_trackers_config_and_dedupes_browse_url() {
     let msg = l["message"].as_str().unwrap();
     assert!(msg.starts_with("Work PROJ-123 with the t3-ticket skill."), "{msg}");
     assert!(
-        msg.contains(r#"wf.join({ parent: "board", label: "PROJ-123", role: "ticket", issue: "PROJ-123" })"#),
+        msg.contains(r#"wf.join({ parent: "board", label: "PROJ-123", role: "ticket", issue: "PROJ-123", launchId: ""#),
         "{msg}"
     );
 

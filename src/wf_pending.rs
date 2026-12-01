@@ -1,14 +1,16 @@
 use std::collections::HashMap;
 
-use anyhow::Result;
-use serde_json::json;
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
 
-use crate::board::{BOARD, NewCard, board_join_call};
+use crate::board::{BOARD, LaunchArgs, NewCard, board_join_call};
 use crate::harness::Thread;
+use crate::store::DroppedLaunch;
 use crate::store::Pending;
 use crate::wf::{ENDED_BADLY, WATCHER, Wf, child_join_call, header, thread_is_busy, thread_is_stopped};
 
 const PENDING_GRACE_MINUTES: f64 = 5.0;
+const DROPPED_BY_HAND: &str = "launch dropped by hand";
 
 enum Seen {
     Gone(&'static str),
@@ -35,6 +37,71 @@ impl Parent {
 }
 
 impl Wf {
+    pub async fn drop_launch(&self, label: &str, launch_id: &str) -> Result<Value> {
+        let d = self.drop_board_launch(label, launch_id, false).await?;
+        self.dropped_by_hand(d)
+    }
+
+    pub async fn retry_launch(&self, label: &str, launch_id: &str) -> Result<Value> {
+        let d = self.drop_board_launch(label, launch_id, true).await?;
+        let p = d.pending.clone();
+        let dropped = self.dropped_by_hand(d)?;
+        let launch = self
+            .launch_ticket(LaunchArgs {
+                issue: p.identity.issue.unwrap_or_default(),
+                parent_issue: p.identity.parent_issue,
+                part: p.identity.part,
+                project: p.project,
+                title: None,
+                model: None,
+                effort: None,
+            })
+            .await?;
+        Ok(json!({"ok": launch["ok"], "dropped": dropped, "launch": launch}))
+    }
+
+    async fn drop_board_launch(&self, label: &str, launch_id: &str, relaunch: bool) -> Result<DroppedLaunch> {
+        let missing = || anyhow!("no pending launch {label:?} with launch id {launch_id} on the board");
+        let _g = self.lock.lock().await;
+        let seen = self
+            .store
+            .pending_all()?
+            .into_iter()
+            .find(|p| p.parent == BOARD && p.label == label && p.launch_id.as_deref() == Some(launch_id))
+            .ok_or_else(missing)?;
+        if relaunch && seen.identity.issue.is_none() {
+            bail!("{label} has no issue to launch again; drop it instead");
+        }
+        if seen.thread.is_none() && self.launch_in_flight(label) {
+            bail!(
+                "{label} is still launching: T3 has not answered its launch request yet, so drop it once that call ends"
+            );
+        }
+        self.store.pending_drop(BOARD, &seen, DROPPED_BY_HAND, &self.now())?.ok_or_else(missing)
+    }
+
+    fn dropped_by_hand(&self, d: DroppedLaunch) -> Result<Value> {
+        let label = d.pending.label.as_str();
+        let mut cards = d.cards;
+        if let Some(thread) = &d.pending.thread {
+            cards.extend(self.resolve_ticket_cards(thread, DROPPED_BY_HAND)?);
+        }
+        let body = format!("{label}'s launch was dropped by hand before it joined, so its slot is free.");
+        self.store.msg_new(WATCHER, BOARD, "note", &body, &self.now())?;
+        tracing::info!(label, "dropped pending launch {label} by hand");
+        self.changed();
+        self.flow_soon();
+        Ok(json!({
+            "ok": true,
+            "label": label,
+            "issue": d.pending.identity.issue,
+            "thread": d.pending.thread,
+            "link": d.pending.link,
+            "picks": d.picks,
+            "cards": cards,
+        }))
+    }
+
     pub(crate) async fn reconcile_pending(&self, actions: &mut Vec<String>) -> Result<()> {
         let mut parents: HashMap<String, Parent> = HashMap::new();
         for p in self.store.pending_all()? {
@@ -194,8 +261,8 @@ impl Wf {
     ) -> Result<bool> {
         let now = self.now();
         let call = match p.parent == BOARD {
-            true => board_join_call(&p.label, &p.identity),
-            false => child_join_call(&p.parent, &p.label, &p.role, p.params, &p.identity),
+            true => board_join_call(&p.label, &p.identity, p.launch_id.as_deref()),
+            false => child_join_call(&p.parent, &p.label, &p.role, p.params, &p.identity, p.launch_id.as_deref()),
         };
         let why = format!("Your turn ended {ended:.0} min ago and this thread has not joined its t3cm link yet.");
         let handle = self.store.msg_new(WATCHER, thread, "nudge", &why, &now)?;

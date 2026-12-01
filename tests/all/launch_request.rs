@@ -239,6 +239,7 @@ async fn a_reservation_t3_was_never_asked_to_launch_is_dropped_after_a_restart()
         nudged: None,
         unlinked: false,
         launch: PendingLaunch { stage, client_request_id: Some(format!("t3cm-board-{label}")), ..Default::default() },
+        launch_id: None,
     };
     h.app.store.pending_put(&row("widgets#7", Some(LaunchStage::Preparing))).unwrap();
     h.app.store.pending_put(&row("widgets#8", None)).unwrap();

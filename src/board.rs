@@ -872,15 +872,20 @@ pub fn identity_args(id: &Identity) -> String {
         .collect()
 }
 
-pub(crate) fn board_join_call(label: &str, id: &Identity) -> String {
+pub(crate) fn launch_id_arg(launch_id: Option<&str>) -> String {
+    launch_id.map(|l| format!(", launchId: {}", json!(l))).unwrap_or_default()
+}
+
+pub(crate) fn board_join_call(label: &str, id: &Identity, launch_id: Option<&str>) -> String {
     format!(
-        "async () => {{ await wf.join({{ parent: \"board\", label: {}, role: \"ticket\"{} }}); return \"joined\"; }}",
+        "async () => {{ await wf.join({{ parent: \"board\", label: {}, role: \"ticket\"{}{} }}); return \"joined\"; }}",
         json!(label),
-        identity_args(id)
+        identity_args(id),
+        launch_id_arg(launch_id)
     )
 }
 
-fn board_link(label: &str, id: &Identity) -> String {
+fn board_link(label: &str, id: &Identity, launch_id: &str) -> String {
     format!(
         "## t3-codemode link\n\
          This thread reports to the t3-codemode board, not to a parent thread. Before anything else, call \
@@ -888,15 +893,15 @@ fn board_link(label: &str, id: &Identity) -> String {
          {}\n\
          Send gates, blockers and the handoff with wf.send; the user answers them on the board and the answer \
          arrives here as a [t3cm reply]. Progress is wf.send({{ kind: \"note\" }}).",
-        board_join_call(label, id)
+        board_join_call(label, id, Some(launch_id))
     )
 }
 
-pub fn ticket_brief(url: &str, label: &str, id: &Identity) -> String {
-    format!("Work {url} with the t3-ticket skill.\n\n{}", board_link(label, id))
+pub fn ticket_brief(url: &str, label: &str, id: &Identity, launch_id: &str) -> String {
+    format!("Work {url} with the t3-ticket skill.\n\n{}", board_link(label, id, launch_id))
 }
 
-fn epic_ticket_brief(url: &str, label: &str, id: &Identity, epic: &EpicLaunch) -> String {
+fn epic_ticket_brief(url: &str, label: &str, id: &Identity, launch_id: &str, epic: &EpicLaunch) -> String {
     let note = match epic {
         EpicLaunch::Offer(_) => format!(
             "{label} is an epic with open sub-issues. In place of a serial split, t3cm put a card on the board \
@@ -908,7 +913,7 @@ fn epic_ticket_brief(url: &str, label: &str, id: &Identity, epic: &EpicLaunch) -
              \"Epic runs\" section: take the epic's watcher role and split nothing."
         ),
     };
-    format!("Work {url} with the t3-ticket skill.\n\n{note}\n\n{}", board_link(label, id))
+    format!("Work {url} with the t3-ticket skill.\n\n{note}\n\n{}", board_link(label, id, launch_id))
 }
 
 pub(crate) const EPIC_PREVIEW: Duration = Duration::from_secs(6);
@@ -1003,8 +1008,8 @@ pub(crate) fn pick_project(projects: Vec<Value>, wanted: &str) -> Option<Value> 
     projects.into_iter().nth(at)
 }
 
-pub fn dispatch_brief(request: &str, label: &str) -> String {
-    format!("{request}\n\n{}", board_link(label, &Identity::default()))
+pub fn dispatch_brief(request: &str, label: &str, launch_id: &str) -> String {
+    format!("{request}\n\n{}", board_link(label, &Identity::default(), launch_id))
 }
 
 fn dispatch_topic(request: &str) -> String {
@@ -2923,9 +2928,9 @@ impl Wf {
                 return self.launch_failed(&err_label, &format!("Cannot launch {err_label}: {e:#}")).map(|v| (v, None));
             }
         };
-        let label =
+        let (label, launch_id) =
             match self.reserve_label(&issue.label(), false, Some(&project_id), Some(&issue), &identity, own).await? {
-                Ok(label) => label,
+                Ok(reserved) => reserved,
                 Err(full) => return self.at_ticket_cap(&err_label, &full).map(|v| (v, None)),
             };
         let title = match nonempty(a.title) {
@@ -2950,8 +2955,8 @@ impl Wf {
             _ => None,
         };
         let message = match &epic {
-            Some(e) => epic_ticket_brief(issue.reference(), &label, &identity, e),
-            None => ticket_brief(issue.reference(), &label, &identity),
+            Some(e) => epic_ticket_brief(issue.reference(), &label, &identity, &launch_id, e),
+            None => ticket_brief(issue.reference(), &label, &identity, &launch_id),
         };
         let epic_offer = match &epic {
             Some(EpicLaunch::Offer(preview)) => {
@@ -3029,11 +3034,12 @@ impl Wf {
             Ok(r) => r,
             Err(e) => return self.launch_failed(&base, &format!("Cannot dispatch {base}: {e:#}")),
         };
-        let label = match self.reserve_label(&base, true, Some(&project_id), None, &Identity::default(), None).await? {
-            Ok(label) => label,
-            Err(full) => return self.at_ticket_cap(&base, &full),
-        };
-        let message = dispatch_brief(request, &label);
+        let (label, launch_id) =
+            match self.reserve_label(&base, true, Some(&project_id), None, &Identity::default(), None).await? {
+                Ok(reserved) => reserved,
+                Err(full) => return self.at_ticket_cap(&base, &full),
+            };
+        let message = dispatch_brief(request, &label, &launch_id);
         let caller = caller.filter(|c| !c.is_empty());
         let after = AfterLaunch {
             ask: caller.map(String::from),
@@ -3156,7 +3162,7 @@ impl Wf {
         issue: Option<&Issue>,
         identity: &Identity,
         own: Option<u64>,
-    ) -> Result<std::result::Result<String, String>> {
+    ) -> Result<std::result::Result<(String, String), String>> {
         let params = self.config().link_params("overseer", "ticket")?;
         let _g = self.lock.lock().await;
         if let Some(full) = self.ticket_cap_full(own)? {
@@ -3189,6 +3195,7 @@ impl Wf {
                 bail!("{wanted} is already on the board; close or finish it before launching it again");
             }
         };
+        let launch_id = random_id();
         self.store.pending_put(&Pending {
             parent: BOARD.into(),
             label: label.clone(),
@@ -3208,6 +3215,7 @@ impl Wf {
                 client_request_id: Some(format!("t3cm-board-{}", random_id())),
                 ..Default::default()
             },
+            launch_id: Some(launch_id.clone()),
         })?;
         self.launching_set().insert(board_launch_key(&label));
         if let Some(id) = own {
@@ -3215,7 +3223,7 @@ impl Wf {
         }
         drop(_g);
         self.changed();
-        Ok(Ok(label))
+        Ok(Ok((label, launch_id)))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3388,6 +3396,10 @@ impl Wf {
             self.store.pending_put(&p)?;
         }
         Ok(())
+    }
+
+    pub(crate) fn launch_in_flight(&self, label: &str) -> bool {
+        self.launching_set().contains(&board_launch_key(label))
     }
 
     fn launching_set(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<String>> {
@@ -4336,7 +4348,7 @@ impl Wf {
                 "pr": self.pr_view(&live["pr"]), "done": false, "closedHow": null, "joined": false, "workers": [],
                 "progress": null,
                 "issue": p.identity.issue, "parentIssue": p.identity.parent_issue, "part": p.identity.part,
-                "lastUp": local_clock(&p.at), "upAt": p.at, "last": null,
+                "lastUp": local_clock(&p.at), "upAt": p.at, "launchId": p.launch_id, "last": null,
             });
             pending.push(self.titled(v, &p.label, p.identity.issue.as_deref(), p.identity.part.as_deref()));
         }

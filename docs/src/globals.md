@@ -87,7 +87,7 @@ parent and a child, and the service keeps every link and message in its store.
   same title leaves another launch on the pending list.
 - `wf.openChild({role, label})` returns a `brief` block the parent pastes into
   the child's launch brief; the child runs the
-  `wf.join({parent, label, role, down, miss, stall})` call it contains. When
+  `wf.join({parent, label, role, down, miss, stall, launchId})` call it contains. When
   the parent launches the child with `t3.t3_thread_launch` in `execute`, the
   service records the new thread on its launch in the pending list, and the
   watcher's never-joined report links to it.
@@ -325,6 +325,20 @@ The watcher also checks each launched thread that has not joined yet:
 A dropped launch frees its [ticket cap](config.md#the-ticket-cap) slot, so its
 issue can launch again, and its never-joined card closes. A launch that is
 still running gets the never-joined report once it has waited `down` minutes.
+
+To clear a board launch by hand, use the board's
+[pending routes](board.md#http-routes). Dropping a launch frees its slot and
+closes its never-joined card. It also gives back
+the pool pick of a launch that never got a thread. Retrying a launch drops it,
+then launches its issue again.
+
+Each launch on the pending list, from the board or from `wf.openChild`, has a
+`launchId`, and the `wf.join` call in its brief carries it. When the thread
+has no link to that parent yet, the join fails if no pending launch has that
+`launchId` any more, or if the row under its parent and label has a different
+one. A join with no `launchId`, from a brief sent before t3cm gave launches
+ids, fails when that row names a different thread. A thread whose launch was
+dropped can't join late, and can't take over the launch that replaced it.
 
 ```js
 async () => {
