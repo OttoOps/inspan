@@ -63,6 +63,7 @@ pub struct ListThreads {
     pub statuses: Vec<String>,
     pub limit: Option<u32>,
     pub cursor: Option<String>,
+    pub include_subagents: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

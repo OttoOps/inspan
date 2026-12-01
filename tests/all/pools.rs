@@ -1922,3 +1922,70 @@ async fn a_launch_that_fails_after_its_caller_left_rolls_back_only_its_own_debit
     assert_eq!(h.app.store.picks("opus", 100).unwrap().len(), 1);
     assert_eq!(launch(&h, 2).await["instanceId"], "claude-a");
 }
+
+#[tokio::test]
+async fn a_pick_can_avoid_the_callers_driver() {
+    let h = mixed(claude_and_codex(), false);
+    let r = result(&h.exec("async () => wf.pick({ pool: 'frontier', avoidDriver: 'claudeAgent' })").await);
+    assert_eq!(r["instanceId"], "codex-a");
+    assert_eq!(r["skipped"], json!([{"instanceId": "claude-a", "reason": "same driver as caller"}]));
+    assert!(r["reason"].as_str().unwrap().ends_with("skipped claude-a same driver as caller"), "{r}");
+    let r = result(&h.exec("async () => wf.pick({ pool: 'frontier', avoidDriver: 'codex' })").await);
+    assert_eq!(r["instanceId"], "claude-a");
+
+    let only_codex = mixed(
+        json!([{"instanceId": "codex-a", "model": ASTRA, "effort": "xhigh"},
+               {"instanceId": "codex-b", "model": ASTRA, "effort": "xhigh"}]),
+        false,
+    );
+    let out = only_codex.exec("async () => wf.pick({ pool: 'frontier', avoidDriver: 'codex' })").await;
+    assert!(err_text(&out).contains("pool frontier has no member that is not a codex instance"), "{}", out.text);
+    assert!(only_codex.app.store.picks("frontier", 10).unwrap().is_empty(), "a refused pick records nothing");
+}
+
+#[tokio::test]
+async fn the_review_slot_hints_avoid_driver_for_a_mixed_reviewer_pool() {
+    let h = mixed(claude_and_codex(), false);
+    let repo = h.dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let cfg = t3_codemode::platform::config_dir_under(&h.dir.path().join("home"), None).join("workflow.json");
+    std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+    std::fs::write(&cfg, json!({"models": {"reviewer": {"pool": "frontier"}}}).to_string()).unwrap();
+    let code = format!("async () => wf.slot(\"review\", {{ repo: {:?} }})", repo.to_string_lossy());
+
+    h.fake.update(WORKER, json!({"providerInstanceId": "claude-a"}));
+    let r = result(&h.exec_as(WORKER, &code).await);
+    assert_eq!(
+        r["model"]["modelSelection"],
+        json!({"pool": "frontier", "avoidDriver": "claudeAgent",
+               "pick": "wf.pick({ pool: \"frontier\", avoidDriver: \"claudeAgent\" }) gives the modelSelection"})
+    );
+    h.fake.update(WORKER, json!({"providerInstanceId": "codex-b"}));
+    let r = result(&h.exec_as(WORKER, &code).await);
+    assert_eq!(r["model"]["modelSelection"]["avoidDriver"], "codex");
+    let other =
+        format!("async () => wf.slot(\"review\", {{ repo: {:?}, instance: \"claude-a\" }})", repo.to_string_lossy());
+    let r = result(&h.exec_as(WORKER, &other).await);
+    assert_eq!(r["model"]["modelSelection"]["avoidDriver"], json!(null), "another instance's view gets no hint");
+
+    std::fs::write(&cfg, json!({"models": {"reviewer": {"pool": "nowhere"}}}).to_string()).unwrap();
+    let r = result(&h.exec_as(WORKER, &code).await);
+    assert_eq!(r["model"]["modelSelection"]["avoidDriver"], json!(null), "only a configured mixed pool gets the hint");
+}
+
+#[tokio::test]
+async fn a_subagent_stopped_on_a_usage_limit_benches_its_member_but_is_never_offered_a_move() {
+    let h = pooled("weighted", two(1, 1));
+    stopped(&h, "review:a", "claude-a", "failed", T0, true);
+    h.fake.update("review:a", json!({"relationshipToParent": "subagent", "parentThreadId": WORKER}));
+    snooze(&h, "review:a", RESET);
+    assert_eq!(mark(&h).await, [format!("limited claude-a until {}", local_clock(RESET))]);
+
+    let ticket = launch(&h, 41).await;
+    let thread = ticket["thread"].as_str().unwrap().to_string();
+    h.wf(&thread, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket"})).await;
+    h.fake.update(&thread, json!({"relationshipToParent": "subagent", "parentThreadId": WORKER}));
+    limit_stop_on(&h, &thread);
+    mark(&h).await;
+    assert!(move_cards(&h).is_empty(), "a subagent thread is never offered a move");
+}

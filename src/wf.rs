@@ -180,6 +180,8 @@ struct FeedArgs {
 #[serde(deny_unknown_fields)]
 struct PickArgs {
     pool: String,
+    #[serde(rename = "avoidDriver")]
+    avoid_driver: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -694,7 +696,10 @@ impl Wf {
                 let a: AnswerArgs = parse(method, args)?;
                 return self.answer(&a.id, &a.text).await;
             }
-            "pick" => return Ok(serde_json::to_value(self.pick(&parse::<PickArgs>(method, args)?.pool).await?)?),
+            "pick" => {
+                let a: PickArgs = parse(method, args)?;
+                return Ok(serde_json::to_value(self.pick_unlike(&a.pool, a.avoid_driver.as_deref()).await?)?);
+            }
             "picked" => {
                 let a: PickedArgs = parse(method, args)?;
                 return self.picked(a.pick, &a.thread);

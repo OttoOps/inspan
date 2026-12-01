@@ -645,10 +645,12 @@ impl FakeT3 {
                     args["statuses"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect());
                 let limit = args["limit"].as_u64().unwrap_or(u64::MAX) as usize;
                 let start = args["cursor"].as_u64().unwrap_or(0) as usize;
+                let subagents = args["includeSubagents"].as_bool().unwrap_or(false);
                 let matching: Vec<&Value> = st
                     .threads
                     .values()
                     .filter(|t| wanted.as_ref().is_none_or(|w| w.contains(&t["status"].as_str().unwrap_or(""))))
+                    .filter(|t| subagents || t["relationshipToParent"] != "subagent")
                     .collect();
                 let threads: Vec<Value> = matching.iter().skip(start).take(limit).map(|t| (*t).clone()).collect();
                 let next = (start.saturating_add(limit) < matching.len()).then(|| start + limit);

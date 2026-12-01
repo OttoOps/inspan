@@ -385,6 +385,16 @@ impl Wf {
         Caps::Got(base)
     }
 
+    async fn pool_has_other_driver(&self, pool: &str, driver: &str) -> bool {
+        let Some(pool) = self.config().pools.get(pool).cloned().filter(|p| p.mixed) else { return false };
+        for m in &pool.members {
+            if self.driver_of(&m.instance_id).await.is_some_and(|d| d != driver) {
+                return true;
+            }
+        }
+        false
+    }
+
     async fn linked_profile(&self, caller: Option<&str>) -> Option<(String, &'static str)> {
         let own = self.store.link_get(caller?).ok().flatten().filter(|l| !l.closed)?;
         if let Some(p) = own.profile {
@@ -468,6 +478,17 @@ impl Wf {
                         m["modelSelection"] = model_selection(reviewer, ctx.instance.as_deref(), &caps);
                         m
                     };
+                    if a.instance.is_none()
+                        && let (Some(driver), Some(pool)) =
+                            (ctx.driver.as_deref(), out["model"]["spec"]["pool"].as_str())
+                        && self.pool_has_other_driver(pool, driver).await
+                    {
+                        out["model"]["modelSelection"] = json!({
+                            "pool": pool,
+                            "avoidDriver": driver,
+                            "pick": format!("wf.pick({{ pool: {pool:?}, avoidDriver: {driver:?} }}) gives the modelSelection"),
+                        });
+                    }
                 }
                 if profiled {
                     out["profile"] = active.as_ref().map_or(Value::Null, slots::ActiveProfile::to_json);
