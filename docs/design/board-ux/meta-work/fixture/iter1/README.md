@@ -7,6 +7,17 @@ Issue [#398](https://github.com/OttoOps/t3-codemode/issues/398) runs the
 #397. The [mockup round](../../mockups/evaluation/README.md) judged the design;
 this round judges what shipped.
 
+## Round 2
+
+[`round-2/`](round-2/README.md) reran the protocol on `10f34c92`, the build
+with #477, #478 and #479. `score_calibration.py` still reports `OVERALL=FAIL`
+for both layouts. A hand read that corrects four scorer checks, filed as
+[#522](https://github.com/OttoOps/t3-codemode/issues/522), passes Workspace
+on Conditions 2 to 4. Dispatch fails Condition 3 on one shared slop defect,
+the epic watcher row's doubled blocked mark, filed as
+[#521](https://github.com/OttoOps/t3-codemode/issues/521). The rest of this
+page is round 1, unchanged.
+
 ## Verdict
 
 Both layouts fail. `score_calibration.py` reports `OVERALL=FAIL` for

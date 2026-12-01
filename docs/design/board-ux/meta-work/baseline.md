@@ -365,6 +365,18 @@ the replay are in
 [`iteration-1-design.md` section 6.5](iteration-1-design.md#65-built-board-ship-verification-398)
 and [`fixture/iter1/`](fixture/iter1/README.md).
 
+A second blind round on `10f34c92`, with the #477, #478 and #479 fixes, still
+fails by `score_calibration.py` in both layouts. The scorer's Condition 2
+failure comes from four checks that grade correct answers as wrong, including
+an M5 key that #478's ground truth correction did not reach. Corrected by hand,
+landing accuracy is `0.83` for Dispatch and `0.81` for Workspace, full-tier
+accuracy is `0.93` and `0.90`, with `0` critical misreads, and both layouts
+clear every Layer 1 threshold above. Workspace then passes Conditions 2 to 4.
+Dispatch fails Condition 3, because Claude and GPT both logged the epic watcher
+row's doubled blocked mark. [#521](https://github.com/OttoOps/t3-codemode/issues/521)
+fixes the row and [#522](https://github.com/OttoOps/t3-codemode/issues/522) the
+scorer. The round is in [`fixture/iter1/round-2/`](fixture/iter1/round-2/README.md).
+
 ### Explicitly deferred to later iterations
 
 To keep Iteration 1 focused on Presentation, Derivable and link-record stall
