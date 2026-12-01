@@ -1,5 +1,5 @@
 {
- "base": "http://127.0.0.1:47798/",
+ "base": "http://127.0.0.1:47812/",
  "now": "2026-11-25T18:00:00Z",
  "consoleErrors": [],
  "externalRequests": [],
@@ -585,7 +585,8 @@
      "Health",
      "Progress & live state",
      "Slots",
-     "Attention"
+     "Attention",
+     "Inspect"
     ],
     "count": "5",
     "header": "Initiatives5 Collapse",
@@ -1329,7 +1330,8 @@
      "Health",
      "Progress & live state",
      "Slots",
-     "Attention"
+     "Attention",
+     "Inspect"
     ],
     "count": "5",
     "header": "Initiatives5 Collapse",
@@ -2073,7 +2075,8 @@
      "Health",
      "Progress & live state",
      "Slots",
-     "Attention"
+     "Attention",
+     "Inspect"
     ],
     "count": "5",
     "header": "Initiatives5 Collapse",
@@ -2817,7 +2820,8 @@
      "Health",
      "Progress & live state",
      "Slots",
-     "Attention"
+     "Attention",
+     "Inspect"
     ],
     "count": "5",
     "header": "Initiatives5 Collapse",
@@ -3561,7 +3565,8 @@
      "Health",
      "Progress & live state",
      "Slots",
-     "Attention"
+     "Attention",
+     "Inspect"
     ],
     "count": "5",
     "header": "Initiatives5 Collapse",
@@ -4305,7 +4310,8 @@
      "Health",
      "Progress & live state",
      "Slots",
-     "Attention"
+     "Attention",
+     "Inspect"
     ],
     "count": "5",
     "header": "Initiatives5 Collapse",
@@ -4376,7 +4382,7 @@
        "widgets#103 holds 5/6 (incl. ledger#58)",
        "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting"
       ],
-      "nameWhole": true
+      "nameWhole": false
      },
      {
       "id": "track:ledger-v2",
@@ -4436,7 +4442,7 @@
       "slots": "1",
       "attention": "atlas#7 running",
       "clipped": [],
-      "nameWhole": true
+      "nameWhole": false
      },
      {
       "id": "ad_hoc",
@@ -5795,7 +5801,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -6539,7 +6546,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -7283,7 +7291,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -8015,7 +8024,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -8739,7 +8749,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -9483,7 +9494,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -10246,7 +10258,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -10887,7 +10900,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -11638,7 +11652,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -12382,7 +12397,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -16781,7 +16797,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -17525,7 +17542,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -18269,7 +18287,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -19001,7 +19020,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -19725,7 +19745,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -20469,7 +20490,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -21232,7 +21254,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -21873,7 +21896,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -22624,7 +22648,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -23368,7 +23393,8 @@
       "Health",
       "Progress & live state",
       "Slots",
-      "Attention"
+      "Attention",
+      "Inspect"
      ],
      "count": "5",
      "header": "Initiatives5 Collapse",
@@ -26529,14 +26555,15 @@
      "heads": [
       "Initiative",
       "Health",
-      "Progress & live state"
+      "Progress & live state",
+      "Inspect"
      ],
      "rows": 6,
      "clipped": [],
      "top": 845
     },
-    "tixTop": 1229,
-    "prsTop": 2345,
+    "tixTop": 1277,
+    "prsTop": 2393,
     "cards": [
      {
       "id": "a2",
@@ -26779,7 +26806,8 @@
      "heads": [
       "Initiative",
       "Health",
-      "Progress & live state"
+      "Progress & live state",
+      "Inspect"
      ],
      "rows": 6,
      "clipped": [],
@@ -27157,14 +27185,15 @@
      "heads": [
       "Initiative",
       "Health",
-      "Progress & live state"
+      "Progress & live state",
+      "Inspect"
      ],
      "rows": 6,
      "clipped": [],
      "top": 845
     },
-    "tixTop": 1229,
-    "prsTop": 2345,
+    "tixTop": 1277,
+    "prsTop": 2393,
     "cards": [
      {
       "id": "a2",
@@ -27409,14 +27438,15 @@
      "heads": [
       "Initiative",
       "Health",
-      "Progress & live state"
+      "Progress & live state",
+      "Inspect"
      ],
      "rows": 6,
      "clipped": [],
      "top": 811
     },
-    "tixTop": 1204,
-    "prsTop": 2454,
+    "tixTop": 1252,
+    "prsTop": 2502,
     "cards": [
      {
       "id": "a2",
@@ -27659,7 +27689,8 @@
      "heads": [
       "Initiative",
       "Health",
-      "Progress & live state"
+      "Progress & live state",
+      "Inspect"
      ],
      "rows": 6,
      "clipped": [],
@@ -28037,14 +28068,15 @@
      "heads": [
       "Initiative",
       "Health",
-      "Progress & live state"
+      "Progress & live state",
+      "Inspect"
      ],
      "rows": 6,
      "clipped": [],
      "top": 811
     },
-    "tixTop": 1204,
-    "prsTop": 2454,
+    "tixTop": 1252,
+    "prsTop": 2502,
     "cards": [
      {
       "id": "a2",
@@ -29021,6 +29053,1966 @@
       true
      ]
     ]
+   }
+  }
+ },
+ "zoom": {
+  "dispatch": {
+   "before": {
+    "view": "dispatch",
+    "open": 48,
+    "prs": 48,
+    "label": "Inspect Sync engine v2",
+    "text": "\u203a"
+   },
+   "init": {
+    "open": true,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2"
+    ],
+    "crumbCurrent": "Sync engine v2",
+    "needJump": "Needs you 4",
+    "topJump": "Needs you 4",
+    "sections": [
+     "Run progress",
+     "Blocker chain",
+     "Open tickets5",
+     "Active PRs4",
+     "Backlog and done"
+    ],
+    "head": "Blocked on you5 slots (4 + watcher)",
+    "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+    "chainButtons": [
+     "Inspect widgets#103"
+    ],
+    "tix": [
+     "widgets#100Sync engine v2epic watcherBlocked on you",
+     "widgets#103Migrate sync state to the v2 schemaBlocked",
+     "Nested sub-epic widgets#110: Conflict resolution",
+     "widgets#111Detect concurrent editsRunning",
+     "widgets#102Batch outbound sync writesRunning",
+     "widgets#101Add a sync cursor to the change logRunning"
+    ],
+    "prs": [
+     "PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50m",
+     "PR #211Detect concurrent editswidgets#111Ready4h 48m",
+     "PR #202Batch outbound sync writeswidgets#102Draft1h 39m",
+     "PR #201Add a sync cursor to the change logwidgets#101In review1h 40m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151",
+     "Ready (3): widgets#150, widgets#152, widgets#155",
+     "Done (3): widgets#106, widgets#109, widgets#113"
+    ],
+    "down": [],
+    "downN": "",
+    "text": "InitiativesSync engine v2Needs you 4Closerun-1 \u00b7 epic widgets#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113pausedexternalAlready coveredNeeds youDownstream impactIssueHeld asLatest messageNoteWorkersDependenciesClose",
+    "focus": {
+     "id": "dr-title",
+     "part": "title",
+     "init": null,
+     "inspect": false,
+     "firstCard": false,
+     "inDrawer": true
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Initiative opened: Sync engine v2."
+   },
+   "item": {
+    "open": true,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Migrate sync state to the v2 schema",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2",
+     "widgets#103"
+    ],
+    "crumbCurrent": "widgets#103",
+    "needJump": "Needs you 4",
+    "topJump": "Needs you 4",
+    "sections": [
+     "Needs you1",
+     "Downstream impact5 direct \u00b7 6 transitive",
+     "Latest note",
+     "Workers1",
+     "Dependencies"
+    ],
+    "head": null,
+    "chain": null,
+    "chainButtons": [],
+    "tix": [],
+    "prs": [],
+    "backlog": [],
+    "down": [
+     [
+      "ledger#58cross-repo acme/ledgerBilling (run-2)",
+      "Direct unlock"
+     ],
+     [
+      "widgets#104",
+      "Direct unlock"
+     ],
+     [
+      "widgets#105",
+      "Direct unlock"
+     ],
+     [
+      "widgets#107",
+      "Direct unlock"
+     ],
+     [
+      "widgets#151",
+      "Direct unlock"
+     ],
+     [
+      "widgets#108",
+      "Transitive via widgets#105"
+     ]
+    ],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesSync engine v2widgets#103Needs you 4Closewidgets#103#103\u00b7of #100Migrate sync state to the v2 schemaBlocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubOpen T3 threadPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": "dr-title",
+     "part": "title",
+     "init": null,
+     "inspect": false,
+     "firstCard": false,
+     "inDrawer": true
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Details opened: Migrate sync state to the v2 schema."
+   },
+   "crumbBack": {
+    "open": true,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2"
+    ],
+    "crumbCurrent": "Sync engine v2",
+    "needJump": "Needs you 4",
+    "topJump": "Needs you 4",
+    "sections": [
+     "Run progress",
+     "Blocker chain",
+     "Open tickets5",
+     "Active PRs4",
+     "Backlog and done"
+    ],
+    "head": "Blocked on you5 slots (4 + watcher)",
+    "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+    "chainButtons": [
+     "Inspect widgets#103"
+    ],
+    "tix": [
+     "widgets#100Sync engine v2epic watcherBlocked on you",
+     "widgets#103Migrate sync state to the v2 schemaBlocked",
+     "Nested sub-epic widgets#110: Conflict resolution",
+     "widgets#111Detect concurrent editsRunning",
+     "widgets#102Batch outbound sync writesRunning",
+     "widgets#101Add a sync cursor to the change logRunning"
+    ],
+    "prs": [
+     "PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50m",
+     "PR #211Detect concurrent editswidgets#111Ready4h 48m",
+     "PR #202Batch outbound sync writeswidgets#102Draft1h 39m",
+     "PR #201Add a sync cursor to the change logwidgets#101In review1h 40m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151",
+     "Ready (3): widgets#150, widgets#152, widgets#155",
+     "Done (3): widgets#106, widgets#109, widgets#113"
+    ],
+    "down": [],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesSync engine v2Needs you 4Closerun-1 \u00b7 epic widgets#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": "dr-title",
+     "part": "title",
+     "init": null,
+     "inspect": false,
+     "firstCard": false,
+     "inDrawer": true
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Initiative opened: Sync engine v2."
+   },
+   "jKept": {
+    "id": "dr-title",
+    "part": "title",
+    "init": null,
+    "inspect": false,
+    "firstCard": false,
+    "inDrawer": true
+   },
+   "closed": {
+    "open": false,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2"
+    ],
+    "crumbCurrent": "Sync engine v2",
+    "needJump": "Needs you 4",
+    "topJump": null,
+    "sections": [
+     "Run progress",
+     "Blocker chain",
+     "Open tickets5",
+     "Active PRs4",
+     "Backlog and done"
+    ],
+    "head": "Blocked on you5 slots (4 + watcher)",
+    "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+    "chainButtons": [
+     "Inspect widgets#103"
+    ],
+    "tix": [
+     "widgets#100Sync engine v2epic watcherBlocked on you",
+     "widgets#103Migrate sync state to the v2 schemaBlocked",
+     "Nested sub-epic widgets#110: Conflict resolution",
+     "widgets#111Detect concurrent editsRunning",
+     "widgets#102Batch outbound sync writesRunning",
+     "widgets#101Add a sync cursor to the change logRunning"
+    ],
+    "prs": [
+     "PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50m",
+     "PR #211Detect concurrent editswidgets#111Ready4h 48m",
+     "PR #202Batch outbound sync writeswidgets#102Draft1h 39m",
+     "PR #201Add a sync cursor to the change logwidgets#101In review1h 40m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151",
+     "Ready (3): widgets#150, widgets#152, widgets#155",
+     "Done (3): widgets#106, widgets#109, widgets#113"
+    ],
+    "down": [],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesSync engine v2Needs you 4Closerun-1 \u00b7 epic widgets#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": null,
+     "part": null,
+     "init": "run:run-1",
+     "inspect": true,
+     "firstCard": false,
+     "inDrawer": false
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Details closed."
+   },
+   "row": {
+    "open": true,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Offline mode",
+    "crumb": [
+     "Initiatives",
+     "Offline mode"
+    ],
+    "crumbCurrent": "Offline mode",
+    "needJump": "Needs you 4",
+    "topJump": "Needs you 4",
+    "sections": [
+     "Progress",
+     "Open tickets2",
+     "Active PRs1",
+     "Backlog and done"
+    ],
+    "head": "Stalled 6h2 slots",
+    "chain": null,
+    "chainButtons": [],
+    "tix": [
+     "gizmo#22Queue writes while offlinePaused",
+     "gizmo#21Cache API responses on the deviceIn review"
+    ],
+    "prs": [
+     "PR #31Cache API responses on the devicegizmo#21Draft6h 55m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (2): gizmo#23, gizmo#24",
+     "Ready (2): gizmo#30, gizmo#31"
+    ],
+    "down": [],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesOffline modeNeeds you 4Closeepic gizmo#20 \u00b7 no runOffline modeStalled 6h2 slotsProgress0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waitingBlocker chainOpen tickets2gizmo#22Queue writes while offlinePausedgizmo#21Cache API responses on the deviceIn reviewActive PRs1PR #31Cache API responses on the devicegizmo#21Draft6h 55mBacklog and doneWaiting on dependencies (2): gizmo#23, gizmo#24Ready (2): gizmo#30, gizmo#31needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": "dr-title",
+     "part": "title",
+     "init": null,
+     "inspect": false,
+     "firstCard": false,
+     "inDrawer": true
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Initiative opened: Offline mode."
+   },
+   "crumbClose": {
+    "open": false,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Offline mode",
+    "crumb": [
+     "Initiatives",
+     "Offline mode"
+    ],
+    "crumbCurrent": "Offline mode",
+    "needJump": "Needs you 4",
+    "topJump": null,
+    "sections": [
+     "Progress",
+     "Open tickets2",
+     "Active PRs1",
+     "Backlog and done"
+    ],
+    "head": "Stalled 6h2 slots",
+    "chain": null,
+    "chainButtons": [],
+    "tix": [
+     "gizmo#22Queue writes while offlinePaused",
+     "gizmo#21Cache API responses on the deviceIn review"
+    ],
+    "prs": [
+     "PR #31Cache API responses on the devicegizmo#21Draft6h 55m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (2): gizmo#23, gizmo#24",
+     "Ready (2): gizmo#30, gizmo#31"
+    ],
+    "down": [],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesOffline modeNeeds you 4Closeepic gizmo#20 \u00b7 no runOffline modeStalled 6h2 slotsProgress0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waitingBlocker chainOpen tickets2gizmo#22Queue writes while offlinePausedgizmo#21Cache API responses on the deviceIn reviewActive PRs1PR #31Cache API responses on the devicegizmo#21Draft6h 55mBacklog and doneWaiting on dependencies (2): gizmo#23, gizmo#24Ready (2): gizmo#30, gizmo#31needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": null,
+     "part": null,
+     "init": "epic:acme/gizmo#20",
+     "inspect": true,
+     "firstCard": false,
+     "inDrawer": false
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Details closed."
+   },
+   "backdrop": {
+    "open": false,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2"
+    ],
+    "crumbCurrent": "Sync engine v2",
+    "needJump": "Needs you 4",
+    "topJump": null,
+    "sections": [
+     "Run progress",
+     "Blocker chain",
+     "Open tickets5",
+     "Active PRs4",
+     "Backlog and done"
+    ],
+    "head": "Blocked on you5 slots (4 + watcher)",
+    "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+    "chainButtons": [
+     "Inspect widgets#103"
+    ],
+    "tix": [
+     "widgets#100Sync engine v2epic watcherBlocked on you",
+     "widgets#103Migrate sync state to the v2 schemaBlocked",
+     "Nested sub-epic widgets#110: Conflict resolution",
+     "widgets#111Detect concurrent editsRunning",
+     "widgets#102Batch outbound sync writesRunning",
+     "widgets#101Add a sync cursor to the change logRunning"
+    ],
+    "prs": [
+     "PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50m",
+     "PR #211Detect concurrent editswidgets#111Ready4h 48m",
+     "PR #202Batch outbound sync writeswidgets#102Draft1h 39m",
+     "PR #201Add a sync cursor to the change logwidgets#101In review1h 40m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151",
+     "Ready (3): widgets#150, widgets#152, widgets#155",
+     "Done (3): widgets#106, widgets#109, widgets#113"
+    ],
+    "down": [],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesSync engine v2Needs you 4Closerun-1 \u00b7 epic widgets#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": null,
+     "part": null,
+     "init": "run:run-1",
+     "inspect": true,
+     "firstCard": false,
+     "inDrawer": false
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Details closed."
+   },
+   "jumpLanding": {
+    "open": false,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2"
+    ],
+    "crumbCurrent": "Sync engine v2",
+    "needJump": "Needs you 4",
+    "topJump": null,
+    "sections": [
+     "Run progress",
+     "Blocker chain",
+     "Open tickets5",
+     "Active PRs4",
+     "Backlog and done"
+    ],
+    "head": "Blocked on you5 slots (4 + watcher)",
+    "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+    "chainButtons": [
+     "Inspect widgets#103"
+    ],
+    "tix": [
+     "widgets#100Sync engine v2epic watcherBlocked on you",
+     "widgets#103Migrate sync state to the v2 schemaBlocked",
+     "Nested sub-epic widgets#110: Conflict resolution",
+     "widgets#111Detect concurrent editsRunning",
+     "widgets#102Batch outbound sync writesRunning",
+     "widgets#101Add a sync cursor to the change logRunning"
+    ],
+    "prs": [
+     "PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50m",
+     "PR #211Detect concurrent editswidgets#111Ready4h 48m",
+     "PR #202Batch outbound sync writeswidgets#102Draft1h 39m",
+     "PR #201Add a sync cursor to the change logwidgets#101In review1h 40m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151",
+     "Ready (3): widgets#150, widgets#152, widgets#155",
+     "Done (3): widgets#106, widgets#109, widgets#113"
+    ],
+    "down": [],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesSync engine v2Needs you 4Closerun-1 \u00b7 epic widgets#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": null,
+     "part": null,
+     "init": null,
+     "inspect": false,
+     "firstCard": true,
+     "inDrawer": false
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Details closed.",
+    "cards": [
+     true,
+     true,
+     true,
+     true
+    ]
+   },
+   "jumpBar": {
+    "open": false,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2"
+    ],
+    "crumbCurrent": "Sync engine v2",
+    "needJump": "Needs you 4",
+    "topJump": null,
+    "sections": [
+     "Run progress",
+     "Blocker chain",
+     "Open tickets5",
+     "Active PRs4",
+     "Backlog and done"
+    ],
+    "head": "Blocked on you5 slots (4 + watcher)",
+    "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+    "chainButtons": [
+     "Inspect widgets#103"
+    ],
+    "tix": [
+     "widgets#100Sync engine v2epic watcherBlocked on you",
+     "widgets#103Migrate sync state to the v2 schemaBlocked",
+     "Nested sub-epic widgets#110: Conflict resolution",
+     "widgets#111Detect concurrent editsRunning",
+     "widgets#102Batch outbound sync writesRunning",
+     "widgets#101Add a sync cursor to the change logRunning"
+    ],
+    "prs": [
+     "PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50m",
+     "PR #211Detect concurrent editswidgets#111Ready4h 48m",
+     "PR #202Batch outbound sync writeswidgets#102Draft1h 39m",
+     "PR #201Add a sync cursor to the change logwidgets#101In review1h 40m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151",
+     "Ready (3): widgets#150, widgets#152, widgets#155",
+     "Done (3): widgets#106, widgets#109, widgets#113"
+    ],
+    "down": [],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesSync engine v2Needs you 4Closerun-1 \u00b7 epic widgets#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": null,
+     "part": null,
+     "init": null,
+     "inspect": false,
+     "firstCard": true,
+     "inDrawer": false
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Details closed.",
+    "cards": [
+     true,
+     true,
+     true,
+     true
+    ]
+   },
+   "queueOpen": {
+    "open": true,
+    "view": "queue",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Migrate sync state to the v2 schema",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2",
+     "widgets#103"
+    ],
+    "crumbCurrent": "widgets#103",
+    "needJump": "Needs you 4",
+    "topJump": "Needs you 4",
+    "sections": [
+     "Needs you1",
+     "Downstream impact5 direct \u00b7 6 transitive",
+     "Latest note",
+     "Workers1",
+     "Dependencies"
+    ],
+    "head": null,
+    "chain": null,
+    "chainButtons": [],
+    "tix": [],
+    "prs": [],
+    "backlog": [],
+    "down": [
+     [
+      "ledger#58cross-repo acme/ledgerBilling (run-2)",
+      "Direct unlock"
+     ],
+     [
+      "widgets#104",
+      "Direct unlock"
+     ],
+     [
+      "widgets#105",
+      "Direct unlock"
+     ],
+     [
+      "widgets#107",
+      "Direct unlock"
+     ],
+     [
+      "widgets#151",
+      "Direct unlock"
+     ],
+     [
+      "widgets#108",
+      "Transitive via widgets#105"
+     ]
+    ],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesSync engine v2widgets#103Needs you 4Closewidgets#103#103\u00b7of #100Migrate sync state to the v2 schemaBlocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubOpen T3 threadPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": "dr-title",
+     "part": "title",
+     "init": null,
+     "inspect": false,
+     "firstCard": false,
+     "inDrawer": true
+    },
+    "scroll": {
+     "open": 0,
+     "prs": 0,
+     "main": 0
+    },
+    "live": "Details opened: Migrate sync state to the v2 schema."
+   },
+   "jumpQueue": {
+    "open": false,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Migrate sync state to the v2 schema",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2",
+     "widgets#103"
+    ],
+    "crumbCurrent": "widgets#103",
+    "needJump": "Needs you 4",
+    "topJump": null,
+    "sections": [
+     "Needs you1",
+     "Downstream impact5 direct \u00b7 6 transitive",
+     "Latest note",
+     "Workers1",
+     "Dependencies"
+    ],
+    "head": null,
+    "chain": null,
+    "chainButtons": [],
+    "tix": [],
+    "prs": [],
+    "backlog": [],
+    "down": [
+     [
+      "ledger#58cross-repo acme/ledgerBilling (run-2)",
+      "Direct unlock"
+     ],
+     [
+      "widgets#104",
+      "Direct unlock"
+     ],
+     [
+      "widgets#105",
+      "Direct unlock"
+     ],
+     [
+      "widgets#107",
+      "Direct unlock"
+     ],
+     [
+      "widgets#151",
+      "Direct unlock"
+     ],
+     [
+      "widgets#108",
+      "Transitive via widgets#105"
+     ]
+    ],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesSync engine v2widgets#103Needs you 4Closewidgets#103#103\u00b7of #100Migrate sync state to the v2 schemaBlocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubOpen T3 threadPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": null,
+     "part": null,
+     "init": null,
+     "inspect": false,
+     "firstCard": true,
+     "inDrawer": false
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Details closed.",
+    "cards": [
+     true,
+     true,
+     true,
+     true
+    ]
+   },
+   "phoneKey": {
+    "open": true,
+    "view": "dispatch",
+    "width": 390,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2"
+    ],
+    "crumbCurrent": "Sync engine v2",
+    "needJump": "Needs you 4",
+    "topJump": "Needs you 4",
+    "sections": [
+     "Run progress",
+     "Blocker chain",
+     "Open tickets5",
+     "Active PRs4",
+     "Backlog and done"
+    ],
+    "head": "Blocked on you5 slots (4 + watcher)",
+    "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+    "chainButtons": [
+     "Inspect widgets#103"
+    ],
+    "tix": [
+     "widgets#100Sync engine v2epic watcherBlocked on you",
+     "widgets#103Migrate sync state to the v2 schemaBlocked",
+     "Nested sub-epic widgets#110: Conflict resolution",
+     "widgets#111Detect concurrent editsRunning",
+     "widgets#102Batch outbound sync writesRunning",
+     "widgets#101Add a sync cursor to the change logRunning"
+    ],
+    "prs": [
+     "PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50m",
+     "PR #211Detect concurrent editswidgets#111Ready4h 48m",
+     "PR #202Batch outbound sync writeswidgets#102Draft1h 39m",
+     "PR #201Add a sync cursor to the change logwidgets#101In review1h 40m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151",
+     "Ready (3): widgets#150, widgets#152, widgets#155",
+     "Done (3): widgets#106, widgets#109, widgets#113"
+    ],
+    "down": [],
+    "downN": "",
+    "text": "InitiativesSync engine v2Needs you 4Closerun-1 \u00b7 epic widgets#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113pausedexternalAlready coveredNeeds youDownstream impactIssueHeld asLatest messageNoteWorkersDependenciesClose",
+    "focus": {
+     "id": "dr-title",
+     "part": "title",
+     "init": null,
+     "inspect": false,
+     "firstCard": false,
+     "inDrawer": true
+    },
+    "scroll": {
+     "open": 0,
+     "prs": 0,
+     "main": 0
+    },
+    "live": "Initiative opened: Sync engine v2."
+   },
+   "phoneKeyBack": {
+    "open": false,
+    "view": "dispatch",
+    "width": 390,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2"
+    ],
+    "crumbCurrent": "Sync engine v2",
+    "needJump": "Needs you 4",
+    "topJump": null,
+    "sections": [
+     "Run progress",
+     "Blocker chain",
+     "Open tickets5",
+     "Active PRs4",
+     "Backlog and done"
+    ],
+    "head": "Blocked on you5 slots (4 + watcher)",
+    "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+    "chainButtons": [
+     "Inspect widgets#103"
+    ],
+    "tix": [
+     "widgets#100Sync engine v2epic watcherBlocked on you",
+     "widgets#103Migrate sync state to the v2 schemaBlocked",
+     "Nested sub-epic widgets#110: Conflict resolution",
+     "widgets#111Detect concurrent editsRunning",
+     "widgets#102Batch outbound sync writesRunning",
+     "widgets#101Add a sync cursor to the change logRunning"
+    ],
+    "prs": [
+     "PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50m",
+     "PR #211Detect concurrent editswidgets#111Ready4h 48m",
+     "PR #202Batch outbound sync writeswidgets#102Draft1h 39m",
+     "PR #201Add a sync cursor to the change logwidgets#101In review1h 40m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151",
+     "Ready (3): widgets#150, widgets#152, widgets#155",
+     "Done (3): widgets#106, widgets#109, widgets#113"
+    ],
+    "down": [],
+    "downN": "",
+    "text": "InitiativesSync engine v2Needs you 4Closerun-1 \u00b7 epic widgets#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113pausedexternalAlready coveredNeeds youDownstream impactIssueHeld asLatest messageNoteWorkersDependenciesClose",
+    "focus": {
+     "id": null,
+     "part": null,
+     "init": "run:run-1",
+     "inspect": true,
+     "firstCard": false,
+     "inDrawer": false
+    },
+    "scroll": {
+     "open": 0,
+     "prs": 0,
+     "main": 0
+    },
+    "live": "Details closed."
+   },
+   "phoneOpen": {
+    "open": true,
+    "view": "dispatch",
+    "width": 390,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2",
+     "widgets#100"
+    ],
+    "crumbCurrent": "widgets#100",
+    "needJump": "Needs you 4",
+    "topJump": "Needs you 4",
+    "sections": [
+     "Latest note",
+     "Dependencies"
+    ],
+    "head": null,
+    "chain": null,
+    "chainButtons": [],
+    "tix": [],
+    "prs": [],
+    "backlog": [],
+    "down": [],
+    "downN": "",
+    "text": "InitiativesSync engine v2widgets#100Needs you 4Closewidgets#100#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113idlepausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen T3 threadPauseIn flowA ticket is running for this issue.Already coveredNeeds youDownstream impactIssueHeld asLatest noterun-1: 2 done, 4 running, 6 waiting10:57NoteWorkersDependenciesLane sync, from its track label.Sub-issueswidgets#101runningwidgets#102runningwidgets#103needs youwidgets#104blockedwidgets#105blockedwidgets#106closedwidgets#107blockedwidgets#108blockedwidgets#109closedwidgets#110openatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#103: Migrate sync state to the v2 schemawidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": "dr-title",
+     "part": "title",
+     "init": null,
+     "inspect": false,
+     "firstCard": false,
+     "inDrawer": true
+    },
+    "scroll": {
+     "open": 0,
+     "prs": 0,
+     "main": 0
+    },
+    "live": "Details opened: Sync engine v2."
+   },
+   "jumpPhone": {
+    "open": false,
+    "view": "dispatch",
+    "width": 390,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2",
+     "widgets#100"
+    ],
+    "crumbCurrent": "widgets#100",
+    "needJump": "Needs you 4",
+    "topJump": null,
+    "sections": [
+     "Latest note",
+     "Dependencies"
+    ],
+    "head": null,
+    "chain": null,
+    "chainButtons": [],
+    "tix": [],
+    "prs": [],
+    "backlog": [],
+    "down": [],
+    "downN": "",
+    "text": "InitiativesSync engine v2widgets#100Needs you 4Closewidgets#100#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113idlepausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen T3 threadPauseIn flowA ticket is running for this issue.Already coveredNeeds youDownstream impactIssueHeld asLatest noterun-1: 2 done, 4 running, 6 waiting10:57NoteWorkersDependenciesLane sync, from its track label.Sub-issueswidgets#101runningwidgets#102runningwidgets#103needs youwidgets#104blockedwidgets#105blockedwidgets#106closedwidgets#107blockedwidgets#108blockedwidgets#109closedwidgets#110openatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#103: Migrate sync state to the v2 schemawidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": null,
+     "part": null,
+     "init": null,
+     "inspect": false,
+     "firstCard": true,
+     "inDrawer": false
+    },
+    "scroll": {
+     "open": 0,
+     "prs": 0,
+     "main": 0
+    },
+    "live": "Details closed.",
+    "cards": [
+     true,
+     true,
+     true,
+     true
+    ],
+    "sideways": false
+   }
+  },
+  "workspace": {
+   "before": {
+    "view": "dispatch",
+    "open": 48,
+    "prs": 48,
+    "label": "Inspect Sync engine v2",
+    "text": "\u203a"
+   },
+   "init": {
+    "open": true,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2"
+    ],
+    "crumbCurrent": "Sync engine v2",
+    "needJump": "Needs you 4",
+    "topJump": "Needs you 4",
+    "sections": [
+     "Run progress",
+     "Blocker chain",
+     "Open tickets5",
+     "Active PRs4",
+     "Backlog and done"
+    ],
+    "head": "Blocked on you5 slots (4 + watcher)",
+    "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+    "chainButtons": [
+     "Inspect widgets#103"
+    ],
+    "tix": [
+     "widgets#100Sync engine v2epic watcherBlocked on you",
+     "widgets#103Migrate sync state to the v2 schemaBlocked",
+     "Nested sub-epic widgets#110: Conflict resolution",
+     "widgets#111Detect concurrent editsRunning",
+     "widgets#102Batch outbound sync writesRunning",
+     "widgets#101Add a sync cursor to the change logRunning"
+    ],
+    "prs": [
+     "PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50m",
+     "PR #211Detect concurrent editswidgets#111Ready4h 48m",
+     "PR #202Batch outbound sync writeswidgets#102Draft1h 39m",
+     "PR #201Add a sync cursor to the change logwidgets#101In review1h 40m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151",
+     "Ready (3): widgets#150, widgets#152, widgets#155",
+     "Done (3): widgets#106, widgets#109, widgets#113"
+    ],
+    "down": [],
+    "downN": "",
+    "text": "InitiativesSync engine v2Needs you 4Closerun-1 \u00b7 epic widgets#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113pausedexternalAlready coveredNeeds youDownstream impactIssueHeld asLatest messageNoteWorkersDependenciesClose",
+    "focus": {
+     "id": "dr-title",
+     "part": "title",
+     "init": null,
+     "inspect": false,
+     "firstCard": false,
+     "inDrawer": true
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Initiative opened: Sync engine v2."
+   },
+   "item": {
+    "open": true,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Migrate sync state to the v2 schema",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2",
+     "widgets#103"
+    ],
+    "crumbCurrent": "widgets#103",
+    "needJump": "Needs you 4",
+    "topJump": "Needs you 4",
+    "sections": [
+     "Needs you1",
+     "Downstream impact5 direct \u00b7 6 transitive",
+     "Latest note",
+     "Workers1",
+     "Dependencies"
+    ],
+    "head": null,
+    "chain": null,
+    "chainButtons": [],
+    "tix": [],
+    "prs": [],
+    "backlog": [],
+    "down": [
+     [
+      "ledger#58cross-repo acme/ledgerBilling (run-2)",
+      "Direct unlock"
+     ],
+     [
+      "widgets#104",
+      "Direct unlock"
+     ],
+     [
+      "widgets#105",
+      "Direct unlock"
+     ],
+     [
+      "widgets#107",
+      "Direct unlock"
+     ],
+     [
+      "widgets#151",
+      "Direct unlock"
+     ],
+     [
+      "widgets#108",
+      "Transitive via widgets#105"
+     ]
+    ],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesSync engine v2widgets#103Needs you 4Closewidgets#103#103\u00b7of #100Migrate sync state to the v2 schemaBlocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubOpen T3 threadPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": "dr-title",
+     "part": "title",
+     "init": null,
+     "inspect": false,
+     "firstCard": false,
+     "inDrawer": true
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Details opened: Migrate sync state to the v2 schema."
+   },
+   "crumbBack": {
+    "open": true,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2"
+    ],
+    "crumbCurrent": "Sync engine v2",
+    "needJump": "Needs you 4",
+    "topJump": "Needs you 4",
+    "sections": [
+     "Run progress",
+     "Blocker chain",
+     "Open tickets5",
+     "Active PRs4",
+     "Backlog and done"
+    ],
+    "head": "Blocked on you5 slots (4 + watcher)",
+    "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+    "chainButtons": [
+     "Inspect widgets#103"
+    ],
+    "tix": [
+     "widgets#100Sync engine v2epic watcherBlocked on you",
+     "widgets#103Migrate sync state to the v2 schemaBlocked",
+     "Nested sub-epic widgets#110: Conflict resolution",
+     "widgets#111Detect concurrent editsRunning",
+     "widgets#102Batch outbound sync writesRunning",
+     "widgets#101Add a sync cursor to the change logRunning"
+    ],
+    "prs": [
+     "PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50m",
+     "PR #211Detect concurrent editswidgets#111Ready4h 48m",
+     "PR #202Batch outbound sync writeswidgets#102Draft1h 39m",
+     "PR #201Add a sync cursor to the change logwidgets#101In review1h 40m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151",
+     "Ready (3): widgets#150, widgets#152, widgets#155",
+     "Done (3): widgets#106, widgets#109, widgets#113"
+    ],
+    "down": [],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesSync engine v2Needs you 4Closerun-1 \u00b7 epic widgets#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": "dr-title",
+     "part": "title",
+     "init": null,
+     "inspect": false,
+     "firstCard": false,
+     "inDrawer": true
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Initiative opened: Sync engine v2."
+   },
+   "jKept": {
+    "id": "dr-title",
+    "part": "title",
+    "init": null,
+    "inspect": false,
+    "firstCard": false,
+    "inDrawer": true
+   },
+   "closed": {
+    "open": false,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2"
+    ],
+    "crumbCurrent": "Sync engine v2",
+    "needJump": "Needs you 4",
+    "topJump": null,
+    "sections": [
+     "Run progress",
+     "Blocker chain",
+     "Open tickets5",
+     "Active PRs4",
+     "Backlog and done"
+    ],
+    "head": "Blocked on you5 slots (4 + watcher)",
+    "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+    "chainButtons": [
+     "Inspect widgets#103"
+    ],
+    "tix": [
+     "widgets#100Sync engine v2epic watcherBlocked on you",
+     "widgets#103Migrate sync state to the v2 schemaBlocked",
+     "Nested sub-epic widgets#110: Conflict resolution",
+     "widgets#111Detect concurrent editsRunning",
+     "widgets#102Batch outbound sync writesRunning",
+     "widgets#101Add a sync cursor to the change logRunning"
+    ],
+    "prs": [
+     "PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50m",
+     "PR #211Detect concurrent editswidgets#111Ready4h 48m",
+     "PR #202Batch outbound sync writeswidgets#102Draft1h 39m",
+     "PR #201Add a sync cursor to the change logwidgets#101In review1h 40m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151",
+     "Ready (3): widgets#150, widgets#152, widgets#155",
+     "Done (3): widgets#106, widgets#109, widgets#113"
+    ],
+    "down": [],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesSync engine v2Needs you 4Closerun-1 \u00b7 epic widgets#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": null,
+     "part": null,
+     "init": "run:run-1",
+     "inspect": true,
+     "firstCard": false,
+     "inDrawer": false
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Details closed."
+   },
+   "row": {
+    "open": true,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Offline mode",
+    "crumb": [
+     "Initiatives",
+     "Offline mode"
+    ],
+    "crumbCurrent": "Offline mode",
+    "needJump": "Needs you 4",
+    "topJump": "Needs you 4",
+    "sections": [
+     "Progress",
+     "Open tickets2",
+     "Active PRs1",
+     "Backlog and done"
+    ],
+    "head": "Stalled 6h2 slots",
+    "chain": null,
+    "chainButtons": [],
+    "tix": [
+     "gizmo#22Queue writes while offlinePaused",
+     "gizmo#21Cache API responses on the deviceIn review"
+    ],
+    "prs": [
+     "PR #31Cache API responses on the devicegizmo#21Draft6h 55m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (2): gizmo#23, gizmo#24",
+     "Ready (2): gizmo#30, gizmo#31"
+    ],
+    "down": [],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesOffline modeNeeds you 4Closeepic gizmo#20 \u00b7 no runOffline modeStalled 6h2 slotsProgress0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waitingBlocker chainOpen tickets2gizmo#22Queue writes while offlinePausedgizmo#21Cache API responses on the deviceIn reviewActive PRs1PR #31Cache API responses on the devicegizmo#21Draft6h 55mBacklog and doneWaiting on dependencies (2): gizmo#23, gizmo#24Ready (2): gizmo#30, gizmo#31needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": "dr-title",
+     "part": "title",
+     "init": null,
+     "inspect": false,
+     "firstCard": false,
+     "inDrawer": true
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Initiative opened: Offline mode."
+   },
+   "crumbClose": {
+    "open": false,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Offline mode",
+    "crumb": [
+     "Initiatives",
+     "Offline mode"
+    ],
+    "crumbCurrent": "Offline mode",
+    "needJump": "Needs you 4",
+    "topJump": null,
+    "sections": [
+     "Progress",
+     "Open tickets2",
+     "Active PRs1",
+     "Backlog and done"
+    ],
+    "head": "Stalled 6h2 slots",
+    "chain": null,
+    "chainButtons": [],
+    "tix": [
+     "gizmo#22Queue writes while offlinePaused",
+     "gizmo#21Cache API responses on the deviceIn review"
+    ],
+    "prs": [
+     "PR #31Cache API responses on the devicegizmo#21Draft6h 55m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (2): gizmo#23, gizmo#24",
+     "Ready (2): gizmo#30, gizmo#31"
+    ],
+    "down": [],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesOffline modeNeeds you 4Closeepic gizmo#20 \u00b7 no runOffline modeStalled 6h2 slotsProgress0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waitingBlocker chainOpen tickets2gizmo#22Queue writes while offlinePausedgizmo#21Cache API responses on the deviceIn reviewActive PRs1PR #31Cache API responses on the devicegizmo#21Draft6h 55mBacklog and doneWaiting on dependencies (2): gizmo#23, gizmo#24Ready (2): gizmo#30, gizmo#31needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": null,
+     "part": null,
+     "init": "epic:acme/gizmo#20",
+     "inspect": true,
+     "firstCard": false,
+     "inDrawer": false
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Details closed."
+   },
+   "backdrop": {
+    "open": false,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2"
+    ],
+    "crumbCurrent": "Sync engine v2",
+    "needJump": "Needs you 4",
+    "topJump": null,
+    "sections": [
+     "Run progress",
+     "Blocker chain",
+     "Open tickets5",
+     "Active PRs4",
+     "Backlog and done"
+    ],
+    "head": "Blocked on you5 slots (4 + watcher)",
+    "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+    "chainButtons": [
+     "Inspect widgets#103"
+    ],
+    "tix": [
+     "widgets#100Sync engine v2epic watcherBlocked on you",
+     "widgets#103Migrate sync state to the v2 schemaBlocked",
+     "Nested sub-epic widgets#110: Conflict resolution",
+     "widgets#111Detect concurrent editsRunning",
+     "widgets#102Batch outbound sync writesRunning",
+     "widgets#101Add a sync cursor to the change logRunning"
+    ],
+    "prs": [
+     "PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50m",
+     "PR #211Detect concurrent editswidgets#111Ready4h 48m",
+     "PR #202Batch outbound sync writeswidgets#102Draft1h 39m",
+     "PR #201Add a sync cursor to the change logwidgets#101In review1h 40m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151",
+     "Ready (3): widgets#150, widgets#152, widgets#155",
+     "Done (3): widgets#106, widgets#109, widgets#113"
+    ],
+    "down": [],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesSync engine v2Needs you 4Closerun-1 \u00b7 epic widgets#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": null,
+     "part": null,
+     "init": "run:run-1",
+     "inspect": true,
+     "firstCard": false,
+     "inDrawer": false
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Details closed."
+   },
+   "jumpLanding": {
+    "open": false,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2"
+    ],
+    "crumbCurrent": "Sync engine v2",
+    "needJump": "Needs you 4",
+    "topJump": null,
+    "sections": [
+     "Run progress",
+     "Blocker chain",
+     "Open tickets5",
+     "Active PRs4",
+     "Backlog and done"
+    ],
+    "head": "Blocked on you5 slots (4 + watcher)",
+    "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+    "chainButtons": [
+     "Inspect widgets#103"
+    ],
+    "tix": [
+     "widgets#100Sync engine v2epic watcherBlocked on you",
+     "widgets#103Migrate sync state to the v2 schemaBlocked",
+     "Nested sub-epic widgets#110: Conflict resolution",
+     "widgets#111Detect concurrent editsRunning",
+     "widgets#102Batch outbound sync writesRunning",
+     "widgets#101Add a sync cursor to the change logRunning"
+    ],
+    "prs": [
+     "PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50m",
+     "PR #211Detect concurrent editswidgets#111Ready4h 48m",
+     "PR #202Batch outbound sync writeswidgets#102Draft1h 39m",
+     "PR #201Add a sync cursor to the change logwidgets#101In review1h 40m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151",
+     "Ready (3): widgets#150, widgets#152, widgets#155",
+     "Done (3): widgets#106, widgets#109, widgets#113"
+    ],
+    "down": [],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesSync engine v2Needs you 4Closerun-1 \u00b7 epic widgets#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": null,
+     "part": null,
+     "init": null,
+     "inspect": false,
+     "firstCard": true,
+     "inDrawer": false
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Details closed.",
+    "cards": [
+     true,
+     true,
+     true,
+     true
+    ]
+   },
+   "jumpBar": {
+    "open": false,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2"
+    ],
+    "crumbCurrent": "Sync engine v2",
+    "needJump": "Needs you 4",
+    "topJump": null,
+    "sections": [
+     "Run progress",
+     "Blocker chain",
+     "Open tickets5",
+     "Active PRs4",
+     "Backlog and done"
+    ],
+    "head": "Blocked on you5 slots (4 + watcher)",
+    "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+    "chainButtons": [
+     "Inspect widgets#103"
+    ],
+    "tix": [
+     "widgets#100Sync engine v2epic watcherBlocked on you",
+     "widgets#103Migrate sync state to the v2 schemaBlocked",
+     "Nested sub-epic widgets#110: Conflict resolution",
+     "widgets#111Detect concurrent editsRunning",
+     "widgets#102Batch outbound sync writesRunning",
+     "widgets#101Add a sync cursor to the change logRunning"
+    ],
+    "prs": [
+     "PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50m",
+     "PR #211Detect concurrent editswidgets#111Ready4h 48m",
+     "PR #202Batch outbound sync writeswidgets#102Draft1h 39m",
+     "PR #201Add a sync cursor to the change logwidgets#101In review1h 40m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151",
+     "Ready (3): widgets#150, widgets#152, widgets#155",
+     "Done (3): widgets#106, widgets#109, widgets#113"
+    ],
+    "down": [],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesSync engine v2Needs you 4Closerun-1 \u00b7 epic widgets#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": null,
+     "part": null,
+     "init": null,
+     "inspect": false,
+     "firstCard": true,
+     "inDrawer": false
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Details closed.",
+    "cards": [
+     true,
+     true,
+     true,
+     true
+    ]
+   },
+   "queueOpen": {
+    "open": true,
+    "view": "queue",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Migrate sync state to the v2 schema",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2",
+     "widgets#103"
+    ],
+    "crumbCurrent": "widgets#103",
+    "needJump": "Needs you 4",
+    "topJump": "Needs you 4",
+    "sections": [
+     "Needs you1",
+     "Downstream impact5 direct \u00b7 6 transitive",
+     "Latest note",
+     "Workers1",
+     "Dependencies"
+    ],
+    "head": null,
+    "chain": null,
+    "chainButtons": [],
+    "tix": [],
+    "prs": [],
+    "backlog": [],
+    "down": [
+     [
+      "ledger#58cross-repo acme/ledgerBilling (run-2)",
+      "Direct unlock"
+     ],
+     [
+      "widgets#104",
+      "Direct unlock"
+     ],
+     [
+      "widgets#105",
+      "Direct unlock"
+     ],
+     [
+      "widgets#107",
+      "Direct unlock"
+     ],
+     [
+      "widgets#151",
+      "Direct unlock"
+     ],
+     [
+      "widgets#108",
+      "Transitive via widgets#105"
+     ]
+    ],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesSync engine v2widgets#103Needs you 4Closewidgets#103#103\u00b7of #100Migrate sync state to the v2 schemaBlocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubOpen T3 threadPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": "dr-title",
+     "part": "title",
+     "init": null,
+     "inspect": false,
+     "firstCard": false,
+     "inDrawer": true
+    },
+    "scroll": {
+     "open": 0,
+     "prs": 0,
+     "main": 1026
+    },
+    "live": "Details opened: Migrate sync state to the v2 schema."
+   },
+   "jumpQueue": {
+    "open": false,
+    "view": "dispatch",
+    "width": 540,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Migrate sync state to the v2 schema",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2",
+     "widgets#103"
+    ],
+    "crumbCurrent": "widgets#103",
+    "needJump": "Needs you 4",
+    "topJump": null,
+    "sections": [
+     "Needs you1",
+     "Downstream impact5 direct \u00b7 6 transitive",
+     "Latest note",
+     "Workers1",
+     "Dependencies"
+    ],
+    "head": null,
+    "chain": null,
+    "chainButtons": [],
+    "tix": [],
+    "prs": [],
+    "backlog": [],
+    "down": [
+     [
+      "ledger#58cross-repo acme/ledgerBilling (run-2)",
+      "Direct unlock"
+     ],
+     [
+      "widgets#104",
+      "Direct unlock"
+     ],
+     [
+      "widgets#105",
+      "Direct unlock"
+     ],
+     [
+      "widgets#107",
+      "Direct unlock"
+     ],
+     [
+      "widgets#151",
+      "Direct unlock"
+     ],
+     [
+      "widgets#108",
+      "Transitive via widgets#105"
+     ]
+    ],
+    "downN": "5 direct \u00b7 6 transitive",
+    "text": "InitiativesSync engine v2widgets#103Needs you 4Closewidgets#103#103\u00b7of #100Migrate sync state to the v2 schemaBlocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113needs you#203 failingpausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen PR #203 on GitHubOpen T3 threadPauseIn flowA ticket is running for this issue.Already coveredNeeds you1BlockedDecide how the v2 migration treats tenants with null cursorsGo to card a2Downstream impact5 direct \u00b7 6 transitiveIssueHeld asledger#58cross-repo acme/ledgerBilling (run-2)Direct unlockwidgets#104Direct unlockwidgets#105Direct unlockwidgets#107Direct unlockwidgets#151Direct unlockwidgets#108Transitive via widgets#105Latest noteretrying the migration test (2 of 2) failed again10:30NoteWorkers1idlePR#203 failingPauseDependenciesLane sync, from its parent epic.Unlocksledger#58blockedwidgets#104blockedwidgets#105blockedwidgets#107blockedwidgets#151blockedParentwidgets#100idleatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#100: Sync engine v2widgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": null,
+     "part": null,
+     "init": null,
+     "inspect": false,
+     "firstCard": true,
+     "inDrawer": false
+    },
+    "scroll": {
+     "open": 48,
+     "prs": 48,
+     "main": 0
+    },
+    "live": "Details closed.",
+    "cards": [
+     true,
+     true,
+     true,
+     true
+    ]
+   },
+   "phoneKey": {
+    "open": true,
+    "view": "dispatch",
+    "width": 390,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2"
+    ],
+    "crumbCurrent": "Sync engine v2",
+    "needJump": "Needs you 4",
+    "topJump": "Needs you 4",
+    "sections": [
+     "Run progress",
+     "Blocker chain",
+     "Open tickets5",
+     "Active PRs4",
+     "Backlog and done"
+    ],
+    "head": "Blocked on you5 slots (4 + watcher)",
+    "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+    "chainButtons": [
+     "Inspect widgets#103"
+    ],
+    "tix": [
+     "widgets#100Sync engine v2epic watcherBlocked on you",
+     "widgets#103Migrate sync state to the v2 schemaBlocked",
+     "Nested sub-epic widgets#110: Conflict resolution",
+     "widgets#111Detect concurrent editsRunning",
+     "widgets#102Batch outbound sync writesRunning",
+     "widgets#101Add a sync cursor to the change logRunning"
+    ],
+    "prs": [
+     "PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50m",
+     "PR #211Detect concurrent editswidgets#111Ready4h 48m",
+     "PR #202Batch outbound sync writeswidgets#102Draft1h 39m",
+     "PR #201Add a sync cursor to the change logwidgets#101In review1h 40m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151",
+     "Ready (3): widgets#150, widgets#152, widgets#155",
+     "Done (3): widgets#106, widgets#109, widgets#113"
+    ],
+    "down": [],
+    "downN": "",
+    "text": "InitiativesSync engine v2Needs you 4Closerun-1 \u00b7 epic widgets#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113pausedexternalAlready coveredNeeds youDownstream impactIssueHeld asLatest messageNoteWorkersDependenciesClose",
+    "focus": {
+     "id": "dr-title",
+     "part": "title",
+     "init": null,
+     "inspect": false,
+     "firstCard": false,
+     "inDrawer": true
+    },
+    "scroll": {
+     "open": 0,
+     "prs": 0,
+     "main": 0
+    },
+    "live": "Initiative opened: Sync engine v2."
+   },
+   "phoneKeyBack": {
+    "open": false,
+    "view": "dispatch",
+    "width": 390,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2"
+    ],
+    "crumbCurrent": "Sync engine v2",
+    "needJump": "Needs you 4",
+    "topJump": null,
+    "sections": [
+     "Run progress",
+     "Blocker chain",
+     "Open tickets5",
+     "Active PRs4",
+     "Backlog and done"
+    ],
+    "head": "Blocked on you5 slots (4 + watcher)",
+    "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+    "chainButtons": [
+     "Inspect widgets#103"
+    ],
+    "tix": [
+     "widgets#100Sync engine v2epic watcherBlocked on you",
+     "widgets#103Migrate sync state to the v2 schemaBlocked",
+     "Nested sub-epic widgets#110: Conflict resolution",
+     "widgets#111Detect concurrent editsRunning",
+     "widgets#102Batch outbound sync writesRunning",
+     "widgets#101Add a sync cursor to the change logRunning"
+    ],
+    "prs": [
+     "PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50m",
+     "PR #211Detect concurrent editswidgets#111Ready4h 48m",
+     "PR #202Batch outbound sync writeswidgets#102Draft1h 39m",
+     "PR #201Add a sync cursor to the change logwidgets#101In review1h 40m"
+    ],
+    "backlog": [
+     "Waiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151",
+     "Ready (3): widgets#150, widgets#152, widgets#155",
+     "Done (3): widgets#106, widgets#109, widgets#113"
+    ],
+    "down": [],
+    "downN": "",
+    "text": "InitiativesSync engine v2Needs you 4Closerun-1 \u00b7 epic widgets#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113pausedexternalAlready coveredNeeds youDownstream impactIssueHeld asLatest messageNoteWorkersDependenciesClose",
+    "focus": {
+     "id": null,
+     "part": null,
+     "init": "run:run-1",
+     "inspect": true,
+     "firstCard": false,
+     "inDrawer": false
+    },
+    "scroll": {
+     "open": 0,
+     "prs": 0,
+     "main": 0
+    },
+    "live": "Details closed."
+   },
+   "phoneOpen": {
+    "open": true,
+    "view": "dispatch",
+    "width": 390,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2",
+     "widgets#100"
+    ],
+    "crumbCurrent": "widgets#100",
+    "needJump": "Needs you 4",
+    "topJump": "Needs you 4",
+    "sections": [
+     "Latest note",
+     "Dependencies"
+    ],
+    "head": null,
+    "chain": null,
+    "chainButtons": [],
+    "tix": [],
+    "prs": [],
+    "backlog": [],
+    "down": [],
+    "downN": "",
+    "text": "InitiativesSync engine v2widgets#100Needs you 4Closewidgets#100#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113idlepausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen T3 threadPauseIn flowA ticket is running for this issue.Already coveredNeeds youDownstream impactIssueHeld asLatest noterun-1: 2 done, 4 running, 6 waiting10:57NoteWorkersDependenciesLane sync, from its track label.Sub-issueswidgets#101runningwidgets#102runningwidgets#103needs youwidgets#104blockedwidgets#105blockedwidgets#106closedwidgets#107blockedwidgets#108blockedwidgets#109closedwidgets#110openatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#103: Migrate sync state to the v2 schemawidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": "dr-title",
+     "part": "title",
+     "init": null,
+     "inspect": false,
+     "firstCard": false,
+     "inDrawer": true
+    },
+    "scroll": {
+     "open": 0,
+     "prs": 0,
+     "main": 0
+    },
+    "live": "Details opened: Sync engine v2."
+   },
+   "jumpPhone": {
+    "open": false,
+    "view": "dispatch",
+    "width": 390,
+    "dialog": [
+     "dialog",
+     "true"
+    ],
+    "title": "Sync engine v2",
+    "crumb": [
+     "Initiatives",
+     "Sync engine v2",
+     "widgets#100"
+    ],
+    "crumbCurrent": "widgets#100",
+    "needJump": "Needs you 4",
+    "topJump": null,
+    "sections": [
+     "Latest note",
+     "Dependencies"
+    ],
+    "head": null,
+    "chain": null,
+    "chainButtons": [],
+    "tix": [],
+    "prs": [],
+    "backlog": [],
+    "down": [],
+    "downN": "",
+    "text": "InitiativesSync engine v2widgets#100Needs you 4Closewidgets#100#100Sync engine v2Blocked on you5 slots (4 + watcher)Run progress2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waitingBlocker chainwidgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Open tickets5widgets#100Sync engine v2epic watcherBlocked on youwidgets#103Migrate sync state to the v2 schemaBlockedNested sub-epic widgets#110: Conflict resolutionwidgets#111Detect concurrent editsRunningwidgets#102Batch outbound sync writesRunningwidgets#101Add a sync cursor to the change logRunningActive PRs4PR #203Migrate sync state to the v2 schemawidgets#103Failing4h 50mPR #211Detect concurrent editswidgets#111Ready4h 48mPR #202Batch outbound sync writeswidgets#102Draft1h 39mPR #201Add a sync cursor to the change logwidgets#101In review1h 40mBacklog and doneWaiting on dependencies (7): widgets#104, widgets#105, widgets#107, widgets#108, widgets#112, widgets#114, widgets#151Ready (3): widgets#150, widgets#152, widgets#155Done (3): widgets#106, widgets#109, widgets#113idlepausedexternalacme/widgetsproj-widgetsOpen issue on GitHubOpen T3 threadPauseIn flowA ticket is running for this issue.Already coveredNeeds youDownstream impactIssueHeld asLatest noterun-1: 2 done, 4 running, 6 waiting10:57NoteWorkersDependenciesLane sync, from its track label.Sub-issueswidgets#101runningwidgets#102runningwidgets#103needs youwidgets#104blockedwidgets#105blockedwidgets#106closedwidgets#107blockedwidgets#108blockedwidgets#109closedwidgets#110openatlas#7: Map tiles 404 behind the proxyatlas#9: Choose a default basemap for new projectsatlas#11: Upgrade the tile cache libraryatlas#20: Proxy strips the tile auth headeratlas#21: Retry tiles with jittered backoffatlas#22: Basemap picker needs a previewgizmo#20: Offline modegizmo#21: Cache API responses on the devicegizmo#22: Queue writes while offlinegizmo#23: Conflict banner when back onlinegizmo#24: Offline end-to-end testsgizmo#30: Cache eviction ignores the size capgizmo#31: Write queue loses order on restartledger#40: Move invoices to the new ledger tableledger#45: Rounding error on multi-currency totalsledger#50: Billing: invoice line items tableledger#51: Billing: proration rulesledger#52: Billing: tax lookup serviceledger#53: Billing: invoice PDF rendererledger#54: Billing: dunning emailsledger#58: Billing: sync invoices to the widgets tenantledger#70: Proration rounds half-cents downledger#71: Tax lookup needs a cacheledger#72: Old invoice IDs collide after the moveledger#73: Archive the legacy invoice tableledger#74: Credit notes skip prorationwidgets#101: Add a sync cursor to the change logwidgets#102: Batch outbound sync writeswidgets#103: Migrate sync state to the v2 schemawidgets#104: Backfill cursors for existing tenantswidgets#105: Drop the v1 sync tableswidgets#106: Sync metrics dashboardwidgets#107: Resume sync after a crashwidgets#108: Sync settings pagewidgets#109: Document the sync protocolwidgets#110: Conflict resolutionwidgets#111: Detect concurrent editswidgets#112: Last-writer-wins merge policywidgets#113: Conflict audit trailwidgets#114: Show conflicts in the activity logwidgets#140: Crash when the export path has a trailing slashwidgets#141: Typo in the CLI help for --sincewidgets#142: Flaky retry test on CIwidgets#150: Null cursors break the v2 migrationwidgets#151: Add a dry-run flag to the sync migrationwidgets#152: Cursor column needs an indexwidgets#153: Batch writer test leaks a tokio runtimewidgets#154: Clock skew test is order dependentwidgets#155: Sync engine v2 rollout checklistAdd blockerAddParentSetClearTrackSaveClearPriorityNonehighmediumlowSaveClearClose",
+    "focus": {
+     "id": null,
+     "part": null,
+     "init": null,
+     "inspect": false,
+     "firstCard": true,
+     "inDrawer": false
+    },
+    "scroll": {
+     "open": 0,
+     "prs": 0,
+     "main": 0
+    },
+    "live": "Details closed.",
+    "cards": [
+     true,
+     true,
+     true,
+     true
+    ],
+    "sideways": false
    }
   }
  }

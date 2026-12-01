@@ -2,7 +2,7 @@ async (page) => {
   const base = "__BOARD_URL__";
   const out = "__CAPTURE_DIR__";
   const now = "2026-11-25T18:00:00Z";
-  const report = { base, now, consoleErrors: [], externalRequests: [], stills: {}, probes: {}, phone: {}, keys: {} };
+  const report = { base, now, consoleErrors: [], externalRequests: [], stills: {}, probes: {}, phone: {}, keys: {}, zoom: {} };
 
   page.on("console", (msg) => { if (msg.type() === "error" && page.url().startsWith(base)) report.consoleErrors.push(msg.text()); });
   page.on("pageerror", (err) => report.consoleErrors.push(String(err)));
@@ -418,6 +418,108 @@ async (page) => {
     return k;
   };
 
+  const zoom = async (layout) => {
+    const z = {};
+    const dr = () => page.evaluate(() => {
+      const d = document.getElementById("drawer");
+      const txt = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+      const dp = (name) => d.querySelector('[data-part="' + name + '"]');
+      const vis = (el) => !!el && !el.hidden && !el.closest("[hidden]") && el.getBoundingClientRect().height > 0;
+      const a = document.activeElement;
+      const first = document.querySelector("#cards .card[data-key]");
+      const r = d.getBoundingClientRect();
+      return {
+        open: d.classList.contains("open"), view: document.getElementById("app").dataset.view, width: Math.round(r.width),
+        dialog: [d.getAttribute("role"), d.getAttribute("aria-modal")], title: txt(dp("title")),
+        crumb: [...dp("crumb").children].map(txt), crumbCurrent: txt(dp("crumb").querySelector("[aria-current]")),
+        needJump: vis(document.getElementById("dr-need-jump")) ? txt(document.getElementById("dr-need-jump")) : null,
+        topJump: vis(document.getElementById("top-need-jump")) ? txt(document.getElementById("top-need-jump")) : null,
+        sections: [...d.querySelectorAll(".dr-sec")].filter(vis).map((x) => txt(x.querySelector("h3"))),
+        head: vis(dp("zhead")) ? txt(dp("zhead")) : null,
+        chain: vis(dp("chain")) ? txt(dp("chain-l")) : null,
+        chainButtons: vis(dp("chain")) ? [...dp("chain-l").querySelectorAll("button")].map(txt) : [],
+        tix: vis(dp("ztix")) ? [...dp("ztix-l").children].map(txt) : [],
+        prs: vis(dp("zprs")) ? [...dp("zprs-l").children].map(txt) : [],
+        backlog: vis(dp("blog")) ? [...dp("blog-b").children].map(txt) : [],
+        down: vis(dp("down")) ? [...dp("down-l").children].map((tr) => [...tr.children].map(txt)) : [],
+        downN: txt(dp("down-n")),
+        text: txt(d),
+        focus: a ? { id: a.id || null, part: a.dataset ? a.dataset.part || null : null, init: a.closest && a.closest("tr[data-init]") ? a.closest("tr[data-init]").dataset.init : null,
+          inspect: !!(a.classList && a.classList.contains("iinsp")), firstCard: !!first && a === first, inDrawer: d.contains(a) } : null,
+        scroll: { open: document.getElementById("open").scrollTop, prs: document.getElementById("prs").scrollTop, main: document.getElementById("main").scrollTop },
+        live: txt(document.getElementById("live")),
+      };
+    });
+    const go = '#init-rows tr[data-init="run:run-1"] .iinsp';
+    await open({ layout, theme: "light", w: 1440, h: 900 });
+    await click("#tix-fold");
+    z.before = await page.evaluate((sel) => {
+      for (const id of ["open", "prs"]) document.getElementById(id).scrollTop = 48;
+      document.querySelector(sel).focus();
+      return { view: document.getElementById("app").dataset.view, open: document.getElementById("open").scrollTop, prs: document.getElementById("prs").scrollTop,
+        label: document.querySelector(sel).getAttribute("aria-label"), text: document.querySelector(sel).textContent };
+    }, go);
+    await click(go);
+    z.init = await dr();
+    await page.screenshot({ path: `${out}/${layout}-zoom-initiative.png` });
+    await click('#drawer [data-part="chain-l"] button');
+    z.item = await dr();
+    await page.screenshot({ path: `${out}/${layout}-zoom-item.png` });
+    await page.click('#drawer [data-part="crumb"] li:nth-child(2) button');
+    await page.waitForTimeout(150);
+    z.crumbBack = await dr();
+    await page.keyboard.press("j");
+    await page.waitForTimeout(100);
+    z.jKept = (await dr()).focus;
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(200);
+    z.closed = await dr();
+    await page.click('#init-rows tr[data-init="epic:acme/gizmo#20"] td:first-child');
+    await page.waitForTimeout(150);
+    z.row = await dr();
+    await page.click('#drawer [data-part="crumb"] li:first-child button');
+    await page.waitForTimeout(200);
+    z.crumbClose = await dr();
+    await click(go);
+    await page.mouse.click(200, 400);
+    await page.waitForTimeout(200);
+    z.backdrop = await dr();
+    const cardsIn = async () => (await measure()).needs.cards.map((c) => c.full);
+    await click(go);
+    await click("#dr-need-jump");
+    z.jumpLanding = { ...(await dr()), cards: await cardsIn() };
+    await click(go);
+    await click("#top-need-jump");
+    z.jumpBar = { ...(await dr()), cards: await cardsIn() };
+    await click(layout === "workspace" ? "#wn-graph" : "#vt-queue");
+    await page.waitForSelector('#gscroll .gnode[data-id="acme/widgets#103"]', { state: "attached" });
+    await page.evaluate(() => document.querySelector('#gscroll .gnode[data-id="acme/widgets#103"]').click());
+    await page.waitForTimeout(150);
+    z.queueOpen = await dr();
+    await click("#dr-need-jump");
+    z.jumpQueue = { ...(await dr()), cards: await cardsIn() };
+    await open({ layout, theme: "light", w: 390, h: 844 });
+    await page.click('#phone-bar [data-ptab="initiatives"]');
+    await page.waitForTimeout(200);
+    await page.focus(go);
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(150);
+    z.phoneKey = await dr();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(200);
+    z.phoneKeyBack = await dr();
+    await page.click('#phone-bar [data-ptab="issues"]');
+    await page.waitForTimeout(200);
+    await page.click('#open .tk[data-key] [data-part="title"]');
+    await page.waitForTimeout(150);
+    z.phoneOpen = await dr();
+    await page.screenshot({ path: `${out}/${layout}-390-zoom.png` });
+    await click("#dr-need-jump");
+    const ph = await phone();
+    z.jumpPhone = { ...(await dr()), cards: ph.cards.map((c) => c.full && c.bottom <= ph.viewport[1]), sideways: ph.sideways };
+    return z;
+  };
+
   for (const layout of ["dispatch", "workspace"]) {
     for (const theme of ["light", "dark"]) {
       const name = `${layout}-1440-${theme}`;
@@ -502,6 +604,7 @@ async (page) => {
     ph.all = await phone();
     report.phone[layout] = ph;
     report.keys[layout] = await keys(layout);
+    report.zoom[layout] = await zoom(layout);
   }
   return report;
 }

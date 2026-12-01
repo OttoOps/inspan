@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the built board's report.json: grouped-list gates (C1-C5, U1, N1, G11, strict CSP), Needs you and #tele (M2, M3), the Initiatives rollup (M1, M3, M4), the 390 px phone gate (Z3) and the keyboard contract."""
+"""Check the built board's report.json: grouped-list gates (C1-C5, U1, N1, G11, strict CSP), Needs you and #tele (M2, M3), the Initiatives rollup (M1, M3, M4), the semantic zoom drawer (Z1, Z3b), the 390 px phone gate (Z3) and the keyboard contract."""
 
 from __future__ import annotations
 
@@ -278,7 +278,7 @@ def needs_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
 
 INIT_BODY = ["Sync engine v2", "Ledger v2", "Offline mode", "Billing", "Milestone v2.3"]
 INIT_FOOT = ["Standalone"]
-INIT_HEADS = ["Initiative", "Health", "Progress & live state", "Slots", "Attention"]
+INIT_HEADS = ["Initiative", "Health", "Progress & live state", "Slots", "Attention", "Inspect"]
 INIT_HEALTH = ["Blocked on you", "Needs you", "Stalled 6h", "Advancing", "Advancing", "Needs you"]
 SLOTS_USED, SLOTS_CAP = 13, 14
 
@@ -341,6 +341,63 @@ def init_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
     }
 
 
+ZOOM_DIRECT = ["ledger#58", "widgets#104", "widgets#105", "widgets#107", "widgets#151"]
+
+
+def zoom_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
+    z = report["zoom"][layout]
+    before, l1, l2 = z["before"], z["init"], z["item"]
+    view = before["view"]
+    sync = ["Initiatives", "Sync engine v2"]
+
+    def back_on(d: dict[str, Any], init: str) -> bool:
+        f = d["focus"] or {}
+        return not d["open"] and f.get("inspect") is True and f.get("init") == init
+
+    down = {r[0].split("cross-repo")[0]: r[1] for r in l2["down"]}
+    z1 = {
+        "level1": l1["open"] and l1["view"] == view and l1["width"] == 540 and l1["dialog"] == ["dialog", "true"]
+        and l1["title"] == "Sync engine v2" and l1["crumb"] == sync and l1["crumbCurrent"] == "Sync engine v2"
+        and (l1["focus"] or {}).get("part") == "title" and before["label"] == "Inspect Sync engine v2" and before["text"] == "›",
+        "mentionsRun": "run-1" in l1["text"] and "run-1" in (l1["head"] or "") + l1["text"],
+        "progress": any(s.startswith("Run progress") for s in l1["sections"]) and "2/12 done" in l1["text"],
+        "chain": l1["chain"] is not None and all(t in l1["chain"] for t in ("Holds 5 direct", "ledger#58 (cross-repo acme/ledger, in Billing (run-2))", "6 transitive total", "widgets#108 via widgets#105"))
+        and l1["chainButtons"] == ["Inspect widgets#103"],
+        "tickets": len([t for t in l1["tix"] if not t.startswith("Nested sub-epic")]) == 5 and l1["tix"][0].startswith("widgets#100")
+        and "epic watcher" in l1["tix"][0] and l1["tix"][0].endswith("Blocked on you") and "Nested sub-epic widgets#110: Conflict resolution" in l1["tix"],
+        "prs": len(l1["prs"]) > 0 and all(p.startswith("PR #") for p in l1["prs"]),
+        "backlog": any(b.startswith("Done (") for b in l1["backlog"]) or any(b.startswith("Waiting on dependencies (") for b in l1["backlog"]),
+        "level2": l2["open"] and l2["view"] == view and l2["crumb"] == sync + ["widgets#103"] and l2["title"] == "Migrate sync state to the v2 schema",
+        "downstream": l2["downN"] == "5 direct · 6 transitive" and [k for k, v in down.items() if v == "Direct unlock"] == ZOOM_DIRECT
+        and down.get("widgets#108") == "Transitive via widgets#105" and "cross-repo" in l2["down"][0][0],
+        "crumbBack": z["crumbBack"]["open"] and z["crumbBack"]["crumb"] == sync and z["crumbBack"]["title"] == "Sync engine v2",
+        "modalKeys": (z["jKept"] or {}).get("inDrawer") is True,
+        "restored": not z["closed"]["open"] and z["closed"]["view"] == view and before["open"] > 0
+        and z["closed"]["scroll"]["open"] == before["open"] and z["closed"]["scroll"]["prs"] == before["prs"] and back_on(z["closed"], "run:run-1")
+        and z["closed"]["topJump"] is None,
+        "rowClick": z["row"]["open"] and z["row"]["title"] == "Offline mode",
+        "crumbClose": back_on(z["crumbClose"], "epic:acme/gizmo#20"),
+        "backdrop": back_on(z["backdrop"], "run:run-1"),
+    }
+
+    def jumped(d: dict[str, Any]) -> bool:
+        return not d["open"] and d["view"] == "dispatch" and (d["focus"] or {}).get("firstCard") is True and len(d["cards"]) == 4 and all(d["cards"])
+
+    z3b = {
+        "buttons": l1["needJump"] == "Needs you 4" and l1["topJump"] == "Needs you 4" and l2["needJump"] == "Needs you 4",
+        "fromLanding": jumped(z["jumpLanding"]),
+        "fromCommandBar": jumped(z["jumpBar"]),
+        "fromQueue": z["queueOpen"]["open"] and z["queueOpen"]["view"] == "queue" and jumped(z["jumpQueue"]),
+        "fromPhone": z["phoneOpen"]["open"] and z["phoneOpen"]["needJump"] == "Needs you 4" and jumped(z["jumpPhone"]) and not z["jumpPhone"]["sideways"],
+        "phoneKeys": z["phoneKey"]["open"] and z["phoneKey"]["title"] == "Sync engine v2" and back_on(z["phoneKeyBack"], "run:run-1"),
+    }
+    return {
+        "Z1": {"pass": all(z1.values()), "checks": z1, "level1": {k: l1[k] for k in ("crumb", "sections", "chain", "tix", "prs", "backlog")},
+               "level2": {k: l2[k] for k in ("crumb", "down", "downN")}, "before": before, "closed": z["closed"]["scroll"]},
+        "Z3b": {"pass": all(z3b.values()), "checks": z3b},
+    }
+
+
 PHONE_TABS = ["all", "initiatives", "issues", "prs", "graph"]
 GROUP_WORD = {"initiative": "initiative", "state": "state", "repo": "repository"}
 SKIPS = ["Skip to Needs you", "Skip to Initiatives", "Skip to Issues in progress", "Skip to PRs in progress"]
@@ -364,7 +421,7 @@ def phone_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
         "oneTapIssues": iss["panes"] == {"dec": False, "init": False, "tix": True, "prs": False} and 0 <= iss["tixTop"] < vh // 3 and selected(iss) == ["issues"],
         "prsTab": prs["panes"] == {"dec": False, "init": False, "tix": False, "prs": True} and selected(prs) == ["prs"],
         "initiativesTab": ini["panes"] == {"dec": False, "init": True, "tix": False, "prs": False} and selected(ini) == ["initiatives"]
-        and ini["init"]["heads"] == INIT_HEADS[:3] and ini["init"]["rows"] == 6 and not ini["init"]["clipped"] and 0 <= ini["init"]["top"] < vh // 3,
+        and ini["init"]["heads"] == INIT_HEADS[:3] + INIT_HEADS[-1:] and ini["init"]["rows"] == 6 and not ini["init"]["clipped"] and 0 <= ini["init"]["top"] < vh // 3,
         "allTab": ph["all"]["panes"] == {"dec": True, "init": True, "tix": True, "prs": True} and selected(ph["all"]) == ["all"],
         "noSideways": not any(s["sideways"] or s["wide"] for s in (land, iss, prs, ini, ph["all"])),
         "stackedRows": rows_ok and prs_ok,
@@ -486,6 +543,7 @@ def main() -> None:
             "init": init_gates(report, layout),
             "phone": phone_gates(report, layout),
             "keys": key_gates(report, layout),
+            "zoom": zoom_gates(report, layout),
         }
         result["layouts"][layout] = g
         ok = ok and all(v["pass"] for pane in g.values() for v in pane.values())
