@@ -159,6 +159,7 @@ async fn a_launch_not_yet_joined_takes_a_slot_and_free_slots_never_go_below_zero
         nudged: None,
         unlinked: false,
         launch: Default::default(),
+        launch_id: None,
     };
     h.app.store.pending_put(&pending).unwrap();
 
@@ -1060,7 +1061,7 @@ async fn an_auto_launched_sub_issue_names_its_parent_on_the_ticket() {
     reconcile(&h).await;
 
     let msg = h.fake.launched()[0]["message"].as_str().unwrap().to_string();
-    assert!(msg.contains(r#"issue: "acme/widgets#2", parentIssue: "acme/widgets#1" })"#), "{msg}");
+    assert!(msg.contains(r#"issue: "acme/widgets#2", parentIssue: "acme/widgets#1", launchId: ""#), "{msg}");
     let tree = h.app.wf.tree().unwrap();
     assert_eq!(tree[0]["issue"], "acme/widgets#2");
     assert_eq!(tree[0]["parentIssue"], "acme/widgets#1");
@@ -1404,6 +1405,7 @@ async fn the_header_counts_every_open_ticket_and_pending_launch_against_the_cap(
         nudged: None,
         unlinked: false,
         launch: Default::default(),
+        launch_id: None,
     };
     h.app.store.pending_put(&pending).unwrap();
     let (html, st, view) = panel_page(h).await;
@@ -2595,6 +2597,7 @@ async fn pending_ticket_uses_saved_project_under_unavailable_discovery() {
             nudged: None,
             unlinked: false,
             launch: Default::default(),
+            launch_id: None,
         })
         .unwrap();
 
@@ -2624,6 +2627,7 @@ async fn pending_ticket_uses_saved_project_under_unavailable_discovery() {
             nudged: None,
             unlinked: false,
             launch: Default::default(),
+            launch_id: None,
         })
         .unwrap();
 
@@ -4351,6 +4355,7 @@ async fn sequential_ticket_part_chains_emit_pr_stack_and_unblock_when_earlier_pa
                 nudged: None,
                 unlinked: false,
                 launch: Default::default(),
+                launch_id: None,
             })
             .unwrap();
     }
@@ -4932,6 +4937,7 @@ async fn exact_spaced_paths_pending_worktrees_priority_displacement_optional_pr_
             nudged: None,
             unlinked: false,
             launch: Default::default(),
+            launch_id: None,
         })
         .unwrap();
     h.app.wf.board_tick().await.unwrap();
@@ -7054,6 +7060,7 @@ async fn launching_pending_tickets_render_and_click_identically_in_flow_mode_and
             nudged: None,
             unlinked: false,
             launch: Default::default(),
+            launch_id: None,
         })
         .unwrap();
     h.app.wf.board_tick().await.unwrap();

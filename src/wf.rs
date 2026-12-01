@@ -76,6 +76,8 @@ struct JoinArgs {
     #[serde(rename = "parentIssue")]
     parent_issue: Option<String>,
     part: Option<String>,
+    #[serde(rename = "launchId")]
+    launch_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -258,16 +260,24 @@ fn quote_label(label: &str) -> String {
     }
 }
 
-pub(crate) fn child_join_call(parent: &str, label: &str, role: &str, params: LinkParams, id: &Identity) -> String {
+pub(crate) fn child_join_call(
+    parent: &str,
+    label: &str,
+    role: &str,
+    params: LinkParams,
+    id: &Identity,
+    launch_id: Option<&str>,
+) -> String {
     format!(
-        "async () => wf.join({{ parent: {}, label: {}, role: {}, down: {}, miss: {}, stall: {}{} }})",
+        "async () => wf.join({{ parent: {}, label: {}, role: {}, down: {}, miss: {}, stall: {}{}{} }})",
         json!(parent),
         json!(label),
         json!(role),
         params.down,
         params.miss,
         params.stall,
-        identity_args(id)
+        identity_args(id),
+        crate::board::launch_id_arg(launch_id)
     )
 }
 
@@ -824,6 +834,7 @@ impl Wf {
                 issue: id.issue,
                 parent_issue: id.parent_issue,
                 part: id.part,
+                launch_id: None,
             };
             let joined = self.bind(me, args, thread.as_ref(), true).await?;
             return Ok(json!({"thread": me, "role": a.role, "root": false, "parent": joined["parent"],
@@ -857,6 +868,7 @@ impl Wf {
             .ok_or_else(|| anyhow!("call wf.init({{role}}) (no parent) or your brief's wf.join(...) first"))?;
         let params = self.config().link_params(&my_role, role)?;
         let unlinked = self.store.link_get(me)?.is_none_or(|l| l.closed);
+        let launch_id = crate::board::random_id();
         self.store.pending_put(&Pending {
             parent: me.into(),
             label: label.into(),
@@ -872,8 +884,9 @@ impl Wf {
             nudged: None,
             unlinked,
             launch: Default::default(),
+            launch_id: Some(launch_id.clone()),
         })?;
-        let call = child_join_call(me, label, role, params, &identity);
+        let call = child_join_call(me, label, role, params, &identity, Some(&launch_id));
         let brief = format!(
             "## t3-codemode link\n\
              This thread is a child on a t3-codemode link. Before anything else, call the t3cm `execute` tool with:\n\
@@ -920,18 +933,36 @@ impl Wf {
         };
         params.validate().map_err(|e| anyhow!("the brief's link numbers are invalid: {e}"))?;
         let now = self.now();
-        let (reserved, reserved_brief) = match auto {
-            true => (Identity::default(), None),
-            false => self
-                .store
-                .pending_all()?
-                .into_iter()
-                .find(|p| p.parent == a.parent && p.label == a.label)
-                .map(|p| (p.identity, p.brief))
-                .unwrap_or_default(),
+        let rows = if auto { Vec::new() } else { self.store.pending_all()? };
+        let row = rows.iter().find(|p| p.parent == a.parent && p.label == a.label).cloned();
+        let ours = |p: &Pending| match &a.launch_id {
+            Some(id) => p.launch_id.as_ref() == Some(id),
+            None => p.thread.as_deref().is_none_or(|t| t == me),
         };
+        let gone = a.launch_id.is_some() && !rows.iter().any(|p| p.launch_id == a.launch_id);
+        let taken = row.as_ref().is_some_and(|p| !ours(p));
+        if (gone || taken) && self.store.link_get(me)?.is_none_or(|l| l.parent != a.parent) {
+            match a.launch_id {
+                Some(_) => bail!(
+                    "wf.join: this thread's launch of {} was dropped from {}, so this thread has no t3cm link; \
+                     tell the user and stop",
+                    a.label,
+                    a.parent
+                ),
+                None => bail!(
+                    "wf.join: {} under {} is held by another launch, so this thread can't join under that label; \
+                     if this thread's own launch was dropped, tell the user and stop",
+                    a.label,
+                    a.parent
+                ),
+            }
+        }
+        let mine = row.filter(|p| ours(p));
+        let (clear, launch_id) = (mine.is_some(), mine.as_ref().and_then(|p| p.launch_id.clone()));
+        let (reserved, reserved_brief) = mine.map(|p| (p.identity, p.brief)).unwrap_or_default();
         let launched_by = auto.then_some(BOARD);
-        let bound = self.store.link_bind_launched(me, !auto, launched_by, |current, launch| {
+        let launch_id = launch_id.as_deref();
+        let bound = self.store.link_bind_launched(me, clear, launch_id, launched_by, |current, launch| {
             if auto && let Some(l) = current.as_ref().filter(|l| !l.closed) {
                 return Bind::Kept(l.clone());
             }

@@ -427,7 +427,7 @@ async fn a_launched_worker_that_goes_idle_is_nudged_once_with_its_own_join_call(
     assert_eq!(m.len(), 1, "{m:?}");
     assert!(
         m[0].contains(
-            r#"wf.join({ parent: "mcp:ticket", label: "w1", role: "worker", down: 45, miss: 2, stall: 240 })"#
+            r#"wf.join({ parent: "mcp:ticket", label: "w1", role: "worker", down: 45, miss: 2, stall: 240, launchId: ""#
         ),
         "{}",
         m[0]
@@ -733,7 +733,7 @@ async fn init_keeps_a_link_another_process_opened() {
     assert_eq!(link(&h, TICKET).parent, BOSS);
 }
 
-fn bare_link(child: &str, parent: &str, label: &str) -> Link {
+pub(crate) fn bare_link(child: &str, parent: &str, label: &str) -> Link {
     Link {
         child: child.into(),
         parent: parent.into(),
@@ -821,6 +821,7 @@ fn a_pending_mark_never_recreates_a_launch_that_joined_meanwhile() {
         nudged: None,
         unlinked: false,
         launch: Default::default(),
+        launch_id: None,
     };
     watcher.pending_put(&row).unwrap();
     assert!(watcher.pending_mark_nudged(TICKET, "w1", T0).unwrap());
@@ -860,6 +861,7 @@ async fn init_leaves_another_launchs_pending_row_alone() {
                 nudged: None,
                 unlinked: false,
                 launch: Default::default(),
+                launch_id: None,
             })
             .unwrap();
         if let Some(t) = thread {
@@ -969,7 +971,9 @@ async fn a_worker_opened_with_its_issue_shows_it_on_the_board_and_in_the_state()
     let h = H::new();
     let call = board_ticket_with_named_worker(&h).await;
     assert!(
-        call.ends_with(r#"stall: 240, issue: "acme/widgets#115", parentIssue: "acme/widgets#105", part: "1/4" })"#),
+        call.contains(
+            r#"stall: 240, issue: "acme/widgets#115", parentIssue: "acme/widgets#105", part: "1/4", launchId: ""#
+        ),
         "{call}"
     );
     let want = (json!("acme/widgets#115"), json!("acme/widgets#105"), json!("1/4"));

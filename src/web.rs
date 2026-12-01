@@ -745,10 +745,18 @@ fn body<T: DeserializeOwned>(raw: &Bytes) -> Result<T, String> {
 
 fn failed(app: &App, e: anyhow::Error) -> Response {
     let msg = app.t3.redact(format!("{e:#}"));
-    let missing =
-        ["no open board card", "no board ticket", "no ask", "no new issue", "no triage", "no flow run", "no launch"]
-            .iter()
-            .any(|p| msg.starts_with(p));
+    let missing = [
+        "no open board card",
+        "no board ticket",
+        "no ask",
+        "no new issue",
+        "no triage",
+        "no flow run",
+        "no launch",
+        "no pending launch",
+    ]
+    .iter()
+    .any(|p| msg.starts_with(p));
     let status = if missing { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST };
     error(status, msg)
 }
@@ -1159,6 +1167,38 @@ async fn close_ticket(State(web): State<Web>, Path(thread): Path<String>, raw: B
         }
     };
     match web.app.wf.close_ticket(&thread, b.notify).await {
+        Ok(v) => json_ok(StatusCode::OK, v),
+        Err(e) if e.is::<T3Unreachable>() => {
+            error(StatusCode::SERVICE_UNAVAILABLE, web.app.t3.redact(format!("{e:#}")))
+        }
+        Err(e) => failed(&web.app, e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PendingBody {
+    #[serde(rename = "launchId")]
+    launch_id: String,
+}
+
+async fn drop_pending(State(web): State<Web>, Path(label): Path<String>, raw: Bytes) -> Response {
+    let b: PendingBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    match web.app.wf.drop_launch(&label, &b.launch_id).await {
+        Ok(v) => json_ok(StatusCode::OK, v),
+        Err(e) => failed(&web.app, e),
+    }
+}
+
+async fn retry_pending(State(web): State<Web>, Path(label): Path<String>, raw: Bytes) -> Response {
+    let b: PendingBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    match web.app.wf.retry_launch(&label, &b.launch_id).await {
         Ok(v) => json_ok(StatusCode::OK, v),
         Err(e) if e.is::<T3Unreachable>() => {
             error(StatusCode::SERVICE_UNAVAILABLE, web.app.t3.redact(format!("{e:#}")))
@@ -1727,6 +1767,8 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/models/ticket", put(put_ticket_model))
         .route("/api/models/worker", put(put_worker_model).delete(delete_worker_model))
         .route("/api/models/ask", put(put_ask_model))
+        .route("/api/pending/{label}/drop", post(drop_pending))
+        .route("/api/pending/{label}/retry", post(retry_pending))
         .route("/api/tickets/{thread}/close", post(close_ticket))
         .route("/api/tickets/{thread}/settle", post(settle_ticket))
         .route("/api/tickets/{thread}/restore", post(restore_ticket))

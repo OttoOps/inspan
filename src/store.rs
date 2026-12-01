@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -83,11 +83,23 @@ CREATE TABLE IF NOT EXISTS ask_launches (request TEXT PRIMARY KEY, data TEXT NOT
 CREATE TABLE IF NOT EXISTS launch_after (thread TEXT PRIMARY KEY, data TEXT NOT NULL);
 "#;
 
-fn retire_pending(tx: &rusqlite::Transaction, parent: &str, label: &str, child: &str) -> Result<()> {
+fn retire_pending(
+    tx: &rusqlite::Transaction,
+    parent: &str,
+    label: &str,
+    child: &str,
+    launch_id: Option<&str>,
+) -> Result<()> {
     let raw: Option<String> = tx
         .query_row("SELECT data FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label], |r| r.get(0))
         .optional()?;
     let row = raw.map(|s| serde_json::from_str::<Pending>(&s)).transpose()?;
+    if launch_id.is_some() && row.as_ref().and_then(|p| p.launch_id.as_deref()) != launch_id {
+        bail!(
+            "wf.join: this thread's launch of {label} was dropped from {parent}, so this thread has no t3cm link; \
+             tell the user and stop"
+        );
+    }
     let unconfirmed =
         row.as_ref().is_some_and(|p| p.thread.is_none() && p.launch.stage == Some(LaunchStage::Dispatching));
     let elsewhere = row.as_ref().and_then(|p| p.thread.as_deref()).is_some_and(|t| t != child);
@@ -362,6 +374,8 @@ pub struct Pending {
     pub unlinked: bool,
     #[serde(flatten)]
     pub launch: PendingLaunch,
+    #[serde(default, rename = "launchId", skip_serializing_if = "Option::is_none")]
+    pub launch_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -543,6 +557,13 @@ pub struct LimitStop {
     pub until: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub how: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DroppedLaunch {
+    pub pending: Pending,
+    pub picks: Vec<i64>,
+    pub cards: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -764,6 +785,10 @@ impl Store {
         if has_allow_closed == 0 {
             conn.execute_batch("ALTER TABLE outbox ADD COLUMN allow_closed INTEGER NOT NULL DEFAULT 0")?;
         }
+        conn.execute_batch(
+            "UPDATE pending SET data = json_set(data, '$.launchId', lower(hex(randomblob(12))))
+             WHERE json_extract(data, '$.launchId') IS NULL",
+        )?;
         Ok(())
     }
 
@@ -1155,13 +1180,14 @@ impl Store {
         clear_pending: bool,
         build: impl FnOnce(Option<Link>) -> Bind,
     ) -> Result<Bind> {
-        self.link_bind_launched(child, clear_pending, None, |current, _| build(current))
+        self.link_bind_launched(child, clear_pending, None, None, |current, _| build(current))
     }
 
     pub fn link_bind_launched(
         &self,
         child: &str,
         clear_pending: bool,
+        launch_id: Option<&str>,
         launched_by: Option<&str>,
         build: impl FnOnce(Option<Link>, Option<&Pending>) -> Bind,
     ) -> Result<Bind> {
@@ -1196,10 +1222,10 @@ impl Store {
                 params![ln.child, ln.role, ln.last_up],
             )?;
             if clear_pending {
-                retire_pending(&tx, &ln.parent, &ln.label, &ln.child)?;
+                retire_pending(&tx, &ln.parent, &ln.label, &ln.child, launch_id)?;
             }
             if let Some(p) = &launch {
-                retire_pending(&tx, &p.parent, &p.label, &ln.child)?;
+                retire_pending(&tx, &p.parent, &p.label, &ln.child, None)?;
             }
         }
         self.commit(tx)?;
@@ -1281,6 +1307,50 @@ impl Store {
         tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label])?;
         self.commit(tx)?;
         Ok(true)
+    }
+
+    pub fn pending_drop(&self, board: &str, seen: &Pending, note: &str, at: &str) -> Result<Option<DroppedLaunch>> {
+        let (parent, label) = (seen.parent.as_str(), seen.label.as_str());
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let raw: Option<String> = tx
+            .query_row("SELECT data FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let Some(raw) = raw else { return Ok(None) };
+        let pending: Pending = serde_json::from_str(&raw)?;
+        if pending.at != seen.at || pending.launch_id != seen.launch_id || pending.thread != seen.thread {
+            return Ok(None);
+        }
+        tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label])?;
+        let mut picks = Vec::new();
+        if let Some(h) = &pending.launch.pick
+            && rollback_pick(&tx, h.seq, &h.pool, &h.debit)?
+        {
+            picks.push(h.seq);
+        }
+        let mut cards = Vec::new();
+        if parent == board {
+            let ids: Vec<String> = {
+                let mut st = tx.prepare(
+                    "SELECT id FROM waiting
+                     WHERE owner = ?1 AND resolved_at IS NULL AND from_label = ?2
+                       AND json_extract(data, '$.kind') = 'report'
+                       AND (json_extract(data, '$.ticket') IS NULL OR json_extract(data, '$.ticket') = ?3)",
+                )?;
+                st.query_map(params![board, label, pending.thread], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+            };
+            for id in ids {
+                tx.execute(
+                    "UPDATE waiting SET resolved_at = ?3, note = ?4 WHERE owner = ?1 AND id = ?2 AND resolved_at IS NULL",
+                    params![board, id, at, note],
+                )?;
+                cards.push(id);
+            }
+        }
+        self.commit(tx)?;
+        Ok(Some(DroppedLaunch { pending, picks, cards }))
     }
 
     pub fn pending_all(&self) -> Result<Vec<Pending>> {

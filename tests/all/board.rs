@@ -274,7 +274,9 @@ async fn launch_ticket_maps_the_repo_to_a_project_and_preregisters_the_link() {
     let msg = l["message"].as_str().unwrap();
     assert!(msg.starts_with("Work https://github.com/Acme/widgets/issues/41 with the t3-ticket skill."), "{msg}");
     assert!(
-        msg.contains(r#"wf.join({ parent: "board", label: "widgets#41", role: "ticket", issue: "Acme/widgets#41" })"#),
+        msg.contains(
+            r#"wf.join({ parent: "board", label: "widgets#41", role: "ticket", issue: "Acme/widgets#41", launchId: ""#
+        ),
         "{msg}"
     );
     let pending = h.app.store.pending_all().unwrap();
@@ -327,7 +329,9 @@ async fn launch_ticket_carries_the_parent_issue_and_part_to_the_ticket_link() {
     let msg = h.fake.launched()[0]["message"].as_str().unwrap().to_string();
     let call = msg.lines().find(|l| l.starts_with("async () =>")).expect("join call in brief");
     assert!(
-        call.contains(r#"role: "ticket", issue: "acme/widgets#115", parentIssue: "acme/widgets#105", part: "1/4" })"#),
+        call.contains(
+            r#"role: "ticket", issue: "acme/widgets#115", parentIssue: "acme/widgets#105", part: "1/4", launchId: ""#
+        ),
         "{call}"
     );
     let tree = h.app.wf.tree().unwrap();
@@ -380,7 +384,10 @@ async fn dispatch_launches_the_request_in_the_named_project_and_it_joins_the_boa
     assert_eq!(l["modelSelection"]["model"], "claude-opus-5-5");
     let msg = l["message"].as_str().unwrap();
     assert!(msg.starts_with("Cut a new release for t3-codemode.\n\n## t3-codemode link\n"), "{msg}");
-    assert!(msg.contains(r#"wf.join({ parent: "board", label: "t3-codemode: release", role: "ticket" })"#), "{msg}");
+    assert!(
+        msg.contains(r#"wf.join({ parent: "board", label: "t3-codemode: release", role: "ticket", launchId: ""#),
+        "{msg}"
+    );
     assert!(!msg.contains("t3-ticket skill"), "{msg}");
     let pending = h.app.store.pending_all().unwrap();
     assert_eq!(pending.len(), 1);
@@ -756,7 +763,9 @@ async fn a_launched_ticket_that_stops_without_joining_is_nudged_once_with_its_jo
         let m = nudge[0]["message"].as_str().unwrap();
         assert!(m.starts_with("[t3cm nudge from=watcher"), "{m}");
         assert!(
-            m.contains(r#"wf.join({ parent: "board", label: "widgets#9", role: "ticket", issue: "o/widgets#9" })"#),
+            m.contains(
+                r#"wf.join({ parent: "board", label: "widgets#9", role: "ticket", issue: "o/widgets#9", launchId: ""#
+            ),
             "{m}"
         );
         assert!(h.tick(30).await.is_empty(), "{status}");
@@ -2829,6 +2838,7 @@ fn pending_launch(h: &H, label: &str, thread: Option<&str>, reported: bool) {
             nudged: None,
             unlinked: false,
             launch: Default::default(),
+            launch_id: None,
         })
         .unwrap();
 }
