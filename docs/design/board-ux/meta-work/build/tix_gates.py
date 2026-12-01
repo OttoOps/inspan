@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the built board's report.json: grouped-list gates (C1-C5, U1, N1, G11, strict CSP), Needs you and #tele (M2, M3), the 390 px phone gate (Z3) and the keyboard contract."""
+"""Check the built board's report.json: grouped-list gates (C1-C5, U1, N1, G11, strict CSP), Needs you and #tele (M2, M3), the Initiatives rollup (M1, M3, M4), the 390 px phone gate (Z3) and the keyboard contract."""
 
 from __future__ import annotations
 
@@ -276,32 +276,97 @@ def needs_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
     }
 
 
-PHONE_TABS = ["all", "issues", "prs", "graph"]
+INIT_BODY = ["Sync engine v2", "Ledger v2", "Offline mode", "Billing", "Milestone v2.3"]
+INIT_FOOT = ["Standalone"]
+INIT_HEADS = ["Initiative", "Health", "Progress & live state", "Slots", "Attention"]
+INIT_HEALTH = ["Blocked on you", "Needs you", "Stalled 6h", "Advancing", "Advancing", "Needs you"]
+SLOTS_USED, SLOTS_CAP = 13, 14
+
+
+def lead_int(text: str) -> int:
+    m = re.match(r"\s*(\d+)", text)
+    return int(m.group(1)) if m else -1
+
+
+def init_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
+    st = {v: report["stills"][f"{layout}-{v}"]["init"] for v in ("1440-light", "1440-dark", "1280-light")}
+    light = st["1440-light"]
+    p = report["probes"][layout]
+    rows = light["rows"]
+    body = [r["name"] for r in rows if not r["foot"]]
+    foot = [r["name"] for r in rows if r["foot"]]
+    sync = next((r for r in rows if r["name"] == "Sync engine v2"), {})
+    off = next((r for r in rows if r["name"] == "Offline mode"), {})
+    slots = [lead_int(r["slots"]) for r in rows]
+    m1 = {
+        "between": all(s["shown"] and s["between"] for s in st.values()),
+        "table": light["heads"] == INIT_HEADS and body == INIT_BODY and foot == INIT_FOOT and light["count"] == str(len(INIT_BODY)),
+        "inView": all(len(s["rows"]) == 6 and all(r["full"] for r in s["rows"]) for s in st.values()),
+        "health": [r["health"] for r in rows] == INIT_HEALTH and all(r["glyph"] for r in rows),
+        "progress": all(t in sync.get("progress", "") for t in ("2/12 done", "3 running", "1 blocked", "6 waiting")) and "4 running" not in sync.get("progress", ""),
+        "slots": sync.get("slots") == "5 (4+w)" and sum(slots) == SLOTS_USED,
+        "unclipped1440": not any(r["clipped"] for r in rows) and all(r["nameWhole"] for r in rows),
+        "collapse": light["fold"] == ["Collapse", "true", "init-body"] and light["body"]
+        and p["initFolded"]["init"]["fold"][:2] == ["Expand", "false"] and not p["initFolded"]["init"]["body"]
+        and p["initOpened"]["init"]["fold"][:2] == ["Collapse", "true"] and p["initOpened"]["init"]["body"],
+        "fresh": light["fresh"] is None,
+    }
+    bar = light["bar"]
+    segs = bar["segs"]
+    named = [x for x in segs if x["title"] and not x["title"].endswith("free slot")]
+    free = [x for x in segs if x["title"] and x["title"].endswith("free slot")]
+    width = max(1, bar["width"])
+    m3 = {
+        "label": bar["shown"] and bar["role"] == "img" and (bar["label"] or "").startswith(f"Slots {SLOTS_USED}/{SLOTS_CAP} (1 free): "),
+        "segments": [x["title"] for x in named] == [f"{r['name']}: {n} slot{'s' if n != 1 else ''}" for r, n in zip(rows, slots)] and len(free) == 1,
+        "proportional": all(abs(x["width"] / width - n / SLOTS_CAP) <= 0.02 for x, n in zip(named, slots))
+        and abs(free[0]["width"] / width - 1 / SLOTS_CAP) <= 0.02 if free else False,
+        "dots": [r["dot"] for r in rows] == [x["color"] for x in named],
+        "noRepeat": f"{SLOTS_USED}/{SLOTS_CAP}" not in light["header"],
+    }
+    cards = [c["label"] for c in report["stills"][f"{layout}-1440-light"]["needs"]["cards"]]
+    m4 = {
+        "shown": bool(off) and all(any(r["name"] == "Offline mode" and r["full"] for r in s["rows"]) for s in st.values()),
+        "health": off.get("health") == "Stalled 6h",
+        "attention": off.get("attention") == "Silent 6h (gizmo#21/#22) · no card",
+        "progress": "1 idle" in off.get("progress", "") and "1 paused" in off.get("progress", ""),
+        "noCard": not any(c.startswith("gizmo#") for c in cards),
+    }
+    dark = st["1440-dark"]
+    return {
+        "M1": {"pass": all(m1.values()), "checks": m1, "rows": rows},
+        "M3": {"pass": all(m3.values()), "checks": m3, "bar": bar, "header": light["header"]},
+        "M4": {"pass": all(m4.values()), "checks": m4, "offlineMode": off},
+        "G11": {"pass": light["contrast"]["min"] >= 4.5 and dark["contrast"]["min"] >= 4.5, "light": light["contrast"], "dark": dark["contrast"]},
+    }
+
+
+PHONE_TABS = ["all", "initiatives", "issues", "prs", "graph"]
 GROUP_WORD = {"initiative": "initiative", "state": "state", "repo": "repository"}
-SKIPS = ["Skip to Needs you", "Skip to Issues in progress", "Skip to PRs in progress"]
+SKIPS = ["Skip to Needs you", "Skip to Initiatives", "Skip to Issues in progress", "Skip to PRs in progress"]
 
 
 def phone_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
     ph = report["phone"][layout]
-    land, iss, prs = ph["landing"], ph["issues"], ph["prs"]
+    land, iss, prs, ini = ph["landing"], ph["issues"], ph["prs"], ph["initiatives"]
     bar = land["bar"]
     tabs = [t["key"] for t in land["tabs"]]
-    init_tab = "initiatives" in tabs
     selected = lambda s: [t["key"] for t in s["tabs"] if t["selected"] == "true"]
     vh = land["viewport"][1]
     rows_ok = bool(iss["tixRows"]) and all(r["titleWhole"] and r.get("second") and r.get("ageRight") and r.get("ageBelow") for r in iss["tixRows"])
     prs_ok = bool(prs["prRows"]) and all(r.get("second") and r.get("ageRight") and r["statusOnLine2"] for r in prs["prRows"])
     checks = {
         "bar": bar is not None and bar["height"] == 44 and abs(bar["top"] - land["header"]["bottom"]) <= 1 and bar["role"] == "tablist"
-        and all(k in tabs for k in PHONE_TABS) and tabs.index("all") < tabs.index("issues") < tabs.index("prs") < tabs.index("graph")
-        and (not init_tab or tabs.index("all") < tabs.index("initiatives") < tabs.index("issues"))
+        and all(k in tabs for k in PHONE_TABS) and [tabs.index(k) for k in PHONE_TABS] == sorted(tabs.index(k) for k in PHONE_TABS)
         and all(t["height"] >= 44 for t in land["tabs"]) and not land["viewTabs"] and not land["wnav"],
         "cardsAboveFold": len(land["cards"]) == 4 and all(c["bottom"] <= vh for c in land["cards"]),
         "tapTargets": bool(land["cardButtons"]) and all(30 <= h <= 36 for h in land["cardButtons"]),
-        "oneTapIssues": iss["panes"] == {"dec": False, "tix": True, "prs": False} and 0 <= iss["tixTop"] < vh // 3 and selected(iss) == ["issues"],
-        "prsTab": prs["panes"] == {"dec": False, "tix": False, "prs": True} and selected(prs) == ["prs"],
-        "allTab": ph["all"]["panes"] == {"dec": True, "tix": True, "prs": True} and selected(ph["all"]) == ["all"],
-        "noSideways": not any(s["sideways"] or s["wide"] for s in (land, iss, prs, ph["all"])),
+        "oneTapIssues": iss["panes"] == {"dec": False, "init": False, "tix": True, "prs": False} and 0 <= iss["tixTop"] < vh // 3 and selected(iss) == ["issues"],
+        "prsTab": prs["panes"] == {"dec": False, "init": False, "tix": False, "prs": True} and selected(prs) == ["prs"],
+        "initiativesTab": ini["panes"] == {"dec": False, "init": True, "tix": False, "prs": False} and selected(ini) == ["initiatives"]
+        and ini["init"]["heads"] == INIT_HEADS[:3] and ini["init"]["rows"] == 6 and not ini["init"]["clipped"] and 0 <= ini["init"]["top"] < vh // 3,
+        "allTab": ph["all"]["panes"] == {"dec": True, "init": True, "tix": True, "prs": True} and selected(ph["all"]) == ["all"],
+        "noSideways": not any(s["sideways"] or s["wide"] for s in (land, iss, prs, ini, ph["all"])),
         "stackedRows": rows_ok and prs_ok,
         "headersWrap": bool(iss["phTix"] and iss["phTix"]["titleAbove"] and prs["phPrs"] and prs["phPrs"]["titleAbove"]),
     }
@@ -313,7 +378,8 @@ def phone_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
             "cardBottoms": [c["bottom"] for c in land["cards"]],
             "cardButtons": sorted(set(land["cardButtons"])),
             "issuesTop": iss["tixTop"],
-            "wide": [s["wide"] for s in (land, iss, prs)],
+            "wide": [s["wide"] for s in (land, iss, prs, ini)],
+            "initiatives": ini["init"],
             "badRows": [r for r in iss["tixRows"] if not (r["titleWhole"] and r.get("second") and r.get("ageRight") and r.get("ageBelow"))]
             + [r for r in prs["prRows"] if not (r.get("second") and r.get("ageRight") and r["statusOnLine2"])],
         },
@@ -329,13 +395,14 @@ def key_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
     lm = k["landmarks"]
     return {
         "skip": {
-            "pass": shown_skips == SKIPS and init is not None and init["hidden"] == (not init["target"])
+            "pass": shown_skips == SKIPS and init is not None and not init["hidden"] and init["target"]
             and all(s["target"] for s in k["skip"] if not s["hidden"])
             and k["skipFocus"]["text"] == SKIPS[0] and k["skipFocus"]["visible"]
-            and k["skipTo"]["needs"]["list"] == "cards" and k["skipTo"]["tix"]["list"] == "open" and k["skipTo"]["prs"]["list"] == "prs",
+            and k["skipTo"]["needs"]["list"] == "cards" and k["skipTo"]["init"]["key"] == "p-init"
+            and k["skipTo"]["tix"]["list"] == "open" and k["skipTo"]["prs"]["list"] == "prs",
             "skip": k["skip"],
             "focus": k["skipFocus"],
-            "lands": {n: f["list"] for n, f in k["skipTo"].items()},
+            "lands": {n: f["list"] or f["key"] for n, f in k["skipTo"].items()},
         },
         "jk": {
             "pass": walk == k["jk"]["expected"] and any(w[0] == "head" for w in walk) and any(w[0] == "row" for w in walk)
@@ -416,6 +483,7 @@ def main() -> None:
             "new": new_gates(report, layout),
             "page": page_gates(report, layout),
             "needs": needs_gates(report, layout),
+            "init": init_gates(report, layout),
             "phone": phone_gates(report, layout),
             "keys": key_gates(report, layout),
         }

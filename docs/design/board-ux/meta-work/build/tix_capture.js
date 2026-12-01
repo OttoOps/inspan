@@ -141,6 +141,36 @@ async (page) => {
       const k = c.querySelector('[data-part="kw"]');
       return k && !k.hidden ? txt(k) : null;
     })()]);
+    const ip = document.getElementById("p-init");
+    const ibar = document.getElementById("init-bar");
+    const ifold = document.getElementById("init-fold");
+    const box = (id) => document.getElementById(id).getBoundingClientRect();
+    const init = {
+      shown: shown(ip),
+      between: shown(ip) && box("p-dec").bottom <= box("p-init").top + 1 && box("p-init").bottom <= box("p-tix").top + 1,
+      heads: [...ip.querySelectorAll("thead th")].filter(shown).map(txt),
+      count: txt(document.getElementById("n-init")),
+      header: txt(ip.querySelector(".ph")),
+      fold: [txt(ifold), ifold.getAttribute("aria-expanded"), ifold.getAttribute("aria-controls")],
+      body: shown(document.getElementById("init-body")),
+      fresh: shown(document.getElementById("init-fresh")) ? txt(document.getElementById("init-fresh")) : null,
+      bar: {
+        shown: shown(ibar), role: ibar.getAttribute("role"), label: ibar.getAttribute("aria-label"), width: ibar.clientWidth,
+        segs: [...ibar.children].map((e) => ({ title: e.getAttribute("title"), width: +e.getBoundingClientRect().width.toFixed(2), color: getComputedStyle(e).backgroundColor })),
+      },
+      rows: [...ip.querySelectorAll("tbody tr, tfoot tr")].map((tr) => {
+        const td = [...tr.children];
+        const mk = td[1].querySelector(".mark");
+        return {
+          id: tr.dataset.init, foot: !!tr.closest("tfoot"), full: fullyInView(tr), name: txt(tr.querySelector(".iname")), meta: txt(tr.querySelector(".imeta")),
+          dot: tr.querySelector(".idot") ? getComputedStyle(tr.querySelector(".idot")).backgroundColor : null,
+          health: txt(td[1]), glyph: !!mk && getComputedStyle(mk, "::before").content !== "none", progress: txt(td[2]), slots: txt(td[3]), attention: txt(td[4]),
+          clipped: [...td.slice(1), ...tr.querySelectorAll(".itxt")].filter(shown).filter((c) => c.scrollWidth > c.clientWidth + 1).map(txt),
+          nameWhole: (() => { const n = tr.querySelector(".iname"); return !!n && n.getBoundingClientRect().right <= td[0].getBoundingClientRect().right; })(),
+        };
+      }),
+      contrast: shown(ip) ? contrastIn(ip) : null,
+    };
     const open = document.getElementById("open");
     const rows = [...open.querySelectorAll(":scope > .tk")];
     const heads = [...open.querySelectorAll(":scope > .tgroup")];
@@ -180,7 +210,7 @@ async (page) => {
       nestedUnderSub: !!nested && nested.previousElementSibling && nested.previousElementSibling.classList.contains("tsub"),
       contrastTix: shown(document.getElementById("p-tix")) ? contrastIn(document.getElementById("p-tix")) : null,
       contrastPage: contrastIn(document.body),
-      prs, newIssues, cardWords, needs, n1: slop(),
+      prs, newIssues, cardWords, needs, init, n1: slop(),
       contextBars: [...document.querySelectorAll(".fbar")].filter(shown).length,
       slotCounters: [...document.querySelectorAll("#t-slots")].filter(shown).length,
     };
@@ -259,7 +289,13 @@ async (page) => {
       tabs: [...bar.querySelectorAll("[data-ptab]")].filter(shown).map((b) => ({ key: b.dataset.ptab, text: txt(b), selected: b.getAttribute("aria-selected"), height: Math.round(b.getBoundingClientRect().height) })),
       viewTabs: shown(document.getElementById("views")),
       wnav: shown(document.getElementById("wnav")),
-      panes: { dec: shown(document.getElementById("p-dec")), tix: shown(document.getElementById("p-tix")), prs: shown(document.getElementById("p-prs")) },
+      panes: { dec: shown(document.getElementById("p-dec")), init: shown(document.getElementById("p-init")), tix: shown(document.getElementById("p-tix")), prs: shown(document.getElementById("p-prs")) },
+      init: {
+        heads: [...document.querySelectorAll("#p-init thead th")].filter(shown).map(txt),
+        rows: [...document.querySelectorAll("#p-init tbody tr, #p-init tfoot tr")].filter(shown).length,
+        clipped: [...document.querySelectorAll("#p-init td")].filter(shown).filter((c) => c.scrollWidth > c.clientWidth + 1).map(txt),
+        top: Math.round(document.getElementById("p-init").getBoundingClientRect().top),
+      },
       tixTop: Math.round(document.getElementById("p-tix").getBoundingClientRect().top),
       prsTop: Math.round(document.getElementById("p-prs").getBoundingClientRect().top),
       cards: [...document.querySelectorAll("#cards .card")].filter(shown).map((c) => ({ id: c.dataset.id, full: fullyInView(c), ...box(c) })),
@@ -298,7 +334,7 @@ async (page) => {
       await press("Enter");
       return focus();
     };
-    k.skipTo = { needs: await viaSkip("Skip to Needs you"), tix: await viaSkip("Skip to Issues in progress"), prs: await viaSkip("Skip to PRs in progress") };
+    k.skipTo = { needs: await viaSkip("Skip to Needs you"), init: await viaSkip("Skip to Initiatives"), tix: await viaSkip("Skip to Issues in progress"), prs: await viaSkip("Skip to PRs in progress") };
     await viaSkip("Skip to Issues in progress");
     await press("k");
     const walk = [await focus()];
@@ -393,6 +429,10 @@ async (page) => {
     report.stills[`${layout}-1280-light`] = await measure();
     await open({ layout, theme: "light", w: 1440, h: 900 });
     const steps = {};
+    await click("#init-fold");
+    steps.initFolded = await measure();
+    await click("#init-fold");
+    steps.initOpened = await measure();
     await click("#tix-fold");
     steps.expanded = await measure();
     await page.screenshot({ path: `${out}/${layout}-expanded.png`, fullPage: false });
@@ -446,6 +486,10 @@ async (page) => {
     await open({ layout, theme: "light", w: 390, h: 844 });
     ph.landing = await phone();
     await page.screenshot({ path: `${out}/${layout}-390-light.png` });
+    await page.click('#phone-bar [data-ptab="initiatives"]');
+    await page.waitForTimeout(200);
+    ph.initiatives = await phone();
+    await page.screenshot({ path: `${out}/${layout}-390-initiatives.png` });
     await page.click('#phone-bar [data-ptab="issues"]');
     await page.waitForTimeout(200);
     ph.issues = await phone();

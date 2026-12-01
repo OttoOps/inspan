@@ -632,6 +632,214 @@
           }
         }
       },
+      "init": {
+        "M1": {
+          "pass": true,
+          "checks": {
+            "between": true,
+            "table": true,
+            "inView": true,
+            "health": true,
+            "progress": true,
+            "slots": true,
+            "unclipped1440": true,
+            "collapse": true,
+            "fresh": true
+          },
+          "rows": [
+            {
+              "id": "run:run-1",
+              "foot": false,
+              "full": true,
+              "name": "Sync engine v2",
+              "meta": "run-1 · epic widgets#100",
+              "dot": "rgb(31, 111, 235)",
+              "health": "Blocked on you",
+              "glyph": true,
+              "progress": "2/12 done · 3 running · 1 blocked · 6 waiting",
+              "slots": "5 (4+w)",
+              "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+              "clipped": [],
+              "nameWhole": true
+            },
+            {
+              "id": "track:ledger-v2",
+              "foot": false,
+              "full": true,
+              "name": "Ledger v2",
+              "meta": "track ledger-v2",
+              "dot": "rgb(191, 57, 137)",
+              "health": "Needs you",
+              "glyph": true,
+              "progress": "Step 2/3 · 1 merged · 1 needs you · 1 ready",
+              "slots": "1",
+              "attention": "ledger#40 merge gate",
+              "clipped": [],
+              "nameWhole": true
+            },
+            {
+              "id": "epic:acme/gizmo#20",
+              "foot": false,
+              "full": true,
+              "name": "Offline mode",
+              "meta": "epic gizmo#20 · no run",
+              "dot": "rgb(14, 116, 144)",
+              "health": "Stalled 6h",
+              "glyph": true,
+              "progress": "0/4 done · 1 idle · 1 paused · 2 waiting",
+              "slots": "2",
+              "attention": "Silent 6h (gizmo#21/#22) · no card",
+              "clipped": [],
+              "nameWhole": true
+            },
+            {
+              "id": "run:run-2",
+              "foot": false,
+              "full": true,
+              "name": "Billing",
+              "meta": "run-2 · lane billing",
+              "dot": "rgb(87, 96, 106)",
+              "health": "Advancing",
+              "glyph": true,
+              "progress": "1/6 done · 2 running · 3 waiting",
+              "slots": "2",
+              "attention": "ledger#58 held by widgets#103",
+              "clipped": [],
+              "nameWhole": true
+            },
+            {
+              "id": "milestone:v2.3",
+              "foot": false,
+              "full": true,
+              "name": "Milestone v2.3",
+              "meta": "milestone · due 2026-12-05",
+              "dot": "rgb(111, 125, 28)",
+              "health": "Advancing",
+              "glyph": true,
+              "progress": "1 open · 1 running · 1 ready",
+              "slots": "1",
+              "attention": "atlas#7 running",
+              "clipped": [],
+              "nameWhole": true
+            },
+            {
+              "id": "ad_hoc",
+              "foot": true,
+              "full": true,
+              "name": "Standalone",
+              "meta": "non-initiative · 2 tickets",
+              "dot": "rgb(140, 149, 159)",
+              "health": "Needs you",
+              "glyph": true,
+              "progress": "2 open · 1 needs you · 1 idle",
+              "slots": "2",
+              "attention": "atlas#9 choice gate · ledger#45 launch offer",
+              "clipped": [],
+              "nameWhole": true
+            }
+          ]
+        },
+        "M3": {
+          "pass": true,
+          "checks": {
+            "label": true,
+            "segments": true,
+            "proportional": true,
+            "dots": true,
+            "noRepeat": true
+          },
+          "bar": {
+            "shown": true,
+            "role": "img",
+            "label": "Slots 13/14 (1 free): Sync engine v2 5, Ledger v2 1, Offline mode 2, Billing 2, Milestone v2.3 1, Standalone 2",
+            "width": 158,
+            "segs": [
+              {
+                "title": "Sync engine v2: 5 slots",
+                "width": 56.41,
+                "color": "rgb(31, 111, 235)"
+              },
+              {
+                "title": "Ledger v2: 1 slot",
+                "width": 11.27,
+                "color": "rgb(191, 57, 137)"
+              },
+              {
+                "title": "Offline mode: 2 slots",
+                "width": 22.58,
+                "color": "rgb(14, 116, 144)"
+              },
+              {
+                "title": "Billing: 2 slots",
+                "width": 22.58,
+                "color": "rgb(87, 96, 106)"
+              },
+              {
+                "title": "Milestone v2.3: 1 slot",
+                "width": 11.27,
+                "color": "rgb(111, 125, 28)"
+              },
+              {
+                "title": "Standalone: 2 slots",
+                "width": 22.58,
+                "color": "rgb(140, 149, 159)"
+              },
+              {
+                "title": "1 free slot",
+                "width": 11.27,
+                "color": "rgba(0, 0, 0, 0)"
+              }
+            ]
+          },
+          "header": "Initiatives5 Collapse"
+        },
+        "M4": {
+          "pass": true,
+          "checks": {
+            "shown": true,
+            "health": true,
+            "attention": true,
+            "progress": true,
+            "noCard": true
+          },
+          "offlineMode": {
+            "id": "epic:acme/gizmo#20",
+            "foot": false,
+            "full": true,
+            "name": "Offline mode",
+            "meta": "epic gizmo#20 · no run",
+            "dot": "rgb(14, 116, 144)",
+            "health": "Stalled 6h",
+            "glyph": true,
+            "progress": "0/4 done · 1 idle · 1 paused · 2 waiting",
+            "slots": "2",
+            "attention": "Silent 6h (gizmo#21/#22) · no card",
+            "clipped": [],
+            "nameWhole": true
+          }
+        },
+        "G11": {
+          "pass": true,
+          "light": {
+            "min": 5.49,
+            "worst": {
+              "text": "Needs you",
+              "ratio": 5.49,
+              "fg": "rgb(148, 82, 4)",
+              "bg": "rgb(241,244,247)"
+            }
+          },
+          "dark": {
+            "min": 8.18,
+            "worst": {
+              "text": "Stalled 6h",
+              "ratio": 8.18,
+              "fg": "rgb(185, 163, 247)",
+              "bg": "rgb(18,24,34)"
+            }
+          }
+        }
+      },
       "phone": {
         "Z3": {
           "pass": true,
@@ -641,6 +849,7 @@
             "tapTargets": true,
             "oneTapIssues": true,
             "prsTab": true,
+            "initiativesTab": true,
             "allTab": true,
             "noSideways": true,
             "stackedRows": true,
@@ -648,6 +857,7 @@
           },
           "tabs": [
             "All4",
+            "Initiatives5",
             "Issues13",
             "PRs10",
             "Graph",
@@ -667,8 +877,19 @@
           "wide": [
             [],
             [],
+            [],
             []
           ],
+          "initiatives": {
+            "heads": [
+              "Initiative",
+              "Health",
+              "Progress & live state"
+            ],
+            "rows": 6,
+            "clipped": [],
+            "top": 237
+          },
           "badRows": []
         }
       },
@@ -684,9 +905,9 @@
             },
             {
               "text": "Skip to Initiatives",
-              "hidden": true,
+              "hidden": false,
               "href": "#p-init",
-              "target": false
+              "target": true
             },
             {
               "text": "Skip to Issues in progress",
@@ -707,6 +928,7 @@
           },
           "lands": {
             "needs": "cards",
+            "init": "p-init",
             "tix": "open",
             "prs": "prs"
           }
@@ -1681,6 +1903,214 @@
           }
         }
       },
+      "init": {
+        "M1": {
+          "pass": true,
+          "checks": {
+            "between": true,
+            "table": true,
+            "inView": true,
+            "health": true,
+            "progress": true,
+            "slots": true,
+            "unclipped1440": true,
+            "collapse": true,
+            "fresh": true
+          },
+          "rows": [
+            {
+              "id": "run:run-1",
+              "foot": false,
+              "full": true,
+              "name": "Sync engine v2",
+              "meta": "run-1 · epic widgets#100",
+              "dot": "rgb(31, 111, 235)",
+              "health": "Blocked on you",
+              "glyph": true,
+              "progress": "2/12 done · 3 running · 1 blocked · 6 waiting",
+              "slots": "5 (4+w)",
+              "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+              "clipped": [],
+              "nameWhole": true
+            },
+            {
+              "id": "track:ledger-v2",
+              "foot": false,
+              "full": true,
+              "name": "Ledger v2",
+              "meta": "track ledger-v2",
+              "dot": "rgb(191, 57, 137)",
+              "health": "Needs you",
+              "glyph": true,
+              "progress": "Step 2/3 · 1 merged · 1 needs you · 1 ready",
+              "slots": "1",
+              "attention": "ledger#40 merge gate",
+              "clipped": [],
+              "nameWhole": true
+            },
+            {
+              "id": "epic:acme/gizmo#20",
+              "foot": false,
+              "full": true,
+              "name": "Offline mode",
+              "meta": "epic gizmo#20 · no run",
+              "dot": "rgb(14, 116, 144)",
+              "health": "Stalled 6h",
+              "glyph": true,
+              "progress": "0/4 done · 1 idle · 1 paused · 2 waiting",
+              "slots": "2",
+              "attention": "Silent 6h (gizmo#21/#22) · no card",
+              "clipped": [],
+              "nameWhole": true
+            },
+            {
+              "id": "run:run-2",
+              "foot": false,
+              "full": true,
+              "name": "Billing",
+              "meta": "run-2 · lane billing",
+              "dot": "rgb(87, 96, 106)",
+              "health": "Advancing",
+              "glyph": true,
+              "progress": "1/6 done · 2 running · 3 waiting",
+              "slots": "2",
+              "attention": "ledger#58 held by widgets#103",
+              "clipped": [],
+              "nameWhole": true
+            },
+            {
+              "id": "milestone:v2.3",
+              "foot": false,
+              "full": true,
+              "name": "Milestone v2.3",
+              "meta": "milestone · due 2026-12-05",
+              "dot": "rgb(111, 125, 28)",
+              "health": "Advancing",
+              "glyph": true,
+              "progress": "1 open · 1 running · 1 ready",
+              "slots": "1",
+              "attention": "atlas#7 running",
+              "clipped": [],
+              "nameWhole": true
+            },
+            {
+              "id": "ad_hoc",
+              "foot": true,
+              "full": true,
+              "name": "Standalone",
+              "meta": "non-initiative · 2 tickets",
+              "dot": "rgb(140, 149, 159)",
+              "health": "Needs you",
+              "glyph": true,
+              "progress": "2 open · 1 needs you · 1 idle",
+              "slots": "2",
+              "attention": "atlas#9 choice gate · ledger#45 launch offer",
+              "clipped": [],
+              "nameWhole": true
+            }
+          ]
+        },
+        "M3": {
+          "pass": true,
+          "checks": {
+            "label": true,
+            "segments": true,
+            "proportional": true,
+            "dots": true,
+            "noRepeat": true
+          },
+          "bar": {
+            "shown": true,
+            "role": "img",
+            "label": "Slots 13/14 (1 free): Sync engine v2 5, Ledger v2 1, Offline mode 2, Billing 2, Milestone v2.3 1, Standalone 2",
+            "width": 158,
+            "segs": [
+              {
+                "title": "Sync engine v2: 5 slots",
+                "width": 56.41,
+                "color": "rgb(31, 111, 235)"
+              },
+              {
+                "title": "Ledger v2: 1 slot",
+                "width": 11.27,
+                "color": "rgb(191, 57, 137)"
+              },
+              {
+                "title": "Offline mode: 2 slots",
+                "width": 22.58,
+                "color": "rgb(14, 116, 144)"
+              },
+              {
+                "title": "Billing: 2 slots",
+                "width": 22.58,
+                "color": "rgb(87, 96, 106)"
+              },
+              {
+                "title": "Milestone v2.3: 1 slot",
+                "width": 11.27,
+                "color": "rgb(111, 125, 28)"
+              },
+              {
+                "title": "Standalone: 2 slots",
+                "width": 22.58,
+                "color": "rgb(140, 149, 159)"
+              },
+              {
+                "title": "1 free slot",
+                "width": 11.27,
+                "color": "rgba(0, 0, 0, 0)"
+              }
+            ]
+          },
+          "header": "Initiatives5 Collapse"
+        },
+        "M4": {
+          "pass": true,
+          "checks": {
+            "shown": true,
+            "health": true,
+            "attention": true,
+            "progress": true,
+            "noCard": true
+          },
+          "offlineMode": {
+            "id": "epic:acme/gizmo#20",
+            "foot": false,
+            "full": true,
+            "name": "Offline mode",
+            "meta": "epic gizmo#20 · no run",
+            "dot": "rgb(14, 116, 144)",
+            "health": "Stalled 6h",
+            "glyph": true,
+            "progress": "0/4 done · 1 idle · 1 paused · 2 waiting",
+            "slots": "2",
+            "attention": "Silent 6h (gizmo#21/#22) · no card",
+            "clipped": [],
+            "nameWhole": true
+          }
+        },
+        "G11": {
+          "pass": true,
+          "light": {
+            "min": 4.57,
+            "worst": {
+              "text": "Needs you",
+              "ratio": 4.57,
+              "fg": "rgb(154, 103, 0)",
+              "bg": "rgb(246,248,250)"
+            }
+          },
+          "dark": {
+            "min": 5.62,
+            "worst": {
+              "text": "5",
+              "ratio": 5.62,
+              "fg": "rgb(139, 148, 158)",
+              "bg": "rgb(22,27,34)"
+            }
+          }
+        }
+      },
       "phone": {
         "Z3": {
           "pass": true,
@@ -1690,6 +2120,7 @@
             "tapTargets": true,
             "oneTapIssues": true,
             "prsTab": true,
+            "initiativesTab": true,
             "allTab": true,
             "noSideways": true,
             "stackedRows": true,
@@ -1697,6 +2128,7 @@
           },
           "tabs": [
             "All4",
+            "Initiatives5",
             "Issues13",
             "PRs10",
             "Graph",
@@ -1717,8 +2149,19 @@
           "wide": [
             [],
             [],
+            [],
             []
           ],
+          "initiatives": {
+            "heads": [
+              "Initiative",
+              "Health",
+              "Progress & live state"
+            ],
+            "rows": 6,
+            "clipped": [],
+            "top": 203
+          },
           "badRows": []
         }
       },
@@ -1734,9 +2177,9 @@
             },
             {
               "text": "Skip to Initiatives",
-              "hidden": true,
+              "hidden": false,
               "href": "#p-init",
-              "target": false
+              "target": true
             },
             {
               "text": "Skip to Issues in progress",
@@ -1757,6 +2200,7 @@
           },
           "lands": {
             "needs": "cards",
+            "init": "p-init",
             "tix": "open",
             "prs": "prs"
           }
