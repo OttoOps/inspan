@@ -1,0 +1,84 @@
+{
+  "probes": {
+    "z1-dispatch": {
+      "recorded_z1_trace": true,
+      "source": "captures/report.json#zoom.dispatch",
+      "reachable": true,
+      "view_switches": 0,
+      "scrolls": 0,
+      "clicks": 2,
+      "mentions_run": true,
+      "selection_preserved": true,
+      "restore_probe": {
+        "before": {
+          "view": "dispatch",
+          "openScrollTop": 48,
+          "prsScrollTop": 48
+        },
+        "z1_gate_checks": {
+          "level1": true,
+          "mentionsRun": true,
+          "progress": true,
+          "chain": true,
+          "tickets": true,
+          "prs": true,
+          "backlog": true,
+          "level2": true,
+          "downstream": true,
+          "crumbBack": true,
+          "modalKeys": true,
+          "restored": true,
+          "rowClick": true,
+          "crumbClose": true,
+          "backdrop": true
+        }
+      },
+      "needs_you_reachable_in_detail": true,
+      "capture_ids": [
+        "S-1.png",
+        "S-2.png",
+        "S-3.png"
+      ]
+    },
+    "z1-workspace": {
+      "recorded_z1_trace": true,
+      "source": "captures/report.json#zoom.workspace",
+      "reachable": true,
+      "view_switches": 0,
+      "scrolls": 0,
+      "clicks": 2,
+      "mentions_run": true,
+      "selection_preserved": true,
+      "restore_probe": {
+        "before": {
+          "view": "dispatch",
+          "openScrollTop": 48,
+          "prsScrollTop": 48
+        },
+        "z1_gate_checks": {
+          "level1": true,
+          "mentionsRun": true,
+          "progress": true,
+          "chain": true,
+          "tickets": true,
+          "prs": true,
+          "backlog": true,
+          "level2": true,
+          "downstream": true,
+          "crumbBack": true,
+          "modalKeys": true,
+          "restored": true,
+          "rowClick": true,
+          "crumbClose": true,
+          "backdrop": true
+        }
+      },
+      "needs_you_reachable_in_detail": true,
+      "capture_ids": [
+        "S-1.png",
+        "S-2.png",
+        "S-3.png"
+      ]
+    }
+  }
+}
