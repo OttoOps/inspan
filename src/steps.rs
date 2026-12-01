@@ -75,6 +75,7 @@ pub fn catalog(bundle: &Bundle) -> Result<Vec<Step>> {
 
 pub struct Env {
     pub config: PathBuf,
+    pub legacy_config: PathBuf,
     pub claude: PathBuf,
     pub codex: PathBuf,
     pub gemini: PathBuf,
@@ -90,12 +91,21 @@ pub struct Env {
 }
 
 impl Env {
+    pub fn user_config(&self) -> PathBuf {
+        crate::config::pick_path(self.config.clone(), self.legacy_config.clone())
+    }
+
     pub fn from_env() -> Result<Env> {
         let var = |k| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
         let home = user_home().context("no home folder: set HOME (USERPROFILE on Windows)")?;
         let mut env = Env::under(&home, var("XDG_CONFIG_HOME").as_deref());
+        #[cfg(not(target_os = "linux"))]
+        if crate::platform::home_dir().as_deref() == Some(home.as_path()) {
+            env.config = crate::platform::config_dir().join(crate::slots::USER_CONFIG_FILE);
+        }
         if let Some(p) = var("T3WF_CONFIG") {
-            env.config = p;
+            env.config = p.clone();
+            env.legacy_config = p;
         }
         if let Some(p) = var("CLAUDE_CONFIG_DIR") {
             env.claude_json = p.join(".claude.json");
@@ -131,7 +141,8 @@ impl Env {
         #[cfg(not(windows))]
         let t3cm_bin = home.join(".local").join("bin").join("t3cm");
         Env {
-            config: config.join("t3-workflow").join("config.json"),
+            config: crate::platform::config_dir_under(home, config_home).join(crate::slots::USER_CONFIG_FILE),
+            legacy_config: config.join("t3-workflow").join("config.json"),
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             gemini: home.join(".gemini"),
@@ -1245,7 +1256,7 @@ pub fn check(env: &Env, bundle: &Bundle) -> Result<Steps> {
     let reg = registration(env);
     let retire = inspect_retire(env);
     let agy = antigravity_targets(env);
-    let config = load_config(&env.config);
+    let config = load_config(&env.user_config());
     let (state, problem, written_by, recorded) = match &config {
         Config::Absent => (ConfigState::Absent, None, None, Vec::new()),
         Config::Problem(p) => (ConfigState::Problem, Some(p.clone()), None, Vec::new()),
@@ -1271,7 +1282,7 @@ pub fn check(env: &Env, bundle: &Bundle) -> Result<Steps> {
     }
     Ok(Steps {
         release: bundle.release.clone(),
-        config: env.config.clone(),
+        config: env.user_config(),
         config_state: state,
         problem,
         written_by,
@@ -1375,7 +1386,9 @@ pub fn apply(env: &Env, bundle: &Bundle) -> Result<Applied> {
         }
     }
     let mut newly = Vec::new();
-    if let Config::Found { mut cfg, recorded } = load_config(&env.config) {
+    if let Config::Found { mut cfg, recorded } = load_config(&env.user_config())
+        && crate::slots::validate_config(&cfg, crate::slots::USER_CONFIG_FILE).is_empty()
+    {
         let mut ids = done_ids(&steps, &recorded);
         for s in steps.iter().filter(|s| s.kind == Kind::Auto) {
             let done = if s.id == RETIRE_T3WF_STEP {

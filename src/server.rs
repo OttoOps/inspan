@@ -178,11 +178,21 @@ async fn post_reload(State(app): State<Arc<App>>, body: Bytes) -> Response {
     let Ok(ReloadRequest { path }) = serde_json::from_slice(&body) else {
         return json_response(StatusCode::BAD_REQUEST, json!({"error": "expected {\"path\": \"<config file>\"}"}));
     };
+    let asked = Document::location(Path::new(&path));
     let own = Document::location(&app.wf.config_path());
-    if own.to_string_lossy() != Document::location(Path::new(&path)).to_string_lossy() {
+    let workflow =
+        app.wf.base_folders().ok().map(|f| (Document::location(&f.config), Document::location(&f.user_config())));
+    if workflow.as_ref().is_some_and(|(new, read)| *new == asked || *read == asked) {
+        return json_response(StatusCode::OK, json!(app.wf.reload_workflow().await));
+    }
+    if own != asked {
         return json_response(
             StatusCode::CONFLICT,
-            json!({"error": "this service reads another config file", "configPath": own.to_string_lossy()}),
+            json!({
+                "error": "this service reads another config file",
+                "configPath": own.to_string_lossy(),
+                "workflowPath": workflow.map(|(new, _)| new.to_string_lossy().into_owned()),
+            }),
         );
     }
     match app.wf.reload_config().await {

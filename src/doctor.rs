@@ -151,7 +151,7 @@ pub fn pools(eff: &Value, cfg: Option<&Config>) -> Findings {
     f
 }
 
-pub fn legacy_board(cfg: Option<&Config>) -> Findings {
+pub fn legacy_board(cfg: Option<&Config>, workflow: &Path) -> Findings {
     let mut f = Findings::default();
     let Some(cfg) = cfg else { return f };
     let keys = &cfg.board.legacy_ticket_keys;
@@ -171,7 +171,8 @@ pub fn legacy_board(cfg: Option<&Config>) -> Findings {
             ("are legacy ticket launch settings", "them")
         };
         let base = format!(
-            "move {pron} into the models.ticket slot (run setup-t3-workflow, edit ~/.config/t3-workflow/config.json, or pick on the board)"
+            "move {pron} into the models.ticket slot (run setup-t3-workflow, edit {}, or pick on the board)",
+            workflow.display()
         );
         let tail = if ask_replacements.is_empty() {
             base

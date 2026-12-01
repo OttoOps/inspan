@@ -330,21 +330,21 @@ class DeliveryStepsTests(unittest.TestCase):
 
     def test_setup_interview_covers_multi_step_delivery_and_repo_config(self):
         self.assertIn("t3cm setup write --repo-config", self.setup_skill)
-        self.assertIn(".t3-workflow.json", self.setup_skill)
+        self.assertIn(".inspan.json", self.setup_skill)
         self.assertIn("repoPath", self.setup_skill)
         self.assertIn("repoExists", self.setup_skill)
         self.assertIn("without `--asked`", self.setup_skill)
 
         delivery = " ".join(section(self.interview, "## Delivery").split())
         self.assertIn("t3cm setup write --repo-config", delivery)
-        self.assertIn(".t3-workflow.json", delivery)
+        self.assertIn(".inspan.json", delivery)
         self.assertIn("`closeAfter`", delivery)
         self.assertIn("`post-handoff`", delivery)
         self.assertIn('"steps"', delivery)
 
     def test_slots_and_board_docs_describe_composable_delivery(self):
         slots = " ".join(self.slots.split())
-        self.assertIn(".t3-workflow.json", slots)
+        self.assertIn(".inspan.json", slots)
         self.assertIn('wf.slot("delivery", { files? })', slots)
         self.assertIn("t3cm setup write --repo-config", slots)
         self.assertIn("`closeAfter`", slots)

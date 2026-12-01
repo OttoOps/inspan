@@ -9,7 +9,7 @@ use crate::slots::{self, Folders, REPO_CONFIG_FILE, Resolved, Resolver, Skill};
 use crate::wf::Wf;
 
 pub const WORKFLOW_SLOTS: &[&str] = &["review", "passes", "credentials", "delivery"];
-const REPO_SOURCES: &[&str] = &["AGENTS.md", REPO_CONFIG_FILE];
+const REPO_SOURCES: &[&str] = &["AGENTS.md", REPO_CONFIG_FILE, slots::LEGACY_REPO_CONFIG_FILE];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,12 +27,12 @@ fn check_slot(slot: &str) -> Result<()> {
 fn slot_value_problems(folders: &Folders, slot: &str, value: &Value) -> Vec<String> {
     let mut one = Map::new();
     one.insert(slot.to_string(), value.clone());
-    let mut problems = slots::validate_slots(&one, "config.json");
+    let mut problems = slots::validate_slots(&one, slots::USER_CONFIG_FILE);
     if slot == "delivery"
         && value.get("mode").and_then(Value::as_str) == Some("tag-deploy")
         && value.get("skill").and_then(Value::as_str).is_none_or(str::is_empty)
     {
-        problems.push("config.json.delivery: tag-deploy needs a deploy skill".into());
+        problems.push(format!("{}.delivery: tag-deploy needs a deploy skill", slots::USER_CONFIG_FILE));
     }
     if !problems.is_empty() {
         return vec![format!("workflow config invalid: {}", problems.join("; "))];
@@ -104,8 +104,8 @@ fn repo_entries(r: &Resolved) -> Vec<Value> {
     let mut out = Vec::new();
     for p in &r.repo_problems {
         let slot = problem_slot(p);
-        if p.contains(REPO_CONFIG_FILE) {
-            out.push(json!({"slot": slot, "source": REPO_CONFIG_FILE, "error": p}));
+        if let Some(file) = slots::REPO_CONFIG_FILES.iter().find(|f| p.contains(*f)) {
+            out.push(json!({"slot": slot, "source": file, "error": p}));
         } else if let Some(slot) = slot {
             out.push(json!({"slot": slot, "source": "AGENTS.md", "error": p}));
         }
@@ -127,7 +127,7 @@ fn repo_entries(r: &Resolved) -> Vec<Value> {
 impl Wf {
     async fn check_repo_deploy_skills(&self, proposed: Option<&Value>) -> Result<()> {
         let folders = self.base_folders()?;
-        let current = slots::load_user_config(&crate::steps::real(&folders.config))
+        let current = slots::load_user_config(&folders.user_config())
             .map_err(|e| anyhow::anyhow!("{e}"))?
             .get("delivery")
             .cloned();
@@ -172,7 +172,7 @@ impl Wf {
             let f = folders.clone();
             let (raw, config_error, resolved, skills) = tokio::task::spawn_blocking(move || {
                 let skills = slots::user_skills(&f);
-                let (raw, err) = match slots::load_user_config(&crate::steps::real(&f.config)) {
+                let (raw, err) = match slots::load_user_config(&f.user_config()) {
                     Ok(m) => (m, None),
                     Err(e) => (Map::new(), Some(e)),
                 };

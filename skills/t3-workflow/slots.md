@@ -31,7 +31,7 @@ only the slot it needs, right before it uses it, through `execute` (or
 
 Pass `{ repo: "<workspace root>" }` when the repository differs from this
 thread's project root (for example, an overseer checking another repo, or a
-worker reading its worktree's `AGENTS.md` or `.t3-workflow.json`). For
+worker reading its worktree's `AGENTS.md` or `.inspan.json`). For
 `delivery`, pass `{ files: ["path/a", ...] }` with the changed repo-relative
 file paths: the service drops any step whose `paths` globs match none of
 those files and lists it under `skipped` (`[{ id, reason, paths }]`).
@@ -102,14 +102,20 @@ every configured pool exists in t3cm's config.
 Settings layer slot by slot, highest precedence wins:
 
 1. The defaults above (`delivery` defaults to `[merge]`, `closeAfter: "ticket"`).
-2. The user config file: `$T3WF_CONFIG`, else
-   `$XDG_CONFIG_HOME/t3-workflow/config.json` (by default
-   `~/.config/t3-workflow/config.json`).
+2. The user config file: `$T3WF_CONFIG`, else `workflow.json` in t3cm's
+   config directory (`$XDG_CONFIG_HOME/inspan/workflow.json`, by default
+   `~/.config/inspan/workflow.json`, on Linux; `~/Library/Application
+   Support/inspan/` on macOS; `%LOCALAPPDATA%\inspan\` on Windows).
 3. The repository's `AGENTS.md` "Agent workflow" block (legacy bullets keep
    working).
-4. The repository's root `.t3-workflow.json` (same JSON schema as the user
+4. The repository's root `.inspan.json` (same JSON schema as the user
    config, without per-machine `steps` or `writtenBy`; written with
    `t3cm setup write --repo-config`).
+
+Older installs keep the user config at `~/.config/t3-workflow/config.json`
+and a repository's settings in `.t3-workflow.json`. Each is read while its
+new file does not exist; once the new file exists, the old one is ignored,
+never merged. Every write goes to the new file.
 
 `models` merges per role across layers. For `delivery`, a layer that sets
 `steps` replaces the earlier `steps`; legacy `mode`/`skill` fields merge
@@ -118,7 +124,7 @@ field by field before normalizing into `steps`.
 ### The delivery slot
 
 A repository with more than a plain merge defines `delivery.steps` (and
-optional `closeAfter`) in `.t3-workflow.json`:
+optional `closeAfter`) in `.inspan.json`:
 
 ```json
 {
@@ -266,6 +272,6 @@ offers its skills.
 | Command | Use |
 |---|---|
 | `t3cm slots [--repo <dir>] [--json] [--no-t3]` | print the service's slot resolution for this shell's agent and repository |
-| `t3cm doctor [--repo <dir>] [--json] [--no-t3]` | check the whole workflow install (user config and `.t3-workflow.json` shape, delivery step invariants, skills, models, pools, service, T3 connection, skills drift, setup steps); exits 1 on a problem |
-| `t3cm setup write --repo-config [--repo <dir>]` | validate and write repo-level slot settings (such as `delivery.steps`) to `.t3-workflow.json` |
+| `t3cm doctor [--repo <dir>] [--json] [--no-t3]` | check the whole workflow install (user config and `.inspan.json` shape, delivery step invariants, skills, models, pools, service, T3 connection, skills drift, setup steps); exits 1 on a problem |
+| `t3cm setup write --repo-config [--repo <dir>]` | validate and write repo-level slot settings (such as `delivery.steps`) to `.inspan.json` |
 | `t3cm doctor --resolve <name>` | list every installed skill a name matches, in search order |

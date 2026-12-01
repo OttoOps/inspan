@@ -44,6 +44,30 @@ restart it after you edit the file another way or change a
 A deep merge replaces arrays whole, so this `deny` replaces the default list,
 and it has to repeat the two default entries to keep them.
 
+## The workflow config
+
+The workflow slots (review, passes, credentials, delivery and models) live in
+two other files, checked by the same rules:
+
+- `workflow.json` in the same config directory, for the user. `$T3WF_CONFIG`
+  points at a different file. `t3cm setup write` and the board's
+  [Workflow and model pickers](board.md#settings) write it.
+- `.inspan.json` at a repository's root, for that repository.
+  `t3cm setup write --repo-config` writes it.
+
+Earlier releases read `~/.config/t3-workflow/config.json` (under
+`$XDG_CONFIG_HOME` when that is set) and `.t3-workflow.json`. Each new file
+takes over from its old one the same way `config.json` does: while the new
+file does not exist, t3cm reads the old one; once it does, t3cm ignores the old
+one and never merges the two. A link that points at nothing counts as no file.
+Every write goes to the new file, starting from what t3cm read, so the first
+save on an older install copies its settings into the new file and leaves the
+old one as it was.
+
+The service reads the workflow config on every slot lookup, so a change
+applies at once. `POST /reload` accepts the path of `workflow.json` as well as
+`config.json`; for the workflow config, it only refreshes the board.
+
 ## Change the config
 
 On a local board, [Settings](board.md#settings) edits every key with the same
@@ -511,8 +535,8 @@ mark's reset time and the thread that set it. [ADR 0001](https://github.com/Otto
 records why t3cm reads limits this way.
 
 Board ticket launches and `wf.launchTicket` resolve their pool or model from
-the `models.ticket` slot first, checking repo `.t3-workflow.json` and
-`AGENTS.md` before user `~/.config/t3-workflow/config.json`, and fall back to
+the `models.ticket` slot first, checking repo `.inspan.json` and
+`AGENTS.md` before the user's [`workflow.json`](#the-workflow-config), and fall back to
 legacy `board.pool` only when `models.ticket` is unset. `model` or `effort`
 passed to `wf.launchTicket` takes precedence over the slot and legacy board
 keys; passing `effort` alone over a mixed pool fails because members run
@@ -521,7 +545,7 @@ member's model in place of `askInstanceId`, `askModel` and `askEffort`. Changes
 to ticket, worker or ask model modes made from the board UI persist to their
 config files and take effect without a restart. The board's worker picker
 writes and clears the user-config layer of `models.worker`, the model a ticket
-launches its workers with; a repo's `.t3-workflow.json` or `AGENTS.md` still
+launches its workers with; a repo's `.inspan.json` or `AGENTS.md` still
 overrides it ([Settings](board.md#settings)). The Workflow section of the
 board's Settings does the same for `review`, `passes`, `credentials` and
 `delivery`. Skills pick from a pool with

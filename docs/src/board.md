@@ -282,15 +282,15 @@ takes. The screen reader announcement gives the same short reasons in one
 sentence.
 
   Before you launch, the board shows which model
-  and source (`.t3-workflow.json`, `AGENTS.md`, `user config`, `board setting`,
+  and source (`.inspan.json`, `AGENTS.md`, `user config`, `board setting`,
   or `default`) the launch will use; when an issue's repository overrides
-  `models.ticket` in its `.t3-workflow.json` or `AGENTS.md`, the board says so.
+  `models.ticket` in its `.inspan.json` or `AGENTS.md`, the board says so.
   The model pickers in [Settings](#settings), which the **Change** links
   beside Launch and Ask open, offer two modes for both ticket launches and the
   ask box: a **specific model** (provider
   instance, model and effort from T3's `orchestrator_capabilities`) or a **pool**
   (only pools configured in t3cm). Saving the ticket model writes the user-config
-  layer of `models.ticket` (`~/.config/t3-workflow/config.json`); saving the ask
+  layer of `models.ticket` ([`workflow.json`](config.md#the-workflow-config)); saving the ask
   model writes `board.askInstanceId`, `board.askModel`, `board.askEffort` or
   `board.askPool` in t3cm's `config.json`. Both persist and take effect on the
   next launch or question with no restart. **Ask your agent** takes a question
@@ -523,7 +523,7 @@ and otherwise the provider's default model, which the heading shows as
 "provider default". **Clear** takes `models.worker` out of the user config, as
 `printf '{}\n' | t3cm setup write --unset models.worker` does, so the default
 applies again. Under
-the picker, the board lists each project whose `.t3-workflow.json` or
+the picker, the board lists each project whose `.inspan.json` or
 `AGENTS.md` overrides `models.worker`, which wins over the user setting for
 that project. A save keeps every other key in the workflow config as it was.
 When the workflow config fails its checks, or names a version other than 1,
@@ -531,7 +531,7 @@ the save writes nothing and shows the checker's message.
 
 **Workflow** edits the user-config layer of four
 [slots](getting-started.md#slots) in the T3 workflow config,
-`~/.config/t3-workflow/config.json`, the same file the worker picker writes.
+[`workflow.json`](config.md#the-workflow-config), the same file the worker picker writes.
 Each slot has its own section, Save and Clear, and Save settings does not
 include them. A section's heading shows the slot in effect and its layer:
 `[user]`, or `[default]` when the user config leaves it unset.
@@ -548,7 +548,7 @@ The skill lists hold the skills installed for your user, under
 `~/.gemini/config/skills` and enabled plugins. **Clear** takes the key out of
 the file, so the slot's default applies again, as
 `printf '{}\n' | t3cm setup write --unset <slot>` does. Under each section,
-the board lists each project whose `.t3-workflow.json` or `AGENTS.md` sets
+the board lists each project whose `.inspan.json` or `AGENTS.md` sets
 that slot, which wins over the user setting for that project, along with any
 problem in that file's setting.
 
@@ -557,7 +557,7 @@ workflow config checks: a pattern that is not a regular expression, a name
 that is not a skill name, `tag-deploy` with no deploy skill, or a `delivery`
 block that mixes `mode` or `skill` with `steps` or `closeAfter`. It also
 refuses a skill that is not installed, or a bare name that matches more than
-one installed skill. A project whose `AGENTS.md` or `.t3-workflow.json` says
+one installed skill. A project whose `AGENTS.md` or `.inspan.json` says
 `tag-deploy` but names no deploy skill takes the skill from the user config,
 so a `delivery` change that would leave such a project with no deploy skill is
 refused too, and names the project. That way `t3cm doctor` still passes after
@@ -607,7 +607,7 @@ takes its instance's reserve again.
 match another pool. The rename also moves `board.askPool` and legacy
 `board.pool` in the draft. When you save, t3cm moves `models.ticket` and
 `models.worker` in the user workflow config too, if they name the pool. A
-repository's own workflow config (`AGENTS.md` or `.t3-workflow.json`) keeps
+repository's own workflow config (`AGENTS.md` or `.inspan.json`) keeps
 the old name, so the rename box lists the projects whose config names the
 pool. Discard changes brings the old name back. Pick history and launch
 routing start again under the new name, as [Pools](config.md#pools)
@@ -1040,7 +1040,7 @@ number already holds `repo#n`. Launching an issue that already has a ticket,
 or a launch that has not joined yet, fails. Precedence for the launch model is:
 
 1. `model` or `effort` passed to `wf.launchTicket`, reported as `modelSource: "argument"`.
-2. The repository's `.t3-workflow.json` or `AGENTS.md`, reported as `".t3-workflow.json"` or `"AGENTS.md"`.
+2. The repository's `.inspan.json` or `AGENTS.md`, reported as `".inspan.json"` or `"AGENTS.md"` (or `".t3-workflow.json"` while the repository still has only that older file).
 3. The user config's `models.ticket`, reported as `"user"`.
 4. Legacy `board.instanceId`, `ticketModel`, `ticketEffort` and `pool` in
    t3cm's config, reported as `"board"`.
@@ -2286,7 +2286,7 @@ model with `PUT` and `DELETE /api/models/worker`.
 | `configError`, `configProblems` | Why the file cannot be read, and the checks it fails. The roles ignore the file while either is set. |
 | `slots` | For each of the four slots: `set` (whether the file sets the key), `value` (the key as the file has it, or `null`), `effective` (the slot as `wf.slot` resolves it from the user layer), `line` (the `t3cm slots` line), and for `delivery`, `form`: `steps` when the block uses `steps` or `closeAfter`, else `mode` |
 | `skills` | Each installed skill as `{name, where, inline}`, sorted by name |
-| `repoOverrides` | Each project whose `AGENTS.md` or `.t3-workflow.json` sets one of the slots, as `{projectId, title, repo, slot, source, line}`, or with `error` in place of `line` for a setting the checks refuse. `slot` is `null` for a problem with the whole `.t3-workflow.json`. |
+| `repoOverrides` | Each project whose `AGENTS.md` or `.inspan.json` sets one of the slots, as `{projectId, title, repo, slot, source, line}`, or with `error` in place of `line` for a setting the checks refuse. `slot` is `null` for a problem with the whole `.inspan.json`. |
 | `projectsError` | Why T3 could not list projects, or `null` |
 | `modelsRev`, `modelsSession` | The same counters as `GET /api/models`, which every workflow config write moves |
 

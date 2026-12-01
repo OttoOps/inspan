@@ -2542,7 +2542,7 @@ impl Wf {
                 bail!("workflow config problem: {}", resolved.config_problems.join("; "));
             }
             let repo_json_problems: Vec<&str> =
-                resolved.repo_problems.iter().filter(|p| p.contains(REPO_CONFIG_FILE)).map(String::as_str).collect();
+                resolved.repo_problems.iter().filter(|p| slots::names_repo_config(p)).map(String::as_str).collect();
             if !repo_json_problems.is_empty() {
                 bail!("repo workflow config problem: {}", repo_json_problems.join("; "));
             }
@@ -4764,10 +4764,11 @@ impl Wf {
         caps_err: Option<&str>,
     ) -> Option<Value> {
         let repo_json_problems: Vec<&str> =
-            resolved.repo_problems.iter().filter(|msg| msg.contains(REPO_CONFIG_FILE)).map(String::as_str).collect();
+            resolved.repo_problems.iter().filter(|msg| slots::names_repo_config(msg)).map(String::as_str).collect();
         if !repo_json_problems.is_empty() {
+            let file = slots::REPO_CONFIG_FILES.into_iter().find(|f| repo_json_problems.iter().any(|p| p.contains(f)));
             return Some(model_error(
-                REPO_CONFIG_FILE,
+                file.unwrap_or(REPO_CONFIG_FILE),
                 format!("repo workflow config problem: {}", repo_json_problems.join("; ")),
             ));
         }
@@ -4781,10 +4782,9 @@ impl Wf {
         if !model_repo_problems.is_empty() {
             return Some(model_error("AGENTS.md", model_repo_problems.join("; ")));
         }
-        let slot = resolved
-            .models
-            .iter()
-            .find(|m| m.role == role && matches!(m.source.as_str(), "AGENTS.md" | REPO_CONFIG_FILE))?;
+        let slot = resolved.models.iter().find(|m| {
+            m.role == role && (m.source == "AGENTS.md" || slots::REPO_CONFIG_FILES.contains(&m.source.as_str()))
+        })?;
         Some(match Self::base_spec_from_slot(slot) {
             Ok(b) => self.inspect_base_spec(config, b, caps_base, caps_err).await,
             Err(err) => model_error(&slot.source, err),
@@ -5115,26 +5115,27 @@ impl Wf {
         edit: impl FnOnce(&std::path::Path, &mut serde_json::Map<String, Value>) -> Result<bool>,
     ) -> Result<bool> {
         let folders = self.base_folders()?;
+        let source = folders.user_config();
         let path = crate::steps::real(&folders.config);
-        let mut merged = slots::load_user_config(&path).map_err(|e| anyhow!("{e}"))?;
+        let mut merged = slots::load_user_config(&source).map_err(|e| anyhow!("{e}"))?;
         if let Some(v) = merged.get("version")
             && v.as_u64() != Some(slots::CONFIG_VERSION)
         {
             bail!(
                 "{} is config version {}; expected version {}",
-                path.display(),
+                source.display(),
                 slots::py_repr(v),
                 slots::CONFIG_VERSION
             );
         }
-        if !edit(&path, &mut merged)? {
+        if !edit(&source, &mut merged)? {
             return Ok(false);
         }
         merged.shift_remove("version");
         let mut cfg = serde_json::Map::new();
         cfg.insert("version".into(), json!(slots::CONFIG_VERSION));
         cfg.extend(merged);
-        let problems = slots::validate_config(&cfg, "config.json");
+        let problems = slots::validate_config(&cfg, slots::USER_CONFIG_FILE);
         if !problems.is_empty() {
             bail!("workflow config invalid: {}", problems.join("; "));
         }

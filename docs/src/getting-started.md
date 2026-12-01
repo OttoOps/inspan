@@ -327,10 +327,10 @@ echo 'async () => (await t3.thread_list({ allProjects: true, limit: 5 })).thread
 ## Slots
 
 The workflow roles' review, passes, credential renewal, delivery and models
-are slots. The service resolves them across four layers (defaults, the user
-config at `~/.config/t3-workflow/config.json` or `$T3WF_CONFIG`, the
-repository's `AGENTS.md` "Agent workflow" block, and the repository's root
-`.t3-workflow.json`), along with the skills the calling agent has
+are slots. The service resolves them across four layers (defaults, the user's
+`workflow.json` in the [config directory](config.md#the-workflow-config) or
+`$T3WF_CONFIG`, the repository's `AGENTS.md` "Agent workflow" block, and the
+repository's root `.inspan.json`), along with the skills the calling agent has
 installed. It reads the calling thread's T3 instance and project, and takes
 the agent's config folder from what the call reports: the `X-T3-Config-Dir`
 header, or `t3cm exec`'s environment. It records each instance's folder, so a
@@ -426,8 +426,8 @@ that is absent:
   says it is safe to delete.
 - `mcp:antigravity` adds the `t3cm stdio` entry to each T3 Antigravity
   profile's `config/mcp_config.json`.
-When `~/.config/t3-workflow/config.json` exists, t3cm records each step it
-applied there under `steps`, with its release under `writtenBy`. A step that
+When the user's [`workflow.json`](config.md#the-workflow-config) exists, t3cm
+records each step it applied there under `steps`, with its release under `writtenBy`. A step that
 needs answers, such as a slot a later release added, prints as
 `run setup-t3-workflow: new slot <slot>`; ask your agent to run that skill.
 `status` lists the missing steps too, and exits 1 while a step t3cm can

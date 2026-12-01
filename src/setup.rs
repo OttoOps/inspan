@@ -357,7 +357,7 @@ fn rule_done(targets: &[steps::RuleTarget]) -> bool {
 
 pub fn steps_status(env: &Env, bundle: &Bundle) -> Result<Value> {
     let catalog = steps::catalog(bundle)?;
-    let path = &env.config;
+    let path = &env.user_config();
     let mut out = json!({
         "config": path.to_string_lossy(),
         "writtenBy": Value::Null,
@@ -432,8 +432,10 @@ pub fn detect_json(i: &DetectInputs) -> Result<Value> {
         "config": {
             "path": i.folders.config.to_string_lossy(),
             "exists": resolved.config.is_some(),
+            "readPath": resolved.config,
             "repoPath": i.root.join(slots::REPO_CONFIG_FILE).to_string_lossy(),
             "repoExists": resolved.repo_config.is_some(),
+            "repoReadPath": resolved.repo_config,
             "problems": resolved.config_problems,
             "repoProblems": resolved.repo_problems,
         },
@@ -597,27 +599,28 @@ pub fn write_config(
     if !kept.is_empty() {
         bail!("stdin sets {}; setup records those itself", kept.join(", "));
     }
-    let path = if opts.repo_config {
-        steps::real(&opts.repo.join(slots::REPO_CONFIG_FILE))
+    let (source, path) = if opts.repo_config {
+        (slots::repo_config_path(&opts.repo), steps::real(&opts.repo.join(slots::REPO_CONFIG_FILE)))
     } else {
-        steps::real(&folders.config)
+        (folders.user_config(), steps::real(&folders.config))
     };
     let old = if opts.replace {
         Map::new()
     } else {
-        slots::load_user_config(&path).map_err(|e| anyhow::anyhow!("{e}; fix it, or pass --replace to overwrite it"))?
+        slots::load_user_config(&source)
+            .map_err(|e| anyhow::anyhow!("{e}; fix it, or pass --replace to overwrite it"))?
     };
     if let Some(v) = old.get("version")
         && v.as_u64() != Some(CONFIG_VERSION)
     {
         bail!(
             "{} is config version {}; pass --replace to start a version {CONFIG_VERSION} file",
-            path.display(),
+            source.display(),
             slots::py_repr(v)
         );
     }
     let mut cfg = merge_config(&old, new, &opts.unset)?;
-    let label = if opts.repo_config { slots::REPO_CONFIG_FILE } else { "new config" };
+    let label = if opts.repo_config { slots::REPO_CONFIG_FILE } else { slots::USER_CONFIG_FILE };
     let mut problems = slots::validate_config(&cfg, label);
     if new.contains_key("delivery")
         && let Some(d) = cfg.get("delivery").and_then(Value::as_object)
@@ -672,7 +675,7 @@ pub fn write_config(
     }
     if !opts.repo_config {
         let catalog = steps::catalog(bundle)?;
-        let mut done = if path.exists() && !opts.replace { done_steps(&old, &catalog) } else { Vec::new() };
+        let mut done = if source.exists() && !opts.replace { done_steps(&old, &catalog) } else { Vec::new() };
         let asked = asked_slots(&opts.asked, new, &opts.unset, &catalog)?;
         let mut asked_sorted: Vec<String> = asked.into_iter().collect();
         asked_sorted.sort();
@@ -715,11 +718,12 @@ pub fn apply_rule(env: &Env, bundle: &Bundle) -> Result<Vec<String>> {
             }
         }
     }
+    let source = env.user_config();
     let path = steps::real(&env.config);
-    if path.exists()
-        && let Ok(mut cfg) = slots::load_user_config(&path)
+    if source.exists()
+        && let Ok(mut cfg) = slots::load_user_config(&source)
         && cfg.get("version").and_then(Value::as_u64).unwrap_or(CONFIG_VERSION) == CONFIG_VERSION
-        && slots::validate_config(&cfg, "config.json").is_empty()
+        && slots::validate_config(&cfg, slots::USER_CONFIG_FILE).is_empty()
     {
         let catalog = steps::catalog(bundle)?;
         let mut done = done_steps(&cfg, &catalog);
