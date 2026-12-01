@@ -1386,9 +1386,21 @@ pub fn apply(env: &Env, bundle: &Bundle) -> Result<Applied> {
         }
     }
     let mut newly = Vec::new();
-    if let Config::Found { mut cfg, recorded } = load_config(&env.user_config())
-        && crate::slots::validate_config(&cfg, crate::slots::USER_CONFIG_FILE).is_empty()
-    {
+    let user = env.user_config();
+    let valid = match load_config(&user) {
+        Config::Found { cfg, recorded } => {
+            let problems = crate::slots::validate_config(&cfg, crate::slots::USER_CONFIG_FILE);
+            if problems.is_empty() {
+                Some((cfg, recorded))
+            } else {
+                notes.push(format!("did not record setup steps: fix {} first", user.display()));
+                notes.extend(problems);
+                None
+            }
+        }
+        _ => None,
+    };
+    if let Some((mut cfg, recorded)) = valid {
         let mut ids = done_ids(&steps, &recorded);
         for s in steps.iter().filter(|s| s.kind == Kind::Auto) {
             let done = if s.id == RETIRE_T3WF_STEP {

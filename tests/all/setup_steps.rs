@@ -1006,6 +1006,8 @@ fn update_records_steps_from_a_legacy_config_into_workflow_json_only_when_it_is_
     let out = t3cm(home.path(), &["skills", "update"]);
     assert!(out.status.success(), "{}", text(&out));
     assert!(!config_path(home.path()).exists(), "an invalid legacy config is not copied into workflow.json");
+    let said = text(&out);
+    assert!(said.contains("did not record setup steps: fix") && said.contains("workflow.json.review:"), "{said}");
     assert_eq!(std::fs::read_to_string(&legacy).unwrap(), broken);
 
     let valid = json!({"version": 1, "passes": ["pr"]}).to_string();
