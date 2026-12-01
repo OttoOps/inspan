@@ -76,7 +76,7 @@ copied from the thread unchanged.
 
 | Path | Contents |
 | --- | --- |
-| [`make_bundle.py`](make_bundle.py) | Writes `captures/bundle.json` (Layer 1 tiers, Layer 2 stills, masks, captions and step costs, in the mockup round's shape) and `captures/metrics.json` (the `Z1` trace per layout) from `captures/report.json` and `captures/gates.json`. |
+| [`make_bundle.py`](make_bundle.py) | Writes `captures/bundle.json` (Layer 1 tiers, Layer 2 stills, masks, captions and step costs, in the mockup round's shape) and `captures/metrics.json` (the `Z1` trace per layout) from `captures/report.json` and `captures/gates.json`. When `report.json` records scrolled Issues in progress slices, the full tier adds them as `S-8.png` onward, each captioned with its scroll count. |
 | `captures/` | The built board under the Phase 2 fixture from `../../build/run.sh`: stills, `report.json`, `gates.json`, and the two generated files above. |
 | `evaluation/key.json`, `evaluation/manifest.json` | Letter key and Layer 1 manifest for this round, never inside a packet. |
 | `evaluation/layer1-*.json`, `evaluation/layer2-*.json` | Raw replies: 12 candidate and 12 baseline Layer 1, 3 Layer 2. |
@@ -122,5 +122,7 @@ hidden behind a phone tab, after the 1920 stills `G1` needs are written.
   non-regression gates (`U2` to `U11`, `P1` to `P3`, `F1` to `F4`, `N2`,
   `G2` to `G4`, `G6` to `G10`, `L1` to `L7`) were not rerun on this build.
 - The full tier uses the mockup round's seven stills. Neither it nor the
-  capture script includes the scrolled `Issues in progress` pane that
-  `judging-strategy.md` lists for the full bundle, which #477 adds.
+  capture script included the scrolled `Issues in progress` pane that
+  `judging-strategy.md` lists for the full bundle. #477 adds it to
+  `build/tix_capture.js` and `make_bundle.py`; these captures predate it, so
+  `make_bundle.py` still rebuilds this round's seven-still bundle unchanged.

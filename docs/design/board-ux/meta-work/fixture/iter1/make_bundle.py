@@ -56,7 +56,17 @@ def image(file: str, name: str, mask: list[list[int]], caption: str, method: str
     }
 
 
-def layer1(layout: str) -> dict[str, Any]:
+def scrolled(layout: str, slices: int) -> list[dict[str, Any]]:
+    return [
+        image(f"{layout}-tix-scroll-{k}.webp", f"S-{7 + k}.png", DESKTOP_MASK[layout],
+              f"Desktop landing view (1440x900, light) with the Issues in progress list scrolled to slice {k} of {slices}, "
+              f"each slice starting at the first row the one before cut off (0 view switches, {k} scroll{'s' if k != 1 else ''}, 0 clicks).",
+              "scripted_scroll", 0, k, 0, [*LANDING_TAGS[1:], "scrolled_tickets"])
+        for k in range(1, slices + 1)
+    ]
+
+
+def layer1(layout: str, slices: int) -> dict[str, Any]:
     d, z, p = DESKTOP_MASK[layout], ZOOM_MASK[layout], PHONE_MASK[layout]
     landing = [
         image(f"{layout}-1440-light.webp", "S-1.png", d,
@@ -91,7 +101,9 @@ def layer1(layout: str) -> dict[str, Any]:
         image(f"{layout}-390-issues.webp", "S-7.png", p,
               "Phone secondary section tab (390x844, light; 0 view switches, 1 tap).",
               "scripted_click", 0, 0, 1, ["phone_issues", "grouped_tickets"]),
+        *scrolled(layout, slices),
     ]
+    slice_names = [x["name"] for x in full[7:]]
 
     return {
         f"{layout}-landing": {
@@ -100,7 +112,7 @@ def layer1(layout: str) -> dict[str, Any]:
         },
         f"{layout}-full": {
             "images": full, "probe_required_tags": FULL_REQUIRED,
-            "probe_allowed_images": FULL_ALLOWED,
+            "probe_allowed_images": {probe: names + slice_names for probe, names in FULL_ALLOWED.items()},
         },
     }
 
@@ -151,7 +163,8 @@ def main() -> None:
     captures = Path(sys.argv[1])
     report = json.loads((captures / "report.json").read_text(encoding="utf-8"))
     gates = json.loads((captures / "gates.json").read_text(encoding="utf-8"))
-    bundle = {"layer1": {**layer1("dispatch"), **layer1("workspace")},
+    slices = {lay: len(report.get("tixScroll", {}).get(lay, {}).get("slices", [])) for lay in ("dispatch", "workspace")}
+    bundle = {"layer1": {**layer1("dispatch", slices["dispatch"]), **layer1("workspace", slices["workspace"])},
               "layer2": {"dispatch": layer2("dispatch"), "workspace": layer2("workspace")}}
     metrics = {"probes": {f"z1-{lay}": z1_trace(report, gates, lay) for lay in ("dispatch", "workspace")}}
     (captures / "bundle.json").write_text(json.dumps(bundle, indent=2) + "\n", encoding="utf-8")
