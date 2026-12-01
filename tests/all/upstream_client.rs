@@ -263,6 +263,13 @@ async fn stdio_a_pre_init_auth_error_fails_the_connect_while_the_server_stays_up
     assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
 }
 
+#[tokio::test]
+async fn stdio_an_auth_error_right_behind_the_initialize_reply_still_needs_a_login() {
+    let error = json!({"code": 401, "message": "log in first"});
+    let e = early_error(&[("FAKE_MCP_AUTH_AFTER_INIT", &error.to_string())]).await;
+    assert_eq!(e, UpstreamError::NeedsAuth("fk: log in first".into()));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn stdio_a_long_pre_init_auth_error_is_redacted_before_it_is_cut() {
     let message = format!("{}{TOKEN}", "a".repeat(995));
