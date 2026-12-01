@@ -1971,7 +1971,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
   .tr .needs { order: 5; }
   .tr .tm, :root[data-layout="workspace"] .tr .tm { order: 9; margin-left: auto; min-width: 0; }
   .prow, .mrow, :root[data-layout="workspace"] .prow {
-    display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "pb pt pt" "pp pv age";
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "pb pt pt pt" "pp pp pv age";
     gap: 3px 8px; align-items: baseline; padding: 8px 12px;
   }
   .prow .p1, .prow .p2, .mrow .p1, .mrow .p2 { display: contents; }
