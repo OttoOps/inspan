@@ -274,7 +274,8 @@ t3cm accepts the T3 origin, from either source, only when its host is loopback
 `allow_insecure` opt-out. A plain `http://` origin on any other host would carry
 the MCP bearer, the voice bearer and voice audio across the network in
 cleartext, so t3cm sends no request, mints no pairing code, and reads no
-server pid for it. `t3cm status` and `t3cm doctor` then report why, naming the
+server pid for it. t3cm follows no redirect from T3, so an accepted origin
+cannot send the bearer on to a cleartext one. `t3cm status` and `t3cm doctor` then report why, naming the
 origin without any user name or password and naming where it came from
 (`T3CM_T3_ORIGIN` or the `server-runtime.json` path). t3cm signs in with a
 pairing code from the local `t3` CLI, so it serves a T3 Code on the same
