@@ -375,7 +375,11 @@ clear every Layer 1 threshold above. Workspace then passes Conditions 2 to 4.
 Dispatch fails Condition 3, because Claude and GPT both logged the epic watcher
 row's doubled blocked mark. [#521](https://github.com/OttoOps/t3-codemode/issues/521)
 fixes the row and [#522](https://github.com/OttoOps/t3-codemode/issues/522) the
-scorer. The round is in [`fixture/iter1/round-2/`](fixture/iter1/round-2/README.md).
+scorer. Condition 1 fails on the owner's timed `G1` look. On the Dispatch still
+he took 18 seconds, against 4 to 6 seconds for the three model readers, who
+were all exact, and he declined the Workspace still. In his words: "God, now I'm lost again. I think I guess Windows ready. I think it's ticket two or issue two, merge reply merge seventeen reply merge fifty-nine. Where is it 64? I don't know which these are, so unclear. I'm not even gonna answer the rest because I don't understand these most of the time. So much garbled text on that screen."
+[#524](https://github.com/OttoOps/t3-codemode/issues/524) carries that gap. The
+round is in [`fixture/iter1/round-2/`](fixture/iter1/round-2/README.md).
 
 ### Explicitly deferred to later iterations
 

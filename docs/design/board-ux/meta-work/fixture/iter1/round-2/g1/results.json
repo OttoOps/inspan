@@ -173,5 +173,17 @@
       "pass": true
     }
   },
-  "owner_timed_look": "pending"
+  "owner_timed_look": {
+    "dispatch": {
+      "wall_time_s": 18,
+      "answer": "incomplete and unsure",
+      "words": "God, now I'm lost again. I think I guess Windows ready. I think it's ticket two or issue two, merge reply merge seventeen reply merge fifty-nine. Where is it 64? I don't know which these are, so unclear. I'm not even gonna answer the rest because I don't understand these most of the time. So much garbled text on that screen.",
+      "pass": false
+    },
+    "workspace": {
+      "ran": false,
+      "reason": "owner declined to continue"
+    },
+    "pass": false
+  }
 }

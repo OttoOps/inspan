@@ -9,7 +9,10 @@ files in `../` are unchanged.
 ## Verdict
 
 `score_calibration.py` reports `OVERALL=FAIL` for both `board_dispatch_iter1`
-and `board_workspace_iter1`. Most of that failure comes from the scorer, which
+and `board_workspace_iter1`. Condition 1 fails too, because the owner took 18
+seconds on the Dispatch `G1` still, was unsure of his answer, and stopped before the
+Workspace still, while all three model readers were exact in 4 to 6 seconds.
+Most of the Condition 2 failure comes from the scorer, which
 grades correct answers as wrong in four places. A hand read that corrects those
 four checks passes Workspace on Conditions 2 to 4. Dispatch still fails
 Condition 3, because two judges logged the same slop defect on the epic
@@ -17,7 +20,7 @@ watcher row.
 
 | Condition | `board_dispatch_iter1` | `board_workspace_iter1` |
 | --- | --- | --- |
-| 1: Automated gates and `G1` | Incomplete: every `run.sh` gate passes, strict CSP included, and `G1` is 3/3 exact; the owner's timed look and the other non-regression gates did not run | Incomplete: same |
+| 1: Automated gates and `G1` | FAIL: every `run.sh` gate passes, strict CSP included, and the `G1` model readers are 3/3 exact, but the owner's timed look took 18 s and ended unsure | FAIL: same gates and readers; the owner declined the look |
 | 2: Layer 1, scorer | FAIL: landing `0.64` weighted / `0.62` exact, full `0.74` / `0.71`, 2 critical misreads | FAIL: landing `0.67` / `0.67`, full `0.76` / `0.76`, 1 critical misread |
 | 2: Layer 1, hand read | PASS: landing `0.83` / `0.81`, full `0.93` / `0.90`, 0 critical misreads | PASS: landing `0.81` / `0.76`, full `0.90` / `0.86`, 0 critical misreads |
 | 3: Layer 2 and slop | FAIL: 1 shared slop defect, scorer and hand read agree (`C +1.89`, `M +2.67`, `Z +2.67`; every floor met) | PASS: 0 shared defects (`C +1.33`, `M +2.67`, `Z +2.00`) |
@@ -123,7 +126,18 @@ reader's whole delegated run: Dispatch `5.9`, `4.0` and `4.3` s for Haiku,
 Sonnet and Opus, Workspace `7.0`, `4.7` and `5.9` s.
 [`g1/results.json`](g1/results.json) holds the answers.
 
-The owner's timed cold look: pending.
+The owner's timed cold look fails. On Dispatch he took 18 seconds and gave
+an incomplete, unsure answer, and he declined to look at the Workspace still.
+In his words:
+
+> God, now I'm lost again. I think I guess Windows ready. I think it's ticket two or issue two, merge reply merge seventeen reply merge fifty-nine. Where is it 64? I don't know which these are, so unclear. I'm not even gonna answer the rest because I don't understand these most of the time. So much garbled text on that screen.
+
+The model readers and the owner read the same Dispatch still. The readers named
+all four tickets and replies exactly in 4 to 6 seconds, and the owner could
+not tell which ticket each `merge` belongs to or where `#64` came from. `G1`
+measured on model readers alone missed what the person the board serves sees,
+and that gap is a finding of its own.
+[#524](https://github.com/OttoOps/t3-codemode/issues/524) carries it.
 
 ## Files
 
@@ -166,7 +180,7 @@ with `{{LAYOUT}}`, `{{VERSION}}` (`0.3.0`) and `{{LOCAL}}` filled.
 
 - The other existing non-regression gates (`U2` to `U11`, `P1` to `P3`, `F1`
   to `F4`, `N2`, `G2` to `G4`, `G6` to `G10`, `L1` to `L7`) were not rerun, as
-  in round 1, so Condition 1 stays incomplete even with the owner's look.
+  in round 1.
 - The hand read is the coordinator's correction of the scorer after seeing
   the replies. Each change matches a ground truth that `judging-strategy.md`
   already states, but the recorded verdict stays with the scorer until #522

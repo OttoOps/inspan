@@ -752,7 +752,7 @@ hand. The artifacts are in
 
 | Condition | `board_dispatch_iter1` | `board_workspace_iter1` |
 | --- | --- | --- |
-| 1: Automated gates and `G1` | Incomplete: every `run.sh` gate and strict CSP pass, `G1` 3/3 exact; owner's timed look and other non-regression gates not run | Incomplete: same |
+| 1: Automated gates and `G1` | FAIL: every `run.sh` gate and strict CSP pass, `G1` model readers 3/3 exact; owner's timed look 18 s and unsure | FAIL: owner declined the look |
 | 2: Layer 1, scorer | FAIL: landing `0.64` weighted / `0.62` exact, full `0.74` / `0.71`, 2 CMs | FAIL: landing `0.67` / `0.67`, full `0.76` / `0.76`, 1 CM |
 | 2: Layer 1, hand read | PASS: landing `0.83` / `0.81`, full `0.93` / `0.90`, 0 CMs | PASS: landing `0.81` / `0.76`, full `0.90` / `0.86`, 0 CMs |
 | 3: Layer 2 and slop | FAIL: 1 shared slop defect (`C +1.89`, `M +2.67`, `Z +2.67`) | PASS (`C +1.33`, `M +2.67`, `Z +2.00`) |
@@ -769,7 +769,10 @@ still shows the cross glyph beside the `Blocked on you` pill that #479 removed
 from `widgets#103`.
 [#521](https://github.com/OttoOps/t3-codemode/issues/521) fixes that row, and
 [#522](https://github.com/OttoOps/t3-codemode/issues/522) fixes the scorer and
-rescores this round.
+rescores this round. The owner's `G1` look failed where the model readers
+passed: he could not tell which ticket each `merge` card belongs to, and
+called the screen "garbled text".
+[#524](https://github.com/OttoOps/t3-codemode/issues/524) carries that gap.
 
 ---
 
