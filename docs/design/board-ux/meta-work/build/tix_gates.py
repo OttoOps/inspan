@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the built board's report.json: grouped-list gates (C1-C5, U1, N1, G11, strict CSP), Needs you and #tele (M2, M3), the Initiatives rollup (M1, M3, M4), the semantic zoom drawer (Z1, Z3b), graph-first Queue & Graph (Z2), the 390 px phone gate (Z3) and the keyboard contract."""
+"""Check the built board's report.json: grouped-list gates (C1-C5, the scrolled Issues in progress slices, U1, N1, G11, strict CSP), Needs you and #tele (M2, M3), the Initiatives rollup (M1, M3, M4, C6), the semantic zoom drawer (Z1, Z3b), graph-first Queue & Graph (Z2), the 390 px phone gate (Z3) and the keyboard contract."""
 
 from __future__ import annotations
 
@@ -278,7 +278,16 @@ def needs_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
 
 INIT_BODY = ["Sync engine v2", "Ledger v2", "Offline mode", "Billing", "Milestone v2.3"]
 INIT_FOOT = ["Standalone"]
-INIT_HEADS = ["Initiative", "Health", "Progress & live state", "Slots", "Attention", "Inspect"]
+INIT_HEADS = ["Initiative", "Health", "Progress & live state", "Open tickets", "Slots", "Attention", "Inspect"]
+OPEN_KEYS = {
+    "run:run-1": ["widgets#100", "widgets#101", "widgets#102", "widgets#103", "widgets#111"],
+    "track:ledger-v2": ["ledger#40"],
+    "epic:acme/gizmo#20": ["gizmo#21", "gizmo#22"],
+    "run:run-2": ["ledger#51", "ledger#52"],
+    "milestone:v2.3": ["atlas#7"],
+    "ad_hoc": ["atlas#9", "widgets#140"],
+}
+OFFER = "ledger#45"
 INIT_HEALTH = ["Blocked on you", "Needs you", "Stalled 6h", "Advancing", "Advancing", "Needs you"]
 SLOTS_USED, SLOTS_CAP = 13, 14
 
@@ -286,6 +295,41 @@ SLOTS_USED, SLOTS_CAP = 13, 14
 def lead_int(text: str) -> int:
     m = re.match(r"\s*(\d+)", text)
     return int(m.group(1)) if m else -1
+
+
+def full_keys(keys: list[str]) -> list[str]:
+    out: list[str] = []
+    for k in keys:
+        out.append(out[-1].split("#")[0] + k if k.startswith("#") and out else k)
+    return out
+
+
+def open_ticket_gate(st: dict[str, Any]) -> dict[str, Any]:
+    named = {v: {r["id"]: full_keys([k["key"] for k in r["open"]]) for r in s["rows"]} for v, s in st.items()}
+    checks = {
+        "named": all(n == OPEN_KEYS for n in named.values()),
+        "inView": all(k["full"] for s in st.values() for r in s["rows"] for k in r["open"]),
+        "offerOut": not any(OFFER in " ".join([r["meta"], r["progress"], r["slots"], r["attention"], *[k["key"] for k in r["open"]]])
+                            or "launch offer" in r["attention"] for s in st.values() for r in s["rows"]),
+    }
+    return {"pass": all(checks.values()), "checks": checks, "named": named["1440-light"]}
+
+
+def scroll_gate(report: dict[str, Any], layout: str) -> dict[str, Any]:
+    t = report["tixScroll"][layout]
+    seen: dict[str, set[str]] = {}
+    for view in [t["landing"], *t["slices"]]:
+        for key, group, _ in view["keys"]:
+            seen.setdefault(key, set()).add(group)
+    want = {k: g for g, keys in OPEN_KEYS.items() for k in keys}
+    last = t["slices"][-1] if t["slices"] else t["landing"]
+    checks = {
+        "everyKey": all(seen.get(k) == {g} for k, g in want.items()) and set(seen) == set(want),
+        "bottom": last["top"] + last["height"] >= last["total"] - 1,
+        "scrolls": [v["scrolls"] for v in t["slices"]] == list(range(1, len(t["slices"]) + 1)),
+    }
+    return {"pass": all(checks.values()), "checks": checks, "slices": len(t["slices"]),
+            "seen": {k: sorted(v) for k, v in seen.items()}}
 
 
 def init_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
@@ -337,6 +381,7 @@ def init_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
         "M1": {"pass": all(m1.values()), "checks": m1, "rows": rows},
         "M3": {"pass": all(m3.values()), "checks": m3, "bar": bar, "header": light["header"]},
         "M4": {"pass": all(m4.values()), "checks": m4, "offlineMode": off},
+        "C6": open_ticket_gate(st),
         "G11": {"pass": light["contrast"]["min"] >= 4.5 and dark["contrast"]["min"] >= 4.5, "light": light["contrast"], "dark": dark["contrast"]},
     }
 
@@ -602,7 +647,7 @@ def main() -> None:
     ok = True
     for layout in ("dispatch", "workspace"):
         g = {
-            "tix": layout_gates(report, layout),
+            "tix": {**layout_gates(report, layout), "scroll": scroll_gate(report, layout)},
             "prs": pr_gates(report, layout),
             "new": new_gates(report, layout),
             "page": page_gates(report, layout),

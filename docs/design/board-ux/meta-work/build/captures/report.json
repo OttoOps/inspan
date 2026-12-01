@@ -584,6 +584,7 @@
      "Initiative",
      "Health",
      "Progress & live state",
+     "Open tickets",
      "Slots",
      "Attention",
      "Inspect"
@@ -653,6 +654,28 @@
       "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
       "slots": "5 (4+w)",
       "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+      "open": [
+       {
+        "key": "widgets#100",
+        "full": true
+       },
+       {
+        "key": "#101",
+        "full": true
+       },
+       {
+        "key": "#102",
+        "full": true
+       },
+       {
+        "key": "#103",
+        "full": true
+       },
+       {
+        "key": "#111",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -668,6 +691,12 @@
       "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
       "slots": "1",
       "attention": "ledger#40 merge gate",
+      "open": [
+       {
+        "key": "ledger#40",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -683,6 +712,16 @@
       "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
       "slots": "2",
       "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+      "open": [
+       {
+        "key": "gizmo#21",
+        "full": true
+       },
+       {
+        "key": "#22",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -698,6 +737,16 @@
       "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
       "slots": "2",
       "attention": "ledger#58 held by widgets#103",
+      "open": [
+       {
+        "key": "ledger#51",
+        "full": true
+       },
+       {
+        "key": "#52",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -713,6 +762,12 @@
       "progress": "1 open \u00b7 1 running \u00b7 1 ready",
       "slots": "1",
       "attention": "atlas#7 running",
+      "open": [
+       {
+        "key": "atlas#7",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -727,7 +782,17 @@
       "glyph": true,
       "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
       "slots": "2",
-      "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+      "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+      "open": [
+       {
+        "key": "atlas#9",
+        "full": true
+       },
+       {
+        "key": "widgets#140",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      }
@@ -1329,6 +1394,7 @@
      "Initiative",
      "Health",
      "Progress & live state",
+     "Open tickets",
      "Slots",
      "Attention",
      "Inspect"
@@ -1398,6 +1464,28 @@
       "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
       "slots": "5 (4+w)",
       "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+      "open": [
+       {
+        "key": "widgets#100",
+        "full": true
+       },
+       {
+        "key": "#101",
+        "full": true
+       },
+       {
+        "key": "#102",
+        "full": true
+       },
+       {
+        "key": "#103",
+        "full": true
+       },
+       {
+        "key": "#111",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -1413,6 +1501,12 @@
       "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
       "slots": "1",
       "attention": "ledger#40 merge gate",
+      "open": [
+       {
+        "key": "ledger#40",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -1428,6 +1522,16 @@
       "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
       "slots": "2",
       "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+      "open": [
+       {
+        "key": "gizmo#21",
+        "full": true
+       },
+       {
+        "key": "#22",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -1443,6 +1547,16 @@
       "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
       "slots": "2",
       "attention": "ledger#58 held by widgets#103",
+      "open": [
+       {
+        "key": "ledger#51",
+        "full": true
+       },
+       {
+        "key": "#52",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -1458,6 +1572,12 @@
       "progress": "1 open \u00b7 1 running \u00b7 1 ready",
       "slots": "1",
       "attention": "atlas#7 running",
+      "open": [
+       {
+        "key": "atlas#7",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -1472,7 +1592,17 @@
       "glyph": true,
       "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
       "slots": "2",
-      "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+      "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+      "open": [
+       {
+        "key": "atlas#9",
+        "full": true
+       },
+       {
+        "key": "widgets#140",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      }
@@ -2074,6 +2204,7 @@
      "Initiative",
      "Health",
      "Progress & live state",
+     "Open tickets",
      "Slots",
      "Attention",
      "Inspect"
@@ -2143,6 +2274,28 @@
       "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
       "slots": "5 (4+w)",
       "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+      "open": [
+       {
+        "key": "widgets#100",
+        "full": true
+       },
+       {
+        "key": "#101",
+        "full": true
+       },
+       {
+        "key": "#102",
+        "full": true
+       },
+       {
+        "key": "#103",
+        "full": true
+       },
+       {
+        "key": "#111",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -2158,6 +2311,12 @@
       "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
       "slots": "1",
       "attention": "ledger#40 merge gate",
+      "open": [
+       {
+        "key": "ledger#40",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -2173,6 +2332,16 @@
       "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
       "slots": "2",
       "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+      "open": [
+       {
+        "key": "gizmo#21",
+        "full": true
+       },
+       {
+        "key": "#22",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -2188,6 +2357,16 @@
       "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
       "slots": "2",
       "attention": "ledger#58 held by widgets#103",
+      "open": [
+       {
+        "key": "ledger#51",
+        "full": true
+       },
+       {
+        "key": "#52",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -2203,6 +2382,12 @@
       "progress": "1 open \u00b7 1 running \u00b7 1 ready",
       "slots": "1",
       "attention": "atlas#7 running",
+      "open": [
+       {
+        "key": "atlas#7",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -2217,7 +2402,17 @@
       "glyph": true,
       "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
       "slots": "2",
-      "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+      "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+      "open": [
+       {
+        "key": "atlas#9",
+        "full": true
+       },
+       {
+        "key": "widgets#140",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      }
@@ -2819,6 +3014,7 @@
      "Initiative",
      "Health",
      "Progress & live state",
+     "Open tickets",
      "Slots",
      "Attention",
      "Inspect"
@@ -2888,6 +3084,28 @@
       "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
       "slots": "5 (4+w)",
       "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+      "open": [
+       {
+        "key": "widgets#100",
+        "full": true
+       },
+       {
+        "key": "#101",
+        "full": true
+       },
+       {
+        "key": "#102",
+        "full": true
+       },
+       {
+        "key": "#103",
+        "full": true
+       },
+       {
+        "key": "#111",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -2903,6 +3121,12 @@
       "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
       "slots": "1",
       "attention": "ledger#40 merge gate",
+      "open": [
+       {
+        "key": "ledger#40",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -2918,6 +3142,16 @@
       "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
       "slots": "2",
       "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+      "open": [
+       {
+        "key": "gizmo#21",
+        "full": true
+       },
+       {
+        "key": "#22",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -2933,6 +3167,16 @@
       "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
       "slots": "2",
       "attention": "ledger#58 held by widgets#103",
+      "open": [
+       {
+        "key": "ledger#51",
+        "full": true
+       },
+       {
+        "key": "#52",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -2948,6 +3192,12 @@
       "progress": "1 open \u00b7 1 running \u00b7 1 ready",
       "slots": "1",
       "attention": "atlas#7 running",
+      "open": [
+       {
+        "key": "atlas#7",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -2962,7 +3212,17 @@
       "glyph": true,
       "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
       "slots": "2",
-      "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+      "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+      "open": [
+       {
+        "key": "atlas#9",
+        "full": true
+       },
+       {
+        "key": "widgets#140",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      }
@@ -3564,6 +3824,7 @@
      "Initiative",
      "Health",
      "Progress & live state",
+     "Open tickets",
      "Slots",
      "Attention",
      "Inspect"
@@ -3633,6 +3894,28 @@
       "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
       "slots": "5 (4+w)",
       "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+      "open": [
+       {
+        "key": "widgets#100",
+        "full": true
+       },
+       {
+        "key": "#101",
+        "full": true
+       },
+       {
+        "key": "#102",
+        "full": true
+       },
+       {
+        "key": "#103",
+        "full": true
+       },
+       {
+        "key": "#111",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -3648,6 +3931,12 @@
       "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
       "slots": "1",
       "attention": "ledger#40 merge gate",
+      "open": [
+       {
+        "key": "ledger#40",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -3663,6 +3952,16 @@
       "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
       "slots": "2",
       "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+      "open": [
+       {
+        "key": "gizmo#21",
+        "full": true
+       },
+       {
+        "key": "#22",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -3678,6 +3977,16 @@
       "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
       "slots": "2",
       "attention": "ledger#58 held by widgets#103",
+      "open": [
+       {
+        "key": "ledger#51",
+        "full": true
+       },
+       {
+        "key": "#52",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -3693,6 +4002,12 @@
       "progress": "1 open \u00b7 1 running \u00b7 1 ready",
       "slots": "1",
       "attention": "atlas#7 running",
+      "open": [
+       {
+        "key": "atlas#7",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -3707,7 +4022,17 @@
       "glyph": true,
       "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
       "slots": "2",
-      "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+      "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+      "open": [
+       {
+        "key": "atlas#9",
+        "full": true
+       },
+       {
+        "key": "widgets#140",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      }
@@ -4162,7 +4487,7 @@
     "merged": {
      "shown": true,
      "inPane": true,
-     "atBottom": true,
+     "atBottom": false,
      "expanded": "false",
      "keys": "PR #41 (ledger#40)",
      "count": "1",
@@ -4309,6 +4634,7 @@
      "Initiative",
      "Health",
      "Progress & live state",
+     "Open tickets",
      "Slots",
      "Attention",
      "Inspect"
@@ -4378,8 +4704,29 @@
       "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
       "slots": "5 (4+w)",
       "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+      "open": [
+       {
+        "key": "widgets#100",
+        "full": true
+       },
+       {
+        "key": "#101",
+        "full": true
+       },
+       {
+        "key": "#102",
+        "full": true
+       },
+       {
+        "key": "#103",
+        "full": true
+       },
+       {
+        "key": "#111",
+        "full": true
+       }
+      ],
       "clipped": [
-       "widgets#103 holds 5/6 (incl. ledger#58)",
        "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting"
       ],
       "nameWhole": false
@@ -4396,7 +4743,15 @@
       "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
       "slots": "1",
       "attention": "ledger#40 merge gate",
-      "clipped": [],
+      "open": [
+       {
+        "key": "ledger#40",
+        "full": true
+       }
+      ],
+      "clipped": [
+       "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready"
+      ],
       "nameWhole": true
      },
      {
@@ -4411,8 +4766,20 @@
       "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
       "slots": "2",
       "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
-      "clipped": [],
-      "nameWhole": true
+      "open": [
+       {
+        "key": "gizmo#21",
+        "full": true
+       },
+       {
+        "key": "#22",
+        "full": true
+       }
+      ],
+      "clipped": [
+       "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting"
+      ],
+      "nameWhole": false
      },
      {
       "id": "run:run-2",
@@ -4426,6 +4793,16 @@
       "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
       "slots": "2",
       "attention": "ledger#58 held by widgets#103",
+      "open": [
+       {
+        "key": "ledger#51",
+        "full": true
+       },
+       {
+        "key": "#52",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": true
      },
@@ -4441,6 +4818,12 @@
       "progress": "1 open \u00b7 1 running \u00b7 1 ready",
       "slots": "1",
       "attention": "atlas#7 running",
+      "open": [
+       {
+        "key": "atlas#7",
+        "full": true
+       }
+      ],
       "clipped": [],
       "nameWhole": false
      },
@@ -4455,10 +4838,18 @@
       "glyph": true,
       "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
       "slots": "2",
-      "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
-      "clipped": [
-       "atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+      "open": [
+       {
+        "key": "atlas#9",
+        "full": true
+       },
+       {
+        "key": "widgets#140",
+        "full": true
+       }
       ],
+      "clipped": [],
       "nameWhole": true
      }
     ],
@@ -4478,6 +4869,267 @@
    },
    "contextBars": 1,
    "slotCounters": 1
+  }
+ },
+ "tixScroll": {
+  "dispatch": {
+   "landing": {
+    "top": 0,
+    "height": 212,
+    "total": 747,
+    "keys": [
+     [
+      "widgets#100",
+      "run:run-1",
+      "row"
+     ],
+     [
+      "widgets#103",
+      "run:run-1",
+      "row"
+     ]
+    ]
+   },
+   "slices": [
+    {
+     "scrolls": 1,
+     "top": 205,
+     "height": 212,
+     "total": 747,
+     "keys": [
+      [
+       "widgets#111",
+       "run:run-1",
+       "row"
+      ],
+      [
+       "widgets#102",
+       "run:run-1",
+       "row"
+      ],
+      [
+       "widgets#101",
+       "run:run-1",
+       "row"
+      ]
+     ]
+    },
+    {
+     "scrolls": 2,
+     "top": 348,
+     "height": 212,
+     "total": 747,
+     "keys": [
+      [
+       "widgets#101",
+       "run:run-1",
+       "row"
+      ],
+      [
+       "ledger#40",
+       "track:ledger-v2",
+       "row"
+      ]
+     ]
+    },
+    {
+     "scrolls": 3,
+     "top": 535,
+     "height": 212,
+     "total": 747,
+     "keys": [
+      [
+       "gizmo#21",
+       "epic:acme/gizmo#20",
+       "header"
+      ],
+      [
+       "gizmo#22",
+       "epic:acme/gizmo#20",
+       "header"
+      ],
+      [
+       "ledger#51",
+       "run:run-2",
+       "header"
+      ],
+      [
+       "ledger#52",
+       "run:run-2",
+       "header"
+      ],
+      [
+       "atlas#7",
+       "milestone:v2.3",
+       "header"
+      ],
+      [
+       "atlas#9",
+       "ad_hoc",
+       "row"
+      ],
+      [
+       "widgets#140",
+       "ad_hoc",
+       "quiet"
+      ]
+     ]
+    }
+   ]
+  },
+  "workspace": {
+   "landing": {
+    "top": 0,
+    "height": 178,
+    "total": 893,
+    "keys": [
+     [
+      "widgets#100",
+      "run:run-1",
+      "row"
+     ],
+     [
+      "widgets#103",
+      "run:run-1",
+      "row"
+     ]
+    ]
+   },
+   "slices": [
+    {
+     "scrolls": 1,
+     "top": 122,
+     "height": 178,
+     "total": 893,
+     "keys": [
+      [
+       "widgets#103",
+       "run:run-1",
+       "row"
+      ],
+      [
+       "widgets#111",
+       "run:run-1",
+       "row"
+      ]
+     ]
+    },
+    {
+     "scrolls": 2,
+     "top": 238,
+     "height": 178,
+     "total": 893,
+     "keys": [
+      [
+       "widgets#111",
+       "run:run-1",
+       "row"
+      ],
+      [
+       "widgets#102",
+       "run:run-1",
+       "row"
+      ],
+      [
+       "widgets#101",
+       "run:run-1",
+       "row"
+      ]
+     ]
+    },
+    {
+     "scrolls": 3,
+     "top": 380,
+     "height": 178,
+     "total": 893,
+     "keys": [
+      [
+       "widgets#101",
+       "run:run-1",
+       "row"
+      ],
+      [
+       "ledger#40",
+       "track:ledger-v2",
+       "row"
+      ]
+     ]
+    },
+    {
+     "scrolls": 4,
+     "top": 496,
+     "height": 178,
+     "total": 893,
+     "keys": [
+      [
+       "ledger#40",
+       "track:ledger-v2",
+       "row"
+      ],
+      [
+       "gizmo#21",
+       "epic:acme/gizmo#20",
+       "header"
+      ],
+      [
+       "gizmo#22",
+       "epic:acme/gizmo#20",
+       "header"
+      ]
+     ]
+    },
+    {
+     "scrolls": 5,
+     "top": 666,
+     "height": 178,
+     "total": 893,
+     "keys": [
+      [
+       "ledger#51",
+       "run:run-2",
+       "header"
+      ],
+      [
+       "ledger#52",
+       "run:run-2",
+       "header"
+      ],
+      [
+       "atlas#7",
+       "milestone:v2.3",
+       "header"
+      ],
+      [
+       "atlas#9",
+       "ad_hoc",
+       "row"
+      ]
+     ]
+    },
+    {
+     "scrolls": 6,
+     "top": 715,
+     "height": 178,
+     "total": 893,
+     "keys": [
+      [
+       "atlas#7",
+       "milestone:v2.3",
+       "header"
+      ],
+      [
+       "atlas#9",
+       "ad_hoc",
+       "row"
+      ],
+      [
+       "widgets#140",
+       "ad_hoc",
+       "quiet"
+      ]
+     ]
+    }
+   ]
   }
  },
  "probes": {
@@ -5124,6 +5776,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": false
+        },
+        {
+         "key": "#101",
+         "full": false
+        },
+        {
+         "key": "#102",
+         "full": false
+        },
+        {
+         "key": "#103",
+         "full": false
+        },
+        {
+         "key": "#111",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -5139,6 +5813,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -5154,6 +5834,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": false
+        },
+        {
+         "key": "#22",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -5169,6 +5859,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": false
+        },
+        {
+         "key": "#52",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -5184,6 +5884,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -5198,7 +5904,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": false
+        },
+        {
+         "key": "widgets#140",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -5800,6 +6516,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -5869,6 +6586,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -5884,6 +6623,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -5899,6 +6644,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -5914,6 +6669,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -5929,6 +6694,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -5943,7 +6714,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -6545,6 +7326,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -6614,6 +7396,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -6629,6 +7433,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -6644,6 +7454,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -6659,6 +7479,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -6674,6 +7504,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -6688,7 +7524,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -7290,6 +8136,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -7359,6 +8206,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -7374,6 +8243,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -7389,6 +8264,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -7404,6 +8289,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -7419,6 +8314,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -7433,7 +8334,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -8023,6 +8934,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -8092,6 +9004,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -8107,6 +9041,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -8122,6 +9062,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -8137,6 +9087,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -8152,6 +9112,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -8166,7 +9132,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -8748,6 +9724,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -8817,6 +9794,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -8832,6 +9831,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -8847,6 +9852,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -8862,6 +9877,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -8877,6 +9902,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -8891,7 +9922,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -9493,6 +10534,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -9562,6 +10604,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -9577,6 +10641,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -9592,6 +10662,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -9607,6 +10687,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -9622,6 +10712,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -9636,7 +10732,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -10257,6 +11363,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -10326,6 +11433,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -10341,6 +11470,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -10356,6 +11491,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -10371,6 +11516,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -10386,6 +11541,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -10400,7 +11561,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -10899,6 +12070,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -10968,6 +12140,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -10983,6 +12177,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -10998,6 +12198,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -11013,6 +12223,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -11028,6 +12248,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -11042,7 +12268,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -11651,6 +12887,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -11720,6 +12957,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -11735,6 +12994,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -11750,6 +13015,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -11765,6 +13040,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -11780,6 +13065,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -11794,7 +13085,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -12396,6 +13697,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -12465,6 +13767,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -12480,6 +13804,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -12495,6 +13825,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -12510,6 +13850,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -12525,6 +13875,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -12539,7 +13895,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -13201,6 +14567,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": false
+        },
+        {
+         "key": "#101",
+         "full": false
+        },
+        {
+         "key": "#102",
+         "full": false
+        },
+        {
+         "key": "#103",
+         "full": false
+        },
+        {
+         "key": "#111",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -13216,6 +14604,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -13231,6 +14625,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": false
+        },
+        {
+         "key": "#22",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -13246,6 +14650,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": false
+        },
+        {
+         "key": "#52",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -13261,6 +14675,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -13275,7 +14695,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": false
+        },
+        {
+         "key": "widgets#140",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -13937,6 +15367,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": false
+        },
+        {
+         "key": "#101",
+         "full": false
+        },
+        {
+         "key": "#102",
+         "full": false
+        },
+        {
+         "key": "#103",
+         "full": false
+        },
+        {
+         "key": "#111",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -13952,6 +15404,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -13967,6 +15425,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": false
+        },
+        {
+         "key": "#22",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -13982,6 +15450,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": false
+        },
+        {
+         "key": "#52",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -13997,6 +15475,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -14011,7 +15495,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": false
+        },
+        {
+         "key": "widgets#140",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -14660,6 +16154,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": false
+        },
+        {
+         "key": "#101",
+         "full": false
+        },
+        {
+         "key": "#102",
+         "full": false
+        },
+        {
+         "key": "#103",
+         "full": false
+        },
+        {
+         "key": "#111",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -14675,6 +16191,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -14690,6 +16212,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": false
+        },
+        {
+         "key": "#22",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -14705,6 +16237,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": false
+        },
+        {
+         "key": "#52",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -14720,6 +16262,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -14734,7 +16282,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": false
+        },
+        {
+         "key": "widgets#140",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -15388,6 +16946,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": false
+        },
+        {
+         "key": "#101",
+         "full": false
+        },
+        {
+         "key": "#102",
+         "full": false
+        },
+        {
+         "key": "#103",
+         "full": false
+        },
+        {
+         "key": "#111",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -15403,6 +16983,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -15418,6 +17004,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": false
+        },
+        {
+         "key": "#22",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -15433,6 +17029,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": false
+        },
+        {
+         "key": "#52",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -15448,6 +17054,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -15462,7 +17074,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": false
+        },
+        {
+         "key": "widgets#140",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -16120,6 +17742,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": false
+        },
+        {
+         "key": "#101",
+         "full": false
+        },
+        {
+         "key": "#102",
+         "full": false
+        },
+        {
+         "key": "#103",
+         "full": false
+        },
+        {
+         "key": "#111",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -16135,6 +17779,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -16150,6 +17800,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": false
+        },
+        {
+         "key": "#22",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -16165,6 +17825,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": false
+        },
+        {
+         "key": "#52",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -16180,6 +17850,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -16194,7 +17870,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": false
+        },
+        {
+         "key": "widgets#140",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -16796,6 +18482,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -16865,6 +18552,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -16880,6 +18589,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -16895,6 +18610,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -16910,6 +18635,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -16925,6 +18660,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -16939,7 +18680,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -17541,6 +19292,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -17610,6 +19362,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -17625,6 +19399,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -17640,6 +19420,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -17655,6 +19445,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -17670,6 +19470,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -17684,7 +19490,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -18286,6 +20102,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -18355,6 +20172,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -18370,6 +20209,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -18385,6 +20230,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -18400,6 +20255,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -18415,6 +20280,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -18429,7 +20300,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -19019,6 +20900,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -19088,6 +20970,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -19103,6 +21007,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -19118,6 +21028,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -19133,6 +21053,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -19148,6 +21078,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -19162,7 +21098,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -19744,6 +21690,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -19813,6 +21760,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -19828,6 +21797,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -19843,6 +21818,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -19858,6 +21843,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -19873,6 +21868,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -19887,7 +21888,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -20489,6 +22500,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -20558,6 +22570,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -20573,6 +22607,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -20588,6 +22628,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -20603,6 +22653,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -20618,6 +22678,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -20632,7 +22698,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -21253,6 +23329,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -21322,6 +23399,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -21337,6 +23436,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -21352,6 +23457,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -21367,6 +23482,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -21382,6 +23507,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -21396,7 +23527,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -21895,6 +24036,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -21964,6 +24106,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -21979,6 +24143,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -21994,6 +24164,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -22009,6 +24189,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -22024,6 +24214,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -22038,7 +24234,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -22647,6 +24853,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -22716,6 +24923,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -22731,6 +24960,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -22746,6 +24981,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -22761,6 +25006,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -22776,6 +25031,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -22790,7 +25051,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -23392,6 +25663,7 @@
       "Initiative",
       "Health",
       "Progress & live state",
+      "Open tickets",
       "Slots",
       "Attention",
       "Inspect"
@@ -23461,6 +25733,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": true
+        },
+        {
+         "key": "#101",
+         "full": true
+        },
+        {
+         "key": "#102",
+         "full": true
+        },
+        {
+         "key": "#103",
+         "full": true
+        },
+        {
+         "key": "#111",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -23476,6 +25770,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -23491,6 +25791,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": true
+        },
+        {
+         "key": "#22",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -23506,6 +25816,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": true
+        },
+        {
+         "key": "#52",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -23521,6 +25841,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -23535,7 +25861,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": true
+        },
+        {
+         "key": "widgets#140",
+         "full": true
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -24197,6 +26533,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": false
+        },
+        {
+         "key": "#101",
+         "full": false
+        },
+        {
+         "key": "#102",
+         "full": false
+        },
+        {
+         "key": "#103",
+         "full": false
+        },
+        {
+         "key": "#111",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -24212,6 +26570,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -24227,6 +26591,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": false
+        },
+        {
+         "key": "#22",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -24242,6 +26616,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": false
+        },
+        {
+         "key": "#52",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -24257,6 +26641,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -24271,7 +26661,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": false
+        },
+        {
+         "key": "widgets#140",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -24933,6 +27333,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": false
+        },
+        {
+         "key": "#101",
+         "full": false
+        },
+        {
+         "key": "#102",
+         "full": false
+        },
+        {
+         "key": "#103",
+         "full": false
+        },
+        {
+         "key": "#111",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -24948,6 +27370,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -24963,6 +27391,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": false
+        },
+        {
+         "key": "#22",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -24978,6 +27416,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": false
+        },
+        {
+         "key": "#52",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -24993,6 +27441,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -25007,7 +27461,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": false
+        },
+        {
+         "key": "widgets#140",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -25656,6 +28120,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": false
+        },
+        {
+         "key": "#101",
+         "full": false
+        },
+        {
+         "key": "#102",
+         "full": false
+        },
+        {
+         "key": "#103",
+         "full": false
+        },
+        {
+         "key": "#111",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -25671,6 +28157,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -25686,6 +28178,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": false
+        },
+        {
+         "key": "#22",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -25701,6 +28203,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": false
+        },
+        {
+         "key": "#52",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -25716,6 +28228,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -25730,7 +28248,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": false
+        },
+        {
+         "key": "widgets#140",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -26384,6 +28912,28 @@
        "progress": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
        "slots": "5 (4+w)",
        "attention": "widgets#103 holds 5/6 (incl. ledger#58)",
+       "open": [
+        {
+         "key": "widgets#100",
+         "full": false
+        },
+        {
+         "key": "#101",
+         "full": false
+        },
+        {
+         "key": "#102",
+         "full": false
+        },
+        {
+         "key": "#103",
+         "full": false
+        },
+        {
+         "key": "#111",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -26399,6 +28949,12 @@
        "progress": "Step 2/3 \u00b7 1 merged \u00b7 1 needs you \u00b7 1 ready",
        "slots": "1",
        "attention": "ledger#40 merge gate",
+       "open": [
+        {
+         "key": "ledger#40",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -26414,6 +28970,16 @@
        "progress": "0/4 done \u00b7 1 idle \u00b7 1 paused \u00b7 2 waiting",
        "slots": "2",
        "attention": "Silent 6h (gizmo#21/#22) \u00b7 no card",
+       "open": [
+        {
+         "key": "gizmo#21",
+         "full": false
+        },
+        {
+         "key": "#22",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -26429,6 +28995,16 @@
        "progress": "1/6 done \u00b7 2 running \u00b7 3 waiting",
        "slots": "2",
        "attention": "ledger#58 held by widgets#103",
+       "open": [
+        {
+         "key": "ledger#51",
+         "full": false
+        },
+        {
+         "key": "#52",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -26444,6 +29020,12 @@
        "progress": "1 open \u00b7 1 running \u00b7 1 ready",
        "slots": "1",
        "attention": "atlas#7 running",
+       "open": [
+        {
+         "key": "atlas#7",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       },
@@ -26458,7 +29040,17 @@
        "glyph": true,
        "progress": "2 open \u00b7 1 needs you \u00b7 1 idle",
        "slots": "2",
-       "attention": "atlas#9 choice gate \u00b7 ledger#45 launch offer",
+       "attention": "atlas#9 choice gate \u00b7 widgets#140 idle 5m",
+       "open": [
+        {
+         "key": "atlas#9",
+         "full": false
+        },
+        {
+         "key": "widgets#140",
+         "full": false
+        }
+       ],
        "clipped": [],
        "nameWhole": true
       }
@@ -28294,7 +30886,7 @@
      "text": "BlockedDecide how the v2 migration treat",
      "outline": [
       "solid",
-      "2px"
+      "3px"
      ],
      "expanded": null
     },
@@ -28700,7 +31292,7 @@
      "text": "BlockedDecide how the v2 migration treat",
      "outline": [
       "solid",
-      "2px"
+      "3px"
      ],
      "expanded": null
     },
@@ -31165,9 +33757,9 @@
        "StandaloneNeeds you",
        "non-initiative \u00b7 2 tickets \u00b7 9 graph nodes",
        "2 open \u00b7 2 slots \u00b7 0 run \u00b7 0 wait",
-       "atlas#9 choice gate \u00b7 ledger#45 launch offer"
+       "atlas#9 choice gate \u00b7 widgets#140 idle 5m"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": false,
@@ -31428,9 +34020,9 @@
        "StandaloneNeeds you",
        "non-initiative \u00b7 2 tickets \u00b7 9 graph nodes",
        "2 open \u00b7 2 slots \u00b7 0 run \u00b7 0 wait",
-       "atlas#9 choice gate \u00b7 ledger#45 launch offer"
+       "atlas#9 choice gate \u00b7 widgets#140 idle 5m"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": false,
@@ -31691,9 +34283,9 @@
        "StandaloneNeeds you",
        "non-initiative \u00b7 2 tickets \u00b7 9 graph nodes",
        "2 open \u00b7 2 slots \u00b7 0 run \u00b7 0 wait",
-       "atlas#9 choice gate \u00b7 ledger#45 launch offer"
+       "atlas#9 choice gate \u00b7 widgets#140 idle 5m"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": false,
@@ -31942,7 +34534,7 @@
        "Standalone",
        "Needs you \u00b7 2 open"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": true,
@@ -32344,7 +34936,7 @@
        "Standalone",
        "Needs you \u00b7 2 open"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": true,
@@ -32746,7 +35338,7 @@
        "Standalone",
        "Needs you \u00b7 2 open"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": true,
@@ -33152,7 +35744,7 @@
        "Standalone",
        "Needs you \u00b7 2 open"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": true,
@@ -33570,9 +36162,9 @@
        "StandaloneNeeds you",
        "non-initiative \u00b7 2 tickets \u00b7 9 graph nodes",
        "2 open \u00b7 2 slots \u00b7 0 run \u00b7 0 wait",
-       "atlas#9 choice gate \u00b7 ledger#45 launch offer"
+       "atlas#9 choice gate \u00b7 widgets#140 idle 5m"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": false,
@@ -33825,7 +36417,7 @@
        "Standalone",
        "Needs you \u00b7 2 open"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": true,
@@ -34235,7 +36827,7 @@
        "Standalone",
        "Needs you \u00b7 2 open"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": true,
@@ -34652,9 +37244,9 @@
        "StandaloneNeeds you",
        "non-initiative \u00b7 2 tickets \u00b7 9 graph nodes",
        "2 open \u00b7 2 slots \u00b7 0 run \u00b7 0 wait",
-       "atlas#9 choice gate \u00b7 ledger#45 launch offer"
+       "atlas#9 choice gate \u00b7 widgets#140 idle 5m"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": false,
@@ -34917,9 +37509,9 @@
        "StandaloneNeeds you",
        "non-initiative \u00b7 2 tickets \u00b7 9 graph nodes",
        "2 open \u00b7 2 slots \u00b7 0 run \u00b7 0 wait",
-       "atlas#9 choice gate \u00b7 ledger#45 launch offer"
+       "atlas#9 choice gate \u00b7 widgets#140 idle 5m"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": false,
@@ -35180,9 +37772,9 @@
        "StandaloneNeeds you",
        "non-initiative \u00b7 2 tickets \u00b7 9 graph nodes",
        "2 open \u00b7 2 slots \u00b7 0 run \u00b7 0 wait",
-       "atlas#9 choice gate \u00b7 ledger#45 launch offer"
+       "atlas#9 choice gate \u00b7 widgets#140 idle 5m"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": false,
@@ -35443,9 +38035,9 @@
        "StandaloneNeeds you",
        "non-initiative \u00b7 2 tickets \u00b7 9 graph nodes",
        "2 open \u00b7 2 slots \u00b7 0 run \u00b7 0 wait",
-       "atlas#9 choice gate \u00b7 ledger#45 launch offer"
+       "atlas#9 choice gate \u00b7 widgets#140 idle 5m"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": false,
@@ -35694,7 +38286,7 @@
        "Standalone",
        "Needs you \u00b7 2 open"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": true,
@@ -36096,7 +38688,7 @@
        "Standalone",
        "Needs you \u00b7 2 open"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": true,
@@ -36498,7 +39090,7 @@
        "Standalone",
        "Needs you \u00b7 2 open"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": true,
@@ -36904,7 +39496,7 @@
        "Standalone",
        "Needs you \u00b7 2 open"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": true,
@@ -37322,9 +39914,9 @@
        "StandaloneNeeds you",
        "non-initiative \u00b7 2 tickets \u00b7 9 graph nodes",
        "2 open \u00b7 2 slots \u00b7 0 run \u00b7 0 wait",
-       "atlas#9 choice gate \u00b7 ledger#45 launch offer"
+       "atlas#9 choice gate \u00b7 widgets#140 idle 5m"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": false,
@@ -37577,7 +40169,7 @@
        "Standalone",
        "Needs you \u00b7 2 open"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": true,
@@ -37987,7 +40579,7 @@
        "Standalone",
        "Needs you \u00b7 2 open"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": true,
@@ -38404,9 +40996,9 @@
        "StandaloneNeeds you",
        "non-initiative \u00b7 2 tickets \u00b7 9 graph nodes",
        "2 open \u00b7 2 slots \u00b7 0 run \u00b7 0 wait",
-       "atlas#9 choice gate \u00b7 ledger#45 launch offer"
+       "atlas#9 choice gate \u00b7 widgets#140 idle 5m"
       ],
-      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 ledger#45 launch offer"
+      "label": "Expand Standalone. Needs you. non-initiative \u00b7 2 tickets, 9 graph nodes. 2 open, 2 slots, 0 run, 0 wait. atlas#9 choice gate \u00b7 widgets#140 idle 5m"
      }
     ],
     "compact": false,
