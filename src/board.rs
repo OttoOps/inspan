@@ -3079,6 +3079,7 @@ impl Wf {
             identity: identity.clone(),
             brief: None,
             nudged: None,
+            unlinked: false,
         })?;
         if let Some(id) = own {
             self.unclaim(id);

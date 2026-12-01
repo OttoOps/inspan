@@ -850,6 +850,7 @@ impl Wf {
             .node_role(me)?
             .ok_or_else(|| anyhow!("call wf.init({{role}}) (no parent) or your brief's wf.join(...) first"))?;
         let params = self.config().link_params(&my_role, role)?;
+        let unlinked = self.store.link_get(me)?.is_none_or(|l| l.closed);
         self.store.pending_put(&Pending {
             parent: me.into(),
             label: label.into(),
@@ -863,6 +864,7 @@ impl Wf {
             identity: identity.clone(),
             brief,
             nudged: None,
+            unlinked,
         })?;
         let call = child_join_call(me, label, role, params, &identity);
         let brief = format!(
@@ -976,6 +978,7 @@ impl Wf {
             Bind::Kept(l) => return Ok(json!({"parent": l.parent, "label": l.label})),
             Bind::Saved(l) => l,
         };
+        self.store.pending_mark_linked(me)?;
         if let Err(e) = self.epic_offer_on_join(&ln) {
             tracing::warn!("{} joined, but raising its run preview card failed: {e:#}", ln.label);
         }
@@ -1558,7 +1561,8 @@ impl Wf {
             self.sync_relay_gate(me)?;
             self.changed();
         }
-        let pending = self.store.pending_retarget(from, me)?;
+        let unlinked = self.store.link_get(me)?.is_none_or(|l| l.closed);
+        let pending = self.store.pending_retarget(from, me, unlinked)?;
         self.store.outbox_retarget(from, me)?;
         Ok(json!({"adopted": adopted, "pending": pending}))
     }

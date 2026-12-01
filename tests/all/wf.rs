@@ -478,6 +478,51 @@ async fn pending_workers_of_a_closed_or_gone_parent_are_dropped() {
 }
 
 #[tokio::test]
+async fn a_closed_parent_that_reinits_as_root_keeps_the_launches_it_opens_after() {
+    let gone: [fn(&H); 2] = [|h| h.fake.remove(TICKET), |h| h.fake.update(TICKET, json!({"archived": true}))];
+    for end in gone {
+        let h = H::new();
+        h.wf(TICKET, "join", json!({"parent": BOSS, "label": "t", "role": "ticket"})).await;
+        h.wf(TICKET, "openChild", json!({"role": "worker", "label": "before"})).await;
+        h.wf(TICKET, "send", json!({"kind": "handoff", "body": "done"})).await;
+        h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
+        h.wf(TICKET, "openChild", json!({"role": "worker", "label": "after"})).await;
+        assert_eq!(h.tick(0).await, vec!["dropped pending before: parent closed"]);
+        let left: Vec<String> = h.app.store.pending_all().unwrap().into_iter().map(|p| p.label).collect();
+        assert_eq!(left, vec!["after"]);
+        assert!(h.tick(1).await.is_empty());
+        end(&h);
+        assert_eq!(h.tick(2).await, vec!["dropped pending after: parent closed"]);
+    }
+}
+
+#[tokio::test]
+async fn a_root_that_joins_later_loses_its_earlier_launches_when_that_link_closes() {
+    let h = H::new();
+    h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
+    h.wf(TICKET, "openChild", json!({"role": "worker", "label": "w"})).await;
+    h.wf(TICKET, "join", json!({"parent": BOSS, "label": "t", "role": "ticket"})).await;
+    assert!(h.tick(0).await.is_empty());
+    h.wf(TICKET, "send", json!({"kind": "handoff", "body": "done"})).await;
+    assert_eq!(h.tick(1).await, vec!["dropped pending w: parent closed"]);
+}
+
+#[tokio::test]
+async fn a_reinitialized_root_keeps_the_launches_it_adopts() {
+    let h = H::new();
+    h.wf(TICKET, "join", json!({"parent": BOSS, "label": "t", "role": "ticket"})).await;
+    h.wf(TICKET, "openChild", json!({"role": "worker", "label": "w"})).await;
+    h.wf(WORKER, "join", json!({"parent": BOSS, "label": "t2", "role": "ticket"})).await;
+    h.wf(WORKER, "send", json!({"kind": "handoff", "body": "done"})).await;
+    h.wf(WORKER, "init", json!({"role": "ticket", "root": true})).await;
+    h.wf(WORKER, "adopt", json!({"from": TICKET})).await;
+    assert!(h.tick(0).await.is_empty());
+    let left: Vec<(String, String)> =
+        h.app.store.pending_all().unwrap().into_iter().map(|p| (p.parent, p.label)).collect();
+    assert_eq!(left, vec![(WORKER.to_string(), "w".to_string())]);
+}
+
+#[tokio::test]
 async fn a_gone_thread_closes_its_link() {
     let h = H::new();
     link_ticket_worker(&h).await;
@@ -762,6 +807,7 @@ async fn init_leaves_another_launchs_pending_row_alone() {
                 identity: t3_codemode::store::Identity { issue: Some("acme/widgets#41".into()), ..Default::default() },
                 brief: None,
                 nudged: None,
+                unlinked: false,
             })
             .unwrap();
         if let Some(t) = thread {
