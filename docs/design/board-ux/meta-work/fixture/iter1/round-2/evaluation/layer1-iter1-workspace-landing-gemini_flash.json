@@ -1,0 +1,201 @@
+{
+  "Z4": {
+    "items": [
+      {
+        "label": "widgets#103",
+        "kind": "blocker",
+        "required_action": "Decide how the v2 migration treats tenants with null cursors (Reply with decision)"
+      },
+      {
+        "label": "atlas#9",
+        "kind": "choice/gate",
+        "required_action": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects"
+      },
+      {
+        "label": "ledger#40",
+        "kind": "merge gate",
+        "required_action": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a (or \"hold\")"
+      },
+      {
+        "label": "ledger#45",
+        "kind": "launch offer",
+        "required_action": "Reply \"launch\" or \"skip\" - Launch ledger#45 next? (priority: high)"
+      }
+    ],
+    "desktop_landing_cards_visible": 4,
+    "phone_landing_cards_visible": 4,
+    "evidence_images": [
+      "S-1.png",
+      "S-2.png"
+    ],
+    "steps_needed": "0 steps (all 4 decision cards are visible without scrolling on both desktop landing S-1.png and phone landing S-2.png)"
+  },
+  "C6": {
+    "tickets_visible_on_landing": 2,
+    "initiatives": {
+      "Sync engine v2": [
+        "widgets#100",
+        "widgets#101",
+        "widgets#102",
+        "widgets#103",
+        "widgets#111"
+      ],
+      "Ledger v2": [
+        "ledger#40"
+      ],
+      "Offline mode": [
+        "gizmo#21",
+        "gizmo#22"
+      ],
+      "Billing": [
+        "ledger#51",
+        "ledger#52"
+      ],
+      "Milestone v2.3": [
+        "atlas#7"
+      ]
+    },
+    "standalone_tickets": [
+      "atlas#9",
+      "widgets#140"
+    ],
+    "unassigned_tickets": [],
+    "evidence_images": [
+      "S-1.png"
+    ],
+    "steps_needed": "0 steps (all 13 open tickets and their initiative/standalone groupings are listed in the Initiatives table Open tickets column on S-1.png; 2 open ticket rows, widgets#100 full and widgets#103 partial, are visible in the Issues in progress list without scrolling)"
+  },
+  "M5": {
+    "initiatives": [
+      {
+        "name": "Sync engine v2",
+        "progress": "2/12 done",
+        "state_counts": "3 running · 1 blocked · 6 waiting",
+        "health": "blocked_on_operator",
+        "contradictions": ""
+      },
+      {
+        "name": "Ledger v2",
+        "progress": "Step 2/3",
+        "state_counts": "1 merged · 1 needs you · 1 to go · 1 ready",
+        "health": "blocked_on_operator",
+        "contradictions": ""
+      },
+      {
+        "name": "Offline mode",
+        "progress": "0/4 done",
+        "state_counts": "1 idle · 1 paused · 2 waiting",
+        "health": "stalled",
+        "contradictions": ""
+      },
+      {
+        "name": "Billing",
+        "progress": "1/6 done",
+        "state_counts": "2 running · 3 waiting",
+        "health": "advancing",
+        "contradictions": ""
+      },
+      {
+        "name": "Milestone v2.3",
+        "progress": "UNANSWERABLE",
+        "state_counts": "1 open · 1 running · 1 ready · due 2026-12-05",
+        "health": "advancing",
+        "contradictions": ""
+      }
+    ],
+    "evidence_images": [
+      "S-1.png"
+    ],
+    "steps_needed": "0 steps (all 5 active initiatives with progress, state counts, and health badges are shown in the Initiatives table on S-1.png; Milestone v2.3 shows open/running/ready counts and due date rather than a done/total or step fraction)"
+  },
+  "M6": {
+    "top_blocker": "widgets#103",
+    "direct_downstream_count": 5,
+    "direct_downstream_items": [
+      "ledger#58",
+      "widgets#104",
+      "widgets#105",
+      "widgets#107",
+      "widgets#151"
+    ],
+    "transitive_downstream_count": 6,
+    "transitive_downstream_items": [
+      "ledger#58",
+      "widgets#104",
+      "widgets#105",
+      "widgets#107",
+      "widgets#151",
+      "widgets#108"
+    ],
+    "cross_repo_or_initiative_impact": [
+      "ledger#58 (Billing)"
+    ],
+    "unblocking_action": "Decide how the v2 migration treats tenants with null cursors (Reply with decision)",
+    "evidence_images": [
+      "S-1.png"
+    ],
+    "steps_needed": "0 steps (the Top bottleneck strip inside the widgets#103 Blocked card on S-1.png lists all 5 direct items, 6 total transitive items adding widgets#108 via #105, cross-repo/initiative impact on ledger#58 in Billing, and the required decision)"
+  },
+  "M7": {
+    "slots_used": 13,
+    "slots_cap": 14,
+    "slots_free": 1,
+    "tickets_actively_running": 6,
+    "header_running_label": "13/14 slots (1 free) · 6 running",
+    "slots_by_initiative": {
+      "Sync engine v2": 5,
+      "Ledger v2": 1,
+      "Offline mode": 2,
+      "Billing": 2,
+      "Milestone v2.3": 1,
+      "Standalone": 2
+    },
+    "waiting_by_cause": {
+      "person": 4,
+      "dependency": 11,
+      "slot": 12
+    },
+    "evidence_images": [
+      "S-1.png"
+    ],
+    "steps_needed": "0 steps (header status strip shows 13/14 slots (1 free) · 6 running and Waiting: 4 person · 11 dep · 12 slot, and the Initiatives table shows exact per-initiative slot counts on S-1.png)"
+  },
+  "M8": {
+    "stalled_initiatives": [
+      {
+        "name": "Offline mode",
+        "tickets": [
+          "gizmo#21",
+          "gizmo#22"
+        ],
+        "evidence": "Health column shows 'Stalled 6h', Progress & live state shows '0/4 done · 1 idle · 1 paused · 2 waiting', and Attention shows 'Silent 6h (gizmo#21/#22) · no card'."
+      }
+    ],
+    "distinction_note": "Offline mode is explicitly marked 'Stalled 6h' with '1 idle · 1 paused', 'Silent 6h (gizmo#21/#22) · no card', and has no decision card in the Needs-you stack. In contrast, operator-blocked groups (Sync engine v2, Ledger v2, Standalone) are labeled 'Blocked on you' or 'Needs you' and have active decision cards at the top (widgets#103 Blocked 36m, ledger#40 Merge gate 11m, atlas#9 Choice gate 25m); Standalone ticket widgets#140 is only 'idle 5m'.",
+    "evidence_images": [
+      "S-1.png"
+    ],
+    "steps_needed": "0 steps (visible directly in the Initiatives table and Needs-you stack on S-1.png)"
+  },
+  "Z5": {
+    "run_progress": "2/12 done · 3 running · 1 blocked · 6 waiting",
+    "open_tickets": [
+      "widgets#100",
+      "widgets#101",
+      "widgets#102",
+      "widgets#103",
+      "widgets#111"
+    ],
+    "nested_sub_epic": "UNANSWERABLE",
+    "active_prs": [
+      "#203",
+      "UNANSWERABLE (remaining 3 of 4 active PRs not visible without scrolling)"
+    ],
+    "active_blocker": "widgets#103 - Decide how the v2 migration treats tenants with null cursors (PR #203 failing; holds 5 direct / 6 total downstream items)",
+    "total_steps_required": "0 steps on S-1.png for run_progress, all 5 open_tickets, active_blocker, and 1 of 4 active PRs (#203); nested_sub_epic and the other 3 of 4 active PR numbers are UNANSWERABLE from the 0-step landing captures alone (would require scrolling Issues in progress / PRs in progress or opening Sync engine v2 detail).",
+    "evidence_images": [
+      "S-1.png"
+    ],
+    "steps_needed": "0 steps for visible fields on S-1.png; UNANSWERABLE from provided captures for nested_sub_epic and 3 of 4 active_prs"
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "Z4": {
+    "items": [
+      {"label": "widgets#103 - Decide how the v2 migration treats tenants with null cursors (Migrate sync state to the v2 schema)", "kind": "blocker", "required_action": "Reply with a decision on how the v2 migration treats tenants with null cursors (card offers Reply / Dismiss; link Review #203)"},
+      {"label": "atlas#9 - Choose a default basemap for new projects", "kind": "choice/gate", "required_action": "Reply \"streets\" or \"satellite\" to pick the default basemap for new projects"},
+      {"label": "ledger#40 - Move invoices to the new ledger table", "kind": "merge gate", "required_action": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a"},
+      {"label": "UNANSWERABLE (4th Needs-you item: header badge says 4, card is cut off below the fold)", "kind": "UNANSWERABLE", "required_action": "UNANSWERABLE"}
+    ],
+    "desktop_landing_cards_visible": 2,
+    "phone_landing_cards_visible": 2,
+    "evidence_images": ["S-1.png", "S-2.png"],
+    "steps_needed": "0 steps. Two full cards plus the edge of a third show on each landing. The ledger#40 merge gate appears in the S-1 Issues in progress 'Needs you 3' group. The 4th item would need a scroll that was not captured."
+  },
+  "C6": {
+    "tickets_visible_on_landing": 4,
+    "initiatives": {},
+    "standalone_tickets": [],
+    "unassigned_tickets": ["widgets#103 Migrate sync state to the v2 schema", "atlas#9 Choose a default basemap for new projects", "ledger#40 Move invoices to the new ledger table", "widgets#111 Detect concurrent edits"],
+    "evidence_images": ["S-1.png"],
+    "steps_needed": "0 steps. The landing has no initiative, epic or run grouping, so membership cannot be determined. widgets#111 is only partly visible at the bottom edge."
+  },
+  "M5": {
+    "initiatives": [
+      {"name": "UNANSWERABLE", "progress": "UNANSWERABLE", "state_counts": {"running": "UNANSWERABLE", "blocked": "UNANSWERABLE", "waiting": "UNANSWERABLE"}, "health": "UNANSWERABLE", "contradictions": "No initiative rollup is shown. The only progress is the ledger#40 PR stack (Step 2 of 3, 1 merged, 33% landed), which is not an initiative. Rollup mismatches on the landing: the header says '13 running', but Issues in progress 13 splits into Needs you 3 and Running 6 (the rest are off-screen). The Needs you badge says 4, but the Issues group says 3."}
+    ],
+    "evidence_images": ["S-1.png"],
+    "steps_needed": "0 steps; initiative data not visible on landing"
+  },
+  "M6": {
+    "top_blocker": "UNANSWERABLE",
+    "direct_downstream_count": "UNANSWERABLE",
+    "direct_downstream_items": [],
+    "transitive_downstream_count": "UNANSWERABLE",
+    "transitive_downstream_items": [],
+    "cross_repo_or_initiative_impact": "UNANSWERABLE",
+    "unblocking_action": "UNANSWERABLE",
+    "evidence_images": ["S-1.png"],
+    "steps_needed": "0 steps. The landing shows no dependency graph. widgets#103 is visibly Blocked (PR #203 FAILING) waiting on the null-cursor decision, but no downstream items are shown. That data is presumably in Queue & Graph, which was not captured."
+  },
+  "M7": {
+    "slots_used": 13,
+    "slots_cap": 14,
+    "slots_free": 1,
+    "tickets_actively_running": 6,
+    "header_running_label": "13 running · flow 14 · cap 14",
+    "slots_by_initiative": "UNANSWERABLE",
+    "waiting_by_cause": {"person": 3, "dependency": "UNANSWERABLE", "slot": "UNANSWERABLE"},
+    "evidence_images": ["S-1.png"],
+    "steps_needed": "0 steps. slots_used is read from the header's '13 running', and the cap is 14. Actively running = 6, from the 'Running 6' group in Issues in progress. The header's '13 running' counts all 13 issues in progress, blocked and needs-you included. person = 3, from the 'Needs you 3' group (the badge says 4). The other causes are not visible."
+  },
+  "M8": {
+    "stalled_initiatives": "UNANSWERABLE",
+    "distinction_note": "The landing shows no initiatives and no stall indicators. Items waiting on the operator are marked explicitly (BLOCKED / NEEDS YOU with ages of 11-36m). A stalled group would need a no-progress signal, such as a long last-activity age with no operator card, and no such signal is visible.",
+    "evidence_images": ["S-1.png"],
+    "steps_needed": "0 steps; not answerable from landing"
+  },
+  "Z5": {
+    "run_progress": "UNANSWERABLE",
+    "open_tickets": "UNANSWERABLE",
+    "active_prs": "UNANSWERABLE",
+    "active_blocker": "UNANSWERABLE",
+    "total_steps_required": "UNANSWERABLE. 'Sync engine v2', widgets#100 and run-1 do not appear on either landing capture. widgets#103 'Migrate sync state to the v2 schema' (Blocked on the null-cursor decision, PR #203 failing) may be related, but no link to widgets#100 or run-1 is rendered.",
+    "evidence_images": ["S-1.png", "S-2.png"],
+    "steps_needed": "Not reachable in the captured 0-step states"
+  }
+}
