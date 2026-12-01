@@ -522,14 +522,14 @@ pub const PICK_GRACE_MINUTES: f64 = 15.0;
 const REPAIR: &str = "fix: t3cm doctor --repair";
 
 pub fn pending(store: &Store, clock: &dyn Clock, repair: bool) -> Findings {
-    pending_checked(store, clock, repair).unwrap_or_else(|e| Findings {
-        problems: Vec::new(),
-        warnings: vec![format!("pending launches: cannot check t3cm's store ({e:#})")],
-    })
+    let mut f = Findings::default();
+    if let Err(e) = pending_checked(store, clock, repair, &mut f) {
+        f.warnings.push(format!("pending launches: cannot check t3cm's store ({e:#})"));
+    }
+    f
 }
 
-fn pending_checked(store: &Store, clock: &dyn Clock, repair: bool) -> Result<Findings> {
-    let mut f = Findings::default();
+fn pending_checked(store: &Store, clock: &dyn Clock, repair: bool, f: &mut Findings) -> Result<()> {
     for p in store.pending_all()? {
         let what = match p.parent == BOARD {
             true => format!("pending launch {}", p.label),
@@ -579,7 +579,7 @@ fn pending_checked(store: &Store, clock: &dyn Clock, repair: bool) -> Result<Fin
             f.warnings.push(format!("repaired: released {what}{kept}"));
         }
     }
-    Ok(f)
+    Ok(())
 }
 
 fn stuck(store: &Store, clock: &dyn Clock, p: &Pending) -> Result<Option<String>> {
