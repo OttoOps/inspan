@@ -560,6 +560,15 @@ pub struct LimitStop {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct UnboundPick {
+    pub seq: i64,
+    pub pool: String,
+    pub instance_id: String,
+    pub at: String,
+    pub credited: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct DroppedLaunch {
     pub pending: Pending,
     pub picks: Vec<i64>,
@@ -2365,7 +2374,11 @@ impl Store {
     }
 
     pub fn pick_add(&self, p: &PickRecord, debit: &BTreeMap<String, i64>) -> Result<i64> {
-        let s = serde_json::to_string(p)?;
+        let mut v = serde_json::to_value(p)?;
+        if !debit.is_empty() {
+            v["debit"] = serde_json::to_value(debit)?;
+        }
+        let s = v.to_string();
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         add_credits(&tx, &p.pool, debit, 1)?;
@@ -2379,6 +2392,34 @@ impl Store {
         }
         self.commit(tx)?;
         Ok(seq)
+    }
+
+    pub fn picks_unbound(&self) -> Result<Vec<UnboundPick>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT seq, pool, instance, at, json_extract(data, '$.debit') IS NOT NULL
+                 FROM pool_picks
+                 WHERE json_extract(data, '$.thread') IS NULL ORDER BY seq",
+            )?;
+            st.query_map([], |r| {
+                Ok(UnboundPick {
+                    seq: r.get(0)?,
+                    pool: r.get(1)?,
+                    instance_id: r.get(2)?,
+                    at: r.get(3)?,
+                    credited: r.get(4)?,
+                })
+            })?
+            .collect()
+        })
+    }
+
+    pub fn pick_release(&self, seq: i64) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let released = release_pick(&tx, seq)?;
+        self.commit(tx)?;
+        Ok(released)
     }
 
     pub fn pick_launched(&self, seq: i64, handle: Option<&str>, thread: &str) -> Result<()> {
@@ -2629,6 +2670,22 @@ impl Store {
         self.commit(tx)?;
         Ok(active)
     }
+}
+
+fn release_pick(tx: &rusqlite::Transaction, seq: i64) -> Result<bool> {
+    let row: Option<(String, String)> = tx
+        .query_row(
+            "SELECT pool, data FROM pool_picks WHERE seq = ?1 AND json_extract(data, '$.thread') IS NULL",
+            [seq],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((pool, data)) = row else { return Ok(false) };
+    let v: Value = serde_json::from_str(&data)?;
+    let debit: BTreeMap<String, i64> = serde_json::from_value(v["debit"].clone()).unwrap_or_default();
+    tx.execute("DELETE FROM pool_picks WHERE seq = ?1", [seq])?;
+    add_credits(tx, &pool, &debit, -1)?;
+    Ok(true)
 }
 
 fn add_credits(

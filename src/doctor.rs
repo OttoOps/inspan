@@ -2,13 +2,19 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use std::collections::HashSet;
+
+use anyhow::Result;
+
 use crate::agent_link::{self, Agent, LinkState};
+use crate::board::BOARD;
+use crate::clock::{Clock, iso, minutes_since};
 use crate::config::{Config, RemoteMode};
 use crate::drift::{self, Home};
 use crate::platform;
 use crate::skills::Bundle;
 use crate::slots::{self, Enabled, Folders, Inputs, Resolved};
-use crate::store::InstanceFolder;
+use crate::store::{DroppedLaunch, InstanceFolder, LaunchStage, Pending, Store};
 use crate::tailscale::{TailscaleRunner, check_serve_listener, proxy_matches_local_port};
 
 #[derive(Debug, Default)]
@@ -511,6 +517,101 @@ pub fn instances(records: &[InstanceFolder], here: &Folders, root: &Path, caps: 
         f.warnings.extend(warnings.into_iter().map(|w| format!("instance {}: {w}", r.instance)));
     }
     f
+}
+
+pub const PICK_GRACE_MINUTES: f64 = 15.0;
+const REPAIR: &str = "fix: t3cm doctor --repair";
+
+pub fn pending(store: &Store, clock: &dyn Clock, repair: bool) -> Findings {
+    pending_checked(store, clock, repair).unwrap_or_else(|e| Findings {
+        problems: Vec::new(),
+        warnings: vec![format!("pending launches: cannot check t3cm's store ({e:#})")],
+    })
+}
+
+fn pending_checked(store: &Store, clock: &dyn Clock, repair: bool) -> Result<Findings> {
+    let mut f = Findings::default();
+    for p in store.pending_all()? {
+        let what = match p.parent == BOARD {
+            true => format!("pending launch {}", p.label),
+            false => format!("pending launch {} under {}", p.label, p.parent),
+        };
+        if let Some(age) = unconfirmed(clock, &p) {
+            f.warnings.push(format!(
+                "{what}: T3 has not confirmed its launch in {age:.0} min and t3cm keeps resending it; \
+                 drop it from the board to give up on it"
+            ));
+            continue;
+        }
+        let Some(why) = stuck(store, clock, &p)? else { continue };
+        if !repair {
+            f.problems.push(format!("{what}: {why}; {REPAIR}"));
+        } else if let Some(d) = store.pending_drop(BOARD, &p, "dropped by t3cm doctor", &iso(clock.now()))? {
+            f.warnings.push(format!("repaired: dropped {what} ({why}){}", released(&d)));
+        }
+    }
+    let held: HashSet<i64> = store
+        .pending_all()?
+        .into_iter()
+        .filter_map(|p| p.launch.pick)
+        .chain(store.ask_launches()?.into_iter().filter_map(|a| a.pick))
+        .map(|h| h.seq)
+        .collect();
+    for pick in store.picks_unbound()? {
+        let age = minutes_since(clock, Some(&pick.at)).unwrap_or(0.0);
+        if age < PICK_GRACE_MINUTES || held.contains(&pick.seq) {
+            continue;
+        }
+        let what = format!(
+            "pool pick {} of {} on {} launched no thread {age:.0} min ago",
+            pick.seq, pick.pool, pick.instance_id
+        );
+        if !repair {
+            f.problems.push(format!("{what}; {REPAIR}"));
+        } else if store.pick_release(pick.seq)? {
+            let kept = match pick.credited {
+                true => "",
+                false => "; t3cm did not record its credit change then, so the pool's credits stay as they are",
+            };
+            f.warnings.push(format!("repaired: released {what}{kept}"));
+        }
+    }
+    Ok(f)
+}
+
+fn stuck(store: &Store, clock: &dyn Clock, p: &Pending) -> Result<Option<String>> {
+    if p.parent != BOARD {
+        match store.link_get(&p.parent)? {
+            Some(l) if l.closed && !p.unlinked => return Ok(Some("its parent's link is closed".into())),
+            None if store.node_role(&p.parent)?.is_none() => {
+                return Ok(Some("its parent is not on any t3cm link".into()));
+            }
+            _ => {}
+        }
+    }
+    if p.parent == BOARD && p.thread.is_none() && p.launch.stage.is_some() {
+        return Ok(None);
+    }
+    let age = minutes_since(clock, Some(&p.at)).unwrap_or(0.0);
+    Ok((age >= p.params.down as f64)
+        .then(|| format!("opened {age:.0} min ago and never joined, past its {} min deadline", p.params.down)))
+}
+
+fn unconfirmed(clock: &dyn Clock, p: &Pending) -> Option<f64> {
+    let age = minutes_since(clock, Some(&p.at)).unwrap_or(0.0);
+    let resending = p.parent == BOARD && p.thread.is_none() && p.launch.stage == Some(LaunchStage::Dispatching);
+    (resending && age >= p.params.down as f64).then_some(age)
+}
+
+fn released(d: &DroppedLaunch) -> String {
+    let mut out = Vec::new();
+    if !d.picks.is_empty() {
+        out.push(format!("released {} pool pick(s)", d.picks.len()));
+    }
+    if !d.cards.is_empty() {
+        out.push(format!("resolved board card(s) {}", d.cards.join(", ")));
+    }
+    if out.is_empty() { String::new() } else { format!("; {}", out.join(", ")) }
 }
 
 pub fn lines(eff: &Value, f: &Findings) -> Vec<String> {
