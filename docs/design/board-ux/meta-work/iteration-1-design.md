@@ -759,8 +759,8 @@ hand. The artifacts are in
 | 4: Non-regression | PASS | PASS |
 
 The fixes worked where they reached. With #477's Open tickets column, every
-reader grouped all 13 tickets from the landing table, and #478's rollup strings
-read truthfully to every reader. The scorer's M5 key still expects the old
+reader grouped all 13 tickets from the landing table, and 10 of 12 readers
+reported #478's Ledger v2 counts as printed. The scorer's M5 key still expects the old
 Ledger v2 string, and three other checks reject answers that match the ground
 truth, so the scorer's Condition 2 numbers are lower than what the readers
 got right. The hand read corrects those four checks and nothing else. On
