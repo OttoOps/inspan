@@ -360,7 +360,8 @@ the flow queue's rows. Enter or Space on a focused card or row, a flow queue
 row included, opens it in [the inspector](#the-inspector), and Escape closes it
 and puts focus back on that row. While a card has focus, `1` to `9` pick its
 options instead of switching views. While a drawer is open, the single-key
-shortcuts stay off, except the `g` keys, which close it first.
+shortcuts stay off, except the `g` keys, which close it first. While you
+[dictate](#dictation), they stay off and `Esc` cancels the dictation.
 
 Four skip links lead the page and show when focused: Needs you, Issues in
 progress, PRs in progress and, once the board has an Initiatives pane,
@@ -381,6 +382,87 @@ The gear button in the header opens [Settings](#settings). What it shows
 depends on who opened the board.
 
 A `handoff` or `closed` message marks a ticket done.
+
+## Dictation
+
+**Ask your agent** and each decision card's own-words reply have a microphone
+button. It records you, shows the words as T3 Code hears them, and puts the
+text in at the cursor. The speech runs on the T3 Code server on this machine,
+through t3cm, so the board needs no speech model of its own and the browser
+never sees T3 Code's token.
+
+Dictation needs:
+
+- a T3 Code with its Voice API and a speech model installed, under Settings,
+  Voice in T3 Code;
+- a browser that can record from a microphone and run an AudioWorklet.
+  Browsers allow the microphone only on `http://127.0.0.1`, on `localhost` and
+  over HTTPS, so a remote board needs [Tailscale Serve](#tailscale-serve) or
+  another HTTPS proxy. Over plain `http://` to a network address the button
+  stays off;
+- your permission to use the microphone, which the browser asks for the first
+  time.
+
+The board reads T3 Code's voice status when Ask or a reply first opens, and
+again once it is 30 seconds old. When dictation cannot work, the button stays
+visible but off, and hovering or focusing it says why: the browser cannot
+record here, T3 Code cannot be reached, speech is not supported on the T3 Code
+host, or no speech model is installed. A click on an off button checks again
+and shows the reason under the field.
+
+To dictate:
+
+- Click the microphone. A **Recording** pill shows the time and a level bar
+  while you speak. A line under the field shows the words: the settled ones in
+  full, and the guesses that may still change in muted italics.
+- **Stop**, or the microphone again, finishes. The board waits for the last
+  words, then puts the text in at the cursor, or over the selected text, with a
+  space on each side where one is missing. Text you typed stays, and if you
+  typed while recording, the text goes where your cursor is now.
+- **Cancel** or `Esc` drops the recording and leaves your text as it was. `Esc`
+  cancels only the dictation and does not close the reply box or Ask.
+- Enter, **Ask** or **Send** while recording stops the recording, waits for
+  the text, and then sends once. In Ask, Shift+Enter adds a line, and the box
+  grows with the text.
+- While you record or the text is on its way, the single-key shortcuts stay
+  off.
+- A recording stops on its own at five minutes.
+
+By default T3 Code cleans the transcript up before it goes in, with its default
+cleanup instructions: punctuation, capitals, filler words and spoken
+corrections. Untick **Clean up** in the recording bar to put the words in as
+heard; this browser remembers the choice. **Skip cleanup** while the cleanup
+runs puts the transcript in as heard at once. If the cleanup fails, the
+transcript goes in as heard and a note says so. The names of the repositories,
+projects and contexts on the board go along as vocabulary, so T3 Code spells
+them right.
+
+When T3 Code reports `supportsStreaming` or `supportsBufferedStreaming` for its
+speech model, the board streams the audio in half-second chunks, at most two waiting for T3 Code at a time, and shows the words live.
+Otherwise it records first, sends the whole recording when you stop, and the
+line under the field says so. It falls back to the same one-shot path when the
+live stream cannot open, as with a T3 Code served over `https://`, which t3cm
+does not stream from.
+
+A decision card you are dictating into keeps its reply box open, and a live
+update does not clear it. If the decision changes while you dictate, your text
+still goes in and the reply is not sent on its own. A note asks you to check
+that the reply still fits, and it stays until you close it, whether the text
+went in, you cancelled, or the transcription failed. Dictating again before you
+edit the reply or close the note still holds the reply back from sending on its
+own. A card answered elsewhere stays, dimmed, until you finish.
+
+When something goes wrong, your typed text stays as it was and a message under
+the field says what happened. A blocked or missing microphone says how to fix
+it. When T3 Code reports `speech_busy` because another transcription is
+running, **Retry** sends the same recording again. When the voice connection drops after it
+opened, the recording stops, and **Retry** transcribes what you recorded in one go.
+
+The audio comes from a small AudioWorklet that t3cm serves at
+`/pcm-worklet.js`. It turns the microphone into 16 kHz mono samples and sends
+nothing itself. It loads from the board's own origin, so the page's
+Content-Security-Policy allows it with `script-src 'self'` and no `blob:` URL.
+The voice routes are in [HTTP routes](#http-routes).
 
 ## Settings
 
@@ -2146,6 +2228,7 @@ with another key, or a value the checks refuse is a 400 that writes nothing.
 | `GET /` | The page, with a per-process CSRF token embedded (unauthenticated remote browser navigations with `Accept: text/html` receive a 401/403 sign-in or access-denied page with no CSRF token) |
 | `GET /manifest.webmanifest` | Embedded web app manifest for Add to Home Screen (same board auth guards, zero external requests) |
 | `GET /icon.svg`, `/icon-192.png`, `/icon-512.png` | Embedded board icons for browser tabs, notifications, and Add to Home Screen (same board auth guards) |
+| `GET /pcm-worklet.js` | The embedded AudioWorklet that [dictation](#dictation) records with: 16 kHz mono Float32 PCM in 8,000-sample chunks, a level reading, and a five-minute cap (same board auth guards) |
 | `GET /pair` | Remote browser pairing page (enabled when `board.remote.mode` is `"pairing"`, or `"tailscale"` with `requirePairing: true`); reads the token from `#<token>`, clears the fragment, and posts to `POST /api/pair` |
 | `POST /api/pair` `{token, label?}` | Redeem a single-use 5-minute pairing token (`Content-Type: application/json`) over the remote HTTPS origin and set a 30-day `HttpOnly; Secure; SameSite=Strict; Path=/` session cookie |
 | `GET /api/state` | `{rev, cards, tree, feed, asks, settled, contexts, newIssues, dismissedIssues, flow, flowTriage, flowMaxTickets, maxTicketsTotal, openTickets, capacity, stallThresholdMins, counts, service, routing}`, with `counts.newIssues`. Each new or dismissed issue carries `coveredBy` ([new issues](#new-issues)). `flow` is `true` when the config has a `flow` block. `flowTriage` holds the latest unsettled [Triage DAG](#the-queue--graph-view) run (`{id, status, summary, changes, counts, ...}`) or `null`. `flowMaxTickets` is that block's `maxTickets`, or `null` without one. `openTickets` is the count the [ticket cap](config.md#the-ticket-cap) checks: every open board ticket plus every launch still waiting to join. Such a launch is a `tree` row with `joined: false`, `hasThread` (whether T3 has made its thread yet) and `launch`: `preparing` before a thread exists, `joining` once one does, and `stuck` once the never-joined report has fired or the launch has outlived its link's `down` minutes. Its `status` is `launching` while preparing or while its joining thread runs, and `stuck` once stuck; the board shows these as Launching and Stuck, never Running, and a stuck launch keeps its Stuck pill while its never-joined report card stays linked from the row. `routing` is the [launch routing](#launch-routing) view from the watcher's last pass, the `wf.usageStats()` result for the default 24-hour window, or `null` before the first pass. `rev` is the board revision: it goes up with every change, keeps going up across a restart, and a state whose `rev` is at least a write's `rev` already holds that write; tickets, cards and feed items carry `repo` (`owner/repo`) and `project` (`{id, title}`), and tickets their thread `title`, with `last.dismissed` when the last message is a gate whose card you dismissed. A ticket's or worker's open `pr` carries `readiness` once a [GitHub reconcile](#github-reconcile) has read it open: `isDraft`, `mergeStateStatus` and `reviewDecision` as GitHub gives them, and `checks`. `reviewDecision` is `null` when the repository requires no review. `checks` is `failing` when a check at the head failed, `pending` while one runs, `passing` when every check succeeded or was cancelled, skipped or neutral, and `null` when the head has no checks or has more than 100 and none of the first 100 failed. A pull request that no reconcile has read yet has no `readiness`. Every `pr` also carries `verdict`, the board's one-word reading of its state and readiness, and `ready`, `true` when that word is `ready` or `queued`. `verdict` is `merged`, `closed` or `queued` from the state, `open` before a reconcile has read the pull request, and otherwise one of `ready`, `failing` (approved, but a check failed), `draft`, `changes`, `checksFailing`, `checksPending`, `conflict`, `behind` or `review`, the same order the pill words follow. Tickets and workers carry `humanTitle`, the thread title without its leading label when the rest reads as a title, or else the issue's title, or `null` when neither is known. A rest that is empty, a URL, an issue reference or one word with no spaces, such as a gate slug, does not read as a title. `issueTitle` is the title of the node's `issue`, as the board last read it from the flow, a `wf.issue` report, a launch title, or GitHub. On each pass the board reads GitHub for up to 8 issues of open tickets and workers that have neither title, and an issue GitHub cannot find is not read again until a restart. `step` is `part` as numbers, `{n, of}`, or `null`. A ticket's `progress` is `{step, of, merged}` across its workers: `step` from its last unfinished worker with a part (else the highest), `of` the largest total, and `merged` the number of workers whose pull request merged, or `null` when no worker has a part. Tickets and workers carry `issue`, `parentIssue` and `part` (each `null` when unset; see [`wf`](globals.md#wf)), `paused`, `pausedAt` while paused, and `status: "paused"` in place of `idle` ([pausing](#pausing)). Times come as local clock strings with an ISO twin for ages: a ticket's `lastUp` and `upAt`, a settled ticket's `settledAt` and `settledIso`, and `service.watcher.lastPass` and `lastPassAt`. `service.update` is `null` while `updateCheck` is `false` or until a release check has answered, then `{current, latest, available, notes, command}`. `service.skills` is the skills check that `/healthz` also reports ([getting started](getting-started.md#install-the-skills-with-t3cm)). `capacity` splits the ticket slots: `slotsUsed` is `openTickets`, `slotsCap` is `maxTicketsTotal`, `slotsFree` is what is left, `activeRunningWorkers` counts open tickets with at least one running worker, `waitingPersonOpenTickets` counts open cards that are not flow launch cards, and `waitingPersonLaunchOffers` counts open flow launch cards. `stallThresholdMins` is 120, the minutes since `lastProgressAt` after which a client treats a ticket as stalled. Tickets and workers on a link also carry `nudges` and `escalated` from the watcher, `busySince` while the thread is busy, `gateSince` while a gate is open, `isEpicWatcher: true` on an epic's own ticket that watches its run ([An epic's own ticket](globals.md#an-epics-own-ticket)), and `tracker`, one of `github`, `gitlab` or `jira`, when the `issue` parses. `lastProgressAt` is the node's `upAt`. On a ticket it is the latest of its `upAt`, its workers' `upAt` and the `at` of its open cards. Each field is left out when it does not apply, so a client reads a missing one as unknown |

@@ -110,7 +110,7 @@ code cannot call the route directly.
 - With `board.remote` enabled (`mode` and an `https://` `origin`), a remote
   board request must satisfy all of the following on both read routes (`/`,
   `/manifest.webmanifest`, `/icon.svg`, `/icon-192.png`, `/icon-512.png`,
-  `/api/state`, `/api/events`, `/api/msg/*`, `/api/contexts`,
+  `/pcm-worklet.js`, `/api/state`, `/api/events`, `/api/msg/*`, `/api/contexts`,
   `/api/new-issues`, `/api/flow`, `/api/usage-stats`, `/api/voice/status`,
   `/api/voice/stream`) and mutating routes:
   - `X-Forwarded-Proto`, when present, must be `https`.
@@ -155,7 +155,10 @@ code cannot call the route directly.
   - The board's Content-Security-Policy keeps `default-src 'none'` with zero
     external requests (`manifest-src 'self'`, `img-src 'self' data:`), and the
     page fetches `/manifest.webmanifest` with `crossorigin="use-credentials"` so
-    authenticated remote browsers stay behind the same guard.
+    authenticated remote browsers stay behind the same guard. `script-src`
+    is `'self' 'unsafe-inline'`, and `'self'` admits only the dictation
+    AudioWorklet at `/pcm-worklet.js`, with no `blob:` URL and no other
+    origin.
 - **Reverse-proxy trust assumption.** Because `t3cm` listens on `127.0.0.1`,
   any forwarder that sends a loopback `Host` with no forwarding headers looks
   identical on the wire to a direct loopback client. Any proxy fronting the
