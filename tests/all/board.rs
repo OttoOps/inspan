@@ -3287,7 +3287,7 @@ async fn the_inspector_is_a_modal_slide_over_documented_on_the_board_page() {
     let (html, _) = two_gate_page().await;
     for needle in [
         ".drawer {",
-        "width: 460px; max-width: 100vw;",
+        "width: 540px; max-width: 100vw;",
         "transform: translateX(100%); visibility: hidden;",
         r#"role: "dialog", "aria-modal": "true", "aria-labelledby": "dr-title""#,
         "<dt>Enter, Space</dt><dd>Open the focused card's or row's details, or fold the focused group</dd>",
@@ -3320,8 +3320,8 @@ const stops = tabbable(dr());
 const last = stops[stops.length - 1];
 last.focus();
 press(last, "Tab");
-const wrapped = stops.length > 1 && document.activeElement === stops[0] && stops[0] === close;
-const shiftEv = close.dispatch("keydown", { key: "Tab", shiftKey: true });
+const wrapped = stops.length > 1 && document.activeElement === stops[0] && stops[0].textContent === "Initiatives";
+const shiftEv = stops[0].dispatch("keydown", { key: "Tab", shiftKey: true });
 for (const f of document.listeners.keydown) f(shiftEv);
 const back = document.activeElement === last;
 press(document.activeElement, "j");
@@ -13872,7 +13872,7 @@ return {{ off, on, derived, acts: {{ b1: acts("b1"), g1: acts("g1"), f1: acts("f
 const INITS: &str = r##"
 const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
 const el = (id) => document.getElementById(id);
-const cells = (tr) => tr.children.map((td) => td.textContent);
+const cells = (tr) => tr.children.filter((td) => !td.classList.contains("igo")).map((td) => td.textContent);
 const table = () => ({ body: el("init-rows").children.map(cells), foot: el("init-foot").children.map(cells) });
 const pane = () => ({ ...table(), count: el("n-init").textContent, bar: el("init-bar").getAttribute("aria-label"), fresh: el("init-fresh").hidden ? null : el("init-fresh").textContent,
   empty: el("p-init").hasAttribute("data-empty"), open: !el("init-body").hidden, sum: el("init-sum").hidden ? null : el("init-sum").textContent, tab: el("pn-initiatives").textContent });
@@ -13921,6 +13921,161 @@ const tree = [
 const capacity = { slotsUsed: 7, slotsCap: 8, slotsFree: 1, activeRunningWorkers: 2, waitingPersonOpenTickets: 2, waitingPersonLaunchOffers: 0 };
 const full = { ...base, cards: [blocker, gate], tree, capacity, openTickets: 7, maxTicketsTotal: 8, stallThresholdMins: 120 };
 "##;
+
+#[tokio::test]
+async fn the_drawer_zooms_from_an_initiative_to_an_item_and_back_without_losing_place() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{INITS}
+const backlog = [
+  node("acme/w#106", {{ initiativeId: "run:run-1", state: "closed" }}),
+  node("acme/w#120", {{ initiativeId: "run:run-1", blockedBy: ["acme/w#106"] }}),
+  node("acme/w#121", {{ initiativeId: "run:run-1", blockedBy: ["acme/w#105"] }}),
+];
+view = flowView({{ initiatives, syncedAt: ago(1), stale: false, graph: {{ nodes: [...graph, ...backlog], edges: [], warnings: [] }} }});
+emitState({{ ...full, flow: true }});
+await settle();
+const dr = el("drawer");
+const dp = (name) => dr.querySelector('[data-part="' + name + '"]');
+const shown = (name) => !dp(name).hidden;
+const crumb = () => dp("crumb").children.map((li) => li.textContent);
+const list = (name) => dp(name).children.map((li) => li.textContent);
+const press = (key) => {{ const ev = document.activeElement.dispatch("keydown", {{ key }}); for (const f of document.listeners.keydown) f(ev); }};
+el("open").scrollTop = 48;
+el("prs").scrollTop = 32;
+const viewBefore = el("app").dataset.view;
+const go = el("init-rows").children[0].querySelector(".iinsp");
+const goLabel = go.getAttribute("aria-label");
+go.focus();
+go.dispatch("click");
+const l1 = {{
+  open: dr.classList.contains("open"), view: el("app").dataset.view, title: dp("title").textContent, crumb: crumb(),
+  head: dp("zhead").textContent, prog: dp("zprog-b").textContent, chain: dp("chain-l").textContent,
+  tix: list("ztix-l"), tixN: dp("ztix-n").textContent, backlog: shown("blog") ? list("blog-b") : null,
+  pills: shown("pills"), down: shown("down"), jump: [el("dr-need-jump").textContent, el("top-need-jump").hidden],
+  inspected: el("init-rows").children[0].hasAttribute("data-inspected"),
+}};
+const inspect = [...dp("chain-l").querySelectorAll("button")].find((b) => b.textContent === "Inspect w#103");
+const trace = [...dp("chain-l").querySelectorAll("button")].some((b) => /Trace/.test(b.textContent));
+inspect.dispatch("click");
+const l2 = {{
+  title: dp("title").textContent, crumb: crumb(), view: el("app").dataset.view, zoom: shown("ztix") || shown("zhead"),
+  down: dp("down-l").children.map((tr) => tr.children.map((td) => td.textContent)), downN: dp("down-n").textContent,
+}};
+dp("crumb").children[1].querySelector("button").dispatch("click");
+const back = {{ title: dp("title").textContent, crumb: crumb(), down: shown("down") }};
+press("j");
+const kept = dr.contains(document.activeElement);
+press("Escape");
+const closed = {{ drawer: dr.classList.contains("open"), focus: document.activeElement === go, open: el("open").scrollTop, prs: el("prs").scrollTop,
+  view: el("app").dataset.view, top: el("top-need-jump").hidden, inspected: el("init-rows").children[0].hasAttribute("data-inspected") }};
+el("init-rows").children[1].children[0].dispatch("click");
+const byRow = {{ open: dr.classList.contains("open"), title: dp("title").textContent }};
+dp("crumb").children[0].querySelector("button").dispatch("click");
+const crumbClose = {{ open: dr.classList.contains("open"), focus: document.activeElement === el("init-rows").children[1].querySelector(".iinsp") }};
+go.dispatch("click");
+el("dr-need-jump").dispatch("click");
+const first = el("cards").children.find((c) => c.dataset.key);
+const jumped = {{ open: dr.classList.contains("open"), view: el("app").dataset.view, focus: document.activeElement === first, key: first.dataset.key }};
+go.dispatch("click");
+el("top-need-jump").dispatch("click");
+const topJump = {{ open: dr.classList.contains("open"), focus: document.activeElement === first }};
+go.dispatch("click");
+panels.cards.force = false;
+el("cards").scrollTop = 300;
+el("cards").rect = {{ top: 0, bottom: 100 }};
+emitState({{ ...full, flow: true, cards: [{{ ...blocker, id: "b9", label: "l#51", ticket: "t-acme/l#51", at: ago(1) }}, blocker, gate] }});
+await settle();
+const heldLabel = el("dr-need-jump").textContent;
+el("dr-need-jump").dispatch("click");
+const held = {{ label: heldLabel, focus: document.activeElement.dataset.key, rendered: el("cards").children.filter((c) => c.dataset.key).length }};
+return {{ viewBefore, goLabel, l1, trace, l2, back, kept, closed, byRow, crumbClose, jumped, topJump, held }};
+}}"##
+        ),
+    );
+    assert_eq!(r["goLabel"], "Inspect Sync engine v2", "{r}");
+    let l1 = &r["l1"];
+    assert_eq!(
+        (&l1["open"], &l1["view"], &l1["title"], &l1["crumb"]),
+        (&json!(true), &r["viewBefore"], &json!("Sync engine v2"), &json!(["Initiatives", "Sync engine v2"])),
+        "Level 1 opens over the active view: {r}"
+    );
+    assert_eq!(l1["head"], "Blocked on you3 slots (2 + watcher)", "{r}");
+    assert_eq!(l1["prog"], "2/6 done · 1 running · 1 blocked · 2 waiting", "{r}");
+    let chain = l1["chain"].as_str().unwrap();
+    for want in [
+        "Holds 2 direct: ",
+        "l#58 (cross-repo acme/l, in Billing (run-2))",
+        "w#105",
+        "3 transitive total: adds w#108 via w#105",
+        "Blocked: ",
+        "Inspect w#103",
+    ] {
+        assert!(chain.contains(want), "chain misses {want:?}: {r}");
+    }
+    assert_eq!(r["trace"], false, "no Trace on Graph button until the graph can take it: {r}");
+    assert_eq!(l1["tixN"], "3", "{r}");
+    assert_eq!(l1["tix"].as_array().unwrap().len(), 3, "{r}");
+    assert!(
+        l1["tix"][0].as_str().unwrap().starts_with("w#100") && l1["tix"][0].as_str().unwrap().contains("epic watcher"),
+        "{r}"
+    );
+    assert_eq!(
+        l1["backlog"],
+        json!(["Waiting on dependencies (1): w#121", "Not started (3): w#105, w#108, w#120", "Done (1): w#106"]),
+        "a closed blocker no longer holds an issue: {r}"
+    );
+    assert_eq!((&l1["pills"], &l1["down"]), (&json!(false), &json!(false)), "{r}");
+    assert_eq!(l1["jump"], json!(["Needs you 2", false]), "both bars offer the Needs you jump while zoomed: {r}");
+    assert_eq!(l1["inspected"], true, "{r}");
+    let l2 = &r["l2"];
+    assert_eq!(
+        (&l2["crumb"], &l2["view"], &l2["zoom"]),
+        (&json!(["Initiatives", "Sync engine v2", "w#103"]), &r["viewBefore"], &json!(false)),
+        "{r}"
+    );
+    assert_eq!(l2["downN"], "2 direct · 3 transitive", "{r}");
+    assert_eq!(
+        l2["down"],
+        json!([
+            ["l#58cross-repo acme/lBilling (run-2)", "Direct unlock"],
+            ["w#105", "Direct unlock"],
+            ["w#108", "Transitive via w#105"]
+        ]),
+        "{r}"
+    );
+    assert_eq!(
+        r["back"],
+        json!({"title": "Sync engine v2", "crumb": ["Initiatives", "Sync engine v2"], "down": false}),
+        "the initiative crumb steps back to Level 1: {r}"
+    );
+    assert_eq!(r["kept"], true, "j does not fire behind the modal: {r}");
+    assert_eq!(
+        r["closed"],
+        json!({"drawer": false, "open": 48, "focus": true, "prs": 32, "view": r["viewBefore"], "top": true, "inspected": false}),
+        "Escape restores scroll and focus: {r}"
+    );
+    assert_eq!(r["byRow"], json!({"open": true, "title": "Offline mode"}), "a row click opens Level 1: {r}");
+    assert_eq!(r["crumbClose"], json!({"open": false, "focus": true}), "the Initiatives crumb closes: {r}");
+    assert_eq!(
+        r["jumped"],
+        json!({"open": false, "view": "dispatch", "focus": true, "key": "b1"}),
+        "Needs you closes the drawer and focuses the top card: {r}"
+    );
+    assert_eq!(r["topJump"], json!({"open": false, "focus": true}), "{r}");
+    assert_eq!(
+        r["held"],
+        json!({"label": "Needs you 3", "focus": r["held"]["focus"], "rendered": 3}),
+        "a card held while the list is scrolled still counts and the jump shows it: {r}"
+    );
+    assert!(["b1", "b9"].contains(&r["held"]["focus"].as_str().unwrap_or("")), "{r}");
+}
 
 #[tokio::test]
 async fn initiatives_roll_up_health_progress_and_every_slot() {
