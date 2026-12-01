@@ -12,6 +12,7 @@ use crate::harness::{Delivery, HarnessError, Interrupt, Launch, Message, ModelSe
 use crate::issues::{
     WireCaches, WiringPlan, node_cache_key, normalize_priority, normalize_track, parse_github_ref, ref_slug,
 };
+use crate::store::ScratchLaunch;
 use crate::t3::truncate_chars;
 use crate::wf::Wf;
 
@@ -624,6 +625,9 @@ impl Wf {
         if let Some((seq, _)) = self.store.triage_open()? {
             return Err(TriageRunning(format!("triage t{seq} is already running")).into());
         }
+        if self.store.scratch_launch_waiting(TRIAGE_KIND)? {
+            return Err(TriageRunning("a triage launch is waiting for T3 to confirm it".into()).into());
+        }
         let snap = self.flow_triage_snapshot().await?;
         let (context, snapshot_nodes) = format_triage_context(&snap);
         if snapshot_nodes.is_empty() {
@@ -638,7 +642,6 @@ impl Wf {
             }
         };
         let projects = self.ask_projects().await;
-        let brief = triage_dag_brief(&context, projects.as_deref());
         // Launch the scratch thread idle first so its threadId is durably registered as a read-only
         // triage thread in store.db BEFORE the prompt turn starts.
         let launch = Launch {
@@ -650,17 +653,9 @@ impl Wf {
             interaction_mode: Some("plan".into()),
             client_request_id: Some(format!("t3cm-triage-{}", random_id())),
         };
-        let r = self.harness().launch_thread(&launch).await?;
-        let thread = r.thread_id.as_str();
-        resolved.keep_pick();
-
-        let now = self.now();
         let mut data = json!({
             "kind": TRIAGE_KIND,
-            "thread": thread,
-            "link": r.link,
             "status": "running",
-            "at": now,
             "finishedAt": Value::Null,
             "settledAt": Value::Null,
             "archived": false,
@@ -679,12 +674,34 @@ impl Wf {
         if let Some(p) = &resolved.picked {
             data["pool"] = json!(p.pool);
         }
-        let seq = self.store.ask_insert(thread, &data)?;
+        let scratch = ScratchLaunch {
+            kind: TRIAGE_KIND.into(),
+            data,
+            brief: triage_dag_brief(&context, projects.as_deref()),
+            send_request_id: format!("t3cm-triage-send-{}", random_id()),
+        };
+        let (seq, data, thread) = self.launch_scratch(launch, &scratch, &resolved).await?;
+        let data = self.brief_triage(&scratch, seq, &thread, data).await?;
+        let mut out = triage_view(seq, &data);
+        if let Some(p) = &resolved.picked {
+            self.note_pool_launch(&mut out, p, "Triage DAG", &thread);
+        }
+        self.changed();
+        Ok(out)
+    }
+
+    pub(crate) async fn brief_triage(
+        &self,
+        scratch: &ScratchLaunch,
+        seq: i64,
+        thread: &str,
+        mut data: Value,
+    ) -> Result<Value> {
         let send = Message {
             thread_id: thread.into(),
-            message: brief,
+            message: scratch.brief.clone(),
             delivery: Delivery::Auto,
-            client_request_id: Some(format!("t3cm-triage-send-{}", random_id())),
+            client_request_id: Some(scratch.send_request_id.clone()),
         };
         if let Err(e) = self.harness().send(&send).await {
             let fail_at = self.now();
@@ -698,6 +715,7 @@ impl Wf {
             return Err(e.into());
         }
         // Only settle previous closed triage reviews once the replacement prompt has been accepted.
+        let now = self.now();
         for (old_seq, mut old_data) in self.store.triage_unsettled_closed()? {
             if old_seq == seq {
                 continue;
@@ -705,12 +723,7 @@ impl Wf {
             old_data["settledAt"] = json!(&now);
             let _ = self.store.ask_update(old_seq, false, &old_data);
         }
-        let mut out = triage_view(seq, &data);
-        if let Some(p) = &resolved.picked {
-            self.note_pool_launch(&mut out, p, "Triage DAG", thread);
-        }
-        self.changed();
-        Ok(out)
+        Ok(data)
     }
 
     pub async fn apply_flow_triage(&self, id: &str, args: TriageApplyArgs) -> Result<TriageApplyResponse> {

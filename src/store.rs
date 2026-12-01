@@ -452,6 +452,17 @@ pub struct AskLaunch {
     pub request: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pick: Option<PickHold>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scratch: Option<ScratchLaunch>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScratchLaunch {
+    pub kind: String,
+    pub data: Value,
+    pub brief: String,
+    pub send_request_id: String,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -1945,6 +1956,16 @@ impl Store {
             )
         })?;
         Ok(())
+    }
+
+    pub fn scratch_launch_waiting(&self, kind: &str) -> Result<bool> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM ask_launches WHERE json_extract(data, '$.scratch.kind') = ?1)",
+                [kind],
+                |r| r.get(0),
+            )
+        })
     }
 
     pub fn ask_launch_remove(&self, request: &str) -> Result<bool> {

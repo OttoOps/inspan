@@ -14844,3 +14844,33 @@ async fn board_workflow_save_on_a_legacy_only_install_writes_workflow_json() {
     assert_eq!(read_workflow_config(&s.h), want, "workflow.json starts from the legacy file's keys");
     assert_eq!(std::fs::read_to_string(&legacy).unwrap(), base.to_string(), "the legacy file is left as it was");
 }
+
+#[tokio::test]
+async fn a_launch_resolver_whose_reply_was_lost_records_one_read_only_thread_when_resent() {
+    let s = twin_board().await;
+    s.h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("the reply was lost")));
+    let got = launch(&s, json!(["something vague"])).await;
+    assert!(got[0]["error"].as_str().is_some_and(|e| e.contains("did not confirm")), "{got:?}");
+    assert!(!s.h.app.store.read_only_thread("launch:1").unwrap());
+    assert!(s.h.fake.sent().is_empty());
+    let stored = s.h.app.store.ask_launches().unwrap();
+    assert_eq!(stored.len(), 1, "{stored:?}");
+
+    s.h.app.wf.resume_launches().await.unwrap();
+    let launches = || s.h.fake.calls().iter().filter(|c| *c == "t3_thread_launch").count();
+    assert_eq!(launches(), 2);
+    let launched = s.h.fake.launched();
+    assert_eq!(launched.len(), 1, "the resend reuses the stored id: {launched:?}");
+    assert_eq!(launched[0]["clientRequestId"].as_str(), Some(stored[0].client_request_id.as_str()));
+    assert!(s.h.app.store.read_only_thread("launch:1").unwrap());
+    assert!(s.h.app.store.ask_launches().unwrap().is_empty());
+    let sent = s.h.fake.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["threadId"], "launch:1");
+    assert_eq!(s.get("/api/launch/l1").await["done"], false);
+    let held = s.h.exec_as("launch:1", "async () => tools.call('t3.t3_thread_list', {})").await;
+    assert!(held.is_error && held.text.contains("read-only"), "{}", held.text);
+
+    s.h.app.wf.resume_launches().await.unwrap();
+    assert_eq!((launches(), s.h.fake.sent().len()), (2, 1));
+}

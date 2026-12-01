@@ -9507,3 +9507,43 @@ async fn an_auto_launch_whose_status_write_fails_still_launches_and_says_so() {
         "{feed:?}"
     );
 }
+
+#[tokio::test]
+async fn a_triage_launch_whose_reply_was_lost_records_one_read_only_thread_when_resent() {
+    let cfg = Config::from_value(json!({
+        "flow": {"repos": [REPO], "optIn": {"label": FLOW}, "maxTickets": 4, "launch": "ask"}
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.github.add_repo(REPO);
+    issue(&h, REPO, 2, &[FLOW], 2);
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("the reply was lost")));
+
+    let e = h.app.wf.start_flow_triage().await.unwrap_err();
+    assert!(format!("{e:#}").contains("did not confirm"), "{e:#}");
+    assert!(h.app.wf.flow_triage_view().unwrap().is_null());
+    assert!(!h.app.store.read_only_thread("launch:1").unwrap());
+    assert!(h.fake.sent().is_empty());
+    let stored = h.app.store.ask_launches().unwrap();
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    let again = h.app.wf.start_flow_triage().await.unwrap_err();
+    assert!(again.is::<t3_codemode::flow_triage::TriageRunning>(), "{again:#}");
+
+    h.app.wf.resume_launches().await.unwrap();
+    let launches = || h.fake.calls().iter().filter(|c| *c == "t3_thread_launch").count();
+    assert_eq!(launches(), 2);
+    let launched = h.fake.launched();
+    assert_eq!(launched.len(), 1, "the resend reuses the stored id: {launched:?}");
+    assert_eq!(launched[0]["clientRequestId"].as_str(), Some(stored[0].client_request_id.as_str()));
+    assert!(h.app.store.read_only_thread("launch:1").unwrap());
+    assert!(h.app.store.ask_launches().unwrap().is_empty());
+    let sent = h.fake.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["threadId"], "launch:1");
+    assert!(sent[0]["message"].as_str().unwrap().contains("acme/widgets#2"), "{}", sent[0]);
+    let view = h.app.wf.flow_triage_view().unwrap();
+    assert_eq!((&view["thread"], &view["status"]), (&json!("launch:1"), &json!("running")), "{view}");
+
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!((launches(), h.fake.sent().len()), (2, 1));
+}

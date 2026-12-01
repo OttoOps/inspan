@@ -11,6 +11,7 @@ use crate::board::{
 use crate::config::TrackersConfig;
 use crate::flow_triage::extract_json_object;
 use crate::harness::{Delivery, Launch, Message, ModelSelection, Place};
+use crate::store::ScratchLaunch;
 use crate::t3::truncate_chars;
 use crate::wf::Wf;
 
@@ -465,7 +466,6 @@ impl Wf {
             let issue41 = self.project_remote(&p).await.map(|r| issue_ref(&r, 41));
             projects.push(json!({"id": p["id"], "title": project_name(&p), "issue41": issue41}));
         }
-        let brief = launch_resolve_brief(&lines, &projects, &self.config().trackers);
         let first = lines.first().map(|(l, _)| l.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
         let launch = Launch {
             place: Place::Scratch,
@@ -476,17 +476,10 @@ impl Wf {
             interaction_mode: Some("plan".into()),
             client_request_id: Some(format!("t3cm-launch-resolve-{}", random_id())),
         };
-        let r = self.harness().launch_thread(&launch).await?;
-        let thread = r.thread_id.as_str();
-        resolved.keep_pick();
         let listed: Vec<Value> = projects.iter().map(|p| json!({"id": p["id"], "title": p["title"]})).collect();
-        let now = self.now();
-        let mut data = json!({
+        let data = json!({
             "kind": LAUNCH_RESOLVE_KIND,
-            "thread": thread,
-            "link": r.link,
             "status": "running",
-            "at": now,
             "answeredAt": null,
             "settledAt": null,
             "archived": false,
@@ -497,12 +490,33 @@ impl Wf {
             "effort": resolved.effort,
             "modelSource": resolved.source,
         });
-        let seq = self.store.ask_insert(thread, &data)?;
+        let scratch = ScratchLaunch {
+            kind: LAUNCH_RESOLVE_KIND.into(),
+            data,
+            brief: launch_resolve_brief(&lines, &projects, &self.config().trackers),
+            send_request_id: format!("t3cm-launch-resolve-send-{}", random_id()),
+        };
+        let (seq, data, thread) = self.launch_scratch(launch, &scratch, &resolved).await?;
+        let data = self.brief_launch_resolve(&scratch, seq, &thread, data).await?;
+        if let Some(p) = &resolved.picked {
+            self.note_pool_launch(&mut json!({}), p, "Launch resolver", &thread);
+        }
+        self.changed();
+        Ok((seq, views(seq, &data)))
+    }
+
+    pub(crate) async fn brief_launch_resolve(
+        &self,
+        scratch: &ScratchLaunch,
+        seq: i64,
+        thread: &str,
+        mut data: Value,
+    ) -> Result<Value> {
         let send = Message {
             thread_id: thread.into(),
-            message: brief,
+            message: scratch.brief.clone(),
             delivery: Delivery::Auto,
-            client_request_id: Some(format!("t3cm-launch-resolve-send-{}", random_id())),
+            client_request_id: Some(scratch.send_request_id.clone()),
         };
         let sent = self.harness().send(&send).await;
         if let Err(e) = sent {
@@ -512,11 +526,7 @@ impl Wf {
             self.store.ask_update(seq, false, &data)?;
             return Err(e.into());
         }
-        if let Some(p) = &resolved.picked {
-            self.note_pool_launch(&mut json!({}), p, "Launch resolver", thread);
-        }
-        self.changed();
-        Ok((seq, views(seq, &data)))
+        Ok(data)
     }
 
     pub fn launch_resolve_view(&self, id: &str) -> Result<Value> {

@@ -431,6 +431,7 @@ async fn doctor_finds_stuck_and_orphaned_launches_and_repairs_them() {
         question: "why?".into(),
         request: json!({}),
         pick: Some(hold(asked)),
+        scratch: None,
     };
     h.app.store.ask_launch_put(&ask).unwrap();
     pick(&h, &at(85));
@@ -496,6 +497,7 @@ fn releasing_a_pick_leaves_one_a_launch_or_question_holds() {
         question: "why?".into(),
         request: json!({}),
         pick: Some(hold(asked)),
+        scratch: None,
     };
     h.app.store.ask_launch_put(&ask).unwrap();
     assert_eq!(credits(&h), vec![-9, 9]);
