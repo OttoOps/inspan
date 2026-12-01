@@ -728,11 +728,11 @@ the panel and the replay commands are in
 | 3: Layer 2 and slop | Scorer PASS (`C +2.00`, `M +2.78`, `Z +2.67`); FAIL on 2 shared slop defects read by hand | Scorer PASS (`C +1.89`, `M +2.78`, `Z +2.67`); FAIL on 1 shared slop defect read by hand |
 | 4: Non-regression | PASS | PASS |
 
-The mockup's `97.6%` landing accuracy did not survive the build. Every
-reader missed C6, because the `Issues in progress` pane shows about two and a
-half rows at 1440x900 and nothing on landing names Billing's open tickets or
-`widgets#140`; the full tier lacked a scrolled-pane still, so C6 with that
-evidence is unmeasured. Every reader missed M5, because the Ledger v2 rollup prints
+The mockup's `97.6%` landing accuracy did not survive the build. The six
+landing readers missed C6, because the `Issues in progress` pane shows about
+two and a half rows at 1440x900 and nothing on landing names Billing's open
+tickets or `widgets#140`. The six full-tier readers missed it on a packet
+with no scrolled-pane still, so C6 with that evidence is unmeasured. Every reader missed M5, because the Ledger v2 rollup prints
 `1 ready` for an unstarted PR. Z4, M6, M7 and M8 stayed exact for all 12
 readers, and the scripted `Z1` path reached an exact Z5 in 2 activations.
 Landing Z5 scored 0, as it does for the baseline, because the landing packet
