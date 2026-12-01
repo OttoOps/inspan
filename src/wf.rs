@@ -271,6 +271,14 @@ pub(crate) fn child_join_call(parent: &str, label: &str, role: &str, params: Lin
     )
 }
 
+fn launch_failure(r: &Value, fallback: &str) -> String {
+    let error = r["error"].as_str().unwrap_or(fallback);
+    match &r["card"] {
+        Value::Null => error.to_string(),
+        card => format!("{error} (recorded as board card {card})"),
+    }
+}
+
 pub fn header(kind: &str, from: &str, handle: &str, gate: Option<&str>) -> String {
     let gate = gate.map(|g| format!(" gate={g}")).unwrap_or_default();
     format!("[t3cm {kind} from={} msg={handle}{gate}]", quote_label(from))
@@ -342,6 +350,7 @@ pub struct Wf {
     pub(crate) reconcile_lock: tokio::sync::Mutex<()>,
     pub(crate) flow_lock: tokio::sync::Mutex<()>,
     pub(crate) launch_claims: Mutex<Vec<crate::board::Claimed>>,
+    pub(crate) launching: Mutex<std::collections::HashSet<String>>,
     pub(crate) claim_seq: AtomicU64,
     pub(crate) epic_preview_ms: AtomicU64,
     pub(crate) triage_lock: tokio::sync::Mutex<()>,
@@ -436,6 +445,7 @@ impl Wf {
             reconcile_lock: tokio::sync::Mutex::new(()),
             flow_lock: tokio::sync::Mutex::new(()),
             launch_claims: Mutex::new(Vec::new()),
+            launching: Mutex::new(std::collections::HashSet::new()),
             claim_seq: AtomicU64::new(0),
             epic_preview_ms: AtomicU64::new(crate::board::EPIC_PREVIEW.as_millis() as u64),
             triage_lock: tokio::sync::Mutex::new(()),
@@ -716,7 +726,7 @@ impl Wf {
             "launchTicket" => {
                 let r = self.launch_ticket(parse::<LaunchArgs>(method, args)?).await?;
                 if r["ok"] == false {
-                    bail!("{} (recorded as board card {})", r["error"].as_str().unwrap_or("launch failed"), r["card"]);
+                    bail!(launch_failure(&r, "launch failed"));
                 }
                 return Ok(r);
             }
@@ -724,11 +734,7 @@ impl Wf {
                 let a: crate::board::DispatchArgs = parse(method, args)?;
                 let r = self.dispatch_request(caller, a).await?;
                 if r["ok"] == false {
-                    bail!(
-                        "{} (recorded as board card {})",
-                        r["error"].as_str().unwrap_or("dispatch failed"),
-                        r["card"]
-                    );
+                    bail!(launch_failure(&r, "dispatch failed"));
                 }
                 return Ok(r);
             }
@@ -865,6 +871,7 @@ impl Wf {
             brief,
             nudged: None,
             unlinked,
+            launch: Default::default(),
         })?;
         let call = child_join_call(me, label, role, params, &identity);
         let brief = format!(

@@ -255,7 +255,7 @@ async fn a_dropped_ask_caller_still_records_its_scratch_thread() {
 #[tokio::test]
 async fn a_failed_ask_launch_leaves_an_error_card() {
     let h = launch_harness();
-    h.fake.fail_tool("t3_thread_launch");
+    h.fake.fault(Rule::on("t3_thread_launch").fail(Failure::refused("t3_thread_launch: launch refused")));
     let e = h.app.ask("What is running?").await.unwrap_err();
     assert!(format!("{e:#}").contains("Launching the board question failed"), "{e:#}");
     let c = cards(&h);

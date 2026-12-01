@@ -1,0 +1,480 @@
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use crate::common::*;
+use serde_json::json;
+use t3_codemode::board::{BOARD, LaunchArgs};
+use t3_codemode::config::Config;
+use t3_codemode::fake::{Failure, Gate, Rule, project, provider};
+use t3_codemode::store::{LaunchStage, Pending, PendingLaunch};
+
+const OPUS: &str = "claude-opus-5-5";
+
+fn pooled() -> H {
+    let c = json!({
+        "pools": {"opus": {"driver": "claudeAgent", "model": OPUS, "effort": "high", "strategy": "weighted",
+                           "members": [{"instanceId": "claude-a", "weight": 1}, {"instanceId": "claude-b", "weight": 3}]}},
+        "board": {"pool": "opus", "askPool": "opus"},
+    });
+    let h = H::build(Vec::new(), Config::from_value(c).unwrap());
+    h.fake.set_providers(vec![
+        provider("claude-a", "claudeAgent", &[OPUS]),
+        provider("claude-b", "claudeAgent", &[OPUS]),
+    ]);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    h
+}
+
+fn args(n: u64) -> LaunchArgs {
+    LaunchArgs {
+        issue: format!("acme/widgets#{n}"),
+        parent_issue: None,
+        part: None,
+        project: None,
+        title: None,
+        model: None,
+        effort: None,
+    }
+}
+
+fn credits(h: &H) -> BTreeMap<String, i64> {
+    h.app.store.pool_credits("opus").unwrap().into_iter().filter(|(_, c)| *c != 0).collect()
+}
+
+fn unbound_picks(h: &H) -> usize {
+    h.app.store.picks("opus", 100).unwrap().iter().filter(|p| p.thread.is_none()).count()
+}
+
+fn sends(h: &H) -> usize {
+    h.fake.calls().iter().filter(|c| *c == "t3_thread_launch").count()
+}
+
+fn request_ids(h: &H) -> Vec<String> {
+    h.fake.launched().iter().map(|l| l["clientRequestId"].as_str().unwrap_or_default().to_string()).collect()
+}
+
+fn reservation(h: &H) -> Pending {
+    let pending = h.app.store.pending_all().unwrap();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    pending.into_iter().next().unwrap()
+}
+
+fn error_cards(h: &H) -> Vec<String> {
+    h.app.wf.cards().unwrap().into_iter().filter(|c| c.kind == "error").map(|c| c.text).collect()
+}
+
+fn lose_reply(h: &H, call: usize) {
+    h.fake.fault(Rule::on("t3_thread_launch").call(call).fail_after_effect(Failure::down("the reply was lost")));
+}
+
+fn fail_to_reach(h: &H, call: usize) {
+    h.fake.fault(Rule::on("t3_thread_launch").call(call).fail(Failure::down("T3 is restarting")));
+}
+
+fn refuse(h: &H, call: usize) {
+    h.fake.fault(Rule::on("t3_thread_launch").call(call).fail(Failure::refused("t3_thread_launch: launch refused")));
+}
+
+async fn steady_credits() -> BTreeMap<String, i64> {
+    let steady = pooled();
+    assert_eq!(steady.app.wf.launch_ticket(args(1)).await.unwrap()["ok"], true);
+    credits(&steady)
+}
+
+async fn settle(what: &str, mut done: impl FnMut() -> bool) {
+    for _ in 0..2_500 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    panic!("{what} never settled");
+}
+
+#[tokio::test]
+async fn a_board_launch_stores_its_request_id_and_stage_before_t3_is_called() {
+    let h = pooled();
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").gate(&gate));
+    let launch = h.app.wf.launch_ticket(args(1));
+    let held = async {
+        gate.arrived().await;
+        let p = reservation(&h);
+        gate.release();
+        p
+    };
+    let (out, held) = tokio::join!(launch, held);
+    assert_eq!(out.unwrap()["ok"], true);
+    assert_eq!(held.thread, None);
+    assert_eq!(held.launch.stage, Some(LaunchStage::Dispatching));
+    let id = held.launch.client_request_id.clone().expect("a stored clientRequestId");
+    assert!(id.starts_with("t3cm-board-"), "{id}");
+    assert_eq!(held.launch.request.as_ref().unwrap()["clientRequestId"], json!(id));
+    assert!(held.launch.pick.is_some(), "{held:?}");
+    assert_eq!(request_ids(&h), std::slice::from_ref(&id));
+    let after = reservation(&h);
+    assert_eq!((after.thread.as_deref(), after.launch.stage), (Some("launch:1"), Some(LaunchStage::AwaitingJoin)));
+    assert_eq!(after.launch.client_request_id, Some(id));
+    assert_eq!((after.launch.request, after.launch.pick), (None, None));
+}
+
+#[tokio::test]
+async fn a_launch_whose_reply_was_lost_keeps_its_reservation_and_pick_until_a_resend_confirms_it() {
+    let h = pooled();
+    lose_reply(&h, 1);
+    let out = h.app.wf.launch_ticket(args(1)).await.unwrap();
+    assert_eq!((out["ok"].clone(), out["pending"].clone()), (json!(false), json!(true)), "{out}");
+    assert!(out["error"].as_str().unwrap().contains("did not confirm"), "{out}");
+    assert_eq!(h.fake.launched().len(), 1);
+    let held = reservation(&h);
+    assert_eq!((held.thread.as_deref(), held.launch.stage), (None, Some(LaunchStage::Dispatching)));
+    assert_eq!(held.launch.client_request_id.as_deref(), Some(request_ids(&h)[0].as_str()));
+    assert_eq!(unbound_picks(&h), 1);
+    let debited = credits(&h);
+    assert!(!debited.is_empty());
+    assert!(error_cards(&h).is_empty(), "{:?}", error_cards(&h));
+
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&h), 2);
+    assert_eq!(h.fake.launched().len(), 1, "the resend found the thread T3 already made");
+    let bound = reservation(&h);
+    assert_eq!((bound.thread.as_deref(), bound.launch.stage), (Some("launch:1"), Some(LaunchStage::AwaitingJoin)));
+    assert_eq!(unbound_picks(&h), 0);
+    assert_eq!(h.app.store.picks("opus", 100).unwrap()[0].thread.as_deref(), Some("launch:1"));
+    assert_eq!(credits(&h), debited);
+    assert_eq!(credits(&h), steady_credits().await);
+
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&h), 2, "a confirmed launch is never resent");
+}
+
+#[tokio::test]
+async fn a_launch_that_never_reached_t3_launches_once_when_resent() {
+    let h = pooled();
+    fail_to_reach(&h, 1);
+    fail_to_reach(&h, 2);
+    let out = h.app.wf.launch_ticket(args(1)).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    let id = reservation(&h).launch.client_request_id.unwrap();
+    h.app.wf.resume_launches().await.unwrap();
+    assert!(h.fake.launched().is_empty());
+    assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching));
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(request_ids(&h), [id]);
+    assert_eq!(reservation(&h).thread.as_deref(), Some("launch:1"));
+    assert_eq!(unbound_picks(&h), 0);
+}
+
+#[tokio::test]
+async fn a_restarted_service_resends_a_dispatching_launch_with_its_stored_request_id() {
+    let mut h = pooled();
+    lose_reply(&h, 1);
+    h.app.wf.launch_ticket(args(1)).await.unwrap();
+    let id = reservation(&h).launch.client_request_id.unwrap();
+    h.reopen();
+    h.app.wf.board_tick().await.unwrap();
+    assert_eq!(request_ids(&h), std::slice::from_ref(&id));
+    assert_eq!(sends(&h), 2);
+    let bound = reservation(&h);
+    assert_eq!((bound.thread.as_deref(), bound.launch.client_request_id), (Some("launch:1"), Some(id)));
+    assert_eq!(unbound_picks(&h), 0);
+    assert_eq!(credits(&h), steady_credits().await);
+}
+
+#[tokio::test]
+async fn a_resend_t3_refuses_drops_the_reservation_and_refunds_the_pick_once() {
+    let h = pooled();
+    fail_to_reach(&h, 1);
+    refuse(&h, 2);
+    h.app.wf.launch_ticket(args(1)).await.unwrap();
+    assert_eq!(unbound_picks(&h), 1);
+    h.app.wf.resume_launches().await.unwrap();
+    assert!(h.app.store.pending_all().unwrap().is_empty());
+    assert!(credits(&h).is_empty(), "{:?}", credits(&h));
+    assert!(h.app.store.picks("opus", 100).unwrap().is_empty());
+    let errors = error_cards(&h);
+    assert!(errors.len() == 1 && errors[0].contains("launch refused"), "{errors:?}");
+    h.app.wf.resume_launches().await.unwrap();
+    assert!(credits(&h).is_empty(), "a second pass refunds nothing more: {:?}", credits(&h));
+    assert_eq!(error_cards(&h).len(), 1);
+    assert!(h.fake.launched().is_empty());
+}
+
+#[tokio::test]
+async fn an_in_flight_launch_is_not_resent_by_a_concurrent_pass() {
+    let h = pooled();
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+    let launch = h.app.wf.launch_ticket(args(1));
+    let pass = async {
+        gate.arrived().await;
+        h.app.wf.resume_launches().await.unwrap();
+        let resent = sends(&h);
+        gate.release();
+        resent
+    };
+    let (out, resent) = tokio::join!(launch, pass);
+    assert_eq!(out.unwrap()["ok"], true);
+    assert_eq!(resent, 1);
+    assert_eq!(sends(&h), 1);
+}
+
+#[tokio::test]
+async fn a_reservation_t3_was_never_asked_to_launch_is_dropped_after_a_restart() {
+    let h = pooled();
+    let params = h.app.wf.config().link_params("overseer", "ticket").unwrap();
+    let row = |label: &str, stage: Option<LaunchStage>| Pending {
+        parent: BOARD.into(),
+        label: label.into(),
+        role: "ticket".into(),
+        params,
+        at: T0.into(),
+        reported: false,
+        thread: None,
+        link: None,
+        project: Some("p-widgets".into()),
+        identity: Default::default(),
+        brief: None,
+        nudged: None,
+        unlinked: false,
+        launch: PendingLaunch { stage, client_request_id: Some(format!("t3cm-board-{label}")), ..Default::default() },
+    };
+    h.app.store.pending_put(&row("widgets#7", Some(LaunchStage::Preparing))).unwrap();
+    h.app.store.pending_put(&row("widgets#8", None)).unwrap();
+    h.app.wf.resume_launches().await.unwrap();
+    let left: Vec<String> = h.app.store.pending_all().unwrap().into_iter().map(|p| p.label).collect();
+    assert_eq!(left, ["widgets#8"]);
+    assert_eq!(sends(&h), 0);
+}
+
+#[test]
+fn a_pending_row_stored_before_launch_stages_still_loads() {
+    let legacy = json!({"parent": BOARD, "label": "widgets#1", "role": "ticket",
+                        "params": {"down": 45, "miss": 2, "stall": 240}, "at": T0, "reported": false});
+    let p: Pending = serde_json::from_value(legacy.clone()).unwrap();
+    assert_eq!(p.launch, PendingLaunch::default());
+    assert_eq!(serde_json::to_value(&p).unwrap(), legacy);
+}
+
+#[tokio::test]
+async fn a_board_ask_stores_its_request_id_before_t3_is_called() {
+    let h = pooled();
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").gate(&gate));
+    let ask = h.app.wf.ask("What is running?");
+    let held = async {
+        gate.arrived().await;
+        let stored = h.app.store.ask_launches().unwrap();
+        gate.release();
+        stored
+    };
+    let (out, held) = tokio::join!(ask, held);
+    let out = out.unwrap();
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert!(held[0].client_request_id.starts_with("t3cm-ask-"));
+    assert!(held[0].pick.is_some());
+    assert_eq!(request_ids(&h), [held[0].client_request_id.clone()]);
+    assert_eq!(out["thread"], "launch:1", "{out}");
+    assert!(h.app.store.ask_launches().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_board_ask_whose_reply_was_lost_is_recorded_once_when_resent() {
+    let h = pooled();
+    lose_reply(&h, 1);
+    let e = h.app.wf.ask("What is running?").await.unwrap_err();
+    assert!(format!("{e:#}").contains("did not confirm"), "{e:#}");
+    assert!(h.app.wf.asks().unwrap().is_empty());
+    let stored = h.app.store.ask_launches().unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(request_ids(&h), [stored[0].client_request_id.clone()]);
+    assert_eq!(unbound_picks(&h), 1);
+    let debited = credits(&h);
+
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&h), 2);
+    assert_eq!(h.fake.launched().len(), 1);
+    let asks = h.app.wf.asks().unwrap();
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert_eq!(asks[0]["thread"], "launch:1");
+    assert!(h.app.store.ask_launches().unwrap().is_empty());
+    assert_eq!(unbound_picks(&h), 0);
+    assert_eq!(credits(&h), debited);
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!((sends(&h), h.app.wf.asks().unwrap().len()), (2, 1));
+}
+
+#[tokio::test]
+async fn a_board_ask_t3_refuses_on_resend_refunds_its_pick_once() {
+    let h = pooled();
+    fail_to_reach(&h, 1);
+    refuse(&h, 2);
+    assert!(h.app.wf.ask("What is running?").await.is_err());
+    assert_eq!(unbound_picks(&h), 1);
+    h.app.wf.resume_launches().await.unwrap();
+    assert!(h.app.store.ask_launches().unwrap().is_empty());
+    assert!(credits(&h).is_empty(), "{:?}", credits(&h));
+    assert!(h.app.store.picks("opus", 100).unwrap().is_empty());
+    let errors = error_cards(&h);
+    assert!(errors.len() == 1 && errors[0].contains("launch refused"), "{errors:?}");
+    h.app.wf.resume_launches().await.unwrap();
+    assert!(credits(&h).is_empty());
+    assert!(h.app.wf.asks().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_dropped_caller_of_an_unconfirmed_launch_leaves_it_to_the_resend() {
+    let h = pooled();
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate_after_effect(&gate));
+    lose_reply(&h, 1);
+    tokio::select! {
+        _ = h.app.wf.launch_ticket(args(1)) => panic!("the caller finished while T3 held the launch"),
+        _ = gate.arrived() => {}
+    }
+    gate.release();
+    settle("unconfirmed launch", || {
+        h.app.wf.cards().unwrap().iter().any(|c| c.kind == "error" && c.text.contains("did not confirm"))
+    })
+    .await;
+    assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching));
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(reservation(&h).thread.as_deref(), Some("launch:1"));
+    assert_eq!(h.fake.launched().len(), 1);
+}
+
+#[tokio::test]
+async fn a_ticket_that_joins_before_its_lost_reply_keeps_its_request_until_t3_names_it() {
+    let h = pooled();
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate_after_effect(&gate));
+    lose_reply(&h, 1);
+    let launch = h.app.wf.launch_ticket(args(1));
+    let join = async {
+        gate.arrived().await;
+        h.exec_as("launch:1", &join_call(&h)).await;
+        gate.release();
+    };
+    let (out, ()) = tokio::join!(launch, join);
+    assert_eq!(out.unwrap()["pending"], true);
+    let held = reservation(&h);
+    assert_eq!((held.thread, held.launch.stage), (None, Some(LaunchStage::Dispatching)));
+    assert_eq!(h.app.store.children(BOARD, true).unwrap().len(), 1);
+    assert_eq!(unbound_picks(&h), 1);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert!(h.app.store.pending_all().unwrap().is_empty());
+    assert_eq!(h.app.store.children(BOARD, true).unwrap().len(), 1);
+    assert_eq!(unbound_picks(&h), 0);
+    assert_eq!(h.app.store.picks("opus", 100).unwrap()[0].thread.as_deref(), Some("launch:1"));
+    assert_eq!(sends(&h), 2);
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&h), 2);
+}
+
+#[tokio::test]
+async fn another_thread_joining_under_an_unconfirmed_launchs_label_does_not_take_its_pick() {
+    let h = pooled();
+    lose_reply(&h, 1);
+    assert_eq!(h.app.wf.launch_ticket(args(1)).await.unwrap()["pending"], true);
+
+    h.exec_as("stranger", &join_call(&h)).await;
+
+    let held = reservation(&h);
+    assert_eq!((held.thread, held.launch.stage), (None, Some(LaunchStage::Dispatching)));
+    assert!(held.launch.request.is_some());
+    assert_eq!(unbound_picks(&h), 1);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(reservation(&h).thread.as_deref(), Some("launch:1"));
+    assert_eq!(h.app.store.picks("opus", 100).unwrap()[0].thread.as_deref(), Some("launch:1"));
+}
+
+async fn resend_after_replacement(h: &H) -> Pending {
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+    let replace = async {
+        gate.arrived().await;
+        let mut replacement = reservation(h);
+        replacement.launch.client_request_id = Some("t3cm-board-replacement".into());
+        h.app.store.pending_put(&replacement).unwrap();
+        gate.release();
+        replacement
+    };
+    let (resumed, replacement) = tokio::join!(h.app.wf.resume_launches(), replace);
+    resumed.unwrap();
+    replacement
+}
+
+#[tokio::test]
+async fn a_late_confirmation_leaves_a_replacement_reservation_alone() {
+    let h = pooled();
+    lose_reply(&h, 1);
+    assert_eq!(h.app.wf.launch_ticket(args(1)).await.unwrap()["pending"], true);
+
+    let replacement = resend_after_replacement(&h).await;
+
+    assert_eq!(reservation(&h), replacement);
+}
+
+#[tokio::test]
+async fn a_late_refusal_leaves_a_replacement_reservation_and_its_pick_alone() {
+    let h = pooled();
+    lose_reply(&h, 1);
+    assert_eq!(h.app.wf.launch_ticket(args(1)).await.unwrap()["pending"], true);
+    refuse(&h, 1);
+
+    let replacement = resend_after_replacement(&h).await;
+
+    assert_eq!(reservation(&h), replacement);
+    assert_eq!(unbound_picks(&h), 1);
+    assert!(error_cards(&h).is_empty());
+}
+
+fn join_call(h: &H) -> String {
+    let msg = h.fake.launched()[0]["message"].as_str().unwrap().to_string();
+    msg.lines().find(|l| l.starts_with("async () =>")).expect("join call in brief").to_string()
+}
+
+#[tokio::test]
+async fn an_old_ticket_rejoining_leaves_a_relaunchs_unconfirmed_reservation_alone() {
+    let h = pooled();
+    assert_eq!(h.app.wf.launch_ticket(args(1)).await.unwrap()["ok"], true);
+    let msg = h.fake.launched()[0]["message"].as_str().unwrap().to_string();
+    let call = msg.lines().find(|l| l.starts_with("async () =>")).expect("join call in brief").to_string();
+    h.exec_as("launch:1", &call).await;
+    h.fake.put(t3_codemode::fake::thread("launch:1", "idle", T0));
+    assert_eq!(h.app.wf.close_ticket("launch:1", false).await.unwrap()["closed"], true);
+    lose_reply(&h, 1);
+    let relaunch = h.app.wf.launch_ticket(args(1)).await.unwrap();
+    assert_eq!(relaunch["pending"], true, "{relaunch}");
+    h.exec_as("launch:1", &call).await;
+    let held = reservation(&h);
+    assert_eq!((held.thread, held.launch.stage), (None, Some(LaunchStage::Dispatching)));
+    assert_eq!(unbound_picks(&h), 1);
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(reservation(&h).thread.as_deref(), Some("launch:2"));
+    assert_eq!(h.app.store.picks("opus", 100).unwrap()[0].thread.as_deref(), Some("launch:2"));
+    h.exec_as("launch:1", &call).await;
+    let confirmed = reservation(&h);
+    assert_eq!(
+        (confirmed.thread.as_deref(), confirmed.launch.stage),
+        (Some("launch:2"), Some(LaunchStage::AwaitingJoin))
+    );
+}
+
+#[tokio::test]
+async fn a_resent_board_ask_times_its_answer_from_when_t3_confirms_it() {
+    let h = pooled();
+    fail_to_reach(&h, 1);
+    assert!(h.app.wf.ask("What is running?").await.is_err());
+    h.clock.advance_minutes(24 * 60);
+    h.app.wf.board_tick().await.unwrap();
+    let asks = h.app.wf.asks().unwrap();
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert_eq!(asks[0]["status"], "running", "{}", asks[0]);
+    assert_eq!(asks[0]["at"], "2026-11-18T12:00:00Z");
+}

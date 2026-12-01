@@ -6,6 +6,7 @@ use t3_codemode::fake::{Failure, FakeGitHub, Gate, Nth, Rule, github_issue, proj
 use t3_codemode::github::{self, EnsureLabelOutcome, LabelSpec, LinkOutcome, UnlinkOutcome};
 use t3_codemode::reach::ReachPoint;
 use t3_codemode::server;
+use t3_codemode::store::{AfterLaunch, LaunchAfter};
 
 const REPORT: &str = "async () => wf.issue({ url: 'https://github.com/Acme/widgets/issues/41', title: 'Fix the grader', note: 'found while testing' })";
 
@@ -1119,6 +1120,88 @@ async fn a_launched_ticket_moves_its_issue_to_in_progress_and_reports_a_failed_w
     assert_eq!(r["issueStatus"]["set"], false, "{r}");
     assert_eq!(r["issueStatus"]["reason"], "failed");
     assert_eq!(h.github.issue_status("Acme/widgets", 42), None);
+}
+
+#[tokio::test]
+async fn a_launch_confirmed_only_by_a_resend_still_moves_its_issue_and_clears_it_from_new_issues() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("the reply was lost")));
+
+    let out = h.exec("async () => wf.launchTicket({ issue: 'Acme/widgets#41' })").await;
+    assert!(out.text.contains("did not confirm launching widgets#41"), "{}", out.text);
+    assert_ne!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("In progress"));
+    assert_eq!(h.app.store.new_issues().unwrap().len(), 1);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("In progress"));
+    assert!(h.app.store.new_issues().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_launch_keeps_its_post_launch_steps_stored_until_they_finish() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    let gate = Gate::new();
+    h.github.fault(Rule::on("setIssueStatus").call(1).gate(&gate));
+
+    let scenario = async {
+        tokio::join!(h.exec("async () => wf.launchTicket({ issue: 'Acme/widgets#41' })"), async {
+            gate.arrived().await;
+            let queued = h.app.store.launch_after_all().unwrap();
+            h.app.wf.resume_launches().await.unwrap();
+            let still = h.app.store.launch_after_all().unwrap();
+            gate.release();
+            (queued, still)
+        })
+    };
+    let (launched, (queued, still)) = tokio::time::timeout(std::time::Duration::from_secs(10), scenario)
+        .await
+        .expect("the launch never moved its Status");
+
+    assert_eq!(queued.len(), 1, "{queued:?}");
+    assert_eq!(queued[0].1.after.status.as_deref(), Some("Acme/widgets#41"));
+    assert_eq!(still, queued);
+    assert_eq!(result(&launched)["issueStatus"]["status"], "In progress");
+    assert!(h.app.store.launch_after_all().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn queued_post_launch_steps_leave_the_queue_only_once_they_finish() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    let queued = LaunchAfter {
+        label: "widgets#41".into(),
+        project: None,
+        after: AfterLaunch { status: Some("Acme/widgets#41".into()), ..Default::default() },
+    };
+    h.app.store.launch_after_put("t-widgets-41", &queued).unwrap();
+    let gate = Gate::new();
+    h.github.fault(Rule::on("setIssueStatus").call(1).gate(&gate));
+
+    let scenario = async {
+        tokio::join!(h.app.wf.resume_launches(), async {
+            gate.arrived().await;
+            let during = h.app.store.launch_after_all().unwrap();
+            gate.release();
+            during
+        })
+    };
+    let (resumed, during) =
+        tokio::time::timeout(std::time::Duration::from_secs(10), scenario).await.expect("the queued steps never ran");
+    resumed.unwrap();
+
+    assert_eq!(during, vec![("t-widgets-41".to_string(), queued)]);
+    assert_eq!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("In progress"));
+    assert!(h.app.store.launch_after_all().unwrap().is_empty());
 }
 
 #[tokio::test]

@@ -483,6 +483,29 @@ async fn an_ask_that_dispatches_records_the_launched_thread() {
 }
 
 #[tokio::test]
+async fn an_ask_dispatch_confirmed_only_by_a_resend_still_records_the_launched_thread() {
+    let h = H::new();
+    dispatch_projects(&h);
+    h.app.wf.ask("Cut a new release for t3-codemode").await.unwrap();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("the reply was lost")));
+    let out = h
+        .exec_as("launch:1", "async () => wf.dispatch({ project: 't3-codemode', request: 'Cut a new release for t3-codemode', title: 'release' })")
+        .await;
+    assert!(out.text.contains("did not confirm launching t3-codemode: release"), "{}", out.text);
+    assert!(!out.text.contains("board card"), "{}", out.text);
+    assert!(h.app.wf.asks().unwrap()[0]["dispatched"].is_null());
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    let d = &h.app.wf.asks().unwrap()[0]["dispatched"];
+    assert_eq!(
+        (&d["thread"], &d["projectId"], &d["project"], &d["label"]),
+        (&json!("launch:2"), &json!("p-codemode"), &json!("t3-codemode"), &json!("t3-codemode: release")),
+        "{d}"
+    );
+}
+
+#[tokio::test]
 async fn an_ask_brief_lists_the_projects_and_sends_work_to_wf_dispatch() {
     let h = H::new();
     dispatch_projects(&h);
@@ -2805,6 +2828,7 @@ fn pending_launch(h: &H, label: &str, thread: Option<&str>, reported: bool) {
             brief: None,
             nudged: None,
             unlinked: false,
+            launch: Default::default(),
         })
         .unwrap();
 }
