@@ -723,7 +723,7 @@ the panel and the replay commands are in
 
 | Condition | `board_dispatch_iter1` | `board_workspace_iter1` |
 | --- | --- | --- |
-| 1: Automated gates and `G1` | PASS: 12/12 C/M/Z, `U1`, `N1`, `G11`, CSP; `G1` 3/3 exact | PASS: same; `G1` 3/3 exact |
+| 1: Automated gates and `G1` | Incomplete: 12/12 C/M/Z, `U1`, `N1`, `G11`, CSP and `G1` 3/3 pass; owner's timed look and other non-regression gates not run | Incomplete: same |
 | 2: Layer 1 | FAIL: landing `0.60` weighted / `0.57` exact, full `0.74` / `0.71`, `0` CMs | FAIL: landing `0.62` / `0.57`, full `0.76` / `0.71`, `0` CMs |
 | 3: Layer 2 and slop | Scorer PASS (`C +2.00`, `M +2.78`, `Z +2.67`); FAIL on 2 shared slop defects read by hand | Scorer PASS (`C +1.89`, `M +2.78`, `Z +2.67`); FAIL on 1 shared slop defect read by hand |
 | 4: Non-regression | PASS | PASS |
@@ -731,9 +731,12 @@ the panel and the replay commands are in
 The mockup's `97.6%` landing accuracy did not survive the build. Every
 reader missed C6, because the `Issues in progress` pane shows about two and a
 half rows at 1440x900 and nothing on landing names Billing's open tickets or
-`widgets#140`. Every reader missed M5, because the Ledger v2 rollup prints
+`widgets#140`; the full tier lacked a scrolled-pane still, so C6 with that
+evidence is unmeasured. Every reader missed M5, because the Ledger v2 rollup prints
 `1 ready` for an unstarted PR. Z4, M6, M7 and M8 stayed exact for all 12
 readers, and the scripted `Z1` path reached an exact Z5 in 2 activations.
+Landing Z5 scored 0, as it does for the baseline, because the landing packet
+holds no detail still.
 [#477](https://github.com/OttoOps/t3-codemode/issues/477),
 [#478](https://github.com/OttoOps/t3-codemode/issues/478) and
 [#479](https://github.com/OttoOps/t3-codemode/issues/479) under #380 carry the

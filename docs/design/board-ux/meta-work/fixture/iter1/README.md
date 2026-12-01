@@ -14,7 +14,7 @@ Both layouts fail. `score_calibration.py` reports `OVERALL=FAIL` for
 
 | Condition | `board_dispatch_iter1` | `board_workspace_iter1` |
 | --- | --- | --- |
-| 1: Automated gates and `G1` | PASS: 12/12 C/M/Z gates, `U1`, `N1`, `G11`, CSP; `G1` 3/3 readers exact | PASS: same gates; `G1` 3/3 readers exact |
+| 1: Automated gates and `G1` | Incomplete: 12/12 C/M/Z gates, `U1`, `N1`, `G11` and CSP pass and `G1` 3/3 readers exact; the owner's timed look and the other non-regression gates did not run | Incomplete: same |
 | 2: Layer 1 cold readers | FAIL: landing 0.60 weighted, 0.57 exact; full 0.74 and 0.71; 0 critical misreads | FAIL: landing 0.62 and 0.57; full 0.76 and 0.71; 0 critical misreads |
 | 3: Layer 2 judged deltas and slop | PASS by the scorer, FAIL on hand adjudication of shared slop | PASS by the scorer, FAIL on hand adjudication of shared slop |
 | 4: Non-regression, 15 criteria | PASS, no drops | PASS, no drops |
@@ -22,7 +22,9 @@ Both layouts fail. `score_calibration.py` reports `OVERALL=FAIL` for
 Condition 2 fails on two probes that every reader missed, and neither is a
 misread. C6 scored 6 partial and 6 wrong because the `Issues in progress` pane
 shows about two and a half rows at 1440x900, and nothing on the landing names
-Billing's open tickets or the idle standalone `widgets#140`. M5 scored 12
+Billing's open tickets or the idle standalone `widgets#140`. The six full-tier
+C6 results come from the seven-still packet, which lacks the scrolled pane
+`judging-strategy.md` asks for, so C6 with that evidence is still unmeasured. M5 scored 12
 wrong because the rollup prints `1 ready` for Ledger v2's unstarted third PR,
 a count the ground truth does not hold. Two more strings would keep M5 short
 of exact after that fix: Milestone v2.3's due date is cut to `due 2026-…`,
@@ -30,7 +32,9 @@ and the `widgets#100` watcher row still reads `4 running` under a rollup that
 says `3 running · 1 blocked`. The other
 five probes passed: Z4 was exact for all 12 readers on both tiers, M6, M7 and
 M8 were exact throughout, and Z5 was exact for every full-tier reader on the
-2-activation scripted path.
+2-activation scripted path. Z5 also scored 0 for all six landing readers,
+as it does for the baseline, because the landing packet holds no detail
+still. That caps landing accuracy at 6 of 7 probes before C6 and M5.
 
 On Condition 3, Claude and GPT both logged the unlabeled slot bar in the
 Initiatives header on both layouts, and the triple blocked marking on
