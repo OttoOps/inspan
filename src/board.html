@@ -2044,8 +2044,8 @@ kbd { font-family: var(--mono); font-size: 12px; }
   .card .act .btn, .card .act .btn.answer { height: auto; min-height: 30px; padding: 0 10px; font-size: 13px; }
   .card .act .btn.ic { width: 30px; padding: 0; }
   .card .act .tail { gap: 0; }
-  .card .act [data-part="replybtn"], .card .act [data-part="dismiss"] { width: 32px; padding: 0; font-size: 0; }
-  .card .act [data-part="replybtn"]::before, .card .act [data-part="dismiss"]::before {
+  .card .act [data-part="replybtn"]:not(.cta), .card .act [data-part="dismiss"] { width: 32px; padding: 0; font-size: 0; }
+  .card .act [data-part="replybtn"]:not(.cta)::before, .card .act [data-part="dismiss"]::before {
     content: ""; width: 16px; height: 16px; background: currentColor;
     -webkit-mask: var(--ico) center / contain no-repeat; mask: var(--ico) center / contain no-repeat;
   }
@@ -3744,7 +3744,6 @@ function makeCard(c) {
   const detail = h("p", { class: "detail clip", "data-part": "detail", hidden: true });
   const act = h("div", { class: "act", "data-part": "act" },
     h("span", { class: "opts", "data-part": "opts" }),
-    h("button", { class: "btn cta", type: "button", "data-part": "cta", hidden: true, onclick: () => openReply(card) }, "Reply with decision"),
     h("span", { "data-part": "rev" }),
     h("span", { class: "tail" },
       h("button", { class: "btn quiet", type: "button", "data-part": "replybtn", onclick: () => openReply(card) }, "Reply"),
@@ -3870,12 +3869,14 @@ function patchCard(card, c) {
       onclick: (e) => { if (!blocked(card)) startSend(card._card, "answer", o); else e.preventDefault(); } }, o)) : []));
   }
   const optioned = answerable(c) && c.options.length > 0;
-  const cta = part(card, "cta");
-  cta.hidden = optioned || c.kind === "report" || !c.ticket;
-  setAttr(cta, "aria-label", "Reply with decision to " + cardLabel(c));
   const rb = part(card, "replybtn");
-  rb.hidden = optioned || !cta.hidden;
-  setAttr(rb, "aria-label", "Reply in your own words to " + cardLabel(c));
+  const primary = !optioned && c.kind !== "report" && !!c.ticket;
+  rb.classList.toggle("cta", primary);
+  rb.classList.toggle("quiet", !primary);
+  setText(rb, primary ? "Reply with decision" : "Reply");
+  const home = primary ? part(card, "rev") : part(card, "dismiss");
+  if (rb.nextSibling !== home) home.parentNode.insertBefore(rb, home);
+  setAttr(rb, "aria-label", (primary ? "Reply with decision to " : "Reply in your own words to ") + cardLabel(c));
   setAttr(rb, "aria-disabled", c.ticket ? null : "true");
   setAttr(rb, "title", c.ticket ? null : "This card has no ticket to answer");
   setAttr(part(card, "dismiss"), "aria-label", "Dismiss " + cardLabel(c));
@@ -3904,7 +3905,7 @@ function paintSending(card) {
   const box = part(card, "sending");
   const off = !connected || card.classList.contains("stale-item");
   for (const b of act.querySelectorAll("button")) {
-    if (b.dataset.part === "replybtn" || b.dataset.part === "cta" || b.dataset.part === "fullbtn") continue;
+    if (b.dataset.part === "replybtn" || b.dataset.part === "fullbtn") continue;
     setAttr(b, "aria-disabled", off ? "true" : null);
   }
   setAttr(part(card, "send"), "aria-disabled", off ? "true" : null);
@@ -4038,8 +4039,7 @@ function openReply(card) {
 
 function closeReply(card) {
   part(card, "reply").hidden = true;
-  const rb = [part(card, "cta"), part(card, "replybtn")].find((b) => b && !b.hidden);
-  (rb || card).focus();
+  part(card, "replybtn").focus();
 }
 
 function toggleFull(card) {
@@ -12485,10 +12485,7 @@ function queueMenu(el) {
 }
 
 function replyItem(el, ctl) {
-  const c = el._card, cta = part(el, "cta"), rb = part(el, "replybtn");
-  if (!cta.hidden) return ctl(cta, "Reply…");
-  if (!rb.hidden || !c.ticket) return ctl(rb, "Reply…");
-  return { label: "Reply…", name: "Reply in your own words to " + cardLabel(c), disabled: false, run: () => { if (el._card === c) openReply(el); } };
+  return ctl(part(el, "replybtn"), "Reply…");
 }
 
 function cardMenu(el) {

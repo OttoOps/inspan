@@ -131,8 +131,8 @@ async (page) => {
           const cs = getComputedStyle(b);
           return { text: txt(b), look: [cs.backgroundColor, cs.borderColor, cs.color, cs.fontWeight, Math.round(b.getBoundingClientRect().height)].join("|") };
         }),
-        cta: shown(part(c, "cta")) ? txt(part(c, "cta")) : null,
-        reply: shown(part(c, "replybtn")),
+        cta: shown(part(c, "replybtn")) && part(c, "replybtn").classList.contains("cta") ? txt(part(c, "replybtn")) : null,
+        reply: shown(part(c, "replybtn")) && !part(c, "replybtn").classList.contains("cta"),
         bn: shown(part(c, "bn")) ? txt(part(c, "bntext")) : null,
         inspect: shown(part(c, "bnbtn")) ? txt(part(c, "bnbtn")) : null,
       })),

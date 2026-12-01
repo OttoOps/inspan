@@ -254,7 +254,7 @@ def needs_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
         and not insp["back"]["open"] and insp["back"]["focus"] == "bnbtn",
         "authentic": all(ASKS.get(c["label"]) == c["ask"] for c in cards),
         "cta": first.get("cta") == "Reply with decision" and not first.get("reply") and not first.get("opts"),
-        "optionCards": all(c["opts"] and c["cta"] is None and not c["reply"] for c in rest),
+        "optionCards": all(c["opts"] and c["cta"] is None and c["reply"] for c in rest),
         "equalWeight": all(len({o["look"] for o in c["opts"]}) == 1 for c in rest),
     }
     m3 = {

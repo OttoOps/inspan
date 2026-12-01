@@ -318,8 +318,11 @@ posted):
 - **Card action discipline (`Z4`, `N4`):** Card 1 (`widgets#103`, blocker with
   no fixed option buttons) carries an explicit `Reply with decision` CTA; choice
   and gate cards (`atlas#9`, `ledger#40`, `ledger#45`) render their authentic
-  fixture prompt text and equal-weight option buttons directly without a
-  redundant `Reply` link beside them.
+  fixture prompt text and equal-weight option buttons, plus a quiet `Reply`
+  beside `Dismiss`. `Reply` is the only way to answer outside the offered
+  options (typed or dictated), so it is never a duplicate of them. Both are one
+  button: primary `Reply with decision` when a card has no options, quiet
+  `Reply` when it does.
 
 ### 3.5 Four-level semantic zoom contract and `Queue & Graph` (`Z1`, `Z2`, `Z3`)
 
@@ -688,7 +691,7 @@ issues that were fixed in the mockups and specification prior to sign-off:
    Removing Workspace's redundant sidebar capacity summary, integrating the
    `Top bottleneck` chain inside Card 1, dropping repeated per-initiative slot
    counts from the `#p-init` header, removing duplicate `Reply` links on option
-   cards, replacing repeated `"Inspect"` button text with `›`, and separating
+   cards (reverted: see Section 3.4, `Reply` is not a duplicate), replacing repeated `"Inspect"` button text with `›`, and separating
    `Standalone` into `<tfoot>` lifted `N4` from `2.33` to `4.33` / `4.00` and
    `N5` to `5.00` / `5.00` with `0` shared slop defects.
 3. **Collapsing `Offline mode` by default in `Issues in progress` (`C8`):**

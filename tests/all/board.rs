@@ -13968,10 +13968,11 @@ view = flowView({{}});
 emitState({{ ...full, flow: true, rev: 2 }});
 await settle();
 const derived = bnOf("b1");
-const acts = (id) => ["cta", "replybtn"].filter((p) => shownPart(id, p)).concat([...card(id).querySelectorAll('[data-part="opts"] button')].map((b) => b.textContent));
+const acts = (id) => [...card(id).querySelectorAll('[data-part="opts"] button')].map((b) => b.textContent)
+  .concat(shownPart(id, "replybtn") ? [(card(id).querySelector('[data-part="replybtn"]').classList.contains("cta") ? "cta:" : "") + card(id).querySelector('[data-part="replybtn"]').textContent] : []);
 const words = order().map((id) => card(id).querySelector('[data-part="kw"]').textContent);
 const ask = card("b1").querySelector('[data-part="ask"]').textContent;
-card("b1").querySelector('[data-part="cta"]').dispatch("click");
+card("b1").querySelector('[data-part="replybtn"]').dispatch("click");
 const replying = !card("b1").querySelector('[data-part="reply"]').hidden;
 return {{ off, on, derived, acts: {{ b1: acts("b1"), g1: acts("g1"), f1: acts("f1") }}, words, ask, replying }};
 }}"##
@@ -13988,8 +13989,8 @@ return {{ off, on, derived, acts: {{ b1: acts("b1"), g1: acts("g1"), f1: acts("f
     assert_eq!(r["derived"], r["on"]["bn"], "an older /api/flow derives the same chain from the graph: {r}");
     assert_eq!(
         r["acts"],
-        json!({"b1": ["cta"], "g1": ["merge", "merge and deploy"], "f1": ["launch", "skip"]}),
-        "a free-text blocker asks for a decision; option cards offer only their options: {r}"
+        json!({"b1": ["cta:Reply with decision"], "g1": ["merge", "merge and deploy", "Reply"], "f1": ["launch", "skip", "Reply"]}),
+        "a free-text blocker asks for a decision; option cards keep a free-text Reply beside their options: {r}"
     );
     assert_eq!(r["words"], json!(["Blocked", "Blocked", "Merge gate", "Launch offer"]), "{r}");
     assert_eq!(r["ask"], "Decide the cursor backfill", "{r}");
