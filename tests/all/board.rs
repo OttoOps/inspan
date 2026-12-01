@@ -3834,6 +3834,75 @@ async fn api_state_reports_an_open_prs_readiness_from_the_last_reconcile() {
 }
 
 #[tokio::test]
+async fn a_running_workers_open_pr_stays_visible_beside_its_merged_side_pr() {
+    let s = start(H::new()).await;
+    join_board(&s.h, TICKET, "widgets#41").await;
+    let join =
+        json!({"parent": TICKET, "label": "#41 PR 1/1", "role": "worker", "issue": "acme/widgets#41", "part": "1/1"});
+    s.h.wf(WORKER, "join", join).await;
+    let head = "1111111111111111111111111111111111111111";
+    let mut pr = t3_codemode::fake::github_pr(head, "BLOCKED", false);
+    pr["body"] = json!("## Summary\n\nFix the board.\n\nRefs #41\n");
+    s.h.github.set_pr("acme/widgets", 462, pr);
+    let opened = json!({"event": "opened", "repo": "acme/widgets", "pr": 462, "head": head,
+        "publishing": "Publishing: no format set by the repo; passes: none configured", "checks": "pending"});
+    s.h.wf(WORKER, "pr", opened).await;
+    s.h.fake.update(WORKER, json!({"status": "running"}));
+    s.h.fake
+        .set_prs(WORKER, vec![pull_request("acme/widgets", 462, "open"), pull_request("acme/widgets", 464, "merged")]);
+    s.h.tick(1).await;
+
+    let st = s.get("/api/state").await;
+    let t = st["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#41").unwrap();
+    let w = &t["workers"][0];
+    assert_eq!(
+        (&w["pr"]["number"], &w["pr"]["state"], &w["done"]),
+        (&json!(462), &json!("open"), &json!(false)),
+        "{w}"
+    );
+    assert_eq!(w["otherPrs"][0]["number"], 464, "{w}");
+    assert_eq!(w["prTracked"], true, "{w}");
+    assert_eq!(t["progress"], json!({"step": 1, "of": 1, "merged": 0}), "{t}");
+
+    let html = s.http.get(format!("{}/", s.base)).send().await.unwrap().text().await.unwrap();
+    let r = page_scenario(
+        &html,
+        &st,
+        r##"
+emitState(base);
+const keys = (id) => [...document.getElementById(id).children]
+  .filter((e) => e.dataset.key && !e.classList.contains("gone"))
+  .map((e) => e.dataset.key.replace("pr:https://github.com/acme/widgets/pull/", ""));
+const tickets = () => [...document.getElementById("open").children]
+  .filter((e) => e.dataset.thread && !e.classList.contains("gone")).map((e) => e.dataset.thread);
+const before = { active: keys("prs"), merged: keys("merged") };
+setFilter({ q: "462" });
+const found = { active: keys("prs"), merged: keys("merged"), tickets: tickets() };
+setFilter({ q: "464" });
+const side = { active: keys("prs"), merged: keys("merged"), tickets: tickets() };
+setFilter({ q: "999" });
+const missed = { active: keys("prs"), tickets: tickets() };
+setFilter({});
+return { before, found, side, missed };
+"##,
+    );
+    assert_eq!(r["before"], json!({"active": ["462"], "merged": ["464"]}), "{r}");
+    assert_eq!(r["found"], json!({"active": ["462"], "merged": [], "tickets": [TICKET]}), "{r}");
+    assert_eq!(r["side"], json!({"active": [], "merged": ["464"], "tickets": [TICKET]}), "{r}");
+    assert_eq!(r["missed"], json!({"active": [], "tickets": []}), "{r}");
+
+    s.h.fake.set_prs(
+        WORKER,
+        vec![pull_request("acme/widgets", 462, "merged"), pull_request("acme/widgets", 464, "merged")],
+    );
+    s.h.tick(2).await;
+    let st = s.get("/api/state").await;
+    let t = st["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#41").unwrap();
+    assert_eq!((&t["workers"][0]["pr"]["number"], &t["workers"][0]["prTracked"]), (&json!(462), &json!(true)), "{t}");
+    assert_eq!(t["progress"]["merged"], 1, "{t}");
+}
+
+#[tokio::test]
 async fn a_finished_workers_merged_pr_shows_on_the_board() {
     let h = H::new();
     ticket_with_worker(&h).await;
