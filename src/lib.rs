@@ -38,6 +38,7 @@ pub mod launch_line;
 pub mod mcp;
 pub mod merge;
 mod merge_answer;
+pub mod migrate;
 pub mod moves;
 pub mod pairing;
 pub mod platform;

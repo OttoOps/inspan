@@ -68,6 +68,44 @@ The service reads the workflow config on every slot lookup, so a change
 applies at once. `POST /reload` accepts the path of `workflow.json` as well as
 `config.json`; for the workflow config, it only refreshes the board.
 
+### Move to the new files
+
+`t3cm migrate` copies each old file to its new path:
+
+| Old file | New file |
+|---|---|
+| `t3-codemode/config.json` | `inspan/config.json` |
+| `~/.config/t3-workflow/config.json` | `inspan/workflow.json` |
+| `.t3-workflow.json` | `.inspan.json` in the same repository |
+
+It moves a repository's file when you pass `--repo <path>` or run it inside
+the repository. It copies a file only when the new one does not exist, so it
+never overwrites a new file, and the copy keeps the old file's permissions.
+Every old file stays as it was. An old file that fails the checks t3cm
+applies when it reads the file is not copied, because the broken copy would
+take over from it; fix it and run `migrate` again. `installed.json` stays in
+`~/.config/t3-workflow`.
+
+`migrate` also moves the legacy `board.instanceId`, `board.ticketModel`,
+`board.ticketEffort` and `board.pool` keys out of `config.json` into
+`models.ticket` in `workflow.json`, so no key belongs to both files. When
+`workflow.json` already sets `models.ticket`, that setting wins, and `migrate`
+removes the board keys without moving them. With `T3CM_CONFIG` set, it copies no
+service config and moves the keys out of that file, unless the file is in the
+`t3-codemode` directory.
+
+It prints what it did with each file. A second run changes nothing. Restart
+the service afterwards so that it reads `inspan/config.json`.
+
+`t3cm doctor` names each old file that has not moved, with the `migrate`
+command that moves it. It warns when an old file sits beside its new file:
+t3cm ignores the old file, so edits to it no longer apply.
+
+On macOS and Windows, where config and state share one directory, `migrate`
+moves only the config. Once `inspan` holds the copied config files, `serve`
+no longer moves the `t3-codemode` state directory, so the service keeps its
+store there.
+
 ## Change the config
 
 On a local board, [Settings](board.md#settings) edits every key with the same

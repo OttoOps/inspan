@@ -25,6 +25,8 @@ mod mcp_http;
 mod memory;
 mod merge;
 mod merge_answer;
+#[cfg(not(windows))]
+mod migrate;
 mod peer;
 mod pending;
 mod pools;

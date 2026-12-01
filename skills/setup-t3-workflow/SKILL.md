@@ -47,6 +47,10 @@ one. The JSON it prints is the interview's only source of facts:
   and `repoReadPath`, its `problems`, and `repoProblems`
   from the repository's `AGENTS.md` block and `.inspan.json` (or an older
   repository's `.t3-workflow.json`), which the user fixes in those files.
+  When `readPath` or `repoReadPath` names a legacy file, offer to run
+  `t3cm migrate` (add `--repo <path>` for the repository's file). It copies
+  each legacy file to its new path, moves any legacy `board.*` ticket keys
+  into `models.ticket`, and leaves the old files in place.
 
 Also read t3cm's pools (the groups of provider instances a launch can be
 spread across), through `mcp__t3cm__execute` or `t3cm exec -`:
