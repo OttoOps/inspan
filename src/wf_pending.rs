@@ -36,43 +36,54 @@ impl Parent {
 impl Wf {
     pub(crate) async fn reconcile_pending(&self, actions: &mut Vec<String>) -> Result<()> {
         let mut parents: HashMap<String, Parent> = HashMap::new();
-        for mut p in self.store.pending_all()? {
-            if p.parent != BOARD {
-                let parent = match parents.get(&p.parent) {
-                    Some(s) => *s,
-                    None => {
-                        let s = self.parent_state(&p.parent).await?;
-                        parents.insert(p.parent.clone(), s);
-                        s
-                    }
-                };
-                if parent.orphans(&p) {
-                    self.store.pending_remove(&p.parent, &p.label)?;
-                    actions.push(format!("dropped pending {}: parent closed", p.label));
-                    continue;
-                }
+        for p in self.store.pending_all()? {
+            let label = p.label.clone();
+            if let Err(e) = self.reconcile_row(p, &mut parents, actions).await {
+                tracing::warn!("reconciling pending launch {label} failed, retrying next pass: {e:#}");
             }
-            if let Some(thread) = p.thread.clone()
-                && self.store.link_get(&thread)?.is_none_or(|l| l.closed)
-            {
-                match self.seen_pending(&p, &thread).await {
-                    Seen::Gone(why) => {
-                        self.drop_pending(&p, &thread, why, actions)?;
-                        continue;
-                    }
-                    Seen::Failed(status, ended) if ended >= PENDING_GRACE_MINUTES => {
-                        self.fail_pending(&p, &thread, &status, ended, actions)?;
-                        continue;
-                    }
-                    Seen::Stopped(ended) if p.nudged.is_none() && ended >= PENDING_GRACE_MINUTES => {
-                        self.nudge_pending(&mut p, &thread, ended, actions).await?;
-                    }
-                    _ => {}
-                }
-            }
-            self.report_never_joined(p, actions)?;
         }
         Ok(())
+    }
+
+    async fn reconcile_row(
+        &self,
+        mut p: Pending,
+        parents: &mut HashMap<String, Parent>,
+        actions: &mut Vec<String>,
+    ) -> Result<()> {
+        if p.parent != BOARD {
+            let parent = match parents.get(&p.parent) {
+                Some(s) => *s,
+                None => {
+                    let s = self.parent_state(&p.parent).await?;
+                    parents.insert(p.parent.clone(), s);
+                    s
+                }
+            };
+            if parent.orphans(&p) {
+                self.store.pending_remove(&p.parent, &p.label)?;
+                actions.push(format!("dropped pending {}: parent closed", p.label));
+                return Ok(());
+            }
+        }
+        if let Some(thread) = p.thread.clone()
+            && self.store.link_get(&thread)?.is_none_or(|l| l.closed)
+        {
+            match self.seen_pending(&p, &thread).await {
+                Seen::Gone(why) => return self.drop_pending(&p, &thread, why, actions),
+                Seen::Failed(status, ended) if ended >= PENDING_GRACE_MINUTES => {
+                    return self.fail_pending(&p, &thread, &status, ended, actions);
+                }
+                Seen::Stopped(ended) if p.nudged.is_none() && ended >= PENDING_GRACE_MINUTES => {
+                    let still_pending = self.nudge_pending(&mut p, &thread, ended, actions).await?;
+                    if !still_pending {
+                        return Ok(());
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.report_never_joined(p, actions)
     }
 
     async fn parent_state(&self, parent: &str) -> Result<Parent> {
@@ -166,7 +177,13 @@ impl Wf {
         Ok(())
     }
 
-    async fn nudge_pending(&self, p: &mut Pending, thread: &str, ended: f64, actions: &mut Vec<String>) -> Result<()> {
+    async fn nudge_pending(
+        &self,
+        p: &mut Pending,
+        thread: &str,
+        ended: f64,
+        actions: &mut Vec<String>,
+    ) -> Result<bool> {
         let now = self.now();
         let call = match p.parent == BOARD {
             true => board_join_call(&p.label, &p.identity),
@@ -180,12 +197,14 @@ impl Wf {
         );
         let sent = self.t3.call("t3_thread_send", json!({"threadId": thread, "message": text, "mode": "queue"})).await;
         if sent.is_err() {
-            return Ok(());
+            return Ok(true);
+        }
+        actions.push(format!("nudge pending {}", p.label));
+        if !self.store.pending_mark_nudged(&p.parent, &p.label, &now)? {
+            return Ok(false);
         }
         p.nudged = Some(now);
-        self.store.pending_put(p)?;
-        actions.push(format!("nudge pending {}", p.label));
-        Ok(())
+        Ok(true)
     }
 
     fn report_never_joined(&self, mut p: Pending, actions: &mut Vec<String>) -> Result<()> {

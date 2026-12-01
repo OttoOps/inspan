@@ -1109,6 +1109,15 @@ impl Store {
         Ok(())
     }
 
+    pub fn pending_mark_nudged(&self, parent: &str, label: &str, at: &str) -> Result<bool> {
+        Ok(self.with(|c| {
+            c.execute(
+                "UPDATE pending SET data = json_set(data, '$.nudged', ?3) WHERE parent = ?1 AND label = ?2",
+                params![parent, label, at],
+            )
+        })? > 0)
+    }
+
     pub fn pending_remove(&self, parent: &str, label: &str) -> Result<bool> {
         Ok(self.with(|c| c.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label]))?
             > 0)

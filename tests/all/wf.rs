@@ -788,6 +788,34 @@ fn a_join_from_another_handle_during_a_bind_survives() {
     assert_eq!(joiner.link_get(TICKET).unwrap().unwrap().parent, BOSS);
 }
 
+#[test]
+fn a_nudge_mark_never_recreates_a_launch_that_joined_meanwhile() {
+    let dir = tempfile::tempdir().unwrap();
+    let watcher = Store::open(dir.path()).unwrap();
+    let joiner = Store::open(dir.path()).unwrap();
+    let row = t3_codemode::store::Pending {
+        parent: TICKET.into(),
+        label: "w1".into(),
+        role: "worker".into(),
+        params: t3_codemode::config::LinkParams { down: 45, miss: 2, stall: 480 },
+        at: T0.into(),
+        reported: false,
+        thread: Some("launch:1".into()),
+        link: None,
+        project: None,
+        identity: Default::default(),
+        brief: None,
+        nudged: None,
+        unlinked: false,
+    };
+    watcher.pending_put(&row).unwrap();
+    assert!(watcher.pending_mark_nudged(TICKET, "w1", T0).unwrap());
+    assert_eq!(joiner.pending_all().unwrap()[0].nudged.as_deref(), Some(T0));
+    joiner.pending_remove(TICKET, "w1").unwrap();
+    assert!(!watcher.pending_mark_nudged(TICKET, "w1", T0).unwrap());
+    assert!(watcher.pending_all().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn init_leaves_another_launchs_pending_row_alone() {
     for thread in [None, Some("launch:7")] {

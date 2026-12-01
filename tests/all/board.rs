@@ -688,6 +688,23 @@ async fn a_launched_ticket_that_fails_before_joining_waits_out_the_grace_then_le
 }
 
 #[tokio::test]
+async fn a_launch_that_cannot_leave_its_card_does_not_stop_the_pass() {
+    let h = one_ticket_board();
+    launch_issue(&h, "o/widgets#9").await;
+    h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
+    h.wf(TICKET, "openChild", json!({"role": "worker", "label": "w1"})).await;
+    for id in t3_codemode::wf::waiting_ids() {
+        let item = t3_codemode::store::WaitingItem { id, text: "x".into(), from: None, link: None, at: T0.into() };
+        h.app.store.waiting_insert(BOARD, &item, None).unwrap();
+    }
+    h.fake.update("launch:1", json!({"status": "failed", "updatedAt": T0}));
+    h.fake.remove(TICKET);
+    assert_eq!(h.tick(6).await, vec!["dropped pending w1: parent closed"]);
+    let left: Vec<String> = h.app.store.pending_all().unwrap().into_iter().map(|p| p.label).collect();
+    assert_eq!(left, vec!["widgets#9"]);
+}
+
+#[tokio::test]
 async fn dropping_a_reported_launch_resolves_its_never_joined_card() {
     let h = one_ticket_board();
     launch_issue(&h, "o/widgets#9").await;
