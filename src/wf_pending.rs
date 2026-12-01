@@ -4,7 +4,7 @@ use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use crate::board::{BOARD, LaunchArgs, NewCard, board_join_call};
-use crate::harness::Thread;
+use crate::harness::{Delivery, Message, Thread};
 use crate::store::DroppedLaunch;
 use crate::store::Pending;
 use crate::wf::{ENDED_BADLY, WATCHER, Wf, child_join_call, header, thread_is_busy, thread_is_stopped};
@@ -275,8 +275,9 @@ impl Wf {
             "{}\n{why} Before anything else, call the t3cm `execute` tool with:\n{call}\nThen carry on with your brief.",
             header("nudge", "watcher", &handle, None)
         );
-        let sent = self.t3.call("t3_thread_send", json!({"threadId": thread, "message": text, "mode": "queue"})).await;
-        if sent.is_err() {
+        let send =
+            Message { thread_id: thread.into(), message: text, delivery: Delivery::Queue, client_request_id: None };
+        if self.harness().send(&send).await.is_err() {
             return Ok(true);
         }
         actions.push(format!("nudge pending {}", p.label));

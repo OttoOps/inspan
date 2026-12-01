@@ -149,7 +149,7 @@ impl Wf {
         if let Some(d) = self.drivers.lock().unwrap_or_else(|e| e.into_inner()).get(instance) {
             return Some(d.clone());
         }
-        let caps = self.harness.capabilities(None).await.ok()?;
+        let caps = self.harness().capabilities(None).await.ok()?;
         let mut known = self.drivers.lock().unwrap_or_else(|e| e.into_inner());
         for p in caps.providers.into_iter().filter(|p| !p.driver.is_empty()) {
             known.insert(p.instance_id, p.driver);
@@ -314,7 +314,7 @@ impl Wf {
         spec: Option<&serde_json::Map<String, Value>>,
         exact_instance: bool,
     ) -> Caps {
-        let mut base = match self.harness.capabilities(None).await {
+        let mut base = match self.harness().capabilities(None).await {
             Ok(c) => to_json(&c),
             Err(e) => return Caps::Failed(e.to_string()),
         };
@@ -344,7 +344,7 @@ impl Wf {
                 .map(String::from),
         };
         if let Some(model) = search
-            && let Ok(extra) = self.harness.capabilities(Some(&model)).await
+            && let Ok(extra) = self.harness().capabilities(Some(&model)).await
         {
             slots::merge_caps(&mut base, &to_json(&extra));
         }
@@ -352,7 +352,7 @@ impl Wf {
     }
 
     async fn caps_for(&self, r: &Resolved) -> Caps {
-        let mut base = match self.harness.capabilities(None).await {
+        let mut base = match self.harness().capabilities(None).await {
             Ok(c) => to_json(&c),
             Err(e) => return Caps::Failed(e.to_string()),
         };
@@ -369,7 +369,7 @@ impl Wf {
             };
             for model in searches {
                 if needs_search(&base, &model)
-                    && let Ok(extra) = self.harness.capabilities(Some(&model)).await
+                    && let Ok(extra) = self.harness().capabilities(Some(&model)).await
                 {
                     slots::merge_caps(&mut base, &to_json(&extra));
                 }

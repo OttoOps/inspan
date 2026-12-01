@@ -16,7 +16,7 @@ use crate::clock::{Clock, iso, local_clock, minutes_since};
 use crate::codehost::CodeHost;
 use crate::config::{CLOSING, Config, LinkParams, UP_KINDS};
 use crate::github::GitHub;
-use crate::harness::{HarnessError, ReadThread, Thread, to_json};
+use crate::harness::{Delivery, HarnessError, Message, ReadThread, Thread, to_json};
 use crate::issues::{FileIssuesArgs, IssueArgs, IssueStatusArgs};
 use crate::merge::MergeArgs;
 use crate::reach::{Reach, ReachPoint};
@@ -346,7 +346,7 @@ pub struct Wf {
     pub(crate) remotes: Arc<dyn Remotes>,
     pub(crate) github: Arc<dyn GitHub>,
     pub(crate) host: Arc<dyn CodeHost>,
-    pub(crate) harness: Arc<dyn crate::harness::Harness>,
+    harness: std::sync::RwLock<Arc<dyn crate::harness::Harness>>,
     pub(crate) live: Mutex<HashMap<String, (u64, Value)>>,
     pub(crate) live_seq: AtomicU64,
     pub(crate) closed_prs: Mutex<HashMap<String, ClosedPrs>>,
@@ -440,7 +440,7 @@ impl Wf {
             lock: tokio::sync::Mutex::new(()),
             remotes,
             host: Arc::new(host),
-            harness,
+            harness: std::sync::RwLock::new(harness),
             github,
             live: Mutex::new(HashMap::new()),
             live_seq: AtomicU64::new(0),
@@ -508,7 +508,11 @@ impl Wf {
     }
 
     pub fn harness(&self) -> Arc<dyn crate::harness::Harness> {
-        self.harness.clone()
+        self.harness.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_harness(&self, harness: Arc<dyn crate::harness::Harness>) {
+        *self.harness.write().unwrap_or_else(|e| e.into_inner()) = harness;
     }
 
     pub fn config(&self) -> Arc<Config> {
@@ -564,7 +568,7 @@ impl Wf {
 
     pub(crate) async fn read_thread(&self, id: &str) -> Result<Value, HarnessError> {
         let seq = self.next_live_seq();
-        match self.harness.read_thread(&ReadThread::latest(id)).await {
+        match self.harness().read_thread(&ReadThread::latest(id)).await {
             Ok(r) => {
                 let th = self.with_closed_prs(id, to_json(&r.thread)).await;
                 self.note_live_at(id, &th, seq);
@@ -1754,7 +1758,9 @@ impl Wf {
             let mut text = items.iter().map(|i| i.text.as_str()).collect::<Vec<_>>().join("\n\n");
             let (digest, consumed) = self.digest_for(&to, &handles)?;
             text.push_str(&digest);
-            match self.t3.call("t3_thread_send", json!({"threadId": to, "message": text, "mode": "queue"})).await {
+            let send =
+                Message { thread_id: to.clone(), message: text, delivery: Delivery::Queue, client_request_id: None };
+            match self.harness().send(&send).await {
                 Err(e) => {
                     self.reach.hit(ReachPoint::OutboxSendFailed);
                     f.errors.push(format!("{to}: {e}"));
@@ -1963,9 +1969,13 @@ impl Wf {
             p.miss
         );
         actions.push(format!("nudge {} ({}/{})", ln.label, ln.nudges, p.miss));
-        let sent =
-            self.t3.call("t3_thread_send", json!({"threadId": ln.child, "message": text, "mode": "queue"})).await;
-        if sent.is_err() {
+        let send = Message {
+            thread_id: ln.child.clone(),
+            message: text.clone(),
+            delivery: Delivery::Queue,
+            client_request_id: None,
+        };
+        if self.harness().send(&send).await.is_err() {
             self.store.outbox_push(&ln.child, &text, &handle, &now)?;
         }
         Ok(())

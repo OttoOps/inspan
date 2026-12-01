@@ -70,6 +70,13 @@ pub struct ModelSelection {
     pub options: Vec<ChosenOption>,
 }
 
+impl ModelSelection {
+    pub fn from_json(v: &serde_json::Value) -> Result<ModelSelection, super::HarnessError> {
+        serde_json::from_value(v.clone())
+            .map_err(|e| super::HarnessError::Malformed(format!("the model selection {v} is malformed: {e}")))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChosenOption {
     pub id: String,

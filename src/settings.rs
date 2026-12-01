@@ -100,7 +100,8 @@ impl Wf {
         if pools.is_empty() {
             return Ok(None);
         }
-        let asked = self.harness.capabilities(None);
+        let harness = self.harness();
+        let asked = harness.capabilities(None);
         let unchecked = match tokio::time::timeout(MEMBER_CHECK_BUDGET, asked).await {
             Ok(Ok(caps)) => {
                 config_edit::check_members(config, pools, &to_json(&caps))?;

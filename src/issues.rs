@@ -935,7 +935,7 @@ impl Wf {
     }
 
     async fn thread_meta(&self, thread: &str) -> (Option<String>, Option<String>) {
-        match self.harness.read_thread(&ReadThread::latest(thread)).await {
+        match self.harness().read_thread(&ReadThread::latest(thread)).await {
             Ok(r) => (r.thread.link, r.thread.title),
             Err(_) => (None, None),
         }

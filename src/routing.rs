@@ -352,7 +352,7 @@ impl Wf {
         base: BaseSpec,
         running: &Result<BTreeMap<String, u64>>,
     ) -> Result<Value> {
-        let (mut caps, caps_err) = match self.harness.capabilities(None).await {
+        let (mut caps, caps_err) = match self.harness().capabilities(None).await {
             Ok(c) => (Some(to_json(&c)), None),
             Err(e) => (None, Some(self.t3.redact(e.to_string()))),
         };

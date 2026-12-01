@@ -2068,12 +2068,12 @@ impl Store {
         Ok(self.with(|c| {
             let sql = if archived {
                 format!(
-                    "UPDATE asks SET data = json_set(data, '$.threadStopped', json('true'), '$.archived', json('true')) \
+                    "UPDATE asks SET data = json_remove(json_set(data, '$.threadStopped', json('true'), '$.archived', json('true')), '$.stopError') \
                      WHERE seq = ?1 AND {READ_ONLY_ASK} AND COALESCE(json_extract(data, '$.threadStopped'), 0) = 0"
                 )
             } else {
                 format!(
-                    "UPDATE asks SET data = json_set(data, '$.threadStopped', json('true')) \
+                    "UPDATE asks SET data = json_remove(json_set(data, '$.threadStopped', json('true')), '$.stopError') \
                      WHERE seq = ?1 AND {READ_ONLY_ASK} AND COALESCE(json_extract(data, '$.threadStopped'), 0) = 0"
                 )
             };

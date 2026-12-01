@@ -4,7 +4,8 @@ use crate::common::*;
 use serde_json::{Value, json};
 use t3_codemode::board::{BOARD, Tracker, card_text, parse_issue, parse_remote, reply_options};
 use t3_codemode::config::Config;
-use t3_codemode::fake::{Failure, Rule, project, pull_request, thread};
+use t3_codemode::fake::{Failure, LimitedHarness, Rule, project, pull_request, thread};
+use t3_codemode::harness::Features;
 use t3_codemode::server;
 
 const GATE: &str = "PR #81 is green and reviewed.\n\
@@ -13857,6 +13858,37 @@ async fn a_timed_out_launch_resolver_holds_anonymous_writes_until_it_stops() {
     assert!(s.h.fake.interrupted().iter().any(|v| v["threadId"] == "launch:1" && v["stop"] == true));
     let free = s.h.exec("async () => tools.call('t3.t3_thread_list', {})").await;
     assert!(!free.is_error, "{}", free.text);
+}
+
+#[tokio::test]
+async fn a_harness_that_cannot_interrupt_reports_it_and_leaves_the_resolver_running() {
+    let s = twin_board().await;
+    let lacking = Features { interrupt: false, pool_moves: true };
+    s.h.app.wf.set_harness(std::sync::Arc::new(LimitedHarness::new(s.h.fake.clone(), lacking)));
+    launch(&s, json!(["something vague"])).await;
+    s.h.fake.update("launch:1", json!({"status": "running", "latestRunId": "run:1"}));
+    s.h.clock.set(&at(120));
+
+    s.h.app.wf.check_asks(None).await.unwrap();
+
+    let (_, data) = s.h.app.store.ask_get(1).unwrap().unwrap();
+    assert_eq!(data["status"], "timed out", "{data}");
+    assert_eq!(data["threadStopped"], false, "{data}");
+    assert_eq!(data["stopError"], "this harness does not support interrupting a thread", "{data}");
+    assert!(!s.h.fake.calls().iter().any(|c| c == "t3_thread_interrupt"));
+    assert_eq!(s.h.fake.thread("launch:1").unwrap()["status"], "running");
+    let status: Value = s.get("/api/launch/l1").await;
+    assert_eq!(status["stopError"], "this harness does not support interrupting a thread", "{status}");
+    let held = s.h.exec("async () => tools.call('t3.t3_thread_list', {})").await;
+    assert!(held.is_error && held.text.contains("caller thread id is required"), "{}", held.text);
+
+    s.h.fake.update("launch:1", json!({"status": "idle"}));
+    assert!(!s.h.app.wf.check_asks(None).await.unwrap());
+
+    let free = s.h.exec("async () => tools.call('t3.t3_thread_list', {})").await;
+    assert!(!free.is_error, "{}", free.text);
+    let status: Value = s.get("/api/launch/l1").await;
+    assert!(status.get("stopError").is_none(), "{status}");
 }
 
 #[tokio::test]

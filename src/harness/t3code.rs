@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::{
     Capabilities, Delivery, Features, Harness, HarnessError, Interrupt, Launch, Launched, ListThreads, Message,
-    ModelSelection, Organize, Page, Place, Project, ReadThread, Repository, Result, Thread, ThreadRead, View,
+    ModelSelection, Organize, Page, Project, ReadThread, Repository, Result, Thread, ThreadRead, View,
 };
 use crate::t3::{BoxFut, T3Client};
 
@@ -25,6 +25,17 @@ impl T3CodeHarness {
 
 fn parse<T: DeserializeOwned>(tool: &str, what: &str, v: Value) -> Result<T> {
     serde_json::from_value(v).map_err(|e| HarnessError::Malformed(format!("{tool} returned a malformed {what}: {e}")))
+}
+
+const LAUNCH: &str = "t3_thread_launch";
+
+fn launched(r: &Value) -> Result<Launched> {
+    let Some(thread_id) = r["threadId"].as_str() else {
+        let shown = crate::t3::truncate_chars(&r.to_string(), 200);
+        return Err(HarnessError::Malformed(format!("{LAUNCH} returned no threadId: {shown}")));
+    };
+    let text = |k: &str| r[k].as_str().map(String::from);
+    Ok(Launched { thread_id: thread_id.into(), link: text("link"), status: text("status"), run_id: text("runId") })
 }
 
 fn cursor_out(v: &Value) -> Option<String> {
@@ -142,23 +153,8 @@ impl Harness for T3CodeHarness {
 
     fn launch_thread<'a>(&'a self, launch: &'a Launch) -> BoxFut<'a, Result<Launched>> {
         Box::pin(async move {
-            let mut args = json!({"title": launch.title, "modelSelection": launch.model});
-            match &launch.place {
-                Place::Project(id) => args["projectId"] = json!(id),
-                Place::Scratch => args["scratch"] = json!(true),
-            }
-            for (k, v) in [
-                ("message", &launch.message),
-                ("runtimeMode", &launch.runtime_mode),
-                ("interactionMode", &launch.interaction_mode),
-                ("clientRequestId", &launch.client_request_id),
-            ] {
-                if let Some(v) = v {
-                    args[k] = json!(v);
-                }
-            }
-            let r = self.call("t3_thread_launch", args).await?;
-            parse("t3_thread_launch", "launch", r)
+            let args = serde_json::to_value(launch).map_err(|e| HarnessError::Malformed(e.to_string()))?;
+            launched(&self.call(LAUNCH, args).await?)
         })
     }
 
@@ -223,7 +219,7 @@ impl Harness for T3CodeHarness {
 mod tests {
     use super::*;
     use crate::fake::{FakeT3, disabled_provider, project as fake_project, provider, pull_request, thread};
-    use crate::harness::{ChosenOption, OptionValue};
+    use crate::harness::{ChosenOption, OptionValue, Place};
     use crate::t3::T3Error;
 
     fn harness() -> (Arc<FakeT3>, T3CodeHarness) {
@@ -440,6 +436,15 @@ mod tests {
         );
         assert_eq!(sent[1]["scratch"], true);
         assert!(sent[1].get("projectId").is_none() && sent[1].get("message").is_none());
+    }
+
+    #[test]
+    fn a_launch_with_a_thread_id_counts_whatever_its_other_fields_hold() {
+        let odd = launched(&json!({"threadId": "t1", "link": 7, "status": {"x": 1}, "runId": null})).unwrap();
+        assert_eq!(odd, Launched { thread_id: "t1".into(), link: None, status: None, run_id: None });
+
+        let none = launched(&json!({"status": "queued"})).unwrap_err();
+        assert!(none.to_string().starts_with("t3_thread_launch returned no threadId"), "{none}");
     }
 
     #[tokio::test]

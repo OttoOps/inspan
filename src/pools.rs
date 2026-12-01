@@ -647,7 +647,7 @@ impl Wf {
     }
 
     async fn capabilities(&self, model: Option<&str>) -> Result<Value> {
-        Ok(to_json(&self.harness.capabilities(model).await?))
+        Ok(to_json(&self.harness().capabilities(model).await?))
     }
 
     async fn pool_capabilities(&self, pool: &PoolConfig) -> Result<Value> {
@@ -684,7 +684,7 @@ impl Wf {
             ..ListThreads::default()
         };
         loop {
-            let page = self.harness.list_threads(&query).await?;
+            let page = self.harness().list_threads(&query).await?;
             let empty = page.items.is_empty();
             out.extend(page.items);
             let forward = |c: &str| match (query.cursor.as_deref().map(str::parse::<u64>), c.parse::<u64>()) {
@@ -861,7 +861,7 @@ impl Wf {
             max_chars_per_item: Some(300),
             ..ReadThread::default()
         };
-        let r = self.harness.read_thread(&read).await?;
+        let r = self.harness().read_thread(&read).await?;
         Ok(r.items
             .iter()
             .any(|i| i.kind == "error" && i.title.as_deref() == Some(LIMIT_TITLE) && i.run_id.as_deref() == Some(run)))
