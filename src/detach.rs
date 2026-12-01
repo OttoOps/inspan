@@ -21,13 +21,30 @@ fn undelivered(what: &str, r: &Result<Value>) -> Option<(String, String)> {
     match r {
         Err(e) if e.downcast_ref::<Carded>().is_some() => None,
         Err(e) => Some((what.to_string(), format!("{e:#}"))),
-        Ok(v) => [v, &v["launched"]].into_iter().find(|v| v["ok"] == false && v["card"].is_null()).map(|v| {
-            (
-                v["label"].as_str().unwrap_or(what).to_string(),
-                v["error"].as_str().unwrap_or("it did not finish").to_string(),
-            )
-        }),
+        Ok(v) => [v, &v["launched"]]
+            .into_iter()
+            .find(|v| v["ok"] == false && v["card"].is_null())
+            .map(|v| {
+                (
+                    v["label"].as_str().unwrap_or(what).to_string(),
+                    v["error"].as_str().unwrap_or("it did not finish").to_string(),
+                )
+            })
+            .or_else(|| failed_opt_ins(what, v)),
     }
+}
+
+fn failed_opt_ins(what: &str, v: &Value) -> Option<(String, String)> {
+    let failed: Vec<&Value> = v["optIn"].as_array()?.iter().filter(|o| o["status"] != "added").collect();
+    (!failed.is_empty()).then(|| {
+        (
+            what.to_string(),
+            format!(
+                "some issues could not be opted in: {}",
+                Value::from(failed.into_iter().cloned().collect::<Vec<_>>())
+            ),
+        )
+    })
 }
 
 impl Wf {

@@ -444,3 +444,23 @@ async fn a_flow_card_launch_that_cannot_verify_its_project_after_its_caller_left
     assert!(errors[0]["text"].as_str().unwrap_or_default().contains("retry once it responds"), "{errors:?}");
     assert!(h.fake.launched().is_empty());
 }
+
+#[tokio::test]
+async fn a_run_start_with_a_failed_opt_in_after_its_caller_left_leaves_an_error_card() {
+    let h = flowing();
+    let gate = Gate::new();
+    h.github.fault(Rule::on("addLabelsToLabelable").call(1).gate(&gate));
+    h.github.fault(Rule::on("addLabelsToLabelable").call(2).fail(Failure::refused("labels are locked")));
+    drop_at_gate(h.app.wf.run_start(run_args()), &gate).await;
+    gate.release();
+    settle("partly opted-in flow run start", || !cards(&h).is_empty()).await;
+    let runs = h.app.store.flow_runs().unwrap();
+    let run: Value = serde_json::from_str(&runs[0].1).unwrap();
+    assert_eq!(run["state"], "active", "{run}");
+    assert_eq!(run["members"].as_array().map(Vec::len), Some(1), "{run}");
+    let c = cards(&h);
+    assert_eq!(c.len(), 1, "{c:?}");
+    assert_eq!((c[0]["kind"].as_str(), c[0]["label"].as_str()), (Some("error"), Some("flow run start")));
+    let text = c[0]["text"].as_str().unwrap_or_default();
+    assert!(text.contains("could not be opted in") && text.contains("widgets#2"), "{c:?}");
+}
