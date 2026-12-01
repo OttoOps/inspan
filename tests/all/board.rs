@@ -6186,7 +6186,7 @@ async fn the_phone_bar_reaches_each_section_in_one_tap() {
         r#"data-ptab="initiatives" aria-controls="view-dispatch" aria-selected="false" tabindex="-1"><span>Initiatives</span>"#,
         "@media (max-width: 720px) {",
         r#".app[data-ptab="issues"] #p-dec, .app[data-ptab="issues"] .rstack,"#,
-        "grid-template-areas: \"pb pt pt\" \"pp pv age\";",
+        "grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: \"pb pt pt pt\" \"pp pp pv age\";",
         ".tr .side, .tr .tn, :root[data-layout=\"workspace\"] .tr .side, :root[data-layout=\"workspace\"] .tr .tn { display: contents; }",
     ] {
         assert!(html.contains(needle), "missing {needle}");
