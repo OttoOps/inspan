@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0](https://github.com/OttoOps/t3-codemode/compare/v0.25.1...v0.26.0) - 2026-12-01
+
+### Added
+
+- *(doctor)* find and repair stuck launches
+- *(board)* drop and retry stuck pending launches
+- *(slots)* move workflow config to workflow.json
+
+### Fixed
+
+- *(wf)* keep old briefs off new board launches
+- *(doctor)* keep findings when a read fails
+- *(board)* finish a retry when its note fails
+- *(doctor)* never release a pick a launch holds
+- *(board)* keep a launch that already joined
+- *(slots)* note skipped steps and reload overlap
+
 ## [0.25.1](https://github.com/OttoOps/t3-codemode/compare/v0.25.0...v0.25.1) - 2026-12-01
 
 ### Fixed
