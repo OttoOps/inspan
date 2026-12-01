@@ -347,6 +347,21 @@ pub struct Config {
     pub trackers: TrackersConfig,
     #[serde(default)]
     pub forges: Forges,
+    #[serde(default, skip_serializing_if = "HarnessKind::is_default")]
+    pub harness: HarnessKind,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HarnessKind {
+    #[default]
+    T3code,
+}
+
+impl HarnessKind {
+    fn is_default(&self) -> bool {
+        *self == HarnessKind::default()
+    }
 }
 
 pub type Forges = BTreeMap<String, ForgeConfig>;
@@ -869,6 +884,10 @@ impl Config {
             held.push("board.remote");
         }
         self.board.remote.clone_from(&running.board.remote);
+        if self.harness != running.harness {
+            self.harness = running.harness;
+            held.push("harness");
+        }
         held
     }
 
