@@ -2787,6 +2787,7 @@ fn pending_launch(h: &H, label: &str, thread: Option<&str>, reported: bool) {
             identity: Default::default(),
             brief: None,
             nudged: None,
+            unlinked: false,
         })
         .unwrap();
 }

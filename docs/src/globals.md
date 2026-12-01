@@ -318,7 +318,9 @@ The watcher also checks each launched thread that has not joined yet:
 - **Run stopped `idle` or `completed`:** after 5 minutes it sends the thread
   one nudge with its join call.
 - **Parent link closed, or root parent thread deleted or archived:** it drops
-  the worker's launch.
+  the worker's launch. A parent that closed its link and called
+  `wf.init({root: true})` keeps the launches it opened or adopted after the
+  close, until its thread is deleted or archived.
 
 A dropped launch frees its [ticket cap](config.md#the-ticket-cap) slot, so its
 issue can launch again, and its never-joined card closes. A launch that is

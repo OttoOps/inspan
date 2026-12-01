@@ -16,20 +16,37 @@ enum Seen {
     Alive,
 }
 
+#[derive(Clone, Copy)]
+enum Parent {
+    Open,
+    Closed,
+    Gone,
+}
+
+impl Parent {
+    fn orphans(self, p: &Pending) -> bool {
+        match self {
+            Parent::Open => false,
+            Parent::Closed => !p.unlinked,
+            Parent::Gone => true,
+        }
+    }
+}
+
 impl Wf {
     pub(crate) async fn reconcile_pending(&self, actions: &mut Vec<String>) -> Result<()> {
-        let mut orphaned: HashMap<String, bool> = HashMap::new();
+        let mut parents: HashMap<String, Parent> = HashMap::new();
         for mut p in self.store.pending_all()? {
             if p.parent != BOARD {
-                let gone = match orphaned.get(&p.parent) {
-                    Some(g) => *g,
+                let parent = match parents.get(&p.parent) {
+                    Some(s) => *s,
                     None => {
-                        let g = self.parent_gone(&p.parent).await?;
-                        orphaned.insert(p.parent.clone(), g);
-                        g
+                        let s = self.parent_state(&p.parent).await?;
+                        parents.insert(p.parent.clone(), s);
+                        s
                     }
                 };
-                if gone {
+                if parent.orphans(&p) {
                     self.store.pending_remove(&p.parent, &p.label)?;
                     actions.push(format!("dropped pending {}: parent closed", p.label));
                     continue;
@@ -58,13 +75,17 @@ impl Wf {
         Ok(())
     }
 
-    async fn parent_gone(&self, parent: &str) -> Result<bool> {
-        if let Some(ln) = self.store.link_get(parent)? {
-            return Ok(ln.closed);
-        }
-        Ok(match self.read_thread(parent).await {
+    async fn parent_state(&self, parent: &str) -> Result<Parent> {
+        let gone = match self.read_thread(parent).await {
             Ok(th) => th["archived"] == true,
             Err(e) => e.is_not_found(),
+        };
+        if gone {
+            return Ok(Parent::Gone);
+        }
+        Ok(match self.store.link_get(parent)? {
+            Some(ln) if ln.closed => Parent::Closed,
+            _ => Parent::Open,
         })
     }
 

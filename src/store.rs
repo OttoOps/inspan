@@ -323,6 +323,8 @@ pub struct Pending {
     pub brief: Option<PrBrief>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nudged: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unlinked: bool,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -1515,13 +1517,20 @@ impl Store {
         self.with(|c| c.execute("UPDATE outbox SET to_id = ?2 WHERE to_id = ?1", params![from, to]))
     }
 
-    pub fn pending_retarget(&self, from: &str, to: &str) -> Result<Vec<String>> {
+    pub fn pending_retarget(&self, from: &str, to: &str, unlinked: bool) -> Result<Vec<String>> {
         let moved: Vec<Pending> = self.pending_all()?.into_iter().filter(|p| p.parent == from).collect();
         for p in &moved {
             self.pending_remove(&p.parent, &p.label)?;
-            self.pending_put(&Pending { parent: to.to_string(), ..p.clone() })?;
+            self.pending_put(&Pending { parent: to.to_string(), unlinked, ..p.clone() })?;
         }
         Ok(moved.into_iter().map(|p| p.label).collect())
+    }
+
+    pub fn pending_mark_linked(&self, parent: &str) -> Result<()> {
+        for p in self.pending_all()?.into_iter().filter(|p| p.parent == parent && p.unlinked) {
+            self.pending_put(&Pending { unlinked: false, ..p })?;
+        }
+        Ok(())
     }
 
     pub fn waiting_open(&self, owner: &str) -> Result<Vec<WaitingItem>> {

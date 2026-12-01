@@ -2955,6 +2955,7 @@ impl Wf {
             identity: identity.clone(),
             brief: None,
             nudged: None,
+            unlinked: false,
         })?;
         drop(_g);
         self.changed();
