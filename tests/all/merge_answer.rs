@@ -83,7 +83,8 @@ fn cards(h: &H) -> Vec<Value> {
 }
 
 fn mutations(h: &H) -> Vec<String> {
-    h.github.operations().into_iter().filter(|op| op != "read" && op != "reconcile" && op != "issueStatus").collect()
+    let reads = ["read", "reconcile", "issueStatus", "requestedChanges"];
+    h.github.operations().into_iter().filter(|op| !reads.contains(&op.as_str())).collect()
 }
 
 fn merge_methods(h: &H) -> Vec<String> {

@@ -7,6 +7,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::codehost::RequestedChanges;
 use crate::config::LinkParams;
 use crate::tokens::RunTokens;
 
@@ -537,6 +538,8 @@ pub struct PrSeen {
     pub review_decision: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_changes: Option<RequestedChanges>,
     #[serde(default)]
     pub rev: u64,
 }

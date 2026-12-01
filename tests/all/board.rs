@@ -3914,6 +3914,52 @@ return { before, found, side, missed };
 }
 
 #[tokio::test]
+async fn api_state_lists_requested_changes_only_for_a_pr_with_changes_requested() {
+    use t3_codemode::fake::github_pr;
+    let s = start(H::new()).await;
+    ticket_with_worker(&s.h).await;
+    s.h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 81, "open"), pull_request("acme/widgets", 82, "open")]);
+    s.h.tick(1).await;
+    let head = "1111111111111111111111111111111111111111";
+    let review = json!({"nodes": [{
+        "id": "R1", "state": "CHANGES_REQUESTED", "body": "Please split this PR.",
+        "url": "https://github.com/acme/widgets/pull/82#pullrequestreview-1", "author": {"__typename": "User", "login": "alice"}
+    }]});
+    for (n, decision) in [(81, "APPROVED"), (82, "CHANGES_REQUESTED")] {
+        s.h.github.set_pr("acme/widgets", n, github_pr(head, "BLOCKED", false));
+        s.h.github.update_pr(
+            "acme/widgets",
+            n,
+            json!({"reviewDecision": decision, "latestOpinionatedReviews": review}),
+        );
+    }
+
+    s.h.app.wf.reconcile().await.unwrap();
+
+    let asked: Vec<Value> =
+        s.h.github
+            .calls()
+            .into_iter()
+            .filter(|c| c["operation"] == "requestedChanges")
+            .map(|c| c["variables"]["number"].clone())
+            .collect();
+    assert_eq!(asked, [json!(82)], "only the pull request with changes requested is read again");
+    assert!(s.h.app.store.pr_seen_get("acme/widgets", 81).unwrap().unwrap().requested_changes.is_none());
+    let state = s.get("/api/state").await;
+    let t = state["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#41").unwrap();
+    let shown = &t["workers"][0]["pr"];
+    assert_eq!(shown["url"], "https://github.com/acme/widgets/pull/82", "{shown}");
+    assert_eq!(
+        shown["readiness"]["requestedChanges"],
+        json!({"items": [{
+            "id": "R1", "summary": "Please split this PR.", "excerpt": "Please split this PR.", "path": null, "line": null,
+            "url": "https://github.com/acme/widgets/pull/82#pullrequestreview-1", "author": "alice", "outdated": false
+        }], "total": 1})
+    );
+    assert_eq!(shown["verdict"], "changes");
+}
+
+#[tokio::test]
 async fn a_finished_workers_merged_pr_shows_on_the_board() {
     let h = H::new();
     ticket_with_worker(&h).await;

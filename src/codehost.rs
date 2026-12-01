@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use anyhow::Result;
+use serde::{Deserialize, Serialize};
 
 use crate::t3::BoxFut;
 
@@ -122,6 +123,34 @@ pub struct Detail {
     pub change_requests: Vec<ChangeRequest>,
 }
 
+pub const REQUESTED_CHANGES_CAP: usize = 20;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestedChanges {
+    pub items: Vec<RequestedChange>,
+    pub total: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestedChange {
+    pub id: String,
+    pub summary: String,
+    pub excerpt: String,
+    pub path: Option<String>,
+    pub line: Option<u64>,
+    pub url: String,
+    pub author: Option<String>,
+    pub outdated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<ChangeReply>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeReply {
+    pub author: Option<String>,
+    pub body: String,
+}
+
 #[derive(Debug)]
 pub enum Read {
     Found(Box<Change>),
@@ -177,6 +206,10 @@ pub trait CodeHost: Send + Sync {
     fn delete_branch<'a>(&'a self, r: &'a ChangeRef) -> BoxFut<'a, Branch>;
 
     fn url(&self, r: &ChangeRef) -> String;
+
+    fn requested_changes<'a>(&'a self, _r: &'a ChangeRef) -> BoxFut<'a, Result<Option<RequestedChanges>>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 pub struct Router {
@@ -234,5 +267,9 @@ impl CodeHost for Router {
 
     fn url(&self, r: &ChangeRef) -> String {
         self.of(r).url(r)
+    }
+
+    fn requested_changes<'a>(&'a self, r: &'a ChangeRef) -> BoxFut<'a, Result<Option<RequestedChanges>>> {
+        self.of(r).requested_changes(r)
     }
 }
