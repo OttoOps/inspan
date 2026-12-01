@@ -15,7 +15,9 @@ for both layouts. A hand read that corrects four scorer checks, filed as
 [#522](https://github.com/OttoOps/t3-codemode/issues/522), passes Workspace
 on Conditions 2 to 4. Dispatch fails Condition 3 on one shared slop defect,
 the epic watcher row's doubled blocked mark, filed as
-[#521](https://github.com/OttoOps/t3-codemode/issues/521). The rest of this
+[#521](https://github.com/OttoOps/t3-codemode/issues/521). Condition 1 fails
+on the owner's timed `G1` look, which the model readers passed, filed as
+[#524](https://github.com/OttoOps/t3-codemode/issues/524). The rest of this
 page is round 1, unchanged.
 
 ## Verdict
