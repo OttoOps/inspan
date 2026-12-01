@@ -20,8 +20,9 @@ nothing at run time reads them.
 checks the shape of every eval set, that every skill has trigger evals with
 both kinds and a plain-language trigger, that no prompt starts with a slash,
 that `t3-ticket` and `t3-worker` trigger from a launch brief, and that a
-worker eval configures a slash-only pass, and that a ticket and a worker
-eval run on a GitLab host listed under `forges`. It also checks the sandbox,
+worker eval configures a slash-only pass, that worker evals hand the review
+skill its reviewer and `args` through the Skill tool and inline, and that a
+ticket and a worker eval run on a GitLab host listed under `forges`. It also checks the sandbox,
 the stub server, the fake `gh` and `glab`, and the check matchers. None of it calls a model.
 
 ## Live runs

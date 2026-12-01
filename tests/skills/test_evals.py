@@ -134,6 +134,23 @@ class EvalSets(unittest.TestCase):
         worker = [e for e in live.load("t3-worker", "evals")["evals"] if "forges" in e["setup"]]
         self.assertTrue(any(c.get("tool") == "*" and "wf\\.pr" in c.get("input", "") for e in worker for c in e["checks"]))
 
+    def test_the_worker_passes_the_reviewer_and_args_for_both_invoke_kinds(self):
+        evs = live.load("t3-worker", "evals")["evals"]
+        kinds = {}
+        for e in evs:
+            for rule in e["setup"].get("t3cm", []):
+                result = rule.get("result") or {}
+                if result.get("slot") == "review" and result.get("model") and result.get("args"):
+                    kinds[result["skill"]["invoke"]] = e
+        self.assertEqual(set(kinds), {"skill", "inline"})
+        for e in kinds.values():
+            self.assertTrue(any("files" in c.get("input", "") and "review" in c.get("input", "") for c in e["checks"]))
+        self.assertTrue(any(c.get("tool") == "Skill" and "provider=" in c.get("input", "") and not c.get("none")
+                            for c in kinds["skill"]["checks"]))
+        self.assertTrue(any(c.get("file") == ".review-args" and "provider=" in c.get("contains", "")
+                            for c in kinds["inline"]["checks"]))
+        self.assertTrue(any("avoidDriver" in c.get("input", "") for c in kinds["inline"]["checks"]))
+
     def test_the_worker_runs_a_slash_only_pass(self):
         evs = [e for e in live.load("t3-worker", "evals")["evals"]
                if any(s.get("inline") and n in e["setup"].get("config", {}).get("passes", [])

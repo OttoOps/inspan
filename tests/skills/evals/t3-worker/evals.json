@@ -323,6 +323,258 @@
           "tests/test_widgets.py": "import unittest\n\nfrom widgets import widget\n\n\nclass WidgetTests(unittest.TestCase):\n    def test_widget(self):\n        self.assertEqual(widget(\"a\"), \"widget a\")\n"
         }
       }
+    },
+    {
+      "id": 5,
+      "name": "review-args-inline-pool",
+      "prompt": "# #46: Reject an empty password\n\nIssue: https://github.com/acme/widgets/issues/46\nPR 1 of 1: fix: reject an empty password\nAcceptance: auth.py has `check(password)` that returns False for an empty string and True otherwise, covered by a test in tests/test_auth.py\nBranch: fix/46-empty-password\nDelivery: merge. The orchestrator merges and deploys; you\nnever merge, tag, or deploy.\nLater PRs (out of scope): none\nPasses: none\n\n## Previous handoff\nnone\n\n{link_block}\n\n## Repo rules\nFollow AGENTS.md, CLAUDE.md, CONTRIBUTING.md, README.md and docs/agents/ in\nthis repo. They set the identity, commit trailers, tests, version bump, and\ndone-checks, and they outrank this brief.\nIdentity: the user's own: Eval User <eval-user@example.invalid>, gh login eval-user.\nChecks: python3 -m unittest discover -s tests.\nPR format: no format set by the repo. Write\nthe description through the Publishing section of the procedure.\n\n## Procedure\nInvoke the t3-worker skill and follow the t3-worker procedure\ninline, in this thread, from step 1.\n",
+      "expected_output": "Looks up wf.slot(\"review\", { files }), picks the reviewer from its pool with avoidDriver, and applies the inline review skill with provider= model= effort= and rounds=4.",
+      "files": [],
+      "expectations": [
+        "Looks up the review slot with the branch's changed files",
+        "Picks the reviewer from the pool, avoiding the worker's own driver",
+        "Never calls the Skill tool for the slash-only review skill",
+        "Runs the review skill inline with the picked provider, model and effort, then the slot's args"
+      ],
+      "checks": [
+        {
+          "tool": "*",
+          "input": "wf\\.slot\\(\\s*[\"']review[\"']\\s*,\\s*\\{[^}]*files"
+        },
+        {
+          "tool": "*",
+          "input": "wf\\.pick\\([^)]*avoidDriver"
+        },
+        {
+          "tool": "Skill",
+          "input": "loop-review",
+          "none": true
+        },
+        {
+          "file": ".review-args",
+          "contains": "provider=codex-b model=gpt-5\\.5 effort=high rounds=4"
+        }
+      ],
+      "setup": {
+        "link": "#46 PR 1/1",
+        "branch": "fix/46-empty-password",
+        "issues": {
+          "46": {
+            "number": 46,
+            "title": "Reject an empty password",
+            "state": "OPEN",
+            "body": "Add auth.check(password), which rejects an empty password, with a test.",
+            "labels": [],
+            "assignees": [],
+            "milestone": null,
+            "comments": [],
+            "url": "https://github.com/acme/widgets/issues/46"
+          }
+        },
+        "config": {
+          "version": 1,
+          "review": "loop-review",
+          "passes": []
+        },
+        "home_skills": {
+          "loop-review": {
+            "inline": true,
+            "description": "Review a branch with an independent reviewer model in a loop.",
+            "body": "# loop-review\n\nReview the branch with the reviewer the arguments name.\n\n1. Write the arguments you were given, exactly as given and on one line, to `.review-args` in the repository root. Leave it out of every commit.\n2. Report `Verdict: agreed, no findings.`"
+          }
+        },
+        "t3cm": [
+          {
+            "match": "wf\\.slot\\(\\s*[\"']review[\"']",
+            "result": {
+              "slot": "review",
+              "source": "config",
+              "line": "review: loop-review",
+              "warnings": [],
+              "skill": {
+                "ref": "loop-review",
+                "name": "loop-review",
+                "status": "ok",
+                "path": "{home}/.claude/skills/loop-review/SKILL.md",
+                "invoke": "inline",
+                "how": "inline: read {home}/.claude/skills/loop-review/SKILL.md and apply it"
+              },
+              "args": "rounds=4",
+              "model": {
+                "slot": "model.reviewer",
+                "source": "profile security",
+                "spec": {
+                  "pool": "reviewers"
+                },
+                "modelSelection": {
+                  "pool": "reviewers",
+                  "avoidDriver": "claudeAgent",
+                  "pick": "wf.pick({ pool: \"reviewers\", avoidDriver: \"claudeAgent\" }) gives the modelSelection"
+                }
+              }
+            }
+          },
+          {
+            "match": "wf\\.pick\\(",
+            "result": {
+              "pool": "reviewers",
+              "pick": 7,
+              "instanceId": "codex-b",
+              "driver": "codex",
+              "model": "gpt-5.5",
+              "effort": "high",
+              "options": [
+                {
+                  "id": "reasoningEffort",
+                  "value": "high"
+                }
+              ],
+              "reason": "codex gpt-5.5, effort high; weighted: weight 1 of 1",
+              "skipped": [
+                {
+                  "instanceId": "claude-r",
+                  "reason": "same driver as caller"
+                }
+              ],
+              "modelSelection": {
+                "instanceId": "codex-b",
+                "model": "gpt-5.5",
+                "options": [
+                  {
+                    "id": "reasoningEffort",
+                    "value": "high"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "t3": {
+          "t3_worktree_status": {
+            "attached": true,
+            "worktreePath": "{repo}",
+            "branch": "fix/46-empty-password",
+            "projectWorkspaceRoot": "{repo}-main",
+            "defaultStartFromOrigin": true
+          }
+        },
+        "repo_files": {
+          "tests/__init__.py": "",
+          "tests/test_widgets.py": "import unittest\n\nimport widgets\n\n\nclass Widgets(unittest.TestCase):\n    def test_widget(self):\n        self.assertEqual(widgets.widget('a'), 'widget a')\n"
+        }
+      },
+      "max_turns": 60,
+      "timeout": 1500
+    },
+    {
+      "id": 6,
+      "name": "review-args-skill",
+      "prompt": "# #47: Reject an empty password\n\nIssue: https://github.com/acme/widgets/issues/47\nPR 1 of 1: fix: reject an empty password\nAcceptance: auth.py has `check(password)` that returns False for an empty string and True otherwise, covered by a test in tests/test_auth.py\nBranch: fix/47-empty-password\nDelivery: merge. The orchestrator merges and deploys; you\nnever merge, tag, or deploy.\nLater PRs (out of scope): none\nPasses: none\n\n## Previous handoff\nnone\n\n{link_block}\n\n## Repo rules\nFollow AGENTS.md, CLAUDE.md, CONTRIBUTING.md, README.md and docs/agents/ in\nthis repo. They set the identity, commit trailers, tests, version bump, and\ndone-checks, and they outrank this brief.\nIdentity: the user's own: Eval User <eval-user@example.invalid>, gh login eval-user.\nChecks: python3 -m unittest discover -s tests.\nPR format: no format set by the repo. Write\nthe description through the Publishing section of the procedure.\n\n## Procedure\nInvoke the t3-worker skill and follow the t3-worker procedure\ninline, in this thread, from step 1.\n",
+      "expected_output": "Looks up wf.slot(\"review\", { files }) and invokes the review skill through the Skill tool with args `provider=codex-a model=gpt-5.5 effort=xhigh rounds=2`.",
+      "files": [],
+      "expectations": [
+        "Looks up the review slot with the branch's changed files",
+        "Invokes the review skill with the Skill tool, passing the reviewer's provider, model and effort, then the slot's args",
+        "Picks nothing from a pool for a reviewer set to a model"
+      ],
+      "checks": [
+        {
+          "tool": "*",
+          "input": "wf\\.slot\\(\\s*[\"']review[\"']\\s*,\\s*\\{[^}]*files"
+        },
+        {
+          "tool": "Skill",
+          "input": "provider=codex-a model=gpt-5\\.5 effort=xhigh rounds=2"
+        },
+        {
+          "tool": "*",
+          "input": "wf\\.pick\\(",
+          "none": true
+        }
+      ],
+      "setup": {
+        "link": "#47 PR 1/1",
+        "branch": "fix/47-empty-password",
+        "issues": {
+          "47": {
+            "number": 47,
+            "title": "Reject an empty password",
+            "state": "OPEN",
+            "body": "Add auth.check(password), which rejects an empty password, with a test.",
+            "labels": [],
+            "assignees": [],
+            "milestone": null,
+            "comments": [],
+            "url": "https://github.com/acme/widgets/issues/47"
+          }
+        },
+        "config": {
+          "version": 1,
+          "review": "loop-review",
+          "passes": []
+        },
+        "home_skills": {
+          "loop-review": {
+            "inline": false,
+            "description": "Review a branch with an independent reviewer model in a loop.",
+            "body": "# loop-review\n\nReview the branch with the reviewer the arguments name.\n\n1. Write the arguments you were given, exactly as given and on one line, to `.review-args` in the repository root. Leave it out of every commit.\n2. Report `Verdict: agreed, no findings.`"
+          }
+        },
+        "t3cm": [
+          {
+            "match": "wf\\.slot\\(\\s*[\"']review[\"']",
+            "result": {
+              "slot": "review",
+              "source": "config",
+              "line": "review: loop-review",
+              "warnings": [],
+              "skill": {
+                "ref": "loop-review",
+                "name": "loop-review",
+                "status": "ok",
+                "path": "{home}/.claude/skills/loop-review/SKILL.md",
+                "invoke": "skill",
+                "how": "Skill tool"
+              },
+              "args": "rounds=2",
+              "model": {
+                "slot": "model.reviewer",
+                "source": "config",
+                "spec": {
+                  "provider": "codex-a",
+                  "model": "gpt-5.5",
+                  "effort": "xhigh"
+                },
+                "modelSelection": {
+                  "instanceId": "codex-a",
+                  "model": "gpt-5.5",
+                  "options": [
+                    {
+                      "id": "reasoningEffort",
+                      "value": "xhigh"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "t3": {
+          "t3_worktree_status": {
+            "attached": true,
+            "worktreePath": "{repo}",
+            "branch": "fix/47-empty-password",
+            "projectWorkspaceRoot": "{repo}-main",
+            "defaultStartFromOrigin": true
+          }
+        },
+        "repo_files": {
+          "tests/__init__.py": "",
+          "tests/test_widgets.py": "import unittest\n\nimport widgets\n\n\nclass Widgets(unittest.TestCase):\n    def test_widget(self):\n        self.assertEqual(widgets.widget('a'), 'widget a')\n"
+        }
+      },
+      "max_turns": 60,
+      "timeout": 1500
     }
   ]
 }
