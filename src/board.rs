@@ -5232,6 +5232,36 @@ impl Wf {
             .collect()
     }
 
+    fn instance_labels(caps: Option<&Value>, settings: &Value) -> (serde_json::Map<String, Value>, Vec<String>) {
+        let instances: Vec<(&str, &str, &str)> = caps
+            .and_then(|c| c["providers"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|p| {
+                let id = p["providerInstanceId"].as_str().filter(|s| !s.is_empty())?;
+                let name = p["displayName"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(id);
+                Some((id, name, p["driverKind"].as_str().unwrap_or_default()))
+            })
+            .collect();
+        let mut seen: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+        for (_, name, _) in &instances {
+            *seen.entry(name).or_default() += 1;
+        }
+        let labels = instances
+            .iter()
+            .map(|&(id, name, driver)| {
+                if seen[name] < 2 {
+                    return (id.to_string(), json!(name));
+                }
+                let home = settings[id]["config"]["homePath"].as_str().map(str::trim).filter(|s| !s.is_empty());
+                let driver = if driver.is_empty() { "unknown" } else { driver };
+                (id.to_string(), json!(format!("{name} · {driver} driver · {}", home.unwrap_or("default home"))))
+            })
+            .collect();
+        let shared = seen.into_iter().filter(|(_, n)| *n > 1).map(|(name, _)| name.to_string()).collect();
+        (labels, shared)
+    }
+
     pub async fn models_view(&self) -> Result<Value> {
         let (mut caps_base, caps_err) = match self.harness().capabilities(None).await {
             Ok(c) => (Some(to_json(&c)), None),
@@ -5386,11 +5416,14 @@ impl Wf {
             }
 
             let providers = Self::providers_from_caps(caps_base.as_ref());
+            let (instance_labels, shared_names) = Self::instance_labels(caps_base.as_ref(), &self.instance_settings());
             return Ok(json!({
                 "ticket": ticket,
                 "worker": worker,
                 "ask": ask,
                 "providers": providers,
+                "instanceLabels": instance_labels,
+                "sharedInstanceNames": shared_names,
                 "pools": pools,
                 "projects": projects_out,
                 "trackers": config.trackers,

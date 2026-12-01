@@ -1978,6 +1978,7 @@ async fn a_member_without_a_reserve_shows_its_instance_default() {
         &before,
         &format!(
             r#"{RESERVE_HELPERS}
+  modelsState.data = {{ instanceLabels: {{}} }};
   await open();
   showSection("pools");
   const shown = [0, 1, 2].map((i) => reserve("pools.opus.members." + i + ".reserve"));
@@ -2087,25 +2088,29 @@ async fn instance_reserves_are_set_and_cleared_in_pools() {
   await open();
   showSection("pools");
   const before = field("instances.claude-b.reserve") ? "shown" : "absent";
-  modelsState.data = {{ providers: [{{ id: "claude-b", name: "Claude B", driver: "claudeAgent", models: [] }}] }};
+  modelsState.data = {{ providers: [{{ id: "claude-b", name: "Claude B", driver: "claudeAgent", models: [] }}], instanceLabels: {{ "claude-b": "Claude B" }} }};
   settingsModelsChanged();
   const label = field("instances.claude-b.reserve").closest(".conf-field").querySelector("label").textContent;
+  modelsState.data = {{ ...modelsState.data, instanceLabels: {{ "claude-b": "Claude Two" }} }};
+  settingsModelsChanged();
+  const renamed = field("instances.claude-b.reserve").closest(".conf-field").querySelector("label").textContent;
   const unset = reserve("instances.claude-b.reserve");
   const members = reserve("pools.opus.members.0.reserve");
   type(field("instances.claude-b.reserve"), "35");
   const member = reserve("pools.opus.members.0.reserve");
   field("instances.claude-a.reserve").closest(".conf-field").querySelector("button").click();
   await saveSettings();
-  return {{ before, label, unset, members, member, ids: conf.instanceIds, puts: puts() }};"#
+  return {{ before, label, renamed, unset, members, member, ids: conf.instanceIds, puts: puts() }};"#
         ),
     )
     .await;
     assert_eq!(r["before"], "absent", "only listed or saved instances show: {r}");
     assert_eq!(r["ids"], json!(["claude-b", "claude-a"]), "{r}");
-    assert_eq!(r["label"], "Claude B (claude-b)", "{r}");
+    assert_eq!((&r["label"], &r["renamed"]), (&json!("Claude B"), &json!("Claude Two")), "{r}");
     assert_eq!((&r["unset"]["value"], &r["unset"]["label"]), (&json!("0"), &json!("Default")), "{r}");
     assert_eq!(r["members"]["label"], "Inherited", "a rebuild repaints the reset labels: {r}");
     assert_eq!(r["member"]["placeholder"], "35", "{r}");
+    assert!(r["member"]["help"].as_str().unwrap().ends_with("35% from instance Claude Two."), "{r}");
     let want = json!({"instances": {"claude-b": {"reserve": 35}}, "pools": {"opus": reserve_pool(json!([{"instanceId": "claude-b"}]))}});
     let puts = r["puts"].as_array().unwrap();
     assert_eq!(puts.len(), 1, "{r}");
