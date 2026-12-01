@@ -508,6 +508,19 @@ async fn a_root_that_joins_later_loses_its_earlier_launches_when_that_link_close
 }
 
 #[tokio::test]
+async fn init_on_an_open_link_clears_flags_a_crashed_join_left() {
+    let h = H::new();
+    h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
+    h.wf(TICKET, "openChild", json!({"role": "worker", "label": "w"})).await;
+    h.app.store.link_bind(TICKET, true, |_| Bind::Saved(bare_link(TICKET, BOSS, "t"))).unwrap();
+    assert!(h.app.store.pending_all().unwrap()[0].unlinked);
+    h.wf(TICKET, "init", json!({"role": "ticket"})).await;
+    assert!(!h.app.store.pending_all().unwrap()[0].unlinked);
+    h.wf(TICKET, "send", json!({"kind": "handoff", "body": "done"})).await;
+    assert_eq!(h.tick(1).await, vec!["dropped pending w: parent closed"]);
+}
+
+#[tokio::test]
 async fn a_reinitialized_root_keeps_the_launches_it_adopts() {
     let h = H::new();
     h.wf(TICKET, "join", json!({"parent": BOSS, "label": "t", "role": "ticket"})).await;
