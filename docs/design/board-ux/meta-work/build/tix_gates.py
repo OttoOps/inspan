@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the built board's report.json: grouped-list gates (C1-C5, U1, N1, G11, strict CSP), Needs you and #tele (M2, M3), the Initiatives rollup (M1, M3, M4), the semantic zoom drawer (Z1, Z3b), the 390 px phone gate (Z3) and the keyboard contract."""
+"""Check the built board's report.json: grouped-list gates (C1-C5, U1, N1, G11, strict CSP), Needs you and #tele (M2, M3), the Initiatives rollup (M1, M3, M4), the semantic zoom drawer (Z1, Z3b), graph-first Queue & Graph (Z2), the 390 px phone gate (Z3) and the keyboard contract."""
 
 from __future__ import annotations
 
@@ -342,6 +342,7 @@ def init_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
 
 
 ZOOM_DIRECT = ["ledger#58", "widgets#104", "widgets#105", "widgets#107", "widgets#151"]
+ZOOM_DIRECT_IDS = ["acme/" + k for k in ZOOM_DIRECT]
 
 
 def zoom_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
@@ -362,7 +363,7 @@ def zoom_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
         "mentionsRun": "run-1" in l1["text"] and "run-1" in (l1["head"] or "") + l1["text"],
         "progress": any(s.startswith("Run progress") for s in l1["sections"]) and "2/12 done" in l1["text"],
         "chain": l1["chain"] is not None and all(t in l1["chain"] for t in ("Holds 5 direct", "ledger#58 (cross-repo acme/ledger, in Billing (run-2))", "6 transitive total", "widgets#108 via widgets#105"))
-        and l1["chainButtons"] == ["Inspect widgets#103"],
+        and l1["chainButtons"] == ["Inspect widgets#103", "Trace on Graph"],
         "tickets": len([t for t in l1["tix"] if not t.startswith("Nested sub-epic")]) == 5 and l1["tix"][0].startswith("widgets#100")
         and "epic watcher" in l1["tix"][0] and l1["tix"][0].endswith("Blocked on you") and "Nested sub-epic widgets#110: Conflict resolution" in l1["tix"],
         "prs": len(l1["prs"]) > 0 and all(p.startswith("PR #") for p in l1["prs"]),
@@ -395,6 +396,72 @@ def zoom_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
         "Z1": {"pass": all(z1.values()), "checks": z1, "level1": {k: l1[k] for k in ("crumb", "sections", "chain", "tix", "prs", "backlog")},
                "level2": {k: l2[k] for k in ("crumb", "down", "downN")}, "before": before, "closed": z["closed"]["scroll"]},
         "Z3b": {"pass": all(z3b.values()), "checks": z3b},
+    }
+
+
+GRAPH_COLS = ["Root & epic watcher", "Top bottleneck & active", "Direct unlocks (5)", "Transitive (+1) & nested queue"]
+HELD = {"acme/ledger#58", "acme/widgets#104", "acme/widgets#105", "acme/widgets#107", "acme/widgets#151", "acme/widgets#108"}
+
+
+def share(d: dict[str, Any]) -> float:
+    return d["split"]["graph"] / (d["split"]["graph"] + d["split"]["flow"])
+
+
+def graph_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
+    g = report["graph"][layout]
+    a, a12, dark, x = g["arrive"], g["arrive1280"], g["arriveDark"], g["expanded"]
+    summary = {b["id"]: b for b in a["summary"]}
+    sync, billing = summary.get("run:run-1", {"lines": []}), summary.get("run:run-2", {"lines": []})
+    nodes = sum(int(re.search(r"(\d+) graph nodes?", " ".join(b["lines"])).group(1)) for b in a["summary"] if re.search(r"(\d+) graph nodes?", " ".join(b["lines"])))
+    exp = x["expanded"] or {"cols": [], "nodes": []}
+    by = {n["id"]: n for n in exp["nodes"]}
+    down = {n["id"] for n in exp["nodes"] if " down" in n["cls"]}
+    hot = [n["id"] for n in exp["nodes"] if " hot" in n["cls"]]
+    cross = [n["id"] for n in exp["nodes"] if " cross" in n["cls"]]
+    dim = [n["id"] for n in exp["nodes"] if " dim" in n["cls"]]
+    flow = a["flow"]
+    z2 = {
+        "arrival": a["view"] == "queue" and a["mode"] == "grouped" and a["graphFirst"] and a["segRole"] == "group"
+        and [s[0] for s in a["seg"] if s[2] == "true"] == ["grouped"] and a["cp"] == "Critical path: widgets#103 (6 held)",
+        "split": abs(share(a) - 0.52) <= 0.02 and a["split"]["flowBottom"] <= a["split"]["mainBottom"]
+        and abs(share(x) - 0.67 / 0.98) <= 0.02 and x["split"]["flowBottom"] <= x["split"]["mainBottom"],
+        "banner": a["banner"] is not None and a["banner"]["oneLine"] and a["banner"]["inView"]
+        and a["banner"]["text"].startswith("Critical holding edge: widgets#103 (Sync engine v2) blocks 5 direct (")
+        and "6 transitive (+widgets#108), crossing into Billing via ledger#58." in a["banner"]["text"],
+        "summaryInView": len(a["summary"]) >= 6 and sum(b["inView"] for b in a["summary"]) == len(a["summary"])
+        and sum(b["inView"] for b in a12["summary"]) >= 6,
+        "coverage": nodes == 50 and "50 issues · 38 edges" in a["header"],
+        "summaryContent": sync["lines"][:3] == ["Sync engine v2Blocked on you", "run-1 · epic widgets#100 · 19 graph nodes", "2/12 done · 5 slots (4+w) · 3 run · 6 wait"]
+        and sync["lines"][3:] == ["→ Holds 1 cross-group edge to Billing (widgets#103 → ledger#58)"]
+        and billing["lines"][3:] == ["← Waiting on Sync engine v2 (widgets#103 blocks ledger#58)"]
+        and all(b["expanded"] == "false" for b in a["summary"]),
+        "expanded": x["mode"] == "expanded" and x["compact"] and [c[0] for c in exp["cols"]] == GRAPH_COLS
+        and set(exp["cols"][2][1]) == set(ZOOM_DIRECT_IDS) and exp["cols"][1][1][:1] == ["acme/widgets#103"]
+        and "acme/widgets#108" in exp["cols"][3][1] and summary.get("run:run-1") is not None,
+        "criticalPath": down == HELD and hot == ["acme/widgets#103"] and cross == ["acme/ledger#58"]
+        and len(dim) == len(exp["nodes"]) - 7 and by.get("acme/ledger#58", {}).get("tag") == "· Cross-repo (Billing)",
+        "inView": len(exp["nodes"]) >= 12 and all(n["inView"] for n in exp["nodes"]) and not x["pageScroll"],
+        "inspector": g["inspect"]["drawer"]["open"] and g["inspect"]["view"] == "queue"
+        and g["inspect"]["drawer"]["crumb"] == ["Initiatives", "Sync engine v2", "widgets#103"]
+        and not g["inspectBack"]["drawer"]["open"] and (g["inspectBack"]["focus"] or {}).get("id") == "acme/widgets#103",
+        "collapse": g["collapsed"]["mode"] == "grouped" and (g["collapsed"]["focus"] or {}).get("id") == "run:run-1"
+        and g["critical"]["mode"] == "expanded" and (g["critical"]["focus"] or {}).get("id") == "acme/widgets#103",
+        "trace": "Trace on Graph" in g["chain"] and g["trace"]["view"] == "queue" and g["trace"]["mode"] == "expanded"
+        and not g["trace"]["drawer"]["open"] and (g["trace"]["focus"] or {}).get("id") == "acme/widgets#103",
+        "flowQueue": "Ready13 · 1 offered, 12 wait for slot" in flow["ready"] and len(flow["rows"]) == 13 and all(r["pills"] == 0 for r in flow["rows"])
+        and flow["rows"][0] == {"label": "ledger#45", "slot": "Offered free slot (a5)", "pills": 0}
+        and all(r["slot"] == "Waits for slot" for r in flow["rows"][1:])
+        and flow["blocked"].startswith("Blocked by dependency") and flow["blocked"].endswith("11")
+        and sorted(r["label"] for r in flow["held"] if r["hot"]) == ["ledger#58", "widgets#104", "widgets#105", "widgets#107", "widgets#151"],
+    }
+    return {
+        "Z2": {"pass": all(z2.values()), "checks": z2, "summary": [[b["id"], b["inView"], b["lines"]] for b in a["summary"]],
+               "summaryInView1280": sum(b["inView"] for b in a12["summary"]), "split": [share(a), share(x)], "expanded": exp["cols"]},
+        "U1": {"pass": all(not d["pageScroll"] and not d["sideways"] for d in (a, a12, dark, x, g["expand1280"])) and not g["phone"]["sideways"],
+               "phoneSideways": g["phone"]["sideways"]},
+        "N1": {"pass": a["slop"] == 0 and dark["slop"] == 0 and x["slop"] == 0},
+        "G11": {"pass": a["contrast"]["min"] >= 4.5 and dark["contrast"]["min"] >= 4.5 and x["contrast"]["min"] >= 4.5,
+                "light": a["contrast"], "dark": dark["contrast"], "expanded": x["contrast"]},
     }
 
 
@@ -544,6 +611,7 @@ def main() -> None:
             "phone": phone_gates(report, layout),
             "keys": key_gates(report, layout),
             "zoom": zoom_gates(report, layout),
+            "graph": graph_gates(report, layout),
         }
         result["layouts"][layout] = g
         ok = ok and all(v["pass"] for pane in g.values() for v in pane.values())
