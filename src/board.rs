@@ -822,6 +822,60 @@ fn epic_ticket_brief(url: &str, label: &str, id: &Identity, epic: &EpicLaunch) -
     format!("Work {url} with the t3-ticket skill.\n\n{note}\n\n{}", board_link(label, id))
 }
 
+pub(crate) const EPIC_PREVIEW: Duration = Duration::from_secs(6);
+
+#[derive(Clone)]
+pub(crate) struct Claimed {
+    id: u64,
+    label: String,
+    issue: String,
+}
+
+pub(crate) struct LaunchClaim<'a> {
+    wf: &'a Wf,
+    id: u64,
+    repo: String,
+    number: u64,
+}
+
+impl LaunchClaim<'_> {
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub(crate) async fn preview(&self) -> Option<EpicLaunch> {
+        let budget = Duration::from_millis(self.wf.epic_preview_ms.load(Ordering::Relaxed));
+        match tokio::time::timeout(budget, Box::pin(self.wf.epic_launch(&self.repo, self.number))).await {
+            Ok(epic) => epic,
+            Err(_) => {
+                tracing::warn!(
+                    "flow: previewing a run for {}#{} took over {budget:?}, so it launches as a plain ticket",
+                    self.repo,
+                    self.number
+                );
+                None
+            }
+        }
+    }
+}
+
+impl Drop for LaunchClaim<'_> {
+    fn drop(&mut self) {
+        self.wf.unclaim(self.id);
+    }
+}
+
+pub(crate) struct Prelaunch<'a> {
+    claim: Option<LaunchClaim<'a>>,
+    epic: Option<EpicLaunch>,
+}
+
+impl<'a> Prelaunch<'a> {
+    pub(crate) fn new(claim: Option<LaunchClaim<'a>>, epic: Option<EpicLaunch>) -> Prelaunch<'a> {
+        Prelaunch { claim, epic }
+    }
+}
+
 fn unmapped_project_error(label: &str, issue: &Issue) -> String {
     match issue.tracker {
         Tracker::Github => format!(
@@ -2095,7 +2149,7 @@ impl Wf {
         Ok(rows)
     }
 
-    fn ensure_not_on_board(&self, label: &str, issue: Option<&str>) -> Result<()> {
+    fn ensure_not_on_board(&self, label: &str, issue: Option<&str>, own: Option<u64>) -> Result<()> {
         let same = |l: &str, i: Option<&str>| match (issue, i) {
             (Some(a), Some(b)) => self.same_issue_slug(a, b),
             _ => l == label || issue.is_some_and(|a| self.same_issue_slug(a, l)),
@@ -2107,6 +2161,9 @@ impl Wf {
         let pending = self.store.pending_all()?;
         if let Some(p) = pending.iter().find(|p| p.parent == BOARD && same(&p.label, p.identity.issue.as_deref())) {
             bail!("{} was launched and has not joined yet; the board reports it if it never does", p.label);
+        }
+        if let Some((l, _)) = self.claimed_launches(own.as_slice()).iter().find(|(l, i)| same(l, Some(i))) {
+            bail!("{l} is launching now; it shows on the board once it launches");
         }
         Ok(())
     }
@@ -2637,12 +2694,56 @@ impl Wf {
     }
 
     async fn launch_ticket_inline(&self, a: LaunchArgs) -> Result<Value> {
-        let (mut out, moved) = {
-            let _flow = self.flow_lock.lock().await;
-            self.launch_unlocked(a).await?
-        };
+        let claim = self.claim_launch(&a.issue).await?;
+        let (mut out, moved) = self.launch_previewed(a, claim).await?;
         self.move_launched_status(&mut out, moved).await;
         Ok(out)
+    }
+
+    pub fn set_epic_preview_budget(&self, budget: Duration) {
+        self.epic_preview_ms.store(u64::try_from(budget.as_millis()).unwrap_or(u64::MAX), Ordering::Relaxed);
+    }
+
+    fn claims(&self) -> std::sync::MutexGuard<'_, Vec<Claimed>> {
+        self.launch_claims.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn unclaim(&self, id: u64) {
+        self.claims().retain(|c| c.id != id);
+    }
+
+    pub(crate) fn claimed_launches(&self, except: &[u64]) -> Vec<(String, String)> {
+        self.claims().iter().filter(|c| !except.contains(&c.id)).map(|c| (c.label.clone(), c.issue.clone())).collect()
+    }
+
+    pub(crate) fn launch_taken(&self, raw: &str) -> bool {
+        parse_issue(raw).is_some_and(|i| self.ensure_not_on_board(&i.label(), Some(&i.slug()), None).is_err())
+    }
+
+    pub(crate) async fn claim_launch(&self, raw: &str) -> Result<Option<LaunchClaim<'_>>> {
+        let Some(issue) = parse_issue(raw).filter(|i| i.tracker == Tracker::Github) else { return Ok(None) };
+        let Some((owner, repo, number)) = issue.github_parts() else { return Ok(None) };
+        if !self.epic_preview_on() {
+            return Ok(None);
+        }
+        let _g = self.lock.lock().await;
+        let slug = issue.slug();
+        if self.ensure_not_on_board(&issue.label(), Some(&slug), None).is_err() || self.ticket_cap_full(None)?.is_some()
+        {
+            return Ok(None);
+        }
+        let id = self.claim_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        self.claims().push(Claimed { id, label: issue.label(), issue: slug });
+        Ok(Some(LaunchClaim { wf: self, id, repo: format!("{owner}/{repo}"), number }))
+    }
+
+    async fn launch_previewed(&self, a: LaunchArgs, claim: Option<LaunchClaim<'_>>) -> Result<(Value, Option<String>)> {
+        let epic = match &claim {
+            Some(c) => Box::pin(c.preview()).await,
+            None => None,
+        };
+        let _flow = self.flow_lock.lock().await;
+        Box::pin(self.launch_unlocked(a, Prelaunch::new(claim, epic))).await
     }
 
     pub(crate) async fn move_launched_status(&self, out: &mut Value, issue: Option<String>) {
@@ -2653,9 +2754,10 @@ impl Wf {
         }
     }
 
-    pub(crate) async fn launch_unlocked(&self, a: LaunchArgs) -> Result<(Value, Option<String>)> {
+    pub(crate) async fn launch_unlocked(&self, a: LaunchArgs, pre: Prelaunch<'_>) -> Result<(Value, Option<String>)> {
         let started = std::time::Instant::now();
         tracing::info!(issue = %a.issue, "launch of {} starting", a.issue);
+        let own = pre.claim.as_ref().map(|c| c.id);
         let issue = parse_issue(&a.issue).ok_or_else(|| {
             anyhow!(
                 "{:?} is not a supported issue reference; use a GitHub issue (<owner>/<repo>#<n> or URL), a GitLab issue URL (https://<host>/<group>/<project>/-/issues/<n>), or a Jira key/URL (PROJ-123 or https://<host>/browse/PROJ-123)",
@@ -2666,9 +2768,9 @@ impl Wf {
             issue: Some(issue.slug()),
             ..checked_identity("launchTicket", None, a.parent_issue.as_deref(), a.part.as_deref())?
         };
-        self.ensure_not_on_board(&issue.label(), identity.issue.as_deref())?;
+        self.ensure_not_on_board(&issue.label(), identity.issue.as_deref(), own)?;
         let err_label = if self.open_labels()?.contains(&issue.label()) { issue.slug() } else { issue.label() };
-        if let Some(full) = self.ticket_cap_full()? {
+        if let Some(full) = self.ticket_cap_full(own)? {
             return self.at_ticket_cap(&err_label, &full).map(|v| (v, None));
         }
         let wanted = nonempty(a.project);
@@ -2718,10 +2820,11 @@ impl Wf {
                 return self.launch_failed(&err_label, &format!("Cannot launch {err_label}: {e:#}")).map(|v| (v, None));
             }
         };
-        let label = match self.reserve_label(&issue.label(), false, Some(&project_id), Some(&issue), &identity).await? {
-            Ok(label) => label,
-            Err(full) => return self.at_ticket_cap(&err_label, &full).map(|v| (v, None)),
-        };
+        let label =
+            match self.reserve_label(&issue.label(), false, Some(&project_id), Some(&issue), &identity, own).await? {
+                Ok(label) => label,
+                Err(full) => return self.at_ticket_cap(&err_label, &full).map(|v| (v, None)),
+            };
         let title = match nonempty(a.title) {
             Some(t) => {
                 if let Some((owner, repo, n)) = issue.github_parts() {
@@ -2736,7 +2839,10 @@ impl Wf {
         };
         let epic = match issue.github_parts() {
             Some((owner, repo, n)) if issue.tracker == Tracker::Github => {
-                Box::pin(self.epic_launch(&format!("{owner}/{repo}"), n)).await
+                match self.epic_run_holding(&format!("{owner}/{repo}"), n) {
+                    Some(run) => Some(EpicLaunch::Running(run)),
+                    None => pre.epic.filter(|e| matches!(e, EpicLaunch::Offer(_))),
+                }
             }
             _ => None,
         };
@@ -2806,7 +2912,7 @@ impl Wf {
             Ok(r) => r,
             Err(e) => return self.launch_failed(&base, &format!("Cannot dispatch {base}: {e:#}")),
         };
-        let label = match self.reserve_label(&base, true, Some(&project_id), None, &Identity::default()).await? {
+        let label = match self.reserve_label(&base, true, Some(&project_id), None, &Identity::default(), None).await? {
             Ok(label) => label,
             Err(full) => return self.at_ticket_cap(&base, &full),
         };
@@ -2868,20 +2974,29 @@ impl Wf {
     }
 
     pub(crate) fn open_ticket_count(&self) -> Result<usize> {
-        let open: std::collections::HashSet<String> =
-            self.store.children(BOARD, true)?.into_iter().map(|l| l.child).collect();
-        let pending = self
+        self.open_ticket_count_but(None)
+    }
+
+    fn open_ticket_count_but(&self, own: Option<u64>) -> Result<usize> {
+        let links = self.store.children(BOARD, true)?;
+        let open: std::collections::HashSet<String> = links.iter().map(|l| l.child.clone()).collect();
+        let pending: Vec<Pending> = self
             .store
             .pending_all()?
             .into_iter()
             .filter(|p| p.parent == BOARD && !p.thread.as_ref().is_some_and(|t| open.contains(t)))
-            .count();
-        Ok(open.len() + pending)
+            .collect();
+        let held = |issue: &str| {
+            links.iter().filter_map(|l| l.identity.issue.as_deref()).any(|i| self.same_issue_slug(i, issue))
+                || pending.iter().filter_map(|p| p.identity.issue.as_deref()).any(|i| self.same_issue_slug(i, issue))
+        };
+        let claimed = self.claimed_launches(own.as_slice()).iter().filter(|(_, issue)| !held(issue)).count();
+        Ok(open.len() + pending.len() + claimed)
     }
 
-    pub(crate) fn ticket_cap_full(&self) -> Result<Option<String>> {
+    pub(crate) fn ticket_cap_full(&self, own: Option<u64>) -> Result<Option<String>> {
         let cap = self.config().max_tickets_total;
-        let running = self.open_ticket_count()?;
+        let running = self.open_ticket_count_but(own)?;
         Ok((running >= cap).then(|| {
             let tickets = if running == 1 { "ticket is" } else { "tickets are" };
             format!("{running} {tickets} running, at the maxTicketsTotal cap of {cap}")
@@ -2902,10 +3017,11 @@ impl Wf {
         project: Option<&str>,
         issue: Option<&Issue>,
         identity: &Identity,
+        own: Option<u64>,
     ) -> Result<std::result::Result<String, String>> {
         let params = self.config().link_params("overseer", "ticket")?;
         let _g = self.lock.lock().await;
-        if let Some(full) = self.ticket_cap_full()? {
+        if let Some(full) = self.ticket_cap_full(own)? {
             return Ok(Err(full));
         }
         let label = if suffix {
@@ -2915,7 +3031,7 @@ impl Wf {
                 .find(|l| !taken.contains(l))
                 .unwrap_or_default()
         } else {
-            self.ensure_not_on_board(wanted, identity.issue.as_deref())?;
+            self.ensure_not_on_board(wanted, identity.issue.as_deref(), own)?;
             if let (Some(iss), Some(pid)) = (issue, project) {
                 self.ensure_jira_not_in_project(iss, pid)?;
             }
@@ -2948,6 +3064,9 @@ impl Wf {
             identity: identity.clone(),
             brief: None,
         })?;
+        if let Some(id) = own {
+            self.unclaim(id);
+        }
         drop(_g);
         self.changed();
         Ok(Ok(label))
