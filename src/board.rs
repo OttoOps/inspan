@@ -15,6 +15,7 @@ use crate::contexts::ProjectFilter;
 use crate::field;
 use crate::flow::FlowPick;
 use crate::flow_run::{EPIC_GATE, EpicLaunch, RunArgs, RunCard, START_RUN};
+use crate::harness::{HarnessError, Project, ReadThread, Thread, View, to_json};
 use crate::issues::issue_key;
 use crate::moves::Offer;
 use crate::pools::{HeldPick, Picked};
@@ -1749,13 +1750,17 @@ impl Wf {
         let mut changed = false;
         let mut seen: Vec<String> = Vec::new();
         for p in self.project_list().await? {
-            let Some(id) = p["id"].as_str().filter(|i| ids.iter().any(|w| w == i)) else { continue };
+            let id = p.id.as_str();
+            if !ids.iter().any(|w| w == id) {
+                continue;
+            }
             seen.push(id.to_string());
-            let repo = match identity_repo(&p) {
+            let raw = to_json(&p);
+            let repo = match identity_repo(&raw) {
                 Some(r) => Some(r),
-                None => self.origin_repo(&p).await,
+                None => self.origin_repo(&raw).await,
             };
-            changed |= self.remember_project(id, &p["title"], repo);
+            changed |= self.remember_project(id, &json!(p.title), repo);
         }
         for id in ids.iter().filter(|i| !seen.contains(i)) {
             self.remember_project(id, &Value::Null, None);
@@ -2211,21 +2216,17 @@ impl Wf {
 
     pub(crate) async fn projects(&self) -> Result<Vec<Value>> {
         let all = self.project_list().await?;
-        Ok(all.into_iter().filter(|p| p["deletedAt"].is_null() && p["archivedAt"].is_null()).collect())
+        Ok(all.iter().filter(|p| p.active()).map(to_json).collect())
     }
 
-    pub(crate) async fn project_list(&self) -> Result<Vec<Value>> {
+    pub(crate) async fn project_list(&self) -> Result<Vec<Project>> {
         let mut out = Vec::new();
-        let mut cursor: Option<u64> = None;
+        let mut cursor: Option<String> = None;
         for _ in 0..20 {
-            let mut input = json!({"limit": 100});
-            if let Some(c) = cursor {
-                input["cursor"] = json!(c);
-            }
-            let r = self.t3.call("t3_project_list", input).await?;
-            out.extend(r["projects"].as_array().cloned().unwrap_or_default());
-            match r["nextCursor"].as_u64() {
-                Some(c) if Some(c) != cursor => cursor = Some(c),
+            let page = self.harness.list_projects(cursor.as_deref(), 100).await?;
+            out.extend(page.items);
+            match page.next_cursor {
+                Some(c) if Some(&c) != cursor.as_ref() => cursor = Some(c),
                 _ => break,
             }
         }
@@ -3262,30 +3263,33 @@ impl Wf {
         Ok(out)
     }
 
-    async fn last_answer(&self, thread: &str, max_chars: usize) -> Result<(Value, Option<String>)> {
-        let mut input = json!({"threadId": thread, "view": "messages", "limit": 20, "maxCharsPerItem": max_chars});
-        let mut th = Value::Null;
+    async fn last_answer(&self, thread: &str, max_chars: usize) -> Result<(Thread, Option<String>)> {
+        let mut read = ReadThread {
+            thread_id: thread.into(),
+            view: Some(View::Messages),
+            limit: Some(20),
+            max_chars_per_item: Some(u32::try_from(max_chars).unwrap_or(u32::MAX)),
+            ..ReadThread::default()
+        };
+        let mut th = None;
         for _ in 0..2 {
-            let r = self.t3.call("t3_thread_read", input.clone()).await?;
-            if th.is_null() {
-                th = r["thread"].clone();
-            }
-            let found = r["items"].as_array().and_then(|items| {
-                items
-                    .iter()
-                    .rev()
-                    .filter(|i| i["type"] == "assistant_message")
-                    .find_map(|i| i["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(String::from))
-            });
+            let r = self.harness.read_thread(&read).await?;
+            let th = th.get_or_insert(r.thread);
+            let found = r
+                .items
+                .iter()
+                .rev()
+                .filter(|i| i.kind == "assistant_message")
+                .find_map(|i| i.text.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(String::from));
             if found.is_some() {
-                return Ok((th, found));
+                return Ok((th.clone(), found));
             }
-            match r["earlierPosition"].as_u64() {
-                Some(p) => input["beforePosition"] = json!(p),
+            match r.earlier_position {
+                Some(p) => read.before_position = Some(p),
                 None => break,
             }
         }
-        Ok((th, None))
+        Ok((th.unwrap_or_default(), None))
     }
 
     pub async fn check_asks(&self, only: Option<i64>) -> Result<bool> {
@@ -3310,7 +3314,7 @@ impl Wf {
             let (th, answer) =
                 match self.last_answer(&thread, if is_triage || is_launch { 20_000 } else { 6_000 }).await {
                     Ok(x) => x,
-                    Err(e) if e.downcast_ref::<crate::t3::T3Error>().is_some_and(|t| t.is_not_found()) => {
+                    Err(e) if e.downcast_ref::<HarnessError>().is_some_and(|t| t.is_not_found()) => {
                         data["status"] = json!("gone");
                         if is_launch {
                             crate::launch_line::fail_launch_lines(
@@ -3363,7 +3367,7 @@ impl Wf {
             if !self.store.ask_is_open_unsettled(seq)? {
                 continue;
             }
-            let status = th["status"].as_str().unwrap_or("");
+            let status = th.status.as_str();
             let busy = if is_triage { !crate::wf::thread_is_stopped(&th) } else { crate::wf::thread_is_busy(&th) };
             let timeout = age >= self.config().board.ask_timeout_minutes as f64;
             let close = match (&answer, busy) {
@@ -3995,11 +3999,11 @@ impl Wf {
                 let pool = pool.ok_or_else(|| anyhow!("pool is required for mode \"pool\""))?;
                 let cfg = self.pool(&pool)?;
                 let caps = self
-                    .t3
-                    .call("orchestrator_capabilities", json!({}))
+                    .harness
+                    .capabilities(None)
                     .await
                     .map_err(|e| anyhow!("T3 capabilities unreachable: {}", self.t3.redact(e.to_string())))?;
-                crate::pools::check_members(&pool, &cfg, &caps)?;
+                crate::pools::check_members(&pool, &cfg, &to_json(&caps))?;
                 Ok(ValidatedModelSetting::Pool { pool })
             }
             other => bail!("unknown mode {other:?}; use \"model\" or \"pool\""),
@@ -4048,9 +4052,9 @@ impl Wf {
         };
         let mut scoped = Self::scoped_caps(base, m.provider, m.exact_instance);
         if slots::model_needs_search(&spec, &scoped) {
-            match self.t3.call("orchestrator_capabilities", json!({"search": m.model})).await {
+            match self.harness.capabilities(Some(m.model)).await {
                 Ok(extra) => {
-                    slots::merge_caps(base, &extra);
+                    slots::merge_caps(base, &to_json(&extra));
                     scoped = Self::scoped_caps(base, m.provider, m.exact_instance);
                 }
                 Err(e) => {
@@ -4141,8 +4145,8 @@ impl Wf {
             });
         };
         if slots::default_model_needs_search(base) {
-            match self.t3.call("orchestrator_capabilities", json!({"search": slots::DEFAULT_MODEL})).await {
-                Ok(extra) => slots::merge_caps(base, &extra),
+            match self.harness.capabilities(Some(slots::DEFAULT_MODEL)).await {
+                Ok(extra) => slots::merge_caps(base, &to_json(&extra)),
                 Err(e) => {
                     return json!({
                         "mode": "model",
@@ -4215,9 +4219,9 @@ impl Wf {
         });
         let Some(base) = caps_base else { return provider_default };
         if slots::default_model_needs_search(base)
-            && let Ok(extra) = self.t3.call("orchestrator_capabilities", json!({"search": slots::DEFAULT_MODEL})).await
+            && let Ok(extra) = self.harness.capabilities(Some(slots::DEFAULT_MODEL)).await
         {
-            slots::merge_caps(base, &extra);
+            slots::merge_caps(base, &to_json(&extra));
         }
         if slots::model_offers(base, slots::DEFAULT_MODEL, Some(slots::DEFAULT_PROVIDER)).is_empty() {
             return provider_default;
@@ -4410,8 +4414,8 @@ impl Wf {
     }
 
     pub async fn models_view(&self) -> Result<Value> {
-        let (mut caps_base, caps_err) = match self.t3.call("orchestrator_capabilities", json!({})).await {
-            Ok(v) => (Some(v), None),
+        let (mut caps_base, caps_err) = match self.harness.capabilities(None).await {
+            Ok(c) => (Some(to_json(&c)), None),
             Err(e) => (None, Some(self.t3.redact(e.to_string()))),
         };
         let (projects_list, projects_err) = match self.projects().await {

@@ -1235,11 +1235,12 @@ async fn run_doctor(a: DoctorArgs) -> Result<ExitCode> {
 }
 
 async fn direct_caps(state: &StateArgs) -> Result<Value> {
-    use t3_codemode::t3::T3Client;
     let store = Arc::new(Store::open(&state_dir(state))?);
     let clock = Arc::new(SystemClock);
-    let t3 = HttpT3::new(store, clock);
-    t3.call("orchestrator_capabilities", json!({})).await.map_err(|e| anyhow::anyhow!("{e}"))
+    let kind = Config::load(&config::default_path()).map(|c| c.harness).unwrap_or_default();
+    let harness = t3_codemode::harness::build(kind, Arc::new(HttpT3::new(store, clock)));
+    let caps = harness.capabilities(None).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok(t3_codemode::harness::to_json(&caps))
 }
 
 async fn run_setup(cmd: SetupCmd) -> Result<ExitCode> {

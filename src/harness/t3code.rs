@@ -45,6 +45,7 @@ fn project(tool: &str, raw: &Value) -> Result<Project> {
         canonical_key: id["canonicalKey"].as_str().map(String::from),
         owner: id["owner"].as_str().map(String::from),
         name: id["name"].as_str().map(String::from),
+        web_url: id["webUrl"].as_str().map(String::from),
         remote_url: id["locator"]["remoteUrl"].as_str().map(String::from),
     });
     let text = |k: &str| raw[k].as_str().map(String::from);
@@ -294,6 +295,50 @@ mod tests {
         fake.set_projects(vec![rootless]);
         assert_eq!(h.list_projects(None, 100).await.unwrap().items[0].workspace_root, None);
         assert!(!page.items[1].active());
+    }
+
+    #[tokio::test]
+    async fn projects_serialize_their_identity_in_t3s_shape() {
+        let (fake, h) = harness();
+        let mut known = fake_project("p1", "/src/widgets");
+        let identity = json!({
+            "canonicalKey": "github.com/acme/widgets", "owner": "acme", "name": "widgets",
+            "webUrl": "https://github.com/acme/widgets", "locator": {"remoteUrl": "git@github.com:acme/widgets.git"}
+        });
+        known["repositoryIdentity"] = identity.clone();
+        fake.set_projects(vec![known]);
+
+        let page = h.list_projects(None, 100).await.unwrap();
+        let shown = crate::harness::to_json(&page.items[0]);
+
+        assert_eq!(
+            page.items[0].repository.as_ref().unwrap().web_url.as_deref(),
+            Some("https://github.com/acme/widgets")
+        );
+        assert_eq!(shown["repositoryIdentity"], identity);
+        assert_eq!(shown["workspaceRoot"], "/src/widgets");
+        assert!(shown.get("archivedAt").is_none());
+    }
+
+    #[tokio::test]
+    async fn fields_that_name_no_identity_may_be_missing() {
+        let (fake, h) = harness();
+        fake.set_providers(vec![json!({"providerInstanceId": "codex", "driverKind": null, "models": [{"id": "gpt"}]})]);
+        let mut th = thread("w", "idle", "2026-11-17T12:00:00Z");
+        th["pendingBackgroundTasks"] = json!([{"id": "b1"}]);
+        th["linkedPullRequest"] = json!({"number": 7});
+        fake.put(th);
+        fake.set_items("w", vec![json!({"position": 1, "type": null, "text": "?"})]);
+        fake.set_runs("w", vec![json!({"status": "completed"})]);
+
+        let caps = h.capabilities(None).await.unwrap();
+        let r = h.read_thread(&ReadThread::latest("w")).await.unwrap();
+
+        assert_eq!(caps.providers[0].driver, "");
+        assert!(crate::harness::to_json(&caps)["providers"][0].get("driverKind").is_none());
+        assert_eq!(r.thread.pending_background_tasks.as_ref().map(Vec::len), Some(1));
+        assert_eq!(r.thread.linked_pull_request.as_ref().unwrap().url, "");
+        assert_eq!((r.items[0].kind.as_str(), r.recent_runs[0].run_id.as_str()), ("", ""));
     }
 
     #[tokio::test]
