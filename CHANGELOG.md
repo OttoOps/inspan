@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0](https://github.com/OttoOps/t3-codemode/compare/v0.22.0...v0.23.0) - 2026-12-01
+
+### Added
+
+- *(web)* proxy the T3 Code voice API
+
+### Fixed
+
+- *(web)* send voice only to loopback or https T3
+- *(pools)* roll back picks of failed launches
+- *(flow)* resolve epic preview before reserving
+
+### Other
+
+- *(web)* cover voice session end, cap and 502
+- document the board voice routes
+- *(adr)* record the epic preview launch claim
+
 ## [0.22.0](https://github.com/OttoOps/t3-codemode/compare/v0.21.0...v0.22.0) - 2026-12-01
 
 ### Added
