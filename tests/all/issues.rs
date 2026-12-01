@@ -1182,3 +1182,94 @@ async fn a_slow_status_write_does_not_hold_the_flow_lock_against_the_next_launch
     assert_eq!(first["issueStatus"]["status"], "In progress", "{first}");
     assert_eq!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("In progress"));
 }
+
+async fn ticket_on(h: &H, issue: &str) {
+    let code = format!("async () => wf.init({{ role: 'ticket', issue: '{issue}' }})");
+    assert_eq!(result(&h.exec_as(TICKET, &code).await)["parent"], BOARD);
+}
+
+async fn ticket_sends(h: &H, kind: &str) -> Value {
+    h.wf(TICKET, "send", json!({"kind": kind, "body": "widgets#41 is done"})).await
+}
+
+#[tokio::test]
+async fn a_ticket_that_closes_its_issue_lands_it_on_done() {
+    let h = H::new();
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    result(&h.exec("async () => wf.issueStatus({ url: 'Acme/widgets#41', status: 'In review' })").await);
+    ticket_on(&h, "Acme/widgets#41").await;
+    h.github.close_issue("Acme/widgets", 41);
+
+    let r = ticket_sends(&h, "handoff").await;
+    assert_eq!(
+        r["issueStatus"],
+        json!({"set": true, "changed": true, "issue": "Acme/widgets#41", "status": "Done", "previous": "In review"}),
+        "{r}"
+    );
+    assert_eq!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("Done"));
+}
+
+#[tokio::test]
+async fn a_ticket_closed_as_not_planned_lands_its_issue_on_not_planned() {
+    let h = H::new();
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    result(&h.exec("async () => wf.issueStatus({ url: 'Acme/widgets#41', status: 'In progress' })").await);
+    ticket_on(&h, "Acme/widgets#41").await;
+    h.github.close_issue_as("Acme/widgets", 41, "NOT_PLANNED");
+
+    let r = ticket_sends(&h, "closed").await;
+    assert_eq!(r["issueStatus"]["status"], "Not planned", "{r}");
+    assert_eq!(r["issueStatus"]["previous"], "In progress", "{r}");
+    assert_eq!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("Not planned"));
+}
+
+#[tokio::test]
+async fn a_ticket_that_leaves_its_issue_open_moves_nothing() {
+    let h = H::new();
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    result(&h.exec("async () => wf.issueStatus({ url: 'Acme/widgets#41', status: 'In progress' })").await);
+    ticket_on(&h, "Acme/widgets#41").await;
+    let writes = h.github.operations().iter().filter(|o| *o == "setIssueStatus").count();
+
+    let r = ticket_sends(&h, "closed").await;
+    assert!(r.get("issueStatus").is_none(), "{r}");
+    assert_eq!(h.github.operations().iter().filter(|o| *o == "setIssueStatus").count(), writes);
+    assert_eq!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("In progress"));
+}
+
+#[tokio::test]
+async fn a_closed_ticket_in_a_repo_without_planning_statuses_behaves_as_before() {
+    let h = H::new();
+    h.github.add_repo("Acme/widgets");
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    ticket_on(&h, "Acme/widgets#41").await;
+    h.github.close_issue("Acme/widgets", 41);
+
+    let r = ticket_sends(&h, "handoff").await;
+    assert_eq!(r["closed"], true, "{r}");
+    assert!(r.get("issueStatus").is_none(), "{r}");
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()));
+    assert_eq!(h.github.issue_status("Acme/widgets", 41), None);
+}
+
+#[tokio::test]
+async fn a_failed_done_write_is_reported_and_the_handoff_still_lands() {
+    let h = H::new();
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    ticket_on(&h, "Acme/widgets#41").await;
+    h.github.close_issue("Acme/widgets", 41);
+    h.github
+        .fault(Rule::on("setIssueStatus").fail(Failure::typed("FORBIDDEN", "Resource not accessible by integration")));
+
+    let r = ticket_sends(&h, "handoff").await;
+    assert_eq!(r["issueStatus"]["set"], false, "{r}");
+    assert_eq!(r["issueStatus"]["reason"], "failed", "{r}");
+    assert!(
+        h.app.store.link_get(TICKET).unwrap().unwrap().closed,
+        "a failed Status write does not hold up the handoff"
+    );
+}

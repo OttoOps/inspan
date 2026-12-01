@@ -823,3 +823,33 @@ async fn a_merged_follow_up_pr_of_an_earlier_part_moves_back_to_in_progress() {
 
     assert_eq!(h.github.issue_status(REPO, 41).as_deref(), Some("In progress"));
 }
+
+#[tokio::test]
+async fn a_closed_ticket_lands_on_done_and_a_late_in_review_does_not_move_it_back() {
+    let h = setup(merge_only());
+    with_statuses(&h).await;
+    ticket_and_worker(&h, "1/1", Some("rebase")).await;
+    open_pr(&h, false);
+    h.github.close_issue(REPO, 41);
+
+    let r = h.wf(TICKET, "send", json!({"kind": "handoff", "body": "widgets#41 delivered"})).await;
+    assert_eq!(r["issueStatus"]["status"], "Done", "the ticket's issue comes from its worker's link: {r}");
+    assert_eq!(h.github.issue_status(REPO, 41).as_deref(), Some("Done"));
+
+    let r = opened(&h).await;
+    assert_eq!(r["issueStatus"]["set"], false, "{r}");
+    assert_eq!(r["issueStatus"]["reason"], "closed", "{r}");
+    assert_eq!(h.github.issue_status(REPO, 41).as_deref(), Some("Done"));
+}
+
+#[tokio::test]
+async fn a_worker_handoff_leaves_a_closed_issue_to_its_ticket() {
+    let h = setup(merge_only());
+    with_statuses(&h).await;
+    ticket_and_worker(&h, "1/1", Some("rebase")).await;
+    h.github.close_issue(REPO, 41);
+
+    let r = h.wf(WORKER, "send", json!({"kind": "handoff", "body": "PR 1/1 merged"})).await;
+    assert!(r.get("issueStatus").is_none(), "{r}");
+    assert_eq!(h.github.issue_status(REPO, 41).as_deref(), Some("In progress"));
+}

@@ -1113,6 +1113,10 @@ impl FakeGitHub {
         self.update_issue(repo, number, json!({"state": "CLOSED"}));
     }
 
+    pub fn close_issue_as(&self, repo: &str, number: u64, reason: &str) {
+        self.update_issue(repo, number, json!({"state": "CLOSED", "stateReason": reason}));
+    }
+
     pub fn set_planning_statuses(&self, repo: &str, names: &[&str]) {
         let mut st = self.st();
         let key = repo.to_ascii_lowercase();
@@ -1670,9 +1674,16 @@ fn issue_status_query(st: &GhState, variables: &Value) -> Value {
     };
     let nodes: Vec<Value> =
         st.planning_statuses.get(&lookup).into_iter().flatten().map(|(id, n)| json!({"id": id, "name": n})).collect();
-    let issue = st.issues.get(&(lookup.clone(), number)).map(
-        |i| json!({"id": issue_node_id(&lookup, number), "status": i.get("status").cloned().unwrap_or(Value::Null)}),
-    );
+    let issue = st.issues.get(&(lookup.clone(), number)).map(|i| {
+        let state = i["state"].as_str().unwrap_or("OPEN");
+        let reason = match i.get("stateReason") {
+            Some(r) => r.clone(),
+            None if state == "CLOSED" => json!("COMPLETED"),
+            None => Value::Null,
+        };
+        json!({"id": issue_node_id(&lookup, number), "state": state, "stateReason": reason,
+            "status": i.get("status").cloned().unwrap_or(Value::Null)})
+    });
     let mut out = json!({"data": {"repository": {"planningStatuses": {"nodes": nodes}, "issue": issue}}});
     if issue.is_none() {
         out["errors"] = json!([{"type": "NOT_FOUND", "message": format!("Could not resolve to an Issue with the number of {number}.")}]);
