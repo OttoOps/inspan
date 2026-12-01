@@ -46,6 +46,11 @@ are.
 - `T3 Code is not running here: no readable .../server-runtime.json`: start T3
   Code. If T3 keeps its home somewhere other than `~/.t3`, set `T3CODE_HOME`
   for the service.
+- `t3cm refuses the T3 Code origin ... from ...`: the origin is plain
+  `http://` on a host that is not loopback, so t3cm will not send its T3
+  bearer there. Fix the source the message names: unset or correct
+  `T3CM_T3_ORIGIN`, or point T3 Code at a loopback or `https://` origin. See
+  [Security model](security.md#t3-sign-in).
 - `no t3 binary found; set T3CM_T3_BIN`: the service could not find the `t3`
   CLI it uses to mint pairing codes. Set `T3CM_T3_BIN` to its path.
 - `` `t3 ...` failed: ``: the `t3` CLI ran and failed. The rest of the message

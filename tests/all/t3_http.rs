@@ -509,3 +509,94 @@ async fn voice_session_is_lazy_stored_refreshed_rotated_and_redacted() {
     assert_eq!(state.lock().unwrap().issued, ["tok-1"], "the MCP token is never re-minted for voice");
     t3.call("echo", json!({})).await.unwrap();
 }
+
+#[tokio::test]
+async fn t3_origin_must_be_loopback_http_or_https() {
+    use t3_codemode::store::StoredToken;
+
+    const TEST: &str = "t3_http::t3_origin_must_be_loopback_http_or_https";
+    if std::env::var_os("T3CM_T3_HTTP_CHILD").is_none() {
+        for explicit in [None, Some("http://t3.acme.example:3773/")] {
+            let home = tempfile::tempdir().unwrap();
+            let mut cmd = tokio::process::Command::new(std::env::current_exe().unwrap());
+            cmd.args(["--exact", TEST, "--nocapture"])
+                .env("T3CM_T3_HTTP_CHILD", "1")
+                .env("T3CODE_HOME", home.path())
+                .env("HOME", home.path())
+                .env("T3CM_T3_BIN", env!("CARGO_BIN_EXE_t3cm-fake-mcp"))
+                .env("FAKE_T3_LOG", home.path().join("t3.log"))
+                .env_remove("T3CM_T3_ORIGIN");
+            if let Some(origin) = explicit {
+                cmd.env("T3CM_T3_ORIGIN", origin);
+            }
+            let out = cmd.output().await.unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success() && stdout.contains("1 passed"), "{stdout}{stderr}");
+        }
+        return;
+    }
+
+    let home = std::path::PathBuf::from(std::env::var_os("T3CODE_HOME").unwrap());
+    std::fs::create_dir_all(home.join("userdata")).unwrap();
+    let file = home.join("userdata").join("server-runtime.json");
+    let runtime = |origin: &str| std::fs::write(&file, json!({"origin": origin}).to_string()).unwrap();
+    let signed_in = Arc::new(Store::open(&home.join("signed-in")).unwrap());
+    signed_in
+        .token_set(&StoredToken {
+            access_token: "tok-1".into(),
+            client_id: "client-1".into(),
+            expires_at: "2099-01-01T00:00:00.000Z".into(),
+            obtained_at: "2026-11-28T00:00:00.000Z".into(),
+        })
+        .unwrap();
+    let signed_out = Arc::new(Store::open(&home.join("signed-out")).unwrap());
+    let refusal = |origin: &str, source: &str| {
+        format!(
+            "t3cm refuses {origin} from {source}: it sends its T3 bearer tokens only to a loopback http:// or an https:// origin; point it at a loopback or https:// T3 Code"
+        )
+    };
+    let refuses = async |want: &str| {
+        for store in [&signed_in, &signed_out] {
+            let t3 = HttpT3::new(store.clone(), Arc::new(SystemClock));
+            let st = t3.status();
+            assert_eq!((st.connected, st.origin, st.last_error.as_deref()), (false, None, Some(want)));
+            let err = t3.call("echo", json!({})).await.unwrap_err();
+            assert_eq!(err.message(), want);
+            let err = t3.voice_session().await.unwrap_err();
+            assert_eq!(err.message(), want);
+            let st = t3.status();
+            assert_eq!((st.connected, st.origin, st.last_error.as_deref()), (false, None, Some(want)));
+        }
+        assert_eq!(t3_codemode::t3_http::t3_pid(), None);
+        let log = std::fs::read_to_string(home.join("t3.log")).unwrap_or_default();
+        assert!(log.is_empty(), "no pairing code was minted for a refused origin: {log}");
+    };
+
+    if std::env::var_os("T3CM_T3_ORIGIN").is_some() {
+        runtime("http://127.0.0.1:3773");
+        refuses(&refusal("the T3 Code origin http://t3.acme.example:3773", "T3CM_T3_ORIGIN")).await;
+        return;
+    }
+
+    for (origin, want) in [
+        ("http://127.0.0.1:3773", "http://127.0.0.1:3773"),
+        ("http://localhost:3773/", "http://localhost:3773"),
+        ("http://[::1]:3773", "http://[::1]:3773"),
+        ("https://t3.acme.example", "https://t3.acme.example"),
+        ("https://t3.acme.example:8443/", "https://t3.acme.example:8443"),
+    ] {
+        runtime(origin);
+        let t3 = HttpT3::new(signed_in.clone(), Arc::new(SystemClock));
+        assert_eq!(t3.status().origin.as_deref(), Some(want), "{origin}");
+    }
+    for (origin, shown) in [
+        ("http://t3.acme.example:3773", "the T3 Code origin http://t3.acme.example:3773"),
+        ("http://admin:hunter2@10.0.0.5:3773/", "the T3 Code origin http://10.0.0.5:3773"),
+        ("http://0.0.0.0:3773", "the T3 Code origin http://0.0.0.0:3773"),
+        ("ftp://t3.acme.example", "a T3 Code origin that is not an http:// or https:// URL"),
+    ] {
+        runtime(origin);
+        refuses(&refusal(shown, &file.display().to_string())).await;
+    }
+}
