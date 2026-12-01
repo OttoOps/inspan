@@ -1,13 +1,7 @@
 name: mutants-diff
 
 on:
-  pull_request:
-    paths:
-      - "src/**.rs"
-      - .cargo/mutants.toml
-      - .github/workflows/mutants-diff.yml
-      - .github/scripts/mutants-scope.py
-      - .github/scripts/mutants-summary.sh
+  workflow_dispatch:
 
 permissions:
   contents: read

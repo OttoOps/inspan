@@ -228,8 +228,10 @@ from the Actions tab. It has three parts:
 - **Coverage and reach.** `cargo-llvm-cov` line and region coverage of `src/`
   by the `pr_chaos` tests, with the text summary and the `Reach` table in the
   job summary and an `lcov.info` in the `chaos-coverage` artifact.
-- **Mutation grading.** `cargo-mutants`, configured in `.cargo/mutants.toml`,
-  mutates `src/reconcile.rs`, `src/wf_pr.rs`, `src/merge.rs`, `src/board.rs`
+- **Mutation grading.** Paused until
+  [#494](https://github.com/OttoOps/t3-codemode/issues/494): the scheduled run
+  skips it, and a dispatch runs it only when its `mutants` input is checked.
+  `cargo-mutants`, configured in `.cargo/mutants.toml`, mutates `src/reconcile.rs`, `src/wf_pr.rs`, `src/merge.rs`, `src/board.rs`
   and `src/wf.rs` and grades each mutant with the `pr_chaos` tests only, so a
   survivor is a change the chaos oracle does not notice. Eight shards run in
   parallel, and the `mutants-survivors` artifact collects `missed.txt` and
@@ -250,12 +252,13 @@ with `issues: write` granted to that job alone.
 
 ### Diff mutation check
 
-`.github/workflows/mutants-diff.yml` runs the same mutation grading on a pull
-request, limited to the lines the PR changes. It starts only when the PR
-touches a Rust file under `src/`, `.cargo/mutants.toml`, or the workflow and
-its scripts, and its first step skips the rest when none of the changed files
-is in `.cargo/mutants.toml`'s `examine_globs`. Otherwise it diffs the merge
-commit against the base it was merged onto, runs
+`.github/workflows/mutants-diff.yml` runs the same mutation grading, limited to
+the lines a change makes. It is paused until
+[#494](https://github.com/OttoOps/t3-codemode/issues/494): pull requests no
+longer start it, and it runs only when dispatched from the Actions tab, where it
+grades the last commit of the branch it runs on. Its first step skips the rest
+when none of the changed files is in `.cargo/mutants.toml`'s `examine_globs`.
+Otherwise it diffs that commit against its parent, runs
 `cargo mutants --in-diff` with the `mutants` profile and the `pr_chaos` tests,
 and writes the caught, missed, timeout and unviable counts per file to the job
 summary, with each missed and timed-out mutant listed below the table. The

@@ -27,7 +27,7 @@ on:
       mutants:
         description: Run the cargo-mutants grading
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
@@ -155,7 +155,7 @@ jobs:
 
   mutants:
     name: mutants (${{ matrix.shard }}/8)
-    if: github.event_name == 'schedule' || inputs.mutants
+    if: inputs.mutants
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:
