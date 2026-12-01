@@ -232,6 +232,35 @@ async fn stdio_connect_failure_carries_redacted_stderr() {
     assert!(!msg.contains(TOKEN));
 }
 
+async fn early_error(env: &[(&str, &str)]) -> UpstreamError {
+    match StdioClient::connect(&stdio_spec(env)).await {
+        Err(e) => e,
+        Ok(_) => panic!("expected the connect to fail"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stdio_a_pre_init_auth_error_needs_a_login() {
+    let error = json!({"code": 401, "message": format!("token {TOKEN} expired. Run 'fake auth' to log in again."),
+        "data": {"token_expired": true}});
+    let e = early_error(&[("FAKE_MCP_EARLY_ERROR", &error.to_string())]).await;
+    assert_eq!(e, UpstreamError::NeedsAuth(format!("fk: token {REDACTED} expired. Run 'fake auth' to log in again.")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stdio_a_null_id_login_flag_needs_a_login() {
+    let error = json!({"code": -32001, "message": "log in first", "data": {"login_required": true}});
+    let e = early_error(&[("FAKE_MCP_EARLY_ERROR", &error.to_string()), ("FAKE_MCP_EARLY_ID", "null")]).await;
+    assert_eq!(e, UpstreamError::NeedsAuth("fk: log in first".into()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stdio_a_pre_init_error_is_the_exit_reason() {
+    let error = json!({"code": -32000, "message": "config file is missing"});
+    let e = early_error(&[("FAKE_MCP_EARLY_ERROR", &error.to_string())]).await;
+    assert_eq!(e, UpstreamError::Unavailable("fk: config file is missing".into()));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn stdio_missing_command_names_it() {
     let spec = stdio_spec_with(PathBuf::from("/nonexistent/t3cm-no-such-server"), &[], 1000);

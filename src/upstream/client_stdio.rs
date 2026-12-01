@@ -28,6 +28,7 @@ const STDERR_DRAIN: Duration = Duration::from_millis(500);
 const STDERR_IN_ERRORS: usize = 5;
 const STDERR_LINE_BYTES: usize = 4 * ERROR_CHARS;
 const OUTBOX: usize = 64;
+const AUTH_FLAGS: &[&str] = &["token_expired", "login_required", "auth_required"];
 pub const INHERITED_ENV: &[&str] = &[
     "PATH",
     "HOME",
@@ -119,8 +120,15 @@ pub(super) fn remote_message(err: &Value) -> String {
     truncate_chars(&msg, ERROR_CHARS)
 }
 
+pub(super) fn needs_auth(err: &Value) -> bool {
+    matches!(err["code"].as_i64(), Some(401 | 403)) || AUTH_FLAGS.iter().any(|flag| err["data"][flag] == true)
+}
+
 pub(super) fn handshake_error(ns: &str, method: &str, e: RpcError) -> UpstreamError {
     match e {
+        RpcError::Remote(err) if method == "initialize" && needs_auth(&err) => {
+            UpstreamError::NeedsAuth(format!("{ns}: {}", remote_message(&err)))
+        }
         RpcError::Remote(err) => UpstreamError::Unavailable(format!("{ns}: {method} failed: {}", remote_message(&err))),
         RpcError::Failed(e) => e,
     }
@@ -175,16 +183,7 @@ pub(super) fn messages(v: Value) -> Vec<Value> {
 }
 
 pub(super) fn redact_error(e: UpstreamError, secrets: &[Secret]) -> UpstreamError {
-    let r = |m: String| redact_secrets(m, secrets);
-    match e {
-        UpstreamError::Tool(m) => UpstreamError::Tool(r(m)),
-        UpstreamError::Unavailable(m) => UpstreamError::Unavailable(r(m)),
-        UpstreamError::Timeout(m) => UpstreamError::Timeout(r(m)),
-        UpstreamError::Denied(m) => UpstreamError::Denied(r(m)),
-        UpstreamError::UnknownTool(m) => UpstreamError::UnknownTool(r(m)),
-        UpstreamError::UnknownNamespace(m) => UpstreamError::UnknownNamespace(r(m)),
-        UpstreamError::Config(m) => UpstreamError::Config(r(m)),
-    }
+    e.map_message(|m| redact_secrets(m, secrets))
 }
 
 pub(super) async fn list_pages<F, Fut>(ns: &str, mut page: F) -> Result<Vec<ToolDef>, UpstreamError>
@@ -222,6 +221,8 @@ type Reply = Result<Value, RpcError>;
 struct WireState {
     pending: HashMap<u64, oneshot::Sender<Reply>>,
     dead: Option<String>,
+    early_error: Option<Value>,
+    initialized: bool,
 }
 
 struct Wire {
@@ -260,13 +261,38 @@ impl Wire {
         if tail.is_empty() { None } else { Some(tail) }
     }
 
+    fn early_error(&self) -> Option<Value> {
+        self.state.lock().unwrap().early_error.clone()
+    }
+
+    fn keep_early_error(&self, msg: &Value) {
+        let Some(err) = msg.get("error").filter(|e| e.is_object() && msg.get("method").is_none()) else { return };
+        let mut st = self.state.lock().unwrap();
+        if !st.initialized {
+            st.early_error.get_or_insert_with(|| err.clone());
+        }
+    }
+
+    fn mark_initialized(&self) {
+        let mut st = self.state.lock().unwrap();
+        st.initialized = true;
+        st.early_error = None;
+    }
+
+    fn exit_reason(&self, fallback: String) -> String {
+        match self.early_error() {
+            Some(err) => format!("{}: {}", self.ns, remote_message(&err)),
+            None => fallback,
+        }
+    }
+
     fn exit_message(&self, status: &str) -> String {
         let mut msg = format!("{}: process exited ({status})", self.ns);
         if let Some(tail) = self.stderr_tail() {
             msg.push_str("; stderr: ");
             msg.push_str(&tail);
         }
-        msg
+        self.exit_reason(msg)
     }
 
     fn line(msg: &Value) -> String {
@@ -302,7 +328,7 @@ impl Wire {
             return d;
         }
         self.wait_exited(EXIT_GRACE).await;
-        self.fail_all(fallback)
+        self.fail_all(self.exit_reason(fallback))
     }
 
     fn dispatch(self: &Arc<Self>, raw: &str) {
@@ -314,11 +340,10 @@ impl Wire {
                 }
             } else if is_list_changed(&msg) {
                 self.changed.store(true, Ordering::SeqCst);
-            } else if let Some(id) = response_id(&msg) {
-                let tx = self.state.lock().unwrap().pending.remove(&id);
-                if let Some(tx) = tx {
-                    let _ = tx.send(into_reply(msg));
-                }
+            } else if let Some(tx) = response_id(&msg).and_then(|id| self.state.lock().unwrap().pending.remove(&id)) {
+                let _ = tx.send(into_reply(msg));
+            } else {
+                self.keep_early_error(&msg);
             }
         }
     }
@@ -357,7 +382,7 @@ async fn next_line<R: AsyncBufRead + Unpin>(reader: &mut R, buf: &mut Vec<u8>, c
     }
 }
 
-async fn read_stdout(stdout: ChildStdout, wire: Arc<Wire>) {
+async fn read_stdout(stdout: ChildStdout, wire: Arc<Wire>, done: oneshot::Sender<()>) {
     let mut reader = BufReader::new(stdout);
     let mut buf = Vec::new();
     loop {
@@ -371,8 +396,9 @@ async fn read_stdout(stdout: ChildStdout, wire: Arc<Wire>) {
             Line::Eof => break,
         }
     }
+    let _ = done.send(());
     if !wire.wait_exited(EXIT_GRACE).await {
-        wire.fail_all(format!("{}: process exited (stdout closed)", wire.ns));
+        wire.fail_all(wire.exit_reason(format!("{}: process exited (stdout closed)", wire.ns)));
     }
 }
 
@@ -415,6 +441,7 @@ async fn watch_child(
     tree: ProcessTree,
     wire: Arc<Wire>,
     mut kill: oneshot::Receiver<()>,
+    stdout: oneshot::Receiver<()>,
     stderr: JoinHandle<()>,
 ) {
     let status = tokio::select! {
@@ -427,7 +454,11 @@ async fn watch_child(
     };
     tree.kill();
     wire.close_stdin();
-    let _ = tokio::time::timeout(STDERR_DRAIN, stderr).await;
+    let _ = tokio::time::timeout(STDERR_DRAIN, async {
+        let _ = stdout.await;
+        let _ = stderr.await;
+    })
+    .await;
     let status = match status {
         Ok(s) => s.to_string(),
         Err(e) => e.to_string(),
@@ -511,10 +542,11 @@ impl StdioClient {
             exited: watch::Sender::new(false),
         });
         let (kill_tx, kill_rx) = oneshot::channel();
+        let (stdout_tx, stdout_rx) = oneshot::channel();
         let stderr_task = tokio::spawn(drain_stderr(stderr, wire.clone()));
-        tokio::spawn(read_stdout(stdout, wire.clone()));
+        tokio::spawn(read_stdout(stdout, wire.clone(), stdout_tx));
         tokio::spawn(write_stdin(stdin, out_rx, wire.clone()));
-        tokio::spawn(watch_child(child, tree, wire.clone(), kill_rx, stderr_task));
+        tokio::spawn(watch_child(child, tree, wire.clone(), kill_rx, stdout_rx, stderr_task));
         let mut client = StdioClient {
             name: spec.name.clone(),
             wire,
@@ -546,6 +578,7 @@ impl StdioClient {
             .await
             .map_err(|e| handshake_error(ns, "initialize", e))?;
         let (_, server) = accept_initialize(ns, &result)?;
+        self.wire.mark_initialized();
         let note = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
         if let Err(e) = self.wire.write(&note).await {
             return Err(UpstreamError::Unavailable(
@@ -556,6 +589,14 @@ impl StdioClient {
     }
 
     fn connect_failure(&self, e: UpstreamError) -> UpstreamError {
+        let auth = match (&e, self.wire.early_error()) {
+            (UpstreamError::NeedsAuth(m), _) => Some(m.clone()),
+            (_, Some(early)) if needs_auth(&early) => Some(format!("{}: {}", self.name, remote_message(&early))),
+            _ => None,
+        };
+        if let Some(msg) = auth {
+            return UpstreamError::NeedsAuth(truncate_chars(&self.wire.redact(msg), ERROR_CHARS));
+        }
         let mut msg = e.message().to_string();
         if self.wire.dead().is_none()
             && let Some(tail) = self.wire.stderr_tail()

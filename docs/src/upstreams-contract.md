@@ -175,10 +175,10 @@ pub struct ResolvedUpstream { name, transport: ResolvedTransport, timeout: Durat
 pub struct ToolFilter { pub allow: Vec<String>, pub deny: Vec<String> }      // impl in config.rs
 pub struct ToolDef { name, description, input_schema: Value, output_schema: Option<Value>, annotations: Option<Value> }
     fn from_mcp(&Value) -> Option<ToolDef>;  fn to_mcp(&self) -> Value;
-pub enum UpstreamError { Tool, Unavailable, Timeout, Denied, UnknownTool, UnknownNamespace, Config }  // each (String)
+pub enum UpstreamError { Tool, Unavailable, Timeout, Denied, UnknownTool, UnknownNamespace, Config, NeedsAuth }  // each (String)
     fn message(&self) -> &str;  fn restarts_connection(&self) -> bool /* Unavailable only */;  fn not_implemented(&str) -> Self;
     impl Display, Error, From<T3Error>
-pub enum UpstreamState { Disabled, Idle, Connecting, Ready, Backoff }        // serde lowercase
+pub enum UpstreamState { Disabled, Idle, Connecting, Ready, Backoff, NeedsAuth }  // serde lowercase, NeedsAuth as "needs_auth"
 pub struct UpstreamStatus { name, transport, enabled, state, tools: usize, restarts: u32,
                             last_error: Option<String>, retry_at: Option<String>, server: Option<Value> }  // serde camelCase
 
@@ -244,6 +244,12 @@ higher level). The child gets only an allowlist of the service environment
 runs in its own process group, or its own Job Object on Windows. Non-JSON stdout lines are ignored.
 A dead child (EOF, write error, exit) fails every pending and later request
 with `Unavailable("ns: process exited (<status>)")` at once, no hang.
+A JSON-RPC error the server sends before `initialize` completes, with an id
+that matches no pending request (such as `"pre-initialization"`) or a null
+id, replaces that reason: `ns: <its message>`. When that error, or an error
+reply to `initialize`, has code 401 or 403, or sets `data.token_expired`,
+`data.login_required` or `data.auth_required`, the connect fails with
+`NeedsAuth("ns: <its message>")` instead.
 `shutdown`: close stdin, wait up to 2 s, then kill.
 
 HTTP specifics (Streamable HTTP only; the legacy HTTP+SSE transport is not
@@ -313,6 +319,16 @@ Lifecycle per upstream (`UpstreamState`):
   `Unavailable("ns is unavailable (retry at <ISO time>): <last error>")` and
   `tools()` does not reconnect it. After `retry_at` the next use reconnects.
   A successful connect resets the failure count.
+- `NeedsAuth` after a connect fails with `NeedsAuth`: the server needs a
+  login, so relaunching it cannot help. `restarts += 1`, `last_error` holds
+  the server's message, and `retry_at` = now + `BACKOFF_MAX`. One WARN names
+  the upstream and the message; a repeat of the same message is not logged
+  again. `tools()`, `refresh()` and the run warm-up never reconnect it. A
+  `call` before `retry_at` fails fast with `NeedsAuth("ns needs a login
+  (next try on a call after <ISO time>): <last error>")`; the first `call`
+  after it reconnects, so a new login is picked up without a restart.
+  `cached_tools()` keeps the last list, and `descriptions()` adds
+  `needs a login: <message>` to the namespace's description.
 - A failed call is never retried automatically (tools need not be
   idempotent). `Tool`, `Timeout`, `Denied` and `UnknownTool` do not touch
   the connection.
@@ -419,6 +435,7 @@ impl App {
 | `Timeout` | client, manager backstop | `ns.tool: timed out after N ms` | kept | throws |
 | `Unavailable` | client (spawn, I/O, exit, HTTP status), manager (backoff) | `ns: <reason>` / `ns is unavailable (retry at T): <last>` | dropped, backoff | throws |
 | `Config` | `resolve` (unset env, unreadable file, missing command or cwd) | `ns: env var NAME is not set` | backoff | throws |
+| `NeedsAuth` | stdio client (pre-`initialize` auth error), manager (parked) | `ns: <server message>` / `ns needs a login (next try on a call after T): <last>` | dropped, parked until a call after `retry_at` | throws |
 | `Denied` | manager filter | `... do not retry it` | untouched | throws |
 | `UnknownTool` | manager | `unknown tool ns.tool; use the search tool ...` | untouched | throws |
 | `UnknownNamespace` | manager, `tools.call` | `unknown namespace "x"; namespaces are ...` | n/a | throws |

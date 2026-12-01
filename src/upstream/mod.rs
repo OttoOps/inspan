@@ -207,6 +207,7 @@ pub enum UpstreamError {
     UnknownTool(String),
     UnknownNamespace(String),
     Config(String),
+    NeedsAuth(String),
 }
 
 impl UpstreamError {
@@ -218,7 +219,21 @@ impl UpstreamError {
             | UpstreamError::Denied(m)
             | UpstreamError::UnknownTool(m)
             | UpstreamError::UnknownNamespace(m)
-            | UpstreamError::Config(m) => m,
+            | UpstreamError::Config(m)
+            | UpstreamError::NeedsAuth(m) => m,
+        }
+    }
+
+    pub fn map_message(self, f: impl FnOnce(String) -> String) -> UpstreamError {
+        match self {
+            UpstreamError::Tool(m) => UpstreamError::Tool(f(m)),
+            UpstreamError::Unavailable(m) => UpstreamError::Unavailable(f(m)),
+            UpstreamError::Timeout(m) => UpstreamError::Timeout(f(m)),
+            UpstreamError::Denied(m) => UpstreamError::Denied(f(m)),
+            UpstreamError::UnknownTool(m) => UpstreamError::UnknownTool(f(m)),
+            UpstreamError::UnknownNamespace(m) => UpstreamError::UnknownNamespace(f(m)),
+            UpstreamError::Config(m) => UpstreamError::Config(f(m)),
+            UpstreamError::NeedsAuth(m) => UpstreamError::NeedsAuth(f(m)),
         }
     }
 
@@ -257,6 +272,8 @@ pub enum UpstreamState {
     Connecting,
     Ready,
     Backoff,
+    #[serde(rename = "needs_auth")]
+    NeedsAuth,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
