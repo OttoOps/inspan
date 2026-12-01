@@ -382,3 +382,17 @@ async fn the_reload_route_takes_the_workflow_config_too() {
     let reply: Value = other.json().await.unwrap();
     assert_eq!(reply["workflowPath"].as_str(), Document::location(&workflow).to_str());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_service_config_that_is_also_the_workflow_file_reloads_as_the_service_config() {
+    let h = H::new();
+    let url = format!("http://127.0.0.1:{}/reload", serve(&h).await);
+    let workflow = t3_codemode::platform::config_dir_under(&h.dir.path().join("home"), None).join("workflow.json");
+    std::fs::create_dir_all(workflow.parent().unwrap()).unwrap();
+    std::fs::write(file(&h), "{").unwrap();
+    std::os::unix::fs::symlink(file(&h), &workflow).unwrap();
+    let body = json!({"path": Document::location(&workflow).to_string_lossy()});
+    let done = reqwest::Client::builder().no_proxy().build().unwrap().post(&url).json(&body).send().await.unwrap();
+    assert_eq!(done.status(), 422, "the shared file is read as the service config");
+}

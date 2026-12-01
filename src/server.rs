@@ -182,7 +182,7 @@ async fn post_reload(State(app): State<Arc<App>>, body: Bytes) -> Response {
     let own = Document::location(&app.wf.config_path());
     let workflow =
         app.wf.base_folders().ok().map(|f| (Document::location(&f.config), Document::location(&f.user_config())));
-    if workflow.as_ref().is_some_and(|(new, read)| *new == asked || *read == asked) {
+    if own != asked && workflow.as_ref().is_some_and(|(new, read)| *new == asked || *read == asked) {
         return json_response(StatusCode::OK, json!(app.wf.reload_workflow().await));
     }
     if own != asked {
