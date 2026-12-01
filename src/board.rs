@@ -1917,7 +1917,10 @@ impl Wf {
         same_card(&card, id, want)?;
         if let Some(pick) = card.flow.clone() {
             drop(g);
-            return self.answer_flow(&card, &pick, text).await;
+            let text = text.to_string();
+            return self
+                .detached("flow card answer", move |me| async move { me.answer_flow(&card, &pick, &text).await })
+                .await;
         }
         if let Some(offer) = card.offer.clone() {
             return self.answer_offer(&card, &offer, text).await;
@@ -2612,6 +2615,7 @@ impl Wf {
     }
 
     pub(crate) fn launch_failed(&self, label: &str, text: &str) -> Result<Value> {
+        tracing::warn!(label, "launch failed, recording an error card: {text}");
         let card = self.card_add(NewCard {
             kind: "error",
             label: Some(label),
@@ -2629,6 +2633,10 @@ impl Wf {
     }
 
     pub async fn launch_ticket(&self, a: LaunchArgs) -> Result<Value> {
+        self.detached("launchTicket", move |me| async move { me.launch_ticket_inline(a).await }).await
+    }
+
+    async fn launch_ticket_inline(&self, a: LaunchArgs) -> Result<Value> {
         let (mut out, moved) = {
             let _flow = self.flow_lock.lock().await;
             self.launch_unlocked(a).await?
@@ -2646,6 +2654,8 @@ impl Wf {
     }
 
     pub(crate) async fn launch_unlocked(&self, a: LaunchArgs) -> Result<(Value, Option<String>)> {
+        let started = std::time::Instant::now();
+        tracing::info!(issue = %a.issue, "launch of {} starting", a.issue);
         let issue = parse_issue(&a.issue).ok_or_else(|| {
             anyhow!(
                 "{:?} is not a supported issue reference; use a GitHub issue (<owner>/<repo>#<n> or URL), a GitLab issue URL (https://<host>/<group>/<project>/-/issues/<n>), or a Jira key/URL (PROJ-123 or https://<host>/browse/PROJ-123)",
@@ -2677,6 +2687,7 @@ impl Wf {
                 return self.launch_failed(&err_label, &text).map(|v| (v, None));
             }
             ProjectMatch::OriginUnavailable => {
+                tracing::warn!(label = %err_label, "launch of {err_label} stopped: a T3 project's git origin could not be verified; retryable");
                 return Ok((
                     json!({
                         "ok": false,
@@ -2733,7 +2744,7 @@ impl Wf {
             Some(e) => epic_ticket_brief(issue.reference(), &label, &identity, e),
             None => ticket_brief(issue.reference(), &label, &identity),
         };
-        let mut out = match self.launch_reserved(&label, &title, &project_id, message, &resolved).await? {
+        let mut out = match self.launch_reserved(&label, &title, &project_id, message, &resolved, started).await? {
             Ok(out) => out,
             Err(failed) => return Ok((failed, None)),
         };
@@ -2762,6 +2773,13 @@ impl Wf {
     }
 
     pub async fn dispatch_request(&self, caller: Option<&str>, a: DispatchArgs) -> Result<Value> {
+        let caller = caller.map(String::from);
+        self.detached("dispatch", move |me| async move { me.dispatch_request_inline(caller.as_deref(), a).await }).await
+    }
+
+    async fn dispatch_request_inline(&self, caller: Option<&str>, a: DispatchArgs) -> Result<Value> {
+        let started = std::time::Instant::now();
+        tracing::info!(project = %a.project, "dispatch to project {} starting", a.project);
         let request = a.request.as_str();
         if request.trim().is_empty() {
             bail!("wf.dispatch: request must not be empty");
@@ -2793,7 +2811,7 @@ impl Wf {
             Err(full) => return self.at_ticket_cap(&base, &full),
         };
         let message = dispatch_brief(request, &label);
-        let out = match self.launch_reserved(&label, &label, &project_id, message, &resolved).await? {
+        let out = match self.launch_reserved(&label, &label, &project_id, message, &resolved, started).await? {
             Ok(out) => out,
             Err(failed) => return Ok(failed),
         };
@@ -2942,6 +2960,7 @@ impl Wf {
         project_id: &str,
         message: String,
         resolved: &ResolvedLaunch,
+        started: std::time::Instant,
     ) -> Result<std::result::Result<Value, Value>> {
         let mut input = json!({
             "projectId": project_id,
@@ -2953,6 +2972,12 @@ impl Wf {
         if let Some(m) = &self.config().board.runtime_mode {
             input["runtimeMode"] = json!(m);
         }
+        tracing::info!(
+            label,
+            prelaunch_ms = started.elapsed().as_millis() as u64,
+            "launch of {label}: pre-launch work done, calling t3_thread_launch"
+        );
+        let dispatched = std::time::Instant::now();
         let launched = self.t3.call("t3_thread_launch", input).await;
         let r = match launched {
             Ok(r) if r["threadId"].is_string() => r,
@@ -2961,14 +2986,28 @@ impl Wf {
                     Err(e) => e.to_string(),
                     Ok(r) => format!("t3_thread_launch returned no threadId: {}", truncate_chars(&r.to_string(), 200)),
                 };
-                {
+                tracing::warn!(
+                    label,
+                    t3_ms = dispatched.elapsed().as_millis() as u64,
+                    "launch of {label}: t3_thread_launch failed, rolling back its pending reservation: {why}"
+                );
+                let removed = {
                     let _g = self.lock.lock().await;
-                    self.store.pending_remove(BOARD, label)?;
+                    self.store.pending_remove(BOARD, label)
+                };
+                if let Err(e) = removed {
+                    tracing::warn!(label, "launch of {label}: removing its pending reservation failed: {e:#}");
                 }
                 return Ok(Err(self.launch_failed(label, &format!("Launching {label} failed: {why}"))?));
             }
         };
         let thread = r["threadId"].as_str().unwrap_or_default().to_string();
+        tracing::info!(
+            label,
+            thread = %thread,
+            t3_ms = dispatched.elapsed().as_millis() as u64,
+            "launch of {label}: T3 launched thread {thread}"
+        );
         let link = r["link"].as_str().map(String::from);
         {
             let _g = self.lock.lock().await;
@@ -3014,6 +3053,13 @@ impl Wf {
     }
 
     pub async fn ask(&self, question: &str) -> Result<Value> {
+        let question = question.to_string();
+        self.detached("ask", move |me| async move { me.ask_inline(&question).await }).await
+    }
+
+    pub(crate) async fn ask_inline(&self, question: &str) -> Result<Value> {
+        let started = std::time::Instant::now();
+        tracing::info!("board question starting");
         let q = question.trim();
         if q.is_empty() {
             bail!("empty question");
@@ -3026,7 +3072,7 @@ impl Wf {
             Err(e) => {
                 let text = format!("Cannot ask the board question: {e:#}");
                 let card = self.launch_failed("ask", &text)?;
-                bail!("{text} (recorded as board card {})", card["card"]);
+                return Err(crate::detach::Carded(format!("{text} (recorded as board card {})", card["card"])).into());
             }
         };
         let mut input = json!({
@@ -3039,8 +3085,34 @@ impl Wf {
         if let Some(m) = &self.config().board.runtime_mode {
             input["runtimeMode"] = json!(m);
         }
-        let r = self.t3.call("t3_thread_launch", input).await?;
-        let thread = r["threadId"].as_str().ok_or_else(|| anyhow!("t3_thread_launch returned no threadId"))?;
+        tracing::info!(
+            prelaunch_ms = started.elapsed().as_millis() as u64,
+            "board question: pre-launch work done, calling t3_thread_launch"
+        );
+        let dispatched = std::time::Instant::now();
+        let launched = self.t3.call("t3_thread_launch", input).await;
+        let r = match launched {
+            Ok(r) if r["threadId"].is_string() => r,
+            other => {
+                let why = match other {
+                    Err(e) => e.to_string(),
+                    Ok(r) => format!("t3_thread_launch returned no threadId: {}", truncate_chars(&r.to_string(), 200)),
+                };
+                tracing::warn!(
+                    t3_ms = dispatched.elapsed().as_millis() as u64,
+                    "board question: t3_thread_launch failed: {why}"
+                );
+                let text = format!("Launching the board question failed: {why}");
+                let card = self.launch_failed("ask", &text)?;
+                return Err(crate::detach::Carded(format!("{text} (recorded as board card {})", card["card"])).into());
+            }
+        };
+        let thread = r["threadId"].as_str().unwrap_or_default();
+        tracing::info!(
+            thread,
+            t3_ms = dispatched.elapsed().as_millis() as u64,
+            "board question: T3 launched thread {thread}"
+        );
         let data = json!({"question": q, "thread": thread, "link": r["link"], "status": "running",
                           "answer": null, "at": self.now(), "answeredAt": null, "archived": false});
         let seq = self.store.ask_insert(thread, &data)?;

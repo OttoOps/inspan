@@ -13,6 +13,7 @@ pub mod config_reload;
 pub mod connect;
 pub mod contexts;
 pub mod desktop;
+mod detach;
 pub mod doctor;
 pub mod drift;
 pub mod editor;
