@@ -1303,7 +1303,7 @@
               "Active PRs4",
               "Backlog and done"
             ],
-            "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+            "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Trace on Graph",
             "tix": [
               "widgets#100Sync engine v2epic watcherBlocked on you",
               "widgets#103Migrate sync state to the v2 schemaBlocked",
@@ -1380,6 +1380,176 @@
             "fromQueue": true,
             "fromPhone": true,
             "phoneKeys": true
+          }
+        }
+      },
+      "graph": {
+        "Z2": {
+          "pass": true,
+          "checks": {
+            "arrival": true,
+            "split": true,
+            "banner": true,
+            "summaryInView": true,
+            "coverage": true,
+            "summaryContent": true,
+            "expanded": true,
+            "criticalPath": true,
+            "inView": true,
+            "inspector": true,
+            "collapse": true,
+            "trace": true,
+            "flowQueue": true
+          },
+          "summary": [
+            [
+              "run:run-1",
+              true,
+              [
+                "Sync engine v2Blocked on you",
+                "run-1 · epic widgets#100 · 19 graph nodes",
+                "2/12 done · 5 slots (4+w) · 3 run · 6 wait",
+                "→ Holds 1 cross-group edge to Billing (widgets#103 → ledger#58)"
+              ]
+            ],
+            [
+              "track:ledger-v2",
+              true,
+              [
+                "Ledger v2Needs you",
+                "track ledger-v2 · 2 graph nodes",
+                "Step 2/3 · 1 slot · 0 run · 1 wait",
+                "ledger#40 merge gate"
+              ]
+            ],
+            [
+              "epic:acme/gizmo#20",
+              true,
+              [
+                "Offline modeStalled 6h",
+                "epic gizmo#20 · no run · 7 graph nodes",
+                "0/4 done · 2 slots · 0 run · 2 wait",
+                "Silent 6h (gizmo#21/#22) · no card"
+              ]
+            ],
+            [
+              "run:run-2",
+              true,
+              [
+                "BillingAdvancing",
+                "run-2 · lane billing · 9 graph nodes",
+                "1/6 done · 2 slots · 2 run · 3 wait",
+                "← Waiting on Sync engine v2 (widgets#103 blocks ledger#58)"
+              ]
+            ],
+            [
+              "milestone:v2.3",
+              true,
+              [
+                "Milestone v2.3Advancing",
+                "milestone · due 2026-12-05 · 2 graph nodes",
+                "1 open · 1 slot · 1 run · 1 wait",
+                "atlas#7 running"
+              ]
+            ],
+            [
+              "track:ci",
+              true,
+              [
+                "CiIdle",
+                "track ci · 2 graph nodes",
+                "2 ready · 0 slots · 0 run · 2 wait",
+                "No open ticket"
+              ]
+            ],
+            [
+              "ad_hoc",
+              true,
+              [
+                "StandaloneNeeds you",
+                "non-initiative · 2 tickets · 9 graph nodes",
+                "2 open · 2 slots · 0 run · 0 wait",
+                "atlas#9 choice gate · ledger#45 launch offer"
+              ]
+            ]
+          ],
+          "summaryInView1280": 7,
+          "split": [
+            0.52,
+            0.6834763948497855
+          ],
+          "expanded": [
+            [
+              "Root & epic watcher",
+              [
+                "acme/widgets#100",
+                "acme/widgets#110"
+              ]
+            ],
+            [
+              "Top bottleneck & active",
+              [
+                "acme/widgets#103",
+                "acme/widgets#101",
+                "acme/widgets#102",
+                "acme/widgets#111"
+              ]
+            ],
+            [
+              "Direct unlocks (5)",
+              [
+                "acme/ledger#58",
+                "acme/widgets#104",
+                "acme/widgets#105",
+                "acme/widgets#107",
+                "acme/widgets#151"
+              ]
+            ],
+            [
+              "Transitive (+1) & nested queue",
+              [
+                "acme/widgets#108",
+                "acme/widgets#112",
+                "acme/widgets#114"
+              ]
+            ]
+          ]
+        },
+        "U1": {
+          "pass": true,
+          "phoneSideways": false
+        },
+        "N1": {
+          "pass": true
+        },
+        "G11": {
+          "pass": true,
+          "light": {
+            "min": 5.49,
+            "worst": {
+              "text": "Needs you",
+              "ratio": 5.49,
+              "fg": "rgb(148, 82, 4)",
+              "bg": "rgb(241,244,247)"
+            }
+          },
+          "dark": {
+            "min": 7.85,
+            "worst": {
+              "text": "13 · 1 offered, 12 wait for slot",
+              "ratio": 7.85,
+              "fg": "rgb(163, 179, 201)",
+              "bg": "rgb(22,30,43)"
+            }
+          },
+          "expanded": {
+            "min": 5.49,
+            "worst": {
+              "text": "Needs you",
+              "ratio": 5.49,
+              "fg": "rgb(148, 82, 4)",
+              "bg": "rgb(241,244,247)"
+            }
           }
         }
       }
@@ -2688,7 +2858,7 @@
               "Active PRs4",
               "Backlog and done"
             ],
-            "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103",
+            "chain": "widgets#103 Migrate sync state to the v2 schema#203 failingBlocked: Decide how the v2 migration treats tenants with null cursorsHolds 5 direct: ledger#58 (cross-repo acme/ledger, in Billing (run-2)), widgets#104, widgets#105, widgets#107, widgets#1516 transitive total: adds widgets#108 via widgets#105Inspect widgets#103Trace on Graph",
             "tix": [
               "widgets#100Sync engine v2epic watcherBlocked on you",
               "widgets#103Migrate sync state to the v2 schemaBlocked",
@@ -2765,6 +2935,176 @@
             "fromQueue": true,
             "fromPhone": true,
             "phoneKeys": true
+          }
+        }
+      },
+      "graph": {
+        "Z2": {
+          "pass": true,
+          "checks": {
+            "arrival": true,
+            "split": true,
+            "banner": true,
+            "summaryInView": true,
+            "coverage": true,
+            "summaryContent": true,
+            "expanded": true,
+            "criticalPath": true,
+            "inView": true,
+            "inspector": true,
+            "collapse": true,
+            "trace": true,
+            "flowQueue": true
+          },
+          "summary": [
+            [
+              "run:run-1",
+              true,
+              [
+                "Sync engine v2Blocked on you",
+                "run-1 · epic widgets#100 · 19 graph nodes",
+                "2/12 done · 5 slots (4+w) · 3 run · 6 wait",
+                "→ Holds 1 cross-group edge to Billing (widgets#103 → ledger#58)"
+              ]
+            ],
+            [
+              "track:ledger-v2",
+              true,
+              [
+                "Ledger v2Needs you",
+                "track ledger-v2 · 2 graph nodes",
+                "Step 2/3 · 1 slot · 0 run · 1 wait",
+                "ledger#40 merge gate"
+              ]
+            ],
+            [
+              "epic:acme/gizmo#20",
+              true,
+              [
+                "Offline modeStalled 6h",
+                "epic gizmo#20 · no run · 7 graph nodes",
+                "0/4 done · 2 slots · 0 run · 2 wait",
+                "Silent 6h (gizmo#21/#22) · no card"
+              ]
+            ],
+            [
+              "run:run-2",
+              true,
+              [
+                "BillingAdvancing",
+                "run-2 · lane billing · 9 graph nodes",
+                "1/6 done · 2 slots · 2 run · 3 wait",
+                "← Waiting on Sync engine v2 (widgets#103 blocks ledger#58)"
+              ]
+            ],
+            [
+              "milestone:v2.3",
+              true,
+              [
+                "Milestone v2.3Advancing",
+                "milestone · due 2026-12-05 · 2 graph nodes",
+                "1 open · 1 slot · 1 run · 1 wait",
+                "atlas#7 running"
+              ]
+            ],
+            [
+              "track:ci",
+              true,
+              [
+                "CiIdle",
+                "track ci · 2 graph nodes",
+                "2 ready · 0 slots · 0 run · 2 wait",
+                "No open ticket"
+              ]
+            ],
+            [
+              "ad_hoc",
+              true,
+              [
+                "StandaloneNeeds you",
+                "non-initiative · 2 tickets · 9 graph nodes",
+                "2 open · 2 slots · 0 run · 0 wait",
+                "atlas#9 choice gate · ledger#45 launch offer"
+              ]
+            ]
+          ],
+          "summaryInView1280": 7,
+          "split": [
+            0.5198285101822079,
+            0.6838074398249454
+          ],
+          "expanded": [
+            [
+              "Root & epic watcher",
+              [
+                "acme/widgets#100",
+                "acme/widgets#110"
+              ]
+            ],
+            [
+              "Top bottleneck & active",
+              [
+                "acme/widgets#103",
+                "acme/widgets#101",
+                "acme/widgets#102",
+                "acme/widgets#111"
+              ]
+            ],
+            [
+              "Direct unlocks (5)",
+              [
+                "acme/ledger#58",
+                "acme/widgets#104",
+                "acme/widgets#105",
+                "acme/widgets#107",
+                "acme/widgets#151"
+              ]
+            ],
+            [
+              "Transitive (+1) & nested queue",
+              [
+                "acme/widgets#108",
+                "acme/widgets#112",
+                "acme/widgets#114"
+              ]
+            ]
+          ]
+        },
+        "U1": {
+          "pass": true,
+          "phoneSideways": false
+        },
+        "N1": {
+          "pass": true
+        },
+        "G11": {
+          "pass": true,
+          "light": {
+            "min": 4.57,
+            "worst": {
+              "text": "Needs you",
+              "ratio": 4.57,
+              "fg": "rgb(154, 103, 0)",
+              "bg": "rgb(246,248,250)"
+            }
+          },
+          "dark": {
+            "min": 5.62,
+            "worst": {
+              "text": "50 issues · 38 edges · 5 active initiati",
+              "ratio": 5.62,
+              "fg": "rgb(139, 148, 158)",
+              "bg": "rgb(22,27,34)"
+            }
+          },
+          "expanded": {
+            "min": 4.57,
+            "worst": {
+              "text": "Needs you",
+              "ratio": 4.57,
+              "fg": "rgb(154, 103, 0)",
+              "bg": "rgb(246,248,250)"
+            }
           }
         }
       }

@@ -11,7 +11,8 @@ and 3.4: the truthful `#tele` strip, impact-ranked Needs you cards and the
 Top bottleneck row on the top blocker card. PR 2 of #397 builds sections 3.2
 and 3.3: the `#p-init` Initiatives rollup and its derived health. PR 3 of #397
 builds the Level 1 and Level 2 part of section 3.5: the semantic zoom drawer.
-These files
+PR 4 of #397 builds the Level 3 part of section 3.5 and its section 5.4 rows:
+graph-first Queue & Graph. These files
 check the built board against the gates the
 [mockups](../mockups/README.md) were judged on, using the Phase 2
 [fixture](../fixture/README.md) instead of the mockup's static data.
@@ -45,7 +46,12 @@ Issues, PRs and All tabs of the phone bar. At 1440x900 it drives the keyboard: t
 links, `j`/`k` across Issues in progress, Space and Enter on a group header,
 Enter, Escape and Space on a row, `g s`/`g r`/`g i`, `/`, `1` to `4` and `t`,
 then folds a PR group under a focused row and reads the chevron transition with
-and without reduced motion. Last, it drives the semantic zoom drawer: with
+and without reduced motion. Before all of that, in each layout it opens Queue & Graph at 1440x900 light and dark and at
+1280x800, expands `Sync engine v2` from its summary node at both sizes, opens
+`widgets#103` from the expanded graph with Enter and closes it with Escape,
+presses Collapse group and the Critical path button, presses Trace on Graph in
+the `Sync engine v2` drawer from Dispatch, and taps the Graph tab at 390x844.
+Last, it drives the semantic zoom drawer: with
 Issues in progress and PRs in progress scrolled, it opens `Sync engine v2` from
 its `›`, presses Inspect on its blocker chain, steps back through the
 breadcrumb, presses `j` and Escape, opens `Offline mode` by a row click and
@@ -54,7 +60,7 @@ in the drawer, in the command bar, from a graph node on Queue & Graph and from
 a 390x844 Issues row, after opening and closing `Sync engine v2` from the keyboard
 at 390x844. `tix_gates.py` reads its `report.json` and writes
 `gates.json`, with the gates under `tix`, `prs`, `new`, `page`, `needs`, `init`,
-`phone`, `keys` and `zoom` for each layout:
+`phone`, `keys`, `zoom` and `graph` for each layout:
 
 | Pane | Gate | Passes when |
 | --- | --- | --- |
@@ -94,6 +100,11 @@ at 390x844. `tix_gates.py` reads its `report.json` and writes
 | `keys` | `a11y` | The chevron transition is `0s` under reduced motion and not otherwise, every status pill in view has its glyph, and the landmarks, dialog, live region, header buttons and `role="group"` switches carry the section 4.1 roles. |
 | `zoom` | `Z1` | `›` (named `Inspect Sync engine v2`) opens a 540 px `role="dialog"` `aria-modal="true"` drawer over the same view with focus on its title, the breadcrumb `Initiatives / Sync engine v2`, run-1 named, Run progress `2/12 done`, a blocker chain reading `Holds 5 direct`, `ledger#58 (cross-repo acme/ledger, in Billing (run-2))` and `6 transitive total` with `widgets#108 via widgets#105` and one button, `Inspect widgets#103`, 5 open tickets led by `widgets#100` as `epic watcher` with `Blocked on you` and the `widgets#110` sub-epic line, its pull requests and its backlog. Inspect opens `Migrate sync state to the v2 schema` under `Initiatives / Sync engine v2 / widgets#103` with `5 direct · 6 transitive`: `ledger#58` (tagged cross-repo), `widgets#104`, `widgets#105`, `widgets#107` and `widgets#151` as direct unlocks and `widgets#108` transitive via `widgets#105`. The initiative crumb steps back, `j` keeps focus in the drawer, and Escape closes it with the view, the `#open` and `#prs` scroll offsets and focus on the `›` as they were. A row click opens `Offline mode`, and the Initiatives crumb and the backdrop close the drawer with focus back on the row's `›`. |
 | `zoom` | `Z3b` | The drawer and the command bar both show `Needs you 4` while zoomed. Pressing it in the drawer from landing, in the command bar, in a drawer opened from a Queue & Graph node, and in a drawer opened from a 390x844 Issues row closes the drawer, shows Dispatch and focuses the top card, with all 4 cards wholly in view and nothing scrolling sideways. At 390x844, Enter on the `Sync engine v2` `›` opens it and Escape returns focus to that `›`. |
+| `zoom` | `Z1` (chain) | The `Sync engine v2` blocker chain offers `Inspect widgets#103` and `Trace on Graph`. |
+| `graph` | `Z2` | Queue & Graph arrives grouped: `#p-graph` sits above `#p-flow` at a 52/48 split that ends inside the view, with `Grouped` pressed in a `role="group"` zoom switch and `Critical path: widgets#103 (6 held)`. A one-line banner reads `Critical holding edge: widgets#103 (Sync engine v2) blocks 5 direct (...) and 6 transitive (+widgets#108), crossing into Billing via ledger#58.` Every initiative summary node is wholly in view at 1440x900 (at least 6 at 1280x800), their graph node counts sum to all 50 nodes under a header naming 38 edges, `Sync engine v2` reads `run-1 · epic widgets#100 · 19 graph nodes`, `2/12 done · 5 slots (4+w) · 3 run · 6 wait` and `→ Holds 1 cross-group edge to Billing (widgets#103 → ledger#58)`, and `Billing` reads `← Waiting on Sync engine v2 (widgets#103 blocks ledger#58)`. One click on `Sync engine v2` compacts the summaries into a strip and opens the 4-column DAG (`Root & epic watcher`, `Top bottleneck & active`, `Direct unlocks (5)`, `Transitive (+1) & nested queue`) at a 67/31 split, with `widgets#103` hot, all 6 held nodes highlighted, `ledger#58` marked `Cross-repo (Billing)`, every other node dimmed, and every node wholly in view. Enter on `widgets#103` opens its Level 2 inspector over Queue & Graph and Escape returns focus to the node; Collapse group returns to the summaries with focus on `Sync engine v2`; Critical path and the drawer's Trace on Graph both open the expanded DAG with `widgets#103` focused. `Flow queue` reads `Ready (13 · 1 offered, 12 wait for slot)` with no ready pill on any row, `ledger#45` as `Offered free slot (a5)` and the other 12 as `Waits for slot`, beside `Blocked by dependency (11)` with the 5 issues `widgets#103` holds directly highlighted. |
+| `graph` | `U1` | Queue & Graph neither scrolls the page nor sideways at 1440x900 light and dark, 1280x800, expanded at both, or on the 390x844 Graph tab. |
+| `graph` | `N1` | No pane, summary node or graph node in Queue & Graph has a gradient or box shadow. |
+| `graph` | `G11` | The lowest text contrast in view inside Queue & Graph is at least 4.5:1 in light, dark and expanded. |
 | | `C5` | Dispatch and Workspace show the same ticket groups and parent chips, the same pull request groups, rows and parents, Recently merged, and the same New issues groups, with at most one context bar and one slot counter. |
 | | `CSP` | No console errors on the board and no request leaves the fixture. |
 
@@ -105,9 +116,14 @@ without the #395 fields, and an empty board) are covered by the
 `tests/all/board.rs`, and for the Initiatives rollup by
 `initiatives_roll_up_health_progress_and_every_slot` and
 `initiatives_derive_groups_and_health_without_the_server_rollup`, which also
-cover Jira tickets.
+cover Jira tickets, and for Queue & Graph by
+`queue_and_graph_groups_initiatives_and_expands_one_on_its_critical_path` and
+`queue_and_graph_degrades_when_flow_is_off_stale_or_tracked_elsewhere`: the
+`Flow queue is off` note, the `GitHub sync <age> ago` note in the graph
+header, and a Jira group marked local state only.
 
 `captures/` holds the last run: `report.json`, `gates.json` and, for each
 layout, the landing stills, Expand all, Recently merged opened, New issues
 by repository and the 390x844 landing, Initiatives and Issues tabs, plus the
-zoom drawer at both levels and on the phone.
+zoom drawer at both levels and on the phone, and Queue & Graph on arrival,
+expanded and after Trace on Graph.

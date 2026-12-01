@@ -2,7 +2,7 @@ async (page) => {
   const base = "__BOARD_URL__";
   const out = "__CAPTURE_DIR__";
   const now = "2026-11-25T18:00:00Z";
-  const report = { base, now, consoleErrors: [], externalRequests: [], stills: {}, probes: {}, phone: {}, keys: {}, zoom: {} };
+  const report = { base, now, consoleErrors: [], externalRequests: [], stills: {}, probes: {}, phone: {}, keys: {}, zoom: {}, graph: {} };
 
   page.on("console", (msg) => { if (msg.type() === "error" && page.url().startsWith(base)) report.consoleErrors.push(msg.text()); });
   page.on("pageerror", (err) => report.consoleErrors.push(String(err)));
@@ -492,8 +492,10 @@ async (page) => {
     await click("#top-need-jump");
     z.jumpBar = { ...(await dr()), cards: await cardsIn() };
     await click(layout === "workspace" ? "#wn-graph" : "#vt-queue");
-    await page.waitForSelector('#gscroll .gnode[data-id="acme/widgets#103"]', { state: "attached" });
-    await page.evaluate(() => document.querySelector('#gscroll .gnode[data-id="acme/widgets#103"]').click());
+    await page.waitForSelector('#gz-sum [data-gnode-group="run:run-1"]', { state: "attached" });
+    await click('#gz-sum [data-gnode-group="run:run-1"]');
+    await page.waitForSelector('#gz-cols .xnode[data-id="acme/widgets#103"]', { state: "attached" });
+    await page.evaluate(() => document.querySelector('#gz-cols .xnode[data-id="acme/widgets#103"]').click());
     await page.waitForTimeout(150);
     z.queueOpen = await dr();
     await click("#dr-need-jump");
@@ -520,7 +522,142 @@ async (page) => {
     return z;
   };
 
+  const graphNow = () => page.evaluate(() => {
+    const vh = innerHeight, vw = innerWidth;
+    const shown = (el) => {
+      if (!el || el.closest("[hidden]")) return false;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    };
+    const txt = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+    const fullyInView = (el) => {
+      if (!shown(el)) return false;
+      const r = el.getBoundingClientRect();
+      let top = 0, bottom = vh, left = 0, right = vw;
+      for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+        const cs = getComputedStyle(a), c = a.getBoundingClientRect();
+        if (cs.overflowY !== "visible") { top = Math.max(top, c.top); bottom = Math.min(bottom, c.bottom); }
+        if (cs.overflowX !== "visible") { left = Math.max(left, c.left); right = Math.min(right, c.right); }
+      }
+      return r.top >= top - 1 && r.bottom <= bottom + 1 && r.left >= left - 1 && r.right <= right + 1;
+    };
+    const parseRgb = (s) => { const m = s.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/); return m ? [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]] : null; };
+    const lum = ([r, g, b]) => { const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+    const effBg = (el) => { for (let cur = el; cur; cur = cur.parentElement) { const bg = parseRgb(getComputedStyle(cur).backgroundColor); if (bg && bg[3] > 0.9) return bg; } return parseRgb(getComputedStyle(document.body).backgroundColor); };
+    const contrastIn = (root) => {
+      let min = 99, worst = null;
+      for (const el of root.querySelectorAll("*")) {
+        if (!shown(el) || !fullyInView(el)) continue;
+        if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
+        const cs = getComputedStyle(el);
+        if (parseFloat(cs.opacity) < 0.95) continue;
+        const fg = parseRgb(cs.color), bg = effBg(el);
+        if (!fg || !bg) continue;
+        const l1 = lum(fg), l2 = lum(bg);
+        const cr = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        if (cr < min) { min = cr; worst = { text: txt(el).slice(0, 40), ratio: +cr.toFixed(2), fg: cs.color, bg: `rgb(${bg[0]},${bg[1]},${bg[2]})` }; }
+      }
+      return { min: +min.toFixed(2), worst };
+    };
+    const box = (id) => document.getElementById(id).getBoundingClientRect();
+    const main = document.getElementById("main").getBoundingClientRect();
+    const g = box("p-graph"), f = box("p-flow");
+    const slop = [...document.querySelectorAll("#view-queue .pane, #view-queue .gzn, #view-queue .xnode")].filter(shown)
+      .filter((el) => { const cs = getComputedStyle(el); return (cs.backgroundImage && cs.backgroundImage !== "none") || (cs.boxShadow && cs.boxShadow !== "none"); }).length;
+    const a = document.activeElement;
+    const bn = document.getElementById("gz-bn");
+    return {
+      view: document.getElementById("app").dataset.view,
+      mode: document.getElementById("view-queue").dataset.gz || null,
+      pageScroll: document.scrollingElement.scrollHeight > vh + 1,
+      sideways: document.scrollingElement.scrollWidth > vw + 1 || document.getElementById("main").scrollWidth > document.getElementById("main").clientWidth + 1,
+      graphFirst: g.top < f.top,
+      split: { graph: +(g.height / main.height).toFixed(3), flow: +(f.height / main.height).toFixed(3), flowBottom: Math.round(f.bottom), mainBottom: Math.round(main.bottom) },
+      header: txt(document.querySelector("#p-graph .ph")),
+      seg: [...document.querySelectorAll("#gz-seg [data-gz]")].map((b) => [b.dataset.gz, txt(b), b.getAttribute("aria-pressed")]),
+      segRole: document.getElementById("gz-seg").getAttribute("role"),
+      cp: shown(document.getElementById("gz-cp")) ? txt(document.getElementById("gz-cp")) : null,
+      fresh: shown(document.getElementById("graph-fresh")) ? txt(document.getElementById("graph-fresh")) : null,
+      banner: shown(bn) ? { text: txt(bn), oneLine: bn.getBoundingClientRect().height <= 32, inView: fullyInView(bn) } : null,
+      summary: [...document.querySelectorAll("#gz-sum .gzn")].filter(shown).map((b) => ({
+        id: b.dataset.gnodeGroup, inView: fullyInView(b), expanded: b.getAttribute("aria-expanded"),
+        lines: [...b.children].map(txt), label: b.getAttribute("aria-label"),
+      })),
+      compact: document.getElementById("gz-sum").classList.contains("compact"),
+      expanded: shown(document.getElementById("gz-exp")) ? {
+        head: txt(document.getElementById("gz-exp-h")), note: txt(document.getElementById("gz-exp-note")),
+        cols: [...document.querySelectorAll("#gz-cols .gzcol")].map((c) => [txt(c.querySelector("h4")), [...c.querySelectorAll(".xnode")].map((n) => n.dataset.id)]),
+        nodes: [...document.querySelectorAll("#gz-cols .xnode")].map((n) => ({ id: n.dataset.id, cls: n.className, inView: fullyInView(n), tag: txt(n.querySelector(".xtag")),
+          border: getComputedStyle(n).borderTopColor, meta: txt(n.querySelector(".xm")) })),
+      } : null,
+      flow: {
+        ready: txt(document.getElementById("h-flow-r")),
+        blocked: txt(document.getElementById("flow-blocked-btn")),
+        rows: [...document.querySelectorAll("#flow-q > li")].map((li) => ({ label: txt(li.querySelector(".tl")), slot: txt(li.querySelector('[data-part="slot"]')), pills: li.querySelectorAll(".spill").length })),
+        held: [...document.querySelectorAll("#flow-b > li")].map((li) => ({ label: txt(li.querySelector(".tl")), hot: li.classList.contains("hot") })),
+      },
+      focus: a ? { id: a.dataset ? a.dataset.id || a.dataset.gnodeGroup || null : null, cls: a.className || "" } : null,
+      drawer: { open: document.getElementById("drawer").classList.contains("open"), title: txt(document.querySelector('#drawer [data-part="title"]')),
+        crumb: [...document.querySelectorAll('#drawer [data-part="crumb"] li')].map(txt) },
+      contrast: contrastIn(document.getElementById("view-queue")),
+      slop,
+    };
+  });
+
+  const graphProbe = async (layout) => {
+    const g = {};
+    const toQueue = () => click(layout === "workspace" ? "#wn-graph" : "#vt-queue");
+    const ready = () => page.waitForSelector('#gz-sum [data-gnode-group="run:run-1"]', { state: "visible", timeout: 20000 });
+    for (const [key, w, hh, theme] of [["arrive", 1440, 900, "light"], ["arriveDark", 1440, 900, "dark"], ["arrive1280", 1280, 800, "light"]]) {
+      await open({ layout, theme, w, h: hh });
+      await toQueue();
+      await ready();
+      await page.waitForTimeout(200);
+      g[key] = await graphNow();
+      if (key === "arrive") await page.screenshot({ path: `${out}/${layout}-queue.png` });
+    }
+    await click('#gz-sum [data-gnode-group="run:run-1"]');
+    await page.waitForSelector("#gz-exp:not([hidden])");
+    await page.waitForTimeout(150);
+    g.expand1280 = await graphNow();
+    await open({ layout, theme: "light", w: 1440, h: 900 });
+    await toQueue();
+    await ready();
+    await click('#gz-sum [data-gnode-group="run:run-1"]');
+    await page.waitForSelector("#gz-exp:not([hidden])");
+    await page.waitForTimeout(150);
+    g.expanded = await graphNow();
+    await page.screenshot({ path: `${out}/${layout}-queue-expanded.png` });
+    await page.focus('#gz-cols .xnode[data-id="acme/widgets#103"]');
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(200);
+    g.inspect = await graphNow();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(200);
+    g.inspectBack = await graphNow();
+    await click("#gz-collapse");
+    g.collapsed = await graphNow();
+    await click("#gz-cp");
+    g.critical = await graphNow();
+    await open({ layout, theme: "light", w: 1440, h: 900 });
+    await click('#init-rows tr[data-init="run:run-1"] .iinsp');
+    g.chain = await page.evaluate(() => [...document.querySelectorAll('#drawer [data-part="chain-l"] button')].map((b) => b.textContent.trim()));
+    await page.evaluate(() => [...document.querySelectorAll('#drawer [data-part="chain-l"] button')].find((b) => b.textContent.trim() === "Trace on Graph").click());
+    await page.waitForTimeout(250);
+    g.trace = await graphNow();
+    await page.screenshot({ path: `${out}/${layout}-queue-trace.png` });
+    await open({ layout, theme: "light", w: 390, h: 844 });
+    await page.click('#phone-bar [data-ptab="graph"]');
+    await ready();
+    await page.waitForTimeout(200);
+    g.phone = await graphNow();
+    return g;
+  };
+
   for (const layout of ["dispatch", "workspace"]) {
+    report.graph[layout] = await graphProbe(layout);
     for (const theme of ["light", "dark"]) {
       const name = `${layout}-1440-${theme}`;
       await open({ layout, theme, w: 1440, h: 900 });
