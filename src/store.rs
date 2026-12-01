@@ -1996,13 +1996,14 @@ impl Store {
         Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
     }
 
-    pub fn launch_after_retry(&self, thread: &str, tries: u32) -> Result<Option<u32>> {
+    pub fn launch_after_retry(&self, thread: &str, tries: u32, left: &AfterLaunch) -> Result<Option<u32>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let raw: Option<String> =
             tx.query_row("SELECT data FROM launch_after WHERE thread = ?1", [thread], |r| r.get(0)).optional()?;
         let Some(mut q) = raw.map(|s| serde_json::from_str::<LaunchAfter>(&s)).transpose()? else { return Ok(None) };
         q.attempts += 1;
+        q.after = left.clone();
         if q.attempts >= tries {
             tx.execute("DELETE FROM launch_after WHERE thread = ?1", [thread])?;
         } else {

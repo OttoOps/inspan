@@ -807,7 +807,7 @@ const LAUNCH_AFTER_TRIES: u32 = 5;
 pub(crate) struct LaunchSteps<'a> {
     thread: String,
     status: Option<String>,
-    failed: bool,
+    left: AfterLaunch,
     _busy: Launching<'a>,
 }
 
@@ -2856,10 +2856,12 @@ impl Wf {
     }
 
     pub(crate) async fn move_launched_status(&self, out: &mut Value, steps: Option<LaunchSteps<'_>>) {
-        let Some(steps) = steps else { return };
-        self.move_issue_in_progress(out, steps.status).await;
-        let ok = !steps.failed && !status_move_failed(&out["issueStatus"]);
-        self.launch_steps_done(out["label"].as_str().unwrap_or_default(), &steps.thread, ok);
+        let Some(mut steps) = steps else { return };
+        self.move_issue_in_progress(out, steps.status.clone()).await;
+        if status_move_failed(&out["issueStatus"]) {
+            steps.left.status = steps.status;
+        }
+        self.launch_steps_done(out["label"].as_str().unwrap_or_default(), &steps.thread, &steps.left);
     }
 
     async fn move_issue_in_progress(&self, out: &mut Value, issue: Option<String>) {
@@ -3000,7 +3002,7 @@ impl Wf {
             (Some(EpicLaunch::Offer(preview)), Some(offer)) => match self.offer_epic_run(&thread, &offer).await {
                 Ok(card) => out["epicRun"] = json!({"card": card, "preview": preview}),
                 Err(e) => {
-                    steps.failed = true;
+                    steps.left.epic_offer = Some(offer);
                     tracing::warn!("{label} launched, but offering its run preview failed: {e:#}");
                 }
             },
@@ -3010,7 +3012,7 @@ impl Wf {
         if let Some(key) = &after.new_issue
             && let Err(e) = self.store.new_issue_remove(key)
         {
-            steps.failed = true;
+            steps.left.new_issue = Some(key.clone());
             tracing::warn!("{label} launched, but taking it off the new issues failed: {e:#}");
         }
         Ok((out, Some(steps)))
@@ -3067,11 +3069,12 @@ impl Wf {
                 Ok(done) => done,
                 Err(failed) => return Ok(failed),
             };
-        let ok = match caller {
+        let noted = match caller {
             Some(me) => self.note_dispatch_on_ask(me, &label, &project_id, &name, &out["thread"], &out["link"]).await,
             None => true,
         };
-        self.launch_steps_done(&label, &steps.thread, ok);
+        let left = if noted { AfterLaunch::default() } else { after };
+        self.launch_steps_done(&label, &steps.thread, &left);
         Ok(out)
     }
 
@@ -3349,7 +3352,7 @@ impl Wf {
         self.bind_launched(label, &request_id, project_id, &thread, link.as_deref()).await?;
         self.note_live(&thread, &json!({"status": status, "link": link, "title": title, "projectId": project_id}));
         self.changed();
-        Ok(Ok((out, LaunchSteps { thread, status: None, failed: false, _busy: steps })))
+        Ok(Ok((out, LaunchSteps { thread, status: None, left: AfterLaunch::default(), _busy: steps })))
     }
 
     async fn mark_dispatching(
@@ -3464,18 +3467,6 @@ impl Wf {
         if !stale.is_empty() {
             self.changed();
         }
-        for (p, _busy) in resend {
-            self.resend_launch(p).await;
-        }
-        let asks: Vec<(AskLaunch, Launching<'_>)> = self
-            .store
-            .ask_launches()?
-            .into_iter()
-            .filter_map(|a| Launching::claim(self, ask_launch_key(&a.client_request_id)).map(|busy| (a, busy)))
-            .collect();
-        for (a, _busy) in asks {
-            self.resend_ask(a).await;
-        }
         for (thread, _) in self.store.launch_after_all()? {
             let Some(_steps) = Launching::claim(self, after_launch_key(&thread)) else { continue };
             let Some(q) = self.store.launch_after_get(&thread)? else { continue };
@@ -3490,8 +3481,20 @@ impl Wf {
             };
             let project_id = q.project.unwrap_or_default();
             tracing::info!(label = %q.label, thread = %thread, attempts = q.attempts, "launch of {}: running its queued post-launch steps", q.label);
-            let ok = self.run_after_launch(&q.label, &project_id, &thread, link.as_deref(), &q.after).await;
-            self.launch_steps_done(&q.label, &thread, ok);
+            let left = self.run_after_launch(&q.label, &project_id, &thread, link.as_deref(), &q.after).await;
+            self.launch_steps_done(&q.label, &thread, &left);
+        }
+        for (p, _busy) in resend {
+            self.resend_launch(p).await;
+        }
+        let asks: Vec<(AskLaunch, Launching<'_>)> = self
+            .store
+            .ask_launches()?
+            .into_iter()
+            .filter_map(|a| Launching::claim(self, ask_launch_key(&a.client_request_id)).map(|busy| (a, busy)))
+            .collect();
+        for (a, _busy) in asks {
+            self.resend_ask(a).await;
         }
         Ok(())
     }
@@ -3503,38 +3506,44 @@ impl Wf {
         thread: &str,
         link: Option<&str>,
         after: &AfterLaunch,
-    ) -> bool {
-        let mut ok = true;
+    ) -> AfterLaunch {
+        let mut left = AfterLaunch::default();
         if let Some(offer) = &after.epic_offer
             && let Err(e) = self.offer_epic_run(thread, offer).await
         {
-            ok = false;
+            left.epic_offer = Some(offer.clone());
             tracing::warn!("{label} launched, but offering its run preview failed: {e:#}");
         }
         if let Some(key) = &after.new_issue
             && let Err(e) = self.store.new_issue_remove(key)
         {
-            ok = false;
+            left.new_issue = Some(key.clone());
             tracing::warn!("{label} launched, but taking it off the new issues failed: {e:#}");
         }
         if let Some(ask) = &after.ask {
             let name = after.project_name.as_deref().unwrap_or(project_id);
-            ok &= self.note_dispatch_on_ask(ask, label, project_id, name, &json!(thread), &json!(link)).await;
+            if !self.note_dispatch_on_ask(ask, label, project_id, name, &json!(thread), &json!(link)).await {
+                left.ask = Some(ask.clone());
+                left.project_name = after.project_name.clone();
+            }
         }
         let mut moved = json!({});
         self.move_issue_in_progress(&mut moved, after.status.clone()).await;
+        if status_move_failed(&moved["issueStatus"]) {
+            left.status = after.status.clone();
+        }
         self.changed();
-        ok && !status_move_failed(&moved["issueStatus"])
+        left
     }
 
-    fn launch_steps_done(&self, label: &str, thread: &str, ok: bool) {
-        if ok {
+    fn launch_steps_done(&self, label: &str, thread: &str, left: &AfterLaunch) {
+        if left.is_empty() {
             if let Err(e) = self.store.launch_after_remove(thread) {
                 tracing::warn!(label, "launch of {label}: clearing its finished post-launch steps failed: {e:#}");
             }
             return;
         }
-        match self.store.launch_after_retry(thread, LAUNCH_AFTER_TRIES) {
+        match self.store.launch_after_retry(thread, LAUNCH_AFTER_TRIES, left) {
             Ok(Some(n)) if n >= LAUNCH_AFTER_TRIES => {
                 tracing::warn!(label, "launch of {label}: a post-launch step failed {n} times, giving up on it")
             }
@@ -3576,8 +3585,8 @@ impl Wf {
                     tracing::warn!(label, "launch of {label}: recording thread {thread} failed: {e:#}");
                 }
                 if let Some(after) = &p.launch.after {
-                    let ok = self.run_after_launch(label, &project_id, &thread, link.as_deref(), after).await;
-                    self.launch_steps_done(label, &thread, ok);
+                    let left = self.run_after_launch(label, &project_id, &thread, link.as_deref(), after).await;
+                    self.launch_steps_done(label, &thread, &left);
                 }
                 self.note_live(
                     &thread,
