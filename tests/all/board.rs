@@ -1687,7 +1687,7 @@ fn open_links_accepts_only_desktop_or_tab() {
     assert_eq!(Config::default().board.open_links, t3_codemode::config::OpenLinks::Desktop);
 }
 
-async fn two_gate_page() -> (String, Value) {
+pub(crate) async fn two_gate_page() -> (String, Value) {
     let s = start(H::new()).await;
     join_board(&s.h, TICKET, "widgets#41").await;
     join_board(&s.h, WORKER, "widgets#42").await;

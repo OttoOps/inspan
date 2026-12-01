@@ -816,8 +816,46 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .undo-fill { display: block; height: 100%; width: 100%; background: var(--ochre); transform-origin: left; }
 .k-fail .undo-fill { background: var(--red); }
 .undo-secs { flex: none; color: var(--fg-2); font: 700 12px/16px var(--mono); }
-.reply { display: flex; gap: 8px; }
+.reply { display: flex; flex-wrap: wrap; gap: 8px; }
+.reply > input { flex: 1 1 0; }
+.reply > .dict { flex: 1 1 100%; }
 .reply[hidden], .fullbox[hidden], .card .err[hidden] { display: none; }
+.btn.mic { width: 32px; height: 32px; padding: 0; flex: none; }
+.btn.mic::before {
+  content: ""; width: 16px; height: 16px; background: currentColor;
+  -webkit-mask: var(--mic) center / contain no-repeat; mask: var(--mic) center / contain no-repeat;
+  --mic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5.5' y='1.5' width='5' height='8' rx='2.5'/%3E%3Cpath d='M3 7.5a5 5 0 0 0 10 0M8 12.5v2'/%3E%3C/svg%3E");
+}
+.btn.mic[aria-pressed="true"] { background: var(--blue-bg); border-color: var(--blue); color: var(--blue-text); }
+.btn.mic[aria-pressed="true"]::before { --mic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3.5' y='3.5' width='9' height='9' rx='1.5'/%3E%3C/svg%3E"); }
+.dict { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; line-height: 18px; color: var(--fg-2); }
+.dict[hidden] { display: none; }
+.dict-pill {
+  display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; flex: none;
+  border: 1px solid var(--blue-bd); border-radius: 3px; background: var(--blue-bg); color: var(--blue-text);
+  font: 700 11px/16px var(--mono); letter-spacing: 0.02em; text-transform: uppercase; font-variant-numeric: tabular-nums;
+}
+.dict-pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+.dict-pill[data-tone="work"] { border-color: var(--border-strong); background: var(--surface-2); color: var(--fg); }
+.dict-pill[data-tone="work"]::before { background: none; border: 1.5px dashed currentColor; width: 9px; height: 9px; }
+.dict-pill[data-tone="bad"] { border-color: var(--red-bd); background: var(--red-bg); color: var(--red-text); }
+.dict-pill[data-tone="bad"]::before { border-radius: 0; background: currentColor; clip-path: polygon(50% 0, 100% 100%, 0 100%); width: 10px; height: 9px; }
+.dict-pill[data-tone="note"] { border-color: var(--border); background: var(--surface-2); color: var(--fg-2); }
+.dict-level { width: 32px; height: 4px; border-radius: 2px; background: var(--track-line); overflow: hidden; }
+.dict-level[hidden] { display: none; }
+.dict-level > span { display: block; height: 100%; width: 0; background: currentColor; }
+.dict-prev { flex: 1 1 160px; min-width: 0; color: var(--fg); overflow-wrap: anywhere; max-height: 72px; overflow: auto; }
+.dict-prev:empty { display: none; }
+.dict-prev .tent { color: var(--fg-2); font-style: italic; }
+.dict-msg { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.dict-msg:empty { display: none; }
+.dict-acts { display: inline-flex; gap: 4px; margin-left: auto; flex: none; }
+.dict-acts .btn { height: 28px; }
+.dict-acts .btn[hidden], .dict-clean[hidden] { display: none; }
+.dict-clean { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+.dict-clean input { width: 14px; height: 14px; margin: 0; accent-color: var(--blue); }
+#ask .dict { margin-top: -2px; }
+#question { min-height: 32px; max-height: 200px; overflow-y: auto; }
 .fullbox { display: grid; gap: 8px; }
 .fullbox pre {
   white-space: pre-wrap; overflow-wrap: anywhere; font: 400 14px/20px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -990,12 +1028,16 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .form { gap: 8px; }
 .dr-cover .dr-w { grid-template-columns: minmax(0, 1fr); }
 .form .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; }
+#ask .row { grid-template-columns: minmax(0, 1fr) auto auto; }
 .form .hint { grid-column: 1 / -1; }
 #launch .row { grid-template-columns: auto minmax(0, 1fr); align-items: center; }
 #launch .row textarea { grid-column: 1 / -1; }
 #launch .row .hint { grid-column: 2; }
 #issues { height: 112px; resize: vertical; }
 #launch .btn, #ask .btn { height: 32px; padding: 0 12px; }
+#ask .btn.mic { width: 32px; padding: 0; }
+#ask .dict-acts .btn { height: 28px; }
+#ask .dict-acts .btn.quiet { padding: 0 8px; }
 .launch-picks {
   display: grid; gap: 6px; padding: 8px;
   border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2);
@@ -1286,6 +1328,10 @@ kbd { font-family: var(--mono); font-size: 12px; }
   .nrow .nacts .btn { flex: 1 1 0; }
   #feed > li { padding: 8px 12px; }
   .sending, .act { min-height: 40px; }
+  .btn.mic, #ask .btn.mic { width: 44px; height: 44px; min-height: 44px; }
+  .dict-acts .btn, #ask .dict-acts .btn { height: 44px; min-height: 44px; }
+  .dict-clean { min-height: 44px; }
+  .reply > input, #question { min-height: 44px; }
 }
 .tk > .tr, .nrow, .srow:not(.ask), .card .q, .card .ctx, .card .detail { cursor: pointer; }
 .tk[data-inspected] > .tr, .nrow[data-inspected], .srow[data-inspected], .wi[data-inspected], .card[data-inspected] { background: var(--surface-hover); }
@@ -2068,9 +2114,12 @@ kbd { font-family: var(--mono); font-size: 12px; }
       <form class="form" id="ask" aria-labelledby="h-ask">
         <div class="ph"><h2 id="h-ask">Ask your agent</h2></div>
         <div class="row">
-          <input type="text" id="question" placeholder="Ask about the board, or ask for work: cut a release of t3-codemode" aria-label="Question about the board, or work to launch in a project" autocomplete="off">
+          <textarea id="question" rows="1" placeholder="Ask about the board, or ask for work: cut a release of t3-codemode" aria-label="Question about the board, or work to launch in a project" aria-describedby="ask-hint" autocomplete="off"></textarea>
+          <button class="btn mic" type="button" id="ask-mic" data-mic aria-pressed="false" aria-label="Dictate your question" title="Dictate"></button>
           <button class="btn go" type="submit" id="ask-btn">Ask</button>
+          <span class="meta hint" id="ask-hint">Enter asks. Shift+Enter adds a line.</span>
         </div>
+        <div class="dict" id="ask-dict" hidden></div>
         <div class="model-line" id="ask-model">
           <span id="ask-model-text">Ask model: loading...</span>
           <button class="linkish" type="button" id="ask-model-edit">Change</button>
@@ -2371,6 +2420,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
     <dt>Enter, Space</dt><dd>Open the focused card's or row's details, or fold the focused group</dd>
     <dt>Shift+F10</dt><dd>Actions for the focused card, row or graph issue</dd>
     <dt>Esc</dt><dd>Close details, back to the panel, then clear search</dd>
+    <dt>Esc while dictating</dt><dd>Cancel the dictation; your text stays</dd>
     <dt>?</dt><dd>This list</dd>
   </dl>
   <div class="row">
@@ -3377,7 +3427,7 @@ function sync(list, items, o) {
   const keep = new Set(want);
   for (const el of have.values()) {
     if (keep.has(el)) continue;
-    if (focusInside(el)) holdStale(el);
+    if (focusInside(el) || dictHolds(el)) holdStale(el);
     else if (o.live || !o.gone) el.remove();
     else if (!el.classList.contains("gone")) {
       o.gone(el);
@@ -3403,7 +3453,7 @@ function bury(el) {
 function reap(el) {
   clearTimeout(el._reap);
   if (!el.isConnected || !el.classList.contains("gone")) return false;
-  if (focusInside(el)) { bury(el); return false; }
+  if (focusInside(el) || dictHolds(el)) { bury(el); return false; }
   const list = el.parentNode;
   el.remove();
   if (el._rove) rove(list);
@@ -3424,7 +3474,7 @@ function holdStale(el) {
   if (el.classList.contains("stale-item")) return;
   el.classList.add("stale-item");
   for (const b of el.querySelectorAll("button")) {
-    if (b.getAttribute("aria-disabled") === "true") continue;
+    if (b.getAttribute("aria-disabled") === "true" || b.hasAttribute("data-mic") || b.closest(".dict")) continue;
     setAttr(b, "data-stale", "1");
     setAttr(b, "aria-disabled", "true");
   }
@@ -3585,13 +3635,19 @@ function makeCard(c) {
     onkeydown: (e) => {
       if (e.key === "Escape" && !e.target.value && !dr.open) { e.preventDefault(); e.stopPropagation(); closeReply(card); }
     } });
+  const mic = h("button", { class: "btn mic", type: "button", "data-part": "mic", "data-mic": "", "aria-pressed": "false", title: "Dictate" });
+  const dictBox = h("div", { class: "dict", "data-part": "dict", hidden: true });
   const form = h("form", { class: "reply", "data-part": "reply", hidden: true, onsubmit: (e) => {
       e.preventDefault();
+      if (dictSubmitLater(card._dict)) return;
       const v = input.value.trim();
       if (v && card._card && !blocked(card)) startSend(card._card, "answer", v, input.value);
     } },
     input,
-    h("button", { class: "btn", type: "submit", "data-part": "send" }, "Send"));
+    mic,
+    h("button", { class: "btn", type: "submit", "data-part": "send" }, "Send"),
+    dictBox);
+  card._dict = dictSlot({ field: input, mic, box: dictBox, form, card });
   const pre = h("pre", {}, "Loading...");
   const full = h("div", { class: "fullbox", "data-part": "full", hidden: true }, pre, h("p", { class: "meta", "data-part": "th" }));
   const err = h("p", { class: "err", "data-part": "err", hidden: true });
@@ -3620,6 +3676,8 @@ function resetCard(card) {
   part(card, "reply").hidden = true;
   part(card, "input").value = "";
   part(card, "err").hidden = true;
+  card._dict.held = null;
+  if (card._dict.note) { card._dict.note = null; paintDict(card._dict); }
 }
 
 function answerable(c) { return !!(c.ticket || c.flow); }
@@ -3634,9 +3692,11 @@ function runCardButton(card, c) {
 
 function patchCard(card, c) {
   if (card._card && inst(card._card) !== inst(c)) {
-    const typing = part(card, "reply").contains(document.activeElement);
-    resetCard(card);
-    if (typing) card.focus();
+    if (!dictHolds(card)) {
+      const typing = part(card, "reply").contains(document.activeElement);
+      resetCard(card);
+      if (typing) card.focus();
+    }
   }
   card._card = c;
   setAttr(card, "data-id", c.id);
@@ -3705,10 +3765,12 @@ function patchCard(card, c) {
   setAttr(input, "aria-label", "Reply to " + cardLabel(c));
   setAttr(input, "placeholder", c.ticket ? "Reply in your own words" : "This card has no ticket to answer");
   input.disabled = !c.ticket;
+  const held = dictHolds(card);
   let d = drafts.get(c.id);
-  if (d && d.inst !== inst(c)) { drafts.delete(c.id); d = null; }
-  if (d && input.value !== d.value) input.value = d.value;
-  if (d && d.value) part(card, "reply").hidden = false;
+  if (d && d.inst !== inst(c) && !held) { drafts.delete(c.id); d = null; }
+  if (d && input.value !== d.value && !held) input.value = d.value;
+  if ((d && d.value) || held) part(card, "reply").hidden = false;
+  paintMic(card._dict, "Dictate a reply to " + cardLabel(c));
   setAttr(part(card, "send"), "aria-label", "Send reply to " + cardLabel(c));
   const bn = part(card, "bn");
   const tb = cardBn && cardBn.cardId === c.id ? cardBn : null;
@@ -3856,6 +3918,7 @@ function openReply(card) {
   const f = part(card, "reply");
   f.hidden = false;
   part(card, "input").focus();
+  dictProbe(false);
 }
 
 function closeReply(card) {
@@ -9790,6 +9853,7 @@ function tabKeys(container, attr, pick) {
 }
 
 function setMode(mode) {
+  if (mode !== "ask" && dict.session && dict.session.slot === askDict) dictStop();
   setAttr($("composer"), "data-mode", mode);
   setAttr($("mode-launch"), "aria-pressed", mode === "launch" ? "true" : "false");
   setAttr($("mode-ask"), "aria-pressed", mode === "ask" ? "true" : "false");
@@ -9821,6 +9885,7 @@ function openComposer(mode) {
   setMode(mode);
   paintScrim();
   $(mode === "launch" ? "issues" : "question").focus();
+  if (mode === "ask") dictProbe(false);
 }
 
 function closeComposer(focus) {
@@ -9828,6 +9893,7 @@ function closeComposer(focus) {
   if (!composerFrom.open) return;
   const mode = c.getAttribute("data-mode");
   const had = focusInside(c);
+  if (dict.session && c.contains(dict.session.slot.field)) dictStop();
   c.hidden = true;
   composerFrom.open = false;
   paintComposerBtns();
@@ -11658,7 +11724,7 @@ document.addEventListener("keydown", (e) => {
     if (e.key === "Home") { e.preventDefault(); return moveIn(list, -1e9); }
     if (e.key === "End") { e.preventDefault(); return moveIn(list, 1e9); }
   }
-  if (!prefs.keys) return;
+  if (!prefs.keys || dict.session) { gPending = false; return; }
   if (gPending) {
     gPending = false;
     const by = { i: "initiative", s: "state", r: "repo" }[e.key];
@@ -11757,7 +11823,7 @@ function wire() {
     a.addEventListener("click", (e) => { e.preventDefault(); jump(a.dataset.jump); });
   }
   $("mode-launch").addEventListener("click", () => { setMode("launch"); $("issues").focus(); });
-  $("mode-ask").addEventListener("click", () => { setMode("ask"); $("question").focus(); });
+  $("mode-ask").addEventListener("click", () => { setMode("ask"); $("question").focus(); dictProbe(false); });
   $("keys-btn").addEventListener("click", openKeys);
   $("theme-btn").addEventListener("click", () => setTheme(THEME_NEXT[theme.pref]));
   $("density-btn").addEventListener("click", () => setDensity(!compact()));
@@ -11831,6 +11897,7 @@ function wire() {
   });
   $("launch").addEventListener("submit", onLaunch);
   $("ask").addEventListener("submit", onAsk);
+  wireDictation();
   $("auth-screen").hidden = true;
   $("auth-retry").addEventListener("click", () => { try { location.reload(); } catch (_) {} });
   const n = $("notify");
@@ -11844,7 +11911,7 @@ function wire() {
   window.addEventListener("popstate", onPopState);
   try { if (history.state && history.state.boardModal) history.back(); } catch (_) {}
   window.addEventListener("beforeunload", (e) => {
-    if ([...pending.values()].some((p) => !p.sent) || confDirty()) { e.preventDefault(); e.returnValue = ""; }
+    if ([...pending.values()].some((p) => !p.sent) || confDirty() || dict.session) { e.preventDefault(); e.returnValue = ""; }
   });
   loadHash();
 }
@@ -15096,8 +15163,609 @@ async function onLaunch(e) {
   }
 }
 
+const DICT_CLEAN_KEY = "t3board.dictation.cleanup";
+const DICT_STATUS_MS = 30000;
+const DICT_WINDOW = 2;
+const DICT_WAIT_MS = 120000;
+const DICT_NOTE_MS = 8000;
+const DICT_MOVED = "This decision changed while you dictated. Check the reply still fits before you send it.";
+const DICT_WORD = { starting: "Starting", recording: "Recording", finishing: "Transcribing", cleaning: "Cleaning up" };
+const dict = { status: null, at: 0, probe: null, session: null, clean: true };
+try { dict.clean = localStorage.getItem(DICT_CLEAN_KEY) !== "off"; } catch (_) {}
+let askDict = null;
+
+function dictSlot(o) {
+  const slot = { field: o.field, mic: o.mic, box: o.box, form: o.form, card: o.card || null, label: o.label || "Dictate", note: null, held: null };
+  const btn = (label, cls, fn) => h("button", { class: "btn" + cls, type: "button", hidden: true, onclick: fn }, label);
+  const word = h("span", {});
+  const time = h("span", { class: "num" });
+  const level = h("span", { class: "dict-level", "aria-hidden": "true" }, h("span", {}));
+  const clean = h("input", { type: "checkbox", onchange: (e) => setDictClean(e.target.checked) });
+  slot.ui = {
+    word, time, level, fill: level.firstChild, clean,
+    pill: h("span", { class: "dict-pill" }, word, time, level),
+    prev: h("p", { class: "dict-prev" }),
+    msg: h("p", { class: "dict-msg", "aria-live": "polite" }),
+    stop: btn("Stop", "", () => { slot.field.focus(); dictStop(); }),
+    cancel: btn("Cancel", " quiet", () => dictCancel()),
+    skip: btn("Skip cleanup", " quiet", () => dictSkip()),
+    retry: btn("Retry", "", () => dictRetry(slot)),
+    close: btn("Close", " quiet", () => { slot.note = null; slot.held = null; paintDict(slot); slot.field.focus(); }),
+    cleanL: h("label", { class: "dict-clean", title: "T3 Code fixes punctuation and filler words before the text goes in" }, clean, "Clean up"),
+  };
+  const ui = slot.ui;
+  setAttr(o.box, "role", "group");
+  setAttr(o.box, "aria-label", "Dictation");
+  o.box.replaceChildren(ui.pill, ui.prev, ui.msg, h("span", { class: "dict-acts" }, ui.stop, ui.cancel, ui.skip, ui.retry, ui.close), ui.cleanL);
+  o.mic.addEventListener("click", () => dictToggle(slot));
+  o.field.addEventListener("input", () => { if (!dict.session || dict.session.slot !== slot) slot.held = null; });
+  paintMic(slot);
+  return slot;
+}
+
+function setDictClean(on) {
+  dict.clean = !!on;
+  try { localStorage.setItem(DICT_CLEAN_KEY, dict.clean ? "on" : "off"); } catch (_) {}
+  announce(dict.clean ? "Transcripts get cleaned up before they go in." : "Transcripts go in as heard.");
+}
+
+function dictCapReason() {
+  const nav = typeof navigator === "undefined" ? null : navigator;
+  if (typeof isSecureContext !== "undefined" && isSecureContext === false) return "browsers allow the microphone only over https:// or on this computer";
+  if (!nav || !nav.mediaDevices || typeof nav.mediaDevices.getUserMedia !== "function") return "this browser cannot record from a microphone here";
+  if (typeof AudioContext !== "function" || typeof AudioWorkletNode !== "function") return "this browser has no AudioWorklet";
+  return "";
+}
+
+function dictStatusReason(st) {
+  if (!st) return "";
+  if (!st.available) return st.reason || "T3 Code cannot transcribe speech right now";
+  if (st.state === "missing-model") return "no speech model is installed; add one in T3 Code under Settings, Voice";
+  return "";
+}
+
+function dictBlocked(slot) {
+  if (slot.card && !(slot.card._card && slot.card._card.ticket)) return "this card has no ticket to answer";
+  return dictCapReason() || dictStatusReason(dict.status);
+}
+
+function paintMic(slot, label) {
+  if (!slot) return;
+  if (label) slot.label = label;
+  const s = dict.session;
+  const mine = !!s && s.slot === slot;
+  const why = mine ? "" : dictBlocked(slot) || (s ? "another dictation is running" : "");
+  setAttr(slot.mic, "aria-pressed", mine ? "true" : "false");
+  setAttr(slot.mic, "aria-disabled", why ? "true" : null);
+  setAttr(slot.mic, "aria-label", mine ? "Stop dictating" : why ? slot.label + ", unavailable: " + why : slot.label);
+  setAttr(slot.mic, "title", mine ? "Stop dictating (Esc cancels)" : why ? "Dictation unavailable: " + why : "Dictate");
+}
+
+function paintMics() {
+  if (askDict) paintMic(askDict);
+  for (const c of document.querySelectorAll("#cards .card")) if (c._dict) paintMic(c._dict);
+}
+
+function dictProbe(force) {
+  if (dictCapReason()) { paintMics(); return Promise.resolve(null); }
+  if (dict.probe) return dict.probe;
+  if (!force && dict.status && Date.now() - dict.at < DICT_STATUS_MS) return Promise.resolve(dict.status);
+  dict.probe = fetch("/api/voice/status", { credentials: "same-origin", cache: "no-store" })
+    .then(async (r) => {
+      let d = null;
+      try { d = await r.json(); } catch (_) { d = null; }
+      if (handleAuthFailure(r.status, d, false)) return null;
+      return r.ok && d ? d : { available: false, reason: "t3cm answered " + r.status + " for the voice status" };
+    })
+    .catch(() => ({ available: false, reason: "t3cm could not be reached" }))
+    .then((st) => {
+      dict.probe = null;
+      if (st) { dict.status = st; dict.at = Date.now(); }
+      paintMics();
+      return st;
+    });
+  return dict.probe;
+}
+
+function dictHolds(el) {
+  return !!dict.session && !!el && el.contains(dict.session.slot.field);
+}
+
+function fieldRange(f) {
+  const n = f.value.length;
+  const a = typeof f.selectionStart === "number" ? Math.min(f.selectionStart, n) : n;
+  const b = typeof f.selectionEnd === "number" ? Math.min(Math.max(f.selectionEnd, a), n) : a;
+  return { start: a, end: b };
+}
+
+function dictWords(slot) {
+  const out = [];
+  const seen = new Set();
+  const add = (w) => {
+    w = String(w || "").replace(/\s+/g, " ").trim();
+    if (w.length < 2 || w.length > 50 || out.length >= 100) return;
+    const k = w.normalize("NFC").toLocaleLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push({ term: w, aliases: [] });
+  };
+  const repo = (r) => add(String(r || "").split("/").pop());
+  const c = slot.card && slot.card._card;
+  if (c) repo(c.repo);
+  const ctx = activeContext();
+  if (ctx) add(ctx.name);
+  for (const t of (state && state.tree) || []) {
+    repo(t.repo);
+    if (t.project) add(t.project.title);
+  }
+  for (const x of contexts.list) add(x.name);
+  return out;
+}
+
+async function dictToggle(slot) {
+  const cur = dict.session;
+  if (cur && cur.slot === slot) { if (cur.phase === "starting" || cur.phase === "recording") dictStop(); return; }
+  if (cur) { announce("Finish the dictation in progress first."); return; }
+  const why = dictBlocked(slot);
+  if (why && !dictStatusReason(dict.status)) return dictNote(slot, "Dictation is unavailable: " + why + ".");
+  const words = dictWords(slot);
+  const s = {
+    slot, phase: "starting", mode: "stream", chunks: [], queue: [], samples: 0, inflight: 0, words,
+    inst: slot.held || (slot.card && slot.card._card ? inst(slot.card._card) : null),
+    options: { speechLanguage: "auto", speechTranslateToEnglish: false, speechCustomWords: words, speechRemoveFillerWords: true, speechSilenceFiltering: true },
+    hint: "Allow the microphone if the browser asks.",
+  };
+  dict.session = s;
+  slot.note = null;
+  paintDict(slot);
+  paintMics();
+  const st = await dictProbe(!!dictStatusReason(dict.status) || !dict.status);
+  if (dict.session !== s) return;
+  const off = st ? dictStatusReason(st) : "t3cm could not read T3 Code's voice status";
+  if (off) return dictFail(s, "Dictation is unavailable: " + off + ".");
+  s.mode = st.supportsStreaming || st.supportsBufferedStreaming ? "stream" : "once";
+  try {
+    await dictCapture(s);
+  } catch (e) {
+    return dictFail(s, micError(e));
+  }
+  if (dict.session !== s) return;
+  s.phase = "recording";
+  s.started = Date.now();
+  s.hint = s.mode === "once" ? "Transcribes when you stop." : "";
+  paintDict(slot);
+  dictTick(s);
+  announce("Recording. Stop to insert the text, Esc to cancel.");
+  if (s.mode === "stream") dictOpenStream(s);
+}
+
+function micError(e) {
+  const n = e && e.name;
+  if (n === "NotAllowedError" || n === "SecurityError") return "The microphone is blocked. Allow it for this page in the browser's site settings, then try again.";
+  if (n === "NotFoundError" || n === "OverconstrainedError") return "No microphone was found. Connect one and try again.";
+  if (n === "NotReadableError") return "Another app is using the microphone. Close it and try again.";
+  return "The microphone did not start: " + ((e && e.message) || "unknown error") + ".";
+}
+
+async function dictCapture(s) {
+  s.media = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  if (dict.session !== s) return dictUnplug(s);
+  const ctx = s.ctx = new AudioContext();
+  await ctx.audioWorklet.addModule("/pcm-worklet.js");
+  if (dict.session !== s) return dictUnplug(s);
+  s.src = ctx.createMediaStreamSource(s.media);
+  s.node = new AudioWorkletNode(ctx, "t3-pcm", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], processorOptions: { maxSeconds: 300 } });
+  s.node.port.onmessage = (e) => dictFrame(s, e.data);
+  s.src.connect(s.node);
+  s.node.connect(ctx.destination);
+  if (ctx.state === "suspended") await ctx.resume();
+}
+
+function dictUnplug(s) {
+  if (s.node) { try { s.node.port.onmessage = null; s.node.disconnect(); } catch (_) {} s.node = null; }
+  if (s.src) { try { s.src.disconnect(); } catch (_) {} s.src = null; }
+  if (s.media) { for (const t of s.media.getTracks()) { try { t.stop(); } catch (_) {} } s.media = null; }
+  if (s.ctx) {
+    try { const p = s.ctx.close(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+    s.ctx = null;
+  }
+}
+
+function dictFrame(s, m) {
+  if (dict.session !== s || !m || s.captured) return;
+  if (m.type === "chunk") {
+    s.chunks.push(m.pcm);
+    s.samples += m.pcm.length;
+    if (s.mode === "stream") { s.queue.push(m.pcm); dictPump(s); }
+  } else if (m.type === "level") {
+    s.slot.ui.fill.style.width = Math.min(100, Math.round(Math.sqrt(m.rms || 0) * 160)) + "%";
+  } else if (m.type === "flushed" || m.type === "cap") {
+    s.capped = m.type === "cap";
+    dictCaptured(s);
+  }
+}
+
+function dictTick(s) {
+  if (dict.session !== s || s.phase !== "recording") return;
+  const secs = Math.floor((Date.now() - s.started) / 1000);
+  setText(s.slot.ui.time, Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0"));
+  s.tick = setTimeout(() => dictTick(s), 250);
+}
+
+function dictStop() {
+  const s = dict.session;
+  if (!s) return;
+  if (s.phase === "starting") return dictCancel();
+  if (s.phase !== "recording") return;
+  s.phase = "finishing";
+  if (!s.lost) {
+    s.hint = "";
+    announce("Transcribing.");
+  }
+  paintDict(s.slot);
+  if (!s.node) return dictCaptured(s);
+  s.node.port.postMessage("flush");
+  s.flushWait = setTimeout(() => dictCaptured(s), 1500);
+}
+
+function dictCaptured(s) {
+  if (dict.session !== s || s.captured) return;
+  s.captured = true;
+  clearTimeout(s.flushWait);
+  dictUnplug(s);
+  s.phase = "finishing";
+  if (s.capped) s.hint = "Stopped at the five-minute limit.";
+  paintDict(s.slot);
+  if (s.lost) return dictLostFail(s);
+  if (!s.samples) return dictEnd(s, "Nothing was recorded. Your text is unchanged.");
+  if (s.mode === "stream") dictPump(s);
+  else dictOnce(s);
+}
+
+async function dictOpenStream(s) {
+  let ticket = "";
+  try {
+    ticket = (await post("/api/voice/stream-ticket", {})).ticket;
+  } catch (e) {
+    return dictStreamLost(s, "t3cm could not open a voice stream (" + e.message + ")");
+  }
+  if (dict.session !== s || s.lost || s.mode !== "stream") return;
+  let ws;
+  try {
+    ws = s.ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/api/voice/stream?ticket=" + encodeURIComponent(ticket));
+  } catch (_) {
+    return dictStreamLost(s, "The browser could not open the voice stream");
+  }
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => { if (dict.session === s) ws.send(JSON.stringify({ type: "start", options: s.options })); };
+  ws.onmessage = (e) => dictStreamMsg(s, e.data);
+  ws.onclose = () => { if (!s.final) dictStreamLost(s, s.ready ? "The voice connection closed" : "T3 Code did not open the voice stream"); };
+  dictWatch(s);
+}
+
+function dictWatch(s) {
+  clearTimeout(s.watch);
+  s.watch = setTimeout(() => dictStreamLost(s, "Live transcription stopped responding"), DICT_WAIT_MS);
+}
+
+function dictStreamMsg(s, raw) {
+  if (dict.session !== s || s.final || s.lost) return;
+  let m = null;
+  try { m = JSON.parse(raw); } catch (_) { m = null; }
+  if (!m) return dictStreamLost(s, "T3 Code sent an unreadable voice message");
+  if (m.type === "ready") {
+    s.ready = true;
+    clearTimeout(s.watch);
+    dictPump(s);
+  } else if (m.type === "update") {
+    s.inflight = Math.max(0, s.inflight - 1);
+    if (m.text) { s.text = m.text; paintPreview(s); }
+    clearTimeout(s.watch);
+    dictPump(s);
+  } else if (m.type === "finished") {
+    s.final = true;
+    clearTimeout(s.watch);
+    dictCloseWs(s);
+    dictFinal(s, String(m.text || ""));
+  } else if (m.type === "error") {
+    dictStreamLost(s, String(m.message || "T3 Code stopped the voice stream").replace(/\.$/, ""));
+  }
+}
+
+function dictPump(s) {
+  const ws = s.ws;
+  if (!s.ready || !ws || ws.readyState !== 1 || s.finishSent || s.lost) return;
+  while (s.inflight < DICT_WINDOW && s.queue.length) {
+    ws.send(s.queue.shift());
+    s.inflight++;
+  }
+  if (s.captured && !s.queue.length && !s.inflight) {
+    s.finishSent = true;
+    ws.send(JSON.stringify({ type: "finish" }));
+  }
+  if (s.inflight || s.finishSent) dictWatch(s);
+}
+
+function dictCloseWs(s) {
+  const ws = s.ws;
+  if (!ws) return;
+  s.ws = null;
+  ws.onopen = ws.onmessage = ws.onclose = null;
+  try { ws.close(); } catch (_) {}
+}
+
+function dictStreamLost(s, why) {
+  if (dict.session !== s || s.lost || s.final || s.mode !== "stream") return;
+  clearTimeout(s.watch);
+  dictCloseWs(s);
+  if (!s.ready) {
+    s.mode = "once";
+    s.queue = [];
+    s.inflight = 0;
+    if (s.captured) return dictOnce(s);
+    s.hint = "Live text is unavailable, so this transcribes when you stop.";
+    return paintDict(s.slot);
+  }
+  s.lost = why;
+  if (s.captured) return dictLostFail(s);
+  s.hint = why + ". Stopping the recording.";
+  dictStop();
+}
+
+function dictLostFail(s) {
+  dictFail(s, s.lost + (s.samples ? ". Retry transcribes what you recorded." : ".") + " Your text is unchanged.", true);
+}
+
+async function dictFetch(path, init) {
+  const r = await fetch(path, { ...init, credentials: "same-origin", headers: { ...(init.headers || {}), "X-T3CM-CSRF": CSRF } });
+  let data = null;
+  try { data = await r.json(); } catch (_) { data = null; }
+  if (!r.ok) {
+    handleAuthFailure(r.status, data, true);
+    const err = new Error((data && (data.error || data.message || data.reason)) || ("HTTP " + r.status));
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+function pcmBody(options, chunks) {
+  const opts = new TextEncoder().encode(JSON.stringify(options));
+  let n = 0;
+  for (const c of chunks) n += c.byteLength;
+  const out = new Uint8Array(4 + opts.length + n);
+  new DataView(out.buffer).setUint32(0, opts.length, true);
+  out.set(opts, 4);
+  let at = 4 + opts.length;
+  for (const c of chunks) {
+    out.set(new Uint8Array(c.buffer, c.byteOffset, c.byteLength), at);
+    at += c.byteLength;
+  }
+  return out;
+}
+
+async function dictOnce(s) {
+  s.phase = "finishing";
+  paintDict(s.slot);
+  let data = null;
+  try {
+    data = await dictFetch("/api/voice/transcribe", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: pcmBody(s.options, s.chunks) });
+  } catch (e) {
+    if (dict.session !== s) return;
+    const busy = !!e.data && e.data.reason === "speech_busy";
+    return dictFail(s, (busy ? "T3 Code is busy with another transcription. Retry in a moment." : "Transcription failed: " + e.message + ".") + " Your text is unchanged.", true);
+  }
+  if (dict.session === s) dictFinal(s, String((data && data.text) || ""));
+}
+
+function draftContext(s) {
+  const text = s.slot.field.value;
+  const r = fieldRange(s.slot.field);
+  const before = text.slice(Math.max(0, r.start - 1024), r.start);
+  const sel = text.slice(r.start, Math.min(r.end, r.start + 1024));
+  return { text: before + sel + text.slice(r.end, r.end + 1024), selection: { start: before.length, end: before.length + sel.length } };
+}
+
+async function dictFinal(s, raw) {
+  const heard = raw.trim();
+  if (!heard) return dictEnd(s, "No speech was heard. Your text is unchanged.");
+  let text = heard;
+  let notice = "";
+  if (dict.clean) {
+    s.phase = "cleaning";
+    s.hint = "";
+    paintDict(s.slot);
+    announce("Cleaning up the transcript.");
+    const skipped = new Promise((r) => { s.skip = r; });
+    const body = JSON.stringify({
+      options: { speechCustomWords: s.words, speechPostProcessingPrompt: { mode: "default", customInstructions: "" } },
+      transcript: heard,
+      draft: draftContext(s),
+    });
+    try {
+      const data = await Promise.race([dictFetch("/api/voice/post-process", { method: "POST", headers: { "Content-Type": "application/json" }, body }), skipped]);
+      const t = String((data && data.text) || "").trim();
+      if (t) text = t;
+    } catch (e) {
+      notice = "Cleanup failed (" + e.message + "), so the transcript went in as heard.";
+    }
+    if (dict.session !== s) return;
+  }
+  dictInsert(s, text);
+  const slot = s.slot;
+  const later = s.submitAfter && !dictMoved(s);
+  dictEnd(s, notice, "Inserted the transcript.");
+  if (later) slot.form.requestSubmit();
+}
+
+function dictMoved(s) {
+  const now = s.slot.card && s.slot.card._card;
+  return !!s.inst && !!now && inst(now) !== s.inst;
+}
+
+function withMoved(s, text) {
+  return [text, dictMoved(s) ? DICT_MOVED : ""].filter(Boolean).join(" ");
+}
+
+function dictSkip() {
+  const s = dict.session;
+  if (s && s.phase === "cleaning" && s.skip) s.skip(null);
+}
+
+function dictInsert(s, text) {
+  const f = s.slot.field;
+  const r = fieldRange(f);
+  const v = f.value;
+  const before = v.slice(0, r.start);
+  const after = v.slice(r.end);
+  let t = text;
+  if (before && !/\s$/.test(before) && !/^[,.;:!?)\]]/.test(t)) t = " " + t;
+  if (after && !/^[\s,.;:!?)\]]/.test(after)) t += " ";
+  f.value = before + t + after;
+  const at = before.length + t.length;
+  try { f.setSelectionRange(at, at); } catch (_) {}
+  f.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function dictTeardown(s) {
+  clearTimeout(s.watch);
+  clearTimeout(s.tick);
+  clearTimeout(s.flushWait);
+  dictUnplug(s);
+  dictCloseWs(s);
+  if (s.skip) s.skip(null);
+}
+
+function dictRelease(s) {
+  const slot = s.slot;
+  const a = document.activeElement;
+  const refocus = !a || a === document.body || a === slot.mic || slot.box.contains(a);
+  if (dictMoved(s)) slot.held = s.inst;
+  dictTeardown(s);
+  dict.session = null;
+  paintDict(slot);
+  paintMics();
+  if (refocus && slot.field.isConnected) slot.field.focus();
+}
+
+function dictEnd(s, text, said) {
+  if (dict.session !== s) return;
+  const note = withMoved(s, text);
+  if (note) dictNote(s.slot, note, dictMoved(s) ? "bad" : "note");
+  dictRelease(s);
+  announce([said, note].filter(Boolean).join(" "));
+}
+
+function dictFail(s, msg, retry) {
+  if (dict.session !== s) return;
+  const text = withMoved(s, msg);
+  s.slot.note = { tone: "bad", text, retry: retry && s.samples ? { chunks: s.chunks, samples: s.samples, options: s.options, words: s.words, inst: s.inst } : null };
+  dictRelease(s);
+  announce(text, true);
+}
+
+function dictNote(slot, text, tone) {
+  const n = { tone: tone || "bad", text, retry: null };
+  slot.note = n;
+  paintDict(slot);
+  if (n.tone === "note") setTimeout(() => { if (slot.note === n) { slot.note = null; paintDict(slot); } }, DICT_NOTE_MS);
+}
+
+function dictCancel() {
+  const s = dict.session;
+  if (!s) return;
+  const moved = dictMoved(s);
+  s.slot.note = moved ? { tone: "bad", text: DICT_MOVED, retry: null } : null;
+  dictRelease(s);
+  announce("Dictation cancelled. Your text is unchanged." + (moved ? " " + DICT_MOVED : ""));
+}
+
+function dictRetry(slot) {
+  const r = slot.note && slot.note.retry;
+  if (!r || dict.session) return;
+  const s = { slot, phase: "finishing", mode: "once", captured: true, chunks: r.chunks, samples: r.samples, queue: [], inflight: 0, options: r.options, words: r.words, inst: r.inst, hint: "" };
+  dict.session = s;
+  slot.note = null;
+  paintMics();
+  announce("Transcribing again.");
+  dictOnce(s);
+}
+
+function dictSubmitLater(slot) {
+  const s = dict.session;
+  if (!slot || !s || s.slot !== slot) return false;
+  if (s.phase === "starting") {
+    const moved = dictMoved(s);
+    dictCancel();
+    return moved;
+  }
+  s.submitAfter = true;
+  if (s.phase === "recording") dictStop();
+  s.hint = slot.card ? "Sends once the text is in." : "Asks once the text is in.";
+  paintDict(slot);
+  return true;
+}
+
+function paintPreview(s) {
+  const p = s.slot.ui.prev;
+  const t = s.text;
+  if (!t || (!t.committed && !t.tentative)) { p.replaceChildren(); return; }
+  p.replaceChildren(String(t.committed || ""), t.tentative ? h("span", { class: "tent" }, String(t.tentative)) : "");
+}
+
+function paintDict(slot) {
+  const s = dict.session && dict.session.slot === slot ? dict.session : null;
+  const n = s ? null : slot.note;
+  const ui = slot.ui;
+  slot.box.hidden = !s && !n;
+  paintMic(slot);
+  if (!s && !n) { ui.prev.replaceChildren(); return; }
+  const rec = !!s && s.phase === "recording";
+  setAttr(ui.pill, "data-tone", s ? (rec ? null : "work") : n.tone);
+  setText(ui.word, s ? DICT_WORD[s.phase] : n.tone === "bad" ? "Not inserted" : "Dictation");
+  ui.time.hidden = !rec;
+  if (rec && !ui.time.textContent) setText(ui.time, "0:00");
+  if (!rec) setText(ui.time, "");
+  ui.level.hidden = !rec;
+  if (!rec) ui.fill.style.width = "0%";
+  if (s) paintPreview(s);
+  else ui.prev.replaceChildren();
+  setText(ui.msg, s ? s.hint || "" : n.text);
+  ui.stop.hidden = !s || !(s.phase === "starting" || rec);
+  ui.cancel.hidden = !s;
+  ui.skip.hidden = !s || s.phase !== "cleaning";
+  ui.retry.hidden = !n || !n.retry;
+  ui.close.hidden = !n;
+  ui.cleanL.hidden = !s;
+  ui.clean.checked = dict.clean;
+}
+
+function growField(f) {
+  if (!f.style || typeof f.scrollHeight !== "number") return;
+  f.style.height = "auto";
+  f.style.height = Math.min(f.scrollHeight + 2, 200) + "px";
+}
+
+function wireDictation() {
+  const q = $("question");
+  askDict = dictSlot({ field: q, mic: $("ask-mic"), box: $("ask-dict"), form: $("ask"), label: "Dictate your question" });
+  q.addEventListener("input", () => growField(q));
+  q.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    $("ask").requestSubmit();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !dict.session || e.isComposing) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dictCancel();
+  }, true);
+}
+
 async function onAsk(e) {
   e.preventDefault();
+  if (dictSubmitLater(askDict)) return;
   const q = $("question");
   const btn = $("ask-btn");
   const asked = q.value;
@@ -15106,7 +15774,7 @@ async function onAsk(e) {
   $("dock").classList.add("show-out");
   try {
     await post("/api/ask", { question: asked.trim() });
-    if (q.value === asked) q.value = "";
+    if (q.value === asked) { q.value = ""; growField(q); }
     if (!panels.out.pointer && !focusInside(panels.out.el)) panels.out.el.scrollTop = 0;
     announce("Asked. The answer shows under Answers when it is ready.");
   } catch (err) {
