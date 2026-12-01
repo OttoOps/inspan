@@ -107,6 +107,27 @@ impl BoardConfig {
         self.legacy_ticket_keys.iter().any(|k| k == key)
     }
 
+    pub fn legacy_ticket_spec(&self) -> Option<serde_json::Map<String, Value>> {
+        let mut spec = serde_json::Map::new();
+        if let Some(pool) = &self.pool {
+            spec.insert("pool".into(), json!(pool));
+            return Some(spec);
+        }
+        if !self.has_legacy_ticket_keys() {
+            return None;
+        }
+        if self.has_legacy_ticket_key("instanceId") {
+            spec.insert("provider".into(), json!(self.instance_id));
+        }
+        spec.insert("model".into(), json!(self.ticket_model));
+        if (self.has_legacy_ticket_key("ticketEffort") || self.ticket_model == crate::slots::DEFAULT_MODEL)
+            && let Some(effort) = &self.ticket_effort
+        {
+            spec.insert("effort".into(), json!(effort));
+        }
+        Some(spec)
+    }
+
     pub(crate) fn copy_ask_from(&mut self, other: &BoardConfig) {
         self.ask_instance_id.clone_from(&other.ask_instance_id);
         self.ask_pool.clone_from(&other.ask_pool);

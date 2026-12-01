@@ -20,7 +20,8 @@ use t3_codemode::tailscale::{self, ExposeOptions, TailscaleCli};
 use t3_codemode::usage::T3Usage;
 use t3_codemode::wf_slots::Reported;
 use t3_codemode::{
-    agent_link, bench, connect, doctor, editor, field, platform, server, setup, skills, steps, upgrade, watcher,
+    agent_link, bench, connect, doctor, editor, field, migrate, platform, server, setup, skills, steps, upgrade,
+    watcher,
 };
 
 #[derive(Parser)]
@@ -158,6 +159,12 @@ enum Cmd {
         state: StateArgs,
         #[arg(long, env = "T3CODE_THREAD_ID")]
         thread: Option<String>,
+    },
+    /// Copy legacy config files to their inspan paths and move legacy board ticket keys into models.ticket
+    Migrate {
+        /// Also move this repository's .t3-workflow.json (default: the current directory's, when it is a repository)
+        #[arg(long)]
+        repo: Option<PathBuf>,
     },
     /// Print the generated TypeScript declarations for the catalog
     Types {
@@ -1304,6 +1311,7 @@ async fn run_doctor(a: DoctorArgs) -> Result<ExitCode> {
     f.extend(doctor::pools(&eff, cfg.as_ref()));
     f.extend(doctor::drivers(&eff, caps.as_ref(), cfg.as_ref()));
     f.extend(doctor::legacy_board(cfg.as_ref(), &folders.config));
+    f.extend(migrate::doctor(&migrate::paths(&folders, Some(&root)).pairs));
     f.extend(doctor::remote_board(cfg.as_ref(), a.port, health_val.as_ref(), &TailscaleCli::from_env()));
     let home = t3_codemode::drift::Home::from_env()?;
     let bundle = skills::Bundle::embedded();
@@ -1335,6 +1343,32 @@ async fn run_doctor(a: DoctorArgs) -> Result<ExitCode> {
         println!("{}", doctor::lines(&eff, &f).join("\n"));
     }
     Ok(if f.problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}
+
+fn run_migrate(repo: Option<PathBuf>) -> Result<ExitCode> {
+    let folders = Folders::from_env()?;
+    let root = match repo {
+        Some(r) => Some(slots::git_root(&r)),
+        None => Some(repo_root(None)?).filter(|r| migrate::is_repo(r)),
+    };
+    let paths = migrate::paths(&folders, root.as_deref());
+    let out = migrate::run(&paths);
+    for line in &out.lines {
+        println!("{line}");
+    }
+    if std::env::var_os("T3CM_STATE_DIR").is_none_or(|v| v.is_empty())
+        && let Some(note) = migrate::shared_state_note(
+            &platform::config_dir(),
+            &platform::new_state_dir(),
+            &platform::legacy_state_dir(),
+        )
+    {
+        println!("{note}");
+    }
+    if out.service_changed {
+        println!("{}", migrate::restart_note(&paths.service));
+    }
+    Ok(if out.failed { ExitCode::FAILURE } else { ExitCode::SUCCESS })
 }
 
 async fn direct_caps(state: &StateArgs) -> Result<Value> {
@@ -1568,6 +1602,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Cmd::Doctor { repo, json, no_t3, resolve, repair, port, state, thread } => {
             return run_doctor(DoctorArgs { repo, json, no_t3, resolve, repair, port: port.port, state, thread }).await;
         }
+        Cmd::Migrate { repo } => return run_migrate(repo),
         Cmd::Bench { n, tools } => bench::run(n, tools.as_deref()).await?,
         Cmd::AntigravityMcp { remove, bin } => return run_antigravity_mcp(remove, bin),
     }

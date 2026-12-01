@@ -269,10 +269,7 @@ pub fn legacy_board(cfg: Option<&Config>, workflow: &Path) -> Findings {
         } else {
             ("are legacy ticket launch settings", "them")
         };
-        let base = format!(
-            "move {pron} into the models.ticket slot (run setup-t3-workflow, edit {}, or pick on the board)",
-            workflow.display()
-        );
+        let base = format!("move {pron} into the models.ticket slot in {} with `t3cm migrate`", workflow.display());
         let tail = if ask_replacements.is_empty() {
             base
         } else {
