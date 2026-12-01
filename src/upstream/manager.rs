@@ -73,22 +73,11 @@ struct SlotState {
     secrets: Vec<Secret>,
     server: Option<Value>,
     described: Option<String>,
+    auth_warned: Option<String>,
 }
 
 fn same(a: &Conn, b: &Conn) -> bool {
     std::ptr::addr_eq(Arc::as_ptr(a), Arc::as_ptr(b))
-}
-
-fn with_message(e: &UpstreamError, message: String) -> UpstreamError {
-    match e {
-        UpstreamError::Tool(_) => UpstreamError::Tool(message),
-        UpstreamError::Unavailable(_) => UpstreamError::Unavailable(message),
-        UpstreamError::Timeout(_) => UpstreamError::Timeout(message),
-        UpstreamError::Denied(_) => UpstreamError::Denied(message),
-        UpstreamError::UnknownTool(_) => UpstreamError::UnknownTool(message),
-        UpstreamError::UnknownNamespace(_) => UpstreamError::UnknownNamespace(message),
-        UpstreamError::Config(_) => UpstreamError::Config(message),
-    }
 }
 
 fn backoff_delay(failures: u32) -> Duration {
@@ -101,6 +90,20 @@ fn backoff_delay(failures: u32) -> Duration {
 
 fn iso_ms(t: Timestamp) -> String {
     t.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+
+fn retry_after(delay: Duration) -> (Instant, String) {
+    let wall = Timestamp::now().checked_add(SignedDuration::try_from(delay).unwrap_or_default());
+    (Instant::now() + delay, iso_ms(wall.unwrap_or_else(|_| Timestamp::now())))
+}
+
+fn with_login_note(name: &str, about: Option<String>, last_error: &str) -> String {
+    let reason = last_error.strip_prefix(&format!("{name}: ")).unwrap_or(last_error);
+    let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+    match about {
+        Some(about) => format!("{about}; needs a login: {reason}"),
+        None => format!("needs a login: {reason}"),
+    }
 }
 
 fn filtered(filter: &ToolFilter, tools: Vec<ToolDef>) -> Vec<ToolDef> {
@@ -155,8 +158,7 @@ impl Inner {
     }
 
     fn redact_error(&self, e: UpstreamError) -> UpstreamError {
-        let message = self.redact(e.message().to_string());
-        with_message(&e, message)
+        e.map_message(|m| self.redact(m))
     }
 
     fn remember_secrets(&self, idx: usize, secrets: &[Secret]) {
@@ -202,6 +204,7 @@ impl Inner {
         st.timeouts = 0;
         st.retry_at = None;
         st.last_error = None;
+        st.auth_warned = None;
         st.server = server;
         st.described = described;
         true
@@ -219,13 +222,20 @@ impl Inner {
         st.connecting = None;
         st.connect_started = None;
         st.timeouts = 0;
-        st.state = UpstreamState::Backoff;
         st.restarts = st.restarts.saturating_add(1);
-        st.failures = st.failures.saturating_add(1);
-        let delay = backoff_delay(st.failures);
-        let wall = Timestamp::now().checked_add(SignedDuration::try_from(delay).unwrap_or_default());
-        st.retry_at = Some((Instant::now() + delay, iso_ms(wall.unwrap_or_else(|_| Timestamp::now()))));
         st.last_error = Some(err.message().to_string());
+        if let UpstreamError::NeedsAuth(message) = &err {
+            st.state = UpstreamState::NeedsAuth;
+            st.retry_at = Some(retry_after(BACKOFF_MAX));
+            if st.auth_warned.as_ref() != Some(message) {
+                tracing::warn!(upstream = %self.slots[idx].name(), "upstream needs a login: {message}");
+                st.auth_warned = Some(message.clone());
+            }
+            return (err, dropped);
+        }
+        st.state = UpstreamState::Backoff;
+        st.failures = st.failures.saturating_add(1);
+        st.retry_at = Some(retry_after(backoff_delay(st.failures)));
         tracing::warn!(
             upstream = %self.slots[idx].name(),
             restarts = st.restarts,
@@ -285,19 +295,23 @@ impl Inner {
         UpstreamError::Unavailable(format!("{}: the service is shutting down", self.slots[idx].name()))
     }
 
-    fn fail_fast(&self, idx: usize, st: &SlotState) -> Option<UpstreamError> {
-        if st.state != UpstreamState::Backoff {
-            return None;
-        }
+    fn fail_fast(&self, idx: usize, st: &SlotState, on_call: bool) -> Option<UpstreamError> {
         let (at, iso) = st.retry_at.as_ref()?;
-        if Instant::now() >= *at {
-            return None;
-        }
+        let due = Instant::now() >= *at;
+        let name = self.slots[idx].name();
         let last = st.last_error.clone().unwrap_or_default();
-        Some(UpstreamError::Unavailable(format!("{} is unavailable (retry at {iso}): {last}", self.slots[idx].name())))
+        match st.state {
+            UpstreamState::Backoff if !due => {
+                Some(UpstreamError::Unavailable(format!("{name} is unavailable (retry at {iso}): {last}")))
+            }
+            UpstreamState::NeedsAuth if !(due && on_call) => {
+                Some(UpstreamError::NeedsAuth(format!("{name} needs a login (next try on a call after {iso}): {last}")))
+            }
+            _ => None,
+        }
     }
 
-    fn pending(self: &Arc<Inner>, idx: usize) -> Result<Result<Conn, ConnectFut>, UpstreamError> {
+    fn pending(self: &Arc<Inner>, idx: usize, on_call: bool) -> Result<Result<Conn, ConnectFut>, UpstreamError> {
         if self.closed.load(Ordering::SeqCst) {
             return Err(self.shutting_down(idx));
         }
@@ -315,7 +329,7 @@ impl Inner {
         if let Some(fut) = &st.connecting {
             return Ok(Err(fut.clone()));
         }
-        if let Some(e) = self.fail_fast(idx, &st) {
+        if let Some(e) = self.fail_fast(idx, &st, on_call) {
             return Err(e);
         }
         let name = self.slots[idx].name().to_string();
@@ -346,7 +360,7 @@ impl Inner {
         if st.connecting.is_some() {
             return st.connect_started.map(|t| t + budget);
         }
-        if self.fail_fast(idx, &st).is_some() {
+        if self.fail_fast(idx, &st, false).is_some() {
             return None;
         }
         Some(now + budget)
@@ -375,8 +389,8 @@ impl Inner {
         }
     }
 
-    async fn ensure(self: &Arc<Inner>, idx: usize) -> Result<Conn, UpstreamError> {
-        match self.pending(idx)? {
+    async fn ensure(self: &Arc<Inner>, idx: usize, on_call: bool) -> Result<Conn, UpstreamError> {
+        match self.pending(idx, on_call)? {
             Ok(conn) => Ok(conn),
             Err(fut) => fut.await,
         }
@@ -412,7 +426,7 @@ impl Inner {
     }
 
     async fn warm(self: &Arc<Inner>, idx: usize) {
-        if let Ok(conn) = self.ensure(idx).await {
+        if let Ok(conn) = self.ensure(idx, false).await {
             self.relist_if_changed(idx, &conn).await;
         }
     }
@@ -421,7 +435,7 @@ impl Inner {
         let live = self.slots[idx].lock().conn.clone();
         let result = match live {
             Some(conn) => self.relist(idx, &conn).await,
-            None => self.ensure(idx).await.map(|_| self.slots[idx].lock().tools.as_ref().map_or(0, Vec::len)),
+            None => self.ensure(idx, false).await.map(|_| self.slots[idx].lock().tools.as_ref().map_or(0, Vec::len)),
         };
         result.map_err(|e| e.message().to_string())
     }
@@ -446,7 +460,7 @@ impl Inner {
                 "{name} is not allowed by the t3-codemode config for upstream {ns}; do not retry it"
             )));
         }
-        let conn = self.ensure(idx).await.map_err(|e| self.redact_error(e))?;
+        let conn = self.ensure(idx, true).await.map_err(|e| self.redact_error(e))?;
         self.relist_if_changed(idx, &conn).await;
         if !self.known_tool(idx, tool) {
             return Err(UpstreamError::UnknownTool(format!(
@@ -496,7 +510,7 @@ impl Inner {
             tools: st.tools.as_ref().map_or(0, Vec::len),
             restarts: st.restarts,
             last_error,
-            retry_at: if st.state == UpstreamState::Backoff {
+            retry_at: if matches!(st.state, UpstreamState::Backoff | UpstreamState::NeedsAuth) {
                 st.retry_at.as_ref().map(|(_, s)| s.clone())
             } else {
                 None
@@ -545,7 +559,12 @@ impl UpstreamManager {
         self.inner
             .enabled()
             .map(|(_, s)| {
-                let about = s.config.about.clone().or_else(|| s.lock().described.clone().map(|d| r.apply(d)));
+                let st = s.lock();
+                let about = s.config.about.clone().or_else(|| st.described.clone().map(|d| r.apply(d)));
+                let about = match (st.state, &st.last_error) {
+                    (UpstreamState::NeedsAuth, Some(e)) => Some(with_login_note(s.name(), about, e)),
+                    _ => about,
+                };
                 (s.name().to_string(), about)
             })
             .collect()

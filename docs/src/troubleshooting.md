@@ -70,7 +70,9 @@ token from that state directory, or signs in again on its own. See
   10 minutes. Restart the service to pick it up sooner.
 - **An upstream's tools.** Check the upstream's `state` in `t3cm status`.
   `backoff` means it failed to connect; `lastError` says why and `retryAt` says
-  when it tries again. `disabled` means `enabled: false` in the config. A tool
+  when it tries again. `needs_auth` means the server wants a login: run the
+  command its `lastError` names, and the next call after `retryAt` reconnects.
+  `disabled` means `enabled: false` in the config. A tool
   that `allow` leaves out, or `deny` names, has no catalog entry at all.
 - **The client's tool list.** Claude Code and Antigravity load MCP servers at
   session start. A thread opened before you installed or re-registered `t3cm`

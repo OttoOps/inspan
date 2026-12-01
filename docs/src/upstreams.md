@@ -55,7 +55,7 @@ connections the service started with.
 
 `t3cm status` lists every configured upstream, disabled ones included, in config
 order, with `name`, `transport`, `enabled`, `state` (`disabled`, `idle`,
-`connecting`, `ready`, `backoff`), `tools`, `restarts`, `lastError` (redacted),
+`connecting`, `ready`, `backoff`, `needs_auth`), `tools`, `restarts`, `lastError` (redacted),
 `retryAt` and `server` (the upstream's `serverInfo` `name`, `title` and
 `version`, each cut to 100 characters).
 
@@ -154,7 +154,13 @@ they use the last tool list, and a call into a namespace waits for its own
 connect. A connect (spawn or HTTP handshake plus the full `tools/list`) may
 take `timeout_ms` or 15 s, whichever is longer. A failure puts only that
 upstream in backoff: the first failure retries on next use, repeated failures
-back off from 1 s doubling to 60 s. Its last tool list stays in the catalog. A
+back off from 1 s doubling to 60 s. A stdio server that reports, before
+`initialize`, that it needs a login (a JSON-RPC error with code 401 or 403, or
+`data.token_expired`, `data.login_required` or `data.auth_required` set) goes to
+`needs_auth` instead: t3cm logs its message once, background refreshes leave it
+alone, and calls into it fail at once with that message. The first call at
+least 60 s after the last attempt starts it again, so logging in is enough to
+bring it back. Its last tool list stays in the catalog. A
 failed call is never retried, with one exception: when an HTTP upstream answers
 404 to an established session, the client starts a new session and sends the
 call once more, so a server that acted before answering 404 acts twice. A stdio server that exits between calls is

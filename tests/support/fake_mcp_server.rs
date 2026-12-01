@@ -239,9 +239,26 @@ async fn main() {
     if let Ok(log) = std::env::var("FAKE_T3_LOG") {
         fake_t3_cli(&log);
     }
+    if let Ok(log) = std::env::var("FAKE_MCP_START_LOG") {
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(log).unwrap();
+        writeln!(f, "start").unwrap();
+    }
     if let Ok(msg) = std::env::var("FAKE_MCP_DIE_AT_START") {
         eprintln!("{msg}");
         std::process::exit(3);
+    }
+    let early = std::env::var("FAKE_MCP_EARLY_ERROR")
+        .ok()
+        .or_else(|| std::env::var("FAKE_MCP_EARLY_ERROR_FILE").ok().and_then(|p| std::fs::read_to_string(p).ok()));
+    if let Some(error) = early {
+        let id: Value = std::env::var("FAKE_MCP_EARLY_ID")
+            .ok()
+            .and_then(|i| serde_json::from_str(&i).ok())
+            .unwrap_or_else(|| json!("pre-initialization"));
+        let error: Value = serde_json::from_str(&error).unwrap();
+        println!("{}", json!({"jsonrpc": "2.0", "id": id, "error": error}));
+        let _ = std::io::stdout().flush();
+        std::process::exit(1);
     }
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {

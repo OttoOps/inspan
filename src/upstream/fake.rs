@@ -162,6 +162,7 @@ impl Upstream for FakeUpstream {
 pub struct FakeConnector {
     upstreams: Mutex<BTreeMap<String, Arc<FakeUpstream>>>,
     refuse: Mutex<BTreeMap<String, String>>,
+    login: Mutex<BTreeMap<String, String>>,
     connects: Mutex<BTreeMap<String, usize>>,
     specs: Mutex<BTreeMap<String, ResolvedUpstream>>,
 }
@@ -183,6 +184,14 @@ impl FakeConnector {
         };
     }
 
+    pub fn needs_login(&self, name: &str, message: Option<&str>) {
+        let mut l = self.login.lock().unwrap();
+        match message {
+            Some(m) => l.insert(name.into(), m.into()),
+            None => l.remove(name),
+        };
+    }
+
     pub fn connects(&self, name: &str) -> usize {
         self.connects.lock().unwrap().get(name).copied().unwrap_or(0)
     }
@@ -199,6 +208,9 @@ impl Connector for FakeConnector {
             self.specs.lock().unwrap().insert(spec.name.clone(), spec.clone());
             if let Some(m) = self.refuse.lock().unwrap().get(&spec.name) {
                 return Err(UpstreamError::Unavailable(spec.redact(format!("{}: {m}", spec.name))));
+            }
+            if let Some(m) = self.login.lock().unwrap().get(&spec.name) {
+                return Err(UpstreamError::NeedsAuth(spec.redact(format!("{}: {m}", spec.name))));
             }
             let up = self
                 .upstreams

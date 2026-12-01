@@ -8,9 +8,9 @@ use t3_codemode::config::Config;
 use t3_codemode::upstream::config::{glob_match, has_reference, parse_references, resolve, resolve_value};
 use t3_codemode::upstream::fake::{FakeConnector, FakeUpstream, tool};
 use t3_codemode::upstream::{
-    BoxFut, Connector, MAX_ABOUT_CHARS, REDACTED, RESERVED_JS, RESERVED_NAMES, Reference, ResolvedTransport,
-    ResolvedUpstream, ToolDef, ToolFilter, Transport, Upstream, UpstreamConfig, UpstreamError, UpstreamManager,
-    UpstreamState,
+    BACKOFF_MAX, BoxFut, Connector, MAX_ABOUT_CHARS, REDACTED, RESERVED_JS, RESERVED_NAMES, Reference,
+    ResolvedTransport, ResolvedUpstream, ToolDef, ToolFilter, Transport, Upstream, UpstreamConfig, UpstreamError,
+    UpstreamManager, UpstreamState,
 };
 
 fn example() -> Value {
@@ -554,6 +554,120 @@ async fn backoff_and_restart() {
     assert!(retry.duration_since(Timestamp::now()).as_secs_f64() < 0.5, "success reset the backoff");
     assert!(m.call("a", "echo", json!({})).await.unwrap_err().message().contains("refused again"));
     assert_eq!(conn.connects("a"), 5);
+}
+
+const LOGIN: &str = "a: token expired. Run 'fake auth' to log in again.";
+
+#[tokio::test(start_paused = true)]
+async fn needs_auth_parks_the_upstream_until_a_call_after_the_window() {
+    let fake = FakeUpstream::new("a", echo_tools());
+    let (m, conn) = manager(vec![with(http_up("a"), json!({"about": "Fake trading API"}))], &[&fake]);
+    m.call("a", "echo", json!({})).await.unwrap();
+
+    fake.set_exited(true);
+    conn.needs_login("a", Some("token expired. Run 'fake auth' to log in again."));
+    let e = m.call("a", "echo", json!({})).await.unwrap_err();
+    assert_eq!(e, UpstreamError::NeedsAuth(LOGIN.into()));
+    assert_eq!(conn.connects("a"), 2);
+    let s = state(&m, "a");
+    assert_eq!((s.state, s.tools, s.last_error.as_deref()), (UpstreamState::NeedsAuth, 1, Some(LOGIN)));
+    let retry_at = s.retry_at.unwrap();
+    assert_eq!(names(&m.cached_tools()[0].1), vec!["echo"]);
+    assert_eq!(
+        m.descriptions(),
+        vec![(
+            "a".into(),
+            Some("Fake trading API; needs a login: token expired. Run 'fake auth' to log in again.".into())
+        )]
+    );
+
+    let e = m.call("a", "echo", json!({})).await.unwrap_err();
+    assert_eq!(e, UpstreamError::NeedsAuth(format!("a needs a login (next try on a call after {retry_at}): {LOGIN}")));
+    m.refresh().await;
+    m.tools().await;
+    assert_eq!(conn.connects("a"), 2);
+
+    tokio::time::advance(BACKOFF_MAX).await;
+    assert!(m.refresh().await[0].1.as_ref().unwrap_err().contains("Run 'fake auth'"));
+    m.tools().await;
+    assert_eq!(conn.connects("a"), 2);
+    assert_eq!(m.call("a", "echo", json!({})).await.unwrap_err(), UpstreamError::NeedsAuth(LOGIN.into()));
+    assert_eq!(conn.connects("a"), 3);
+    assert!(m.call("a", "echo", json!({})).await.is_err());
+    assert_eq!(conn.connects("a"), 3);
+
+    conn.needs_login("a", None);
+    tokio::time::advance(BACKOFF_MAX).await;
+    m.call("a", "echo", json!({})).await.unwrap();
+    assert_eq!(conn.connects("a"), 4);
+    let s = state(&m, "a");
+    assert_eq!((s.state, s.retry_at, s.last_error), (UpstreamState::Ready, None, None));
+    assert_eq!(m.descriptions(), vec![("a".into(), Some("Fake trading API".into()))]);
+}
+
+fn fake_mcp(name: &str, env: Value) -> UpstreamConfig {
+    cfg(json!({"name": name, "transport": "stdio",
+        "stdio": {"command": env!("CARGO_BIN_EXE_t3cm-fake-mcp"), "env": env}}))
+}
+
+fn launches(log: &std::path::Path) -> usize {
+    std::fs::read_to_string(log).unwrap_or_default().lines().count()
+}
+
+#[tokio::test]
+async fn a_stdio_upstream_that_needs_a_login_launches_once_per_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let (error, log) = (dir.path().join("error.json"), dir.path().join("starts.log"));
+    let message = "The fk token is older than the maximum token age. Run 'fake auth' to log in again.";
+    std::fs::write(&error, json!({"code": 401, "message": message, "data": {"token_expired": true}}).to_string())
+        .unwrap();
+    let env =
+        json!({"FAKE_MCP_EARLY_ERROR_FILE": error.to_str().unwrap(), "FAKE_MCP_START_LOG": log.to_str().unwrap()});
+    let m = UpstreamManager::new(vec![fake_mcp("fk", env)]);
+    let reason = format!("fk: {message}");
+
+    assert_eq!(m.refresh().await[0].1, Err(reason.clone()));
+    for _ in 0..2 {
+        assert!(m.refresh().await[0].1.as_ref().unwrap_err().ends_with(&reason));
+    }
+    m.tools().await;
+    assert_eq!(launches(&log), 1);
+    let s = state(&m, "fk");
+    assert_eq!((s.state, s.restarts, s.last_error.as_deref()), (UpstreamState::NeedsAuth, 1, Some(reason.as_str())));
+
+    for _ in 0..2 {
+        let e = m.call("fk", "echo", json!({})).await.unwrap_err();
+        assert!(matches!(&e, UpstreamError::NeedsAuth(msg) if msg.ends_with(&reason)), "{e:?}");
+    }
+    assert_eq!(launches(&log), 1);
+
+    std::fs::remove_file(&error).unwrap();
+    tokio::time::pause();
+    tokio::time::advance(BACKOFF_MAX).await;
+    tokio::time::resume();
+    m.refresh().await;
+    assert_eq!(launches(&log), 1);
+    assert_eq!(m.call("fk", "echo", json!({"x": 1})).await.unwrap(), json!({"echo": {"x": 1}}));
+    assert_eq!(launches(&log), 2);
+    assert_eq!(state(&m, "fk").state, UpstreamState::Ready);
+    m.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_stdio_upstream_that_exits_at_start_still_backs_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("starts.log");
+    let env = json!({"FAKE_MCP_DIE_AT_START": "boom", "FAKE_MCP_START_LOG": log.to_str().unwrap()});
+    let m = UpstreamManager::new(vec![fake_mcp("fk", env)]);
+
+    assert!(m.refresh().await[0].1.as_ref().unwrap_err().contains("process exited"));
+    assert_eq!(state(&m, "fk").state, UpstreamState::Backoff);
+    m.refresh().await;
+    assert_eq!(launches(&log), 2);
+    let s = state(&m, "fk");
+    assert_eq!((s.state, s.restarts), (UpstreamState::Backoff, 2));
+    m.refresh().await;
+    assert_eq!(launches(&log), 2);
 }
 
 #[tokio::test]
