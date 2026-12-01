@@ -8523,7 +8523,14 @@ async fn join_launched(h: &H, n: u64) -> String {
         .position(|l| l["title"].as_str().unwrap().starts_with(&format!("widgets#{n}:")))
         .unwrap_or_else(|| panic!("widgets#{n} never launched: {launched:?}"));
     let thread = format!("launch:{}", idx + 1);
-    h.wf(&thread, "join", json!({"parent": BOARD, "label": format!("widgets#{n}"), "role": "ticket"})).await;
+    let label = format!("widgets#{n}");
+    let mut args = json!({"parent": BOARD, "label": label, "role": "ticket"});
+    if let Some(id) =
+        h.app.store.pending_all().unwrap().into_iter().find(|p| p.label == label).and_then(|p| p.launch_id)
+    {
+        args["launchId"] = json!(id);
+    }
+    h.wf(&thread, "join", args).await;
     thread
 }
 

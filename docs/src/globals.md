@@ -337,8 +337,10 @@ Each launch on the pending list, from the board or from `wf.openChild`, has a
 has no link to that parent yet, the join fails if no pending launch has that
 `launchId` any more, or if the row under its parent and label has a different
 one. A join with no `launchId`, from a brief sent before t3cm gave launches
-ids, fails when that row names a different thread. A thread whose launch was
-dropped can't join late, and can't take over the launch that replaced it.
+ids, fails when that row names a different thread. It also fails on a board
+launch that has no thread yet, unless that launch is itself from before the
+upgrade. A thread whose launch was dropped can't join late, and can't take
+over the launch that replaced it.
 
 ```js
 async () => {

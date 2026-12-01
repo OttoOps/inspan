@@ -349,6 +349,8 @@ pub enum Bind {
     Saved(Link),
 }
 
+pub const LEGACY_LAUNCH_ID: &str = "legacy-";
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Pending {
@@ -794,9 +796,10 @@ impl Store {
         if has_allow_closed == 0 {
             conn.execute_batch("ALTER TABLE outbox ADD COLUMN allow_closed INTEGER NOT NULL DEFAULT 0")?;
         }
-        conn.execute_batch(
-            "UPDATE pending SET data = json_set(data, '$.launchId', lower(hex(randomblob(12))))
+        conn.execute(
+            "UPDATE pending SET data = json_set(data, '$.launchId', ?1 || lower(hex(randomblob(12))))
              WHERE json_extract(data, '$.launchId') IS NULL",
+            [LEGACY_LAUNCH_ID],
         )?;
         Ok(())
     }
