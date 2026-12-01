@@ -7,6 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0](https://github.com/OttoOps/t3-codemode/compare/v0.21.0...v0.22.0) - 2026-12-01
+
+### Added
+
+- *(board)* add initiatives rollup pane
+- *(board)* show true slots and rank Needs you
+- *(issues)* land closed tickets on Done
+- *(issues)* move Status on file, launch and PR
+- *(board)* resolve Launch lines with board model
+- *(board)* add board keyboard nav and phone bar
+- *(board)* parse Launch input by line
+- *(board)* group PRs and new issues by initiative
+- *(board)* group issues in progress by initiative
+- *(t3)* mint a scoped voice bearer session
+- *(github)* add wf.issueStatus for native Status
+
+### Fixed
+
+- *(upstream)* record a refusal and fail under one lock
+- *(upstream)* keep a refusal behind initialize
+- *(upstream)* fail fast and redact auth refusals
+- *(catalog)* list parked upstreams in search
+- *(upstream)* show needs-login in the catalog
+- *(upstream)* park upstreams that need login
+- *(flow)* card opt-in failures after caller left
+- *(board)* detach launches from request lifetimes
+- *(board)* show truthful pending launch states
+- *(issues)* lock the issue a merged part moves
+- *(issues)* own Status lock, recheck parts in it
+- *(issues)* lock Status writes and drain moves
+- *(board)* poll Launch rows until they settle
+- *(board)* resume Launch per issue after restart
+- *(board)* resume unsent Launch lines on restart
+- *(board)* match replies, expire stale claims
+- *(board)* time out an unreadable Launch resolver
+- *(board)* hold Launch resolver to its candidates
+- *(board)* tighten Launch line model resolution
+
+### Other
+
+- *(upstream)* note the needs-login catalog prefix
+- *(adr)* record the harness interface
+- add a Harness trait over the T3 client
+- *(design)* gate Initiatives rollup on board
+- *(design)* gate Needs you and tele on board
+- *(skills)* name each issue Status point
+- *(design)* gate phone bar and keyboard on board
+- *(design)* check PR and issue groups on board
+- *(design)* check issue groups on built board
+- *(adr)* record the voice session decision
+
 ## [0.21.0](https://github.com/OttoOps/t3-codemode/compare/v0.20.0...v0.21.0) - 2026-11-30
 
 ### Added
