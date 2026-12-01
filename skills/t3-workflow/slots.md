@@ -6,14 +6,15 @@ and enabled.
 
 | Slot | Holds | Default |
 |---|---|---|
-| `review` | the independent review a worker runs before it opens a PR | a found `sol-loop`, else none |
+| `review` | the independent review a worker runs before it opens a PR: a skill, or `{ skill, args }` | a found `sol-loop`, else none |
 | `passes` | cleanup and templating skills a worker runs, in order | none |
 | `credentials` | renewals: a failure pattern and the skill that renews it | none |
 | `delivery` | ordered delivery stages (`steps` and `closeAfter`; legacy `merge` and `tag-deploy` normalize to `steps`) | `[merge]` |
-| `models` | `ticket` and `worker` thread models, set separately, each a model or a t3cm pool | `claude-opus-5-5`, effort `high`, when T3 confirms it offers Claude; else the provider's default |
+| `models` | `ticket` and `worker` thread models, set separately, each a model or a t3cm pool; `reviewer`, the model the review skill runs its reviewer on | `claude-opus-5-5`, effort `high`, when T3 confirms it offers Claude; else the provider's default. `reviewer`: none, so the review skill picks its own |
 
 A slot with no setting uses its default, so a machine with no config at all
-works.
+works. A [work profile](#work-profiles) overlays `review`, `passes` and
+`models` for one kind of work.
 
 ## Looking up slots in a role
 
@@ -24,8 +25,9 @@ only the slot it needs, right before it uses it, through `execute` (or
 | Step | Call |
 |---|---|
 | ticket, choosing delivery stages and gates | `await wf.slot("delivery", { files? })` |
-| ticket or overseer, launching a thread | `await wf.slot("models", { repo? })` |
-| worker, before opening the PR | `await wf.slot("review")` |
+| ticket or overseer, launching a thread | `await wf.slot("models", { repo?, profile? })` |
+| ticket, showing a profile under the split | `await wf.slot("passes", { profile })` |
+| worker, before opening the PR | `await wf.slot("review", { files })` |
 | worker, publishing | `await wf.slot("passes")` |
 | any role, a command fails | `await wf.renewal({ output, repo? })` |
 
@@ -34,8 +36,11 @@ thread's project root (for example, an overseer checking another repo, or a
 worker reading its worktree's `AGENTS.md` or `.inspan.json`). For
 `delivery`, pass `{ files: ["path/a", ...] }` with the changed repo-relative
 file paths: the service drops any step whose `paths` globs match none of
-those files and lists it under `skipped` (`[{ id, reason, paths }]`).
-Passing `files` to any slot other than `delivery` fails.
+those files and lists it under `skipped` (`[{ id, reason, paths }]`). For
+`review`, `passes` and `models`, `files` picks a work profile through the
+routes, and `profile` names one ([Work profiles](#work-profiles)). Passing
+`files` to `credentials`, or `profile` to `delivery` or `credentials`,
+fails.
 
 `wf.slot(name)` returns the slot's resolved fields, its `source` layer, a
 one-line `line`, and `warnings`. Each skill object (including each `skill`
@@ -96,6 +101,88 @@ every configured pool exists in t3cm's config.
   the action line `reply "retry" once a member is back, or "default" to
   launch on the provider default`. On "default", launch without
   `modelSelection`.
+
+### The review slot's model and arguments
+
+`wf.slot("review")` also returns `args`, the review skill's own arguments
+as one opaque string (`null` when unset), and `model`, the `reviewer` model
+slot with its `modelSelection` (`null` when unset, so the review skill runs
+its reviewer on its own default). When `model` is a mixed pool with
+members of another driver than the caller's, its `modelSelection` carries
+`avoidDriver`, the caller's driver; pass it to
+`wf.pick({ pool, avoidDriver })` so the reviewer runs on another provider
+than the worker. The worker turns `model` and `args` into the review
+skill's arguments, `provider=<instanceId> model=<model> effort=<effort>`
+then `args`, as the t3-worker procedure's Independent review says. t3cm
+never reads `args`; its grammar is the review skill's.
+
+## Work profiles
+
+A **work profile** is a named overlay on the `models`, `review` and
+`passes` slots for one kind of work, such as `security` or `docs`. One name
+moves the worker model, the reviewer model, the review arguments and the
+passes together, so a worker and its reviewer stay on different providers.
+
+```json
+{
+  "version": 1,
+  "review": {"skill": "review-loop", "args": "rounds=3"},
+  "models": {"worker": {"pool": "opus"}, "reviewer": {"pool": "codex-high"}},
+  "profiles": {
+    "security": {
+      "models": {"reviewer": {"pool": "codex-xhigh"}},
+      "review": {"args": "rounds=5 focus=auth"}
+    },
+    "docs": {
+      "models": {"worker": {"model": "claude-sonnet-5-5", "effort": "medium"}},
+      "review": {"args": "rounds=2"},
+      "passes": ["pr", "unslop"]
+    }
+  },
+  "routes": [
+    {"paths": ["**/auth/**"], "profile": "security"},
+    {"paths": ["docs/**", "*.md"], "profile": "docs"}
+  ]
+}
+```
+
+- **Names** use letters, digits, `-`, `_` and `.`, start with a letter or
+  digit, and are unique ignoring case.
+- **An overlay** sets one or more of `models`, `review` and `passes`.
+  `models` overlays per role, and `null` clears an inherited role (a
+  `null` reviewer leaves the review skill's own default). `review: null`
+  turns review off; a skill name switches skill and drops inherited
+  `args`; `{ skill?, args? }` sets either, and `args: null` drops inherited
+  `args`. `passes` replaces the list whole.
+- **Routes** are an ordered list of `{ paths, profile }`, with globs as in
+  `delivery` steps. The first route whose globs match one of the call's
+  `files` picks its profile.
+- **Layers.** `profiles` and `routes` live in the JSON files only, never in
+  the `AGENTS.md` block. Profiles merge across the user `workflow.json` and
+  the repo's `.inspan.json` by name, ignoring case, then slot by slot.
+  Routes from `.inspan.json` come before the user's, and a repo route can
+  name a profile only the user file defines. Put the portable intent, such
+  as `review.args`, `passes` and `routes`, in `.inspan.json`, and the
+  machine-specific models and pools in the user `workflow.json`.
+
+**Which profile applies**, for `wf.slot("review" | "passes" | "models")` and
+`wf.slots`, first match wins:
+
+1. the call's `profile` argument (an unknown name throws, listing the
+   profiles);
+2. the profile on this thread's link, else on its parent's link, set by
+   `wf.launchTicket`, `wf.dispatch`, `wf.openChild` or `wf.init` (a name
+   the config no longer has warns and falls back to the base slots);
+3. the first route matching the call's `files`;
+4. none: the base slots.
+
+The result's `profile` says which applied: `{ name, source }`, with
+`source` one of `"argument"`, `"link"`, `"parent"` or `"route"` (adding
+`matchedPaths`), or `null`. A `profile:<name>` label on a GitHub issue
+carries the profile onto a flow launch, and the ticket role reads it too.
+`t3cm slots --profile <name>` or `--files <path,...>` prints the overlay,
+and `t3cm doctor` checks every profile and route, and warns when a worker
+and its reviewer resolve to the same driver.
 
 ## Where settings live
 
@@ -271,7 +358,7 @@ offers its skills.
 
 | Command | Use |
 |---|---|
-| `t3cm slots [--repo <dir>] [--json] [--no-t3]` | print the service's slot resolution for this shell's agent and repository |
+| `t3cm slots [--repo <dir>] [--json] [--no-t3] [--profile <name>] [--files <path,...>]` | print the service's slot resolution for this shell's agent and repository, with a work profile overlaid when `--profile` names one or `--files` matches a route |
 | `t3cm doctor [--repo <dir>] [--json] [--no-t3]` | check the whole workflow install (user config and `.inspan.json` shape, delivery step invariants, skills, models, pools, service, T3 connection, skills drift, setup steps); exits 1 on a problem |
 | `t3cm setup write --repo-config [--repo <dir>]` | validate and write repo-level slot settings (such as `delivery.steps`) to `.inspan.json` |
 | `t3cm doctor --resolve <name>` | list every installed skill a name matches, in search order |

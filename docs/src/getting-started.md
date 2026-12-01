@@ -308,7 +308,7 @@ when `CI` is set.
 | `t3cm update [--check] [--version vX.Y.Z] [--no-restart]` | Install the latest (or a given) release in place and restart the service on it; see [Update](#update) |
 | `t3cm types [--from tools.json]` | Print the generated TypeScript declarations and their size |
 | `t3cm skills install\|update\|status` | Install the workflow skills this binary carries, bring them to its release, or check them ([below](#install-the-skills-with-t3cm)) |
-| `t3cm slots [--repo D] [--json] [--no-t3]` | The T3 workflow slots as the service resolves them for this shell's agent and repository ([Slots](#slots)) |
+| `t3cm slots [--repo D] [--json] [--no-t3] [--profile NAME] [--files P,...]` | The T3 workflow slots as the service resolves them for this shell's agent and repository, with a [work profile](config.md#work-profiles) overlaid when `--profile` names one or `--files` matches a route ([Slots](#slots)) |
 | `t3cm doctor [--repo D] [--json] [--no-t3] [--resolve NAME] [--repair]` | Check the whole workflow install; exits 1 on any problem ([Slots](#slots)). `--repair` drops stuck or orphaned launches and gives back pool picks that launched nothing |
 | `t3cm migrate [--repo D]` | Copy legacy config files to their `inspan` paths and move legacy `board.*` ticket keys into `models.ticket` ([Move to the new files](config.md#move-to-the-new-files)) |
 | `t3cm board expose\|unexpose\|pair\|sessions\|revoke` | Serve the board over Tailscale Serve or stop serving it, pair browsers behind any HTTPS proxy, and end their sessions ([Remote access](board.md#remote-access)) |
@@ -341,10 +341,13 @@ project's `.claude/settings.json` and `.claude/settings.local.json`) leave out
 of `enabledPlugins` do not resolve. Resolutions are stored per project and
 instance and rebuilt when one of their input files changes.
 
-- `wf.slot(name, { repo?, files? })` gives one slot for the step that needs it,
-  each skill with `how` to run it or why it is skipped. For `delivery`, `files`
-  filters `paths`-scoped steps against changed repo-relative paths and lists
-  unmatched steps under `skipped`. See [wf](globals.md#wf).
+- `wf.slot(name, { repo?, files?, profile? })` gives one slot for the step
+  that needs it, each skill with `how` to run it or why it is skipped. For
+  `delivery`, `files` filters `paths`-scoped steps against changed
+  repo-relative paths and lists unmatched steps under `skipped`. For
+  `review`, `passes` and `models`, a [work profile](config.md#work-profiles)
+  overlays the slot: the one `profile` names, the one on the thread's link,
+  or the one a route matching `files` picks. See [wf](globals.md#wf).
 - `wf.renewal({ output })` matches a failed command's output against the
   `credentials` patterns. The patterns use Python's regular-expression syntax,
   lookaround and backreferences included; `t3cm doctor` names one t3cm cannot

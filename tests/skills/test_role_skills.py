@@ -42,12 +42,12 @@ class RoleSkillTests(unittest.TestCase):
 
         ticket = (SKILLS / "t3-ticket" / "SKILL.md").read_text()
         self.assertIn('wf.slot("delivery")', ticket)
-        self.assertIn('wf.slot("models")', ticket)
+        self.assertIn('wf.slot("models", { profile })', ticket)
         self.assertIn("wf.renewal(", ticket)
         self.assertIn(SLOTS_LINK, ticket)
 
         worker = (SKILLS / "t3-worker" / "procedure.md").read_text()
-        self.assertIn('wf.slot("review")', worker)
+        self.assertIn('wf.slot("review", { files })', worker)
         self.assertIn('wf.slot("passes")', worker)
         self.assertIn("wf.renewal(", worker)
         self.assertIn(SLOTS_LINK, worker)
@@ -156,7 +156,7 @@ class MergeRouteTests(unittest.TestCase):
 
     def test_the_ticket_hands_its_pr_format_to_the_worker_link(self):
         ticket = " ".join(self.ticket.split())
-        self.assertIn("wf.openChild({ role: \"worker\", label, issue, parentIssue, part, pr })", ticket)
+        self.assertIn("wf.openChild({ role: \"worker\", label, issue, parentIssue, part, profile, pr })", ticket)
         self.assertIn("{ format, sections, passes, mergeOnly, method }", ticket)
         between = " ".join(section(self.ticket, "## 4. Between workers").split())
         self.assertIn("t3cm left this to the ticket: <why>", between)
@@ -386,7 +386,7 @@ class RemoteBoardSetupTests(unittest.TestCase):
 
     def test_setup_asks_about_the_remote_board_last_and_records_it(self):
         text = " ".join(self.setup_skill.split())
-        self.assertIn("model ticket, model worker, flow, remote board.", text)
+        self.assertIn("model ticket, model worker, model reviewer, profiles, flow, remote board.", text)
         self.assertIn("--asked review,passes,credentials,delivery,models,flow,remote", text)
         self.assertIn("records only `--asked flow` and `--asked remote`", text)
 
@@ -671,6 +671,103 @@ class GitlabForgeTests(unittest.TestCase):
         self.assertIn("listed under `forges` in t3cm's config", text)
         self.assertIn("`t3cm config get forges`", text)
         self.assertIn("t3cm config set 'forges.\"gitlab.acme.example\"'", text)
+
+
+class WorkProfileTests(unittest.TestCase):
+    worker = (SKILLS / "t3-worker" / "procedure.md").read_text()
+    ticket = (SKILLS / "t3-ticket" / "SKILL.md").read_text()
+    overseer = (SKILLS / "t3-overseer" / "SKILL.md").read_text()
+    slots = (SKILLS / "t3-workflow" / "slots.md").read_text()
+    setup_skill = (SKILLS / "setup-t3-workflow" / "SKILL.md").read_text()
+    interview = (SKILLS / "setup-t3-workflow" / "references" / "interview.md").read_text()
+    globals_md = (ROOT / "docs" / "src" / "globals.md").read_text()
+    config_md = (ROOT / "docs" / "src" / "config.md").read_text()
+    slots_rs = (ROOT / "src" / "slots.rs").read_text()
+    catalog_rs = (ROOT / "src" / "catalog.rs").read_text()
+
+    def flat(self, text, heading=None):
+        return " ".join((section(text, heading) if heading else text).split())
+
+    def rust_list(self, name):
+        m = re.search(rf"const {name}: &\[&str\] =\s*&\[([^\]]*)\]", self.slots_rs)
+        return re.findall(r'"([^"]+)"', m.group(1))
+
+    def test_the_worker_hands_the_review_skill_its_model_and_args(self):
+        review = self.flat(self.worker, "### Independent review")
+        for token in ("`git diff --name-only <base>`", "`git ls-files --others --exclude-standard`",
+                      'await wf.slot("review", { files })', "`await wf.pick({ pool, avoidDriver })`",
+                      "passing `avoidDriver` only when the selection carries it",
+                      "`provider=<instanceId> model=<model>`", "`effort=<value>`",
+                      "**`args` set:** append it, as it is, after any model arguments",
+                      "**`model` and `args` both `null`:** no arguments",
+                      "for `invoke: \"skill\"`, as the Skill tool's `args`",
+                      "`Arguments: <arguments>` as the first line of its text",
+                      "is **No reviewer** below, whatever `model` holds",
+                      "a `problem` on it (such as an effort the model does not offer)",
+                      "A `modelSelection` of `null` means T3 does not offer the reviewer's model"):
+            self.assertIn(token, review)
+
+    def test_the_ticket_resolves_and_passes_each_prs_profile(self):
+        split = self.flat(self.ticket, "## 2. Read the work and split it")
+        for token in ("**work profile**", "`profile:<name>` label", 'profile: { name, source: "link" }',
+                      'await wf.slot("models", { files: [<expected paths>] })', "`Profile: <name>`",
+                      'await wf.slot("models", { profile: "<name>" })', "go on without it",
+                      'wf.slot("passes", { profile })', "a reviewer with `spec: null` shown as \"the review skill's default\""):
+            self.assertIn(token, split)
+        launch = self.flat(self.ticket, "## 3. Launch a worker")
+        self.assertIn('await wf.slot("models", { profile })', launch)
+        self.assertIn("wf.openChild({ role: \"worker\", label, issue, parentIssue, part, profile, pr })", launch)
+        self.assertIn("Profile: <the PR's work profile", self.ticket)
+
+    def test_the_overseer_passes_a_named_profile_to_each_launch(self):
+        text = self.flat(self.overseer)
+        self.assertIn("wf.launchTicket({ issue: url, model, effort, profile })", text)
+        self.assertIn('wf.slot("models", { repo, profile })', text)
+        self.assertIn('issue: "<owner>/<repo>#<n>", profile })', text)
+
+    def test_slots_md_covers_profiles_routes_reviewer_and_review_args(self):
+        text = self.flat(self.slots)
+        self.assertIn("## Work profiles", self.slots)
+        self.assertIn("### The review slot's model and arguments", self.slots)
+        for token in ('`"argument"`, `"link"`, `"parent"` or `"route"`', "`matchedPaths`", "`avoidDriver`",
+                      'await wf.slot("review", { files })', "`t3cm slots [--repo <dir>] [--json] [--no-t3] [--profile <name>]"):
+            self.assertIn(token, text)
+
+    def test_the_docs_name_every_schema_key_the_resolver_accepts(self):
+        self.assertEqual(self.rust_list("MODEL_ROLES"), ["ticket", "worker", "reviewer"])
+        for doc in (self.slots, self.config_md):
+            for key in self.rust_list("PROFILE_KEYS"):
+                self.assertIn(f"`{key}`", doc)
+            for key in ("`profiles`", "`routes`", "`args`", "reviewer"):
+                self.assertIn(key, doc)
+        for key in ("profiles", "routes"):
+            self.assertIn(key, self.rust_list("TOP_KEYS"))
+
+    def test_the_globals_doc_matches_the_shipped_profile_api(self):
+        text = self.flat(self.globals_md)
+        for method in ("wf.launchTicket", "wf.dispatch", "wf.init", "wf.join", "wf.openChild"):
+            self.assertRegex(self.catalog_rs, rf"{re.escape(method)}\(input: \{{[^}}]*profile\?: string")
+        self.assertIn("`wf.launchTicket`, `wf.dispatch`, `wf.init`, `wf.join` and `wf.openChild` take an optional `profile`",
+                      text)
+        self.assertIn("avoidDriver?: string", self.catalog_rs)
+        self.assertIn("`wf.pick({ pool, avoidDriver? })`", text)
+        self.assertIn("profile ${string}", self.catalog_rs)
+        self.assertIn("`modelSource` is `profile <name>`", text)
+        self.assertIn("`wf.slot(name, { repo?, instance?, skills?, files?, profile? })`", text)
+        self.assertIn("`wf.slots({ repo?, instance?, skills?, files?, profile? })`", text)
+        self.assertIn("`{ pool, avoidDriver, pick }`", text)
+
+    def test_setup_interviews_the_reviewer_model_args_and_profiles(self):
+        interview = self.flat(self.interview)
+        self.assertIn("## Profiles", self.interview)
+        for token in ("**Model reviewer.**", '"review": {"skill": "<full name>", "args": "<arguments>"}',
+                      "`worker` and `reviewer` the same way", "write with `--unset models.reviewer`",
+                      "goes in the repository's `.inspan.json`", "go in the user `workflow.json`",
+                      '`"profiles": {"<name>": null}` deletes that profile', "`profile:<name>`"):
+            self.assertIn(token, interview)
+        setup = self.flat(self.setup_skill)
+        self.assertIn("`profiles` by name, where `null` deletes a profile", setup)
+        self.assertIn("`models.reviewer`, `profiles.<name>`, `profiles` and `routes`", setup)
 
 
 if __name__ == "__main__":

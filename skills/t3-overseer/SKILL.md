@@ -27,12 +27,12 @@ By default, the t3-codemode service is the Ticket Boss and its page is the
 waiting list, so this thread only starts the work:
 
 1. Map each issue's repo to its workspace root as step 1 items 3 and 4
-   say, and look up its ticket model with `wf.slot("models", { repo })`
-   (Slots, below). Show the issues, one line each with its title, under the
+   say, and look up its ticket model with
+   `wf.slot("models", { repo, profile })` (Slots, below). Show the issues, one line each with its title, under the
    action line "approve starting these issues, or reply with changes", and
    wait.
 2. On approval, one `execute` call launches them all and returns one line
-   each: `wf.launchTicket({ issue: url, model, effort })` per issue,
+   each: `wf.launchTicket({ issue: url, model, effort, profile })` per issue,
    `Promise.allSettled`, mapping each result to its label and link, or to
    its error (a failure throws and also leaves a card on the board). The
    board launches on its own provider (`instanceId` in the t3cm config,
@@ -68,9 +68,9 @@ overseer thread.
 
 ## Slots
 
-Look up `wf.slot("models", { repo })` when checking or launching tickets
-(with `repo` set to the repo's workspace root, because a repo's `AGENTS.md`
-can set its own ticket model), as
+Look up `wf.slot("models", { repo, profile })` when checking or launching
+tickets (with `repo` set to the repo's workspace root, because a repo's
+`AGENTS.md` can set its own ticket model), as
 [Looking up slots in a role](../t3-workflow/slots.md#looking-up-slots-in-a-role)
 says, and tell the user any skip or no-config line. The overseer uses the
 `ticket` entry: its `modelSelection` is ready for `t3_thread_launch`,
@@ -79,6 +79,15 @@ says, and tell the user any skip or no-config line. The overseer uses the
 picked from at each launch, as
 [A pool on a model slot](../t3-workflow/slots.md#a-pool-on-a-model-slot)
 says.
+
+`profile` is a work profile from the workflow config: a named overlay that
+moves the ticket and worker models, the reviewer model, the review
+arguments and the passes together. Pass one only when the user names it
+for an issue, and leave it out otherwise; the ticket reads its issue's
+`profile:<name>` label itself. A name the repo's config lacks throws,
+listing the configured profiles: show that to the user and ask. The
+profile rides on the ticket's link, so the ticket and its workers resolve
+their slots through it.
 
 ## On the link protocol
 
@@ -107,10 +116,10 @@ characters.
 
 For each approved issue:
 
-1. Look up `await wf.slot("models", { repo: "<workspace root>" })` for the
-   ticket model (Slots, above). For a pool, run a fresh
+1. Look up `await wf.slot("models", { repo: "<workspace root>", profile })`
+   for the ticket model (Slots, above). For a pool, run a fresh
    `await wf.pick({ pool: "<name>" })` for each ticket.
-2. `const { brief } = await wf.openChild({ role: "ticket", label: "<repo name>#<n>", issue: "<owner>/<repo>#<n>" })`.
+2. `const { brief } = await wf.openChild({ role: "ticket", label: "<repo name>#<n>", issue: "<owner>/<repo>#<n>", profile })`.
    The ticket thread binds the link when it joins. The `issue` lets t3cm
    move the issue's Status when the ticket closes its link.
 3. `t3_thread_launch` with `title` `<repo name>#<n>: <issue title>`, the

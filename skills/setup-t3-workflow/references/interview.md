@@ -17,8 +17,9 @@ that it missed while writing the code. A reviewer from another provider
 brings different blind spots, so the change gets an independent second
 opinion before the PR exists, and the user reviews work that has already
 been checked once. Name the enabled providers from `providers.enabled` that
-differ from the worker model's provider, and ask the user to confirm the
-reviewer skill they pick runs on one of them.
+differ from the worker model's provider. The model reviewer question
+(Models, below) sets the reviewer's model; with none set, confirm the
+reviewer skill they pick runs on one of them by its own default.
 
 **Offer** every full `name` under `slots.review.found`, then "none", then
 "another skill" (the user names it).
@@ -27,7 +28,14 @@ reviewer skill they pick runs on one of them.
 user can record `sol-loop` now and install it later (the roles skip it until
 then), or choose none.
 
-**Records** `"review": "<full name>"`, or `"review": null` for none.
+**Arguments.** When the chosen skill takes arguments of its own, such as a
+round budget or a focus, ask for any the user wants on every run. They are
+one opaque string the worker passes to the skill after the reviewer model
+(Model reviewer, below); t3cm never parses them.
+
+**Records** `"review": "<full name>"`, `"review": {"skill": "<full name>",
+"args": "<arguments>"}` when the user gave arguments, or `"review": null` for
+none.
 
 ## Passes
 
@@ -148,14 +156,64 @@ they give none. Say the summary from `t3cm setup detect` shows them as
 unverified until T3 is reachable.
 
 **A pool chosen:** record `pool` alone; the pool's model and effort come from
-the t3cm config. For the ticket model, also tell the user that tickets the
-board launches use the t3cm config's `board.pool`, not this slot.
+the t3cm config. Board and flow launches resolve the ticket model through
+this slot too; the t3cm config's legacy `board.pool` applies only while
+`models.ticket` is unset.
+
+**Model reviewer.** Last, ask which model the review skill runs its
+reviewer on, from the same models and pools, or "the review skill's
+default" (no setting). Recommend a provider other than the worker
+model's, for the reason under Review. A mixed pool works here: each worker
+picks a reviewer member of another driver than its own. When the reviewer
+and the worker resolve to the same provider, say so and ask whether to
+keep the pair; `t3cm doctor` warns about it too.
 
 **Records**
 `"models": {"ticket": {"provider": "<id>", "model": "<id>", "effort": "<value>"}}`
 (`effort` only when the model lists effort values, or the user gave one
 while T3 did not answer), or `"models": {"ticket": {"pool": "<name>"}}` for a
-pool; `worker` the same way.
+pool; `worker` and `reviewer` the same way. "The review skill's default"
+for the reviewer records nothing when none is set; when one is, write
+with `--unset models.reviewer`.
+
+## Profiles
+
+**What it is.** Optional named overlays for kinds of work, such as
+`security`, `frontend` or `docs`. A profile can set any of the worker and
+reviewer models (and the ticket model), the review skill or its arguments,
+and the passes, and they move together for that kind of work. A ticket
+takes its profile from a `profile:<name>` label on its GitHub issue, from
+the user's request, or from `routes`: ordered path globs whose first match
+on a PR's changed files picks a profile. With no profile, the base slots
+above apply.
+
+**Ask** whether the user wants profiles. When they do, ask for each one:
+its name (letters, digits, `-`, `_`, `.`, starting with a letter or
+digit), then what it changes from the
+base slots, one slot at a time. Then ask for routes, each a list of globs
+(`*`, `**`, `?`, `[...]`, `{a,b}`) and the profile it picks, in match order.
+Name the issue label each profile answers to: `profile:<name>`.
+
+**Where it goes.** Split each profile by what travels with the repository:
+
+- The portable intent, `review.args`, `passes` and `routes`, goes in the
+  repository's `.inspan.json` (`t3cm setup write --repo-config`), so every
+  clone works the same kinds of work the same way.
+- The models and pools are machine-specific, so they go in the user
+  `workflow.json` under the same profile name.
+
+The two files merge by profile name, slot by slot, and a repository's route
+can name a profile only the user file defines. `profiles` and `routes` have
+no `AGENTS.md` bullets.
+
+**Records** `"profiles": {"<name>": {"models": {...}, "review": {...},
+"passes": [...]}}` with only the keys the profile changes, and
+`"routes": [{"paths": ["<glob>", ...], "profile": "<name>"}, ...]`. In a
+profile's `models`, `null` clears an inherited role; `"review": null` turns
+review off for that kind of work; a review skill name drops inherited
+`args`, and `"args": null` drops them while keeping the skill. Writing
+`"profiles": {"<name>": null}` deletes that profile; `--unset routes`
+clears the routes.
 
 ## Flow
 

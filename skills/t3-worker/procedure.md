@@ -155,15 +155,44 @@ pushed under the wrong identity.
 ### Independent review
 
 When the acceptance line holds and the done-checks pass, commit the PR's
-scope, then look up the review slot with `await wf.slot("review")` as
+scope. The review's base is `git merge-base HEAD origin/main`. Its
+**files** are the branch's changed paths: `git diff --name-only <base>` plus
+the untracked ones, `git ls-files --others --exclude-standard`. Look up the
+review slot with `await wf.slot("review", { files })` as
 [Looking up slots in a role](../t3-workflow/slots.md#looking-up-slots-in-a-role)
-says (sending any skip note it calls for). Run the returned skill on this
-branch as its `how` says, before anything is pushed. Its base is
-`git merge-base HEAD origin/main`, its intent is the PR's acceptance line,
-and its out-of-scope is the work the brief gives to later PRs. Follow it to
-its verdict. Name any review worktree it could not remove in the `wf.pr`
-opened call's `body` (step 3). Commit each fix the review leads to, with the identity
-check above.
+says (sending any skip note it calls for). When this thread's link carries
+no work profile, `files` can pick one through the config's routes; the
+result's `profile` names the one that applied.
+
+A `skill` of `null`, or a skill the slot skips, is **No reviewer** below,
+whatever `model` holds. Otherwise build the skill's **arguments** from the
+result:
+
+1. **`model` set:** a `problem` on it (such as an effort the model does not
+   offer) means the reviewer cannot run as configured, below. Otherwise
+   resolve its `modelSelection`. A
+   `{ pool, pick }` selection means
+   `await wf.pick({ pool, avoidDriver })`, passing `avoidDriver` only when
+   the selection carries it; use the pick's `modelSelection`. The arguments
+   open with `provider=<instanceId> model=<model>`, then
+   `effort=<value>` when its `options` hold an effort (a pick also returns
+   it as `effort`). A `modelSelection` of `null` means T3 does not offer the
+   reviewer's model (`problem` says why): the reviewer cannot run, below.
+2. **`args` set:** append it, as it is, after any model arguments.
+3. **`model` and `args` both `null`:** no arguments.
+
+Run the skill on this branch before anything is pushed, passing the
+arguments: for `invoke: "skill"`, as the Skill tool's `args`; for
+`invoke: "inline"`, read its `path` and apply it with
+`Arguments: <arguments>` as the first line of its text, the way the Skill
+tool hands a skill its arguments. Its intent is the PR's acceptance line,
+and its out-of-scope is the work the brief gives to later PRs. When the
+review names the thread it launched on a pool pick, report it with
+`wf.picked`, as
+[A pool on a model slot](../t3-workflow/slots.md#a-pool-on-a-model-slot)
+says. Follow the review to its verdict. Name any review worktree it could
+not remove in the `wf.pr` opened call's `body` (step 3). Commit each fix the
+review leads to, with the identity check above.
 
 - **Agreed:** go to step 3. The PR description carries any line the
   reviewer asks for, word for word.
