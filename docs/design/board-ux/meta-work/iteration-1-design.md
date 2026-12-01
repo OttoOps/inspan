@@ -708,6 +708,34 @@ issues that were fixed in the mockups and specification prior to sign-off:
    evaluate hiding Dispatch's inline PR badge on ticket rows when `PRs in
    progress` is already visible beside it (matching Workspace).
 
+### 6.5 Built-board ship verification (`#398`)
+
+[#398](https://github.com/OttoOps/t3-codemode/issues/398) reran the same
+protocol on the built `src/board.html` at `0db31df0`, with fresh packets, a
+fresh letter key and the same three model families. The build does not ship
+yet: both layouts score `OVERALL=FAIL` on Condition 2, and two slop defects
+logged by two judges each fail Condition 3 when read by hand. The artifacts,
+the panel and the replay commands are in
+[`fixture/iter1/`](fixture/iter1/README.md).
+
+| Condition | `board_dispatch_iter1` | `board_workspace_iter1` |
+| --- | --- | --- |
+| 1: Automated gates and `G1` | PASS: 12/12 C/M/Z, `U1`, `N1`, `G11`, CSP; `G1` 3/3 exact | PASS: same; `G1` 3/3 exact |
+| 2: Layer 1 | FAIL: landing `0.60` weighted / `0.57` exact, full `0.74` / `0.71`, `0` CMs | FAIL: landing `0.62` / `0.57`, full `0.76` / `0.71`, `0` CMs |
+| 3: Layer 2 and slop | Scorer PASS (`C +2.00`, `M +2.78`, `Z +2.67`); FAIL on 2 shared slop defects read by hand | Scorer PASS (`C +1.89`, `M +2.78`, `Z +2.67`); FAIL on 1 shared slop defect read by hand |
+| 4: Non-regression | PASS | PASS |
+
+The mockup's `97.6%` landing accuracy did not survive the build. Every
+reader missed C6, because the `Issues in progress` pane shows about two and a
+half rows at 1440x900 and nothing on landing names Billing's open tickets or
+`widgets#140`. Every reader missed M5, because the Ledger v2 rollup prints
+`1 ready` for an unstarted PR. Z4, M6, M7 and M8 stayed exact for all 12
+readers, and the scripted `Z1` path reached an exact Z5 in 2 activations.
+[#477](https://github.com/OttoOps/t3-codemode/issues/477),
+[#478](https://github.com/OttoOps/t3-codemode/issues/478) and
+[#479](https://github.com/OttoOps/t3-codemode/issues/479) under #380 carry the
+fixes, and each asks for a fresh blind round on the fixed build.
+
 ---
 
 ## 7. Design trade-offs (owner sign-off approved)

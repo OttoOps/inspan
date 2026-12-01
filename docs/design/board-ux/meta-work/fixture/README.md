@@ -100,3 +100,10 @@ out byte-identical. The stills are deterministic up to font rendering.
 
 `service.version` reports the crate version, so a rerun after a release
 changes that field and nothing else.
+
+## Iteration 1 build round
+
+[`iter1/`](iter1/README.md) holds the #398 blind evaluation of the built
+board under this fixture: the captures from `../build/run.sh`, the bundle and
+`Z1` trace that `iter1/make_bundle.py` derives from them, the raw panel
+replies, the score, and the `G1` check on the #67 live load.

@@ -351,6 +351,19 @@ means are rounded to two decimal places (`round(mean, 2)` in
 | **Axis gain over in-round $B_{\max}$** | Ship rule | - | - | `C >= +1.00`, `M >= +1.00`, `Z >= +0.75` | Same |
 | **Anti-slop (`slop_flags` & `N3`-`N5`)** | Non-regression | `N4: 2.33/2.67`, `N5: 4.00/3.00` | - | `0` defects flagged by `>= 2` judges; no existing criterion drops `> 0.50` | `N4 >= 3.67` |
 
+### Iteration 1 build result (`#398`)
+
+The first blind round on the built board fails these targets. Condition 1
+passes in both layouts. Condition 2 fails in both layouts: landing weighted
+accuracy is `0.60` for Dispatch and `0.62` for Workspace against the `0.75`
+floor. Full-tier accuracy is `0.74` and `0.76` against `0.90`, with `0`
+critical misreads. Conditions 3 and 4 pass by `score_calibration.py`, but two
+slop defects that two judges logged in different words, read by hand, cap
+`M11` below its floor in both layouts and `C8` below its floor on Dispatch. The scores, the follow-up issues and
+the replay are in
+[`iteration-1-design.md` section 6.5](iteration-1-design.md#65-built-board-ship-verification-398)
+and [`fixture/iter1/`](fixture/iter1/README.md).
+
 ### Explicitly deferred to later iterations
 
 To keep Iteration 1 focused on Presentation, Derivable and link-record stall
