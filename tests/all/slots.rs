@@ -1035,9 +1035,9 @@ async fn lms_three_stage_config_resolves_filters_paths_and_respects_layer_preced
     assert_eq!(d_empty["steps"].as_array().unwrap().len(), 2);
     assert_eq!(d_empty["skipped"][0]["id"], "publish");
 
-    // Passing `files` to a non-delivery slot errors cleanly
-    let bad = s.run(Some(ME), "async () => wf.slot(\"review\", { files: [\"a.rs\"] })", own(&claude)).await;
-    assert!(bad.is_error && bad.text.contains("only supported for the delivery slot"), "{}", bad.text);
+    // Passing `files` to a slot that neither filters nor routes errors cleanly
+    let bad = s.run(Some(ME), "async () => wf.slot(\"credentials\", { files: [\"a.rs\"] })", own(&claude)).await;
+    assert!(bad.is_error && bad.text.contains("files is only supported for the delivery"), "{}", bad.text);
 
     // Modifying .t3-workflow.json (same size & mtime) invalidates cache
     let mtime = std::fs::metadata(&repo_cfg_path).unwrap().modified().unwrap();
@@ -1226,4 +1226,275 @@ fn doctor_warns_when_legacy_board_ticket_keys_are_set() {
     let legacy = warnings.iter().find(|w| w.contains("legacy ticket launch")).expect("legacy board warning");
     assert!(legacy.contains("board.ticketModel") && legacy.contains("move it into the models.ticket slot"), "{legacy}");
     assert!(!legacy.contains("ask box"), "{legacy}");
+}
+
+fn repo_config(repo: &Path, cfg: Value) {
+    std::fs::write(repo.join(".inspan.json"), cfg.to_string()).unwrap();
+}
+
+#[tokio::test]
+async fn a_bare_review_resolves_as_before_with_no_args_reviewer_or_profile() {
+    let s = S::new("claude-2");
+    let mine = s.home.join(".claude-2");
+    skill(&mine.join("skills"), "sol-loop", false);
+    s.config(json!({"review": "sol-loop"}));
+    let r = s.call("async () => wf.slot(\"review\")", own(&mine)).await;
+    assert_eq!(r["skill"]["name"], "sol-loop");
+    assert_eq!((r["args"].clone(), r["model"].clone(), r["profile"].clone()), (json!(null), json!(null), json!(null)));
+    assert_eq!(r["line"], "review: sol-loop (Skill tool) [user]");
+    let m = s.call("async () => wf.slot(\"models\")", own(&mine)).await;
+    assert_eq!(m["reviewer"]["spec"], json!(null));
+    assert_eq!(m["reviewer"]["modelSelection"], json!(null));
+    assert_eq!(m["reviewer"]["note"], "the review skill's own default");
+    let all = s.call("async () => wf.slots()", own(&mine)).await;
+    assert_eq!((all["profiles"].clone(), all["routes"].clone()), (json!([]), json!([])));
+    assert_eq!(all["profile"], json!(null));
+}
+
+#[tokio::test]
+async fn profiles_merge_across_layers_and_resolve_by_argument_or_route() {
+    let s = S::new("claude-2");
+    let mine = s.home.join(".claude-2");
+    for name in ["review-loop", "sol-loop", "pr", "unslop", "paul-voice"] {
+        skill(&mine.join("skills"), name, false);
+    }
+    s.config(json!({
+        "review": {"skill": "review-loop", "args": "rounds=3"},
+        "passes": ["pr", "unslop"],
+        "models": {"worker": {"provider": "claude-2", "model": "claude-opus-5-5"}, "reviewer": {"pool": "codex-high"}},
+        "profiles": {
+            "security": {"models": {"reviewer": {"provider": "codex", "model": "gpt-6.2-sol"}}},
+            "docs": {"models": {"reviewer": null}}
+        },
+        "routes": [{"paths": ["src/**"], "profile": "DOCS"}]
+    }));
+    repo_config(
+        &s.repo,
+        json!({
+            "profiles": {
+                "Security": {"review": {"args": "rounds=5"}},
+                "docs": {"review": "sol-loop", "passes": ["pr", "paul-voice"]}
+            },
+            "routes": [
+                {"paths": ["**/auth/**"], "profile": "security"},
+                {"paths": ["docs/**", "*.md"], "profile": "docs"}
+            ]
+        }),
+    );
+
+    let base = s.call("async () => wf.slot(\"review\")", own(&mine)).await;
+    assert_eq!((base["skill"]["name"].as_str(), base["args"].as_str()), (Some("review-loop"), Some("rounds=3")));
+    assert_eq!(base["model"]["spec"], json!({"pool": "codex-high"}));
+    assert_eq!(base["model"]["modelSelection"]["pool"], "codex-high");
+    assert_eq!(base["line"], "review: review-loop (Skill tool), args: rounds=3 [user]");
+    assert_eq!(base["profile"], json!(null));
+
+    let sec = s.call("async () => wf.slot(\"review\", { profile: \"SECURITY\" })", own(&mine)).await;
+    assert_eq!(sec["profile"], json!({"name": "security", "source": "argument"}));
+    assert_eq!((sec["skill"]["name"].as_str(), sec["args"].as_str()), (Some("review-loop"), Some("rounds=5")));
+    assert_eq!(sec["model"]["modelSelection"], json!({"instanceId": "codex", "model": "gpt-6.2-sol"}));
+    assert_eq!(sec["source"], "profile security");
+
+    let routed = s.call("async () => wf.slot(\"review\", { files: [\"src/auth/login.rs\"] })", own(&mine)).await;
+    assert_eq!(
+        routed["profile"],
+        json!({"name": "security", "source": "route", "matchedPaths": ["src/auth/login.rs"]}),
+        "the repo's routes run before the user's"
+    );
+    let user_routed = s.call("async () => wf.slot(\"review\", { files: [\"src/main.rs\"] })", own(&mine)).await;
+    assert_eq!(user_routed["profile"]["name"], "docs");
+    assert_eq!((user_routed["skill"]["name"].as_str(), user_routed["args"].clone()), (Some("sol-loop"), json!(null)));
+    assert_eq!(user_routed["model"], json!(null), "a null reviewer leaves the review skill's default");
+    let unrouted = s.call("async () => wf.slot(\"review\", { files: [\"Cargo.toml\"] })", own(&mine)).await;
+    assert_eq!((unrouted["profile"].clone(), unrouted["args"].as_str()), (json!(null), Some("rounds=3")));
+
+    let passes = s.call("async () => wf.slot(\"passes\", { profile: \"docs\" })", own(&mine)).await;
+    let names: Vec<&str> = passes["skills"].as_array().unwrap().iter().filter_map(|p| p["name"].as_str()).collect();
+    assert_eq!(names, ["pr", "paul-voice"]);
+    assert_eq!((passes["source"].as_str(), passes["profile"]["name"].as_str()), (Some("profile docs"), Some("docs")));
+
+    let models = s.call("async () => wf.slot(\"models\", { profile: \"docs\" })", own(&mine)).await;
+    assert_eq!(models["reviewer"]["spec"], json!(null));
+    assert_eq!(models["worker"]["spec"], json!({"provider": "claude-2", "model": "claude-opus-5-5"}));
+    assert_eq!(models["profile"], json!({"name": "docs", "source": "argument"}));
+
+    let all = s.call("async () => wf.slots({ files: [\"docs/guide.md\"] })", own(&mine)).await;
+    assert_eq!(all["profile"]["name"], "docs");
+    assert_eq!(all["passes"]["source"], "profile docs");
+    let routes: Vec<(&str, &str)> = all["routes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["profile"].as_str().unwrap(), r["source"].as_str().unwrap()))
+        .collect();
+    assert_eq!(routes, [("security", ".inspan.json"), ("docs", ".inspan.json"), ("docs", "user")]);
+    let docs = all["profiles"].as_array().unwrap().iter().find(|p| p["name"] == "docs").unwrap();
+    assert_eq!(docs["source"], "user, .inspan.json");
+    assert_eq!(docs["sets"], json!(["models.reviewer", "review.skill", "review.args", "passes"]));
+    assert_eq!(docs["review"]["skill"]["name"], "sol-loop");
+    assert_eq!(all["problems"], json!([]));
+
+    let out = s.run(Some(ME), "async () => wf.slot(\"review\", { profile: \"nope\" })", own(&mine)).await;
+    assert!(out.is_error && out.text.contains("no profile \"nope\"; profiles are security, docs"), "{}", out.text);
+    let out = s.run(Some(ME), "async () => wf.slot(\"credentials\", { profile: \"docs\" })", own(&mine)).await;
+    assert!(out.is_error && out.text.contains("profile is only supported"), "{}", out.text);
+    let out = s.run(Some(ME), "async () => wf.slot(\"credentials\", { files: [\"a\"] })", own(&mine)).await;
+    assert!(out.is_error && out.text.contains("files is only supported"), "{}", out.text);
+}
+
+#[tokio::test]
+async fn a_profile_can_switch_review_off_and_back_on_across_layers() {
+    let s = S::new("claude-2");
+    let mine = s.home.join(".claude-2");
+    skill(&mine.join("skills"), "sol-loop", false);
+    s.config(json!({"review": "sol-loop", "profiles": {"quick": {"review": null}, "deep": {"review": null}}}));
+    repo_config(&s.repo, json!({"profiles": {"deep": {"review": {"args": "rounds=6"}}}}));
+    let quick = s.call("async () => wf.slot(\"review\", { profile: \"quick\" })", own(&mine)).await;
+    assert_eq!((quick["skill"].clone(), quick["note"].as_str()), (json!(null), Some("off for profile quick")));
+    let deep = s.call("async () => wf.slot(\"review\", { profile: \"deep\" })", own(&mine)).await;
+    assert_eq!((deep["skill"]["name"].as_str(), deep["args"].as_str()), (Some("sol-loop"), Some("rounds=6")));
+}
+
+#[test]
+fn profile_selection_prefers_the_argument_then_the_link_then_routes() {
+    use t3_codemode::slots::{Resolved, select_profile};
+    let home = tempfile::tempdir().unwrap();
+    let folders = Folders::under(home.path(), None);
+    std::fs::create_dir_all(folders.config.parent().unwrap()).unwrap();
+    std::fs::write(
+        &folders.config,
+        json!({"profiles": {"docs": {"passes": []}, "security": {"passes": []}},
+               "routes": [{"paths": ["docs/**"], "profile": "docs"}]})
+        .to_string(),
+    )
+    .unwrap();
+    let r = Resolved::build_user_only(&folders);
+    let files = vec!["docs/a.md".to_string()];
+    let mut warnings = Vec::new();
+    let pick = |explicit, linked, warnings: &mut Vec<String>| {
+        select_profile(&r, explicit, linked, Some(&files), warnings).unwrap().map(|a| (a.name, a.source))
+    };
+    assert_eq!(pick(Some("security"), Some(("docs", "link")), &mut warnings), Some(("security".into(), "argument")));
+    assert_eq!(pick(None, Some(("Security", "parent")), &mut warnings), Some(("security".into(), "parent")));
+    assert_eq!(pick(None, None, &mut warnings), Some(("docs".into(), "route")));
+    assert!(warnings.is_empty());
+    assert_eq!(pick(None, Some(("gone", "link")), &mut warnings), None, "a stale link profile falls back to base");
+    assert!(warnings[0].contains("the link profile \"gone\" is no longer configured"), "{warnings:?}");
+    assert!(select_profile(&r, Some("gone"), None, None, &mut warnings).unwrap_err().contains("profiles are"));
+}
+
+#[test]
+fn doctor_validates_profiles_routes_and_their_targets() {
+    let home = tempfile::tempdir().unwrap();
+    let repo = home.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    skill(&home.path().join(".claude/skills"), "pr", false);
+    let cfg = home.path().join(".config/t3-workflow/config.json");
+    std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+    std::fs::write(
+        &cfg,
+        json!({
+            "review": {"skill": "pr", "args": ""},
+            "models": {"reviewer": {"pool": "p", "model": "x"}},
+            "profiles": {
+                "bad name": {"passes": []},
+                "Docs": {"passes": ["pr"]},
+                "docs": {"passes": ["pr"]},
+                "empty": {},
+                "odd": {"delivery": {}, "review": {}, "models": {"boss": null}}
+            },
+            "routes": [{"paths": [], "profile": "docs"}, {"paths": ["a/[x"], "profile": ""}, {"paths": ["a"]}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let out = t3cm(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let problems: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    for want in [
+        "config.json.review.args: must be a non-empty string",
+        "config.json.models.reviewer: a pool sets the model and effort, so pool stands alone",
+        "config.json.profiles.bad name: 'bad name' is not a profile name",
+        "config.json.profiles.docs: duplicate profile name 'docs' (names ignore case)",
+        "config.json.profiles.empty: must set models, review or passes",
+        "config.json.profiles.odd: unknown keys ['delivery']",
+        "config.json.profiles.odd.review: must set skill or args",
+        "config.json.profiles.odd.models.boss: unknown role",
+        "config.json.routes[0].paths: must be a non-empty list of glob patterns",
+        "config.json.routes[1].paths[0]: invalid glob 'a/[x'",
+        "config.json.routes[1].profile: must be a non-empty string",
+        "config.json.routes[2]: needs exactly the keys paths and profile",
+    ] {
+        assert!(problems.iter().any(|p| p.contains(want)), "missing {want:?} in {problems:?}");
+    }
+
+    std::fs::write(
+        &cfg,
+        json!({"profiles": {"docs": {"passes": ["gone"], "models": {"worker": {"pool": "nowhere"}}}}}).to_string(),
+    )
+    .unwrap();
+    repo_config(
+        &repo,
+        json!({"passes": ["pr"], "routes": [{"paths": ["docs/**"], "profile": "Docs"}, {"paths": ["x/**"], "profile": "ghost"}]}),
+    );
+    let out = t3cm(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let problems: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(
+        problems.iter().any(|p| p.contains(".inspan.json.routes[1].profile: 'ghost' names no profile")),
+        "{problems:?}"
+    );
+    assert!(
+        problems.iter().any(|p| p.contains("profiles.docs.passes[0]: skill gone no longer resolves")),
+        "{problems:?}"
+    );
+    assert!(!problems.iter().any(|p| p.contains("routes[0]")), "a repo route may name a user profile: {problems:?}");
+    assert_eq!(v["settings"]["passes"]["source"], ".inspan.json", "a dangling route keeps the rest of its file");
+    assert_eq!(v["settings"]["routes"], json!([{"paths": ["docs/**"], "profile": "docs", "source": ".inspan.json"}]));
+
+    let out = t3cm(home.path())
+        .args(["slots", "--no-t3", "--files", "README.md,docs/a.md", "--repo"])
+        .arg(&repo)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("passes: pr (Skill tool) [.inspan.json]\n"), "the base slots come first: {text}");
+    assert!(text.contains("profile: docs (route: docs/a.md)\n"), "{text}");
+    assert!(text.contains("  passes: SKIP gone: no longer resolves [profile docs]"), "{text}");
+    assert!(text.contains("profile docs: sets models.worker, passes [user]"), "{text}");
+    assert!(text.contains("route: docs/** -> docs [.inspan.json]"), "{text}");
+    let out = t3cm(home.path()).args(["slots", "--no-t3", "--profile", "nope", "--repo"]).arg(&repo).output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no profile \"nope\""));
+}
+
+#[test]
+fn doctor_warns_when_worker_and_reviewer_share_a_driver() {
+    use t3_codemode::doctor::drivers;
+    let caps = json!({"providers": [
+        provider("claudeAgent", "claudeAgent", &["claude-opus-5-5"]),
+        provider("claude-2", "claudeAgent", &["claude-opus-5-5"]),
+        provider("codex", "codex", &["gpt-6.2-sol"])
+    ]});
+    let model = |spec: Value| json!({"spec": spec});
+    let eff = json!({
+        "models": {"worker": model(json!(null)), "reviewer": model(json!({"provider": "claude-2", "model": "claude-opus-5-5"}))},
+        "profiles": [
+            {"name": "cross", "sets": ["models.reviewer"],
+             "models": {"worker": model(json!(null)), "reviewer": model(json!({"model": "gpt-6.2-sol"}))}},
+            {"name": "same", "sets": ["models.worker"],
+             "models": {"worker": model(json!({"model": "gpt-6.2-sol"})), "reviewer": model(json!({"provider": "codex", "model": "gpt-6.2-sol"}))}},
+            {"name": "untouched", "sets": ["passes"],
+             "models": {"worker": model(json!(null)), "reviewer": model(json!({"provider": "claude-2", "model": "claude-opus-5-5"}))}}
+        ]
+    });
+    let f = drivers(&eff, Some(&caps), None);
+    assert_eq!(f.warnings.len(), 2, "{:?}", f.warnings);
+    assert!(f.warnings[0].starts_with("models: models.worker and models.reviewer both run on the claudeAgent driver"));
+    assert!(f.warnings[1].starts_with("profile same: models.worker and models.reviewer both run on the codex driver"));
+    let unset = json!({"models": {"worker": model(json!(null)), "reviewer": model(json!(null))}, "profiles": []});
+    assert!(drivers(&unset, Some(&caps), None).warnings.is_empty());
 }

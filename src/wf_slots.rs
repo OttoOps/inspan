@@ -72,6 +72,8 @@ struct Where {
     repo: Option<String>,
     instance: Option<String>,
     skills: Option<Vec<String>>,
+    files: Option<Vec<String>>,
+    profile: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -82,7 +84,11 @@ struct SlotArgs {
     instance: Option<String>,
     skills: Option<Vec<String>>,
     files: Option<Vec<String>>,
+    profile: Option<String>,
 }
+
+const FILE_SLOTS: &[&str] = &["delivery", "review", "models", "passes"];
+const PROFILE_SLOTS: &[&str] = &["review", "models", "passes"];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -358,8 +364,9 @@ impl Wf {
         };
         let searches = r.model_searches();
         if !searches.is_empty() {
+            let specs = r.checked_specs();
             let needs_search = |caps: &Value, model: &str| {
-                r.models.iter().any(|m| match &m.spec {
+                specs.iter().any(|spec| match spec {
                     None => model == slots::DEFAULT_MODEL && slots::default_model_needs_search(caps),
                     Some(s) if s.contains_key("pool") => false,
                     Some(s) => {
@@ -378,16 +385,38 @@ impl Wf {
         Caps::Got(base)
     }
 
+    async fn linked_profile(&self, _caller: Option<&str>) -> Option<(String, &'static str)> {
+        None
+    }
+
+    async fn active_profile(
+        &self,
+        method: &str,
+        caller: Option<&str>,
+        r: &Resolved,
+        profile: Option<&str>,
+        files: Option<&[String]>,
+        warnings: &mut Vec<String>,
+    ) -> Result<Option<slots::ActiveProfile>> {
+        let linked = if profile.is_some() { None } else { self.linked_profile(caller).await };
+        let linked = linked.as_ref().map(|(name, source)| (name.as_str(), *source));
+        slots::select_profile(r, profile, linked, files, warnings).map_err(|e| anyhow!("wf.{method}: {e}"))
+    }
+
     pub async fn slot_call(&self, method: &str, caller: Option<&str>, rep: &Reported, args: Value) -> Result<Value> {
         match method {
             "slots" => {
                 let a: Where = parse(method, args)?;
                 let ctx = self.slot_ctx(caller, rep, a.repo.as_deref(), a.instance.as_deref()).await?;
                 let r = self.resolve_slots(&ctx, &a.skills.unwrap_or_default()).await?;
-                let mut v = r.all(&self.caps_for(&r).await);
+                let mut warnings = ctx.warnings.clone();
+                let active = self
+                    .active_profile(method, caller, &r, a.profile.as_deref(), a.files.as_deref(), &mut warnings)
+                    .await?;
+                let mut v = r.all_with(&self.caps_for(&r).await, active.as_ref());
                 v["problems"] = json!(r.problems());
                 v["context"] = ctx.view();
-                v["warnings"] = json!(ctx.warnings);
+                v["warnings"] = json!(warnings);
                 Ok(v)
             }
             "slot" => {
@@ -395,21 +424,55 @@ impl Wf {
                 if !slots::SLOTS.contains(&a.name.as_str()) {
                     bail!("wf.slot: no slot {:?}; slots are {}", a.name, slots::SLOTS.join(", "));
                 }
-                if a.files.is_some() && a.name != "delivery" {
-                    bail!("wf.slot: files is only supported for the delivery slot");
+                if a.files.is_some() && !FILE_SLOTS.contains(&a.name.as_str()) {
+                    bail!("wf.slot: files is only supported for the {} slots", FILE_SLOTS.join(", "));
+                }
+                let profiled = PROFILE_SLOTS.contains(&a.name.as_str());
+                if a.profile.is_some() && !profiled {
+                    bail!("wf.slot: profile is only supported for the {} slots", PROFILE_SLOTS.join(", "));
                 }
                 let ctx = self.slot_ctx(caller, rep, a.repo.as_deref(), a.instance.as_deref()).await?;
                 let r = self.resolve_slots(&ctx, &a.skills.unwrap_or_default()).await?;
-                let caps = if a.name == "models" { self.caps_for(&r).await } else { Caps::Unchecked };
-                let eff = r.all(&caps);
-                let mut out = slot_view(&a.name, &eff, ctx.instance.as_deref(), &caps, a.files.as_deref());
+                let mut warnings = ctx.warnings.clone();
+                let active = if profiled {
+                    self.active_profile(method, caller, &r, a.profile.as_deref(), a.files.as_deref(), &mut warnings)
+                        .await?
+                } else {
+                    None
+                };
+                let view = active.as_ref().and_then(|p| r.with_profile(&p.name)).unwrap_or_else(|| r.clone());
+                let caps = match a.name.as_str() {
+                    "models" => self.caps_for(&view).await,
+                    "review" => match view.models.iter().find(|m| m.role == slots::REVIEWER_ROLE) {
+                        Some(m) if m.spec.as_ref().is_some_and(|s| s.contains_key("model")) => {
+                            self.caps_for_spec(m.spec.as_ref(), false).await
+                        }
+                        _ => Caps::Unchecked,
+                    },
+                    _ => Caps::Unchecked,
+                };
+                let eff = view.base_json(&caps);
+                let files = if a.name == "delivery" { a.files.as_deref() } else { None };
+                let mut out = slot_view(&a.name, &eff, ctx.instance.as_deref(), &caps, files);
+                if a.name == "review" {
+                    let reviewer = &eff["models"][slots::REVIEWER_ROLE];
+                    out["model"] = if reviewer["spec"].is_null() {
+                        Value::Null
+                    } else {
+                        let mut m = reviewer.clone();
+                        m["modelSelection"] = model_selection(reviewer, ctx.instance.as_deref(), &caps);
+                        m
+                    };
+                }
+                if profiled {
+                    out["profile"] = active.as_ref().map_or(Value::Null, slots::ActiveProfile::to_json);
+                }
                 let line = if a.name == "delivery" {
                     slots::delivery_line(&out)
                 } else {
                     slots::slot_line(&eff, &a.name).join("\n")
                 };
                 out["line"] = json!(line);
-                let mut warnings = ctx.warnings.clone();
                 warnings.extend(r.problems().into_iter().map(|p| format!("config problem (ignored): {p}")));
                 out["warnings"] = json!(warnings);
                 Ok(out)
