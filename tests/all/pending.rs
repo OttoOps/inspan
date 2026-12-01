@@ -233,6 +233,24 @@ async fn retrying_a_stuck_launch_launches_its_issue_again() {
 }
 
 #[tokio::test]
+async fn a_retry_launches_again_when_its_board_note_cannot_be_written() {
+    let h = one_ticket_board();
+    launch(&h, json!({"issue": "o/widgets#9"})).await;
+    let id = json!({"launchId": launch_id(&h, "widgets#9")});
+    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER no_drop_note BEFORE INSERT ON messages WHEN NEW.body LIKE '%dropped by hand%'
+         BEGIN SELECT RAISE(FAIL, 'note refused'); END;",
+    )
+    .unwrap();
+    let s = start(h).await;
+    let r = s.post("/api/pending/widgets%239/retry", id, Some(&s.csrf()), None).await;
+    assert_eq!(r.status(), 200);
+    let v: Value = r.json().await.unwrap();
+    assert_eq!((v["dropped"]["thread"].clone(), v["launch"]["thread"].clone()), (json!("launch:1"), json!("launch:2")));
+}
+
+#[tokio::test]
 async fn a_repeated_retry_in_the_same_second_leaves_the_replacement_alone() {
     let h = one_ticket_board();
     assert_eq!(launch(&h, json!({"issue": "o/widgets#9"})).await["thread"], "launch:1");
