@@ -3401,6 +3401,211 @@ return { before, ticket, live, closed, worker, pill, chipBack, entered, back: do
 }
 
 #[tokio::test]
+async fn a_changes_pill_in_the_inspector_discloses_requested_changes_and_keeps_them_open_across_repaints() {
+    let (html, st) = two_gate_page().await;
+    let r = drawer_scenario(
+        &html,
+        &st,
+        r##"
+const thread = (n) => "https://github.com/acme/a/pull/405#discussion_r" + n;
+const items = [
+  { id: "t1", summary: "Rename the retry helper", excerpt: "Call it backoff, not retry.", path: "src/retry.rs", line: 42, url: thread(1), author: "alice", outdated: false,
+    reply: { author: "bob", body: "Renamed in the next push." } },
+  { id: "t2", summary: "Drop the unused flag", excerpt: "This flag is never read.", path: "src/cli.rs", line: 7, url: thread(2), author: "carol", outdated: true },
+  { id: "r3", summary: "Add a test for the empty case", excerpt: "", path: null, line: null, url: "https://github.com/acme/a/pull/405#pullrequestreview-3", author: "alice", outdated: false },
+];
+const asked = (rc) => pr(405, { readiness: ready({ reviewDecision: "CHANGES_REQUESTED", mergeStateStatus: "BLOCKED", ...(rc ? { requestedChanges: rc } : {}) }) });
+const withRc = asked({ items, total: 25 });
+const rt = (p, status) => [
+  T("acme/a#2", { status: status || "idle", pr: p, workers: [W("#2 PR 1/1", "idle", { pr: p })] }),
+  T("acme/a#3", { pr: pr(7, { readiness: ready({ reviewDecision: "CHANGES_REQUESTED", mergeStateStatus: "BLOCKED" }) }) }),
+];
+emitState({ ...base, cards: [], tree: rt(withRc) });
+const prow = [...document.getElementById("prs").children].find((e) => e.dataset.thread === "t-acme/a#2");
+const ledger = { split: !!prow.querySelector(".pr-split"), panel: !!prow.querySelector(".dr-rc"), pill: prow.querySelector('[data-part="pv"]').textContent };
+click(row("acme/a#2").querySelector('[data-part="title"]'));
+const top = () => dp("pr").querySelector(".pr-split");
+const tog = () => top().querySelector("button.rc-tog");
+const badge = () => top().querySelector("a.rc-pr");
+const panel = () => dp("rc");
+const rcRow = (id) => panel().querySelector('.rc-i[data-id="' + id + '"]');
+const peekOf = (id) => rcRow(id).querySelector(".rc-peek");
+const peekShown = (id) => { const p = peekOf(id); return p && !p.hidden ? p.textContent : null; };
+const collapsed = {
+  expanded: tog().getAttribute("aria-expanded"), controls: tog().getAttribute("aria-controls") === panel().id, label: tog().getAttribute("aria-label"),
+  nested: !!tog().closest("a"), badge: [badge().textContent, badge().getAttribute("href"), badge().getAttribute("target")], panel: panel().hidden,
+};
+const badgeEv = badge().dispatch("click");
+const afterBadge = { expanded: tog().getAttribute("aria-expanded"), panel: panel().hidden, prevented: badgeEv.defaultPrevented };
+const togEv = tog().dispatch("click");
+click(tog());
+const opened = {
+  expanded: tog().getAttribute("aria-expanded"), label: tog().getAttribute("aria-label"), panel: panel().hidden, prevented: togEv.defaultPrevented,
+  id: dp("id").textContent, open: dr().classList.contains("open"),
+  head: panel().querySelector(".rc-head").textContent, headLink: panel().querySelector(".rc-prl").getAttribute("href"),
+  rows: [...panel().querySelectorAll(".rc-i")].map((li) => [li.dataset.id, li.querySelector(".rc-loc").textContent, li.querySelector(".rc-loc").getAttribute("href"),
+    li.querySelector(".rc-meta").textContent, li.classList.contains("rc-out"), li.querySelector(".rc-go").getAttribute("href")]),
+  more: panel().querySelector(".rc-more").textContent, all: panel().querySelector(".rc-all").getAttribute("href"),
+  plainSummary: rcRow("r3").querySelector("button.rc-sum") ? "button" : rcRow("r3").querySelector(".rc-sum").tagName,
+};
+const sum = rcRow("t1").querySelector("button.rc-sum");
+sum.focus();
+sum.dispatch("click");
+const peeked = { peek: peekShown("t1"), expanded: rcRow("t1").querySelector("button.rc-sum").getAttribute("aria-expanded"), focus: document.activeElement === rcRow("t1").querySelector("button.rc-sum"),
+  controls: rcRow("t1").querySelector("button.rc-sum").getAttribute("aria-controls") === peekOf("t1").id, others: peekShown("t2") };
+const locEv = rcRow("t1").querySelector(".rc-loc").dispatch("click");
+const goEv = rcRow("t2").querySelector(".rc-go").dispatch("click");
+const linked = { peek1: peekShown("t1"), peek2: peekShown("t2"), prevented: locEv.defaultPrevented || goEv.defaultPrevented, panel: panel().hidden };
+emitState({ ...base, cards: [], tree: rt(withRc, "running") });
+paintDrawer();
+const live = { expanded: tog().getAttribute("aria-expanded"), panel: panel().hidden, peek: peekShown("t1"), st: dp("st").textContent,
+  focus: document.activeElement === rcRow("t1").querySelector("button.rc-sum") };
+const fewer = asked({ items: items.slice(0, 2), total: 2 });
+emitState({ ...base, cards: [], tree: rt(fewer, "running") });
+const shrunk = { rows: panel().querySelectorAll(".rc-i").length, more: !!panel().querySelector(".rc-more"), head: panel().querySelector(".rc-head").textContent,
+  peek: peekShown("t1"), focus: document.activeElement === rcRow("t1").querySelector("button.rc-sum"), badge: badge().textContent };
+const other = { ...withRc, number: 406, url: "https://github.com/acme/a/pull/406" };
+emitState({ ...base, cards: [], tree: rt(other, "running") });
+const swapped = { badge: badge().textContent, expanded: tog().getAttribute("aria-expanded"), panel: panel().hidden };
+emitState({ ...base, cards: [], tree: rt(fewer, "running") });
+tog().dispatch("click");
+const swappedBack = { badge: badge().textContent, panel: panel().hidden, peek: peekShown("t1") };
+const wli = dp("workers-l").children[0];
+const wsplit = wli.querySelector(".pr-split");
+const wpanel = wli.querySelector(".dr-rc");
+const wbefore = { split: !!wsplit, panel: wpanel.hidden, inRow: wpanel.parentNode === wli, distinct: wpanel.id !== panel().id };
+wsplit.querySelector("button.rc-tog").dispatch("click");
+const wopen = { panel: wpanel.hidden, rows: wpanel.querySelectorAll(".rc-i").length, top: panel().hidden, expanded: wsplit.querySelector("button.rc-tog").getAttribute("aria-expanded") };
+tog().dispatch("click");
+const closedTop = { top: panel().hidden, worker: wpanel.hidden, focus: document.activeElement === dp("title") || document.activeElement === tog() };
+tog().dispatch("click");
+press(document.activeElement, "Escape");
+click(row("acme/a#3").querySelector('[data-part="title"]'));
+const plain = { split: !!dp("pr").querySelector(".pr-split"), pill: dp("pr").textContent, panel: dp("rc").hidden };
+press(document.activeElement, "Escape");
+click(row("acme/a#2").querySelector('[data-part="title"]'));
+const back = { expanded: tog().getAttribute("aria-expanded"), panel: panel().hidden, worker: dp("workers-l").children[0].querySelector(".dr-rc").hidden };
+emitState({ ...base, cards: [], tree: rt(asked(null)) });
+const gone = { split: !!dp("pr").querySelector(".pr-split"), pill: dp("pr").textContent, panel: dp("rc").hidden };
+return { ledger, collapsed, afterBadge, opened, peeked, linked, live, shrunk, swapped, swappedBack, wbefore, wopen, closedTop, plain, back, gone };
+"##,
+    );
+    assert_eq!(
+        r["ledger"],
+        json!({"split": false, "panel": false, "pill": "In review"}),
+        "the PR ledger row stays compact: {r}"
+    );
+    assert_eq!(
+        r["collapsed"],
+        json!({"expanded": "false", "controls": true, "label": "Show 25 requested changes on PR #405", "nested": false,
+               "badge": ["#405 changes · 25", "https://github.com/acme/a/pull/405", "_blank"], "panel": true}),
+        "{r}"
+    );
+    assert_eq!(
+        r["afterBadge"],
+        json!({"expanded": "false", "panel": true, "prevented": false}),
+        "the badge opens the PR and leaves the list shut: {r}"
+    );
+    assert_eq!(r["opened"]["expanded"], "true", "{r}");
+    assert_eq!(r["opened"]["label"], "Hide 25 requested changes on PR #405", "{r}");
+    assert_eq!(
+        (&r["opened"]["panel"], &r["opened"]["prevented"], &r["opened"]["id"], &r["opened"]["open"]),
+        (&json!(false), &json!(false), &json!("acme/a#2"), &json!(true)),
+        "the chevron toggles in place without navigating: {r}"
+    );
+    assert_eq!(r["opened"]["head"], "25 requested changesshowing 3 of 25PR #405", "{r}");
+    assert_eq!(r["opened"]["headLink"], "https://github.com/acme/a/pull/405", "{r}");
+    assert_eq!(
+        r["opened"]["rows"],
+        json!([
+            [
+                "t1",
+                "src/retry.rs:42",
+                "https://github.com/acme/a/pull/405#discussion_r1",
+                "src/retry.rs:42alicereplied",
+                false,
+                "https://github.com/acme/a/pull/405#discussion_r1"
+            ],
+            [
+                "t2",
+                "src/cli.rs:7",
+                "https://github.com/acme/a/pull/405#discussion_r2",
+                "src/cli.rs:7caroloutdated · unresolved",
+                true,
+                "https://github.com/acme/a/pull/405#discussion_r2"
+            ],
+            [
+                "r3",
+                "PR review",
+                "https://github.com/acme/a/pull/405#pullrequestreview-3",
+                "PR reviewalice",
+                false,
+                "https://github.com/acme/a/pull/405#pullrequestreview-3"
+            ],
+        ]),
+        "{r}"
+    );
+    assert_eq!(r["opened"]["more"], "22 more threads not shownView all on GitHub", "{r}");
+    assert_eq!(r["opened"]["all"], "https://github.com/acme/a/pull/405", "{r}");
+    assert_eq!(r["opened"]["plainSummary"], "SPAN", "an item with nothing to peek has no toggle: {r}");
+    assert_eq!(
+        r["peeked"],
+        json!({"peek": "Call it backoff, not retry.bob: Renamed in the next push.", "expanded": "true", "focus": true, "controls": true, "others": null}),
+        "{r}"
+    );
+    assert_eq!(
+        r["linked"],
+        json!({"peek1": "Call it backoff, not retry.bob: Renamed in the next push.", "peek2": null, "prevented": false, "panel": false}),
+        "thread links open GitHub and leave the peeks alone: {r}"
+    );
+    assert_eq!(
+        r["live"],
+        json!({"expanded": "true", "panel": false, "peek": "Call it backoff, not retry.bob: Renamed in the next push.", "st": "running", "focus": true}),
+        "the list and its peek survive state events and repaints: {r}"
+    );
+    assert_eq!(
+        r["shrunk"],
+        json!({"rows": 2, "more": false, "head": "2 requested changesPR #405", "peek": "Call it backoff, not retry.bob: Renamed in the next push.",
+               "focus": true, "badge": "#405 changes · 2"}),
+        "{r}"
+    );
+    assert_eq!(
+        r["swapped"],
+        json!({"badge": "#406 changes · 25", "expanded": "false", "panel": true}),
+        "another PR on the same ticket starts shut: {r}"
+    );
+    assert_eq!(
+        r["swappedBack"],
+        json!({"badge": "#405 changes · 2", "panel": false, "peek": null}),
+        "coming back to the first PR does not restore its old peeks: {r}"
+    );
+    assert_eq!(r["wbefore"], json!({"split": true, "panel": true, "inRow": true, "distinct": true}), "{r}");
+    assert_eq!(
+        r["wopen"],
+        json!({"panel": false, "rows": 2, "top": false, "expanded": "true"}),
+        "a worker row's list opens on its own: {r}"
+    );
+    assert_eq!((&r["closedTop"]["top"], &r["closedTop"]["worker"]), (&json!(true), &json!(false)), "{r}");
+    assert_eq!(
+        r["plain"],
+        json!({"split": false, "pill": "#7 changes", "panel": true}),
+        "with no itemized changes the plain pill stays: {r}"
+    );
+    assert_eq!(
+        r["back"],
+        json!({"expanded": "false", "panel": true, "worker": true}),
+        "switching subjects resets every list: {r}"
+    );
+    assert_eq!(r["gone"], json!({"split": false, "pill": "#405 changes", "panel": true}), "{r}");
+    let css =
+        |sel: &str| html.lines().find(|l| l.starts_with(sel)).unwrap_or_else(|| panic!("no rule {sel}")).to_string();
+    assert!(css(".dr-rc {").contains("border: 1px solid var(--border)"), "a four-sided hairline frame");
+    assert!(css(".dr-w > .dr-rc {").contains("grid-column: 1 / -1"), "a worker's list spans its row");
+    let rc_css = &html[html.find(".pr-split {").unwrap()..html.find("</style>").unwrap()];
+    assert!(!rc_css.contains("shadow") && !rc_css.contains("border-left"), "no shadows or one-sided stripes: {rc_css}");
+}
+
+#[tokio::test]
 async fn rows_workers_and_the_inspector_show_issue_pr_and_parent_chips() {
     let s = start(H::new()).await;
     join_board(&s.h, TICKET, "widgets#105").await;

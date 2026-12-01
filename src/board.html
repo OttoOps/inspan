@@ -2144,6 +2144,64 @@ kbd { font-family: var(--mono); font-size: 12px; }
   .itab .mark { white-space: normal; align-items: flex-start; }
   .itab .mark::before { margin-top: 2px; }
 }
+.pr-split {
+  display: inline-flex; align-items: stretch; height: 18px; vertical-align: middle; border-radius: 9px;
+  border: 1px solid color-mix(in srgb, currentColor 75%, transparent);
+  background: color-mix(in srgb, currentColor 10%, var(--surface));
+}
+.pr-split > .rc-tog {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; padding: 0 0 0 2px; border: 0; cursor: pointer;
+  border-right: 1px solid color-mix(in srgb, currentColor 40%, transparent); border-radius: 9px 0 0 9px; background: transparent;
+}
+.pr-split > .rc-tog:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+.pr-split > .rc-tog svg { width: 12px; height: 12px; transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1); }
+.pr-split > .rc-tog[aria-expanded="true"] svg { transform: rotate(90deg); }
+.pr-split > .rc-pr { padding: 0 8px 0 6px; border-radius: 0 9px 9px 0; color: inherit; }
+.pr-split > :focus-visible { outline-offset: 1px; }
+:root[data-layout="workspace"] .pr-split { height: 22px; border-radius: 11px; border-color: transparent; }
+:root[data-layout="workspace"] .pr-split > .rc-tog { border-radius: 11px 0 0 11px; }
+:root[data-layout="workspace"] .pr-split > .rc-pr { padding-right: 10px; border-radius: 0 11px 11px 0; }
+.dr-rc { display: grid; min-width: 0; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2); font-size: 13px; line-height: 18px; }
+.dr-w > .dr-rc { grid-column: 1 / -1; margin-top: 4px; }
+.rc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); font-size: 12px; line-height: 16px; }
+.rc-n { font-weight: 600; color: var(--fg); }
+.rc-cap { color: var(--fg-2); }
+.rc-head .rc-prl { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
+.rc-svg { flex: none; width: 13px; height: 13px; }
+.rc-i { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 2px 8px; align-items: start; padding: 8px 6px 8px 10px; border-top: 1px solid var(--border); }
+.rc-i:first-child { border-top: 0; }
+.rc-ic { display: inline-flex; padding-top: 2px; color: var(--review); }
+.rc-ic .rc-svg { width: 14px; height: 14px; }
+.rc-main { display: grid; gap: 2px; min-width: 0; }
+.rc-sum {
+  display: block; width: 100%; min-width: 0; padding: 0; border: 0; background: none; text-align: left;
+  font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+button.rc-sum { cursor: pointer; }
+button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
+.rc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; color: var(--fg-2); font-size: 12px; line-height: 16px; }
+.rc-loc { min-width: 0; font: 600 12px/16px var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.rc-tag { padding: 0 5px; border: 1px solid var(--border-strong); border-radius: 3px; font-size: 11px; line-height: 15px; white-space: nowrap; }
+.rc-out .rc-sum, .rc-out .rc-ic { color: var(--fg-2); font-weight: 500; }
+.rc-peek {
+  display: grid; gap: 4px; margin-top: 4px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 3px;
+  background: var(--surface); color: var(--fg); font-size: 12.5px; line-height: 17px; white-space: pre-line; overflow-wrap: anywhere;
+}
+.rc-reply { color: var(--fg-2); }
+.rc-reply b { font-weight: 600; color: var(--fg); }
+.rc-go { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 3px; color: var(--fg-2); }
+.rc-go:hover { color: var(--fg); background: var(--surface-hover); }
+.rc-more { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px; padding: 8px 10px; border-top: 1px solid var(--border); color: var(--fg-2); font-size: 12px; line-height: 16px; }
+@media (max-width: 640px) {
+  .pr-split, :root[data-layout="workspace"] .pr-split { height: 32px; border-radius: 16px; }
+  .pr-split > .rc-tog, :root[data-layout="workspace"] .pr-split > .rc-tog { width: 38px; border-radius: 16px 0 0 16px; }
+  .pr-split > .rc-pr, :root[data-layout="workspace"] .pr-split > .rc-pr { display: inline-flex; align-items: center; padding: 0 12px 0 8px; border-radius: 0 16px 16px 0; }
+  .dr-w .wa:has(.pr-split) { grid-column: 1 / -1; }
+  button.rc-sum { min-height: 36px; padding: 9px 0; }
+  .rc-i:has(button.rc-sum) .rc-ic { padding-top: 11px; }
+  .rc-loc, .rc-prl, .rc-all { display: inline-flex; align-items: center; min-height: 32px; }
+  .rc-go { width: 36px; height: 36px; }
+}
 </style>
 </head>
 <body>
@@ -10782,7 +10840,7 @@ function jumpToTicket(thread) {
   }
 }
 
-const dr = { open: false, sub: null, from: null, marked: [], msgs: new Map(), scroll: null };
+const dr = { open: false, sub: null, from: null, marked: [], msgs: new Map(), scroll: null, rc: { sk: null, open: new Set(), peek: new Set(), url: new Map() } };
 let traceOnGraph = gzTraceNode;
 const ZOOM_PARTS = ["zhead", "zprog", "chain", "ztix", "zprs", "blog"];
 const SCROLLERS = ["main", "cards", "open", "prs"];
@@ -10821,6 +10879,7 @@ function initDrawer() {
         statusPill("external", "external", { "data-part": "ext", hidden: true, title: FLOW_PILL.external }),
         h("span", { class: "chip", "data-part": "repo", hidden: true }), h("span", { class: "chip", "data-part": "proj", hidden: true }),
         h("span", { class: "chip", "data-part": "prio", hidden: true }), h("span", { class: "chip", "data-part": "ms", hidden: true })),
+      h("div", { class: "dr-rc", id: "dr-rc-top", "data-part": "rc", hidden: true }),
       h("div", { class: "dr-acts", "data-part": "acts", role: "group", "aria-label": "Actions" },
         link("gh-issue"), link("gh-pr"), h("span", { "data-part": "t3" }),
         btn("tocard"), btn("pause"), btn("retry"), btn("drop"), btn("settle"), btn("restore"), btn("launch"), btn("run"), btn("nisflip")),
@@ -10923,6 +10982,7 @@ function closeDrawer(restore) {
   restore = restore || focusInside(box);
   dr.open = false;
   dr.sub = null;
+  rcSync();
   box.classList.remove("open");
   paintScrim();
   $("dr-err").hidden = true;
@@ -11051,7 +11111,7 @@ function drHead(id, tag, title, ids) {
 
 function drPills(mk, word, pr, owner, paused, place) {
   setStatusPill(drPart("st"), mk, word);
-  setPrChip(drPart("pr"), pr, owner, true);
+  setPrDisclosure(drPart("pr"), drPart("rc"), pr, owner, "top");
   drPart("paused").hidden = !paused;
   drPart("ext").hidden = true;
   drPart("prio").hidden = true;
@@ -11066,6 +11126,150 @@ function drPills(mk, word, pr, owner, paused, place) {
   p.hidden = !proj || proj === repo || proj === repo.split("/").pop();
   setText(p, proj);
   setAttr(p, "title", proj ? "Project " + proj : null);
+}
+
+let rcSeq = 0;
+
+function requestedChanges(pr) {
+  const p = livePr(pr);
+  const r = p && prState(p) === "open" ? p.readiness : null;
+  const rc = r && r.reviewDecision === "CHANGES_REQUESTED" ? r.requestedChanges : null;
+  const items = rc && Array.isArray(rc.items) ? rc.items.filter((x) => x && x.id != null && typeof x.summary === "string") : [];
+  if (!items.length) return null;
+  const total = Number.isFinite(rc.total) ? Math.max(rc.total, items.length) : null;
+  return { items, total };
+}
+
+function rcSync() {
+  const sk = dr.open && dr.sub ? [dr.sub.kind, dr.sub.key, dr.sub.worker || "", dr.sub.card || ""].join("|") : null;
+  if (dr.rc.sk === sk) return;
+  dr.rc.sk = sk;
+  dr.rc.open.clear();
+  dr.rc.peek.clear();
+  dr.rc.url.clear();
+}
+
+function rcForget(scope, url) {
+  if (dr.rc.url.get(scope) === url) return;
+  dr.rc.url.set(scope, url);
+  for (const set of [dr.rc.open, dr.rc.peek]) for (const k of [...set]) if (k.startsWith(scope + "|")) set.delete(k);
+}
+
+function rcFlip(set, key) {
+  if (set.has(key)) set.delete(key);
+  else set.add(key);
+  paintDrawer();
+}
+
+function rcSvg(d, dash) {
+  return svgEl("svg", { class: "rc-svg", viewBox: "0 0 16 16", width: "16", height: "16", "aria-hidden": "true", focusable: "false",
+    fill: "none", stroke: "currentColor", "stroke-width": "1.7", "stroke-linecap": "round", "stroke-linejoin": "round", "stroke-dasharray": dash || null },
+  svgEl("path", { d }));
+}
+
+const RC_PATH = {
+  chevron: "M6 3.5 10.5 8 6 12.5",
+  external: "M9.5 2.5h4v4M13.5 2.5 7.5 8.5M12 9.5v4H2.5V4h4",
+  thread: "M2.5 3h11v7.5h-6L4.5 13v-2.5h-2z",
+  review: "M4 1.75h5.5l3 3v9.5H4zM9.5 1.75v3h3M6.25 8h4M6.25 10.75h4",
+};
+
+function rcCount(n, one, many) {
+  return n + " " + (n === 1 ? one : many);
+}
+
+function setPrDisclosure(slot, panel, pr, owner, scope) {
+  rcForget(scope, (livePr(pr) && pr.url) || "");
+  const rc = requestedChanges(pr);
+  if (!rc) {
+    setPrChip(slot, pr, owner, true);
+    paintRc(panel, null);
+    return;
+  }
+  const key = scope + "|" + pr.url;
+  const open = dr.rc.open.has(key);
+  let sp = slot.firstChild;
+  if (!sp || !sp.classList.contains("pr-split")) {
+    sp = h("span", { class: "pr-split" },
+      h("button", { type: "button", class: "rc-tog" }, rcSvg(RC_PATH.chevron)),
+      h("a", { class: "rc-pr mark", target: "_blank", rel: "noopener noreferrer" }, h("span", { class: "w" })));
+    slot.replaceChildren(sp);
+  }
+  setAttr(sp, "class", "pr-split s-" + (prExec(pr) || "pr-review"));
+  const [tog, a] = sp.children;
+  const said = rcCount(rc.total || rc.items.length, "requested change", "requested changes") + " on PR #" + pr.number;
+  setAttr(tog, "aria-expanded", open ? "true" : "false");
+  setAttr(tog, "aria-controls", panel.id);
+  setAttr(tog, "aria-label", (open ? "Hide " : "Show ") + said);
+  tog.onclick = () => rcFlip(dr.rc.open, key);
+  setAttr(a, "href", safeUrl(pr.url));
+  setAttr(a, "aria-label", "Open PR #" + pr.number + " on GitHub, changes requested" + (owner ? " for " + owner : ""));
+  setText(a.firstChild, "#" + pr.number + " changes" + (rc.total ? " · " + rc.total : ""));
+  paintRc(panel, open ? { rc, pr, key } : null);
+}
+
+function paintRc(panel, x) {
+  if (!x) {
+    panel.hidden = true;
+    if (panel._sig) { panel._sig = null; panel.replaceChildren(); }
+    return;
+  }
+  const peeks = x.rc.items.filter((it) => dr.rc.peek.has(x.key + "|" + it.id)).map((it) => it.id);
+  const sig = JSON.stringify([x.key, x.pr.number, x.rc, peeks]);
+  panel.hidden = false;
+  if (panel._sig === sig) return;
+  const had = focusInside(panel) ? document.activeElement.getAttribute("data-rk") : null;
+  panel._sig = sig;
+  panel.replaceChildren(...rcBody(x.rc, x.pr, x.key, panel.id));
+  const back = had && [...panel.querySelectorAll("[data-rk]")].find((el) => el.getAttribute("data-rk") === had);
+  if (back) back.focus();
+}
+
+function rcLink(cls, href, label, rk, ...kids) {
+  return h("a", { class: cls, href, target: "_blank", rel: "noopener noreferrer", "aria-label": label, "data-rk": rk }, ...kids);
+}
+
+function rcBody(rc, pr, key, pid) {
+  const u = safeUrl(pr.url);
+  const shown = rc.items.length;
+  const capped = rc.total > shown;
+  const head = h("div", { class: "rc-head" },
+    h("span", { class: "rc-n num" }, rcCount(rc.total || shown, "requested change", "requested changes")),
+    capped ? h("span", { class: "rc-cap num" }, "showing " + shown + " of " + rc.total) : null,
+    rcLink("rc-prl", u, "Open PR #" + pr.number + " on GitHub", "pr", "PR #" + pr.number, rcSvg(RC_PATH.external)));
+  const list = h("ul", { class: "rc-list" }, rc.items.map((it, i) => rcItem(it, pr, key, pid + "-" + i)));
+  const more = capped
+    ? h("p", { class: "rc-more" }, h("span", { class: "num" }, rcCount(rc.total - shown, "more thread", "more threads") + " not shown"),
+      rcLink("rc-all", u, "View all requested changes on PR #" + pr.number + " on GitHub", "all", "View all on GitHub"))
+    : null;
+  return [head, list, more].filter(Boolean);
+}
+
+function rcItem(it, pr, key, pid) {
+  const url = safeUrl(it.url) || safeUrl(pr.url);
+  const pk = key + "|" + it.id;
+  const peek = dr.rc.peek.has(pk);
+  const reply = it.reply && it.reply.body ? it.reply : null;
+  const excerpt = typeof it.excerpt === "string" ? it.excerpt : "";
+  const has = !!(excerpt || reply);
+  const where = it.path ? it.path + (it.line != null ? ":" + it.line : "") : "PR review";
+  const sum = has
+    ? h("button", { type: "button", class: "rc-sum", "aria-expanded": peek ? "true" : "false", "aria-controls": pid, "data-rk": "s|" + it.id,
+      onclick: () => rcFlip(dr.rc.peek, pk) }, it.summary)
+    : h("span", { class: "rc-sum" }, it.summary);
+  return h("li", { class: "rc-i" + (it.outdated ? " rc-out" : ""), "data-id": String(it.id) },
+    h("span", { class: "rc-ic" }, rcSvg(it.path ? RC_PATH.thread : RC_PATH.review, it.outdated ? "2 1.8" : null)),
+    h("div", { class: "rc-main" },
+      sum,
+      h("div", { class: "rc-meta" },
+        rcLink("rc-loc", url, "Open review thread " + where + " on GitHub", "l|" + it.id, where),
+        it.author ? h("span", { class: "rc-by" }, it.author) : null,
+        reply ? h("span", { class: "rc-rep" }, "replied") : null,
+        it.outdated ? h("span", { class: "rc-tag" }, "outdated · unresolved") : null),
+      has ? h("div", { class: "rc-peek", id: pid, hidden: !peek },
+        excerpt ? h("p", { class: "rc-ex" }, excerpt) : null,
+        reply ? h("p", { class: "rc-reply" }, h("b", {}, (reply.author || "reply") + ":"), " " + reply.body) : null) : null),
+    rcLink("rc-go", url, "Open thread on GitHub: " + it.summary, "g|" + it.id, rcSvg(RC_PATH.external)));
 }
 
 function drLink(name, href, text, label) {
@@ -11173,7 +11377,8 @@ function patchDrCard(el, c) {
 function makeDrWorker() {
   return h("li", { class: "dr-w" },
     h("span", { "data-part": "st" }), h("span", { class: "wn", "data-part": "name" }),
-    h("span", { class: "wa" }, h("span", { "data-part": "pr" }), h("button", { class: "btn quiet", type: "button", "data-part": "pause", hidden: true })));
+    h("span", { class: "wa" }, h("span", { "data-part": "pr" }), h("button", { class: "btn quiet", type: "button", "data-part": "pause", hidden: true })),
+    h("div", { class: "dr-rc", id: "dr-rc-" + ++rcSeq, "data-part": "rc", hidden: true }));
 }
 
 function patchDrWorker(el, w, t, cards) {
@@ -11184,7 +11389,7 @@ function patchDrWorker(el, w, t, cards) {
   if (safeUrl(w.link)) setLink(nm, w.link, name, "Open worker thread " + w.label + ", " + WORDS[st]);
   else plainText(nm, name);
   setAttr(nm, "title", w.label);
-  setPrChip(part(el, "pr"), w.pr, w.label, true);
+  setPrDisclosure(part(el, "pr"), part(el, "rc"), w.pr, w.label, "w:" + (w.thread || w.label));
   const b = part(el, "pause");
   const on = !!(w.thread && w.joined !== false && !w.done);
   b.hidden = !on;
@@ -12123,6 +12328,7 @@ function drGoneText(sub) {
 
 function paintDrawer() {
   if (!dr.open || !state) return;
+  rcSync();
   const box = $("drawer");
   const had = focusInside(box) ? document.activeElement : null;
   const hit = drFind(dr.sub, state);
@@ -12139,6 +12345,7 @@ function paintDrawer() {
   const zoom = dr.sub.kind === "init";
   drPart("pills").hidden = zoom;
   drPart("acts").hidden = zoom;
+  if (zoom) paintRc(drPart("rc"), null);
   if (!zoom) drClear(...ZOOM_PARTS);
   if (!hit || !hit.i) drClear("cover");
   if (!hit || !(hit.n || hit.t)) drPart("optin").hidden = true;
@@ -12147,7 +12354,9 @@ function paintDrawer() {
   paintNeedJump();
   setAttr(box, "data-kind", dr.sub.kind);
   markInspected();
-  if (had && (!had.isConnected || !box.contains(had) || had.closest("[hidden]"))) drPart("title").focus();
+  const now = document.activeElement;
+  const moved = now !== had && focusInside(box) && !now.closest("[hidden]");
+  if (had && !moved && (!had.isConnected || !box.contains(had) || had.closest("[hidden]"))) drPart("title").focus();
 }
 
 function markInspected() {

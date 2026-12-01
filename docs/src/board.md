@@ -934,7 +934,18 @@ open, closes it and focuses the top card in one click.
   the title.
 - **Pills.** The live state, the pull request pill with the same readiness word
   as the [ticket list](#what-the-page-shows), `paused`, and the repository and
-  project when `/api/state` knows them.
+  project when `/api/state` knows them. When a reviewer has requested changes
+  and the pull request carries `readiness.requestedChanges`, the pill splits in
+  two, here and in each worker row. The `▸` half opens the list of requested
+  changes below the pill, and `#405 changes · 3` opens the pull request on
+  GitHub. Each item shows its summary, `path:line` or `PR review`, the
+  reviewer, `replied` when the thread has a later comment, and
+  `outdated · unresolved` on an outdated thread. A click on the summary shows
+  the comment excerpt and the latest reply, while `path:line` or the
+  external-link icon opens the thread on GitHub. When GitHub holds more than
+  the 20 items the board keeps, a footer counts the rest and links to the pull
+  request. Open lists and open items stay open while the board updates, and
+  they close when the inspector moves to another item.
 - **Actions.** Open issue on GitHub, Open PR on GitHub, Open T3 thread, and
   whichever of Pause or Resume, Settle and Restore apply to the ticket. A new
   issue offers Launch and Dismiss, or Restore once dismissed. A new issue a
