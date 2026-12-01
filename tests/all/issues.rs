@@ -1209,7 +1209,11 @@ fn queue_status_move(h: &H) {
     let queued = LaunchAfter {
         label: "widgets#41".into(),
         project: None,
-        after: AfterLaunch { status: Some("Acme/widgets#41".into()), ..Default::default() },
+        after: AfterLaunch {
+            status: Some("Acme/widgets#41".into()),
+            new_issue: Some("acme/widgets#41".into()),
+            ..Default::default()
+        },
         attempts: 0,
     };
     h.app.store.launch_after_put("t-widgets-41", &queued).unwrap();
@@ -1229,11 +1233,31 @@ async fn a_failed_post_launch_step_stays_queued_and_runs_again_next_pass() {
     assert_ne!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("In progress"));
     let kept = h.app.store.launch_after_get("t-widgets-41").unwrap().expect("the failed steps stay queued");
     assert_eq!(kept.attempts, 1);
+    assert_eq!(kept.after, AfterLaunch { status: Some("Acme/widgets#41".into()), ..Default::default() });
 
     h.app.wf.resume_launches().await.unwrap();
 
     assert_eq!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("In progress"));
     assert!(h.app.store.launch_after_all().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_resent_launch_whose_status_move_fails_spends_one_attempt_per_pass() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("the reply was lost")));
+    h.github.fault(Rule::on("setIssueStatus").fail(Failure::down("GitHub is down")));
+    let out = h.exec("async () => wf.launchTicket({ issue: 'Acme/widgets#41' })").await;
+    assert!(out.text.contains("did not confirm launching widgets#41"), "{}", out.text);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    let queued = h.app.store.launch_after_all().unwrap();
+    assert_eq!(queued.len(), 1, "{queued:?}");
+    assert_eq!(queued[0].1.attempts, 1);
 }
 
 #[tokio::test]
