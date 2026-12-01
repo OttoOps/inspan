@@ -80,13 +80,6 @@
   --s2: #f0a46a;
   --s3: #5fd0c4;
   --s4: #c99bf0;
-  --slot-0: #62748d;
-  --slot-1: #5299e0;
-  --slot-2: #e26aa6;
-  --slot-3: #4fb3c9;
-  --slot-4: #8b98aa;
-  --slot-5: #a8b54a;
-  --slot-free: #233044;
 }
 :root[data-theme="light"] {
   color-scheme: light;
@@ -136,13 +129,6 @@
   --s2: #b4560f;
   --s3: #0f7c74;
   --s4: #8e3fb0;
-  --slot-0: #8c959f;
-  --slot-1: #1f6feb;
-  --slot-2: #bf3989;
-  --slot-3: #0e7490;
-  --slot-4: #57606a;
-  --slot-5: #6f7d1c;
-  --slot-free: #dfe5ec;
 }
 :root {
   --accent: var(--blue-text);
@@ -720,13 +706,10 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 #p-init { flex: none; }
 #p-init > .ph { min-height: 0; padding: 6px 16px; }
 #p-init .ilead { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
-#p-init[data-empty] .sbar, #p-init[data-empty] #init-fold { display: none; }
+#p-init[data-empty] #init-fold { display: none; }
 .isum { color: var(--fg-2); font-size: 12px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ifresh { color: var(--fg-2); font-size: 12px; line-height: 16px; white-space: nowrap; }
 .ifresh[hidden] { display: none; }
-.sbar { display: flex; flex: none; width: 160px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--slot-free); border: 1px solid var(--border); }
-.sbar > span { display: block; height: 100%; flex: none; }
-.sbar > span + span { border-left: 1px solid var(--surface); }
 #init-fold { height: 24px; font-size: 12px; }
 #init-body[hidden] { display: none; }
 .itab { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; line-height: 16px; }
@@ -740,7 +723,6 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .itab .c-open { width: 11.5%; }
 .itab .c-slots { width: 62px; }
 .itab .c-att { width: 17.5%; }
-.idot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: 0; }
 .iname { font-weight: 700; color: var(--fg); }
 .imeta { margin-left: 6px; color: var(--fg-2); font-size: 11px; }
 .itag { margin-left: 6px; padding: 0 5px; border: 1px solid var(--border-strong); border-radius: 3px; color: var(--fg-2); font-size: 10.5px; line-height: 14px; }
@@ -2131,7 +2113,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
   .prow .p2 .pp, .mrow .p2 .pp { grid-area: pp; max-width: 100%; }
   .prow .p2 .age, .mrow .p2 .age { grid-area: age; margin-left: 0; }
   #p-init > .ph { padding: 6px 12px; }
-  #p-init .sbar, #p-init .imeta, #p-init .ibar { display: none; }
+  #p-init .imeta, #p-init .ibar { display: none; }
   .itab th, .itab td { padding: 4px 6px; font-size: 12px; }
   .itab th:nth-child(n+4):not(.c-go), .itab td:nth-child(n+4):not(.igo) { display: none; }
   .itab .c-go { width: 22px; }
@@ -2370,7 +2352,6 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
         <div class="ilead">
           <span class="isum" id="init-sum"></span>
           <span class="ifresh" id="init-fresh" hidden></span>
-          <div class="sbar" id="init-bar" role="img"></div>
         </div>
         <button class="btn quiet" type="button" id="init-fold" aria-expanded="true" aria-controls="init-body">Collapse</button>
       </div>
@@ -5181,8 +5162,8 @@ function patchTicket(el, t, ctx) {
   let stp = part(side, "stp");
   if (!stp && !ctx.done) { stp = statusPill("idle", "Idle", { class: "stp", "data-part": "stp" }); side.prepend(stp); }
   if (stp) {
-    stp.hidden = !!ctx.done;
     const [mk, word] = d && d.inherit ? d.inherit : ticketPill(t, cards, st);
+    stp.hidden = !!ctx.done || (!needs.hidden && needs.textContent.startsWith(word + " · "));
     setStatusPill(stp, mk, word, "stp");
   }
   let hb = part(side, "holds");
@@ -6381,7 +6362,7 @@ function initKeys(g) {
   return refs.map((x, i) => { const t = i ? rootTail(refs[i - 1], x) : ""; return t.startsWith("#") ? t : name(x); });
 }
 
-function initRow(g, color) {
+function initRow(g) {
   const tag = initTracker(g);
   const hl = initHealth(g);
   const c = initCounts(g, tag);
@@ -6391,20 +6372,18 @@ function initRow(g, color) {
   const [mk, word] = INIT_HEALTH[hl.state];
   const name = g.kind === AD_HOC ? "Standalone" : g.name;
   const meta = g.kind === AD_HOC ? "non-initiative · " + g.rows.length + (g.rows.length === 1 ? " ticket" : " tickets") : g.kind === "milestone" ? "milestone" : g.sub;
-  return { id: g.id, name, meta, tag, color, mk, word: word + (hl.state === "stalled" ? " " + minsText(hl.mins || 0) : ""),
+  return { id: g.id, name, meta, tag, mk, word: word + (hl.state === "stalled" ? " " + minsText(hl.mins || 0) : ""),
     pr, keys: initKeys(g), slots: g.rows.length, w, att, foot: g.kind === AD_HOC };
 }
 
 function makeInitRow(x) {
   const bar = x.pr.sum && x.pr.segs.length ? h("span", { class: "ibar", "aria-hidden": "true" },
     x.pr.segs.map(([cls, n]) => { const e = h("span", { class: cls }); e.style.width = (n / x.pr.sum * 100).toFixed(2) + "%"; return e; })) : null;
-  const dot = h("span", { class: "idot", "aria-hidden": "true" });
-  dot.style.background = "var(" + x.color + ")";
   const prog = x.pr.lead + (x.pr.rest ? " · " + x.pr.rest : "");
   const go = h("button", { class: "btn quiet iinsp", type: "button", "aria-label": "Inspect " + x.name, title: "Inspect " + x.name,
     onclick: () => openInit(x.id, { el: go, item: go }) }, "›");
   return h("tr", { "data-init": x.id },
-    h("td", { title: x.name + (x.meta ? " · " + x.meta : "") }, dot, h("span", { class: "iname" }, x.name),
+    h("td", { title: x.name + (x.meta ? " · " + x.meta : "") }, h("span", { class: "iname" }, x.name),
       x.meta ? h("span", { class: "imeta" }, x.meta) : null, x.tag ? h("span", { class: "itag" }, x.tag) : null),
     h("td", {}, mark(x.mk, x.word)),
     h("td", { title: prog }, h("div", { class: "iprog" }, bar, h("span", { class: "itxt num" }, h("b", {}, x.pr.lead), x.pr.rest ? " · " + x.pr.rest : ""))),
@@ -6419,12 +6398,11 @@ function paintInit(s) {
   const groups = s.tree.some((t) => !t.done) ? initGroups(s) : [];
   const body = groups.filter((g) => g.kind !== AD_HOC);
   const foot = groups.filter((g) => g.kind === AD_HOC);
-  const rows = [...body.map((g, i) => initRow(g, "--slot-" + (i % 5 + 1))), ...foot.map((g) => initRow(g, "--slot-0"))];
+  const rows = [...body, ...foot].map(initRow);
   inits.active = body.length;
-  const c = capacityOf(s);
   const v = flow.view && flow.view.enabled ? flow.view : null;
   const fresh = v && (v.stale || flow.failed) ? "GitHub sync " + (v.syncedAt ? age(v.syncedAt) + " ago" : "stale") : "";
-  const sig = JSON.stringify([rows, c.used, c.cap, fresh, inits.fold]);
+  const sig = JSON.stringify([rows, fresh, inits.fold]);
   if (sig === inits.sig) return;
   inits.sig = sig;
   setAttr(pane, "data-empty", rows.length ? null : "");
@@ -6433,19 +6411,6 @@ function paintInit(s) {
   fr.hidden = !fresh;
   setText(fr, fresh);
   setAttr(fr, "title", fresh && v.syncedAt ? "Last GitHub sync " + stamp(v.syncedAt) + ". Live ticket state is current." : null);
-  const bar = $("init-bar");
-  const total = c.cap !== null ? Math.max(c.cap, c.used) : c.used;
-  const segs = rows.filter((x) => x.slots).map((x) => {
-    const e = h("span", { title: x.name + ": " + x.slots + (x.slots === 1 ? " slot" : " slots") });
-    e.style.width = (x.slots / Math.max(1, total) * 100).toFixed(2) + "%";
-    e.style.background = "var(" + x.color + ")";
-    return e;
-  });
-  if (c.free) segs.push(h("span", { title: c.free + (c.free === 1 ? " free slot" : " free slots") }));
-  if (segs.length && c.free) segs[segs.length - 1].style.width = (c.free / Math.max(1, total) * 100).toFixed(2) + "%";
-  bar.replaceChildren(...segs);
-  setAttr(bar, "aria-label", "Slots " + c.used + (c.cap !== null ? "/" + c.cap + " (" + c.free + " free)" : "") + ": "
-    + rows.filter((x) => x.slots).map((x) => x.name + " " + x.slots).join(", "));
   const sum = $("init-sum");
   setText(sum, rows.length ? "" : "No active initiatives");
   sum.hidden = !!rows.length;

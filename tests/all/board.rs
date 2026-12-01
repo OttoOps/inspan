@@ -6227,6 +6227,52 @@ const headBit = (id, name) => head(id).querySelector('[data-part="' + name + '"]
 "##;
 
 #[tokio::test]
+async fn a_blocked_row_carries_one_blocked_mark_in_both_layouts() {
+    let (html, st) = two_gate_page().await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{ROWS}
+{TIX}
+const blocker = {{ ...base.cards[0], id: "a7", kind: "blocker", ticket: "t-acme/w#103", label: "acme/w#103" }};
+const ask = {{ ...base.cards[0], id: "a8", kind: "gate", text: "Reply \"wide\" or \"narrow\" to set the scope", ticket: "t-loose#2", label: "loose#2" }};
+const tree = [
+  T("acme/w#103", {{ repo: "acme/w", issue: "acme/w#103" }}),
+  T("loose#2", {{ gate: "scope" }}),
+  T("acme/l#5", {{ repo: "acme/l", issue: "acme/l#5", workers: [W("#5 PR 1/1", "running")] }}),
+];
+const look = (label) => [row(label).querySelector(".mk .mark").className, bit(label, "needs"), bit(label, "stp")];
+const seen = {{}};
+for (const layout of ["dispatch", "workspace"]) {{
+  document.documentElement.setAttribute("data-layout", layout);
+  emitState({{ ...base, cards: [blocker, ask], tree: tree.map((t) => ({{ ...t }})) }});
+  seen[layout] = {{ blocked: look("acme/w#103"), need: look("loose#2"), run: look("acme/l#5") }};
+}}
+emitState({{ ...base, cards: [ask], tree }});
+seen.cleared = look("acme/w#103");
+return seen;
+"##
+        ),
+    );
+    for layout in ["dispatch", "workspace"] {
+        assert_eq!(
+            r[layout]["blocked"],
+            json!(["mark s-fail", "Blocked · a7", null]),
+            "the blocked glyph and its card link mark the row once, with no Blocked pill ({layout}): {r}"
+        );
+        assert_eq!(r[layout]["need"], json!(["mark s-need", "Needs you · a8", null]), "{layout}: {r}");
+        assert_eq!(
+            r[layout]["run"],
+            json!(["mark s-run", null, "Running"]),
+            "a row with no card keeps its pill ({layout}): {r}"
+        );
+    }
+    assert_eq!(r["cleared"][1], Value::Null, "{r}");
+    assert!(r["cleared"][2].is_string(), "the pill returns once the card is answered: {r}");
+}
+
+#[tokio::test]
 async fn without_a_flow_open_tickets_group_by_epic_then_repo_with_the_watcher_leading() {
     let (html, st) = two_gate_page().await;
     let r = page_scenario(
@@ -14574,7 +14620,7 @@ const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
 const el = (id) => document.getElementById(id);
 const cells = (tr) => tr.children.filter((td) => !td.classList.contains("igo")).map((td) => td.textContent);
 const table = () => ({ body: el("init-rows").children.map(cells), foot: el("init-foot").children.map(cells) });
-const pane = () => ({ ...table(), count: el("n-init").textContent, bar: el("init-bar").getAttribute("aria-label"), fresh: el("init-fresh").hidden ? null : el("init-fresh").textContent,
+const pane = () => ({ ...table(), count: el("n-init").textContent, fresh: el("init-fresh").hidden ? null : el("init-fresh").textContent,
   empty: el("p-init").hasAttribute("data-empty"), open: !el("init-body").hidden, sum: el("init-sum").hidden ? null : el("init-sum").textContent, tab: el("pn-initiatives").textContent });
 const node = (id, extra) => ({ id, repo: id.split("#")[0], number: +id.split("#")[1], label: id.split("/")[1], state: "open", tracked: true, labels: [],
   parent: null, subIssues: [], blockedBy: [], unlocks: [], warnings: [], ...extra });
@@ -14880,9 +14926,16 @@ return {{ live, folded, reopened, swapped, offered, clashed, failed, recovered, 
         json!(["acme/w#100 #101 #103", "x#9 beta/w#42"]),
         "a repo name two owners share keeps its owner in the Open tickets column: {r}"
     );
+    let slots: Vec<&Value> =
+        live["body"].as_array().unwrap().iter().chain(live["foot"].as_array().unwrap()).map(|row| &row[4]).collect();
     assert_eq!(
-        live["bar"], "Slots 7/8 (1 free): Sync engine v2 3, Offline mode 2, Billing 1, Standalone 1",
-        "the slot bar accounts for every used slot, and an initiative with no open ticket stays off the table: {r}"
+        slots,
+        [&json!("3 (2+w)"), &json!("2"), &json!("1"), &json!("1")],
+        "the Slots column accounts for every used slot, and an initiative with no open ticket stays off the table: {r}"
+    );
+    assert!(
+        !html.contains(r#"id="init-bar""#) && !html.contains(".sbar"),
+        "the Initiatives header carries no unlabeled slot bar"
     );
     assert_eq!((&live["count"], &live["tab"], &live["fresh"]), (&json!("3"), &json!("3"), &Value::Null), "{r}");
     assert_eq!(
@@ -15005,8 +15058,7 @@ return {{ older, off, tracked, empty }};
         r["off"]["body"][0][5], "acme/w#103 blocked",
         "without the graph the blocker is named without a hold count: {r}"
     );
-    assert_eq!(r["off"]["bar"], r["older"]["bar"], "{r}");
-    assert_eq!(r["off"]["bar"], "Slots 7/8 (1 free): Epic run 3, g#20 2, Standalone 2", "{r}");
+    assert_eq!(r["off"]["foot"], r["older"]["foot"], "{r}");
     let tracked = &r["tracked"]["body"][0];
     assert!(tracked[0].as_str().unwrap().ends_with("Jira"), "a Jira initiative carries a scope tag: {r}");
     assert_eq!(
@@ -15016,7 +15068,7 @@ return {{ older, off, tracked, empty }};
     );
     assert_eq!(
         r["empty"],
-        json!({"body": [], "foot": [], "count": "", "bar": "Slots 0/8 (8 free): ", "fresh": null, "empty": true, "open": false,
+        json!({"body": [], "foot": [], "count": "", "fresh": null, "empty": true, "open": false,
             "sum": "No active initiatives", "tab": ""}),
         "an empty board collapses Initiatives to one line: {r}"
     );

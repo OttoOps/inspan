@@ -142,7 +142,6 @@ async (page) => {
       return k && !k.hidden ? txt(k) : null;
     })()]);
     const ip = document.getElementById("p-init");
-    const ibar = document.getElementById("init-bar");
     const ifold = document.getElementById("init-fold");
     const box = (id) => document.getElementById(id).getBoundingClientRect();
     const init = {
@@ -154,16 +153,14 @@ async (page) => {
       fold: [txt(ifold), ifold.getAttribute("aria-expanded"), ifold.getAttribute("aria-controls")],
       body: shown(document.getElementById("init-body")),
       fresh: shown(document.getElementById("init-fresh")) ? txt(document.getElementById("init-fresh")) : null,
-      bar: {
-        shown: shown(ibar), role: ibar.getAttribute("role"), label: ibar.getAttribute("aria-label"), width: ibar.clientWidth,
-        segs: [...ibar.children].map((e) => ({ title: e.getAttribute("title"), width: +e.getBoundingClientRect().width.toFixed(2), color: getComputedStyle(e).backgroundColor })),
-      },
+      graphics: [...ip.querySelector(".ph").querySelectorAll('[role="img"], svg, canvas')].filter(shown).length,
+      slotsHead: (() => { const th = ip.querySelector("thead .c-slots"); return th && shown(th) ? txt(th) : null; })(),
       rows: [...ip.querySelectorAll("tbody tr, tfoot tr")].map((tr) => {
         const td = [...tr.children];
         const mk = td[1].querySelector(".mark");
         return {
           id: tr.dataset.init, foot: !!tr.closest("tfoot"), full: fullyInView(tr), name: txt(tr.querySelector(".iname")), meta: txt(tr.querySelector(".imeta")),
-          dot: tr.querySelector(".idot") ? getComputedStyle(tr.querySelector(".idot")).backgroundColor : null,
+          slotsFull: (() => { const c = tr.querySelector(".islots"); return !!c && shown(c) && fullyInView(c) && c.scrollWidth <= c.clientWidth + 1; })(),
           health: txt(td[1]), glyph: !!mk && getComputedStyle(mk, "::before").content !== "none", progress: txt(td[2]),
           slots: txt(tr.querySelector(".islots")), attention: txt(tr.querySelector(".iatt")),
           open: [...tr.querySelectorAll(".iopen .ikey")].map((k) => ({ key: txt(k), full: fullyInView(k) })),
@@ -198,6 +195,8 @@ async (page) => {
         chip: r.querySelector('[data-part="parent"]') && !r.querySelector('[data-part="parent"]').hidden ? txt(r.querySelector('[data-part="parent"]')) : null,
         watch: r.querySelector('[data-part="wchip"]') && !r.querySelector('[data-part="wchip"]').hidden ? txt(r.querySelector('[data-part="wchip"]')) : null,
         pill: txt(r.querySelector('[data-part="stp"]')),
+        pillShown: !!r.querySelector('[data-part="stp"]') && shown(r.querySelector('[data-part="stp"]')),
+        mark: (() => { const m = r.querySelector(".tr .mk"); return m && shown(m) ? m.getAttribute("title") : null; })(),
         jump: r.querySelector('[data-part="needs"]') && !r.querySelector('[data-part="needs"]').hidden ? txt(r.querySelector('[data-part="needs"]')) : null,
         note: r.querySelector('[data-part="note"]') && !r.querySelector('[data-part="note"]').hidden ? txt(r.querySelector('[data-part="note"]')) : null,
         noteWhole: r.querySelector('[data-part="note"]') ? r.querySelector('[data-part="note"]').scrollWidth <= r.querySelector('[data-part="note"]').clientWidth + 1 : null,
@@ -324,7 +323,7 @@ async (page) => {
     const tixRows = [...document.querySelectorAll("#open > .tk")].filter(shown).map((r) => ({
       label: txt(r.querySelector('[data-part="label"]')),
       titleWhole: (() => { const t = r.querySelector('[data-part="title"]'); const cs = getComputedStyle(t); return cs.whiteSpace !== "nowrap" && cs.textOverflow !== "ellipsis" && cs.webkitLineClamp === "none"; })(),
-      ...stacked(r, '[data-part="label"]', ['[data-part="stp"]', '[data-part="wstep"]', '[data-part="parent"]'].find((q) => r.querySelector(q) && shown(r.querySelector(q))) || '[data-part="stp"]', '[data-part="tm"]'),
+      ...stacked(r, '[data-part="label"]', ['[data-part="stp"]', '[data-part="wstep"]', '[data-part="parent"]', '[data-part="needs"]'].find((q) => r.querySelector(q) && shown(r.querySelector(q))) || '[data-part="stp"]', '[data-part="tm"]'),
     }));
     const prRows = [...document.querySelectorAll("#prs > .prow")].filter(shown).map((r) => ({
       pr: txt(r.querySelector('[data-part="pb"]')),
