@@ -1288,7 +1288,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
   .view { padding: 12px 12px 24px; }
   .top h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .top .tools { gap: 4px; flex-wrap: nowrap; }
-  #density-btn, #t-merged, #t-wait { display: none; }
+  #density-btn, #t-merged, #t-wait, .t-long { display: none; }
   .facets { flex-wrap: wrap; }
   .tr { grid-template-columns: 16px minmax(0, 1fr); }
   .tr .side { grid-column: 2; justify-content: flex-start; }
@@ -6642,8 +6642,15 @@ function paintTele(s) {
   if (c.cap !== null) {
     const a = c.act;
     const full = [a.used >= a.cap && "execution", c.used >= c.cap && "ticket"].filter(Boolean);
-    const workers = c.running + (c.running === 1 ? " worker" : " workers") + " running";
-    setText($("t-slots-n"), a.used + "/" + a.cap + " active (" + a.free + " free) · " + c.used + "/" + c.cap + " open · " + workers);
+    const who = c.running === 1 ? " worker" : " workers";
+    const workers = c.running + who + " running";
+    const n = $("t-slots-n");
+    const sig = [a.used, a.cap, a.free, c.used, c.cap, c.running].join();
+    if (n.getAttribute("data-sig") !== sig) {
+      setAttr(n, "data-sig", sig);
+      n.replaceChildren(a.used + "/" + a.cap + " active", h("span", { class: "t-long" }, " (" + a.free + " free)"),
+        " · " + c.used + "/" + c.cap + " open · " + c.running, h("span", { class: "t-long" }, who), " running");
+    }
     setAttr($("t-slots-dot"), "class", "dot " + (full.length ? "warn" : "info"));
     setAttr(slots, "aria-label", a.used + " of " + a.cap + " execution slots used, " + a.free + " free, " + c.used + " of " + c.cap
       + " open ticket slots used, " + c.free + " free, " + workers + (max ? ", flow limit " + max : "")
