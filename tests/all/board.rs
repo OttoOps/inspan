@@ -2130,7 +2130,7 @@ return { before, hidden, shown, again, reconnected: tombs(), order: ids() };
 }
 
 #[tokio::test]
-async fn a_reply_leaves_after_five_seconds_and_undo_sends_nothing() {
+async fn a_reply_leaves_after_three_seconds_and_undo_sends_nothing() {
     let (html, st) = two_gate_page().await;
     let r = page_scenario(
         &html,
@@ -2140,19 +2140,19 @@ emitState(base);
 card("a1").querySelector('[data-opt="1"]').dispatch("click");
 const what = card("a1").querySelector('[data-part="what"]').textContent;
 const at0 = answers().length;
-advance(4999);
-const at4999 = answers().length;
+advance(2999);
+const at2999 = answers().length;
 advance(1);
 const sent = answers().map((f) => [f.url, JSON.parse(f.body)]);
 card("a2").querySelector('[data-opt="2"]').dispatch("click");
 advance(1000);
 card("a2").querySelector('[data-part="undo"]').dispatch("click");
 advance(10000);
-return { what, at0, at4999, sent, after: answers().length, back: !card("a2").querySelector('[data-part="act"]').hidden };
+return { what, at0, at2999, sent, after: answers().length, back: !card("a2").querySelector('[data-part="act"]').hidden };
 "##,
     );
     assert_eq!(r["what"], "Sending \u{201c}merge\u{201d} to widgets#41", "{r}");
-    assert_eq!((r["at0"].as_i64(), r["at4999"].as_i64()), (Some(0), Some(0)), "{r}");
+    assert_eq!((r["at0"].as_i64(), r["at2999"].as_i64()), (Some(0), Some(0)), "{r}");
     assert_eq!(
         r["sent"],
         json!([["/api/cards/a1/answer", {"text": "merge", "at": st["cards"][0]["at"], "token": st["cards"][0]["token"]}]]),
@@ -2160,6 +2160,39 @@ return { what, at0, at4999, sent, after: answers().length, back: !card("a2").que
     );
     assert_eq!(r["after"], 1, "{r}");
     assert_eq!(r["back"], true, "{r}");
+}
+
+#[tokio::test]
+async fn the_undo_window_follows_the_undo_secs_setting() {
+    let config = Config::from_value(json!({"board": {"undoSecs": 7}})).unwrap();
+    let s = start(H::build(Vec::new(), config)).await;
+    let st: Value = s.http.get(format!("{}/api/state", s.base)).send().await.unwrap().json().await.unwrap();
+    assert_eq!(st["service"]["undoSecs"], 7);
+    let (html, st) = two_gate_page().await;
+    let r = page_scenario(
+        &html,
+        &st,
+        r##"
+emitState({ ...base, service: { ...base.service, undoSecs: 7 } });
+card("a1").querySelector('[data-opt="1"]').dispatch("click");
+advance(100);
+const live = document.getElementById("live").textContent;
+advance(6899);
+const before = answers().length;
+advance(1);
+return { live, before, after: answers().length };
+"##,
+    );
+    assert_eq!(r["live"], "Sending \u{201c}merge\u{201d} to widgets#41 in 7 seconds. Undo to cancel.", "{r}");
+    assert_eq!((r["before"].as_i64(), r["after"].as_i64()), (Some(0), Some(1)), "{r}");
+}
+
+#[test]
+fn undo_secs_defaults_to_three_and_stays_from_1_to_60() {
+    assert_eq!(Config::default().board.undo_secs, 3);
+    assert!(Config::from_value(json!({"board": {"undoSecs": 0}})).is_err());
+    assert!(Config::from_value(json!({"board": {"undoSecs": 61}})).is_err());
+    assert!(Config::from_value(json!({"board": {"undoSecs": 60}})).is_ok());
 }
 
 #[tokio::test]

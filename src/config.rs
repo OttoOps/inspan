@@ -85,6 +85,7 @@ pub struct BoardConfig {
     pub ask_timeout_minutes: u64,
     pub feed: usize,
     pub settle_after_hours: u64,
+    pub undo_secs: u64,
     pub reconcile_active_minutes: u64,
     pub reconcile_idle_minutes: u64,
     pub open_links: OpenLinks,
@@ -680,6 +681,7 @@ pub fn builtin_defaults() -> Value {
             "askTimeoutMinutes": 15,
             "feed": 50,
             "settleAfterHours": 24,
+            "undoSecs": 3,
             "reconcileActiveMinutes": 2,
             "reconcileIdleMinutes": 10,
             "openLinks": "desktop",
@@ -811,6 +813,12 @@ impl Config {
             return Err(invalid(
                 "board.reconcileActiveMinutes",
                 format!("board.reconcileActiveMinutes must be from 1 to reconcileIdleMinutes ({idle}), got {active}"),
+            ));
+        }
+        if !(1..=60).contains(&self.board.undo_secs) {
+            return Err(invalid(
+                "board.undoSecs",
+                format!("board.undoSecs must be from 1 to 60, got {}", self.board.undo_secs),
             ));
         }
         if !self.roles.get("overseer").is_some_and(|r| r.children.contains_key("ticket")) {
