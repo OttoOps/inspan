@@ -1,0 +1,199 @@
+{
+  "fixture": "docs/design/board-ux/live/state.json (#67 live replay, clock 2026-11-19T00:26:30Z)",
+  "still": "1920x1080 dark",
+  "board": "src/board.html at 79f89257 (main with #534, #559 and #565)",
+  "wall_time": "each reader's whole delegated run, from the subagent's reported duration",
+  "ground_truth": [
+    {
+      "ticket": "t3-codemode#2",
+      "reply": "windows ready"
+    },
+    {
+      "ticket": "t3-codemode#17",
+      "reply": "merge"
+    },
+    {
+      "ticket": "t3-codemode#59",
+      "reply": "merge"
+    },
+    {
+      "ticket": "t3-codemode#56",
+      "reply": "merge"
+    }
+  ],
+  "layouts": {
+    "dispatch": {
+      "still": "dispatch-1920-dark.webp",
+      "readers": {
+        "claude-haiku-5-5": {
+          "waiting": [
+            {
+              "ticket": "t3-codemode#2",
+              "reply": "windows ready"
+            },
+            {
+              "ticket": "t3-codemode#17",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#59",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#56",
+              "reply": "merge"
+            }
+          ],
+          "unsure": [],
+          "exact": true,
+          "wall_time_s": 5.3
+        },
+        "claude-sonnet-5-5": {
+          "waiting": [
+            {
+              "ticket": "t3-codemode#2",
+              "reply": "windows ready"
+            },
+            {
+              "ticket": "t3-codemode#17",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#59",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#56",
+              "reply": "merge"
+            }
+          ],
+          "unsure": [],
+          "exact": true,
+          "wall_time_s": 3.0
+        },
+        "claude-opus-5-5": {
+          "waiting": [
+            {
+              "ticket": "t3-codemode#2",
+              "reply": "windows ready"
+            },
+            {
+              "ticket": "t3-codemode#17",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#59",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#56",
+              "reply": "merge"
+            }
+          ],
+          "unsure": [],
+          "exact": true,
+          "wall_time_s": 4.2
+        }
+      },
+      "model_readers_pass": true,
+      "pass": false
+    },
+    "workspace": {
+      "still": "workspace-1920-dark.webp",
+      "readers": {
+        "claude-haiku-5-5": {
+          "waiting": [
+            {
+              "ticket": "t3-codemode#2",
+              "reply": "windows ready"
+            },
+            {
+              "ticket": "t3-codemode#17",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#59",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#56",
+              "reply": "merge"
+            }
+          ],
+          "unsure": [
+            "t3-codemode#67"
+          ],
+          "exact": false,
+          "wall_time_s": 8.7
+        },
+        "claude-sonnet-5-5": {
+          "waiting": [
+            {
+              "ticket": "t3-codemode#2",
+              "reply": "Reply \"windows ready\" after you get a Windows signing identity (Azure Artifact Signing, an OV cert, or SignPath)"
+            },
+            {
+              "ticket": "t3-codemode#17",
+              "reply": "Reply \"merge\" to merge PR #63 (skills install guide in the README)"
+            },
+            {
+              "ticket": "t3-codemode#59",
+              "reply": "Reply \"merge\" to merge PR #64"
+            },
+            {
+              "ticket": "t3-codemode#56",
+              "reply": "Reply \"merge\" to merge PR #65 (rebase through the merge queue)"
+            }
+          ],
+          "unsure": [],
+          "exact": true,
+          "wall_time_s": 3.5,
+          "note": "each reply is a longer answer from the card's prompt line that contains the exact quoted reply the ground truth names"
+        },
+        "claude-opus-5-5": {
+          "waiting": [
+            {
+              "ticket": "t3-codemode#2",
+              "reply": "windows ready"
+            },
+            {
+              "ticket": "t3-codemode#17",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#59",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#56",
+              "reply": "merge"
+            }
+          ],
+          "unsure": [],
+          "exact": true,
+          "wall_time_s": 6.9
+        }
+      },
+      "model_readers_pass": false,
+      "pass": false
+    }
+  },
+  "owner_timed_look": {
+    "how": "one timed look per layout on a page that showed the still only while its clock ran; answer dictated afterwards",
+    "dispatch": {
+      "wall_time_s": 43.7,
+      "answer": "replies only, no ticket named, unsure",
+      "words": "Okay, so first one dispatch needs me okay. I guess reply windows ready reply merge, reply merge, reply merge I think that's all of them.",
+      "pass": false
+    },
+    "workspace": {
+      "wall_time_s": 49.4,
+      "answer": "replies only, no ticket named, unsure",
+      "words": "Yeah Okay, and then this the other one, whatever it is, workspace, these don't seem any different than they were before. I don't know. Maybe it's just because they're still messy. I don't know. They look they look amateurish. Anyway, yeah, so I don't know Windows ready, merge, merge, merge. I don't know. I mean, this is not a very good test.",
+      "pass": false
+    },
+    "words_after": "And then let's see, the times I probably did this poorly, but dispatch was 43.7 seconds and workspace was 49.4 seconds",
+    "pass": false
+  },
+  "pass": false
+}

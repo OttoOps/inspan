@@ -1,0 +1,6 @@
+You are a cold reader timing a glance at a screenshot of a work board. Read the one image at IMAGE with the Read tool, once. Read nothing else, open no other file, run no commands.
+
+From that one look, name every ticket that is waiting on the user (a person) to decide or reply, and the exact reply each one wants. Name only tickets you are sure wait on the user; put any ticket you think might wait but are not sure of under "unsure".
+
+Answer with only this JSON, nothing else:
+{"waiting": [{"ticket": "<ticket id as printed>", "reply": "<the reply it wants>"}], "unsure": ["<ticket id>"]}
