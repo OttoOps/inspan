@@ -80,7 +80,7 @@ async fn initialize_list_and_call_over_http() {
     assert_eq!(r.headers().get("content-type").unwrap(), "application/json");
     let init: Value = r.json().await.unwrap();
     assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(init["result"]["serverInfo"]["name"], "t3-codemode");
+    assert_eq!(init["result"]["serverInfo"]["name"], "inspan");
     assert_eq!(
         init["result"]["instructions"],
         "T3 Code's tools (threads, projects, PRs, issues, schedules) and the configured MCP servers in two tools: \

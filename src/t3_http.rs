@@ -15,8 +15,10 @@ use crate::t3::{BoxFut, T3Client, T3Error, T3Status, VoiceSession, truncate_char
 use crate::upstream::is_loopback_host;
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
-pub const LABEL: &str = "t3-codemode";
-pub const VOICE_LABEL: &str = "t3-codemode-voice";
+pub const LABEL: &str = "inspan";
+pub const VOICE_LABEL: &str = "inspan-voice";
+const LEGACY_LABEL: &str = "t3-codemode";
+const LEGACY_VOICE_LABEL: &str = "t3-codemode-voice";
 const VOICE_SCOPE: &str = "orchestration:operate";
 const VOICE_TTL: &str = "30d";
 const VOICE_TTL_MINUTES: f64 = 30.0 * 24.0 * 60.0;
@@ -159,9 +161,11 @@ pub struct HttpT3 {
     next_id: AtomicU64,
     status: Mutex<T3Status>,
     label: String,
+    legacy_labels: Vec<String>,
     voice_acquiring: tokio::sync::Mutex<()>,
     voice: RwLock<Option<StoredVoiceToken>>,
     voice_label: String,
+    legacy_voice_labels: Vec<String>,
 }
 
 fn parse_body(content_type: &str, raw: &str) -> Result<Value, String> {
@@ -190,6 +194,8 @@ impl HttpT3 {
         let voice = store.voice_token_get().ok().flatten();
         let label = instance_label(store.path());
         let voice_label = voice_label(store.path());
+        let (legacy, legacy_voice) =
+            (legacy_labels(LEGACY_LABEL, store.path()), legacy_labels(LEGACY_VOICE_LABEL, store.path()));
         HttpT3 {
             http,
             store,
@@ -200,9 +206,11 @@ impl HttpT3 {
             next_id: AtomicU64::new(1),
             status: Mutex::new(T3Status::default()),
             label,
+            legacy_labels: legacy,
             voice_acquiring: tokio::sync::Mutex::new(()),
             voice: RwLock::new(voice),
             voice_label,
+            legacy_voice_labels: legacy_voice,
         }
     }
 
@@ -313,10 +321,10 @@ impl HttpT3 {
         self.store.token_set(&token).map_err(|e| T3Error::Unavailable(format!("store: {e}")))?;
         *self.token.write().unwrap() = Some(token.clone());
         *self.session.lock().await = None;
-        match revoke_older_sessions(&bin, &self.label).await {
-            Ok(ids) if !ids.is_empty() => tracing::info!(revoked = ?ids, "revoked older t3-codemode sessions"),
+        match revoke_sessions(&bin, &self.label, &self.legacy_labels, None).await {
+            Ok(ids) if !ids.is_empty() => tracing::info!(revoked = ?ids, "revoked older inspan sessions"),
             Ok(_) => {}
-            Err(e) => tracing::warn!("could not revoke older t3-codemode sessions: {e}"),
+            Err(e) => tracing::warn!("could not revoke older inspan sessions: {e}"),
         }
         tracing::info!(expires_at = %token.expires_at, "acquired a T3 OAuth session");
         Ok(token)
@@ -517,10 +525,10 @@ impl HttpT3 {
         };
         self.store.voice_token_set(&token).map_err(|e| T3Error::Unavailable(format!("store: {e}")))?;
         *self.voice.write().unwrap() = Some(token.clone());
-        match revoke_sessions(&bin, &self.voice_label, Some(&token.session_id)).await {
-            Ok(ids) if !ids.is_empty() => tracing::info!(revoked = ?ids, "revoked older t3-codemode voice sessions"),
+        match revoke_sessions(&bin, &self.voice_label, &self.legacy_voice_labels, Some(&token.session_id)).await {
+            Ok(ids) if !ids.is_empty() => tracing::info!(revoked = ?ids, "revoked older inspan voice sessions"),
             Ok(_) => {}
-            Err(e) => tracing::warn!("could not revoke older t3-codemode voice sessions: {e}"),
+            Err(e) => tracing::warn!("could not revoke older inspan voice sessions: {e}"),
         }
         tracing::info!(expires_at = %token.expires_at, "acquired a T3 voice session");
         Ok(token)
@@ -552,6 +560,33 @@ pub fn voice_label(store_path: &Path) -> String {
     format!("{VOICE_LABEL}@{}", store_hash(store_path))
 }
 
+fn legacy_labels(prefix: &str, store_path: &Path) -> Vec<String> {
+    legacy_labels_in(prefix, store_path, &crate::platform::new_state_dir(), &crate::platform::legacy_state_dir())
+}
+
+fn legacy_labels_in(prefix: &str, store_path: &Path, new: &Path, legacy: &Path) -> Vec<String> {
+    let mut paths = vec![store_path.to_path_buf()];
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    for (path, dir) in [(store_path.to_path_buf(), new.to_path_buf()), (canon(store_path), canon(new))] {
+        if let Ok(rest) = path.strip_prefix(&dir) {
+            paths.push(canon_existing(&legacy.join(rest)));
+        }
+    }
+    let mut labels: Vec<String> = paths.iter().map(|p| format!("{prefix}@{}", store_hash(p))).collect();
+    labels.dedup();
+    labels
+}
+
+fn canon_existing(p: &Path) -> PathBuf {
+    if let Ok(c) = std::fs::canonicalize(p) {
+        return c;
+    }
+    match (p.parent(), p.file_name()) {
+        (Some(dir), Some(name)) if !dir.as_os_str().is_empty() => canon_existing(dir).join(name),
+        _ => p.to_path_buf(),
+    }
+}
+
 fn store_hash(store_path: &Path) -> String {
     let canon = std::fs::canonicalize(store_path).unwrap_or_else(|_| store_path.to_path_buf());
     hex8(&Sha256::digest(canon.to_string_lossy().as_bytes()))
@@ -561,11 +596,12 @@ fn hex8(bytes: &[u8]) -> String {
     bytes.iter().take(4).map(|b| format!("{b:02x}")).collect()
 }
 
-pub async fn revoke_older_sessions(bin: &PathBuf, label: &str) -> Result<Vec<String>, T3Error> {
-    revoke_sessions(bin, label, None).await
-}
-
-async fn revoke_sessions(bin: &PathBuf, label: &str, keep: Option<&str>) -> Result<Vec<String>, T3Error> {
+async fn revoke_sessions(
+    bin: &PathBuf,
+    label: &str,
+    legacy: &[String],
+    keep: Option<&str>,
+) -> Result<Vec<String>, T3Error> {
     let out = run_t3(bin, &["auth", "session", "list", "--json"]).await?;
     let list = json_from_cli(&out).ok_or_else(|| T3Error::Unavailable("session list: no JSON output".into()))?;
     let items = match &list {
@@ -573,12 +609,10 @@ async fn revoke_sessions(bin: &PathBuf, label: &str, keep: Option<&str>) -> Resu
         Value::Object(o) => o.values().find_map(|v| v.as_array().cloned()).unwrap_or_default(),
         _ => Vec::new(),
     };
+    let label_of = |s: &Value| s["client"]["label"].as_str().or_else(|| s["label"].as_str()).unwrap_or("").to_string();
     let mut ours: Vec<(String, String)> = items
         .iter()
-        .filter(|s| {
-            let l = s["client"]["label"].as_str().or_else(|| s["label"].as_str()).unwrap_or("");
-            l == label
-        })
+        .filter(|s| label_of(s) == label)
         .filter_map(|s| Some((s["issuedAt"].as_str().unwrap_or("").to_string(), s["sessionId"].as_str()?.to_string())))
         .collect();
     ours.sort_by_key(|(at, _)| parse_ts(at).map(|t| t.as_second()).unwrap_or(0));
@@ -588,8 +622,11 @@ async fn revoke_sessions(bin: &PathBuf, label: &str, keep: Option<&str>) -> Resu
             ours.pop();
         }
     }
+    let stale = items.iter().filter(|s| legacy.contains(&label_of(s))).filter_map(|s| s["sessionId"].as_str());
+    let mut ids: Vec<String> = ours.into_iter().map(|(_, id)| id).collect();
+    ids.extend(stale.filter(|id| keep != Some(*id)).map(str::to_string));
     let mut revoked = Vec::new();
-    for (_, id) in ours {
+    for id in ids {
         if run_t3(bin, &["auth", "session", "revoke", &id]).await.is_ok() {
             revoked.push(id);
         }
@@ -663,5 +700,43 @@ impl T3Client for HttpT3 {
 
     fn voice_session_rejected<'a>(&'a self, token: &'a str) -> BoxFut<'a, Result<VoiceSession, T3Error>> {
         Box::pin(self.voice_session_for(Some(token)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_labels_cover_the_store_and_its_pre_rename_path() {
+        let root = tempfile::tempdir().unwrap();
+        let (new, legacy) = (root.path().join("inspan"), root.path().join("t3-codemode"));
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("store.db"), "").unwrap();
+        let before = format!("t3-codemode@{}", store_hash(&legacy.join("store.db")));
+        std::fs::remove_dir_all(&legacy).unwrap();
+        let moved = new.join("store.db");
+        let labels = legacy_labels_in("t3-codemode", &moved, &new, &legacy);
+        let want = |p: &Path| format!("t3-codemode@{}", store_hash(p));
+        assert_eq!(labels, vec![want(&moved), before]);
+        let custom = root.path().join("custom").join("store.db");
+        assert_eq!(legacy_labels_in("t3-codemode", &custom, &new, &legacy), vec![want(&custom)]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_moved_store_is_hashed_as_its_canonical_old_path() {
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().join("real");
+        std::fs::create_dir_all(real.join("t3-codemode")).unwrap();
+        std::os::unix::fs::symlink(&real, root.path().join("link")).unwrap();
+        let old = root.path().join("link").join("t3-codemode").join("store.db");
+        std::fs::write(&old, "").unwrap();
+        let before = format!("t3-codemode@{}", store_hash(&old));
+        std::fs::remove_dir_all(real.join("t3-codemode")).unwrap();
+        let new = root.path().join("link").join("inspan");
+        let labels =
+            legacy_labels_in("t3-codemode", &new.join("store.db"), &new, &root.path().join("link").join("t3-codemode"));
+        assert!(labels.contains(&before), "{labels:?} lacks {before}");
     }
 }

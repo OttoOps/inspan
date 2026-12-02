@@ -104,7 +104,7 @@ async fn stdio_handshake_server_info_and_paginated_tools() {
     assert_eq!(c.status().tools, 13);
     let info = c.call("client_info", json!({})).await.unwrap();
     assert_eq!(info["protocolVersion"], "2025-06-18");
-    assert_eq!(info["clientInfo"]["name"], "t3-codemode");
+    assert_eq!(info["clientInfo"]["name"], "inspan");
     assert_eq!(info["clientInfo"]["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(info["capabilities"], json!({}));
 }
