@@ -53,7 +53,7 @@ const KNOWN: &[(&str, &str)] = &[("answer merge", "#365")];
 
 const FALLBACK_TO: &str = "mcp:t1";
 
-const FALLBACK_WAKES: &[(&str, &str)] = &[("event", "t3cm"), ("gate", "mcp:w1"), ("reply", "board")];
+const FALLBACK_WAKES: &[(&str, &str)] = &[("event", "inspan"), ("gate", "mcp:w1"), ("reply", "board")];
 
 const HELD_REPLY: (&str, &str, &str, &str) = ("mcp:w1", "reply", "mcp:t1", "Merged #7 at abc1234. Hand off.");
 

@@ -651,7 +651,7 @@ impl Wf {
             message: None,
             runtime_mode: Some("approval-required".into()),
             interaction_mode: Some("plan".into()),
-            client_request_id: Some(format!("t3cm-triage-{}", random_id())),
+            client_request_id: Some(format!("inspan-triage-{}", random_id())),
         };
         let mut data = json!({
             "kind": TRIAGE_KIND,
@@ -678,7 +678,7 @@ impl Wf {
             kind: TRIAGE_KIND.into(),
             data,
             brief: triage_dag_brief(&context, projects.as_deref()),
-            send_request_id: format!("t3cm-triage-send-{}", random_id()),
+            send_request_id: format!("inspan-triage-send-{}", random_id()),
         };
         let (seq, data, thread) = self.launch_scratch(launch, &scratch, &resolved).await?;
         let data = self.brief_triage(&scratch, seq, &thread, data).await?;
@@ -1196,7 +1196,7 @@ impl Wf {
             let stop = Interrupt {
                 thread_id: thread.into(),
                 reason: Some(reason.into()),
-                client_request_id: Some(format!("t3cm-triage-stop-{}", random_id())),
+                client_request_id: Some(format!("inspan-triage-stop-{}", random_id())),
             };
             harness.interrupt(&stop).await
         } else {

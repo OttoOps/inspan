@@ -40,7 +40,7 @@ pub fn open(editor: &str, path: &Path) -> Result<()> {
 #[cfg(unix)]
 fn shell(editor: &str, path: &Path) -> Command {
     let mut cmd = Command::new("sh");
-    cmd.arg("-c").arg(format!("{editor} \"$@\"")).arg("t3cm-editor").arg(path);
+    cmd.arg("-c").arg(format!("{editor} \"$@\"")).arg("inspan-editor").arg(path);
     cmd
 }
 

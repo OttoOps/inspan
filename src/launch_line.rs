@@ -474,7 +474,7 @@ impl Wf {
             message: None,
             runtime_mode: Some("approval-required".into()),
             interaction_mode: Some("plan".into()),
-            client_request_id: Some(format!("t3cm-launch-resolve-{}", random_id())),
+            client_request_id: Some(format!("inspan-launch-resolve-{}", random_id())),
         };
         let listed: Vec<Value> = projects.iter().map(|p| json!({"id": p["id"], "title": p["title"]})).collect();
         let data = json!({
@@ -494,7 +494,7 @@ impl Wf {
             kind: LAUNCH_RESOLVE_KIND.into(),
             data,
             brief: launch_resolve_brief(&lines, &projects, &self.config().trackers),
-            send_request_id: format!("t3cm-launch-resolve-send-{}", random_id()),
+            send_request_id: format!("inspan-launch-resolve-send-{}", random_id()),
         };
         let (seq, data, thread) = self.launch_scratch(launch, &scratch, &resolved).await?;
         let data = self.brief_launch_resolve(&scratch, seq, &thread, data).await?;

@@ -73,7 +73,7 @@ impl Board {
     }
 
     async fn put(&self, body: &Value) -> (u16, Value) {
-        let req = self.request("PUT", "/api/settings").header("X-T3CM-CSRF", &self.h.app.csrf).json(body);
+        let req = self.request("PUT", "/api/settings").header("X-Inspan-CSRF", &self.h.app.csrf).json(body);
         let r = req.send().await.unwrap();
         (r.status().as_u16(), r.json().await.unwrap())
     }
@@ -176,12 +176,12 @@ impl Remote {
             );
             let pick =
                 json!({"mode": "model", "provider": "claudeAgent", "model": "claude-opus-5-5", "effort": "high"});
-            let req = self.send(&route, "PUT", "/api/models/ticket").header("X-T3CM-CSRF", &self.b.h.app.csrf);
+            let req = self.send(&route, "PUT", "/api/models/ticket").header("X-Inspan-CSRF", &self.b.h.app.csrf);
             let saved = req.json(&pick).send().await.unwrap();
             assert_eq!(saved.status(), 200, "a refused board still saves its ticket model: {remote}");
             for (method, path) in ROUTES {
                 let body = json!({"revision": revision, "file": {"deny": []}});
-                let req = self.send(&route, method, path).header("X-T3CM-CSRF", &self.b.h.app.csrf);
+                let req = self.send(&route, method, path).header("X-Inspan-CSRF", &self.b.h.app.csrf);
                 let r = req.json(&body).send().await.unwrap();
                 assert_eq!(r.status(), 403, "{method} {path} {remote}");
                 if *method != "HEAD" {
@@ -209,15 +209,17 @@ impl Remote {
             let body = json!({"revision": revision, "file": {"board": {"feed": 33}}});
             let put = || self.send(&route, "PUT", "/api/settings").json(&body);
             assert_eq!(put().send().await.unwrap().status(), 403, "no CSRF token");
-            assert_eq!(put().header("X-T3CM-CSRF", "guess").send().await.unwrap().status(), 403, "wrong CSRF token");
+            assert_eq!(put().header("X-Inspan-CSRF", "guess").send().await.unwrap().status(), 403, "wrong CSRF token");
             assert_eq!(self.b.text(), None, "a save without the token writes nothing");
-            let saved = put().header("X-T3CM-CSRF", &self.b.h.app.csrf).send().await.unwrap();
+            let saved = put().header("X-Inspan-CSRF", &self.b.h.app.csrf).send().await.unwrap();
             assert_eq!(saved.status(), 200);
             assert_eq!(self.b.h.app.config().board.feed, 33);
             std::fs::remove_file(self.b.file()).unwrap();
             let clear = || self.send(&route, "DELETE", "/api/settings/workflow/review");
             assert_eq!(clear().send().await.unwrap().status(), 403, "no CSRF token");
-            assert_eq!(clear().header("X-T3CM-CSRF", &self.b.h.app.csrf).send().await.unwrap().status(), 200);
+            assert_eq!(clear().header("X-Inspan-CSRF", &self.b.h.app.csrf).send().await.unwrap().status(), 200);
+            let legacy = clear().header("X-T3CM-CSRF", &self.b.h.app.csrf).send().await.unwrap();
+            assert_eq!(legacy.status(), 200, "the old header name still works for one release");
         }
     }
 }
@@ -274,7 +276,7 @@ async fn remote_settings_need_https() {
     for route in plain {
         assert_eq!(r.send(&route, "GET", "/api/models").send().await.unwrap().status(), 200, "the board still answers");
         for (method, path) in ROUTES {
-            let req = r.send(&route, method, path).header("X-T3CM-CSRF", &r.b.h.app.csrf);
+            let req = r.send(&route, method, path).header("X-Inspan-CSRF", &r.b.h.app.csrf);
             let res = req.json(&json!({"revision": "absent", "file": {"deny": []}})).send().await.unwrap();
             assert_eq!(res.status(), 403, "{method} {path}");
             if *method != "HEAD" {
@@ -348,13 +350,13 @@ async fn every_settings_route_keeps_the_board_guard() {
     ];
     for (method, path) in ROUTES {
         for (name, value) in refused {
-            let req = b.request(method, path).header("X-T3CM-CSRF", &b.h.app.csrf).header(name, value).json(&body);
+            let req = b.request(method, path).header("X-Inspan-CSRF", &b.h.app.csrf).header(name, value).json(&body);
             assert_eq!(req.send().await.unwrap().status(), 403, "{method} {path} {name}: {value}");
         }
     }
     let put = || b.request("PUT", "/api/settings").json(&body);
     assert_eq!(put().send().await.unwrap().status(), 403, "no CSRF token");
-    assert_eq!(put().header("X-T3CM-CSRF", "guess").send().await.unwrap().status(), 403, "wrong CSRF token");
+    assert_eq!(put().header("X-Inspan-CSRF", "guess").send().await.unwrap().status(), 403, "wrong CSRF token");
     assert_eq!(b.text(), None);
 }
 

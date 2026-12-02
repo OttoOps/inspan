@@ -496,7 +496,8 @@ async fn detect_queries_t3_directly_when_t3cm_service_is_stopped() {
     for out in [out_runtime, out_origin] {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let d: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(d["t3cm"]["running"], false, "t3cm service is stopped");
+        assert_eq!(d["inspan"]["running"], false, "inspan service is stopped");
+        assert_eq!(d["t3cm"], d["inspan"], "the old key stays readable for one release");
         assert_eq!(d["providers"]["enabled"][0]["provider"], "codex", "{d}");
         assert_eq!(d["providers"]["enabled"][0]["models"], json!(["gpt-6.2-sol (effort low|high)"]));
     }
@@ -522,6 +523,7 @@ fn detect_platform_reports_systemd_user_units() {
         inspan::fake::write_executable(&fake_systemctl, "#!/bin/sh\nexit 0\n");
         let plat = s.detect(&[])["platform"].clone();
         assert_eq!(plat["systemdUser"], true);
+        assert_eq!(plat["inspanSupported"], true);
         assert_eq!(plat["t3cmSupported"], true);
     }
 }
@@ -531,7 +533,7 @@ fn detect_platform_reports_systemd_user_units() {
 #[test]
 fn t3cm_missing_and_stopped() {
     let s = SetupEnv::new();
-    let t = s.detect(&[])["t3cm"].clone();
+    let t = s.detect(&[])["inspan"].clone();
     assert_eq!(t["binary"], Value::Null);
     assert_eq!(t["running"], false);
     assert_eq!(t["connected"], false);
@@ -544,7 +546,7 @@ fn t3cm_running_and_connected() {
     let fake_bin = s.bin.join(inspan::platform::exe_name("t3cm"));
     inspan::fake::write_executable(&fake_bin, "#!/bin/sh\n");
     s.port = serve_health(json!({"version": "9.9.9", "t3": {"connected": true}}).to_string());
-    let t = s.detect(&["--no-t3"])["t3cm"].clone();
+    let t = s.detect(&["--no-t3"])["inspan"].clone();
     assert_eq!(t["binary"], fake_bin.to_string_lossy().as_ref());
     assert_eq!(t["running"], true);
     assert_eq!(t["connected"], true);
@@ -556,7 +558,7 @@ fn t3cm_another_service_on_the_port_is_not_t3cm() {
     for body in [json!([]), json!({}), json!({"t3": {"connected": "false"}})] {
         let mut s = SetupEnv::new();
         s.port = serve_health(body.to_string());
-        let t = s.detect(&["--no-t3"])["t3cm"].clone();
+        let t = s.detect(&["--no-t3"])["inspan"].clone();
         assert_eq!(t["running"], false, "{body}");
         assert_eq!(t["error"], "/healthz did not answer like t3cm", "{body}");
     }
@@ -579,7 +581,7 @@ fn t3cm_probe_skips_the_proxy() {
     );
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["t3cm"]["running"], true);
+    assert_eq!(v["inspan"]["running"], true);
 }
 
 #[test]
@@ -588,8 +590,8 @@ fn t3cm_bad_port_setting_is_reported() {
     let out = s.setup_raw("detect", &["--no-t3"], None, &[("INSPAN_PORT", "abc")]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["t3cm"]["running"], false);
-    assert_eq!(v["t3cm"]["error"], "INSPAN_PORT='abc' is not a port number");
+    assert_eq!(v["inspan"]["running"], false);
+    assert_eq!(v["inspan"]["error"], "INSPAN_PORT='abc' is not a port number");
 }
 
 // ---------------------------------------------------------------- Write

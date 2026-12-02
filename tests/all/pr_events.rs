@@ -451,7 +451,7 @@ async fn a_pending_check_that_fails_later_comes_back_to_the_worker() {
     assert!(cards(&h).is_empty());
     let back = to(&h, WORKER);
     assert_eq!(back.len(), 1, "{back:?}");
-    assert!(back[0].starts_with("[inspan reply from=t3cm msg="), "{}", back[0]);
+    assert!(back[0].starts_with("[inspan reply from=inspan msg="), "{}", back[0]);
     assert!(
         back[0].contains("A check failed on https://github.com/acme/widgets/pull/7 at head 1111111: test (FAILURE)")
     );

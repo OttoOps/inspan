@@ -53,7 +53,7 @@ async fn time_exec(app: &Arc<App>, code: &str, n: usize) -> (f64, f64) {
 }
 
 pub async fn run(n: usize, tools: Option<&Path>) -> anyhow::Result<()> {
-    let dir = std::env::temp_dir().join(format!("t3cm-bench-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("inspan-bench-{}", std::process::id()));
     let tools: Vec<Value> = match tools {
         Some(p) => serde_json::from_str(&std::fs::read_to_string(p)?)?,
         None => Vec::new(),

@@ -186,7 +186,7 @@ impl Wf {
             rec.change().forge.name()
         );
         self.handled(&rec.worker, ticket, &note)?;
-        Ok(Some(Job::Done(json!({"card": card.id, "accepted": rec.head, "delivery": "t3cm"}))))
+        Ok(Some(Job::Done(json!({"card": card.id, "accepted": rec.head, "delivery": "inspan"}))))
     }
 
     fn ready_job(&self, card: &Card, p: &CardPr, ticket: &str, text: &str) -> Result<Option<Job>> {
@@ -245,7 +245,7 @@ impl Wf {
             Err(e) => json!({"status": "error", "reason": format!("{e:#}")}),
         };
         let status = out["status"].as_str().unwrap_or_default().to_string();
-        let mut result = json!({"card": rec.card, "delivery": "t3cm", "merge": out});
+        let mut result = json!({"card": rec.card, "delivery": "inspan", "merge": out});
         match status.as_str() {
             "merged" => {
                 let commit = out["commit"].as_str().unwrap_or_default().to_string();

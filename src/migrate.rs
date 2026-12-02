@@ -218,7 +218,7 @@ fn write_new(path: &Path, bytes: &[u8], like: &Path) -> Result<()> {
 
 fn write_file(path: &Path, bytes: &[u8], perms: std::fs::Permissions, replace: bool) -> Result<()> {
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".t3cm-tmp");
+    tmp.push(".inspan-tmp");
     let tmp = PathBuf::from(tmp);
     let _ = std::fs::remove_file(&tmp);
     let mut opts = std::fs::OpenOptions::new();

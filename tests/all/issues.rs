@@ -164,7 +164,7 @@ impl Srv {
     async fn post(&self, path: &str, csrf: bool) -> (u16, Value) {
         let mut req = self.http.post(format!("{}{path}", self.base)).header("Origin", &self.base);
         if csrf {
-            req = req.header("X-T3CM-CSRF", self.h.app.csrf.clone());
+            req = req.header("X-Inspan-CSRF", self.h.app.csrf.clone());
         }
         let r = req.send().await.unwrap();
         (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))

@@ -467,7 +467,7 @@ async fn doctor_finds_stuck_and_orphaned_launches_and_repairs_them() {
     let legacy = h.app.store.pick_add(&record(T0), &BTreeMap::new()).unwrap();
     let asked = pick(&h, T0);
     let ask = AskLaunch {
-        client_request_id: "t3cm-ask-1".into(),
+        client_request_id: "inspan-ask-1".into(),
         question: "why?".into(),
         request: json!({}),
         pick: Some(hold(asked)),
@@ -533,7 +533,7 @@ fn releasing_a_pick_leaves_one_a_launch_or_question_holds() {
     let loose = pick(&h, T0);
     h.app.store.pending_put(&dispatching("widgets#9", T0, Some(launching))).unwrap();
     let ask = AskLaunch {
-        client_request_id: "t3cm-ask-1".into(),
+        client_request_id: "inspan-ask-1".into(),
         question: "why?".into(),
         request: json!({}),
         pick: Some(hold(asked)),
