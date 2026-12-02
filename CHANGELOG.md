@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.1](https://github.com/OttoOps/t3-codemode/compare/v0.29.0...v0.29.1) - 2026-12-02
+
+### Fixed
+
+- *(board)* keep epic watchers flagged all run
+- *(board)* resolve header clicks on shown layout
+- *(board)* drop a fold when its card resolves
+- *(board)* show a failed epic watcher as Failed
+- *(board)* show the watcher's blocked state once
+
+### Other
+
+- *(judging)* survey perception-based UI judging
+
 ## [0.29.0](https://github.com/OttoOps/t3-codemode/compare/v0.28.0...v0.29.0) - 2026-12-02
 
 ### Added
