@@ -465,7 +465,7 @@ async fn detect_queries_t3_directly_when_inspan_service_is_stopped() {
         json!({"origin": format!("http://{t3_addr}"), "port": t3_addr.port()}).to_string(),
     )
     .unwrap();
-    let fake_t3_bin = env!("CARGO_BIN_EXE_t3cm-fake-mcp").to_string();
+    let fake_t3_bin = env!("CARGO_BIN_EXE_inspan-fake-mcp").to_string();
     let t3_home_str = t3_home.to_string_lossy().into_owned();
     let t3_log = s.dir.path().join("t3.log").to_string_lossy().into_owned();
     let (out_runtime, out_origin) = tokio::task::spawn_blocking(move || {

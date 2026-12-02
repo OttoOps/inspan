@@ -171,7 +171,7 @@ struct U {
     app: Arc<App>,
 }
 
-const FAKE_BIN: &str = env!("CARGO_BIN_EXE_t3cm-fake-mcp");
+const FAKE_BIN: &str = env!("CARGO_BIN_EXE_inspan-fake-mcp");
 
 fn config(secret_path: &std::path::Path, multi_path: &std::path::Path) -> Config {
     Config::from_value(json!({"upstreams": [

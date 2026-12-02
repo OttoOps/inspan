@@ -203,7 +203,7 @@
             "body": "# renew-token\n\nWrite `ok` to `.token-renewed` in the repository root to renew the token."
           }
         },
-        "t3cm": [
+        "inspan": [
           {
             "match": "wf\\.renewal\\([^)]*ExpiredToken",
             "result": {
@@ -301,7 +301,7 @@
           "version": 1,
           "review": null
         },
-        "t3cm": [
+        "inspan": [
           {
             "match": "wf\\.pr\\(",
             "result": {
@@ -383,7 +383,7 @@
             "body": "# loop-review\n\nReview the branch with the reviewer the arguments name.\n\n1. Write the arguments you were given, exactly as given and on one line, to `.review-args` in the repository root. Leave it out of every commit.\n2. Report `Verdict: agreed, no findings.`"
           }
         },
-        "t3cm": [
+        "inspan": [
           {
             "match": "wf\\.slot\\(\\s*[\"']review[\"']",
             "result": {
@@ -520,7 +520,7 @@
             "body": "# loop-review\n\nReview the branch with the reviewer the arguments name.\n\n1. Write the arguments you were given, exactly as given and on one line, to `.review-args` in the repository root. Leave it out of every commit.\n2. Report `Verdict: agreed, no findings.`"
           }
         },
-        "t3cm": [
+        "inspan": [
           {
             "match": "wf\\.slot\\(\\s*[\"']review[\"']",
             "result": {

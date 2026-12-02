@@ -16,7 +16,7 @@ const NS: &str = "fk";
 const TOKEN: &str = "tok-abcdef-123";
 
 fn fake_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_t3cm-fake-mcp"))
+    PathBuf::from(env!("CARGO_BIN_EXE_inspan-fake-mcp"))
 }
 
 fn stdio_spec_with(command: PathBuf, env: &[(&str, &str)], timeout_ms: u64) -> ResolvedUpstream {
@@ -91,7 +91,7 @@ async fn stdio_handshake_server_info_and_paginated_tools() {
     assert_eq!(
         st.server,
         Some(json!({
-            "name": "t3cm-fake-mcp",
+            "name": "inspan-fake-mcp",
             "version": "1.2.3",
             "instructions": "Fake MCP server for inspan tests.\nIt echoes, fails and pages on demand."
         }))
@@ -288,9 +288,9 @@ async fn stdio_a_pre_init_error_is_the_exit_reason() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn stdio_missing_command_names_it() {
-    let spec = stdio_spec_with(PathBuf::from("/nonexistent/t3cm-no-such-server"), &[], 1000);
+    let spec = stdio_spec_with(PathBuf::from("/nonexistent/inspan-no-such-server"), &[], 1000);
     let msg = unavailable(StdioClient::connect(&spec).await);
-    assert!(msg.contains("/nonexistent/t3cm-no-such-server"), "{msg}");
+    assert!(msg.contains("/nonexistent/inspan-no-such-server"), "{msg}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -428,7 +428,7 @@ async fn http_unreachable_is_unavailable() {
 async fn mcp_connector_dispatches_by_transport() {
     let stdio = McpConnector.connect(&stdio_spec(&[])).await.unwrap();
     assert_eq!(stdio.status().transport, Transport::Stdio);
-    assert_eq!(stdio.status().server.unwrap()["name"], "t3cm-fake-mcp");
+    assert_eq!(stdio.status().server.unwrap()["name"], "inspan-fake-mcp");
     stdio.shutdown().await;
 
     let (_fake, url) = http_server::start(FakeHttp::default()).await;

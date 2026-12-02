@@ -75,7 +75,7 @@ async fn start() -> Srv {
                 "name": "fake",
                 "transport": "stdio",
                 "stdio": {
-                    "command": env!("CARGO_BIN_EXE_t3cm-fake-mcp"),
+                    "command": env!("CARGO_BIN_EXE_inspan-fake-mcp"),
                     "env": {"FAKE_API_TOKEN": format!("${{env:{STDIO_VAR}}}")}
                 },
                 "timeout_ms": 5000,

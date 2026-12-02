@@ -13,7 +13,7 @@ name = "inspan"
 path = "src/main.rs"
 
 [[bin]]
-name = "t3cm-fake-mcp"
+name = "inspan-fake-mcp"
 path = "tests/support/fake_mcp_server.rs"
 test = false
 doc = false

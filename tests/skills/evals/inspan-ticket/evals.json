@@ -114,7 +114,7 @@
             }
           }
         },
-        "t3cm": [
+        "inspan": [
           {
             "match": "wf\\.pick\\(",
             "result": {

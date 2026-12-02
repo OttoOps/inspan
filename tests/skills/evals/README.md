@@ -8,7 +8,7 @@ The eval sets for the skills in `skills/`, in the format Anthropic's
 | `<skill>/triggers.json` | Trigger evals: `{"query", "should_trigger"}` items, plus `form` (`plain` or `brief`) on each should-trigger item and `env: "plain"` on a prompt that runs outside T3 Code. |
 | `<skill>/evals.json` | Behavior evals for the roles and setup: skill-creator's `evals.json` shape, with a `checks` list that matches `expectations` one to one, and the `setup` the sandbox needs. |
 | `live.py` | The live runner. |
-| `stub_t3_mcp.py`, `stub_t3cm_mcp.py`, `fake_gh.py`, `fake_glab.py`, `guard_hook.py` | The stub T3 MCP server, the stub inspan server, the fake `gh` and `glab`, and the PreToolUse guard a sandbox runs with. |
+| `stub_t3_mcp.py`, `stub_inspan_mcp.py`, `fake_gh.py`, `fake_glab.py`, `guard_hook.py` | The stub T3 MCP server, the stub inspan server, the fake `gh` and `glab`, and the PreToolUse guard a sandbox runs with. |
 
 The sets live here rather than in each skill's folder because
 `npx skills add` copies a skill's whole folder onto the user's machine, and
@@ -37,7 +37,7 @@ gets its own sandbox under `--out` (a temporary folder by default):
 - a stub `t3-code` MCP server that logs each call and a T3 Code runtime note
   in the sandbox's `CLAUDE.md`, so a prompt runs as it would in a T3 Code
   thread (`env: "plain"` drops both);
-- with a `t3cm` list in the eval's `setup`, a stub inspan server whose
+- with an `inspan` list in the eval's `setup`, a stub inspan server whose
   `execute` runs no code: each call gets the `result` (or `error`) of the
   first rule whose `match` regular expression finds the submitted code, and a
   rule's `results` list answers its calls in turn, so a pool eval can hand

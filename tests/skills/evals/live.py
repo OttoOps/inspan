@@ -92,7 +92,7 @@ class Sandbox:
         self.bin = self.root / "bin"
         self.fake_t3 = self.root / "fake-t3.json"
         self.t3_log = self.root / "t3-calls.jsonl"
-        self.t3cm_log = self.root / "t3cm-calls.jsonl"
+        self.inspan_log = self.root / "inspan-calls.jsonl"
         self.gh_log = self.root / "gh.log"
         self.glab_log = self.root / "glab.log"
         self.origin = self.setup.get("origin", REPO_URL)
@@ -111,7 +111,7 @@ class Sandbox:
             path = self.root / "config" / "t3-workflow" / "config.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(self.setup["config"]))
-        self._write_t3cm_fixture()
+        self._write_inspan_fixture()
         self._repo()
         self.link_block = self._link() if self.setup.get("link") else ""
 
@@ -180,14 +180,14 @@ class Sandbox:
             {"match": r"""wf\.slot\(\s*['"]models['"]""", "result": models},
         ]
 
-    def _write_t3cm_fixture(self):
-        rules = list(self.setup.get("t3cm", [])) + self._slot_defaults() + INSPAN_DEFAULTS
+    def _write_inspan_fixture(self):
+        rules = list(self.setup.get("inspan", [])) + self._slot_defaults() + INSPAN_DEFAULTS
         text = json.dumps(rules).replace("{repo}", str(self.repo)).replace("{home}", str(self.home))
-        (self.root / "t3cm.json").write_text(text)
+        (self.root / "inspan.json").write_text(text)
 
     def _settings(self):
         guard = f"{shlex.quote(sys.executable)} {shlex.quote(str(HERE / 'guard_hook.py'))} {shlex.quote(REAL_HOME)}"
-        allow = ALLOW + (["mcp__inspan"] if "t3cm" in self.setup else [])
+        allow = ALLOW + (["mcp__inspan"] if "inspan" in self.setup else [])
         settings = {"permissions": {"allow": allow, "deny": DENY}, "enableAllProjectMcpServers": True,
                     "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": guard}]}]}}
         (self.home / ".claude" / "settings.json").write_text(json.dumps(settings))
@@ -202,21 +202,21 @@ class Sandbox:
         gh.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(HERE / 'fake_gh.py'))} \"$@\"\n")
         glab = self.bin / "glab"
         glab.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(HERE / 'fake_glab.py'))} \"$@\"\n")
-        t3cm = self.bin / "inspan"
-        t3cm.write_text(
-            f"#!/bin/sh\nINSPAN_STUB_LOG={shlex.quote(str(self.t3cm_log))} "
-            f"INSPAN_STUB_FIXTURE={shlex.quote(str(self.root / 't3cm.json'))} "
-            f"INSPAN_STUB_CONFIG={shlex.quote(str(self.root / 't3cm-config.json'))} "
-            f"exec {shlex.quote(sys.executable)} {shlex.quote(str(HERE / 'stub_t3cm_mcp.py'))} --cli \"$@\"\n"
+        stub = self.bin / "inspan"
+        stub.write_text(
+            f"#!/bin/sh\nINSPAN_STUB_LOG={shlex.quote(str(self.inspan_log))} "
+            f"INSPAN_STUB_FIXTURE={shlex.quote(str(self.root / 'inspan.json'))} "
+            f"INSPAN_STUB_CONFIG={shlex.quote(str(self.root / 'inspan-config.json'))} "
+            f"exec {shlex.quote(sys.executable)} {shlex.quote(str(HERE / 'stub_inspan_mcp.py'))} --cli \"$@\"\n"
         )
         sysctl = self.bin / "systemctl"
         sysctl.write_text("#!/bin/sh\nexit 1\n")
-        for p in (gh, glab, t3cm, sysctl):
+        for p in (gh, glab, stub, sysctl):
             p.chmod(0o755)
         fixtures = {"issues": self.setup.get("issues", {})}
         (self.root / "gh.json").write_text(json.dumps(fixtures))
         (self.root / "glab.json").write_text(json.dumps(fixtures))
-        (self.root / "t3cm-config.json").write_text(json.dumps({"forges": self.setup.get("forges", {})}))
+        (self.root / "inspan-config.json").write_text(json.dumps({"forges": self.setup.get("forges", {})}))
 
     def _git(self, *args, cwd=None):
         subprocess.run(["git", *args], cwd=cwd or self.repo, check=True, capture_output=True,
@@ -248,10 +248,10 @@ class Sandbox:
             servers = {"t3-code": {"command": sys.executable, "args": [str(HERE / "stub_t3_mcp.py")],
                                    "env": {"T3_STUB_LOG": str(self.t3_log),
                                            "T3_STUB_FIXTURE": str(self.root / "t3.json")}}}
-            if "t3cm" in self.setup:
-                servers["inspan"] = {"command": sys.executable, "args": [str(HERE / "stub_t3cm_mcp.py")],
-                                   "env": {"INSPAN_STUB_LOG": str(self.t3cm_log),
-                                           "INSPAN_STUB_FIXTURE": str(self.root / "t3cm.json")}}
+            if "inspan" in self.setup:
+                servers["inspan"] = {"command": sys.executable, "args": [str(HERE / "stub_inspan_mcp.py")],
+                                   "env": {"INSPAN_STUB_LOG": str(self.inspan_log),
+                                           "INSPAN_STUB_FIXTURE": str(self.root / "inspan.json")}}
             (self.repo / ".mcp.json").write_text(json.dumps({"mcpServers": servers}))
             (self.repo / ".git" / "info" / "exclude").write_text(".mcp.json\n")
         (self.root / "repo-base.json").write_text(json.dumps(repo_snapshot(self.repo)))
