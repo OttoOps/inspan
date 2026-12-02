@@ -4780,6 +4780,7 @@ impl Wf {
             "tokenExpiresAt": t3.token_expires_at.as_deref().map(local_clock_date),
             "watcher": {"lastPass": last.as_deref().map(local_clock), "lastPassAt": last, "alive": self.watcher_alive()},
             "openLinks": self.config().board.open_links,
+            "undoSecs": self.config().board.undo_secs,
             "update": self.update_view(),
             "skills": self.skills_view(),
             "modelsRev": self.models_rev.load(Ordering::Acquire),

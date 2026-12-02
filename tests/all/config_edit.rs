@@ -145,6 +145,7 @@ pub(crate) fn every_kind_of_key() -> Vec<(&'static str, Value)> {
         ("board.askTimeoutMinutes", json!(20)),
         ("board.feed", json!(80)),
         ("board.settleAfterHours", json!(48)),
+        ("board.undoSecs", json!(5)),
         ("board.reconcileActiveMinutes", json!(3)),
         ("board.reconcileIdleMinutes", json!(12)),
         ("board.openLinks", json!("tab")),

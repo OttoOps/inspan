@@ -2816,7 +2816,7 @@ const UPD_KEY = "t3board.update.hidden";
 const upd = { hidden: "", announced: "", reload: false };
 const drift = { key: "", announced: "" };
 try { upd.hidden = localStorage.getItem(UPD_KEY) || ""; } catch (_) {}
-const SEND_DELAY = 5000;
+const undoSecs = () => (state && state.service && state.service.undoSecs) || 3;
 const UNDO_TICK = 100;
 const GONE_MS = 4000;
 const $ = (id) => document.getElementById(id);
@@ -4068,7 +4068,7 @@ function paintUndo(card, p) {
   const secs = card.querySelector("[data-undo-secs]");
   if (!fill || !secs) return;
   const left = Math.max(0, p.until - Date.now());
-  fill.style.width = (left / SEND_DELAY * 100).toFixed(1) + "%";
+  fill.style.width = (left / p.ms * 100).toFixed(1) + "%";
   setText(secs, Math.ceil(left / 1000) + "s");
 }
 
@@ -4088,8 +4088,9 @@ function undoTick() {
 function startSend(c, kind, text, raw) {
   if (pending.has(c.id)) return;
   const card = cardEl(c.id);
-  const p = { kind, text, raw: raw === undefined ? text : raw, label: c.label || c.id, inst: inst(c), at: c.at, token: c.token, sent: false, until: Date.now() + SEND_DELAY };
-  p.timer = setTimeout(() => fire(c.id), SEND_DELAY);
+  const secs = undoSecs();
+  const p = { kind, text, raw: raw === undefined ? text : raw, label: c.label || c.id, inst: inst(c), at: c.at, token: c.token, sent: false, ms: secs * 1000, until: Date.now() + secs * 1000 };
+  p.timer = setTimeout(() => fire(c.id), p.ms);
   pending.set(c.id, p);
   if (!undoTimer) undoTimer = setTimeout(undoTick, UNDO_TICK);
   if (card) {
@@ -4098,7 +4099,7 @@ function startSend(c, kind, text, raw) {
     paintSending(card);
     part(card, "undo").focus();
   }
-  announce((kind === "dismiss" ? "Dismissing " + c.id : "Sending " + quote(text) + " to " + (c.label || c.id)) + " in 5 seconds. Undo to cancel.");
+  announce((kind === "dismiss" ? "Dismissing " + c.id : "Sending " + quote(text) + " to " + (c.label || c.id)) + " in " + secs + (secs === 1 ? " second" : " seconds") + ". Undo to cancel.");
 }
 
 function undo(id) {
@@ -14963,6 +14964,7 @@ function confBoard() {
     h("div", { class: "conf-grid" },
       num("feed", { label: "Activity feed", unit: "entries", min: 0, help: "Entries kept on the page." }),
       num("settleAfterHours", { label: "Settle after", unit: "hours", min: 0, help: "0 turns auto-settle off." }),
+      num("undoSecs", { label: "Undo window", unit: "seconds", min: 1, max: 60, help: "How long a reply or dismiss waits before it is sent." }),
       num("reconcileActiveMinutes", { label: "PR check, merge queued", unit: "minutes", min: 1, help: "From 1 to the idle interval below." }),
       num("reconcileIdleMinutes", { label: "PR check, idle", unit: "minutes", min: 0, help: "0 turns the checks off." }),
       num("askPollSecs", { label: "Ask poll", unit: "seconds", min: 0, help: "How often an open ask is checked. 0 runs as 1." }),
