@@ -193,7 +193,7 @@ async fn launch_from_the_list_starts_a_ticket_and_moves_the_entry_to_tickets() {
         l["message"]
             .as_str()
             .unwrap()
-            .starts_with("Work https://github.com/Acme/widgets/issues/41 with the t3-ticket skill.")
+            .starts_with("Work https://github.com/Acme/widgets/issues/41 with the inspan-ticket skill.")
     );
     let st = snapshot(&s.h);
     assert_eq!(st["newIssues"], json!([]));

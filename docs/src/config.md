@@ -353,7 +353,7 @@ nothing, returns an error that names the cap, and leaves an error card on the
 board. The flow queue holds instead, and picks again when a ticket closes.
 Nothing raises the cap at run time; change it in the config, from the
 board's [Settings](board.md#settings) under **Flow**, or from the
-`setup-t3-workflow` flow step. `flow.maxTickets` must not be above it: a
+`inspan-setup` flow step. `flow.maxTickets` must not be above it: a
 config that sets it higher fails validation, and Settings refuses to save it.
 The board header shows the count against the cap, such as
 "4 running · flow 6 · cap 8".
@@ -705,7 +705,7 @@ The workflow skills do that for each launch when their `model worker` or
 `model ticket` slot names a pool, as `"worker": {"pool": "opus"}`, and the
 worker does it for its reviewer when `model reviewer` names one, passing
 `avoidDriver` so a mixed pool gives it another provider; see
-[A pool on a model slot](https://github.com/OttoOps/t3-codemode/blob/main/skills/t3-workflow/slots.md#a-pool-on-a-model-slot).
+[A pool on a model slot](https://github.com/OttoOps/t3-codemode/blob/main/skills/inspan-workflow/slots.md#a-pool-on-a-model-slot).
 Pools are per T3 environment, since instance ids belong to one T3 server.
 
 #### Usage
@@ -790,7 +790,7 @@ Add a `flow` block when you want to override which repositories are covered, or
 to enable the flow queue and automatic ticket launches as
 [The flow](board.md#the-flow) describes. You can set every `flow` key from the
 board's [Settings](board.md#settings) under **Flow**, from the
-`setup-t3-workflow` interview, or with `t3cm config` without editing JSON by
+`inspan-setup` interview, or with `t3cm config` without editing JSON by
 hand, and changes apply on reload with no restart. Existing `flow` blocks keep
 working unchanged, except one that sets `flow.maxTickets` above 8: it needs
 [`maxTicketsTotal`](#the-ticket-cap) set at least that high, or the config

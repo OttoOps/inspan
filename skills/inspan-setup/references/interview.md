@@ -1,6 +1,6 @@
 # The interview, slot by slot
 
-Each section says what the slot does, what to offer from `t3cm setup detect`,
+Each section says what the slot does, what to offer from `inspan setup detect`,
 what to suggest when nothing is found, and the JSON the answer records. Every
 question also offers "keep the current setting" (from `summary`).
 
@@ -31,7 +31,7 @@ then), or choose none.
 **Arguments.** When the chosen skill takes arguments of its own, such as a
 round budget or a focus, ask for any the user wants on every run. They are
 one opaque string the worker passes to the skill after the reviewer model
-(Model reviewer, below); t3cm never parses them.
+(Model reviewer, below); inspan never parses them.
 
 **Records** `"review": "<full name>"`, `"review": {"skill": "<full name>",
 "args": "<arguments>"}` when the user gave arguments, or `"review": null` for
@@ -84,7 +84,7 @@ ready, plus `closeAfter` for when the ticket closes its GitHub issue.
   stages, where each stage has:
   - `id`: unique stage name (`merge`, `deploy`, `verify`, `publish`, ...);
   - runner: `kind: "builtin"` for `merge` (at most once, first, `scope:
-    "pr"`), `skill: "<name>"` (resolved by `t3cm`), or `kind: "manual"`
+    "pr"`), `skill: "<name>"` (resolved by `inspan`), or `kind: "manual"`
     with a short `prompt` for human-only stages;
   - `gate`: `"always"` (always opens a gate), `"chain"` (can be
     pre-approved with a preceding `"always"` stage; consecutive `"chain"`
@@ -108,18 +108,18 @@ and a multi-step pipeline (ask for each stage's `id`, runner, `gate`,
 `scope`, optional `paths`, optional `watch`, and `closeAfter`). Delivery
 usually differs by repository: when it does, leave the user config on
 `merge` and write the repository's multi-step pipeline to its repo-root
-`.inspan.json` using `t3cm setup write --repo-config` (step 3; do not
+`.inspan.json` using `inspan setup write --repo-config` (step 3; do not
 pass `--asked` with `--repo-config`). Existing `Delivery:` and `Deploy
 skill:` bullets in `AGENTS.md` still work for simple `tag-deploy`, and
 `.inspan.json` wins over `AGENTS.md` when present
-([slots.md](../../t3-workflow/slots.md#where-settings-live)).
+([slots.md](../../inspan-workflow/slots.md#where-settings-live)).
 
 **Records**
 
 - Single merge: `"delivery": {"mode": "merge"}`
 - Legacy tag-deploy: `"delivery": {"mode": "tag-deploy", "skill": "<name>"}`
 - Multi-step pipeline (usually written to `.inspan.json` via
-  `t3cm setup write --repo-config`):
+  `inspan setup write --repo-config`):
 
 ```json
 {
@@ -142,9 +142,9 @@ set separately. The default is `claude-opus-5-5` at `high` effort when T3
 offers Claude, else the provider's default.
 
 **Offer** the models in `providers.enabled`, grouped by provider, with their
-effort values, and each t3cm pool from step 1 as `pool <name>` with its model,
+effort values, and each inspan pool from step 1 as `pool <name>` with its model,
 effort and members. A pool spreads launches across the accounts in it, so the
-roles pick a member for each launch with t3cm's `wf.pick`. Show a pool's
+roles pick a member for each launch with inspan's `wf.pick`. Show a pool's
 `error` beside it when it has one. Ask about the ticket model, then the
 worker model. The effort must be one of the values listed for that model; a
 model with none listed records no `effort`. When the worker's provider is the one the user named for
@@ -152,12 +152,12 @@ the reviewer, ask whether to change the reviewer or keep the pair.
 
 **T3 did not answer** (`providers.error`): ask for the provider id, the model
 id and the effort, and record what the user gives, leaving out `effort` when
-they give none. Say the summary from `t3cm setup detect` shows them as
+they give none. Say the summary from `inspan setup detect` shows them as
 unverified until T3 is reachable.
 
 **A pool chosen:** record `pool` alone; the pool's model and effort come from
-the t3cm config. Board and flow launches resolve the ticket model through
-this slot too; the t3cm config's legacy `board.pool` applies only while
+the inspan config. Board and flow launches resolve the ticket model through
+this slot too; the inspan config's legacy `board.pool` applies only while
 `models.ticket` is unset.
 
 **Model reviewer.** Last, ask which model the review skill runs its
@@ -166,7 +166,7 @@ default" (no setting). Recommend a provider other than the worker
 model's, for the reason under Review. A mixed pool works here: each worker
 picks a reviewer member of another driver than its own. When the reviewer
 and the worker resolve to the same provider, say so and ask whether to
-keep the pair; `t3cm doctor` warns about it too.
+keep the pair; `inspan doctor` warns about it too.
 
 **Records**
 `"models": {"ticket": {"provider": "<id>", "model": "<id>", "effort": "<value>"}}`
@@ -197,7 +197,7 @@ Name the issue label each profile answers to: `profile:<name>`.
 **Where it goes.** Split each profile by what travels with the repository:
 
 - The portable intent, `review.args`, `passes` and `routes`, goes in the
-  repository's `.inspan.json` (`t3cm setup write --repo-config`), so every
+  repository's `.inspan.json` (`inspan setup write --repo-config`), so every
   clone works the same kinds of work the same way.
 - The models and pools are machine-specific, so they go in the user
   `workflow.json` under the same profile name.
@@ -224,22 +224,22 @@ file-conflict edges serialize launches. This step also sets the two board
 budgets. The ticket cap, `maxTicketsTotal`, is the most tickets open on the
 board at once, from every launch, flow or not, an epic run's watcher
 excepted. The execution cap, `maxActiveWork`, is how much of that open work
-the flow keeps running at once. All of them live in t3cm's own `config.json`, the flow keys
+the flow keeps running at once. All of them live in inspan's own `config.json`, the flow keys
 under `flow` and the caps as top-level keys beside it, not in the workflow
 slot config, so this section writes them through
-`t3cm config` (which validates and reloads the running service with no
+`inspan config` (which validates and reloads the running service with no
 restart) and step 3 records only `--asked flow`. Reference:
 [Flow config](https://ottoops.com/t3-codemode/config.html#flow),
 [The ticket cap](https://ottoops.com/t3-codemode/config.html#the-ticket-cap),
 [Execution slots](https://ottoops.com/t3-codemode/config.html#execution-slots) and
 [The flow](https://ottoops.com/t3-codemode/board.html#the-flow).
 
-**The current setting.** Run `t3cm config get flow` to display the effective
-values (`null` when no `flow` block is set), and `t3cm config get
-maxTicketsTotal` and `t3cm config get maxActiveWork` for the caps (`8` for
+**The current setting.** Run `inspan config get flow` to display the effective
+values (`null` when no `flow` block is set), and `inspan config get
+maxTicketsTotal` and `inspan config get maxActiveWork` for the caps (`8` for
 the ticket cap when the file does not set it, and `null` for the execution
 cap, which then equals the ticket cap). Pass `--port <port>` to
-`t3cm config` commands when the service runs on a non-default port
+`inspan config` commands when the service runs on a non-default port
 (`T3CM_PORT`). Effective values materialize defaults such as `launch`, so use
 them for display only; keep omitted keys omitted when writing changes below.
 
@@ -307,10 +307,10 @@ missing and the cap question went unasked.
    conflicting ready issues at the same time.
 
 **Apply.** Keep omitted keys omitted rather than copying materialized defaults
-from `t3cm config get flow`:
+from `inspan config get flow`:
 
 - **The ticket cap** is never part of the `flow` JSON. Write it with
-  `t3cm config set maxTicketsTotal <n>`, or `t3cm config unset
+  `inspan config set maxTicketsTotal <n>`, or `inspan config unset
   maxTicketsTotal` to return to the default `8`. Write the execution cap the
   same way with `maxActiveWork`, and unset it to make it follow the ticket
   cap again. A write that leaves `flow.maxTickets` above `maxActiveWork`, or
@@ -326,41 +326,41 @@ from `t3cm config get flow`:
   `serializeFileConflicts` when `false`) and write it in one command:
 
   ```bash
-  t3cm config set flow '<json>'
+  inspan config set flow '<json>'
   ```
 
 - **Updating an existing `flow` block without replacing unrelated keys:** use
-  per-key `t3cm config set flow.<key> <value>` and `t3cm config unset
+  per-key `inspan config set flow.<key> <value>` and `inspan config unset
   flow.<key>` in a valid order so stored keys stay untouched and omitted keys
   stay omitted:
-  - Enable the queue: `t3cm config set flow.maxTickets <n>`, then check
-    `t3cm config get flow.launch` and run `t3cm config set flow.launch
-    <ask|auto|off>` whenever it differs from the chosen mode (or `t3cm config
+  - Enable the queue: `inspan config set flow.maxTickets <n>`, then check
+    `inspan config get flow.launch` and run `inspan config set flow.launch
+    <ask|auto|off>` whenever it differs from the chosen mode (or `inspan config
     unset flow.launch` for the default `ask`).
   - Turn the queue off while keeping repo overrides:
-    `t3cm config set flow.launch off`, then `t3cm config unset flow.maxTickets`,
-    then `t3cm config unset flow.launch`.
+    `inspan config set flow.launch off`, then `inspan config unset flow.maxTickets`,
+    then `inspan config unset flow.launch`.
   - Clear one opt-in filter when the other stays set:
-    `t3cm config unset flow.optIn.label` (or `flow.optIn.milestone`).
-  - Clear the last or only opt-in filter: `t3cm config unset flow.optIn` (an
+    `inspan config unset flow.optIn.label` (or `flow.optIn.milestone`).
+  - Clear the last or only opt-in filter: `inspan config unset flow.optIn` (an
     empty `optIn: {}` fails validation).
-  - Return to auto-discovered repos: `t3cm config unset flow.repos`.
+  - Return to auto-discovered repos: `inspan config unset flow.repos`.
 - **Turn all of flow back to defaults** (no queue and no repo overrides):
 
   ```bash
-  t3cm config unset flow
+  inspan config unset flow
   ```
 
 Check the command output:
 
 - **Exit 0 with `Reloaded the running service`:** the change is saved and live
-  with no restart. Run `t3cm config get flow` and `t3cm config get
+  with no restart. Run `inspan config get flow` and `inspan config get
   maxTicketsTotal` to confirm the effective settings and show them to the
   user.
 - **Exit 0 with `warn: not reloaded`:** the file is saved on disk, not live in
   a running service. Tell the user the change is saved but not yet live, give
   them the printed restart command (or config-path/port warning), and confirm
-  the saved values with `t3cm config get flow`.
+  the saved values with `inspan config get flow`.
 - **Non-zero exit with `kept the config it was running`:** the file was saved
   on disk, but the running service rejected the reload and kept its previous
   config. Show the user that error, clarify that the change is saved on disk
@@ -375,17 +375,17 @@ Check the command output:
 
 **What it is.** Whether the board opens from another device, such as a
 phone, over HTTPS. It is set up here but is not a workflow slot: it lives in
-t3cm's own `config.json` under `board.remote`, which the commands below
+inspan's own `config.json` under `board.remote`, which the commands below
 write. The book is the reference for every detail this section leaves out:
 [Remote access](https://ottoops.com/t3-codemode/board.html#remote-access)
 and [the `board.remote` keys](https://ottoops.com/t3-codemode/config.html#remote-board).
 
-**The current setting** is the `remote` object that `t3cm status` prints:
+**The current setting** is the `remote` object that `inspan status` prints:
 `mode`, `enabled`, `origin`. When the service is not running,
-`t3cm config get board.remote` shows what it will start with. When the
+`inspan config get board.remote` shows what it will start with. When the
 service runs on a port other than the default (`T3CM_PORT`), pass the same
-`--port <port>` to every `t3cm status`, `t3cm board expose` and
-`t3cm board unexpose` below.
+`--port <port>` to every `inspan status`, `inspan board expose` and
+`inspan board unexpose` below.
 
 **Offer** three settings, with who each one suits:
 
@@ -413,7 +413,7 @@ service runs on a port other than the default (`T3CM_PORT`), pass the same
 3. Run the expose:
 
    ```bash
-   t3cm board expose --tailscale --json [--allow-user <login>]... [--require-pairing]
+   inspan board expose --tailscale --json [--allow-user <login>]... [--require-pairing]
    ```
 
    It checks that Tailscale is up and that MagicDNS and HTTPS certificates
@@ -441,14 +441,14 @@ service runs on a port other than the default (`T3CM_PORT`), pass the same
    terminal, and go on when they say it ran.
 
    When the expose fails again, show the user its error and whether
-   `t3cm status` still shows the earlier remote access as enabled, leave
+   `inspan status` still shows the earlier remote access as enabled, leave
    `board.remote` as it is, and let them decide.
 
-   Under WSL with no Linux `tailscale`, t3cm drives Windows'
+   Under WSL with no Linux `tailscale`, inspan drives Windows'
    `tailscale.exe`, and the operator step does not apply.
 5. Restart the service with the expose output's `restartHint`, because
-   `board.remote` is restart-only. This session's t3cm calls fail until the
-   service is back; `t3cm status` answers once it is.
+   `board.remote` is restart-only. This session's inspan calls fail until the
+   service is back; `inspan status` answers once it is.
 6. With `--require-pairing`, pair each browser ([Pair](#pair)). Then
    [check](#check).
 
@@ -456,14 +456,14 @@ To change the logins or the pairing choice later, run the expose again with
 the new flags and restart. Pass `--https-port` with the port in
 `remote.origin` when it is not `47732`, or the expose adds a second route.
 The expose rewrites `board.remote` whole, which drops `settingsUsers`.
-Before it runs, read `t3cm config get board.remote`. When `settingsUsers`
+Before it runs, read `inspan config get board.remote`. When `settingsUsers`
 is a non-empty list, the list to keep is that list without each login the
 new allowlist leaves out (with no `--allow-user`, it admits the host login
 alone; compare ignoring case). When that drops a login or leaves the list
 empty, which gives Settings to the host login, tell the user and wait for
 their go-ahead before the expose. After the expose, and before the restart,
 set a non-empty list to keep with
-`t3cm config set board.remote.settingsUsers '<list>'`.
+`inspan config set board.remote.settingsUsers '<list>'`.
 
 ### A reverse proxy
 
@@ -476,15 +476,15 @@ set a non-empty list to keep with
 2. Write the setting as one value, which sets `origin` and `mode` together:
 
    ```bash
-   t3cm config set board.remote '{"mode": "pairing", "origin": "<origin>"}'
+   inspan config set board.remote '{"mode": "pairing", "origin": "<origin>"}'
    ```
 
-3. Restart the service with the command `t3cm config set` prints.
+3. Restart the service with the command `inspan config set` prints.
 4. [Pair](#pair) each browser, then [check](#check).
 
 ### Pair
 
-Run `t3cm board pair --label "<device>"`, once per browser. It prints a
+Run `inspan board pair --label "<device>"`, once per browser. It prints a
 single-use link and a QR code that work for 5 minutes. Show the user both,
 whole, in a code block so the QR code keeps its shape (`send_to_user` when
 the session has it), and have them scan the code or open the link on the
@@ -493,7 +493,7 @@ out of PRs, issues, commits and workflow messages.
 
 ### Check
 
-1. `t3cm status`: `remote.enabled` is `true`, `remote.mode` and
+1. `inspan status`: `remote.enabled` is `true`, `remote.mode` and
    `requirePairing` are what the user chose, and `remote.origin` is the URL
    to open. `enabled: false` means the service has not restarted onto
    the new config; restart it. In Tailscale mode, `allowUsersSource:
@@ -517,7 +517,7 @@ out of PRs, issues, commits and workflow messages.
      title; the other device's check below settles it.
 
    A certificate or connection error, or no `t3 board` title, means the
-   route or proxy does not reach the board; `t3cm doctor` names what
+   route or proxy does not reach the board; `inspan doctor` names what
    disagrees. When this machine cannot resolve the origin's name (WSL with
    Tailscale on Windows may not), go to the next step.
 3. Give the user the origin to open on the other device, and have them say
@@ -525,11 +525,11 @@ out of PRs, issues, commits and workflow messages.
 
 ### Turn it off
 
-- **Tailscale mode:** run `t3cm board unexpose --json`, with the same
+- **Tailscale mode:** run `inspan board unexpose --json`, with the same
   `--port` the expose used. With a different port, it misses the board's
   Serve route, and can turn the config off while the route stays up.
-- **Pairing mode:** run `t3cm config set board.remote '{"mode": "off"}'`,
-  then offer `t3cm board revoke --all` to end the paired sessions.
+- **Pairing mode:** run `inspan config set board.remote '{"mode": "off"}'`,
+  then offer `inspan board revoke --all` to end the paired sessions.
 
 Restart the service with the printed restart command, then check that
-`t3cm status` shows `remote.enabled: false`.
+`inspan status` shows `remote.enabled: false`.

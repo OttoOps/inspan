@@ -8,7 +8,7 @@ The eval sets for the skills in `skills/`, in the format Anthropic's
 | `<skill>/triggers.json` | Trigger evals: `{"query", "should_trigger"}` items, plus `form` (`plain` or `brief`) on each should-trigger item and `env: "plain"` on a prompt that runs outside T3 Code. |
 | `<skill>/evals.json` | Behavior evals for the roles and setup: skill-creator's `evals.json` shape, with a `checks` list that matches `expectations` one to one, and the `setup` the sandbox needs. |
 | `live.py` | The live runner. |
-| `stub_t3_mcp.py`, `stub_t3cm_mcp.py`, `fake_gh.py`, `fake_glab.py`, `guard_hook.py` | The stub T3 MCP server, the stub t3cm server, the fake `gh` and `glab`, and the PreToolUse guard a sandbox runs with. |
+| `stub_t3_mcp.py`, `stub_t3cm_mcp.py`, `fake_gh.py`, `fake_glab.py`, `guard_hook.py` | The stub T3 MCP server, the stub inspan server, the fake `gh` and `glab`, and the PreToolUse guard a sandbox runs with. |
 
 The sets live here rather than in each skill's folder because
 `npx skills add` copies a skill's whole folder onto the user's machine, and
@@ -19,7 +19,7 @@ nothing at run time reads them.
 `python3 -m unittest discover -s tests/skills -v` runs `test_evals.py`. It
 checks the shape of every eval set, that every skill has trigger evals with
 both kinds and a plain-language trigger, that no prompt starts with a slash,
-that `t3-ticket` and `t3-worker` trigger from a launch brief, and that a
+that `inspan-ticket` and `inspan-worker` trigger from a launch brief, and that a
 worker eval configures a slash-only pass, that worker evals hand the review
 skill its reviewer and `args` through the Skill tool and inline, and that a
 ticket and a worker eval run on a GitLab host listed under `forges`. It also checks the sandbox,
@@ -32,12 +32,12 @@ gets its own sandbox under `--out` (a temporary folder by default):
 
 - its own `HOME`, XDG config and state, and T3 home, so it reads and writes
   its own copies of `~/.claude`, `~/.agents`, `~/.codex` and T3 Code;
-- `PATH` set to the sandbox's `bin` (a fake `gh` and `glab`, stub `t3cm`,
+- `PATH` set to the sandbox's `bin` (a fake `gh` and `glab`, stub `inspan`,
   `python3` and `claude`) then `/usr/bin:/bin`;
 - a stub `t3-code` MCP server that logs each call and a T3 Code runtime note
   in the sandbox's `CLAUDE.md`, so a prompt runs as it would in a T3 Code
   thread (`env: "plain"` drops both);
-- with a `t3cm` list in the eval's `setup`, a stub t3cm server whose
+- with a `t3cm` list in the eval's `setup`, a stub inspan server whose
   `execute` runs no code: each call gets the `result` (or `error`) of the
   first rule whose `match` regular expression finds the submitted code, and a
   rule's `results` list answers its calls in turn, so a pool eval can hand
@@ -46,7 +46,7 @@ gets its own sandbox under `--out` (a temporary folder by default):
   eval's `setup.origin` (such as `https://gitlab.acme.example/acme/widgets.git`),
   rewritten with `insteadOf` to a local bare repo, and `GIT_ALLOW_PROTOCOL=file`,
   so no fetch or push leaves the machine;
-- `t3cm config get forges` answering with the eval's `setup.forges` (`{}` by
+- `inspan config get forges` answering with the eval's `setup.forges` (`{}` by
   default), so a GitLab eval can list its host as tracked.
 
 A PreToolUse hook (`guard_hook.py`) refuses, before it runs, any tool call
@@ -62,7 +62,7 @@ environment. `claude setup-token` prints a token for the second.
 ### Trigger evals
 
 ```sh
-python3 tests/skills/evals/live.py triggers --skill-creator <dir> [--skill t3-ticket] [--runs 3] [--model claude-opus-5-5]
+python3 tests/skills/evals/live.py triggers --skill-creator <dir> [--skill inspan-ticket] [--runs 3] [--model claude-opus-5-5]
 ```
 
 `<dir>` is the `skill-creator` skill folder, the one holding
@@ -70,8 +70,8 @@ python3 tests/skills/evals/live.py triggers --skill-creator <dir> [--skill t3-ti
 `SKILL_CREATOR_DIR`. Each run puts the skill's description in front of
 the model the way skill-creator's `run_eval.py` does, with the other skills
 from `skills/` installed beside it, and counts it as triggered when the
-model's first tool call invokes it. A prompt with a `## t3-workflow link`
-block is the exception: the block tells the thread to invoke `t3-workflow`
+model's first tool call invokes it. A prompt with an `## inspan link` (or legacy `## t3-codemode link` or `## t3-workflow link`)
+block is the exception: the block tells the thread to invoke `inspan-workflow`
 first, so it counts when the skill is invoked within the first 8 tool calls.
 A query passes when it fires in at least half its runs (or under half, for a
 should-not-trigger query) and none of its runs failed to start.
@@ -82,7 +82,7 @@ To try a new description before editing `SKILL.md`, pass `--skill <name>
 ### Behavior evals
 
 ```sh
-python3 tests/skills/evals/live.py behavior [--skill t3-worker] [--eval 2]
+python3 tests/skills/evals/live.py behavior [--skill inspan-worker] [--eval 2]
 ```
 
 Each eval runs twice: with every skill from `skills/` installed and with none.

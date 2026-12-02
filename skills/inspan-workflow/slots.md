@@ -1,7 +1,7 @@
 # Slots
 
 The role skills name capabilities, not skills. Each **slot** holds one, and
-the `t3cm` service resolves it to whatever the calling agent has installed
+the `inspan` service resolves it to whatever the calling agent has installed
 and enabled.
 
 | Slot | Holds | Default |
@@ -10,7 +10,7 @@ and enabled.
 | `passes` | cleanup and templating skills a worker runs, in order | none |
 | `credentials` | renewals: a failure pattern and the skill that renews it | none |
 | `delivery` | ordered delivery stages (`steps` and `closeAfter`; legacy `merge` and `tag-deploy` normalize to `steps`) | `[merge]` |
-| `models` | `ticket` and `worker` thread models, set separately, each a model or a t3cm pool; `reviewer`, the model the review skill runs its reviewer on | `claude-opus-5-5`, effort `high`, when T3 confirms it offers Claude; else the provider's default. `reviewer`: none, so the review skill picks its own |
+| `models` | `ticket` and `worker` thread models, set separately, each a model or an inspan pool; `reviewer`, the model the review skill runs its reviewer on | `claude-opus-5-5`, effort `high`, when T3 confirms it offers Claude; else the provider's default. `reviewer`: none, so the review skill picks its own |
 
 A slot with no setting uses its default, so a machine with no config at all
 works. A [work profile](#work-profiles) overlays `review`, `passes` and
@@ -20,7 +20,7 @@ works. A [work profile](#work-profiles) overlays `review`, `passes` and
 
 Roles do not bulk-read all slots at start or on resume. Each step looks up
 only the slot it needs, right before it uses it, through `execute` (or
-`t3cm exec -` when `mcp__t3cm__execute` is not listed):
+`inspan exec -` when `mcp__inspan__execute` is not listed):
 
 | Step | Call |
 |---|---|
@@ -66,24 +66,24 @@ the user).
 run, in one note to the parent:
 `await wf.send({ kind: "note", body: "slot <slot>: <name> skipped, <reason>" })`.
 At the root, tell the user that line. A skipped slot never opens a gate,
-raises a blocker, or stops the ticket; `t3cm doctor` is where the user
+raises a blocker, or stops the ticket; `inspan doctor` is where the user
 repairs it.
 
-**No config.** When a slot's `source` is `"default"` and `t3cm` reports no
+**No config.** When a slot's `source` is `"default"` and `inspan` reports no
 user config (for example in `wf.slots().config`), every slot runs on its
 default. Tell the user once per run at the root: "No T3 workflow config yet,
-so every slot uses its default. Run the `setup-t3-workflow` skill to pick a
+so every slot uses its default. Run the `inspan-setup` skill to pick a
 reviewer, passes, delivery and models." A ticket with a parent sends that
 line up as a note.
 
 ### A pool on a model slot
 
 When `wf.slot("models")` returns a role whose `spec.pool` is set (and whose
-`modelSelection` is `{ pool: "<name>", pick: ... }`), t3cm picks the T3
-provider instance for each launch from the pool `<name>` in the t3cm config,
+`modelSelection` is `{ pool: "<name>", pick: ... }`), inspan picks the T3
+provider instance for each launch from the pool `<name>` in the inspan config,
 so threads spread across several accounts. The pool sets the model and
-effort; in a mixed pool, each member sets its own. `t3cm doctor` checks that
-every configured pool exists in t3cm's config.
+effort; in a mixed pool, each member sets its own. `inspan doctor` checks that
+every configured pool exists in inspan's config.
 
 - Just before the launch, call `await wf.pick({ pool: "<name>" })`. Pass its
   `modelSelection` to `t3_thread_launch` as it is, and compare the launched
@@ -113,7 +113,7 @@ members of another driver than the caller's, its `modelSelection` carries
 `wf.pick({ pool, avoidDriver })` so the reviewer runs on another provider
 than the worker. The worker turns `model` and `args` into the review
 skill's arguments, `provider=<instanceId> model=<model> effort=<effort>`
-then `args`, as the t3-worker procedure's Independent review says. t3cm
+then `args`, as the inspan-worker procedure's Independent review says. inspan
 never reads `args`; its grammar is the review skill's.
 
 ## Work profiles
@@ -180,8 +180,8 @@ The result's `profile` says which applied: `{ name, source }`, with
 `source` one of `"argument"`, `"link"`, `"parent"` or `"route"` (adding
 `matchedPaths`), or `null`. A `profile:<name>` label on a GitHub issue
 carries the profile onto a flow launch, and the ticket role reads it too.
-`t3cm slots --profile <name>` or `--files <path,...>` prints the overlay,
-and `t3cm doctor` checks every profile and route, and warns when a worker
+`inspan slots --profile <name>` or `--files <path,...>` prints the overlay,
+and `inspan doctor` checks every profile and route, and warns when a worker
 and its reviewer resolve to the same driver.
 
 ## Where settings live
@@ -189,7 +189,7 @@ and its reviewer resolve to the same driver.
 Settings layer slot by slot, highest precedence wins:
 
 1. The defaults above (`delivery` defaults to `[merge]`, `closeAfter: "ticket"`).
-2. The user config file: `$T3WF_CONFIG`, else `workflow.json` in t3cm's
+2. The user config file: `$T3WF_CONFIG`, else `workflow.json` in inspan's
    config directory (`$XDG_CONFIG_HOME/inspan/workflow.json`, by default
    `~/.config/inspan/workflow.json`, on Linux; `~/Library/Application
    Support/inspan/` on macOS; `%LOCALAPPDATA%\inspan\` on Windows).
@@ -197,7 +197,7 @@ Settings layer slot by slot, highest precedence wins:
    working).
 4. The repository's root `.inspan.json` (same JSON schema as the user
    config, without per-machine `steps` or `writtenBy`; written with
-   `t3cm setup write --repo-config`).
+   `inspan setup write --repo-config`).
 
 Older installs keep the user config at `~/.config/t3-workflow/config.json`
 and a repository's settings in `.t3-workflow.json`. Each is read while its
@@ -291,19 +291,19 @@ The user config file:
 ```
 
 A role set to a pool holds `pool` alone, such as
-`"worker": {"pool": "opus"}`. The pool's model and effort come from the t3cm
+`"worker": {"pool": "opus"}`. The pool's model and effort come from the inspan
 config.
 
 `"review": null` turns review off; leaving `review` out keeps the default.
 `match` is a regular expression (with lookaround and backreferences, matching
 Python's syntax) tried against the failing command's output by `wf.renewal`;
-`t3cm doctor` flags any pattern t3cm cannot compile.
+`inspan doctor` flags any pattern inspan cannot compile.
 
-Setup and t3cm write the last two keys themselves. `writtenBy` is the release
+Setup and inspan write the last two keys themselves. `writtenBy` is the release
 that last wrote the file. `steps` lists the setup steps done on this machine,
-by the ids in `setup-t3-workflow/steps.json`. That file lists each release's
+by the ids in `inspan-setup/steps.json`. That file lists each release's
 steps: an `interview` step is a slot setup asks about, and an `auto` step
-needs no answers, so `t3cm skills install` and `update` apply it. A file with
+needs no answers, so `inspan skills install` and `update` apply it. A file with
 no `steps` was written before setup recorded them, so every step marked
 `legacy` counts as done.
 
@@ -325,7 +325,7 @@ The `AGENTS.md` block reads these bullets and ignores the rest:
 
 A slot names a skill by its bare name (`sol-loop`) or its full name
 (`cbrip:sol-loop`). A bare name matches in any namespace. The service reads
-each agent's reported config folder (`X-T3-Config-Dir`, or `t3cm exec`'s
+each agent's reported config folder (`X-T3-Config-Dir`, or `inspan exec`'s
 environment) and applies its `settings.json` `enabledPlugins`, so disabled
 plugins never resolve. The search order:
 
@@ -349,7 +349,7 @@ by step, because the Skill tool refuses it.
 
 Antigravity has no Skill tool. For an Antigravity thread, the service
 resolves every skill found on disk as **inline** (`invoke: "inline"`, with
-its `path`), plugin skills included; `t3cm slots --no-t3` does the same in a
+its `path`), plugin skills included; `inspan slots --no-t3` does the same in a
 shell where `ANTIGRAVITY_AGENT` is set. Only a skill the session lists that
 no install folder holds keeps `invoke: "skill"`; use it the way the session
 offers its skills.
@@ -358,7 +358,7 @@ offers its skills.
 
 | Command | Use |
 |---|---|
-| `t3cm slots [--repo <dir>] [--json] [--no-t3] [--profile <name>] [--files <path,...>]` | print the service's slot resolution for this shell's agent and repository, with a work profile overlaid when `--profile` names one or `--files` matches a route |
-| `t3cm doctor [--repo <dir>] [--json] [--no-t3]` | check the whole workflow install (user config and `.inspan.json` shape, delivery step invariants, skills, models, pools, service, T3 connection, skills drift, setup steps); exits 1 on a problem |
-| `t3cm setup write --repo-config [--repo <dir>]` | validate and write repo-level slot settings (such as `delivery.steps`) to `.inspan.json` |
-| `t3cm doctor --resolve <name>` | list every installed skill a name matches, in search order |
+| `inspan slots [--repo <dir>] [--json] [--no-t3] [--profile <name>] [--files <path,...>]` | print the service's slot resolution for this shell's agent and repository, with a work profile overlaid when `--profile` names one or `--files` matches a route |
+| `inspan doctor [--repo <dir>] [--json] [--no-t3]` | check the whole workflow install (user config and `.inspan.json` shape, delivery step invariants, skills, models, pools, service, T3 connection, skills drift, setup steps); exits 1 on a problem |
+| `inspan setup write --repo-config [--repo <dir>]` | validate and write repo-level slot settings (such as `delivery.steps`) to `.inspan.json` |
+| `inspan doctor --resolve <name>` | list every installed skill a name matches, in search order |

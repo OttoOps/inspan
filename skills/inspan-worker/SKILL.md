@@ -1,10 +1,10 @@
 ---
-name: t3-worker
-description: Worker side of t3-ticket - build one PR in this T3 thread's worktree, review it with the configured reviewer, follow it to merged and deployed, hand off to the orchestrator. Use only from a t3-ticket launch brief or when told to be an issue's PR worker. A user handing over an issue to work is t3-ticket.
+name: inspan-worker
+description: Worker side of inspan-ticket - build one PR in this T3 thread's worktree, review it with the configured reviewer, follow it to merged and deployed, hand off to the orchestrator. Use only from an inspan-ticket launch brief or when told to be an issue's PR worker. A user handing over an issue to work is inspan-ticket.
 ---
 
-This role runs on the `t3-workflow` link protocol, as a child of the
-orchestrator. Invoke that skill first. t3cm's `roles` config says a
+This role runs on the `inspan-workflow` link protocol, as a child of the
+orchestrator. Invoke that skill first. inspan's `roles` config says a
 worker opens no links of its own.
 
 The worker procedure lives in one place: [procedure.md](procedure.md), next

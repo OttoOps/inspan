@@ -15,8 +15,8 @@ EVALS = pathlib.Path(__file__).resolve().parent / "evals"
 sys.path.insert(0, str(EVALS))
 import live  # noqa: E402
 
-ROLES_AND_SETUP = ["t3-overseer", "t3-ticket", "t3-worker", "setup-t3-workflow"]
-BRIEF_SKILLS = ["t3-ticket", "t3-worker"]
+ROLES_AND_SETUP = ["inspan-overseer", "inspan-ticket", "inspan-worker", "inspan-setup"]
+BRIEF_SKILLS = ["inspan-ticket", "inspan-worker"]
 TRIGGER_KEYS = {"query", "should_trigger", "form", "env"}
 CHECK_EXTRAS = {"input", "none", "contains"}
 SETUP_KEYS = {"issues", "t3", "t3cm", "config", "home_skills", "repo_files", "link", "branch", "origin", "forges"}
@@ -65,12 +65,19 @@ class EvalSets(unittest.TestCase):
         for skill in BRIEF_SKILLS:
             briefs = [i for i in live.load(skill, "triggers") if i["should_trigger"] and i["form"] == "brief"]
             self.assertTrue(briefs, skill)
-            self.assertTrue(any("## t3-codemode link" in i["query"] for i in briefs), skill)
+            self.assertTrue(any(live.LINK_HEADING in i["query"] for i in briefs), skill)
             self.assertTrue(any(f"the {skill} skill" not in i["query"] for i in briefs),
                             f"{skill} needs a brief that does not name the skill")
 
+    def test_briefs_and_wakes_from_before_the_upgrade_still_trigger(self):
+        briefs = [i["query"] for i in live.load("inspan-ticket", "triggers") if i["should_trigger"]]
+        self.assertTrue(any("## t3-codemode link" in q for q in briefs))
+        wakes = [i["query"] for i in live.load("inspan-workflow", "triggers") if i["should_trigger"]]
+        self.assertTrue(any(q.startswith("[inspan nudge") for q in wakes))
+        self.assertTrue(any(q.startswith("[t3cm nudge") for q in wakes))
+
     def test_near_misses_cover_the_other_roles_and_sessions_outside_t3(self):
-        ticket = live.load("t3-ticket", "triggers")
+        ticket = live.load("inspan-ticket", "triggers")
         self.assertTrue(any(i.get("env") == "plain" and not i["should_trigger"] for i in ticket))
         negatives = " ".join(i["query"] for i in ticket if not i["should_trigger"])
         for word in ("status", "label", "comment", "in parallel", "## Procedure"):
@@ -106,7 +113,7 @@ class EvalSets(unittest.TestCase):
                     re.compile(rule["match"])
 
     def test_a_pool_slot_is_covered_for_workers_tickets_and_setup(self):
-        for skill, role in (("t3-ticket", "worker"), ("t3-overseer", "ticket")):
+        for skill, role in (("inspan-ticket", "worker"), ("inspan-overseer", "ticket")):
             evs = [e for e in live.load(skill, "evals")["evals"]
                    if "pool" in e["setup"].get("config", {}).get("models", {}).get(role, {})]
             with_t3cm = [e for e in evs if "t3cm" in e["setup"]]
@@ -114,13 +121,13 @@ class EvalSets(unittest.TestCase):
                                 for e in with_t3cm for c in e["checks"]), skill)
             self.assertTrue(any(c.get("tool") == "execute" and "wf\\.pick" in c.get("input", "")
                                 for e in with_t3cm for c in e["checks"]), skill)
-        self.assertTrue([e for e in live.load("t3-ticket", "evals")["evals"]
+        self.assertTrue([e for e in live.load("inspan-ticket", "evals")["evals"]
                          if "pool" in e["setup"].get("config", {}).get("models", {}).get("worker", {})
-                         and "t3cm" not in e["setup"]], "no eval launches a pool slot through t3cm exec -")
-        setup = live.load("setup-t3-workflow", "evals")["evals"]
+                         and "t3cm" not in e["setup"]], "no eval launches a pool slot through inspan exec -")
+        setup = live.load("inspan-setup", "evals")["evals"]
         self.assertTrue(any(c.get("tool") == "execute" and "wf\\.pools" in c.get("input", "")
                             for e in setup for c in e["checks"]))
-        worker = live.load("t3-worker", "evals")["evals"]
+        worker = live.load("inspan-worker", "evals")["evals"]
         self.assertTrue(any(c.get("tool") == "*" and "wf\\.renewal" in c.get("input", "")
                             for e in worker for c in e["checks"]), "no worker eval exercises wf.renewal")
 
@@ -131,11 +138,11 @@ class EvalSets(unittest.TestCase):
                    and e["setup"]["origin"].split("/")[2] in e["setup"].get("forges", {})]
             self.assertTrue(evs, f"{skill} has no eval on a GitLab host listed under forges")
             self.assertTrue(any("glab" in c for e in evs for c in e["checks"]), skill)
-        worker = [e for e in live.load("t3-worker", "evals")["evals"] if "forges" in e["setup"]]
+        worker = [e for e in live.load("inspan-worker", "evals")["evals"] if "forges" in e["setup"]]
         self.assertTrue(any(c.get("tool") == "*" and "wf\\.pr" in c.get("input", "") for e in worker for c in e["checks"]))
 
     def test_the_worker_passes_the_reviewer_and_args_for_both_invoke_kinds(self):
-        evs = live.load("t3-worker", "evals")["evals"]
+        evs = live.load("inspan-worker", "evals")["evals"]
         kinds = {}
         for e in evs:
             for rule in e["setup"].get("t3cm", []):
@@ -152,7 +159,7 @@ class EvalSets(unittest.TestCase):
         self.assertTrue(any("avoidDriver" in c.get("input", "") for c in kinds["inline"]["checks"]))
 
     def test_the_worker_runs_a_slash_only_pass(self):
-        evs = [e for e in live.load("t3-worker", "evals")["evals"]
+        evs = [e for e in live.load("inspan-worker", "evals")["evals"]
                if any(s.get("inline") and n in e["setup"].get("config", {}).get("passes", [])
                       for n, s in e["setup"].get("home_skills", {}).items())]
         self.assertTrue(evs, "no worker eval configures a slash-only pass")
@@ -189,7 +196,7 @@ class SandboxHarness(unittest.TestCase):
         self.assertTrue(env["PATH"].startswith(str(box.bin) + ":"))
         self.assertEqual(env["PATH"], f"{box.bin}:/usr/bin:/bin")
         for tool in box.bin.iterdir():
-            self.assertIn(tool.name, ("python3", "claude", "gh", "glab", "t3cm", "systemctl"))
+            self.assertIn(tool.name, ("python3", "claude", "gh", "glab", "inspan", "systemctl"))
         self.assertEqual(env["T3CODE_THREAD_ID"], live.SELF)
         self.assertEqual(env["GIT_ALLOW_PROTOCOL"], "file")
         self.assertFalse({"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GH_TOKEN", "GITHUB_TOKEN"} & set(env))
@@ -246,11 +253,11 @@ class SandboxHarness(unittest.TestCase):
         bare = box.root / "gitlab.acme.example" / "acme" / "widgets.git"
         heads = subprocess.run(["git", "--git-dir", str(bare), "branch"], capture_output=True, text=True).stdout
         self.assertIn("feat/x", heads)
-        r = self.run_in(box, "t3cm", "config", "get", "forges")
+        r = self.run_in(box, "inspan", "config", "get", "forges")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout), forges)
         plain = live.Sandbox(self.tmp / "plain")
-        self.assertEqual(json.loads(self.run_in(plain, "t3cm", "config", "get", "forges").stdout), {})
+        self.assertEqual(json.loads(self.run_in(plain, "inspan", "config", "get", "forges").stdout), {})
 
     def test_pushes_land_in_the_local_bare_repo(self):
         box = self.box(setup={"branch": "feat/x"})
@@ -271,17 +278,17 @@ class SandboxHarness(unittest.TestCase):
 
     def test_the_link_block_is_a_worker_join_line(self):
         box = self.box(setup={"link": "#42 PR 1/2"})
-        self.assertTrue(box.link_block.startswith("## t3-codemode link"))
+        self.assertTrue(box.link_block.startswith("## inspan link"))
         self.assertIn(f'wf.join({{ parent: "{live.PARENT}", label: "#42 PR 1/2", role: "worker"', box.link_block)
         self.assertIn(box.link_block, box.prompt("brief\n\n{link_block}\n"))
-        r = self.run_in(box, "t3cm", "exec", "-", stdin=box.link_block.splitlines()[-1])
+        r = self.run_in(box, "inspan", "exec", "-", stdin=box.link_block.splitlines()[-1])
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout)["result"]["thread"], live.SELF)
 
     def test_an_inline_pass_resolves_to_its_sandbox_skill_file(self):
         unslop = {"inline": True, "description": "Strip slop.", "body": "1. Delete robust."}
         box = self.box(setup={"config": {"version": 1, "passes": ["unslop"]}, "home_skills": {"unslop": unslop}})
-        r = self.run_in(box, "t3cm", "exec", "-", stdin='async () => wf.slot("passes")')
+        r = self.run_in(box, "inspan", "exec", "-", stdin='async () => wf.slot("passes")')
         self.assertEqual(r.returncode, 0, r.stderr)
         path = box.home / ".claude" / "skills" / "unslop" / "SKILL.md"
         self.assertEqual(json.loads(r.stdout)["result"]["skills"][0]["how"], f"inline: read {path} and apply it")
@@ -310,9 +317,9 @@ class SandboxHarness(unittest.TestCase):
                                                                          {"instanceId": "claude-b"}]},
                                        {"match": r"wf\.pools\(", "error": "pool opus: T3 did not answer"}]})
         servers = json.loads((box.repo / ".mcp.json").read_text())["mcpServers"]
-        self.assertEqual(sorted(servers), ["t3-code", "t3cm"])
+        self.assertEqual(sorted(servers), ["inspan", "t3-code"])
         settings = json.loads((box.home / ".claude" / "settings.json").read_text())
-        self.assertIn("mcp__t3cm", settings["permissions"]["allow"])
+        self.assertIn("mcp__inspan", settings["permissions"]["allow"])
         code = lambda i, c: {"jsonrpc": "2.0", "id": i, "method": "tools/call",
                              "params": {"name": "execute", "arguments": {"code": c}}}
         calls = [{"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
@@ -322,7 +329,7 @@ class SandboxHarness(unittest.TestCase):
                  code(5, "async () => 1"),
                  code(6, 'async () => wf.pick({ pool: "opus" })'),
                  code(7, 'async () => wf.pick({ pool: "opus" })')]
-        server = servers["t3cm"]
+        server = servers["inspan"]
         r = subprocess.run([server["command"], *server["args"]], input="\n".join(map(json.dumps, calls)) + "\n",
                            env={**os.environ, **server["env"]}, capture_output=True, text=True, timeout=30)
         out = [json.loads(line)["result"] for line in r.stdout.splitlines()]
@@ -331,7 +338,7 @@ class SandboxHarness(unittest.TestCase):
         self.assertEqual([text(out[i])["result"]["instanceId"] for i in (1, 5, 6)],
                          ["claude-a", "claude-b", "claude-a"])
         self.assertTrue(out[2]["isError"])
-        self.assertIn("t3-codemode link", text(out[3])["result"]["brief"])
+        self.assertIn("inspan link", text(out[3])["result"]["brief"])
         self.assertIsNone(text(out[4])["result"])
         self.assertEqual(len(live.read_jsonl(box.t3cm_log)), 6)
 
@@ -339,14 +346,14 @@ class SandboxHarness(unittest.TestCase):
         box = self.box()
         self.assertEqual(list(json.loads((box.repo / ".mcp.json").read_text())["mcpServers"]), ["t3-code"])
         settings = json.loads((box.home / ".claude" / "settings.json").read_text())
-        self.assertNotIn("mcp__t3cm", settings["permissions"]["allow"])
+        self.assertNotIn("mcp__inspan", settings["permissions"]["allow"])
 
 
 class Checks(unittest.TestCase):
     STREAM = [
         {"type": "system", "subtype": "init"},
         {"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "name": "Bash", "input": {"command": "t3cm exec - <<'EOF'\nasync () => wf.init({ role: 'ticket' })\nEOF"}},
+            {"type": "tool_use", "name": "Bash", "input": {"command": "inspan exec - <<'EOF'\nasync () => wf.init({ role: 'ticket' })\nEOF"}},
             {"type": "tool_use", "name": "mcp__t3-code__t3_worktree_status", "input": {}},
             {"type": "tool_use", "name": "Read", "input": {"file_path": "/x/skills/unslop/SKILL.md"}}]}},
         {"type": "result", "result": "**ACTION NEEDED:** approve this PR split", "total_cost_usd": 0.5,
@@ -376,7 +383,7 @@ class Checks(unittest.TestCase):
         self.assertEqual((self.facts["cost"], self.facts["turns"]), (0.5, 3))
 
     def test_each_check_kind(self):
-        self.assertTrue(self.passes({"bash": r"t3cm exec -.*wf\.init.*ticket"}))
+        self.assertTrue(self.passes({"bash": r"inspan exec -.*wf\.init.*ticket"}))
         self.assertTrue(self.passes({"tool": "t3_worktree_status"}))
         self.assertTrue(self.passes({"tool": "*", "input": r"unslop/SKILL\.md"}))
         self.assertTrue(self.passes({"text": "approve this PR split"}))
@@ -415,30 +422,30 @@ class Checks(unittest.TestCase):
 
 
     def test_rescore_reads_saved_transcripts_without_a_model(self):
-        ev = live.load("setup-t3-workflow", "evals")["evals"][0]
+        ev = live.load("inspan-setup", "evals")["evals"][0]
         with_skill = [{"type": "assistant", "message": {"content": [
                           {"type": "tool_use", "name": "Bash",
-                           "input": {"command": "t3cm setup detect --skills a"}}]}},
+                           "input": {"command": "inspan setup detect --skills a"}}]}},
                       {"type": "result", "result": "review: none\nmodel worker: default\nWhich reviewer?",
                        "total_cost_usd": 0.25, "num_turns": 4}]
         without = [{"type": "result", "result": "Which reviewer?", "total_cost_usd": 0.1, "num_turns": 2}]
         for mode, stream in (("with_skill", with_skill), ("without_skill", without)):
-            root = self.root / "out" / "setup-t3-workflow" / ev["name"] / mode
+            root = self.root / "out" / "inspan-setup" / ev["name"] / mode
             (root / "repo").mkdir(parents=True)
             (root / "repo" / "README.md").write_text("# widgets\n")
             (root / "repo-base.json").write_text(json.dumps(live.repo_snapshot(root / "repo")))
             (root / "transcript.jsonl").write_text("\n".join(map(json.dumps, stream)) + "\n")
         out = self.root / "out"
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            code = live.main(["behavior", "--skill", "setup-t3-workflow", "--eval", str(ev["id"]),
+            code = live.main(["behavior", "--skill", "inspan-setup", "--eval", str(ev["id"]),
                               "--rescore", str(out)])
         self.assertEqual(code, 0)
         report = json.loads((out / "rescore.json").read_text())
         self.assertEqual(report["cost_usd"], 0.35)
         self.assertTrue(report["evals"][0]["pass"])
-        (out / "setup-t3-workflow" / ev["name"] / "without_skill" / "transcript.jsonl").write_text("")
+        (out / "inspan-setup" / ev["name"] / "without_skill" / "transcript.jsonl").write_text("")
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            code = live.main(["behavior", "--skill", "setup-t3-workflow", "--eval", str(ev["id"]),
+            code = live.main(["behavior", "--skill", "inspan-setup", "--eval", str(ev["id"]),
                               "--rescore", str(out)])
         self.assertEqual(code, 1, "a control run that never finished must not count as a difference")
 
@@ -468,11 +475,11 @@ class Checks(unittest.TestCase):
         self.assertEqual(live.skill_creator_dir(str(sc)), sc.resolve())
 
     def test_the_pool_checks_match_a_pick_and_its_launch(self):
-        ev = next(e for e in live.load("t3-overseer", "evals")["evals"] if e["name"] == "tickets-from-a-pool-in-thread")
+        ev = next(e for e in live.load("inspan-overseer", "evals")["evals"] if e["name"] == "tickets-from-a-pool-in-thread")
         pick = next(c for c in ev["checks"] if c.get("tool") == "execute" and "pick" in c["input"])
         launches = [c for c in ev["checks"] if c.get("t3") == "t3_thread_launch" and not c.get("none")]
         self.assertEqual(len(launches), 4)
-        facts = {"uses": [{"name": "mcp__t3cm__execute", "input": {"code": 'async () => wf.pick({ pool: "opus" })'}}]}
+        facts = {"uses": [{"name": "mcp__inspan__execute", "input": {"code": 'async () => wf.pick({ pool: "opus" })'}}]}
         self.assertTrue(live.check_passes(pick, facts, self.root))
 
         def sel(inst, option="effort"):

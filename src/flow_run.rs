@@ -303,7 +303,7 @@ fn started_body(run: &FlowRun) -> String {
     let labels: Vec<&str> = run.members.iter().map(|m| m.label.as_str()).collect();
     format!(
         "Flow run {} started for epic {} over {} sub-issues: {}. Each one launches as its own board ticket once \
-         its blockers close, so take none of them yourself. Stay on as the epic's watcher, as the t3-ticket \
+         its blockers close, so take none of them yourself. Stay on as the epic's watcher, as the inspan-ticket \
          skill's \"Epic runs\" section says: post the split, pick up rulings, and close the epic once its last \
          sub-issue closes.",
         run.id(),
@@ -717,7 +717,7 @@ impl Wf {
         if let Some(epic) = run.epic() {
             let body = format!(
                 "Flow run {} finished: nothing in epic {epic} is left to launch. As its watcher, close each nested \
-                 epic and then the epic once every sub-issue is closed, as the t3-ticket skill's \"Epic runs\" \
+                 epic and then the epic once every sub-issue is closed, as the inspan-ticket skill's \"Epic runs\" \
                  section says.",
                 run.id()
             );

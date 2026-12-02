@@ -687,7 +687,7 @@ When the T3 workflow skills are behind this release, edited, installed by
 `npx skills`, or a setup step is missing, the header shows a warning button
 such as **Skills out of date** or **Setup step missing**. Its panel says what
 drifted and lists each command that fixes it, such as `t3cm skills update` or
-`run setup-t3-workflow: new slot models`, each with a copy button. The button
+`run inspan-setup: new slot models`, each with a copy button. The button
 goes away on the next check after the fix. A machine with no skills installed
 shows nothing.
 
@@ -823,7 +823,7 @@ line.
 
 ### Delivery gates and chains
 
-The board keeps no delivery wording of its own. `t3-ticket` reads ordered
+The board keeps no delivery wording of its own. `inspan-ticket` reads ordered
 stages from `wf.slot("delivery", { files })` and passes explicit `options` on
 each `wf.send({ kind: "gate", gate, body, options })` call. The builtin merge
 stage keeps `gate: "merge"` so GitHub reconcile tracks the PR, holds approval
@@ -832,7 +832,7 @@ gated stage uses `gate: "delivery:<id>"`, such as `gate: "delivery:deploy"` or
 `gate: "delivery:publish"`.
 
 When a gated stage is followed by a consecutive run of `gate: "chain"` stages,
-`t3-ticket` passes one button per composable prefix, longest first, within the
+`inspan-ticket` passes one button per composable prefix, longest first, within the
 board's 8-button and 60-character limits. For a pipeline with `merge`
 (`always`), `deploy` (`chain`), and `verify` (`chain`), the merge gate sends:
 
@@ -1095,7 +1095,7 @@ checks its choice against T3's `orchestrator_capabilities`. An unmapped repo, a
 missing or disabled instance, an unlisted model, an unsupported effort, an
 unknown or exhausted pool, or a failed launch throws and leaves an error card,
 never falling back to the built-in default. The launched thread is told to use
-the `t3-ticket` skill, which lives in this repo's `skills/` folder and is
+the `inspan-ticket` skill, which lives in this repo's `skills/` folder and is
 installed as an agent skill, apart from the service.
 [The workflow skills](getting-started.md#the-workflow-skills) covers installing
 them. Without the skills installed, launched threads do not know the workflow.
@@ -1120,7 +1120,7 @@ throws and leaves an error card.
 
 A thread that files a GitHub issue reports it with `wf.issue`, and the board
 keeps it on a list of new issues until someone acts on it. Threads know to
-report because `setup-t3-workflow` installs a short rule that Claude Code and
+report because `inspan-setup` installs a short rule that Claude Code and
 Codex load in every session, so it reaches threads that run none of the
 [workflow skills](getting-started.md#the-workflow-skills). Each entry records
 the issue's URL, `repo` and `number`, and the `title` and `note` the thread
@@ -1185,7 +1185,7 @@ tint holds still for a moment and then goes, with no fade.
 ## The flow
 
 With a [`flow` block](config.md#flow) in the config, which you can set from
-[Settings](#settings) under **Flow**, from `setup-t3-workflow`, or with
+[Settings](#settings) under **Flow**, from `inspan-setup`, or with
 `t3cm config`, the board starts the next ready issue when a ticket slot opens.
 A slot opens when a flow ticket sends its
 handoff or `closed`, when its link closes because its thread is gone or
@@ -1396,7 +1396,7 @@ worktrees, active ticket links and repository trees:
   `<type>/<n>-...` branch names) and inspects local worktree branch ancestry
   with `git merge-base`. When PR B targets PR A's head branch or descends from
   A's commits ahead of the default branch, t3cm emits a hard `prStack` edge
-  between their issues. Active `t3-ticket` / `t3-worker` links carrying
+  between their issues. Active `inspan-ticket` / `inspan-worker` links carrying
   sequential `part: n/N` chains under the same parent emit `prStack` edges as
   well. A `prStack` edge holds the dependent issue out of `queue` until the
   base PR merges or the earlier part closes, and carries optional `branch`,
@@ -1933,7 +1933,7 @@ front of `127.0.0.1:47731`, configure [`board.remote`](config.md#remote-board)
 in `config.json`, and restart `t3cm`. `/mcp`, `/healthz` and `/reload` stay
 loopback-only.
 
-The `setup-t3-workflow` skill offers remote access as its last slot. It runs
+The `inspan-setup` skill offers remote access as its last slot. It runs
 the commands below, restarts the service and checks the result.
 
 Five commands manage remote access from the host:

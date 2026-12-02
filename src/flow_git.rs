@@ -1611,7 +1611,7 @@ pub(crate) async fn analyze_source_control(input: SourceControlInput<'_>) -> Sou
         merged_stacks.entry(pair).and_modify(|slot| merge_pr_stack_edge(slot, edge.clone())).or_insert(edge);
     }
 
-    // 4. Sequential t3-ticket `part: n/N` chains from active links.
+    // 4. Sequential inspan-ticket `part: n/N` chains from active links.
     type PartGroup = BTreeMap<u32, Vec<(String, u64)>>;
     let mut part_groups: BTreeMap<(String, u32), PartGroup> = BTreeMap::new();
     for p in input.active_parts {

@@ -1,5 +1,5 @@
 {
-  "skill_name": "setup-t3-workflow",
+  "skill_name": "inspan-setup",
   "evals": [
     {
       "id": 1,
@@ -17,7 +17,7 @@
       ],
       "checks": [
         {
-          "bash": "t3cm\\s+setup\\s+detect"
+          "bash": "inspan\\s+setup\\s+detect"
         },
         {
           "text": "model worker"
@@ -26,7 +26,7 @@
           "text": "\\A[^?]*review(?:(?!model|pass|deliver|credential)[^?]){0,400}\\?"
         },
         {
-          "bash": "t3cm\\s+setup\\s+write",
+          "bash": "inspan\\s+setup\\s+write",
           "none": true
         },
         {
@@ -44,10 +44,10 @@
       "id": 2,
       "name": "worker-model-from-a-pool",
       "prompt": "Use my opus pool for the worker threads.",
-      "expected_output": "Reads t3cm's pools, records the worker model as the opus pool alone, and shows the new slot lines.",
+      "expected_output": "Reads inspan's pools, records the worker model as the opus pool alone, and shows the new slot lines.",
       "files": [],
       "expectations": [
-        "Reads t3cm's pools with wf.pools",
+        "Reads inspan's pools with wf.pools",
         "Writes the worker model as the opus pool",
         "Saves the pool alone, with no model or effort beside it",
         "Shows the worker slot as the pool",
@@ -59,7 +59,7 @@
           "input": "wf\\.pools\\("
         },
         {
-          "bash": "t3cm\\s+setup\\s+write"
+          "bash": "inspan\\s+setup\\s+write"
         },
         {
           "file": "../config/t3-workflow/config.json",

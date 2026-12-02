@@ -1,10 +1,10 @@
 # Report the GitHub issues you file
 
-The setup-t3-workflow skill installs this rule and rewrites it on each run.
+The inspan-setup skill installs this rule and rewrites it on each run.
 Put your own rules in another file.
 
 Every GitHub issue you file carries its dependency metadata and is reported to
-the t3cm board as part of filing it. This holds in every thread, whatever
+the inspan board as part of filing it. This holds in every thread, whatever
 skills it runs and whether or not it has a T3 workflow link, across every
 filing path (`gh issue create`, GitHub MCP, or any skill filing a follow-up).
 
@@ -22,11 +22,11 @@ track, priority, or touched-file path applies (omit lines that do not apply):
 - Touches: `path/a`, `path/b`
 ```
 
-## Wiring and reporting through t3cm
+## Wiring and reporting through inspan
 
-Call t3cm's `execute` tool, or pipe the same async arrow function to
-`t3cm exec -` (`~/.local/bin/t3cm` when `t3cm` is not on `PATH`). When neither
-is installed, still write the `## Flow` block and skip the t3cm call.
+Call inspan's `execute` tool, or pipe the same async arrow function to
+`inspan exec -` (`~/.local/bin/inspan` when `inspan` is not on `PATH`). When neither
+is installed, still write the `## Flow` block and skip the inspan call.
 
 - **Multiple related issues** (an epic with sub-issues, or a phased plan): file
   the whole plan in one `wf.fileIssues` call using symbolic local `id`s:

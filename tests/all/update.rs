@@ -283,7 +283,7 @@ async fn an_up_to_date_update_still_repairs_the_skills() {
     let current = format!("v{}", env!("CARGO_PKG_VERSION"));
     let (out, back) = tokio::task::spawn_blocking(move || {
         install_skills(&env);
-        let file = env.dir.path().join(".agents/skills/t3-worker/procedure.md");
+        let file = env.dir.path().join(".agents/skills/inspan-worker/procedure.md");
         std::fs::remove_file(&file).unwrap();
         let out = env.t3cm(&["update", "--no-restart", "--port", "9", "--version", &current]);
         (out, file.is_file())
@@ -302,7 +302,7 @@ async fn an_up_to_date_update_waits_for_a_running_update() {
     let current = format!("v{}", env!("CARGO_PKG_VERSION"));
     let (blocked, back_while_held, after, back) = tokio::task::spawn_blocking(move || {
         install_skills(&env);
-        let file = env.dir.path().join(".agents/skills/t3-worker/procedure.md");
+        let file = env.dir.path().join(".agents/skills/inspan-worker/procedure.md");
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir_all(env.state()).unwrap();
         let lock = std::fs::File::create(env.state().join("update.lock")).unwrap();

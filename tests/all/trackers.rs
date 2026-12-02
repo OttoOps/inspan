@@ -214,7 +214,7 @@ async fn launches_jira_ref_via_trackers_config_and_dedupes_browse_url() {
     let l = &h.fake.launched()[0];
     assert_eq!(l["projectId"], "p-widgets");
     let msg = l["message"].as_str().unwrap();
-    assert!(msg.starts_with("Work PROJ-123 with the t3-ticket skill."), "{msg}");
+    assert!(msg.starts_with("Work PROJ-123 with the inspan-ticket skill."), "{msg}");
     assert!(
         msg.contains(r#"wf.join({ parent: "board", label: "PROJ-123", role: "ticket", issue: "PROJ-123", launchId: ""#),
         "{msg}"
@@ -252,7 +252,7 @@ async fn launches_jira_browse_url_with_jira_key_over_host_and_explicit_project_o
     assert_eq!(r["label"], "ENG-7");
     assert_eq!(r["title"], "ENG-7: Fix sync");
     let msg = h.fake.launched()[0]["message"].as_str().unwrap().to_string();
-    assert!(msg.starts_with("Work https://jira.acme.example/browse/ENG-7 with the t3-ticket skill."), "{msg}");
+    assert!(msg.starts_with("Work https://jira.acme.example/browse/ENG-7 with the inspan-ticket skill."), "{msg}");
 
     // Jira key mapping takes precedence over host mapping
     let out = h.exec("async () => wf.launchTicket({ issue: 'https://jira.acme.example/browse/OPS-9' })").await;
@@ -269,7 +269,9 @@ async fn launches_jira_browse_url_with_jira_key_over_host_and_explicit_project_o
     let r = result(&out);
     assert_eq!(r["projectId"], "p-override");
     assert_eq!(r["label"], "UNMAPPED-5");
-    assert!(h.fake.launched()[3]["message"].as_str().unwrap().starts_with("Work UNMAPPED-5 with the t3-ticket skill."));
+    assert!(
+        h.fake.launched()[3]["message"].as_str().unwrap().starts_with("Work UNMAPPED-5 with the inspan-ticket skill.")
+    );
 }
 
 #[tokio::test]
@@ -298,7 +300,7 @@ async fn launches_gitlab_url_by_origin_remote_or_host_mapping_and_disambiguates_
     assert_eq!(gl["label"], "gitlab.acme.example/team/sub/widgets#41");
     let msg = h.fake.launched()[1]["message"].as_str().unwrap().to_string();
     assert!(
-        msg.starts_with("Work https://gitlab.acme.example/team/sub/widgets/-/issues/41 with the t3-ticket skill."),
+        msg.starts_with("Work https://gitlab.acme.example/team/sub/widgets/-/issues/41 with the inspan-ticket skill."),
         "{msg}"
     );
     let call = msg.lines().find(|line| line.starts_with("async () =>")).unwrap();

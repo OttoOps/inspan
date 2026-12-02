@@ -797,7 +797,7 @@ that come due together arrive in one message, deepest first, so an issue
 blocked by one can launch once it closes. `wf.flow.start` lists those tickets in `watchers`, and `wf.flow.runs()`
 lists an epic run's nested epics in `nested`. The
 watcher posts the split, picks up rulings and closes the epic once its last
-sub-issue closes, as the `t3-ticket` skill's "Epic runs" section says.
+sub-issue closes, as the `inspan-ticket` skill's "Epic runs" section says.
 
 ```js
 async () => {
