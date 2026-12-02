@@ -12865,6 +12865,141 @@ return out;"##
     assert_eq!(r["answer"], json!([]), "a worker ref split by Markdown is not half a chip: {r}");
 }
 
+const TOKENS: &str = "[[ticket:t3-codemode#2]] waits on [[card:b7]] after [[pr:widgets#657]]; [[worker:t3-codemode#2 PR 2/4]] pushed \
+                      [[commit:abc1234]] for [[issue:gadgets#30]], and `[[issue:acme/widgets#41]]` waits on [[pr:PR #700]]. \
+                      Not: [[ticket:widgets#99]], [[pr:#1]], [[card:c4]], [[card:t3-codemode#2]], [[commit:1234567]], [[worker:#2 PR 2/4]], [[issue:gizmos#5]], [[thread:x]].";
+
+#[tokio::test]
+async fn ref_tokens_render_as_chips_in_an_answer_a_note_and_a_card() {
+    let (html, st) = ref_page(&[("Where do things stand?", TOKENS)]).await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{REF_BOARD}{REF_MORE}
+const m = more();
+m.cards = m.cards.map((c) => ({{ ...c, text: "[[ticket:t3-codemode#2]] waits on [[pr:widgets#657]].\n**ACTION NEEDED:** reply \"merge\" to merge [[pr:widgets#657]], here: https://github.com/acme/widgets/pull/657" }}));
+emitState({{ ...m, feed: [note({TOKENS:?})] }});
+const aa = q("#asks .aa"), fd = q("#feed .msg"), c = card("b7");
+return {{ answer: refs(aa), feed: refs(fd), ask: refs(c.querySelector('[data-part="ask"]')), detail: refs(c.querySelector('[data-part="detail"]')),
+  text: aa.textContent, feedText: fd.textContent, titles: [aa.getAttribute("title"), fd.getAttribute("title"), c.querySelector('[data-part="q"]').getAttribute("title")],
+  live: document.getElementById("live").textContent, code: aa.querySelectorAll("code").length }};"##
+        ),
+    );
+    let want = json!([
+        ["ticket", "t3-codemode#2"],
+        ["card", "b7mergemerge and deployReply"],
+        ["pr", "#657 merged"],
+        ["worker", "#2 PR 2/4"],
+        ["commit", "abc1234"],
+        ["issue", "gadgets#30"],
+        ["ticket", "widgets#41"],
+        ["pr", "#700 open"]
+    ]);
+    assert_eq!(r["answer"], want, "{r}");
+    assert_eq!(r["feed"], want, "{r}");
+    assert_eq!(r["code"], 0, "{r}");
+    assert_eq!(r["ask"], json!([["pr", "#657 merged"]]), "{r}");
+    assert_eq!(r["detail"], json!([["ticket", "t3-codemode#2"], ["pr", "#657 merged"]]), "{r}");
+    let not = "Not: widgets#99, #1, c4, t3-codemode#2, 1234567, #2 PR 2/4, gizmos#5, x.";
+    for k in ["text", "feedText"] {
+        assert!(r[k].as_str().unwrap().ends_with(not), "an unresolved token shows its plain id: {r}");
+    }
+    for t in r["titles"].as_array().unwrap().iter().chain([&r["live"]]) {
+        assert!(!t.as_str().unwrap().contains("[["), "{r}");
+    }
+    assert!(r["titles"][0].as_str().unwrap().starts_with("t3-codemode#2 waits on b7 after #657 merged; "), "{r}");
+}
+
+#[tokio::test]
+async fn a_token_cut_by_the_answer_cap_or_a_note_shows_its_plain_id() {
+    let answer = format!("{} [[ticket:t3-codemode#21]] waits.", "x".repeat(1477));
+    let (html, st) = ref_page(&[
+        ("Long?", &answer),
+        ("Short?", "See [[ticket:t3-codemode#2…"),
+        ("Bold?", "Bold **[[ticket:t3-codemode#2…**"),
+        ("Code?", "Code `[[ticket:t3-codemode#2…`"),
+    ])
+    .await;
+    let long = st["asks"].as_array().unwrap().iter().find(|a| a["question"] == "Long?").unwrap();
+    assert_eq!(long["answerCut"], true);
+    assert!(long["answer"].as_str().unwrap().ends_with(" [[ticket:t3-codemode#2..."), "{st}");
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{REF_BOARD}{REF_MORE}
+emitState({{ ...more(), feed: [note("Waiting on [[pr:widgets#657]] and [[ticket:t3-codemode#2]] after [[pr:widgets#65...")] }});
+const all = document.querySelectorAll("#asks .aa"), fd = q("#feed .msg");
+const aa = all.find((a) => a.textContent.length > 1000), short = all.filter((a) => a.textContent.length < 1000);
+return {{ answer: refs(aa), tail: aa.textContent.slice(-18), title: aa.getAttribute("title").slice(-18), feed: refs(fd), feedText: fd.textContent,
+  short: short.map((a) => [refs(a), a.textContent]).sort() }};"##
+        ),
+    );
+    assert_eq!(r["answer"], json!([]), "a cut id never resolves to the ticket it starts with: {r}");
+    assert_eq!(r["tail"], "x t3-codemode#2...", "{r}");
+    assert_eq!(r["title"], "x t3-codemode#2...", "{r}");
+    assert_eq!(r["feed"], json!([["pr", "#657 merged"], ["ticket", "t3-codemode#2"]]), "{r}");
+    assert_eq!(r["feedText"], "Waiting on #657 merged and t3-codemode#2 after widgets#65...", "{r}");
+    assert_eq!(
+        r["short"],
+        json!([[[], "Bold t3-codemode#2…"], [[], "Code t3-codemode#2…"], [[], "See t3-codemode#2…"]]),
+        "a cut token at the end shows its id without the cut flag, in bold or code too: {r}"
+    );
+}
+
+#[tokio::test]
+async fn a_token_keeps_its_own_id_and_repo() {
+    let (html, st) = ref_page(&[]).await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{REF_BOARD}{REF_MORE}
+const m = more();
+m.tree.push(T("pr-tools#1", {{ issue: "acme/pr-tools#1", pr: PR("pr-tools", 5, "open") }}), T("gizmos#3", {{ issue: "acme/gizmos#3", pr: {{ ...PR("gizmos", 9, "open"), head: "abc1234fff0000abc1234fff0000abc1234fff00" }} }}));
+const say = (head) => {{ emitState({{ ...m, feed: [note(head)] }}); const fd = q("#feed .msg"); return [refs(fd), fd.textContent]; }};
+return {{
+  repo: say("[[pr:pr-tools#5]] and [[pr:widgets#700]]."),
+  full: say("Pushed [[commit:" + HEAD + "]]."),
+  short: say("Pushed [[commit:abc1234]] at " + HEAD + "."),
+  title: (say("[[ticket:my__repo#12]] is **done**."), q("#feed .msg").getAttribute("title")),
+  cut: [say("Bold **[[ticket:my__repo#12…**"), q("#feed .msg").getAttribute("title")],
+}};"##
+        ),
+    );
+    assert_eq!(
+        r["repo"],
+        json!([[["pr", "#5 open"]], "#5 open and widgets#700."]),
+        "a repo starting with pr qualifies its PR, a wrong repo stays plain: {r}"
+    );
+    assert_eq!(
+        r["full"],
+        json!([[["commit", "abc1234"]], "Pushed abc1234."]),
+        "a full SHA token is not shortened before it resolves: {r}"
+    );
+    assert_eq!(
+        r["short"],
+        json!([[["commit", "abc1234"]], "Pushed abc1234 at abc1234."]),
+        "an ambiguous short SHA token stays plain, whatever full SHA sits beside it: {r}"
+    );
+    assert_eq!(r["title"], "my__repo#12 is done.", "a tooltip keeps the marks inside a token: {r}");
+    assert_eq!(
+        r["cut"],
+        json!([[[], "Bold my__repo#12…"], "Bold my__repo#12…"]),
+        "a cut token before closing marks shows its id: {r}"
+    );
+}
+
+#[tokio::test]
+async fn a_ticket_last_message_carries_its_iso_time() {
+    let h = H::new();
+    join_board(&h, TICKET, "widgets#41").await;
+    h.wf(TICKET, "send", json!({"kind": "note", "body": "Waiting on [[card:b7]]."})).await;
+    let last = by_label(&snapshot(&h)["tree"], "widgets#41")["last"].clone();
+    assert!(last["iso"].as_str().is_some_and(|t| t.starts_with("20") && t.contains('T')), "{last}");
+}
+
 #[tokio::test]
 async fn the_full_message_on_a_card_and_in_the_inspector_shows_chips() {
     let (html, st) = ref_page(&[]).await;
