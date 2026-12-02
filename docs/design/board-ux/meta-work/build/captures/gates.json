@@ -35,7 +35,7 @@
             "watch": "epic watcher · run-1",
             "pill": "Blocked on you",
             "pillShown": true,
-            "mark": "idle",
+            "mark": null,
             "jump": null,
             "note": "2/12 done · 3 running · 1 blocked · 6 waiting",
             "noteWhole": true,
@@ -53,6 +53,23 @@
             "initiative": 13,
             "state": 13,
             "repo": 13
+          },
+          "modes": {
+            "initiative": [
+              "initiative"
+            ],
+            "state": [
+              "state"
+            ],
+            "repo": [
+              "repo"
+            ],
+            "expanded": [
+              "initiative"
+            ],
+            "folded": [
+              "initiative"
+            ]
           },
           "groups": {
             "initiative": [
@@ -98,6 +115,16 @@
             "run:run-1",
             "track:ledger-v2"
           ],
+          "shownAfterFold": [
+            "atlas#9",
+            "ledger#40",
+            "widgets#100",
+            "widgets#101",
+            "widgets#102",
+            "widgets#103",
+            "widgets#111"
+          ],
+          "shownInFoldedGroups": [],
           "headers": [
             "▸Sync engine v2run-1 · epic widgets#1005 tickets · 1 blocked · 3 running · 2/12 done",
             "▸Ledger v2track ledger-v21 ticket · 1 needs you",
@@ -114,6 +141,11 @@
           "pass": true,
           "oneMark": true,
           "marks": {
+            "widgets#100": [
+              null,
+              null,
+              "Blocked on you"
+            ],
             "widgets#103": [
               "needs you",
               "Blocked · a2",
@@ -139,8 +171,11 @@
             "widgets#103": "Holds 5/6"
           },
           "jumpFocus": {
+            "button": "Blocked · a2",
+            "thread": "launch:11",
             "focusedCard": true,
-            "key": "a2"
+            "key": "a2",
+            "ticket": "launch:11"
           }
         },
         "G11": {
@@ -692,15 +727,15 @@
           },
           "tele": {
             "1440-light": [
-              "13/14 slots (1 free) · 6 running",
+              "12/14 slots (2 free) · 6 running",
               "Waiting: 4 person · 11 dep · 12 slot"
             ],
             "1440-dark": [
-              "13/14 slots (1 free) · 6 running",
+              "12/14 slots (2 free) · 6 running",
               "Waiting: 4 person · 11 dep · 12 slot"
             ],
             "1280-light": [
-              "13/14 slots (1 free) · 6 running",
+              "12/14 slots (2 free) · 6 running",
               "Waiting: 4 person · 11 dep · 12 slot"
             ]
           }
@@ -1870,6 +1905,23 @@
             "state": 13,
             "repo": 13
           },
+          "modes": {
+            "initiative": [
+              "initiative"
+            ],
+            "state": [
+              "state"
+            ],
+            "repo": [
+              "repo"
+            ],
+            "expanded": [
+              "initiative"
+            ],
+            "folded": [
+              "initiative"
+            ]
+          },
           "groups": {
             "initiative": [
               "Sync engine v2",
@@ -1914,6 +1966,16 @@
             "run:run-1",
             "track:ledger-v2"
           ],
+          "shownAfterFold": [
+            "atlas#9",
+            "ledger#40",
+            "widgets#100",
+            "widgets#101",
+            "widgets#102",
+            "widgets#103",
+            "widgets#111"
+          ],
+          "shownInFoldedGroups": [],
           "headers": [
             "▸Sync engine v2run-1 · epic widgets#1005 tickets · 1 blocked · 3 running · 2/12 done",
             "▸Ledger v2track ledger-v21 ticket · 1 needs you",
@@ -1930,6 +1992,11 @@
           "pass": true,
           "oneMark": true,
           "marks": {
+            "widgets#100": [
+              null,
+              null,
+              "Blocked on you"
+            ],
             "widgets#103": [
               null,
               "Blocked · a2",
@@ -1955,8 +2022,11 @@
             "widgets#103": "Holds 5/6"
           },
           "jumpFocus": {
+            "button": "Blocked · a2",
+            "thread": "launch:11",
             "focusedCard": true,
-            "key": "a2"
+            "key": "a2",
+            "ticket": "launch:11"
           }
         },
         "G11": {
@@ -2508,15 +2578,15 @@
           },
           "tele": {
             "1440-light": [
-              "13/14 slots (1 free) · 6 running",
+              "12/14 slots (2 free) · 6 running",
               "Waiting: 4 person · 11 dep · 12 slot"
             ],
             "1440-dark": [
-              "13/14 slots (1 free) · 6 running",
+              "12/14 slots (2 free) · 6 running",
               "Waiting: 4 person · 11 dep · 12 slot"
             ],
             "1280-light": [
-              "13/14 slots (1 free) · 6 running",
+              "12/14 slots (2 free) · 6 running",
               "Waiting: 4 person · 11 dep · 12 slot"
             ]
           }

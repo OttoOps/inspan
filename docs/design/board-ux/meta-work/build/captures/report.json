@@ -89,7 +89,7 @@
      "watch": "epic watcher \u00b7 run-1",
      "pill": "Blocked on you",
      "pillShown": true,
-     "mark": "idle",
+     "mark": null,
      "jump": null,
      "note": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
      "noteWhole": true,
@@ -535,7 +535,7 @@
     ]
    ],
    "needs": {
-    "tele": "13/14 slots (1 free) \u00b7 6 running",
+    "tele": "12/14 slots (2 free) \u00b7 6 running",
     "teleShown": true,
     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
     "cards": [
@@ -929,7 +929,7 @@
      "watch": "epic watcher \u00b7 run-1",
      "pill": "Blocked on you",
      "pillShown": true,
-     "mark": "idle",
+     "mark": null,
      "jump": null,
      "note": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
      "noteWhole": true,
@@ -1375,7 +1375,7 @@
     ]
    ],
    "needs": {
-    "tele": "13/14 slots (1 free) \u00b7 6 running",
+    "tele": "12/14 slots (2 free) \u00b7 6 running",
     "teleShown": true,
     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
     "cards": [
@@ -1769,7 +1769,7 @@
      "watch": "epic watcher \u00b7 run-1",
      "pill": "Blocked on you",
      "pillShown": true,
-     "mark": "idle",
+     "mark": null,
      "jump": null,
      "note": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
      "noteWhole": true,
@@ -2215,7 +2215,7 @@
     ]
    ],
    "needs": {
-    "tele": "13/14 slots (1 free) \u00b7 6 running",
+    "tele": "12/14 slots (2 free) \u00b7 6 running",
     "teleShown": true,
     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
     "cards": [
@@ -3055,7 +3055,7 @@
     ]
    ],
    "needs": {
-    "tele": "13/14 slots (1 free) \u00b7 6 running",
+    "tele": "12/14 slots (2 free) \u00b7 6 running",
     "teleShown": true,
     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
     "cards": [
@@ -3895,7 +3895,7 @@
     ]
    ],
    "needs": {
-    "tele": "13/14 slots (1 free) \u00b7 6 running",
+    "tele": "12/14 slots (2 free) \u00b7 6 running",
     "teleShown": true,
     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
     "cards": [
@@ -4735,7 +4735,7 @@
     ]
    ],
    "needs": {
-    "tele": "13/14 slots (1 free) \u00b7 6 running",
+    "tele": "12/14 slots (2 free) \u00b7 6 running",
     "teleShown": true,
     "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
     "cards": [
@@ -5392,7 +5392,7 @@
       "watch": "epic watcher \u00b7 run-1",
       "pill": "Blocked on you",
       "pillShown": true,
-      "mark": "idle",
+      "mark": null,
       "jump": null,
       "note": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
       "noteWhole": true,
@@ -5838,7 +5838,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -6224,7 +6224,7 @@
       "watch": "epic watcher \u00b7 run-1",
       "pill": "Blocked on you",
       "pillShown": true,
-      "mark": "idle",
+      "mark": null,
       "jump": null,
       "note": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
       "noteWhole": true,
@@ -6670,7 +6670,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -7064,7 +7064,7 @@
       "watch": "epic watcher \u00b7 run-1",
       "pill": "Blocked on you",
       "pillShown": true,
-      "mark": "idle",
+      "mark": null,
       "jump": null,
       "note": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
       "noteWhole": true,
@@ -7510,7 +7510,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -7904,7 +7904,7 @@
       "watch": "epic watcher \u00b7 run-1",
       "pill": "Blocked on you",
       "pillShown": true,
-      "mark": "idle",
+      "mark": null,
       "jump": null,
       "note": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
       "noteWhole": true,
@@ -8350,7 +8350,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -9178,7 +9178,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -9998,7 +9998,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -10392,7 +10392,7 @@
       "watch": "epic watcher \u00b7 run-1",
       "pill": "Blocked on you",
       "pillShown": true,
-      "mark": "idle",
+      "mark": null,
       "jump": null,
       "note": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
       "noteWhole": true,
@@ -10838,7 +10838,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -11148,8 +11148,11 @@
     "slotCounters": 1
    },
    "jump": {
+    "button": "Blocked \u00b7 a2",
+    "thread": "launch:11",
     "focusedCard": true,
-    "key": "a2"
+    "key": "a2",
+    "ticket": "launch:11"
    },
    "inspect": {
     "open": true,
@@ -11246,7 +11249,7 @@
       "watch": "epic watcher \u00b7 run-1",
       "pill": "Blocked on you",
       "pillShown": true,
-      "mark": "idle",
+      "mark": null,
       "jump": null,
       "note": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
       "noteWhole": true,
@@ -11697,7 +11700,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -12091,7 +12094,7 @@
       "watch": "epic watcher \u00b7 run-1",
       "pill": "Blocked on you",
       "pillShown": true,
-      "mark": "idle",
+      "mark": null,
       "jump": null,
       "note": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
       "noteWhole": true,
@@ -12434,7 +12437,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -12828,7 +12831,7 @@
       "watch": "epic watcher \u00b7 run-1",
       "pill": "Blocked on you",
       "pillShown": true,
-      "mark": "idle",
+      "mark": null,
       "jump": null,
       "note": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
       "noteWhole": true,
@@ -13281,7 +13284,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -13675,7 +13678,7 @@
       "watch": "epic watcher \u00b7 run-1",
       "pill": "Blocked on you",
       "pillShown": true,
-      "mark": "idle",
+      "mark": null,
       "jump": null,
       "note": "2/12 done \u00b7 3 running \u00b7 1 blocked \u00b7 6 waiting",
       "noteWhole": true,
@@ -14121,7 +14124,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -15035,7 +15038,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": []
@@ -15833,7 +15836,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": []
@@ -16618,7 +16621,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": []
@@ -17408,7 +17411,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": []
@@ -18126,7 +18129,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -18958,7 +18961,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -19798,7 +19801,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -20638,7 +20641,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -21466,7 +21469,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -22286,7 +22289,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -23126,7 +23129,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -23436,8 +23439,11 @@
     "slotCounters": 1
    },
    "jump": {
+    "button": "Blocked \u00b7 a2",
+    "thread": "launch:11",
     "focusedCard": true,
-    "key": "a2"
+    "key": "a2",
+    "ticket": "launch:11"
    },
    "inspect": {
     "open": true,
@@ -23985,7 +23991,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -24722,7 +24728,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -25569,7 +25575,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -26409,7 +26415,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": [
@@ -27323,7 +27329,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": []
@@ -28121,7 +28127,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": []
@@ -28906,7 +28912,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": []
@@ -29696,7 +29702,7 @@
      ]
     ],
     "needs": {
-     "tele": "13/14 slots (1 free) \u00b7 6 running",
+     "tele": "12/14 slots (2 free) \u00b7 6 running",
      "teleShown": true,
      "wait": "Waiting: 4 person \u00b7 11 dep \u00b7 12 slot",
      "cards": []
