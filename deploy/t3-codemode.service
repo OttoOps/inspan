@@ -9,6 +9,7 @@ Restart=on-failure
 RestartSec=5
 LimitNOFILE=1048576
 Environment=RUST_LOG=info
+Environment="PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 MemoryHigh=1G
 MemoryMax=1536M
 Nice=5

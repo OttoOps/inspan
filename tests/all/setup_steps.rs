@@ -716,16 +716,13 @@ fn antigravity_registration_keeps_file_mode() {
 }
 
 #[cfg(unix)]
-#[test]
-fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
+fn release_archive(pkg: &Path) -> (PathBuf, PathBuf) {
     use sha2::{Digest, Sha256};
 
-    let scratch = tempfile::tempdir().unwrap();
-    let pkg = tempfile::tempdir().unwrap();
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let version = env!("CARGO_PKG_VERSION");
     let stem = format!("t3cm-{version}-test-target");
-    let stage = pkg.path().join(&stem);
+    let stage = pkg.join(&stem);
     std::fs::create_dir_all(&stage).unwrap();
     std::fs::copy(env!("CARGO_BIN_EXE_t3cm"), stage.join("t3cm")).unwrap();
     std::fs::copy(crate_root.join("deploy/t3-codemode.service"), stage.join("t3-codemode.service")).unwrap();
@@ -733,15 +730,58 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
         .unwrap();
 
     let archive_name = format!("{stem}.tar.gz");
-    let archive = pkg.path().join(&archive_name);
+    let archive = pkg.join(&archive_name);
     let tar = Command::new("tar")
-        .args(["-czf", archive.to_str().unwrap(), "-C", pkg.path().to_str().unwrap(), &stem])
+        .args(["-czf", archive.to_str().unwrap(), "-C", pkg.to_str().unwrap(), &stem])
         .output()
         .unwrap();
     assert!(tar.status.success(), "{}", text(&tar));
     let digest: String = Sha256::digest(std::fs::read(&archive).unwrap()).iter().map(|b| format!("{b:02x}")).collect();
-    let sums = pkg.path().join("SHA256SUMS");
+    let sums = pkg.join("SHA256SUMS");
     std::fs::write(&sums, format!("{digest}  {archive_name}\n")).unwrap();
+    (archive, sums)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn installed_unit_puts_user_local_bin_ahead_of_usr_bin() {
+    let scratch = tempfile::tempdir().unwrap();
+    let pkg = tempfile::tempdir().unwrap();
+    let (archive, sums) = release_archive(pkg.path());
+    let out = Command::new("bash")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("deploy/install.sh"))
+        .args([
+            "--files-only",
+            "--no-workflow",
+            "--archive",
+            archive.to_str().unwrap(),
+            "--sums",
+            sums.to_str().unwrap(),
+        ])
+        .env_clear()
+        .env("HOME", scratch.path())
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+
+    let unit = std::fs::read_to_string(scratch.path().join(".config/systemd/user/t3-codemode.service")).unwrap();
+    let path = unit
+        .lines()
+        .find_map(|l| l.strip_prefix("Environment=\"PATH=").and_then(|v| v.strip_suffix('"')))
+        .unwrap_or_else(|| panic!("the installed unit sets no PATH:\n{unit}"));
+    let dirs: Vec<&str> = path.split(':').collect();
+    assert_eq!(dirs.first(), Some(&"%h/.local/bin"), "{path}");
+    assert!(dirs.contains(&"/usr/bin"), "{path}");
+}
+
+#[cfg(unix)]
+#[test]
+fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
+    let scratch = tempfile::tempdir().unwrap();
+    let pkg = tempfile::tempdir().unwrap();
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (archive, sums) = release_archive(pkg.path());
 
     let p1 = agy_profile(scratch.path(), "prof1111");
     let p2 = agy_profile(scratch.path(), "prof2222");
