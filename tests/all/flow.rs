@@ -9729,7 +9729,7 @@ fn active_capped(active: usize, total: usize, max: usize) -> H {
 }
 
 async fn worker(h: &H, ticket: &str, thread: &str) {
-    h.fake.put(t3_codemode::fake::thread(thread, "running", T0));
+    h.fake.put(inspan::fake::thread(thread, "running", T0));
     h.wf(thread, "join", json!({"parent": ticket, "label": format!("{thread} PR"), "role": "worker"})).await;
 }
 
