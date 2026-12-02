@@ -503,6 +503,24 @@ function Register-Mcp {
     Register-AntigravityMcp
 }
 
+function Connect-GithubApp {
+    if ((Invoke-Native $Exe @('github-app', 'setup', '--help')) -eq 0) {
+        & $Exe github-app setup --if-configured | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "Agents' gh and git still use your own GitHub login; fix what inspan printed, then run: & '$Exe' github-app setup"
+        }
+    }
+}
+
+function Disconnect-GithubApp {
+    if ((Test-Path -LiteralPath $Exe) -and (Invoke-Native $Exe @('github-app', 'setup', '--help')) -eq 0) {
+        & $Exe github-app setup --remove | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "Could not undo the GitHub App wiring; run: & '$Exe' github-app setup --remove"
+        }
+    }
+}
+
 function Get-SkillsState {
     $saved = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
@@ -680,6 +698,7 @@ function Install-Inspan {
     }
     $skillsOk = Install-Workflow
     Register-Mcp
+    Connect-GithubApp
     $installed = (& $Exe --version) -replace '^inspan ', ''
     Write-Host "inspan $installed installed. Check it with: & '$Exe' status   Logs: $Log"
     Write-Host "For one release, $Shim runs inspan with a notice; switch your scripts to inspan."
@@ -697,6 +716,7 @@ function Uninstall-Inspan {
             }
         }
     }
+    Disconnect-GithubApp
     $agyOk = Unregister-AntigravityMcp
     if ($agyOk) {
         foreach ($dir in @($InstallDir, $ShimDir)) {

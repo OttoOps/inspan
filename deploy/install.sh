@@ -760,6 +760,20 @@ install_workflow() {
   fi
 }
 
+wire_github_app() {
+  if "$BIN_DIR/$BIN" github-app setup --help >/dev/null 2>&1; then
+    "$BIN_DIR/$BIN" github-app setup --if-configured \
+      || echo "Agents' gh and git still use your own GitHub login; fix what inspan printed, then run: inspan github-app setup" >&2
+  fi
+}
+
+unwire_github_app() {
+  if [ -x "$BIN_DIR/$BIN" ] && "$BIN_DIR/$BIN" github-app setup --help >/dev/null 2>&1; then
+    "$BIN_DIR/$BIN" github-app setup --remove \
+      || echo "Could not undo the GitHub App wiring; run: inspan github-app setup --remove" >&2
+  fi
+}
+
 install_files() {
   local bin="$1" svc="$2"
   check_legacy_service
@@ -809,6 +823,7 @@ install_files() {
   esac
   install_workflow
   register_mcp
+  wire_github_app
   echo "inspan $("$BIN_DIR/$BIN" --version | awk '{print $2}') installed. Check it with: inspan status   Logs: $LOGS_HINT"
   echo "For one release, t3cm runs inspan with a notice; switch your scripts to inspan."
   case ":$PATH:" in
@@ -889,6 +904,7 @@ uninstall_all() {
       logs="$MAC_LOGS"
       ;;
   esac
+  unwire_github_app
   local agy_rc=0
   unregister_antigravity_mcp || agy_rc=$?
   if [ "$agy_rc" -eq 0 ]; then
