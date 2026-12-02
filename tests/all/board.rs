@@ -7052,6 +7052,8 @@ out.codeQuoteHref = p(c0.id, "rev").querySelector("a").getAttribute("href");
 out.ticks = read('reply "post here: `https://github.com/o/docs/issues/30`" to merge #64, here: `https://github.com/o/t3-codemode/pull/64`. Verified: APPROVED.', { options: ["post here: https://github.com/o/docs/issues/30"] });
 out.ticksHref = p(c0.id, "rev").querySelector("a").getAttribute("href");
 out.replyUrl = read('reply "https://github.com/o/docs/issues/64" to merge #64', { options: ["https://github.com/o/docs/issues/64"] })[0];
+out.single = read("reply 'https://github.com/o/docs/issues/64' to merge #64", { options: ["https://github.com/o/docs/issues/64"] });
+out.singleThen = read("Tag the release, then reply 'don't ship' and I hold the PR", { options: ["don't ship"] })[0];
 out.ready = read("PR 1/1 ready to merge: #7, head 1111111, checks passed, here: https://github.com/o/t3-codemode/pull/7")[0];
 const act = p(c0.id, "act");
 out.lead = [act.children[0].dataset.part, [...p(c0.id, "lead").querySelectorAll("button")].map((b) => b.textContent)];
@@ -7121,6 +7123,12 @@ return out;
         r["replyUrl"], "Reply \"https://github.com/o/docs/issues/64\" to merge PR #64",
         "a link inside the reply does not type the prompt's refs: {r}"
     );
+    assert_eq!(
+        r["single"],
+        json!(["Reply 'https://github.com/o/docs/issues/64' to merge PR #64", ""]),
+        "a single-quoted reply is a reply too: {r}"
+    );
+    assert_eq!(r["singleThen"], "Reply 'don't ship' after you tag the release, and I hold the PR", "{r}");
     assert_eq!(r["ready"], "PR #7 ready to merge, head 1111111, checks passed", "{r}");
     assert_eq!(r["lead"], json!(["lead", ["merge"]]), "the reply leads the card's actions: {r}");
     assert_eq!(r["tail"], json!(["replybtn", "dismiss", "fullbtn"]), "{r}");

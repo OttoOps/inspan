@@ -3370,6 +3370,8 @@ function linkOf(raw) {
   return u ? { href: u[0].replace(/[.]+$/, ""), text: "Open link" } : null;
 }
 
+const QUOTED = String.raw`"[^"]*"|“[^”]*”|(?<![\p{L}\p{N}])'(?:[^']|'(?=[\p{L}\p{N}]))*'(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])‘(?:[^’]|’(?=[\p{L}\p{N}]))*’(?![\p{L}\p{N}])`;
+
 function parseAsk(c, asSent) {
   const { pre, line } = actionOf(c.text);
   const code = [];
@@ -3382,10 +3384,10 @@ function parseAsk(c, asSent) {
   if (here) { s = s.slice(0, hi); if (here[1]) detail = (detail ? detail + " " : "") + tidy(here[1]); }
   const opts = c.options || [];
   if (opts.length === 1 && !asSent) {
-    const one = /^reply "[^"]+" to (.+)$/s.exec(s);
+    const one = new RegExp("^reply (?:" + QUOTED + ") to (.+)$", "su").exec(s);
     if (one) s = one[1];
   }
-  const then = /^([A-Za-z].*?),? then reply ("[^"]+")(?:,? and (.+))?$/s.exec(s);
+  const then = new RegExp("^([A-Za-z].*?),? then reply (" + QUOTED + ")(?:,? and (.+))?$", "su").exec(s);
   if (then) {
     s = "reply " + then[2] + " after you " + (/^(?!I\b)[A-Z][a-z]/.test(then[1]) ? then[1][0].toLowerCase() + then[1].slice(1) : then[1])
       + (then[3] ? ", and " + then[3] : "");
@@ -3395,14 +3397,14 @@ function parseAsk(c, asSent) {
   const said = unquoted(String(c.text || ""));
   const prs = new Set(prRefs(said).map(([, n]) => n));
   const issues = new Set([...said.matchAll(/https?:\/\/[^\s/]+\/[^\s]+?\/(?:-\/)?issues\/(\d+)/g)].map((m) => Number(m[1])));
-  const typed = s.replace(/"[^"]*"|“[^”]*”/g, (q) => "\uE000" + (code.push(back(q)) - 1) + "\uE001").replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)]*/g, (_, k, n) => (k === "pull" ? "PR #" : "issue #") + n);
+  const typed = s.replace(new RegExp(QUOTED, "gu"), (q) => "\uE000" + (code.push(back(q)) - 1) + "\uE001").replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)]*/g, (_, k, n) => (k === "pull" ? "PR #" : "issue #") + n);
   const bare = unquoted(line);
   const at = / here:\s*`?(https?:\/\/[^\s`]+)/.exec(bare);
   return { ask: back(namePrs(tidy(typed), prs, issues)), detail: back(detail), link: linkOf(at ? at[1] : bare) };
 }
 
 function unquoted(t) {
-  return t.replace(/`[^`]*`|"[^"]*"|“[^”]*”/g, (q) => q[0] === "`" ? q : " ".repeat(q.length));
+  return t.replace(new RegExp("`[^`]*`|" + QUOTED, "gu"), (q) => q[0] === "`" ? q : " ".repeat(q.length));
 }
 
 function outside(t, re, to) {
@@ -3411,7 +3413,7 @@ function outside(t, re, to) {
 }
 
 function namePrs(s, prs, issues) {
-  return s.split(/("[^"]*"|“[^”]*”)/).map((t, i) => i % 2 ? t : t
+  return s.split(new RegExp("(" + QUOTED + ")", "u")).map((t, i) => i % 2 ? t : t
     .replace(/(?:#\d+ )?PR \d+\/\d+ (#\d+)\b/g, "PR $1").replace(/\bPR(?: \d+\/\d+)? ready to merge: (#\d+)\b/g, "PR $1 ready to merge").replace(/(#\d+) \(PR \d+ of \d+\)/g, "PR $1")
     .replace(/(?<![\w\/#-])(?<!\b(?:PRs?|[Pp]ull request|MR|[Ii]ssues?) )#(\d+)\b/g,
       (m, n, at, all) => prs.has(Number(n)) || (!issues.has(Number(n)) && /\bmerge $/i.test(all.slice(0, at))) ? "PR " + m : issues.has(Number(n)) ? "issue " + m : m)).join("");
@@ -3419,7 +3421,7 @@ function namePrs(s, prs, issues) {
 
 function answeredText(head) {
   const p = parseAsk({ text: head, options: [""] });
-  const t = p.ask.replace(/^Reply "[^"]+" to /, "");
+  const t = p.ask.replace(new RegExp("^Reply (?:" + QUOTED + ") to ", "u"), "");
   return /^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t;
 }
 
