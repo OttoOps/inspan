@@ -996,11 +996,16 @@ impl Drop for LaunchClaim<'_> {
 pub(crate) struct Prelaunch<'a> {
     claim: Option<LaunchClaim<'a>>,
     epic: Option<EpicLaunch>,
+    flow: bool,
 }
 
 impl<'a> Prelaunch<'a> {
     pub(crate) fn new(claim: Option<LaunchClaim<'a>>, epic: Option<EpicLaunch>) -> Prelaunch<'a> {
-        Prelaunch { claim, epic }
+        Prelaunch { claim, epic, flow: false }
+    }
+
+    pub(crate) fn flow(claim: Option<LaunchClaim<'a>>, epic: Option<EpicLaunch>) -> Prelaunch<'a> {
+        Prelaunch { claim, epic, flow: true }
     }
 }
 
@@ -1245,17 +1250,25 @@ pub(crate) fn latest<'a>(stamps: impl IntoIterator<Item = &'a str>) -> Option<&'
     stamps.into_iter().filter_map(|s| Some((parse_ts(s)?, s))).max_by_key(|(t, _)| *t).map(|(_, s)| s)
 }
 
-pub(crate) fn capacity_of(used: usize, cap: usize, tree: &[Value], cards: &[Card]) -> Value {
-    let active = tree
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SlotCounts {
+    pub open: usize,
+    pub active: usize,
+}
+
+pub(crate) fn capacity_of(used: SlotCounts, cap: usize, active_cap: usize, tree: &[Value], cards: &[Card]) -> Value {
+    let running = tree
         .iter()
-        .filter(|t| {
-            t["done"] == false && t["workers"].as_array().is_some_and(|w| w.iter().any(|w| w["status"] == "running"))
-        })
+        .filter(|t| t["done"] == false)
+        .flat_map(|t| t["workers"].as_array().into_iter().flatten())
+        .filter(|w| w["status"] == "running")
         .count();
     let offers = cards.iter().filter(|c| c.flow.is_some()).count();
     json!({
-        "slotsUsed": used, "slotsCap": cap, "slotsFree": cap.saturating_sub(used),
-        "activeRunningWorkers": active,
+        "slotsUsed": used.open, "slotsCap": cap, "slotsFree": cap.saturating_sub(used.open),
+        "activeWorkUsed": used.active, "activeWorkCap": active_cap,
+        "activeWorkFree": active_cap.saturating_sub(used.active),
+        "activeRunningWorkers": running,
         "waitingPersonOpenTickets": cards.len() - offers,
         "waitingPersonLaunchOffers": offers,
     })
@@ -3048,6 +3061,7 @@ impl Wf {
                 &identity,
                 resolved.profile.as_deref(),
                 own,
+                pre.flow,
             )
             .await?
         {
@@ -3171,6 +3185,7 @@ impl Wf {
                 &Identity::default(),
                 resolved.profile.as_deref(),
                 None,
+                false,
             )
             .await?
         {
@@ -3259,22 +3274,16 @@ impl Wf {
         Ok(open)
     }
 
-    pub(crate) fn open_ticket_count(&self) -> Result<usize> {
-        self.open_ticket_count_but(None)
-    }
-
     fn open_ticket_count_but(&self, own: Option<u64>) -> Result<usize> {
-        self.open_ticket_count_with(own, &self.run_watch()?)
+        Ok(self.slot_counts_with(own, &self.run_watch()?)?.open)
     }
 
-    pub(crate) fn open_ticket_count_with(&self, own: Option<u64>, watch: &RunWatch) -> Result<usize> {
+    pub(crate) fn slot_counts_with(&self, own: Option<u64>, watch: &RunWatch) -> Result<SlotCounts> {
         let links = self.store.children(BOARD, true)?;
         let open: std::collections::HashSet<String> = links.iter().map(|l| l.child.clone()).collect();
-        let watchers = links.iter().filter(|l| self.watches_run(l, watch)).count();
-        let pending: Vec<Pending> = self
-            .store
-            .pending_all()?
-            .into_iter()
+        let all_pending = self.store.pending_all()?;
+        let pending: Vec<&Pending> = all_pending
+            .iter()
             .filter(|p| p.parent == BOARD && !p.thread.as_ref().is_some_and(|t| open.contains(t)))
             .collect();
         let held = |issue: &str| {
@@ -3282,7 +3291,59 @@ impl Wf {
                 || pending.iter().filter_map(|p| p.identity.issue.as_deref()).any(|i| self.same_issue_slug(i, issue))
         };
         let claimed = self.claimed_launches(own.as_slice()).iter().filter(|(_, issue)| !held(issue)).count();
-        Ok(open.len() - watchers + pending.len() + claimed)
+        let (mut tickets, mut active) = (0, 0);
+        for l in &links {
+            if self.watches_run(l, watch) {
+                continue;
+            }
+            tickets += 1;
+            if l.paused_at.is_none() {
+                active += self.ticket_active_work(l, &all_pending)?;
+            }
+        }
+        let launching = pending.len() + claimed;
+        Ok(SlotCounts { open: tickets + launching, active: active + launching })
+    }
+
+    fn ticket_active_work(&self, ticket: &Link, all_pending: &[Pending]) -> Result<usize> {
+        let workers = self.store.children(&ticket.child, true)?;
+        let joined: std::collections::HashSet<&str> = workers.iter().map(|w| w.child.as_str()).collect();
+        let running = workers.iter().filter(|w| w.paused_at.is_none()).count();
+        let launching = all_pending
+            .iter()
+            .filter(|p| p.parent == ticket.child && !p.thread.as_deref().is_some_and(|t| joined.contains(t)))
+            .count();
+        Ok((running + launching).max(1))
+    }
+
+    pub(crate) fn slot_counts(&self) -> Result<SlotCounts> {
+        self.slot_counts_with(None, &self.run_watch()?)
+    }
+
+    pub(crate) fn flow_room_with(&self, watch: &RunWatch) -> Result<usize> {
+        let c = self.slot_counts_with(None, watch)?;
+        let cfg = self.config();
+        Ok(cfg.max_tickets_total.saturating_sub(c.open).min(cfg.active_work_cap().saturating_sub(c.active)))
+    }
+
+    pub(crate) fn flow_room(&self) -> Result<usize> {
+        self.flow_room_with(&self.run_watch()?)
+    }
+
+    pub(crate) fn flow_cap_full(&self) -> Result<Option<String>> {
+        match self.ticket_cap_full(None)? {
+            Some(full) => Ok(Some(full)),
+            None => self.active_work_full(None),
+        }
+    }
+
+    fn active_work_full(&self, own: Option<u64>) -> Result<Option<String>> {
+        let cap = self.config().active_work_cap();
+        let used = self.slot_counts_with(own, &self.run_watch()?)?.active;
+        Ok((used >= cap).then(|| {
+            let slots = if used == 1 { "execution slot is" } else { "execution slots are" };
+            format!("{used} {slots} in use, at the maxActiveWork cap of {cap}")
+        }))
     }
 
     pub(crate) fn ticket_cap_full(&self, own: Option<u64>) -> Result<Option<String>> {
@@ -3311,10 +3372,14 @@ impl Wf {
         identity: &Identity,
         profile: Option<&str>,
         own: Option<u64>,
+        flow: bool,
     ) -> Result<std::result::Result<(String, String), String>> {
         let params = self.config().link_params("overseer", "ticket")?;
         let _g = self.lock.lock().await;
         if let Some(full) = self.ticket_cap_full(own)? {
+            return Ok(Err(full));
+        }
+        if flow && let Some(full) = self.active_work_full(own)? {
             return Ok(Err(full));
         }
         let label = if suffix {
@@ -4384,6 +4449,7 @@ impl Wf {
             self.store.link_save(&ln)?;
         }
         self.changed();
+        self.flow_if_due().await;
         Ok(json!({"thread": thread, "paused": paused}))
     }
 
@@ -4749,8 +4815,10 @@ impl Wf {
         let raw_cards = self.cards()?;
         let cards: Vec<Value> = raw_cards.iter().map(|c| self.placed(json!(c), c.ticket.as_deref())).collect();
         let tree = self.tree()?;
-        let open_tickets = self.open_ticket_count()?;
-        let capacity = capacity_of(open_tickets, self.config().max_tickets_total, &tree, &raw_cards);
+        let slots = self.slot_counts()?;
+        let open_tickets = slots.open;
+        let capacity =
+            capacity_of(slots, self.config().max_tickets_total, self.config().active_work_cap(), &tree, &raw_cards);
         let feed = self.feed(self.config().board.feed)?;
         let asks = self.asks()?;
         let (settled, settled_total) = self.settled()?;
@@ -4776,6 +4844,7 @@ impl Wf {
                        "newIssues": new_issues.len()},
             "flowMaxTickets": flow_queue.and_then(|f| f.max_tickets),
             "maxTicketsTotal": self.config().max_tickets_total,
+            "maxActiveWork": self.config().active_work_cap(),
             "openTickets": open_tickets,
             "capacity": capacity,
             "stallThresholdMins": STALL_THRESHOLD_MINS,

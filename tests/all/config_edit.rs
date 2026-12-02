@@ -104,6 +104,7 @@ pub(crate) fn every_kind_of_key() -> Vec<(&'static str, Value)> {
         ("maxConcurrentRuns", json!(4)),
         ("runQueueMs", json!(9000)),
         ("maxTicketsTotal", json!(10)),
+        ("maxActiveWork", json!(6)),
         ("link.stall", json!(300)),
         ("link.down", json!(50)),
         ("link.miss", json!(3)),

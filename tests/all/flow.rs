@@ -8111,11 +8111,11 @@ async fn a_run_never_launches_past_the_global_ticket_cap() {
     }
     ticket(&h, "mcp:other", "tools#40").await;
 
-    let p = result(&h.exec("async () => wf.flow.preview({ lane: 'alpha', slots: 3 })").await);
+    let p = result(&h.exec("async () => wf.flow.preview({ lane: 'alpha', slots: 2 })").await);
     assert_eq!(p["free"], 1);
     assert_eq!(entry_labels(&p["start"]), ["widgets#1"]);
 
-    result(&h.exec("async () => wf.flow.start({ lane: 'alpha', slots: 3 })").await);
+    result(&h.exec("async () => wf.flow.start({ lane: 'alpha', slots: 2 })").await);
     assert_eq!(titles(&h), ["widgets#1: Issue 1"]);
     reconcile(&h).await;
     assert_eq!(titles(&h).len(), 1);
@@ -8695,6 +8695,7 @@ async fn an_epic_watcher_stays_flagged_while_its_run_is_open_and_holds_no_ticket
     assert_eq!(h.app.store.link_get(&watcher).unwrap().unwrap().gate.as_deref(), Some("epic_run"));
     assert_eq!(tree_row(&h, &watcher)["isEpicWatcher"], true);
     assert_eq!(slots_used(&h), 0, "a gated watcher holds no maxTicketsTotal slot");
+    assert_eq!(active_used(&h), 0, "nor an execution slot");
 
     let card = run_cards(&h)[0]["id"].as_str().unwrap().to_string();
     h.app.wf.answer(&card, "start run").await.unwrap();
@@ -8708,11 +8709,13 @@ async fn an_epic_watcher_stays_flagged_while_its_run_is_open_and_holds_no_ticket
     result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
     assert_eq!(tree_row(&h, &watcher)["isEpicWatcher"], true, "the watcher of a paused run stays flagged");
     assert_eq!(slots_used(&h), 2);
+    assert_eq!(active_used(&h), 2, "a watcher holds no execution slot while its run is paused");
 
     result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
     assert_eq!(h.app.store.link_get(&watcher).unwrap().unwrap().gate.as_deref(), Some("epic_run"), "never cleared");
     assert!(tree_row(&h, &watcher).get("isEpicWatcher").is_none(), "{}", tree_row(&h, &watcher));
     assert_eq!(slots_used(&h), 3, "once its run closes the ticket counts again");
+    assert_eq!(active_used(&h), 3);
 }
 
 #[tokio::test]
@@ -9721,4 +9724,204 @@ async fn a_profile_label_launches_with_its_profile_and_an_unknown_one_launches_w
     let pending = h.app.store.pending_all().unwrap();
     let profile_of = |label: &str| pending.iter().find(|p| p.label == label).unwrap().profile.clone();
     assert_eq!((profile_of("widgets#1").as_deref(), profile_of("widgets#2")), (Some("docs"), None));
+}
+
+fn active_capped(active: usize, total: usize, max: usize) -> H {
+    let cfg = Config::from_value(json!({
+        "maxTicketsTotal": total,
+        "maxActiveWork": active,
+        "flow": {"repos": [REPO, TOOLS], "optIn": {"label": FLOW}, "maxTickets": max, "launch": "ask"},
+    }));
+    let h = H::build(Vec::new(), cfg.unwrap());
+    h.github.add_repo(REPO);
+    h.github.add_repo(TOOLS);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    h
+}
+
+async fn worker(h: &H, ticket: &str, thread: &str) {
+    h.fake.put(t3_codemode::fake::thread(thread, "running", T0));
+    h.wf(thread, "join", json!({"parent": ticket, "label": format!("{thread} PR"), "role": "worker"})).await;
+}
+
+fn capacity(h: &H) -> Value {
+    h.app.wf.snapshot().unwrap()["capacity"].clone()
+}
+
+fn active_used(h: &H) -> Value {
+    capacity(h)["activeWorkUsed"].clone()
+}
+
+#[test]
+fn max_active_work_defaults_to_the_ticket_cap_and_sits_between_both_caps() {
+    let flow = |max: usize| json!({"repos": [REPO], "optIn": {"label": FLOW}, "maxTickets": max});
+    let old = Config::from_value(json!({"maxTicketsTotal": 6, "flow": flow(6)})).unwrap();
+    assert_eq!((old.max_active_work, old.active_work_cap()), (None, 6), "an old config loads unchanged");
+    assert_eq!(serde_json::to_value(&old).unwrap()["maxActiveWork"], Value::Null);
+
+    let set = Config::from_value(json!({"maxTicketsTotal": 4, "maxActiveWork": 2, "flow": flow(2)})).unwrap();
+    assert_eq!(set.active_work_cap(), 2);
+
+    let e = Config::from_value(json!({"maxTicketsTotal": 4, "maxActiveWork": 5})).unwrap_err();
+    assert_eq!(field::of(&e), "maxActiveWork");
+    assert!(format!("{e:#}").contains("maxActiveWork (5) must be from 1 to maxTicketsTotal (4)"), "{e:#}");
+    assert_eq!(field::of(&Config::from_value(json!({"maxActiveWork": 0})).unwrap_err()), "maxActiveWork");
+
+    let e = Config::from_value(json!({"maxTicketsTotal": 4, "maxActiveWork": 2, "flow": flow(3)})).unwrap_err();
+    assert_eq!(field::of(&e), "flow.maxTickets");
+    assert!(format!("{e:#}").contains("flow.maxTickets (3) must not exceed maxActiveWork (2)"), "{e:#}");
+}
+
+#[tokio::test]
+async fn an_old_config_without_max_active_work_reports_both_budgets_alike() {
+    let h = capped(3, 2, "ask");
+    ticket(&h, "mcp:t8", "gadgets#8").await;
+
+    let st = h.app.wf.snapshot().unwrap();
+
+    assert_eq!(st["maxActiveWork"], 3, "{st}");
+    let c = &st["capacity"];
+    assert_eq!((&c["slotsUsed"], &c["slotsCap"], &c["slotsFree"]), (&json!(1), &json!(3), &json!(2)), "{c}");
+    assert_eq!((&c["activeWorkUsed"], &c["activeWorkCap"], &c["activeWorkFree"]), (&json!(1), &json!(3), &json!(2)));
+}
+
+#[tokio::test]
+async fn a_ticket_with_two_workers_takes_two_execution_slots_and_the_flow_waits_at_the_cap() {
+    let h = active_capped(2, 4, 2);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    ticket(&h, "mcp:t8", "gadgets#8").await;
+    worker(&h, "mcp:t8", "mcp:w1").await;
+    assert_eq!(active_used(&h), 1, "the first worker takes over its ticket's slot");
+
+    worker(&h, "mcp:t8", "mcp:w2").await;
+
+    let c = capacity(&h);
+    assert_eq!((&c["slotsUsed"], &c["activeWorkUsed"], &c["activeWorkFree"]), (&json!(1), &json!(2), &json!(0)), "{c}");
+    assert_eq!(c["activeRunningWorkers"], 2, "running workers, not tickets with one: {c}");
+    assert_eq!(flow(&h).await["free"], 0);
+    let r = next(&h).await;
+    assert_eq!(r["picked"], json!([]), "{r}");
+    let why = r["reason"].as_str().unwrap();
+    assert!(why.contains("2 execution slots are in use, at the maxActiveWork cap of 2"), "{why}");
+    assert!(flow_cards(&h).is_empty());
+
+    h.wf("mcp:w2", "send", json!({"kind": "handoff", "body": "merged"})).await;
+
+    assert_eq!(active_used(&h), 1);
+    assert_eq!(labels(&json!(flow_cards(&h))), ["widgets#1"], "the worker's handoff frees a pick");
+}
+
+#[tokio::test]
+async fn a_paused_ticket_frees_its_execution_slot_for_a_flow_pick() {
+    let h = active_capped(2, 4, 2);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    ticket(&h, "mcp:t8", "gadgets#8").await;
+    ticket(&h, "mcp:t9", "gadgets#9").await;
+    assert_eq!(next(&h).await["picked"], json!([]), "two idle tickets keep their slots");
+
+    h.wf("mcp:t8", "pause", json!({})).await;
+
+    let c = capacity(&h);
+    assert_eq!((&c["slotsUsed"], &c["activeWorkUsed"]), (&json!(2), &json!(1)), "{c}");
+    assert_eq!(labels(&json!(flow_cards(&h))), ["widgets#1"], "the pause itself runs a pick");
+    let card = flow_cards(&h)[0]["id"].as_str().unwrap().to_string();
+    h.app.wf.answer(&card, "launch").await.unwrap();
+    h.wf("mcp:t8", "pause", json!({"paused": false})).await;
+    assert_eq!(active_used(&h), 3, "a resumed ticket takes its slot back past the cap; nothing is stopped");
+}
+
+#[tokio::test]
+async fn a_ticket_at_the_execution_cap_still_opens_more_workers_and_launches_still_go_through() {
+    let h = active_capped(2, 4, 2);
+    ticket(&h, "mcp:t8", "gadgets#8").await;
+    ticket(&h, "mcp:t9", "gadgets#9").await;
+    worker(&h, "mcp:t8", "mcp:w1").await;
+
+    for n in 2..=3 {
+        let r = h.wf("mcp:t8", "openChild", json!({"role": "worker", "label": format!("gadgets#8 PR {n}")})).await;
+        assert!(r["brief"].is_string(), "the cap is soft for a ticket's own workers: {r}");
+    }
+
+    assert_eq!(active_used(&h), 4, "both pending workers count: {}", capacity(&h));
+    assert_eq!(capacity(&h)["activeWorkFree"], 0);
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#1' })").await);
+    assert_eq!(r["ok"], true, "a manual launch checks maxTicketsTotal only: {r}");
+    assert_eq!(capacity(&h)["slotsUsed"], 3);
+}
+
+#[tokio::test]
+async fn a_flow_run_takes_no_more_slots_than_max_active_work() {
+    let h = active_capped(2, 4, 2);
+    diamond(&h);
+
+    let e = err_text(&h.exec("async () => wf.flow.preview({ lane: 'alpha', slots: 3 })").await).to_string();
+
+    assert!(e.contains("a flow run's slots (3) must not exceed maxActiveWork (2)"), "{e}");
+}
+
+#[tokio::test]
+async fn a_paused_flow_ticket_frees_its_max_tickets_slot_too() {
+    let h = active_capped(2, 4, 2);
+    for n in 1..=3 {
+        issue(&h, REPO, n, &[FLOW], n as u32);
+    }
+    ticket(&h, "mcp:t1", "widgets#1").await;
+    ticket(&h, "mcp:t2", "widgets#2").await;
+    assert_eq!(flow(&h).await["free"], 0);
+
+    h.wf("mcp:t1", "pause", json!({})).await;
+
+    let f = flow(&h).await;
+    assert_eq!(f["free"], 1, "{f}");
+    assert_eq!(labels(&f["running"]), ["widgets#1", "widgets#2"], "a paused ticket stays a flow ticket");
+    assert_eq!(labels(&json!(flow_cards(&h))), ["widgets#3"]);
+}
+
+#[tokio::test]
+async fn closing_a_worker_from_its_ticket_frees_an_execution_slot_for_a_pick() {
+    let h = active_capped(2, 4, 2);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    ticket(&h, "mcp:t8", "gadgets#8").await;
+    worker(&h, "mcp:t8", "mcp:w1").await;
+    worker(&h, "mcp:t8", "mcp:w2").await;
+    assert!(flow_cards(&h).is_empty());
+
+    h.wf("mcp:t8", "close", json!({"child": "mcp:w2"})).await;
+
+    assert_eq!(active_used(&h), 1);
+    assert_eq!(labels(&json!(flow_cards(&h))), ["widgets#1"]);
+}
+
+#[tokio::test]
+async fn a_flow_launch_rechecks_execution_slots_when_it_reserves_its_label() {
+    let cfg = Config::from_value(json!({
+        "maxTicketsTotal": 4,
+        "maxActiveWork": 2,
+        "flow": {"repos": [REPO, TOOLS], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "auto"},
+    }));
+    let h = H::build(Vec::new(), cfg.unwrap());
+    h.github.add_repo(REPO);
+    h.github.add_repo(TOOLS);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    ticket(&h, "mcp:t8", "gadgets#8").await;
+    issue(&h, REPO, 1, &[FLOW], 1);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowTickets").call(1).gate(&gate));
+
+    let (picked, ()) = within("the flow pick", async {
+        tokio::join!(next(&h), async {
+            gate.arrived().await;
+            worker(&h, "mcp:t8", "mcp:w1").await;
+            worker(&h, "mcp:t8", "mcp:w2").await;
+            gate.release();
+        })
+    })
+    .await;
+
+    assert!(h.fake.launched().is_empty(), "{picked}");
+    let launched = &picked["picked"][0]["launched"];
+    assert_eq!(launched["atCap"], true, "{picked}");
+    assert!(launched["error"].as_str().unwrap().contains("at the maxActiveWork cap of 2"), "{picked}");
 }

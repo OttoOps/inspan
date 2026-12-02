@@ -14035,7 +14035,8 @@ async fn state_reports_capacity_and_each_links_stall_fields() {
     let cap = st["maxTicketsTotal"].as_u64().unwrap();
     assert_eq!(
         st["capacity"],
-        json!({"slotsUsed": 3, "slotsCap": cap, "slotsFree": cap - 3, "activeRunningWorkers": 1,
+        json!({"slotsUsed": 3, "slotsCap": cap, "slotsFree": cap - 3, "activeWorkUsed": 3, "activeWorkCap": cap,
+               "activeWorkFree": cap - 3, "activeRunningWorkers": 1,
                "waitingPersonOpenTickets": 2, "waitingPersonLaunchOffers": 0}),
         "{st}"
     );

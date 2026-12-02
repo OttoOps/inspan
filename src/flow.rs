@@ -552,6 +552,7 @@ struct Ticket {
     project: Option<String>,
     issue: Option<String>,
     status: String,
+    paused: bool,
 }
 
 #[derive(Clone)]
@@ -1724,6 +1725,7 @@ fn plan_flow(
     let mut running: Vec<FlowTicket> = Vec::new();
     let mut active_running_keys: HashSet<String> = HashSet::new();
     let mut extra_running = 0usize;
+    let mut paused_running = 0usize;
     for t in tickets {
         let in_unreadable_project = t.project.as_deref().is_some_and(|p| r.unreadable_projects.contains(p));
         let Some((repo, number)) = ticket_repo_canonical(&capacity_repos, aliases, &t) else {
@@ -1733,7 +1735,7 @@ fn plan_flow(
                     .rsplit_once('#')
                     .is_some_and(|(name, num)| num.parse::<u64>().is_ok() && capacity_repos.is_ambiguous_short(name));
             let unplaced_under_unavailable = r.has_unavailable_discovery && t.project.is_none();
-            if in_unreadable_project || ambiguous_legacy || unplaced_under_unavailable {
+            if !t.paused && (in_unreadable_project || ambiguous_legacy || unplaced_under_unavailable) {
                 extra_running += 1;
             }
             continue;
@@ -1746,6 +1748,7 @@ fn plan_flow(
             continue;
         }
         active_running_keys.insert(rk);
+        paused_running += usize::from(t.paused);
         running.push(FlowTicket {
             url: format!("https://github.com/{repo}/issues/{number}"),
             label: t.label,
@@ -1861,7 +1864,7 @@ fn plan_flow(
         launch: Some(cfg.launch),
         max_tickets,
         max_tickets_total: cap,
-        free: max_tickets.saturating_sub(running.len() + extra_running).min(cap_free),
+        free: max_tickets.saturating_sub(running.len() - paused_running + extra_running).min(cap_free),
         running,
         queue,
         blocked,
@@ -2876,6 +2879,7 @@ impl Wf {
                     project: project.map(String::from),
                     issue: issue.map(String::from),
                     status: String::new(),
+                    paused: false,
                 };
                 return ticket_repo_canonical(capacity_repos, aliases, &t);
             }
@@ -3350,6 +3354,7 @@ impl Wf {
                     project: None,
                     issue: Some(issue),
                     status: "launching".to_string(),
+                    paused: false,
                 }),
         );
         Ok(out)
@@ -3368,7 +3373,17 @@ impl Wf {
                 let v = self.node_view_in(&l, &crate::flow_run::RunWatch::default());
                 let repo = v["repo"].as_str().map(String::from);
                 let status = v["status"].as_str().unwrap_or("unknown").to_string();
-                Ticket { label: l.label, thread: Some(l.child), link, repo, project, issue: l.identity.issue, status }
+                let paused = l.paused_at.is_some();
+                Ticket {
+                    label: l.label,
+                    thread: Some(l.child),
+                    link,
+                    repo,
+                    project,
+                    issue: l.identity.issue,
+                    status,
+                    paused,
+                }
             })
             .collect();
         let seen: HashSet<String> = out.iter().map(|t| t.label.to_ascii_lowercase()).collect();
@@ -3394,6 +3409,7 @@ impl Wf {
                         project,
                         issue: p.identity.issue,
                         status: status.to_string(),
+                        paused: false,
                     }
                 }),
         );
@@ -4239,7 +4255,7 @@ impl Wf {
             done.entry(key).or_default().push(l.child);
         }
         let cap = self.config().max_tickets_total;
-        let cap_free = cap.saturating_sub(self.open_ticket_count()?);
+        let cap_free = self.flow_room()?;
         let plan = plan_flow(
             cfg,
             PlanInputs { reads: r, tickets, closed, done: &done, sc, write, cap, cap_free, forced, unheld: &unheld },
@@ -4422,7 +4438,7 @@ impl Wf {
         let view = self.flow_build(&cfg, reads, self.open_tickets()?, &closed, &sc, Build::Write)?;
         let runs = self.flow_runs()?;
         let held: HashSet<String> = runs.iter().flat_map(FlowRun::held_keys).collect();
-        let cap_free = self.config().max_tickets_total.saturating_sub(self.open_ticket_count()?);
+        let cap_free = self.flow_room()?;
         let mut chosen: HashSet<String> = HashSet::new();
         let active =
             plan_active_runs(&runs, &view, cap_free, most.unwrap_or(usize::MAX), conflict_adj.as_ref(), &mut chosen);
@@ -4435,7 +4451,7 @@ impl Wf {
             Box::pin(self.nested_done(run, &plan.entries, &closed_tracked, |r| read_ok.contains(r))).await?;
             run_picks.extend(plan.start.into_iter().map(|i| (i, run.id())));
         }
-        let room = self.config().max_tickets_total.saturating_sub(self.open_ticket_count()?);
+        let room = self.flow_room()?;
         run_picks.truncate(room);
         let queue: Vec<FlowIssue> = view
             .queue
@@ -4468,7 +4484,7 @@ impl Wf {
             out["picked"] = json!([]);
             out["reason"] = if free > offered.len() {
                 json!("no ready issue to launch")
-            } else if let Some(full) = self.ticket_cap_full(None)? {
+            } else if let Some(full) = self.flow_cap_full()? {
                 json!(format!("no free ticket slot: {full}"))
             } else {
                 json!("no free ticket slot")
@@ -4545,7 +4561,7 @@ impl Wf {
                     effort: None,
                     profile,
                 };
-                match Box::pin(self.launch_unlocked(args, Prelaunch::new(claim, epic))).await {
+                match Box::pin(self.launch_unlocked(args, Prelaunch::flow(claim, epic))).await {
                     Ok((r, moved)) if r["ok"] == true => {
                         self.flow_event(&format!("{by} launched {} ({})", i.label, why(i)));
                         v["launched"] = r;
@@ -4661,7 +4677,7 @@ impl Wf {
             _ => (false, false),
         };
         let at_cap = match (&view, &current) {
-            (Some(_), Some(_)) if word == LAUNCH && !conflict_retired && !holds => self.ticket_cap_full(None)?,
+            (Some(_), Some(_)) if word == LAUNCH && !conflict_retired && !holds => self.flow_cap_full()?,
             _ => None,
         };
         let refused = match (&view, &current) {
@@ -4724,7 +4740,7 @@ impl Wf {
                 self.flow_event(&format!("Flow did not launch {} from its card: {why}", i.label));
                 bail!("card {} is resolved and nothing launched: {why}", card.id);
             }
-            let (mut launched, moved) = Box::pin(self.launch_unlocked(args, Prelaunch::new(claim, epic))).await?;
+            let (mut launched, moved) = Box::pin(self.launch_unlocked(args, Prelaunch::flow(claim, epic))).await?;
             drop(held);
             self.move_launched_status(&mut launched, moved).await;
             let mut out = json!({"card": card.id, "launched": launched});
@@ -5184,6 +5200,7 @@ mod prop_tests {
                 project: None,
                 issue: issue_field,
                 status: "running".into(),
+                paused: false,
             };
             if u.int_in_range(0..=4u8)? == 0
                 && let Some((resolved_repo, resolved_num)) = ticket_repo(&covered, &t)
