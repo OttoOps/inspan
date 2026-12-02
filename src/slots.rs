@@ -56,11 +56,11 @@ static EFFORT_WORD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(low|medium|hi
 static FRONTMATTER: LazyLock<Regex> = LazyLock::new(|| re(r"(?s)^---\s*\n(.*?)\n---\s*(?:\n|$)"));
 static META_LINE: LazyLock<Regex> = LazyLock::new(|| re(r"^([A-Za-z0-9_-]+):\s*(.*)$"));
 
-fn captures<'t>(r: &Regex, text: &'t str) -> Option<fancy_regex::Captures<'t>> {
+fn captures<'t>(r: &Regex, text: &'t str) -> Option<fancy_regex::Captures<'t, str>> {
     r.captures(text).ok().flatten()
 }
 
-fn group<'t>(c: &fancy_regex::Captures<'t>, i: usize) -> &'t str {
+fn group<'t>(c: &fancy_regex::Captures<'t, str>, i: usize) -> &'t str {
     c.get(i).map_or("", |m| m.as_str())
 }
 
