@@ -306,3 +306,50 @@ fn the_repo_command_quotes_a_path_with_spaces() {
     let w = f.warnings.iter().find(|w| w.contains(".t3-workflow.json has not moved")).unwrap();
     assert!(w.ends_with(&format!("`inspan migrate --repo '{}'`", root.display())), "{w}");
 }
+
+#[test]
+fn doctor_names_each_allowlist_entry_and_hook_that_still_says_t3cm() {
+    let h = Home::new();
+    let home = h.dir.path();
+    Home::write(
+        &home.join(".claude").join("settings.json"),
+        json!({
+            "permissions": {"allow": ["mcp__t3cm__execute", "mcp__inspan__search"]},
+            "hooks": {"PreToolUse": [{"matcher": "mcp__t3cm__execute", "hooks": []}]}
+        }),
+    );
+    Home::write(
+        &h.repo().join(".claude").join("settings.local.json"),
+        json!({"permissions": {"ask": ["mcp__t3cm__search"]}}),
+    );
+    Home::write(
+        &home.join(".codex").join("hooks.json"),
+        json!({"hooks": {"PreToolUse": [{"matcher": "mcp__t3cm__.*"}]}}),
+    );
+    Home::write(
+        &home.join("t3/userdata/providers/antigravity/abcd/config/settings.json"),
+        json!({"tools": {"allowed": ["mcp__t3cm__execute"]}}),
+    );
+    let repo = h.repo();
+    let out = h.t3cm(&["doctor", "--no-t3", "--json", "--repo", repo.to_str().unwrap()]);
+    let v: Value =
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
+    let named: Vec<&str> = v["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|p| p.starts_with("harness: "))
+        .collect();
+    assert_eq!(named.len(), 5, "{named:#?}");
+    for want in [
+        "permission entry permissions.allow.0 still names mcp__t3cm__: change `mcp__t3cm__execute` to `mcp__inspan__execute`",
+        "hook hooks.PreToolUse.0.matcher",
+        "permission entry permissions.ask.0",
+        "hooks.json hook hooks.PreToolUse.0.matcher still names mcp__t3cm__: change `mcp__t3cm__.*` to `mcp__inspan__.*`",
+        "permission entry tools.allowed.0",
+    ] {
+        assert!(named.iter().any(|p| p.contains(want)), "{want}: {named:#?}");
+    }
+    assert!(!out.status.success());
+}

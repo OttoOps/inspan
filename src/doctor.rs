@@ -134,6 +134,121 @@ pub fn t3wf_leftovers(folders: &Folders) -> Findings {
     f
 }
 
+const LEGACY_TOOLS: &str = "mcp__t3cm__";
+const TOOLS: &str = "mcp__inspan__";
+const RULE_KEYS: [&str; 15] = [
+    "permissions",
+    "allow",
+    "ask",
+    "deny",
+    "allowedtools",
+    "disallowedtools",
+    "hooks",
+    "autoapprove",
+    "alwaysallow",
+    "allowed",
+    "exclude",
+    "excludetools",
+    "includetools",
+    "coretools",
+    "trust",
+];
+
+pub fn harness_configs(env: &crate::steps::Env, root: &Path) -> Vec<PathBuf> {
+    let mut files = vec![
+        env.claude.join("settings.json"),
+        env.claude.join("settings.local.json"),
+        env.claude_json.clone(),
+        root.join(".claude").join("settings.json"),
+        root.join(".claude").join("settings.local.json"),
+        env.codex.join("config.toml"),
+        env.codex.join("hooks.json"),
+        env.gemini.join("settings.json"),
+    ];
+    let profiles = env.t3_home.join("userdata").join("providers").join("antigravity");
+    let mut found: Vec<PathBuf> = std::fs::read_dir(&profiles)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|p| std::fs::read_dir(p.path().join("config")).into_iter().flatten().flatten())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    found.sort();
+    files.extend(found);
+    files.dedup();
+    files
+}
+
+fn rule_path(path: &[String]) -> bool {
+    path.iter().any(|k| RULE_KEYS.contains(&k.to_ascii_lowercase().as_str()))
+}
+
+fn note(text: &str, path: &[String], hits: &mut Vec<(String, String, bool)>) {
+    if text.contains(LEGACY_TOOLS) && rule_path(path) {
+        hits.push((path.join("."), text.to_string(), path.iter().any(|k| k.eq_ignore_ascii_case("hooks"))));
+    }
+}
+
+fn walk(v: &Value, path: &mut Vec<String>, hits: &mut Vec<(String, String, bool)>) {
+    match v {
+        Value::String(text) => note(text, path, hits),
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                path.push(i.to_string());
+                walk(item, path, hits);
+                path.pop();
+            }
+        }
+        Value::Object(map) => {
+            for (k, item) in map {
+                path.push(k.clone());
+                note(k, path, hits);
+                walk(item, path, hits);
+                path.pop();
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn legacy_tool_names(files: &[PathBuf]) -> Findings {
+    let mut f = Findings::default();
+    let fix = |text: &str| text.replace(LEGACY_TOOLS, TOOLS);
+    for file in files {
+        let Ok(text) = std::fs::read_to_string(file) else { continue };
+        if !text.contains(LEGACY_TOOLS) {
+            continue;
+        }
+        if file.extension().is_some_and(|x| x == "toml") {
+            for (n, line) in text.lines().enumerate().filter(|(_, l)| !l.trim_start().starts_with('#')) {
+                if line.contains(LEGACY_TOOLS) {
+                    f.problems.push(format!(
+                        "harness: {} line {} still names {LEGACY_TOOLS}: change `{}` to `{}`",
+                        file.display(),
+                        n + 1,
+                        line.trim(),
+                        fix(line.trim())
+                    ));
+                }
+            }
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) else { continue };
+        let mut hits = Vec::new();
+        walk(&v, &mut Vec::new(), &mut hits);
+        for (at, value, hook) in hits {
+            let what = if hook { "hook" } else { "permission entry" };
+            f.problems.push(format!(
+                "harness: {} {what} {at} still names {LEGACY_TOOLS}: change `{value}` to `{}`",
+                file.display(),
+                fix(&value)
+            ));
+        }
+    }
+    f
+}
+
 pub fn t3cm_config(path: &Path) -> (Option<Config>, Findings) {
     let mut f = Findings::default();
     match Config::load(path) {
@@ -734,4 +849,39 @@ pub fn resolve_lines(name: &str, resolved: &Value, cands: &[slots::Skill]) -> Ve
         ));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_tool_names_flag_allowlists_and_hooks_but_not_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("settings.json");
+        let doc = serde_json::json!({
+            "permissions": {"allow": ["mcp__t3cm__execute", "Bash(ls)"], "deny": ["mcp__t3cm__search"]},
+            "hooks": {"PreToolUse": [{"matcher": "mcp__t3cm__.*", "hooks": [{"type": "command", "command": "x"}]}]},
+            "projects": {"/w": {"allowedTools": ["mcp__t3cm__execute"]}},
+            "toolUsage": {"mcp__t3cm__execute": 4}
+        });
+        std::fs::write(&settings, format!("\u{feff}{doc}")).unwrap();
+        let toml = dir.path().join("config.toml");
+        std::fs::write(&toml, "# mcp__t3cm__execute in a comment\n[tools]\nallow = [\"mcp__t3cm__execute\"]\n")
+            .unwrap();
+        let f = legacy_tool_names(&[settings, toml, dir.path().join("absent.json")]);
+        let p = f.problems.join("\n");
+        assert_eq!(f.problems.len(), 5, "{p}");
+        assert!(p.contains("permission entry permissions.allow.0 still names mcp__t3cm__: change `mcp__t3cm__execute` to `mcp__inspan__execute`"), "{p}");
+        assert!(p.contains("permission entry permissions.deny.0"), "{p}");
+        assert!(
+            p.contains(
+                "hook hooks.PreToolUse.0.matcher still names mcp__t3cm__: change `mcp__t3cm__.*` to `mcp__inspan__.*`"
+            ),
+            "{p}"
+        );
+        assert!(p.contains("permission entry projects./w.allowedTools.0"), "{p}");
+        assert!(p.contains("line 3 still names mcp__t3cm__: change `allow = [\"mcp__t3cm__execute\"]`"), "{p}");
+        assert!(!p.contains("toolUsage"), "{p}");
+    }
 }

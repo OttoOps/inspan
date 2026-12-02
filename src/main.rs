@@ -1321,6 +1321,7 @@ async fn run_doctor(a: DoctorArgs) -> Result<ExitCode> {
     f.extend(doctor::skills(&home, &bundle, health_val.as_ref().and_then(|h| h["version"].as_str())));
     f.extend(doctor::stale_copies(&home, &bundle, &folders.codex));
     f.extend(doctor::t3wf_leftovers(&folders));
+    f.extend(doctor::legacy_tool_names(&doctor::harness_configs(&steps::Env::from_env()?, &root)));
     let store_dir = state_dir(&a.state);
     let store_file = store_dir.join("store.db");
     if store_file.exists() {
