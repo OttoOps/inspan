@@ -220,27 +220,32 @@ clears the routes.
 **What it is.** Project flow controls which GitHub repositories the board's
 dependency graph and Up next queue cover, which open issues enter the queue,
 how many flow tickets run at once, how ready issues launch, and whether
-file-conflict edges serialize launches. This step also sets the ticket cap,
-`maxTicketsTotal`: the most tickets open on the board at once, from every
-launch, flow or not, an epic run's watcher excepted. Both live in t3cm's own `config.json`, the flow keys
-under `flow` and the cap as a top-level key beside it, not in the workflow
+file-conflict edges serialize launches. This step also sets the two board
+budgets. The ticket cap, `maxTicketsTotal`, is the most tickets open on the
+board at once, from every launch, flow or not, an epic run's watcher
+excepted. The execution cap, `maxActiveWork`, is how much of that open work
+the flow keeps running at once. All of them live in t3cm's own `config.json`, the flow keys
+under `flow` and the caps as top-level keys beside it, not in the workflow
 slot config, so this section writes them through
 `t3cm config` (which validates and reloads the running service with no
 restart) and step 3 records only `--asked flow`. Reference:
 [Flow config](https://ottoops.com/t3-codemode/config.html#flow),
-[The ticket cap](https://ottoops.com/t3-codemode/config.html#the-ticket-cap) and
+[The ticket cap](https://ottoops.com/t3-codemode/config.html#the-ticket-cap),
+[Execution slots](https://ottoops.com/t3-codemode/config.html#execution-slots) and
 [The flow](https://ottoops.com/t3-codemode/board.html#the-flow).
 
 **The current setting.** Run `t3cm config get flow` to display the effective
 values (`null` when no `flow` block is set), and `t3cm config get
-maxTicketsTotal` for the cap (`8` when the file does not set it). Pass `--port <port>` to
+maxTicketsTotal` and `t3cm config get maxActiveWork` for the caps (`8` for
+the ticket cap when the file does not set it, and `null` for the execution
+cap, which then equals the ticket cap). Pass `--port <port>` to
 `t3cm config` commands when the service runs on a non-default port
 (`T3CM_PORT`). Effective values materialize defaults such as `launch`, so use
 them for display only; keep omitted keys omitted when writing changes below.
 
 Ask one question at a time in this order, showing the current value on each
 key and waiting for each answer. When the user asked to change one key (such
-as `maxTickets`, `maxTicketsTotal` or `excludeRepos`), ask about that key
+as `maxTickets`, `maxTicketsTotal`, `maxActiveWork` or `excludeRepos`), ask about that key
 alone. When `steps.missing` names `board:ticket-cap` but not `board:flow`,
 the flow questions were answered under an earlier release: ask about the
 ticket cap (question 3) alone, or about the cap and the one key the user
@@ -260,14 +265,23 @@ missing and the cap question went unasked.
      without raising launch cards or launching automatically.
 2. **Max open tickets (`flow.maxTickets`).** Ask when the user chose `ask`,
    `auto`, or queue-only `off`. Default: `2` (must be at least `1` and at most
-   the ticket cap; required when `launch` is `ask` or `auto`). Omit for
+   the execution cap; required when `launch` is `ask` or `auto`). Omit for
    graph-only repository overrides.
 3. **Ticket cap (`maxTicketsTotal`).** Always ask, with or without a flow
    queue. Default: `8` (must be at least `1`). Every open board ticket and
    every launch still waiting to join counts against it, whatever started
-   the launch, and a launch at the cap is refused. `flow.maxTickets` must not
-   exceed it: when the user wants more open flow tickets than the cap, raise
-   the cap too.
+   the launch, and a launch at the cap is refused. Then ask for the
+   execution cap (`maxActiveWork`). Default: unset, which makes it equal to
+   the ticket cap (must be from `1` to the ticket cap). It counts the work
+   that runs: a ticket with no worker or one worker takes one
+   execution slot, a ticket with two workers takes two, and a paused ticket
+   or an epic run's watcher takes none. The flow launches only while both
+   caps have room; a launch by hand checks the ticket cap alone, and a ticket
+   may still open more workers past the execution cap. Offer a value below the
+   ticket cap when the user wants to keep tickets parked for review or
+   approval without blocking the flow. `flow.maxTickets` must not exceed
+   either cap: when the user wants more open flow tickets than a cap, raise
+   that cap too.
 4. **Repository discovery (`flow.repos`).** Default: **auto-discover from
    active T3 projects** (omit `repos`). Offer an explicit list of `owner/name`
    repositories to replace auto-discovery (at least one entry; no two entries
@@ -297,10 +311,12 @@ from `t3cm config get flow`:
 
 - **The ticket cap** is never part of the `flow` JSON. Write it with
   `t3cm config set maxTicketsTotal <n>`, or `t3cm config unset
-  maxTicketsTotal` to return to the default `8`. A write that leaves
-  `flow.maxTickets` above the cap fails with `is unchanged`, so order the
-  commands: when raising both, set `maxTicketsTotal` first; when lowering
-  both, set `flow.maxTickets` first.
+  maxTicketsTotal` to return to the default `8`. Write the execution cap the
+  same way with `maxActiveWork`, and unset it to make it follow the ticket
+  cap again. A write that leaves `flow.maxTickets` above `maxActiveWork`, or
+  `maxActiveWork` above `maxTicketsTotal`, fails with `is unchanged`, so
+  order the commands: when raising, set `maxTicketsTotal`, then
+  `maxActiveWork`, then `flow.maxTickets`; when lowering, go the other way.
 
 - **Full interview (all keys answered) or creating `flow` from `null`:**
   assemble one JSON object containing only the keys the user chose (omit

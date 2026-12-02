@@ -90,7 +90,9 @@ parent and a child, and the service keeps every link and message in its store.
   `wf.join({parent, label, role, down, miss, stall, launchId})` call it contains. When
   the parent launches the child with `t3.t3_thread_launch` in `execute`, the
   service records the new thread on its launch in the pending list, and the
-  watcher's never-joined report links to it.
+  watcher's never-joined report links to it. It never refuses a worker for
+  lack of [execution slots](config.md#execution-slots): each worker takes
+  one, and a ticket may fan out past `maxActiveWork`.
 - `wf.openChild`, `wf.join`, `wf.init` and `wf.launchTicket` take an optional
   `issue`, `parentIssue` and `part`. `issue` is the GitHub issue the link
   works, `parentIssue` the epic it belongs to, each as `<owner>/<repo>#<n>` or
@@ -153,11 +155,13 @@ parent and a child, and the service keeps every link and message in its store.
 - `wf.pause({ child?, paused? })` pauses a link that is parked on purpose:
   the caller's own parent link, or with `child` one of its child links.
   `paused: false` resumes it. The [board](board.md#pausing) shows it as
-  paused, not idle.
+  paused in place of idle. A paused ticket holds no
+  [execution slot](config.md#execution-slots), and a paused worker no slot of
+  its own, so pausing one can let the flow pick again.
 - `wf.launchTicket`, `wf.dispatch`, `wf.cards`, `wf.answer` and `wf.feed` work
   with the [board](board.md). `wf.launchTicket` and `wf.dispatch` throw, and
   leave an error card, when the board is at its
-  [ticket cap](config.md#the-ticket-cap).
+  [ticket cap](config.md#the-ticket-cap). They do not check `maxActiveWork`.
 - `wf.issue({ url, title?, note?, blockedBy?, parent?, track?, priority?, sync? })`
   reports a GitHub issue the calling thread just filed. The board lists it under
   [new issues](board.md#new-issues) with the filing thread and the time. The call
@@ -594,7 +598,7 @@ GitHub remotes when `flow.repos` is omitted, with `flow.includeRepos` and
 | `enabled` | `false` when `flow.maxTickets` is unset, whether the config has no `flow` block or sets repo overrides only. Without `{ graph: true }`, every list is empty and `wf.flow()` reads nothing from GitHub. |
 | `launch`, `maxTickets` | The config's values, or `null` and `0` when the launch queue is off. |
 | `maxTicketsTotal` | The config's [ticket cap](config.md#the-ticket-cap) on open board tickets, set even when the launch queue is off. |
-| `free` | `maxTickets` minus the flow tickets running, never below zero and never more than `maxTicketsTotal` minus the open board tickets the [ticket cap](config.md#the-ticket-cap) counts, which leave out epic watchers. |
+| `free` | `maxTickets` minus the flow tickets running that are not paused, never below zero and never more than `maxTicketsTotal` minus the open board tickets the [ticket cap](config.md#the-ticket-cap) counts, which leave out epic watchers, nor more than the free [execution slots](config.md#execution-slots) under `maxActiveWork`. |
 | `running` | The flow tickets: `label`, `repo`, `number`, `url`, and the ticket's `thread` and `link`. `thread` is `null` for a launch that hasn't joined yet. A ticket whose issue has closed isn't listed. |
 | `queue` | The ready issues in launch order. |
 | `blocked` | The matching issues held back by an open native or body-parsed blocker, an open `prStack` dependency, a `fileConflict` with a running ticket when `flow.serializeFileConflicts` is enabled, an unresolved blocker reference, a plain `blocked` label, or `blocked: external`, in the same order. |
@@ -662,7 +666,7 @@ nothing and launches nothing. It returns:
 | `picked` | The issue it took, if any: `label`, `url`, `title`, `priority` and `why` (such as `priority: high, unblocked by #9`), with `card` for the card it raised, `launched` for the `wf.launchTicket` result, or `error` when the launch threw. |
 | `offered` | The launch cards still open, each `{ label, card }`. Each holds a slot. |
 | `retired` | The launch cards this pick resolved, because their issue is no longer ready or no slot is free. |
-| `reason` | Why `picked` is empty: `no free ticket slot` (followed by the count when the board is at `maxTicketsTotal`), `no ready issue to launch`, or the flow being off. |
+| `reason` | Why `picked` is empty: `no free ticket slot` (followed by the count when the board is at `maxTicketsTotal` or `maxActiveWork`), `no ready issue to launch`, or the flow being off. |
 
 ```js
 async () => (await wf.flow.next()).picked
@@ -679,7 +683,8 @@ t3cm restart.
 `wf.flow.preview({ lane?, epic?, slots? })` shows what a run would do before
 anything changes. It takes exactly one of `lane`, a lane name as the graph's
 node `track` gives it, or `epic`, as `owner/name#N` or a GitHub issue URL.
-`slots` is the run's own slot count and defaults to `flow.maxTickets`. A lane
+`slots` is the run's own slot count, defaults to `flow.maxTickets`, and must
+not be above [`maxActiveWork`](config.md#execution-slots). A lane
 run leaves an epic to its sub-issues. An epic run takes the open sub-issues of
 each nested epic in that epic's place, at any depth, and lists the nested epic
 under `skipped` with reason `epic`. An epic with more sub-issues than one
@@ -689,7 +694,7 @@ nested epic, so a run never starts on part of an epic. It returns:
 | Field | Holds |
 |---|---|
 | `target` | `{ kind: "lane", lane }` or `{ kind: "epic", epic }`. |
-| `slots`, `free` | The run's slots, and how many issues it can start now: `slots`, never more than `maxTicketsTotal` minus the open board tickets the [ticket cap](config.md#the-ticket-cap) counts, which leave out epic watchers. |
+| `slots`, `free` | The run's slots, at most `maxActiveWork`, and how many issues it can start now: `slots`, never more than `maxTicketsTotal` minus the open board tickets the [ticket cap](config.md#the-ticket-cap) counts, which leave out epic watchers, nor more than the free [execution slots](config.md#execution-slots). |
 | `optIn` | The issues the run would label with `flow.optIn.label`, through the same per-issue opt-in as the board's toggle. Empty when `flow.optIn` sets no label. |
 | `start` | The issues it launches at once, in queue order. |
 | `wait` | The rest of the run, each with `why` and `on`, the open blockers it waits on. An issue waiting only for a slot has no `on`. |
@@ -713,8 +718,10 @@ within the run's slots, even when `flow.launch` is `ask`, and raises no launch
 card for them. Each such pick carries `run` and posts "Flow run run-1
 launched widgets#2 (priority: none)" to the feed. Every launch counts against
 `maxTicketsTotal` with every other ticket, so a run never takes the board
-past the cap. The epic's own ticket and a nested epic's ticket, the run's
-watchers, hold no slot while the run is active or paused. Issues outside every run keep `flow.launch`.
+past the cap, and a run launches only into a free
+[execution slot](config.md#execution-slots) under `maxActiveWork`. The epic's
+own ticket and a nested epic's ticket, the run's watchers, hold no slot of
+either kind while the run is active or paused. Issues outside every run keep `flow.launch`.
 
 - `wf.flow.pause({ run })` stops a run's launches until
   `wf.flow.resume({ run })`, which runs a pick at once. A paused run's members
