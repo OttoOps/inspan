@@ -175,8 +175,18 @@ impl GitHub for GhCli {
         headers: &'a [(&'a str, &'a str)],
     ) -> BoxFut<'a, Result<Value>> {
         Box::pin(async move {
+            let owner = call_owner(&variables);
             let body = serde_json::to_vec(&json!({"query": query, "variables": variables}))?;
             let mut cmd = tokio::process::Command::new("gh");
+            if let Some(owner) = owner {
+                match crate::github_app::own_call_token(&owner).await {
+                    Ok(Some(token)) => {
+                        cmd.env("GH_TOKEN", token.expose());
+                    }
+                    Ok(None) => {}
+                    Err(reason) => warn_once(&owner, &reason),
+                }
+            }
             cmd.args(["api", "graphql"]);
             for (k, v) in headers {
                 cmd.args(["-H", &format!("{k}: {v}")]);
@@ -202,6 +212,52 @@ impl GitHub for GhCli {
                 .map_err(|_| anyhow!("gh api graphql timed out after {}s", GH_DEADLINE.as_secs()))??;
             gh_response(out.status.success(), &out.stdout, &out.stderr)
         })
+    }
+}
+
+tokio::task_local! {
+    static OWNER: String;
+}
+
+pub async fn as_owner<F: std::future::Future>(owner: Option<&str>, f: F) -> F::Output {
+    match owner {
+        Some(owner) => OWNER.scope(owner.to_string(), f).await,
+        None => f.await,
+    }
+}
+
+pub fn shared_owner<'a>(a: &'a str, b: &str) -> Option<&'a str> {
+    let (oa, _) = a.split_once('/')?;
+    let (ob, _) = b.split_once('/')?;
+    oa.eq_ignore_ascii_case(ob).then_some(oa)
+}
+
+pub fn repo_owner(repo: &str) -> Option<&str> {
+    repo.split_once('/').map(|(o, _)| o)
+}
+
+pub fn call_owner(variables: &Value) -> Option<String> {
+    request_owner(variables).or_else(|| OWNER.try_with(String::clone).ok())
+}
+
+pub fn request_owner(variables: &Value) -> Option<String> {
+    if let Some(owner) = variables.get("owner").and_then(Value::as_str) {
+        return Some(owner.to_string());
+    }
+    let mut owners = variables.as_object()?.iter().filter_map(|(k, v)| {
+        let batched = k.strip_prefix('o').is_some_and(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()));
+        batched.then(|| v.as_str()).flatten()
+    });
+    let first = owners.next()?;
+    owners.all(|o| o.eq_ignore_ascii_case(first)).then(|| first.to_string())
+}
+
+fn warn_once(owner: &str, reason: &str) {
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    let key = format!("{owner}\n{reason}");
+    let fresh = SEEN.get_or_init(Default::default).lock().is_ok_and(|mut seen| seen.insert(key));
+    if fresh {
+        tracing::warn!("{}", crate::github_app::fallback_line(reason, "the service's gh uses your own GitHub login"));
     }
 }
 
@@ -525,6 +581,14 @@ pub async fn ensure_label(
     repo: &RepoNode,
     spec: &LabelSpec<'_>,
 ) -> std::result::Result<EnsureLabelOutcome, GraphQlError> {
+    as_owner(Some(&repo.owner), ensure_label_as(gh, repo, spec)).await
+}
+
+async fn ensure_label_as(
+    gh: &dyn GitHub,
+    repo: &RepoNode,
+    spec: &LabelSpec<'_>,
+) -> std::result::Result<EnsureLabelOutcome, GraphQlError> {
     if let Some(found) = find_label(gh, &repo.owner, &repo.name, spec.name).await? {
         return Ok(EnsureLabelOutcome::Existing(found));
     }
@@ -687,6 +751,16 @@ pub async fn create_issue(
     body: &str,
     label_ids: &[String],
 ) -> std::result::Result<CreatedIssue, GraphQlError> {
+    as_owner(Some(&repo.owner), create_issue_as(gh, repo, title, body, label_ids)).await
+}
+
+async fn create_issue_as(
+    gh: &dyn GitHub,
+    repo: &RepoNode,
+    title: &str,
+    body: &str,
+    label_ids: &[String],
+) -> std::result::Result<CreatedIssue, GraphQlError> {
     let mut vars = json!({"repoId": repo.id, "title": title, "body": body});
     if !label_ids.is_empty() {
         vars["labelIds"] = json!(label_ids);
@@ -720,6 +794,16 @@ pub async fn set_issue_status(
 }
 
 pub async fn move_issue_status(
+    gh: &dyn GitHub,
+    owner: &str,
+    name: &str,
+    number: u64,
+    mv: StatusMove<'_>,
+) -> std::result::Result<IssueStatusOutcome, GraphQlError> {
+    as_owner(Some(owner), move_issue_status_as(gh, owner, name, number, mv)).await
+}
+
+async fn move_issue_status_as(
     gh: &dyn GitHub,
     owner: &str,
     name: &str,

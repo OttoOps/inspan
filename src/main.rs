@@ -6,12 +6,13 @@ use anyhow::{Context, Result, bail};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use serde_json::{Value, json};
 
+use inspan::agent_github;
 use inspan::app::App;
 use inspan::catalog::Catalog;
 use inspan::clock::{Clock, SystemClock, iso, local_datetime, parse_ts};
 use inspan::config::{self, Config, RemoteMode};
 use inspan::config_edit::{self, Document, Draft, Edit};
-use inspan::github_app::{self, GithubApp};
+use inspan::github_app::{self, GithubApp, Route};
 use inspan::pairing;
 use inspan::release::{self, Version};
 use inspan::slots::{self, Caps, Enabled, Folders, Inputs, Resolved};
@@ -233,11 +234,22 @@ enum GithubAppCmd {
         #[command(flatten)]
         state: StateArgs,
     },
-    /// Answer git's credential helper protocol for github.com (get; store and erase are ignored)
+    /// Answer git's credential helper protocol for github.com in agent sessions (get; store and erase are ignored)
     Credential {
         operation: String,
         #[command(flatten)]
         state: StateArgs,
+    },
+    /// Route agent sessions' gh and git through the App: link gh to inspan and add the git credential helper
+    Setup {
+        /// Undo the wiring: remove the gh link and the credential helper
+        #[arg(long)]
+        remove: bool,
+        /// Do nothing, and succeed, when githubApp is not set
+        #[arg(long)]
+        if_configured: bool,
+        #[arg(long, hide = true)]
+        bin_dir: Option<PathBuf>,
     },
 }
 
@@ -1780,27 +1792,72 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
         GithubAppCmd::Credential { operation, state } => {
             let mut input = String::new();
             std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
-            if operation != "get" {
+            if operation != "get" || !github_app::agent_session() {
                 return Ok(ExitCode::SUCCESS);
             }
             let request = github_app::CredentialRequest::parse(&input);
-            let Some(owner) = request.github_owner() else {
+            let owner = match (request.is_github(), request.github_owner()) {
+                (_, Some(owner)) => owner.to_string(),
+                (true, None) if request.path.is_none() => match agent_github::checkout_owner() {
+                    agent_github::Target::Owner(owner) => owner,
+                    _ => return Ok(ExitCode::SUCCESS),
+                },
+                _ => return Ok(ExitCode::SUCCESS),
+            };
+            let owner = owner.as_str();
+            const THEN: &str = "git falls back to its other credential helpers";
+            let config = match Config::load(&config::default_path()) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("{}", github_app::fallback_line(&format!("{e:#}"), THEN));
+                    return Ok(ExitCode::SUCCESS);
+                }
+            };
+            if config.github_app.is_some()
+                && let Err(why) = agent_github::helper_chain_check()
+            {
+                eprintln!("{}", github_app::fallback_line(&why, THEN));
                 return Ok(ExitCode::SUCCESS);
-            };
-            let answer = match github_app(&state) {
-                Ok(Some(app)) => app.token(owner, jiff::Timestamp::now()).await,
-                Ok(None) => return Ok(ExitCode::SUCCESS),
-                Err(e) => Err(e),
-            };
-            match answer {
-                Ok(Some(token)) => {
+            }
+            let cache = GithubApp::cache_path(&state_dir(&state));
+            match github_app::route(config.github_app.as_ref(), cache, owner, jiff::Timestamp::now()).await {
+                Route::App(token) => {
                     if let Some(w) = &token.warning {
-                        eprintln!("inspan github-app: warning: {w}");
+                        eprintln!("inspan github-app: warning: {}", github_app::redact(w));
                     }
                     print!("{}", github_app::credential_answer(&token));
                 }
-                Ok(None) => {}
-                Err(e) => eprintln!("inspan github-app: {e:#}; git falls back to its other credential helpers"),
+                Route::User(Some(reason)) => eprintln!("{}", github_app::fallback_line(&reason, THEN)),
+                Route::User(None) => {}
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        GithubAppCmd::Setup { remove, if_configured, bin_dir } => {
+            let exe = std::env::current_exe().context("finding the inspan binary")?;
+            let bin_dir = match bin_dir {
+                Some(d) => d,
+                None => exe.parent().map(Path::to_path_buf).context("finding the inspan binary's folder")?,
+            };
+            let said = if remove {
+                let mut said = agent_github::unlink_gh(&bin_dir, &exe)?;
+                said.extend(agent_github::unwire_git()?);
+                if said.is_empty() {
+                    said.push("Nothing to undo: agents' gh and git were not routed through the App".into());
+                }
+                said
+            } else {
+                if Config::load(&config::default_path())?.github_app.is_none() {
+                    if if_configured {
+                        return Ok(ExitCode::SUCCESS);
+                    }
+                    bail!("githubApp is not set in {}; see the GitHub App guide", config::default_path().display());
+                }
+                let mut said = agent_github::link_gh(&bin_dir, &exe)?;
+                said.extend(agent_github::wire_git(&exe)?);
+                said
+            };
+            for line in said {
+                println!("{line}");
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -1819,6 +1876,9 @@ fn main() -> ExitCode {
 }
 
 async fn cli_main() -> ExitCode {
+    if agent_github::invoked_as_gh() {
+        return agent_github::run_gh().await;
+    }
     let name = platform::invoked_name();
     if name == platform::LEGACY_BIN {
         eprintln!("{}", platform::deprecation_notice());
