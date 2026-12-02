@@ -183,5 +183,28 @@ answers. See
 Only the root shows action lines to the user. A thread with a parent sends
 each one up with `kind: "gate"`, and may also show it in its own thread.
 
-**Thread links.** Name a thread to the user by the `link` field T3 returns
-for it, verbatim; `wf.board()` returns each child's.
+**Thread links.** In a thread's own messages to the user, name a thread by
+the `link` field T3 returns for it, verbatim; `wf.board()` returns each
+child's. Write any [board reference](#board-references) there as its plain
+id.
+
+## Board references
+
+Every `wf.send` body can reach the board, which shows it as a note, a card
+or a full message. In those bodies, write each board object as a token. The
+board draws each token as a live chip: a ticket's status and thread, a
+card's reply buttons, a PR's state.
+
+| Object | Token |
+|---|---|
+| Ticket | `[[ticket:acme/widgets#12]]`, or its board label |
+| Worker | `[[worker:widgets#12 PR 2/4]]` |
+| PR | `[[pr:widgets#81]]` |
+| Issue | `[[issue:acme/widgets#30]]` |
+| Card | `[[card:b7]]` |
+| Commit | `[[commit:d4db97c]]` |
+
+A token becomes a chip when its id matches exactly one object on the board;
+any other token shows as its plain id. The tokens stand in for URLs, so the
+only URLs left in a body are the bare ones after `here:` on its action
+lines, which the user clicks.

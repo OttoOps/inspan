@@ -77,7 +77,9 @@ you wrote it. Open each one with an
 action line (`**ACTION NEEDED:** <plain verb phrase>, here: <URL or
 command>`), and pass `options` with the answers that need no judgment, such
 as `["fix it", "ship as is"]` or `["retry"]`. A click on one of them comes
-straight back to you.
+straight back to you. Every `wf.send` body writes its PRs, commits, issues
+and cards as
+[board references](../t3-workflow/SKILL.md#board-references).
 
 ## 1. Orient
 

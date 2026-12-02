@@ -538,6 +538,12 @@ async fn an_ask_brief_lists_the_projects_and_sends_work_to_wf_dispatch() {
     assert!(msg.contains("do not do it in this thread"), "{msg}");
     assert!(msg.contains("or more than one could, launch nothing"), "{msg}");
     assert!(msg.contains("answer it read-only"), "{msg}");
+    assert!(!msg.contains("by its link") && !msg.contains("by the link"), "{msg}");
+    assert!(msg.contains("with no URLs"), "{msg}");
+    for t in ["[[ticket:", "[[worker:", "[[pr:", "[[issue:", "[[card:", "[[commit:"] {
+        assert!(msg.contains(t), "the brief teaches {t}: {msg}");
+    }
+    assert!(msg.contains("the launched ticket as [[ticket:<the label the call returns>]]"), "{msg}");
     assert_eq!(h.fake.launched().len(), 1);
     assert!(h.app.store.pending_all().unwrap().is_empty());
 }
