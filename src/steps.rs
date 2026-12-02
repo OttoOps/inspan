@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::codex_mcp::{CodexState, CodexTarget};
 use crate::skills::{Bundle, user_home, write_atomic};
 use crate::store::Store;
 
@@ -21,10 +22,12 @@ pub const T3WF_UNITS: [&str; 2] = ["t3wf-tick", "cbrip-t3wf-tick"];
 pub const SKILLS_CHANGED_NOTE: &str =
     "The workflow skills changed. Invoke the t3-workflow skill again before your next step.";
 pub const ANTIGRAVITY_STEP: &str = "mcp:antigravity";
-pub const ANTIGRAVITY_CAVEAT: &str = "adding t3cm to Antigravity's mcp_config.json stops T3 Code from using \
+pub const CODEX_STEP: &str = "mcp:codex";
+pub const ANTIGRAVITY_CAVEAT: &str = "adding inspan to Antigravity's mcp_config.json stops T3 Code from using \
 Antigravity as its system text-generation model (for titles and similar tasks). Antigravity agent threads still work; \
 select another system model in T3 Code if you use Antigravity there.";
-pub const MCP_NAME: &str = "t3cm";
+pub const MCP_NAME: &str = "inspan";
+pub const LEGACY_MCP_NAME: &str = "t3cm";
 pub const CONFIG_DIR_HEADER: &str = "X-T3-Config-Dir";
 pub const CONFIG_DIR_VALUE: &str = "${CLAUDE_CONFIG_DIR:-}";
 pub const CONFIG_VERSION: u64 = 1;
@@ -63,7 +66,12 @@ pub fn catalog(bundle: &Bundle) -> Result<Vec<Step>> {
     }
     for s in &c.steps {
         match s.kind {
-            Kind::Auto if !matches!(s.id.as_str(), RULE_STEP | HEADER_STEP | RETIRE_T3WF_STEP | ANTIGRAVITY_STEP) => {
+            Kind::Auto
+                if !matches!(
+                    s.id.as_str(),
+                    RULE_STEP | HEADER_STEP | RETIRE_T3WF_STEP | ANTIGRAVITY_STEP | CODEX_STEP
+                ) =>
+            {
                 bail!("{CATALOG}: t3cm does not know how to apply step {}", s.id)
             }
             Kind::Interview if s.slot.is_none() => bail!("{CATALOG}: interview step {} names no slot", s.id),
@@ -87,7 +95,7 @@ pub struct Env {
     pub skills_dir: PathBuf,
     pub systemctl_cmd: Option<PathBuf>,
     pub t3_home: PathBuf,
-    pub t3cm_bin: PathBuf,
+    pub bin: PathBuf,
 }
 
 impl Env {
@@ -129,7 +137,7 @@ impl Env {
         }
         #[cfg(windows)]
         if let Some(p) = var("LOCALAPPDATA") {
-            env.t3cm_bin = p.join("Programs").join("t3-codemode").join("t3cm.exe");
+            env.bin = p.join("Programs").join("inspan").join("inspan.exe");
         }
         Ok(env)
     }
@@ -137,9 +145,9 @@ impl Env {
     pub fn under(home: &Path, config_home: Option<&Path>) -> Env {
         let config = config_home.map(Path::to_path_buf).unwrap_or_else(|| home.join(".config"));
         #[cfg(windows)]
-        let t3cm_bin = home.join("AppData").join("Local").join("Programs").join("t3-codemode").join("t3cm.exe");
+        let bin = home.join("AppData").join("Local").join("Programs").join("inspan").join("inspan.exe");
         #[cfg(not(windows))]
-        let t3cm_bin = home.join(".local").join("bin").join("t3cm");
+        let bin = home.join(".local").join("bin").join("inspan");
         Env {
             config: crate::platform::config_dir_under(home, config_home).join(crate::slots::USER_CONFIG_FILE),
             legacy_config: config.join("t3-workflow").join("config.json"),
@@ -154,7 +162,7 @@ impl Env {
             skills_dir: home.join(".agents").join("skills"),
             systemctl_cmd: None,
             t3_home: home.join(".t3"),
-            t3cm_bin,
+            bin,
         }
     }
 }
@@ -275,21 +283,45 @@ pub enum RegState {
 pub struct Registration {
     pub path: PathBuf,
     pub status: RegState,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub legacy: bool,
     #[serde(skip)]
     entry: Option<Map<String, Value>>,
+    #[serde(skip)]
+    legacy_entry: Option<Map<String, Value>>,
+}
+
+fn sends_config_dir(entry: &Map<String, Value>) -> bool {
+    entry
+        .get("headers")
+        .and_then(Value::as_object)
+        .is_some_and(|h| h.iter().any(|(k, v)| k.eq_ignore_ascii_case(CONFIG_DIR_HEADER) && v.is_string()))
+}
+
+impl Registration {
+    fn entry_current(&self) -> bool {
+        self.entry.as_ref().is_some_and(sends_config_dir)
+    }
 }
 
 pub fn registration(env: &Env) -> Registration {
-    let none = || Registration { path: env.claude_json.clone(), status: RegState::NoEntry, entry: None };
+    let none = || Registration {
+        path: env.claude_json.clone(),
+        status: RegState::NoEntry,
+        legacy: false,
+        entry: None,
+        legacy_entry: None,
+    };
     let Ok(raw) = std::fs::read(&env.claude_json) else { return none() };
     let Ok(v) = serde_json::from_slice::<Value>(&raw) else { return none() };
-    let Some(entry) = v["mcpServers"][MCP_NAME].as_object() else { return none() };
-    let has = entry
-        .get("headers")
-        .and_then(Value::as_object)
-        .is_some_and(|h| h.iter().any(|(k, v)| k.eq_ignore_ascii_case(CONFIG_DIR_HEADER) && v.is_string()));
-    let status = if has { RegState::Current } else { RegState::Stale };
-    Registration { path: env.claude_json.clone(), status, entry: Some(entry.clone()) }
+    let entry = v["mcpServers"][MCP_NAME].as_object().cloned();
+    let legacy_entry = v["mcpServers"][LEGACY_MCP_NAME].as_object().cloned();
+    if entry.is_none() && legacy_entry.is_none() {
+        return none();
+    }
+    let current = entry.as_ref().is_some_and(sends_config_dir) && legacy_entry.is_none();
+    let status = if current { RegState::Current } else { RegState::Stale };
+    Registration { path: env.claude_json.clone(), status, legacy: legacy_entry.is_some(), entry, legacy_entry }
 }
 
 fn reg_state(r: &Registration) -> AutoState {
@@ -301,7 +333,7 @@ fn reg_state(r: &Registration) -> AutoState {
 }
 
 pub fn registered_entry(r: &Registration) -> Option<Value> {
-    let mut entry = r.entry.clone()?;
+    let mut entry = r.entry.clone().or_else(|| r.legacy_entry.clone())?;
     let mut headers = entry.get("headers").and_then(Value::as_object).cloned().unwrap_or_default();
     headers.retain(|k, _| !k.eq_ignore_ascii_case(CONFIG_DIR_HEADER));
     headers.insert(CONFIG_DIR_HEADER.into(), Value::String(CONFIG_DIR_VALUE.into()));
@@ -334,14 +366,24 @@ enum Reregister {
 }
 
 fn reregister(env: &Env, r: &Registration) -> Result<(), Reregister> {
-    let new = registered_entry(r).ok_or_else(|| Reregister::Kept("no t3cm entry".into()))?.to_string();
-    let old = Value::Object(r.entry.clone().unwrap_or_default()).to_string();
-    claude(env, &["mcp", "remove", "--scope", "user", MCP_NAME]).map_err(Reregister::Kept)?;
-    if let Err(e) = claude(env, &["mcp", "add-json", "--scope", "user", MCP_NAME, &new]) {
-        return Err(match claude(env, &["mcp", "add-json", "--scope", "user", MCP_NAME, &old]) {
-            Ok(()) => Reregister::Kept(format!("{e}; the old entry is back in place")),
-            Err(e2) => Reregister::Lost(format!("{e}; restoring the old entry failed too ({e2})")),
-        });
+    let new = registered_entry(r).ok_or_else(|| Reregister::Kept(format!("no {MCP_NAME} entry")))?.to_string();
+    match &r.entry {
+        Some(_) if r.entry_current() => {}
+        Some(entry) => {
+            let old = Value::Object(entry.clone()).to_string();
+            claude(env, &["mcp", "remove", "--scope", "user", MCP_NAME]).map_err(Reregister::Kept)?;
+            if let Err(e) = claude(env, &["mcp", "add-json", "--scope", "user", MCP_NAME, &new]) {
+                return Err(match claude(env, &["mcp", "add-json", "--scope", "user", MCP_NAME, &old]) {
+                    Ok(()) => Reregister::Kept(format!("{e}; the old entry is back in place")),
+                    Err(e2) => Reregister::Lost(format!("{e}; restoring the old entry failed too ({e2})")),
+                });
+            }
+        }
+        None => claude(env, &["mcp", "add-json", "--scope", "user", MCP_NAME, &new]).map_err(Reregister::Kept)?,
+    }
+    if r.legacy_entry.is_some() {
+        claude(env, &["mcp", "remove", "--scope", "user", LEGACY_MCP_NAME])
+            .map_err(|e| Reregister::Kept(format!("{e}; Claude Code still has the old {LEGACY_MCP_NAME} server")))?;
     }
     Ok(())
 }
@@ -410,8 +452,76 @@ fn ps_legacy_quote(s: &str) -> String {
     ps_quote(&escaped)
 }
 
+pub fn update_claude(env: &Env, reg: &Registration) -> Result<Option<String>> {
+    match reregister(env, reg) {
+        Ok(()) => Ok(None),
+        Err(Reregister::Kept(e)) => Ok(Some(format!(
+            "could not register Claude Code's {MCP_NAME} server with the {CONFIG_DIR_HEADER} header ({e}); run: {}",
+            reregister_command(env, &registration(env), false)
+        ))),
+        Err(Reregister::Lost(e)) => bail!(
+            "removed Claude Code's {MCP_NAME} server but could not add it back ({e}); Claude Code has no {MCP_NAME} server until you run: {}",
+            reregister_command(env, reg, true)
+        ),
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Updated {
+    pub lines: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+pub fn update_entries(env: &Env) -> Result<Updated> {
+    let mut out = Updated::default();
+    let reg = registration(env);
+    if reg.status == RegState::Stale {
+        match update_claude(env, &reg)? {
+            None => out.lines.push(format!(
+                "Registered Claude Code's {MCP_NAME} MCP server in {}, replacing any {LEGACY_MCP_NAME} entry.",
+                reg.path.display()
+            )),
+            Some(note) => out.warnings.push(note),
+        }
+    }
+    for t in antigravity_targets(env).iter().filter(|t| t.status == AntigravityState::Stale) {
+        match write_antigravity(&t.path, &env.bin) {
+            Ok(true) => out.lines.push(format!("Updated Antigravity's {MCP_NAME} MCP server in {}.", t.path.display())),
+            Ok(false) => {}
+            Err(e) => out
+                .warnings
+                .push(format!("could not update Antigravity MCP config at {} ({e:#}); left as is", t.path.display())),
+        }
+    }
+    if let Some(t) = crate::codex_mcp::inspect(&env.codex) {
+        match t.status {
+            CodexState::Stale => match crate::codex_mcp::rename(&t.path) {
+                Ok(true) => out.lines.push(format!(
+                    "Renamed Codex's {LEGACY_MCP_NAME} MCP server to {MCP_NAME} in {}.",
+                    t.path.display()
+                )),
+                Ok(false) => {}
+                Err(e) => out.warnings.push(format!(
+                    "could not rename Codex's {LEGACY_MCP_NAME} MCP server in {} ({e:#}); left as is",
+                    t.path.display()
+                )),
+            },
+            CodexState::Problem => out.warnings.push(format!(
+                "Codex config at {}: {}",
+                t.path.display(),
+                t.problem.as_deref().unwrap_or("cannot read it")
+            )),
+            CodexState::Current => {}
+        }
+    }
+    Ok(out)
+}
+
 pub fn reregister_command_for(env: &Env, r: &Registration, removed: bool, windows: bool) -> String {
     let entry = registered_entry(r).map(|v| v.to_string()).unwrap_or_default();
+    let rewrite = removed || !r.entry_current();
+    let remove_first = rewrite && !removed && r.entry.is_some();
+    let remove = |name: &str| format!("claude mcp remove --scope user {name}");
     if windows {
         let raw = json_escape_win_shell(&entry);
         let legacy = ps_legacy_quote(&raw);
@@ -425,22 +535,39 @@ pub fn reregister_command_for(env: &Env, r: &Registration, removed: bool, window
              -or ($PSNativeCommandArgumentPassing -eq 'Windows' -and ($c = Get-Command claude -ErrorAction SilentlyContinue) -and $c.Source -match '\\.(cmd|bat)$')) \
              {{ {legacy} }} else {{ {modern} }}; "
         );
-        let add = format!("claude mcp add-json --scope user {MCP_NAME} $j");
-        if removed {
-            format!("{prefix}{select}{add}")
-        } else {
-            format!(
-                "{prefix}{select}claude mcp remove --scope user {MCP_NAME}; if ($? -and $LASTEXITCODE -eq 0) {{ {add} }}"
-            )
+        let mut cmds = Vec::new();
+        if remove_first {
+            cmds.push(remove(MCP_NAME));
         }
+        if rewrite {
+            cmds.push(format!("claude mcp add-json --scope user {MCP_NAME} $j"));
+        }
+        if r.legacy {
+            cmds.push(remove(LEGACY_MCP_NAME));
+        }
+        let chain = cmds
+            .into_iter()
+            .rev()
+            .reduce(|rest, cmd| format!("{cmd}; if ($? -and $LASTEXITCODE -eq 0) {{ {rest} }}"))
+            .unwrap_or_default();
+        if rewrite { format!("{prefix}{select}{chain}") } else { format!("{prefix}{chain}") }
     } else {
         let json = sh_quote(&entry);
         let prefix = env
             .claude_config_dir
             .as_ref()
             .map_or(String::new(), |d| format!("CLAUDE_CONFIG_DIR={} ", sh_quote(&d.to_string_lossy())));
-        let add = format!("{prefix}claude mcp add-json --scope user {MCP_NAME} {json}");
-        if removed { add } else { format!("{prefix}claude mcp remove --scope user {MCP_NAME} && {add}") }
+        let mut cmds = Vec::new();
+        if remove_first {
+            cmds.push(remove(MCP_NAME));
+        }
+        if rewrite {
+            cmds.push(format!("claude mcp add-json --scope user {MCP_NAME} {json}"));
+        }
+        if r.legacy {
+            cmds.push(remove(LEGACY_MCP_NAME));
+        }
+        cmds.iter().map(|c| format!("{prefix}{c}")).collect::<Vec<_>>().join(" && ")
     }
 }
 
@@ -726,9 +853,9 @@ pub struct AntigravityTarget {
     pub problem: Option<String>,
 }
 
-pub fn antigravity_entry(t3cm_bin: &Path) -> Value {
+pub fn antigravity_entry(bin: &Path) -> Value {
     json!({
-        "command": t3cm_bin.to_string_lossy(),
+        "command": bin.to_string_lossy(),
         "args": ["stdio"],
         "tools": {
             "search": { "eager": true },
@@ -737,20 +864,42 @@ pub fn antigravity_entry(t3cm_bin: &Path) -> Value {
     })
 }
 
-fn is_t3cm_command(cmd: &str) -> bool {
-    let base = cmd.rsplit(['/', '\\']).next().unwrap_or(cmd);
-    base == MCP_NAME || base.eq_ignore_ascii_case("t3cm.exe")
+fn command_base(cmd: &str) -> &str {
+    cmd.rsplit(['/', '\\']).next().unwrap_or(cmd)
 }
 
-fn is_t3cm_stdio_entry(entry: &Map<String, Value>) -> bool {
-    let cmd_ok = entry.get("command").and_then(Value::as_str).is_some_and(is_t3cm_command);
+fn names_bin(base: &str, name: &str) -> bool {
+    base == name || base.eq_ignore_ascii_case(&format!("{name}.exe"))
+}
+
+fn is_our_command(cmd: &str) -> bool {
+    let base = command_base(cmd);
+    names_bin(base, MCP_NAME) || names_bin(base, LEGACY_MCP_NAME)
+}
+
+fn upgraded_command(cmd: &str) -> Option<String> {
+    let base = command_base(cmd);
+    if !names_bin(base, LEGACY_MCP_NAME) {
+        return None;
+    }
+    let exe = if base.len() > LEGACY_MCP_NAME.len() { format!("{MCP_NAME}.exe") } else { MCP_NAME.to_string() };
+    let dir = Path::new(cmd).parent()?;
+    let mut found = vec![dir.join(&exe)];
+    if dir.file_name().is_some_and(|d| d.eq_ignore_ascii_case("t3-codemode")) {
+        found.extend(dir.parent().map(|p| p.join(MCP_NAME).join(&exe)));
+    }
+    found.into_iter().find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
+}
+
+fn is_our_stdio_entry(entry: &Map<String, Value>) -> bool {
+    let cmd_ok = entry.get("command").and_then(Value::as_str).is_some_and(is_our_command);
     let args_ok =
         entry.get("args").and_then(Value::as_array).and_then(|a| a.first()).and_then(Value::as_str) == Some("stdio");
     cmd_ok && args_ok
 }
 
-fn inspect_t3cm_entry(entry: &Map<String, Value>) -> (AntigravityState, Option<String>) {
-    if !is_t3cm_stdio_entry(entry) {
+fn inspect_our_entry(entry: &Map<String, Value>) -> (AntigravityState, Option<String>) {
+    if !is_our_stdio_entry(entry) {
         return (AntigravityState::Conflict, Some(format!("mcpServers.{MCP_NAME} is not a inspan stdio entry")));
     }
     let Some(tools_val) = entry.get("tools") else {
@@ -759,7 +908,7 @@ fn inspect_t3cm_entry(entry: &Map<String, Value>) -> (AntigravityState, Option<S
     let Some(tools) = tools_val.as_object() else {
         return (AntigravityState::Problem, Some(format!("mcpServers.{MCP_NAME}.tools is not a JSON object")));
     };
-    let mut stale = false;
+    let mut stale = entry.get("command").and_then(Value::as_str).and_then(upgraded_command).is_some();
     for tool_name in ["search", "execute"] {
         match tools.get(tool_name) {
             None => stale = true,
@@ -817,9 +966,15 @@ fn inspect_antigravity(path: &Path) -> AntigravityTarget {
     match root.get("mcpServers") {
         None => AntigravityTarget { path: path.to_path_buf(), status: AntigravityState::Missing, problem: None },
         Some(Value::Object(servers)) => match servers.get(MCP_NAME) {
+            None if legacy_entry(servers).is_some() => {
+                AntigravityTarget { path: path.to_path_buf(), status: AntigravityState::Stale, problem: None }
+            }
             None => AntigravityTarget { path: path.to_path_buf(), status: AntigravityState::Missing, problem: None },
             Some(Value::Object(entry)) => {
-                let (status, problem) = inspect_t3cm_entry(entry);
+                let (mut status, problem) = inspect_our_entry(entry);
+                if status == AntigravityState::Current && legacy_entry(servers).is_some() {
+                    status = AntigravityState::Stale;
+                }
                 AntigravityTarget { path: path.to_path_buf(), status, problem }
             }
             Some(_) => AntigravityTarget {
@@ -834,6 +989,10 @@ fn inspect_antigravity(path: &Path) -> AntigravityTarget {
             problem: Some("mcpServers is not a JSON object".into()),
         },
     }
+}
+
+fn legacy_entry(servers: &Map<String, Value>) -> Option<&Map<String, Value>> {
+    servers.get(LEGACY_MCP_NAME).and_then(Value::as_object).filter(|e| is_our_stdio_entry(e))
 }
 
 pub fn antigravity_targets(env: &Env) -> Vec<AntigravityTarget> {
@@ -899,6 +1058,13 @@ pub fn antigravity_targets(env: &Env) -> Vec<AntigravityTarget> {
     targets
 }
 
+fn upgrade_entry(entry: &mut Map<String, Value>) -> Result<()> {
+    if let Some(cmd) = entry.get("command").and_then(Value::as_str).and_then(upgraded_command) {
+        entry.insert("command".into(), Value::String(cmd));
+    }
+    merge_eager_flags(entry)
+}
+
 fn merge_eager_flags(entry: &mut Map<String, Value>) -> Result<()> {
     let tools = match entry.get_mut("tools") {
         Some(Value::Object(m)) => m,
@@ -959,7 +1125,7 @@ fn open_unique_staging(
     bail!("could not allocate staging file in {}", dir.display())
 }
 
-fn edit_antigravity_locked<F>(path: &Path, create_dir: bool, mut edit: F) -> Result<bool>
+pub(crate) fn edit_locked<F>(path: &Path, create_dir: bool, mut edit: F) -> Result<bool>
 where
     F: FnMut(Option<&[u8]>) -> Result<Option<Vec<u8>>>,
 {
@@ -1024,11 +1190,11 @@ pub(crate) fn replace_unchanged(target: &Path, before: Option<&[u8]>, bytes: &[u
     Ok(true)
 }
 
-pub fn write_antigravity(path: &Path, t3cm_bin: &Path) -> Result<bool> {
+pub fn write_antigravity(path: &Path, bin: &Path) -> Result<bool> {
     if inspect_antigravity(path).status == AntigravityState::Current {
         return Ok(false);
     }
-    edit_antigravity_locked(path, true, |raw| {
+    edit_locked(path, true, |raw| {
         let raw = raw.unwrap_or(&[]);
         let trimmed = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw);
         let mut root = if trimmed.iter().all(u8::is_ascii_whitespace) {
@@ -1049,17 +1215,37 @@ pub fn write_antigravity(path: &Path, t3cm_bin: &Path) -> Result<bool> {
                 root.get_mut("mcpServers").and_then(Value::as_object_mut).expect("just inserted")
             }
         };
+        let legacy = legacy_entry(servers).cloned();
+        let drop_legacy = legacy.is_some();
+        let mut changed = drop_legacy;
         match servers.get_mut(MCP_NAME) {
             None => {
-                servers.insert(MCP_NAME.into(), antigravity_entry(t3cm_bin));
+                let entry = match legacy {
+                    Some(mut entry) => {
+                        upgrade_entry(&mut entry)?;
+                        Value::Object(entry)
+                    }
+                    None => antigravity_entry(bin),
+                };
+                servers.insert(MCP_NAME.into(), entry);
+                changed = true;
             }
-            Some(Value::Object(entry)) => match inspect_t3cm_entry(entry) {
-                (AntigravityState::Current, _) => return Ok(None),
-                (AntigravityState::Stale, _) => merge_eager_flags(entry)?,
+            Some(Value::Object(entry)) => match inspect_our_entry(entry) {
+                (AntigravityState::Current, _) => {}
+                (AntigravityState::Stale, _) => {
+                    upgrade_entry(entry)?;
+                    changed = true;
+                }
                 (_, Some(why)) => bail!("{why}"),
                 (_, None) => bail!("mcpServers.{MCP_NAME} cannot be updated"),
             },
             Some(_) => bail!("mcpServers.{MCP_NAME} is not a JSON object"),
+        }
+        if !changed {
+            return Ok(None);
+        }
+        if drop_legacy {
+            servers.shift_remove(LEGACY_MCP_NAME);
         }
         let mut text = serde_json::to_string_pretty(&Value::Object(root))?;
         text.push('\n');
@@ -1084,10 +1270,8 @@ fn parse_removable_antigravity(path: &Path, raw: &[u8]) -> Result<Option<Map<Str
     let Some(servers) = servers_val.as_object() else {
         bail!("{} mcpServers is not a JSON object", path.display());
     };
-    let owned = match servers.get(MCP_NAME) {
-        Some(Value::Object(entry)) => is_t3cm_stdio_entry(entry),
-        _ => false,
-    };
+    let owned = matches!(servers.get(MCP_NAME), Some(Value::Object(entry)) if is_our_stdio_entry(entry))
+        || legacy_entry(servers).is_some();
     if !owned {
         return Ok(None);
     }
@@ -1101,7 +1285,7 @@ pub fn remove_antigravity(path: &Path) -> Result<bool> {
     if parse_removable_antigravity(path, &initial)?.is_none() {
         return Ok(false);
     }
-    edit_antigravity_locked(path, false, |raw| {
+    edit_locked(path, false, |raw| {
         let Some(raw) = raw else {
             return Ok(None);
         };
@@ -1109,7 +1293,12 @@ pub fn remove_antigravity(path: &Path) -> Result<bool> {
             return Ok(None);
         };
         if let Some(Value::Object(servers)) = root.get_mut("mcpServers") {
-            servers.shift_remove(MCP_NAME);
+            if matches!(servers.get(MCP_NAME), Some(Value::Object(entry)) if is_our_stdio_entry(entry)) {
+                servers.shift_remove(MCP_NAME);
+            }
+            if legacy_entry(servers).is_some() {
+                servers.shift_remove(LEGACY_MCP_NAME);
+            }
         }
         let mut text = serde_json::to_string_pretty(&Value::Object(root))?;
         text.push('\n');
@@ -1129,18 +1318,28 @@ fn antigravity_state(targets: &[AntigravityTarget]) -> AutoState {
     }
 }
 
-fn auto_state(
-    id: &str,
-    rule: &[RuleTarget],
-    reg: &Registration,
-    retire: &T3wfRetire,
-    agy: &[AntigravityTarget],
-) -> AutoState {
+fn codex_state(target: Option<&CodexTarget>) -> AutoState {
+    match target.map(|t| t.status) {
+        Some(CodexState::Stale) => AutoState::Missing,
+        _ => AutoState::NotApplicable,
+    }
+}
+
+struct Seen<'a> {
+    rule: &'a [RuleTarget],
+    reg: &'a Registration,
+    retire: &'a T3wfRetire,
+    agy: &'a [AntigravityTarget],
+    codex: Option<&'a CodexTarget>,
+}
+
+fn auto_state(id: &str, seen: &Seen) -> AutoState {
     match id {
-        HEADER_STEP => reg_state(reg),
-        RETIRE_T3WF_STEP => retire_state(retire),
-        ANTIGRAVITY_STEP => antigravity_state(agy),
-        _ => rule_state(rule),
+        HEADER_STEP => reg_state(seen.reg),
+        RETIRE_T3WF_STEP => retire_state(seen.retire),
+        ANTIGRAVITY_STEP => antigravity_state(seen.agy),
+        CODEX_STEP => codex_state(seen.codex),
+        _ => rule_state(seen.rule),
     }
 }
 
@@ -1238,6 +1437,8 @@ pub struct Steps {
     pub registration: Registration,
     pub retire_t3wf: T3wfRetire,
     pub antigravity: Vec<AntigravityTarget>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codex: Option<CodexTarget>,
 }
 
 impl Steps {
@@ -1256,6 +1457,8 @@ pub fn check(env: &Env, bundle: &Bundle) -> Result<Steps> {
     let reg = registration(env);
     let retire = inspect_retire(env);
     let agy = antigravity_targets(env);
+    let codex = crate::codex_mcp::inspect(&env.codex);
+    let seen = Seen { rule: &rule, reg: &reg, retire: &retire, agy: &agy, codex: codex.as_ref() };
     let config = load_config(&env.user_config());
     let (state, problem, written_by, recorded) = match &config {
         Config::Absent => (ConfigState::Absent, None, None, Vec::new()),
@@ -1270,9 +1473,7 @@ pub fn check(env: &Env, bundle: &Bundle) -> Result<Steps> {
     let mut missing = Vec::new();
     for s in &steps {
         let fix = match s.kind {
-            Kind::Auto if auto_state(&s.id, &rule, &reg, &retire, &agy) == AutoState::Missing => {
-                "inspan skills update".to_string()
-            }
+            Kind::Auto if auto_state(&s.id, &seen) == AutoState::Missing => "inspan skills update".to_string(),
             Kind::Auto => continue,
             Kind::Interview if recorded.contains(&s.id) || state == ConfigState::Problem => continue,
             Kind::Interview if state == ConfigState::Absent => format!("run {SETUP_SKILL}"),
@@ -1292,6 +1493,7 @@ pub fn check(env: &Env, bundle: &Bundle) -> Result<Steps> {
         registration: reg,
         retire_t3wf: retire,
         antigravity: agy,
+        codex,
     })
 }
 
@@ -1307,6 +1509,7 @@ pub struct Applied {
     pub removed: Vec<PathBuf>,
     pub nudged: Vec<String>,
     pub antigravity: Vec<PathBuf>,
+    pub codex: Vec<PathBuf>,
     pub notes: Vec<String>,
     pub newly_recorded: Vec<String>,
     pub steps: Steps,
@@ -1326,19 +1529,12 @@ pub fn apply(env: &Env, bundle: &Bundle) -> Result<Applied> {
     let (mut registered, mut removed, mut antigravity, mut notes) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut reg = registration(env);
     if steps.iter().any(|s| s.id == HEADER_STEP) && reg.status == RegState::Stale {
-        match reregister(env, &reg) {
-            Ok(()) => {
+        match update_claude(env, &reg)? {
+            None => {
                 registered.push(reg.path.clone());
                 reg = registration(env);
             }
-            Err(Reregister::Kept(e)) => notes.push(format!(
-                "could not re-register Claude Code's {MCP_NAME} server with the {CONFIG_DIR_HEADER} header ({e}); run: {}",
-                reregister_command(env, &reg, false)
-            )),
-            Err(Reregister::Lost(e)) => bail!(
-                "removed Claude Code's {MCP_NAME} server but could not add it back ({e}); Claude Code has no {MCP_NAME} server until you run: {}",
-                reregister_command(env, &reg, true)
-            ),
+            Some(note) => notes.push(note),
         }
     }
     let mut retire = inspect_retire(env);
@@ -1355,21 +1551,19 @@ pub fn apply(env: &Env, bundle: &Bundle) -> Result<Applied> {
     if steps.iter().any(|s| s.id == ANTIGRAVITY_STEP) {
         for t in &mut agy {
             match t.status {
-                AntigravityState::Missing | AntigravityState::Stale => {
-                    match write_antigravity(&t.path, &env.t3cm_bin) {
-                        Ok(true) => {
-                            t.status = AntigravityState::Current;
-                            antigravity.push(t.path.clone());
-                        }
-                        Ok(false) => {
-                            t.status = AntigravityState::Current;
-                        }
-                        Err(e) => notes.push(format!(
-                            "could not register {MCP_NAME} for Antigravity in {} ({e:#}); left as is",
-                            t.path.display()
-                        )),
+                AntigravityState::Missing | AntigravityState::Stale => match write_antigravity(&t.path, &env.bin) {
+                    Ok(true) => {
+                        t.status = AntigravityState::Current;
+                        antigravity.push(t.path.clone());
                     }
-                }
+                    Ok(false) => {
+                        t.status = AntigravityState::Current;
+                    }
+                    Err(e) => notes.push(format!(
+                        "could not register {MCP_NAME} for Antigravity in {} ({e:#}); left as is",
+                        t.path.display()
+                    )),
+                },
                 AntigravityState::Conflict => notes.push(format!(
                     "Antigravity already has an incompatible MCP server named {MCP_NAME} in {}; left as is",
                     t.path.display()
@@ -1384,6 +1578,21 @@ pub fn apply(env: &Env, bundle: &Bundle) -> Result<Applied> {
                 AntigravityState::Current => {}
             }
         }
+    }
+    let mut codex_renamed = Vec::new();
+    let mut codex = crate::codex_mcp::inspect(&env.codex);
+    if steps.iter().any(|s| s.id == CODEX_STEP)
+        && let Some(t) = codex.as_ref().filter(|t| t.status == CodexState::Stale)
+    {
+        match crate::codex_mcp::rename(&t.path) {
+            Ok(true) => codex_renamed.push(t.path.clone()),
+            Ok(false) => {}
+            Err(e) => notes.push(format!(
+                "could not rename Codex's {LEGACY_MCP_NAME} MCP server to {MCP_NAME} in {} ({e:#}); left as is",
+                t.path.display()
+            )),
+        }
+        codex = crate::codex_mcp::inspect(&env.codex);
     }
     let mut newly = Vec::new();
     let user = env.user_config();
@@ -1406,7 +1615,8 @@ pub fn apply(env: &Env, bundle: &Bundle) -> Result<Applied> {
             let done = if s.id == RETIRE_T3WF_STEP {
                 retired_any && retire_complete && retire.status == RetireState::Clean
             } else {
-                auto_state(&s.id, &rule, &reg, &retire, &agy) == AutoState::Done
+                let seen = Seen { rule: &rule, reg: &reg, retire: &retire, agy: &agy, codex: codex.as_ref() };
+                auto_state(&s.id, &seen) == AutoState::Done
             };
             if done && !ids.contains(&s.id) {
                 ids.push(s.id.clone());
@@ -1430,6 +1640,7 @@ pub fn apply(env: &Env, bundle: &Bundle) -> Result<Applied> {
         removed,
         nudged: Vec::new(),
         antigravity,
+        codex: codex_renamed,
         notes,
         newly_recorded: newly,
         steps: check(env, bundle)?,
@@ -1485,8 +1696,13 @@ pub fn describe_steps(s: &Steps) -> String {
             ));
         }
         if s.registration.status == RegState::Stale {
+            let why = if s.registration.legacy {
+                format!("is still registered as {LEGACY_MCP_NAME}")
+            } else {
+                format!("does not send {CONFIG_DIR_HEADER}")
+            };
             out.push_str(&format!(
-                "setup step {HEADER_STEP}: Claude Code's {MCP_NAME} server in {} does not send {CONFIG_DIR_HEADER}\n",
+                "setup step {HEADER_STEP}: Claude Code's {MCP_NAME} server in {} {why}\n",
                 s.registration.path.display()
             ));
         }
@@ -1504,13 +1720,23 @@ pub fn describe_steps(s: &Steps) -> String {
                     t.path.display()
                 )),
                 AntigravityState::Stale => out.push_str(&format!(
-                    "setup step {ANTIGRAVITY_STEP}: Antigravity's {MCP_NAME} server in {} is missing eager tool flags\n",
+                    "setup step {ANTIGRAVITY_STEP}: Antigravity's {MCP_NAME} server in {} is out of date (named {LEGACY_MCP_NAME}, runs {LEGACY_MCP_NAME}, or lacks eager tool flags)\n",
                     t.path.display()
                 )),
                 _ => {}
             }
         }
+        if let Some(t) = s.codex.as_ref().filter(|t| t.status == CodexState::Stale) {
+            out.push_str(&format!(
+                "setup step {CODEX_STEP}: Codex's config {} still names the MCP server {LEGACY_MCP_NAME}\n",
+                t.path.display()
+            ));
+        }
         out.push_str("fix: inspan skills update\n");
+    }
+    if let Some(t) = s.codex.as_ref().filter(|t| t.status == CodexState::Problem) {
+        let why = t.problem.as_deref().unwrap_or("cannot read it");
+        out.push_str(&format!("warning: Codex config at {} ({why})\n", t.path.display()));
     }
     for t in &s.antigravity {
         match t.status {
@@ -1542,7 +1768,7 @@ pub fn describe_applied(a: &Applied) -> String {
     }
     for p in &a.registered {
         out.push_str(&format!(
-            "re-registered Claude Code's {MCP_NAME} server in {} with the {CONFIG_DIR_HEADER} header; new sessions send it\n",
+            "registered Claude Code's {MCP_NAME} server in {} with the {CONFIG_DIR_HEADER} header, replacing any {LEGACY_MCP_NAME} entry; new sessions use it\n",
             p.display()
         ));
     }
@@ -1557,6 +1783,9 @@ pub fn describe_applied(a: &Applied) -> String {
     }
     if !a.antigravity.is_empty() {
         out.push_str(&format!("note: {ANTIGRAVITY_CAVEAT}\n"));
+    }
+    for p in &a.codex {
+        out.push_str(&format!("renamed Codex's {LEGACY_MCP_NAME} MCP server to {MCP_NAME} in {}\n", p.display()));
     }
     for n in &a.notes {
         out.push_str(&format!("warning: {n}\n"));

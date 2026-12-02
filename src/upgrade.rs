@@ -780,8 +780,21 @@ fn offer_take_over() -> Result<()> {
     Ok(())
 }
 
+async fn mcp_update(exe: &Path) {
+    let done = tokio::process::Command::new(exe)
+        .arg("mcp-update")
+        .env(release::NO_CHECK_ENV, "1")
+        .stdin(Stdio::null())
+        .status()
+        .await;
+    if !done.as_ref().is_ok_and(|s| s.success()) {
+        eprintln!("warn: could not bring the MCP entries up to date; run: inspan mcp-update");
+    }
+}
+
 async fn sync_skills(exe: &Path, release: &Version) -> Result<()> {
     if skills_managed()?.is_none() {
+        mcp_update(exe).await;
         return offer_take_over();
     }
     let done = tokio::process::Command::new(exe)
@@ -1599,6 +1612,7 @@ pub async fn run(o: Opts) -> Result<()> {
         restart_stale(&o, &current, &exe).await?;
         println!("{}", up_to_date(&current, &want));
         if skills_managed()?.is_none() {
+            mcp_update(&exe).await;
             if let Err(e) = offer_take_over() {
                 eprintln!("warn: workflow skills not checked ({e:#})");
             }

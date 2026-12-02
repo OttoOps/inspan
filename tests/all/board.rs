@@ -816,7 +816,7 @@ async fn an_ask_launches_a_scratch_thread_and_captures_its_answer() {
     assert!(l.get("projectId").is_none());
     assert_eq!(l["modelSelection"]["model"], "claude-haiku-5-5");
     let msg = l["message"].as_str().unwrap();
-    assert!(msg.contains("Which tickets wait on me?") && msg.contains("mcp__t3cm__execute"), "{msg}");
+    assert!(msg.contains("Which tickets wait on me?") && msg.contains("mcp__inspan__execute"), "{msg}");
     assert!(h.app.wf.check_asks(None).await.unwrap(), "still running");
     h.fake.update("launch:1", json!({"status": "completed"}));
     h.fake.set_items(

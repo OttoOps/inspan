@@ -249,12 +249,12 @@ fn fake_claude(dir: &Path, claude_json: &Path, fail_add: bool) -> PathBuf {
     let add = if fail_add {
         "exit 1".to_string()
     } else {
-        format!(r#"printf '{{"mcpServers":{{"t3cm":%s}}}}' "$6" > '{}'"#, claude_json.display())
+        format!(r#"printf '{{"mcpServers":{{"%s":%s}}}}' "$5" "$6" > '{}'"#, claude_json.display())
     };
     inspan::fake::write_executable(
         &script,
         &format!(
-            "#!/bin/sh\necho \"$2 ${{CLAUDE_CONFIG_DIR:-unset}}\" >> '{}'\ncase \"$2\" in\n  add-json) {add} ;;\nesac\n",
+            "#!/bin/sh\necho \"$2 $5 ${{CLAUDE_CONFIG_DIR:-unset}}\" >> '{}'\ncase \"$2\" in\n  add-json) {add} ;;\nesac\n",
             log.display()
         ),
     );
@@ -262,10 +262,10 @@ fn fake_claude(dir: &Path, claude_json: &Path, fail_add: bool) -> PathBuf {
 }
 
 #[cfg(unix)]
-fn old_entry(home: &Path) {
+fn old_entry(home: &Path, name: &str) {
     let entry =
         json!({"type": "http", "url": "http://127.0.0.1:47731/mcp", "headers": {"X-T3-Thread": "${T3CODE_THREAD_ID}"}});
-    std::fs::write(home.join(".claude.json"), json!({"mcpServers": {"t3cm": entry}, "projects": {}}).to_string())
+    std::fs::write(home.join(".claude.json"), json!({"mcpServers": {name: entry}, "projects": {}}).to_string())
         .unwrap();
 }
 
@@ -274,7 +274,7 @@ fn old_entry(home: &Path) {
 fn update_reregisters_a_claude_entry_that_sends_no_config_folder() {
     let home = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();
-    old_entry(home.path());
+    old_entry(home.path(), "inspan");
     write_config(home.path(), &json!({"version": 1, "passes": ["pr"]}));
     let env = Env {
         claude_cmd: fake_claude(bin.path(), &home.path().join(".claude.json"), false),
@@ -286,13 +286,13 @@ fn update_reregisters_a_claude_entry_that_sends_no_config_folder() {
 
     let applied = steps::apply(&env, &Bundle::embedded()).unwrap();
     assert_eq!(applied.registered, vec![home.path().join(".claude.json")], "{:?}", applied.notes);
-    assert!(steps::describe_applied(&applied).contains("re-registered Claude Code's t3cm server"));
+    assert!(steps::describe_applied(&applied).contains("registered Claude Code's inspan server"));
     let log = std::fs::read_to_string(bin.path().join("claude.log")).unwrap();
-    assert_eq!(log, "remove unset\nadd-json unset\n");
+    assert_eq!(log, "remove inspan unset\nadd-json inspan unset\n");
     let saved: Value =
         serde_json::from_str(&std::fs::read_to_string(home.path().join(".claude.json")).unwrap()).unwrap();
     assert_eq!(
-        saved["mcpServers"]["t3cm"]["headers"],
+        saved["mcpServers"]["inspan"]["headers"],
         json!({"X-T3-Thread": "${T3CODE_THREAD_ID}", "X-T3-Config-Dir": "${CLAUDE_CONFIG_DIR:-}"})
     );
     assert!(read_config(home.path())["steps"].as_array().unwrap().contains(&json!(steps::HEADER_STEP)));
@@ -304,7 +304,7 @@ fn update_reregisters_a_claude_entry_that_sends_no_config_folder() {
 fn a_registration_that_cannot_be_restored_fails_and_names_the_add_command() {
     let home = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();
-    old_entry(home.path());
+    old_entry(home.path(), "inspan");
     let own = home.path().join(".claude-2");
     let env = Env {
         claude_cmd: fake_claude(bin.path(), &own.join(".claude.json"), true),
@@ -318,13 +318,68 @@ fn a_registration_that_cannot_be_restored_fails_and_names_the_add_command() {
     let err = format!("{:#}", steps::apply(&env, &Bundle::embedded()).unwrap_err());
     assert!(err.contains("restoring the old entry failed too"), "{err}");
     assert!(
-        err.contains(&format!("run: CLAUDE_CONFIG_DIR='{}' claude mcp add-json --scope user t3cm", own.display())),
+        err.contains(&format!("run: CLAUDE_CONFIG_DIR='{}' claude mcp add-json --scope user inspan", own.display())),
         "{err}"
     );
     assert!(!err.contains("mcp remove"), "{err}");
     let log = std::fs::read_to_string(bin.path().join("claude.log")).unwrap();
     let dir = own.display().to_string();
-    assert_eq!(log, format!("remove {dir}\nadd-json {dir}\nadd-json {dir}\n"));
+    assert_eq!(log, format!("remove inspan {dir}\nadd-json inspan {dir}\nadd-json inspan {dir}\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn update_replaces_a_t3cm_claude_entry_with_one_named_inspan() {
+    let home = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    old_entry(home.path(), "t3cm");
+    write_config(home.path(), &json!({"version": 1, "passes": ["pr"]}));
+    let env = Env {
+        claude_cmd: fake_claude(bin.path(), &home.path().join(".claude.json"), false),
+        ..Env::under(home.path(), None)
+    };
+    let before = steps::check(&env, &Bundle::embedded()).unwrap();
+    assert!(before.registration.legacy);
+    assert!(steps::describe_steps(&before).contains("is still registered as t3cm"));
+    assert!(
+        steps::reregister_command_for(&env, &before.registration, false, false)
+            .ends_with("&& claude mcp remove --scope user t3cm")
+            && !steps::reregister_command_for(&env, &before.registration, false, false)
+                .contains("remove --scope user inspan")
+    );
+
+    let applied = steps::apply(&env, &Bundle::embedded()).unwrap();
+    assert_eq!(applied.registered, vec![home.path().join(".claude.json")], "{:?}", applied.notes);
+    let log = std::fs::read_to_string(bin.path().join("claude.log")).unwrap();
+    assert_eq!(log, "add-json inspan unset\nremove t3cm unset\n", "inspan is added before t3cm goes");
+    let saved: Value =
+        serde_json::from_str(&std::fs::read_to_string(home.path().join(".claude.json")).unwrap()).unwrap();
+    assert_eq!(saved["mcpServers"].as_object().unwrap().keys().collect::<Vec<_>>(), ["inspan"]);
+    assert_eq!(saved["mcpServers"]["inspan"]["url"], "http://127.0.0.1:47731/mcp");
+    assert_eq!(
+        saved["mcpServers"]["inspan"]["headers"],
+        json!({"X-T3-Thread": "${T3CODE_THREAD_ID}", "X-T3-Config-Dir": "${CLAUDE_CONFIG_DIR:-}"})
+    );
+    assert!(!steps::check(&env, &Bundle::embedded()).unwrap().missing.iter().any(|m| m.id == steps::HEADER_STEP));
+}
+
+#[cfg(unix)]
+#[test]
+fn update_drops_a_t3cm_claude_entry_beside_a_current_inspan_one() {
+    let home = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let current = json!({"type": "http", "url": "http://127.0.0.1:47731/mcp", "headers": {"X-T3-Config-Dir": "${CLAUDE_CONFIG_DIR:-}"}});
+    let claude_json = home.path().join(".claude.json");
+    std::fs::write(&claude_json, json!({"mcpServers": {"inspan": current, "t3cm": {"url": "old"}}}).to_string())
+        .unwrap();
+    let env = Env { claude_cmd: fake_claude(bin.path(), &claude_json, false), ..Env::under(home.path(), None) };
+    let reg = steps::registration(&env);
+    assert_eq!(reg.status, steps::RegState::Stale);
+    assert_eq!(steps::reregister_command_for(&env, &reg, false, false), "claude mcp remove --scope user t3cm");
+    assert_eq!(steps::reregister_command_for(&env, &reg, false, true), "claude mcp remove --scope user t3cm");
+    steps::apply(&env, &Bundle::embedded()).unwrap();
+    let log = std::fs::read_to_string(bin.path().join("claude.log")).unwrap();
+    assert_eq!(log, "remove t3cm unset\n", "a current inspan entry is not rewritten");
 }
 
 #[test]
@@ -341,7 +396,7 @@ fn null_header_value_is_stale_and_recovery_commands_quote_for_unix_and_powershel
             "x-t3-config-dir": null
         }
     });
-    std::fs::write(home.path().join(".claude.json"), json!({"mcpServers": {"t3cm": entry}}).to_string()).unwrap();
+    std::fs::write(home.path().join(".claude.json"), json!({"mcpServers": {"inspan": entry}}).to_string()).unwrap();
     let own = home.path().join("o'neil/.claude-2");
     let env = Env { claude_config_dir: Some(own.clone()), ..Env::under(home.path(), None) };
     let reg = steps::registration(&env);
@@ -361,7 +416,7 @@ fn null_header_value_is_stale_and_recovery_commands_quote_for_unix_and_powershel
     assert!(!ps_cmd.contains(" && "), "PowerShell 5.1 does not support &&: {ps_cmd}");
     assert!(!ps_cmd.contains("Start-Process"), "Start-Process fails on npm .ps1 shims: {ps_cmd}");
     assert!(
-        ps_cmd.contains("claude mcp remove --scope user t3cm; if ($? -and $LASTEXITCODE -eq 0) { claude mcp add-json --scope user t3cm $j }"),
+        ps_cmd.contains("claude mcp remove --scope user inspan; if ($? -and $LASTEXITCODE -eq 0) { claude mcp add-json --scope user inspan $j }"),
         "Windows recovery command must invoke claude directly and gate add on remove: {ps_cmd}"
     );
     assert!(
@@ -377,7 +432,7 @@ fn null_header_value_is_stale_and_recovery_commands_quote_for_unix_and_powershel
     assert!(!ps_add_only.contains("mcp remove"), "{ps_add_only}");
     assert!(ps_add_only.contains("$env:CLAUDE_CONFIG_DIR = '"), "{ps_add_only}");
     assert!(
-        ps_add_only.ends_with("claude mcp add-json --scope user t3cm $j")
+        ps_add_only.ends_with("claude mcp add-json --scope user inspan $j")
             && ps_add_only.contains(r#"\"X-T3-Config-Dir\":\"${CLAUDE_CONFIG_DIR:-}\""#),
         "{ps_add_only}"
     );
@@ -604,13 +659,13 @@ fn update_registers_t3cm_stdio_for_every_antigravity_profile_and_merges_json() {
     let shown = steps::describe_applied(&applied);
     assert_eq!(shown.matches("system text-generation model").count(), 1, "caveat must print once: {shown}");
 
-    let want = steps::antigravity_entry(&env.t3cm_bin);
+    let want = steps::antigravity_entry(&env.bin);
     let v1: Value = serde_json::from_str(&std::fs::read_to_string(&p1).unwrap()).unwrap();
-    assert_eq!(v1, json!({"mcpServers": {"t3cm": want}}));
+    assert_eq!(v1, json!({"mcpServers": {"inspan": want}}));
     let v2: Value = serde_json::from_str(&std::fs::read_to_string(&p2).unwrap()).unwrap();
     assert_eq!(v2["extra"], 1);
     assert_eq!(v2["mcpServers"]["other"], json!({"command": "other-mcp", "args": ["--flag"]}));
-    assert_eq!(v2["mcpServers"]["t3cm"], want);
+    assert_eq!(v2["mcpServers"]["inspan"], want);
     assert_eq!(
         std::fs::read_to_string(&gemini_cfg).unwrap(),
         r#"{"mcpServers":{"mine":{"command":"x"}}}"#,
@@ -648,7 +703,7 @@ fn antigravity_merges_eager_flags_into_existing_stdio_and_reports_conflicts_and_
         .to_string(),
     )
     .unwrap();
-    let conflict_raw = json!({"mcpServers": {"t3cm": {"url": "http://127.0.0.1:47731/mcp"}}}).to_string();
+    let conflict_raw = json!({"mcpServers": {"inspan": {"url": "http://127.0.0.1:47731/mcp"}}}).to_string();
     std::fs::write(&conflict, &conflict_raw).unwrap();
     std::fs::write(&broken, "{not valid json").unwrap();
 
@@ -656,8 +711,8 @@ fn antigravity_merges_eager_flags_into_existing_stdio_and_reports_conflicts_and_
     let st = steps::check(&env, &Bundle::embedded()).unwrap();
     assert!(st.needs_update(), "stale stdio entry needs eager flags: {:?}", st.missing);
     let shown_before = steps::describe_steps(&st);
-    assert!(shown_before.contains("missing eager tool flags"), "{shown_before}");
-    assert!(shown_before.contains("incompatible t3cm entry"), "{shown_before}");
+    assert!(shown_before.contains("is out of date"), "{shown_before}");
+    assert!(shown_before.contains("incompatible inspan entry"), "{shown_before}");
     assert!(shown_before.contains("could not be read"), "{shown_before}");
 
     let applied = steps::apply(&env, &Bundle::embedded()).unwrap();
@@ -667,11 +722,12 @@ fn antigravity_merges_eager_flags_into_existing_stdio_and_reports_conflicts_and_
     assert!(applied.notes.iter().any(|n| n.contains(&broken.display().to_string())));
 
     let updated: Value = serde_json::from_str(&std::fs::read_to_string(&stale).unwrap()).unwrap();
-    assert_eq!(updated["mcpServers"]["t3cm"]["command"], "/opt/custom/t3cm");
-    assert_eq!(updated["mcpServers"]["t3cm"]["args"], json!(["stdio", "--state-dir", "/tmp/x"]));
-    assert_eq!(updated["mcpServers"]["t3cm"]["env"], json!({"FOO": "bar"}));
-    assert_eq!(updated["mcpServers"]["t3cm"]["tools"]["search"], json!({"eager": true, "note": "keep"}));
-    assert_eq!(updated["mcpServers"]["t3cm"]["tools"]["execute"], json!({"eager": true}));
+    assert_eq!(updated["mcpServers"].as_object().unwrap().keys().collect::<Vec<_>>(), ["inspan"]);
+    assert_eq!(updated["mcpServers"]["inspan"]["command"], "/opt/custom/t3cm");
+    assert_eq!(updated["mcpServers"]["inspan"]["args"], json!(["stdio", "--state-dir", "/tmp/x"]));
+    assert_eq!(updated["mcpServers"]["inspan"]["env"], json!({"FOO": "bar"}));
+    assert_eq!(updated["mcpServers"]["inspan"]["tools"]["search"], json!({"eager": true, "note": "keep"}));
+    assert_eq!(updated["mcpServers"]["inspan"]["tools"]["execute"], json!({"eager": true}));
     assert_eq!(std::fs::read_to_string(&conflict).unwrap(), conflict_raw);
     assert_eq!(std::fs::read_to_string(&broken).unwrap(), "{not valid json");
     assert!(!steps::check(&env, &Bundle::embedded()).unwrap().needs_update());
@@ -697,9 +753,9 @@ fn t3code_home_env_selects_antigravity_profile_root() {
         .unwrap();
     assert!(out.status.success(), "{}", text(&out));
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
-    assert_eq!(saved["mcpServers"]["t3cm"]["args"], json!(["stdio"]));
-    assert_eq!(saved["mcpServers"]["t3cm"]["tools"]["search"]["eager"], true);
-    assert_eq!(saved["mcpServers"]["t3cm"]["tools"]["execute"]["eager"], true);
+    assert_eq!(saved["mcpServers"]["inspan"]["args"], json!(["stdio"]));
+    assert_eq!(saved["mcpServers"]["inspan"]["tools"]["search"]["eager"], true);
+    assert_eq!(saved["mcpServers"]["inspan"]["tools"]["execute"]["eager"], true);
 }
 
 #[cfg(unix)]
@@ -794,7 +850,13 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
     let p1 = agy_profile(scratch.path(), "prof1111");
     let p2 = agy_profile(scratch.path(), "prof2222");
     std::fs::write(&p1, "").unwrap();
-    std::fs::write(&p2, json!({"keep": true, "mcpServers": {"other": {"command": "other"}}}).to_string()).unwrap();
+    let legacy_shim = scratch.path().join(".local/bin/t3cm").to_string_lossy().into_owned();
+    std::fs::write(
+        &p2,
+        json!({"keep": true, "mcpServers": {"other": {"command": "other"}, "t3cm": {"command": legacy_shim, "args": ["stdio"]}}})
+            .to_string(),
+    )
+    .unwrap();
     let gemini = scratch.path().join(".gemini/config/mcp_config.json");
     std::fs::create_dir_all(gemini.parent().unwrap()).unwrap();
     std::fs::write(&gemini, r#"{"mcpServers":{"stay":{"command":"y"}}}"#).unwrap();
@@ -827,7 +889,7 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
     assert!(shown.contains("is still installed"), "--files-only names the old service it left: {shown}");
     assert!(legacy_unit.exists() && legacy_plist.exists(), "--files-only leaves the old service alone");
 
-    let expected_bin = scratch.path().join(".local/bin/t3cm").to_string_lossy().into_owned();
+    let expected_bin = scratch.path().join(".local/bin/inspan").to_string_lossy().into_owned();
     let expected_entry = json!({
         "command": expected_bin,
         "args": ["stdio"],
@@ -837,11 +899,12 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
         }
     });
     let v1: Value = serde_json::from_str(&std::fs::read_to_string(&p1).unwrap()).unwrap();
-    assert_eq!(v1, json!({"mcpServers": {"t3cm": expected_entry}}));
+    assert_eq!(v1, json!({"mcpServers": {"inspan": expected_entry}}));
     let v2: Value = serde_json::from_str(&std::fs::read_to_string(&p2).unwrap()).unwrap();
     assert_eq!(v2["keep"], true);
     assert_eq!(v2["mcpServers"]["other"], json!({"command": "other"}));
-    assert_eq!(v2["mcpServers"]["t3cm"], expected_entry);
+    assert_eq!(v2["mcpServers"]["inspan"], expected_entry, "the t3cm entry moves to inspan and runs inspan");
+    assert!(v2["mcpServers"].get("t3cm").is_none(), "{v2}");
     assert_eq!(std::fs::read_to_string(&gemini).unwrap(), r#"{"mcpServers":{"stay":{"command":"y"}}}"#);
 
     // 2. Rerun is idempotent and does not repeat the caveat.
@@ -881,7 +944,7 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
     let wf_shown = text(&wf);
     assert_eq!(wf_shown.matches("system text-generation model").count(), 1, "{wf_shown}");
     let v1_wf: Value = serde_json::from_str(&std::fs::read_to_string(&p1).unwrap()).unwrap();
-    assert_eq!(v1_wf["mcpServers"]["t3cm"], expected_entry);
+    assert_eq!(v1_wf["mcpServers"]["inspan"], expected_entry);
 
     // 5. Minimal PATH without python3 or jq still registers (--no-workflow) and uninstalls via installed t3cm.
     let min_bin = tempfile::tempdir().unwrap();
@@ -944,7 +1007,7 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
         .unwrap();
     assert!(in_min.status.success(), "{}", text(&in_min));
     let v1_min_in: Value = serde_json::from_str(&std::fs::read_to_string(&p1).unwrap()).unwrap();
-    assert_eq!(v1_min_in["mcpServers"]["t3cm"], expected_entry);
+    assert_eq!(v1_min_in["mcpServers"]["inspan"], expected_entry);
 
     // 6. Uninstall retains t3cm when a known registration cannot be removed, and succeeds once writable.
     if unsafe { libc::geteuid() } != 0 {
@@ -988,9 +1051,14 @@ fn remove_antigravity_leaves_incompatible_t3cm_entry_alone() {
     let owned = agy_profile(home.path(), "owned111");
     let foreign = agy_profile(home.path(), "foreign2");
     let env = Env::under(home.path(), None);
-    let owned_raw =
-        json!({"mcpServers": {"t3cm": steps::antigravity_entry(&env.t3cm_bin), "keep": {"command": "k"}}}).to_string();
-    let foreign_raw = json!({"mcpServers": {"t3cm": {"url": "http://127.0.0.1:47731/mcp"}}}).to_string();
+    let owned_raw = json!({"mcpServers": {
+        "inspan": steps::antigravity_entry(&env.bin),
+        "t3cm": steps::antigravity_entry(Path::new("/old/t3cm")),
+        "keep": {"command": "k"}
+    }})
+    .to_string();
+    let foreign_raw =
+        json!({"mcpServers": {"t3cm": {"url": "http://127.0.0.1:47731/mcp"}, "inspan": {"url": "x"}}}).to_string();
     std::fs::write(&owned, &owned_raw).unwrap();
     std::fs::write(&foreign, &foreign_raw).unwrap();
 
@@ -1036,7 +1104,7 @@ fn write_antigravity_serializes_concurrent_writers() {
     let home = tempfile::tempdir().unwrap();
     let cfg = agy_profile(home.path(), "race1111");
     std::fs::write(&cfg, json!({"mcpServers": {"other": {"command": "other"}}}).to_string()).unwrap();
-    let bin = home.path().join(".local/bin/t3cm");
+    let bin = home.path().join(".local/bin/inspan");
 
     std::thread::scope(|s| {
         for _ in 0..8 {
@@ -1047,7 +1115,7 @@ fn write_antigravity_serializes_concurrent_writers() {
     });
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
     assert_eq!(saved["mcpServers"]["other"], json!({"command": "other"}));
-    assert_eq!(saved["mcpServers"]["t3cm"], steps::antigravity_entry(&bin));
+    assert_eq!(saved["mcpServers"]["inspan"], steps::antigravity_entry(&bin));
 }
 
 #[test]
@@ -1074,4 +1142,104 @@ fn update_records_steps_from_a_legacy_config_into_workflow_json_only_when_it_is_
     assert_eq!(saved["passes"], json!(["pr"]), "{saved}");
     assert!(saved["steps"].as_array().is_some_and(|s| !s.is_empty()), "{saved}");
     assert_eq!(std::fs::read_to_string(&legacy).unwrap(), valid, "the legacy file is left as it was");
+}
+
+#[test]
+fn antigravity_moves_a_t3cm_entry_to_inspan_and_runs_the_inspan_beside_it() {
+    let home = tempfile::tempdir().unwrap();
+    let bin_dir = home.path().join("bin");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    std::fs::write(bin_dir.join("inspan"), "").unwrap();
+    let shim = bin_dir.join("t3cm").to_string_lossy().into_owned();
+    let moved = agy_profile(home.path(), "moved111");
+    let both = agy_profile(home.path(), "both2222");
+    let env = Env::under(home.path(), None);
+    let current = steps::antigravity_entry(&env.bin);
+    std::fs::write(
+        &moved,
+        json!({"mcpServers": {"t3cm": {"command": shim, "args": ["stdio"], "env": {"A": "1"}}}}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        &both,
+        json!({"mcpServers": {"inspan": current, "t3cm": {"command": "t3cm", "args": ["stdio"]}}}).to_string(),
+    )
+    .unwrap();
+
+    let st = steps::check(&env, &Bundle::embedded()).unwrap();
+    assert!(st.antigravity.iter().all(|t| t.status == steps::AntigravityState::Stale), "{:?}", st.antigravity);
+    let applied = steps::apply(&env, &Bundle::embedded()).unwrap();
+    assert_eq!(applied.antigravity, vec![both.clone(), moved.clone()], "{:?}", applied.notes);
+
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&moved).unwrap()).unwrap();
+    assert_eq!(v["mcpServers"].as_object().unwrap().keys().collect::<Vec<_>>(), ["inspan"]);
+    assert_eq!(v["mcpServers"]["inspan"]["command"], bin_dir.join("inspan").to_string_lossy().as_ref());
+    assert_eq!(v["mcpServers"]["inspan"]["env"], json!({"A": "1"}));
+    assert_eq!(v["mcpServers"]["inspan"]["tools"]["execute"]["eager"], true);
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&both).unwrap()).unwrap();
+    assert_eq!(v, json!({"mcpServers": {"inspan": current}}));
+    assert!(!steps::check(&env, &Bundle::embedded()).unwrap().needs_update());
+}
+
+#[test]
+fn codex_config_t3cm_table_is_renamed_to_inspan() {
+    let home = tempfile::tempdir().unwrap();
+    let env = Env::under(home.path(), None);
+    std::fs::create_dir_all(&env.codex).unwrap();
+    let cfg = env.codex.join("config.toml");
+    std::fs::write(&cfg, "model = \"x\"\n\n[mcp_servers.t3cm]\nurl = \"http://127.0.0.1:47731/mcp\"\n").unwrap();
+    write_config(home.path(), &json!({"version": 1, "passes": ["pr"]}));
+
+    let before = steps::check(&env, &Bundle::embedded()).unwrap();
+    assert!(before.missing.iter().any(|m| m.id == steps::CODEX_STEP && m.fix == "inspan skills update"));
+    assert!(steps::describe_steps(&before).contains("still names the MCP server t3cm"));
+    let applied = steps::apply(&env, &Bundle::embedded()).unwrap();
+    assert_eq!(applied.codex, vec![cfg.clone()], "{:?}", applied.notes);
+    assert!(steps::describe_applied(&applied).contains("renamed Codex's t3cm MCP server to inspan"));
+    assert_eq!(
+        std::fs::read_to_string(&cfg).unwrap(),
+        "model = \"x\"\n\n[mcp_servers.inspan]\nurl = \"http://127.0.0.1:47731/mcp\"\n"
+    );
+    assert!(!steps::check(&env, &Bundle::embedded()).unwrap().missing.iter().any(|m| m.id == steps::CODEX_STEP));
+
+    std::fs::write(&cfg, "[mcp_servers]\nt3cm = { url = \"a\" }\n").unwrap();
+    let st = steps::check(&env, &Bundle::embedded()).unwrap();
+    assert!(!st.missing.iter().any(|m| m.id == steps::CODEX_STEP));
+    assert!(
+        steps::describe_steps(&st).contains("rename it to mcp_servers.inspan by hand"),
+        "{}",
+        steps::describe_steps(&st)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn update_entries_replaces_t3cm_in_claude_antigravity_and_codex() {
+    let home = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    old_entry(home.path(), "t3cm");
+    let agy = agy_profile(home.path(), "upd11111");
+    std::fs::write(&agy, json!({"mcpServers": {"t3cm": {"command": "t3cm", "args": ["stdio"]}}}).to_string()).unwrap();
+    let env = Env {
+        claude_cmd: fake_claude(bin.path(), &home.path().join(".claude.json"), false),
+        ..Env::under(home.path(), None)
+    };
+    std::fs::create_dir_all(&env.codex).unwrap();
+    std::fs::write(env.codex.join("config.toml"), "[mcp_servers.t3cm]\ncommand = \"t3cm\"\n").unwrap();
+
+    let done = steps::update_entries(&env).unwrap();
+    assert_eq!(done.lines.len(), 3, "{done:?}");
+    assert!(done.warnings.is_empty(), "{done:?}");
+    let names = |p: &Path| {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+        v["mcpServers"].as_object().unwrap().keys().cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(names(&home.path().join(".claude.json")), ["inspan"]);
+    assert_eq!(names(&agy), ["inspan"]);
+    assert_eq!(
+        std::fs::read_to_string(env.codex.join("config.toml")).unwrap(),
+        "[mcp_servers.inspan]\ncommand = \"t3cm\"\n"
+    );
+    let again = steps::update_entries(&env).unwrap();
+    assert!(again.lines.is_empty() && again.warnings.is_empty(), "{again:?}");
 }

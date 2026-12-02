@@ -15,7 +15,9 @@ LABEL=com.ottoops.inspan
 LEGACY_LABEL=com.ottoops.t3-codemode
 AGENT_DIR="$HOME/Library/LaunchAgents"
 MAC_LOGS="$HOME/Library/Logs/inspan"
-MCP_NAME=t3cm
+MCP_NAME=inspan
+LEGACY_MCP_NAME=t3cm
+MCP_BIN="$BIN_DIR/$BIN"
 PORT=47731
 MCP_URL=http://127.0.0.1:$PORT/mcp
 # shellcheck disable=SC2016
@@ -380,7 +382,7 @@ install_shim() {
   ln -sfn "$BIN" "$BIN_DIR/$SHIM.new" && mv -f "$BIN_DIR/$SHIM.new" "$BIN_DIR/$SHIM"
 }
 
-has_t3cm_antigravity_mcp() {
+has_antigravity_helper() {
   [ -x "$BIN_DIR/$BIN" ] && "$BIN_DIR/$BIN" antigravity-mcp --help >/dev/null 2>&1
 }
 
@@ -401,10 +403,10 @@ json_tool() {
 edit_antigravity_json() {
   local tool="$1" action="$2" path="$3" bin_path="$4"
   if [ "$tool" = python3 ]; then
-    python3 - "$action" "$path" "$MCP_NAME" "$bin_path" <<'PY'
+    python3 - "$action" "$path" "$MCP_NAME" "$bin_path" "$LEGACY_MCP_NAME" <<'PY'
 import json, os, stat, sys
 
-action, path, name, bin_path = sys.argv[1:5]
+action, path, name, bin_path, legacy = sys.argv[1:6]
 want = {
     "command": bin_path,
     "args": ["stdio"],
@@ -414,7 +416,7 @@ want = {
     },
 }
 
-def is_t3cm_stdio(entry):
+def is_ours(entry):
     if not isinstance(entry, dict):
         return False
     cmd = entry.get("command")
@@ -422,7 +424,7 @@ def is_t3cm_stdio(entry):
     if not isinstance(cmd, str) or not isinstance(args, list) or not args or args[0] != "stdio":
         return False
     base = cmd.replace("\\", "/").rsplit("/", 1)[-1]
-    return base == name or base.lower() == "t3cm.exe"
+    return any(base == n or base.lower() == n + ".exe" for n in (name, legacy))
 
 mode = None
 raw = ""
@@ -458,9 +460,13 @@ elif not isinstance(servers, dict):
     sys.exit(1)
 
 if action == "add":
+    moved = legacy != name and legacy in servers and is_ours(servers[legacy])
+    if moved:
+        old = servers.pop(legacy)
+        servers.setdefault(name, old)
     if name in servers:
         entry = servers[name]
-        if not is_t3cm_stdio(entry):
+        if not is_ours(entry):
             sys.exit(11)
         tools = entry.get("tools")
         if tools is None:
@@ -469,7 +475,7 @@ if action == "add":
         elif not isinstance(tools, dict):
             print(f"mcpServers.{name}.tools is not a JSON object", file=sys.stderr)
             sys.exit(1)
-        changed = False
+        changed = moved
         for tname in ("search", "execute"):
             tcfg = tools.get(tname)
             if tcfg is None:
@@ -486,9 +492,11 @@ if action == "add":
     else:
         servers[name] = want
 elif action == "remove":
-    if name not in servers or not is_t3cm_stdio(servers[name]):
+    owned = [n for n in (name, legacy) if n in servers and is_ours(servers[n])]
+    if not owned:
         sys.exit(10)
-    del servers[name]
+    for n in owned:
+        del servers[n]
 else:
     print(f"unknown action: {action}", file=sys.stderr)
     sys.exit(1)
@@ -499,7 +507,7 @@ parent = os.path.dirname(real) or "."
 text = json.dumps(doc, indent=2) + "\n"
 tmp = None
 try:
-    fd, tmp = tempfile.mkstemp(prefix=".t3cm-tmp.", dir=parent)
+    fd, tmp = tempfile.mkstemp(prefix=".inspan-tmp.", dir=parent)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(text)
     if mode is not None:
@@ -534,15 +542,25 @@ PY
     return 1
   fi
   dir="$(dirname "$path")"
+  local ours
+  # shellcheck disable=SC2016
+  ours='def ours($n): .mcpServers[$n] as $e
+    | ($e | type) == "object"
+    and ($e.command | type) == "string"
+    and (($e.command | gsub("\\\\"; "/") | split("/") | last) as $b
+      | any($name, $legacy; . as $x | $b == $x or ($b | ascii_downcase) == ($x + ".exe")))
+    and ($e.args | type) == "array" and ($e.args[0] == "stdio");'
   if [ "$action" = add ]; then
+    local moved=0
+    if [ "$MCP_NAME" != "$LEGACY_MCP_NAME" ] && jq -se --arg name "$MCP_NAME" --arg legacy "$LEGACY_MCP_NAME" "$ours"' .[0] | (.mcpServers | type) == "object" and ours($legacy)' "$src" >/dev/null 2>&1; then
+      moved=1
+      jq --arg name "$MCP_NAME" --arg legacy "$LEGACY_MCP_NAME" \
+        '.mcpServers[$name] = (.mcpServers[$name] // .mcpServers[$legacy]) | del(.mcpServers[$legacy])' \
+        "$src" >"$WORK/agy-moved.json" || return "$write_err"
+      src="$WORK/agy-moved.json"
+    fi
     if jq -se --arg name "$MCP_NAME" '(.[0].mcpServers | type) == "object" and (.[0].mcpServers | has($name))' "$src" >/dev/null 2>&1; then
-      if ! jq -se --arg name "$MCP_NAME" '
-        .[0].mcpServers[$name] as $e
-        | ($e | type) == "object"
-        and ($e.command | type) == "string"
-        and (($e.command | gsub("\\\\"; "/") | split("/") | last) as $b | ($b == $name or ($b | ascii_downcase) == "t3cm.exe"))
-        and ($e.args | type) == "array" and ($e.args[0] == "stdio")
-      ' "$src" >/dev/null 2>&1; then
+      if ! jq -se --arg name "$MCP_NAME" --arg legacy "$LEGACY_MCP_NAME" "$ours"' .[0] | ours($name)' "$src" >/dev/null 2>&1; then
         return 11
       fi
       if ! jq -se --arg name "$MCP_NAME" '
@@ -554,38 +572,34 @@ PY
         echo "mcpServers.$MCP_NAME.tools is not a JSON object" >&2
         return 1
       fi
-      if jq -se --arg name "$MCP_NAME" '
+      if [ "$moved" = 0 ] && jq -se --arg name "$MCP_NAME" '
         .[0].mcpServers[$name].tools.search.eager == true
         and .[0].mcpServers[$name].tools.execute.eager == true
       ' "$src" >/dev/null 2>&1; then
         return 10
       fi
-      tmp="$(mktemp "$dir/.t3cm-tmp.XXXXXX")" || return "$write_err"
+      tmp="$(mktemp "$dir/.inspan-tmp.XXXXXX")" || return "$write_err"
       jq --arg name "$MCP_NAME" '
         .mcpServers[$name].tools = ((.mcpServers[$name].tools // {})
           | .search = ((.search // {}) + {eager: true})
           | .execute = ((.execute // {}) + {eager: true}))
       ' "$src" >"$tmp" || { rm -f "$tmp"; return "$write_err"; }
     else
-      tmp="$(mktemp "$dir/.t3cm-tmp.XXXXXX")" || return "$write_err"
+      tmp="$(mktemp "$dir/.inspan-tmp.XXXXXX")" || return "$write_err"
       jq --arg name "$MCP_NAME" --arg bin "$bin_path" \
         '.mcpServers = ((.mcpServers // {}) + {($name): {command: $bin, args: ["stdio"], tools: {search: {eager: true}, execute: {eager: true}}}})' \
         "$src" >"$tmp" || { rm -f "$tmp"; return "$write_err"; }
     fi
   elif [ "$action" = remove ]; then
-    if ! jq -se --arg name "$MCP_NAME" '
-      (.[0].mcpServers | type) == "object"
-      and (.[0].mcpServers | has($name))
-      and (.[0].mcpServers[$name] as $e
-        | ($e | type) == "object"
-        and ($e.command | type) == "string"
-        and (($e.command | gsub("\\\\"; "/") | split("/") | last) as $b | ($b == $name or ($b | ascii_downcase) == "t3cm.exe"))
-        and ($e.args | type) == "array" and ($e.args[0] == "stdio"))
+    if ! jq -se --arg name "$MCP_NAME" --arg legacy "$LEGACY_MCP_NAME" "$ours"'
+      .[0] | (.mcpServers | type) == "object" and (ours($name) or ours($legacy))
     ' "$src" >/dev/null 2>&1; then
       return 10
     fi
-    tmp="$(mktemp "$dir/.t3cm-tmp.XXXXXX")" || return "$write_err"
-    jq --arg name "$MCP_NAME" 'del(.mcpServers[$name])' "$src" >"$tmp" || { rm -f "$tmp"; return "$write_err"; }
+    tmp="$(mktemp "$dir/.inspan-tmp.XXXXXX")" || return "$write_err"
+    jq --arg name "$MCP_NAME" --arg legacy "$LEGACY_MCP_NAME" "$ours"'
+      reduce ($name, $legacy) as $n (.; if ours($n) then del(.mcpServers[$n]) else . end)
+    ' "$src" >"$tmp" || { rm -f "$tmp"; return "$write_err"; }
   else
     return 1
   fi
@@ -605,8 +619,8 @@ PY
 
 register_antigravity_mcp() {
   [ -d "$ANTIGRAVITY_DIR" ] || return 0
-  if has_t3cm_antigravity_mcp; then
-    "$BIN_DIR/$BIN" antigravity-mcp --bin "$BIN_DIR/$SHIM"
+  if has_antigravity_helper; then
+    "$BIN_DIR/$BIN" antigravity-mcp --bin "$MCP_BIN"
     return
   fi
   local tool profile cfg rc wrote=0
@@ -621,7 +635,7 @@ register_antigravity_mcp() {
       continue
     fi
     rc=0
-    edit_antigravity_json "$tool" add "$cfg" "$BIN_DIR/$SHIM" || rc=$?
+    edit_antigravity_json "$tool" add "$cfg" "$MCP_BIN" || rc=$?
     case "$rc" in
       0)
         echo "Registered $MCP_NAME for Antigravity in $cfg"
@@ -643,7 +657,7 @@ register_antigravity_mcp() {
 
 unregister_antigravity_mcp() {
   [ -d "$ANTIGRAVITY_DIR" ] || return 0
-  if has_t3cm_antigravity_mcp; then
+  if has_antigravity_helper; then
     "$BIN_DIR/$BIN" antigravity-mcp --remove
     return $?
   fi
@@ -660,7 +674,7 @@ unregister_antigravity_mcp() {
       continue
     fi
     rc=0
-    edit_antigravity_json "$tool" remove "$cfg" "$BIN_DIR/$SHIM" || rc=$?
+    edit_antigravity_json "$tool" remove "$cfg" "$BIN_DIR/$BIN" || rc=$?
     case "$rc" in
       0) echo "Removed $MCP_NAME for Antigravity from $cfg" ;;
       10) ;;
@@ -675,12 +689,19 @@ unregister_antigravity_mcp() {
 }
 
 register_mcp() {
+  if "$BIN_DIR/$BIN" mcp-update --help >/dev/null 2>&1; then
+    "$BIN_DIR/$BIN" mcp-update
+  else
+    MCP_NAME=$LEGACY_MCP_NAME
+    MCP_ADD[7]=$MCP_NAME
+    MCP_BIN="$BIN_DIR/$SHIM"
+  fi
   if ! command -v claude >/dev/null 2>&1; then
     echo "claude is not on PATH; register the MCP server yourself:"
     printf '  %q' "${MCP_ADD[@]}"
     echo
   elif claude mcp get "$MCP_NAME" >/dev/null 2>&1; then
-    echo "Claude Code already has an MCP server named $MCP_NAME; left as is (inspan skills update adds X-T3-Config-Dir to it)."
+    echo "Claude Code already has an MCP server named $MCP_NAME; left as is."
   else
     "${MCP_ADD[@]}"
   fi
@@ -876,6 +897,7 @@ uninstall_all() {
   fi
   if command -v claude >/dev/null 2>&1; then
     claude mcp remove --scope user "$MCP_NAME" >/dev/null 2>&1 || true
+    claude mcp remove --scope user "$LEGACY_MCP_NAME" >/dev/null 2>&1 || true
   else
     echo "claude is not on PATH; remove the MCP entry with: claude mcp remove --scope user $MCP_NAME"
   fi
