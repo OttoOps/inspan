@@ -2352,7 +2352,10 @@ const ask = (opts) => {
 return { two: ask(["merge", "merge and deploy"]), one: ask(["merge"]), plain: (emitState({ ...base, cards: [c0] }), card(c0.id).querySelector('[data-part="ask"]').textContent) };
 "##,
     );
-    assert_eq!(r["two"], "Reply \"merge\" to merge PR #81, or reply \"merge and deploy\" to ship it too", "{r}");
+    assert_eq!(
+        r["two"], "Reply \"merge\" to merge PR #81 open, or reply \"merge and deploy\" to ship it too",
+        "the PR reads as its ref chip, with its state: {r}"
+    );
     assert_eq!(r["one"], r["two"], "a single option keeps the prompt as sent: {r}");
     assert!(r["plain"].as_str().unwrap().contains("merge PR #81"), "{r}");
 }

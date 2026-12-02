@@ -260,7 +260,7 @@ CARD_ORDER = ["widgets#103", "atlas#9", "ledger#40", "ledger#45"]
 ASKS = {
     "widgets#103": "Decide how the v2 migration treats tenants with null cursors",
     "atlas#9": 'Reply "streets" or "satellite" to pick the default basemap for new projects',
-    "ledger#40": 'Reply "merge" to merge PR #44 at head 9f03c5a',
+    "ledger#40": 'Reply "merge" to merge PR #44 ready at head 9f03c5a',
     "ledger#45": "Launch ledger#45 next? (priority: high)",
 }
 BOTTLENECK = [
