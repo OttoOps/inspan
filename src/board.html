@@ -5408,7 +5408,7 @@ function groupStall(g) {
 }
 
 function inherited(rows) {
-  const has = (k) => rows.some((r) => !r.watcher && r.st === k);
+  const has = (k) => rows.some((r) => r.st === k && (!r.watcher || k === "fail"));
   if (has("blocked")) return ["fail", "Blocked on you"];
   if (has("fail")) return ["fail", "Failed"];
   if (has("need")) return ["need", "Needs you"];
