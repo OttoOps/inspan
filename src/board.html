@@ -2024,6 +2024,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
   }
   :root[data-layout] .card .bn .bchain { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   :root[data-layout] .card .ctx .ttl, :root[data-layout] .card > .detail { display: none; }
+  :root[data-layout="workspace"] .app[data-wsnav="needs"] .card > .detail { grid-column: 4 / -1; }
   :root[data-layout] .card .ctx .age { grid-column: 5; grid-row: 1; margin: 0; }
   :root[data-layout] .card .act > [data-part="rev"] { grid-column: 6; grid-row: 1; }
   :root[data-layout] .card .act .tail { grid-column: 7; grid-row: 1; margin-left: 0; gap: 0; }
@@ -3381,7 +3382,7 @@ function parseAsk(c, asSent) {
     const one = /^reply "[^"]+" to (.+)$/s.exec(s);
     if (one) s = one[1];
   }
-  const then = /^([A-Za-z][^"]*?),? then reply ("[^"]+")(?:,? and (.+))?$/s.exec(s);
+  const then = /^([A-Za-z].*?),? then reply ("[^"]+")(?:,? and (.+))?$/s.exec(s);
   if (then) {
     s = "reply " + then[2] + " after you " + (/^(?!I\b)[A-Z][a-z]/.test(then[1]) ? then[1][0].toLowerCase() + then[1].slice(1) : then[1]);
     if (then[3]) detail = "Then " + then[3] + (detail ? " " + detail : "");
@@ -3390,14 +3391,15 @@ function parseAsk(c, asSent) {
   if (c.label && s.startsWith(c.label + " ")) s = s.slice(c.label.length + 1);
   const prs = new Set(prRefs(c.text).map(([, n]) => n));
   const issues = new Set([...String(c.text || "").matchAll(/https?:\/\/[^\s/]+\/[^\s]+?\/(?:-\/)?issues\/(\d+)/g)].map((m) => Number(m[1])));
-  return { ask: back(namePrs(tidy(s), prs, issues)), detail: back(detail), link: linkOf(line) };
+  const typed = s.replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)]*/g, (_, k, n) => (k === "pull" ? "PR #" : "issue #") + n);
+  return { ask: back(namePrs(tidy(typed), prs, issues)), detail: back(detail), link: linkOf(line) };
 }
 
 function namePrs(s, prs, issues) {
   return s.split(/("[^"]*"|“[^”]*”)/).map((t, i) => i % 2 ? t : t
     .replace(/(?:#\d+ )?PR \d+\/\d+ (#\d+)\b/g, "PR $1").replace(/(#\d+) \(PR \d+ of \d+\)/g, "PR $1")
     .replace(/(?<![\w\/#-])(?<!\b(?:PRs?|[Pp]ull request|MR|[Ii]ssues?) )#(\d+)\b/g,
-      (m, n) => prs.has(Number(n)) ? "PR " + m : issues.has(Number(n)) ? "issue " + m : m)).join("");
+      (m, n, at, all) => prs.has(Number(n)) || (!issues.has(Number(n)) && /\bmerge $/i.test(all.slice(0, at))) ? "PR " + m : issues.has(Number(n)) ? "issue " + m : m)).join("");
 }
 
 function answeredText(head) {
