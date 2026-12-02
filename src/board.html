@@ -780,11 +780,14 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .ctx .age { margin-left: auto; flex: none; }
 .detail { color: var(--fg-2); font-size: 13px; line-height: 18px; }
 .act { display: flex; align-items: center; gap: 8px; min-height: 32px; flex-wrap: wrap; min-width: 0; margin-top: 4px; }
+.act .lead { display: contents; }
 .act .opts { display: flex; flex-wrap: wrap; gap: 8px; }
 .act .rev { font-size: 13px; line-height: 18px; white-space: nowrap; }
 .act .tail { margin-left: auto; display: flex; align-items: center; gap: 2px; }
 .act .tail .btn { background: transparent; }
 .act .tail .mono { font-size: 12px; }
+.card .act [data-part="dismiss"] { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 4l8 8M12 4l-8 8' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round'/%3E%3C/svg%3E"); }
+.card .act [data-part="replybtn"] { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 3.5h11v7.5h-6l-3 2.5V11h-2z'/%3E%3C/svg%3E"); }
 .card.k-fail .btn:is(.answer, .cta) { background: var(--red-fill); border-color: var(--red-fill); color: #ffffff; }
 .card.k-fail .btn:is(.answer, .cta):hover { background: var(--red-fill-hover); border-color: var(--red-fill-hover); }
 .card > .bn {
@@ -2003,25 +2006,36 @@ kbd { font-family: var(--mono); font-size: 12px; }
   :root[data-layout="workspace"] .ph { padding: 10px 12px; }
 }
 @media (min-width: 1121px) {
+  #cards { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr) auto auto auto; column-gap: 10px; row-gap: 6px; align-content: start; }
+  #cards > * { grid-column: 1 / -1; }
   :root[data-layout] .card {
-    grid-template-columns: auto auto minmax(0, 1fr) auto auto; column-gap: 10px; row-gap: 4px; align-items: center;
+    grid-template-columns: subgrid; column-gap: 10px; row-gap: 4px; align-items: center;
     padding: 4px 8px 4px 12px; border-radius: 4px;
   }
-  :root[data-layout] .card > .q:not([hidden]), :root[data-layout] .card > .ctx { display: contents; }
+  :root[data-layout] .card > .q:not([hidden]), :root[data-layout] .card > .ctx, :root[data-layout] .card > .act { display: contents; }
   :root[data-layout] .card .q .kw { grid-column: 1; grid-row: 1; margin: 0; }
   :root[data-layout] .card .ctx .lbl { grid-column: 2; grid-row: 1; max-width: none; }
+  :root[data-layout] .card .act .lead { grid-column: 3; grid-row: 1; display: flex; align-items: center; gap: 6px; }
+  :root[data-layout] .card .act .opts { flex: 1 1 auto; flex-wrap: nowrap; gap: 6px; }
+  :root[data-layout] .card .act .opts > .btn.answer:only-child { flex: 1 1 auto; }
   :root[data-layout] .card [data-part="ask"] {
-    grid-column: 3; grid-row: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
-    overflow-wrap: anywhere; font-size: 14px; line-height: 20px; font-weight: 700;
+    grid-column: 4; grid-row: 1; min-width: 0; display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+    font-size: 14px; line-height: 20px; font-weight: 700;
   }
   :root[data-layout] .card .bn .bchain { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   :root[data-layout] .card .ctx .ttl, :root[data-layout] .card > .detail { display: none; }
-  :root[data-layout] .card .ctx .age { grid-column: 4; grid-row: 1; margin: 0; }
-  :root[data-layout] .card > .act, :root[data-layout] .card > .sending { grid-column: 5; grid-row: 1; margin-top: 0; min-height: 0; flex-wrap: nowrap; }
-  :root[data-layout] .card > .sending { min-width: 280px; }
+  :root[data-layout] .card .ctx .age { grid-column: 5; grid-row: 1; margin: 0; }
+  :root[data-layout] .card .act > [data-part="rev"] { grid-column: 6; grid-row: 1; }
+  :root[data-layout] .card .act .tail { grid-column: 7; grid-row: 1; margin-left: 0; gap: 0; }
+  :root[data-layout] .card > .sending { grid-column: 4 / -1; grid-row: 1; margin-top: 0; min-height: 0; }
+  :root[data-layout] .card:has(> .sending:not([hidden])) [data-part="ask"] { display: none; }
   :root[data-layout] .card > .bn, :root[data-layout] .card > .reply, :root[data-layout] .card > .fullbox, :root[data-layout] .card > .err { grid-column: 1 / -1; margin-top: 0; }
   :root[data-layout] .card .act .btn, :root[data-layout] .card .act .btn.answer { height: 28px; }
-  #cards { gap: 6px; }
+  .card .act [data-part="replybtn"]:not(.cta), .card .act [data-part="dismiss"] { width: 30px; padding: 0; font-size: 0; }
+  .card .act [data-part="replybtn"]:not(.cta)::before, .card .act [data-part="dismiss"]::before {
+    content: ""; width: 16px; height: 16px; background: currentColor;
+    -webkit-mask: var(--ico) center / contain no-repeat; mask: var(--ico) center / contain no-repeat;
+  }
 }
 .pbar { display: none; }
 @media (max-width: 720px) {
@@ -2091,13 +2105,13 @@ kbd { font-family: var(--mono); font-size: 12px; }
   .card .act .btn, .card .act .btn.answer { height: auto; min-height: 30px; padding: 0 10px; font-size: 13px; }
   .card .act .btn.ic { width: 30px; padding: 0; }
   .card .act .tail { gap: 0; }
+  .card .act .rev[data-short] { font-size: 0; }
+  .card .act .rev[data-short]::after { content: attr(data-short); font-size: 13px; }
   .card .act [data-part="replybtn"]:not(.cta), .card .act [data-part="dismiss"] { width: 32px; padding: 0; font-size: 0; }
   .card .act [data-part="replybtn"]:not(.cta)::before, .card .act [data-part="dismiss"]::before {
     content: ""; width: 16px; height: 16px; background: currentColor;
     -webkit-mask: var(--ico) center / contain no-repeat; mask: var(--ico) center / contain no-repeat;
   }
-  .card .act [data-part="replybtn"] { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 3.5h11v7.5h-6l-3 2.5V11h-2z'/%3E%3C/svg%3E"); }
-  .card .act [data-part="dismiss"] { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 4l8 8M12 4l-8 8' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round'/%3E%3C/svg%3E"); }
   .tr, :root[data-layout="workspace"] .tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 12px; }
   .tk.is-child > .tr, :root[data-layout="workspace"] .tk.is-child > .tr { padding-left: 28px; }
   .tk.is-nested > .tr, :root[data-layout="workspace"] .tk.is-nested > .tr { padding-left: 40px; }
@@ -3348,7 +3362,7 @@ function actionOf(text) {
 
 function linkOf(raw) {
   const m = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)`]*/.exec(String(raw || ""));
-  if (m) return { href: m[0].replace(/[.]+$/, ""), text: (m[1] === "pull" ? "Review #" : "Open #") + m[2] };
+  if (m) return { href: m[0].replace(/[.]+$/, ""), text: (m[1] === "pull" ? "Review PR #" : "Open issue #") + m[2] };
   const u = /https?:\/\/[^\s,;)`]+/.exec(String(raw || ""));
   return u ? { href: u[0].replace(/[.]+$/, ""), text: "Open link" } : null;
 }
@@ -3367,9 +3381,20 @@ function parseAsk(c, asSent) {
     const one = /^reply "[^"]+" to (.+)$/s.exec(s);
     if (one) s = one[1];
   }
+  const then = /^([a-z][^"]*?),? then reply ("[^"]+")(?:,? and (.+))?$/s.exec(s);
+  if (then) {
+    s = "reply " + then[2] + " after you " + then[1];
+    if (then[3]) detail = "Then " + then[3] + (detail ? " " + detail : "");
+  }
   s = s.replace(/,? (?:or review it first|or reply with changes)$/, "");
   if (c.label && s.startsWith(c.label + " ")) s = s.slice(c.label.length + 1);
-  return { ask: back(tidy(s)), detail: back(detail), link: linkOf(line) };
+  const prs = new Set(prRefs(c.text).map(([, n]) => n));
+  return { ask: namePrs(back(tidy(s)), prs), detail: back(detail), link: linkOf(line) };
+}
+
+function namePrs(s, prs) {
+  const t = s.replace(/(?:#\d+ )?PR \d+\/\d+ (#\d+)\b/g, "PR $1").replace(/(#\d+) \(PR \d+ of \d+\)/g, "PR $1");
+  return t.replace(/(?<![\w\/#-])(?<!\b(?:PRs?|[Pp]ull request|MR) )#(\d+)\b/g, (m, n) => prs.has(Number(n)) ? "PR " + m : m);
 }
 
 function answeredText(head) {
@@ -4103,7 +4128,7 @@ function makeCard(c) {
     h("span", { class: "age num", "data-part": "age" }));
   const detail = h("p", { class: "detail clip", "data-part": "detail", hidden: true });
   const act = h("div", { class: "act", "data-part": "act" },
-    h("span", { class: "opts", "data-part": "opts" }),
+    h("span", { class: "lead", "data-part": "lead" }, h("span", { class: "opts", "data-part": "opts" })),
     h("span", { "data-part": "rev" }),
     h("span", { class: "tail" },
       h("button", { class: "btn quiet", type: "button", "data-part": "replybtn", onclick: () => openReply(card) }, "Reply"),
@@ -4225,7 +4250,10 @@ function patchCard(card, c) {
   const rev = part(card, "rev");
   if (p.link) setLink(rev, p.link.href, p.link.text, p.link.text + " for " + cardLabel(c));
   else if (rev.firstChild) rev.replaceChildren();
-  if (rev.firstChild) setAttr(rev.firstChild, "class", "rev");
+  if (rev.firstChild) {
+    setAttr(rev.firstChild, "class", "rev");
+    setAttr(rev.firstChild, "data-short", cap(p.link.text.replace(/^(?:Review|Open) /, "")));
+  }
   const th = part(card, "th");
   const from = c.worker ? c.worker.label : (c.label || "");
   if (safeUrl(c.link)) setLink(th, c.link, c.worker ? "Open " + c.worker.label : "Open the thread", "Open thread " + from + " for " + c.id);
@@ -4244,12 +4272,16 @@ function patchCard(card, c) {
   rb.classList.toggle("cta", primary);
   rb.classList.toggle("quiet", !primary);
   setText(rb, primary ? "Reply with decision" : "Reply");
-  const home = primary ? part(card, "rev") : part(card, "dismiss");
-  if (rb.nextSibling !== home) home.parentNode.insertBefore(rb, home);
+  const lead = part(card, "lead");
+  if (primary ? rb.parentNode !== lead : rb.nextSibling !== part(card, "dismiss")) {
+    if (primary) lead.append(rb);
+    else part(card, "dismiss").parentNode.insertBefore(rb, part(card, "dismiss"));
+  }
   setAttr(rb, "aria-label", (primary ? "Reply with decision to " : "Reply in your own words to ") + cardLabel(c));
   setAttr(rb, "aria-disabled", c.ticket ? null : "true");
-  setAttr(rb, "title", c.ticket ? null : "This card has no ticket to answer");
+  setAttr(rb, "title", c.ticket ? (primary ? null : "Reply in your own words") : "This card has no ticket to answer");
   setAttr(part(card, "dismiss"), "aria-label", "Dismiss " + cardLabel(c));
+  setAttr(part(card, "dismiss"), "title", "Dismiss");
   const input = part(card, "input");
   setAttr(input, "aria-label", "Reply to " + cardLabel(c));
   setAttr(input, "placeholder", c.ticket ? "Reply in your own words" : "This card has no ticket to answer");

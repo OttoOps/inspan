@@ -260,7 +260,7 @@ CARD_ORDER = ["widgets#103", "atlas#9", "ledger#40", "ledger#45"]
 ASKS = {
     "widgets#103": "Decide how the v2 migration treats tenants with null cursors",
     "atlas#9": 'Reply "streets" or "satellite" to pick the default basemap for new projects',
-    "ledger#40": 'Reply "merge" to merge #44 (PR 2 of 3) at head 9f03c5a',
+    "ledger#40": 'Reply "merge" to merge PR #44 at head 9f03c5a',
     "ledger#45": "Launch ledger#45 next? (priority: high)",
 }
 BOTTLENECK = [
@@ -270,6 +270,30 @@ BOTTLENECK = [
 SLOTS_USED = 12
 TELE = f"{SLOTS_USED}/14 slots (2 free) · 6 running"
 WAIT = "Waiting: 4 person · 11 dep · 12 slot"
+
+
+REVS = {"ledger#40": "Review PR #44"}
+KEY = re.compile(r"(?<![\w#])((?:[\w.-]+)?#\d+)")
+NAMED = re.compile(r"\b(?:PR|issue) #\d+")
+
+
+def card_keys(c: dict[str, Any]) -> set[str]:
+    own = c["label"]
+    text = " ".join(t for t in [c["ask"], c["rev"], *(o["text"] for o in c["opts"])] if t)
+    keys = {own}
+    for k in KEY.findall(NAMED.sub("", text)):
+        keys.add(own if k == own or own.endswith(k) else k)
+    return keys
+
+
+def read_card(c: dict[str, Any]) -> dict[str, bool]:
+    lead = c["lead"]
+    return {
+        "oneKey": card_keys(c) == {c["label"]},
+        "prNamed": REVS.get(c["label"], c["rev"]) == c["rev"] and not re.search(r"PR \d+/\d+|\(PR \d+ of \d+\)", c["ask"]),
+        "replyLeads": lead["first"] == (c["opts"][0]["text"] if c["opts"] else c["cta"]) and lead["before"] and lead["row"],
+        "oneLine": lead["lines"] == 1,
+    }
 
 
 def needs_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
@@ -296,11 +320,16 @@ def needs_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
     }
     ph = report["phone"][layout]["landing"]
     vh = ph["viewport"][1]
+    reads = {v: {c["label"]: read_card(c) for c in s["cards"]} for v, s in st.items()}
     view = {v: len(s["cards"]) == 4 and all(c["full"] for c in s["cards"]) for v, s in st.items()}
     view["390-light"] = len(ph["cards"]) == 4 and all(c["full"] and c["bottom"] <= vh for c in ph["cards"]) and not ph["sideways"] and not ph["wide"]
     return {
         "M2": {"pass": all(m2.values()), "checks": m2, "cards": cards, "inspect": insp},
         "M3": {"pass": all(m3.values()), "checks": m3, "tele": {v: [s["tele"], s["wait"]] for v, s in st.items()}},
+        "cardRead": {
+            "pass": all(len(r) == 4 and all(all(x.values()) for x in r.values()) for r in reads.values()),
+            "checks": reads,
+        },
         "cardsInView": {
             "pass": all(view.values()) and not any(report["stills"][f"{layout}-{v}"]["sideways"] for v in st),
             "checks": view,

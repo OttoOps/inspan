@@ -135,6 +135,14 @@ async (page) => {
         reply: shown(part(c, "replybtn")) && !part(c, "replybtn").classList.contains("cta"),
         bn: shown(part(c, "bn")) ? txt(part(c, "bntext")) : null,
         inspect: shown(part(c, "bnbtn")) ? txt(part(c, "bnbtn")) : null,
+        rev: shown(part(c, "rev")) ? txt(part(c, "rev")) : null,
+        lead: (() => {
+          const a = part(c, "ask").getBoundingClientRect();
+          const b = [...c.querySelectorAll('[data-part="act"] .btn')].find(shown);
+          const lh = parseFloat(getComputedStyle(part(c, "ask")).lineHeight);
+          return { first: b ? txt(b) : null, before: !!b && b.getBoundingClientRect().right <= a.left, row: !!b && b.getBoundingClientRect().top < a.bottom && b.getBoundingClientRect().bottom > a.top,
+            lines: Math.round(a.height / lh), cut: part(c, "ask").scrollWidth > part(c, "ask").clientWidth + 1 };
+        })(),
       })),
     };
     const cardWords = [...document.querySelectorAll("#cards .card")].map((c) => [txt(c.querySelector('[data-part="id"]')), (() => {
