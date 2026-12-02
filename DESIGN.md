@@ -150,14 +150,14 @@ components:
 
 t3 board is the live operational control surface for autonomous ticket and pull request workflows in T3 Code (t3cm). Rather than burying live engineering state inside multi-column kanban boxes or generic chat feeds, the interface draws from nocturnal Swiss railway departure boards: high-contrast typography, rigid horizontal alignments, unambiguous signal colors, and instant scannability built for 3-to-15-second operational glances between coding sessions.
 
-Every architectural surface follows a strict hierarchy of urgency. Waiting human decisions lead the canvas with full-border tinted frames and one-click resolution controls, then collapse into a quiet single-line all-clear strip when zero gates remain. Beneath the interrupt zone, human-readable active issues pair with connected horizontal Perlschnur station route lines on the left while an aligned PR readiness ledger tracks open, merge-gated, and recently landed pull requests on the right.
+Every architectural surface follows a strict hierarchy of urgency. Waiting human decisions lead the canvas with full-border tinted frames and one-click resolution controls, then collapse into a quiet single-line all-clear strip when zero gates remain. Beneath the interrupt zone, the Initiatives rollup gives each initiative's health and progress, then human-readable active issues grouped by initiative sit on the left while an aligned PR readiness ledger, grouped the same way, tracks open, merge-gated, and recently landed pull requests on the right.
 
 The system defaults to Nocturnal Station Slate for sustained low-glare readability alongside terminal and editor environments, paired with an Architectural Swiss Daylight light toggle that preserves the dark Railway Navy command bar as a constant navigational anchor. Built with zero external runtime dependencies - system sans and tabular monospace typography, inline drawn SVGs, and vanilla CSS custom properties - the interface runs cleanly under strict local CSP constraints across desktop monitors and 390px remote mobile check-ins.
 
 **Key Characteristics:**
 - Interrupt-first spatial hierarchy: waiting decision gates command the top of the workspace when present and collapse to a compact emerald confirmation bar when clear.
 - Human titles over opaque identifiers: issue numbers and PR badges anchor monospace metadata while real human-readable titles and multi-PR progress chains take primary visual weight.
-- Connected Swiss Perlschnur route tracks: every multi-PR ticket visualizes merged, active, gated, failing, and remaining pull requests as an interactive horizontal station line.
+- Plain-text PR progress: a ticket split into several pull requests reads `Step n/m` in a blue text pill, with the merged count in its tooltip, so the row stays one line of words rather than a drawn track.
 - Zero-dependency architectural precision: crisp 3px and 4px corners, 2px structural panel header rules, flat tonal elevation, system neo-grotesque and tabular monospace type, and unified 16x16 inline SVG iconography.
 - Dual-theme operational parity: Nocturnal Station Slate default paired with an Architectural Swiss Daylight light mode and a comfortable/compact row density switch.
 
@@ -167,34 +167,34 @@ The system defaults to Nocturnal Station Slate for sustained low-glare readabili
 
 Signal Ochre drives human attention and primary operational commitments across both themes.
 
-- **Signal Ochre (`signal-ochre`, `#e29524` dark / `daylight-ochre`, `#d98218` light):** Primary call-to-action fills (`Launch`, merge-gate answers), active navigation tab underlines, warning tab counts, text selection highlight, input caret color, and merge-gated station rings.
+- **Signal Ochre (`signal-ochre`, `#e29524` dark / `daylight-ochre`, `#d98218` light):** Primary call-to-action fills (`Launch`, merge-gate answers), active navigation tab underlines, warning tab counts, text selection highlight, input caret color, and `Merge gate` pills.
 - **Ochre Ink (`ochre-ink`, `#170f00`):** High-contrast dark ink paired on solid Signal Ochre fills to maintain WCAG AA+ contrast on buttons and warning pills.
-- **Ochre Text (`ochre-text`, `#f5bd63`):** Luminous amber text used for gate category labels, status pills, and station identifiers on dark tinted surfaces.
+- **Ochre Text (`ochre-text`, `#f5bd63`):** Luminous amber text used for gate category labels, status pills, and `Merge gate · aN` card jumps on dark tinted surfaces.
 - **Ochre Surface & Border (`ochre-surface`, `#1d170c` / `ochre-border`, `#5e4419`):** Tinted ground and four-sided 1px frame for waiting decision cards and gate pills.
 
 ### Secondary
 
 Three functional signal families complete the Swiss railway dispatch semaphore without competing with Signal Ochre.
 
-- **Emerald - Merged & Ready (`signal-emerald`, `#2da46e` dark / `daylight-emerald`, `#1c8253` light):** Solid merged station circles, completed Perlschnur track rails, ready-to-merge rings, healthy telemetry dots, and the all-clear confirmation bar (`emerald-surface` `#0f1d16`, `emerald-text` `#6ee0a8`, `emerald-border` `#224f3a`).
-- **Signal Blue - In Flight & Focus (`signal-blue`, `#46a0e6` dark / `daylight-blue`, `#1a6cb0` light):** Keyboard `:focus-visible` rings, active running or in-review PR station rings, selected DAG dependency traces, and interactive hyperlinks (`blue-surface` `#0f1e2e`, `blue-text` `#7cc4fa`, `blue-border` `#244a6e`).
-- **Vermilion - Blockers & Failures (`signal-vermilion`, `#e5534b` dark / `daylight-vermilion`, `#cc3329` light):** CI-failing stations, blocker decision cards (`vermilion-surface` `#241214`, `vermilion-text` `#ff948d`, `vermilion-border` `#6b2929`), and destructive or escalation primary CTAs (`vermilion-fill` `#c93830` with `pure-white` `#ffffff` ink).
+- **Emerald - Merged & Ready (`signal-emerald`, `#2da46e` dark / `daylight-emerald`, `#1c8253` light):** Merged and ready status pills and their check glyphs, healthy telemetry dots, and the all-clear confirmation bar (`emerald-surface` `#0f1d16`, `emerald-text` `#6ee0a8`, `emerald-border` `#224f3a`).
+- **Signal Blue - In Flight & Focus (`signal-blue`, `#46a0e6` dark / `daylight-blue`, `#1a6cb0` light):** Keyboard `:focus-visible` rings, running and in-review status pills, the `Step n/m` text pill (`blue-text`), selected DAG dependency traces, and interactive hyperlinks (`blue-surface` `#0f1e2e`, `blue-text` `#7cc4fa`, `blue-border` `#244a6e`).
+- **Vermilion - Blockers & Failures (`signal-vermilion`, `#e5534b` dark / `daylight-vermilion`, `#cc3329` light):** CI-failing and blocked status pills, the `Holds n/m` badge on a blocked row that holds other work, blocker decision cards (`vermilion-surface` `#241214`, `vermilion-text` `#ff948d`, `vermilion-border` `#6b2929`), and destructive or escalation primary CTAs (`vermilion-fill` `#c93830` with `pure-white` `#ffffff` ink).
 
 ### Neutral
 
 Nocturnal Station Slate establishes a disciplined five-step dark tonal ladder while Architectural Swiss Daylight flips the workspace ground to paper-cool off-white under the same dark railway header.
 
-- **Dark Canvas & Surfaces:** `station-slate` (`#0c1017`) forms the base viewport; `telemetry-slate` (`#101621`) anchors the live metrics strip; `panel-slate` (`#121822`) holds primary operational panels; `panel-elevated` (`#161e2b`) recesses Perlschnur route tracks, drawer headers, and secondary bars; `panel-hover` (`#1b2434`) highlights interactive row hover and selection; `code-slate` (`#1c2738`) backs monospace reference badges and pressed segmented controls.
+- **Dark Canvas & Surfaces:** `station-slate` (`#0c1017`) forms the base viewport; `telemetry-slate` (`#101621`) anchors the live metrics strip; `panel-slate` (`#121822`) holds primary operational panels; `panel-elevated` (`#161e2b`) recesses group headers, drawer headers, and secondary bars such as `Recently merged`; `panel-hover` (`#1b2434`) highlights interactive row hover and selection; `code-slate` (`#1c2738`) backs monospace reference badges and pressed segmented controls.
 - **Command Header & Rules:** `railway-navy` (`#131c2b` dark / `daylight-navy` `#182232` light) anchors the sticky top bar with `ink-header` (`#f4f7fb` / `#ffffff`) and `ink-header-muted` (`#9eb0c9`). `structural-rule` (`#3a5378` dark / `#182232` light) renders the signature 2px panel header underline.
-- **Borders & Rails:** `hairline-border` (`#233044` dark / `daylight-border` `#d5dce5` light) divides panels and ledger rows; `control-border` (`#4c6282`) frames interactive buttons, inputs, popovers, and drawers; `track-rail` (`#2c3b52`) links unmerged station nodes.
+- **Borders & Rails:** `hairline-border` (`#233044` dark / `daylight-border` `#d5dce5` light) divides panels and ledger rows; `control-border` (`#4c6282`) frames interactive buttons, inputs, popovers, and drawers; `track-rail` (`#2c3b52`) is the empty track of thin meters such as the undo countdown bar.
 - **Ink Ladder:** `ink-primary` (`#eef2f7` dark / `daylight-ink` `#14181f` light) for titles and active values; `ink-secondary` (`#a3b3c9` dark / `daylight-ink-secondary` `#465366` light) for metadata and summaries; `ink-muted` (`#8395ae`) for tertiary timestamps, placeholders, and subtle icons.
 - **Daylight Ground:** `daylight-ground` (`#f4f6f4`) surrounds crisp `pure-white` (`#ffffff`) panels so light mode retains Swiss editorial contrast without harsh glare.
 
 ### Named Rules
 
-- **The Ochre Interrupt Rule.** Reserve Signal Ochre (#e29524 in dark mode, #d98218 in daylight mode) strictly for human-action interrupts and active operational focal points: waiting decision gate cards, primary approval and Launch buttons, active navigation tab underlines, warning count badges, and merge-gated station rings. Never spend ochre on decorative chrome, passive labels, or completed states.
+- **The Ochre Interrupt Rule.** Reserve Signal Ochre (#e29524 in dark mode, #d98218 in daylight mode) strictly for human-action interrupts and active operational focal points: waiting decision gate cards, primary approval and Launch buttons, active navigation tab underlines, warning count badges, and `Merge gate` pills. Never spend ochre on decorative chrome, passive labels, or completed states.
 - **The Full-Border Framing Rule.** Frame waiting gate cards, blocker alerts, and the all-clear confirmation bar with complete four-sided 1px tinted borders (#5e4419 ochre, #6b2929 vermilion, #224f3a emerald) over deeply tinted surfaces. Never use thick one-sided left accent stripes, which break Swiss grid alignment and introduce visual noise.
-- **The Triple-Encoded Status Rule.** Express every operational state through three simultaneous cues: semantic hue, distinct geometric shape or icon (diamond for merge gates, warning triangle for blockers, check for ready/merged, play triangle for building workers, clock for review, and solid/ringed/dashed Perlschnur nodes), and explicit uppercase monospace wording. Never rely on color alone.
+- **The Triple-Encoded Status Rule.** Express every operational state through three simultaneous cues: semantic hue, distinct geometric shape or icon (diamond for merge gates, warning triangle for blockers, check for ready/merged, play triangle for building workers, clock for review), and explicit uppercase monospace wording. Never rely on color alone.
 
 ## Typography
 
@@ -212,7 +212,7 @@ t3 board uses strictly zero-dependency system typography so local `t3cm` serving
 | `title` | `--font-sans` | `15.5px` | `700` | `1.35` | `0em` | Decision gate headlines, active issue titles (`14.5px` for PR rows) |
 | `body` | `--font-sans` | `14px` | `400` | `1.45` | `0em` | Base copy, issue sub-summaries (`13px`), inspector prose (`13.5px`) |
 | `label` | `--font-sans` | `13px` | `600` | `1.3` | `0em` | Buttons, navigation tabs (`13.5px`), telemetry strip (`12.5px`), form labels |
-| `code` | `--font-mono` | `12px` | `700` | `1.4` | `0.02em` | Reference badges (`#254`, `PR #283`), uppercase status pills (`11px`), station codes (`11px`), raw gate payloads |
+| `code` | `--font-mono` | `12px` | `700` | `1.4` | `0.02em` | Reference badges (`#254`, `PR #283`), uppercase status pills (`11px`), raw gate payloads |
 
 ### Named Rules
 
@@ -240,7 +240,7 @@ The board is structured as a full-bleed operational shell paired with a `1640px`
 
 t3 board relies on flat architectural tonal layering rather than drop-shadow depth.
 
-- **Grounded Surfaces (Elevation 0):** The canvas (`#0c1017`), telemetry strip (`#101621`), panels (`#121822`), inset route containers (`#161e2b`), and decision cards (`#1d170c` / `#241214` / `#0f1d16`) sit flush with zero box-shadows, separated cleanly by tonal steps, `1px` hairlines, and `2px` panel header rules.
+- **Grounded Surfaces (Elevation 0):** The canvas (`#0c1017`), telemetry strip (`#101621`), panels (`#121822`), group headers and inset bars (`#161e2b`), and decision cards (`#1d170c` / `#241214` / `#0f1d16`) sit flush with zero box-shadows, separated cleanly by tonal steps, `1px` hairlines, and `2px` panel header rules.
 - **Floating Layers (Elevation 1):** Shadows appear exclusively when an element detaches above the workspace plane - specifically the `360px` pool routing `.popover` (`z-index: 50`), `460px` right-edge slide-over `.drawer` overlays (`z-index: 60`), native `<dialog>` shortcuts modal, and bottom-center `.toast` confirmations (`z-index: 80`). Floating surfaces carry `--shadow-pop`: `0 12px 32px rgba(0, 0, 0, 0.45)` in dark mode and `0 12px 28px rgba(15, 23, 42, 0.14)` in light mode.
 - **Modal Scrims:** Drawers dim the underlying workspace with `rgba(6, 9, 14, 0.45)` (`.backdrop`, `z-index: 55`), while native modal dialogs use `rgba(6, 9, 14, 0.55)`.
 
@@ -248,12 +248,8 @@ t3 board relies on flat architectural tonal layering rather than drop-shadow dep
 
 Geometry stays crisp, rectilinear, and engineered for dense information grids.
 
-- **Architectural Corners:** `3px` (`--r-sm`) for compact inline elements (reference badges, status pills, tab counts, keyboard focus outlines, station hit targets); `4px` (`--r-md`) for structural containers and interactive controls (panels, buttons, inputs, decision cards, route boxes, popovers, dialogs, toasts); `999px` (`--r-pill`) reserved for pill-shaped modifiers where explicitly needed.
+- **Architectural Corners:** `3px` (`--r-sm`) for compact inline elements (reference badges, status pills, tab counts, keyboard focus outlines); `4px` (`--r-md`) for structural containers and interactive controls (panels, buttons, inputs, decision cards, popovers, dialogs, toasts); `999px` (`--r-pill`) reserved for pill-shaped modifiers where explicitly needed.
 - **2px Panel Header Rules:** Every `.panel-head` ends with a `2px solid` bottom rule (`#3a5378` dark / `#182232` light), creating an unmistakable horizontal ledger line across both columns.
-- **Perlschnur Station Geometry:** Circular `50%` nodes distinguish workflow state purely by outline and fill:
-  - `14px` solid filled circle (`#2da46e`) for merged stops.
-  - `16px` hollow ring with `3.5px` stroke for active stops (`#e29524` merge gate, `#2da46e` ready, `#46a0e6` running/review, `#e5534b` CI failing/blocked).
-  - `14px` dashed `2px` outline (`#8395ae`) for remaining planned PR stops.
 - **Iconography:** All icons are inline drawn `16x16` SVGs with `1.7px-2px` strokes (`15px` `.ico` for controls and alerts, `13px` `.ico-sm` for pills and inline links).
 
 ## Components
@@ -305,7 +301,7 @@ Geometry stays crisp, rectilinear, and engineered for dense information grids.
 
 ### Do:
 - Do lead with the Needs-you interrupt zone when any gate or blocker waits, and collapse it into the single-line emerald all-clear bar when the queue is empty.
-- Do pair every semantic color with a distinct icon or station geometry and an explicit text label so states stay legible under color-vision deficiency and across both themes.
+- Do pair every semantic color with a distinct icon and an explicit text label so states stay legible under color-vision deficiency and across both themes.
 - Do run interactive gate resolutions through the DOM-stable 5-second Undo countdown bar so operators can catch accidental clicks before a reply dispatches to a live agent thread.
 - Do keep secondary surfaces - Launch/Ask composers, pool routing telemetry, detail inspection, and keyboard shortcuts - inside slide-over drawers, popovers, or dialogs rather than crowding the Dispatch canvas.
 - Do use tabular numerals (.num) for all timestamps, PR step ratios, utilization shares, and counters, and system fonts only so strict local CSP headers never block rendering.
