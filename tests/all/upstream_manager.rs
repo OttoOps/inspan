@@ -220,7 +220,7 @@ fn a_relative_command_resolves_against_the_configured_cwd() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("bin")).unwrap();
     let srv = dir.path().join("bin").join(format!("srv{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(env!("CARGO_BIN_EXE_t3cm-fake-mcp"), &srv).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_inspan-fake-mcp"), &srv).unwrap();
     let up = cfg(json!({"name": "rel", "transport": "stdio",
                         "stdio": {"command": "./bin/srv", "cwd": dir.path().display().to_string()}}));
     let r = resolve(&up).unwrap();
@@ -361,7 +361,7 @@ fn resolves_stdio_command_cwd_and_env() {
     assert_eq!(r.secrets.len(), 1);
 
     let abs =
-        cfg(json!({"name": "s", "transport": "stdio", "stdio": {"command": env!("CARGO_BIN_EXE_t3cm-fake-mcp")}}));
+        cfg(json!({"name": "s", "transport": "stdio", "stdio": {"command": env!("CARGO_BIN_EXE_inspan-fake-mcp")}}));
     assert!(resolve(&abs).is_ok());
     let missing = cfg(json!({"name": "s", "transport": "stdio", "stdio": {"command": "upmgr-no-such-command"}}));
     let e = resolve(&missing).unwrap_err();
@@ -612,7 +612,7 @@ async fn needs_auth_parks_the_upstream_until_a_call_after_the_window() {
 
 fn fake_mcp(name: &str, env: Value) -> UpstreamConfig {
     cfg(json!({"name": name, "transport": "stdio",
-        "stdio": {"command": env!("CARGO_BIN_EXE_t3cm-fake-mcp"), "env": env}}))
+        "stdio": {"command": env!("CARGO_BIN_EXE_inspan-fake-mcp"), "env": env}}))
 }
 
 fn launches(log: &std::path::Path) -> usize {

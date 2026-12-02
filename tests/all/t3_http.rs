@@ -117,7 +117,7 @@ async fn oauth_session_calls_reauth_and_revoke() {
         let legacy = label.replacen("inspan@", "t3-codemode@", 1);
         drop(store);
         let log = home.path().join("t3.log");
-        let bin = std::path::PathBuf::from(env!("CARGO_BIN_EXE_t3cm-fake-mcp"));
+        let bin = std::path::PathBuf::from(env!("CARGO_BIN_EXE_inspan-fake-mcp"));
         let list = json!([
             {"sessionId": "old", "client": {"label": "t3-codemode"}, "issuedAt": "2026-11-01T00:00:00.000Z"},
             {"sessionId": "mine-old", "client": {"label": label}, "issuedAt": "2026-11-10T00:00:00.000Z"},
@@ -421,7 +421,7 @@ async fn voice_session_is_lazy_stored_refreshed_rotated_and_redacted() {
             .env("FAKE_T3_LOG", home.path().join("t3.log"))
             .env("FAKE_T3_SESSIONS", list.to_string())
             .env("T3CODE_HOME", home.path())
-            .env("INSPAN_T3_BIN", env!("CARGO_BIN_EXE_t3cm-fake-mcp"))
+            .env("INSPAN_T3_BIN", env!("CARGO_BIN_EXE_inspan-fake-mcp"))
             .env_remove("INSPAN_T3_ORIGIN")
             .output()
             .await
@@ -528,7 +528,7 @@ async fn t3_origin_must_be_loopback_http_or_https() {
                 .env("INSPAN_T3_HTTP_CHILD", "1")
                 .env("T3CODE_HOME", home.path())
                 .env("HOME", home.path())
-                .env("INSPAN_T3_BIN", env!("CARGO_BIN_EXE_t3cm-fake-mcp"))
+                .env("INSPAN_T3_BIN", env!("CARGO_BIN_EXE_inspan-fake-mcp"))
                 .env("FAKE_T3_LOG", home.path().join("t3.log"))
                 .env_remove("INSPAN_T3_ORIGIN");
             if let Some(origin) = explicit {

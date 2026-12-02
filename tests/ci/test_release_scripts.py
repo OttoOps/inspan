@@ -46,11 +46,11 @@ class TestIsReleaseBump(unittest.TestCase):
         git(self.repo, "config", "user.name", "Test")
         git(self.repo, "config", "user.email", "test@example.com")
         (self.repo / "Cargo.toml").write_text(
-            '[package]\nname = "t3-codemode"\nversion = "0.24.0"\nedition = "2024"\n',
+            '[package]\nname = "inspan"\nversion = "0.24.0"\nedition = "2024"\n',
             encoding="utf-8",
         )
         (self.repo / "Cargo.lock").write_text(
-            'version = 4\n\n[[package]]\nname = "t3-codemode"\nversion = "0.24.0"\n'
+            'version = 4\n\n[[package]]\nname = "inspan"\nversion = "0.24.0"\n'
             '\n[[package]]\nname = "anyhow"\nversion = "1.0.0"\n'
             'source = "registry+https://github.com/rust-lang/crates.io-index"\n',
             encoding="utf-8",
@@ -68,11 +68,11 @@ class TestIsReleaseBump(unittest.TestCase):
     def _bump(self, new_ver: str = "0.24.1", lock_ver: str | None = None) -> None:
         lock_v = new_ver if lock_ver is None else lock_ver
         (self.repo / "Cargo.toml").write_text(
-            f'[package]\nname = "t3-codemode"\nversion = "{new_ver}"\nedition = "2024"\n',
+            f'[package]\nname = "inspan"\nversion = "{new_ver}"\nedition = "2024"\n',
             encoding="utf-8",
         )
         (self.repo / "Cargo.lock").write_text(
-            f'version = 4\n\n[[package]]\nname = "t3-codemode"\nversion = "{lock_v}"\n'
+            f'version = 4\n\n[[package]]\nname = "inspan"\nversion = "{lock_v}"\n'
             '\n[[package]]\nname = "anyhow"\nversion = "1.0.0"\n'
             'source = "registry+https://github.com/rust-lang/crates.io-index"\n',
             encoding="utf-8",
@@ -100,7 +100,7 @@ class TestIsReleaseBump(unittest.TestCase):
     def test_rejects_dependency_change_in_cargo_toml(self) -> None:
         self._bump("0.24.1")
         (self.repo / "Cargo.toml").write_text(
-            '[package]\nname = "t3-codemode"\nversion = "0.24.1"\nedition = "2024"\n'
+            '[package]\nname = "inspan"\nversion = "0.24.1"\nedition = "2024"\n'
             '\n[dependencies]\nanyhow = "1"\n',
             encoding="utf-8",
         )
@@ -112,7 +112,7 @@ class TestIsReleaseBump(unittest.TestCase):
     def test_rejects_dependency_change_in_cargo_lock(self) -> None:
         self._bump("0.24.1")
         (self.repo / "Cargo.lock").write_text(
-            'version = 4\n\n[[package]]\nname = "t3-codemode"\nversion = "0.24.1"\n'
+            'version = 4\n\n[[package]]\nname = "inspan"\nversion = "0.24.1"\n'
             '\n[[package]]\nname = "anyhow"\nversion = "1.0.99"\n'
             'source = "registry+https://github.com/rust-lang/crates.io-index"\n',
             encoding="utf-8",
@@ -131,7 +131,7 @@ class TestIsReleaseBump(unittest.TestCase):
 
     def test_rejects_missing_lockfile_update(self) -> None:
         (self.repo / "Cargo.toml").write_text(
-            '[package]\nname = "t3-codemode"\nversion = "0.24.1"\nedition = "2024"\n',
+            '[package]\nname = "inspan"\nversion = "0.24.1"\nedition = "2024"\n',
             encoding="utf-8",
         )
         git(self.repo, "add", ".")
@@ -156,7 +156,7 @@ class TestChangelogNotes(unittest.TestCase):
 
 ## [Unreleased]
 
-## [0.24.0](https://github.com/OttoOps/t3-codemode/compare/v0.23.0...v0.24.0) - 2026-12-01
+## [0.24.0](https://github.com/OttoOps/inspan/compare/v0.23.0...v0.24.0) - 2026-12-01
 
 ### Added
 
@@ -180,7 +180,7 @@ class TestChangelogNotes(unittest.TestCase):
         self.assertNotIn("older fix", notes)
         self.assertTrue(
             notes.endswith(
-                "**Full Changelog**: https://github.com/OttoOps/t3-codemode/compare/v0.23.0...v0.24.0\n"
+                "**Full Changelog**: https://github.com/OttoOps/inspan/compare/v0.23.0...v0.24.0\n"
             )
         )
 

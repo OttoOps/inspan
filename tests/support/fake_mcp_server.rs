@@ -88,7 +88,7 @@ impl Fake {
                 Ok(json!({
                     "protocolVersion": self.version.clone().unwrap_or(asked),
                     "capabilities": {"tools": {"listChanged": true}},
-                    "serverInfo": {"name": "t3cm-fake-mcp", "version": "1.2.3"},
+                    "serverInfo": {"name": "inspan-fake-mcp", "version": "1.2.3"},
                     "instructions": "Fake MCP server for inspan tests.\nIt echoes, fails and pages on demand.",
                 }))
             }
@@ -280,7 +280,7 @@ async fn main() {
             }
         }
     });
-    let _ = tx.send("t3cm-fake-mcp starting (not JSON)".into());
+    let _ = tx.send("inspan-fake-mcp starting (not JSON)".into());
     let fake = Arc::new(Fake {
         out: tx,
         initialized: AtomicBool::new(false),

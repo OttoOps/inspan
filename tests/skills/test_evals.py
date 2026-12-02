@@ -19,7 +19,7 @@ ROLES_AND_SETUP = ["inspan-overseer", "inspan-ticket", "inspan-worker", "inspan-
 BRIEF_SKILLS = ["inspan-ticket", "inspan-worker"]
 TRIGGER_KEYS = {"query", "should_trigger", "form", "env"}
 CHECK_EXTRAS = {"input", "none", "contains"}
-SETUP_KEYS = {"issues", "t3", "t3cm", "config", "home_skills", "repo_files", "link", "branch", "origin", "forges"}
+SETUP_KEYS = {"issues", "t3", "inspan", "config", "home_skills", "repo_files", "link", "branch", "origin", "forges"}
 
 
 class EvalSets(unittest.TestCase):
@@ -107,7 +107,7 @@ class EvalSets(unittest.TestCase):
                             re.compile(check[key])
                 if "{link_block}" in ev["prompt"]:
                     self.assertIn("link", ev["setup"], ev["name"])
-                for rule in ev["setup"].get("t3cm", []):
+                for rule in ev["setup"].get("inspan", []):
                     self.assertEqual(len(set(rule) & {"result", "results", "error"}), 1, rule)
                     self.assertLessEqual(set(rule), {"match", "result", "results", "error"}, rule)
                     re.compile(rule["match"])
@@ -116,14 +116,14 @@ class EvalSets(unittest.TestCase):
         for skill, role in (("inspan-ticket", "worker"), ("inspan-overseer", "ticket")):
             evs = [e for e in live.load(skill, "evals")["evals"]
                    if "pool" in e["setup"].get("config", {}).get("models", {}).get(role, {})]
-            with_t3cm = [e for e in evs if "t3cm" in e["setup"]]
+            with_inspan = [e for e in evs if "inspan" in e["setup"]]
             self.assertTrue(any(c.get("t3") == "t3_thread_launch" and "claude-b" in c.get("input", "")
-                                for e in with_t3cm for c in e["checks"]), skill)
+                                for e in with_inspan for c in e["checks"]), skill)
             self.assertTrue(any(c.get("tool") == "execute" and "wf\\.pick" in c.get("input", "")
-                                for e in with_t3cm for c in e["checks"]), skill)
+                                for e in with_inspan for c in e["checks"]), skill)
         self.assertTrue([e for e in live.load("inspan-ticket", "evals")["evals"]
                          if "pool" in e["setup"].get("config", {}).get("models", {}).get("worker", {})
-                         and "t3cm" not in e["setup"]], "no eval launches a pool slot through inspan exec -")
+                         and "inspan" not in e["setup"]], "no eval launches a pool slot through inspan exec -")
         setup = live.load("inspan-setup", "evals")["evals"]
         self.assertTrue(any(c.get("tool") == "execute" and "wf\\.pools" in c.get("input", "")
                             for e in setup for c in e["checks"]))
@@ -145,7 +145,7 @@ class EvalSets(unittest.TestCase):
         evs = live.load("inspan-worker", "evals")["evals"]
         kinds = {}
         for e in evs:
-            for rule in e["setup"].get("t3cm", []):
+            for rule in e["setup"].get("inspan", []):
                 result = rule.get("result") or {}
                 if result.get("slot") == "review" and result.get("model") and result.get("args"):
                     kinds[result["skill"]["invoke"]] = e
@@ -312,8 +312,8 @@ class SandboxHarness(unittest.TestCase):
         self.assertEqual(status, {"attached": True, "worktreePath": str(box.repo)})
         self.assertEqual([c["tool"] for c in live.read_jsonl(box.t3_log)], ["t3_worktree_status", "t3_thread_launch"])
 
-    def test_the_stub_t3cm_server_answers_by_rule_and_logs(self):
-        box = self.box(setup={"t3cm": [{"match": r"wf\.pick\(", "results": [{"instanceId": "claude-a"},
+    def test_the_stub_inspan_server_answers_by_rule_and_logs(self):
+        box = self.box(setup={"inspan": [{"match": r"wf\.pick\(", "results": [{"instanceId": "claude-a"},
                                                                          {"instanceId": "claude-b"}]},
                                        {"match": r"wf\.pools\(", "error": "pool opus: T3 did not answer"}]})
         servers = json.loads((box.repo / ".mcp.json").read_text())["mcpServers"]
@@ -340,9 +340,9 @@ class SandboxHarness(unittest.TestCase):
         self.assertTrue(out[2]["isError"])
         self.assertIn("inspan link", text(out[3])["result"]["brief"])
         self.assertIsNone(text(out[4])["result"])
-        self.assertEqual(len(live.read_jsonl(box.t3cm_log)), 6)
+        self.assertEqual(len(live.read_jsonl(box.inspan_log)), 6)
 
-    def test_without_t3cm_the_sandbox_has_no_t3cm_server(self):
+    def test_without_inspan_the_sandbox_has_no_inspan_server(self):
         box = self.box()
         self.assertEqual(list(json.loads((box.repo / ".mcp.json").read_text())["mcpServers"]), ["t3-code"])
         settings = json.loads((box.home / ".claude" / "settings.json").read_text())
