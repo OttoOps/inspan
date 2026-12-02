@@ -9,6 +9,11 @@ Reads:
     <calibration-dir>/layer1-<tier>-<model>.json
     <calibration-dir>/layer2-<judge>.json
 
+A round built under the #525 panel (manifest `_round`) also reads the glance
+replies, the owner's G1 looks, perception.json and the Layer 2 presentation
+answers through perception_scoring.py, and adds Condition 1 and the owner
+rules to the candidate audit.
+
 Prints Layer 1 (cold-reader comprehension accuracy, misreads, critical misreads,
 verified manifest navigation costs, and per-layout scripted Z5 path status) and
 Layer 2 (per-subject rounded means, positive-anchor medians, separation from
@@ -25,6 +30,8 @@ import statistics
 import sys
 from pathlib import Path
 from typing import Any
+
+import perception_scoring
 
 L2_CRITERIA = ["C7", "C8", "C9", "M9", "M10", "M11", "Z6", "N4", "N5"]
 L2_CONDITION4_EXTRA = [
@@ -2161,6 +2168,78 @@ def audit_candidate_conditions(l1: dict[str, Any], l2: dict[str, Any]) -> dict[s
     return audit
 
 
+def apply_round_conditions(cond_audit: dict[str, Any], round_out: dict[str, Any]) -> None:
+    for bs, ca in cond_audit.items():
+        layout = "dispatch" if bs.startswith("board_dispatch_") else "workspace"
+        c1 = perception_scoring.condition1(round_out, layout)
+        ca["condition1"] = c1
+        ca["condition1_pass"] = c1["pass"]
+        rules = perception_scoring.owner_rules_pass(round_out, bs)
+        if rules is not None:
+            ca["condition3"]["owner_rules"] = rules
+            ca["condition3_pass"] = bool(ca["condition3_pass"] and rules["pass"])
+        pair = ((round_out.get("presentation") or {}).get("pairwise") or {}).get(layout)
+        if pair is not None:
+            ca["condition3"]["pairwise_vs_baseline"] = pair
+        ca["all_layer1_layer2_pass"] = bool(ca["condition2_pass"] and ca["condition3_pass"] and ca["condition4_pass"])
+        ca["all_conditions_1_to_4_pass"] = bool(ca["condition1_pass"] and ca["all_layer1_layer2_pass"])
+
+
+def print_round(r: dict[str, Any]) -> None:
+    print("\n=== ROUND PANEL (#525) ===")
+    for layer in ("layer1", "layer2", "glance"):
+        seats = (r.get("panel") or {}).get(layer) or []
+        print(f"  {layer}: " + "; ".join(f"{s.get('seat')}={s.get('model')} ({s.get('effort')})" for s in seats))
+    if r.get("panel_problems"):
+        print("  panel problems: " + "; ".join(r["panel_problems"]))
+    if not r.get("layer2_seats_match_key"):
+        print("  Layer 2 seats in key.json differ from the panel")
+    owner = r.get("owner_g1") or {}
+    print("\n=== OWNER G1 LOOK (gates Condition 1) ===")
+    if not owner.get("run"):
+        print(f"  not run: {owner.get('reason')}")
+    else:
+        print(f"  first layout {owner.get('first_layout')} (as planned: {owner.get('first_layout_as_planned')}), cutoff {owner.get('cutoff_s')} s")
+        for layout, look in owner.get("layouts", {}).items():
+            print(f"  {layout}: {look['answer']['status']} {look['answer']['matched']}/{look['answer']['of']}, "
+                  f"{look['time_s']} s, exact={look['exact']}")
+    m = r.get("measured") or {}
+    print("\n=== MEASURED PERCEPTION CHECKS ===")
+    if not m.get("measured"):
+        print(f"  not measured: {m.get('reason')}")
+    else:
+        print("| Subject | View | 1.4.3 (gate) | 1.4.11 min / <3 | APCA min Lc | x-height min px / deg | Lines per card | Ids per card | Chars before action |")
+        print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+        for subject, views in m["subjects"].items():
+            for name, v in views.items():
+                cards = v["cards"]
+                print(
+                    f"| {subject} | {name} | {'pass' if v['wcag_1_4_3_pass'] else 'FAIL'} {v['wcag_1_4_3_min']} | "
+                    f"{v['wcag_1_4_11_min']} / {v['wcag_1_4_11_below_3']} | {v['apca_min_abs_lc']} | "
+                    f"{v['x_height_min_px']} / {v['x_height_min_deg']} | "
+                    f"{','.join(str(c['prompt_lines']) for c in cards)} | "
+                    f"{','.join(str(c['identifier_count']) for c in cards)} | "
+                    f"{','.join(str(c['chars_before_action']) for c in cards)} |"
+                )
+    g = r.get("glance")
+    if g:
+        print("\n=== GLANCE TIER (diagnostic): smallest rung still exact ===")
+        for seat, by_layout in g["smallest_exact_rung"].items():
+            print(f"  {seat}: " + ", ".join(f"{k}={v or 'none'}" for k, v in by_layout.items()))
+        if g["missing_replies"]:
+            print(f"  missing replies: {len(g['missing_replies'])}")
+    p = r.get("presentation") or {}
+    if p.get("asked"):
+        print("\n=== LAYER 2 PRESENTATION ===")
+        for subject, res in p["owner_rules"].items():
+            print(f"  owner rules {subject}: {'pass' if res['pass'] else 'FAIL'} "
+                  + ", ".join(f"{rid}={v['fails']} fail" for rid, v in res["rules"].items()))
+        for layout, by_q in p["pairwise"].items():
+            print(f"  pairwise {layout}: " + ", ".join(f"{q}={v['winner']} ({v['candidate']}-{v['baseline']})" for q, v in by_q.items()))
+        print(f"  invalid mark citations={len(p['invalid_mark_citations'])}, uncited answers={len(p['uncited_answers'])}, "
+              f"contradictions with measurement={len(p['contradictions'])}")
+
+
 def _fmt_nav(pinfo: dict[str, Any]) -> str:
     sc = pinfo["step_cost"]
     if isinstance(sc, dict):
@@ -2182,6 +2261,14 @@ def main() -> None:
     l2 = score_layer2(cal_dir)
     summary: dict[str, Any] = {"layer1": l1, "layer2": l2}
     cond_audit = audit_candidate_conditions(l1, l2)
+    manifest = json.loads((cal_dir / "manifest.json").read_text(encoding="utf-8"))
+    round_out = None
+    if "_round" in manifest:
+        key = json.loads((cal_dir / "key.json").read_text(encoding="utf-8"))
+        round_out = perception_scoring.score_round(cal_dir, manifest, key)
+        summary["round"] = round_out
+        if cond_audit is not None:
+            apply_round_conditions(cond_audit, round_out)
     if cond_audit is not None:
         summary["candidate_audit"] = cond_audit
     (cal_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
@@ -2261,7 +2348,28 @@ def main() -> None:
             f"| {c} | {cd['kind']} | {dm} | {wm}{cvals} | "
             f"{pb} | {pm} | {ba} | {sp} | {cd['alpha']} |"
         )
-    if cond_audit:
+    if round_out is not None:
+        print_round(round_out)
+    if cond_audit and round_out is not None:
+        print("\n=== CANDIDATE SHIP-RULE AUDIT (CONDITIONS 1 TO 4) ===")
+        for bs, ca in cond_audit.items():
+            c1 = ca["condition1"]
+            print(
+                f"  {bs}: Cond1={'PASS' if ca['condition1_pass'] else 'FAIL'} "
+                f"(owner G1 {'exact' if c1['owner_exact_this_layout'] else 'not exact'}, "
+                f"{c1['owner_time_s']} s; WCAG 1.4.3 {'pass' if c1['checks']['wcag_1_4_3'] else 'fail'}), "
+                f"Cond2={'PASS' if ca['condition2_pass'] else 'FAIL'}, "
+                f"Cond3={'PASS' if ca['condition3_pass'] else 'FAIL'}, "
+                f"Cond4={'PASS' if ca['condition4_pass'] else 'FAIL'} -> "
+                f"OVERALL={'PASS' if ca['all_conditions_1_to_4_pass'] else 'FAIL'}"
+            )
+            rules = ca["condition3"].get("owner_rules")
+            if rules and not rules["pass"]:
+                print(f"    owner rules failed: {', '.join(rules.get('failed') or []) or rules.get('reason', 'incomplete')}")
+            for d in ca["condition3"]["shared_slop_defects"]:
+                print(f"    shared slop ({', '.join(d['judges'])}; {', '.join(d['shared_tokens'])}): "
+                      + " | ".join(f for fs in d["flags"].values() for f in fs))
+    elif cond_audit:
         print("\n=== CANDIDATE SHIP-RULE AUDIT (CONDITIONS 2, 3, 4) ===")
         for bs, ca in cond_audit.items():
             print(

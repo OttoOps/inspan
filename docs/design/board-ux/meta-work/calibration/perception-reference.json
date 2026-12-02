@@ -1,0 +1,746 @@
+{
+  "monitor": null,
+  "subjects": {
+    "reference": {
+      "dispatch-g1-1920-dark": {
+        "still": "dispatch-g1-1920-dark.png",
+        "fixture": "g1",
+        "layout": "dispatch",
+        "theme": "dark",
+        "viewport": [
+          1920,
+          1080
+        ],
+        "wcag_1_4_3": {
+          "pass": true,
+          "checked": 203,
+          "sampled_from_pixels": 0,
+          "min_ratio": 7.74,
+          "failures": [],
+          "unresolved": []
+        },
+        "wcag_1_4_11": {
+          "status": "reported",
+          "checked": 28,
+          "text_only_controls": 50,
+          "min_ratio": 1.02,
+          "below_3": [
+            {
+              "el": "button#ask-open.btn",
+              "label": "Ask",
+              "region": "header.top",
+              "cue": "border-top",
+              "ratio": 2.53
+            },
+            {
+              "el": "button#notify.btn.ib",
+              "label": "Notify me",
+              "region": "header.top",
+              "cue": "border-top",
+              "ratio": 2.53
+            },
+            {
+              "el": "button#density-btn.btn.ib",
+              "label": "Comfortable rows. Switch to compact rows",
+              "region": "header.top",
+              "cue": "border-top",
+              "ratio": 2.53
+            },
+            {
+              "el": "button#theme-btn.btn.ib",
+              "label": "Theme: Dark. Switch to Light",
+              "region": "header.top",
+              "cue": "border-top",
+              "ratio": 2.53
+            },
+            {
+              "el": "button#layout-btn.btn.ib",
+              "label": "Layout: Dispatch. Switch to Workspace",
+              "region": "header.top",
+              "cue": "border-top",
+              "ratio": 2.53
+            },
+            {
+              "el": "button#settings-btn.btn.ib",
+              "label": "Settings",
+              "region": "header.top",
+              "cue": "border-top",
+              "ratio": 2.53
+            },
+            {
+              "el": "button#keys-btn.btn.ib",
+              "label": "Keyboard shortcuts",
+              "region": "header.top",
+              "cue": "border-top",
+              "ratio": 2.53
+            },
+            {
+              "el": "button#ctx-btn.btn.fbtn",
+              "label": "Context: All",
+              "region": "tele",
+              "cue": "fill",
+              "ratio": 1.02
+            },
+            {
+              "el": "button.btn.fbtn",
+              "label": "Project",
+              "region": "tele",
+              "cue": "fill",
+              "ratio": 1.02
+            },
+            {
+              "el": "button.btn.fbtn",
+              "label": "Status",
+              "region": "tele",
+              "cue": "fill",
+              "ratio": 1.02
+            },
+            {
+              "el": "button.btn.fbtn",
+              "label": "Card kind",
+              "region": "tele",
+              "cue": "fill",
+              "ratio": 1.02
+            },
+            {
+              "el": "input#filter-q",
+              "label": "Search the board",
+              "region": "tele",
+              "cue": "border-top",
+              "ratio": 2.91
+            },
+            {
+              "el": "button.btn",
+              "label": "Initiative",
+              "region": "p-tix",
+              "cue": "border-top",
+              "ratio": 2.86
+            },
+            {
+              "el": "button.btn",
+              "label": "State",
+              "region": "p-tix",
+              "cue": "border-top",
+              "ratio": 2.86
+            },
+            {
+              "el": "button.btn",
+              "label": "Repo",
+              "region": "p-tix",
+              "cue": "border-top",
+              "ratio": 2.86
+            },
+            {
+              "el": "button.btn",
+              "label": "Active7",
+              "region": "p-prs",
+              "cue": "border-top",
+              "ratio": 2.86
+            },
+            {
+              "el": "button.btn",
+              "label": "Merged0",
+              "region": "p-prs",
+              "cue": "border-top",
+              "ratio": 2.86
+            },
+            {
+              "el": "button.btn",
+              "label": "All7",
+              "region": "p-prs",
+              "cue": "border-top",
+              "ratio": 2.86
+            }
+          ],
+          "state_cues_checked": 6,
+          "state_cue_min_ratio": 1.06,
+          "state_cues_below_3": [
+            {
+              "el": "button.btn",
+              "label": "Initiative",
+              "region": "p-tix",
+              "state": "aria-pressed=true",
+              "cue": "fill",
+              "ratio": 1.06
+            },
+            {
+              "el": "button.btn",
+              "label": "Active7",
+              "region": "p-prs",
+              "state": "aria-pressed=true",
+              "cue": "fill",
+              "ratio": 1.06
+            }
+          ],
+          "state_without_cue_change": [
+            {
+              "el": "button#init-fold.btn.quiet",
+              "label": "Collapse",
+              "state": "aria-expanded=true"
+            },
+            {
+              "el": "button.grp-hd",
+              "label": "\u25b8Standalone8 tickets \u00b7 4 needs you \u00b7 4 r",
+              "state": "aria-expanded=true"
+            },
+            {
+              "el": "button.grp-hd",
+              "label": "\u25b8Standalone7 PRs \u00b7 3 merge gate \u00b7 1 open",
+              "state": "aria-expanded=true"
+            }
+          ]
+        },
+        "apca": {
+          "min_abs_lc": 55.4,
+          "median_abs_lc": 66.1
+        },
+        "x_height": {
+          "min_px": 6,
+          "median_px": 7,
+          "min_deg": null,
+          "median_deg": null,
+          "below_floor": null,
+          "floor_deg": 0.2
+        },
+        "cards": [
+          {
+            "index": 1,
+            "region": "p-dec",
+            "box": [
+              16,
+              161,
+              1904,
+              211
+            ],
+            "prompt_lines": 2,
+            "identifiers": [
+              "#2",
+              "#51"
+            ],
+            "identifier_count": 2,
+            "action": "windows ready",
+            "chars_before_action": 195
+          },
+          {
+            "index": 2,
+            "region": "p-dec",
+            "box": [
+              16,
+              217,
+              1904,
+              255
+            ],
+            "prompt_lines": 1,
+            "identifiers": [
+              "#17",
+              "PR 5/6",
+              "#63"
+            ],
+            "identifier_count": 3,
+            "action": "merge",
+            "chars_before_action": 106
+          },
+          {
+            "index": 3,
+            "region": "p-dec",
+            "box": [
+              16,
+              261,
+              1904,
+              299
+            ],
+            "prompt_lines": 1,
+            "identifiers": [
+              "#64",
+              "#59"
+            ],
+            "identifier_count": 2,
+            "action": "merge",
+            "chars_before_action": 56
+          },
+          {
+            "index": 4,
+            "region": "p-dec",
+            "box": [
+              16,
+              305,
+              1904,
+              343
+            ],
+            "prompt_lines": 1,
+            "identifiers": [
+              "#65",
+              "#56"
+            ],
+            "identifier_count": 2,
+            "action": "merge",
+            "chars_before_action": 89
+          }
+        ],
+        "regions": [
+          {
+            "id": "header.top",
+            "kind": "chrome",
+            "label": "",
+            "box": [
+              0,
+              0,
+              1920,
+              56
+            ],
+            "chars": 64,
+            "text_area_px": 8243,
+            "area_px": 107520,
+            "text_density": 0.0767,
+            "chars_per_10k_px": 5.95,
+            "clutter_fc": null
+          },
+          {
+            "id": "tele",
+            "kind": "chrome",
+            "label": "Live status and filters",
+            "box": [
+              0,
+              56,
+              1920,
+              99
+            ],
+            "chars": 54,
+            "text_area_px": 6007,
+            "area_px": 82560,
+            "text_density": 0.0728,
+            "chars_per_10k_px": 6.54,
+            "clutter_fc": null
+          },
+          {
+            "id": "p-dec",
+            "kind": "pane",
+            "label": "Needs you 4",
+            "box": [
+              16,
+              115,
+              1904,
+              343
+            ],
+            "chars": 558,
+            "text_area_px": 71285,
+            "area_px": 430464,
+            "text_density": 0.1656,
+            "chars_per_10k_px": 12.96,
+            "clutter_fc": 4.68
+          },
+          {
+            "id": "p-init",
+            "kind": "pane",
+            "label": "Initiatives",
+            "box": [
+              16,
+              359,
+              1904,
+              459
+            ],
+            "chars": 252,
+            "text_area_px": 22442,
+            "area_px": 188800,
+            "text_density": 0.1189,
+            "chars_per_10k_px": 13.35,
+            "clutter_fc": 2.98
+          },
+          {
+            "id": "p-tix",
+            "kind": "pane",
+            "label": "Issues in progress 8",
+            "box": [
+              16,
+              475,
+              1052,
+              1064
+            ],
+            "chars": 1093,
+            "text_area_px": 139759,
+            "area_px": 610204,
+            "text_density": 0.229,
+            "chars_per_10k_px": 17.91,
+            "clutter_fc": 4.62
+          },
+          {
+            "id": "p-prs",
+            "kind": "pane",
+            "label": "PRs in progress 7",
+            "box": [
+              1068,
+              475,
+              1904,
+              1064
+            ],
+            "chars": 590,
+            "text_area_px": 68099,
+            "area_px": 492404,
+            "text_density": 0.1383,
+            "chars_per_10k_px": 11.98,
+            "clutter_fc": 4.01
+          }
+        ],
+        "clutter": {
+          "measured": true,
+          "feature_congestion": 3.96,
+          "subband_entropy": 3.15
+        }
+      },
+      "workspace-g1-1920-dark": {
+        "still": "workspace-g1-1920-dark.png",
+        "fixture": "g1",
+        "layout": "workspace",
+        "theme": "dark",
+        "viewport": [
+          1920,
+          1080
+        ],
+        "wcag_1_4_3": {
+          "pass": true,
+          "checked": 175,
+          "sampled_from_pixels": 0,
+          "min_ratio": 4.63,
+          "failures": [],
+          "unresolved": []
+        },
+        "wcag_1_4_11": {
+          "status": "reported",
+          "checked": 19,
+          "text_only_controls": 46,
+          "min_ratio": 1.14,
+          "below_3": [
+            {
+              "el": "button#wn-overview.wni",
+              "label": "Overview8",
+              "region": "wnav",
+              "cue": "fill",
+              "ratio": 1.14
+            },
+            {
+              "el": "button#ask-open.btn",
+              "label": "Ask",
+              "region": "header.top",
+              "cue": "border-top",
+              "ratio": 1.55
+            },
+            {
+              "el": "button#ctx-btn.btn.fbtn",
+              "label": "Context: All",
+              "region": "tele",
+              "cue": "border-top",
+              "ratio": 1.55
+            },
+            {
+              "el": "input#filter-q",
+              "label": "Search the board",
+              "region": "tele",
+              "cue": "border-top",
+              "ratio": 1.55
+            },
+            {
+              "el": "button.btn",
+              "label": "Initiative",
+              "region": "p-tix",
+              "cue": "border-top",
+              "ratio": 2.09
+            },
+            {
+              "el": "button.btn",
+              "label": "State",
+              "region": "p-tix",
+              "cue": "border-top",
+              "ratio": 2.09
+            },
+            {
+              "el": "button.btn",
+              "label": "Repo",
+              "region": "p-tix",
+              "cue": "border-top",
+              "ratio": 2.09
+            },
+            {
+              "el": "button.btn",
+              "label": "Active7",
+              "region": "p-prs",
+              "cue": "border-top",
+              "ratio": 2.09
+            },
+            {
+              "el": "button.btn",
+              "label": "Merged0",
+              "region": "p-prs",
+              "cue": "border-top",
+              "ratio": 2.09
+            },
+            {
+              "el": "button.btn",
+              "label": "All7",
+              "region": "p-prs",
+              "cue": "border-top",
+              "ratio": 2.09
+            }
+          ],
+          "state_cues_checked": 6,
+          "state_cue_min_ratio": 1.14,
+          "state_cues_below_3": [
+            {
+              "el": "button#wn-overview.wni",
+              "label": "Overview8",
+              "region": "wnav",
+              "state": "aria-current=page",
+              "cue": "fill",
+              "ratio": 1.14
+            },
+            {
+              "el": "button.btn",
+              "label": "Initiative",
+              "region": "p-tix",
+              "state": "aria-pressed=true",
+              "cue": "fill",
+              "ratio": 1.16
+            },
+            {
+              "el": "button.btn",
+              "label": "Active7",
+              "region": "p-prs",
+              "state": "aria-pressed=true",
+              "cue": "fill",
+              "ratio": 1.16
+            }
+          ],
+          "state_without_cue_change": [
+            {
+              "el": "button#init-fold.btn.quiet",
+              "label": "Collapse",
+              "state": "aria-expanded=true"
+            },
+            {
+              "el": "button.grp-hd",
+              "label": "\u25b8Standalone8 tickets \u00b7 4 needs you \u00b7 4 r",
+              "state": "aria-expanded=true"
+            },
+            {
+              "el": "button.grp-hd",
+              "label": "\u25b8Standalone7 PRs \u00b7 3 merge gate \u00b7 1 open",
+              "state": "aria-expanded=true"
+            }
+          ]
+        },
+        "apca": {
+          "min_abs_lc": 40.7,
+          "median_abs_lc": 43.7
+        },
+        "x_height": {
+          "min_px": 6,
+          "median_px": 7,
+          "min_deg": null,
+          "median_deg": null,
+          "below_floor": null,
+          "floor_deg": 0.2
+        },
+        "cards": [
+          {
+            "index": 1,
+            "region": "p-dec",
+            "box": [
+              256,
+              116,
+              1896,
+              166
+            ],
+            "prompt_lines": 2,
+            "identifiers": [
+              "#2",
+              "#51"
+            ],
+            "identifier_count": 2,
+            "action": "windows ready",
+            "chars_before_action": 195
+          },
+          {
+            "index": 2,
+            "region": "p-dec",
+            "box": [
+              256,
+              172,
+              1896,
+              210
+            ],
+            "prompt_lines": 1,
+            "identifiers": [
+              "#17",
+              "PR 5/6",
+              "#63"
+            ],
+            "identifier_count": 3,
+            "action": "merge",
+            "chars_before_action": 106
+          },
+          {
+            "index": 3,
+            "region": "p-dec",
+            "box": [
+              256,
+              216,
+              1896,
+              254
+            ],
+            "prompt_lines": 1,
+            "identifiers": [
+              "#64",
+              "#59"
+            ],
+            "identifier_count": 2,
+            "action": "merge",
+            "chars_before_action": 56
+          },
+          {
+            "index": 4,
+            "region": "p-dec",
+            "box": [
+              256,
+              260,
+              1896,
+              298
+            ],
+            "prompt_lines": 1,
+            "identifiers": [
+              "#65",
+              "#56"
+            ],
+            "identifier_count": 2,
+            "action": "merge",
+            "chars_before_action": 89
+          }
+        ],
+        "regions": [
+          {
+            "id": "wnav",
+            "kind": "chrome",
+            "label": "Board sections",
+            "box": [
+              0,
+              0,
+              232,
+              1080
+            ],
+            "chars": 54,
+            "text_area_px": 8133,
+            "area_px": 250560,
+            "text_density": 0.0325,
+            "chars_per_10k_px": 2.16,
+            "clutter_fc": null
+          },
+          {
+            "id": "header.top",
+            "kind": "chrome",
+            "label": "",
+            "box": [
+              1555,
+              0,
+              1920,
+              56
+            ],
+            "chars": 6,
+            "text_area_px": 788,
+            "area_px": 20440,
+            "text_density": 0.0386,
+            "chars_per_10k_px": 2.94,
+            "clutter_fc": null
+          },
+          {
+            "id": "tele",
+            "kind": "chrome",
+            "label": "Live status and filters",
+            "box": [
+              232,
+              0,
+              1920,
+              92
+            ],
+            "chars": 57,
+            "text_area_px": 6125,
+            "area_px": 155296,
+            "text_density": 0.0394,
+            "chars_per_10k_px": 3.67,
+            "clutter_fc": null
+          },
+          {
+            "id": "p-dec",
+            "kind": "pane",
+            "label": "Needs you4",
+            "box": [
+              256,
+              116,
+              1896,
+              298
+            ],
+            "chars": 548,
+            "text_area_px": 69049,
+            "area_px": 298480,
+            "text_density": 0.2313,
+            "chars_per_10k_px": 18.36,
+            "clutter_fc": 5.48
+          },
+          {
+            "id": "p-init",
+            "kind": "pane",
+            "label": "Initiatives",
+            "box": [
+              256,
+              320,
+              1896,
+              425
+            ],
+            "chars": 252,
+            "text_area_px": 23091,
+            "area_px": 172200,
+            "text_density": 0.1341,
+            "chars_per_10k_px": 14.63,
+            "clutter_fc": 2.74
+          },
+          {
+            "id": "p-tix",
+            "kind": "pane",
+            "label": "Issues in progress 8",
+            "box": [
+              256,
+              447,
+              1065,
+              1064
+            ],
+            "chars": 968,
+            "text_area_px": 128374,
+            "area_px": 499153,
+            "text_density": 0.2572,
+            "chars_per_10k_px": 19.39,
+            "clutter_fc": 4.23
+          },
+          {
+            "id": "p-prs",
+            "kind": "pane",
+            "label": "PRs in progress 7",
+            "box": [
+              1087,
+              447,
+              1896,
+              1064
+            ],
+            "chars": 590,
+            "text_area_px": 84011,
+            "area_px": 499153,
+            "text_density": 0.1683,
+            "chars_per_10k_px": 11.82,
+            "clutter_fc": 4.09
+          }
+        ],
+        "clutter": {
+          "measured": true,
+          "feature_congestion": 3.54,
+          "subband_entropy": 2.91
+        }
+      }
+    }
+  }
+}
