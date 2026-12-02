@@ -3382,6 +3382,7 @@ function parseAsk(c, asSent) {
   const hi = unquoted(s).search(/,? here: https?:\/\//);
   const here = hi < 0 ? null : /^,? here: https?:\/\/\S+?(?:\s*\.)?(?:\s+(.*))?$/s.exec(s.slice(hi));
   if (here) { s = s.slice(0, hi); if (here[1]) detail = (detail ? detail + " " : "") + tidy(here[1]); }
+  if (c.label && s.startsWith(c.label + " ")) s = s.slice(c.label.length + 1);
   const opts = c.options || [];
   if (opts.length === 1 && !asSent) {
     const one = new RegExp("^reply (?:" + QUOTED + ") to (.+)$", "su").exec(s);
@@ -3393,7 +3394,6 @@ function parseAsk(c, asSent) {
       + (then[3] ? ", and " + then[3] : "");
   }
   s = s.replace(/,? (?:or review it first|or reply with changes)$/, "");
-  if (c.label && s.startsWith(c.label + " ")) s = s.slice(c.label.length + 1);
   const said = unquoted(String(c.text || ""));
   const prs = new Set(prRefs(said).map(([, n]) => n));
   const issues = new Set([...said.matchAll(/https?:\/\/[^\s/]+\/[^\s]+?\/(?:-\/)?issues\/(\d+)/g)].map((m) => Number(m[1])));
