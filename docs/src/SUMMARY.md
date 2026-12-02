@@ -2,9 +2,10 @@
 
 [Introduction](introduction.md)
 
-# Using t3cm
+# Using Inspan
 
 - [Getting started](getting-started.md)
+- [Migrating from t3-codemode](migrate-to-inspan.md)
 - [Configuration](config.md)
 - [The two tools](tools.md)
 - [Execute globals](globals.md)
