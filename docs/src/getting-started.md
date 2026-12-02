@@ -391,7 +391,8 @@ t3cm skills status
 ```
 
 `install` writes them to `~/.agents/skills`. It stamps the release into each
-`SKILL.md` under `metadata.t3-codemode-release`, and records the release,
+`SKILL.md` under `metadata.inspan-release` (`metadata.t3-codemode-release` before
+the rename, which it still recognizes), and records the release,
 every file and its SHA-256 in `~/.config/t3-workflow/installed.json` (under
 `$XDG_CONFIG_HOME` when that is set). `t3cm skills update` brings the skills
 to the binary's release. It writes the files that changed, removes files the

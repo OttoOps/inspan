@@ -11,7 +11,8 @@ mod bundled {
 }
 
 pub const RELEASE: &str = env!("CARGO_PKG_VERSION");
-pub const STAMP_KEY: &str = "t3-codemode-release";
+pub const STAMP_KEY: &str = "inspan-release";
+pub const LEGACY_STAMP_KEY: &str = "t3-codemode-release";
 pub const MANIFEST_SCHEMA: u32 = 1;
 pub const LEGACY_SKILLS: [&str; 5] = ["setup-t3-workflow", "t3-overseer", "t3-ticket", "t3-worker", "t3-workflow"];
 const RETIRED_FILES: &[&str] = &[
@@ -76,8 +77,7 @@ fn is_skill_md(path: &str) -> bool {
 pub fn stamp(text: &[u8], release: &str) -> Vec<u8> {
     let Ok(s) = std::str::from_utf8(text) else { return text.to_vec() };
     let nl = if s.contains("\r\n") { "\r\n" } else { "\n" };
-    let lines: Vec<&str> =
-        s.split_inclusive('\n').filter(|l| !l.trim_start().starts_with(&format!("{STAMP_KEY}:"))).collect();
+    let lines: Vec<&str> = s.split_inclusive('\n').filter(|l| !is_stamp_line(l)).collect();
     if lines.first().map(|l| l.trim_end()) != Some("---") {
         return text.to_vec();
     }
@@ -101,6 +101,28 @@ pub fn stamp(text: &[u8], release: &str) -> Vec<u8> {
         }
     }
     out.into_bytes()
+}
+
+fn is_stamp_line(line: &str) -> bool {
+    let line = line.trim_start();
+    [STAMP_KEY, LEGACY_STAMP_KEY].iter().any(|k| line.strip_prefix(k).is_some_and(|rest| rest.starts_with(':')))
+}
+
+pub fn stamped(text: &[u8]) -> bool {
+    let Ok(s) = std::str::from_utf8(text) else { return false };
+    let mut lines = s.lines();
+    if lines.next().map(str::trim_end) != Some("---") {
+        return false;
+    }
+    lines.take_while(|l| l.trim_end() != "---").any(is_stamp_line)
+}
+
+fn stamped_skill(dir: &Path, name: &str) -> Result<bool> {
+    Ok(read_file(&dir.join(name).join("SKILL.md"))?.is_some_and(|b| stamped(&b)))
+}
+
+fn known_names(skills: &BTreeSet<String>) -> BTreeSet<String> {
+    skills.iter().cloned().chain(LEGACY_SKILLS.iter().map(|s| s.to_string())).collect()
 }
 
 pub fn hash(bytes: &[u8]) -> String {
@@ -300,7 +322,7 @@ pub fn status(paths: &Paths, bundle: &Bundle) -> Result<Status> {
     let skills = bundle.skills();
     let manifest = Manifest::load(&paths.manifest)?;
     let expected = bundle.expected();
-    let (_, locked) = lock_entries(&paths.lock, &skills)?;
+    let (_, locked) = lock_entries(&paths.lock, &known_names(&skills))?;
     let mut out = Vec::new();
     let mut differing: BTreeMap<&str, usize> = BTreeMap::new();
     let mut ours = true;
@@ -308,6 +330,7 @@ pub fn status(paths: &Paths, bundle: &Bundle) -> Result<Status> {
     for name in &skills {
         let mut files = Vec::new();
         let mut exists = paths.dir.join(name).is_dir();
+        let stamped = manifest.is_none() && stamped_skill(&paths.dir, name)?;
         for (rel, want) in expected.iter().filter(|(p, _)| p.split('/').next() == Some(name)) {
             let disk = read_file(&on_disk(&paths.dir, rel))?;
             exists |= disk.is_some();
@@ -323,7 +346,7 @@ pub fn status(paths: &Paths, bundle: &Bundle) -> Result<Status> {
                     if disk.as_deref() != Some(raw) && disk.as_deref() != Some(want.as_slice()) {
                         *differing.entry(name.as_str()).or_default() += 1;
                     }
-                    ours &= disk.is_none() || disk.as_deref() == Some(want.as_slice());
+                    ours &= stamped || disk.is_none() || disk.as_deref() == Some(want.as_slice());
                 }
                 None => {}
             }
@@ -374,6 +397,22 @@ pub fn status(paths: &Paths, bundle: &Bundle) -> Result<Status> {
                 };
                 out.push(SkillStatus { name: name.clone(), state, files });
             }
+        }
+    }
+    if manifest.is_none() {
+        for name in LEGACY_SKILLS.iter().filter(|n| !skills.contains(**n)) {
+            if !paths.dir.join(name).is_dir() || stamped_skill(&paths.dir, name)? {
+                continue;
+            }
+            let prefix = format!("{name}/");
+            let count = RETIRED_FILES
+                .iter()
+                .filter(|r| r.starts_with(&prefix) && on_disk(&paths.dir, r).is_file())
+                .count()
+                .max(1);
+            differing.insert(name, count);
+            present.push(name.to_string());
+            ours = false;
         }
     }
     let foreign = if !locked.is_empty() {
@@ -528,7 +567,7 @@ pub fn sync(paths: &Paths, bundle: &Bundle, opts: Options) -> Result<Report> {
     let skills = bundle.skills();
     check_links(&paths.dir, &skills)?;
     let manifest = Manifest::load(&paths.manifest)?;
-    let (lock, locked) = lock_entries(&paths.lock, &skills)?;
+    let (lock, locked) = lock_entries(&paths.lock, &known_names(&skills))?;
     let expected = bundle.expected();
     let mut report = Report {
         release: bundle.release.clone(),
@@ -541,6 +580,12 @@ pub fn sync(paths: &Paths, bundle: &Bundle, opts: Options) -> Result<Report> {
     match &manifest {
         None => {
             let st = status(paths, bundle)?;
+            let mut ours_legacy = BTreeSet::new();
+            for name in LEGACY_SKILLS.iter().filter(|n| !skills.contains(**n)) {
+                if stamped_skill(&paths.dir, name)? {
+                    ours_legacy.insert(*name);
+                }
+            }
             if let Some(f) = &st.foreign {
                 if opts.mode == Mode::Update || !opts.take_over {
                     bail!(
@@ -548,7 +593,7 @@ pub fn sync(paths: &Paths, bundle: &Bundle, opts: Options) -> Result<Report> {
                         foreign_message(f, &paths.dir)
                     );
                 }
-            } else if opts.mode == Mode::Update {
+            } else if opts.mode == Mode::Update && ours_legacy.is_empty() {
                 bail!("t3cm has not installed the skills in {}; run `inspan skills install`", paths.dir.display());
             }
             for (rel, want) in &expected {
@@ -559,22 +604,21 @@ pub fn sync(paths: &Paths, bundle: &Bundle, opts: Options) -> Result<Report> {
                 }
                 files.insert(rel.clone(), hash(want));
             }
-            if opts.take_over {
-                for rel in RETIRED_FILES {
-                    if expected.contains_key(*rel) {
-                        continue;
-                    }
-                    let path = on_disk(&paths.dir, rel);
-                    if has_symlink_parent(&paths.dir, rel) {
-                        if path.exists() || std::fs::symlink_metadata(&path).is_ok() {
-                            report.kept.push((*rel).to_string());
-                        }
-                        continue;
-                    }
+            for rel in RETIRED_FILES {
+                let ours = rel.split('/').next().is_some_and(|n| ours_legacy.contains(n));
+                if expected.contains_key(*rel) || !(opts.take_over || ours) {
+                    continue;
+                }
+                let path = on_disk(&paths.dir, rel);
+                if has_symlink_parent(&paths.dir, rel) {
                     if path.exists() || std::fs::symlink_metadata(&path).is_ok() {
-                        remove_with_empty_parents(&paths.dir, rel)?;
-                        report.removed.push((*rel).to_string());
+                        report.kept.push((*rel).to_string());
                     }
+                    continue;
+                }
+                if path.exists() || std::fs::symlink_metadata(&path).is_ok() {
+                    remove_with_empty_parents(&paths.dir, rel)?;
+                    report.removed.push((*rel).to_string());
                 }
             }
         }
@@ -731,17 +775,31 @@ mod tests {
     fn stamp_adds_a_metadata_block_before_the_closing_fence() {
         let src = b"---\nname: x\ndescription: y\n---\n\nbody\n";
         let out = String::from_utf8(stamp(src, "1.2.3")).unwrap();
-        assert_eq!(out, "---\nname: x\ndescription: y\nmetadata:\n  t3-codemode-release: \"1.2.3\"\n---\n\nbody\n");
+        assert_eq!(out, "---\nname: x\ndescription: y\nmetadata:\n  inspan-release: \"1.2.3\"\n---\n\nbody\n");
     }
 
     #[test]
     fn stamp_joins_an_existing_metadata_block_and_replaces_an_old_stamp() {
         let src = b"---\r\nname: x\r\nmetadata:\r\n  t3-codemode-release: \"0.1.0\"\r\n  other: v\r\n---\r\nbody\r\n";
         let out = String::from_utf8(stamp(src, "0.2.0")).unwrap();
-        assert_eq!(
-            out,
-            "---\r\nname: x\r\nmetadata:\r\n  t3-codemode-release: \"0.2.0\"\r\n  other: v\r\n---\r\nbody\r\n"
-        );
+        assert_eq!(out, "---\r\nname: x\r\nmetadata:\r\n  inspan-release: \"0.2.0\"\r\n  other: v\r\n---\r\nbody\r\n");
+    }
+
+    #[test]
+    fn stamp_replaces_a_stamp_from_before_the_rename() {
+        let src = b"---\nname: x\nmetadata:\n  t3-codemode-release: \"0.26.0\"\n---\nbody\n";
+        assert!(stamped(src));
+        let out = String::from_utf8(stamp(src, "0.30.0")).unwrap();
+        assert_eq!(out, "---\nname: x\nmetadata:\n  inspan-release: \"0.30.0\"\n---\nbody\n");
+        assert!(stamped(out.as_bytes()));
+    }
+
+    #[test]
+    fn only_a_frontmatter_stamp_marks_a_file_ours() {
+        assert!(!stamped(b"---\nname: x\n---\nbody\n"));
+        assert!(!stamped(b"---\nname: x\n---\n  inspan-release: \"1.0.0\"\n"));
+        assert!(!stamped(b"---\nname: x\nmetadata:\n  inspan-releases: \"1.0.0\"\n---\n"));
+        assert!(!stamped(b"no frontmatter\ninspan-release: \"1.0.0\"\n"));
     }
 
     #[test]

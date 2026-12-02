@@ -49,7 +49,7 @@ fn install_then_status_reports_every_skill_current_from_an_empty_home() {
         let current = format!("current ({release})");
         assert!(shown.lines().any(|l| l.trim_start().starts_with(name) && l.ends_with(&current)), "{shown}");
         let md = std::fs::read_to_string(skills_dir(home.path()).join(name).join("SKILL.md")).unwrap();
-        assert!(md.contains(&format!("  t3-codemode-release: \"{release}\"\n")), "{name}: {md}");
+        assert!(md.contains(&format!("  inspan-release: \"{release}\"\n")), "{name}: {md}");
     }
     assert_eq!(shown.matches(&format!("current ({release})")).count(), 5, "{shown}");
     let (ok, st) = status_json(home.path());
@@ -223,7 +223,7 @@ fn an_update_to_a_new_release_writes_changed_files_and_drops_removed_ones() {
     assert!(!paths.dir.join("a").join("gone.md").exists());
     assert_eq!(std::fs::read_to_string(paths.dir.join("a").join("kept.md")).unwrap(), "mine\n");
     let md = std::fs::read_to_string(paths.dir.join("a").join("SKILL.md")).unwrap();
-    assert!(md.contains("t3-codemode-release: \"0.2.0\""), "{md}");
+    assert!(md.contains("inspan-release: \"0.2.0\""), "{md}");
 
     let st = skills::status(&paths, &new).unwrap();
     assert_eq!(st.skills[0].files.iter().map(|f| f.state).collect::<Vec<_>>(), [FileState::ObsoleteEdited]);
@@ -334,6 +334,69 @@ fn npx_skew_counts_only_the_skills_it_installed() {
     std::fs::write(&paths.lock, r#"{"version":3,"skills":{"a":{"source":"acme/widgets","commit":"abc"}}}"#).unwrap();
     let f = skills::status(&paths, &b).unwrap().foreign.unwrap();
     assert_eq!((f.skills.as_slice(), f.differing_files, f.matches_release), (&["a".to_string()][..], 0, true));
+}
+
+const OLD_MD: &str =
+    "---\nname: t3-worker\ndescription: d\nmetadata:\n  t3-codemode-release: \"0.26.0\"\n---\nold body\n";
+
+fn legacy_copy(paths: &Paths, skill_md: &str) {
+    let dir = paths.dir.join("t3-worker");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("SKILL.md"), skill_md).unwrap();
+    std::fs::write(dir.join("procedure.md"), "old procedure\n").unwrap();
+}
+
+#[test]
+fn a_legacy_skill_stamped_before_the_rename_is_ours_and_retired_on_install_or_update() {
+    for mode in [Mode::Install, Mode::Update] {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::under(home.path(), None);
+        legacy_copy(&paths, OLD_MD);
+        let b = bundle("0.30.0", &[("inspan-worker/SKILL.md", MD)]);
+        let st = skills::status(&paths, &b).unwrap();
+        assert!(st.foreign.is_none(), "{st:?}");
+        assert_eq!(st.fix.as_deref(), Some("inspan skills install"));
+        let r = skills::sync(&paths, &b, Options { mode, force: false, take_over: false }).unwrap();
+        assert_eq!(r.removed, ["t3-worker/SKILL.md", "t3-worker/procedure.md"], "{mode:?}");
+        assert!(!paths.dir.join("t3-worker").exists());
+        assert!(skills::status(&paths, &b).unwrap().current);
+    }
+}
+
+#[test]
+fn an_unstamped_legacy_copy_needs_a_take_over() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = Paths::under(home.path(), None);
+    legacy_copy(&paths, "---\nname: t3-worker\ndescription: d\n---\ncopied by hand\n");
+    let b = bundle("0.30.0", &[("inspan-worker/SKILL.md", MD)]);
+    let f = skills::status(&paths, &b).unwrap().foreign.unwrap();
+    assert_eq!(
+        (f.tool.as_str(), f.skills.as_slice(), f.differing_files),
+        ("unknown", &["t3-worker".to_string()][..], 2)
+    );
+    let install = Options { mode: Mode::Install, force: false, take_over: false };
+    let err = skills::sync(&paths, &b, install).unwrap_err();
+    assert!(format!("{err:#}").contains("--take-over"), "{err:#}");
+    assert!(paths.dir.join("t3-worker").join("SKILL.md").is_file());
+    let r = skills::sync(&paths, &b, Options { take_over: true, ..install }).unwrap();
+    assert_eq!(r.removed, ["t3-worker/SKILL.md", "t3-worker/procedure.md"]);
+    assert!(skills::status(&paths, &b).unwrap().current);
+}
+
+#[test]
+fn a_take_over_releases_npx_lock_entries_for_the_old_names() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = Paths::under(home.path(), None);
+    legacy_copy(&paths, "---\nname: t3-worker\ndescription: d\n---\nfrom npx\n");
+    std::fs::write(&paths.lock, r#"{"version":3,"skills":{"t3-worker":{"source":"acme/widgets","commit":"abc"}}}"#)
+        .unwrap();
+    let b = bundle("0.30.0", &[("inspan-worker/SKILL.md", MD)]);
+    let f = skills::status(&paths, &b).unwrap().foreign.unwrap();
+    assert_eq!((f.tool.as_str(), f.skills.as_slice()), ("npx skills", &["t3-worker".to_string()][..]));
+    let r = skills::sync(&paths, &b, Options { mode: Mode::Install, force: false, take_over: true }).unwrap();
+    assert_eq!(r.released_from_lock, ["t3-worker"]);
+    assert!(!paths.dir.join("t3-worker").exists());
+    assert!(skills::status(&paths, &b).unwrap().current);
 }
 
 #[cfg(unix)]
