@@ -11,6 +11,7 @@ use inspan::catalog::Catalog;
 use inspan::clock::{Clock, SystemClock, iso, local_datetime, parse_ts};
 use inspan::config::{self, Config, RemoteMode};
 use inspan::config_edit::{self, Document, Draft, Edit};
+use inspan::github_app::{self, GithubApp};
 use inspan::pairing;
 use inspan::release::{self, Version};
 use inspan::slots::{self, Caps, Enabled, Folders, Inputs, Resolved};
@@ -193,6 +194,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: BoardCmd,
     },
+    /// Mint GitHub App installation tokens for agents (githubApp in the config)
+    GithubApp {
+        #[command(subcommand)]
+        cmd: GithubAppCmd,
+    },
     #[command(hide = true)]
     Bench {
         #[arg(short, default_value_t = 1000)]
@@ -210,6 +216,28 @@ enum Cmd {
         remove: bool,
         #[arg(long)]
         bin: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum GithubAppCmd {
+    /// Print an installation token for a repository owner, for GH_TOKEN
+    #[command(group = clap::ArgGroup::new("target").required(true))]
+    Token {
+        /// The account that owns the repositories
+        #[arg(long, group = "target")]
+        owner: Option<String>,
+        /// A repository as OWNER/NAME; its owner picks the installation
+        #[arg(long, group = "target")]
+        repo: Option<String>,
+        #[command(flatten)]
+        state: StateArgs,
+    },
+    /// Answer git's credential helper protocol for github.com (get; store and erase are ignored)
+    Credential {
+        operation: String,
+        #[command(flatten)]
+        state: StateArgs,
     },
 }
 
@@ -1600,6 +1628,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Cmd::Setup { cmd } => return run_setup(cmd).await,
         Cmd::Config { cmd } => return run_config(cmd).await,
         Cmd::Board { cmd } => return run_board(cmd),
+        Cmd::GithubApp { cmd } => return run_github_app(cmd).await,
         Cmd::Slots { repo, json, profile, files, no_t3, port, thread } => {
             return run_slots(repo, json, no_t3, port.port, thread, ProfilePick { profile, files }).await;
         }
@@ -1715,6 +1744,67 @@ fn run_antigravity_mcp(remove: bool, bin: Option<PathBuf>) -> Result<ExitCode> {
         println!("Note: {}", steps::ANTIGRAVITY_CAVEAT);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn github_app(state: &StateArgs) -> Result<Option<GithubApp>> {
+    let path = config::default_path();
+    let Some(app) = Config::load(&path)?.github_app else {
+        return Ok(None);
+    };
+    Ok(Some(GithubApp::new(&app, GithubApp::cache_path(&state_dir(state)))?))
+}
+
+async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
+    match cmd {
+        GithubAppCmd::Token { owner, repo, state } => {
+            let owner = match (owner, repo) {
+                (Some(owner), _) => owner,
+                (None, Some(repo)) => match github_app::owner_of_repo(&repo) {
+                    Some(owner) => owner.to_string(),
+                    None => bail!("--repo {repo:?} is not OWNER/NAME"),
+                },
+                (None, None) => bail!("name --owner or --repo"),
+            };
+            let Some(app) = github_app(&state)? else {
+                bail!("githubApp is not set in {}; see the GitHub App guide", config::default_path().display());
+            };
+            let Some(token) = app.token(&owner, jiff::Timestamp::now()).await? else {
+                bail!("the GitHub App has no installation on {owner}");
+            };
+            if let Some(w) = &token.warning {
+                eprintln!("warning: {w}");
+            }
+            println!("{}", token.token.expose());
+            Ok(ExitCode::SUCCESS)
+        }
+        GithubAppCmd::Credential { operation, state } => {
+            let mut input = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
+            if operation != "get" {
+                return Ok(ExitCode::SUCCESS);
+            }
+            let request = github_app::CredentialRequest::parse(&input);
+            let Some(owner) = request.github_owner() else {
+                return Ok(ExitCode::SUCCESS);
+            };
+            let answer = match github_app(&state) {
+                Ok(Some(app)) => app.token(owner, jiff::Timestamp::now()).await,
+                Ok(None) => return Ok(ExitCode::SUCCESS),
+                Err(e) => Err(e),
+            };
+            match answer {
+                Ok(Some(token)) => {
+                    if let Some(w) = &token.warning {
+                        eprintln!("inspan github-app: warning: {w}");
+                    }
+                    print!("{}", github_app::credential_answer(&token));
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("inspan github-app: {e:#}; git falls back to its other credential helpers"),
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+    }
 }
 
 #[tokio::main]

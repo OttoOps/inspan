@@ -1024,6 +1024,7 @@ dependencies = [
  "oxc_transformer",
  "qrcode",
  "reqwest",
+ "ring",
  "rquickjs",
  "rusqlite",
  "rustls",

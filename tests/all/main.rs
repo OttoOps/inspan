@@ -12,6 +12,8 @@ mod config_reload;
 mod detached;
 mod flow;
 mod flow_chaos;
+#[cfg(unix)]
+mod github_app;
 mod gitlab;
 mod gitlab_merge;
 mod gitlab_pr;

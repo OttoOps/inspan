@@ -28,6 +28,7 @@ mod flow_rollup;
 pub mod flow_run;
 pub mod flow_triage;
 pub mod github;
+pub mod github_app;
 pub mod github_host;
 pub mod gitlab;
 pub mod gitlab_host;

@@ -1,0 +1,402 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, anyhow, bail};
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use jiff::{SignedDuration, Timestamp};
+use reqwest::{Method, StatusCode};
+use ring::rand::SystemRandom;
+use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::clock::{iso, parse_ts};
+use crate::config::{AppId, GithubAppConfig};
+
+pub const DEFAULT_API: &str = "https://api.github.com";
+pub const CACHE_FILE: &str = "github-app-tokens.json";
+pub const REFRESH_MARGIN: SignedDuration = SignedDuration::from_mins(5);
+pub const JWT_BACKDATE: SignedDuration = SignedDuration::from_secs(60);
+pub const JWT_AHEAD: SignedDuration = SignedDuration::from_secs(540);
+pub const GIT_USERNAME: &str = "x-access-token";
+const API_VERSION: &str = "2022-11-28";
+const MESSAGE_CAP: usize = 200;
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(<redacted>)")
+    }
+}
+
+#[derive(Debug)]
+pub struct InstallationToken {
+    pub token: Secret,
+    pub expires_at: Timestamp,
+    pub installation: u64,
+    pub cached: bool,
+    pub warning: Option<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Cache {
+    #[serde(default)]
+    app: String,
+    #[serde(default)]
+    installations: BTreeMap<String, u64>,
+    #[serde(default)]
+    tokens: BTreeMap<String, CachedToken>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CachedToken {
+    token: Secret,
+    expires_at: String,
+}
+
+pub struct GithubApp {
+    app_id: AppId,
+    key: RsaKeyPair,
+    installations: BTreeMap<String, u64>,
+    api: String,
+    http: reqwest::Client,
+    cache: PathBuf,
+}
+
+impl GithubApp {
+    pub fn new(config: &GithubAppConfig, cache: PathBuf) -> Result<GithubApp> {
+        let path = config.key_path();
+        let pem = std::fs::read_to_string(&path)
+            .with_context(|| format!("reading the GitHub App private key {}", path.display()))?;
+        let key = parse_key(&pem).with_context(|| format!("the GitHub App private key {}", path.display()))?;
+        let installations = config.installations.iter().map(|(o, id)| (o.to_ascii_lowercase(), *id)).collect();
+        let http = reqwest::Client::builder()
+            .user_agent(concat!("inspan/", env!("CARGO_PKG_VERSION")))
+            .timeout(std::time::Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        Ok(GithubApp { app_id: config.app_id.clone(), key, installations, api: config.api().to_string(), http, cache })
+    }
+
+    pub fn cache_path(state_dir: &Path) -> PathBuf {
+        state_dir.join(CACHE_FILE)
+    }
+
+    pub fn jwt(&self, now: Timestamp) -> Result<String> {
+        let iat = now.checked_sub(JWT_BACKDATE)?.as_second();
+        let exp = now.checked_add(JWT_AHEAD)?.as_second();
+        let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256","typ":"JWT"}"#);
+        let claims = json!({"iat": iat, "exp": exp, "iss": self.app_id.key()});
+        let claims = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims)?);
+        let input = format!("{header}.{claims}");
+        let mut sig = vec![0; self.key.public().modulus_len()];
+        self.key
+            .sign(&RSA_PKCS1_SHA256, &SystemRandom::new(), input.as_bytes(), &mut sig)
+            .map_err(|_| anyhow!("signing the GitHub App JWT failed"))?;
+        Ok(format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig)))
+    }
+
+    pub async fn token(&self, owner: &str, now: Timestamp) -> Result<Option<InstallationToken>> {
+        if !is_owner(owner) {
+            bail!("{owner:?} is not a GitHub account name");
+        }
+        let owner = owner.to_ascii_lowercase();
+        let cache = self.load_cache();
+        let configured = self.installations.get(&owner).copied();
+        let cached = configured.is_none().then(|| cache.installations.get(&owner).copied()).flatten();
+        let mut installation = match configured.or(cached) {
+            Some(id) => id,
+            None => match self.lookup(&owner, now).await? {
+                Some(id) => id,
+                None => return Ok(None),
+            },
+        };
+        if let Some(hit) = cache.tokens.get(&installation.to_string())
+            && let Some(expires_at) = parse_ts(&hit.expires_at)
+            && expires_at.duration_since(now) > REFRESH_MARGIN
+        {
+            return Ok(Some(InstallationToken {
+                token: hit.token.clone(),
+                expires_at,
+                installation,
+                cached: true,
+                warning: None,
+            }));
+        }
+        let mut minted = self.mint(installation, now).await?;
+        if minted.is_none() && cached.is_some() {
+            match self.lookup(&owner, now).await? {
+                Some(id) => {
+                    installation = id;
+                    minted = self.mint(id, now).await?;
+                }
+                None => {
+                    let _ = self.update_cache(|c| {
+                        c.installations.remove(&owner);
+                    });
+                    return Ok(None);
+                }
+            }
+        }
+        let Some((token, expires_at)) = minted else {
+            bail!("GitHub answered 404 Not Found to POST /app/installations/{installation}/access_tokens");
+        };
+        let saved = CachedToken { token: token.clone(), expires_at: iso(expires_at) };
+        let warning = self
+            .update_cache(|c| {
+                if configured.is_none() {
+                    c.installations.insert(owner.clone(), installation);
+                }
+                c.tokens.retain(|_, t| parse_ts(&t.expires_at).is_some_and(|e| e > now));
+                c.tokens.insert(installation.to_string(), saved);
+            })
+            .err()
+            .map(|e| format!("{e:#}"));
+        Ok(Some(InstallationToken { token, expires_at, installation, cached: false, warning }))
+    }
+
+    async fn lookup(&self, owner: &str, now: Timestamp) -> Result<Option<u64>> {
+        let jwt = self.jwt(now)?;
+        for kind in ["orgs", "users"] {
+            let path = format!("/{kind}/{owner}/installation");
+            let (status, body) = self.call(Method::GET, &path, &jwt).await?;
+            if status == StatusCode::NOT_FOUND {
+                continue;
+            }
+            if !status.is_success() {
+                bail!(github_error(&Method::GET, &path, status, &body));
+            }
+            let id = body["id"]
+                .as_u64()
+                .filter(|id| *id > 0)
+                .ok_or_else(|| anyhow!("GitHub's answer to GET {path} had no installation id"))?;
+            return Ok(Some(id));
+        }
+        Ok(None)
+    }
+
+    async fn mint(&self, installation: u64, now: Timestamp) -> Result<Option<(Secret, Timestamp)>> {
+        let jwt = self.jwt(now)?;
+        let path = format!("/app/installations/{installation}/access_tokens");
+        let (status, body) = self.call(Method::POST, &path, &jwt).await?;
+        if status == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            bail!(github_error(&Method::POST, &path, status, &body));
+        }
+        let token = body["token"].as_str().filter(|t| !t.is_empty());
+        let expires_at = body["expires_at"].as_str().and_then(parse_ts);
+        match (token, expires_at) {
+            (Some(token), Some(expires_at)) => Ok(Some((Secret(token.to_string()), expires_at))),
+            _ => bail!("GitHub's answer to POST {path} had no token or no expiry"),
+        }
+    }
+
+    async fn call(&self, method: Method, path: &str, jwt: &str) -> Result<(StatusCode, Value)> {
+        let url = format!("{}{path}", self.api);
+        let response = self
+            .http
+            .request(method.clone(), &url)
+            .bearer_auth(jwt)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", API_VERSION)
+            .send()
+            .await
+            .map_err(|e| anyhow!("{method} {url} failed: {}", e.without_url()))?;
+        let status = response.status();
+        let bytes = response.bytes().await.map_err(|e| anyhow!("reading GitHub's answer to {method} {path}: {e}"))?;
+        Ok((status, serde_json::from_slice(&bytes).unwrap_or(Value::Null)))
+    }
+
+    fn load_cache(&self) -> Cache {
+        let app = self.app_id.key();
+        let read = std::fs::read(&self.cache).ok().and_then(|b| serde_json::from_slice::<Cache>(&b).ok());
+        match read {
+            Some(cache) if cache.app == app => cache,
+            _ => Cache { app, ..Cache::default() },
+        }
+    }
+
+    fn update_cache(&self, change: impl FnOnce(&mut Cache)) -> Result<()> {
+        let saved = || -> std::io::Result<()> {
+            private_parent(&self.cache)?;
+            let mut lock_path = self.cache.clone().into_os_string();
+            lock_path.push(".lock");
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create(true).truncate(false);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let lock = options.open(lock_path)?;
+            lock.lock()?;
+            let mut cache = self.load_cache();
+            change(&mut cache);
+            write_private(&self.cache, &serde_json::to_vec_pretty(&cache)?)
+        };
+        saved().with_context(|| format!("saving the GitHub App token cache {}", self.cache.display()))
+    }
+}
+
+const TOKEN_PREFIXES: &[&str] = &["ghs_", "ghp_", "gho_", "ghu_", "ghr_", "github_pat_"];
+
+pub fn redact(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = TOKEN_PREFIXES.iter().filter_map(|p| rest.find(p)).min() {
+        out.push_str(&rest[..at]);
+        out.push_str("<redacted>");
+        let tail = &rest[at..];
+        let end =
+            tail.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))).unwrap_or(tail.len());
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn github_error(method: &Method, path: &str, status: StatusCode, body: &Value) -> String {
+    match body["message"].as_str() {
+        Some(m) => {
+            let m: String = redact(m).chars().take(MESSAGE_CAP).collect();
+            format!("GitHub answered {status} to {method} {path}: {m}")
+        }
+        None => format!("GitHub answered {status} to {method} {path}"),
+    }
+}
+
+fn private_parent(path: &Path) -> std::io::Result<&Path> {
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    if !dir.exists() {
+        std::fs::create_dir_all(dir)?;
+        crate::platform::private_dir(dir)?;
+    }
+    Ok(dir)
+}
+
+pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = private_parent(path)?;
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or(CACHE_FILE);
+    let mut nonce = [0u8; 8];
+    getrandom::fill(&mut nonce).map_err(std::io::Error::other)?;
+    let tmp = dir.join(format!(".{name}.{}.{}", std::process::id(), u64::from_le_bytes(nonce)));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let written = options.open(&tmp).and_then(|mut f| {
+        f.write_all(bytes)?;
+        f.sync_all()
+    });
+    let done = written.and_then(|()| std::fs::rename(&tmp, path));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
+pub fn parse_key(pem: &str) -> Result<RsaKeyPair> {
+    let (label, der) = pem_block(pem)?;
+    let key = match label {
+        "RSA PRIVATE KEY" => RsaKeyPair::from_der(&der),
+        "PRIVATE KEY" => RsaKeyPair::from_pkcs8(&der),
+        _ => bail!("expected an RSA private key in PEM form, found a {label} block"),
+    };
+    key.map_err(|e| anyhow!("not a usable RSA private key ({e})"))
+}
+
+fn pem_block(pem: &str) -> Result<(&str, Vec<u8>)> {
+    let mut lines = pem.lines().map(str::trim);
+    let label = lines
+        .find_map(|l| l.strip_prefix("-----BEGIN ").and_then(|r| r.strip_suffix("-----")))
+        .ok_or_else(|| anyhow!("no PEM block found"))?;
+    let end = format!("-----END {label}-----");
+    let mut body = String::new();
+    for line in lines {
+        if line == end {
+            let der = STANDARD.decode(body.as_bytes()).map_err(|_| anyhow!("the PEM block is not valid base64"))?;
+            return Ok((label, der));
+        }
+        body.push_str(line);
+    }
+    bail!("the PEM block has no END line")
+}
+
+pub fn is_owner(s: &str) -> bool {
+    (1..=39).contains(&s.len())
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && !s.starts_with('-')
+}
+
+pub fn is_api_url(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| {
+        u.username().is_empty() && u.password().is_none() && (u.scheme() == "https" || crate::release::is_loopback(url))
+    })
+}
+
+pub fn owner_of_repo(repo: &str) -> Option<&str> {
+    let (owner, name) = repo.split_once('/')?;
+    (is_owner(owner) && !name.is_empty() && !name.contains('/')).then_some(owner)
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct CredentialRequest {
+    pub protocol: Option<String>,
+    pub host: Option<String>,
+    pub path: Option<String>,
+}
+
+impl CredentialRequest {
+    pub fn parse(input: &str) -> CredentialRequest {
+        let mut req = CredentialRequest::default();
+        for line in input.lines() {
+            if line.is_empty() {
+                break;
+            }
+            let Some((key, value)) = line.split_once('=') else { continue };
+            let slot = match key {
+                "protocol" => &mut req.protocol,
+                "host" => &mut req.host,
+                "path" => &mut req.path,
+                _ => continue,
+            };
+            *slot = Some(value.to_string());
+        }
+        req
+    }
+
+    pub fn github_owner(&self) -> Option<&str> {
+        if self.protocol.as_deref() != Some("https") || !self.host.as_deref()?.eq_ignore_ascii_case("github.com") {
+            return None;
+        }
+        let owner = self.path.as_deref()?.trim_start_matches('/').split('/').next()?;
+        is_owner(owner).then_some(owner)
+    }
+}
+
+pub fn credential_answer(token: &InstallationToken) -> String {
+    format!(
+        "username={GIT_USERNAME}\npassword={}\npassword_expiry_utc={}\n",
+        token.token.expose(),
+        token.expires_at.as_second()
+    )
+}
