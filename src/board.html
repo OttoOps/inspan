@@ -3048,20 +3048,30 @@ function renderAnswer(el, src, cut, flat, ix) {
   src = String(src || "");
   const blocks = refBlocks(mdBlocks(src, cut), ix);
   const key = src + (cut ? "\u0000cut" : "") + (flat ? "\u0000flat" : "") + refSig(blocks);
-  if (el._md === key) return;
-  el._md = key;
   const lines = (ls) => ls.flatMap((l, k) => k ? [flat ? " " : h("br"), ...mdNodes(l)] : mdNodes(l));
-  const ctl = () => [...el.querySelectorAll("a, button")];
-  const rk = (x) => x.getAttribute("data-rk") || x.tagName + "\u0000" + (x.getAttribute("href") || "") + "\u0000" + x.textContent;
-  const had = focusInside(el) ? document.activeElement : null;
-  const fk = had ? rk(had) : null;
-  const nth = had ? ctl().filter((x) => rk(x) === fk).indexOf(had) : -1;
-  el.replaceChildren(...blocks.flatMap((b, k) => {
+  refPaint(el, key, () => blocks.flatMap((b, k) => {
     const sep = flat && k ? [" "] : [];
     if (b.t === "p") return [...sep, h(flat ? "span" : "p", null, lines(b.lines))];
     if (flat) return [...sep, h("span", null, b.items.flatMap((it, j) => [j ? " " : null, mdMark(b, j), ...lines(it)]))];
     return [h(b.t, { start: b.t === "ol" && b.start !== 1 ? String(b.start) : null }, b.items.map((it) => h("li", null, lines(it))))];
   }));
+}
+
+function refText(el, text, ix) {
+  text = String(text || "");
+  const inl = ix ? refSplit(text, ix) : [{ t: "text", s: text }];
+  refPaint(el, "\u0000text" + text + refSig([{ t: "p", lines: [inl] }]), () => mdNodes(inl));
+}
+
+function refPaint(el, key, build) {
+  if (el._md === key) return;
+  el._md = key;
+  const ctl = () => [...el.querySelectorAll("a, button")];
+  const rk = (x) => x.getAttribute("data-rk") || x.tagName + "\u0000" + (x.getAttribute("href") || "") + "\u0000" + x.textContent;
+  const had = focusInside(el) ? document.activeElement : null;
+  const fk = had ? rk(had) : null;
+  const nth = had ? ctl().filter((x) => rk(x) === fk).indexOf(had) : -1;
+  el.replaceChildren(...build());
   if (!had) return;
   const now = ctl().filter((x) => rk(x) === fk)[nth];
   if (now) { now.focus(); return; }
@@ -3072,17 +3082,22 @@ function renderAnswer(el, src, cut, flat, ix) {
 
 let refMemo = { s: null, ix: null };
 
-function refIndex(ask) {
+function refIndex(at, src) {
   const ix = refBoard();
-  const until = ix && ask ? Date.parse(ask.at) : NaN;
-  return until ? { ...ix, until } : ix;
+  if (!ix) return null;
+  const long = new Map();
+  for (const [x] of String(src || "").matchAll(/\b[0-9a-f]{7,40}\b/gi)) {
+    const k = x.slice(0, 7).toLowerCase();
+    long.set(k, [...(long.get(k) || []), x.toLowerCase()]);
+  }
+  return { ...ix, until: at ? Date.parse(at) : NaN, long };
 }
 
 function refBoard() {
   const s = state;
   if (!s) return null;
   if (refMemo.s === s) return refMemo.ix;
-  const tickets = new Map(), links = new Map(), byUrl = new Map(), prs = new Map();
+  const tickets = new Map(), links = new Map(), byUrl = new Map(), prs = new Map(), workers = new Map(), issues = new Map(), owner = new Map(), seen = new Map();
   const add = (m, k, v) => {
     if (!k) return;
     const key = refKey(k);
@@ -3094,22 +3109,51 @@ function refBoard() {
   const repo = (r) => { if (r) { repos.add(r.toLowerCase()); repos.add(r.split("/").pop().toLowerCase()); } };
   const live = new Set((s.tree || []).map((t) => t.thread).filter(Boolean));
   const settled = ((s.settled && s.settled.tickets) || []).filter((t) => !t.thread || !live.has(t.thread));
-  for (const t of [...(s.tree || []), ...settled]) {
+  const all = [...(s.tree || []), ...settled];
+  const copies = [];
+  const fromLabel = (t) => { const u = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(issueUrl(t.label, t.repo) || ""); return u && u[1] + "#" + u[2]; };
+  const ticketIssues = new Set(all.map((t) => ghIssue(t.issue) ? t.issue : fromLabel(t)).filter(Boolean).map(refKey));
+  const issue = (ref, url) => {
+    const gi = ghIssue(ref);
+    if (!gi || ticketIssues.has(refKey(gi.ref))) return;
+    const it = seen.get(refKey(gi.ref)) || { ref: gi.ref, url: safeUrl(url) || gi.url };
+    seen.set(refKey(gi.ref), it);
+    add(issues, gi.ref, it);
+    add(issues, shortRef(gi.ref), it);
+    repo(gi.ref.split("#")[0]);
+  };
+  for (const t of all) {
     repo(t.repo);
     repo(ghIssue(t.issue) && t.issue.split("#")[0]);
     add(tickets, t.issue, t);
     if (ghIssue(t.issue)) add(tickets, shortRef(t.issue), t);
     add(tickets, t.label, t);
+    issue(t.parentIssue);
     if (safeUrl(t.link)) links.set(t.link, t);
+    for (const w of t.workers || []) {
+      owner.set(w, t);
+      add(workers, w.label, w);
+      const n = /^#(\d+)( .+)$/.exec(w.label || "");
+      if (n) for (const r of [t.issue, ghIssue(t.issue) && shortRef(t.issue), t.label]) if (r && r.endsWith("#" + n[1])) add(workers, r + n[2], w);
+      issue(w.issue);
+      issue(w.parentIssue);
+    }
     for (const x of [t, ...(t.workers || [])]) {
-      for (const pr of [x.pr, ...(x.otherPrs || [])].map(livePr)) if (pr && !byUrl.has(pr.url)) byUrl.set(pr.url, pr);
+      for (const pr of [x.pr, ...(x.otherPrs || [])].map(livePr)) if (pr) { if (!byUrl.has(pr.url)) byUrl.set(pr.url, pr); copies.push(pr); }
     }
   }
+  for (const i of [...(s.newIssues || []), ...(s.dismissedIssues || [])]) issue(i.repo + "#" + i.number, i.url);
+  const commits = [];
   for (const pr of byUrl.values()) {
     add(prs, String(pr.number), pr);
     repo(prRepo(pr));
   }
-  const ix = { s, tickets, links, prs, repos, settled: new Set(settled), cards: new Map((s.cards || []).map((c) => [c.id, c])) };
+  for (const [sha, how, pr] of [...copies.map((x) => [x.commit, "merge", x]), ...copies.map((x) => [x.head, "head", x])]) {
+    const k = String(sha || "").toLowerCase();
+    const one = byUrl.get(pr.url);
+    if (/^[0-9a-f]{7,40}$/.test(k) && !commits.some((c) => c.sha === k && c.pr === one)) commits.push({ sha: k, how, pr: one });
+  }
+  const ix = { s, tickets, links, prs, workers, issues, owner, commits, repos, settled: new Set(settled), cards: new Map((s.cards || []).map((c) => [c.id, c])) };
   refMemo = { s, ix };
   return ix;
 }
@@ -3123,6 +3167,29 @@ function refTicket(ix, t) {
     gh: gi ? gi.url : issueUrl(t.label, t.repo), issue: gi ? gi.ref : t.label };
   r.sig = JSON.stringify([r.kind, t.thread, settled, r.label, r.link, r.mk, r.word, r.gh, cards.map((c) => c.id)]);
   return r;
+}
+
+function refWorker(ix, w) {
+  const t = ix.owner.get(w);
+  const cards = (ix.s.cards || []).filter((c) => c.ticket && c.ticket === t.thread);
+  const mk = ix.settled.has(t) ? "done" : workerState(w, cards);
+  const r = { kind: "worker", w, mk, word: WORDS[mk], label: w.label, link: safeUrl(w.link) };
+  r.sig = JSON.stringify([r.kind, w.thread, t.thread, r.label, r.link, r.mk]);
+  return r;
+}
+
+function refIssue(it) {
+  return { kind: "issue", it, label: shortRef(it.ref), sig: JSON.stringify(["issue", it.ref, it.url]) };
+}
+
+function commitUrl(u, sha) {
+  const m = /^(https?:\/\/.+?)\/(-\/)?(?:pull|merge_requests)\/\d+(?:[/?#]|$)/.exec(String(u || ""));
+  return m ? m[1] + "/" + (m[2] || "") + "commit/" + sha : null;
+}
+
+function refCommit(c) {
+  const what = (c.how === "merge" ? "merge commit of PR #" : "head of PR #") + c.pr.number;
+  return { kind: "commit", c, label: c.sha.slice(0, 7), what, url: commitUrl(c.pr.url, c.sha), sig: JSON.stringify(["commit", c.sha, c.how, c.pr.url]) };
 }
 
 function refPr(ix, n, repo) {
@@ -3143,7 +3210,9 @@ function refCard(c) {
 
 const REF_REPO_PR = /([A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)?) PR ?#(\d+)(?!\w)/y;
 const REF_PR = /PR ?#(\d+)(?!\w)/y;
-const REF_TICKET = /[A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)?#\d+(?!\w)/y;
+const REF_WORKER = /(?:[A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)?)?#\d+ PR \d+\/\d+(?![\w\/])/y;
+const REF_TICKET = /[A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)?#\d+(?![\w-])/y;
+const REF_SHA = /[0-9a-f]{7,40}(?![\w-])/iy;
 const REF_CARD = /[a-d][1-9](?![\w#\/@-]|\.\w)/y;
 const REF_QUAL = /(?:^|[^\w.\/#@-])([A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)?) $/;
 
@@ -3152,14 +3221,33 @@ function refQual(ix, lead) {
   return q && (q[1].includes("/") || ix.repos.has(q[1].toLowerCase())) ? q[1] : null;
 }
 
-function refAt(s, i, ix, lead) {
-  if (!/\w/.test(s[i]) || (i && /[\w.\/#@-]/.test(s[i - 1]))) return null;
-  const at = (re) => { re.lastIndex = i; return re.exec(s); };
+function refAt(s, i, ix, lead, tail) {
+  if (!/[\w#]/.test(s[i])) return null;
+  let j = i;
+  while (j && "*`~".includes(s[j - 1])) j -= 1;
+  const prev = j ? s[j - 1] : String(lead || "").replace(/[*`~]+$/, "").slice(-1);
+  if (/[\w.\/#@-]/.test(prev)) return null;
+  const full = tail ? s + tail : s;
+  const hit = refMatch(s, i, ix, lead, full);
+  if (!hit || !hit.ref || !"*`~".includes(full[i + hit.len] || " ")) return hit;
+  const t = full.slice(i, i + hit.len) + full.slice(i + hit.len).replace(/^[*`~]+/, "");
+  const again = refMatch(t, 0, ix, String(lead || "") + s.slice(0, i), t);
+  return again && again.ref && again.len === hit.len ? hit : { pre: s.slice(i, i + hit.len), len: hit.len, ref: null };
+}
+
+function refMatch(s, i, ix, lead, full) {
+  const tail = full.length > s.length;
+  const at = (re) => { re.lastIndex = i; const m = re.exec(full); return m && i + m[0].length <= s.length ? m : null; };
   const prHit = (m, repo) => {
     const ref = refPr(ix, m[m.length - 1], repo);
     return ref ? { pre: m[0].slice(0, m[0].lastIndexOf("#")), len: m[0].length, ref } : null;
   };
+  const one = (m, list, ref) => list.length === 1 ? { pre: "", len: m[0].length, ref: ref(list[0]) } : null;
   let m, hit;
+  if ((m = at(REF_WORKER)) && full[i + m[0].length] === "-") return { pre: m[0], len: m[0].length, ref: null };
+  if (m) return one(m, ix.workers.get(refKey(m[0])) || [], (w) => refWorker(ix, w)) || { pre: m[0], len: m[0].length, ref: null };
+  REF_WORKER.lastIndex = i;
+  if (tail && REF_WORKER.exec(full)) return { pre: s.slice(i), len: s.length - i, ref: null };
   if ((m = at(REF_REPO_PR)) && (m[1].includes("/") || ix.repos.has(m[1].toLowerCase()))) return prHit(m, m[1]) || { pre: m[0], len: m[0].length, ref: null };
   if ((m = at(REF_PR))) {
     const q = refQual(ix, (lead || "") + s.slice(0, i));
@@ -3167,19 +3255,25 @@ function refAt(s, i, ix, lead) {
     if ((hit = prHit(m, null))) return hit;
   }
   if ((m = at(REF_TICKET))) {
-    const list = ix.tickets.get(refKey(m[0])) || [];
-    if (list.length === 1) return { pre: "", len: m[0].length, ref: refTicket(ix, list[0]) };
+    const tl = ix.tickets.get(refKey(m[0])) || [], il = ix.issues.get(refKey(m[0])) || [];
+    if ((hit = one(m, [...tl, ...il], (x) => tl.length ? refTicket(ix, x) : refIssue(x)))) return hit;
   }
-  if ((m = at(REF_CARD)) && ix.cards.has(m[0]) && !(Date.parse(ix.cards.get(m[0]).at) > ix.until)) return { pre: "", len: m[0].length, ref: refCard(ix.cards.get(m[0])) };
+  if ((m = at(REF_SHA)) && (hit = one(m, refShas(ix, m[0].toLowerCase()), refCommit))) return hit;
+  if ((m = at(REF_CARD)) && ix.cards.has(m[0]) && Date.parse(ix.cards.get(m[0]).at) < ix.until) return { pre: "", len: m[0].length, ref: refCard(ix.cards.get(m[0])) };
   return null;
 }
 
-function refSplit(s, ix, lead) {
+function refShas(ix, k) {
+  const said = ((ix.long && ix.long.get(k.slice(0, 7))) || []).filter((f) => f.startsWith(k));
+  return ix.commits.filter((c) => c.sha.startsWith(k) && said.every((f) => c.sha.startsWith(f) || f.startsWith(c.sha)));
+}
+
+function refSplit(s, ix, lead, tail) {
   const out = [];
   let buf = "";
   const flush = () => { if (buf) out.push({ t: "text", s: buf }); buf = ""; };
   for (let i = 0; i < s.length;) {
-    const hit = refAt(s, i, ix, lead);
+    const hit = refAt(s, i, ix, lead, tail);
     if (!hit) { buf += s[i]; i += 1; continue; }
     buf += hit.pre;
     if (hit.ref) {
@@ -3192,16 +3286,18 @@ function refSplit(s, ix, lead) {
   return out;
 }
 
-function refInline(inl, ix, lead) {
+function refInline(inl, ix, lead, tail) {
+  const said = inl.map((n) => mdPlain([n]));
   let before = lead || "";
-  return inl.flatMap((n) => {
+  return inl.flatMap((n, k) => {
     const at = before;
-    before += mdPlain([n]);
-    if (n.t === "text") return refSplit(n.s, ix, at);
-    if (n.t === "b") return [{ ...n, kids: refInline(n.kids, ix, at) }];
+    const after = said.slice(k + 1).join("") + (tail || "");
+    before += said[k];
+    if (n.t === "text") return refSplit(n.s, ix, at, after);
+    if (n.t === "b") return [{ ...n, kids: refInline(n.kids, ix, at, after) }];
     if (n.t === "code") {
       if (ix.links.has(n.s)) return [{ t: "ref", ref: refTicket(ix, ix.links.get(n.s)) }];
-      const hit = refAt(n.s, 0, ix, at);
+      const hit = refAt(n.s, 0, ix, at, after);
       return hit && hit.ref && hit.len === n.s.length ? [hit.pre ? { t: "text", s: hit.pre } : null, { t: "ref", ref: hit.ref }].filter(Boolean) : [n];
     }
     const t = n.t === "a" && safeUrl(n.href) ? ix.links.get(n.href) : null;
@@ -3230,7 +3326,25 @@ function refChip(r) {
     return a;
   }
   if (r.kind === "ticket") return ticketRef(r);
+  if (r.kind === "worker") return workerRef(r);
+  if (r.kind === "issue") return refLink("issue", r.it.url, r.label, "Issue " + r.it.ref, "Issue " + r.it.ref + " on GitHub");
+  if (r.kind === "commit") return refLink("commit", r.url, r.label, "Commit " + r.c.sha + ", " + r.what, "Commit " + r.label + ", " + r.what);
   return cardRef(r.c);
+}
+
+function refLink(kind, href, label, title, name) {
+  const u = safeUrl(href);
+  return h("span", { class: "ref", "data-ref": kind, title },
+    u ? h("a", { href: u, target: "_blank", rel: "noopener noreferrer", "data-rk": kind + "\u0000" + u, "aria-label": name }, label) : h("span", { class: "rl" }, label));
+}
+
+function workerRef(r) {
+  const name = r.label + ", " + r.word;
+  const open = r.link ? threadLink(r.link, r.label, "Open worker thread " + name) : null;
+  if (open) open.setAttribute("data-rk", "worker\u0000" + (r.w.thread || r.label) + "\u0000open");
+  return h("span", { class: "ref", "data-ref": "worker", title: name },
+    h("span", { class: "mark s-" + r.mk, "aria-hidden": "true" }),
+    open || h("span", { class: "rl" }, r.label));
 }
 
 function ticketRef(r) {
@@ -3253,18 +3367,15 @@ function ticketRef(r) {
 function cardRef(c) {
   const fail = FAIL_KINDS.has(c.kind);
   const mk = fail ? "fail" : c.kind === "report" ? "report" : "need";
-  const answer = (o) => () => {
+  const shown = (go) => {
     const now = state && state.cards.find((x) => x.id === c.id && inst(x) === inst(c));
-    if (!now) return;
+    if (!now) return null;
     jumpToCard(now.id);
     const el = cardEl(now.id);
-    if (el && el._card && inst(el._card) === inst(now) && !blocked(el)) startSend(now, "answer", o);
+    return el && el._card && inst(el._card) === inst(now) ? go(el, now) : null;
   };
-  const reply = () => {
-    jumpToCard(c.id);
-    const el = cardEl(c.id);
-    if (el) openReply(el);
-  };
+  const answer = (o) => () => shown((el, now) => { if (!blocked(el)) startSend(now, "answer", o); });
+  const reply = () => shown((el) => openReply(el));
   const rk = (k) => "card\u0000" + inst(c) + "\u0000" + k;
   return h("span", { class: "ref", "data-ref": "card", title: plain(c.text) || null },
     h("button", { class: "linkish rl", type: "button", "data-rk": rk("go"), "aria-label": "Go to card " + cardLabel(c), onclick: () => jumpToCard(c.id) },
@@ -4157,7 +4268,8 @@ function inst(c) { return [c.at, c.ticket || "", c.handle || "", c.token || ""].
 function resetCard(card) {
   card._loaded = null;
   part(card, "full").hidden = true;
-  part(card, "full").firstChild.textContent = "Loading...";
+  card._full = { text: "Loading...", ok: false };
+  paintFull(card);
   part(card, "q").hidden = false;
   setAttr(part(card, "fullbtn"), "aria-expanded", "false");
   part(card, "reply").hidden = true;
@@ -4214,14 +4326,16 @@ function patchCard(card, c) {
   const word = cardWord(c);
   kw.hidden = !word;
   if (word) setStatusPill(kw, fail ? "fail" : c.kind === "report" ? "report" : "need", word, "kw");
-  setText(part(card, "ask"), p.ask);
+  const ix = refIndex(c.at, c.text);
+  refText(part(card, "ask"), p.ask, ix);
   const q = part(card, "q");
   setAttr(q, "title", plain(c.text));
   setAttr(q, "id", "q-" + c.id);
   const det = part(card, "detail");
   det.hidden = !p.detail;
-  setText(det, p.detail);
+  refText(det, p.detail, ix);
   setAttr(det, "title", p.detail || null);
+  paintFull(card);
   const rev = part(card, "rev");
   if (p.link) setLink(rev, p.link.href, p.link.text, p.link.text + " for " + cardLabel(c));
   else if (rev.firstChild) rev.replaceChildren();
@@ -4426,16 +4540,22 @@ function toggleFull(card) {
   if (!open || !card._card || !card._card.handle || card._loaded === card._card.handle) return;
   const hd = card._card.handle;
   card._loaded = hd;
-  const pre = box.firstChild;
-  pre.textContent = "Loading...";
+  const show = (text, ok) => { card._full = { text, ok }; paintFull(card); };
+  show("Loading...", false);
   fetch("/api/msg/" + encodeURIComponent(hd), { credentials: "same-origin" })
     .then(async (r) => {
       let m = null;
       try { m = await r.json(); } catch (_) { m = null; }
       if (handleAuthFailure(r.status, m, false)) return;
-      if (card._loaded === hd) pre.textContent = r.ok && m ? m.body : ((m && m.error) || "not found");
+      if (card._loaded === hd) show(r.ok && m ? m.body : ((m && m.error) || "not found"), !!(r.ok && m));
     })
-    .catch((e) => { if (card._loaded !== hd) return; pre.textContent = String(e.message || e); card._loaded = null; });
+    .catch((e) => { if (card._loaded !== hd) return; show(String(e.message || e), false); card._loaded = null; });
+}
+
+function paintFull(card) {
+  const f = card._full;
+  const box = part(card, "full");
+  if (f && box) refText(box.firstChild, f.text, f.ok && card._card ? refIndex(card._card.at) : null);
 }
 
 function goneCard(card) {
@@ -6748,7 +6868,7 @@ function patchAsk(el, a) {
   setAttr(s, "aria-label", "Settle the question " + quote(a.question));
   s.onclick = () => act(s, "/api/asks/" + encodeURIComponent(a.id) + "/settle");
   const ans = part(el, "a");
-  const ix = refIndex(a);
+  const ix = refIndex(a.at);
   const plain = a.answer ? answerPlain(a.answer, a.answerCut, ix) : "";
   setAttr(ans, "title", plain || null);
   if (a.answer) {
@@ -6791,7 +6911,7 @@ function syncAsks(asks) {
     if (a.status === "answered" && a.answer && !answered.has(a.id)) {
       answered.add(a.id);
       if (!firstState) {
-        announce("Answer to " + quote(a.question) + ": " + answerPlain(a.answer, a.answerCut, refIndex(a)).slice(0, 300));
+        announce("Answer to " + quote(a.question) + ": " + answerPlain(a.answer, a.answerCut, refIndex(a.at)).slice(0, 300));
         askUnread = true;
       }
     }
@@ -6849,7 +6969,7 @@ function patchSettled(el, it) {
     setText(q, a.question);
     setAttr(q, "title", a.question);
     const an = part(el, "a");
-    const ix = refIndex(a);
+    const ix = refIndex(a.at);
     if (a.answer) renderAnswer(an, a.answer, a.answerCut, true, ix);
     else plainAnswer(an, "no answer");
     setAttr(an, "title", a.answer ? answerPlain(a.answer, a.answerCut, ix) : null);
@@ -9853,8 +9973,7 @@ function paintFeedLine(el, f, sub) {
   paintAge(t, f.iso, f.at);
   setAttr(t, "datetime", f.iso || null);
   const hd = part(el, "head");
-  const text = tidy(f.head, sub);
-  setText(hd, text);
+  refText(hd, tidy(f.head, sub), refIndex(f.iso, f.head));
   setAttr(hd, "title", plain(f.head));
 }
 
@@ -9887,11 +10006,12 @@ function patchFeed(el, g) {
   const box = part(el, "earlier");
   box.hidden = !(open && n);
   if (open && n) {
-    box.replaceChildren(...g.rows.slice(1).map((r) => {
-      const li = h("li", {}, h("div", { class: "f1" }, h("time", { class: "age num", "data-part": "at" })), h("p", { class: "msg", "data-part": "head" }));
-      paintFeedLine(li, r, sub);
-      return li;
-    }));
+    const rows = g.rows.slice(1);
+    const had = new Map([...box.children].map((li) => [li.dataset.fk, li]));
+    const lis = rows.map((r) => had.get(feedKey(r)) || h("li", { "data-fk": feedKey(r) }, h("div", { class: "f1" }, h("time", { class: "age num", "data-part": "at" })), h("p", { class: "msg", "data-part": "head" })));
+    rows.forEach((r, k) => paintFeedLine(lis[k], r, sub));
+    for (const li of [...box.children]) if (!lis.includes(li)) li.remove();
+    lis.forEach((li, k) => { if (box.children[k] !== li) box.insertBefore(li, box.children[k] || null); });
   } else if (box.firstChild) box.replaceChildren();
 }
 
@@ -11609,7 +11729,7 @@ function drMsg(el, meta, handle, head, word, iso, local) {
   let m = cut ? dr.msgs.get(handle) : null;
   if (cut && !m) { loadMsg(handle); m = dr.msgs.get(handle); }
   const full = m && typeof m.body === "string";
-  renderAnswer(el, full ? m.body : head, cut && !full);
+  renderAnswer(el, full ? m.body : head, cut && !full, false, refIndex(iso));
   el.hidden = false;
   drMeta(meta, word, iso, local, m && m.loading ? "Loading the full message." : m && m.error ? "The full message did not load: " + m.error : "");
 }
@@ -12670,7 +12790,7 @@ function markInspected() {
 function inspectClick(e) {
   if (e.defaultPrevented || (e.button || 0) !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
   const t = e.target;
-  if (!t || !t.closest || t.closest("#drawer, #composer, .ph, .tgroup, .tquiet, .tsub")) return;
+  if (!t || !t.closest || t.closest("#drawer, #composer, .ph, .tgroup, .tquiet, .tsub, [data-ref]")) return;
   const pr = t.closest("a.prl");
   if (!pr) {
     if (t.closest("a, button, input, textarea, select, label, summary, .act, .reply, .fullbox, .sending")) return;
