@@ -192,7 +192,7 @@ pub async fn handle_with(app: &Arc<App>, msg: Value, caller: Option<&str>, repor
                 json!({
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": false}},
-                    "serverInfo": {"name": "t3-codemode", "version": env!("CARGO_PKG_VERSION")},
+                    "serverInfo": {"name": "inspan", "version": env!("CARGO_PKG_VERSION")},
                     "instructions": instructions(&app.upstreams.descriptions())
                 }),
             )

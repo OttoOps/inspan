@@ -29,7 +29,7 @@ struct Fake {
 type S = Arc<Mutex<Fake>>;
 
 async fn register(Json(body): Json<Value>) -> Json<Value> {
-    assert!(body["client_name"].as_str().unwrap().starts_with("t3-codemode@"));
+    assert!(body["client_name"].as_str().unwrap().starts_with("inspan@"));
     Json(json!({"client_id": "client-1"}))
 }
 
@@ -114,12 +114,14 @@ async fn oauth_session_calls_reauth_and_revoke() {
         let home = tempfile::tempdir().unwrap();
         let store = Store::open(&home.path().join("state")).unwrap();
         let label = inspan::t3_http::instance_label(store.path());
+        let legacy = label.replacen("inspan@", "t3-codemode@", 1);
         drop(store);
         let log = home.path().join("t3.log");
         let bin = std::path::PathBuf::from(env!("CARGO_BIN_EXE_t3cm-fake-mcp"));
         let list = json!([
             {"sessionId": "old", "client": {"label": "t3-codemode"}, "issuedAt": "2026-11-01T00:00:00.000Z"},
             {"sessionId": "mine-old", "client": {"label": label}, "issuedAt": "2026-11-10T00:00:00.000Z"},
+            {"sessionId": "legacy-mine", "client": {"label": legacy}, "issuedAt": "2026-11-18T00:00:00.000Z"},
             {"sessionId": "sibling", "client": {"label": "t3-codemode@deadbeef"}, "issuedAt": "2026-11-17T00:00:00.000Z"},
             {"sessionId": "new", "client": {"label": label}, "issuedAt": "2026-11-17T00:00:00.000Z"},
             {"sessionId": "other", "client": {"label": "T3 Code Desktop"}, "issuedAt": "2026-11-16T00:00:00.000Z"}
@@ -176,6 +178,7 @@ async fn oauth_session_calls_reauth_and_revoke() {
         "{calls}"
     );
     assert!(calls.contains("auth session revoke mine-old"), "{calls}");
+    assert!(calls.contains("auth session revoke legacy-mine"), "{calls}");
     assert!(
         !calls.contains("revoke new")
             && !calls.contains("revoke other")
@@ -404,9 +407,11 @@ async fn voice_session_is_lazy_stored_refreshed_rotated_and_redacted() {
         let store = Store::open(&home.path().join("state")).unwrap();
         let mcp_label = inspan::t3_http::instance_label(store.path());
         let voice_label = inspan::t3_http::voice_label(store.path());
+        let legacy_voice = voice_label.replacen("inspan-voice@", "t3-codemode-voice@", 1);
         drop(store);
         let list = json!([
             {"sessionId": "voice-stale", "client": {"label": voice_label}, "issuedAt": "2026-11-01T00:00:00.000Z"},
+            {"sessionId": "voice-legacy", "client": {"label": legacy_voice}, "issuedAt": "2026-11-04T00:00:00.000Z"},
             {"sessionId": "mcp-mine", "client": {"label": mcp_label}, "issuedAt": "2026-11-02T00:00:00.000Z"},
             {"sessionId": "voice-sibling", "client": {"label": "t3-codemode-voice@deadbeef"}, "issuedAt": "2026-11-03T00:00:00.000Z"}
         ]);
@@ -466,7 +471,7 @@ async fn voice_session_is_lazy_stored_refreshed_rotated_and_redacted() {
     assert_eq!((stored.access_token.as_str(), stored.session_id.as_str()), ("vtok-1", "voice-1"));
     assert!(stored.expires_at.starts_with("2026-12-31T00:00:00"), "{}", stored.expires_at);
     let revoked = |id: &str| calls().lines().any(|l| l == format!("auth session revoke {id}"));
-    assert!(revoked("voice-stale"), "{}", calls());
+    assert!(revoked("voice-stale") && revoked("voice-legacy"), "{}", calls());
     assert!(!revoked("voice-1") && !revoked("mcp-mine") && !revoked("voice-sibling"), "{}", calls());
 
     assert_eq!(t3.voice_session().await.unwrap().token, "vtok-1");
