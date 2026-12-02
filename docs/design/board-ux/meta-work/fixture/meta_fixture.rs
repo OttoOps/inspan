@@ -183,11 +183,12 @@ impl Fx {
         let dir = tempfile::tempdir().unwrap();
         let config = Config::from_value(json!({
             "maxTicketsTotal": 14,
+            "maxActiveWork": 13,
             "updateCheck": false,
             "flow": {
                 "repos": REPOS.iter().map(|r| format!("acme/{r}")).collect::<Vec<_>>(),
                 "optIn": {"label": FLOW},
-                "maxTickets": 14,
+                "maxTickets": 13,
                 "launch": "ask",
             },
         }))
