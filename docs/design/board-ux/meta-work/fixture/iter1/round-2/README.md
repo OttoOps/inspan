@@ -92,7 +92,7 @@ the `widgets#103` row.
 | M5 exact, 12 readers | `5` | `0` | `6` |
 | Shared slop defects | `2` / `1` | `1` / `0` | `1` / `0` |
 
-This table scores both rounds with the #522 scorer. Round 1's first recorded
+The first and last score columns use the #522 scorer. Round 1's first recorded
 figures, `0.60` / `0.62` landing and `0.74` / `0.76` full with 0 M5 exact, are
 in [`../README.md`](../README.md).
 
