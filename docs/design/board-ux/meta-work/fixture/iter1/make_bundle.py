@@ -122,9 +122,9 @@ def layer2(layout: str) -> list[dict[str, Any]]:
     nav = "view switch" if layout == "dispatch" else "nav switch"
     return [
         {"file": f"{layout}-1440-light.webp", "mask_rects": d,
-         "caption": "Landing view, desktop 1440x900 light (0 steps)."},
+         "caption": "Landing view, desktop 1440x900 light (0 steps).", "landing": "light"},
         {"file": f"{layout}-1440-dark.webp", "mask_rects": d,
-         "caption": "Landing view, desktop 1440x900 dark (0 steps)."},
+         "caption": "Landing view, desktop 1440x900 dark (0 steps).", "landing": "dark"},
         {"file": f"{layout}-zoom-initiative.webp", "mask_rects": z,
          "caption": f"Detail overlay opened from landing, desktop 1440x900 light (0 {nav}es, 1 click)."},
         {"file": f"{layout}-queue.webp", "mask_rects": d,

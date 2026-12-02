@@ -88,6 +88,21 @@ class ReviewFixesTest(unittest.TestCase):
         self.assertFalse(scored["pass"])
         self.assertLess(scored["min_ratio"], 1.5)
 
+    def test_sampling_keeps_the_foreground_opacity(self) -> None:
+        from PIL import Image
+        rv = raw_view("dispatch", "landing", (1440, 900), "light", [100])
+        im = Image.new("RGB", (1440, 900), (0, 0, 0))
+        rv["text"][0].update({"bg_unresolved": True, "fg_raw": [255, 255, 255, 1]})
+        self.assertTrue(perception.score_view(rv, None, None, im)["wcag_1_4_3"]["pass"])
+        rv["text"][0]["fg_opacity"] = 0.1
+        faded = perception.score_view(rv, None, None, im)["wcag_1_4_3"]
+        self.assertFalse(faded["pass"])
+        self.assertLess(faded["min_ratio"], 2.0)
+        rv["text"][0].update({"fg_opacity": 1.0, "fg_effects_unresolved": True})
+        blended = perception.score_view(rv, None, None, im)["wcag_1_4_3"]
+        self.assertFalse(blended["pass"])
+        self.assertEqual(len(blended["unresolved"]), 1)
+
     def test_a_second_look_at_a_layout_voids_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             truth = [{"ticket": "a#1", "reply": "merge", "options": ["merge"]}]
@@ -263,12 +278,29 @@ class Round525Test(unittest.TestCase):
                       "answer": [{"ticket": "#2", "reply": "windows ready"}, {"ticket": "#17", "reply": "merge"}], "unsure": []}]}
         (out / "g1-owner.json").write_text(json.dumps(owner), encoding="utf-8")
 
+    def _candidate(self) -> Path:
+        cand = self.tmp / "candidate"
+        shutil.copytree(ROUND2 / "captures", cand)
+        bundle = json.loads((cand / "bundle.json").read_text(encoding="utf-8"))
+        for items in bundle["layer2"].values():
+            for item in items:
+                if item["caption"].startswith("Landing view, desktop"):
+                    item["landing"] = "dark" if " dark " in item["caption"] else "light"
+        (cand / "bundle.json").write_text(json.dumps(bundle), encoding="utf-8")
+        return cand
+
     def test_new_round_builds_and_scores(self) -> None:
         out = self.tmp / "round"
         perc = self._perception()
         g1 = self._g1_dir()
+        with self.assertRaises(subprocess.CalledProcessError) as unlabelled:
+            run(str(HERE / "build_packets.py"), str(META), str(self.tmp / "unlabelled"),
+                "--candidate-dir", str(ROUND2 / "captures"), "--candidate-label", "iter1",
+                "--perception", str(perc), "--g1-dir", str(g1), "--seed", "5")
+        self.assertIn("No landing stills for board_dispatch_iter1", unlabelled.exception.stderr)
+        cand = self._candidate()
         run(str(HERE / "build_packets.py"), str(META), str(out),
-            "--candidate-dir", str(ROUND2 / "captures"), "--candidate-label", "iter1",
+            "--candidate-dir", str(cand), "--candidate-label", "iter1",
             "--perception", str(perc), "--g1-dir", str(g1), "--seed", "5")
         manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
         rnd = manifest["_round"]
@@ -283,7 +315,7 @@ class Round525Test(unittest.TestCase):
 
         replay = self.tmp / "replay"
         run(str(HERE / "build_packets.py"), str(META), str(replay),
-            "--candidate-dir", str(ROUND2 / "captures"), "--candidate-label", "iter1",
+            "--candidate-dir", str(cand), "--candidate-label", "iter1",
             "--g1-dir", str(g1), "--key", str(out / "key.json"))
         self.assertEqual((replay / "manifest.json").read_bytes(), (out / "manifest.json").read_bytes())
         self.assertEqual((replay / "layer2" / "gpt_astra" / "judge.md").read_bytes(),
