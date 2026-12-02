@@ -49,9 +49,12 @@ def layout_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
     blocked_rows = [r for r in light["rows"] if r["holds"]]
     card_rows = [r for r in light["rows"] if r["jump"]]
     blocked103 = next((r for r in card_rows if r["label"] == "widgets#103"), {})
+    watcher = next((r for r in light["rows"] if r["label"] == "widgets#100"), {})
     one_mark = all(not (r["pillShown"] and r["jump"].startswith(r["pill"] + " · ")) for r in card_rows) \
         and (blocked103.get("jump") or "").startswith("Blocked · ") and blocked103.get("pillShown") is False \
-        and (blocked103.get("mark") is not None) == (layout == "dispatch")
+        and (blocked103.get("mark") is not None) == (layout == "dispatch") \
+        and watcher.get("pillShown") is True and (watcher.get("pill") or "").lower() == "blocked on you" \
+        and watcher.get("mark") is None and watcher.get("jump") is None
     gates = {
         "C1": {
             "pass": switches(inits) <= 5 and all(v == 1 for v in pieces(inits).values()),
@@ -107,7 +110,7 @@ def layout_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
             and p["jump"]["focusedCard"] is True
             and one_mark,
             "oneMark": one_mark,
-            "marks": {r["label"]: [r["mark"], r["jump"], r["pill"] if r["pillShown"] else None] for r in card_rows},
+            "marks": {r["label"]: [r["mark"], r["jump"], r["pill"] if r["pillShown"] else None] for r in [watcher, *card_rows] if r},
             "jumps": {r["label"]: r["jump"] for r in card_rows},
             "holds": {r["label"]: r["holds"] for r in blocked_rows},
             "jumpFocus": p["jump"],
