@@ -34,8 +34,11 @@
             "chip": null,
             "watch": "epic watcher · run-1",
             "pill": "Blocked on you",
+            "pillShown": true,
+            "mark": "idle",
             "jump": null,
-            "note": "run-1: 2 done, 4 running, 6 waiting",
+            "note": "2/12 done · 3 running · 1 blocked · 6 waiting",
+            "noteWhole": true,
             "holds": null,
             "step": null,
             "dots": 0
@@ -109,6 +112,24 @@
         },
         "rows": {
           "pass": true,
+          "oneMark": true,
+          "marks": {
+            "widgets#103": [
+              "needs you",
+              "Blocked · a2",
+              null
+            ],
+            "ledger#40": [
+              "needs you",
+              "Merge gate · a4",
+              "Needs you"
+            ],
+            "atlas#9": [
+              "needs you",
+              "Needs you · a3",
+              null
+            ]
+          },
           "jumps": {
             "widgets#103": "Blocked · a2",
             "ledger#40": "Merge gate · a4",
@@ -127,7 +148,7 @@
           "tixLight": {
             "min": 5.49,
             "worst": {
-              "text": "Needs you",
+              "text": "Needs you · a3",
               "ratio": 5.49,
               "fg": "rgb(148, 82, 4)",
               "bg": "rgb(241,244,247)"
@@ -168,7 +189,7 @@
             "bottom": true,
             "scrolls": true
           },
-          "slices": 3,
+          "slices": 4,
           "seen": {
             "widgets#100": [
               "run:run-1"
@@ -553,7 +574,15 @@
               "cta": "Reply with decision",
               "reply": false,
               "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) · 6 total (adds widgets#108 via #105)",
-              "inspect": "Inspect"
+              "inspect": "Inspect",
+              "rev": "Review PR #203",
+              "lead": {
+                "first": "Reply with decision",
+                "before": true,
+                "row": true,
+                "lines": 1,
+                "cut": false
+              }
             },
             {
               "id": "a3",
@@ -574,13 +603,21 @@
               "cta": null,
               "reply": true,
               "bn": null,
-              "inspect": null
+              "inspect": null,
+              "rev": "Open issue #9",
+              "lead": {
+                "first": "streets",
+                "before": true,
+                "row": true,
+                "lines": 1,
+                "cut": false
+              }
             },
             {
               "id": "a4",
               "label": "ledger#40",
               "kind": "Merge gate",
-              "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+              "ask": "Reply \"merge\" to merge PR #44 at head 9f03c5a",
               "full": true,
               "opts": [
                 {
@@ -595,7 +632,15 @@
               "cta": null,
               "reply": true,
               "bn": null,
-              "inspect": null
+              "inspect": null,
+              "rev": "Review PR #44",
+              "lead": {
+                "first": "merge",
+                "before": true,
+                "row": true,
+                "lines": 1,
+                "cut": false
+              }
             },
             {
               "id": "a5",
@@ -616,7 +661,15 @@
               "cta": null,
               "reply": true,
               "bn": null,
-              "inspect": null
+              "inspect": null,
+              "rev": "Open issue #45",
+              "lead": {
+                "first": "launch",
+                "before": true,
+                "row": true,
+                "lines": 1,
+                "cut": false
+              }
             }
           ],
           "inspect": {
@@ -650,6 +703,89 @@
               "13/14 slots (1 free) · 6 running",
               "Waiting: 4 person · 11 dep · 12 slot"
             ]
+          }
+        },
+        "cardRead": {
+          "pass": true,
+          "checks": {
+            "1440-light": {
+              "widgets#103": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              },
+              "atlas#9": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              },
+              "ledger#40": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              },
+              "ledger#45": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              }
+            },
+            "1440-dark": {
+              "widgets#103": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              },
+              "atlas#9": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              },
+              "ledger#40": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              },
+              "ledger#45": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              }
+            },
+            "1280-light": {
+              "widgets#103": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              },
+              "atlas#9": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              },
+              "ledger#40": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              },
+              "ledger#45": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              }
+            }
           }
         },
         "cardsInView": {
@@ -692,6 +828,9 @@
             "health": true,
             "progress": true,
             "slots": true,
+            "ledger": true,
+            "due": true,
+            "watcher": true,
             "unclipped1440": true,
             "collapse": true,
             "fresh": true
@@ -703,7 +842,7 @@
               "full": true,
               "name": "Sync engine v2",
               "meta": "run-1 · epic widgets#100",
-              "dot": "rgb(31, 111, 235)",
+              "slotsFull": true,
               "health": "Blocked on you",
               "glyph": true,
               "progress": "2/12 done · 3 running · 1 blocked · 6 waiting",
@@ -740,10 +879,10 @@
               "full": true,
               "name": "Ledger v2",
               "meta": "track ledger-v2",
-              "dot": "rgb(191, 57, 137)",
+              "slotsFull": true,
               "health": "Needs you",
               "glyph": true,
-              "progress": "Step 2/3 · 1 merged · 1 needs you · 1 ready",
+              "progress": "Step 2/3 · 1 merged · 1 needs you · 1 to go · 1 ready",
               "slots": "1",
               "attention": "ledger#40 merge gate",
               "open": [
@@ -761,7 +900,7 @@
               "full": true,
               "name": "Offline mode",
               "meta": "epic gizmo#20 · no run",
-              "dot": "rgb(14, 116, 144)",
+              "slotsFull": true,
               "health": "Stalled 6h",
               "glyph": true,
               "progress": "0/4 done · 1 idle · 1 paused · 2 waiting",
@@ -786,7 +925,7 @@
               "full": true,
               "name": "Billing",
               "meta": "run-2 · lane billing",
-              "dot": "rgb(87, 96, 106)",
+              "slotsFull": true,
               "health": "Advancing",
               "glyph": true,
               "progress": "1/6 done · 2 running · 3 waiting",
@@ -810,11 +949,11 @@
               "foot": false,
               "full": true,
               "name": "Milestone v2.3",
-              "meta": "milestone · due 2026-12-05",
-              "dot": "rgb(111, 125, 28)",
+              "meta": "milestone",
+              "slotsFull": true,
               "health": "Advancing",
               "glyph": true,
-              "progress": "1 open · 1 running · 1 ready",
+              "progress": "1 open · 1 running · 1 ready · due 2026-12-05",
               "slots": "1",
               "attention": "atlas#7 running",
               "open": [
@@ -832,7 +971,7 @@
               "full": true,
               "name": "Standalone",
               "meta": "non-initiative · 2 tickets",
-              "dot": "rgb(140, 149, 159)",
+              "slotsFull": true,
               "health": "Needs you",
               "glyph": true,
               "progress": "2 open · 1 needs you · 1 idle",
@@ -856,55 +995,19 @@
         "M3": {
           "pass": true,
           "checks": {
-            "label": true,
-            "segments": true,
-            "proportional": true,
-            "dots": true,
+            "noGraphic": true,
+            "column": true,
+            "whole": true,
             "noRepeat": true
           },
-          "bar": {
-            "shown": true,
-            "role": "img",
-            "label": "Slots 13/14 (1 free): Sync engine v2 5, Ledger v2 1, Offline mode 2, Billing 2, Milestone v2.3 1, Standalone 2",
-            "width": 158,
-            "segs": [
-              {
-                "title": "Sync engine v2: 5 slots",
-                "width": 56.41,
-                "color": "rgb(31, 111, 235)"
-              },
-              {
-                "title": "Ledger v2: 1 slot",
-                "width": 11.27,
-                "color": "rgb(191, 57, 137)"
-              },
-              {
-                "title": "Offline mode: 2 slots",
-                "width": 22.58,
-                "color": "rgb(14, 116, 144)"
-              },
-              {
-                "title": "Billing: 2 slots",
-                "width": 22.58,
-                "color": "rgb(87, 96, 106)"
-              },
-              {
-                "title": "Milestone v2.3: 1 slot",
-                "width": 11.27,
-                "color": "rgb(111, 125, 28)"
-              },
-              {
-                "title": "Standalone: 2 slots",
-                "width": 22.58,
-                "color": "rgb(140, 149, 159)"
-              },
-              {
-                "title": "1 free slot",
-                "width": 11.27,
-                "color": "rgba(0, 0, 0, 0)"
-              }
-            ]
-          },
+          "slots": [
+            "5 (4+w)",
+            "1",
+            "2",
+            "2",
+            "1",
+            "2"
+          ],
           "header": "Initiatives5 Collapse"
         },
         "M4": {
@@ -922,7 +1025,7 @@
             "full": true,
             "name": "Offline mode",
             "meta": "epic gizmo#20 · no run",
-            "dot": "rgb(14, 116, 144)",
+            "slotsFull": true,
             "health": "Stalled 6h",
             "glyph": true,
             "progress": "0/4 done · 1 idle · 1 paused · 2 waiting",
@@ -1384,7 +1487,7 @@
             "reduce": "0s"
           },
           "glyphs": {
-            "marks": 19,
+            "marks": 17,
             "bare": []
           },
           "landmarks": {
@@ -1606,7 +1709,7 @@
               true,
               [
                 "Milestone v2.3Advancing",
-                "milestone · due 2026-12-05 · 2 graph nodes",
+                "milestone · 2 graph nodes",
                 "1 open · 1 slot · 1 run · 1 wait",
                 "atlas#7 running"
               ]
@@ -1747,8 +1850,11 @@
             "chip": null,
             "watch": "epic watcher · run-1",
             "pill": "Blocked on you",
+            "pillShown": true,
+            "mark": null,
             "jump": null,
-            "note": "run-1: 2 done, 4 running, 6 waiting",
+            "note": "2/12 done · 3 running · 1 blocked · 6 waiting",
+            "noteWhole": true,
             "holds": null,
             "step": null,
             "dots": 0
@@ -1822,6 +1928,24 @@
         },
         "rows": {
           "pass": true,
+          "oneMark": true,
+          "marks": {
+            "widgets#103": [
+              null,
+              "Blocked · a2",
+              null
+            ],
+            "ledger#40": [
+              null,
+              "Merge gate · a4",
+              null
+            ],
+            "atlas#9": [
+              null,
+              "Needs you · a3",
+              null
+            ]
+          },
           "jumps": {
             "widgets#103": "Blocked · a2",
             "ledger#40": "Merge gate · a4",
@@ -1858,7 +1982,7 @@
           "pageLight": {
             "min": 4.53,
             "worst": {
-              "text": "Review #203",
+              "text": "Review PR #203",
               "ratio": 4.53,
               "fg": "rgb(9, 105, 218)",
               "bg": "rgb(255,235,233)"
@@ -1881,7 +2005,7 @@
             "bottom": true,
             "scrolls": true
           },
-          "slices": 6,
+          "slices": 5,
           "seen": {
             "widgets#100": [
               "run:run-1"
@@ -2266,7 +2390,15 @@
               "cta": "Reply with decision",
               "reply": false,
               "bn": "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) · 6 total (adds widgets#108 via #105)",
-              "inspect": "Inspect"
+              "inspect": "Inspect",
+              "rev": "Review PR #203",
+              "lead": {
+                "first": "Reply with decision",
+                "before": true,
+                "row": true,
+                "lines": 1,
+                "cut": true
+              }
             },
             {
               "id": "a3",
@@ -2287,13 +2419,21 @@
               "cta": null,
               "reply": true,
               "bn": null,
-              "inspect": null
+              "inspect": null,
+              "rev": "Open issue #9",
+              "lead": {
+                "first": "streets",
+                "before": true,
+                "row": true,
+                "lines": 1,
+                "cut": true
+              }
             },
             {
               "id": "a4",
               "label": "ledger#40",
               "kind": "Merge gate",
-              "ask": "Reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a",
+              "ask": "Reply \"merge\" to merge PR #44 at head 9f03c5a",
               "full": true,
               "opts": [
                 {
@@ -2308,7 +2448,15 @@
               "cta": null,
               "reply": true,
               "bn": null,
-              "inspect": null
+              "inspect": null,
+              "rev": "Review PR #44",
+              "lead": {
+                "first": "merge",
+                "before": true,
+                "row": true,
+                "lines": 1,
+                "cut": false
+              }
             },
             {
               "id": "a5",
@@ -2329,7 +2477,15 @@
               "cta": null,
               "reply": true,
               "bn": null,
-              "inspect": null
+              "inspect": null,
+              "rev": "Open issue #45",
+              "lead": {
+                "first": "launch",
+                "before": true,
+                "row": true,
+                "lines": 1,
+                "cut": false
+              }
             }
           ],
           "inspect": {
@@ -2363,6 +2519,89 @@
               "13/14 slots (1 free) · 6 running",
               "Waiting: 4 person · 11 dep · 12 slot"
             ]
+          }
+        },
+        "cardRead": {
+          "pass": true,
+          "checks": {
+            "1440-light": {
+              "widgets#103": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              },
+              "atlas#9": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              },
+              "ledger#40": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              },
+              "ledger#45": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              }
+            },
+            "1440-dark": {
+              "widgets#103": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              },
+              "atlas#9": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              },
+              "ledger#40": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              },
+              "ledger#45": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              }
+            },
+            "1280-light": {
+              "widgets#103": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              },
+              "atlas#9": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              },
+              "ledger#40": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              },
+              "ledger#45": {
+                "oneKey": true,
+                "prNamed": true,
+                "replyLeads": true,
+                "oneLine": true
+              }
+            }
           }
         },
         "cardsInView": {
@@ -2405,6 +2644,9 @@
             "health": true,
             "progress": true,
             "slots": true,
+            "ledger": true,
+            "due": true,
+            "watcher": true,
             "unclipped1440": true,
             "collapse": true,
             "fresh": true
@@ -2416,7 +2658,7 @@
               "full": true,
               "name": "Sync engine v2",
               "meta": "run-1 · epic widgets#100",
-              "dot": "rgb(31, 111, 235)",
+              "slotsFull": true,
               "health": "Blocked on you",
               "glyph": true,
               "progress": "2/12 done · 3 running · 1 blocked · 6 waiting",
@@ -2453,10 +2695,10 @@
               "full": true,
               "name": "Ledger v2",
               "meta": "track ledger-v2",
-              "dot": "rgb(191, 57, 137)",
+              "slotsFull": true,
               "health": "Needs you",
               "glyph": true,
-              "progress": "Step 2/3 · 1 merged · 1 needs you · 1 ready",
+              "progress": "Step 2/3 · 1 merged · 1 needs you · 1 to go · 1 ready",
               "slots": "1",
               "attention": "ledger#40 merge gate",
               "open": [
@@ -2474,7 +2716,7 @@
               "full": true,
               "name": "Offline mode",
               "meta": "epic gizmo#20 · no run",
-              "dot": "rgb(14, 116, 144)",
+              "slotsFull": true,
               "health": "Stalled 6h",
               "glyph": true,
               "progress": "0/4 done · 1 idle · 1 paused · 2 waiting",
@@ -2499,7 +2741,7 @@
               "full": true,
               "name": "Billing",
               "meta": "run-2 · lane billing",
-              "dot": "rgb(87, 96, 106)",
+              "slotsFull": true,
               "health": "Advancing",
               "glyph": true,
               "progress": "1/6 done · 2 running · 3 waiting",
@@ -2523,11 +2765,11 @@
               "foot": false,
               "full": true,
               "name": "Milestone v2.3",
-              "meta": "milestone · due 2026-12-05",
-              "dot": "rgb(111, 125, 28)",
+              "meta": "milestone",
+              "slotsFull": true,
               "health": "Advancing",
               "glyph": true,
-              "progress": "1 open · 1 running · 1 ready",
+              "progress": "1 open · 1 running · 1 ready · due 2026-12-05",
               "slots": "1",
               "attention": "atlas#7 running",
               "open": [
@@ -2545,7 +2787,7 @@
               "full": true,
               "name": "Standalone",
               "meta": "non-initiative · 2 tickets",
-              "dot": "rgb(140, 149, 159)",
+              "slotsFull": true,
               "health": "Needs you",
               "glyph": true,
               "progress": "2 open · 1 needs you · 1 idle",
@@ -2569,55 +2811,19 @@
         "M3": {
           "pass": true,
           "checks": {
-            "label": true,
-            "segments": true,
-            "proportional": true,
-            "dots": true,
+            "noGraphic": true,
+            "column": true,
+            "whole": true,
             "noRepeat": true
           },
-          "bar": {
-            "shown": true,
-            "role": "img",
-            "label": "Slots 13/14 (1 free): Sync engine v2 5, Ledger v2 1, Offline mode 2, Billing 2, Milestone v2.3 1, Standalone 2",
-            "width": 158,
-            "segs": [
-              {
-                "title": "Sync engine v2: 5 slots",
-                "width": 56.41,
-                "color": "rgb(31, 111, 235)"
-              },
-              {
-                "title": "Ledger v2: 1 slot",
-                "width": 11.27,
-                "color": "rgb(191, 57, 137)"
-              },
-              {
-                "title": "Offline mode: 2 slots",
-                "width": 22.58,
-                "color": "rgb(14, 116, 144)"
-              },
-              {
-                "title": "Billing: 2 slots",
-                "width": 22.58,
-                "color": "rgb(87, 96, 106)"
-              },
-              {
-                "title": "Milestone v2.3: 1 slot",
-                "width": 11.27,
-                "color": "rgb(111, 125, 28)"
-              },
-              {
-                "title": "Standalone: 2 slots",
-                "width": 22.58,
-                "color": "rgb(140, 149, 159)"
-              },
-              {
-                "title": "1 free slot",
-                "width": 11.27,
-                "color": "rgba(0, 0, 0, 0)"
-              }
-            ]
-          },
+          "slots": [
+            "5 (4+w)",
+            "1",
+            "2",
+            "2",
+            "1",
+            "2"
+          ],
           "header": "Initiatives5 Collapse"
         },
         "M4": {
@@ -2635,7 +2841,7 @@
             "full": true,
             "name": "Offline mode",
             "meta": "epic gizmo#20 · no run",
-            "dot": "rgb(14, 116, 144)",
+            "slotsFull": true,
             "health": "Stalled 6h",
             "glyph": true,
             "progress": "0/4 done · 1 idle · 1 paused · 2 waiting",
@@ -3098,7 +3304,7 @@
             "reduce": "0s"
           },
           "glyphs": {
-            "marks": 13,
+            "marks": 11,
             "bare": []
           },
           "landmarks": {
@@ -3320,7 +3526,7 @@
               true,
               [
                 "Milestone v2.3Advancing",
-                "milestone · due 2026-12-05 · 2 graph nodes",
+                "milestone · 2 graph nodes",
                 "1 open · 1 slot · 1 run · 1 wait",
                 "atlas#7 running"
               ]
