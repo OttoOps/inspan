@@ -183,7 +183,7 @@ fn serve_keeps_the_legacy_state_that_holds_its_named_config() {
             std::os::unix::fs::symlink(&prefs, legacy.join("prefs")).unwrap();
             legacy.join("prefs").join("config.json")
         } else {
-            let link = h.dir.path().join("t3cm.json");
+            let link = h.dir.path().join("inspan.json");
             std::os::unix::fs::symlink(&config, &link).unwrap();
             link
         };
@@ -204,7 +204,7 @@ fn serve_keeps_the_legacy_state_that_holds_the_legacy_config() {
         if kind == "file" {
             Home::write(&h.legacy_file(), json!({"defaultTimeoutMs": 43210}));
         } else {
-            let target = h.dir.path().join("dotfiles").join("t3cm.json");
+            let target = h.dir.path().join("dotfiles").join("inspan.json");
             Home::write(&target, json!({"defaultTimeoutMs": 43210}));
             std::os::unix::fs::symlink(&target, h.legacy_file()).unwrap();
         }
@@ -251,7 +251,7 @@ fn serve_keeps_the_legacy_state_that_holds_a_referenced_file() {
             legacy.join("..").join("prefs").join("linear.token")
         };
         let reference = format!("Bearer ${{file:{}}}", token.display());
-        let config = h.dir.path().join("t3cm.json");
+        let config = h.dir.path().join("inspan.json");
         Home::write(
             &config,
             json!({"upstreams": [{

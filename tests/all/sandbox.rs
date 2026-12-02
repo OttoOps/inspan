@@ -262,7 +262,7 @@ async fn a_run_past_the_concurrency_cap_fails_busy_after_the_queue_wait() {
         h.exec("async () => 1").await
     });
     assert_eq!(result(&slow), json!(600));
-    assert!(err_text(&fast).contains("t3cm is busy: 1 runs are in progress"), "{}", fast.text);
+    assert!(err_text(&fast).contains("inspan is busy: 1 runs are in progress"), "{}", fast.text);
     assert_eq!(result(&h.exec("async () => 2").await), json!(2));
 }
 

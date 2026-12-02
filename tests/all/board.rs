@@ -360,10 +360,10 @@ async fn launch_ticket_refuses_a_bad_part_before_launching() {
 }
 
 fn dispatch_projects(h: &H) {
-    let mut codemode = project("p-codemode", "/src/t3-codemode");
-    codemode["title"] = json!("t3-codemode");
+    let mut codemode = project("p-codemode", "/src/inspan");
+    codemode["title"] = json!("inspan");
     h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), codemode]);
-    h.remotes.set("/src/t3-codemode", "git@github.com:Acme/t3-codemode.git");
+    h.remotes.set("/src/inspan", "git@github.com:Acme/inspan.git");
 }
 
 #[tokio::test]
@@ -371,33 +371,33 @@ async fn dispatch_launches_the_request_in_the_named_project_and_it_joins_the_boa
     let h = H::new();
     dispatch_projects(&h);
     let out = h
-        .exec("async () => wf.dispatch({ project: 'T3-Codemode', request: 'Cut a new release for t3-codemode.', title: 'release' })")
+        .exec("async () => wf.dispatch({ project: 'Inspan', request: 'Cut a new release for inspan.', title: 'release' })")
         .await;
     let r = result(&out);
     assert_eq!(r["ok"], true);
-    assert_eq!(r["label"], "t3-codemode: release");
+    assert_eq!(r["label"], "inspan: release");
     assert_eq!(r["projectId"], "p-codemode");
     assert_eq!(r["thread"], "launch:1");
     assert_eq!(r["modelSource"], "default");
     let l = &h.fake.launched()[0];
     assert_eq!(l["projectId"], "p-codemode");
-    assert_eq!(l["title"], "t3-codemode: release");
+    assert_eq!(l["title"], "inspan: release");
     assert_eq!(l["modelSelection"]["model"], "claude-opus-5-5");
     let msg = l["message"].as_str().unwrap();
-    assert!(msg.starts_with("Cut a new release for t3-codemode.\n\n## inspan link\n"), "{msg}");
+    assert!(msg.starts_with("Cut a new release for inspan.\n\n## inspan link\n"), "{msg}");
     assert!(
-        msg.contains(r#"wf.join({ parent: "board", label: "t3-codemode: release", role: "ticket", launchId: ""#),
+        msg.contains(r#"wf.join({ parent: "board", label: "inspan: release", role: "ticket", launchId: ""#),
         "{msg}"
     );
     assert!(!msg.contains("inspan-ticket skill"), "{msg}");
     let pending = h.app.store.pending_all().unwrap();
     assert_eq!(pending.len(), 1);
-    assert_eq!((pending[0].parent.as_str(), pending[0].label.as_str()), (BOARD, "t3-codemode: release"));
+    assert_eq!((pending[0].parent.as_str(), pending[0].label.as_str()), (BOARD, "inspan: release"));
     assert_eq!(pending[0].thread.as_deref(), Some("launch:1"));
-    h.wf("launch:1", "join", json!({"parent": BOARD, "label": "t3-codemode: release", "role": "ticket"})).await;
+    h.wf("launch:1", "join", json!({"parent": BOARD, "label": "inspan: release", "role": "ticket"})).await;
     assert!(h.app.store.pending_all().unwrap().is_empty());
     let b = h.wf(BOSS, "board", json!({"parent": BOARD})).await;
-    assert_eq!(b["children"][0]["label"], "t3-codemode: release");
+    assert_eq!(b["children"][0]["label"], "inspan: release");
     assert_eq!(b["children"][0]["thread"], "launch:1");
 }
 
@@ -406,13 +406,13 @@ async fn dispatch_suffixes_a_label_already_on_the_board() {
     let h = H::new();
     dispatch_projects(&h);
     let go = "async () => wf.dispatch({ project: 'p-codemode', request: 'Cut a new release.', title: 'release' })";
-    assert_eq!(result(&h.exec(go).await)["label"], "t3-codemode: release");
-    assert_eq!(result(&h.exec(go).await)["label"], "t3-codemode: release (2)");
-    h.wf("launch:1", "join", json!({"parent": BOARD, "label": "t3-codemode: release", "role": "ticket"})).await;
+    assert_eq!(result(&h.exec(go).await)["label"], "inspan: release");
+    assert_eq!(result(&h.exec(go).await)["label"], "inspan: release (2)");
+    h.wf("launch:1", "join", json!({"parent": BOARD, "label": "inspan: release", "role": "ticket"})).await;
     h.wf("launch:1", "send", json!({"kind": "handoff", "body": "done"})).await;
-    assert_eq!(result(&h.exec(go).await)["label"], "t3-codemode: release (3)");
+    assert_eq!(result(&h.exec(go).await)["label"], "inspan: release (3)");
     let l = &h.fake.launched()[2];
-    assert!(l["message"].as_str().unwrap().contains(r#"label: "t3-codemode: release (3)""#));
+    assert!(l["message"].as_str().unwrap().contains(r#"label: "inspan: release (3)""#));
 }
 
 #[tokio::test]
@@ -463,28 +463,31 @@ async fn a_failed_dispatch_launch_frees_its_label_and_leaves_an_error_card() {
     h.fake.fault(Rule::on("t3_thread_launch").fail(Failure::refused("t3_thread_launch: launch refused")));
     let out =
         h.exec("async () => wf.dispatch({ project: 'p-codemode', request: 'Cut a release.', title: 'release' })").await;
-    assert!(err_text(&out).contains("Launching t3-codemode: release failed"), "{}", out.text);
+    assert!(err_text(&out).contains("Launching inspan: release failed"), "{}", out.text);
     assert!(h.app.store.pending_all().unwrap().is_empty());
     let c = cards(&h);
     assert_eq!(c.len(), 1);
     assert_eq!(c[0]["kind"], "error");
-    assert_eq!(c[0]["label"], "t3-codemode: release");
+    assert_eq!(c[0]["label"], "inspan: release");
 }
 
 #[tokio::test]
 async fn an_ask_that_dispatches_records_the_launched_thread() {
     let h = H::new();
     dispatch_projects(&h);
-    h.app.wf.ask("Cut a new release for t3-codemode").await.unwrap();
+    h.app.wf.ask("Cut a new release for inspan").await.unwrap();
     let r = result(
-        &h.exec_as("launch:1", "async () => wf.dispatch({ project: 't3-codemode', request: 'Cut a new release for t3-codemode', title: 'release' })")
-            .await,
+        &h.exec_as(
+            "launch:1",
+            "async () => wf.dispatch({ project: 'inspan', request: 'Cut a new release for inspan', title: 'release' })",
+        )
+        .await,
     );
     assert_eq!(r["thread"], "launch:2");
     let asks = h.app.wf.asks().unwrap();
     assert_eq!(
         asks[0]["dispatched"],
-        json!({"thread": "launch:2", "link": r["link"], "projectId": "p-codemode", "project": "t3-codemode", "label": "t3-codemode: release"})
+        json!({"thread": "launch:2", "link": r["link"], "projectId": "p-codemode", "project": "inspan", "label": "inspan: release"})
     );
     result(&h.exec_as(WORKER, "async () => wf.dispatch({ project: 'p-widgets', request: 'Tidy up.' })").await);
     assert_eq!(h.app.wf.asks().unwrap().len(), 1);
@@ -494,12 +497,15 @@ async fn an_ask_that_dispatches_records_the_launched_thread() {
 async fn an_ask_dispatch_confirmed_only_by_a_resend_still_records_the_launched_thread() {
     let h = H::new();
     dispatch_projects(&h);
-    h.app.wf.ask("Cut a new release for t3-codemode").await.unwrap();
+    h.app.wf.ask("Cut a new release for inspan").await.unwrap();
     h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("the reply was lost")));
     let out = h
-        .exec_as("launch:1", "async () => wf.dispatch({ project: 't3-codemode', request: 'Cut a new release for t3-codemode', title: 'release' })")
+        .exec_as(
+            "launch:1",
+            "async () => wf.dispatch({ project: 'inspan', request: 'Cut a new release for inspan', title: 'release' })",
+        )
         .await;
-    assert!(out.text.contains("did not confirm launching t3-codemode: release"), "{}", out.text);
+    assert!(out.text.contains("did not confirm launching inspan: release"), "{}", out.text);
     assert!(!out.text.contains("board card"), "{}", out.text);
     assert!(h.app.wf.asks().unwrap()[0]["dispatched"].is_null());
 
@@ -508,7 +514,7 @@ async fn an_ask_dispatch_confirmed_only_by_a_resend_still_records_the_launched_t
     let d = &h.app.wf.asks().unwrap()[0]["dispatched"];
     assert_eq!(
         (&d["thread"], &d["projectId"], &d["project"], &d["label"]),
-        (&json!("launch:2"), &json!("p-codemode"), &json!("t3-codemode"), &json!("t3-codemode: release")),
+        (&json!("launch:2"), &json!("p-codemode"), &json!("inspan"), &json!("inspan: release")),
         "{d}"
     );
 }
@@ -521,17 +527,17 @@ async fn an_ask_brief_lists_the_projects_and_sends_work_to_wf_dispatch() {
     named["repositoryIdentity"] = json!({"owner": "Acme", "name": "gadgets"});
     let mut gone = project("p-old", "/src/old");
     gone["archivedAt"] = json!("2026-11-02T00:00:00Z");
-    let mut codemode = project("p-codemode", "/src/t3-codemode");
-    codemode["title"] = json!("t3-codemode");
+    let mut codemode = project("p-codemode", "/src/inspan");
+    codemode["title"] = json!("inspan");
     h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), codemode, named, gone]);
-    h.app.wf.ask("Cut a new release for t3-codemode").await.unwrap();
+    h.app.wf.ask("Cut a new release for inspan").await.unwrap();
     let l = &h.fake.launched()[0];
     assert_eq!(l["scratch"], true);
     assert!(l.get("projectId").is_none());
     let msg = l["message"].as_str().unwrap();
-    assert!(msg.contains("\n\nCut a new release for t3-codemode\n\n"), "{msg}");
+    assert!(msg.contains("\n\nCut a new release for inspan\n\n"), "{msg}");
     assert!(msg.contains(r#"- id "p-widgets", title "p-widgets", repository null"#), "{msg}");
-    assert!(msg.contains(r#"- id "p-codemode", title "t3-codemode", repository "Acme/t3-codemode""#), "{msg}");
+    assert!(msg.contains(r#"- id "p-codemode", title "inspan", repository "Acme/inspan""#), "{msg}");
     assert!(msg.contains(r#"- id "p-gadgets", title "p-gadgets", repository "Acme/gadgets""#), "{msg}");
     assert!(!msg.contains("p-old"), "{msg}");
     assert!(msg.contains("wf.dispatch({ project: \"<project id>\""), "{msg}");
@@ -7271,39 +7277,39 @@ async fn a_needs_you_card_names_one_ticket_its_pr_and_leads_with_the_reply() {
         &html,
         &st,
         r##"
-const c0 = { ...base.cards[0], label: "t3-codemode#17", options: ["merge"] };
+const c0 = { ...base.cards[0], label: "inspan#17", options: ["merge"] };
 const p = (id, part) => card(id).querySelector('[data-part="' + part + '"]');
 const read = (text, extra) => {
   emitState({ ...base, cards: [{ ...c0, text, ...(extra || {}) }] });
   return [p(c0.id, "ask").textContent, p(c0.id, "rev").textContent];
 };
 const out = {
-  split: read('reply "merge" to merge #17 PR 5/6 #63 (skills install guide in the README), or review it first, here: https://github.com/o/t3-codemode/pull/63 . Verified: APPROVED.'),
-  bare: read('reply "merge" to merge #64, or review it first, here: https://github.com/o/t3-codemode/pull/64'),
+  split: read('reply "merge" to merge #17 PR 5/6 #63 (skills install guide in the README), or review it first, here: https://github.com/o/inspan/pull/63 . Verified: APPROVED.'),
+  bare: read('reply "merge" to merge #64, or review it first, here: https://github.com/o/inspan/pull/64'),
   of: read('reply "merge" to merge #44 (PR 2 of 3) at head 9f03c5a, here: https://github.com/o/ledger/pull/44'),
-  issue: read('get a signing identity per #51, then reply "windows ready" and I launch the signing PR, here: https://github.com/o/t3-codemode/issues/51', { options: ["windows ready"] }),
+  issue: read('get a signing identity per #51, then reply "windows ready" and I launch the signing PR, here: https://github.com/o/inspan/issues/51', { options: ["windows ready"] }),
 };
 
 out.cap = read('Get a signing identity, then reply "windows ready" and I launch the signing PR', { options: ["windows ready"] })[0];
 out.nourl = read('reply "merge" to merge #64')[0];
 out.quotedThen = read('Set status to "ready", then reply "ship" and I launch the PR', { options: ["ship"] })[0];
-out.typed = read('reply "merge" to merge #64 after https://github.com/o/docs/issues/64 lands, here: https://github.com/o/t3-codemode/pull/64');
+out.typed = read('reply "merge" to merge #64 after https://github.com/o/docs/issues/64 lands, here: https://github.com/o/inspan/pull/64');
 out.typedHref = p(c0.id, "rev").querySelector("a").getAttribute("href");
 out.url = read('Copy the URL, then reply "https://github.com/o/docs/issues/64" and I launch the PR', { options: ["https://github.com/o/docs/issues/64"] })[0];
-out.quoted = read('reply "ship #64" to merge #64, here: https://github.com/o/t3-codemode/pull/64', { options: ["ship #64"] })[0];
+out.quoted = read('reply "ship #64" to merge #64, here: https://github.com/o/inspan/pull/64', { options: ["ship #64"] })[0];
 out.code = read('Pick a theme, then reply "use `green`" and I restyle the board', { options: ["use `green`"] })[0];
 out.curly = read('reply “https://github.com/o/docs/issues/64” to file it against issue #64', { options: ["https://github.com/o/docs/issues/64"] })[0];
-out.quotedHere = read('reply "post here: https://github.com/o/docs/issues/30" to merge #64, here: https://github.com/o/t3-codemode/pull/64', { options: ["post here: https://github.com/o/docs/issues/30"] });
+out.quotedHere = read('reply "post here: https://github.com/o/docs/issues/30" to merge #64, here: https://github.com/o/inspan/pull/64', { options: ["post here: https://github.com/o/docs/issues/30"] });
 out.quotedHereHref = p(c0.id, "rev").querySelector("a").getAttribute("href");
-out.codeQuote = read('set `"` as the delimiter, then reply "post here: https://github.com/o/docs/issues/30" and I merge #64, here: https://github.com/o/t3-codemode/pull/64', { options: ["post here: https://github.com/o/docs/issues/30"] });
+out.codeQuote = read('set `"` as the delimiter, then reply "post here: https://github.com/o/docs/issues/30" and I merge #64, here: https://github.com/o/inspan/pull/64', { options: ["post here: https://github.com/o/docs/issues/30"] });
 out.codeQuoteHref = p(c0.id, "rev").querySelector("a").getAttribute("href");
-out.ticks = read('reply "post here: `https://github.com/o/docs/issues/30`" to merge #64, here: `https://github.com/o/t3-codemode/pull/64`. Verified: APPROVED.', { options: ["post here: https://github.com/o/docs/issues/30"] });
+out.ticks = read('reply "post here: `https://github.com/o/docs/issues/30`" to merge #64, here: `https://github.com/o/inspan/pull/64`. Verified: APPROVED.', { options: ["post here: https://github.com/o/docs/issues/30"] });
 out.ticksHref = p(c0.id, "rev").querySelector("a").getAttribute("href");
 out.replyUrl = read('reply "https://github.com/o/docs/issues/64" to merge #64', { options: ["https://github.com/o/docs/issues/64"] })[0];
 out.single = read("reply 'https://github.com/o/docs/issues/64' to merge #64", { options: ["https://github.com/o/docs/issues/64"] });
 out.singleThen = read("Tag the release, then reply 'don't ship' and I hold the PR", { options: ["don't ship"] })[0];
-out.labelled = read('t3-codemode#17 get a signing identity, then reply "ready"', { options: ["ready"] })[0];
-out.ready = read("PR 1/1 ready to merge: #7, head 1111111, checks passed, here: https://github.com/o/t3-codemode/pull/7")[0];
+out.labelled = read('inspan#17 get a signing identity, then reply "ready"', { options: ["ready"] })[0];
+out.ready = read("PR 1/1 ready to merge: #7, head 1111111, checks passed, here: https://github.com/o/inspan/pull/7")[0];
 const act = p(c0.id, "act");
 out.lead = [act.children[0].dataset.part, [...p(c0.id, "lead").querySelectorAll("button")].map((b) => b.textContent)];
 out.tail = [...act.querySelector(".tail").children].filter((b) => b.tagName === "BUTTON" || b.firstChild).map((b) => b.dataset.part);
@@ -7339,7 +7345,7 @@ return out;
         json!(["Reply \"merge\" to merge PR #64 after issue #64 lands", "Review PR #64"]),
         "a link keeps its own kind, and the card links where it says here: {r}"
     );
-    assert_eq!(r["typedHref"], "https://github.com/o/t3-codemode/pull/64", "{r}");
+    assert_eq!(r["typedHref"], "https://github.com/o/inspan/pull/64", "{r}");
     assert_eq!(
         r["url"], "Reply \"https://github.com/o/docs/issues/64\" after you copy the URL, and I launch the PR",
         "a quoted reply keeps its own words: {r}"
@@ -7352,7 +7358,7 @@ return out;
         json!(["Reply \"post here: https://github.com/o/docs/issues/30\" to merge PR #64", "Review PR #64"]),
         "a here: inside the reply is part of the reply: {r}"
     );
-    assert_eq!(r["quotedHereHref"], "https://github.com/o/t3-codemode/pull/64", "{r}");
+    assert_eq!(r["quotedHereHref"], "https://github.com/o/inspan/pull/64", "{r}");
     assert_eq!(
         r["codeQuote"],
         json!([
@@ -7361,13 +7367,13 @@ return out;
         ]),
         "a quote mark in inline code opens no quoted reply: {r}"
     );
-    assert_eq!(r["codeQuoteHref"], "https://github.com/o/t3-codemode/pull/64", "{r}");
+    assert_eq!(r["codeQuoteHref"], "https://github.com/o/inspan/pull/64", "{r}");
     assert_eq!(
         r["ticks"],
         json!(["Reply \"post here: https://github.com/o/docs/issues/30\" to merge PR #64", "Review PR #64"]),
         "{r}"
     );
-    assert_eq!(r["ticksHref"], "https://github.com/o/t3-codemode/pull/64", "{r}");
+    assert_eq!(r["ticksHref"], "https://github.com/o/inspan/pull/64", "{r}");
     assert_eq!(
         r["replyUrl"], "Reply \"https://github.com/o/docs/issues/64\" to merge PR #64",
         "a link inside the reply does not type the prompt's refs: {r}"
@@ -8219,7 +8225,7 @@ async fn stale_skills_and_a_missing_rule_show_in_healthz_and_the_header() {
     assert_eq!(r["aria"], "Skills out of date. Fix: inspan skills update", "{r}");
     assert_eq!(r["opened"], "true", "{r}");
     let msg = r["msg"].as_str().unwrap();
-    assert!(msg.contains("are at 0.0.1; t3cm runs") && msg.contains("The filed-issue rule is missing"), "{r}");
+    assert!(msg.contains("are at 0.0.1; Inspan runs") && msg.contains("The filed-issue rule is missing"), "{r}");
     assert_eq!(r["cmds"], json!(["inspan skills update"]), "{r}");
     assert_eq!(r["outside"], true, "a click elsewhere closes the panel: {r}");
     assert_eq!(r["cleared"], true, "{r}");
@@ -8246,7 +8252,7 @@ async fn skills_newer_than_the_service_name_the_restart_not_a_skills_update() {
     assert_eq!(r["label"], "Service needs a restart", "{r}");
     assert_eq!(r["aria"], format!("Service needs a restart. Fix: {restart}"), "{r}");
     let msg = r["msg"].as_str().unwrap();
-    assert!(msg.contains("are at 99.0.0, newer than the t3cm") && !msg.contains("skills update"), "{r}");
+    assert!(msg.contains("are at 99.0.0, newer than the Inspan") && !msg.contains("skills update"), "{r}");
     assert_eq!(r["cmds"], json!([restart]), "{r}");
     assert_eq!(r["cleared"], true, "{r}");
 }
@@ -8262,7 +8268,7 @@ fn doctor_names_the_restart_when_the_service_is_older_than_the_skills() {
     inspan::steps::apply(&inspan::steps::Env::under(home, None), &Bundle::embedded()).unwrap();
     let f = doctor::skills(&Home::under(home), &Bundle::embedded(), Some("0.0.1"));
     let want = format!(
-        "service: runs t3cm 0.0.1, but the T3 workflow skills are at {v}; restart the service to load {v}: {restart}",
+        "service: runs inspan 0.0.1, but the workflow skills are at {v}; restart the service to load {v}: {restart}",
         v = env!("CARGO_PKG_VERSION")
     );
     assert_eq!(f.problems, [want], "{:?}", f.problems);
@@ -8278,7 +8284,7 @@ fn doctor_names_the_restart_when_the_service_is_older_than_the_skills() {
     assert!(f.problems.is_empty(), "an older CLI does not blame a current service: {:?}", f.problems);
     assert_eq!(f.warnings.len(), 1, "{:?}", f.warnings);
     assert!(
-        f.warnings[0].contains("newer than this t3cm 0.0.1") && !f.warnings[0].contains(restart),
+        f.warnings[0].contains("newer than this inspan 0.0.1") && !f.warnings[0].contains(restart),
         "{:?}",
         f.warnings
     );
@@ -8318,8 +8324,7 @@ async fn an_npx_skills_install_shows_as_skew_with_the_take_over_fix() {
     let home = skills_home(&s.h);
     install_skills(&home, env!("CARGO_PKG_VERSION"));
     std::fs::remove_file(inspan::skills::Paths::under(&home, None).manifest).unwrap();
-    let lock =
-        json!({"version": 3, "skills": {"inspan-worker": {"source": "OttoOps/t3-codemode", "commit": "8e179c3"}}});
+    let lock = json!({"version": 3, "skills": {"inspan-worker": {"source": "OttoOps/inspan", "commit": "8e179c3"}}});
     std::fs::write(home.join(".agents").join(".skill-lock.json"), lock.to_string()).unwrap();
     s.h.app.wf.refresh_skills();
     let (st, health) = state_and_health(&s).await;
@@ -8330,7 +8335,7 @@ async fn an_npx_skills_install_shows_as_skew_with_the_take_over_fix() {
     let html = s.http.get(format!("{}/", s.base)).send().await.unwrap().text().await.unwrap();
     let r = drift_page(&html, &st);
     assert_eq!(r["label"], "Skills not managed", "{r}");
-    assert!(r["msg"].as_str().unwrap().contains("installed by npx skills and match t3cm"), "{r}");
+    assert!(r["msg"].as_str().unwrap().contains("installed by npx skills and match Inspan"), "{r}");
     assert_eq!(r["cmds"][0], "inspan skills install --take-over", "{r}");
 }
 
@@ -8375,7 +8380,7 @@ async fn a_new_slot_or_a_broken_config_names_the_setup_skill() {
     let (st, _) = state_and_health(&s).await;
     let r = drift_page(&html, &st);
     assert_eq!(r["label"], "Workflow config ignored", "{r}");
-    assert!(r["msg"].as_str().unwrap().contains("The T3 workflow config is ignored: not JSON"), "{r}");
+    assert!(r["msg"].as_str().unwrap().contains("The Inspan workflow config is ignored: not JSON"), "{r}");
 }
 
 fn write_workflow_config(h: &H, cfg: Value) {
@@ -8943,7 +8948,7 @@ async fn board_ask_model_picker_persists_both_modes_and_ignores_legacy_board_ins
     });
     let cfg = Config::from_value(raw_cfg.clone()).unwrap();
     let s = start(H::build(Vec::new(), cfg)).await;
-    let cfg_path = s.h.dir.path().join("t3cm-config.json");
+    let cfg_path = s.h.dir.path().join("inspan-config.json");
     std::fs::write(&cfg_path, serde_json::to_string_pretty(&raw_cfg).unwrap()).unwrap();
 
     let mut claude_a = provider("claudeAgent", "claudeAgent", &["claude-opus-5-5", "claude-haiku-5-5"]);
@@ -9000,7 +9005,7 @@ async fn board_ask_model_picker_persists_both_modes_and_ignores_legacy_board_ins
     assert_eq!(models["ask"]["model"], "gpt-6-mini");
     assert_eq!(models["ask"]["effort"], "low");
 
-    // Persisted cleanly in t3cm-config.json (preserving other keys) and valid for Config::load.
+    // Persisted cleanly in inspan-config.json (preserving other keys) and valid for Config::load.
     let reloaded = Config::load(&cfg_path).unwrap();
     assert_eq!(reloaded.deny, vec!["t3_project_delete"]);
     assert_eq!(reloaded.board.settle_after_hours, 48);
@@ -9537,7 +9542,7 @@ async fn board_models_picker_preserves_catalog_only_models_exact_instance_and_va
     });
     let cfg = Config::from_value(raw_cfg.clone()).unwrap();
     let s = start(H::build(Vec::new(), cfg)).await;
-    let cfg_path = s.h.dir.path().join("t3cm-config.json");
+    let cfg_path = s.h.dir.path().join("inspan-config.json");
     std::fs::write(&cfg_path, serde_json::to_string_pretty(&raw_cfg).unwrap()).unwrap();
     let repo = s.h.dir.path().join("widgets");
     std::fs::create_dir_all(&repo).unwrap();
@@ -11030,12 +11035,12 @@ fn doctor_reports_tailscale_serve_cert_origin_and_config_drift() {
     // 2. Service vs config drift (running service still off, or older binary without `remote`).
     let stale_health = json!({"remote": {"mode": "off", "origin": null, "requirePairing": false}});
     let f = doctor::remote_board(Some(&cfg), 47731, Some(&stale_health), &ts);
-    assert!(f.problems.iter().any(|p| p.contains("restart t3cm")), "{:?}", f.problems);
+    assert!(f.problems.iter().any(|p| p.contains("restart inspan")), "{:?}", f.problems);
 
     let legacy_health = json!({"version": "0.6.0", "t3": {"connected": true}});
     let f = doctor::remote_board(Some(&cfg), 47731, Some(&legacy_health), &ts);
     assert!(
-        f.problems.iter().any(|p| p.contains("does not report remote status") && p.contains("restart t3cm")),
+        f.problems.iter().any(|p| p.contains("does not report remote status") && p.contains("restart inspan")),
         "{:?}",
         f.problems
     );
@@ -11787,7 +11792,7 @@ async fn remote_board_manifest_and_icons_respect_guards_and_csp() {
     assert_eq!(mf.headers()["x-content-type-options"], "nosniff");
     assert_eq!(mf.headers()["content-security-policy"], "default-src 'none'; frame-ancestors 'none'");
     let mf_json: Value = mf.json().await.unwrap();
-    assert_eq!(mf_json["name"], "t3 board");
+    assert_eq!(mf_json["name"], "Inspan");
     assert_eq!(mf_json["start_url"], "/");
     assert_eq!(mf_json["display"], "standalone");
     let icon_srcs: Vec<&str> =
@@ -11982,7 +11987,7 @@ async fn remote_html_navigation_without_auth_returns_signin_or_denied_screen() {
     assert!(
         body.contains("board.remote.allowUsers")
             && body.contains("host&#39;s own Tailscale login")
-            && body.contains("restart t3cm"),
+            && body.contains("restart inspan"),
         "{body}"
     );
     assert!(!body.contains("inspan board expose --tailscale --allow-user"), "{body}");
@@ -12249,7 +12254,7 @@ globalThis.__fetchReply = (url) => url === "/api/state"
 }"#,
     );
     assert_eq!(r["screenHidden"], false, "{r}");
-    assert_eq!(r["title"], "Sign in to t3 board", "{r}");
+    assert_eq!(r["title"], "Sign in to the Inspan board", "{r}");
     assert_eq!(r["esCount"], 1, "{r}");
     assert_eq!(r["esClosed"], true, "{r}");
 
@@ -12458,9 +12463,10 @@ return {{
 async fn an_answer_that_dispatched_shows_the_thread_and_project_and_the_ticket_row() {
     let s = start(H::new()).await;
     dispatch_projects(&s.h);
-    let a = s.h.app.wf.ask("Cut a new release for t3-codemode").await.unwrap();
+    let a = s.h.app.wf.ask("Cut a new release for inspan").await.unwrap();
     let thread = a["thread"].as_str().unwrap().to_string();
-    let go = "async () => wf.dispatch({ project: 'p-codemode', request: 'Cut a new release for t3-codemode', title: 'release' })";
+    let go =
+        "async () => wf.dispatch({ project: 'p-codemode', request: 'Cut a new release for inspan', title: 'release' })";
     let r = result(&s.h.exec_as(&thread, go).await);
     s.h.fake.update(&thread, json!({"status": "completed"}));
     s.h.fake.set_items(&thread, vec![json!({"type": "assistant_message", "position": 1, "text": "Launched it."})]);
@@ -12472,7 +12478,7 @@ async fn an_answer_that_dispatched_shows_the_thread_and_project_and_the_ticket_r
     let link = r["link"].as_str().unwrap();
     assert!(link.starts_with("https://"), "{link}");
     assert!(html.contains(r#"<h2 id="h-ask">Ask your agent</h2>"#));
-    assert!(html.contains(r#"placeholder="Ask about the board, or ask for work: cut a release of t3-codemode""#));
+    assert!(html.contains(r#"placeholder="Ask about the board, or ask for work: cut a release of inspan""#));
     let out = page_scenario(
         &html,
         &st,
@@ -12480,7 +12486,7 @@ async fn an_answer_that_dispatched_shows_the_thread_and_project_and_the_ticket_r
 emitState(base);
 const rows = [...document.getElementById("asks").children];
 const row = (q) => rows.find((li) => li.querySelector(".aq").textContent === q);
-const d = row("Cut a new release for t3-codemode").querySelector('[data-part="d"]');
+const d = row("Cut a new release for inspan").querySelector('[data-part="d"]');
 const a = d.querySelector("a");
 return {
   text: d.textContent, hidden: d.hidden, href: a && a.getAttribute("href"),
@@ -12488,10 +12494,10 @@ return {
   open: document.getElementById("open").textContent,
 };"##,
     );
-    assert_eq!(out["text"], "Launched t3-codemode: release in t3-codemode", "{out}");
+    assert_eq!(out["text"], "Launched inspan: release in inspan", "{out}");
     assert_eq!((&out["hidden"], &out["other"]), (&json!(false), &json!(true)));
     assert_eq!(out["href"], link);
-    assert!(out["open"].as_str().unwrap().contains("t3-codemode: release"), "{out}");
+    assert!(out["open"].as_str().unwrap().contains("inspan: release"), "{out}");
 }
 
 #[tokio::test]
@@ -12664,7 +12670,7 @@ const T = (label, extra) => ({ thread: "t-" + label, label, status: "idle", done
 const board = (extra) => ({
   ...base,
   tree: [
-    T("t3-codemode#2", { issue: "acme/t3-codemode#2", status: "running", link: LINK, ...extra }),
+    T("inspan#2", { issue: "acme/inspan#2", status: "running", link: LINK, ...extra }),
     { ...base.tree[0], issue: "acme/widgets#41", pr: PR("widgets", 657, "merged") },
   ],
   cards: base.cards.map((c) => ({ ...c, id: "b7" })),
@@ -12674,7 +12680,7 @@ const refs = (el) => el.querySelectorAll("[data-ref]").map((e) => [e.getAttribut
 
 #[tokio::test]
 async fn an_answer_shows_ticket_card_and_pr_refs_as_live_chips() {
-    let answer = "Ticket t3-codemode#2 waits on card b7 after PR #657.\n\nNothing about widgets#99, PR #1 or c4.";
+    let answer = "Ticket inspan#2 waits on card b7 after PR #657.\n\nNothing about widgets#99, PR #1 or c4.";
     let (html, st) = ref_page(&[("Where do things stand?", answer)]).await;
     let r = page_scenario(
         &html,
@@ -12718,25 +12724,25 @@ return out;"##
     );
     assert_eq!(
         r["refs"],
-        json!([["ticket", "t3-codemode#2"], ["card", "b7mergemerge and deployReply"], ["pr", "#657 merged"]]),
+        json!([["ticket", "inspan#2"], ["card", "b7mergemerge and deployReply"], ["pr", "#657 merged"]]),
         "{r}"
     );
     assert_eq!(r["anchors"], 3, "{r}");
     assert!(r["text"].as_str().unwrap().ends_with("Nothing about widgets#99, PR #1 or c4."), "{r}");
-    let plain = "Ticket t3-codemode#2 waits on card b7 after PR #657 merged.\nNothing about widgets#99, PR #1 or c4.";
+    let plain = "Ticket inspan#2 waits on card b7 after PR #657 merged.\nNothing about widgets#99, PR #1 or c4.";
     assert_eq!(r["title"], plain);
     assert!(r["live"].as_str().unwrap().ends_with(plain), "{r}");
     assert_eq!(r["mark"], "mark s-run");
     assert_eq!(
         r["thread"],
-        json!(["https://app.t3.codes/threads/env-1/launch%3Aa1", "Open thread t3-codemode#2, running", "_blank"])
+        json!(["https://app.t3.codes/threads/env-1/launch%3Aa1", "Open thread inspan#2, running", "_blank"])
     );
-    assert_eq!(r["gh"], "https://github.com/acme/t3-codemode/issues/2");
-    assert_eq!(r["go"], "Show t3-codemode#2 in Tickets");
+    assert_eq!(r["gh"], "https://github.com/acme/inspan/issues/2");
+    assert_eq!(r["go"], "Show inspan#2 in Tickets");
     assert_eq!(r["pr"], "https://github.com/acme/widgets/pull/657");
     assert_eq!(r["opts"], json!(["merge, reply to b7 widgets#41", "merge and deploy, reply to b7 widgets#41"]));
     assert_eq!((&r["opened"], &r["tabbed"]), (&json!(1), &json!(1)), "the tab setting keeps the click in the browser");
-    assert_eq!(r["jumped"], "t-t3-codemode#2");
+    assert_eq!(r["jumped"], "t-inspan#2");
     assert_eq!(r["failed"], "mark s-fail");
     assert_eq!(r["focused"], "undo");
     assert_eq!(r["sent"].as_array().unwrap().len(), 1, "{r}");
@@ -12766,13 +12772,13 @@ return {{ refs: refs(aa), prs: aa.querySelectorAll('[data-ref="pr"]').map((a) =>
     assert_eq!(
         r["refs"],
         json!([
-            ["ticket", "t3-codemode#2"],
+            ["ticket", "inspan#2"],
             ["ticket", "widgets#41"],
             ["card", "b7mergemerge and deployReply"],
             ["pr", "#657 merged"],
             ["pr", "#657 open"],
             ["pr", "#700 open"],
-            ["ticket", "t3-codemode#2"]
+            ["ticket", "inspan#2"]
         ]),
         "{r}"
     );
@@ -12787,7 +12793,7 @@ return {{ refs: refs(aa), prs: aa.querySelectorAll('[data-ref="pr"]').map((a) =>
     assert_eq!(r["code"], 0);
     assert_eq!(
         r["go"],
-        json!(["Show t3-codemode#2 in Tickets", "Go to card b7 for widgets#41", "Show t3-codemode#2 in Tickets"])
+        json!(["Show inspan#2 in Tickets", "Go to card b7 for widgets#41", "Show inspan#2 in Tickets"])
     );
     assert!(r["text"].as_str().unwrap().contains("but other/gadgets PR #700 and sprockets PR #700 are not."), "{r}");
 }
@@ -12819,7 +12825,7 @@ return {{ refs: refs(aa), prs: aa.querySelectorAll('[data-ref="pr"]').map((a) =>
 
 #[tokio::test]
 async fn a_chip_update_keeps_focus_on_the_same_control_or_falls_back_to_the_row() {
-    let (html, st) = ref_page(&[("Where?", "t3-codemode#2 after PR #657, see b7.")]).await;
+    let (html, st) = ref_page(&[("Where?", "inspan#2 after PR #657, see b7.")]).await;
     let r = page_scenario(
         &html,
         &st,
@@ -12848,9 +12854,9 @@ out.option = document.activeElement.textContent;
 return out;"##
         ),
     );
-    assert_eq!(r["kept"], "Open thread t3-codemode#2, failed", "{r}");
+    assert_eq!(r["kept"], "Open thread inspan#2, failed", "{r}");
     assert_eq!(r["row"], true, "{r}");
-    assert_eq!(r["refs"], json!([["ticket", "t3-codemode#2"], ["card", "b7mergemerge and deployReply"]]), "{r}");
+    assert_eq!(r["refs"], json!([["ticket", "inspan#2"], ["card", "b7mergemerge and deployReply"]]), "{r}");
     assert_eq!(r["shifted"], true, "a removed option hands focus to the row, not the option that moved up");
     assert_eq!(r["option"], "merge and deploy", "{r}");
 }
@@ -12906,8 +12912,7 @@ return out;"##
 #[tokio::test]
 async fn settled_ask_rows_show_the_same_chips() {
     let (html, st) =
-        ref_page(&[("Where do things stand?", "t3-codemode#2 waits on b7 after PR #657; widgets#99 is unknown.")])
-            .await;
+        ref_page(&[("Where do things stand?", "inspan#2 waits on b7 after PR #657; widgets#99 is unknown.")]).await;
     let r = page_scenario(
         &html,
         &st,
@@ -12921,16 +12926,16 @@ return {{ refs: refs(an), title: an.getAttribute("title"), more: q('#settled .sr
     );
     assert_eq!(
         r["refs"],
-        json!([["ticket", "t3-codemode#2"], ["card", "b7mergemerge and deployReply"], ["pr", "#657 merged"]]),
+        json!([["ticket", "inspan#2"], ["card", "b7mergemerge and deployReply"], ["pr", "#657 merged"]]),
         "{r}"
     );
-    assert_eq!(r["title"], "t3-codemode#2 waits on b7 after PR #657 merged; widgets#99 is unknown.");
+    assert_eq!(r["title"], "inspan#2 waits on b7 after PR #657 merged; widgets#99 is unknown.");
     assert_eq!(r["more"], false, "a card chip's buttons can wrap past the clamp, so Show all stays");
 }
 
 const LAID: &str = "Three wait on you:
 
-1. [[ticket:acme/t3-codemode#2]] waits on review of [[pr:widgets#657]].
+1. [[ticket:acme/inspan#2]] waits on review of [[pr:widgets#657]].
 2. [[card:b7]] - asks whether to merge.
 3. **[[ticket:widgets#41]]**: waits on a merge.";
 
@@ -12976,7 +12981,7 @@ return out;"##
     assert_eq!(
         r["one"],
         json!([
-            "t-t3-codemode#2",
+            "t-inspan#2",
             "mark s-run",
             "https://app.t3.codes/threads/env-1/launch%3Aa1",
             "waits on review of #657 merged.",
@@ -12995,14 +13000,14 @@ return out;"##
         json!([thread, "waits on a merge.", ["b7", "merge", "merge and deploy", "Reply"], false]),
         "{r}"
     );
-    assert!(r["title"].as_str().unwrap().contains("1. t3-codemode#2 waits on review of #657 merged."), "{r}");
+    assert!(r["title"].as_str().unwrap().contains("1. inspan#2 waits on review of #657 merged."), "{r}");
     assert_eq!((&r["same"], &r["workers"]), (&json!(true), &json!(1)), "a row repaints in place from live state");
     assert_eq!(r["failed"], "mark s-fail");
 }
 
 #[tokio::test]
 async fn a_reply_button_in_a_laid_out_answer_acts_on_the_card_itself() {
-    let rows = "1. [[ticket:widgets#41]]: waits on a merge.\n2. [[ticket:acme/t3-codemode#2]] waits on review.";
+    let rows = "1. [[ticket:widgets#41]]: waits on a merge.\n2. [[ticket:acme/inspan#2]] waits on review.";
     let (html, st) = ref_page(&[("Which tickets wait on me and why?", LAID), ("Rows only?", rows)]).await;
     let r = page_scenario(
         &html,
@@ -13046,11 +13051,11 @@ return out;"##
 
 #[tokio::test]
 async fn a_mixed_or_unresolved_list_falls_back_to_chips_in_text() {
-    let unknown = "1. [[ticket:acme/t3-codemode#2]] waits.\n2. [[ticket:acme/widgets#99]] is unknown.";
-    let mixed = "1. [[ticket:acme/t3-codemode#2]] waits on [[ticket:widgets#41]].\n2. [[card:b7]] asks.";
-    let led = "1. Waiting: [[ticket:acme/t3-codemode#2]].\n2. [[card:b7]] asks.";
+    let unknown = "1. [[ticket:acme/inspan#2]] waits.\n2. [[ticket:acme/widgets#99]] is unknown.";
+    let mixed = "1. [[ticket:acme/inspan#2]] waits on [[ticket:widgets#41]].\n2. [[card:b7]] asks.";
+    let led = "1. Waiting: [[ticket:acme/inspan#2]].\n2. [[card:b7]] asks.";
     let settled = "1. [[ticket:acme/gizmos#8]] shipped.\n2. [[card:b7]] asks.";
-    let stray = "1. [[ticket:acme/t3-codemode#2]] waits on [[ticket:acme/widgets#99]].\n2. [[card:b7]] asks.";
+    let stray = "1. [[ticket:acme/inspan#2]] waits on [[ticket:acme/widgets#99]].\n2. [[card:b7]] asks.";
     let (html, st) =
         ref_page(&[("Unknown?", unknown), ("Mixed?", mixed), ("Led?", led), ("Settled?", settled), ("Stray?", stray)])
             .await;
@@ -13071,11 +13076,11 @@ return out;"##
         ),
     );
     let chip = "b7mergemerge and deployReply";
-    assert_eq!(r["Unknown?"], json!(["aa md", 0, 2, ["t3-codemode#2"]]), "{r}");
-    assert_eq!(r["Mixed?"], json!(["aa md", 0, 2, ["t3-codemode#2", "widgets#41", chip]]), "{r}");
-    assert_eq!(r["Led?"], json!(["aa md", 0, 2, ["t3-codemode#2", chip]]), "{r}");
+    assert_eq!(r["Unknown?"], json!(["aa md", 0, 2, ["inspan#2"]]), "{r}");
+    assert_eq!(r["Mixed?"], json!(["aa md", 0, 2, ["inspan#2", "widgets#41", chip]]), "{r}");
+    assert_eq!(r["Led?"], json!(["aa md", 0, 2, ["inspan#2", chip]]), "{r}");
     assert_eq!(r["Settled?"], json!(["aa md", 0, 2, ["gizmos#8", chip]]), "{r}");
-    assert_eq!(r["Stray?"], json!(["aa md", 0, 2, ["t3-codemode#2", chip]]), "{r}");
+    assert_eq!(r["Stray?"], json!(["aa md", 0, 2, ["inspan#2", chip]]), "{r}");
 }
 
 const REF_MORE: &str = r##"
@@ -13083,7 +13088,7 @@ const HEAD = "abc1234def5678abc1234def5678abc1234def56";
 const MERGE = "fedcba9876543210fedcba9876543210fedcba98";
 const W = (label, extra) => ({ thread: "w-" + label, label, status: "running", done: false, joined: true, link: null, pr: null, ...extra });
 const more = () => {
-  const b = board({ parentIssue: "acme/t3-codemode#1", workers: [W("#2 PR 2/4", { link: LINK + "w", issue: "acme/t3-codemode#9", pr: { ...PR("t3-codemode", 700, "open"), head: HEAD } })] });
+  const b = board({ parentIssue: "acme/inspan#1", workers: [W("#2 PR 2/4", { link: LINK + "w", issue: "acme/inspan#9", pr: { ...PR("inspan", 700, "open"), head: HEAD } })] });
   b.tree[1] = { ...b.tree[1], pr: { ...b.tree[1].pr, head: MERGE, commit: MERGE } };
   b.tree.push(T("gadgets#2", { issue: "acme/gadgets#2", workers: [W("#2 PR 2/4")] }));
   b.newIssues = [{ ...(base.newIssues[0] || {}), id: "n1", repo: "acme/gadgets", number: 30, label: "gadgets#30", url: "https://github.com/acme/gadgets/issues/30", at: "2026-11-17T12:00:00Z" }];
@@ -13094,17 +13099,17 @@ const note = (head, extra) => ({ handle: "m1", kind: "note", at: "12:05 MST", is
 
 #[tokio::test]
 async fn a_feed_note_and_a_card_body_show_the_same_chips_as_an_answer() {
-    let (html, st) = ref_page(&[("Where?", "Waiting: t3-codemode#2 waits on b7 after PR #657.")]).await;
+    let (html, st) = ref_page(&[("Where?", "Waiting: inspan#2 waits on b7 after PR #657.")]).await;
     let r = page_scenario(
         &html,
         &st,
         &format!(
             r##"{REF_BOARD}
 const b = board();
-b.cards = b.cards.map((c) => ({{ ...c, text: "Waiting: t3-codemode#2 waits on PR #657.\n**ACTION NEEDED:** reply \"merge\" to merge t3-codemode#2 after PR #657, here: https://github.com/acme/widgets/pull/657" }}));
-b.feed = [{{ handle: "m1", kind: "note", at: "12:05 MST", iso: "2026-11-17T12:05:00Z", label: "widgets#41", ticket: b.tree[1].thread, head: "Waiting: t3-codemode#2 waits on b7 after PR #657." }},
-  {{ handle: "m0", kind: "note", at: "12:04 MST", iso: "2026-11-17T12:04:00Z", label: "widgets#41", ticket: b.tree[1].thread, head: "Earlier: t3-codemode#2 started." }},
-  {{ handle: "m-1", kind: "note", at: "12:03 MST", iso: "2026-11-17T12:03:00Z", label: "widgets#41", ticket: b.tree[1].thread, head: "Earliest: t3-codemode#2 queued." }}];
+b.cards = b.cards.map((c) => ({{ ...c, text: "Waiting: inspan#2 waits on PR #657.\n**ACTION NEEDED:** reply \"merge\" to merge inspan#2 after PR #657, here: https://github.com/acme/widgets/pull/657" }}));
+b.feed = [{{ handle: "m1", kind: "note", at: "12:05 MST", iso: "2026-11-17T12:05:00Z", label: "widgets#41", ticket: b.tree[1].thread, head: "Waiting: inspan#2 waits on b7 after PR #657." }},
+  {{ handle: "m0", kind: "note", at: "12:04 MST", iso: "2026-11-17T12:04:00Z", label: "widgets#41", ticket: b.tree[1].thread, head: "Earlier: inspan#2 started." }},
+  {{ handle: "m-1", kind: "note", at: "12:03 MST", iso: "2026-11-17T12:03:00Z", label: "widgets#41", ticket: b.tree[1].thread, head: "Earliest: inspan#2 queued." }}];
 emitState(b);
 const fd = q("#feed .msg"), c = card("b7");
 const tk = (el) => el.querySelector('[data-ref="ticket"]');
@@ -13126,14 +13131,14 @@ out.failed = [tk(fd).querySelector(".mark").className, tk(c).querySelector(".mar
 return out;"##
         ),
     );
-    let want = json!([["ticket", "t3-codemode#2"], ["card", "b7mergemerge and deployReply"], ["pr", "#657 merged"]]);
+    let want = json!([["ticket", "inspan#2"], ["card", "b7mergemerge and deployReply"], ["pr", "#657 merged"]]);
     assert_eq!(r["answer"], want, "{r}");
     assert_eq!(r["feed"], want, "{r}");
-    assert_eq!(r["ask"], json!([["ticket", "t3-codemode#2"], ["pr", "#657 merged"]]), "{r}");
-    assert_eq!(r["detail"], json!([["ticket", "t3-codemode#2"], ["pr", "#657 merged"]]), "{r}");
-    assert_eq!(r["feedTitle"], "Waiting: t3-codemode#2 waits on b7 after PR #657.");
-    assert!(r["feedText"].as_str().unwrap().starts_with("Waiting: t3-codemode#2 waits on b7"), "{r}");
-    let link = json!(["https://app.t3.codes/threads/env-1/launch%3Aa1", "Show t3-codemode#2 in Tickets"]);
+    assert_eq!(r["ask"], json!([["ticket", "inspan#2"], ["pr", "#657 merged"]]), "{r}");
+    assert_eq!(r["detail"], json!([["ticket", "inspan#2"], ["pr", "#657 merged"]]), "{r}");
+    assert_eq!(r["feedTitle"], "Waiting: inspan#2 waits on b7 after PR #657.");
+    assert!(r["feedText"].as_str().unwrap().starts_with("Waiting: inspan#2 waits on b7"), "{r}");
+    let link = json!(["https://app.t3.codes/threads/env-1/launch%3Aa1", "Show inspan#2 in Tickets"]);
     assert_eq!(r["links"], json!([link, link, link]), "{r}");
     assert_eq!(
         r["failed"],
@@ -13147,14 +13152,14 @@ return out;"##
 
 #[tokio::test]
 async fn worker_issue_and_commit_refs_render_as_chips() {
-    let (html, st) = ref_page(&[("Who?", "**gadgets#2** PR 1/1 and **t3-codemode#2** PR 2/4 stay plain.")]).await;
+    let (html, st) = ref_page(&[("Who?", "**gadgets#2** PR 1/1 and **inspan#2** PR 2/4 stay plain.")]).await;
     let r = page_scenario(
         &html,
         &st,
         &format!(
             r##"{REF_BOARD}{REF_MORE}
-const text = "t3-codemode#2 PR 2/4 pushed ABC1234 for t3-codemode#9; gadgets#30 and acme/t3-codemode#1 filed; widgets merged as fedcba9. " +
-  "Not: #2 PR 2/4, gadgets#2 PR 1/1, **gadgets#2** PR 1/1, #7 PR 1/1, gizmos#5, 1234567, abc1235, abc1234x, abc1234-backup, t3-codemode#2 PR 2/4-backup.";
+const text = "inspan#2 PR 2/4 pushed ABC1234 for inspan#9; gadgets#30 and acme/inspan#1 filed; widgets merged as fedcba9. " +
+  "Not: #2 PR 2/4, gadgets#2 PR 1/1, **gadgets#2** PR 1/1, #7 PR 1/1, gizmos#5, 1234567, abc1235, abc1234x, abc1234-backup, inspan#2 PR 2/4-backup.";
 const m = more();
 m.tree[0] = {{ ...m.tree[0], otherPrs: [PR("widgets", 657, "open")] }};
 emitState({{ ...m, feed: [note(text)] }});
@@ -13180,16 +13185,16 @@ return out;"##
         json!([
             ["worker", "#2 PR 2/4"],
             ["commit", "abc1234"],
-            ["issue", "t3-codemode#9"],
+            ["issue", "inspan#9"],
             ["issue", "gadgets#30"],
-            ["issue", "t3-codemode#1"],
+            ["issue", "inspan#1"],
             ["commit", "fedcba9"]
         ]),
         "{r}"
     );
     assert!(
         r["text"].as_str().unwrap().ends_with(
-            "Not: #2 PR 2/4, gadgets#2 PR 1/1, gadgets#2 PR 1/1, #7 PR 1/1, gizmos#5, 1234567, abc1235, abc1234x, abc1234-backup, t3-codemode#2 PR 2/4-backup."
+            "Not: #2 PR 2/4, gadgets#2 PR 1/1, gadgets#2 PR 1/1, #7 PR 1/1, gizmos#5, 1234567, abc1235, abc1234x, abc1234-backup, inspan#2 PR 2/4-backup."
         ),
         "an ambiguous or unknown ref stays plain: {r}"
     );
@@ -13205,16 +13210,16 @@ return out;"##
     assert_eq!(
         r["issues"],
         json!([
-            ["https://github.com/acme/t3-codemode/issues/9", "Issue acme/t3-codemode#9 on GitHub"],
+            ["https://github.com/acme/inspan/issues/9", "Issue acme/inspan#9 on GitHub"],
             ["https://github.com/acme/gadgets/issues/30", "Issue acme/gadgets#30 on GitHub"],
-            ["https://github.com/acme/t3-codemode/issues/1", "Issue acme/t3-codemode#1 on GitHub"]
+            ["https://github.com/acme/inspan/issues/1", "Issue acme/inspan#1 on GitHub"]
         ])
     );
     assert_eq!(
         r["commits"],
         json!([
             [
-                "https://github.com/acme/t3-codemode/commit/abc1234def5678abc1234def5678abc1234def56",
+                "https://github.com/acme/inspan/commit/abc1234def5678abc1234def5678abc1234def56",
                 "Commit abc1234, head of PR #700"
             ],
             [
@@ -13232,9 +13237,9 @@ return out;"##
     assert_eq!(r["answer"], json!([]), "a worker ref split by Markdown is not half a chip: {r}");
 }
 
-const TOKENS: &str = "[[ticket:t3-codemode#2]] waits on [[card:b7]] after [[pr:widgets#657]]; [[worker:t3-codemode#2 PR 2/4]] pushed \
+const TOKENS: &str = "[[ticket:inspan#2]] waits on [[card:b7]] after [[pr:widgets#657]]; [[worker:inspan#2 PR 2/4]] pushed \
                       [[commit:abc1234]] for [[issue:gadgets#30]], and `[[issue:acme/widgets#41]]` waits on [[pr:PR #700]]. \
-                      Not: [[ticket:widgets#99]], [[pr:#1]], [[card:c4]], [[card:t3-codemode#2]], [[commit:1234567]], [[worker:#2 PR 2/4]], [[issue:gizmos#5]], [[thread:x]].";
+                      Not: [[ticket:widgets#99]], [[pr:#1]], [[card:c4]], [[card:inspan#2]], [[commit:1234567]], [[worker:#2 PR 2/4]], [[issue:gizmos#5]], [[thread:x]].";
 
 #[tokio::test]
 async fn ref_tokens_render_as_chips_in_an_answer_a_note_and_a_card() {
@@ -13245,7 +13250,7 @@ async fn ref_tokens_render_as_chips_in_an_answer_a_note_and_a_card() {
         &format!(
             r##"{REF_BOARD}{REF_MORE}
 const m = more();
-m.cards = m.cards.map((c) => ({{ ...c, text: "[[ticket:t3-codemode#2]] waits on [[pr:widgets#657]].\n**ACTION NEEDED:** reply \"merge\" to merge [[pr:widgets#657]], here: https://github.com/acme/widgets/pull/657" }}));
+m.cards = m.cards.map((c) => ({{ ...c, text: "[[ticket:inspan#2]] waits on [[pr:widgets#657]].\n**ACTION NEEDED:** reply \"merge\" to merge [[pr:widgets#657]], here: https://github.com/acme/widgets/pull/657" }}));
 emitState({{ ...m, feed: [note({TOKENS:?})] }});
 const aa = q("#asks .aa"), fd = q("#feed .msg"), c = card("b7");
 return {{ answer: refs(aa), feed: refs(fd), ask: refs(c.querySelector('[data-part="ask"]')), detail: refs(c.querySelector('[data-part="detail"]')),
@@ -13254,7 +13259,7 @@ return {{ answer: refs(aa), feed: refs(fd), ask: refs(c.querySelector('[data-par
         ),
     );
     let want = json!([
-        ["ticket", "t3-codemode#2"],
+        ["ticket", "inspan#2"],
         ["card", "b7mergemerge and deployReply"],
         ["pr", "#657 merged"],
         ["worker", "#2 PR 2/4"],
@@ -13267,36 +13272,36 @@ return {{ answer: refs(aa), feed: refs(fd), ask: refs(c.querySelector('[data-par
     assert_eq!(r["feed"], want, "{r}");
     assert_eq!(r["code"], 0, "{r}");
     assert_eq!(r["ask"], json!([["pr", "#657 merged"]]), "{r}");
-    assert_eq!(r["detail"], json!([["ticket", "t3-codemode#2"], ["pr", "#657 merged"]]), "{r}");
-    let not = "Not: widgets#99, #1, c4, t3-codemode#2, 1234567, #2 PR 2/4, gizmos#5, x.";
+    assert_eq!(r["detail"], json!([["ticket", "inspan#2"], ["pr", "#657 merged"]]), "{r}");
+    let not = "Not: widgets#99, #1, c4, inspan#2, 1234567, #2 PR 2/4, gizmos#5, x.";
     for k in ["text", "feedText"] {
         assert!(r[k].as_str().unwrap().ends_with(not), "an unresolved token shows its plain id: {r}");
     }
     for t in r["titles"].as_array().unwrap().iter().chain([&r["live"]]) {
         assert!(!t.as_str().unwrap().contains("[["), "{r}");
     }
-    assert!(r["titles"][0].as_str().unwrap().starts_with("t3-codemode#2 waits on b7 after #657 merged; "), "{r}");
+    assert!(r["titles"][0].as_str().unwrap().starts_with("inspan#2 waits on b7 after #657 merged; "), "{r}");
 }
 
 #[tokio::test]
 async fn a_token_cut_by_the_answer_cap_or_a_note_shows_its_plain_id() {
-    let answer = format!("{} [[ticket:t3-codemode#21]] waits.", "x".repeat(1477));
+    let answer = format!("{} [[ticket:inspan#21]] waits.", "x".repeat(1482));
     let (html, st) = ref_page(&[
         ("Long?", &answer),
-        ("Short?", "See [[ticket:t3-codemode#2…"),
-        ("Bold?", "Bold **[[ticket:t3-codemode#2…**"),
-        ("Code?", "Code `[[ticket:t3-codemode#2…`"),
+        ("Short?", "See [[ticket:inspan#2…"),
+        ("Bold?", "Bold **[[ticket:inspan#2…**"),
+        ("Code?", "Code `[[ticket:inspan#2…`"),
     ])
     .await;
     let long = st["asks"].as_array().unwrap().iter().find(|a| a["question"] == "Long?").unwrap();
     assert_eq!(long["answerCut"], true);
-    assert!(long["answer"].as_str().unwrap().ends_with(" [[ticket:t3-codemode#2..."), "{st}");
+    assert!(long["answer"].as_str().unwrap().ends_with(" [[ticket:inspan#2..."), "{st}");
     let r = page_scenario(
         &html,
         &st,
         &format!(
             r##"{REF_BOARD}{REF_MORE}
-emitState({{ ...more(), feed: [note("Waiting on [[pr:widgets#657]] and [[ticket:t3-codemode#2]] after [[pr:widgets#65...")] }});
+emitState({{ ...more(), feed: [note("Waiting on [[pr:widgets#657]] and [[ticket:inspan#2]] after [[pr:widgets#65...")] }});
 const all = document.querySelectorAll("#asks .aa"), fd = q("#feed .msg");
 const aa = all.find((a) => a.textContent.length > 1000), short = all.filter((a) => a.textContent.length < 1000);
 return {{ answer: refs(aa), tail: aa.textContent.slice(-18), title: aa.getAttribute("title").slice(-18), feed: refs(fd), feedText: fd.textContent,
@@ -13304,13 +13309,13 @@ return {{ answer: refs(aa), tail: aa.textContent.slice(-18), title: aa.getAttrib
         ),
     );
     assert_eq!(r["answer"], json!([]), "a cut id never resolves to the ticket it starts with: {r}");
-    assert_eq!(r["tail"], "x t3-codemode#2...", "{r}");
-    assert_eq!(r["title"], "x t3-codemode#2...", "{r}");
-    assert_eq!(r["feed"], json!([["pr", "#657 merged"], ["ticket", "t3-codemode#2"]]), "{r}");
-    assert_eq!(r["feedText"], "Waiting on #657 merged and t3-codemode#2 after widgets#65...", "{r}");
+    assert_eq!(r["tail"], "xxxxxx inspan#2...", "{r}");
+    assert_eq!(r["title"], "xxxxxx inspan#2...", "{r}");
+    assert_eq!(r["feed"], json!([["pr", "#657 merged"], ["ticket", "inspan#2"]]), "{r}");
+    assert_eq!(r["feedText"], "Waiting on #657 merged and inspan#2 after widgets#65...", "{r}");
     assert_eq!(
         r["short"],
-        json!([[[], "Bold t3-codemode#2…"], [[], "Code t3-codemode#2…"], [[], "See t3-codemode#2…"]]),
+        json!([[[], "Bold inspan#2…"], [[], "Code inspan#2…"], [[], "See inspan#2…"]]),
         "a cut token at the end shows its id without the cut flag, in bold or code too: {r}"
     );
 }
@@ -13377,7 +13382,7 @@ async fn the_full_message_on_a_card_and_in_the_inspector_shows_chips() {
 {PAGE_HELPERS}
 const base = {st};
 {REF_BOARD}{REF_MORE}
-const body = "t3-codemode#2 PR 2/4 is at abc1234 after PR #657; see gadgets#30.";
+const body = "inspan#2 PR 2/4 is at abc1234 after PR #657; see gadgets#30.";
 fetchReply = async (url) => ({{ ok: true, status: 200, json: async () => (url === "/api/msg/m9" ? {{ body }} : {{}}) }});
 const tick = async () => {{ for (let i = 0; i < 5; i++) await Promise.resolve(); }};
 const b = more();
@@ -13416,7 +13421,7 @@ const base = {st};
 {REF_BOARD}
 const lateReplies = [];
 const answer = () => lateReplies.forEach((a) => a());
-fetchReply = (url) => new Promise((ok) => {{ lateReplies.push(() => ok({{ ok: true, status: 200, json: async () => ({{ body: "Late t3-codemode#2." }}) }})); }});
+fetchReply = (url) => new Promise((ok) => {{ lateReplies.push(() => ok({{ ok: true, status: 200, json: async () => ({{ body: "Late inspan#2." }}) }})); }});
 const tick = async () => {{ for (let i = 0; i < 5; i++) await Promise.resolve(); }};
 const b = board();
 b.cards = b.cards.map((c) => ({{ ...c, handle: "m9", text: "Raw?" }}));
@@ -13430,7 +13435,7 @@ return {{ full: c._full, gone: c.className }};
 }}"##
         ),
     );
-    assert_eq!(r["full"], json!({"text": "Late t3-codemode#2.", "ok": true}), "{r}");
+    assert_eq!(r["full"], json!({"text": "Late inspan#2.", "ok": true}), "{r}");
     assert_eq!(r["gone"], "card gone", "{r}");
 }
 
@@ -13495,7 +13500,7 @@ async fn a_ref_glued_to_text_across_markdown_marks_stays_plain_in_the_raw_messag
 {PAGE_HELPERS}
 const base = {st};
 {REF_BOARD}
-const body = "**t3-codemode#2**x, x**t3-codemode#2**, `t3-codemode#2`-y, t3-codemode#2-backup and **t3-codemode#2** alone.";
+const body = "**inspan#2**x, x**inspan#2**, `inspan#2`-y, inspan#2-backup and **inspan#2** alone.";
 fetchReply = async (url) => ({{ ok: true, status: 200, json: async () => (url === "/api/msg/m9" ? {{ body }} : {{}}) }});
 const b = board();
 b.cards = b.cards.map((c) => ({{ ...c, handle: "m9", text: "Raw?" }}));
@@ -13508,8 +13513,8 @@ return {{ refs: refs(pre), text: pre.textContent }};
 }}"##
         ),
     );
-    assert_eq!(r["refs"], json!([["ticket", "t3-codemode#2"]]), "{r}");
-    assert!(r["text"].as_str().unwrap().starts_with("**t3-codemode#2**x, x**t3-codemode#2**, `"), "{r}");
+    assert_eq!(r["refs"], json!([["ticket", "inspan#2"]]), "{r}");
+    assert!(r["text"].as_str().unwrap().starts_with("**inspan#2**x, x**inspan#2**, `"), "{r}");
 }
 
 #[tokio::test]
@@ -15601,7 +15606,7 @@ fn answer_scratch(s: &Srv, thread: &str, text: &str) {
 #[tokio::test]
 async fn a_mixed_launch_batch_resolves_its_free_text_lines_with_the_board_model() {
     let s = twin_board().await;
-    let lines = ["acme/widgets#1", "the login bug, widgets issue 12", "t3-codemode issue 380"];
+    let lines = ["acme/widgets#1", "the login bug, widgets issue 12", "inspan issue 380"];
     let got = launch(&s, json!(lines)).await;
     assert_eq!((&got[0]["ok"], &got[0]["resolution"]), (&json!(true), &json!("ref")), "{got:?}");
     for (slot, x) in got[1..].iter().enumerate() {
@@ -15621,7 +15626,7 @@ async fn a_mixed_launch_batch_resolves_its_free_text_lines_with_the_board_model(
     let brief = s.h.fake.sent()[0]["message"].as_str().unwrap().to_string();
     for want in [
         "1. \"the login bug, widgets issue 12\"",
-        "2. \"t3-codemode issue 380\"",
+        "2. \"inspan issue 380\"",
         "id \"p-twin\", title \"p-twin\", its issue 41 is other/widgets#41",
         "id \"p-scratch\", title \"p-scratch\", no git remote",
         "STRICT RULE",

@@ -41,7 +41,7 @@ pub const DEFAULT_PROVIDER: &str = "claudeAgent";
 pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
 pub const DEFAULT_EFFORT: &str = "high";
 const REVIEW_SUGGESTION: &str = "sol-loop from https://github.com/t3dotgg/tstack";
-const POOL_NOTE: &str = "t3cm picks the instance at launch with wf.pick";
+const POOL_NOTE: &str = "inspan picks the instance at launch with wf.pick";
 
 fn re(pattern: &str) -> Regex {
     Regex::new(pattern).expect("built-in pattern")
@@ -3326,7 +3326,7 @@ pub fn renewal(r: &Resolved, output: &str) -> (Value, Vec<String>) {
                 }
                 return (hit, warnings);
             }
-            Err(e) => warnings.push(format!("credentials /{pattern}/: t3cm cannot compile it ({e}); skipped")),
+            Err(e) => warnings.push(format!("credentials /{pattern}/: inspan cannot compile it ({e}); skipped")),
         }
     }
     (Value::Null, warnings)

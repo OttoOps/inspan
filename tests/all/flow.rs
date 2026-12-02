@@ -2870,7 +2870,7 @@ async fn backticked_phase_titles_resolve_and_backticked_prose_raises_no_parent()
     h.github.set_body(
         REPO,
         187,
-        "Adopt `cargo-mutants` as a full, low-friction part of `t3cm`'s testing workflow and CI without slowing down normal PR turnaround.\n",
+        "Adopt `cargo-mutants` as a full, low-friction part of `inspan`'s testing workflow and CI without slowing down normal PR turnaround.\n",
     );
     h.github.close_issue(REPO, 244);
     h.github.close_issue(REPO, 256);
@@ -5145,7 +5145,7 @@ async fn exact_spaced_paths_pending_worktrees_priority_displacement_optional_pr_
     );
     live_app.wf.set_skills_home(inspan::drift::Home::under(&hl.dir.path().join("home")));
     live_app.wf.set_slot_folders(inspan::slots::Folders::under(&hl.dir.path().join("home"), None));
-    live_app.wf.set_config_path(hl.dir.path().join("t3cm-config.json"));
+    live_app.wf.set_config_path(hl.dir.path().join("inspan-config.json"));
     live_app.wf.reconcile().await.unwrap();
 
     let launched_live: Vec<String> =
@@ -6106,7 +6106,7 @@ async fn board_triage_dag_proposes_read_only_and_writes_only_after_confirmation(
     assert!(prompt.contains("src/auth.rs") && prompt.contains("src/ui.rs"), "{prompt}");
     assert!(prompt.contains("acme/widgets#3"), "{prompt}");
     let blocked_exec = s.h.exec_as("launch:1", "async () => wf.issue({ url: 'acme/widgets#3', track: 'pwn' })").await;
-    assert!(blocked_exec.is_error, "triage scratch thread must not run t3cm execute ops: {}", blocked_exec.text);
+    assert!(blocked_exec.is_error, "triage scratch thread must not run inspan execute ops: {}", blocked_exec.text);
     assert!(blocked_exec.text.contains("read-only"), "{}", blocked_exec.text);
     let blocked_anon =
         s.h.exec("async () => wf.fileIssues({ repo: 'acme/widgets', issues: [{ title: 'pwn' }] })").await;

@@ -122,7 +122,7 @@ async fn oauth_session_calls_reauth_and_revoke() {
             {"sessionId": "old", "client": {"label": "t3-codemode"}, "issuedAt": "2026-11-01T00:00:00.000Z"},
             {"sessionId": "mine-old", "client": {"label": label}, "issuedAt": "2026-11-10T00:00:00.000Z"},
             {"sessionId": "legacy-mine", "client": {"label": legacy}, "issuedAt": "2026-11-18T00:00:00.000Z"},
-            {"sessionId": "sibling", "client": {"label": "t3-codemode@deadbeef"}, "issuedAt": "2026-11-17T00:00:00.000Z"},
+            {"sessionId": "sibling", "client": {"label": "inspan@deadbeef"}, "issuedAt": "2026-11-17T00:00:00.000Z"},
             {"sessionId": "new", "client": {"label": label}, "issuedAt": "2026-11-17T00:00:00.000Z"},
             {"sessionId": "other", "client": {"label": "T3 Code Desktop"}, "issuedAt": "2026-11-16T00:00:00.000Z"}
         ]);
@@ -310,11 +310,11 @@ fn signed_in_app() -> (u16, Arc<Store>, Arc<inspan::app::App>) {
 }
 
 #[tokio::test]
-async fn reconnects_when_t3_starts_after_t3cm_and_restarts() {
+async fn reconnects_when_t3_starts_after_inspan_and_restarts() {
     use inspan::connect::{self, Retry};
     use std::time::Duration;
 
-    if !in_child("t3_http::reconnects_when_t3_starts_after_t3cm_and_restarts").await {
+    if !in_child("t3_http::reconnects_when_t3_starts_after_inspan_and_restarts").await {
         return;
     }
     let (port, store, app) = signed_in_app();
@@ -413,7 +413,7 @@ async fn voice_session_is_lazy_stored_refreshed_rotated_and_redacted() {
             {"sessionId": "voice-stale", "client": {"label": voice_label}, "issuedAt": "2026-11-01T00:00:00.000Z"},
             {"sessionId": "voice-legacy", "client": {"label": legacy_voice}, "issuedAt": "2026-11-04T00:00:00.000Z"},
             {"sessionId": "mcp-mine", "client": {"label": mcp_label}, "issuedAt": "2026-11-02T00:00:00.000Z"},
-            {"sessionId": "voice-sibling", "client": {"label": "t3-codemode-voice@deadbeef"}, "issuedAt": "2026-11-03T00:00:00.000Z"}
+            {"sessionId": "voice-sibling", "client": {"label": "inspan-voice@deadbeef"}, "issuedAt": "2026-11-03T00:00:00.000Z"}
         ]);
         let out = tokio::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "t3_http::voice_session_is_lazy_stored_refreshed_rotated_and_redacted", "--nocapture"])
@@ -558,7 +558,7 @@ async fn t3_origin_must_be_loopback_http_or_https() {
     let signed_out = Arc::new(Store::open(&home.join("signed-out")).unwrap());
     let refusal = |origin: &str, source: &str| {
         format!(
-            "t3cm refuses {origin} from {source}: it sends its T3 bearer tokens only to a loopback http:// or an https:// origin; point it at a loopback or https:// T3 Code"
+            "inspan refuses {origin} from {source}: it sends its T3 bearer tokens only to a loopback http:// or an https:// origin; point it at a loopback or https:// T3 Code"
         )
     };
     let refuses = async |want: &str| {
@@ -633,5 +633,5 @@ async fn t3_redirects_are_not_followed() {
     let t3 = HttpT3::new(store, Arc::new(SystemClock));
     let err = t3.call("echo", json!({})).await.unwrap_err();
     assert!(err.message().contains("HTTP 307"), "{}", err.message());
-    assert_eq!(*hits.lock().unwrap(), 0, "t3cm followed T3's redirect with its bearer");
+    assert_eq!(*hits.lock().unwrap(), 0, "inspan followed T3's redirect with its bearer");
 }

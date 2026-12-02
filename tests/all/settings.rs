@@ -43,7 +43,7 @@ impl Board {
     }
 
     fn file(&self) -> PathBuf {
-        self.h.dir.path().join("t3cm-config.json")
+        self.h.dir.path().join("inspan-config.json")
     }
 
     fn write(&self, text: &str) {
@@ -524,7 +524,7 @@ async fn a_save_against_a_stale_revision_is_refused() {
 #[tokio::test(start_paused = true)]
 async fn a_change_during_the_member_check_is_not_overwritten() {
     let h = H::new();
-    let path = h.dir.path().join("t3cm-config.json");
+    let path = h.dir.path().join("inspan-config.json");
     let pool = json!({"mixed": true, "members": [{"instanceId": "claudeAgent", "model": "claude-opus-5-5"}]});
     let body = json!({"revision": Document::read(&path).unwrap().revision(), "file": {"pools": {"p": pool}}});
     h.fake.set_delay(Duration::from_secs(1));
@@ -1211,7 +1211,7 @@ async fn an_edit_under_an_empty_list_reaches_the_check() {
     let before = json!({"board": {"remote": []}, "pools": {"2": pool}});
     b.write(&before.to_string());
     let opened = b.settings().await;
-    assert_eq!(opened["errors"], json!([]), "t3cm accepts the list");
+    assert_eq!(opened["errors"], json!([]), "inspan accepts the list");
     let saved = json!({"revision": "next", "restart": [], "warnings": []});
     let r = run_dialog(
         &b.page().await,
@@ -1297,7 +1297,7 @@ async fn a_list_where_an_object_belongs_is_left_to_the_cli() {
   return {{ puts: puts(), editable: !!conf.draft, note: $("settings-notes").textContent }};"#
         );
         let (b, r) = drive(&before, &scenario).await;
-        assert_eq!(b.settings().await["errors"], json!([]), "t3cm accepts the list");
+        assert_eq!(b.settings().await["errors"], json!([]), "inspan accepts the list");
         assert_eq!((&r["puts"], &r["editable"]), (&json!([]), &json!(false)), "{key}: {r}");
         assert!(r["note"].as_str().unwrap().contains("inspan config edit"), "{key}: {r}");
     }

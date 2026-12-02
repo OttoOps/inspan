@@ -39,7 +39,7 @@ replacing the t3-codemode service an older release installed. Then it
 registers the MCP server with Claude
 Code and any T3 Antigravity profiles. By default it downloads the latest release from $REPO and checks
 it against the release's SHA256SUMS, and with gh signed in, its build
-provenance too. Then it asks whether to use the T3 workflow, and on yes runs
+provenance too. Then it asks whether to use the Inspan workflow, and on yes runs
 inspan skills install, which writes the release's workflow skills and applies
 their setup steps. Skills that npx skills or a copy by hand installed are
 replaced (inspan skills install --take-over) unless you say no. A rerun brings
@@ -734,23 +734,23 @@ install_workflow() {
     *'"installed": "'*) cmd=(update) ;;
     *'"foreign": {'*)
       cmd=(install --take-over)
-      question="npx skills or a copy by hand installed the T3 workflow skills here. Replace them with this release's, and have inspan keep them current?"
+      question="npx skills or a copy by hand installed the Inspan workflow skills here. Replace them with this release's, and have inspan keep them current?"
       ;;
     *)
       cmd=(install)
-      question="Use the T3 workflow?"
+      question="Use the Inspan workflow?"
       ;;
   esac
   case "$WORKFLOW:${cmd[0]}" in
     no:*)
-      echo "Left the T3 workflow skills alone; to have inspan manage them, run: inspan skills ${cmd[*]}"
+      echo "Left the Inspan workflow skills alone; to have inspan manage them, run: inspan skills ${cmd[*]}"
       return
       ;;
     yes:*) ;;
-    :update) echo "inspan installed the T3 workflow skills here, so this install brings them to its release (--no-workflow skips that)." ;;
+    :update) echo "inspan installed the Inspan workflow skills here, so this install brings them to its release (--no-workflow skips that)." ;;
     *)
       if ! ask "$question"; then
-        echo "Left the T3 workflow skills alone; to have inspan manage them, run: inspan skills ${cmd[*]}"
+        echo "Left the Inspan workflow skills alone; to have inspan manage them, run: inspan skills ${cmd[*]}"
         return
       fi
       ;;

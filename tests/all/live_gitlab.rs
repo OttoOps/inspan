@@ -103,7 +103,7 @@ impl Live {
         run(
             c,
             "git",
-            &["-c", "user.name=t3cm live test", "-c", "user.email=noreply@example.com", "commit", "-qm", &branch],
+            &["-c", "user.name=inspan live test", "-c", "user.email=noreply@example.com", "commit", "-qm", &branch],
         );
         run(c, "git", &["push", "-q", "origin", &branch]);
         let head = run(c, "git", &["rev-parse", "HEAD"]);
@@ -205,7 +205,7 @@ async fn live_a_waiting_merge_request_merges_once_its_pipeline_passes() {
 
     let out = l.merge(iid, &head).await;
     assert_eq!(out["status"], "waiting", "{out}");
-    assert_ne!(l.mr(iid)["merge_when_pipeline_succeeds"], true, "t3cm holds the approval, not GitLab");
+    assert_ne!(l.mr(iid)["merge_when_pipeline_succeeds"], true, "inspan holds the approval, not GitLab");
 
     l.until("the merge", 900, |l| l.mr(iid)["state"] == "merged").await;
     assert_eq!(l.mr(iid)["sha"], head.as_str());

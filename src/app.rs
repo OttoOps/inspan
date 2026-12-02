@@ -430,7 +430,7 @@ impl App {
         match got {
             Ok(Ok(p)) => Ok(p),
             _ => Err(format!(
-                "t3cm is busy: {} runs are in progress and none finished within {} ms; retry shortly",
+                "inspan is busy: {} runs are in progress and none finished within {} ms; retry shortly",
                 config.max_concurrent_runs, config.run_queue_ms
             )),
         }
@@ -797,7 +797,7 @@ impl App {
             && self.store.read_only_thread(c).map_err(store_err)?
         {
             return Err(
-                "triage and launch resolver scratch threads are read-only; no t3cm tool or wf operations are allowed"
+                "triage and launch resolver scratch threads are read-only; no inspan tool or wf operations are allowed"
                     .into(),
             );
         }
@@ -902,7 +902,7 @@ impl App {
             return Err(format!("unknown T3 tool {name:?}; use the search tool to find the right name"));
         };
         if self.config().deny.contains(&resolved) {
-            return Err(format!("{resolved} is denied by the t3-codemode deny list; do not retry it"));
+            return Err(format!("{resolved} is denied by the inspan deny list; do not retry it"));
         }
         let input = object_input(&format!("t3.{resolved}"), input)?;
         let child = (resolved == "t3_thread_launch").then(|| input["message"].as_str().and_then(join_target)).flatten();

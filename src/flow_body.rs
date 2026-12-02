@@ -2686,7 +2686,7 @@ The UI depends on the config file.
 
     #[test]
     fn backticked_word_followed_by_prose_is_not_an_inline_target() {
-        let body = "Adopt `cargo-mutants` as a full, low-friction part of `t3cm`'s testing workflow and CI without slowing down normal PR turnaround.\n";
+        let body = "Adopt `cargo-mutants` as a full, low-friction part of `inspan`'s testing workflow and CI without slowing down normal PR turnaround.\n";
         let p = parse_body(REPO, body);
         assert_eq!(p, ParsedBody::default());
 

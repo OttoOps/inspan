@@ -140,7 +140,7 @@ pub(crate) fn change_of(tool: &str, repo: &str, pr: u64, forges: &Forges) -> Res
         [host, path @ ..] if path.len() >= 2 && path.iter().all(|p| gl_name(p)) => {
             if gitlab_cli(forges, host).is_none() {
                 bail!(
-                    "{tool}: {host} is not listed under forges in t3cm's config.json, so t3cm cannot read merge requests there"
+                    "{tool}: {host} is not listed under forges in inspan's config.json, so inspan cannot read merge requests there"
                 );
             }
             Ok(ChangeRef::gitlab(host, &path.join("/"), pr))
@@ -379,7 +379,7 @@ fn part(ln: &Link) -> Option<(u32, u32)> {
 }
 
 fn superseded() -> Value {
-    json!({"status": "superseded", "detail": "a newer head of this PR was recorded while t3cm checked this one"})
+    json!({"status": "superseded", "detail": "a newer head of this PR was recorded while inspan checked this one"})
 }
 
 pub(crate) fn chain_label(ids: &[&str]) -> String {
@@ -602,7 +602,9 @@ impl Wf {
             return Ok(());
         };
         let note = match (v["set"] == true, v["changed"] == true, v["message"].as_str()) {
-            (true, true, _) => format!("{} merged PR {n}/{total}, so t3cm moved {issue} back to In progress", wl.label),
+            (true, true, _) => {
+                format!("{} merged PR {n}/{total}, so inspan moved {issue} back to In progress", wl.label)
+            }
             (true, false, _) => return Ok(()),
             (false, _, Some(m)) => {
                 format!("{} merged PR {n}/{total}, but {issue}'s Status did not move: {m}", wl.label)
@@ -692,7 +694,7 @@ impl Wf {
             Some("this thread reports to the board itself".to_string())
         } else if !policy.relay {
             self.reach.hit(ReachPoint::RelayOffFallback);
-            Some("relay is off for this link in t3cm's roles config".into())
+            Some("relay is off for this link in inspan's roles config".into())
         } else if ticket.is_none() {
             Some("the ticket reports to an overseer thread, not to the board".into())
         } else {
@@ -821,7 +823,7 @@ impl Wf {
             body.push('\n');
             body.push_str(x);
         }
-        body.push_str(&format!("\n\nt3cm left this to the ticket: {why}."));
+        body.push_str(&format!("\n\ninspan left this to the ticket: {why}."));
         let args = SendArgs { kind: kind.into(), body, gate, wake: None, options: None, expect_pr };
         let mut out = self.send(me, args).await?;
         if out["status"] == "superseded" {
@@ -864,14 +866,14 @@ impl Wf {
                 .filter_map(|s| s["ref"].as_str().or(s["name"].as_str()).map(String::from))
                 .collect(),
             Err(err) => {
-                let why = format!("t3cm could not resolve the passes slot ({err:#})");
+                let why = format!("inspan could not resolve the passes slot ({err:#})");
                 return self.to_ticket(me, ln, e, &why, None, true).await;
             }
         };
         let pr = match self.read_pr(&e.repo, e.number).await {
             Ok(pr) => pr,
             Err(err) => {
-                let why = format!("t3cm could not read {} on {} ({err:#})", e.label(), e.forge());
+                let why = format!("inspan could not read {} on {} ({err:#})", e.label(), e.forge());
                 return self.to_ticket(me, ln, e, &why, None, true).await;
             }
         };
@@ -879,7 +881,7 @@ impl Wf {
         gaps.extend(description_gaps(&pr.body, &brief, &e.repo, &issue_refs(ln, &e.repo)));
         if gaps.is_empty() && e.no_ci {
             let why = "this repo runs no CI on PRs, so the ticket runs the brief's checks on the PR head";
-            let extra = "t3cm checked the description and the Publishing line, and both hold.";
+            let extra = "inspan checked the description and the Publishing line, and both hold.";
             return self.to_ticket(me, ln, e, why, Some(extra), true).await;
         }
         let _g = self.lock.lock().await;
@@ -898,7 +900,7 @@ impl Wf {
                 e.number
             );
             let note = format!(
-                "{} opened {} ({h}); t3cm sent the worker the rewrite request, as it is missing {missing}",
+                "{} opened {} ({h}); inspan sent the worker the rewrite request, as it is missing {missing}",
                 wl.label,
                 e.url()
             );
@@ -907,14 +909,14 @@ impl Wf {
                 "detail": "do what message says, then send wf.pr opened again for this PR"}));
         }
         let note = format!(
-            "{} opened {} at head {} ({h}); t3cm checked its description and Publishing line",
+            "{} opened {} at head {} ({h}); inspan checked its description and Publishing line",
             wl.label,
             e.url(),
             e.short()
         );
         self.handled(me, &cur_ticket.child, &note)?;
         Ok(json!({"status": "open", "handle": h,
-            "detail": "t3cm checked the description and the Publishing line; send wf.pr ready once the checks pass"}))
+            "detail": "inspan checked the description and the Publishing line; send wf.pr ready once the checks pass"}))
     }
 
     fn pr_updated_locked(&self, me: &str, prev: &Link, ticket: &Link, e: &Event) -> Result<Value> {
@@ -949,12 +951,12 @@ impl Wf {
         let dropped = if ids.is_empty() {
             String::new()
         } else {
-            format!("; t3cm dropped merge card {} for the old head", ids.join(", "))
+            format!("; inspan dropped merge card {} for the old head", ids.join(", "))
         };
         let note = format!("{} moved {} to head {} ({h}){what}{dropped}", wl.label, e.url(), e.short());
         self.handled(me, &ticket.child, &note)?;
         Ok(json!({"status": "recorded", "handle": h, "dropped": ids,
-            "detail": "t3cm recorded the new head; send wf.pr ready for it once its checks pass"}))
+            "detail": "inspan recorded the new head; send wf.pr ready for it once its checks pass"}))
     }
 
     pub(crate) fn queue_worker_reply(&self, worker: &str, body: &str) -> Result<()> {
@@ -975,7 +977,7 @@ impl Wf {
         if self.moved_on(me, ln)? {
             return Ok(superseded());
         }
-        let body = format!("t3cm could not open the merge gate for {}: {reason}.", e.url());
+        let body = format!("inspan could not open the merge gate for {}: {reason}.", e.url());
         self.queue_worker_reply(me, &body)?;
         if let Some(mut wl) = self.store.link_get(me)?
             && let Some(lp) = wl.pr.as_mut()
@@ -998,7 +1000,7 @@ impl Wf {
         let pr = match self.read_pr(&e.repo, e.number).await {
             Ok(pr) => pr,
             Err(err) => {
-                let why = format!("t3cm could not read {} on {} ({err:#})", e.label(), e.forge());
+                let why = format!("inspan could not read {} on {} ({err:#})", e.label(), e.forge());
                 return self.fallback(me, ln, e, &why, None, false).await;
             }
         };
@@ -1041,7 +1043,7 @@ impl Wf {
                     self.queue_worker_reply(me, &body)?;
                 }
                 let note = format!(
-                    "{} sent ready for {} at head {}, but a check failed: {f}; t3cm sent it back to the worker",
+                    "{} sent ready for {} at head {}, but a check failed: {f}; inspan sent it back to the worker",
                     ln.label,
                     e.url(),
                     short(&head)
@@ -1060,7 +1062,7 @@ impl Wf {
                     Forge::Github => "GitHub shows no finished check run",
                     Forge::Gitlab { .. } => "GitLab shows no finished pipeline",
                 };
-                let why = format!("{what} at head {}, so t3cm cannot verify the checks", short(&head));
+                let why = format!("{what} at head {}, so inspan cannot verify the checks", short(&head));
                 return self.fallback(me, ln, e, &why, None, false).await;
             }
             CheckState::Passed(settled) => settled,
@@ -1079,7 +1081,7 @@ impl Wf {
             self.remember(me, e, &head, true, source == ReadySource::Direct)?;
             if !was_waiting {
                 let note = format!(
-                    "{} sent ready for {} at head {}; t3cm is waiting ({wait})",
+                    "{} sent ready for {} at head {}; inspan is waiting ({wait})",
                     ln.label,
                     e.url(),
                     short(&head)
@@ -1088,7 +1090,7 @@ impl Wf {
             }
             let reconcile = self.config().board.reconcile_idle_minutes > 0;
             let detail = if reconcile {
-                "t3cm opens the merge gate once they finish; a failed check comes back to you as a reply"
+                "inspan opens the merge gate once they finish; a failed check comes back to you as a reply"
             } else {
                 "PR reconcile is off, so send wf.pr ready again once they finish"
             };
@@ -1110,17 +1112,17 @@ impl Wf {
         if pr.more_files {
             self.reach.hit(ReachPoint::PrFilesPaginatedFallback);
             return self
-                .fallback(me, ln, e, "the PR changes more than 100 files, past what t3cm reads", None, true)
+                .fallback(me, ln, e, "the PR changes more than 100 files, past what inspan reads", None, true)
                 .await;
         }
         let Some((n, total)) = part(ln) else {
-            let why = "the worker's link has no part n/N, so t3cm cannot tell whether this is the ticket's last PR";
+            let why = "the worker's link has no part n/N, so inspan cannot tell whether this is the ticket's last PR";
             return self.fallback(me, ln, e, why, None, true).await;
         };
         let delivery = match self.slots_of(me, rep).await {
             Ok(eff) => eff["delivery"].clone(),
             Err(err) => {
-                let why = format!("t3cm could not resolve the delivery slot ({err:#})");
+                let why = format!("inspan could not resolve the delivery slot ({err:#})");
                 return self.fallback(me, ln, e, &why, None, true).await;
             }
         };
@@ -1153,7 +1155,7 @@ impl Wf {
             return Ok(superseded());
         }
         let Some(mut t) = self.store.link_get(&ticket.child)?.filter(|t| !t.closed) else {
-            bail!("the ticket's link closed while t3cm checked the PR");
+            bail!("the ticket's link closed while inspan checked the PR");
         };
         let h = self.store.msg_new(me, &t.child, "gate", &body, &self.now())?;
         let mut other_ready = false;
@@ -1209,7 +1211,7 @@ impl Wf {
         }
         let quoted: Vec<String> = plan.options.iter().map(|o| json!(o).to_string()).collect();
         let mut note = format!(
-            "{} sent ready for {} ({h}); t3cm checked it on {} at head {} and opened merge card {card} with {}",
+            "{} sent ready for {} ({h}); inspan checked it on {} at head {} and opened merge card {card} with {}",
             ln.label,
             e.url(),
             e.forge(),
@@ -1254,7 +1256,7 @@ impl Wf {
             let Some(p) = &s.pr else {
                 if s.child != me && s.closed_how.as_deref() == Some("handoff") {
                     return Err(format!(
-                        "{} handed off without sending its PR through wf.pr, so t3cm cannot gather the ticket's changed files",
+                        "{} handed off without sending its PR through wf.pr, so inspan cannot gather the ticket's changed files",
                         s.label
                     ));
                 }
@@ -1270,13 +1272,13 @@ impl Wf {
         for (repo, number) in prs {
             let pr = self.read_pr(&repo, number).await.map_err(|err| {
                 let forge = ChangeRef::of_key(&repo, number).forge.name();
-                format!("t3cm could not read {repo}#{number} on {forge} ({err:#})")
+                format!("inspan could not read {repo}#{number} on {forge} ({err:#})")
             })?;
             if pr.change.state == State::Closed {
                 continue;
             }
             if pr.more_files {
-                return Err(format!("{repo}#{number} changes more than 100 files, past what t3cm reads"));
+                return Err(format!("{repo}#{number} changes more than 100 files, past what inspan reads"));
             }
             for f in pr.files {
                 if !all.contains(&f) {
@@ -1305,7 +1307,7 @@ impl Wf {
             wl.gate_since = None;
             self.store.link_save(&wl)?;
             let body = format!(
-                "The head of {} moved to {} outside this thread, so t3cm dropped its merge card. Send wf.pr updated for the new head, and ready once its checks pass.",
+                "The head of {} moved to {} outside this thread, so inspan dropped its merge card. Send wf.pr updated for the new head, and ready once its checks pass.",
                 self.host.url(&ChangeRef::of_key(repo, number)),
                 short(head)
             );

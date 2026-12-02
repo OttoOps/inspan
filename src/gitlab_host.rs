@@ -272,15 +272,15 @@ impl GitlabHost {
                     || rest.body["http_status"] == 406
                     || ((200..300).contains(&rest.status) && rest.body["status"] != "error") =>
             {
-                Landed::Waiting(format!("{why}; t3cm took back GitLab's auto-merge and holds the approval itself"))
+                Landed::Waiting(format!("{why}; inspan took back GitLab's auto-merge and holds the approval itself"))
             }
             Ok(rest) => Landed::Waiting(format!(
-                "{why}, and GitLab will merge it on its own: t3cm could not cancel the auto-merge (HTTP {}: {})",
+                "{why}, and GitLab will merge it on its own: inspan could not cancel the auto-merge (HTTP {}: {})",
                 rest.status,
                 message(&rest.body)
             )),
             Err(e) => Landed::Waiting(format!(
-                "{why}, and GitLab will merge it on its own: t3cm could not cancel the auto-merge ({e:#})"
+                "{why}, and GitLab will merge it on its own: inspan could not cancel the auto-merge ({e:#})"
             )),
         }
     }
@@ -305,7 +305,7 @@ impl GitlabHost {
             409 => Landed::Refused(format!("head moved: GitLab no longer has the merge request at {short} ({msg})")),
             422 => Landed::Refused(format!("GitLab could not merge it ({msg})")),
             401 | 403 => Landed::Refused(format!(
-                "t3cm's GitLab login has no permission to merge it (HTTP {}: {msg})",
+                "inspan's GitLab login has no permission to merge it (HTTP {}: {msg})",
                 rest.status
             )),
             400 => Landed::Refused(format!("GitLab refused the merge, and may require the head sha (HTTP 400: {msg})")),
@@ -450,7 +450,7 @@ impl CodeHost for GitlabHost {
             let (diffs, more) = self.pages(to, r, "/diffs", DIFF_PAGES).await.map_err(|e| anyhow!(e))?;
             let after = self.rest(to, r, "").await.map_err(|e| anyhow!(e))?;
             if text(&after["sha"]) != change.head {
-                return Err(anyhow!("the merge request head moved while t3cm read it"));
+                return Err(anyhow!("the merge request head moved while inspan read it"));
             }
             Ok(Viewed::Found(Box::new(Detail {
                 change,

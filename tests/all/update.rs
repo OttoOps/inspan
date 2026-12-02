@@ -65,7 +65,7 @@ impl Env {
         self.dir.path().join("state")
     }
 
-    fn t3cm(&self, args: &[&str]) -> Output {
+    fn inspan(&self, args: &[&str]) -> Output {
         Command::new(&self.bin)
             .args(args)
             .env_clear()
@@ -151,7 +151,7 @@ fn leftovers(bin: &Path) -> Vec<String> {
 async fn check_reports_the_newer_release_and_caches_it() {
     let env = setup(NEW, false).await;
     let (out, cached) = tokio::task::spawn_blocking(move || {
-        let o = env.t3cm(&["update", "--check"]);
+        let o = env.inspan(&["update", "--check"]);
         (o, std::fs::read_to_string(env.state().join("update-check.json")).unwrap_or_default())
     })
     .await
@@ -167,7 +167,7 @@ async fn check_reports_the_newer_release_and_caches_it() {
 async fn update_replaces_the_binary_in_place() {
     let env = setup(NEW, false).await;
     let (out, after, files) = tokio::task::spawn_blocking(move || {
-        let out = env.t3cm(&["update", "--no-restart", "--port", "9"]);
+        let out = env.inspan(&["update", "--no-restart", "--port", "9"]);
         let after = Command::new(&env.bin).arg("--version").output().unwrap();
         (out, String::from_utf8_lossy(&after.stdout).trim().to_string(), leftovers(&env.bin))
     })
@@ -186,7 +186,7 @@ async fn a_checksum_mismatch_leaves_the_binary_alone() {
     let env = setup(NEW, true).await;
     let before = std::fs::read(&env.bin).unwrap();
     let (out, after, files) = tokio::task::spawn_blocking(move || {
-        let out = env.t3cm(&["update", "--no-restart"]);
+        let out = env.inspan(&["update", "--no-restart"]);
         (out, std::fs::read(&env.bin).unwrap(), leftovers(&env.bin))
     })
     .await
@@ -202,7 +202,7 @@ async fn a_binary_that_misreports_its_version_is_refused() {
     let env = setup("0.0.1", false).await;
     let before = std::fs::read(&env.bin).unwrap();
     let (out, after) = tokio::task::spawn_blocking(move || {
-        let out = env.t3cm(&["update", "--no-restart"]);
+        let out = env.inspan(&["update", "--no-restart"]);
         (out, std::fs::read(&env.bin).unwrap())
     })
     .await
@@ -215,7 +215,7 @@ async fn a_binary_that_misreports_its_version_is_refused() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unpublished_version_fails_cleanly() {
     let env = setup(NEW, false).await;
-    let out = tokio::task::spawn_blocking(move || env.t3cm(&["update", "--no-restart", "--version", "v8.0.0"]))
+    let out = tokio::task::spawn_blocking(move || env.inspan(&["update", "--no-restart", "--version", "v8.0.0"]))
         .await
         .unwrap();
     assert!(!out.status.success());
@@ -230,7 +230,7 @@ esac
 "#;
 
 fn install_skills(env: &Env) {
-    let out = env.t3cm(&["skills", "install"]);
+    let out = env.inspan(&["skills", "install"]);
     assert!(out.status.success(), "{}", text(&out));
 }
 
@@ -239,7 +239,7 @@ async fn update_brings_managed_skills_to_the_new_release() {
     let env = serve_release(SKILLS_STUB, None, false, "bin").await;
     let (out, call) = tokio::task::spawn_blocking(move || {
         install_skills(&env);
-        let out = env.t3cm(&["update", "--no-restart", "--port", "9"]);
+        let out = env.inspan(&["update", "--no-restart", "--port", "9"]);
         (out, std::fs::read_to_string(env.dir.path().join("skills-call")).unwrap_or_default())
     })
     .await
@@ -249,10 +249,10 @@ async fn update_brings_managed_skills_to_the_new_release() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn update_leaves_skills_alone_when_t3cm_did_not_install_them() {
+async fn update_leaves_skills_alone_when_inspan_did_not_install_them() {
     let env = serve_release(SKILLS_STUB, None, false, "bin").await;
     let (out, called) = tokio::task::spawn_blocking(move || {
-        let out = env.t3cm(&["update", "--no-restart", "--port", "9"]);
+        let out = env.inspan(&["update", "--no-restart", "--port", "9"]);
         (out, env.dir.path().join("skills-call").exists())
     })
     .await
@@ -266,7 +266,7 @@ async fn a_failed_skills_sync_fails_the_update_but_keeps_the_new_binary() {
     let env = serve_release(&SKILLS_STUB.replace("${STUB_EXIT:-0}", "1"), None, false, "bin").await;
     let (out, after) = tokio::task::spawn_blocking(move || {
         install_skills(&env);
-        let out = env.t3cm(&["update", "--no-restart", "--port", "9"]);
+        let out = env.inspan(&["update", "--no-restart", "--port", "9"]);
         (out, Command::new(&env.bin).arg("--version").output().unwrap())
     })
     .await
@@ -285,7 +285,7 @@ async fn an_up_to_date_update_still_repairs_the_skills() {
         install_skills(&env);
         let file = env.dir.path().join(".agents/skills/inspan-worker/procedure.md");
         std::fs::remove_file(&file).unwrap();
-        let out = env.t3cm(&["update", "--no-restart", "--port", "9", "--version", &current]);
+        let out = env.inspan(&["update", "--no-restart", "--port", "9", "--version", &current]);
         (out, file.is_file())
     })
     .await
@@ -307,11 +307,11 @@ async fn an_up_to_date_update_waits_for_a_running_update() {
         std::fs::create_dir_all(env.state()).unwrap();
         let lock = std::fs::File::create(env.state().join("update.lock")).unwrap();
         lock.lock().unwrap();
-        let blocked = env.t3cm(&["update", "--no-restart", "--port", "9", "--version", &current]);
+        let blocked = env.inspan(&["update", "--no-restart", "--port", "9", "--version", &current]);
         let back_while_held = file.is_file();
         lock.unlock().unwrap();
         drop(lock);
-        let after = env.t3cm(&["update", "--no-restart", "--port", "9", "--version", &current]);
+        let after = env.inspan(&["update", "--no-restart", "--port", "9", "--version", &current]);
         (blocked, back_while_held, after, file.is_file())
     })
     .await
@@ -391,7 +391,7 @@ esac
         }
 
         fn update(&self) -> Output {
-            self.env.t3cm(&["update", "--port", &self.port.to_string()])
+            self.env.inspan(&["update", "--port", &self.port.to_string()])
         }
     }
 
@@ -507,7 +507,7 @@ esac
 
     fn legacy_update(svc: &Service) -> Output {
         let current = format!("v{}", env!("CARGO_PKG_VERSION"));
-        svc.env.t3cm(&["update", "--port", &svc.port.to_string(), "--version", &current])
+        svc.env.inspan(&["update", "--port", &svc.port.to_string(), "--version", &current])
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -552,7 +552,7 @@ esac
         ] {
             assert!(calls.contains(call), "{call} missing: {calls}");
         }
-        let again = svc.env.t3cm(&[
+        let again = svc.env.inspan(&[
             "update",
             "--port",
             &svc.port.to_string(),
@@ -677,7 +677,7 @@ esac
         let svc = legacy_installed().await;
         let (out, svc) = tokio::task::spawn_blocking(move || {
             let current = format!("v{}", env!("CARGO_PKG_VERSION"));
-            (svc.env.t3cm(&["update", "--no-restart", "--port", &svc.port.to_string(), "--version", &current]), svc)
+            (svc.env.inspan(&["update", "--no-restart", "--port", &svc.port.to_string(), "--version", &current]), svc)
         })
         .await
         .unwrap();
@@ -754,7 +754,7 @@ esac
         std::fs::write(svc.fake().join("hide-pid"), "").unwrap();
         let before = std::fs::read(&svc.env.bin).unwrap();
         let (out, svc) = tokio::task::spawn_blocking(move || {
-            (svc.env.t3cm(&["update", "--no-restart", "--port", &svc.port.to_string()]), svc)
+            (svc.env.inspan(&["update", "--no-restart", "--port", &svc.port.to_string()]), svc)
         })
         .await
         .unwrap();
@@ -781,7 +781,7 @@ esac
         let port = svc.port.to_string();
         let mut args = vec!["update", "--port", &port, "--version", &current];
         args.extend_from_slice(extra);
-        svc.env.t3cm(&args)
+        svc.env.inspan(&args)
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -886,7 +886,7 @@ esac
             assert!(wait_for(other_port, "0.0.1"), "the separate listener never served 0.0.1");
             let current = format!("v{}", env!("CARGO_PKG_VERSION"));
             let port = other_port.to_string();
-            let out = svc.env.t3cm(&["update", "--port", &port, "--version", &current]);
+            let out = svc.env.inspan(&["update", "--port", &port, "--version", &current]);
             (out, svc)
         })
         .await
@@ -921,7 +921,7 @@ async fn up_to_date_update(prepare: fn(&Path)) -> Output {
     let current = format!("v{}", env!("CARGO_PKG_VERSION"));
     tokio::task::spawn_blocking(move || {
         prepare(env.dir.path());
-        env.t3cm(&["update", "--no-restart", "--port", "9", "--version", &current])
+        env.inspan(&["update", "--no-restart", "--port", "9", "--version", &current])
     })
     .await
     .unwrap()
@@ -993,7 +993,7 @@ async fn check_never_names_an_older_release_as_latest() {
     assert_installed_is_newer();
     let mut env = setup(NEW, false).await;
     env.url = serve_older_latest().await;
-    let out = tokio::task::spawn_blocking(move || env.t3cm(&["update", "--check"])).await.unwrap();
+    let out = tokio::task::spawn_blocking(move || env.inspan(&["update", "--check"])).await.unwrap();
     let t = text(&out);
     assert!(out.status.success(), "{t}");
     assert!(!t.contains(&format!("latest release: {OLDER}")), "{t}");

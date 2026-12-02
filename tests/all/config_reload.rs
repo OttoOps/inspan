@@ -12,7 +12,7 @@ use crate::common::*;
 use crate::config_edit::{Cfg, apply, every_kind_of_key, set};
 
 fn file(h: &H) -> PathBuf {
-    h.dir.path().join("t3cm-config.json")
+    h.dir.path().join("inspan-config.json")
 }
 
 fn write(h: &H, config: Value) {

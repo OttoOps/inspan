@@ -539,7 +539,7 @@ fn loses_nothing_saved_under_the_lock(file: &Path, write: impl FnOnce() + Send) 
 fn saving_the_ask_model_takes_the_config_lock() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let h = rt.block_on(async { H::new() });
-    let file = h.dir.path().join("t3cm-config.json");
+    let file = h.dir.path().join("inspan-config.json");
     std::fs::write(&file, r#"{"bodyCap": 900}"#).unwrap();
     let body = json!({"mode": "model", "provider": "claudeAgent", "model": "claude-opus-5-5"});
     loses_nothing_saved_under_the_lock(&file, || {
@@ -572,7 +572,7 @@ fn board_unexpose_takes_the_config_lock() {
 fn the_ask_and_remote_writers_keep_the_files_layout() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let h = rt.block_on(async { H::new() });
-    let file = h.dir.path().join("t3cm-config.json");
+    let file = h.dir.path().join("inspan-config.json");
     let deny = "\"deny\":  [\"t3_project_delete\"]";
     std::fs::write(&file, format!("{{\n    {deny},\n    \"board\": null\n}}\n")).unwrap();
     let ts = FakeTailscale::default();
@@ -593,7 +593,7 @@ fn the_ask_and_remote_writers_keep_the_files_layout() {
 fn a_rejected_ask_save_does_not_repeat_the_files_values() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let h = rt.block_on(async { H::new() });
-    let file = h.dir.path().join("t3cm-config.json");
+    let file = h.dir.path().join("inspan-config.json");
     let body = json!({"mode": "model", "provider": "claudeAgent", "model": "claude-opus-5-5"});
     for text in [r#"{"board": "private-value"}"#, r#""private-value""#, r#"{"board": ["private-value"]}"#] {
         std::fs::write(&file, text).unwrap();

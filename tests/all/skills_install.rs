@@ -4,7 +4,7 @@ use std::process::{Command, Output};
 use inspan::skills::{self, Bundle, FileState, Mode, Options, Paths, SkillState};
 use serde_json::{Value, json};
 
-fn t3cm(home: &Path, args: &[&str]) -> Output {
+fn inspan(home: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_inspan"))
         .args(args)
         .env("HOME", home)
@@ -36,17 +36,17 @@ pub(crate) fn repo_skills() -> PathBuf {
 }
 
 fn status_json(home: &Path) -> (bool, Value) {
-    let out = t3cm(home, &["skills", "status", "--json"]);
+    let out = inspan(home, &["skills", "status", "--json"]);
     (out.status.success(), serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{}", text(&out))))
 }
 
 #[test]
 fn install_then_status_reports_every_skill_current_from_an_empty_home() {
     let home = tempfile::tempdir().unwrap();
-    let out = t3cm(home.path(), &["skills", "install"]);
+    let out = inspan(home.path(), &["skills", "install"]);
     assert!(out.status.success(), "{}", text(&out));
     let release = env!("CARGO_PKG_VERSION");
-    let out = t3cm(home.path(), &["skills", "status"]);
+    let out = inspan(home.path(), &["skills", "status"]);
     assert!(out.status.success(), "{}", text(&out));
     let shown = text(&out);
     for name in ["inspan-setup", "inspan-overseer", "inspan-ticket", "inspan-worker", "inspan-workflow"] {
@@ -71,7 +71,7 @@ fn install_then_status_reports_every_skill_current_from_an_empty_home() {
 #[test]
 fn update_keeps_a_locally_edited_file_unless_forced() {
     let home = tempfile::tempdir().unwrap();
-    assert!(t3cm(home.path(), &["skills", "install"]).status.success());
+    assert!(inspan(home.path(), &["skills", "install"]).status.success());
     let edited = skills_dir(home.path()).join("inspan-worker").join("procedure.md");
     let mut body = std::fs::read_to_string(&edited).unwrap();
     body.push_str("\nA local rule.\n");
@@ -79,7 +79,7 @@ fn update_keeps_a_locally_edited_file_unless_forced() {
     let removed = skills_dir(home.path()).join("inspan-ticket").join("SKILL.md");
     std::fs::remove_file(&removed).unwrap();
 
-    let out = t3cm(home.path(), &["skills", "update"]);
+    let out = inspan(home.path(), &["skills", "update"]);
     assert!(out.status.success(), "{}", text(&out));
     assert!(text(&out).contains("inspan-worker/procedure.md"), "{}", text(&out));
     assert!(text(&out).contains("--force"), "{}", text(&out));
@@ -93,7 +93,7 @@ fn update_keeps_a_locally_edited_file_unless_forced() {
     assert_eq!(worker["files"], json!([{"path": "inspan-worker/procedure.md", "state": "edited"}]));
     assert_eq!(st["fix"], "inspan skills update --force");
 
-    let out = t3cm(home.path(), &["skills", "update", "--force"]);
+    let out = inspan(home.path(), &["skills", "update", "--force"]);
     assert!(out.status.success(), "{}", text(&out));
     assert_eq!(
         std::fs::read(&edited).unwrap(),
@@ -133,7 +133,7 @@ pub(crate) fn npx_install(home: &Path, edit: bool) -> PathBuf {
     for name in ["inspan-setup", "inspan-overseer", "inspan-ticket", "inspan-worker", "inspan-workflow"] {
         entries.insert(
             name.into(),
-            json!({"source": "OttoOps/t3-codemode", "sourceType": "github", "commit": "8e179c3aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "skillPath": format!("skills/{name}/SKILL.md")}),
+            json!({"source": "OttoOps/inspan", "sourceType": "github", "commit": "8e179c3aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "skillPath": format!("skills/{name}/SKILL.md")}),
         );
     }
     let lock = home.join(".agents").join(".skill-lock.json");
@@ -145,7 +145,7 @@ pub(crate) fn npx_install(home: &Path, edit: bool) -> PathBuf {
 fn status_reports_an_npx_skills_install_and_its_skew() {
     let home = tempfile::tempdir().unwrap();
     npx_install(home.path(), true);
-    let out = t3cm(home.path(), &["skills", "status"]);
+    let out = inspan(home.path(), &["skills", "status"]);
     assert!(!out.status.success());
     let shown = text(&out);
     assert!(shown.contains("npx skills (commit 8e179c3)"), "{shown}");
@@ -164,14 +164,14 @@ fn install_takes_over_an_npx_skills_install_only_when_asked() {
     let before = std::fs::read(&lock).unwrap();
 
     for args in [&["skills", "install"][..], &["skills", "update"][..]] {
-        let out = t3cm(home.path(), args);
+        let out = inspan(home.path(), args);
         assert!(!out.status.success(), "{args:?}");
         assert!(text(&out).contains("inspan skills install --take-over"), "{}", text(&out));
     }
     assert_eq!(std::fs::read(&lock).unwrap(), before, "nothing changes without --take-over");
     assert!(!manifest_path(home.path()).exists());
 
-    let out = t3cm(home.path(), &["skills", "install", "--take-over"]);
+    let out = inspan(home.path(), &["skills", "install", "--take-over"]);
     assert!(out.status.success(), "{}", text(&out));
     assert!(text(&out).contains("npx skills no longer manages"), "{}", text(&out));
     let left: Value = serde_json::from_slice(&std::fs::read(&lock).unwrap()).unwrap();
@@ -389,7 +389,7 @@ fn update_over_a_v0_26_0_install_leaves_only_the_inspan_skills() {
     assert_eq!(st["installed"], "0.26.0", "the legacy manifest is read: {st}");
     assert_eq!(st["fix"], "inspan skills update");
 
-    let out = t3cm(home.path(), &["skills", "update"]);
+    let out = inspan(home.path(), &["skills", "update"]);
     assert!(out.status.success(), "{}", text(&out));
     let release = env!("CARGO_PKG_VERSION");
     for (new, old) in RENAMES {
@@ -493,7 +493,7 @@ fn update_over_a_v0_26_0_install_relinks_claude_code_to_the_new_names() {
     std::fs::remove_file(claude_skill(home.path(), "t3-ticket")).unwrap();
     std::os::unix::fs::symlink(&mine, claude_skill(home.path(), "t3-ticket")).unwrap();
 
-    let out = t3cm(home.path(), &["skills", "update", "--json"]);
+    let out = inspan(home.path(), &["skills", "update", "--json"]);
     assert!(out.status.success(), "{}", text(&out));
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["claudeLinks"]["unlinked"], json!(["setup-t3-workflow", "t3-overseer", "t3-worker", "t3-workflow"]));
@@ -511,7 +511,7 @@ fn update_over_a_v0_26_0_install_relinks_claude_code_to_the_new_names() {
 fn install_links_every_skill_into_claude_codes_folder() {
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir(home.path().join(".claude")).unwrap();
-    let out = t3cm(home.path(), &["skills", "install"]);
+    let out = inspan(home.path(), &["skills", "install"]);
     assert!(out.status.success(), "{}", text(&out));
     assert!(text(&out).contains("for Claude Code"), "{}", text(&out));
     for name in SKILLS {
@@ -525,7 +525,7 @@ fn install_links_every_skill_into_claude_codes_folder() {
     let (ok, st) = status_json(home.path());
     assert!(ok);
     assert!(st["claudeLinks"].as_array().unwrap().iter().all(|l| l["state"] == "linked"), "{st}");
-    let again = t3cm(home.path(), &["skills", "update", "--json"]);
+    let again = inspan(home.path(), &["skills", "update", "--json"]);
     let v: Value = serde_json::from_slice(&again.stdout).unwrap();
     assert_eq!(v["claudeLinks"]["made"], json!([]));
 }
@@ -533,10 +533,10 @@ fn install_links_every_skill_into_claude_codes_folder() {
 #[test]
 fn no_claude_folder_means_no_links_and_no_complaint() {
     let home = tempfile::tempdir().unwrap();
-    let out = t3cm(home.path(), &["skills", "install"]);
+    let out = inspan(home.path(), &["skills", "install"]);
     assert!(out.status.success(), "{}", text(&out));
     assert!(!home.path().join(".claude").exists());
-    let out = t3cm(home.path(), &["skills", "status"]);
+    let out = inspan(home.path(), &["skills", "status"]);
     assert!(out.status.success());
     assert!(!text(&out).contains("Claude Code"), "{}", text(&out));
 }
@@ -548,12 +548,12 @@ fn a_real_folder_in_claudes_place_is_kept_and_only_reported() {
     let mine = claude_skill(home.path(), "inspan-ticket");
     std::fs::create_dir_all(&mine).unwrap();
     std::fs::write(mine.join("SKILL.md"), "mine\n").unwrap();
-    let out = t3cm(home.path(), &["skills", "install"]);
+    let out = inspan(home.path(), &["skills", "install"]);
     assert!(out.status.success(), "{}", text(&out));
     assert_eq!(std::fs::read_to_string(mine.join("SKILL.md")).unwrap(), "mine\n");
     assert!(!std::fs::symlink_metadata(&mine).unwrap().file_type().is_symlink());
     assert!(std::fs::symlink_metadata(claude_skill(home.path(), "inspan-worker")).unwrap().file_type().is_symlink());
-    let out = t3cm(home.path(), &["skills", "status"]);
+    let out = inspan(home.path(), &["skills", "status"]);
     assert!(out.status.success(), "a Claude Code copy never fails the status: {}", text(&out));
     assert!(text(&out).contains("is not a link to"), "{}", text(&out));
 }
@@ -566,10 +566,10 @@ fn a_link_elsewhere_is_left_alone_and_a_removed_link_is_reported() {
     std::fs::create_dir_all(&other).unwrap();
     std::fs::create_dir_all(home.path().join(".claude").join("skills")).unwrap();
     std::os::unix::fs::symlink(&other, claude_skill(home.path(), "inspan-overseer")).unwrap();
-    assert!(t3cm(home.path(), &["skills", "install"]).status.success());
+    assert!(inspan(home.path(), &["skills", "install"]).status.success());
     assert_eq!(std::fs::read_link(claude_skill(home.path(), "inspan-overseer")).unwrap(), other);
     std::fs::remove_file(claude_skill(home.path(), "inspan-worker")).unwrap();
-    let out = t3cm(home.path(), &["skills", "status"]);
+    let out = inspan(home.path(), &["skills", "status"]);
     assert!(out.status.success(), "{}", text(&out));
     assert!(text(&out).contains("Claude Code does not see inspan-worker"), "{}", text(&out));
     let (_, st) = status_json(home.path());
@@ -607,7 +607,7 @@ fn npx_relative_links_count_as_linked_after_a_take_over() {
     for name in SKILLS {
         std::os::unix::fs::symlink(format!("../../.agents/skills/{name}"), claude_skill(home.path(), name)).unwrap();
     }
-    let out = t3cm(home.path(), &["skills", "install", "--take-over", "--json"]);
+    let out = inspan(home.path(), &["skills", "install", "--take-over", "--json"]);
     assert!(out.status.success(), "{}", text(&out));
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["claudeLinks"]["made"], json!([]));
@@ -634,7 +634,7 @@ fn takeover_over_a_pre_retirement_bundle_removes_retired_python_and_role_files()
         std::fs::write(&p, "old\n").unwrap();
     }
 
-    let out = t3cm(home.path(), &["skills", "install", "--take-over", "--json"]);
+    let out = inspan(home.path(), &["skills", "install", "--take-over", "--json"]);
     assert!(out.status.success(), "{}", text(&out));
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     let removed: Vec<&str> = v["removed"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
@@ -658,7 +658,7 @@ fn takeover_refuses_to_delete_retired_files_through_a_symlinked_parent() {
     std::fs::create_dir_all(skills_dir(home.path()).join("t3-workflow")).unwrap();
     std::os::unix::fs::symlink(&outside, skills_dir(home.path()).join("t3-workflow").join("scripts")).unwrap();
 
-    let out = t3cm(home.path(), &["skills", "install", "--take-over", "--json"]);
+    let out = inspan(home.path(), &["skills", "install", "--take-over", "--json"]);
     assert!(out.status.success(), "{}", text(&out));
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     let removed: Vec<&str> = v["removed"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
@@ -678,7 +678,7 @@ fn antigravity_skill(home: &Path, name: &str) -> PathBuf {
 fn install_links_every_skill_into_antigravitys_folder() {
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(home.path().join(".gemini").join("antigravity")).unwrap();
-    let out = t3cm(home.path(), &["skills", "install"]);
+    let out = inspan(home.path(), &["skills", "install"]);
     assert!(out.status.success(), "{}", text(&out));
     assert!(text(&out).contains("for Antigravity"), "{}", text(&out));
     for name in SKILLS {
@@ -691,9 +691,9 @@ fn install_links_every_skill_into_antigravitys_folder() {
     assert!(ok);
     assert!(st["antigravityLinks"].as_array().unwrap().iter().all(|l| l["state"] == "linked"), "{st}");
     std::fs::remove_file(antigravity_skill(home.path(), "inspan-worker")).unwrap();
-    let out = t3cm(home.path(), &["skills", "status"]);
+    let out = inspan(home.path(), &["skills", "status"]);
     assert!(text(&out).contains("Antigravity does not see inspan-worker"), "{}", text(&out));
-    let again = t3cm(home.path(), &["skills", "update", "--json"]);
+    let again = inspan(home.path(), &["skills", "update", "--json"]);
     let v: Value = serde_json::from_slice(&again.stdout).unwrap();
     assert_eq!(v["antigravityLinks"]["made"], json!(["inspan-worker"]));
 }
@@ -702,10 +702,10 @@ fn install_links_every_skill_into_antigravitys_folder() {
 fn a_gemini_folder_without_antigravity_gets_no_links() {
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(home.path().join(".gemini")).unwrap();
-    let out = t3cm(home.path(), &["skills", "install"]);
+    let out = inspan(home.path(), &["skills", "install"]);
     assert!(out.status.success(), "{}", text(&out));
     assert!(!home.path().join(".gemini").join("config").exists());
-    assert!(!text(&t3cm(home.path(), &["skills", "status"])).contains("Antigravity"));
+    assert!(!text(&inspan(home.path(), &["skills", "status"])).contains("Antigravity"));
 }
 
 #[cfg(unix)]

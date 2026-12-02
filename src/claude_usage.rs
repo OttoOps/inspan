@@ -115,7 +115,7 @@ impl ClaudeUsage {
             Some(p) if p.starts_with("~/") || p.starts_with("~\\") => self.user_home.join(&p[2..]),
             Some(p) => PathBuf::from(p),
             None => (self.config_dir)()
-                .context("its Claude home depends on T3's CLAUDE_CONFIG_DIR, which t3cm cannot read")?
+                .context("its Claude home depends on T3's CLAUDE_CONFIG_DIR, which inspan cannot read")?
                 .unwrap_or_else(|| self.user_home.join(".claude")),
         })
     }
@@ -137,7 +137,7 @@ impl ClaudeUsage {
                 Err(Backoff(until).into())
             }
             401 | 403 => bail!(
-                "the usage endpoint refused the token (HTTP {}); t3cm never refreshes it, so the next Claude run on this instance renews it",
+                "the usage endpoint refused the token (HTTP {}); inspan never refreshes it, so the next Claude run on this instance renews it",
                 reply.status
             ),
             s => bail!("the usage endpoint answered HTTP {s}"),
@@ -146,7 +146,7 @@ impl ClaudeUsage {
 }
 
 fn t3_config_dir() -> Result<Option<PathBuf>> {
-    let pid = crate::t3_http::t3_pid().ok_or_else(|| anyhow!("t3cm found no running T3 Code server"))?;
+    let pid = crate::t3_http::t3_pid().ok_or_else(|| anyhow!("inspan found no running T3 Code server"))?;
     let dir = crate::platform::process_env(pid, "CLAUDE_CONFIG_DIR")?;
     Ok(dir.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).map(PathBuf::from))
 }
@@ -158,7 +158,7 @@ impl std::fmt::Display for Backoff {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "the usage endpoint is rate limiting t3cm (HTTP 429); asking again after {}",
+            "the usage endpoint is rate limiting inspan (HTTP 429); asking again after {}",
             local_clock(&iso(self.0))
         )
     }
@@ -179,7 +179,7 @@ fn token(home: &Path, now: Timestamp) -> Result<String> {
         && Timestamp::from_millisecond(ms).is_ok_and(|t| t <= now)
     {
         bail!(
-            "the OAuth token in {} has expired; t3cm never refreshes it, so the next Claude run on this instance renews it",
+            "the OAuth token in {} has expired; inspan never refreshes it, so the next Claude run on this instance renews it",
             path.display()
         );
     }

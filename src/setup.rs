@@ -61,7 +61,7 @@ pub fn platform_info() -> Value {
     })
 }
 
-pub fn find_t3cm_binary(home: &Path) -> Option<String> {
+pub fn find_inspan_binary(home: &Path) -> Option<String> {
     for name in [platform::BIN, platform::LEGACY_BIN] {
         if let Some(path_var) = std::env::var_os("PATH") {
             for dir in std::env::split_paths(&path_var) {
@@ -84,22 +84,22 @@ pub fn find_t3cm_binary(home: &Path) -> Option<String> {
     candidates.into_iter().find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
 }
 
-pub struct T3cmProbe {
+pub struct InspanProbe {
     pub json: Value,
     pub port: Option<u16>,
     pub running: bool,
     pub connected: bool,
 }
 
-pub async fn probe_t3cm(home: &Path, port_raw: Option<&str>) -> T3cmProbe {
-    let binary = find_t3cm_binary(home);
+pub async fn probe_inspan(home: &Path, port_raw: Option<&str>) -> InspanProbe {
+    let binary = find_inspan_binary(home);
     let port_str = port_raw.map(str::trim).filter(|s| !s.is_empty());
     let port: u16 = match port_str {
         None => DEFAULT_PORT,
         Some(raw) => match raw.parse::<u16>() {
             Ok(p) => p,
             Err(_) => {
-                return T3cmProbe {
+                return InspanProbe {
                     json: json!({
                         "binary": binary,
                         "running": false,
@@ -124,21 +124,21 @@ pub async fn probe_t3cm(home: &Path, port_raw: Option<&str>) -> T3cmProbe {
         Ok(c) => c,
         Err(e) => {
             out["error"] = json!(e.to_string());
-            return T3cmProbe { json: out, port: Some(port), running: false, connected: false };
+            return InspanProbe { json: out, port: Some(port), running: false, connected: false };
         }
     };
     let resp = match client.get(format!("http://127.0.0.1:{port}/healthz")).send().await {
         Ok(r) => r,
         Err(e) => {
             out["error"] = json!(e.to_string());
-            return T3cmProbe { json: out, port: Some(port), running: false, connected: false };
+            return InspanProbe { json: out, port: Some(port), running: false, connected: false };
         }
     };
     let health: Value = match resp.json().await {
         Ok(v) => v,
         Err(e) => {
             out["error"] = json!(e.to_string());
-            return T3cmProbe { json: out, port: Some(port), running: false, connected: false };
+            return InspanProbe { json: out, port: Some(port), running: false, connected: false };
         }
     };
     let connected = health
@@ -148,13 +148,13 @@ pub async fn probe_t3cm(home: &Path, port_raw: Option<&str>) -> T3cmProbe {
         .and_then(|t3| t3.get("connected"))
         .and_then(Value::as_bool);
     let Some(connected) = connected else {
-        out["error"] = json!("/healthz did not answer like t3cm");
-        return T3cmProbe { json: out, port: Some(port), running: false, connected: false };
+        out["error"] = json!("/healthz did not answer like inspan");
+        return InspanProbe { json: out, port: Some(port), running: false, connected: false };
     };
     out["running"] = json!(true);
     out["version"] = health.get("version").cloned().unwrap_or(Value::Null);
     out["connected"] = json!(connected);
-    T3cmProbe { json: out, port: Some(port), running: true, connected }
+    InspanProbe { json: out, port: Some(port), running: true, connected }
 }
 
 fn model_line(model: &Value) -> Value {

@@ -37,7 +37,7 @@ pub fn skills(home: &Home, bundle: &Bundle, served: Option<&str>) -> Findings {
     let stale = served.zip(d.installed.as_deref()).filter(|(s, i)| drift::newer(i, s));
     if let Some((s, i)) = stale {
         f.problems.push(format!(
-            "service: runs t3cm {s}, but the T3 workflow skills are at {i}; restart the service to load {i}: {}",
+            "service: runs inspan {s}, but the workflow skills are at {i}; restart the service to load {i}: {}",
             platform::SERVICE.restart
         ));
         if d.service_stale {
@@ -47,10 +47,10 @@ pub fn skills(home: &Home, bundle: &Bundle, served: Option<&str>) -> Findings {
     if let Some(e) = &d.error {
         f.problems.push(format!("skills: {e}"));
     } else if !d.present {
-        f.warnings.push("skills: t3cm has not installed the T3 workflow skills; run inspan skills install".into());
+        f.warnings.push("skills: inspan has not installed the workflow skills; run inspan skills install".into());
     } else if d.service_stale {
         let i = d.installed.as_deref().unwrap_or_default();
-        f.warnings.push(format!("skills: at {i}, newer than this t3cm {}; run doctor from t3cm {i}", d.release));
+        f.warnings.push(format!("skills: at {i}, newer than this inspan {}; run doctor from inspan {i}", d.release));
     } else if !d.current {
         let fix = if d.fixes.is_empty() { "inspan skills update".to_string() } else { d.fixes.join(", then ") };
         f.problems.push(format!("skills: not current with release {}; fix: {fix}", d.release));
@@ -110,7 +110,7 @@ pub fn t3wf_leftovers(folders: &Folders) -> Findings {
     for unit in ["t3wf-tick.timer", "cbrip-t3wf-tick.timer"] {
         if units.join(unit).exists() {
             f.warnings.push(format!(
-                "t3wf: {} is installed; the t3cm service watches links itself",
+                "t3wf: {} is installed; the inspan service watches links itself",
                 units.join(unit).display()
             ));
         }
@@ -249,7 +249,7 @@ pub fn legacy_tool_names(files: &[PathBuf]) -> Findings {
     f
 }
 
-pub fn t3cm_config(path: &Path) -> (Option<Config>, Findings) {
+pub fn inspan_config(path: &Path) -> (Option<Config>, Findings) {
     let mut f = Findings::default();
     match Config::load(path) {
         Ok(c) => (Some(c), f),
@@ -267,7 +267,7 @@ pub fn pools(eff: &Value, cfg: Option<&Config>) -> Findings {
         if let Some(pool) = m["spec"]["pool"].as_str()
             && !cfg.pools.contains_key(pool)
         {
-            f.problems.push(format!("{at}: pool {pool} is not in t3cm's config"));
+            f.problems.push(format!("{at}: pool {pool} is not in inspan's config"));
         }
     };
     for (role, m) in eff["models"].as_object().into_iter().flatten() {
@@ -461,7 +461,7 @@ pub fn remote_board(
                     f.problems.push(format!(
                         "remote: config sets mode {:?} (origin {:?}, requirePairing={cfg_req_pair}), \
                          but the running service reports mode {svc_mode:?} (origin {svc_origin:?}, requirePairing={svc_req_pair}); \
-                         restart t3cm to apply",
+                         restart inspan to apply",
                         cfg_mode.as_str(),
                         cfg_origin.as_deref()
                     ));
@@ -471,7 +471,7 @@ pub fn remote_board(
                 if let Some((remote, origin)) = &active {
                     f.problems.push(format!(
                         "remote: config enables mode {:?} ({}), but the running service does not report remote status \
-                         (older t3cm binary?); restart t3cm to apply",
+                         (older inspan binary?); restart inspan to apply",
                         remote.mode.as_str(),
                         origin.canonical()
                     ));
@@ -729,7 +729,7 @@ const REPAIR: &str = "fix: inspan doctor --repair";
 pub fn pending(store: &Store, clock: &dyn Clock, repair: bool) -> Findings {
     let mut f = Findings::default();
     if let Err(e) = pending_checked(store, clock, repair, &mut f) {
-        f.warnings.push(format!("pending launches: cannot check t3cm's store ({e:#})"));
+        f.warnings.push(format!("pending launches: cannot check inspan's store ({e:#})"));
     }
     f
 }
@@ -742,7 +742,7 @@ fn pending_checked(store: &Store, clock: &dyn Clock, repair: bool, f: &mut Findi
         };
         if let Some(age) = unconfirmed(clock, &p) {
             f.warnings.push(format!(
-                "{what}: T3 has not confirmed its launch in {age:.0} min and t3cm keeps resending it; \
+                "{what}: T3 has not confirmed its launch in {age:.0} min and inspan keeps resending it; \
                  drop it from the board to give up on it"
             ));
             continue;
@@ -779,7 +779,7 @@ fn pending_checked(store: &Store, clock: &dyn Clock, repair: bool, f: &mut Findi
         } else if store.pick_release(pick.seq)? {
             let kept = match pick.credited {
                 true => "",
-                false => "; t3cm did not record its credit change then, so the pool's credits stay as they are",
+                false => "; inspan did not record its credit change then, so the pool's credits stay as they are",
             };
             f.warnings.push(format!("repaired: released {what}{kept}"));
         }
@@ -792,7 +792,7 @@ fn stuck(store: &Store, clock: &dyn Clock, p: &Pending) -> Result<Option<String>
         match store.link_get(&p.parent)? {
             Some(l) if l.closed && !p.unlinked => return Ok(Some("its parent's link is closed".into())),
             None if store.node_role(&p.parent)?.is_none() => {
-                return Ok(Some("its parent is not on any t3cm link".into()));
+                return Ok(Some("its parent is not on any inspan link".into()));
             }
             _ => {}
         }

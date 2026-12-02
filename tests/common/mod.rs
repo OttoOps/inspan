@@ -93,7 +93,7 @@ impl H {
         );
         app.wf.set_skills_home(Home::under(&dir.path().join("home")));
         app.wf.set_slot_folders(inspan::slots::Folders::under(&dir.path().join("home"), None));
-        app.wf.set_config_path(dir.path().join("t3cm-config.json"));
+        app.wf.set_config_path(dir.path().join("inspan-config.json"));
         H { dir, fake, clock, app, remotes, github, gitlab, desktop, tailscale, config, in_memory }
     }
 
@@ -117,7 +117,7 @@ impl H {
         );
         self.app.wf.set_skills_home(Home::under(&self.dir.path().join("home")));
         self.app.wf.set_slot_folders(inspan::slots::Folders::under(&self.dir.path().join("home"), None));
-        self.app.wf.set_config_path(self.dir.path().join("t3cm-config.json"));
+        self.app.wf.set_config_path(self.dir.path().join("inspan-config.json"));
     }
 
     pub fn peer(&self) -> Arc<App> {
@@ -135,7 +135,7 @@ impl H {
         );
         app.wf.set_skills_home(Home::under(&self.dir.path().join("home")));
         app.wf.set_slot_folders(inspan::slots::Folders::under(&self.dir.path().join("home"), None));
-        app.wf.set_config_path(self.dir.path().join("t3cm-config.json"));
+        app.wf.set_config_path(self.dir.path().join("inspan-config.json"));
         app
     }
 

@@ -60,7 +60,7 @@ enum Cmd {
         #[arg(long)]
         no_watcher: bool,
         /// Append logs to this file instead of stderr; past 10 MB it rolls to <file>.1 at start.
-        /// On Windows it also lets go of a console that t3cm alone holds, so a logon task runs
+        /// On Windows it also lets go of a console that inspan alone holds, so a logon task runs
         /// without a window.
         #[arg(long, value_name = "FILE")]
         log_file: Option<PathBuf>,
@@ -117,7 +117,7 @@ enum Cmd {
         #[command(flatten)]
         state: StateArgs,
     },
-    /// Print the T3 workflow slots as the service resolves them for this shell's agent and repository
+    /// Print the Inspan workflow slots as the service resolves them for this shell's agent and repository
     Slots {
         /// The repository (default: the current directory's)
         #[arg(long)]
@@ -138,7 +138,7 @@ enum Cmd {
         #[arg(long, env = "T3CODE_THREAD_ID")]
         thread: Option<String>,
     },
-    /// Check the T3 workflow install: slots, skills, setup steps, t3cm's config and the service; exits 1 on any problem
+    /// Check the Inspan workflow install: slots, skills, setup steps, inspan's config and the service; exits 1 on any problem
     Doctor {
         /// The repository (default: the current directory's)
         #[arg(long)]
@@ -174,7 +174,7 @@ enum Cmd {
         #[command(flatten)]
         state: StateArgs,
     },
-    /// Install, update or check the T3 workflow skills this binary carries
+    /// Install, update or check the Inspan workflow skills this binary carries
     Skills {
         #[command(subcommand)]
         cmd: SkillsCmd,
@@ -184,7 +184,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: SetupCmd,
     },
-    /// Read, change, edit or validate t3cm's config file
+    /// Read, change, edit or validate inspan's config file
     Config {
         #[command(subcommand)]
         cmd: ConfigCmd,
@@ -206,7 +206,7 @@ enum Cmd {
         #[arg(long)]
         tools: Option<PathBuf>,
     },
-    /// Bring the inspan MCP entries in Claude Code, Antigravity and Codex up to date, replacing t3cm ones
+    /// Bring the inspan MCP entries in Claude Code, Antigravity and Codex up to date, replacing the old t3cm ones
     #[command(hide = true)]
     McpUpdate,
     /// Register or remove inspan stdio in T3 Antigravity profiles' mcp_config.json
@@ -248,7 +248,7 @@ enum SkillsCmd {
         /// Replace skills another tool (npx skills, a copy) installed, and drop them from its lock file
         #[arg(long)]
         take_over: bool,
-        /// Overwrite files edited since t3cm installed them
+        /// Overwrite files edited since inspan installed them
         #[arg(long)]
         force: bool,
         #[arg(long)]
@@ -256,7 +256,7 @@ enum SkillsCmd {
     },
     /// Bring installed skills to this binary's release, keeping locally edited files, and apply new setup steps
     Update {
-        /// Overwrite files edited since t3cm installed them
+        /// Overwrite files edited since inspan installed them
         #[arg(long)]
         force: bool,
         #[arg(long)]
@@ -662,7 +662,7 @@ fn run_skills(cmd: SkillsCmd) -> Result<ExitCode> {
     let mut applied = steps::apply(&env, &bundle)?;
     applied.notes.extend(open_links.warnings.clone());
     if retiring_t3wf {
-        let mut threads: Vec<String> = open_links.t3cm_threads.clone();
+        let mut threads: Vec<String> = open_links.inspan_threads.clone();
         for t in &open_links.t3wf_threads {
             if !threads.contains(t) {
                 threads.push(t.clone());
@@ -765,7 +765,7 @@ fn release_own_console() {}
 
 fn not_serving(port: u16) -> String {
     let svc = &platform::SERVICE;
-    format!("is t3cm serving on 127.0.0.1:{port}? Start it with `{}`; logs: {}", svc.start, svc.logs)
+    format!("is inspan serving on 127.0.0.1:{port}? Start it with `{}`; logs: {}", svc.start, svc.logs)
 }
 
 fn build(state: &StateArgs) -> Result<(Arc<App>, Arc<HttpT3>)> {
@@ -860,7 +860,7 @@ fn spawn_release_checks(app: Arc<App>, state_dir: PathBuf) {
                     }
                     if v > Version::current() && announced.as_ref() != Some(&v) {
                         announced = Some(v.clone());
-                        tracing::info!(latest = %v, "a newer t3cm release is out; run `inspan update`");
+                        tracing::info!(latest = %v, "a newer inspan release is out; run `inspan update`");
                     }
                     app.wf.set_release(v);
                 }
@@ -953,7 +953,7 @@ async fn config_reload(file: &Path, port: u16) -> Result<()> {
     let answer = match client.post(format!("http://{at}/reload")).json(&body).send().await {
         Ok(answer) => answer,
         Err(e) if e.is_timeout() => return not_reloaded(format!("the service on {at} did not confirm in time")),
-        Err(_) => return not_reloaded(format!("no t3cm service answered on {at}; --port names another port")),
+        Err(_) => return not_reloaded(format!("no inspan service answered on {at}; --port names another port")),
     };
     let status = answer.status().as_u16();
     let reply: Value = answer.json().await.unwrap_or_default();
@@ -967,7 +967,7 @@ async fn config_reload(file: &Path, port: u16) -> Result<()> {
             }
             Ok(())
         }
-        404 => not_reloaded(format!("the service on {at} has no reload, so it is older than this t3cm")),
+        404 => not_reloaded(format!("the service on {at} has no reload, so it is older than this inspan")),
         409 if reply["configPath"].is_string() => {
             let theirs = reply["configPath"].as_str().unwrap_or_default();
             eprintln!("warn: not reloaded (the service on {at} reads {theirs}, not {})", file.display());
@@ -1167,14 +1167,14 @@ async fn service_slots(port: u16, root: &Path, thread: Option<&str>, pick: &Prof
     let v = exec_value(port, code, thread).await.map_err(|e| {
         if format!("{e}").contains("not a function") {
             anyhow::anyhow!(
-                "the t3cm service on 127.0.0.1:{port} is older than this t3cm and has no wf.slots; restart it on this binary, or pass --no-t3"
+                "the inspan service on 127.0.0.1:{port} is older than this inspan and has no wf.slots; restart it on this binary, or pass --no-t3"
             )
         } else {
             e
         }
     })?;
     if !v.is_object() {
-        bail!("the t3cm service on 127.0.0.1:{port} returned unexpected slots data: {v}");
+        bail!("the inspan service on 127.0.0.1:{port} returned unexpected slots data: {v}");
     }
     Ok(v)
 }
@@ -1319,7 +1319,7 @@ async fn run_doctor(a: DoctorArgs) -> Result<ExitCode> {
                 f.extend(doctor::service(None, Some(&format!("{e:#}"))));
                 local_view(
                     &local_slots(&folders, &root),
-                    &Caps::Failed("the t3cm service is not reachable".into()),
+                    &Caps::Failed("the inspan service is not reachable".into()),
                     &ProfilePick::default(),
                 )?
             }
@@ -1328,7 +1328,7 @@ async fn run_doctor(a: DoctorArgs) -> Result<ExitCode> {
     let (problems, warnings) = slots::doctor_eff(strings(&eff["problems"]), &eff);
     f.problems.splice(0..0, problems);
     f.warnings.splice(0..0, warnings.into_iter().chain(strings(&eff["warnings"])));
-    let (cfg, found) = doctor::t3cm_config(&config::default_path());
+    let (cfg, found) = doctor::inspan_config(&config::default_path());
     f.extend(found);
     if let Some(c) = caps.as_mut() {
         for model in doctor::models_named(&eff) {
@@ -1357,14 +1357,14 @@ async fn run_doctor(a: DoctorArgs) -> Result<ExitCode> {
             Ok(store) => {
                 match store.instance_folders() {
                     Ok(records) => f.extend(doctor::instances(&records, &folders, &root, caps.as_ref())),
-                    Err(e) => f.warnings.push(format!("instances: cannot read t3cm's store ({e:#})")),
+                    Err(e) => f.warnings.push(format!("instances: cannot read inspan's store ({e:#})")),
                 }
                 f.extend(doctor::pending(&store, &inspan::clock::SystemClock, a.repair));
             }
-            Err(e) => f.warnings.push(format!("instances: cannot read t3cm's store ({e:#})")),
+            Err(e) => f.warnings.push(format!("instances: cannot read inspan's store ({e:#})")),
         }
     } else {
-        f.warnings.push(format!("instances: no t3cm store at {} yet", store_file.display()));
+        f.warnings.push(format!("instances: no inspan store at {} yet", store_file.display()));
     }
     if a.json {
         println!(
@@ -1420,7 +1420,7 @@ async fn run_setup(cmd: SetupCmd) -> Result<ExitCode> {
         SetupCmd::Detect { repo, skills, json: _, no_t3, port, state, thread: _ } => {
             let root = repo_root(repo.as_deref())?;
             let listed = setup::parse_listed(skills.as_deref());
-            let probe = setup::probe_t3cm(&folders.home, port.as_deref()).await;
+            let probe = setup::probe_inspan(&folders.home, port.as_deref()).await;
             let (caps, providers) = if no_t3 {
                 (Caps::Unchecked, json!({"error": "T3 unreachable (skipped with --no-t3)"}))
             } else {
@@ -1531,7 +1531,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             app.wf.set_usage_source(Some(Arc::new(T3Usage::production())));
             let (listener, addr) =
                 server::bind(port.port).await.with_context(|| format!("binding 127.0.0.1:{}", port.port))?;
-            tracing::info!(%addr, store = %app.store.path().display(), "t3-codemode serving MCP at /mcp");
+            tracing::info!(%addr, store = %app.store.path().display(), "inspan serving MCP at /mcp");
             tokio::spawn(warm_up(app.clone()));
             spawn_release_checks(app.clone(), state_dir(&state));
             if !no_watcher {

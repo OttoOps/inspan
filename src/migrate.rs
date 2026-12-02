@@ -94,7 +94,7 @@ pub fn doctor(pairs: &[Pair]) -> Findings {
         let (label, legacy, new) = (p.kind.label(), p.legacy.display(), p.new.display());
         if p.new.exists() {
             f.warnings.push(format!(
-                "{label}: {legacy} sits beside {new}; t3cm reads only {new}, so edits to {legacy} no longer apply"
+                "{label}: {legacy} sits beside {new}; inspan reads only {new}, so edits to {legacy} no longer apply"
             ));
         } else {
             f.warnings.push(format!("{label}: {legacy} has not moved to {new}; run `{}`", command(p)));
@@ -362,7 +362,7 @@ pub fn shared_state_note(config_dir: &Path, new_state: &Path, legacy_state: &Pat
     let holds = |d: &Path| d.join(platform::STORE_FILE).exists();
     (config_dir == new_state && holds(legacy_state) && !holds(new_state)).then(|| {
         format!(
-            "state: t3cm's store stays in {}; {} now holds config files, so the service keeps using the store where it is",
+            "state: inspan's store stays in {}; {} now holds config files, so the service keeps using the store where it is",
             legacy_state.display(),
             new_state.display()
         )

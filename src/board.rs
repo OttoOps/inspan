@@ -791,7 +791,7 @@ fn stored_launch(request: &Value) -> std::result::Result<Launch, String> {
 
 fn unconfirmed_text(what: &str, why: &str) -> String {
     format!(
-        "T3 did not confirm launching {what} ({why}); t3cm keeps it and resends the same launch request until T3 answers, so it launches at most once"
+        "T3 did not confirm launching {what} ({why}); inspan keeps it and resends the same launch request until T3 answers, so it launches at most once"
     )
 }
 
@@ -940,7 +940,7 @@ fn epic_ticket_brief(
 ) -> String {
     let note = match epic {
         EpicLaunch::Offer(_) => format!(
-            "{label} is an epic with open sub-issues. In place of a serial split, t3cm put a card on the board \
+            "{label} is an epic with open sub-issues. In place of a serial split, inspan put a card on the board \
              that previews a flow run over them. Follow the inspan-ticket skill's \"Epic runs\" section: wait for \
              the user's answer on that card before you split anything."
         ),

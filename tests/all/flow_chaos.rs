@@ -115,7 +115,7 @@ fn flow_config_json(max_tickets: usize, launch: &str) -> Value {
 }
 
 async fn set_flow_launch(h: &H, max_tickets: usize, launch: &str) {
-    let path = h.dir.path().join("t3cm-config.json");
+    let path = h.dir.path().join("inspan-config.json");
     std::fs::write(&path, flow_config_json(max_tickets, launch).to_string()).unwrap();
     h.app.wf.reload_config().await.unwrap();
 }
@@ -157,7 +157,7 @@ fn pull_gh_mutations(h: &H, prs: &mut BTreeMap<u64, GhPrModel>) {
 fn setup_flow_chaos(max_tickets: usize, chained_delivery: bool) -> (H, BTreeMap<u64, GhPrModel>) {
     let raw_cfg = flow_config_json(max_tickets, "auto");
     let h = H::build(Vec::new(), Config::from_value(raw_cfg.clone()).unwrap());
-    std::fs::write(h.dir.path().join("t3cm-config.json"), raw_cfg.to_string()).unwrap();
+    std::fs::write(h.dir.path().join("inspan-config.json"), raw_cfg.to_string()).unwrap();
 
     let home = h.dir.path().join("home");
     let repo = h.dir.path().join("repo");

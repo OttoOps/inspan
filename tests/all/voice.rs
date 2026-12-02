@@ -313,7 +313,7 @@ async fn voice_status_is_cleanly_unavailable_when_t3_cannot_serve_it() {
 async fn voice_goes_only_to_a_loopback_or_https_t3() {
     let s = start(H::new()).await;
     s.h.fake.set_voice("http://t3.acme.example:3773", &[TOKEN]);
-    let refused = "t3cm sends voice only to a loopback or https:// T3 Code";
+    let refused = "inspan sends voice only to a loopback or https:// T3 Code";
     let (code, body) = s.voice_get("/api/voice/status").await;
     assert_eq!((code, body), (200, json!({"available": false, "reason": refused})));
     let (code, body) = s.voice_post("/api/voice/post-process", b"{}".to_vec(), true).await;
@@ -742,7 +742,7 @@ async fn a_stream_that_cannot_open_falls_back_to_one_shot() {
     let (html, _) = crate::board::two_gate_page().await;
     let prelude = format!("{DICTATION}\nglobalThis.__storage = {{ \"t3board.dictation.cleanup\": \"off\" }};");
     let scenario = r#"async () => {
-  __voice.routes["/api/voice/stream-ticket"] = [{ status: 502, body: { error: "t3cm streams voice only from a local http:// T3 Code" } }];
+  __voice.routes["/api/voice/stream-ticket"] = [{ status: 502, body: { error: "inspan streams voice only from a local http:// T3 Code" } }];
   __voice.routes["/api/voice/transcribe"] = [{ status: 200, body: { text: "over https" } }];
   openComposer("ask");
   const q = document.getElementById("question");

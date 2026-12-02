@@ -184,13 +184,13 @@ async fn upstreams_end_to_end_over_http() {
     let worker = s.rpc(list.clone(), Some(WORKER)).await;
     assert_eq!(boss.to_string(), worker.to_string());
     assert_eq!(anon.to_string(), worker.to_string());
-    assert!(anon.to_string().contains("fake (Fake MCP server for t3cm tests.), web (Example web API)."), "{anon}");
+    assert!(anon.to_string().contains("fake (Fake MCP server for inspan tests.), web (Example web API)."), "{anon}");
     let init = json!({"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}});
     let init = s.rpc(init, None).await;
     assert_eq!(
         init["result"]["instructions"],
         "T3 Code's tools (threads, projects, PRs, issues, schedules) and these MCP servers, reached through `search` then `execute`: \
-         `fake` (Fake MCP server for t3cm tests.), `web` (Example web API). \
+         `fake` (Fake MCP server for inspan tests.), `web` (Example web API). \
          When a task takes more than one T3 call, chain them in one `execute` and return only what you need, \
          instead of separate `mcp__t3-code__*` calls; background waits, delegate_task and previews stay direct. \
          Prefer these over the web or a browser for the same data."
@@ -230,7 +230,7 @@ async fn upstreams_end_to_end_over_http() {
     assert_eq!(s.ok("execute", "async () => typeof fake.image").await, json!("undefined"));
     for code in ["async () => tools.call('fake.image', {})", "async () => fake.call('rpc_error', {})"] {
         let e = s.err(code).await;
-        assert!(e.contains("not allowed by the t3-codemode config") && e.contains("do not retry"), "{e}");
+        assert!(e.contains("not allowed by the inspan config") && e.contains("do not retry"), "{e}");
     }
 
     let leaked = s.ok("execute", "async () => fake.env({ name: 'FAKE_API_TOKEN' })").await;

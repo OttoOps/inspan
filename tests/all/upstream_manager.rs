@@ -28,7 +28,7 @@ fn example() -> Value {
           "transport": "http",
           "http": {
             "url": "https://mcp.linear.app/mcp",
-            "headers": { "Authorization": "Bearer ${file:~/.config/t3-codemode/linear.token}" }
+            "headers": { "Authorization": "Bearer ${file:~/.config/inspan/linear.token}" }
           },
           "allow": ["list_*", "get_*", "search_*"]
         },
@@ -457,9 +457,7 @@ async fn filters_tools_and_denies_without_contact() {
     let e = m.call("a", "delete_z", json!({})).await.unwrap_err();
     assert_eq!(
         e,
-        UpstreamError::Denied(
-            "a.delete_z is not allowed by the t3-codemode config for upstream a; do not retry it".into()
-        )
+        UpstreamError::Denied("a.delete_z is not allowed by the inspan config for upstream a; do not retry it".into())
     );
     assert_eq!(conn.connects("a"), 0);
     let tools = m.tools().await;

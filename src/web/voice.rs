@@ -82,8 +82,8 @@ enum Failure {
 impl Failure {
     fn message(&self) -> String {
         match self {
-            Failure::Session(e) => format!("t3cm has no T3 Code voice session: {e}"),
-            Failure::Cleartext => "t3cm sends voice only to a loopback or https:// T3 Code".into(),
+            Failure::Session(e) => format!("inspan has no T3 Code voice session: {e}"),
+            Failure::Cleartext => "inspan sends voice only to a loopback or https:// T3 Code".into(),
             Failure::Unreachable(e) => format!("T3 Code is unreachable: {e}"),
         }
     }
@@ -128,7 +128,7 @@ async fn relay(web: &Web, resp: reqwest::Response) -> Response {
         Err(e) => return Failure::Unreachable(e.without_url().to_string()).into_response(web),
     };
     if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
-        return error(StatusCode::BAD_GATEWAY, format!("T3 Code refused t3cm's voice session ({status})"));
+        return error(StatusCode::BAD_GATEWAY, format!("T3 Code refused inspan's voice session ({status})"));
     }
     match serde_json::from_slice::<Value>(&raw) {
         Ok(v) => json_ok(status, web.app.redact_value(v)),
@@ -263,7 +263,7 @@ async fn open_upstream(web: &Web) -> Result<Upstream, String> {
     };
     let mut url = reqwest::Url::parse(&session.origin).map_err(|e| format!("bad T3 Code origin: {e}"))?;
     if url.scheme() != "http" || url.set_scheme("ws").is_err() {
-        return Err("t3cm streams voice only from a local http:// T3 Code".into());
+        return Err("inspan streams voice only from a local http:// T3 Code".into());
     }
     url.set_path("/ws/voice");
     url.query_pairs_mut().clear().append_pair("wsTicket", ticket);
@@ -341,7 +341,7 @@ async fn bridge(web: Web, mut client: WebSocket, auth: Option<AuthSession>) {
                 Some(Ok(tungstenite::Message::Close(_))) | None => break End::UPSTREAM_CLOSED,
                 Some(Err(_)) => break End::upstream_failed("T3 Code's voice stream dropped"),
             },
-            () = async { drop(stop.wait_for(|s| *s).await) } => break End::both("t3cm is shutting down"),
+            () = async { drop(stop.wait_for(|s| *s).await) } => break End::both("inspan is shutting down"),
             _ = check.tick(), if auth.is_some() => {
                 if !auth_still_valid(&web, auth.as_ref()).await {
                     break End::both("this board session has ended");

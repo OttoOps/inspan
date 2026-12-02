@@ -97,7 +97,7 @@ fn retire_pending(
     let row = raw.map(|s| serde_json::from_str::<Pending>(&s)).transpose()?;
     if launch_id.is_some() && row.as_ref().and_then(|p| p.launch_id.as_deref()) != launch_id {
         bail!(
-            "wf.join: this thread's launch of {label} was dropped from {parent}, so this thread has no t3cm link; \
+            "wf.join: this thread's launch of {label} was dropped from {parent}, so this thread has no inspan link; \
              tell the user and stop"
         );
     }
@@ -1364,7 +1364,7 @@ impl Store {
             .optional()?;
         if let Some(child) = joined {
             bail!(
-                "{label} already joined {parent} as {child}, so it is not stuck; t3cm keeps resending its launch \
+                "{label} already joined {parent} as {child}, so it is not stuck; inspan keeps resending its launch \
                  until T3 confirms it"
             );
         }

@@ -378,7 +378,7 @@ async fn detect_lists_enabled_providers_and_their_models_and_summary() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn detect_queries_t3_directly_when_t3cm_service_is_stopped() {
+async fn detect_queries_t3_directly_when_inspan_service_is_stopped() {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
@@ -524,14 +524,14 @@ fn detect_platform_reports_systemd_user_units() {
         let plat = s.detect(&[])["platform"].clone();
         assert_eq!(plat["systemdUser"], true);
         assert_eq!(plat["inspanSupported"], true);
-        assert_eq!(plat["t3cmSupported"], true);
+        assert_eq!(plat["inspanSupported"], true);
     }
 }
 
-// ---------------------------------------------------------------- T3cm
+// ---------------------------------------------------------------- Inspan
 
 #[test]
-fn t3cm_missing_and_stopped() {
+fn inspan_missing_and_stopped() {
     let s = SetupEnv::new();
     let t = s.detect(&[])["inspan"].clone();
     assert_eq!(t["binary"], Value::Null);
@@ -541,7 +541,7 @@ fn t3cm_missing_and_stopped() {
 }
 
 #[test]
-fn t3cm_running_and_connected() {
+fn inspan_running_and_connected() {
     let mut s = SetupEnv::new();
     let fake_bin = s.bin.join(inspan::platform::exe_name("t3cm"));
     inspan::fake::write_executable(&fake_bin, "#!/bin/sh\n");
@@ -554,18 +554,18 @@ fn t3cm_running_and_connected() {
 }
 
 #[test]
-fn t3cm_another_service_on_the_port_is_not_t3cm() {
+fn inspan_another_service_on_the_port_is_not_inspan() {
     for body in [json!([]), json!({}), json!({"t3": {"connected": "false"}})] {
         let mut s = SetupEnv::new();
         s.port = serve_health(body.to_string());
         let t = s.detect(&["--no-t3"])["inspan"].clone();
         assert_eq!(t["running"], false, "{body}");
-        assert_eq!(t["error"], "/healthz did not answer like t3cm", "{body}");
+        assert_eq!(t["error"], "/healthz did not answer like inspan", "{body}");
     }
 }
 
 #[test]
-fn t3cm_probe_skips_the_proxy() {
+fn inspan_probe_skips_the_proxy() {
     let mut s = SetupEnv::new();
     s.port = serve_health(json!({"t3": {"connected": true}}).to_string());
     let out = s.setup_raw(
@@ -585,7 +585,7 @@ fn t3cm_probe_skips_the_proxy() {
 }
 
 #[test]
-fn t3cm_bad_port_setting_is_reported() {
+fn inspan_bad_port_setting_is_reported() {
     let s = SetupEnv::new();
     let out = s.setup_raw("detect", &["--no-t3"], None, &[("INSPAN_PORT", "abc")]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -1146,7 +1146,7 @@ fn steps_asked_records_a_setup_only_slot() {
     want.extend([FLOW_STEP, CAP_STEP]);
     assert_eq!(s.raw_saved()["steps"], json!(want));
     assert_eq!(s.missing_steps(), Vec::<String>::new());
-    assert_eq!(s.saved(), json!({"version": 1}), "remote access and flow live in the t3cm config, not here");
+    assert_eq!(s.saved(), json!({"version": 1}), "remote access and flow live in the inspan config, not here");
 }
 
 #[test]
@@ -1222,7 +1222,7 @@ fn steps_malformed_claude_headers_does_not_abort_steps_status() {
     assert!(s.missing_steps().contains(&"mcp:config-dir-header".to_string()));
     let current = json!({"type": "http", "headers": {"X-T3-Config-Dir": "${CLAUDE_CONFIG_DIR:-}"}});
     std::fs::write(&claude_json, json!({"mcpServers": {"t3cm": current}}).to_string()).unwrap();
-    assert!(s.missing_steps().contains(&"mcp:config-dir-header".to_string()), "a t3cm entry still needs renaming");
+    assert!(s.missing_steps().contains(&"mcp:config-dir-header".to_string()), "a inspan entry still needs renaming");
     std::fs::write(&claude_json, json!({"mcpServers": {"inspan": current}}).to_string()).unwrap();
     assert!(!s.missing_steps().contains(&"mcp:config-dir-header".to_string()));
 }
@@ -1328,7 +1328,7 @@ fn steps_detect_reports_missing_antigravity_step_until_registered() {
     std::fs::create_dir_all(agy.parent().unwrap()).unwrap();
     std::fs::write(&agy, "").unwrap();
     assert!(s.missing_steps().contains(&"mcp:antigravity".to_string()));
-    // Existing t3cm stdio missing eager flags still counts as missing (stale).
+    // Existing inspan stdio missing eager flags still counts as missing (stale).
     std::fs::write(&agy, json!({"mcpServers": {"t3cm": {"command": "/bin/t3cm", "args": ["stdio"]}}}).to_string())
         .unwrap();
     assert!(s.missing_steps().contains(&"mcp:antigravity".to_string()));

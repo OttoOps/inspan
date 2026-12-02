@@ -12,7 +12,7 @@ impl Drop for Kill {
     }
 }
 
-fn t3cm(home: &std::path::Path) -> Command {
+fn inspan(home: &std::path::Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_inspan"));
     cmd.env("T3CODE_HOME", home)
         .env("INSPAN_T3_BIN", home.join("no-t3"))
@@ -41,8 +41,8 @@ fn the_legacy_t3cm_variables_still_configure_inspan_until_the_new_ones_are_set()
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     };
-    assert_eq!(get(t3cm(home.path()).env_remove("INSPAN_CONFIG").env("T3CM_CONFIG", &legacy)), "\"pairing\"");
-    assert_eq!(get(t3cm(home.path()).env("INSPAN_CONFIG", &new).env("T3CM_CONFIG", &legacy)), "\"off\"");
+    assert_eq!(get(inspan(home.path()).env_remove("INSPAN_CONFIG").env("T3CM_CONFIG", &legacy)), "\"pairing\"");
+    assert_eq!(get(inspan(home.path()).env("INSPAN_CONFIG", &new).env("T3CM_CONFIG", &legacy)), "\"off\"");
 }
 
 #[test]
@@ -66,10 +66,10 @@ fn the_t3cm_name_prints_a_notice_and_runs_inspan() {
 #[test]
 fn serve_appends_to_the_log_file_and_rolls_a_big_one() {
     let home = tempfile::tempdir().unwrap();
-    let log = home.path().join("logs").join("t3cm.log");
+    let log = home.path().join("logs").join("inspan.log");
     std::fs::create_dir_all(log.parent().unwrap()).unwrap();
     std::fs::write(&log, vec![b'x'; (10 << 20) + 1]).unwrap();
-    let child = t3cm(home.path())
+    let child = inspan(home.path())
         .args(["serve", "--port", "0", "--no-watcher", "--state-dir"])
         .arg(home.path().join("state"))
         .arg("--log-file")
@@ -89,7 +89,7 @@ fn serve_appends_to_the_log_file_and_rolls_a_big_one() {
     };
     assert!(text.contains("serving MCP"), "log: {text}");
     assert!(!text.contains('\u{1b}'), "no ANSI colour in a log file: {text}");
-    let rolled = home.path().join("logs").join("t3cm.log.1");
+    let rolled = home.path().join("logs").join("inspan.log.1");
     assert_eq!(std::fs::metadata(rolled).unwrap().len(), (10 << 20) + 1);
 }
 
@@ -97,7 +97,7 @@ fn serve_appends_to_the_log_file_and_rolls_a_big_one() {
 fn status_names_the_start_command_and_the_logs_when_nothing_serves() {
     let home = tempfile::tempdir().unwrap();
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let out = t3cm(home.path()).args(["status", "--port", &port.to_string()]).output().unwrap();
+    let out = inspan(home.path()).args(["status", "--port", &port.to_string()]).output().unwrap();
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains(SERVICE.start), "{err}");
@@ -107,10 +107,10 @@ fn status_names_the_start_command_and_the_logs_when_nothing_serves() {
 #[test]
 fn serve_writes_a_fatal_error_to_the_log_file() {
     let home = tempfile::tempdir().unwrap();
-    let log = home.path().join("t3cm.log");
+    let log = home.path().join("inspan.log");
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = taken.local_addr().unwrap().port().to_string();
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .args(["serve", "--no-watcher", "--port", &port, "--state-dir"])
         .arg(home.path().join("state"))
         .arg("--log-file")
@@ -128,7 +128,7 @@ fn sigterm_stops_serve_promptly_while_a_board_streams_events() {
     use std::io::{BufRead, BufReader, Write};
     let home = tempfile::tempdir().unwrap();
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let child = t3cm(home.path())
+    let child = inspan(home.path())
         .args(["serve", "--no-watcher", "--port", &port.to_string(), "--state-dir"])
         .arg(home.path().join("state"))
         .stdout(Stdio::null())
@@ -183,7 +183,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
     let cfg_path = home.path().join("config.json");
 
     // 1. With board.remote off, `inspan board pair` fails with an actionable message.
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "pair", "--state-dir"])
         .arg(&state)
@@ -208,7 +208,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
     )
     .unwrap();
 
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "pair", "--label", "Phone", "--state-dir"])
         .arg(&state)
@@ -228,7 +228,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
     let token1 = url1.split_once('#').unwrap().1.to_string();
 
     // 3. Mint a second pairing link in JSON mode.
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "pair", "--label", "Laptop", "--json", "--state-dir"])
         .arg(&state)
@@ -243,7 +243,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
     let token2 = url2.split_once('#').unwrap().1.to_string();
 
     // 4. Before redeeming, `board sessions` reports none.
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "sessions", "--state-dir"])
         .arg(&state)
@@ -259,7 +259,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
     assert!(pairing::redeem_pairing_token(&store, &token2, None, now).unwrap().is_some());
     drop(store);
 
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "sessions", "--json", "--state-dir"])
         .arg(&state)
@@ -273,7 +273,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
     assert_eq!(listed["sessions"][1]["id"], "s2");
     assert_eq!(listed["sessions"][1]["label"], "Laptop");
 
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "sessions", "--state-dir"])
         .arg(&state)
@@ -287,7 +287,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
     );
 
     // 6. Revoke s1 by id, then verify revoking s1 again fails.
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "revoke", "s1", "--state-dir"])
         .arg(&state)
@@ -296,7 +296,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stdout).contains("Revoked remote board session s1."));
 
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "revoke", "s1", "--state-dir"])
         .arg(&state)
@@ -305,7 +305,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
     assert!(!out.status.success());
 
     // 7. Revoke remaining sessions with --all --json and confirm list is empty.
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "revoke", "--all", "--json", "--state-dir"])
         .arg(&state)
@@ -315,7 +315,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
     let rev: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(rev, json!({"revoked": 1, "all": true}));
 
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "sessions", "--json", "--state-dir"])
         .arg(&state)
@@ -382,7 +382,7 @@ exit 1
     let port_str = port.to_string();
 
     // 1. `inspan board expose --tailscale` runs `tailscale serve` and writes config.json.
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .env("INSPAN_TAILSCALE_BIN", &fake_ts)
         .args(["board", "expose", "--tailscale", "--port", &port_str, "--json"])
@@ -398,7 +398,7 @@ exit 1
     assert_eq!(exposed["requirePairing"], false);
 
     // 2. Without requirePairing, `inspan board pair` explains that Tailscale-User-Login suffices.
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .env("INSPAN_TAILSCALE_BIN", &fake_ts)
         .args(["board", "pair", "--no-qr", "--state-dir"])
@@ -410,14 +410,14 @@ exit 1
     assert!(err.contains("requirePairing"), "{err}");
 
     // 3. Re-exposing with `--require-pairing` updates config and enables `inspan board pair`.
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .env("INSPAN_TAILSCALE_BIN", &fake_ts)
         .args(["board", "expose", "--tailscale", "--require-pairing", "--port", &port_str])
         .output()
         .unwrap();
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .env("INSPAN_TAILSCALE_BIN", &fake_ts)
         .args(["board", "pair", "--no-qr", "--json", "--state-dir"])
@@ -430,7 +430,7 @@ exit 1
 
     // 4. `inspan serve` reports remote state through `inspan status` and NEVER mutates Tailscale Serve.
     std::fs::write(&ts_log, "").unwrap();
-    let child = t3cm(home.path())
+    let child = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .env("INSPAN_TAILSCALE_BIN", &fake_ts)
         .args(["serve", "--no-watcher", "--port", &port_str, "--state-dir"])
@@ -443,7 +443,7 @@ exit 1
 
     let deadline = Instant::now() + Duration::from_secs(30);
     let status_json = loop {
-        let out = t3cm(home.path())
+        let out = inspan(home.path())
             .env("INSPAN_CONFIG", &cfg_path)
             .env("INSPAN_TAILSCALE_BIN", &fake_ts)
             .args(["status", "--port", &port_str])
@@ -469,7 +469,7 @@ exit 1
     drop(_guard);
 
     // 5. `inspan doctor` reports no remote problems when Serve matches config, and flags drift when Serve is cleared.
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("HOME", home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .env("INSPAN_TAILSCALE_BIN", &fake_ts)
@@ -489,7 +489,7 @@ exit 1
     assert!(remote_probs.is_empty(), "{remote_probs:?}");
 
     std::fs::write(&ts_serve_file, "{}\n").unwrap();
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("HOME", home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .env("INSPAN_TAILSCALE_BIN", &fake_ts)
@@ -513,7 +513,7 @@ exit 1
     // 6. `inspan board unexpose` disables Tailscale Serve with exact --set-path and turns off board.remote in config.json.
     // First test when Serve handler is already absent: unexpose still turns off config without calling `off`.
     std::fs::write(&ts_log, "").unwrap();
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .env("INSPAN_TAILSCALE_BIN", &fake_ts)
         .args(["board", "unexpose", "--port", &port_str, "--json"])
@@ -528,7 +528,7 @@ exit 1
     assert!(!calls.lines().any(|l| l.ends_with(" off")), "{calls}");
 
     // Now re-expose and unexpose while active: removes exact --set-path=/ mount and sets config to off.
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .env("INSPAN_TAILSCALE_BIN", &fake_ts)
         .args(["board", "expose", "--tailscale", "--port", &port_str])
@@ -536,7 +536,7 @@ exit 1
         .unwrap();
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     std::fs::write(&ts_log, "").unwrap();
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .env("INSPAN_TAILSCALE_BIN", &fake_ts)
         .args(["board", "unexpose", "--port", &port_str, "--json"])

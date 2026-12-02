@@ -420,28 +420,23 @@ async fn a_worker_brief_from_a_replaced_child_launch_cannot_join() {
 #[tokio::test]
 async fn drop_and_retry_refuse_what_they_cannot_recover() {
     let h = H::new();
-    h.app.store.pending_put(&row(BOARD, "t3-codemode: release", T0, Some("launch:1"))).unwrap();
-    let id = json!({"launchId": launch_id(&h, "t3-codemode: release")});
+    h.app.store.pending_put(&row(BOARD, "inspan: release", T0, Some("launch:1"))).unwrap();
+    let id = json!({"launchId": launch_id(&h, "inspan: release")});
     let s = start(h).await;
     for action in ["drop", "retry"] {
         let r = s.post(&format!("/api/pending/widgets%2399/{action}"), id.clone(), Some(&s.csrf()), None).await;
         assert_eq!(r.status(), 404, "{action}");
     }
-    let r = s.post("/api/pending/t3-codemode%3A%20release/retry", id.clone(), Some(&s.csrf()), None).await;
+    let r = s.post("/api/pending/inspan%3A%20release/retry", id.clone(), Some(&s.csrf()), None).await;
     assert_eq!(r.status(), 400);
     let v: Value = r.json().await.unwrap();
     assert!(v["error"].as_str().unwrap().contains("has no issue to launch again; drop it instead"), "{v}");
-    assert_eq!(labels(&s.h), vec!["t3-codemode: release"]);
+    assert_eq!(labels(&s.h), vec!["inspan: release"]);
     let r = s
-        .post(
-            "/api/pending/t3-codemode%3A%20release/drop",
-            json!({"launchId": "t3-codemode: release@x"}),
-            Some(&s.csrf()),
-            None,
-        )
+        .post("/api/pending/inspan%3A%20release/drop", json!({"launchId": "inspan: release@x"}), Some(&s.csrf()), None)
         .await;
     assert_eq!(r.status(), 404, "a launch id that is not the row's");
-    let r = s.post("/api/pending/t3-codemode%3A%20release/drop", id.clone(), Some(&s.csrf()), None).await;
+    let r = s.post("/api/pending/inspan%3A%20release/drop", id.clone(), Some(&s.csrf()), None).await;
     assert_eq!(r.status(), 200);
     assert!(labels(&s.h).is_empty());
     let r = s.post("/api/pending/x/drop", id, None, None).await;
@@ -484,7 +479,7 @@ async fn doctor_finds_stuck_and_orphaned_launches_and_repairs_them() {
         vec![
             "pending launch widgets#9: opened 90 min ago and never joined, past its 75 min deadline; fix: inspan doctor --repair".to_string(),
             "pending launch w1 under mcp:ticket: its parent's link is closed; fix: inspan doctor --repair".to_string(),
-            "pending launch w3 under mcp:gone: its parent is not on any t3cm link; fix: inspan doctor --repair".to_string(),
+            "pending launch w3 under mcp:gone: its parent is not on any inspan link; fix: inspan doctor --repair".to_string(),
             format!("pool pick {orphan} of opus on claude-a launched no thread 90 min ago; fix: inspan doctor --repair"),
             format!("pool pick {legacy} of opus on claude-a launched no thread 90 min ago; fix: inspan doctor --repair"),
         ]
@@ -522,7 +517,7 @@ fn doctor_keeps_what_it_found_when_a_later_store_read_fails() {
     assert_eq!(f.problems.len(), 1, "{f:?}");
     assert!(f.problems[0].starts_with("pending launch widgets#9: opened 90 min ago"), "{f:?}");
     assert_eq!(f.warnings.len(), 1, "{f:?}");
-    assert!(f.warnings[0].starts_with("pending launches: cannot check t3cm's store"), "{f:?}");
+    assert!(f.warnings[0].starts_with("pending launches: cannot check inspan's store"), "{f:?}");
 }
 
 #[test]

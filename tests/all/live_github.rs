@@ -79,7 +79,7 @@ impl Live {
         run(
             c,
             "git",
-            &["-c", "user.name=t3cm live test", "-c", "user.email=noreply@example.com", "commit", "-qm", branch],
+            &["-c", "user.name=inspan live test", "-c", "user.email=noreply@example.com", "commit", "-qm", branch],
         );
         run(c, "git", &["push", "-q", "origin", branch]);
         run(c, "git", &["rev-parse", "HEAD"])
@@ -105,7 +105,7 @@ impl Live {
                 "--title",
                 &branch,
                 "--body",
-                "t3cm live test",
+                "inspan live test",
             ],
         );
         let n: u64 = url.rsplit('/').next().unwrap().parse().unwrap();

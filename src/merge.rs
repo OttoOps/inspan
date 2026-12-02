@@ -151,7 +151,7 @@ impl Wf {
             }
         }
         Ok(out.refused(format!(
-            "the merge approval for {}#{} kept changing while t3cm read the {kind}; send wf.merge again",
+            "the merge approval for {}#{} kept changing while inspan read the {kind}; send wf.merge again",
             out.repo, out.pr
         )))
     }

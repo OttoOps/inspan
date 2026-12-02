@@ -200,7 +200,7 @@ impl Manifest {
                     serde_json::from_str(&s).with_context(|| format!("{} is not a skills manifest", path.display()))?;
                 if m.schema > MANIFEST_SCHEMA {
                     bail!(
-                        "{} has schema {}, newer than this t3cm reads ({MANIFEST_SCHEMA}); update t3cm",
+                        "{} has schema {}, newer than this inspan reads ({MANIFEST_SCHEMA}); update inspan",
                         path.display(),
                         m.schema
                     );
@@ -320,7 +320,7 @@ fn check_links(dir: &Path, skills: &BTreeSet<String>) -> Result<()> {
         if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
             let target = std::fs::read_link(&path).map(|t| t.display().to_string()).unwrap_or_default();
             bail!(
-                "{} is a link to {target}; t3cm does not write through it. Remove the link, then run the command again",
+                "{} is a link to {target}; inspan does not write through it. Remove the link, then run the command again",
                 path.display()
             );
         }
@@ -599,12 +599,12 @@ pub fn sync(paths: &Paths, bundle: &Bundle, opts: Options) -> Result<Report> {
             if let Some(f) = &st.foreign {
                 if opts.mode == Mode::Update || !opts.take_over {
                     bail!(
-                        "{}. To let t3cm manage them, run `inspan skills install --take-over`; it replaces those files with this release's",
+                        "{}. To let inspan manage them, run `inspan skills install --take-over`; it replaces those files with this release's",
                         foreign_message(f, &paths.dir)
                     );
                 }
             } else if opts.mode == Mode::Update && ours_legacy.is_empty() {
-                bail!("t3cm has not installed the skills in {}; run `inspan skills install`", paths.dir.display());
+                bail!("inspan has not installed the skills in {}; run `inspan skills install`", paths.dir.display());
             }
             for (rel, want) in &expected {
                 let path = on_disk(&paths.dir, rel);
@@ -699,10 +699,10 @@ pub fn sync(paths: &Paths, bundle: &Bundle, opts: Options) -> Result<Report> {
 }
 
 pub fn describe_status(s: &Status) -> String {
-    let mut out = format!("t3cm {}: skills in {}", s.release, s.dir.display());
+    let mut out = format!("inspan {}: skills in {}", s.release, s.dir.display());
     match &s.installed {
-        Some(r) => out.push_str(&format!(", installed by t3cm at release {r}\n")),
-        None => out.push_str(", not installed by t3cm\n"),
+        Some(r) => out.push_str(&format!(", installed by inspan at release {r}\n")),
+        None => out.push_str(", not installed by inspan\n"),
     }
     let width = s.skills.iter().map(|k| k.name.len()).max().unwrap_or(0);
     for k in &s.skills {
@@ -711,7 +711,7 @@ pub fn describe_status(s: &Status) -> String {
             SkillState::Stale => "out of date".to_string(),
             SkillState::Edited => "edited locally".to_string(),
             SkillState::Missing => "missing".to_string(),
-            SkillState::Unmanaged => "not managed by t3cm".to_string(),
+            SkillState::Unmanaged => "not managed by inspan".to_string(),
         };
         out.push_str(&format!("  {:width$}  {state}\n", k.name));
         for f in &k.files {
@@ -730,12 +730,12 @@ pub fn describe_status(s: &Status) -> String {
         out.push_str(&foreign_message(f, &s.dir));
         out.push_str(".\n");
         if s.installed.is_some() {
-            out.push_str("npx skills update would overwrite what t3cm installed.\n");
+            out.push_str("npx skills update would overwrite what inspan installed.\n");
         }
     }
     if let Some(fix) = &s.fix {
         let note = if fix.ends_with("--take-over") {
-            " (lets t3cm manage them)"
+            " (lets inspan manage them)"
         } else if fix.ends_with("--force") {
             " (discards the local edits)"
         } else {

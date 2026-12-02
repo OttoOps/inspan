@@ -325,7 +325,7 @@ async fn execute_reaches_upstreams_every_way() {
         "async () => tools.call('t3.project_delete', {})",
         "async () => t3.project_delete({})",
     ] {
-        assert!(u.err(code).await.contains("denied by the t3-codemode deny list; do not retry it"), "{code}");
+        assert!(u.err(code).await.contains("denied by the inspan deny list; do not retry it"), "{code}");
     }
     assert!(!u.t3.calls().iter().any(|c| c.contains("delete")));
     let tools: Vec<String> = u.cbm.calls().into_iter().map(|(t, _)| t).collect();

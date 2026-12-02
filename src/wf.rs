@@ -985,7 +985,7 @@ impl Wf {
         if (gone || taken) && self.store.link_get(me)?.is_none_or(|l| l.parent != a.parent) {
             match a.launch_id {
                 Some(_) => bail!(
-                    "wf.join: this thread's launch of {} was dropped from {}, so this thread has no t3cm link; \
+                    "wf.join: this thread's launch of {} was dropped from {}, so this thread has no inspan link; \
                      tell the user and stop",
                     a.label,
                     a.parent
@@ -1096,7 +1096,7 @@ impl Wf {
             .ok_or_else(|| anyhow!("this thread has no parent link; it reports to the user directly"))?;
         if ln.closed {
             if a.expect_pr.is_some() {
-                return Ok(json!({"status": "superseded", "detail": "the link closed while t3cm checked the PR"}));
+                return Ok(json!({"status": "superseded", "detail": "the link closed while inspan checked the PR"}));
             }
             bail!("the link to your parent is closed; nothing to send on it");
         }

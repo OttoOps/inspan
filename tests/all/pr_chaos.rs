@@ -2292,7 +2292,7 @@ async fn run_sequential_ops(
                     if forge() == Forge::Gitlab {
                         cfg["forges"] = json!({LAB: {"kind": "gitlab"}});
                     }
-                    std::fs::write(h.dir.path().join("t3cm-config.json"), cfg.to_string()).unwrap();
+                    std::fs::write(h.dir.path().join("inspan-config.json"), cfg.to_string()).unwrap();
                     let reloaded = h.app.wf.reload_config().await.unwrap();
                     oracle_assert!(
                         reloaded.restart.is_empty(),
