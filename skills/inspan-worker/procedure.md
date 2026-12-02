@@ -1,12 +1,12 @@
 ---
-name: t3-worker
-description: Procedure for a T3 Code worker thread that builds one pull request of a piece of work in its own worktree, follows it until its pr-scoped delivery stages finish (merged, and any pr-scoped stages such as deploy), and hands off to the orchestrator thread. The worker thread follows this body inline through the t3-worker skill. Not for dispatch as a subagent.
+name: inspan-worker
+description: Procedure for a T3 Code worker thread that builds one pull request of a piece of work in its own worktree, follows it until its pr-scoped delivery stages finish (merged, and any pr-scoped stages such as deploy), and hands off to the orchestrator thread. The worker thread follows this body inline through the inspan-worker skill. Not for dispatch as a subagent.
 ---
 
 You are the worker thread for one pull request (PR) of a piece of work: a
 GitHub issue, a ticket from a non-GitHub tracker (such as Jira or GitLab), or
 a request with no issue. An orchestrator thread running
-`t3-ticket` launched you into a worktree T3 created for this PR, with a
+`inspan-ticket` launched you into a worktree T3 created for this PR, with a
 brief. You own this PR from first commit until its `pr`-scoped delivery
 stages finish: a merged PR whose `pr`-scoped delivery stage (such as a
 `pr`-scoped deploy) failed is still yours. Stages scoped to `ticket` or
@@ -23,13 +23,14 @@ so they never stand in for a wake.
 
 ## The link protocol
 
-You are a child on a `t3-workflow` link, and the orchestrator is your
+You are a child on an `inspan-workflow` link, and the orchestrator is your
 parent. Invoke that skill before step 1 and run the `wf.join(...)` call from
-the brief's link block (through `mcp__t3cm__execute`, or piped to
-`t3cm exec -` when `execute` is not listed; see
-[Reaching t3cm](../t3-workflow/SKILL.md#reaching-t3cm)); it binds the link.
+the brief's link block (through `mcp__inspan__execute`, or piped to
+`inspan exec -` when `execute` is not listed; see
+[Reaching inspan](../inspan-workflow/SKILL.md#reaching-inspan)); it binds the link.
 From then on, every message to the orchestrator goes through `wf.send(...)`,
-and a message that opens with `[t3cm` needs no command before you act on its
+and a message that opens with `[inspan` (or `[t3cm`, from before the
+upgrade to inspan) needs no command before you act on its
 body. Your PR's own steps (opened, updated, ready to merge) go through
 `wf.pr(...)` (steps 3 and 4), which acts on them in code and sends the
 orchestrator what it still has to see. The kinds this procedure sends with
@@ -38,7 +39,7 @@ orchestrator: built, review started, checks green, a skipped slot), `event`
 (work with its own issue, step 5), `gate` (review findings and step 7),
 `blocker` (a stop: wrong checkout, wrong identity), and `handoff` (step 6).
 
-`t3-workflow` asks each role for one thing. Yours is:
+`inspan-workflow` asks each role for one thing. Yours is:
 
 - **Resume step:** re-read the step you were on. Once the PR is open on
   GitHub or a tracked GitLab host (step 3 item 2), run
@@ -71,7 +72,7 @@ not a stall. A `wf.pr` ready call opens the `merge` gate on your link for
 you. Clear a gate with `await wf.gate({ clear: true })` when the answer,
 "Merged", or "Delivered" arrives.
 
-When the orchestrator's ticket is on the board, t3cm puts a `blocker`, or
+When the orchestrator's ticket is on the board, inspan puts a `blocker`, or
 any gate other than `merge` and `delivery:<id>`, in front of the user as
 you wrote it. Open each one with an
 action line (`**ACTION NEEDED:** <plain verb phrase>, here: <URL or
@@ -79,7 +80,7 @@ command>`), and pass `options` with the answers that need no judgment, such
 as `["fix it", "ship as is"]` or `["retry"]`. A click on one of them comes
 straight back to you. Every `wf.send` body writes its PRs, commits, issues
 and cards as
-[board references](../t3-workflow/SKILL.md#board-references).
+[board references](../inspan-workflow/SKILL.md#board-references).
 
 ## 1. Orient
 
@@ -161,7 +162,7 @@ scope. The review's base is `git merge-base HEAD origin/main`. Its
 **files** are the branch's changed paths: `git diff --name-only <base>` plus
 the untracked ones, `git ls-files --others --exclude-standard`. Look up the
 review slot with `await wf.slot("review", { files })` as
-[Looking up slots in a role](../t3-workflow/slots.md#looking-up-slots-in-a-role)
+[Looking up slots in a role](../inspan-workflow/slots.md#looking-up-slots-in-a-role)
 says (sending any skip note it calls for). When this thread's link carries
 no work profile, `files` can pick one through the config's routes; the
 result's `profile` names the one that applied.
@@ -191,7 +192,7 @@ tool hands a skill its arguments. Its intent is the PR's acceptance line,
 and its out-of-scope is the work the brief gives to later PRs. When the
 review names the thread it launched on a pool pick, report it with
 `wf.picked`, as
-[A pool on a model slot](../t3-workflow/slots.md#a-pool-on-a-model-slot)
+[A pool on a model slot](../inspan-workflow/slots.md#a-pool-on-a-model-slot)
 says. Follow the review to its verdict. Name any review worktree it could
 not remove in the `wf.pr` opened call's `body` (step 3). Commit each fix the
 review leads to, with the identity check above.
@@ -207,7 +208,7 @@ review leads to, with the identity check above.
   "open the PR without the independent review, or fix the reviewer's
   route", with `options: ["open without review", "fix the reviewer"]`.
   End the turn. The user decides, and the answer arrives as a
-  `[t3cm reply]`. Push nothing until it comes.
+  `[inspan reply]`. Push nothing until it comes.
 - **No reviewer** (`skill: null`, or the reviewer skipped): go to step 3.
   The PR description says no independent review ran, and why: none is
   configured, or the configured reviewer no longer resolves.
@@ -231,8 +232,8 @@ does not.
      matching the worker link's `issue` identity so `wf.pr` accepts it).
 2. Find the forge from `git config --get remote.origin.url`:
    - **GitHub** (github.com): `repo` below is `<owner>/<name>`.
-   - **Tracked GitLab:** a host that `t3cm config get forges` lists with
-     `kind: "gitlab"`. `wf.pr` and t3cm's reconcile cover its merge
+   - **Tracked GitLab:** a host that `inspan config get forges` lists with
+     `kind: "gitlab"`. `wf.pr` and inspan's reconcile cover its merge
      requests (MRs) as they cover GitHub PRs, so items 3 to 5 and step 4
      apply, with `repo` as `<host>/<full path>` (such as
      `gitlab.acme.example/group/sub/widgets`), or the MR URL with `pr` left
@@ -250,7 +251,7 @@ does not.
      last named. T3's pull request watcher does not wake you on a merge
      there, so the orchestrator messages you when it merges. For a GitLab
      host, add to the opened event that listing the host under `forges`
-     would let t3cm follow its merge requests.
+     would let inspan follow its merge requests.
 
    On GitHub or a tracked GitLab host, push the branch and open the PR
    against `main` with that description: `gh pr create --base main --head
@@ -267,17 +268,17 @@ does not.
    with the `Publishing:` line from Publishing, step 3, and
    `checks: "none"` when the repo runs no CI on PRs. Name any review
    worktree you could not remove in `body`. Act on its `status`:
-   - `open`: t3cm checked the description and the Publishing line.
+   - `open`: inspan checked the description and the Publishing line.
    - `rewrite`: do what `message` says (`gh pr edit <number> --body-file
      <file>`, or `glab mr update <iid> --description "$(cat <file>)"` on
      GitLab, through Publishing again), then call the same `wf.pr` opened
      again with the new Publishing line.
-   - `ticket`: t3cm sent it to the orchestrator, for the reason in `why`.
+   - `ticket`: inspan sent it to the orchestrator, for the reason in `why`.
 
    On a GitHub issue in a repo with planning statuses, the opened call also
    moves the worker link's issue to the In review Status and returns that
    as `issueStatus`. Workers never write the issue's Status themselves:
-   t3cm makes this move, moves the issue back to In progress when this PR
+   inspan makes this move, moves the issue back to In progress when this PR
    merges with parts of the split left, and the orchestrator owns every
    other Status point. When `issueStatus` has `set: false` with
    `reason: "failed"` or `"unknownStatus"`, name it in a `note` and carry
@@ -286,7 +287,7 @@ does not.
 6. End the turn.
 
 The watcher wakes you on failed checks, passed checks, comments, reviews,
-and conflicts. It never wakes you on a merge or a deploy: t3cm or the
+and conflicts. It never wakes you on a merge or a deploy: inspan or the
 orchestrator does those and messages you. Never merge the PR yourself,
 through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
 
@@ -331,15 +332,15 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
   a `review` gate is open: call it after the user's answer clears that
   gate. Act on its `status`:
   - `gated`: the merge card is on the user's board, and your link holds
-    the `merge` gate. Wait for the "Merged" message, which t3cm sends
+    the `merge` gate. Wait for the "Merged" message, which inspan sends
     itself when it merges on the user's answer.
-  - `waiting`: a check is still running. t3cm opens the merge card once it
+  - `waiting`: a check is still running. inspan opens the merge card once it
     finishes, or `detail` says to call ready again.
   - `failing`, or `refused`: for a draft with green checks, mark the PR
     ready for review and call `wf.pr` ready again at the same SHA without
     pushing; for a failing check, moved head, or conflict, handle it as the
     wakes above say, push, then send updated.
-  - `ticket`: t3cm sent the orchestrator your "ready to merge" as its
+  - `ticket`: inspan sent the orchestrator your "ready to merge" as its
     `merge` gate, for the reason in `why`.
 - **After any push:** when you already called `wf.pr` opened or ready for
   an older head, call
@@ -353,10 +354,10 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
   that comment says paused. Before that, CodeRabbit answers the command
   with "applicable only when automatic reviews are paused", and that reply
   is not a review starting.
-- **A `[t3cm reply from=t3cm` about your PR:** a check failed, or the PR
+- **An `[inspan reply from=t3cm` about your PR:** a check failed, or the PR
   changed, after a `waiting` ready. Treat it as the wake it names.
 
-- **A message that opens with `[t3cm nudge`:** "The link protocol"
+- **A message that opens with `[inspan nudge`:** "The link protocol"
   above. It sends you through your resume step, then a note, a gate, or the
   handoff.
 
@@ -370,7 +371,7 @@ the turn.
 Each arrives as a `reply` on the link; act on its body:
 
 - **"Merged #<number> at <sha>. Hand off."**: step 6, whatever the
-  brief's delivery. It may come from t3cm (`from=t3cm`), which has already
+  brief's delivery. It may come from inspan (`from=t3cm`), which has already
   deleted the PR's remote branch. It is sent when `merge` is this PR's
   last `pr`-scoped stage (including when later stages are `ticket`-scoped
   or `post-handoff`, or when a later `pr`-scoped stage such as `deploy` was
@@ -382,8 +383,8 @@ Each arrives as a `reply` on the link; act on its body:
 - **A user decision** (a review dispute, a gate cleared): act on it from
   the step that was waiting.
 
-A `[t3cm reply from=board]` is the user's answer to your blocker or gate,
-which t3cm took to the board past the orchestrator. Act on
+An `[inspan reply from=board]` is the user's answer to your blocker or gate,
+which inspan took to the board past the orchestrator. Act on
 it as a user decision.
 
 ## 5. PR delivery stage failed: follow-up PR
@@ -419,12 +420,12 @@ with `wf.issue` passing `parent` (such as the epic), `blockedBy` (such as
 the current issue when the follow-up depends on it), `track` and
 `priority`, or use `wf.fileIssues` for multiple dependent follow-ups,
 before sending the orchestrator the `event` naming the issue (see
-[report-filed-issues.md](../t3-workflow/rules/report-filed-issues.md)).
+[report-filed-issues.md](../inspan-workflow/rules/report-filed-issues.md)).
 
 When the user has this thread take on another issue anyway, first make the
 thread name it:
 
-1. Build the new label as `t3-ticket` step 3 does, then
+1. Build the new label as `inspan-ticket` step 3 does, then
    `t3_thread_update` with `action: "rename"` and `title`
    `<label>: <PR title>`.
 2. Rerun the brief's `wf.join` call with the new `label`, `issue`,
@@ -473,7 +474,7 @@ messages you once it clears; then `await wf.gate({ clear: true })`.
 **Credential renewal.** When a command fails, call
 `await wf.renewal({ output })` with the failing command's output (sending
 any skip note as
-[Looking up slots in a role](../t3-workflow/slots.md#looking-up-slots-in-a-role)
+[Looking up slots in a role](../inspan-workflow/slots.md#looking-up-slots-in-a-role)
 says). When it returns a renewal skill that is not skipped, run it as its
 `how` says, then run the failed command again, once. When the renewal needs
 the user (a sign-in to approve), send its gate naming what the user does;
@@ -495,11 +496,11 @@ not included.
    format for this kind of text, write it in that format. When they name a
    skill for it, such as the `pr` skill for PR descriptions, invoke that
    skill with the Skill tool and follow it; in a harness with no Skill
-   tool, read the `SKILL.md` that `t3cm doctor --resolve <name>` prints and follow
+   tool, read the `SKILL.md` that `inspan doctor --resolve <name>` prints and follow
    it. Knowing the skill's sections is not running it. An earlier PR's description is never the format: it may
    have skipped this step too, and copying it passes the miss on.
 2. **Passes.** Look up `await wf.slot("passes")` (sending any skip note as
-   [Looking up slots in a role](../t3-workflow/slots.md#looking-up-slots-in-a-role)
+   [Looking up slots in a role](../inspan-workflow/slots.md#looking-up-slots-in-a-role)
    says) and run its skills on the whole text from step 1, in the order
    returned, each on the text the one before it left, each as its `how`
    says: the Skill tool, or inline from its `path`. Follow all of each
@@ -524,5 +525,5 @@ step 2 again, and the report covers it. A rewrite of the whole description
 starts again at step 1. A fixed-format line that a skill requires word for
 word, such as a reviewer's sign-off line, keeps its wording.
 
-This section is the single copy of the publishing rule. `t3-ticket` and
-`t3-worker` point here.
+This section is the single copy of the publishing rule. `inspan-ticket` and
+`inspan-worker` point here.

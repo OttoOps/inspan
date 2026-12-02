@@ -38,7 +38,7 @@ const FLOW_STEP: &str = "board:flow";
 const CAP_STEP: &str = "board:ticket-cap";
 
 fn rule_text() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/t3-workflow/rules/report-filed-issues.md");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/inspan-workflow/rules/report-filed-issues.md");
     std::fs::read_to_string(path).unwrap().replace("\r\n", "\n")
 }
 
@@ -853,7 +853,7 @@ fn write_requires_replace_for_a_broken_config() {
 #[test]
 fn rule_text_tells_every_thread_to_report_with_wf_issue() {
     let rule = rule_text();
-    for text in ["wf.issue(", "`gh issue create`", "GitHub MCP", "every thread", "`t3cm exec -`"] {
+    for text in ["wf.issue(", "`gh issue create`", "GitHub MCP", "every thread", "`inspan exec -`"] {
         assert!(rule.contains(text), "missing {text}");
     }
 }

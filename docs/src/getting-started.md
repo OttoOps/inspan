@@ -373,8 +373,8 @@ instance and rebuilt when one of their input files changes.
 ## The workflow skills
 
 Agent skills drive the thread-workflow layer. This repo carries five under
-`skills/`: `t3-workflow`, `setup-t3-workflow`, `t3-overseer`, `t3-ticket` and
-`t3-worker`. `t3-workflow` holds the link protocol and routes to the other
+`skills/`: `inspan-workflow`, `inspan-setup`, `inspan-overseer`, `inspan-ticket` and
+`inspan-worker`. `inspan-workflow` holds the link protocol and routes to the other
 four. The installers are the only way to get them. They put them in place
 when you answer yes to the workflow question, and `t3cm update` keeps them
 current. On a machine where t3cm is already installed, `t3cm skills install`
@@ -426,7 +426,7 @@ never writes through a skill folder that is a link, such as one into a git
 clone.
 
 `install` and `update` also apply the setup steps that need no answers,
-which this release lists in `setup-t3-workflow/steps.json`, skipping any agent
+which this release lists in `inspan-setup/steps.json`, skipping any agent
 that is absent:
 
 - `rule:filed-issues` writes the filed-issue rule to
@@ -443,7 +443,7 @@ that is absent:
 When the user's [`workflow.json`](config.md#the-workflow-config) exists, t3cm
 records each step it applied there under `steps`, with its release under `writtenBy`. A step that
 needs answers, such as a slot a later release added, prints as
-`run setup-t3-workflow: new slot <slot>`; ask your agent to run that skill.
+`run inspan-setup: new slot <slot>`; ask your agent to run that skill.
 `status` lists the missing steps too, and exits 1 while a step t3cm can
 apply is missing.
 

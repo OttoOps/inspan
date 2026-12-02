@@ -507,7 +507,7 @@ jobs:
       - name: The install set up the workflow skills (Linux, macOS)
         if: runner.os != 'Windows'
         run: |
-          test -f "$HOME/.agents/skills/t3-workflow/SKILL.md"
+          test -f "$HOME/.agents/skills/inspan-workflow/SKILL.md"
           "$HOME/.local/bin/inspan" skills status
       - name: Reinstall from the local archive (Linux, macOS)
         if: runner.os != 'Windows'
@@ -579,7 +579,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          if (-not (Test-Path "$env:USERPROFILE\.agents\skills\t3-workflow\SKILL.md")) { throw 'the t3-workflow skill is not installed' }
+          if (-not (Test-Path "$env:USERPROFILE\.agents\skills\inspan-workflow\SKILL.md")) { throw 'the inspan-workflow skill is not installed' }
           & "$env:LOCALAPPDATA\Programs\inspan\inspan.exe" skills status
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Reinstall from the local archive (Windows)

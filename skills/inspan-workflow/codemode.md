@@ -1,10 +1,10 @@
-# t3-workflow over code mode (t3-codemode)
+# inspan-workflow over code mode (inspan)
 
-The `t3cm` service runs the T3 workflow. Every thread reaches it through its
-two MCP tools, `mcp__t3cm__search` and `mcp__t3cm__execute`, or, when those
+The `inspan` service runs the T3 workflow. Every thread reaches it through its
+two MCP tools, `mcp__inspan__search` and `mcp__inspan__execute`, or, when those
 tools are not listed (Codex, other non-Claude agents, or a session started
-before t3cm connected), by piping the same async arrow function to
-`t3cm exec -` (`~/.local/bin/t3cm` when `t3cm` is not on `PATH`). The
+before inspan connected), by piping the same async arrow function to
+`inspan exec -` (`~/.local/bin/inspan` when `inspan` is not on `PATH`). The
 protocol state, message bodies, notes, slots, the waiting list and your own
 scratch state live in the service, and only what your code returns enters
 your context.
@@ -55,7 +55,7 @@ Notes never wake, wakes carry a capped body and a handle, wakes to a busy
 thread coalesce, and the service's watcher nudges idle children and
 escalates.
 
-| Moment | In `execute` (or `t3cm exec -`) |
+| Moment | In `execute` (or `inspan exec -`) |
 |---|---|
 | Root thread starts | `await wf.init({ role: "overseer" })` |
 | Ticket starts with no brief link | `await wf.init({ role: "ticket" })` joins the board under the thread's T3 title, or under `label` when you pass one. `root: true` keeps it off the board |
@@ -74,7 +74,8 @@ escalates.
 | Match a failed command against renewals | `await wf.renewal({ output })` |
 
 A wake arrives as a message whose first line is
-`[t3cm <kind> from=<label> msg=<handle>]`. Act on it as your role says.
+`[inspan <kind> from=<label> msg=<handle>]`, or `[t3cm ...]` for a message
+queued before the upgrade to inspan. Act on it as your role says.
 
 ## The board is the overseer
 
@@ -90,7 +91,7 @@ no ticket message lands in any model's context.
   optional `project` by T3 project id or title). The service picks the T3
   project from the repository's `origin` remote (GitHub or GitLab) or the
   user config's `trackers` map (`trackers.jira` / `trackers.hosts`), launches
-  a `t3-ticket` thread, and writes the canonical `issue` slug into its
+  an `inspan-ticket` thread, and writes the canonical `issue` slug into its
   `wf.join({ parent: "board", label, role: "ticket", issue })` call:
   `<owner>/<repo>#<n>` for GitHub, `KEY-N` for a bare Jira key,
   `<host>/KEY-N` for a standard `https://<host>/browse/KEY-N` URL,
@@ -110,7 +111,7 @@ no ticket message lands in any model's context.
   none also returns a `warning`: send it again with `options`.
 - **Answers.** The user clicks a card's button or types an answer, or
   answers in a thread with `wf.answer("a3", "merge")`; the ticket gets one
-  `[t3cm reply]` and the card resolves. A ticket's own handoff, a cleared
+  `[inspan reply]` and the card resolves. A ticket's own handoff, a cleared
   gate, or a newer gate resolves its older cards without the user.
 - **Questions.** The ask box starts a throwaway thread that reads the board
   with `wf.board({ parent: "board", all: true })`, `wf.cards({ all: true })`
@@ -145,24 +146,24 @@ queue (a merge train on GitLab), so no skill or config lists those repos.
 Its merge gate names the approved head (`head <sha>`), and the board holds
 the approval to that head. After a `queued` or `waiting` outcome the ticket
 polls nothing: the board's reconcile wakes it when the PR merges, closes or
-leaves the queue, as t3-ticket's "The merge wait" says.
+leaves the queue, as inspan-ticket's "The merge wait" says.
 
 `wf.pr`, `wf.merge` and the reconcile cover GitHub and every GitLab host
-listed under `forges` in t3cm's config, where `repo` is
+listed under `forges` in inspan's config, where `repo` is
 `<host>/<full path>` (or the merge request's URL) and `pr` is the merge
-request's `iid`. `t3cm config get forges` shows the list. To add a host, run
-`t3cm config set 'forges."gitlab.acme.example"' '{"kind": "gitlab", "cli": "glab"}'`
+request's `iid`. `inspan config get forges` shows the list. To add a host, run
+`inspan config set 'forges."gitlab.acme.example"' '{"kind": "gitlab", "cli": "glab"}'`
 and sign `glab` in to it as the user the service runs as. On any other host
-t3cm follows nothing, so the ticket watches the merge itself and the worker
+inspan follows nothing, so the ticket watches the merge itself and the worker
 reports its merge request with `wf.send`, as their skills say.
 
 **Worker.** Join from the brief, send routine progress as notes, report
-its PR's opening, new heads and readiness with `wf.pr` (on a forge t3cm
+its PR's opening, new heads and readiness with `wf.pr` (on a forge inspan
 does not track, as an `event` naming `head <sha>`), and send the handoff at
 the end. Look up `wf.slot("review")`
 before opening the PR, `wf.slot("passes")` in Publishing, and
 `wf.renewal({ output })` when a command fails. It never merges. On a
-`[t3cm nudge`, run the resume step, then send a note, open a gate, or hand
+`[inspan nudge`, run the resume step, then send a note, open a gate, or hand
 off.
 
 **An overseer thread** (only when the user asks for one in chat) keeps its
@@ -173,31 +174,34 @@ questions go through `wf.board()` and `wf.inbox()`, never `t3_thread_read`.
 
 ## When the service is down
 
-When `execute` or `t3cm exec -` cannot reach the service, stop and tell the
+When `execute` or `inspan exec -` cannot reach the service, stop and tell the
 user once: **ACTION NEEDED:** start the code-mode service, here:
-`systemctl --user start t3-codemode` (macOS:
-`launchctl kickstart gui/$(id -u)/com.ottoops.t3-codemode`, or when the agent
+`systemctl --user start inspan` (macOS:
+`launchctl kickstart gui/$(id -u)/com.ottoops.inspan`, or when the agent
 is not loaded,
-`launchctl enable gui/$(id -u)/com.ottoops.t3-codemode && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.ottoops.t3-codemode.plist`;
+`launchctl enable gui/$(id -u)/com.ottoops.inspan && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.ottoops.inspan.plist`;
 Windows:
-`Enable-ScheduledTask t3-codemode; Start-ScheduledTask t3-codemode`).
+`Enable-ScheduledTask inspan; Start-ScheduledTask inspan`). An install that
+`inspan update` has not moved yet still runs the service as `t3-codemode`
+(`com.ottoops.t3-codemode` on macOS); start that name when `inspan` is not
+found.
 
 When `wf.slot` or `wf.renewal` fails with an unknown-method error, the
 running binary is older than these skills. Stop and tell the user once:
-**ACTION NEEDED:** update t3cm so the service matches these skills, here:
-`t3cm update`.
+**ACTION NEEDED:** update inspan so the service matches these skills, here:
+`inspan update`.
 
-## Installing t3cm
+## Installing inspan
 
-`t3cm` is required for the T3 workflow. Install only after the user says
+`inspan` is required for the T3 workflow. Install only after the user says
 yes: it adds a per-user service (a systemd user unit, a launchd agent, or a
 Windows logon task) and registers the MCP server for Claude Code and any T3
-Antigravity profiles. Adding `t3cm` to an Antigravity profile's
+Antigravity profiles. Adding `inspan` to an Antigravity profile's
 `config/mcp_config.json` stops T3 Code from using Antigravity as its system
 text-generation model, while Antigravity agent threads continue to work.
 
 1. **Release first.** The installer downloads the latest release, checks it
-   against `SHA256SUMS`, installs `t3cm` and its service, and registers the
+   against `SHA256SUMS`, installs `inspan` and its service, and registers the
    MCP server:
    - Linux or macOS: fetch
      https://raw.githubusercontent.com/OttoOps/t3-codemode/main/deploy/install.sh
@@ -207,11 +211,11 @@ text-generation model, while Antigravity agent threads continue to work.
    - On macOS, run it from a GUI login. Over SSH alone, add `--files-only`
      and have the user run the `launchctl` command it prints after logging in.
    - With no terminal to ask on, it also installs the workflow skills with
-     `t3cm skills install`, and replaces an `npx skills` or copied install
-     with `t3cm skills install --take-over`. Pass `--no-workflow`
+     `inspan skills install`, and replaces an `npx skills` or copied install
+     with `inspan skills install --take-over`. Pass `--no-workflow`
      (`-NoWorkflow`) only when the user says to leave the skills alone.
-   - To update later, run `t3cm update` or the installer again. Both bring
-     the skills t3cm installed to the new release.
+   - To update later, run `inspan update` or the installer again. Both bring
+     the skills inspan installed to the new release.
 2. **No release yet, or an unsupported machine** (the installer says so):
    build from source on Linux or macOS.
    - Check `rustc --version` reports 1.95 or newer. If Rust is missing or
@@ -224,14 +228,14 @@ text-generation model, while Antigravity agent threads continue to work.
 3. **Verify.** `curl -s http://127.0.0.1:47731/healthz` must show
    `"connected": true` under `t3` (Windows:
    `(Invoke-RestMethod http://127.0.0.1:47731/healthz).t3.connected` must be
-   `True`). Run `claude mcp get t3cm` from the project directory where the
+   `True`). Run `claude mcp get inspan` from the project directory where the
    next thread will run, because project-scope MCP entries override
    user-scope ones: it must show an HTTP entry for
    `http://127.0.0.1:47731/mcp` with the `X-T3-Thread` and
    `X-T3-Config-Dir` headers. When the installer printed the
-   `claude mcp add` command instead, run it first. When an older `t3cm`
+   `claude mcp add` command instead, run it first. When an older `inspan` or `t3cm`
    entry points elsewhere, ask the user before replacing it.
 4. **Tell the user** Claude Code loads MCP tools at session start, so new
-   Claude sessions use `mcp__t3cm__execute` directly, and this session (and
+   Claude sessions use `mcp__inspan__execute` directly, and this session (and
    non-Claude agents such as Codex) reaches the same service through
-   `t3cm exec -`. The board is at http://127.0.0.1:47731/.
+   `inspan exec -`. The board is at http://127.0.0.1:47731/.

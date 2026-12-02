@@ -1,12 +1,12 @@
 ---
-name: t3-overseer
-description: Ticket Boss for T3 Code - one root thread over several GitHub issues worked in parallel, one t3-ticket thread each, watched over the t3-workflow link protocol, with one waiting list for every decision the user owes. Use when the t3_thread_launch tool is available (T3 Code) and the user hands over two or more issues to work in parallel or at the same time, asks for a ticket boss or overseer, or asks this thread to watch the ticket threads it starts. Not without t3_thread_launch. One issue, or issues worked one after another, is t3-ticket.
+name: inspan-overseer
+description: Ticket Boss for T3 Code - one root thread over several GitHub issues worked in parallel, one inspan-ticket thread each, watched over the inspan-workflow link protocol, with one waiting list for every decision the user owes. Use when the t3_thread_launch tool is available (T3 Code) and the user hands over two or more issues to work in parallel or at the same time, asks for a ticket boss or overseer, or asks this thread to watch the ticket threads it starts. Not without t3_thread_launch. One issue, or issues worked one after another, is inspan-ticket.
 argument-hint: "<#issue | issue URL> <#issue | issue URL> ..."
 ---
 
 This thread is the root of the T3 workflow: the **Ticket Boss**. It
 launches one ticket thread per issue and is each one's parent on a
-`t3-workflow` link. Each ticket thread runs `t3-ticket`: it
+`inspan-workflow` link. Each ticket thread runs `inspan-ticket`: it
 splits its issue, runs its workers, writes the issue, and merges and deploys
 on the user's word. This thread writes no code, writes nothing to GitHub,
 merges nothing, and launches no worker.
@@ -17,13 +17,13 @@ them on the waiting list. Nothing watches this thread but the user, so each
 reply leads with what the user must do, stays short, ends with the waiting
 list, and ends the turn waiting.
 
-Run every `wf.*` call below through `mcp__t3cm__execute`, or pipe the same
-`async () => ...` function to `t3cm exec -` when `execute` is not listed
-([Reaching t3cm](../t3-workflow/SKILL.md#reaching-t3cm)).
+Run every `wf.*` call below through `mcp__inspan__execute`, or pipe the same
+`async () => ...` function to `inspan exec -` when `execute` is not listed
+([Reaching inspan](../inspan-workflow/SKILL.md#reaching-inspan)).
 
-## With the t3-codemode board
+## With the inspan board
 
-By default, the t3-codemode service is the Ticket Boss and its page is the
+By default, the inspan service is the Ticket Boss and its page is the
 waiting list, so this thread only starts the work:
 
 1. Map each issue's repo to its workspace root as step 1 items 3 and 4
@@ -35,9 +35,9 @@ waiting list, so this thread only starts the work:
    each: `wf.launchTicket({ issue: url, model, effort, profile })` per issue,
    `Promise.allSettled`, mapping each result to its label and link, or to
    its error (a failure throws and also leaves a card on the board). The
-   board launches on its own provider (`instanceId` in the t3cm config,
+   board launches on its own provider (`instanceId` in the inspan config,
    `claudeAgent` by default) and fills what you leave out from its own
-   `ticketModel` and `ticketEffort`. With `board.pool` set in the t3cm
+   `ticketModel` and `ticketEffort`. With `board.pool` set in the inspan
    config, the board picks each ticket's instance from that pool, with the
    pool's model and effort, and a launch that passes another model or
    effort throws `board.pool <name> runs ...; launch without a model` (or
@@ -50,7 +50,7 @@ waiting list, so this thread only starts the work:
    try left an error card. For a pool (`spec.pool`), pass neither:
    `wf.launchTicket` takes no pool, so the board launches from
    `board.pool`, or on its own instance when that is unset. Tell the user
-   so, and that `board.pool` in the t3cm config is where the board's pool
+   so, and that `board.pool` in the inspan config is where the board's pool
    is set.
 3. Reply with the ticket links and
    `**ACTION NEEDED:** answer the tickets' decisions on the board, here: http://127.0.0.1:47731/`,
@@ -63,7 +63,7 @@ When the user asks this thread a status question later, answer it from one
 `execute` over `wf.board({ parent: "board", all: true })` and
 `wf.cards({ all: true })`. Everything below this section is the path when
 the user asks this thread itself to watch the tickets, as
-[codemode.md, Per role](../t3-workflow/codemode.md#per-role) says for an
+[codemode.md, Per role](../inspan-workflow/codemode.md#per-role) says for an
 overseer thread.
 
 ## Slots
@@ -71,13 +71,13 @@ overseer thread.
 Look up `wf.slot("models", { repo, profile })` when checking or launching
 tickets (with `repo` set to the repo's workspace root, because a repo's
 `AGENTS.md` can set its own ticket model), as
-[Looking up slots in a role](../t3-workflow/slots.md#looking-up-slots-in-a-role)
+[Looking up slots in a role](../inspan-workflow/slots.md#looking-up-slots-in-a-role)
 says, and tell the user any skip or no-config line. The overseer uses the
 `ticket` entry: its `modelSelection` is ready for `t3_thread_launch`,
 `null` for provider default, or `{ pool: "<name>" }` for a pool. A
 `problem` on it is a skip, and tickets get the provider default. A pool is
 picked from at each launch, as
-[A pool on a model slot](../t3-workflow/slots.md#a-pool-on-a-model-slot)
+[A pool on a model slot](../inspan-workflow/slots.md#a-pool-on-a-model-slot)
 says.
 
 `profile` is a work profile from the workflow config: a named overlay that
@@ -91,8 +91,8 @@ their slots through it.
 
 ## On the link protocol
 
-Invoke `t3-workflow` before step 1. As the root, this role has no
-parent, so it supplies no resume step. t3cm's `roles` config sets the
+Invoke `inspan-workflow` before step 1. As the root, this role has no
+parent, so it supplies no resume step. inspan's `roles` config sets the
 numbers for its ticket links: ticket threads sit idle for long spells while
 their workers build, so those links run slower than a ticket's worker links.
 It also makes a ticket's events arrive as notes, and caps bodies at 600
@@ -120,7 +120,7 @@ For each approved issue:
    for the ticket model (Slots, above). For a pool, run a fresh
    `await wf.pick({ pool: "<name>" })` for each ticket.
 2. `const { brief } = await wf.openChild({ role: "ticket", label: "<repo name>#<n>", issue: "<owner>/<repo>#<n>", profile })`.
-   The ticket thread binds the link when it joins. The `issue` lets t3cm
+   The ticket thread binds the link when it joins. The `issue` lets inspan
    move the issue's Status when the ticket closes its link.
 3. `t3_thread_launch` with `title` `<repo name>#<n>: <issue title>`, the
    issue's `projectId`, no `workspaceStrategy` (a ticket thread works from
@@ -129,13 +129,13 @@ For each approved issue:
    or omitted for provider default), and this `message`:
 
    ```markdown
-   Work <issue URL> with the t3-ticket skill.
+   Work <issue URL> with the inspan-ticket skill.
 
    <the `brief` block from wf.openChild, verbatim>
    ```
 
 4. For a pool, report the launched thread with `wf.picked`, as
-   [A pool on a model slot](../t3-workflow/slots.md#a-pool-on-a-model-slot)
+   [A pool on a model slot](../inspan-workflow/slots.md#a-pool-on-a-model-slot)
    says.
 5. Tell the user it is running, by its `link`, verbatim, with the picked
    instance and its reason for a pool.
@@ -148,7 +148,8 @@ watcher wake this thread.
 
 ## 3. Messages from ticket threads
 
-Every ticket thread message opens with a `[t3cm` header and needs no
+Every ticket thread message opens with an `[inspan` header (`[t3cm` when
+it was queued before the upgrade to inspan) and needs no
 command before you act. A message about a closed link no longer arrives.
 By the header's kind:
 
@@ -172,7 +173,7 @@ user's word, merge and deploy included.
 When the user asks for status, give one line per ticket: its last event or
 open item, and its `link`. `(await wf.board()).children` holds each link's
 live status, and
-[codemode.md, Peek a thread](../t3-workflow/codemode.md#peek-a-thread) gives
+[codemode.md, Peek a thread](../inspan-workflow/codemode.md#peek-a-thread) gives
 one ticket in a few lines. Answer status questions from `wf.board()` and
 `wf.inbox()`, never by reading ticket threads into context.
 

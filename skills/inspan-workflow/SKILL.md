@@ -1,18 +1,18 @@
 ---
-name: t3-workflow
-description: The T3 workflow for T3 Code, and the router to its skills - the link protocol under every workflow thread (links, notes, wakes, gates, nudges, code mode), setting up its slots (reviewer, passes, delivery, models), installing t3cm, and the overseer, ticket and worker roles. Use when a role says to, when a message opens with a [t3cm header, when a launch brief carries a "t3-codemode link" or "t3-workflow link" block, or when the user asks how the T3 workflow works, to set it up or change its reviewer, passes, delivery or models, what those are set to, or about installing t3cm.
+name: inspan-workflow
+description: The T3 workflow for T3 Code, and the router to its skills - the link protocol under every workflow thread (links, notes, wakes, gates, nudges, code mode), setting up its slots (reviewer, passes, delivery, models), installing inspan, and the overseer, ticket and worker roles. Use when a role says to, when a message opens with an [inspan or [t3cm header, when a launch brief carries an "inspan link", "t3-codemode link" or "t3-workflow link" block, or when the user asks how the T3 workflow works, to set it up or change its reviewer, passes, delivery or models, what those are set to, or about installing inspan.
 ---
 
 ## Which skill
 
 | The user or brief wants | Go to |
 |---|---|
-| to set up the workflow, or change its reviewer, passes, credential renewal, delivery or models | the `setup-t3-workflow` skill |
-| what the slots are set to now | `wf.slots()` or `t3cm slots` ([Slots](#slots)) |
-| several issues worked in parallel | the `t3-overseer` skill |
-| one issue, or issues one after another | the `t3-ticket` skill |
-| a launch brief for one PR's worker | the `t3-worker` skill |
-| t3cm, or installing it | [codemode.md, Installing t3cm](codemode.md#installing-t3cm) |
+| to set up the workflow, or change its reviewer, passes, credential renewal, delivery or models | the `inspan-setup` skill |
+| what the slots are set to now | `wf.slots()` or `inspan slots` ([Slots](#slots)) |
+| several issues worked in parallel | the `inspan-overseer` skill |
+| one issue, or issues one after another | the `inspan-ticket` skill |
+| a launch brief for one PR's worker | the `inspan-worker` skill |
+| inspan, or installing it | [codemode.md, Installing inspan](codemode.md#installing-inspan) |
 | a thread filed a GitHub issue | [Filed issues](#filed-issues) |
 | how links, messages and gates work | the rest of this file |
 
@@ -20,7 +20,7 @@ description: The T3 workflow for T3 Code, and the router to its skills - the lin
 
 Every thread in the T3 workflow is a **node** with at most one parent
 and any number of children. A parent and child pair is a **link**. The
-`t3cm` service holds every link and every message body, and its
+`inspan` service holds every link and every message body, and its
 **watcher** reads each child's live state from T3 and does all the
 timekeeping. Threads keep no timers and never check in.
 
@@ -42,27 +42,30 @@ Only the **root**, the node with no parent, speaks to the user. T3 settles a
 thread at every turn end, so a settled thread is not a finished one: only a
 `handoff` or `closed` message closes a link.
 
-## Reaching t3cm
+## Reaching inspan
 
-`t3cm` is the single engine for the T3 workflow. Reach it in this order:
+`inspan` is the single engine for the T3 workflow. Reach it in this order:
 
-1. **`mcp__t3cm__execute` is listed:** call it with an async arrow function.
+1. **`mcp__inspan__execute` is listed:** call it with an async arrow function.
 2. **It is not listed** (Codex, any other non-Claude agent, or a session
-   that started before t3cm connected): pipe the same async arrow function
-   to `t3cm exec -`, using `~/.local/bin/t3cm` when `t3cm` is not on `PATH`.
+   that started before inspan connected): pipe the same async arrow function
+   to `inspan exec -`, using `~/.local/bin/inspan` when `inspan` is not on `PATH`.
    It talks to the same service, uses the same store, and reads this
    thread's id from `$T3CODE_THREAD_ID`.
 3. **The service cannot be reached:** send the start-the-service action line
    in [codemode.md, When the service is down](codemode.md#when-the-service-is-down)
    and stop. There is no fallback.
 
-The full code-mode guide, the board, and installing t3cm:
+The full code-mode guide, the board, and installing inspan:
 [codemode.md](codemode.md).
 
 ## The link calls
 
-Run every call below inside `mcp__t3cm__execute`, or pipe the same
-`async () => ...` function to `t3cm exec -`:
+Run every call below inside `mcp__inspan__execute`, or pipe the same
+`async () => ...` function to `inspan exec -`. A brief's **link block** is
+its `## inspan link` section; a thread launched before the upgrade to inspan
+carries the same block as `## t3-codemode link` or `## t3-workflow link`,
+and each is joined the same way.
 
 | Moment | Call |
 |---|---|
@@ -86,16 +89,18 @@ Run every call below inside `mcp__t3cm__execute`, or pipe the same
 | This thread takes over a retiring thread's children | `await wf.init({ role: "<same role>" })`, then `await wf.adopt({ from: "<old id>" })` |
 | This thread is about to finish | `await wf.sweep()` |
 
-Which kinds wake the parent is set per link by t3cm's `roles` config
+Which kinds wake the parent is set per link by inspan's `roles` config
 (`wake`, `bodyCap`): a ticket's events reach an overseer as notes. Pass
 `wake: true` or `wake: false` on `wf.send` to override one message.
 
 ## Messages that arrive
 
-A protocol message opens with `[t3cm <kind> from=<label> msg=<handle>]`.
+A protocol message opens with `[inspan <kind> from=<label> msg=<handle>]`.
+A message queued before the upgrade to inspan opens with `[t3cm` in place
+of `[inspan`; treat the two headers alike.
 Act on its body as your role says; nothing needs acknowledging. Lines under
 "Notes since your last wake" are the digest. A "handled for you" line
-there is a message t3cm routed past this thread, such as a worker's blocker
+there is a message inspan routed past this thread, such as a worker's blocker
 it took to the board, or the board's answer it sent back to the worker.
 
 - **nudge** (from the watcher): this thread sat idle with its parent link
@@ -111,13 +116,13 @@ it took to the board, or the board's answer it sent back to the worker.
 ## Slots
 
 The roles' review, passes, credential renewal, delivery and models are
-**slots**, set per user and per repository and resolved by the `t3cm`
+**slots**, set per user and per repository and resolved by the `inspan`
 service. Each step looks up only the slot it needs at the point of use with
 `wf.slot(name)` (or `wf.renewal({ output })` when a command fails). A model
-slot can name a t3cm pool, which spreads launches across several accounts.
-From a shell, `t3cm slots` prints the effective settings and `t3cm doctor`
+slot can name an inspan pool, which spreads launches across several accounts.
+From a shell, `inspan slots` prints the effective settings and `inspan doctor`
 checks the whole install. To set or change slots, run the
-`setup-t3-workflow` skill.
+`inspan-setup` skill.
 
 How a role acts on each slot result, including a skill that no longer
 resolves: [slots.md, Looking up slots in a role](slots.md#looking-up-slots-in-a-role).
@@ -125,23 +130,23 @@ Config file, `AGENTS.md` keys and skill search: [slots.md](slots.md).
 
 ## Filed issues
 
-Every thread that files a GitHub issue reports it to the t3cm board with
+Every thread that files a GitHub issue reports it to the inspan board with
 `wf.issue`, as part of filing it. The rule and its single copy are in
 [rules/report-filed-issues.md](rules/report-filed-issues.md); follow it.
 
 Most issues are filed from threads that run no T3 role skill and load no
-part of this one, so the rule cannot live here alone. `t3cm skills install`,
-`t3cm skills update` and `setup-t3-workflow` install it where each agent
+part of this one, so the rule cannot live here alone. `inspan skills install`,
+`inspan skills update` and `inspan-setup` install it where each agent
 loads instructions in every session: Claude Code's user rules folder, and a
 marked block in Codex's global `AGENTS.md`.
 
 ## What each role supplies
 
 - **Resume step:** what to re-check when nudged.
-- **Link numbers:** t3cm's `roles` config sets, per child role, `down` (idle
+- **Link numbers:** inspan's `roles` config sets, per child role, `down` (idle
   minutes before a nudge), `miss`, `stall` (busy minutes with nothing sent
   before the parent hears of it), and optionally `wake` and `bodyCap`.
-  `t3cm doctor` validates the config.
+  `inspan doctor` validates the config.
 
 A child the watcher sees running, holding background tasks, or blocked on a
 thread wait is busy and never nudged. A child waiting on an approval or a

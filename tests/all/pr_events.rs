@@ -152,7 +152,7 @@ async fn an_opened_pr_missing_sections_gets_the_rewrite_request() {
     let message = r["message"].as_str().unwrap();
     assert!(
         message.starts_with(
-            "Rewrite #7's description through the Publishing section of the t3-worker procedure: the deploy pass on"
+            "Rewrite #7's description through the Publishing section of the inspan-worker procedure: the deploy pass on"
         ),
         "{message}"
     );

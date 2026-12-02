@@ -894,7 +894,7 @@ impl Wf {
         if !gaps.is_empty() {
             let missing = gaps.join("; ");
             let message = format!(
-                "Rewrite #{}'s description through the Publishing section of the t3-worker procedure: {missing}.",
+                "Rewrite #{}'s description through the Publishing section of the inspan-worker procedure: {missing}.",
                 e.number
             );
             let note = format!(

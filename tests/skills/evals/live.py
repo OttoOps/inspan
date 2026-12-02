@@ -44,13 +44,13 @@ RUNTIME_NOTE = ("<runtime_info>You are running in T3 Code through the Claude Cod
 ALLOW = ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "Skill", "ToolSearch", "mcp__t3-code"]
 DENY = ["WebFetch", "WebSearch", "AskUserQuestion"]
 CHECK_KINDS = ("tool", "bash", "text", "file", "gh", "glab", "t3", "repo")
-LINK_HEADING = "## t3-codemode link"
-LINK_HEADINGS = ("## t3-codemode link", "## t3-workflow link")
+LINK_HEADING = "## inspan link"
+LINK_HEADINGS = (LINK_HEADING, "## t3-codemode link", "## t3-workflow link")
 BRIEF_TOOLS = 8
 T3CM_DEFAULTS = [
     {"match": r"wf\.openChild", "result": {
-        "brief": "## t3-codemode link\nThis thread is a child on a t3-codemode link. Before anything else, "
-                 "call the t3cm `execute` tool with:\nasync () => wf.join({ parent: \"mcp:launch:eval\", "
+        "brief": "## inspan link\nThis thread is a child on an inspan link. Before anything else, "
+                 "call the inspan `execute` tool with:\nasync () => wf.join({ parent: \"mcp:launch:eval\", "
                  "label: \"eval child\", role: \"worker\" })",
         "params": {"down": 45, "miss": 2, "stall": 240}}},
     {"match": r"wf\.(init|join)\(", "result": {"thread": SELF, "role": "ticket", "root": False,
@@ -187,7 +187,7 @@ class Sandbox:
 
     def _settings(self):
         guard = f"{shlex.quote(sys.executable)} {shlex.quote(str(HERE / 'guard_hook.py'))} {shlex.quote(REAL_HOME)}"
-        allow = ALLOW + (["mcp__t3cm"] if "t3cm" in self.setup else [])
+        allow = ALLOW + (["mcp__inspan"] if "t3cm" in self.setup else [])
         settings = {"permissions": {"allow": allow, "deny": DENY}, "enableAllProjectMcpServers": True,
                     "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": guard}]}]}}
         (self.home / ".claude" / "settings.json").write_text(json.dumps(settings))
@@ -202,7 +202,7 @@ class Sandbox:
         gh.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(HERE / 'fake_gh.py'))} \"$@\"\n")
         glab = self.bin / "glab"
         glab.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(HERE / 'fake_glab.py'))} \"$@\"\n")
-        t3cm = self.bin / "t3cm"
+        t3cm = self.bin / "inspan"
         t3cm.write_text(
             f"#!/bin/sh\nT3CM_STUB_LOG={shlex.quote(str(self.t3cm_log))} "
             f"T3CM_STUB_FIXTURE={shlex.quote(str(self.root / 't3cm.json'))} "
@@ -249,7 +249,7 @@ class Sandbox:
                                    "env": {"T3_STUB_LOG": str(self.t3_log),
                                            "T3_STUB_FIXTURE": str(self.root / "t3.json")}}}
             if "t3cm" in self.setup:
-                servers["t3cm"] = {"command": sys.executable, "args": [str(HERE / "stub_t3cm_mcp.py")],
+                servers["inspan"] = {"command": sys.executable, "args": [str(HERE / "stub_t3cm_mcp.py")],
                                    "env": {"T3CM_STUB_LOG": str(self.t3cm_log),
                                            "T3CM_STUB_FIXTURE": str(self.root / "t3cm.json")}}
             (self.repo / ".mcp.json").write_text(json.dumps({"mcpServers": servers}))
@@ -281,7 +281,7 @@ class Sandbox:
         parent = json.dumps(PARENT)
         return (
             f"{LINK_HEADING}\n"
-            "This thread is a child on a t3-codemode link. Before anything else, call the t3cm `execute` tool with:\n"
+            "This thread is a child on an inspan link. Before anything else, call the inspan `execute` tool with:\n"
             f'async () => wf.join({{ parent: {parent}, label: {label}, role: "worker", down: 45, miss: 2, stall: 240 }})'
         )
 
@@ -321,7 +321,7 @@ def skill_called(use, clean_name):
 
 def run_until_skill(query, skill_name, description, timeout, project, model, max_tools=BRIEF_TOOLS):
     """Like run_single_query, but a launch brief may call other tools first: its link block makes the
-    thread invoke t3-workflow before its role skill. Triggered when the skill is called within the
+    thread invoke inspan-workflow before its role skill. Triggered when the skill is called within the
     first max_tools tool calls."""
     clean_name = f"{skill_name}-skill-{uuid.uuid4().hex[:8]}"
     commands = pathlib.Path(project) / ".claude" / "commands"

@@ -39,7 +39,7 @@
     "should_trigger": false
   },
   {
-    "query": "install t3cm",
+    "query": "install inspan",
     "should_trigger": false
   },
   {

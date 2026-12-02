@@ -5,11 +5,11 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SKILLS = ROOT / "skills"
-ROLE_FILES = [SKILLS / "t3-overseer" / "SKILL.md", SKILLS / "t3-ticket" / "SKILL.md",
-              SKILLS / "t3-worker" / "SKILL.md", SKILLS / "t3-worker" / "procedure.md"]
+ROLE_FILES = [SKILLS / "inspan-overseer" / "SKILL.md", SKILLS / "inspan-ticket" / "SKILL.md",
+              SKILLS / "inspan-worker" / "SKILL.md", SKILLS / "inspan-worker" / "procedure.md"]
 TEAM_SKILLS = ["sol-loop", "unslop", "aws-sso-login", "veracity", "narration-author", "audio-pipeline",
                "scene-sync", "paul-voice", "cbrip:"]
-SLOTS_LINK = "../t3-workflow/slots.md#looking-up-slots-in-a-role"
+SLOTS_LINK = "../inspan-workflow/slots.md#looking-up-slots-in-a-role"
 
 
 def frontmatter(text):
@@ -29,24 +29,24 @@ class RoleSkillTests(unittest.TestCase):
                 self.assertNotIn(name, text, f"{path.relative_to(ROOT)} hard-codes {name}")
 
     def test_the_worker_model_comes_from_the_slot_not_the_procedure(self):
-        fm = frontmatter((SKILLS / "t3-worker" / "procedure.md").read_text())
+        fm = frontmatter((SKILLS / "inspan-worker" / "procedure.md").read_text())
         self.assertNotIn("model", fm)
         self.assertNotIn("effort", fm)
-        self.assertIn('wf.slot("models")', (SKILLS / "t3-ticket" / "SKILL.md").read_text())
-        self.assertIn('wf.slot("models"', (SKILLS / "t3-overseer" / "SKILL.md").read_text())
+        self.assertIn('wf.slot("models")', (SKILLS / "inspan-ticket" / "SKILL.md").read_text())
+        self.assertIn('wf.slot("models"', (SKILLS / "inspan-overseer" / "SKILL.md").read_text())
 
     def test_each_role_looks_up_its_slots_at_point_of_use(self):
-        overseer = (SKILLS / "t3-overseer" / "SKILL.md").read_text()
+        overseer = (SKILLS / "inspan-overseer" / "SKILL.md").read_text()
         self.assertIn('wf.slot("models"', overseer)
         self.assertIn(SLOTS_LINK, overseer)
 
-        ticket = (SKILLS / "t3-ticket" / "SKILL.md").read_text()
+        ticket = (SKILLS / "inspan-ticket" / "SKILL.md").read_text()
         self.assertIn('wf.slot("delivery")', ticket)
         self.assertIn('wf.slot("models", { profile })', ticket)
         self.assertIn("wf.renewal(", ticket)
         self.assertIn(SLOTS_LINK, ticket)
 
-        worker = (SKILLS / "t3-worker" / "procedure.md").read_text()
+        worker = (SKILLS / "inspan-worker" / "procedure.md").read_text()
         self.assertIn('wf.slot("review", { files })', worker)
         self.assertIn('wf.slot("passes")', worker)
         self.assertIn("wf.renewal(", worker)
@@ -67,15 +67,15 @@ class RoleSkillTests(unittest.TestCase):
             self.assertNotIn("--skills", text, f"{rel} still passes --skills")
 
     def test_every_wf_board_example_uses_children(self):
-        codemode = (SKILLS / "t3-workflow" / "codemode.md").read_text()
+        codemode = (SKILLS / "inspan-workflow" / "codemode.md").read_text()
         self.assertIn("(await wf.board()).children.map(", codemode)
-        for path in [ROOT / "README.md", *(SKILLS / "t3-workflow").glob("*.md"), *(ROOT / "docs" / "src").glob("*.md")]:
+        for path in [ROOT / "README.md", *(SKILLS / "inspan-workflow").glob("*.md"), *(ROOT / "docs" / "src").glob("*.md")]:
             text = path.read_text()
             self.assertNotIn("(await wf.board()).map(", text, f"{path.relative_to(ROOT)} maps over wf.board() directly")
 
     def test_relative_links_resolve(self):
-        for path in [*ROLE_FILES, *(SKILLS / "t3-workflow").glob("*.md"),
-                     *(SKILLS / "setup-t3-workflow").rglob("*.md")]:
+        for path in [*ROLE_FILES, *(SKILLS / "inspan-workflow").glob("*.md"),
+                     *(SKILLS / "inspan-setup").rglob("*.md")]:
             for target in re.findall(r"\]\(([^)\s]+)\)", path.read_text()):
                 if re.match(r"[a-z]+:", target):
                     continue
@@ -87,13 +87,13 @@ class RoleSkillTests(unittest.TestCase):
                     self.assertIn(frag, heads, f"{path.relative_to(ROOT)} -> {target}")
 
     def test_the_router_names_every_skill(self):
-        text = (SKILLS / "t3-workflow" / "SKILL.md").read_text()
+        text = (SKILLS / "inspan-workflow" / "SKILL.md").read_text()
         table = text.split("## Which skill", 1)[1].split("\n## ", 1)[0]
         go_to = " ".join(row.rstrip(" |").rsplit("|", 1)[-1] for row in table.splitlines()[3:] if row.startswith("|"))
         for skill in SKILLS.glob("*/SKILL.md"):
             name = skill.parent.name
-            if name != "t3-workflow":
-                self.assertIn(f"`{name}`", go_to, f"t3-workflow's Which skill table does not route to {name}")
+            if name != "inspan-workflow":
+                self.assertIn(f"`{name}`", go_to, f"inspan-workflow's Which skill table does not route to {name}")
 
     def test_no_skill_is_slash_only(self):
         for path in SKILLS.glob("*/SKILL.md"):
@@ -108,8 +108,8 @@ def section(text, heading):
 
 
 class MergeRouteTests(unittest.TestCase):
-    ticket = (SKILLS / "t3-ticket" / "SKILL.md").read_text()
-    worker = (SKILLS / "t3-worker" / "procedure.md").read_text()
+    ticket = (SKILLS / "inspan-ticket" / "SKILL.md").read_text()
+    worker = (SKILLS / "inspan-worker" / "procedure.md").read_text()
     reconcile = (ROOT / "src" / "reconcile.rs").read_text()
 
     def test_the_ticket_merges_through_wf_merge_and_reports_each_outcome(self):
@@ -119,7 +119,7 @@ class MergeRouteTests(unittest.TestCase):
         for status in ("merged", "queued", "waiting", "refused"):
             self.assertIn(f"- `{status}`:", word, status)
         self.assertIn("holds the approval as `waiting` until it finishes", " ".join(word.split()))
-        self.assertNotIn("**Without t3cm**", word)
+        self.assertNotIn("**Without inspan**", word)
         self.assertNotIn("--match-head-commit", word)
 
     def test_the_merge_watch_stays_for_root_and_reconcile_off_cases(self):
@@ -132,14 +132,14 @@ class MergeRouteTests(unittest.TestCase):
         self.assertIn("never merge through `gh pr merge`, `glab mr merge`, or T3's own merge button or its PR",
                       " ".join(rules.split()))
         self.assertIn("merge queue", rules)
-        codemode = " ".join((SKILLS / "t3-workflow" / "codemode.md").read_text().split())
+        codemode = " ".join((SKILLS / "inspan-workflow" / "codemode.md").read_text().split())
         self.assertIn("never with `gh pr merge`, `glab mr merge`, or T3's own merge button or PR action", codemode)
-        worker = (SKILLS / "t3-worker" / "procedure.md").read_text()
+        worker = (SKILLS / "inspan-worker" / "procedure.md").read_text()
         self.assertIn("Never merge the PR yourself", worker)
 
     def test_every_merge_action_line_names_the_approved_head(self):
         lines = []
-        for path in [*ROLE_FILES, *(SKILLS / "t3-workflow").glob("*.md")]:
+        for path in [*ROLE_FILES, *(SKILLS / "inspan-workflow").glob("*.md")]:
             text = " ".join(path.read_text().split())
             lines += [(path, m) for m in re.findall(r'reply \\?"merge(?: and deploy)?\\?" to (?:merge|queue) #?[^,]+', text)]
         self.assertGreaterEqual(len(lines), 6)
@@ -147,7 +147,7 @@ class MergeRouteTests(unittest.TestCase):
             self.assertRegex(line, r"at head (<sha>|[0-9a-f]{7,40})", f"{path.relative_to(ROOT)}: {line}")
 
     def test_the_worker_reports_each_pr_step_with_its_head(self):
-        worker = " ".join((SKILLS / "t3-worker" / "procedure.md").read_text().split())
+        worker = " ".join((SKILLS / "inspan-worker" / "procedure.md").read_text().split())
         for event in ("opened", "updated", "ready"):
             self.assertIn(f'wf.pr({{ event: "{event}", repo: "<repo>", pr: <number>, head: "<', worker)
         self.assertIn('publishing: "<Publishing line>"', worker)
@@ -195,8 +195,8 @@ class MergeRouteTests(unittest.TestCase):
     def test_the_board_merges_on_the_answer_in_code(self):
         word = " ".join(section(self.ticket, "### On the user's word").split())
         answer = (ROOT / "src" / "merge_answer.rs").read_text()
-        self.assertIn("t3cm runs this section in code", word)
-        self.assertIn("`[t3cm event from=t3cm]`", word)
+        self.assertIn("inspan runs this section in code", word)
+        self.assertIn("`[inspan event from=t3cm]`", word)
         for phrase in ("Remaining delivery stages for this PR, in order:", "Hand off.", "act on that outcome as"):
             self.assertIn(phrase, answer, f"src/merge_answer.rs no longer sends {phrase!r}")
         self.assertIn("Run them from item 4", word)
@@ -265,11 +265,11 @@ class MergeRouteTests(unittest.TestCase):
 
 
 class DeliveryStepsTests(unittest.TestCase):
-    ticket = (SKILLS / "t3-ticket" / "SKILL.md").read_text()
-    worker = (SKILLS / "t3-worker" / "procedure.md").read_text()
-    setup_skill = (SKILLS / "setup-t3-workflow" / "SKILL.md").read_text()
-    interview = (SKILLS / "setup-t3-workflow" / "references" / "interview.md").read_text()
-    slots = (SKILLS / "t3-workflow" / "slots.md").read_text()
+    ticket = (SKILLS / "inspan-ticket" / "SKILL.md").read_text()
+    worker = (SKILLS / "inspan-worker" / "procedure.md").read_text()
+    setup_skill = (SKILLS / "inspan-setup" / "SKILL.md").read_text()
+    interview = (SKILLS / "inspan-setup" / "references" / "interview.md").read_text()
+    slots = (SKILLS / "inspan-workflow" / "slots.md").read_text()
     board = (ROOT / "docs" / "src" / "board.md").read_text()
     adr = (ROOT / "docs" / "adr" / "0007-composable-delivery.md").read_text()
 
@@ -329,14 +329,14 @@ class DeliveryStepsTests(unittest.TestCase):
         self.assertIn("Delivery stage <id> failed:", text)
 
     def test_setup_interview_covers_multi_step_delivery_and_repo_config(self):
-        self.assertIn("t3cm setup write --repo-config", self.setup_skill)
+        self.assertIn("inspan setup write --repo-config", self.setup_skill)
         self.assertIn(".inspan.json", self.setup_skill)
         self.assertIn("repoPath", self.setup_skill)
         self.assertIn("repoExists", self.setup_skill)
         self.assertIn("without `--asked`", self.setup_skill)
 
         delivery = " ".join(section(self.interview, "## Delivery").split())
-        self.assertIn("t3cm setup write --repo-config", delivery)
+        self.assertIn("inspan setup write --repo-config", delivery)
         self.assertIn(".inspan.json", delivery)
         self.assertIn("`closeAfter`", delivery)
         self.assertIn("`post-handoff`", delivery)
@@ -346,7 +346,7 @@ class DeliveryStepsTests(unittest.TestCase):
         slots = " ".join(self.slots.split())
         self.assertIn(".inspan.json", slots)
         self.assertIn('wf.slot("delivery", { files? })', slots)
-        self.assertIn("t3cm setup write --repo-config", slots)
+        self.assertIn("inspan setup write --repo-config", slots)
         self.assertIn("`closeAfter`", slots)
         self.assertIn('gate: "delivery:<id>"', slots)
 
@@ -370,9 +370,9 @@ class DeliveryStepsTests(unittest.TestCase):
 
 
 class RemoteBoardSetupTests(unittest.TestCase):
-    setup_skill = (SKILLS / "setup-t3-workflow" / "SKILL.md").read_text()
-    interview = (SKILLS / "setup-t3-workflow" / "references" / "interview.md").read_text()
-    steps = json.loads((SKILLS / "setup-t3-workflow" / "steps.json").read_text())["steps"]
+    setup_skill = (SKILLS / "inspan-setup" / "SKILL.md").read_text()
+    interview = (SKILLS / "inspan-setup" / "references" / "interview.md").read_text()
+    steps = json.loads((SKILLS / "inspan-setup" / "steps.json").read_text())["steps"]
     board = (ROOT / "docs" / "src" / "board.md").read_text()
 
     def remote(self):
@@ -396,16 +396,16 @@ class RemoteBoardSetupTests(unittest.TestCase):
         self.assertIn("**Tailscale Serve**", text)
         for proxy in ("Caddy", "nginx", "cloudflared"):
             self.assertIn(proxy, text)
-        self.assertIn("""t3cm config set board.remote '{"mode": "pairing", "origin": "<origin>"}'""", text)
+        self.assertIn("""inspan config set board.remote '{"mode": "pairing", "origin": "<origin>"}'""", text)
 
     def test_tailscale_runs_expose_and_explains_pairing_is_not_needed(self):
         text = self.remote()
-        self.assertIn("t3cm board expose --tailscale", text)
+        self.assertIn("inspan board expose --tailscale", text)
         self.assertIn("--allow-user <login>", text)
         self.assertIn("--require-pairing", text)
         self.assertIn("`Tailscale-User-Login` header", text)
         self.assertIn("it is not needed here", text)
-        self.assertIn('t3cm board pair --label "<device>"', text)
+        self.assertIn('inspan board pair --label "<device>"', text)
         self.assertIn("QR code", text)
 
     def test_the_operator_step_runs_through_the_sudo_flow(self):
@@ -425,13 +425,13 @@ class RemoteBoardSetupTests(unittest.TestCase):
         self.assertIn("`remote.origin`", text)
         self.assertIn('curl -sS -H \'Accept: text/html\' "<origin>/"', text)
         self.assertIn("`Sign in to t3 board - t3 board`", text)
-        self.assertIn("`t3cm status` shows `remote.enabled: false`", text)
+        self.assertIn("`inspan status` shows `remote.enabled: false`", text)
 
     def test_turning_it_off_reuses_the_expose_port(self):
         off = " ".join(section(self.interview, "### Turn it off").split())
-        self.assertIn("t3cm board unexpose", off)
+        self.assertIn("inspan board unexpose", off)
         self.assertIn("same `--port` the expose used", off)
-        self.assertIn("""t3cm config set board.remote '{"mode": "off"}'""", off)
+        self.assertIn("""inspan config set board.remote '{"mode": "off"}'""", off)
 
     def test_the_remote_interview_links_the_book(self):
         text = self.remote()
@@ -443,9 +443,9 @@ class RemoteBoardSetupTests(unittest.TestCase):
 
 
 class FlowSetupTests(unittest.TestCase):
-    setup_skill = (SKILLS / "setup-t3-workflow" / "SKILL.md").read_text()
-    interview = (SKILLS / "setup-t3-workflow" / "references" / "interview.md").read_text()
-    steps = json.loads((SKILLS / "setup-t3-workflow" / "steps.json").read_text())["steps"]
+    setup_skill = (SKILLS / "inspan-setup" / "SKILL.md").read_text()
+    interview = (SKILLS / "inspan-setup" / "references" / "interview.md").read_text()
+    steps = json.loads((SKILLS / "inspan-setup" / "steps.json").read_text())["steps"]
     config_doc = (ROOT / "docs" / "src" / "config.md").read_text()
     board_doc = (ROOT / "docs" / "src" / "board.md").read_text()
 
@@ -474,8 +474,8 @@ class FlowSetupTests(unittest.TestCase):
     def test_the_flow_interview_covers_every_flow_key_one_at_a_time(self):
         text = self.flow()
         for token in (
-            "t3cm config get flow",
-            "t3cm config set flow.<key> <value>",
+            "inspan config get flow",
+            "inspan config set flow.<key> <value>",
             "`flow.launch`",
             "`flow.maxTickets`",
             "`flow.repos`",
@@ -485,13 +485,13 @@ class FlowSetupTests(unittest.TestCase):
             "`flow.optIn.milestone`",
             "`flow.serializeFileConflicts`",
             "`maxTicketsTotal`",
-            "t3cm config get maxTicketsTotal",
-            "t3cm config set maxTicketsTotal <n>",
-            "t3cm config unset maxTicketsTotal",
+            "inspan config get maxTicketsTotal",
+            "inspan config set maxTicketsTotal <n>",
+            "inspan config unset maxTicketsTotal",
             "`board:ticket-cap`",
-            "t3cm config set flow",
-            "t3cm config unset flow",
-            "t3cm config unset flow.optIn",
+            "inspan config set flow",
+            "inspan config unset flow",
+            "inspan config unset flow.optIn",
             "Reloaded the running service",
             "warn: not reloaded",
             "kept the config it was running",
@@ -512,10 +512,10 @@ class FlowSetupTests(unittest.TestCase):
 
 
 class NonGithubTrackerTests(unittest.TestCase):
-    ticket = (SKILLS / "t3-ticket" / "SKILL.md").read_text()
-    worker = (SKILLS / "t3-worker" / "procedure.md").read_text()
-    workflow = (SKILLS / "t3-workflow" / "SKILL.md").read_text()
-    codemode = (SKILLS / "t3-workflow" / "codemode.md").read_text()
+    ticket = (SKILLS / "inspan-ticket" / "SKILL.md").read_text()
+    worker = (SKILLS / "inspan-worker" / "procedure.md").read_text()
+    workflow = (SKILLS / "inspan-workflow" / "SKILL.md").read_text()
+    codemode = (SKILLS / "inspan-workflow" / "codemode.md").read_text()
 
     def test_ticket_step_1_resolves_explicit_ref_before_repo_default(self):
         start = " ".join(section(self.ticket, "## 1. Start").split())
@@ -575,9 +575,9 @@ class NonGithubTrackerTests(unittest.TestCase):
 
 
 class GitlabForgeTests(unittest.TestCase):
-    ticket = (SKILLS / "t3-ticket" / "SKILL.md").read_text()
-    worker = (SKILLS / "t3-worker" / "procedure.md").read_text()
-    codemode = (SKILLS / "t3-workflow" / "codemode.md").read_text()
+    ticket = (SKILLS / "inspan-ticket" / "SKILL.md").read_text()
+    worker = (SKILLS / "inspan-worker" / "procedure.md").read_text()
+    codemode = (SKILLS / "inspan-workflow" / "codemode.md").read_text()
     config_doc = (ROOT / "docs" / "src" / "config.md").read_text()
 
     def flat(self, text, heading):
@@ -585,11 +585,11 @@ class GitlabForgeTests(unittest.TestCase):
 
     def test_the_ticket_routes_a_listed_gitlab_host_through_wf_pr_and_wf_merge(self):
         start = self.flat(self.ticket, "## 1. Start")
-        for token in ("**GitHub:**", "**Tracked GitLab:**", "**Untracked forge:**", "`t3cm config get forges`",
+        for token in ("**GitHub:**", "**Tracked GitLab:**", "**Untracked forge:**", "`inspan config get forges`",
                       'kind: "gitlab"', "`<host>/<full path>`", "the MR's `iid`",
-                      "`wf.pr`, `wf.merge`, `watch_pull_request` and t3cm's reconcile cover it",
+                      "`wf.pr`, `wf.merge`, `watch_pull_request` and inspan's reconcile cover it",
                       "GitLab ones `forges` does not list included",
-                      "`t3cm config set 'forges.\"<host>\"' '{\"kind\": \"gitlab\", \"cli\": \"glab\"}'`"):
+                      "`inspan config set 'forges.\"<host>\"' '{\"kind\": \"gitlab\", \"cli\": \"glab\"}'`"):
             self.assertIn(token, start)
         self.assertIn("### Forges", self.config_doc)
         split = self.flat(self.ticket, "## 2. Read the work and split it")
@@ -653,10 +653,10 @@ class GitlabForgeTests(unittest.TestCase):
         self.assertIn("`detailed_merge_status` (`conflict` is a conflict)", link_proto)
         self.assertNotIn("glab ci list", link_proto)
         open_pr = self.flat(self.worker, "## 3. Open the PR and watch it")
-        for token in ("`git config --get remote.origin.url`", "**Tracked GitLab:**", "`t3cm config get forges`", "`<host>/<full path>`",
+        for token in ("`git config --get remote.origin.url`", "**Tracked GitLab:**", "`inspan config get forges`", "`<host>/<full path>`",
                       "or the MR URL with `pr` left out", "`glab mr create --source-branch <branch> --target-branch main",
                       '`glab mr update <iid> --description "$(cat <file>)"`', "**Untracked forge:**",
-                      "listing the host under `forges` would let t3cm follow its merge requests",
+                      "listing the host under `forges` would let inspan follow its merge requests",
                       "When T3 refuses the watch for a GitLab MR"):
             self.assertIn(token, open_pr)
         wake = self.flat(self.worker, "## 4. On a wake")
@@ -668,18 +668,18 @@ class GitlabForgeTests(unittest.TestCase):
 
     def test_codemode_names_the_forges_config(self):
         text = " ".join(self.codemode.split())
-        self.assertIn("listed under `forges` in t3cm's config", text)
-        self.assertIn("`t3cm config get forges`", text)
-        self.assertIn("t3cm config set 'forges.\"gitlab.acme.example\"'", text)
+        self.assertIn("listed under `forges` in inspan's config", text)
+        self.assertIn("`inspan config get forges`", text)
+        self.assertIn("inspan config set 'forges.\"gitlab.acme.example\"'", text)
 
 
 class WorkProfileTests(unittest.TestCase):
-    worker = (SKILLS / "t3-worker" / "procedure.md").read_text()
-    ticket = (SKILLS / "t3-ticket" / "SKILL.md").read_text()
-    overseer = (SKILLS / "t3-overseer" / "SKILL.md").read_text()
-    slots = (SKILLS / "t3-workflow" / "slots.md").read_text()
-    setup_skill = (SKILLS / "setup-t3-workflow" / "SKILL.md").read_text()
-    interview = (SKILLS / "setup-t3-workflow" / "references" / "interview.md").read_text()
+    worker = (SKILLS / "inspan-worker" / "procedure.md").read_text()
+    ticket = (SKILLS / "inspan-ticket" / "SKILL.md").read_text()
+    overseer = (SKILLS / "inspan-overseer" / "SKILL.md").read_text()
+    slots = (SKILLS / "inspan-workflow" / "slots.md").read_text()
+    setup_skill = (SKILLS / "inspan-setup" / "SKILL.md").read_text()
+    interview = (SKILLS / "inspan-setup" / "references" / "interview.md").read_text()
     globals_md = (ROOT / "docs" / "src" / "globals.md").read_text()
     config_md = (ROOT / "docs" / "src" / "config.md").read_text()
     slots_rs = (ROOT / "src" / "slots.rs").read_text()
@@ -730,7 +730,7 @@ class WorkProfileTests(unittest.TestCase):
         self.assertIn("## Work profiles", self.slots)
         self.assertIn("### The review slot's model and arguments", self.slots)
         for token in ('`"argument"`, `"link"`, `"parent"` or `"route"`', "`matchedPaths`", "`avoidDriver`",
-                      'await wf.slot("review", { files })', "`t3cm slots [--repo <dir>] [--json] [--no-t3] [--profile <name>]"):
+                      'await wf.slot("review", { files })', "`inspan slots [--repo <dir>] [--json] [--no-t3] [--profile <name>]"):
             self.assertIn(token, text)
 
     def test_the_docs_name_every_schema_key_the_resolver_accepts(self):

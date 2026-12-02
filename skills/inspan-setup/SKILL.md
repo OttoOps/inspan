@@ -1,24 +1,24 @@
 ---
-name: setup-t3-workflow
+name: inspan-setup
 description: Set up or change the T3 workflow's slots - the reviewer that checks a PR before it opens (its skill, model and arguments), the worker's passes, credential renewal, delivery (merge, tag-deploy, or multi-step pipelines in .inspan.json), the ticket and worker models, work profiles for kinds of work, project flow, and remote board access - by detecting what is installed and interviewing the user one slot at a time, then writing the config. Use when the user asks to set up the T3 workflow, change the reviewer or its model, use a different model for workers or tickets, add a work profile (such as security or docs), add a cleanup or voice pass, renew a credential, deploy with tags, or configure multi-stage delivery or .inspan.json (formerly .t3-workflow.json), configure project flow or auto-launching issues, open the board from a phone or another device, and when a role reports no T3 workflow config yet. Safe to run again to change one slot.
 ---
 
 The T3 workflow's roles name capabilities, not skills. Each **slot** holds
 one; this skill fills them for this user. What each slot means, the config
 shape and how settings layer:
-[slots.md](../t3-workflow/slots.md).
+[slots.md](../inspan-workflow/slots.md).
 
-Before step 1, make sure `t3cm` is installed and has `setup` (`t3cm setup --help`,
-or `~/.local/bin/t3cm setup --help` when `~/.local/bin` is not on `PATH`):
+Before step 1, make sure `inspan` is installed and has `setup` (`inspan setup --help`,
+or `~/.local/bin/inspan setup --help` when `~/.local/bin` is not on `PATH`):
 
-- **No `t3cm` binary:** install it first:
-  [Installing t3cm](../t3-workflow/codemode.md#installing-t3cm).
-- **Older `t3cm` without `setup`:** run `t3cm update` first, then continue.
+- **No `inspan` binary:** install it first:
+  [Installing inspan](../inspan-workflow/codemode.md#installing-inspan).
+- **Older `inspan` without `setup`:** run `inspan update` first, then continue.
 
 ## 1. Detect
 
 ```bash
-t3cm setup detect
+inspan setup detect
 ```
 
 Add `--repo <dir>` when the user means a repository other than the current
@@ -48,12 +48,12 @@ one. The JSON it prints is the interview's only source of facts:
   from the repository's `AGENTS.md` block and `.inspan.json` (or an older
   repository's `.t3-workflow.json`), which the user fixes in those files.
   When `readPath` or `repoReadPath` names a legacy file, offer to run
-  `t3cm migrate` (add `--repo <path>` for the repository's file). It copies
+  `inspan migrate` (add `--repo <path>` for the repository's file). It copies
   each legacy file to its new path, moves any legacy `board.*` ticket keys
   into `models.ticket`, and leaves the old files in place.
 
-Also read t3cm's pools (the groups of provider instances a launch can be
-spread across), through `mcp__t3cm__execute` or `t3cm exec -`:
+Also read inspan's pools (the groups of provider instances a launch can be
+spread across), through `mcp__inspan__execute` or `inspan exec -`:
 
 ```js
 async () => (await wf.pools()).map(p => ({ pool: p.pool, model: p.model, effort: p.effort,
@@ -64,7 +64,7 @@ When the service is not running yet, note that pools will be available once
 it starts.
 
 Show the user the `summary` lines, then one line each for the providers,
-the pools and t3cm. When `config.problems` is not empty, the roles ignore the whole file
+the pools and inspan. When `config.problems` is not empty, the roles ignore the whole file
 until it is fixed. Show the user the problems and the file. Fix the entry each
 problem names when the user agrees. A fresh file (step 3, `--replace`) drops
 every setting in the old one, so before using it, list what it drops and
@@ -93,9 +93,9 @@ slot:
 - **Keep current**: a slot the user keeps stays out of the JSON, and goes
   in `--asked` (step 3).
 
-Flow and remote board live in t3cm's own `config.json` and are carried out
-during the interview: `flow` writes and reloads through `t3cm config` with no
-restart, `remote board` runs t3cm's board commands, restarts the service and
+Flow and remote board live in inspan's own `config.json` and are carried out
+during the interview: `flow` writes and reloads through `inspan config` with no
+restart, `remote board` runs inspan's board commands, restarts the service and
 checks the result, and the step 3 write records only `--asked flow` and
 `--asked remote`.
 
@@ -105,7 +105,7 @@ Gather the answers into one JSON object with only the slots that changed,
 and write it, with the same `--repo` as step 1 when you passed one:
 
 ```bash
-t3cm setup write <<'JSON'
+inspan setup write <<'JSON'
 {"review": "cbrip:sol-loop", "passes": ["unslop", "pr"]}
 JSON
 ```
@@ -117,7 +117,7 @@ slots as done setup steps, so a later release names only the slots it adds.
 
 It merges into the user config at `config.path` (`models` by role,
 `profiles` by name, where `null` deletes a profile), checks the result, and
-prints the new `t3cm slots` lines. `--unset <slot>` (or
+prints the new `inspan slots` lines. `--unset <slot>` (or
 `--unset models.worker`) returns a slot to its default; `--unset` also
 takes `models.reviewer`, `profiles.<name>`, `profiles` and `routes`.
 `--replace` starts from an empty file. The model reviewer and profile
@@ -130,13 +130,13 @@ another repository, and without `--asked`, which applies only to the user
 config):
 
 ```bash
-t3cm setup write --repo-config <<'JSON'
+inspan setup write --repo-config <<'JSON'
 {"delivery": {"steps": [{"id": "merge", "kind": "builtin", "gate": "always", "scope": "pr"}, {"id": "deploy", "skill": "deploy", "gate": "chain", "scope": "ticket", "watch": true}], "closeAfter": "ticket"}}
 JSON
 ```
 
 `--repo-config` validates the file, merges into `config.repoPath`, omits
-per-machine `steps` and `writtenBy`, and prints the new `t3cm slots` lines.
+per-machine `steps` and `writtenBy`, and prints the new `inspan slots` lines.
 When the user sets a repo-level delivery pipeline or profile intent in
 `.inspan.json` during a full interview, still write the user config (passing `--asked` for
 the interviewed slots) and run the `--repo-config` write as a second
@@ -156,14 +156,14 @@ repository.
 
 ## 4. Install the filed-issue rule
 
-Every thread on the machine reports the GitHub issues it files to the t3cm
+Every thread on the machine reports the GitHub issues it files to the inspan
 board, whether or not it runs a T3 role skill
-([Filed issues](../t3-workflow/SKILL.md#filed-issues)). Step 1's `rule`
+([Filed issues](../inspan-workflow/SKILL.md#filed-issues)). Step 1's `rule`
 says where that rule stands for each agent. When either agent's `status`
 is `missing` or `stale`, install it, on a one-slot change too:
 
 ```bash
-t3cm setup rule
+inspan setup rule
 ```
 
 It writes the rule to `rules/t3-workflow-filed-issues.md` in the Claude
@@ -171,29 +171,29 @@ Code config folder and as a marked block in Codex's global `AGENTS.md`
 (`AGENTS.override.md` when that file exists), and leaves the rest of that
 file as it was. An agent with no config folder is skipped. It records the
 step in the config when the config exists. Tell the user in one line what it
-wrote; new sessions load it. `t3cm skills install` and `t3cm skills update`
+wrote; new sessions load it. `inspan skills install` and `inspan skills update`
 install the same rule the same way.
 
-## 5. Check t3cm
+## 5. Check inspan
 
-`t3cm` is required: it runs the link protocol, resolves every slot, and
-serves the board. Act on `t3cm` from step 1:
+`inspan` is required: it runs the link protocol, resolves every slot, and
+serves the board. Act on the `t3cm` field from step 1:
 
 - **`running` and `connected`**: nothing to do. When this Claude Code session
-  lists no `mcp__t3cm__execute`, say new sessions pick it up (and this
-  session, like Codex, reaches it through `t3cm exec -`).
+  lists no `mcp__inspan__execute`, say new sessions pick it up (and this
+  session, like Codex, reaches it through `inspan exec -`).
 - **`binary` but not `running`**: show the user `t3cm.error`. A bad
   `T3CM_PORT` needs that variable fixed, and "did not answer like t3cm" means
   another service holds the port. Otherwise, give the start command from
-  [When the service is down](../t3-workflow/codemode.md#when-the-service-is-down).
+  [When the service is down](../inspan-workflow/codemode.md#when-the-service-is-down).
 - **`running`, not `connected`**: the service cannot reach T3 Code; point
   the user at the board at `t3cm.url` for its last error.
 - **No `binary`**: install it with the user's go-ahead:
-  [Installing t3cm](../t3-workflow/codemode.md#installing-t3cm).
+  [Installing inspan](../inspan-workflow/codemode.md#installing-inspan).
 
 Setup is done when the config holds every answer and records every slot
 asked about, the user has seen the summary, the filed-issue rule is current for
 each installed agent, any flow change has saved and reloaded (or the user has
 the restart command when the service did not reload), a remote board the user
-turned on or off has passed its check, and `t3cm` is running and connected (or
+turned on or off has passed its check, and `inspan` is running and connected (or
 the user has the command to start or install it).

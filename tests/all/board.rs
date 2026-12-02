@@ -273,7 +273,7 @@ async fn launch_ticket_maps_the_repo_to_a_project_and_preregisters_the_link() {
     assert_eq!(l["modelSelection"]["model"], "claude-opus-5-5");
     assert_eq!(l["modelSelection"]["options"], json!([{"id": "effort", "value": "high"}]));
     let msg = l["message"].as_str().unwrap();
-    assert!(msg.starts_with("Work https://github.com/Acme/widgets/issues/41 with the t3-ticket skill."), "{msg}");
+    assert!(msg.starts_with("Work https://github.com/Acme/widgets/issues/41 with the inspan-ticket skill."), "{msg}");
     assert!(
         msg.contains(
             r#"wf.join({ parent: "board", label: "widgets#41", role: "ticket", issue: "Acme/widgets#41", launchId: ""#
@@ -389,7 +389,7 @@ async fn dispatch_launches_the_request_in_the_named_project_and_it_joins_the_boa
         msg.contains(r#"wf.join({ parent: "board", label: "t3-codemode: release", role: "ticket", launchId: ""#),
         "{msg}"
     );
-    assert!(!msg.contains("t3-ticket skill"), "{msg}");
+    assert!(!msg.contains("inspan-ticket skill"), "{msg}");
     let pending = h.app.store.pending_all().unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!((pending[0].parent.as_str(), pending[0].label.as_str()), (BOARD, "t3-codemode: release"));
@@ -8138,7 +8138,8 @@ async fn an_npx_skills_install_shows_as_skew_with_the_take_over_fix() {
     let home = skills_home(&s.h);
     install_skills(&home, env!("CARGO_PKG_VERSION"));
     std::fs::remove_file(home.join(".config").join("t3-workflow").join("installed.json")).unwrap();
-    let lock = json!({"version": 3, "skills": {"t3-worker": {"source": "OttoOps/t3-codemode", "commit": "8e179c3"}}});
+    let lock =
+        json!({"version": 3, "skills": {"inspan-worker": {"source": "OttoOps/t3-codemode", "commit": "8e179c3"}}});
     std::fs::write(home.join(".agents").join(".skill-lock.json"), lock.to_string()).unwrap();
     s.h.app.wf.refresh_skills();
     let (st, health) = state_and_health(&s).await;
@@ -8178,7 +8179,7 @@ async fn a_new_slot_or_a_broken_config_names_the_setup_skill() {
     let k = result(&s.h.exec("async () => (await wf.status()).skills").await);
     assert_eq!(
         (k["current"].as_bool(), &k["fixes"]),
-        (Some(true), &json!(["run setup-t3-workflow: new slot models"])),
+        (Some(true), &json!(["run inspan-setup: new slot models"])),
         "{k}"
     );
     let (st, _) = state_and_health(&s).await;
@@ -8190,7 +8191,7 @@ async fn a_new_slot_or_a_broken_config_names_the_setup_skill() {
     let k = result(&s.h.exec("async () => (await wf.status()).skills").await);
     assert_eq!(k["configState"], "problem", "{k}");
     let fix = k["fixes"][0].as_str().unwrap();
-    assert!(fix.starts_with("fix ") && fix.ends_with("workflow.json, then run setup-t3-workflow"), "{k}");
+    assert!(fix.starts_with("fix ") && fix.ends_with("workflow.json, then run inspan-setup"), "{k}");
     let (st, _) = state_and_health(&s).await;
     let r = drift_page(&html, &st);
     assert_eq!(r["label"], "Workflow config ignored", "{r}");

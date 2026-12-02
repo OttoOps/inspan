@@ -44,7 +44,7 @@ fn claude_rule(home: &Path) -> PathBuf {
 }
 
 fn rule_text() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/t3-workflow/rules/report-filed-issues.md");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/inspan-workflow/rules/report-filed-issues.md");
     std::fs::read_to_string(path).unwrap().replace("\r\n", "\n")
 }
 
@@ -68,7 +68,7 @@ fn update_installs_the_rule_and_records_it_in_a_config_that_predates_it() {
     let shown = text(&out);
     assert!(shown.contains("wrote the filed-issue rule to"), "{shown}");
     assert!(shown.contains("recorded setup steps in"), "{shown}");
-    assert!(shown.contains("run setup-t3-workflow: new slots remote, flow"), "{shown}");
+    assert!(shown.contains("run inspan-setup: new slots remote, flow"), "{shown}");
     assert_eq!(std::fs::read_to_string(claude_rule(home.path())).unwrap(), rule_text());
     let mut want: Vec<&str> = SLOT_STEPS.to_vec();
     want.push("rule:filed-issues");
@@ -129,8 +129,8 @@ fn release_with(steps_json: Value) -> Bundle {
     Bundle::new(
         "9.9.9",
         [
-            ("setup-t3-workflow/steps.json".to_string(), catalog.into_bytes()),
-            ("t3-workflow/rules/report-filed-issues.md".to_string(), rule.into_bytes()),
+            ("inspan-setup/steps.json".to_string(), catalog.into_bytes()),
+            ("inspan-workflow/rules/report-filed-issues.md".to_string(), rule.into_bytes()),
         ],
     )
 }
@@ -150,8 +150,8 @@ fn a_new_interview_step_is_named_as_a_setup_run() {
     assert_eq!(missing.len(), 1, "{missing:?}");
     assert_eq!(missing[0].id, "slot:widgets");
     assert_eq!(missing[0].kind, Kind::Interview);
-    assert_eq!(missing[0].fix, "run setup-t3-workflow: new slot widgets");
-    assert!(steps::describe_applied(&applied).contains("run setup-t3-workflow: new slot widgets\n"));
+    assert_eq!(missing[0].fix, "run inspan-setup: new slot widgets");
+    assert!(steps::describe_applied(&applied).contains("run inspan-setup: new slot widgets\n"));
     assert!(applied.wrote.is_empty(), "no agent folder, so no rule to write");
     assert_eq!(read_config(home.path()), json!({"version": 1}), "nothing new to record");
 
@@ -173,7 +173,7 @@ fn without_a_config_update_points_at_the_setup_skill() {
     let out = t3cm(home.path(), &["skills", "update"]);
     assert!(out.status.success(), "{}", text(&out));
     assert!(text(&out).contains("no T3 workflow config at"), "{}", text(&out));
-    assert!(text(&out).contains("run setup-t3-workflow"), "{}", text(&out));
+    assert!(text(&out).contains("run inspan-setup"), "{}", text(&out));
     assert!(!config_path(home.path()).exists());
     let out = t3cm(home.path(), &["skills", "status"]);
     assert!(out.status.success(), "interview steps alone do not fail status: {}", text(&out));

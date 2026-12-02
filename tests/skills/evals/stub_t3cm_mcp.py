@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A stdio MCP server that stands in for t3cm's `execute` and `search` tools in a live eval sandbox.
+"""A stdio MCP server that stands in for inspan's `execute` and `search` tools in a live eval sandbox.
 
 It runs no code. Each `execute` call is answered by the first fixture rule whose `match` regular
 expression finds the submitted code, as `{"result": ...}` or as an error carrying the rule's
@@ -14,7 +14,7 @@ import sys
 DESCRIPTIONS = {
     "execute": "Run JavaScript against T3 Code and the thread-workflow layer `wf` (wf.pick, wf.pools, "
                "wf.send, wf.openChild, ...). Write an async arrow function; its return value comes back.",
-    "search": "Search the t3cm API catalog (T3 tools, wf, mem) with an async arrow function over `catalog`.",
+    "search": "Search the inspan API catalog (T3 tools, wf, mem) with an async arrow function over `catalog`.",
 }
 
 
@@ -58,7 +58,7 @@ def handle(msg):
     method = msg.get("method")
     if method == "initialize":
         return {"protocolVersion": msg.get("params", {}).get("protocolVersion", "2025-06-18"),
-                "capabilities": {"tools": {}}, "serverInfo": {"name": "t3cm", "version": "0.0.0"}}
+                "capabilities": {"tools": {}}, "serverInfo": {"name": "inspan", "version": "0.0.0"}}
     if method == "tools/list":
         schema = {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}
         return {"tools": [{"name": n, "description": d, "inputSchema": schema} for n, d in DESCRIPTIONS.items()]}
@@ -95,7 +95,7 @@ def main():
             log("config", {"args": args})
             sys.stdout.write(json.dumps(value, indent=2) + "\n")
             return
-        sys.stderr.write(f"stub t3cm: unsupported args {args}\n")
+        sys.stderr.write(f"stub inspan: unsupported args {args}\n")
         sys.exit(1)
     for line in sys.stdin:
         line = line.strip()

@@ -10,8 +10,8 @@ use crate::codex_mcp::{CodexState, CodexTarget};
 use crate::skills::{Bundle, user_home, write_atomic};
 use crate::store::Store;
 
-pub const CATALOG: &str = "setup-t3-workflow/steps.json";
-pub const RULE: &str = "t3-workflow/rules/report-filed-issues.md";
+pub const CATALOG: &str = "inspan-setup/steps.json";
+pub const RULE: &str = "inspan-workflow/rules/report-filed-issues.md";
 pub const RULE_STEP: &str = "rule:filed-issues";
 pub const RULE_FILE: &str = "t3-workflow-filed-issues.md";
 pub const RULE_START: &str = "<!-- t3-workflow:filed-issues:start -->";
@@ -20,7 +20,7 @@ pub const HEADER_STEP: &str = "mcp:config-dir-header";
 pub const RETIRE_T3WF_STEP: &str = "retire:t3wf";
 pub const T3WF_UNITS: [&str; 2] = ["t3wf-tick", "cbrip-t3wf-tick"];
 pub const SKILLS_CHANGED_NOTE: &str =
-    "The workflow skills changed. Invoke the t3-workflow skill again before your next step.";
+    "The workflow skills changed. Invoke the inspan-workflow skill again before your next step.";
 pub const ANTIGRAVITY_STEP: &str = "mcp:antigravity";
 pub const CODEX_STEP: &str = "mcp:codex";
 pub const ANTIGRAVITY_CAVEAT: &str = "adding inspan to Antigravity's mcp_config.json stops T3 Code from using \
@@ -32,7 +32,7 @@ pub const CONFIG_DIR_HEADER: &str = "X-T3-Config-Dir";
 pub const CONFIG_DIR_VALUE: &str = "${CLAUDE_CONFIG_DIR:-}";
 pub const CONFIG_VERSION: u64 = 1;
 const CATALOG_VERSION: u32 = 1;
-const SETUP_SKILL: &str = "setup-t3-workflow";
+const SETUP_SKILL: &str = "inspan-setup";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

@@ -926,7 +926,7 @@ fn board_link(label: &str, id: &Identity, profile: Option<&str>, launch_id: &str
 }
 
 pub fn ticket_brief(url: &str, label: &str, id: &Identity, profile: Option<&str>, launch_id: &str) -> String {
-    format!("Work {url} with the t3-ticket skill.\n\n{}", board_link(label, id, profile, launch_id))
+    format!("Work {url} with the inspan-ticket skill.\n\n{}", board_link(label, id, profile, launch_id))
 }
 
 fn epic_ticket_brief(
@@ -940,15 +940,15 @@ fn epic_ticket_brief(
     let note = match epic {
         EpicLaunch::Offer(_) => format!(
             "{label} is an epic with open sub-issues. In place of a serial split, t3cm put a card on the board \
-             that previews a flow run over them. Follow the t3-ticket skill's \"Epic runs\" section: wait for \
+             that previews a flow run over them. Follow the inspan-ticket skill's \"Epic runs\" section: wait for \
              the user's answer on that card before you split anything."
         ),
         EpicLaunch::Running(run) => format!(
-            "{label} is an epic whose sub-issues already run as flow run {run}. Follow the t3-ticket skill's \
+            "{label} is an epic whose sub-issues already run as flow run {run}. Follow the inspan-ticket skill's \
              \"Epic runs\" section: take the epic's watcher role and split nothing."
         ),
     };
-    format!("Work {url} with the t3-ticket skill.\n\n{note}\n\n{}", board_link(label, id, profile, launch_id))
+    format!("Work {url} with the inspan-ticket skill.\n\n{note}\n\n{}", board_link(label, id, profile, launch_id))
 }
 
 pub(crate) const EPIC_PREVIEW: Duration = Duration::from_secs(6);
@@ -2768,7 +2768,7 @@ impl Wf {
                     };
                     if slots::model_offers(caps_val, slots::DEFAULT_MODEL, Some(slots::DEFAULT_PROVIDER)).is_empty() {
                         bail!(
-                            "no ticket model is configured and T3 offers no enabled Claude provider with {}; set models.ticket with setup-t3-workflow",
+                            "no ticket model is configured and T3 offers no enabled Claude provider with {}; set models.ticket with inspan-setup",
                             slots::DEFAULT_MODEL
                         );
                     }
@@ -5081,7 +5081,7 @@ impl Wf {
                 "effort": slots::DEFAULT_EFFORT,
                 "pool": Value::Null,
                 "error": format!(
-                    "no ticket model is configured and T3 offers no enabled Claude provider with {}; set models.ticket on the board or with setup-t3-workflow",
+                    "no ticket model is configured and T3 offers no enabled Claude provider with {}; set models.ticket on the board or with inspan-setup",
                     slots::DEFAULT_MODEL
                 ),
             });

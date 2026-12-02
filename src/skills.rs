@@ -13,15 +13,27 @@ mod bundled {
 pub const RELEASE: &str = env!("CARGO_PKG_VERSION");
 pub const STAMP_KEY: &str = "t3-codemode-release";
 pub const MANIFEST_SCHEMA: u32 = 1;
+pub const LEGACY_SKILLS: [&str; 5] = ["setup-t3-workflow", "t3-overseer", "t3-ticket", "t3-worker", "t3-workflow"];
 const RETIRED_FILES: &[&str] = &[
+    "setup-t3-workflow/SKILL.md",
+    "setup-t3-workflow/references/interview.md",
     "setup-t3-workflow/scripts/setup_workflow.py",
+    "setup-t3-workflow/steps.json",
+    "t3-overseer/SKILL.md",
     "t3-overseer/t3-role.json",
+    "t3-ticket/SKILL.md",
     "t3-ticket/t3-role.json",
+    "t3-worker/SKILL.md",
+    "t3-worker/procedure.md",
     "t3-worker/t3-role.json",
+    "t3-workflow/SKILL.md",
+    "t3-workflow/codemode.md",
     "t3-workflow/defaults.json",
+    "t3-workflow/rules/report-filed-issues.md",
     "t3-workflow/scripts/slots.py",
     "t3-workflow/scripts/t3api.py",
     "t3-workflow/scripts/t3wf.py",
+    "t3-workflow/slots.md",
 ];
 
 pub struct Bundle {
@@ -741,7 +753,7 @@ mod tests {
     fn the_embedded_bundle_carries_every_skill_folder() {
         let b = Bundle::embedded();
         let skills = b.skills();
-        for name in ["setup-t3-workflow", "t3-overseer", "t3-ticket", "t3-worker", "t3-workflow"] {
+        for name in ["inspan-setup", "inspan-overseer", "inspan-ticket", "inspan-worker", "inspan-workflow"] {
             assert!(skills.contains(name), "{name} missing from {skills:?}");
             assert!(b.raw(&format!("{name}/SKILL.md")).is_some());
         }
