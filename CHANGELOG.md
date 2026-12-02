@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Migrating from t3-codemode
+
+t3-codemode is now Inspan: the `t3cm` command is `inspan`, the service is
+`inspan` (`inspan.service`, `com.ottoops.inspan`, the `inspan` logon task),
+the MCP server and its tools are `inspan` and `mcp__inspan__*`, the skills are
+`inspan-*`, the config lives in an `inspan` directory, and `T3CM_` variables
+are `INSPAN_`. The repository moves to `OttoOps/inspan`.
+
+To upgrade, run `t3cm update`, then `t3cm update` again if the service still
+runs as t3-codemode, then `inspan migrate` and `inspan doctor`, and restart
+the service. Change any permission allowlist or hook that names
+`mcp__t3cm__*`; `inspan doctor` lists them. The `t3cm` command, `T3CM_`
+variables and the old message markers keep working for one release. The full
+guide, with every old and new name, is at
+https://ottoops.com/inspan/migrate-to-inspan.html.
+
 ## [0.32.0](https://github.com/OttoOps/t3-codemode/compare/v0.31.0...v0.32.0) - 2026-12-02
 
 ### Added
