@@ -8,35 +8,35 @@ files in `../` are unchanged.
 
 ## Verdict
 
-`score_calibration.py` reports `OVERALL=FAIL` for both `board_dispatch_iter1`
-and `board_workspace_iter1`. Condition 1 fails too, because the owner took 18
-seconds on the Dispatch `G1` still and was unsure of his answer, and could not
-finish the Workspace still, while all three model readers were exact on both in
-4 to 7 seconds.
-Most of the Condition 2 failure comes from the scorer, which
-grades correct answers as wrong in four places. A hand read that corrects those
-four checks passes Workspace on Conditions 2 to 4. Dispatch still fails
-Condition 3, because two judges logged the same slop defect on the epic
-watcher row.
+`score_calibration.py` passes `board_workspace_iter1` on Conditions 2 to 4
+and fails `board_dispatch_iter1` on Condition 3, because two judges logged the
+same slop defect on the epic watcher row. Condition 1 fails both, because the
+owner took 18 seconds on the Dispatch `G1` still and was unsure of his answer,
+and could not finish the Workspace still, while all three model readers were
+exact on both in 4 to 7 seconds.
+Before #522 the scorer graded correct answers as wrong in four places and
+reported `OVERALL=FAIL` for both layouts on Condition 2. The hand read below
+found those four checks, #522 fixed them, and the rescored
+`evaluation/summary.json` matches `hand-read/summary.json` field for field.
 
 | Condition | `board_dispatch_iter1` | `board_workspace_iter1` |
 | --- | --- | --- |
 | 1: Automated gates and `G1` | FAIL: every `run.sh` gate passes, strict CSP included, and the `G1` model readers are 3/3 exact, but the owner's timed look took 18 s and ended unsure | FAIL: same gates and readers; the owner could not finish the look |
-| 2: Layer 1, scorer | FAIL: landing `0.64` weighted / `0.62` exact, full `0.74` / `0.71`, 2 critical misreads | FAIL: landing `0.67` / `0.67`, full `0.76` / `0.76`, 1 critical misread |
-| 2: Layer 1, hand read | PASS: landing `0.83` / `0.81`, full `0.93` / `0.90`, 0 critical misreads | PASS: landing `0.81` / `0.76`, full `0.90` / `0.86`, 0 critical misreads |
+| 2: Layer 1 | PASS: landing `0.83` weighted / `0.81` exact, full `0.93` / `0.90`, 0 critical misreads | PASS: landing `0.81` / `0.76`, full `0.90` / `0.86`, 0 critical misreads |
+| 2: Layer 1, scorer before #522 | FAIL: landing `0.64` / `0.62`, full `0.74` / `0.71`, 2 critical misreads | FAIL: landing `0.67` / `0.67`, full `0.76` / `0.76`, 1 critical misread |
 | 3: Layer 2 and slop | FAIL: 1 shared slop defect, scorer and hand read agree (`C +1.89`, `M +2.67`, `Z +2.67`; every floor met) | PASS: 0 shared defects (`C +1.33`, `M +2.67`, `Z +2.00`) |
 | 4: Non-regression, 15 criteria | PASS, no drops | PASS, no drops |
 
-### What the scorer gets wrong
+### What the scorer got wrong
 
 [`hand-read/scorer.patch`](hand-read/scorer.patch) is the hand read in code,
 and [`hand-read/summary.json`](hand-read/summary.json) is its output on the
-same replies. It changes four checks, and nothing else:
+same replies. It changed four checks, and nothing else:
 
 1. **Stale M5 key.** #478 corrected the M5 ground truth in
    [`judging-strategy.md`](../../../judging-strategy.md) to `1 step to go` and
-   `1 ready` (`ledger#73`) for Ledger v2, but `validate_m5_counts` still allows
-   only `ready: 0` and has no `to_go`. The scorer graded M5 wrong for the 10
+   `1 ready` (`ledger#73`) for Ledger v2, but `validate_m5_counts` still allowed
+   only `ready: 0` and had no `to_go`. The scorer graded M5 wrong for the 10
    readers who reported those counts. The other 2, both Claude on Dispatch,
    left the counts out of `state_counts` and scored partial.
 2. **Board-printed qualifiers.** The scorer rejects `Offline mode (epic
@@ -50,9 +50,9 @@ same replies. It changes four checks, and nothing else:
    `progress`, so a reader who put `1 open` there and `1 ready` in
    `state_counts` scored partial on facts they reported.
 
-[#522](https://github.com/OttoOps/t3-codemode/issues/522) fixes the scorer and
-asks for this round to be rescored with it. Until then, the scorer's FAIL is
-the recorded verdict, and the hand read is evidence for #522.
+[#522](https://github.com/OttoOps/t3-codemode/issues/522) made the same four
+changes in `score_calibration.py`, each with a regression case from these
+replies in `test_score_calibration.py`, and rescored this round.
 
 ### What the readers still missed
 
@@ -83,19 +83,23 @@ the `widgets#103` row.
 
 ## Compared with round 1
 
-| Measure | Round 1, Dispatch / Workspace | Round 2 scorer | Round 2 hand read |
+| Measure | Round 1 rescored, Dispatch / Workspace | Round 2 before #522 | Round 2 |
 | --- | --- | --- | --- |
-| Landing weighted | `0.60` / `0.62` | `0.64` / `0.67` | `0.83` / `0.81` |
-| Full weighted | `0.74` / `0.76` | `0.74` / `0.76` | `0.93` / `0.90` |
+| Landing weighted | `0.67` / `0.74` | `0.64` / `0.67` | `0.83` / `0.81` |
+| Full weighted | `0.83` / `0.88` | `0.74` / `0.76` | `0.93` / `0.90` |
 | Critical misreads | `0` / `0` | `2` / `1` | `0` / `0` |
 | C6 exact, 12 readers | `0` | `9` | `12` |
-| M5 exact, 12 readers | `0` | `0` | `6` |
+| M5 exact, 12 readers | `5` | `0` | `6` |
 | Shared slop defects | `2` / `1` | `1` / `0` | `1` / `0` |
+
+This table scores both rounds with the #522 scorer. Round 1's first recorded
+figures, `0.60` / `0.62` landing and `0.74` / `0.76` full with 0 M5 exact, are
+in [`../README.md`](../README.md).
 
 #477's Open tickets column fixed C6: every reader named all 13 tickets from
 the landing Initiatives table. #478's rollup strings are now truthful, and 10
-of 12 readers reported Ledger v2's `1 to go` and `1 ready` as counts, but the
-scorer's M5 key still expects the old string. Claude's Dispatch full-tier
+of 12 readers reported Ledger v2's `1 to go` and `1 ready` as counts, which
+the #522 key accepts. Claude's Dispatch full-tier
 reply left those counts out, and two Claude replies read the four counts
 against `Step 2/3` as a contradiction.
 
@@ -151,8 +155,8 @@ and that gap is a finding of its own.
 | `captures/` | The built board from `../../../build/run.sh`, with the scrolled Issues in progress slices, `report.json`, `gates.json`, and the `bundle.json` and `metrics.json` that `../make_bundle.py` writes. |
 | `evaluation/key.json`, `evaluation/manifest.json` | This round's letter key and Layer 1 manifest. |
 | `evaluation/layer1-*.json`, `evaluation/layer2-*.json` | Raw replies: 12 candidate and 12 baseline Layer 1, 3 Layer 2. |
-| `evaluation/summary.json` | `score_calibration.py` output, the recorded verdict. |
-| `hand-read/` | The scorer patch for the hand read and its output on the same replies. |
+| `evaluation/summary.json` | `score_calibration.py` output after #522, the recorded verdict. |
+| `hand-read/` | The scorer patch for the hand read and its output on the same replies, which the rescored `evaluation/summary.json` now matches. |
 | `g1/` | The `#67` live-load stills at 1920x1080 dark and `results.json`. |
 
 ## Reproduce
@@ -173,9 +177,8 @@ The first two commands recapture the board into a scratch folder and leave
 the committed captures alone. The scorer writes `summary.json` into the
 folder it reads, so it runs on a copy. The `--key` replay reads the committed
 captures and matches the packets the panel read byte for byte, `key.json` and
-`manifest.json` included. For the hand read, apply
-`hand-read/scorer.patch` to a copy of the scorer and run it on a copy of
-`evaluation/`.
+`manifest.json` included. `hand-read/scorer.patch` applies to the scorer
+before #522, at `30f08aac`.
 
 `G1` replays `src/board.html` against
 [`../../../../live/state.json`](../../../../live/README.md) the way round 1 did,
@@ -186,7 +189,6 @@ with `{{LAYOUT}}`, `{{VERSION}}` (`0.3.0`) and `{{LOCAL}}` filled.
 - The other existing non-regression gates (`U2` to `U11`, `P1` to `P3`, `F1`
   to `F4`, `N2`, `G2` to `G4`, `G6` to `G10`, `L1` to `L7`) were not rerun, as
   in round 1.
-- The hand read is the coordinator's correction of the scorer after seeing
-  the replies. Each change matches a ground truth that `judging-strategy.md`
-  already states, but the recorded verdict stays with the scorer until #522
-  lands.
+- The four scorer fixes came from the coordinator's hand read after seeing
+  the replies. Each matches a ground truth that `judging-strategy.md` already
+  stated, and each has a regression case in `test_score_calibration.py`.
