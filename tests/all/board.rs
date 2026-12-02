@@ -12381,6 +12381,7 @@ async fn ref_page(answers: &[(&str, &str)]) -> (String, Value) {
     let s = start(H::new()).await;
     join_board(&s.h, TICKET, "widgets#41").await;
     s.h.wf(TICKET, "send", json!({"kind": "gate", "gate": "merge", "body": GATE})).await;
+    s.h.clock.advance_minutes(1);
     for (q, a) in answers {
         answered_ask(&s.h, q, a).await;
     }
@@ -12657,6 +12658,329 @@ return {{ refs: refs(an), title: an.getAttribute("title") }};"##
         "{r}"
     );
     assert_eq!(r["title"], "t3-codemode#2 waits on b7 after PR #657 merged; widgets#99 is unknown.");
+}
+
+const REF_MORE: &str = r##"
+const HEAD = "abc1234def5678abc1234def5678abc1234def56";
+const MERGE = "fedcba9876543210fedcba9876543210fedcba98";
+const W = (label, extra) => ({ thread: "w-" + label, label, status: "running", done: false, joined: true, link: null, pr: null, ...extra });
+const more = () => {
+  const b = board({ parentIssue: "acme/t3-codemode#1", workers: [W("#2 PR 2/4", { link: LINK + "w", issue: "acme/t3-codemode#9", pr: { ...PR("t3-codemode", 700, "open"), head: HEAD } })] });
+  b.tree[1] = { ...b.tree[1], pr: { ...b.tree[1].pr, head: MERGE, commit: MERGE } };
+  b.tree.push(T("gadgets#2", { issue: "acme/gadgets#2", workers: [W("#2 PR 2/4")] }));
+  b.newIssues = [{ ...(base.newIssues[0] || {}), id: "n1", repo: "acme/gadgets", number: 30, label: "gadgets#30", url: "https://github.com/acme/gadgets/issues/30", at: "2026-11-17T12:00:00Z" }];
+  return b;
+};
+const note = (head, extra) => ({ handle: "m1", kind: "note", at: "12:05 MST", iso: "2026-11-17T12:05:00Z", label: "widgets#41", ticket: base.tree[0].thread, head, ...extra });
+"##;
+
+#[tokio::test]
+async fn a_feed_note_and_a_card_body_show_the_same_chips_as_an_answer() {
+    let (html, st) = ref_page(&[("Where?", "Waiting: t3-codemode#2 waits on b7 after PR #657.")]).await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{REF_BOARD}
+const b = board();
+b.cards = b.cards.map((c) => ({{ ...c, text: "Waiting: t3-codemode#2 waits on PR #657.\n**ACTION NEEDED:** reply \"merge\" to merge t3-codemode#2 after PR #657, here: https://github.com/acme/widgets/pull/657" }}));
+b.feed = [{{ handle: "m1", kind: "note", at: "12:05 MST", iso: "2026-11-17T12:05:00Z", label: "widgets#41", ticket: b.tree[1].thread, head: "Waiting: t3-codemode#2 waits on b7 after PR #657." }},
+  {{ handle: "m0", kind: "note", at: "12:04 MST", iso: "2026-11-17T12:04:00Z", label: "widgets#41", ticket: b.tree[1].thread, head: "Earlier: t3-codemode#2 started." }},
+  {{ handle: "m-1", kind: "note", at: "12:03 MST", iso: "2026-11-17T12:03:00Z", label: "widgets#41", ticket: b.tree[1].thread, head: "Earliest: t3-codemode#2 queued." }}];
+emitState(b);
+const fd = q("#feed .msg"), c = card("b7");
+const tk = (el) => el.querySelector('[data-ref="ticket"]');
+const out = {{ answer: refs(q("#asks .aa")), feed: refs(fd), ask: refs(c.querySelector('[data-part="ask"]')), detail: refs(c.querySelector('[data-part="detail"]')),
+  feedText: fd.textContent, feedTitle: fd.getAttribute("title"),
+  links: [q("#asks .aa"), fd, c].map((el) => [tk(el).querySelector("a").getAttribute("href"), tk(el).querySelector(".go").getAttribute("aria-label")]) }};
+const ev = {{ type: "click", target: c.querySelector('[data-part="ask"] [data-ref="pr"]'), prevented: false, preventDefault() {{ this.prevented = true; }} }};
+for (const f of document.listeners.click) f(ev);
+out.prClick = [ev.prevented, document.getElementById("drawer").classList.contains("open")];
+q('#feed [data-part="more"]').click();
+const early = q('#feed [data-part="earlier"] [data-ref="ticket"] a');
+early.focus();
+emitState({{ ...b }});
+out.earlyKept = document.activeElement === early;
+emitState({{ ...b, feed: b.feed.slice(0, 2) }});
+out.droppedKept = [document.activeElement === early, q('#feed [data-part="earlier"]').children.length];
+emitState({{ ...b, tree: board({{ status: "failed" }}).tree }});
+out.failed = [tk(fd).querySelector(".mark").className, tk(c).querySelector(".mark").className];
+return out;"##
+        ),
+    );
+    let want = json!([["ticket", "t3-codemode#2"], ["card", "b7mergemerge and deployReply"], ["pr", "#657 merged"]]);
+    assert_eq!(r["answer"], want, "{r}");
+    assert_eq!(r["feed"], want, "{r}");
+    assert_eq!(r["ask"], json!([["ticket", "t3-codemode#2"], ["pr", "#657 merged"]]), "{r}");
+    assert_eq!(r["detail"], json!([["ticket", "t3-codemode#2"], ["pr", "#657 merged"]]), "{r}");
+    assert_eq!(r["feedTitle"], "Waiting: t3-codemode#2 waits on b7 after PR #657.");
+    assert!(r["feedText"].as_str().unwrap().starts_with("Waiting: t3-codemode#2 waits on b7"), "{r}");
+    let link = json!(["https://app.t3.codes/threads/env-1/launch%3Aa1", "Show t3-codemode#2 in Tickets"]);
+    assert_eq!(r["links"], json!([link, link, link]), "{r}");
+    assert_eq!(
+        r["failed"],
+        json!(["mark s-fail", "mark s-fail"]),
+        "a chip in a note or a card follows the live board: {r}"
+    );
+    assert_eq!(r["prClick"], json!([false, false]), "a PR chip in a card opens the PR, not the card's inspector: {r}");
+    assert_eq!(r["earlyKept"], true, "a refresh keeps focus on a chip in an earlier note: {r}");
+    assert_eq!(r["droppedKept"], json!([true, 1]), "dropping another earlier note keeps that focus: {r}");
+}
+
+#[tokio::test]
+async fn worker_issue_and_commit_refs_render_as_chips() {
+    let (html, st) = ref_page(&[("Who?", "**gadgets#2** PR 1/1 and **t3-codemode#2** PR 2/4 stay plain.")]).await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{REF_BOARD}{REF_MORE}
+const text = "t3-codemode#2 PR 2/4 pushed ABC1234 for t3-codemode#9; gadgets#30 and acme/t3-codemode#1 filed; widgets merged as fedcba9. " +
+  "Not: #2 PR 2/4, gadgets#2 PR 1/1, **gadgets#2** PR 1/1, #7 PR 1/1, gizmos#5, 1234567, abc1235, abc1234x, abc1234-backup, t3-codemode#2 PR 2/4-backup.";
+const m = more();
+m.tree[0] = {{ ...m.tree[0], otherPrs: [PR("widgets", 657, "open")] }};
+emitState({{ ...m, feed: [note(text)] }});
+const fd = q("#feed .msg");
+const at = (k) => fd.querySelector('[data-ref="' + k + '"]');
+const w = at("worker");
+const out = {{ refs: refs(fd), text: fd.textContent, answer: refs(q("#asks .aa")),
+  worker: [w.getAttribute("title"), w.querySelector(".mark").className, w.querySelector("a").getAttribute("href"), w.querySelector("a").getAttribute("aria-label")],
+  issues: fd.querySelectorAll('[data-ref="issue"] a').map((a) => [a.getAttribute("href"), a.getAttribute("aria-label")]),
+  commits: fd.querySelectorAll('[data-ref="commit"] a').map((a) => [a.getAttribute("href"), a.getAttribute("aria-label")]) }};
+const done = {{ ...m, tree: [{{ ...m.tree[0], workers: [{{ ...m.tree[0].workers[0], done: true }}] }}, ...m.tree.slice(1)] }};
+emitState({{ ...done, feed: [note(text)] }});
+out.done = at("worker").querySelector(".mark").className;
+const lo = more();
+lo.tree[1] = {{ ...lo.tree[1], issue: null, repo: "acme/widgets", workers: [W("#41 PR 1/1", {{ issue: "acme/widgets#41" }})] }};
+emitState({{ ...lo, feed: [note("widgets#41 and acme/widgets#41 wait.")] }});
+out.labelOnly = refs(fd);
+return out;"##
+        ),
+    );
+    assert_eq!(
+        r["refs"],
+        json!([
+            ["worker", "#2 PR 2/4"],
+            ["commit", "abc1234"],
+            ["issue", "t3-codemode#9"],
+            ["issue", "gadgets#30"],
+            ["issue", "t3-codemode#1"],
+            ["commit", "fedcba9"]
+        ]),
+        "{r}"
+    );
+    assert!(
+        r["text"].as_str().unwrap().ends_with(
+            "Not: #2 PR 2/4, gadgets#2 PR 1/1, gadgets#2 PR 1/1, #7 PR 1/1, gizmos#5, 1234567, abc1235, abc1234x, abc1234-backup, t3-codemode#2 PR 2/4-backup."
+        ),
+        "an ambiguous or unknown ref stays plain: {r}"
+    );
+    assert_eq!(
+        r["worker"],
+        json!([
+            "#2 PR 2/4, running",
+            "mark s-run",
+            "https://app.t3.codes/threads/env-1/launch%3Aa1w",
+            "Open worker thread #2 PR 2/4, running"
+        ])
+    );
+    assert_eq!(
+        r["issues"],
+        json!([
+            ["https://github.com/acme/t3-codemode/issues/9", "Issue acme/t3-codemode#9 on GitHub"],
+            ["https://github.com/acme/gadgets/issues/30", "Issue acme/gadgets#30 on GitHub"],
+            ["https://github.com/acme/t3-codemode/issues/1", "Issue acme/t3-codemode#1 on GitHub"]
+        ])
+    );
+    assert_eq!(
+        r["commits"],
+        json!([
+            [
+                "https://github.com/acme/t3-codemode/commit/abc1234def5678abc1234def5678abc1234def56",
+                "Commit abc1234, head of PR #700"
+            ],
+            [
+                "https://github.com/acme/widgets/commit/fedcba9876543210fedcba9876543210fedcba98",
+                "Commit fedcba9, merge commit of PR #657"
+            ]
+        ])
+    );
+    assert_eq!(r["done"], "mark s-done");
+    assert_eq!(
+        r["labelOnly"],
+        json!([["ticket", "widgets#41"]]),
+        "a worker's issue is not a second object for its ticket: {r}"
+    );
+    assert_eq!(r["answer"], json!([]), "a worker ref split by Markdown is not half a chip: {r}");
+}
+
+#[tokio::test]
+async fn the_full_message_on_a_card_and_in_the_inspector_shows_chips() {
+    let (html, st) = ref_page(&[]).await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{REF_BOARD}{REF_MORE}
+const body = "t3-codemode#2 PR 2/4 is at abc1234 after PR #657; see gadgets#30.";
+fetchReply = async (url) => ({{ ok: true, status: 200, json: async () => (url === "/api/msg/m9" ? {{ body }} : {{}}) }});
+const tick = async () => {{ for (let i = 0; i < 5; i++) await Promise.resolve(); }};
+const b = more();
+b.cards = b.cards.map((c) => ({{ ...c, handle: "m9", text: body }}));
+b.tree[1] = {{ ...b.tree[1], last: {{ handle: "m8", kind: "note", head: body, iso: "2026-11-17T12:05:00Z", at: "12:05 MST" }} }};
+emitState(b);
+const c = card("b7");
+c.querySelector('[data-part="fullbtn"]').dispatch("click");
+await tick();
+const pre = c.querySelector('[data-part="full"]').firstChild;
+const out = {{ full: refs(pre), text: pre.textContent }};
+emitState({{ ...b, tree: b.tree.map((t, i) => i ? t : {{ ...t, workers: [{{ ...t.workers[0], status: "failed" }}] }}) }});
+out.live = pre.querySelector('[data-ref="worker"] .mark').className;
+openDrawer({{ kind: "card", key: "b7" }}, {{ el: c, item: c }});
+out.drawer = refs(document.getElementById("drawer").querySelector('[data-part="latest-b"]'));
+return out;
+}}"##
+        ),
+    );
+    let want = json!([["worker", "#2 PR 2/4"], ["commit", "abc1234"], ["pr", "#657 merged"], ["issue", "gadgets#30"]]);
+    assert_eq!(r["full"], want, "{r}");
+    assert_eq!(r["text"], "#2 PR 2/4 is at abc1234 after PR #657 merged; see gadgets#30.");
+    assert_eq!(r["live"], "mark s-fail", "{r}");
+    assert_eq!(r["drawer"], want, "{r}");
+}
+
+#[tokio::test]
+async fn a_full_message_that_arrives_after_its_card_is_gone_does_not_throw() {
+    let (html, st) = ref_page(&[]).await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{REF_BOARD}
+let answer;
+fetchReply = (url) => new Promise((ok) => {{ answer = () => ok({{ ok: true, status: 200, json: async () => ({{ body: "Late t3-codemode#2." }}) }}); }});
+const tick = async () => {{ for (let i = 0; i < 5; i++) await Promise.resolve(); }};
+const b = board();
+b.cards = b.cards.map((c) => ({{ ...c, handle: "m9", text: "Raw?" }}));
+emitState(b);
+const c = card("b7");
+c.querySelector('[data-part="fullbtn"]').dispatch("click");
+goneCard(c);
+answer();
+await tick();
+return {{ full: c._full, gone: c.className }};
+}}"##
+        ),
+    );
+    assert_eq!(r["full"], json!({"text": "Late t3-codemode#2.", "ok": true}), "{r}");
+    assert_eq!(r["gone"], "card gone", "{r}");
+}
+
+#[tokio::test]
+async fn a_card_id_in_the_same_second_as_the_question_or_glued_to_text_stays_plain() {
+    let answer = "**b7**-backup, x-**b7**, `b7`-y and **b7** alone.";
+    let (html, st) = ref_page(&[("Which card?", answer)]).await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{REF_BOARD}
+const b = board();
+const asked = b.asks[0].at;
+emitState({{ ...b, cards: b.cards.map((c) => ({{ ...c, at: asked }})) }});
+const aa = q("#asks .aa");
+const same = refs(aa);
+emitState({{ ...b, cards: b.cards.map((c) => ({{ ...c, at: new Date(Date.parse(asked) - 1000).toISOString() }})) }});
+return {{ same, before: refs(aa), text: aa.textContent }};"##
+        ),
+    );
+    assert_eq!(r["same"], json!([]), "{r}");
+    assert_eq!(r["before"], json!([["card", "b7mergemerge and deployReply"]]), "{r}");
+    assert!(r["text"].as_str().unwrap().starts_with("b7-backup, x-b7, b7-y and "), "{r}");
+}
+
+#[tokio::test]
+async fn a_shortened_sha_chips_only_when_its_full_form_names_the_commit() {
+    let (html, st) = ref_page(&[]).await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{REF_BOARD}{REF_MORE}
+const m = more();
+const other = "abc1234" + "0".repeat(33);
+const feed = (head) => {{ emitState({{ ...m, feed: [note(head)] }}); const fd = q("#feed .msg"); return [refs(fd), fd.textContent]; }};
+const ask = (text) => {{ emitState({{ ...m, cards: m.cards.map((c) => ({{ ...c, text }})) }}); return refs(card("b7").querySelector('[data-part="ask"]')); }};
+return {{ full: feed("Pushed " + HEAD + "."), prefix: feed("Pushed abc1234def5."), other: feed("Pushed " + other + "."),
+  cardFull: ask("Pushed " + HEAD + "."), cardOther: ask("Pushed " + other + ".") }};"##
+        ),
+    );
+    let chip = json!([["commit", "abc1234"]]);
+    assert_eq!(r["full"], json!([chip, "Pushed abc1234."]), "{r}");
+    assert_eq!(r["prefix"], json!([chip, "Pushed abc1234."]), "{r}");
+    assert_eq!(
+        r["other"],
+        json!([[], "Pushed abc1234."]),
+        "a different SHA with the same first 7 is not the commit: {r}"
+    );
+    assert_eq!(r["cardFull"], chip, "{r}");
+    assert_eq!(r["cardOther"], json!([]), "{r}");
+}
+
+#[tokio::test]
+async fn a_ref_glued_to_text_across_markdown_marks_stays_plain_in_the_raw_message() {
+    let (html, st) = ref_page(&[]).await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{REF_BOARD}
+const body = "**t3-codemode#2**x, x**t3-codemode#2**, `t3-codemode#2`-y, t3-codemode#2-backup and **t3-codemode#2** alone.";
+fetchReply = async (url) => ({{ ok: true, status: 200, json: async () => (url === "/api/msg/m9" ? {{ body }} : {{}}) }});
+const b = board();
+b.cards = b.cards.map((c) => ({{ ...c, handle: "m9", text: "Raw?" }}));
+emitState(b);
+const c = card("b7");
+c.querySelector('[data-part="fullbtn"]').dispatch("click");
+for (let i = 0; i < 5; i++) await Promise.resolve();
+const pre = c.querySelector('[data-part="full"]').firstChild;
+return {{ refs: refs(pre), text: pre.textContent }};
+}}"##
+        ),
+    );
+    assert_eq!(r["refs"], json!([["ticket", "t3-codemode#2"]]), "{r}");
+    assert!(r["text"].as_str().unwrap().starts_with("**t3-codemode#2**x, x**t3-codemode#2**, `"), "{r}");
+}
+
+#[tokio::test]
+async fn a_card_chip_reply_opens_only_the_card_it_was_drawn_for() {
+    let (html, st) = ref_page(&[("Which card?", "Answer b7.")]).await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{REF_BOARD}
+const b = board();
+emitState(b);
+const aa = q("#asks .aa");
+const stale = aa.querySelector('[data-ref="card"] .quiet');
+emitState({{ ...b, cards: b.cards.map((c) => ({{ ...c, at: "2026-11-17T12:00:30Z" }})) }});
+const form = () => card("b7").querySelector('[data-part="reply"]');
+stale.click();
+const out = {{ stale: form().hidden }};
+aa.querySelector('[data-ref="card"] .quiet').click();
+out.fresh = form().hidden;
+return out;"##
+        ),
+    );
+    assert_eq!(r["stale"], true, "a chip drawn for an earlier card with the same id does not open the new one: {r}");
+    assert_eq!(r["fresh"], false, "{r}");
 }
 
 #[tokio::test]
