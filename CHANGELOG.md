@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0](https://github.com/OttoOps/t3-codemode/compare/v0.30.0...v0.31.0) - 2026-12-02
+
+### Added
+
+- mint GitHub App installation tokens
+- *(setup)* rename the filed-issues rule to inspan
+- *(skills)* unlink the retired t3-* skills
+- *(skills)* move installed.json to the inspan dir
+- *(skills)* stamp inspan-release, keep the old
+- *(skills)* [**breaking**] rename the workflow skills to inspan-*
+
+### Fixed
+
+- adapt to fancy-regex 0.20 Captures type
+
+### Other
+
+- add the agent GitHub App guide and ADR
+- Bump fancy-regex from 0.14.0 to 0.20.2
+
 ## [0.30.0](https://github.com/OttoOps/t3-codemode/compare/v0.29.1...v0.30.0) - 2026-12-02
 
 ### Added
