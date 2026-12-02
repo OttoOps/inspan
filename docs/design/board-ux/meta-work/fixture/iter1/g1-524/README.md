@@ -54,8 +54,9 @@ times the slowest model reader.
 Two things I said go past this one test. I could not see a difference from
 round 2's board, and the rows still read to me as messy and amateurish. I
 also don't think much of the test as I ran it, though I did not say why at
-the time. This PR records the result and leaves the board alone, so both
-points go to #524 for whatever board work comes next.
+the time. This PR records the result and leaves the board alone.
+[#568](https://github.com/OttoOps/t3-codemode/issues/568) carries the board
+work, and both points go there.
 
 ## Files
 
