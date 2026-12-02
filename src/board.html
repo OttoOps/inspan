@@ -785,6 +785,7 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .act .rev { font-size: 13px; line-height: 18px; white-space: nowrap; }
 .act .tail { margin-left: auto; display: flex; align-items: center; gap: 2px; }
 .act .tail .btn { background: transparent; }
+.act .runslot { display: contents; }
 .act .tail .mono { font-size: 12px; }
 .card .act [data-part="dismiss"] { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 4l8 8M12 4l-8 8' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round'/%3E%3C/svg%3E"); }
 .card .act [data-part="replybtn"] { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 3.5h11v7.5h-6l-3 2.5V11h-2z'/%3E%3C/svg%3E"); }
@@ -4264,6 +4265,7 @@ function makeCard(c) {
     h("span", { class: "lead", "data-part": "lead" }, h("span", { class: "opts", "data-part": "opts" })),
     h("span", { "data-part": "rev" }),
     h("span", { class: "tail" },
+      h("span", { class: "runslot", "data-part": "runslot" }),
       h("button", { class: "btn quiet", type: "button", "data-part": "replybtn", onclick: () => openReply(card) }, "Reply"),
       h("button", { class: "btn quiet", type: "button", "data-part": "dismiss",
         onclick: () => { if (!blocked(card)) startSend(card._card, "dismiss", ""); } }, "Dismiss"),
@@ -4332,7 +4334,7 @@ function optionsSig(c) { return JSON.stringify([c.options, answerable(c), c.run 
 
 function runCardButton(card, c) {
   if (!c.run || !c.run.epic) return null;
-  return h("button", { class: "btn", type: "button", "data-part": "runbtn", "aria-label": "Preview the run over " + (c.label || "the epic") + "'s sub-issues",
+  return h("button", { class: "btn quiet", type: "button", "data-part": "runbtn", "aria-label": "Preview the run over " + (c.label || "the epic") + "'s sub-issues",
     onclick: (e) => { const r = card._card && card._card.run; if (r && !blocked(card)) openRun({ epic: r.epic }, e.currentTarget); else e.preventDefault(); } }, "Preview run…");
 }
 
@@ -4398,7 +4400,8 @@ function patchCard(card, c) {
   const sig = optionsSig(c);
   if (opts.getAttribute("data-sig") !== sig) {
     setAttr(opts, "data-sig", sig);
-    opts.replaceChildren(...[runCardButton(card, c)].filter(Boolean), ...(answerable(c) ? c.options.map((o, i) => h("button", { class: "btn answer", type: "button", "data-opt": String(i + 1),
+    part(card, "runslot").replaceChildren(...[runCardButton(card, c)].filter(Boolean));
+    opts.replaceChildren(...(answerable(c) ? c.options.map((o, i) => h("button", { class: "btn answer", type: "button", "data-opt": String(i + 1),
       "aria-label": o + ", reply to " + cardLabel(c), title: o,
       onclick: (e) => { if (!blocked(card)) startSend(card._card, "answer", o); else e.preventDefault(); } }, o)) : []));
   }
