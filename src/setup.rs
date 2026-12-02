@@ -776,8 +776,7 @@ pub fn apply_rule(env: &Env, bundle: &Bundle) -> Result<Vec<String>> {
             RuleState::NoAgent => lines.push(format!("{}: skipped, {} does not exist", p.agent, home.display())),
             RuleState::Current => lines.push(format!("{}: {} is current", p.agent, p.path.display())),
             RuleState::Missing | RuleState::Stale => {
-                skills::write_atomic(&p.path, p.content().as_bytes())
-                    .with_context(|| format!("not written: {}", p.path.display()))?;
+                p.write().with_context(|| format!("not written: {}", p.path.display()))?;
                 lines.push(format!("{}: wrote {}", p.agent, p.path.display()));
             }
         }

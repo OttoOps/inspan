@@ -9,7 +9,7 @@ use inspan::server;
 use inspan::setup::{self, WriteOpts};
 use inspan::skills::Bundle;
 use inspan::slots::{Folders, realpath};
-use inspan::steps::{Env, RULE_END, RULE_START};
+use inspan::steps::{Env, LEGACY_RULE_END, LEGACY_RULE_START, RULE_END, RULE_START};
 use serde_json::{Value, json};
 use socket2::{Domain, Socket, Type};
 
@@ -229,7 +229,7 @@ impl SetupEnv {
     }
 
     fn claude_rule(&self) -> PathBuf {
-        self.claude.join("rules/t3-workflow-filed-issues.md")
+        self.claude.join("rules/inspan-filed-issues.md")
     }
 }
 
@@ -875,7 +875,7 @@ fn rule_follows_claude_config_dir() {
     let other = s.dir.path().join("claude-2");
     std::fs::create_dir_all(&other).unwrap();
     s.rule_ok(&[("CLAUDE_CONFIG_DIR", &other.to_string_lossy())]);
-    assert_eq!(std::fs::read_to_string(other.join("rules/t3-workflow-filed-issues.md")).unwrap(), rule_text());
+    assert_eq!(std::fs::read_to_string(other.join("rules/inspan-filed-issues.md")).unwrap(), rule_text());
     assert!(!s.claude_rule().exists());
 }
 
@@ -889,7 +889,7 @@ fn rule_writes_through_a_symlinked_rules_folder() {
     std::os::unix::fs::symlink(&shared, s.claude.join("rules")).unwrap();
     s.rule_ok(&[]);
     assert!(std::fs::symlink_metadata(s.claude.join("rules")).unwrap().file_type().is_symlink());
-    assert_eq!(std::fs::read_to_string(shared.join("t3-workflow-filed-issues.md")).unwrap(), rule_text());
+    assert_eq!(std::fs::read_to_string(shared.join("inspan-filed-issues.md")).unwrap(), rule_text());
 }
 
 #[test]
@@ -937,6 +937,43 @@ fn rule_replaces_a_stale_codex_block_in_place() {
 }
 
 #[test]
+fn rule_moves_the_claude_rule_from_its_older_name() {
+    let s = SetupEnv::new();
+    let old = s.claude.join("rules").join("t3-workflow-filed-issues.md");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, "# Old rule\n").unwrap();
+    assert_eq!(s.detect(&[])["rule"]["claude"]["status"], "stale");
+    s.rule_ok(&[]);
+    assert_eq!(std::fs::read_to_string(s.claude_rule()).unwrap(), rule_text());
+    assert!(!old.exists(), "the older copy is retired");
+    assert_eq!(s.detect(&[])["rule"]["claude"]["status"], "current");
+}
+
+#[test]
+fn rule_replaces_the_older_codex_block_in_place() {
+    let s = SetupEnv::new();
+    std::fs::create_dir_all(&s.codex).unwrap();
+    let agents = s.codex.join("AGENTS.md");
+    let old = format!("# Mine\n\n{LEGACY_RULE_START}\nold\n{LEGACY_RULE_END}\n\n## After\n\nStays.\n");
+    std::fs::write(&agents, old).unwrap();
+    assert_eq!(s.detect(&[])["rule"]["codex"]["status"], "stale");
+    s.rule_ok(&[]);
+    assert_eq!(std::fs::read_to_string(&agents).unwrap(), format!("# Mine\n\n{}\n## After\n\nStays.\n", codex_block()));
+    assert_eq!(s.detect(&[])["rule"]["codex"]["status"], "current");
+}
+
+#[test]
+fn rule_drops_an_older_codex_block_beside_a_current_one() {
+    let s = SetupEnv::new();
+    std::fs::create_dir_all(&s.codex).unwrap();
+    let agents = s.codex.join("AGENTS.md");
+    let both = format!("# Mine\n\n{}\n{LEGACY_RULE_START}\nold\n{LEGACY_RULE_END}\n\n## After\n", codex_block());
+    std::fs::write(&agents, both).unwrap();
+    s.rule_ok(&[]);
+    assert_eq!(std::fs::read_to_string(&agents).unwrap(), format!("# Mine\n\n{}\n## After\n", codex_block()));
+}
+
+#[test]
 fn rule_leaves_an_unpaired_codex_marker_for_the_user() {
     let s = SetupEnv::new();
     std::fs::create_dir_all(&s.codex).unwrap();
@@ -945,6 +982,7 @@ fn rule_leaves_an_unpaired_codex_marker_for_the_user() {
         format!("# Mine\n\n{RULE_START}\nold\n\n## After\n"),
         format!("old\n{RULE_END}\n"),
         format!("{RULE_END}\n{RULE_START}\n"),
+        format!("# Mine\n\n{LEGACY_RULE_START}\nold\n"),
     ] {
         std::fs::write(&agents, &bad).unwrap();
         let out = s.rule_err(&[]);
