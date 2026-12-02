@@ -925,6 +925,31 @@ is not tracked, and its ticket follows the repository's own documented steps.
 | `<host>.kind` | | `gitlab`, the only kind so far. |
 | `<host>.cli` | `glab` | The command the service runs as `<cli> api --hostname <host>`. Its sign-in for that host decides what the board can read. t3cm holds no GitLab token. |
 
+### GitHub App
+
+`githubApp` names the GitHub App that `inspan github-app` mints installation
+tokens from, for agents to use in place of your own login. It is unset by
+default. [GitHub App for agents](github-app.md) covers registering the App and
+the commands. The service does not read these keys, so changing them needs no
+reload.
+
+```json
+{
+  "githubApp": {
+    "appId": "Iv23liExample",
+    "privateKeyPath": "~/.config/inspan/agent-app.pem",
+    "installations": { "acme": 12345678 }
+  }
+}
+```
+
+| Key | Default | Does |
+|---|---|---|
+| `appId` | | The App's client ID (a string, which GitHub recommends) or its numeric App ID. It goes into the App JWT's `iss` claim. |
+| `privateKeyPath` | | The App's PEM private key. A leading `~` means your home directory. Keep the file `chmod 600`. |
+| `installations` | `{}` | Maps an account name, matched ignoring case, to its installation ID. An account left out is looked up through the GitHub API and the answer is cached. |
+| `apiUrl` | `https://api.github.com` | The GitHub REST API base. It must be https, or plain http on `127.0.0.1` or `localhost`, with no user name or password. |
+
 ### Harness
 
 | Key | Default | Does |
@@ -966,7 +991,10 @@ and `vars`, the workflow links and messages, the board's cards and feed, hashed
 remote pairing tokens and browser sessions, pool member credits, limits and pick
 history, and the cached T3 catalog for when T3 is down. Everything survives
 restarts. Next to it, `update-check.json` holds the latest release the last
-check found and when.
+check found and when. `github-app-tokens.json`, mode `0600`, holds the
+[GitHub App](github-app.md) installation tokens and lookups that
+`inspan github-app` cached, and `github-app-tokens.json.lock` keeps two
+commands from writing it at once.
 
 On Linux and macOS the directory is `0700` and the database `0600`. On Windows
 t3cm sets no ACL of its own: the store relies on the per-user ACL that

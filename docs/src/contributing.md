@@ -33,7 +33,8 @@ on Windows PowerShell 5.1. The contribution
 guide shows how to try `install.sh` against a scratch `HOME`.
 
 The test suite runs against an in-process fake T3 and fake MCP servers, so most
-work needs no T3 Code server. `tests/fixtures/t3-tools.json` is a snapshot of
+work needs no T3 Code server. On Linux and macOS, the GitHub App tests also need
+`openssl` on `PATH`, because they generate a throwaway RSA key on each run. `tests/fixtures/t3-tools.json` is a snapshot of
 T3's 74 tools. At runtime the catalog comes live from `tools/list`, refreshed
 every 10 minutes and cached in the store for when T3 is down.
 
