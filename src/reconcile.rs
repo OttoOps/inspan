@@ -70,6 +70,10 @@ pub fn pr_refs(text: &str) -> Vec<(String, String, u64)> {
     out
 }
 
+fn is_sha(s: &str) -> bool {
+    (7..=40).contains(&s.len()) && s.chars().all(|c| c.is_ascii_hexdigit())
+}
+
 pub fn change_refs(text: &str, forges: &Forges) -> Vec<ChangeRef> {
     let mut out: Vec<ChangeRef> = pr_refs(text)
         .into_iter()
@@ -266,17 +270,28 @@ impl Wf {
 
     fn pr_seen_view(&self, pr: &Value) -> Value {
         let mut pr = pr.clone();
-        if pr["state"] == "open"
-            && let Some(r) = pr["url"].as_str().and_then(|u| change_refs(u, &self.config().forges).into_iter().next())
-            && let Ok(Some(seen)) = self.store.pr_seen_get(&r.key(), r.number)
-            && seen.state == "OPEN"
+        let Some(r) = pr["url"].as_str().and_then(|u| change_refs(u, &self.config().forges).into_iter().next()) else {
+            return pr;
+        };
+        let seen = self.store.pr_seen_get(&r.key(), r.number).ok().flatten();
+        if let Some(seen) = &seen {
+            if pr["state"] == "open" && seen.state == "OPEN" {
+                if seen.queued {
+                    pr["state"] = json!("queued");
+                }
+                if seen.merge_state.is_some() {
+                    pr["readiness"] = readiness(seen);
+                }
+            }
+            if is_sha(&seen.head) {
+                pr["head"] = json!(seen.head.to_ascii_lowercase());
+            }
+        }
+        if pr["state"] == "merged"
+            && let Ok(merged) = self.store.pr_merge_commits(&r.key(), r.number)
+            && let Some(commit) = merged.into_iter().find(|c| is_sha(c))
         {
-            if seen.queued {
-                pr["state"] = json!("queued");
-            }
-            if seen.merge_state.is_some() {
-                pr["readiness"] = readiness(&seen);
-            }
+            pr["commit"] = json!(commit.to_ascii_lowercase());
         }
         pr
     }
@@ -671,7 +686,7 @@ impl Wf {
                 },
                 rev: 0,
             };
-            let shown = |p: &PrSeen| (p.state.clone(), p.queued, readiness(p));
+            let shown = |p: &PrSeen| (p.state.clone(), p.queued, readiness(p), p.head.clone());
             let moved = prev.as_ref().map(shown) != Some(shown(&seen));
             self.store.pr_seen_put(&seen)?;
             if moved {
