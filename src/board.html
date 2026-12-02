@@ -2919,6 +2919,10 @@ function setAttr(el, k, v) {
 }
 
 function plain(s) {
+  return tokSplit(String(s || ""), true).map((n) => n.t === "tok" ? tokId(n) : unmark(n.s)).join("");
+}
+
+function unmark(s) {
   return String(s || "").replace(/\*\*ACTION NEEDED:\*\*\s*/g, "").replace(/\*\*|__|`/g, "");
 }
 
@@ -2975,7 +2979,7 @@ function setLink(slot, href, text, name) {
   slot.replaceChildren(threadLink(u, text, name));
 }
 
-function mdInline(s, tail, inLabel) {
+function mdInline(s, tail, inLabel, end) {
   const out = [];
   let buf = "";
   const text = (t) => { buf += t; };
@@ -2984,8 +2988,9 @@ function mdInline(s, tail, inLabel) {
   while (i < s.length) {
     const rest = s.slice(i);
     let m;
-    if ((m = /^`([^`\n]+)`/.exec(rest))) { push({ t: "code", s: m[1] }); i += m[0].length; continue; }
-    if ((m = /^\*\*(?=\S)(.*?\S)\*\*/.exec(rest))) { push({ t: "b", kids: mdInline(m[1], false, inLabel) }); i += m[0].length; continue; }
+    if ((m = /^`([^`\n]+)`/.exec(rest))) { const k = tokAt(m[1], 0, end && m[0].length === rest.length); push(k && k.len === m[1].length ? k.n : { t: "code", s: m[1] }); i += m[0].length; continue; }
+    if ((m = tokAt(s, i, tail || end))) { push(m.n); i += m.len; continue; }
+    if ((m = /^\*\*(?=\S)(.*?\S)\*\*/.exec(rest))) { push({ t: "b", kids: mdInline(m[1], false, inLabel, end && m[0].length === rest.length) }); i += m[0].length; continue; }
     if (!inLabel && (m = /^\[([^\]\n]*)\]\(\s*<?((?:[^\s<>()]|\([^\s<>()]*\))*)>?\s*\)/.exec(rest))) { push({ t: "a", kids: mdInline(m[1], false, true), href: m[2] }); i += m[0].length; continue; }
     if (tail && (m = /^\[([^\]\n]*)(\](?:\((?:[^()\n]|\([^()\n]*\))*(?:\([^()\n]*)?|\.\.\.))?$/.exec(rest))) {
       for (const n of mdInline(m[1], false, true)) n.t === "text" ? text(n.s) : push(n);
@@ -3013,17 +3018,18 @@ function mdBlocks(src, cut) {
   cut = !!cut && /\.\.\.$/.test(lines[lines.length - 1]);
   let cur = null;
   lines.forEach((raw, n) => {
-    const tail = cut && n === lines.length - 1;
+    const end = n === lines.length - 1;
+    const tail = cut && end;
     const line = raw.replace(/\s+$/, "");
     let m;
     if (!line.trim()) cur = null;
     else if ((m = /^\s*(\d{1,9})[.)]\s+(.*)$/.exec(line)) || (m = /^\s*([-*+])\s+(.*)$/.exec(line))) {
       const t = /\d/.test(m[1]) ? "ol" : "ul";
       if (!cur || cur.t !== t) blocks.push((cur = { t, start: t === "ol" ? Number(m[1]) : 0, items: [] }));
-      cur.items.push([mdInline(m[2], tail)]);
-    } else if (cur && cur.t !== "p" && /^\s/.test(raw)) cur.items[cur.items.length - 1].push(mdInline(line.trim(), tail));
-    else if (cur && cur.t === "p") cur.lines.push(mdInline(line, tail));
-    else blocks.push((cur = { t: "p", lines: [mdInline(line, tail)] }));
+      cur.items.push([mdInline(m[2], tail, false, end)]);
+    } else if (cur && cur.t !== "p" && /^\s/.test(raw)) cur.items[cur.items.length - 1].push(mdInline(line.trim(), tail, false, end));
+    else if (cur && cur.t === "p") cur.lines.push(mdInline(line, tail, false, end));
+    else blocks.push((cur = { t: "p", lines: [mdInline(line, tail, false, end)] }));
   });
   return blocks;
 }
@@ -3035,6 +3041,7 @@ function mdLinkText(n) {
 function mdNodes(inl) {
   return inl.flatMap((n) => {
     if (n.t === "text") return n.s;
+    if (n.t === "tok") return tokId(n);
     if (n.t === "ref") return refChip(n.ref);
     if (n.t === "code") return h("code", null, n.s);
     if (n.t === "b") return h("strong", null, mdNodes(n.kids));
@@ -3047,7 +3054,7 @@ function mdNodes(inl) {
 }
 
 function mdPlain(inl) {
-  return inl.map((n) => n.t === "text" || n.t === "code" ? n.s : n.t === "ref" ? n.ref.label : n.t === "b" ? mdPlain(n.kids) : safeUrl(n.href) ? mdLinkText(n) : mdPlain(n.kids)).join("");
+  return inl.map((n) => n.t === "text" || n.t === "code" ? n.s : n.t === "tok" ? tokId(n) : n.t === "ref" ? n.ref.label : n.t === "b" ? mdPlain(n.kids) : safeUrl(n.href) ? mdLinkText(n) : mdPlain(n.kids)).join("");
 }
 
 const mdMark = (b, k) => b.t === "ol" ? (b.start + k) + ". " : "• ";
@@ -3077,7 +3084,8 @@ function renderAnswer(el, src, cut, flat, ix) {
 
 function refText(el, text, ix) {
   text = String(text || "");
-  const inl = ix ? refSplit(text, ix) : [{ t: "text", s: text }];
+  const toks = tokSplit(text, true);
+  const inl = ix ? refInline(toks, ix) : toks;
   refPaint(el, "\u0000text" + text + refSig([{ t: "p", lines: [inl] }]), () => mdNodes(inl));
 }
 
@@ -3226,6 +3234,66 @@ function refCard(c) {
   return { kind: "card", c, label: c.id, sig: JSON.stringify(["card", c.id, inst(c), c.kind, c.label, c.options, answerable(c)]) };
 }
 
+const REF_TOK = /\[\[([a-z]+):([^\[\]\n]+)\]\]/y;
+const REF_TOK_CUT = /\[\[([a-z]*)(?::([^\[\]\n]*?))?\]?(\.\.\.|…)(?=[*_`~]*$)/y;
+const REF_TOK_PR = /^(?:([A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)?)(?:#| +PR ?#?)|(?:PR ?)?#?)(\d+)$/i;
+
+function tokAt(s, i, tail) {
+  if (!s.startsWith("[[", i)) return null;
+  REF_TOK.lastIndex = i;
+  let m = REF_TOK.exec(s);
+  if (m && m[2].trim()) return { len: m[0].length, n: { t: "tok", kind: m[1], id: m[2].trim() } };
+  if (!tail) return null;
+  REF_TOK_CUT.lastIndex = i;
+  m = REF_TOK_CUT.exec(s);
+  if (!m) return null;
+  return { len: m[0].length, n: { t: "tok", kind: m[1], id: (m[2] || "").trim(), cut: m[3] } };
+}
+
+function tokSplit(s, tail) {
+  const out = [];
+  let buf = "";
+  for (let i = 0; i < s.length;) {
+    const k = tokAt(s, i, tail);
+    if (!k) { buf += s[i]; i += 1; continue; }
+    if (buf) out.push({ t: "text", s: buf });
+    buf = "";
+    out.push(k.n);
+    i += k.len;
+  }
+  if (buf) out.push({ t: "text", s: buf });
+  return out;
+}
+
+function tokId(n) {
+  return n.id + (n.cut || "");
+}
+
+function untok(s) {
+  return tokSplit(String(s || ""), true).map((n) => n.t === "tok" ? tokId(n) : n.s).join("");
+}
+
+function refTok(ix, n) {
+  if (n.cut) return null;
+  const k = refKey(n.id);
+  const one = (list, ref) => list.length === 1 ? ref(list[0]) : null;
+  if (n.kind === "ticket") return one(ix.tickets.get(k) || [], (t) => refTicket(ix, t));
+  if (n.kind === "worker") return one(ix.workers.get(k) || [], (w) => refWorker(ix, w));
+  if (n.kind === "issue") {
+    const tl = ix.tickets.get(k) || [], il = ix.issues.get(k) || [];
+    return one([...tl, ...il], (x) => tl.length ? refTicket(ix, x) : refIssue(x));
+  }
+  if (n.kind === "pr") {
+    const m = REF_TOK_PR.exec(n.id);
+    return m ? refPr(ix, m[2], m[1]) : null;
+  }
+  if (n.kind === "card") {
+    const c = ix.cards.get(n.id);
+    return c && Date.parse(c.at) < ix.until ? refCard(c) : null;
+  }
+  return n.kind === "commit" && /^[0-9a-f]{7,40}$/.test(k) ? one(ix.commits.filter((c) => c.sha.startsWith(k)), refCommit) : null;
+}
+
 const REF_REPO_PR = /([A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)?) PR ?#(\d+)(?!\w)/y;
 const REF_PR = /PR ?#(\d+)(?!\w)/y;
 const REF_WORKER = /(?:[A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)?)?#\d+ PR \d+\/\d+(?![\w\/])/y;
@@ -3312,6 +3380,7 @@ function refInline(inl, ix, lead, tail) {
     const after = said.slice(k + 1).join("") + (tail || "");
     before += said[k];
     if (n.t === "text") return refSplit(n.s, ix, at, after);
+    if (n.t === "tok") { const r = refTok(ix, n); return [r ? { t: "ref", ref: r } : n]; }
     if (n.t === "b") return [{ ...n, kids: refInline(n.kids, ix, at, after) }];
     if (n.t === "code") {
       if (ix.links.has(n.s)) return [{ t: "ref", ref: refTicket(ix, ix.links.get(n.s)) }];
@@ -3457,8 +3526,11 @@ function paintAge(el, iso, local) {
 
 const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
 
+const TOK_ANY = /\[\[[a-z]+:[^\[\]\n]+\]\]|\[\[[a-z]*(?::[^\[\]\n]*?)?\]?(?:\.\.\.|…)(?=[*_`~]*$)/g;
+
 function tidy(s, sub) {
-  let t = plain(s).replace(/\s*Publishing:.*$/s, "");
+  const toks = [];
+  let t = unmark(String(s || "").replace(TOK_ANY, (x) => "\uE002" + (toks.push(x) - 1) + "\uE003")).replace(/\s*Publishing:.*$/s, "");
   t = t.replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/(\d+)[^\s,;)]*/g, "#$1");
   t = t.replace(/\b(?=[0-9a-f]*[a-f])([0-9a-f]{7})[0-9a-f]{1,33}\b/g, "$1");
   t = t.replace(/((?:\b(?:head|commit|from|at|sha)\s+|\()\d{7})\d{1,33}\b/gi, "$1");
@@ -3466,7 +3538,8 @@ function tidy(s, sub) {
   if (pr) t = t.replace(new RegExp("^" + pr[0].replace("/", "\\/") + "\\s+"), "");
   t = t.replace(/(#\d+),? \1\b/g, "$1").replace(/\s+/g, " ").trim();
   t = t.replace(/\.\.\.$/, "…");
-  return /^[a-z]+(?:\s|:|,|$)/.test(t) ? cap(t) : t;
+  if (/^[a-z]+(?:\s|:|,|$)/.test(t)) t = cap(t);
+  return t.replace(/\uE002(\d+)\uE003/g, (_, i) => toks[+i]);
 }
 
 function actionOf(text) {
@@ -3487,9 +3560,9 @@ const QUOTED = String.raw`"[^"]*"|“[^”]*”|(?<![\p{L}\p{N}])'(?:[^']|'(?=[\
 function parseAsk(c, asSent) {
   const { pre, line } = actionOf(c.text);
   const code = [];
-  const keep = (t) => t.replace(/`([^`]+)`/g, (_, x) => "\uE000" + (code.push(x) - 1) + "\uE001");
+  const keep = (t) => t.replace(/`([^`]+)`|\[\[[a-z]+:[^\[\]\n]+\]\]/g, (tok, x) => "\uE000" + (code.push(x === undefined ? tok : x) - 1) + "\uE001");
   const back = (t) => t.replace(/\uE000(\d+)\uE001/g, (_, i) => code[+i]);
-  let s = plain(keep(outside(outside(line, / here:\s*`(https?:\/\/[^`]+)`/, " here: $1"), /,? here:\s*(`[^`]+`)/, ": $1"))).replace(/\s+/g, " ").trim();
+  let s = unmark(keep(outside(outside(line, / here:\s*`(https?:\/\/[^`]+)`/, " here: $1"), /,? here:\s*(`[^`]+`)/, ": $1"))).replace(/\s+/g, " ").trim();
   let detail = tidy(keep(pre));
   const hi = unquoted(s).search(/,? here: https?:\/\//);
   const here = hi < 0 ? null : /^,? here: https?:\/\/\S+?(?:\s*\.)?(?:\s+(.*))?$/s.exec(s.slice(hi));
@@ -4384,7 +4457,7 @@ function patchCard(card, c) {
   const det = part(card, "detail");
   det.hidden = !p.detail;
   refText(det, p.detail, ix);
-  setAttr(det, "title", p.detail || null);
+  setAttr(det, "title", untok(p.detail) || null);
   paintFull(card);
   const rev = part(card, "rev");
   if (p.link) setLink(rev, p.link.href, p.link.text, p.link.text + " for " + cardLabel(c));
@@ -5485,8 +5558,8 @@ function needsLink(cards) {
 
 function noteOf(t) {
   if (!t.last) return t.joined === false ? launchNote(t) : "No messages yet";
-  if (t.last.kind === "gate") return (t.last.dismissed ? "Dismissed: " : "Answered: ") + answeredText(t.last.head, t.label);
-  return tidy(t.last.head);
+  if (t.last.kind === "gate") return (t.last.dismissed ? "Dismissed: " : "Answered: ") + untok(answeredText(t.last.head, t.label));
+  return untok(tidy(t.last.head));
 }
 
 const WORKERS_SHOWN = 1;
@@ -11805,7 +11878,8 @@ function drMeta(meta, word, iso, local, said) {
 }
 
 function drCard(c) {
-  const p = parseAsk(c);
+  const a = parseAsk(c);
+  const p = { ...a, ask: untok(a.ask), detail: untok(a.detail) };
   const fail = FAIL_KINDS.has(c.kind);
   return { p, mk: fail ? "fail" : c.kind === "report" ? "report" : "need", word: cardWord(c) || "Decision" };
 }
@@ -12687,7 +12761,7 @@ function makeChain([r, rows]) {
   const pr = [t, ...(t.workers || []).filter((w) => !w.done)].map((x) => livePr(x.pr)).filter(Boolean).pop() || null;
   const prSlot = h("span", {});
   if (pr) setPrChip(prSlot, pr, t.label, true);
-  const ask = r.cards[0] ? parseAsk(r.cards[0]).ask : "";
+  const ask = r.cards[0] ? untok(parseAsk(r.cards[0]).ask) : "";
   const acts = [h("button", { class: "btn", type: "button", "aria-label": "Inspect " + label, onclick: () => openDrawer({ kind: "ticket", key: t.thread }) }, "Inspect " + label)];
   if (traceOnGraph) acts.push(h("button", { class: "btn", type: "button", onclick: () => traceOnGraph(r.n) }, "Trace on Graph"));
   return h("div", { class: "dr-chain" },

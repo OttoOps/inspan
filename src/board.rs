@@ -4747,7 +4747,7 @@ impl Wf {
             v["joined"] = json!(true);
             v["last"] = match self.store.msg_last_from(&t.child)? {
                 Some(m) => {
-                    let mut last = json!({"handle": m.handle, "kind": m.kind, "head": truncate_chars(&m.head(usize::MAX), 140), "at": local_clock(&m.at)});
+                    let mut last = json!({"handle": m.handle, "kind": m.kind, "head": truncate_chars(&m.head(usize::MAX), 140), "at": local_clock(&m.at), "iso": m.at});;
                     if m.kind == "gate" {
                         if dismissed.is_none() {
                             dismissed = Some(
