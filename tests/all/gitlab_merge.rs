@@ -170,7 +170,7 @@ async fn the_reconcile_joins_a_train_for_a_waiting_approval() {
 }
 
 #[tokio::test]
-async fn an_auto_merge_gitlab_holds_is_taken_back_so_the_approval_stays_with_t3cm() {
+async fn an_auto_merge_gitlab_holds_is_taken_back_so_the_approval_stays_with_inspan() {
     let h = setup();
     open_mr(&h, "mergeable", "success");
     h.gitlab.patch_after("pipelines", json!({"detailed_merge_status": "ci_still_running"}));
@@ -178,7 +178,7 @@ async fn an_auto_merge_gitlab_holds_is_taken_back_so_the_approval_stays_with_t3c
     let r = h.wf(TICKET, "merge", merge(KEY)).await;
 
     assert_eq!(r["status"], "waiting", "{r}");
-    assert!(r["reason"].as_str().unwrap().contains("t3cm took back GitLab's auto-merge"), "{r}");
+    assert!(r["reason"].as_str().unwrap().contains("inspan took back GitLab's auto-merge"), "{r}");
     assert_eq!(ops(&h), ["merge", "cancelAutoMerge"]);
     assert_eq!(h.gitlab.mr(HOST, PATH, 7)["merge_when_pipeline_succeeds"], false);
     assert_eq!(h.app.store.merge_wait_get(KEY, 7).unwrap().unwrap().status, WaitStatus::Waiting);
@@ -193,14 +193,14 @@ async fn an_older_gitlab_cancels_through_the_merge_when_pipeline_succeeds_route(
 
     let r = h.wf(TICKET, "merge", merge(KEY)).await;
 
-    assert!(r["reason"].as_str().unwrap().contains("t3cm took back GitLab's auto-merge"), "{r}");
+    assert!(r["reason"].as_str().unwrap().contains("inspan took back GitLab's auto-merge"), "{r}");
     let paths: Vec<String> = writes(&h).iter().map(|c| c["path"].as_str().unwrap().to_string()).collect();
     assert!(paths[2].ends_with("/merge_requests/7/cancel_merge_when_pipeline_succeeds"), "{paths:?}");
     assert_eq!(h.gitlab.mr(HOST, PATH, 7)["merge_when_pipeline_succeeds"], false);
 }
 
 #[tokio::test]
-async fn a_cancel_that_finds_nothing_armed_leaves_the_approval_with_t3cm() {
+async fn a_cancel_that_finds_nothing_armed_leaves_the_approval_with_inspan() {
     let h = setup();
     open_mr(&h, "mergeable", "success");
     h.gitlab.patch_after("pipelines", json!({"detailed_merge_status": "ci_still_running"}));
@@ -208,7 +208,7 @@ async fn a_cancel_that_finds_nothing_armed_leaves_the_approval_with_t3cm() {
 
     let r = h.wf(TICKET, "merge", merge(KEY)).await;
 
-    assert!(r["reason"].as_str().unwrap().contains("t3cm took back GitLab's auto-merge"), "{r}");
+    assert!(r["reason"].as_str().unwrap().contains("inspan took back GitLab's auto-merge"), "{r}");
 }
 
 #[tokio::test]
@@ -263,7 +263,7 @@ async fn gitlab_merge_answers_map_to_wf_merge_outcomes() {
         (405, "waiting", "GitLab cannot merge it yet"),
         (409, "refused", "head moved: GitLab no longer has the merge request at 1111111"),
         (422, "refused", "GitLab could not merge it"),
-        (401, "refused", "t3cm's GitLab login has no permission to merge it (HTTP 401"),
+        (401, "refused", "inspan's GitLab login has no permission to merge it (HTTP 401"),
         (400, "refused", "GitLab refused the merge, and may require the head sha"),
         (500, "refused", "GitLab answered HTTP 500"),
     ];

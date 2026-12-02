@@ -40,7 +40,7 @@ async fn the_service_runs_the_configured_harness_against_t3() {
 #[tokio::test]
 async fn saving_the_running_harness_needs_no_restart() {
     let h = H::new();
-    std::fs::write(h.dir.path().join("t3cm-config.json"), json!({"harness": "t3code"}).to_string()).unwrap();
+    std::fs::write(h.dir.path().join("inspan-config.json"), json!({"harness": "t3code"}).to_string()).unwrap();
 
     let reloaded = h.app.wf.reload_config().await.unwrap();
 

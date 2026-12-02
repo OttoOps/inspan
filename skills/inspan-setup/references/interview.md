@@ -505,10 +505,10 @@ out of PRs, issues, commits and workflow messages.
    curl -sS -H 'Accept: text/html' "<origin>/" | grep -o '<title>[^<]*</title>'
    ```
 
-   The board answers with a title that ends in `t3 board`:
-   - `t3 board`: the board let this caller in. Expected in Tailscale mode
+   The board answers with a title that ends in `Inspan`:
+   - `Inspan`: the board let this caller in. Expected in Tailscale mode
      without pairing.
-   - `Sign in to t3 board - t3 board`: the board wants a pairing session.
+   - `Sign in to the Inspan board - Inspan`: the board wants a pairing session.
      Expected behind a proxy and with `requirePairing`; anywhere else it
      means the config is not the one the user chose.
    - a title that starts with `Access denied` or
@@ -516,7 +516,7 @@ out of PRs, issues, commits and workflow messages.
      this machine's Tailscale identity, or got none. Show the user the
      title; the other device's check below settles it.
 
-   A certificate or connection error, or no `t3 board` title, means the
+   A certificate or connection error, or no `Inspan` title, means the
    route or proxy does not reach the board; `inspan doctor` names what
    disagrees. When this machine cannot resolve the origin's name (WSL with
    Tailscale on Windows may not), go to the next step.

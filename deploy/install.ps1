@@ -7,7 +7,7 @@ By default it downloads the latest release from OttoOps/t3-codemode, checks it a
 release's SHA256SUMS and, with gh signed in, its build provenance. The task runs at logon as
 the current user, so no administrator rights are needed.
 
-Then it asks whether to use the T3 workflow, and on yes runs inspan skills install, which writes
+Then it asks whether to use the Inspan workflow, and on yes runs inspan skills install, which writes
 the release's workflow skills and applies their setup steps. Skills that npx skills or a copy
 by hand installed are replaced (inspan skills install --take-over) unless you say no. A rerun
 brings skills inspan installed to the new release without asking. -Workflow and -NoWorkflow
@@ -544,19 +544,19 @@ function Install-Workflow {
         $cmd = @('update')
     } elseif ($state -and $state.foreign) {
         $cmd = @('install', '--take-over')
-        $question = "npx skills or a copy by hand installed the T3 workflow skills here. Replace them with this release's, and have inspan keep them current?"
+        $question = "npx skills or a copy by hand installed the Inspan workflow skills here. Replace them with this release's, and have inspan keep them current?"
     } else {
         $cmd = @('install')
-        $question = 'Use the T3 workflow?'
+        $question = 'Use the Inspan workflow?'
     }
-    $leave = "Left the T3 workflow skills alone; to have inspan manage them, run: & '$Exe' skills $($cmd -join ' ')"
+    $leave = "Left the Inspan workflow skills alone; to have inspan manage them, run: & '$Exe' skills $($cmd -join ' ')"
     if ($NoWorkflow) {
         Write-Host $leave
         return $true
     }
     if (-not $Workflow) {
         if ($cmd[0] -eq 'update') {
-            Write-Host 'inspan installed the T3 workflow skills here, so this install brings them to its release (-NoWorkflow skips that).'
+            Write-Host 'inspan installed the Inspan workflow skills here, so this install brings them to its release (-NoWorkflow skips that).'
         } elseif (-not (Confirm-Yes $question)) {
             Write-Host $leave
             return $true

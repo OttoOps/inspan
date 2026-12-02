@@ -581,7 +581,7 @@ verifies the PR on its forge, GitHub or a tracked GitLab host, and opens the
 merge card with the answers the delivery slot calls for. Each shows up as a
 "handled for you" line in the digest, and none wakes this thread. A worker's
 PR message reaches this thread only when inspan could not decide: it ends with
-"t3cm left this to the ticket: <why>". Then run its section below.
+"inspan left this to the ticket: <why>". Then run its section below.
 
 On the board, inspan handles a worker's blocker, and every gate it opens
 other than `merge` and `delivery:<id>`, without this thread. It puts each

@@ -466,7 +466,7 @@ impl Inner {
         let name = qualified(ns, tool);
         if !slot.filter.allows(tool) {
             return Err(UpstreamError::Denied(format!(
-                "{name} is not allowed by the t3-codemode config for upstream {ns}; do not retry it"
+                "{name} is not allowed by the inspan config for upstream {ns}; do not retry it"
             )));
         }
         let conn = self.ensure(idx, true).await.map_err(|e| self.redact_error(e))?;

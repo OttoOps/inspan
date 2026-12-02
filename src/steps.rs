@@ -65,7 +65,7 @@ pub fn catalog(bundle: &Bundle) -> Result<Vec<Step>> {
     let raw = bundle.raw(CATALOG).with_context(|| format!("release {} carries no {CATALOG}", bundle.release))?;
     let c: Catalog = serde_json::from_slice(raw).with_context(|| format!("{CATALOG} is not a step list"))?;
     if c.version != CATALOG_VERSION {
-        bail!("{CATALOG} is version {}, this t3cm reads version {CATALOG_VERSION}", c.version);
+        bail!("{CATALOG} is version {}, this inspan reads version {CATALOG_VERSION}", c.version);
     }
     for s in &c.steps {
         match s.kind {
@@ -75,7 +75,7 @@ pub fn catalog(bundle: &Bundle) -> Result<Vec<Step>> {
                     RULE_STEP | HEADER_STEP | RETIRE_T3WF_STEP | ANTIGRAVITY_STEP | CODEX_STEP
                 ) =>
             {
-                bail!("{CATALOG}: t3cm does not know how to apply step {}", s.id)
+                bail!("{CATALOG}: inspan does not know how to apply step {}", s.id)
             }
             Kind::Interview if s.slot.is_none() => bail!("{CATALOG}: interview step {} names no slot", s.id),
             _ => {}
@@ -774,11 +774,11 @@ fn apply_retire(env: &Env, r: &T3wfRetire) -> Result<(Vec<PathBuf>, Vec<String>,
 #[serde(rename_all = "camelCase")]
 pub struct OpenLinksReport {
     pub warnings: Vec<String>,
-    pub t3cm_threads: Vec<String>,
+    pub inspan_threads: Vec<String>,
     pub t3wf_threads: Vec<String>,
 }
 
-pub fn check_open_links(env: &Env, t3cm_state_dir: &Path) -> OpenLinksReport {
+pub fn check_open_links(env: &Env, inspan_state_dir: &Path) -> OpenLinksReport {
     let mut out = OpenLinksReport::default();
     let mut t3wf_ids = BTreeSet::new();
     let links_path = env.t3wf_state.join("v2").join("links.json");
@@ -817,24 +817,28 @@ pub fn check_open_links(env: &Env, t3cm_state_dir: &Path) -> OpenLinksReport {
     }
     out.t3wf_threads = t3wf_ids.into_iter().collect();
 
-    let mut t3cm_ids = BTreeSet::new();
-    if t3cm_state_dir.join("store.db").is_file()
-        && let Ok(store) = Store::open(t3cm_state_dir)
+    let mut inspan_ids = BTreeSet::new();
+    if inspan_state_dir.join("store.db").is_file()
+        && let Ok(store) = Store::open(inspan_state_dir)
         && let Ok(open) = store.links_open()
     {
         let mut labels = Vec::new();
         for l in open.iter().filter(|l| l.role == "worker" || l.role == "ticket") {
-            t3cm_ids.insert(l.child.clone());
+            inspan_ids.insert(l.child.clone());
             if !l.parent.is_empty() && l.parent != "board" {
-                t3cm_ids.insert(l.parent.clone());
+                inspan_ids.insert(l.parent.clone());
             }
             labels.push(format!("{} ({})", l.label, l.child));
         }
         if !labels.is_empty() {
-            out.warnings.push(format!("t3cm store has {} open workflow link(s): {}", labels.len(), labels.join(", ")));
+            out.warnings.push(format!(
+                "inspan store has {} open workflow link(s): {}",
+                labels.len(),
+                labels.join(", ")
+            ));
         }
     }
-    out.t3cm_threads = t3cm_ids.into_iter().collect();
+    out.inspan_threads = inspan_ids.into_iter().collect();
     out
 }
 
@@ -1435,7 +1439,9 @@ fn load_config(path: &Path) -> Config {
     if let Some(v) = cfg.get("version")
         && v.as_u64() != Some(CONFIG_VERSION)
     {
-        return Config::Problem(format!("config version {v}, and t3cm records steps only in version {CONFIG_VERSION}"));
+        return Config::Problem(format!(
+            "config version {v}, and inspan records steps only in version {CONFIG_VERSION}"
+        ));
     }
     if cfg.get("writtenBy").is_some_and(|v| !v.is_string()) {
         return Config::Problem("writtenBy must be a release string".into());
@@ -1703,7 +1709,7 @@ fn setup_lines(s: &Steps, out: &mut String) {
     }
     if s.config_state == ConfigState::Absent && s.needs_setup().next().is_some() {
         out.push_str(&format!(
-            "no T3 workflow config at {} yet: run {SETUP_SKILL} to pick the reviewer, passes, delivery and models\n",
+            "no Inspan workflow config at {} yet: run {SETUP_SKILL} to pick the reviewer, passes, delivery and models\n",
             s.config.display()
         ));
     } else if let Some(fix) = new_slots(s) {
@@ -1853,7 +1859,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_embedded_catalog_parses_and_t3cm_applies_every_auto_step() {
+    fn the_embedded_catalog_parses_and_inspan_applies_every_auto_step() {
         let steps = catalog(&Bundle::embedded()).unwrap();
         assert!(steps.iter().any(|s| s.id == RULE_STEP && s.kind == Kind::Auto));
         assert!(steps.iter().any(|s| s.id == HEADER_STEP && s.kind == Kind::Auto));

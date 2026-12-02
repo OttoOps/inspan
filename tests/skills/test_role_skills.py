@@ -159,7 +159,7 @@ class MergeRouteTests(unittest.TestCase):
         self.assertIn("wf.openChild({ role: \"worker\", label, issue, parentIssue, part, profile, pr })", ticket)
         self.assertIn("{ format, sections, passes, mergeOnly, method }", ticket)
         between = " ".join(section(self.ticket, "## 4. Between workers").split())
-        self.assertIn("t3cm left this to the ticket: <why>", between)
+        self.assertIn("inspan left this to the ticket: <why>", between)
         self.assertIn("### PR updated", section(self.ticket, "## 4. Between workers"))
         self.assertNotIn("misnamed", between)
         self.assertNotIn("sent under a gate of its own", between)
@@ -424,7 +424,7 @@ class RemoteBoardSetupTests(unittest.TestCase):
         self.assertIn("`remote.enabled` is `true`", text)
         self.assertIn("`remote.origin`", text)
         self.assertIn('curl -sS -H \'Accept: text/html\' "<origin>/"', text)
-        self.assertIn("`Sign in to t3 board - t3 board`", text)
+        self.assertIn("`Sign in to the Inspan board - Inspan`", text)
         self.assertIn("`inspan status` shows `remote.enabled: false`", text)
 
     def test_turning_it_off_reuses_the_expose_port(self):

@@ -1357,7 +1357,7 @@ async fn a_thread_launched_with_a_legacy_link_block_still_joins_and_gets_wakes_a
         (
             "## t3-workflow link",
             Some(
-                "## t3-workflow link\nThis thread is a child on a t3-workflow link. Call the t3cm `execute` tool with:",
+                "## t3-workflow link\nThis thread is a child on a t3-workflow link. Call the inspan `execute` tool with:",
             ),
         ),
     ];

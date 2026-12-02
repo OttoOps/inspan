@@ -7,12 +7,12 @@
 <meta name="theme-color" id="theme-color" content="#131c2b">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="t3 board">
+<meta name="apple-mobile-web-app-title" content="Inspan">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>t3 board</title>
+<title>Inspan</title>
 <script id="theme-boot">
 (() => {
   let p = "", d = "", l = "";
@@ -2259,7 +2259,7 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
 </nav>
 <div class="app" id="app" data-view="dispatch" data-panel="decisions" data-tab="done" data-pr="active">
 <nav class="wnav" id="wnav" aria-label="Board sections">
-  <span class="wlogo">t3 board</span>
+  <span class="wlogo">Inspan</span>
   <button class="wni" type="button" id="wn-overview"><span>Overview</span><span class="wcnt num" id="wc-overview"></span></button>
   <button class="wni" type="button" id="wn-needs"><span>Needs you</span><span class="wcnt num" id="wc-needs"></span></button>
   <button class="wni" type="button" id="wn-prs"><span>PRs</span><span class="wcnt num" id="wc-prs"></span></button>
@@ -2270,7 +2270,7 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
 <header class="top">
   <span class="brand">
     <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M2 5h12M2 11h12M5 2v12"/><path class="brand-sig" d="M11 5v6" stroke-width="2.2"/></svg></span>
-    <h1>t3 board</h1>
+    <h1>Inspan</h1>
   </span>
   <nav class="views" role="tablist" aria-label="Board views" id="views">
     <button class="vtab" role="tab" type="button" id="vt-dispatch" aria-controls="view-dispatch" aria-selected="true" tabindex="0" data-view="dispatch"><span>Dispatch</span><span class="vn num" id="vn-dispatch"></span></button>
@@ -2295,7 +2295,7 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
     </span>
     <span class="upd" id="drift" hidden>
       <button class="btn drift-btn" type="button" id="drift-btn" aria-expanded="false" aria-controls="drift-pop" aria-haspopup="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 1.75 14.75 13.5H1.25z"/><path d="M8 6v3.5M8 11.25v.5"/></svg><span class="w" id="drift-text">Skills out of date</span></button>
-      <div class="fpop upd-pop drift-pop" id="drift-pop" role="group" aria-label="T3 workflow skills" hidden>
+      <div class="fpop upd-pop drift-pop" id="drift-pop" role="group" aria-label="Inspan workflow skills" hidden>
         <div id="drift-msg"></div>
         <div id="drift-fixes"></div>
       </div>
@@ -2377,7 +2377,7 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
       <form class="form" id="ask" aria-labelledby="h-ask">
         <div class="ph"><h2 id="h-ask">Ask your agent</h2></div>
         <div class="row">
-          <textarea id="question" rows="1" placeholder="Ask about the board, or ask for work: cut a release of t3-codemode" aria-label="Question about the board, or work to launch in a project" aria-describedby="ask-hint" autocomplete="off"></textarea>
+          <textarea id="question" rows="1" placeholder="Ask about the board, or ask for work: cut a release of inspan" aria-label="Question about the board, or work to launch in a project" aria-describedby="ask-hint" autocomplete="off"></textarea>
           <button class="btn mic" type="button" id="ask-mic" data-mic aria-pressed="false" aria-label="Dictate your question" title="Dictate"></button>
           <button class="btn go" type="submit" id="ask-btn">Ask</button>
           <span class="meta hint" id="ask-hint">Enter asks. Shift+Enter adds a line.</span>
@@ -2672,7 +2672,7 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
 </div>
 <section class="auth-screen" id="auth-screen" aria-labelledby="auth-title" hidden>
   <div class="auth-card">
-    <h1 id="auth-title" tabindex="-1">Sign in to t3 board</h1>
+    <h1 id="auth-title" tabindex="-1">Sign in to the Inspan board</h1>
     <p id="auth-desc" class="auth-desc"></p>
     <p id="auth-hint" class="meta" hidden></p>
     <code id="auth-cmd" class="auth-cmd" hidden></code>
@@ -2838,7 +2838,7 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
         <h3 id="md-ask-h">Ask box</h3>
         <span class="md-cur" id="md-ask-cur"></span>
       </div>
-      <p class="meta">Saves to t3cm's <code class="mono">board</code> config. Takes effect on the next question with no restart.</p>
+      <p class="meta">Saves to Inspan's <code class="mono">board</code> config. Takes effect on the next question with no restart.</p>
       <div class="md-modes" role="group" aria-label="Ask box mode">
         <button class="btn" type="button" id="am-mode-model" aria-pressed="true">Specific model</button>
         <button class="btn" type="button" id="am-mode-pool" aria-pressed="false">Pool</button>
@@ -10465,14 +10465,14 @@ function paintUpdate(s) {
   setAttr(btn, "aria-label", label);
   setAttr(btn, "aria-haspopup", reload ? null : "true");
   setAttr(btn, "title", reload
-    ? "t3cm now runs " + s.service.version + "; this page came from " + PAGE_VERSION + ". Reload to get the new board."
-    : "t3cm " + u.latest + " is out; you run " + u.current + ".");
+    ? "Inspan now runs " + s.service.version + "; this page came from " + PAGE_VERSION + ". Reload to get the new board."
+    : "Inspan " + u.latest + " is out; you run " + u.current + ".");
   if (reload) { closeUpd(false); return; }
-  setText($("upd-msg"), "t3cm " + u.latest + " is out; you run " + u.current +
+  setText($("upd-msg"), "Inspan " + u.latest + " is out; you run " + u.current +
     ". Run this in a terminal. The board reconnects by itself once the service restarts.");
   setText($("upd-cmd"), u.command);
   setAttr($("upd-notes"), "href", u.notes);
-  if (upd.announced !== u.latest) { upd.announced = u.latest; announce("t3cm " + u.latest + " is available."); }
+  if (upd.announced !== u.latest) { upd.announced = u.latest; announce("Inspan " + u.latest + " is available."); }
 }
 
 function closeUpd(focus) {
@@ -10527,40 +10527,40 @@ const SKILL_STEP_NAMES = { "rule:filed-issues": "The filed-issue rule" };
 function driftOf(k) {
   if (!k || !k.present) return null;
   if (k.error) {
-    return { label: "Skills check failed", lines: ["t3cm could not read the T3 workflow skills: " + k.error], fixes: ["inspan skills status"] };
+    return { label: "Skills check failed", lines: ["Inspan could not read its workflow skills: " + k.error], fixes: ["inspan skills status"] };
   }
   if (!k.fixes || !k.fixes.length) return null;
   if (k.serviceStale) {
-    return { label: "Service needs a restart", lines: ["The T3 workflow skills are at " + k.installed + ", newer than the t3cm " + k.release + " this service runs. Restart the service to load " + k.installed + "."], fixes: k.fixes };
+    return { label: "Service needs a restart", lines: ["The Inspan workflow skills are at " + k.installed + ", newer than the Inspan " + k.release + " this service runs. Restart the service to load " + k.installed + "."], fixes: k.fixes };
   }
   const lines = [];
   let label = "";
   if (k.foreign) {
     label = "Skills not managed";
-    lines.push("The T3 workflow skills were installed by " + k.foreign.tool +
-      (k.foreign.matchesRelease ? " and match t3cm " + k.release + "." :
-        ", and " + k.foreign.differingFiles + " of their files differ from t3cm " + k.release + ".") +
-      " t3cm can take them over and keep them on its release.");
+    lines.push("The Inspan workflow skills were installed by " + k.foreign.tool +
+      (k.foreign.matchesRelease ? " and match Inspan " + k.release + "." :
+        ", and " + k.foreign.differingFiles + " of their files differ from Inspan " + k.release + ".") +
+      " Inspan can take them over and keep them on its release.");
   } else if (k.fix && !k.installed) {
     label = "Skills not managed";
-    lines.push("The T3 workflow skills are not recorded by t3cm, so it cannot keep them on release " + k.release + ".");
+    lines.push("The workflow skills are not recorded by Inspan, so it cannot keep them on release " + k.release + ".");
   } else if (k.fix && k.installed !== k.release) {
     label = "Skills out of date";
-    lines.push("The T3 workflow skills are at " + k.installed + "; t3cm runs " + k.release + ".");
+    lines.push("The Inspan workflow skills are at " + k.installed + "; Inspan runs " + k.release + ".");
   } else if (k.fix && /--force$/.test(k.fix)) {
     label = "Skills edited";
-    lines.push("Some T3 workflow skill files were edited locally. The update below discards those edits.");
+    lines.push("Some Inspan workflow skill files were edited locally. The update below discards those edits.");
   } else if (k.fix) {
     label = "Skills out of date";
-    lines.push("Some T3 workflow skill files are missing or out of date for " + k.release + ".");
+    lines.push("Some Inspan workflow skill files are missing or out of date for " + k.release + ".");
   }
   for (const m of k.missingSteps || []) {
     if (m.kind !== "auto") continue;
     lines.push((SKILL_STEP_NAMES[m.id] || "Setup step " + m.id) + " is missing or out of date.");
   }
   const slots = [...new Set((k.missingSteps || []).filter((m) => m.kind === "interview").map((m) => m.slot || m.id))];
-  if (k.problem) lines.push("The T3 workflow config is ignored: " + k.problem + ".");
-  else if (slots.length && k.configState === "absent") lines.push("The T3 workflow is not set up yet: setup picks its reviewer, passes, delivery and models.");
+  if (k.problem) lines.push("The Inspan workflow config is ignored: " + k.problem + ".");
+  else if (slots.length && k.configState === "absent") lines.push("The Inspan workflow is not set up yet: setup picks its reviewer, passes, delivery and models.");
   else if (slots.length) lines.push("Setup has " + (slots.length === 1 ? "a new slot" : "new slots") + " to pick: " + slots.join(", ") + ".");
   if (!label) label = k.problem ? "Workflow config ignored" : "Setup step missing";
   return { label, lines, fixes: k.fixes };
@@ -11057,7 +11057,7 @@ function render(s) {
   paintDrift(s);
   syncModelsRev(s);
   if (dr.open) paintDrawer();
-  document.title = (s.counts.cards ? "(" + s.counts.cards + ") " : "") + "t3 board";
+  document.title = (s.counts.cards ? "(" + s.counts.cards + ") " : "") + "Inspan";
   firstState = false;
 }
 
@@ -11122,7 +11122,7 @@ function showAuthScreen(status, data) {
   const retryEl = $("auth-retry");
   const errMsg = data && typeof data.error === "string" ? data.error : "";
 
-  let title = "Sign in to t3 board";
+  let title = "Sign in to the Inspan board";
   let hint = "";
   let cmd = "";
   let showPair = false;
@@ -11130,7 +11130,7 @@ function showAuthScreen(status, data) {
 
   if (kind === "pairing") {
     const expired = (auth && auth.reason === "expired") || everConnected;
-    title = expired ? "Session expired or revoked" : "Sign in to t3 board";
+    title = expired ? "Session expired or revoked" : "Sign in to the Inspan board";
     setText(descEl, expired
       ? "This browser's remote session is no longer valid. Pair this device again to continue."
       : "This browser needs a remote pairing session to open the board.");
@@ -11146,7 +11146,7 @@ function showAuthScreen(status, data) {
     } else {
       setText(descEl, "Your Tailscale account is not allowed to access this board.");
     }
-    hint = "Switch Tailscale accounts on this device, or set board.remote.allowUsers in t3cm's config.json on the host (include the host's own Tailscale login too, since a non-empty list replaces the default) and restart t3cm.";
+    hint = "Switch Tailscale accounts on this device, or set board.remote.allowUsers in Inspan's config.json on the host (include the host's own Tailscale login too, since a non-empty list replaces the default) and restart Inspan.";
   } else if (kind === "tailscale_unavailable") {
     title = "Tailscale sign-in required";
     setText(descEl, "The host could not verify its Tailscale login to authorize this request.");
@@ -11160,7 +11160,7 @@ function showAuthScreen(status, data) {
   } else if (kind === "remote_disabled") {
     title = "Remote access is off";
     setText(descEl, "Remote board access is disabled on the host.");
-    hint = "Enable remote access on the host and restart t3cm:";
+    hint = "Enable remote access on the host and restart Inspan:";
     cmd = "inspan board expose --tailscale";
   } else {
     title = "Access denied";
@@ -11187,7 +11187,7 @@ function showAuthScreen(status, data) {
   $("app").hidden = true;
   const screen = $("auth-screen");
   screen.hidden = false;
-  document.title = title + " - t3 board";
+  document.title = title + " - Inspan";
   announce(title + ". " + descEl.textContent, true);
   if (titleEl.focus) titleEl.focus();
 }
@@ -14487,7 +14487,7 @@ function paintPoolInfo(which) {
   const pools = (d && d.pools) || [];
   const info = $(p + "-pool-info");
   if (!pools.length) {
-    setText(info, "No pools are configured in t3cm's config.json.");
+    setText(info, "No pools are configured in Inspan's config.json.");
     return;
   }
   const chosen = pools.find((x) => x.name === $(p + "-pool").value);
@@ -15045,7 +15045,7 @@ function paintWorkflow() {
   const problems = d ? [d.configError, ...(d.configProblems || [])].filter(Boolean) : [];
   const errs = [wfState.loadErr, d && d.projectsError ? "Projects: " + d.projectsError : ""].filter(Boolean);
   const kids = [
-    h("p", { class: "meta" }, "Writes the user layer of ", h("code", { class: "mono", id: "wf-path" }, d ? d.configPath : "the T3 workflow config"),
+    h("p", { class: "meta" }, "Writes the user layer of ", h("code", { class: "mono", id: "wf-path" }, d ? d.configPath : "the Inspan workflow config"),
       ". Each section saves on its own; Save settings below does not include them. Changes apply to the next role that looks the slot up."),
     errs.length ? h("p", { class: "md-msg bad", id: "wf-load-err" }, errs.join(" · ")) : null,
     problems.length ? h("p", { class: "md-msg bad", id: "wf-config-err" }, "The workflow config has problems, and the roles ignore it until they are fixed: " + problems.join("; ")) : null,
@@ -16617,7 +16617,7 @@ function confNotes() {
   if (conf.restart && conf.restart.length) {
     notes.push({
       tone: "wait", head: "Saved and waiting for a restart: " + conf.restart.join(", ") + ".",
-      text: "Restart the t3cm service to apply them. This lists every waiting key, earlier changes included.",
+      text: "Restart the Inspan service to apply them. This lists every waiting key, earlier changes included.",
     });
   }
   return notes;
@@ -17300,9 +17300,9 @@ function dictProbe(force) {
       let d = null;
       try { d = await r.json(); } catch (_) { d = null; }
       if (handleAuthFailure(r.status, d, false)) return null;
-      return r.ok && d ? d : { available: false, reason: "t3cm answered " + r.status + " for the voice status" };
+      return r.ok && d ? d : { available: false, reason: "Inspan answered " + r.status + " for the voice status" };
     })
-    .catch(() => ({ available: false, reason: "t3cm could not be reached" }))
+    .catch(() => ({ available: false, reason: "Inspan could not be reached" }))
     .then((st) => {
       dict.probe = null;
       if (st) { dict.status = st; dict.at = Date.now(); }
@@ -17366,7 +17366,7 @@ async function dictToggle(slot) {
   paintMics();
   const st = await dictProbe(!!dictStatusReason(dict.status) || !dict.status);
   if (dict.session !== s) return;
-  const off = st ? dictStatusReason(st) : "t3cm could not read T3 Code's voice status";
+  const off = st ? dictStatusReason(st) : "Inspan could not read T3 Code's voice status";
   if (off) return dictFail(s, "Dictation is unavailable: " + off + ".");
   s.mode = st.supportsStreaming || st.supportsBufferedStreaming ? "stream" : "once";
   try {
@@ -17472,7 +17472,7 @@ async function dictOpenStream(s) {
   try {
     ticket = (await post("/api/voice/stream-ticket", {})).ticket;
   } catch (e) {
-    return dictStreamLost(s, "t3cm could not open a voice stream (" + e.message + ")");
+    return dictStreamLost(s, "Inspan could not open a voice stream (" + e.message + ")");
   }
   if (dict.session !== s || s.lost || s.mode !== "stream") return;
   let ws;

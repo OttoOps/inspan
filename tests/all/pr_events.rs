@@ -159,7 +159,7 @@ async fn an_opened_pr_missing_sections_gets_the_rewrite_request() {
     assert!(to(&h, TICKET).is_empty());
     let handled = digest(&h).await;
     assert!(
-        handled[0].contains("(m1); t3cm sent the worker the rewrite request, as it is missing the deploy pass"),
+        handled[0].contains("(m1); inspan sent the worker the rewrite request, as it is missing the deploy pass"),
         "{handled:?}"
     );
 
@@ -184,7 +184,7 @@ async fn opened_without_a_pr_format_still_wakes_the_ticket() {
     assert!(woke[0].contains("PR 1/1 opened: #7 https://github.com/acme/widgets/pull/7, head 1111111"), "{}", woke[0]);
     assert!(woke[0].contains("Publishing: pr skill"), "{}", woke[0]);
     assert!(woke[0].contains("Checks: pending"), "{}", woke[0]);
-    assert!(woke[0].contains("t3cm left this to the ticket: the ticket's wf.openChild gave no PR format"));
+    assert!(woke[0].contains("inspan left this to the ticket: the ticket's wf.openChild gave no PR format"));
 }
 
 #[tokio::test]
@@ -410,7 +410,7 @@ async fn a_failing_check_goes_back_to_the_worker() {
     assert!(cards(&h).is_empty());
     assert!(to(&h, TICKET).is_empty());
     let handled = digest(&h).await;
-    assert!(handled[0].contains("a check failed: test (FAILURE); t3cm sent it back to the worker"), "{handled:?}");
+    assert!(handled[0].contains("a check failed: test (FAILURE); inspan sent it back to the worker"), "{handled:?}");
 }
 
 #[tokio::test]
@@ -481,7 +481,7 @@ async fn updated_drops_the_merge_card_for_the_old_head_without_a_ticket_turn() {
     let handled = digest(&h).await;
     let moved = handled.iter().find(|l| l.contains("to head 2222222")).expect("an updated line");
     assert!(moved.contains(": fixed a review nit"), "{moved}");
-    assert!(moved.contains(&format!("t3cm dropped merge card {card} for the old head")), "{moved}");
+    assert!(moved.contains(&format!("inspan dropped merge card {card} for the old head")), "{moved}");
 }
 
 #[tokio::test]

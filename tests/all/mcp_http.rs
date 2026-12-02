@@ -316,11 +316,7 @@ async fn the_deny_list_is_enforced_host_side() {
         "async () => t3.call('environment_unlink', {})",
     ] {
         let out = h.exec(code).await;
-        assert!(
-            err_text(&out).contains("denied by the t3-codemode deny list; do not retry it"),
-            "{code}: {}",
-            out.text
-        );
+        assert!(err_text(&out).contains("denied by the inspan deny list; do not retry it"), "{code}: {}", out.text);
     }
     assert!(!h.fake.calls().iter().any(|c| c.contains("delete") || c.contains("unlink")));
     let out = h.exec("async () => t3.call('t3_no_such_tool', {})").await;

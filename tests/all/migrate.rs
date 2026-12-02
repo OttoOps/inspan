@@ -51,11 +51,11 @@ impl Home {
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
     }
 
-    fn t3cm(&self, args: &[&str]) -> Output {
-        self.t3cm_with(args, &[])
+    fn inspan(&self, args: &[&str]) -> Output {
+        self.inspan_with(args, &[])
     }
 
-    fn t3cm_with(&self, args: &[&str], envs: &[(&str, &str)]) -> Output {
+    fn inspan_with(&self, args: &[&str], envs: &[(&str, &str)]) -> Output {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_inspan"));
         cmd.args(args)
             .current_dir(self.dir.path())
@@ -79,7 +79,7 @@ impl Home {
 
     fn migrate(&self) -> String {
         let repo = self.repo();
-        let out = self.t3cm(&["migrate", "--repo", repo.to_str().unwrap()]);
+        let out = self.inspan(&["migrate", "--repo", repo.to_str().unwrap()]);
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
         text
@@ -87,7 +87,7 @@ impl Home {
 
     fn doctor_warnings(&self) -> Vec<String> {
         let repo = self.repo();
-        let out = self.t3cm(&["doctor", "--no-t3", "--json", "--repo", repo.to_str().unwrap()]);
+        let out = self.inspan(&["doctor", "--no-t3", "--json", "--repo", repo.to_str().unwrap()]);
         let v: Value = serde_json::from_slice(&out.stdout)
             .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
         v["warnings"].as_array().unwrap().iter().filter_map(Value::as_str).map(String::from).collect()
@@ -221,7 +221,7 @@ fn an_invalid_legacy_file_is_not_copied_and_keeps_the_board_keys() {
     h.legacy_install();
     Home::write(&h.workflow_legacy(), json!({"models": {"ticket": {"bogus": 1}}}));
     let repo = h.repo();
-    let out = h.t3cm(&["migrate", "--repo", repo.to_str().unwrap()]);
+    let out = h.inspan(&["migrate", "--repo", repo.to_str().unwrap()]);
     let text = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(1), "{text}");
     assert!(text.contains("is invalid, so it was not copied"), "{text}");
@@ -265,7 +265,7 @@ fn copies_keep_the_legacy_permissions() {
 fn outside_a_repository_migrate_leaves_repo_files_alone() {
     let h = Home::new();
     Home::write(&h.repo().join(".t3-workflow.json"), json!({}));
-    let out = h.t3cm(&["migrate"]);
+    let out = h.inspan(&["migrate"]);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{text}");
     assert!(text.contains("not in a repository"), "{text}");
@@ -277,18 +277,18 @@ fn a_t3cm_config_in_the_legacy_folder_keeps_its_board_keys() {
     let h = Home::new();
     let service = json!({"board": {"ticketModel": "claude-sonnet-5-5"}});
     Home::write(&h.service_legacy(), service.clone());
-    let out = h.t3cm_with(&["migrate"], &[("INSPAN_CONFIG", h.service_legacy().to_str().unwrap())]);
+    let out = h.inspan_with(&["migrate"], &[("INSPAN_CONFIG", h.service_legacy().to_str().unwrap())]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
     assert_eq!(Home::read(&h.service_legacy()), service);
     assert!(!h.workflow_new().exists());
 }
 
 #[test]
-fn board_keys_move_out_of_a_t3cm_config_on_a_fresh_install() {
+fn board_keys_move_out_of_a_inspan_config_on_a_fresh_install() {
     let h = Home::new();
     let custom = h.dir.path().join("custom.json");
     Home::write(&custom, json!({"board": {"ticketModel": "claude-sonnet-5-5"}}));
-    let out = h.t3cm_with(&["migrate"], &[("INSPAN_CONFIG", custom.to_str().unwrap())]);
+    let out = h.inspan_with(&["migrate"], &[("INSPAN_CONFIG", custom.to_str().unwrap())]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
     assert_eq!(Home::read(&custom), json!({}));
     assert_eq!(Home::read(&h.workflow_new())["models"]["ticket"], json!({"model": "claude-sonnet-5-5"}));
@@ -308,7 +308,7 @@ fn the_repo_command_quotes_a_path_with_spaces() {
 }
 
 #[test]
-fn doctor_names_each_allowlist_entry_and_hook_that_still_says_t3cm() {
+fn doctor_names_each_allowlist_entry_and_hook_that_still_says_inspan() {
     let h = Home::new();
     let home = h.dir.path();
     Home::write(
@@ -331,7 +331,7 @@ fn doctor_names_each_allowlist_entry_and_hook_that_still_says_t3cm() {
         json!({"tools": {"allowed": ["mcp__t3cm__execute"]}}),
     );
     let repo = h.repo();
-    let out = h.t3cm(&["doctor", "--no-t3", "--json", "--repo", repo.to_str().unwrap()]);
+    let out = h.inspan(&["doctor", "--no-t3", "--json", "--repo", repo.to_str().unwrap()]);
     let v: Value =
         serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
     let named: Vec<&str> = v["problems"]

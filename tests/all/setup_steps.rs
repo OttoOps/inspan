@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 const SLOT_STEPS: [&str; 5] = ["slot:review", "slot:passes", "slot:credentials", "slot:delivery", "slot:models"];
 
-fn t3cm(home: &Path, args: &[&str]) -> Output {
+fn inspan(home: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_inspan"))
         .args(args)
         .env("HOME", home)
@@ -51,19 +51,19 @@ fn rule_text() -> String {
 #[test]
 fn update_installs_the_rule_and_records_it_in_a_config_that_predates_it() {
     let home = tempfile::tempdir().unwrap();
-    let out = t3cm(home.path(), &["skills", "install"]);
+    let out = inspan(home.path(), &["skills", "install"]);
     assert!(out.status.success(), "{}", text(&out));
     std::fs::create_dir(home.path().join(".claude")).unwrap();
     write_config(home.path(), &json!({"version": 1, "passes": ["pr"]}));
 
-    let out = t3cm(home.path(), &["skills", "status"]);
+    let out = inspan(home.path(), &["skills", "status"]);
     assert!(!out.status.success(), "a missing rule fails status: {}", text(&out));
     assert!(text(&out).contains("fix: inspan skills update"), "{}", text(&out));
-    let out = t3cm(home.path(), &["skills", "status", "--json"]);
+    let out = inspan(home.path(), &["skills", "status", "--json"]);
     assert!(!out.status.success());
     assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap()["current"], false);
 
-    let out = t3cm(home.path(), &["skills", "update"]);
+    let out = inspan(home.path(), &["skills", "update"]);
     assert!(out.status.success(), "{}", text(&out));
     let shown = text(&out);
     assert!(shown.contains("wrote the filed-issue rule to"), "{shown}");
@@ -77,7 +77,7 @@ fn update_installs_the_rule_and_records_it_in_a_config_that_predates_it() {
         json!({"version": 1, "passes": ["pr"], "writtenBy": env!("CARGO_PKG_VERSION"), "steps": want})
     );
 
-    let out = t3cm(home.path(), &["skills", "status", "--json"]);
+    let out = inspan(home.path(), &["skills", "status", "--json"]);
     assert!(out.status.success(), "{}", text(&out));
     let st: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(st["current"], true);
@@ -103,7 +103,7 @@ fn install_writes_a_codex_block_and_keeps_the_rest_of_agents_md() {
     assert_eq!(std::fs::read_to_string(codex.join("AGENTS.md")).unwrap(), format!("# Mine\n\nKeep this.\n\n{block}"));
     let again = steps::apply(&env, &Bundle::embedded()).unwrap();
     assert!(again.wrote.is_empty(), "a second run changes nothing");
-    assert!(!env.config.exists(), "t3cm does not create a config");
+    assert!(!env.config.exists(), "inspan does not create a config");
 }
 
 #[test]
@@ -169,13 +169,13 @@ fn a_new_interview_step_is_named_as_a_setup_run() {
 #[test]
 fn without_a_config_update_points_at_the_setup_skill() {
     let home = tempfile::tempdir().unwrap();
-    assert!(t3cm(home.path(), &["skills", "install"]).status.success());
-    let out = t3cm(home.path(), &["skills", "update"]);
+    assert!(inspan(home.path(), &["skills", "install"]).status.success());
+    let out = inspan(home.path(), &["skills", "update"]);
     assert!(out.status.success(), "{}", text(&out));
-    assert!(text(&out).contains("no T3 workflow config at"), "{}", text(&out));
+    assert!(text(&out).contains("no Inspan workflow config at"), "{}", text(&out));
     assert!(text(&out).contains("run inspan-setup"), "{}", text(&out));
     assert!(!config_path(home.path()).exists());
-    let out = t3cm(home.path(), &["skills", "status"]);
+    let out = inspan(home.path(), &["skills", "status"]);
     assert!(out.status.success(), "interview steps alone do not fail status: {}", text(&out));
 }
 
@@ -555,7 +555,7 @@ fn retire_t3wf_warns_and_nudges_open_links_without_blocking() {
     assert!(report.warnings[0].contains("1 open link(s) and 1 undelivered message(s)"), "{:?}", report.warnings);
     assert!(report.warnings[1].contains("1 open workflow link(s)"), "{:?}", report.warnings);
     assert_eq!(report.t3wf_threads, vec!["t-ticket-1", "t-worker-1"]);
-    assert_eq!(report.t3cm_threads, vec!["mcp:ticket-2", "mcp:worker-2"]);
+    assert_eq!(report.inspan_threads, vec!["mcp:ticket-2", "mcp:worker-2"]);
 
     let log = bin.path().join("t3.log");
     let fake_t3 = bin.path().join("t3");
@@ -571,7 +571,7 @@ fn retire_t3wf_warns_and_nudges_open_links_without_blocking() {
     assert!(sent.contains(&format!("thread send t-ticket-1|{}", steps::SKILLS_CHANGED_NOTE)), "{sent}");
     assert!(sent.contains(&format!("thread send t-worker-1|{}", steps::SKILLS_CHANGED_NOTE)), "{sent}");
 
-    let (nudged_none, notes_none) = steps::nudge_threads(None, &report.t3cm_threads);
+    let (nudged_none, notes_none) = steps::nudge_threads(None, &report.inspan_threads);
     assert!(nudged_none.is_empty());
     assert!(notes_none[0].contains("`t3` CLI was not found"), "{notes_none:?}");
 }
@@ -620,7 +620,7 @@ fn agy_profile(home: &Path, hash: &str) -> PathBuf {
 }
 
 #[test]
-fn update_registers_t3cm_stdio_for_every_antigravity_profile_and_merges_json() {
+fn update_registers_inspan_stdio_for_every_antigravity_profile_and_merges_json() {
     let home = tempfile::tempdir().unwrap();
     let p1 = agy_profile(home.path(), "aaaa1111");
     let p2 = agy_profile(home.path(), "bbbb2222");
@@ -921,7 +921,7 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
     assert!(!text(&rerun).contains("system text-generation model"), "{}", text(&rerun));
     assert_eq!(std::fs::read_to_string(&p2).unwrap(), p2_before);
 
-    // 3. Uninstall removes only t3cm, keeping other servers and top-level keys.
+    // 3. Uninstall removes only inspan, keeping other servers and top-level keys.
     let un = run_install(&["--uninstall", "--files-only"]);
     assert!(un.status.success(), "{}", text(&un));
     assert!(!bin_dir.join("inspan").exists() && std::fs::symlink_metadata(bin_dir.join("t3cm")).is_err());
@@ -946,7 +946,7 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
     let v1_wf: Value = serde_json::from_str(&std::fs::read_to_string(&p1).unwrap()).unwrap();
     assert_eq!(v1_wf["mcpServers"]["inspan"], expected_entry);
 
-    // 5. Minimal PATH without python3 or jq still registers (--no-workflow) and uninstalls via installed t3cm.
+    // 5. Minimal PATH without python3 or jq still registers (--no-workflow) and uninstalls via installed inspan.
     let min_bin = tempfile::tempdir().unwrap();
     for cmd in [
         "awk",
@@ -1009,7 +1009,7 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
     let v1_min_in: Value = serde_json::from_str(&std::fs::read_to_string(&p1).unwrap()).unwrap();
     assert_eq!(v1_min_in["mcpServers"]["inspan"], expected_entry);
 
-    // 6. Uninstall retains t3cm when a known registration cannot be removed, and succeeds once writable.
+    // 6. Uninstall retains inspan when a known registration cannot be removed, and succeeds once writable.
     if unsafe { libc::geteuid() } != 0 {
         use std::os::unix::fs::PermissionsExt;
         let p1_dir = p1.parent().unwrap();
@@ -1121,14 +1121,14 @@ fn write_antigravity_serializes_concurrent_writers() {
 #[test]
 fn update_records_steps_from_a_legacy_config_into_workflow_json_only_when_it_is_valid() {
     let home = tempfile::tempdir().unwrap();
-    assert!(t3cm(home.path(), &["skills", "install"]).status.success());
+    assert!(inspan(home.path(), &["skills", "install"]).status.success());
     std::fs::create_dir(home.path().join(".claude")).unwrap();
     let legacy = home.path().join(".config").join("t3-workflow").join("config.json");
     std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
 
     let broken = json!({"version": 1, "review": 5}).to_string();
     std::fs::write(&legacy, &broken).unwrap();
-    let out = t3cm(home.path(), &["skills", "update"]);
+    let out = inspan(home.path(), &["skills", "update"]);
     assert!(out.status.success(), "{}", text(&out));
     assert!(!config_path(home.path()).exists(), "an invalid legacy config is not copied into workflow.json");
     let said = text(&out);
@@ -1137,7 +1137,7 @@ fn update_records_steps_from_a_legacy_config_into_workflow_json_only_when_it_is_
 
     let valid = json!({"version": 1, "passes": ["pr"]}).to_string();
     std::fs::write(&legacy, &valid).unwrap();
-    let out = t3cm(home.path(), &["skills", "update"]);
+    let out = inspan(home.path(), &["skills", "update"]);
     assert!(out.status.success(), "{}", text(&out));
     let saved = read_config(home.path());
     assert_eq!(saved["passes"], json!(["pr"]), "{saved}");

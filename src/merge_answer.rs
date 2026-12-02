@@ -44,7 +44,7 @@ impl Answered {
     fn merged(&self, host: &dyn CodeHost, commit: &str) -> String {
         match self.answer.as_str() {
             "" => format!(
-                "{} merged on {} at {}, outside t3cm (merge commit {commit})",
+                "{} merged on {} at {}, outside inspan (merge commit {commit})",
                 self.url(host),
                 self.change().forge.name(),
                 short(commit)
@@ -179,7 +179,7 @@ impl Wf {
             return Ok(Some(Job::Merge(Box::new(rec))));
         }
         let note = format!(
-            "the board's answer \"ok\" on card {} accepted {} at head {}; t3cm keeps waiting for {} to merge it",
+            "the board's answer \"ok\" on card {} accepted {} at head {}; inspan keeps waiting for {} to merge it",
             card.id,
             rec.url(&*self.host),
             short(&rec.head),
@@ -227,7 +227,7 @@ impl Wf {
             self.store.link_save(&tl)?;
         }
         let note = format!(
-            "the board's answer {} on card {} went to t3cm, which merges {} at head {} in code",
+            "the board's answer {} on card {} went to inspan, which merges {} at head {} in code",
             json!(option),
             card.id,
             rec.url(&*self.host),
@@ -269,7 +269,7 @@ impl Wf {
                     ),
                 };
                 let note = format!(
-                    "t3cm holds the approval for {} at head {}: {what}. It merges once {forge} allows, and an admin merge on {forge} counts too",
+                    "inspan holds the approval for {} at head {}: {what}. It merges once {forge} allows, and an admin merge on {forge} counts too",
                     rec.url(&*self.host),
                     short(&rec.head)
                 );
@@ -283,8 +283,8 @@ impl Wf {
                     self.answered_drop(&rec.repo, rec.pr)?;
                 }
                 let body = format!(
-                    "The user says {} about {}: {card_text}\n\nt3cm ran wf.merge for it at head {}, and the outcome was {status}: {reason}. \
-                     t3cm left this to the ticket: act on that outcome as \"On the user's word\" item 2 says.",
+                    "The user says {} about {}: {card_text}\n\ninspan ran wf.merge for it at head {}, and the outcome was {status}: {reason}. \
+                     inspan left this to the ticket: act on that outcome as \"On the user's word\" item 2 says.",
                     json!(said),
                     rec.card,
                     rec.head
@@ -405,14 +405,14 @@ impl Wf {
         let ticket_open = self.store.link_get(ticket)?.is_some_and(|t| !t.closed);
         if done(ticket, ":ticket")? {
         } else if rec.after.is_empty() || !ticket_open {
-            self.handled(&rec.worker, ticket, &format!("{what}; t3cm {branch} and {worker_line}"))?;
+            self.handled(&rec.worker, ticket, &format!("{what}; inspan {branch} and {worker_line}"))?;
             mark(ticket, ":ticket")?;
         } else {
             let stages: Vec<String> = rec.after.iter().map(|s| format!("{} ({})", s.id, s.scope)).collect();
             let ids: Vec<&str> = rec.approved.iter().map(String::as_str).collect();
             let approved = if ids.is_empty() { "none of them".to_string() } else { listed(&ids) };
             let body = format!(
-                "{} is merged: {what}. t3cm {branch} and {worker_line}.\nRemaining delivery stages for this PR, in order: {}. \
+                "{} is merged: {what}. inspan {branch} and {worker_line}.\nRemaining delivery stages for this PR, in order: {}. \
                  The user's answer approved {approved}. Run them as \"Delivery stages\" says.",
                 rec.worker_label,
                 stages.join(", ")

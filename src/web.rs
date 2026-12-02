@@ -41,7 +41,7 @@ const PCM_WORKLET_JS: &str = include_str!("pcm-worklet.js");
 const ICON_192_PNG: &[u8] = include_bytes!("icon-192.png");
 const ICON_512_PNG: &[u8] = include_bytes!("icon-512.png");
 const MANIFEST_JSON: &str = concat!(
-    r##"{"name":"t3 board","short_name":"t3 board","description":"T3 Code workflow board","##,
+    r##"{"name":"Inspan","short_name":"Inspan","description":"Inspan workflow board","##,
     r##""start_url":"/","scope":"/","display":"standalone","##,
     r##""background_color":"#0f1113","theme_color":"#181b1f","##,
     r##""icons":["##,
@@ -142,7 +142,7 @@ impl AuthError {
     fn into_html_response(self) -> Response {
         let (title, lead, hint, cmd, show_pair) = match self.kind {
             AuthErrorKind::PairingRequired => (
-                "Sign in to t3 board",
+                "Sign in to the Inspan board",
                 "This browser needs a remote pairing session to open the board.".to_string(),
                 "Run on the host, then scan the QR code or open the pairing link:",
                 "inspan board pair",
@@ -166,7 +166,7 @@ impl AuthError {
                 (
                     "Access denied",
                     lead,
-                    "Switch Tailscale accounts on this device, or set board.remote.allowUsers in t3cm's config.json on the host (include the host's own Tailscale login too, since a non-empty list replaces the default) and restart t3cm.",
+                    "Switch Tailscale accounts on this device, or set board.remote.allowUsers in inspan's config.json on the host (include the host's own Tailscale login too, since a non-empty list replaces the default) and restart inspan.",
                     "",
                     false,
                 )
@@ -200,7 +200,7 @@ impl AuthError {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>{title} - t3 board</title>
+<title>{title} - Inspan</title>
 <style>
   :root {{
     --canvas: #f3f3ef;

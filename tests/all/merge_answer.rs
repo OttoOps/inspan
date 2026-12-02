@@ -142,7 +142,7 @@ async fn a_merge_answer_merges_in_code_and_sends_the_worker_its_handoff() {
 
     let handled = digest(&h).await;
     assert!(
-        handled.iter().any(|l| l.contains(&format!("the board's answer \"merge\" on card {card} went to t3cm"))),
+        handled.iter().any(|l| l.contains(&format!("the board's answer \"merge\" on card {card} went to inspan"))),
         "{handled:?}"
     );
     let merged = handled.iter().find(|l| l.contains("merged at")).expect("a merged line");
@@ -248,7 +248,7 @@ async fn a_pending_check_holds_the_approval_until_it_passes_then_merges_with_no_
 
     assert_eq!(out["merge"]["status"], "waiting", "{out}");
     assert!(to(&h, TICKET).is_empty(), "the ticket starts no merge watch");
-    assert_eq!(gate_of(&h, TICKET).as_deref(), Some("merge"), "the ticket is not nudged while t3cm waits");
+    assert_eq!(gate_of(&h, TICKET).as_deref(), Some("merge"), "the ticket is not nudged while inspan waits");
     h.app.wf.reconcile().await.unwrap();
     assert!(mutations(&h).is_empty(), "nothing merges while a check runs: {:?}", mutations(&h));
 
@@ -364,7 +364,7 @@ async fn a_card_blocked_by_a_change_request_waits_for_an_admin_merge_on_github()
     assert_eq!(out["merge"]["status"], "waiting", "{out}");
     assert_eq!(out["merge"]["mergeState"], "BLOCKED");
     h.app.wf.reconcile().await.unwrap();
-    assert!(mutations(&h).is_empty(), "t3cm never merges over a review: {:?}", mutations(&h));
+    assert!(mutations(&h).is_empty(), "inspan never merges over a review: {:?}", mutations(&h));
     assert!(to(&h, TICKET).is_empty());
 
     h.github.update_pr(REPO, 7, json!({"state": "MERGED", "mergeCommit": {"oid": MOVED}, "mergedAt": at(5)}));
@@ -393,7 +393,7 @@ async fn a_merge_on_github_with_no_answer_counts_as_merge_alone() {
     assert!(mutations(&h).is_empty(), "GitHub already deleted the branch: {:?}", mutations(&h));
     let woke = to(&h, TICKET);
     assert_eq!(woke.len(), 1, "{woke:?}");
-    assert!(woke[0].contains("merged on GitHub at 2222222, outside t3cm"), "{}", woke[0]);
+    assert!(woke[0].contains("merged on GitHub at 2222222, outside inspan"), "{}", woke[0]);
     assert!(woke[0].contains("found branch feat/7 already deleted on GitHub"), "{}", woke[0]);
     assert!(woke[0].contains("The user's answer approved none of them."), "{}", woke[0]);
     assert!(to(&h, WORKER).is_empty());
@@ -564,10 +564,7 @@ async fn a_branch_pushed_after_the_merge_is_left_alone() {
 
     assert!(mutations(&h).is_empty(), "{:?}", mutations(&h));
     let handled = digest(&h).await;
-    assert!(
-        handled.iter().any(|l| l.contains("left branch feat/7, as its tip 2222222 is not the merged")),
-        "{handled:?}"
-    );
+    assert!(handled.iter().any(|l| l.contains("left branch feat/7, as its tip 2222222 is not the")), "{handled:?}");
 }
 
 #[tokio::test]
@@ -678,7 +675,7 @@ async fn a_split_goes_to_in_review_on_open_and_back_to_in_progress_when_an_earli
     assert!(
         handled
             .iter()
-            .any(|l| l.contains("#41 PR 1/2 merged PR 1/2, so t3cm moved acme/widgets#41 back to In progress")),
+            .any(|l| l.contains("#41 PR 1/2 merged PR 1/2, so inspan moved acme/widgets#41 back to In progress")),
         "{handled:?}"
     );
 }

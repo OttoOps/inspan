@@ -2083,10 +2083,10 @@ mod tests {
 
     #[test]
     fn manual_steps_print_the_same_restart_the_update_runs() {
-        let (kick, back) = manual_steps(Manager::Launchd, Path::new("/u/t3cm"), Path::new("/u/t3cm.old")).unwrap();
+        let (kick, back) = manual_steps(Manager::Launchd, Path::new("/u/inspan"), Path::new("/u/inspan.old")).unwrap();
         assert_eq!(kick, Manager::Launchd.restart_hint(uid()));
-        assert_eq!(back, format!("mv '/u/t3cm.old' '/u/t3cm' && {kick}"));
-        assert!(manual_steps(Manager::Systemd, Path::new("/u/t3cm"), Path::new("/u/t3cm.old")).is_none());
+        assert_eq!(back, format!("mv '/u/inspan.old' '/u/inspan' && {kick}"));
+        assert!(manual_steps(Manager::Systemd, Path::new("/u/inspan"), Path::new("/u/inspan.old")).is_none());
     }
 
     #[test]
@@ -2112,7 +2112,7 @@ mod tests {
     #[test]
     fn a_swap_keeps_the_old_binary_and_can_put_it_back() {
         let dir = tempfile::tempdir().unwrap();
-        let exe = dir.path().join("t3cm");
+        let exe = dir.path().join("inspan");
         let new = dir.path().join("download");
         std::fs::write(&exe, b"old").unwrap();
         std::fs::write(&new, b"new").unwrap();
@@ -2189,7 +2189,7 @@ mod tests {
     #[test]
     fn task_exe_match_accepts_the_installed_binary_and_its_old_sibling() {
         let dir = tempfile::tempdir().unwrap();
-        let exe = dir.path().join("t3cm.exe");
+        let exe = dir.path().join("inspan.exe");
         let old = sibling(&exe, ".old");
         let other = dir.path().join("other.exe");
         std::fs::write(&exe, b"new").unwrap();
@@ -2202,12 +2202,12 @@ mod tests {
 
     #[test]
     fn cargo_builds_are_recognised() {
-        assert!(cargo_build(Path::new("/src/t3cm/target/release/t3cm")));
-        assert!(cargo_build(Path::new("/src/t3cm/target/dist/t3cm")));
-        assert!(cargo_build(Path::new("/src/t3cm/target/x86_64-unknown-linux-musl/debug/t3cm")));
-        assert!(cargo_build(Path::new("/src/t3cm/target/x86_64-unknown-linux-musl/dist/t3cm")));
-        assert!(!cargo_build(Path::new("/home/u/.local/bin/t3cm")));
-        assert!(!cargo_build(Path::new("/opt/release/t3cm")));
-        assert!(!cargo_build(Path::new("/opt/dist/t3cm")));
+        assert!(cargo_build(Path::new("/src/inspan/target/release/inspan")));
+        assert!(cargo_build(Path::new("/src/inspan/target/dist/inspan")));
+        assert!(cargo_build(Path::new("/src/inspan/target/x86_64-unknown-linux-musl/debug/inspan")));
+        assert!(cargo_build(Path::new("/src/inspan/target/x86_64-unknown-linux-musl/dist/inspan")));
+        assert!(!cargo_build(Path::new("/home/u/.local/bin/inspan")));
+        assert!(!cargo_build(Path::new("/opt/release/inspan")));
+        assert!(!cargo_build(Path::new("/opt/dist/inspan")));
     }
 }

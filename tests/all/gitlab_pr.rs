@@ -178,7 +178,7 @@ async fn a_diff_list_shorter_than_the_changes_count_goes_to_the_ticket() {
 }
 
 #[tokio::test]
-async fn a_head_that_moves_while_t3cm_reads_the_files_goes_to_the_ticket() {
+async fn a_head_that_moves_while_inspan_reads_the_files_goes_to_the_ticket() {
     let h = setup();
     ticket_and_worker(&h, "acme/widgets#41").await;
     open_mr(&h, BODY, 1, Some("success"));
@@ -187,6 +187,6 @@ async fn a_head_that_moves_while_t3cm_reads_the_files_goes_to_the_ticket() {
 
     let r = h.wf(WORKER, "pr", ready()).await;
     assert_eq!(r["status"], "ticket", "{r}");
-    assert!(r["why"].as_str().unwrap().contains("head moved while t3cm read it"), "{r}");
+    assert!(r["why"].as_str().unwrap().contains("head moved while inspan read it"), "{r}");
     assert!(h.app.wf.cards().unwrap().iter().all(|c| c.pr.as_ref().is_none_or(|p| !p.ready)));
 }

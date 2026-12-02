@@ -167,7 +167,7 @@ async fn a_reported_gemini_home_resolves_that_profiles_skills() {
 }
 
 #[tokio::test]
-async fn t3cm_exec_reports_both_folders_and_a_codex_instance_uses_its_own() {
+async fn inspan_exec_reports_both_folders_and_a_codex_instance_uses_its_own() {
     let s = S::new("codex");
     let codex = s.home.join("custom-codex");
     let claude = s.home.join("custom-claude");
@@ -421,7 +421,7 @@ async fn serve(s: &S) -> (u16, tokio::sync::oneshot::Sender<()>) {
     (addr.port(), tx)
 }
 
-fn t3cm(home: &Path) -> std::process::Command {
+fn inspan(home: &Path) -> std::process::Command {
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_inspan"));
     cmd.env("HOME", home)
         .env("USERPROFILE", home)
@@ -449,7 +449,7 @@ fn the_cli_in_an_antigravity_shell_reads_skills_inline() {
     let cfg = home.path().join(".config/t3-workflow/config.json");
     std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
     std::fs::write(&cfg, json!({"review": "sol-loop"}).to_string()).unwrap();
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .args(["slots", "--no-t3", "--repo"])
         .arg(&repo)
         .env("ANTIGRAVITY_AGENT", "1")
@@ -464,7 +464,7 @@ fn the_cli_in_an_antigravity_shell_reads_skills_inline() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_http_header_and_t3cm_exec_report_the_config_folder() {
+async fn the_http_header_and_inspan_exec_report_the_config_folder() {
     let s = S::new("claude-2");
     let (port, _stop) = serve(&s).await;
     let mine = s.home.join(".claude-2");
@@ -491,7 +491,7 @@ async fn the_http_header_and_t3cm_exec_report_the_config_folder() {
     let home = s.home.clone();
     let codex = s.home.join("cx");
     let out = tokio::task::spawn_blocking(move || {
-        t3cm(&home)
+        inspan(&home)
             .args(["exec", "-", "--port", &port.to_string()])
             .env("T3CODE_THREAD_ID", ME)
             .env("CLAUDE_CONFIG_DIR", home.join("from-exé"))
@@ -517,7 +517,7 @@ async fn the_http_header_and_t3cm_exec_report_the_config_folder() {
     s.thread("mcp:other", "claude-3");
     let home = s.home.clone();
     let out = tokio::task::spawn_blocking(move || {
-        t3cm(&home)
+        inspan(&home)
             .args(["exec", "-", "--port", &port.to_string(), "--thread", "mcp:other"])
             .env("T3CODE_THREAD_ID", ME)
             .env("CLAUDE_CONFIG_DIR", home.join("not-yours"))
@@ -548,30 +548,30 @@ fn the_cli_resolves_offline_and_doctor_names_a_removed_skill() {
     std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
     std::fs::write(&cfg, json!({"review": "sol-loop", "passes": ["gone"]}).to_string()).unwrap();
 
-    let out = t3cm(home.path()).args(["slots", "--no-t3", "--repo"]).arg(&repo).output().unwrap();
+    let out = inspan(home.path()).args(["slots", "--no-t3", "--repo"]).arg(&repo).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{text}");
     assert!(text.contains("review: sol-loop (Skill tool) [user]"), "{text}");
     assert!(text.contains("passes: SKIP gone: no longer resolves [user]"), "{text}");
 
     let out =
-        t3cm(home.path()).args(["doctor", "--resolve", "sol-loop", "--json", "--repo"]).arg(&repo).output().unwrap();
+        inspan(home.path()).args(["doctor", "--resolve", "sol-loop", "--json", "--repo"]).arg(&repo).output().unwrap();
     assert!(out.status.success());
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["resolved"]["path"].as_str(), path.to_str());
     assert_eq!(v["candidates"][0]["where"], "~/.agents/skills");
-    let out = t3cm(home.path()).args(["doctor", "--resolve", "nothing-here", "--repo"]).arg(&repo).output().unwrap();
+    let out = inspan(home.path()).args(["doctor", "--resolve", "nothing-here", "--repo"]).arg(&repo).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stdout).contains("nothing-here: not installed"));
 
-    let out = t3cm(home.path()).args(["doctor", "--no-t3", "--repo"]).arg(&repo).output().unwrap();
+    let out = inspan(home.path()).args(["doctor", "--no-t3", "--repo"]).arg(&repo).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(1), "{text}");
     assert!(text.contains("PROBLEM: passes[0]: skill gone no longer resolves"), "{text}");
     assert!(text.contains("doctor: "), "{text}");
 
     std::fs::write(&cfg, json!({"credentials": [{"match": "(", "skill": "x"}]}).to_string()).unwrap();
-    let out = t3cm(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
+    let out = inspan(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     let problems: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     assert!(problems.iter().any(|p| p.contains("credentials[0].match: not a regular expression")), "{problems:?}");
@@ -1103,7 +1103,7 @@ fn doctor_validates_repo_workflow_json_and_surfaces_skipped_or_bad_delivery_step
     std::fs::write(repo.join(".t3-workflow.json"), lms_cfg.to_string()).unwrap();
 
     // Valid lms config: no delivery or config problems
-    let out = t3cm(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
+    let out = inspan(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     let problems: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     assert!(!problems.iter().any(|p| p.contains("delivery") || p.contains(".t3-workflow.json")), "{problems:?}");
@@ -1112,7 +1112,7 @@ fn doctor_validates_repo_workflow_json_and_surfaces_skipped_or_bad_delivery_step
 
     // Missing skill in a delivery step: doctor reports PROBLEM and surfaces SKIP in summary line
     std::fs::remove_dir_all(home.path().join(".claude/skills/lms-publish")).unwrap();
-    let out = t3cm(home.path()).args(["doctor", "--no-t3", "--repo"]).arg(&repo).output().unwrap();
+    let out = inspan(home.path()).args(["doctor", "--no-t3", "--repo"]).arg(&repo).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(1), "{text}");
     assert!(text.contains("SKIP lms-publish: no longer resolves"), "{text}");
@@ -1133,7 +1133,7 @@ fn doctor_validates_repo_workflow_json_and_surfaces_skipped_or_bad_delivery_step
         .to_string(),
     )
     .unwrap();
-    let out = t3cm(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
+    let out = inspan(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     let problems: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
@@ -1152,11 +1152,11 @@ fn doctor_warns_when_legacy_board_ticket_keys_are_set() {
     let home = tempfile::tempdir().unwrap();
     let repo = home.path().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
-    let cfg_path = home.path().join("t3cm.json");
+    let cfg_path = home.path().join("inspan.json");
 
     // Non-legacy board keys and null pool produce no legacy ticket warning.
     std::fs::write(&cfg_path, json!({"board": {"settleAfterHours": 48, "pool": null}}).to_string()).unwrap();
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .args(["doctor", "--no-t3", "--json", "--repo"])
         .arg(&repo)
@@ -1188,7 +1188,7 @@ fn doctor_warns_when_legacy_board_ticket_keys_are_set() {
         .to_string(),
     )
     .unwrap();
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .args(["doctor", "--no-t3", "--json", "--repo"])
         .arg(&repo)
@@ -1214,7 +1214,7 @@ fn doctor_warns_when_legacy_board_ticket_keys_are_set() {
 
     // When only ticketModel/ticketEffort are set, doctor advises moving them without mentioning ask box keys.
     std::fs::write(&cfg_path, json!({"board": {"ticketModel": "claude-opus-5-5"}}).to_string()).unwrap();
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .env("INSPAN_CONFIG", &cfg_path)
         .args(["doctor", "--no-t3", "--json", "--repo"])
         .arg(&repo)
@@ -1408,7 +1408,7 @@ fn doctor_validates_profiles_routes_and_their_targets() {
         .to_string(),
     )
     .unwrap();
-    let out = t3cm(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
+    let out = inspan(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     let problems: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
@@ -1438,7 +1438,7 @@ fn doctor_validates_profiles_routes_and_their_targets() {
         &repo,
         json!({"passes": ["pr"], "routes": [{"paths": ["docs/**"], "profile": "Docs"}, {"paths": ["x/**"], "profile": "ghost"}]}),
     );
-    let out = t3cm(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
+    let out = inspan(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     let problems: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
@@ -1454,7 +1454,7 @@ fn doctor_validates_profiles_routes_and_their_targets() {
     assert_eq!(v["settings"]["passes"]["source"], ".inspan.json", "a dangling route keeps the rest of its file");
     assert_eq!(v["settings"]["routes"], json!([{"paths": ["docs/**"], "profile": "docs", "source": ".inspan.json"}]));
 
-    let out = t3cm(home.path())
+    let out = inspan(home.path())
         .args(["slots", "--no-t3", "--files", "README.md,docs/a.md", "--repo"])
         .arg(&repo)
         .output()
@@ -1466,7 +1466,8 @@ fn doctor_validates_profiles_routes_and_their_targets() {
     assert!(text.contains("  passes: SKIP gone: no longer resolves [profile docs]"), "{text}");
     assert!(text.contains("profile docs: sets models.worker, passes [user]"), "{text}");
     assert!(text.contains("route: docs/** -> docs [.inspan.json]"), "{text}");
-    let out = t3cm(home.path()).args(["slots", "--no-t3", "--profile", "nope", "--repo"]).arg(&repo).output().unwrap();
+    let out =
+        inspan(home.path()).args(["slots", "--no-t3", "--profile", "nope", "--repo"]).arg(&repo).output().unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("no profile \"nope\""));
 }

@@ -206,7 +206,7 @@ impl Wf {
     }
 
     fn drop_pending(&self, p: &Pending, thread: &str, why: &str, actions: &mut Vec<String>) -> Result<()> {
-        let body = format!("{}'s thread {why} before it joined, so t3cm dropped its launch.", p.label);
+        let body = format!("{}'s thread {why} before it joined, so inspan dropped its launch.", p.label);
         if p.parent == BOARD {
             self.resolve_ticket_cards(thread, &format!("launch dropped: thread {why}"))?;
             self.store.msg_new(WATCHER, BOARD, "note", &body, &self.now())?;
@@ -228,7 +228,7 @@ impl Wf {
         actions: &mut Vec<String>,
     ) -> Result<()> {
         let body = format!(
-            "{}'s thread ended {status} {ended:.0} min ago before it joined, so t3cm dropped its launch.",
+            "{}'s thread ended {status} {ended:.0} min ago before it joined, so inspan dropped its launch.",
             p.label
         );
         if p.parent == BOARD {

@@ -69,7 +69,7 @@ fn checked(origin: String, pid: Option<u32>, source: &str) -> Result<Runtime, T3
         None => "a T3 Code origin that is not an http:// or https:// URL".into(),
     };
     Err(T3Error::Unavailable(format!(
-        "t3cm refuses {what} from {source}: it sends its T3 bearer tokens only to a loopback http:// or an https:// origin; point it at a loopback or https:// T3 Code"
+        "inspan refuses {what} from {source}: it sends its T3 bearer tokens only to a loopback http:// or an https:// origin; point it at a loopback or https:// T3 Code"
     )))
 }
 

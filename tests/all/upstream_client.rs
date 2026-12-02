@@ -93,7 +93,7 @@ async fn stdio_handshake_server_info_and_paginated_tools() {
         Some(json!({
             "name": "t3cm-fake-mcp",
             "version": "1.2.3",
-            "instructions": "Fake MCP server for t3cm tests.\nIt echoes, fails and pages on demand."
+            "instructions": "Fake MCP server for inspan tests.\nIt echoes, fails and pages on demand."
         }))
     );
     let tools = c.list_tools().await.unwrap();
