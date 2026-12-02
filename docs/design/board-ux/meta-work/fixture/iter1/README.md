@@ -10,15 +10,15 @@ this round judges what shipped.
 ## Round 2
 
 [`round-2/`](round-2/README.md) reran the protocol on `10f34c92`, the build
-with #477, #478 and #479. `score_calibration.py` still reports `OVERALL=FAIL`
-for both layouts. A hand read that corrects four scorer checks, filed as
-[#522](https://github.com/OttoOps/t3-codemode/issues/522), passes Workspace
-on Conditions 2 to 4. Dispatch fails Condition 3 on one shared slop defect,
-the epic watcher row's doubled blocked mark, filed as
-[#521](https://github.com/OttoOps/t3-codemode/issues/521). Condition 1 fails
-on the owner's timed `G1` look, which the model readers passed, filed as
-[#524](https://github.com/OttoOps/t3-codemode/issues/524). The rest of this
-page is round 1, unchanged.
+with #477, #478 and #479. With the four scorer checks that
+[#522](https://github.com/OttoOps/t3-codemode/issues/522) corrected,
+`score_calibration.py` passes Workspace on Conditions 2 to 4. Dispatch fails
+Condition 3 on one shared slop defect, the epic watcher row's doubled blocked
+mark, filed as [#521](https://github.com/OttoOps/t3-codemode/issues/521).
+Condition 1 fails on the owner's timed `G1` look, which the model readers
+passed, filed as [#524](https://github.com/OttoOps/t3-codemode/issues/524).
+The rest of this page is round 1, unchanged apart from the #522 rescore note
+under its verdict.
 
 ## Verdict
 
@@ -31,6 +31,15 @@ Both layouts fail. `score_calibration.py` reports `OVERALL=FAIL` for
 | 2: Layer 1 cold readers | FAIL: landing 0.60 weighted, 0.57 exact; full 0.74 and 0.71; 0 critical misreads | FAIL: landing 0.62 and 0.57; full 0.76 and 0.71; 0 critical misreads |
 | 3: Layer 2 judged deltas and slop | FAIL: 2 shared slop defects, the slot bar and the triple blocked marking | FAIL: 1 shared slop defect, the slot bar |
 | 4: Non-regression, 15 criteria | PASS, no drops | PASS, no drops |
+
+[#522](https://github.com/OttoOps/t3-codemode/issues/522) corrected the
+scorer's M5 key to the ground truth #478 set, and rescored this round with
+it. Both layouts still fail Conditions 2 and 3. Dispatch
+landing is now `0.67` weighted and `0.57` exact, full `0.83` and `0.76`;
+Workspace landing is `0.74` and `0.67`, full `0.88` and `0.81`. M5 moves from
+12 wrong to 5 exact and 7 partial, because the corrected key holds the
+`1 ready` that Ledger v2's rollup printed. `evaluation/summary.json` is the
+rescored output; the table above keeps the scores as first recorded.
 
 Condition 2 fails on two probes that every reader missed, and neither is a
 misread. On the landing tier C6 scored 3 partial and 3 wrong, because the

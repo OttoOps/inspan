@@ -365,17 +365,21 @@ the replay are in
 [`iteration-1-design.md` section 6.5](iteration-1-design.md#65-built-board-ship-verification-398)
 and [`fixture/iter1/`](fixture/iter1/README.md).
 
-A second blind round on `10f34c92`, with the #477, #478 and #479 fixes, still
-fails by `score_calibration.py` in both layouts. The scorer's Condition 2
-failure comes from four checks that grade correct answers as wrong, including
-an M5 key that #478's ground truth correction did not reach. Corrected by hand,
-landing accuracy is `0.83` for Dispatch and `0.81` for Workspace, full-tier
-accuracy is `0.93` and `0.90`, with `0` critical misreads, and both layouts
-clear every Layer 1 threshold above. Workspace then passes Conditions 2 to 4.
-Dispatch fails Condition 3, because Claude and GPT both logged the epic watcher
-row's doubled blocked mark. [#521](https://github.com/OttoOps/t3-codemode/issues/521)
-fixes the row and [#522](https://github.com/OttoOps/t3-codemode/issues/522) the
-scorer. Condition 1 fails on the owner's timed `G1` look. On the Dispatch still
+[#522](https://github.com/OttoOps/t3-codemode/issues/522) later rescored this
+round with the M5 key #478 corrected. Condition 2 still fails, with landing
+accuracy at `0.67` for Dispatch and `0.74` for Workspace and full-tier
+accuracy at `0.83` and `0.88`.
+
+A second blind round on `10f34c92`, with the #477, #478 and #479 fixes, first
+failed by `score_calibration.py` in both layouts, because four scorer checks
+graded correct answers as wrong, including an M5 key that #478's ground truth
+correction did not reach. #522 fixed those checks. Rescored, landing accuracy
+is `0.83` for Dispatch and `0.81` for Workspace, full-tier accuracy is `0.93`
+and `0.90`, with `0` critical misreads, and both layouts clear every Layer 1
+threshold above. Workspace passes Conditions 2 to 4. Dispatch fails
+Condition 3, because Claude and GPT both logged the epic watcher row's doubled
+blocked mark, which [#521](https://github.com/OttoOps/t3-codemode/issues/521)
+fixes. Condition 1 fails on the owner's timed `G1` look. On the Dispatch still
 he took 18 seconds, against 4 to 6 seconds for the three model readers, who
 were all exact. In his words: "God, now I'm lost again. I think I guess Windows ready. I think it's ticket two or issue two, merge reply merge seventeen reply merge fifty-nine. Where is it 64? I don't know which these are, so unclear. I'm not even gonna answer the rest because I don't understand these most of the time. So much garbled text on that screen." He could not finish the Workspace still,
 which he found harder: "I tried, but this one's even harder for me to read. The whole first line, which is two lines of text, it's just hard to look at. And then, okay, what checklist? It says per the checklist. Then reply Windows ready. Like, what checklist? I don't see a checklist. Now I have to figure out how to get back to the thread and then find the checklist, I guess. It should be something where I can hover it or I can tap it and it expands like a modal or something that shows me the thing. Right now this is actually more work, more cognitive load, than just using the chats."
