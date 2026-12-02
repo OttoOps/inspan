@@ -31,12 +31,23 @@ requests merged on open tickets, where the next ticket launch goes, as
 [Launch routing](#launch-routing) describes, and the
 [filter bar](#filtering-the-page) with search. Below 1180 px the line wraps.
 
-The ticket count reads like "4 running · flow 6 · cap 8": the tickets open
-on the board, launches still waiting to join included and epic watchers left
-out, then the flow's
-`maxTickets` and the [ticket cap](config.md#the-ticket-cap),
-`maxTicketsTotal`. The flow part is left out when no flow queue is set. At
-the cap, the dot turns to a warning ring and new launches are refused.
+The slot count shows both budgets and reads like "3/4 active (1 free) ·
+5/8 open · 2 workers running":
+
+- **active** is the [execution slots](config.md#execution-slots) in use out
+  of `maxActiveWork`, with the free ones. A ticket takes one per unpaused
+  worker, launching workers included, and at least one. A launch still
+  waiting to join takes one, and a paused ticket or an epic watcher takes
+  none.
+- **open** is the tickets open on the board out of the
+  [ticket cap](config.md#the-ticket-cap), `maxTicketsTotal`, launches still
+  waiting to join included and epic watchers left out.
+- **workers running** counts the running workers under open tickets.
+
+Both counts come from `capacity` in `/api/state`. When either budget is full,
+the dot turns to a warning ring and its label names the full cap. The flow
+then holds its next pick, and at the ticket cap new launches are refused too.
+The label also carries the flow's `maxTickets` when a flow queue is set.
 
 Dispatch, New Issues and Activity & Settled fill the window as fixed panes
 when it is wider than 1120 px and at least 600 px tall, or at least 641 px
@@ -110,7 +121,7 @@ view as one page, so every list keeps enough height to read.
 
   Groups that hold a blocker come first, the one holding the most work
   downstream leading, then groups with another open card, then stalled
-  initiatives, then healthy ones by slots used and nearest due date. Inside a
+  initiatives, then healthy ones by execution slots used and nearest due date. Inside a
   group, rows sort blocked, needs you, failed, running, launching, waiting,
   paused, idle.
   A group with an open card or a failed ticket starts open. Healthy and quiet
@@ -507,7 +518,7 @@ read returns.
 | Workflow | The `review`, `passes`, `credentials` and `delivery` slots of the T3 workflow config, each with its own Save and Clear |
 | Pools | Each [pool](config.md#pools) and its members, with each member's live state, and the [instance reserves](config.md#instance-reserves) |
 | Board | The other `board` keys, such as `feed`, the GitHub check intervals, `openLinks`, `layout` and `remote` |
-| Flow | Launch mode, `maxTickets`, the ticket cap `maxTicketsTotal`, repository discovery (`repos`, `includeRepos`, `excludeRepos`), queue opt-in filter (`optIn.label`, `optIn.milestone`), and `serializeFileConflicts` |
+| Flow | Launch mode, `maxTickets`, the ticket cap `maxTicketsTotal`, the execution slots `maxActiveWork`, repository discovery (`repos`, `includeRepos`, `excludeRepos`), queue opt-in filter (`optIn.label`, `optIn.milestone`), and `serializeFileConflicts` |
 | Workflow links | `link`, `wake`, the body and reply caps, `digestLines`, and a JSON editor for `roles` |
 | Runtime | Timeouts, run limits, the watcher interval, the hold limits and `updateCheck` |
 | Upstreams and deny list | `deny`, one tool per line, and a JSON editor for `upstreams` |
@@ -920,7 +931,7 @@ The inspector zooms in two levels. The `›` button at the end of an
 anywhere on the row, opens the initiative. From there, or straight from any
 ticket, card or issue, it opens one item:
 
-- **Initiative.** Its health and slots, its progress, the blocker chain (each
+- **Initiative.** Its health and execution slots, its progress, the blocker chain (each
   blocked ticket that holds other issues, with its card, the issues it holds
   directly, the ones it adds further down, an Inspect button and **Trace on
 Graph**, which opens that initiative on Queue & Graph with the blocker
@@ -1300,8 +1311,9 @@ Either one opens a preview, which changes nothing. The preview calls
   another open run.
 
 **Run slots** sets how many of the run's tickets run at once. It starts at
-`flow.maxTickets` and accepts no more than `maxTicketsTotal`; the service
-refuses more than [`maxActiveWork`](config.md#execution-slots). Each change runs
+`flow.maxTickets` and accepts no more than
+[`maxActiveWork`](config.md#execution-slots), which the service enforces too,
+and which is `maxTicketsTotal` when unset. Each change runs
 the preview again, and **Start run** stays off until that preview returns.
 Start run sends `POST /api/flow/runs` with the lane or epic and the slots that
 the preview used. It also stays off when nothing in the preview can run, or
@@ -1481,7 +1493,9 @@ once you pick Grouped or All issues, this browser keeps that choice.
 - **Grouped.** One summary node per initiative, in the order the Initiatives
   table uses, then initiatives with no open ticket and Standalone last.
   Together they hold every graph node: each shows its name, derived health,
-  scope and graph node count, progress, slot share, running and waiting counts,
+  scope and graph node count, progress, the execution slots its tickets hold
+  (`+w` when an epic watcher is among them, which holds none), running and
+  waiting counts,
   and the blocker edges that cross into or out of it, such as
   `→ Holds 1 cross-group edge to Billing (widgets#103 → ledger#58)` or
   `← Waiting on Sync engine v2 (widgets#103 blocks ledger#58)`. A Jira or
@@ -1680,9 +1694,13 @@ The top level gains:
     does not read every closed issue on a track or milestone. A ticket with
     an open blocker card is `blocked`, never `running`. A ticket with any
     other open card is `needsYou`.
-  - `slots.used` and `slots.activeWorkers` sum across the rows to
-    `capacity.slotsUsed` and `capacity.activeRunningWorkers` in
-    `/api/state`. A row with no open ticket has zero slots.
+  - `slots.used`, `slots.activeWork` and `slots.activeWorkers` sum across
+    the rows to `capacity.slotsUsed`, `capacity.activeWorkUsed` and
+    `capacity.activeRunningWorkers` in `/api/state`, with two exceptions: a
+    flow launch claimed but not yet on the board counts in `capacity` only,
+    and `slots.activeWorkers` counts tickets with a running worker, not
+    workers. `slots.activeWork` is the sum of the row's tickets'
+    `activeSlots`. A row with no open ticket has zero slots.
     `slots.includesWatcher` is `true` when the row holds an epic's own ticket.
     That watcher holds no slot, so `slots.used` leaves it out, as the
     [ticket cap](config.md#the-ticket-cap) does.
@@ -2376,7 +2394,7 @@ with another key, or a value the checks refuse is a 400 that writes nothing.
 | `GET /pcm-worklet.js` | The embedded AudioWorklet that [dictation](#dictation) records with: 16 kHz mono Float32 PCM in 8,000-sample chunks, a level reading, and a five-minute cap (same board auth guards) |
 | `GET /pair` | Remote browser pairing page (enabled when `board.remote.mode` is `"pairing"`, or `"tailscale"` with `requirePairing: true`); reads the token from `#<token>`, clears the fragment, and posts to `POST /api/pair` |
 | `POST /api/pair` `{token, label?}` | Redeem a single-use 5-minute pairing token (`Content-Type: application/json`) over the remote HTTPS origin and set a 30-day `HttpOnly; Secure; SameSite=Strict; Path=/` session cookie |
-| `GET /api/state` | `{rev, cards, tree, feed, asks, settled, contexts, newIssues, dismissedIssues, flow, flowTriage, flowMaxTickets, maxTicketsTotal, maxActiveWork, openTickets, capacity, stallThresholdMins, counts, service, routing}`, with `counts.newIssues`. Each new or dismissed issue carries `coveredBy` ([new issues](#new-issues)). `flow` is `true` when the config has a `flow` block. `flowTriage` holds the latest unsettled [Triage DAG](#the-queue--graph-view) run (`{id, status, summary, changes, counts, ...}`) or `null`. `flowMaxTickets` is that block's `maxTickets`, or `null` without one. `openTickets` is the count the [ticket cap](config.md#the-ticket-cap) checks: every open board ticket plus every launch still waiting to join. Such a launch is a `tree` row with `joined: false`, its `launchId`, `hasThread` (whether T3 has made its thread yet) and `launch`: `preparing` before a thread exists, `joining` once one does, and `stuck` once the never-joined report has fired or the launch has outlived its link's `down` minutes. Its `status` is `launching` while preparing or while its joining thread runs, and `stuck` once stuck; the board shows these as Launching and Stuck, never Running, and a stuck launch keeps its Stuck pill while its never-joined report card stays linked from the row. `routing` is the [launch routing](#launch-routing) view from the watcher's last pass, the `wf.usageStats()` result for the default 24-hour window, or `null` before the first pass. `rev` is the board revision: it goes up with every change, keeps going up across a restart, and a state whose `rev` is at least a write's `rev` already holds that write; tickets, cards and feed items carry `repo` (`owner/repo`) and `project` (`{id, title}`), and tickets their thread `title`, with `last.dismissed` when the last message is a gate whose card you dismissed. A ticket's or worker's open `pr` carries `readiness` once a [GitHub reconcile](#github-reconcile) has read it open: `isDraft`, `mergeStateStatus` and `reviewDecision` as GitHub gives them, and `checks`. `reviewDecision` is `null` when the repository requires no review. `requestedChanges` is there only while `reviewDecision` is `CHANGES_REQUESTED` ([GitHub reconcile](#github-reconcile)). `checks` is `failing` when a check at the head failed, `pending` while one runs, `passing` when every check succeeded or was cancelled, skipped or neutral, and `null` when the head has no checks or has more than 100 and none of the first 100 failed. A pull request that no reconcile has read yet has no `readiness`. Every `pr` also carries `verdict`, the board's one-word reading of its state and readiness, and `ready`, `true` when that word is `ready` or `queued`. `verdict` is `merged`, `closed` or `queued` from the state, `open` before a reconcile has read the pull request, and otherwise one of `ready`, `failing` (approved, but a check failed), `draft`, `changes`, `checksFailing`, `checksPending`, `conflict`, `behind` or `review`, the same order the pill words follow. Tickets and workers carry `humanTitle`, the thread title without its leading label when the rest reads as a title, or else the issue's title, or `null` when neither is known. A rest that is empty, a URL, an issue reference or one word with no spaces, such as a gate slug, does not read as a title. `issueTitle` is the title of the node's `issue`, as the board last read it from the flow, a `wf.issue` report, a launch title, or GitHub. On each pass the board reads GitHub for up to 8 issues of open tickets and workers that have neither title, and an issue GitHub cannot find is not read again until a restart. `step` is `part` as numbers, `{n, of}`, or `null`. A ticket's `progress` is `{step, of, merged}` across its workers: `step` from its last unfinished worker with a part (else the highest), `of` the largest total, and `merged` the number of workers whose pull request merged, or `null` when no worker has a part. Tickets and workers carry `issue`, `parentIssue` and `part` (each `null` when unset; see [`wf`](globals.md#wf)), `paused`, `pausedAt` while paused, and `status: "paused"` in place of `idle` ([pausing](#pausing)). Times come as local clock strings with an ISO twin for ages: a ticket's `lastUp` and `upAt`, a settled ticket's `settledAt` and `settledIso`, and `service.watcher.lastPass` and `lastPassAt`. `service.update` is `null` while `updateCheck` is `false` or until a release check has answered, then `{current, latest, available, notes, command}`. `service.skills` is the skills check that `/healthz` also reports ([getting started](getting-started.md#install-the-skills-with-t3cm)). `maxActiveWork` is the [execution cap](config.md#execution-slots), which equals `maxTicketsTotal` when the config leaves it unset. `capacity` reports both budgets: `slotsUsed` is `openTickets`, `slotsCap` is `maxTicketsTotal`, `slotsFree` is what is left; `activeWorkUsed` is the execution slots in use, `activeWorkCap` is `maxActiveWork`, `activeWorkFree` is what is left, never below zero; `activeRunningWorkers` counts the running workers under open tickets, `waitingPersonOpenTickets` counts open cards that are not flow launch cards, and `waitingPersonLaunchOffers` counts open flow launch cards. `stallThresholdMins` is 120, the minutes since `lastProgressAt` after which a client treats a ticket as stalled. Tickets and workers on a link also carry `nudges` and `escalated` from the watcher, `busySince` while the thread is busy, `gateSince` while a gate is open, `isEpicWatcher: true` on an epic's own ticket that watches its run ([An epic's own ticket](globals.md#an-epics-own-ticket)), and `tracker`, one of `github`, `gitlab` or `jira`, when the `issue` parses. `lastProgressAt` is the node's `upAt`. On a ticket it is the latest of its `upAt`, its workers' `upAt` and the `at` of its open cards. Each field is left out when it does not apply, so a client reads a missing one as unknown |
+| `GET /api/state` | `{rev, cards, tree, feed, asks, settled, contexts, newIssues, dismissedIssues, flow, flowTriage, flowMaxTickets, maxTicketsTotal, maxActiveWork, openTickets, capacity, stallThresholdMins, counts, service, routing}`, with `counts.newIssues`. Each new or dismissed issue carries `coveredBy` ([new issues](#new-issues)). `flow` is `true` when the config has a `flow` block. `flowTriage` holds the latest unsettled [Triage DAG](#the-queue--graph-view) run (`{id, status, summary, changes, counts, ...}`) or `null`. `flowMaxTickets` is that block's `maxTickets`, or `null` without one. `openTickets` is the count the [ticket cap](config.md#the-ticket-cap) checks: every open board ticket plus every launch still waiting to join. Such a launch is a `tree` row with `joined: false`, its `launchId`, `hasThread` (whether T3 has made its thread yet) and `launch`: `preparing` before a thread exists, `joining` once one does, and `stuck` once the never-joined report has fired or the launch has outlived its link's `down` minutes. Its `status` is `launching` while preparing or while its joining thread runs, and `stuck` once stuck; the board shows these as Launching and Stuck, never Running, and a stuck launch keeps its Stuck pill while its never-joined report card stays linked from the row. `routing` is the [launch routing](#launch-routing) view from the watcher's last pass, the `wf.usageStats()` result for the default 24-hour window, or `null` before the first pass. `rev` is the board revision: it goes up with every change, keeps going up across a restart, and a state whose `rev` is at least a write's `rev` already holds that write; tickets, cards and feed items carry `repo` (`owner/repo`) and `project` (`{id, title}`), and tickets their thread `title`, with `last.dismissed` when the last message is a gate whose card you dismissed. A ticket's or worker's open `pr` carries `readiness` once a [GitHub reconcile](#github-reconcile) has read it open: `isDraft`, `mergeStateStatus` and `reviewDecision` as GitHub gives them, and `checks`. `reviewDecision` is `null` when the repository requires no review. `requestedChanges` is there only while `reviewDecision` is `CHANGES_REQUESTED` ([GitHub reconcile](#github-reconcile)). `checks` is `failing` when a check at the head failed, `pending` while one runs, `passing` when every check succeeded or was cancelled, skipped or neutral, and `null` when the head has no checks or has more than 100 and none of the first 100 failed. A pull request that no reconcile has read yet has no `readiness`. Every `pr` also carries `verdict`, the board's one-word reading of its state and readiness, and `ready`, `true` when that word is `ready` or `queued`. `verdict` is `merged`, `closed` or `queued` from the state, `open` before a reconcile has read the pull request, and otherwise one of `ready`, `failing` (approved, but a check failed), `draft`, `changes`, `checksFailing`, `checksPending`, `conflict`, `behind` or `review`, the same order the pill words follow. Tickets and workers carry `humanTitle`, the thread title without its leading label when the rest reads as a title, or else the issue's title, or `null` when neither is known. A rest that is empty, a URL, an issue reference or one word with no spaces, such as a gate slug, does not read as a title. `issueTitle` is the title of the node's `issue`, as the board last read it from the flow, a `wf.issue` report, a launch title, or GitHub. On each pass the board reads GitHub for up to 8 issues of open tickets and workers that have neither title, and an issue GitHub cannot find is not read again until a restart. `step` is `part` as numbers, `{n, of}`, or `null`. A ticket's `progress` is `{step, of, merged}` across its workers: `step` from its last unfinished worker with a part (else the highest), `of` the largest total, and `merged` the number of workers whose pull request merged, or `null` when no worker has a part. Tickets and workers carry `issue`, `parentIssue` and `part` (each `null` when unset; see [`wf`](globals.md#wf)), `paused`, `pausedAt` while paused, and `status: "paused"` in place of `idle` ([pausing](#pausing)). Times come as local clock strings with an ISO twin for ages: a ticket's `lastUp` and `upAt`, a settled ticket's `settledAt` and `settledIso`, and `service.watcher.lastPass` and `lastPassAt`. `service.update` is `null` while `updateCheck` is `false` or until a release check has answered, then `{current, latest, available, notes, command}`. `service.skills` is the skills check that `/healthz` also reports ([getting started](getting-started.md#install-the-skills-with-t3cm)). `maxActiveWork` is the [execution cap](config.md#execution-slots), which equals `maxTicketsTotal` when the config leaves it unset. `capacity` reports both budgets: `slotsUsed` is `openTickets`, `slotsCap` is `maxTicketsTotal`, `slotsFree` is what is left; `activeWorkUsed` is the execution slots in use, `activeWorkCap` is `maxActiveWork`, `activeWorkFree` is what is left, never below zero; `activeRunningWorkers` counts the running workers under open tickets, `waitingPersonOpenTickets` counts open cards that are not flow launch cards, and `waitingPersonLaunchOffers` counts open flow launch cards. Each open ticket and each launch still waiting to join carries `activeSlots`, the execution slots it holds, which sum to `activeWorkUsed` (a launch claimed but not yet on the board is counted in `activeWorkUsed` only). `stallThresholdMins` is 120, the minutes since `lastProgressAt` after which a client treats a ticket as stalled. Tickets and workers on a link also carry `nudges` and `escalated` from the watcher, `busySince` while the thread is busy, `gateSince` while a gate is open, `isEpicWatcher: true` on an epic's own ticket that watches its run ([An epic's own ticket](globals.md#an-epics-own-ticket)), and `tracker`, one of `github`, `gitlab` or `jira`, when the `issue` parses. `lastProgressAt` is the node's `upAt`. On a ticket it is the latest of its `upAt`, its workers' `upAt` and the `at` of its open cards. Each field is left out when it does not apply, so a client reads a missing one as unknown |
 | `GET /api/events` | SSE: a `state` event on every change, carrying the same `rev` (closes when a remote pairing session is revoked or expires, or when a Tailscale login is no longer allowed) |
 | `GET /api/msg/{handle}` | One stored message in full |
 | `POST /api/cards/{id}/answer` `{text}` | Reply to the card's ticket and resolve it; a flow launch card takes `launch` or `skip` instead ([The flow](#the-flow)) |

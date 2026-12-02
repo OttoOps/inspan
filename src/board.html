@@ -5478,7 +5478,7 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
   const tier = (g) => g.kind === AD_HOC ? 5 : g.rows.some((r) => r.st === "blocked" || r.st === "fail") ? 0
     : g.attention ? 1 : g.stall !== null ? 2 : g.rows.some((r) => r.st === "run" || r.st === "launch" || r.st === "wait") ? 3 : 4;
   const most = (g) => Math.max(0, ...g.rows.filter((r) => r.st === "blocked" || r.st === "fail").map(holdsOf));
-  const slots = (g) => g.init && g.init.slots ? g.init.slots.used : g.rows.length;
+  const slots = (g) => g.rows.reduce((n, r) => n + activeSlotsOf(r.t), 0);
   const due = (g) => (g.init && g.init.dueOn) || "9999";
   groups.sort(by === "state" ? (a, b) => TIX_RANK[a.id] - TIX_RANK[b.id]
     : by === "repo" ? (a, b) => (!a.id - !b.id) || a.name.localeCompare(b.name)
@@ -6192,15 +6192,25 @@ function paintViews(s, v) {
   phoneCount("activity", s.tree.filter((t) => t.done).length, "to settle");
 }
 
+function activeSlotsOf(t) {
+  const n = numOf(t.activeSlots);
+  if (n !== null) return n;
+  if (t.done || t.isEpicWatcher || t.paused) return 0;
+  return Math.max(1, (t.workers || []).filter((w) => !w.done && !w.paused).length);
+}
+
 function capacityOf(s) {
   const c = s.capacity || {};
   const open = s.tree.filter((t) => !t.done);
   const used = numOf(c.slotsUsed) ?? numOf(s.openTickets) ?? open.length;
   const cap = numOf(c.slotsCap) ?? numOf(s.maxTicketsTotal);
+  const actUsed = numOf(c.activeWorkUsed) ?? open.reduce((n, t) => n + activeSlotsOf(t), 0);
+  const actCap = numOf(c.activeWorkCap) ?? numOf(s.maxActiveWork) ?? cap;
   const offers = numOf(c.waitingPersonLaunchOffers) ?? s.cards.filter((x) => x.flow).length;
   return {
     used, cap, free: numOf(c.slotsFree) ?? (cap === null ? null : Math.max(0, cap - used)),
-    running: numOf(c.activeRunningWorkers) ?? open.filter((t) => (t.workers || []).some((w) => w.status === "running")).length,
+    act: { used: actUsed, cap: actCap, free: numOf(c.activeWorkFree) ?? (actCap === null ? null : Math.max(0, actCap - actUsed)) },
+    running: numOf(c.activeRunningWorkers) ?? open.flatMap((t) => t.workers || []).filter((w) => w.status === "running").length,
     person: (numOf(c.waitingPersonOpenTickets) ?? s.cards.length - offers) + offers, offers,
   };
 }
@@ -6225,11 +6235,14 @@ function paintTele(s) {
   const slots = $("t-slots");
   slots.hidden = c.cap === null;
   if (c.cap !== null) {
-    setText($("t-slots-n"), c.used + "/" + c.cap + " slots (" + c.free + " free) · " + c.running + " running");
-    setAttr($("t-slots-dot"), "class", "dot " + (c.used >= c.cap ? "warn" : "info"));
-    setAttr(slots, "aria-label", c.used + " of " + c.cap + " ticket slots used, " + c.free + " free, " + c.running + " "
-      + (c.running === 1 ? "ticket" : "tickets") + " running" + (max ? ", flow limit " + max : "") + (c.used >= c.cap ? ", at the cap" : "")
-      + ". Open Queue and Graph");
+    const a = c.act;
+    const full = [a.used >= a.cap && "execution", c.used >= c.cap && "ticket"].filter(Boolean);
+    const workers = c.running + (c.running === 1 ? " worker" : " workers") + " running";
+    setText($("t-slots-n"), a.used + "/" + a.cap + " active (" + a.free + " free) · " + c.used + "/" + c.cap + " open · " + workers);
+    setAttr($("t-slots-dot"), "class", "dot " + (full.length ? "warn" : "info"));
+    setAttr(slots, "aria-label", a.used + " of " + a.cap + " execution slots used, " + a.free + " free, " + c.used + " of " + c.cap
+      + " open ticket slots used, " + c.free + " free, " + workers + (max ? ", flow limit " + max : "")
+      + (full.length ? ", at the " + full.join(" and ") + (full.length > 1 ? " caps" : " cap") : "") + ". Open Queue and Graph");
   }
   const w = waitingOf(c);
   const parts = [[w.person, "person"], [w.dep, "dep"], [w.slot, "slot"]].filter(([n]) => n !== null);
@@ -6398,7 +6411,11 @@ function initRow(g) {
   const name = g.kind === AD_HOC ? "Standalone" : g.name;
   const meta = g.kind === AD_HOC ? "non-initiative · " + g.rows.length + (g.rows.length === 1 ? " ticket" : " tickets") : g.kind === "milestone" ? "milestone" : g.sub;
   return { id: g.id, name, meta, tag, mk, word: word + (hl.state === "stalled" ? " " + minsText(hl.mins || 0) : ""),
-    pr, keys: initKeys(g), slots: g.rows.length, w, att, foot: g.kind === AD_HOC };
+    pr, keys: initKeys(g), slots: g.rows.reduce((n, r) => n + activeSlotsOf(r.t), 0), w, att, foot: g.kind === AD_HOC };
+}
+
+function slotsText(x, watcher) {
+  return x.slots + (x.slots === 1 ? " slot" : " slots") + (x.w ? watcher : "");
 }
 
 function makeInitRow(x) {
@@ -6413,7 +6430,7 @@ function makeInitRow(x) {
     h("td", {}, mark(x.mk, x.word)),
     h("td", { title: prog }, h("div", { class: "iprog" }, bar, h("span", { class: "itxt num" }, h("b", {}, x.pr.lead), x.pr.rest ? " · " + x.pr.rest : ""))),
     h("td", { class: "iopen", title: x.keys.join(", ") || null }, x.keys.flatMap((k, i) => [i ? " " : null, h("span", { class: "ikey" }, k)])),
-    h("td", { class: "islots num" }, h("b", {}, String(x.slots)), x.w ? [" ", h("span", { class: "w" }, "(" + (x.slots - x.w) + "+w)")] : null),
+    h("td", { class: "islots num", title: slotsText(x, " + watcher") }, h("b", {}, String(x.slots)), x.w ? [" ", h("span", { class: "w" }, "+w")] : null),
     h("td", { class: "iatt" + (x.att.tone ? " " + x.att.tone : ""), title: x.att.text || null }, x.att.text),
     h("td", { class: "igo" }, go));
 }
@@ -7104,7 +7121,7 @@ function flowToggle(id) {
 const RUN_STATE = { active: ["run", "active"], paused: ["pause", "paused"], cancelled: ["idle", "cancelled"], done: ["done", "done"] };
 const RUN_MEMBER = { running: ["run", "running"], ready: ["ready", "ready"], start: ["ready", "starts"], waiting: ["wait", "waiting"], skipped: ["idle", "skipped"], done: ["done", "done"] };
 const runs = { open: new Set(), confirm: null, busy: new Set(), retry: new Set() };
-const rd = { target: null, from: null, shown: false, gen: 0, seq: 0, preview: null, asked: null, loading: false, busy: false, timer: null, err: "" };
+const rd = { target: null, from: null, shown: false, gen: 0, seq: 0, preview: null, asked: null, loading: false, busy: false, timer: null, err: "", cap: null };
 
 function runOn() {
   return !!(flow.view && flow.view.enabled && graph.mode === "flow");
@@ -7142,10 +7159,18 @@ function runName(t) {
   return "epic " + (n ? n.label : t.epic);
 }
 
-function runCap() {
+function runLimit() {
+  const pos = (n) => typeof n === "number" && n > 0 ? n : null;
   const v = flow.view;
-  const t = v && typeof v.maxTicketsTotal === "number" ? v.maxTicketsTotal : state && typeof state.maxTicketsTotal === "number" ? state.maxTicketsTotal : null;
-  return t && t > 0 ? t : null;
+  const t = pos(state && state.maxTicketsTotal) ?? pos(v && v.maxTicketsTotal);
+  const a = pos(state && state.maxActiveWork);
+  if (a !== null && (t === null || a < t)) return { n: a, what: "the board's execution slots" };
+  return t === null ? null : { n: t, what: "the board's ticket cap" };
+}
+
+function runCap() {
+  const l = runLimit();
+  return l ? l.n : null;
 }
 
 function runSlots() {
@@ -7205,6 +7230,7 @@ function openRun(target, from) {
   rd.err = "";
   rd.busy = false;
   const cap = runCap();
+  rd.cap = cap;
   const input = $("run-slots");
   input.value = String(Math.max(1, Math.min(flow.view.maxTickets || 1, cap || Infinity)));
   setAttr(input, "max", cap);
@@ -7235,11 +7261,11 @@ async function runPreview() {
   const seq = ++rd.seq;
   const slots = runSlots();
   if (slots === null) {
-    const cap = runCap();
+    const lim = runLimit();
     rd.preview = null;
     rd.asked = null;
     rd.loading = false;
-    rd.err = "Enter a whole number of run slots, from 1" + (cap ? " to " + cap + ", the board's ticket cap" : " up") + ".";
+    rd.err = "Enter a whole number of run slots, from 1" + (lim ? " to " + lim.n + ", " + lim.what : " up") + ".";
     return paintRunDlg();
   }
   const body = runBody(slots);
@@ -7283,16 +7309,17 @@ function runSum(p) {
 function paintRunDlg() {
   const t = rd.target;
   if (!t) return;
+  setAttr($("run-slots"), "max", runCap());
   const lane = runIsLane(t);
   const n = runNode(t);
   const v = flow.view || {};
-  const cap = runCap();
+  const lim = runLimit();
   const p = rd.preview;
   setText($("run-h"), lane ? "Launch lane " + t.lane : "Launch epic " + (n ? n.label : t.epic));
   setText($("run-sub"), (n && n.title ? n.title + ". " : "") + "A flow run launches " + (lane ? "this lane's issues" : "this epic's open sub-issues")
     + " in dependency order: the ready ones now, and each of the rest once its blockers close and a run slot frees.");
   setText($("run-slots-note"), "How many of this run's tickets run at once. Defaults to flow.maxTickets, " + (v.maxTickets || 1)
-    + (cap ? "; at most " + cap + ", the board's ticket cap" : "") + "." + (p && !rd.err ? " " + p.free + " slot" + (p.free === 1 ? " is" : "s are") + " free now." : ""));
+    + (lim ? "; at most " + lim.n + ", " + lim.what : "") + "." + (p && !rd.err ? " " + p.free + " slot" + (p.free === 1 ? " is" : "s are") + " free now." : ""));
   setAttr($("run-slots"), "aria-invalid", rd.err && runSlots() === null ? "true" : null);
   const lists = p && !rd.err ? { optin: p.optIn || [], start: p.start || [], wait: p.wait || [], skip: p.skipped || [] } : null;
   const dlg = $("run-dlg");
@@ -9242,7 +9269,7 @@ function gzSummary(m, g, compact) {
   const nodes = g.nodes.length;
   const edges = gzEdgeText(m, g);
   const local = !!x.tag;
-  const facts = [x.lead, x.slots + (x.slots === 1 ? " slot" : " slots") + (x.w ? " (" + (x.slots - x.w) + "+w)" : ""), x.run + " run", x.wait + " wait"];
+  const facts = [x.lead, slotsText(x, " +w"), x.run + " run", x.wait + " wait"];
   const note = local ? x.tag + " · local state only (no GitHub dependency edges)" : edges.length ? edges.join(" · ") : x.att.text;
   const tone = local ? "" : edges.length ? (g.out.length ? "a-blk" : "a-in") : x.att.tone;
   const exp = gz.mode === "expanded" && gz.open === g.id;
@@ -10312,6 +10339,10 @@ function render(s) {
   paintInit(s);
   paintViews(s, v);
   paintTele(s);
+  if (rd.shown && rd.cap !== runCap()) {
+    rd.cap = runCap();
+    runPreview();
+  }
   paintService(s);
   paintRouting(s);
   paintUpdate(s);
@@ -12266,7 +12297,7 @@ function paintInitDrawer(g) {
   drClear("gh-pr", "gh-issue", "t3", "tocard", "pause", "retry", "drop", "settle", "restore", "launch", "run", "nisflip", "needs", "latest", "note", "workers", "deps", "optin", "down");
   const zh = drPart("zhead");
   zh.hidden = false;
-  const slots = x.slots + (x.slots === 1 ? " slot" : " slots") + (x.w ? " (" + (x.slots - x.w) + " + watcher)" : "");
+  const slots = slotsText(x, " + watcher");
   const hsig = JSON.stringify([x.mk, x.word, slots]);
   if (zh._sig !== hsig) { zh._sig = hsig; zh.replaceChildren(mark(x.mk, x.word), h("span", { class: "num" }, slots)); }
   drSec("zprog", true);
@@ -15085,11 +15116,22 @@ function confFlow() {
       }),
       confNumber(sec, at("maxTickets"), {
         label: "Max open tickets", unit: "tickets", min: 1, placeholder: "Off",
-        help: "Enables the flow queue and caps open flow tickets at once (1 or more), never above the ticket cap. Leave blank to keep the queue off.",
+        help: "Enables the flow queue and caps open flow tickets at once (1 or more), never above the execution slots or the ticket cap. Leave blank to keep the queue off.",
       }),
       confNumber(sec, ["maxTicketsTotal"], {
         label: "Ticket cap", unit: "tickets", min: 1,
         help: "The most tickets open on the board at once, from every launch, flow or not (1 or more). A launch at the cap is refused.",
+      }),
+      confNumber(sec, ["maxActiveWork"], {
+        label: "Execution slots", unit: "slots", min: 1,
+        help: "How much open work the flow runs at once: a ticket takes one slot per unpaused worker, launching ones included (at least one), and a paused ticket or an epic watcher none. From Max open tickets up to the ticket cap.",
+        inherit: () => {
+          const cap = confShown(["maxTicketsTotal"]);
+          const shown = typeof cap === "number" ? String(cap) : "";
+          return typeof getAt(conf.draft, ["maxActiveWork"]) === "number"
+            ? { placeholder: shown, note: "Clear it to follow the ticket cap." }
+            : { placeholder: shown, note: "Unset, so it follows the ticket cap" + (shown ? " (" + shown + ")" : "") + "." };
+        },
       }),
       confToggle(sec, at("serializeFileConflicts"), {
         label: "Serialize file conflicts", preset: false,
@@ -15725,18 +15767,30 @@ function confFieldFor(key) {
 }
 
 function confOverCap() {
-  const max = getAt(conf.draft, ["flow", "maxTickets"]);
-  const cap = confShown(["maxTicketsTotal"]);
-  if (typeof max !== "number" || typeof cap !== "number" || max <= cap || conf.bad.has("maxTicketsTotal")) return null;
-  return {
-    field: "flow.maxTickets",
-    message: "Max open tickets (" + max + ") must not exceed the ticket cap (" + cap + "). Lower it or raise the ticket cap.",
+  const num = (path) => {
+    const v = confShown(path);
+    return typeof v === "number" && !conf.bad.has(pathKey(path)) ? v : null;
   };
+  const max = num(["flow", "maxTickets"]);
+  const cap = num(["maxTicketsTotal"]);
+  const act = num(["maxActiveWork"]);
+  const out = [];
+  if (act !== null && cap !== null && act > cap) {
+    out.push({ field: "maxActiveWork",
+      message: "Execution slots (" + act + ") must not exceed the ticket cap (" + cap + "). Lower them or raise the ticket cap." });
+  }
+  if (max !== null && cap !== null && max > cap) {
+    out.push({ field: "flow.maxTickets",
+      message: "Max open tickets (" + max + ") must not exceed the ticket cap (" + cap + "). Lower it or raise the ticket cap." });
+  } else if (max !== null && act !== null && max > act) {
+    out.push({ field: "flow.maxTickets",
+      message: "Max open tickets (" + max + ") must not exceed the execution slots (" + act + "). Lower it or raise the execution slots." });
+  }
+  return out;
 }
 
 function confProblems() {
-  const over = confOverCap();
-  const local = over && !conf.errors.some((e) => e.field === over.field) ? [over] : [];
+  const local = confOverCap().filter((over) => !conf.errors.some((e) => e.field === over.field));
   return [...[...conf.bad].map(([field, { message }]) => ({ field, message })), ...conf.errors, ...local];
 }
 
@@ -15966,7 +16020,7 @@ async function saveSettings() {
   if (active && $("settings-panels").contains(active)) active.blur();
   if (conf.bad.size) return confGoTo(conf.bad.has("") ? "" : [...conf.bad.keys()][0]);
   if (!confCanSave()) return;
-  const over = confOverCap();
+  const [over] = confOverCap();
   if (over) {
     conf.said = "Not saved.";
     paintSettings();

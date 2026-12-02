@@ -849,7 +849,6 @@ async fn the_dialog_has_a_control_or_an_editor_for_every_key() {
             "board.ticketEffort",
             "board.ticketModel",
             "forges",
-            "maxActiveWork",
             "trackers.hosts",
             "trackers.jira",
         ],
@@ -924,6 +923,73 @@ async fn the_dialog_refuses_a_flow_limit_above_the_ticket_cap() {
     let puts = r["puts"].as_array().unwrap();
     assert_eq!(puts.len(), 1, "{r}");
     assert_eq!(puts[0]["file"], json!({"maxTicketsTotal": 5, "flow": {"maxTickets": 5}}), "{r}");
+    assert_eq!(b.put(&puts[0]).await.0, 200);
+}
+
+#[tokio::test]
+async fn the_flow_section_sets_execution_slots_that_follow_the_ticket_cap_when_unset() {
+    let before = json!({"maxTicketsTotal": 6, "flow": {"maxTickets": 2}});
+    let (b, r) = drive(
+        &before,
+        r#"await open();
+  showSection("flow");
+  const slots = field("maxActiveWork");
+  const help = () => document.getElementById(slots.id + "-help");
+  const unset = { value: slots.value, placeholder: slots.getAttribute("placeholder"), help: help() && help().textContent };
+  type(field("maxTicketsTotal"), "7");
+  const followed = slots.getAttribute("placeholder");
+  type(slots, "3");
+  const set = help() && help().textContent;
+  await saveSettings();
+  return { unset, followed, set, puts: puts() };"#,
+    )
+    .await;
+    assert_eq!((&r["unset"]["value"], &r["unset"]["placeholder"]), (&json!(""), &json!("6")), "{r}");
+    assert!(r["unset"]["help"].as_str().unwrap().ends_with("Unset, so it follows the ticket cap (6)."), "{r}");
+    assert_eq!(r["followed"], "7", "the placeholder follows the ticket cap: {r}");
+    assert!(r["set"].as_str().unwrap().ends_with("Clear it to follow the ticket cap."), "{r}");
+    let puts = r["puts"].as_array().unwrap();
+    assert_eq!(puts.len(), 1, "{r}");
+    assert_eq!(puts[0]["file"], json!({"maxTicketsTotal": 7, "maxActiveWork": 3, "flow": {"maxTickets": 2}}), "{r}");
+    assert_eq!(b.put(&puts[0]).await.0, 200);
+    assert_eq!(b.h.app.config().active_work_cap(), 3, "the execution cap applies on save");
+}
+
+#[tokio::test]
+async fn the_dialog_keeps_execution_slots_between_the_flow_limit_and_the_ticket_cap() {
+    let before = json!({"maxTicketsTotal": 4, "maxActiveWork": 3, "flow": {"maxTickets": 2}});
+    let (b, r) = drive(
+        &before,
+        r#"await open();
+  showSection("flow");
+  const err = (key) => { const e = field(key).parentNode.parentNode.querySelector(".conf-err"); return e.hidden ? "" : e.textContent; };
+  type(field("maxActiveWork"), "5");
+  const above = { slots: err("maxActiveWork"), limit: err("flow.maxTickets") };
+  type(field("maxActiveWork"), "1");
+  const below = { slots: err("maxActiveWork"), limit: err("flow.maxTickets") };
+  await saveSettings();
+  const refused = { puts: puts().length, focused: document.activeElement === field("flow.maxTickets") };
+  type(field("flow.maxTickets"), "1");
+  const cleared = err("flow.maxTickets");
+  await saveSettings();
+  return { above, below, refused, cleared, puts: puts() };"#,
+    )
+    .await;
+    assert_eq!(
+        r["above"],
+        json!({"slots": "Execution slots (5) must not exceed the ticket cap (4). Lower them or raise the ticket cap.", "limit": ""}),
+        "{r}"
+    );
+    assert_eq!(
+        r["below"],
+        json!({"slots": "", "limit": "Max open tickets (2) must not exceed the execution slots (1). Lower it or raise the execution slots."}),
+        "{r}"
+    );
+    assert_eq!(r["refused"], json!({"puts": 0, "focused": true}), "{r}");
+    assert_eq!(r["cleared"], "", "{r}");
+    let puts = r["puts"].as_array().unwrap();
+    assert_eq!(puts.len(), 1, "{r}");
+    assert_eq!(puts[0]["file"], json!({"maxTicketsTotal": 4, "maxActiveWork": 1, "flow": {"maxTickets": 1}}), "{r}");
     assert_eq!(b.put(&puts[0]).await.0, 200);
 }
 

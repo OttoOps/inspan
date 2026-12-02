@@ -3297,15 +3297,16 @@ impl Wf {
                 continue;
             }
             tickets += 1;
-            if l.paused_at.is_none() {
-                active += self.ticket_active_work(l, &all_pending)?;
-            }
+            active += self.ticket_slots(l, watch, &all_pending)?;
         }
         let launching = pending.len() + claimed;
         Ok(SlotCounts { open: tickets + launching, active: active + launching })
     }
 
-    fn ticket_active_work(&self, ticket: &Link, all_pending: &[Pending]) -> Result<usize> {
+    fn ticket_slots(&self, ticket: &Link, watch: &RunWatch, all_pending: &[Pending]) -> Result<usize> {
+        if ticket.closed || ticket.paused_at.is_some() || self.watches_run(ticket, watch) {
+            return Ok(0);
+        }
         let workers = self.store.children(&ticket.child, true)?;
         let joined: std::collections::HashSet<&str> = workers.iter().map(|w| w.child.as_str()).collect();
         let running = workers.iter().filter(|w| w.paused_at.is_none()).count();
@@ -4727,8 +4728,12 @@ impl Wf {
         let mut dismissed: Option<Vec<String>> = None;
         let cards = self.cards()?;
         let watch = self.run_watch()?;
+        let all_pending = self.store.pending_all()?;
         for t in open.iter().chain(closed.iter()) {
             let mut v = self.node_view_in(t, &watch);
+            if !t.closed {
+                v["activeSlots"] = json!(self.ticket_slots(t, &watch, &all_pending)?);
+            }
             let workers: Vec<Value> =
                 self.store.children(&t.child, false)?.iter().map(|w| self.node_view_in(w, &watch)).collect();
             let card_ats =
@@ -4763,7 +4768,7 @@ impl Wf {
             out.push(v);
         }
         let mut pending = Vec::new();
-        for p in self.store.pending_all()?.into_iter().filter(|p| p.parent == BOARD) {
+        for p in all_pending.into_iter().filter(|p| p.parent == BOARD) {
             let live = p.thread.as_deref().and_then(|t| self.live_of(t));
             let stuck = p.reported
                 || crate::clock::minutes_since(&*self.clock, Some(&p.at)).is_some_and(|m| m >= p.params.down as f64);
@@ -4785,7 +4790,7 @@ impl Wf {
                 "pr": self.pr_view(&live["pr"]), "done": false, "closedHow": null, "joined": false, "workers": [],
                 "progress": null,
                 "issue": p.identity.issue, "parentIssue": p.identity.parent_issue, "part": p.identity.part,
-                "lastUp": local_clock(&p.at), "upAt": p.at, "launchId": p.launch_id, "last": null,
+                "lastUp": local_clock(&p.at), "upAt": p.at, "launchId": p.launch_id, "last": null, "activeSlots": 1,
             });
             let mut v = self.titled(v, &p.label, p.identity.issue.as_deref(), p.identity.part.as_deref());
             if let Some(profile) = &p.profile {

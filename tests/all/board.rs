@@ -12528,7 +12528,7 @@ const view = { enabled: true, launch: "ask", maxTickets: 2, free: 2, running: []
     { from: "acme/a#5", to: "acme/a#4", kind: "codeDep", source: "code", modules: ["src/e.rs -> src/d.rs"] },
   ] } };
 fetchReply = (url) => url === "/api/flow" ? Promise.resolve({ ok: true, status: 200, json: async () => view }) : new Promise(() => {});
-emitState({ ...base, cards: [] });
+emitState({ ...base, cards: [], maxTicketsTotal: 4, maxActiveWork: 3 });
 for (let i = 0; i < 8; i++) await Promise.resolve();
 const btn = (id) => q('.gnode[data-id="' + id + '"]');
 const edges = () => Object.fromEntries(document.querySelectorAll(".ge").map((p) => [p.getAttribute("data-kind") + " " + p.getAttribute("data-from").slice(-1) + p.getAttribute("data-to").slice(-1), p.getAttribute("class")]));
@@ -12625,7 +12625,7 @@ const view = { enabled: true, launch: "ask", maxTickets: 2, free: 2, running: []
 const edited = { ok: true, status: 200, json: async () => ({ ok: true, action: "dismiss", kind: "blockedBy" }) };
 fetchReply = (url) => url === "/api/flow" ? Promise.resolve({ ok: true, status: 200, json: async () => view })
   : url === "/api/flow/edge" ? Promise.resolve(edited) : new Promise(() => {});
-emitState({ ...base, cards: [] });
+emitState({ ...base, cards: [], maxTicketsTotal: 4, maxActiveWork: 3 });
 for (let i = 0; i < 8; i++) await Promise.resolve();
 const btn = (id) => q('.gnode[data-id="' + id + '"]');
 "##;
@@ -13373,7 +13373,7 @@ fetchReply = (url) => {
   const m = /^\/api\/flow\/runs\/run-2\/(\w+)$/.exec(url);
   return m ? okReply(runAnswers[m[1]]) : new Promise(() => {});
 };
-emitState({ ...base, cards: [] });
+emitState({ ...base, cards: [], maxTicketsTotal: 4, maxActiveWork: 3 });
 for (let i = 0; i < 8; i++) await Promise.resolve();
 const btn = (id) => q('.gnode[data-id="' + id + '"]');
 const row = () => q('#runs-l [data-run="run-2"]');
@@ -13419,6 +13419,14 @@ advance(300);
 await settle();
 const tooMany = {{ msg: q("#run-msg").textContent, invalid: input.getAttribute("aria-invalid"), go: q("#run-go").getAttribute("aria-disabled"),
   lists: dlg.querySelector('[data-part="start"]').hidden }};
+emitState({{ ...base, cards: [], maxTicketsTotal: 8, maxActiveWork: 6, rev: 2 }});
+await settle();
+const raised = {{ max: input.getAttribute("max"), note: q("#run-slots-note").textContent.split(". ")[1], msg: q("#run-msg").textContent,
+  invalid: input.getAttribute("aria-invalid"), go: q("#run-go").getAttribute("aria-disabled") }};
+emitState({{ ...base, cards: [], maxTicketsTotal: 8, maxActiveWork: 2, rev: 3 }});
+await settle();
+const lowered = {{ max: input.getAttribute("max"), msg: q("#run-msg").textContent, go: q("#run-go").getAttribute("aria-disabled"),
+  lists: dlg.querySelector('[data-part="start"]').hidden }};
 dlg.dispatch("keydown", {{ key: "Escape" }});
 const closed = {{ open: dlg.open, back: document.activeElement === b10 }};
 
@@ -13458,7 +13466,7 @@ await settle();
 advance(100);
 const cancelled = {{ state: row().dataset.state, acts: acts(), count: q("#n-runs").textContent, meta: q("#runs-meta").textContent,
   err: q("#runs-err").hidden ? null : q("#runs-err-text").textContent, live: q("#live").textContent }};
-return {{ epicMenu, subMenu, closedMenu, opened, tooMany, closed, inDrawer, fromDrawer, drawerBack, panel, members, busy, paused, resumed, confirm,
+return {{ epicMenu, subMenu, closedMenu, opened, tooMany, raised, lowered, closed, inDrawer, fromDrawer, drawerBack, panel, members, busy, paused, resumed, confirm,
   kept, cancelled, posts: runPosts() }};
 }}"##
         ),
@@ -13474,8 +13482,19 @@ return {{ epicMenu, subMenu, closedMenu, opened, tooMany, closed, inDrawer, from
     );
     assert_eq!(
         r["tooMany"],
-        json!({"msg": "Enter a whole number of run slots, from 1 to 3, the board's ticket cap.", "invalid": "true", "go": "true", "lists": true}),
-        "slots past the global cap are refused before any request: {r}"
+        json!({"msg": "Enter a whole number of run slots, from 1 to 3, the board's execution slots.", "invalid": "true", "go": "true", "lists": true}),
+        "slots past maxActiveWork are refused before any request, below the ticket cap of 4: {r}"
+    );
+    assert_eq!(
+        r["raised"],
+        json!({"max": "6", "note": "Defaults to flow.maxTickets, 2; at most 6, the board's execution slots", "msg": "Starts 1 now and 1 as it frees.",
+            "invalid": null, "go": null}),
+        "an open dialog follows the live caps over the cached flow view and checks the slots again: {r}"
+    );
+    assert_eq!(
+        r["lowered"],
+        json!({"max": "2", "msg": "Enter a whole number of run slots, from 1 to 2, the board's execution slots.", "go": "true", "lists": true}),
+        "a lowered cap refuses the slots already entered and drops their preview: {r}"
     );
     assert_eq!(r["closed"], json!({"open": false, "back": true}), "{r}");
     assert_eq!(
@@ -13519,6 +13538,7 @@ return {{ epicMenu, subMenu, closedMenu, opened, tooMany, closed, inDrawer, from
         r["posts"],
         json!([
             ["/api/flow/runs/preview", {"epic": "acme/a#10", "slots": 2}],
+            ["/api/flow/runs/preview", {"epic": "acme/a#10", "slots": 4}],
             ["/api/flow/runs/preview", {"epic": "acme/a#10", "slots": 2}],
             ["/api/flow/runs/run-2/pause", {}],
             ["/api/flow/runs/run-2/resume", {}],
@@ -14052,6 +14072,36 @@ async fn state_reports_capacity_and_each_links_stall_fields() {
         assert!(t.get("isEpicWatcher").is_none(), "{t}");
     }
     assert!(t1.get("gateSince").is_none() && t1.get("busySince").is_none(), "{t1}");
+    assert_eq!([&t1["activeSlots"], &t2["activeSlots"], &t3["activeSlots"]], [&json!(1), &json!(1), &json!(1)]);
+}
+
+#[tokio::test]
+async fn each_open_ticket_reports_the_execution_slots_it_holds() {
+    let h = H::new();
+    for t in ["mcp:t1", "mcp:t2", "mcp:w1", "mcp:w2"] {
+        h.fake.put(thread(t, "idle", &at(0)));
+    }
+    h.tick(0).await;
+    for (t, label) in [("mcp:t1", "widgets#1"), ("mcp:t2", "widgets#2")] {
+        h.wf(t, "join", json!({"parent": BOARD, "label": label, "role": "ticket", "issue": format!("acme/{label}")}))
+            .await;
+    }
+    for w in ["mcp:w1", "mcp:w2"] {
+        h.wf(w, "join", json!({"parent": "mcp:t1", "label": format!("{w} PR"), "role": "worker"})).await;
+    }
+    h.wf("mcp:t2", "pause", json!({})).await;
+    h.tick(1).await;
+
+    let st = snapshot(&h);
+    let slots = |label: &str| {
+        st["tree"].as_array().unwrap().iter().find(|t| t["label"] == label).unwrap()["activeSlots"].clone()
+    };
+    assert_eq!(
+        (slots("widgets#1"), slots("widgets#2")),
+        (json!(2), json!(0)),
+        "a fan-out holds two, a paused ticket none: {st}"
+    );
+    assert_eq!((&st["capacity"]["activeWorkUsed"], &st["capacity"]["slotsUsed"]), (&json!(2), &json!(2)), "{st}");
 }
 
 #[test]
@@ -14664,8 +14714,9 @@ const gate = { ...base.cards[1], id: "g1", ticket: "t-acme/w#150", label: "w#150
 const offer = { ...base.cards[1], id: "f1", kind: "flow", ticket: null, label: "w#130", options: ["launch", "skip"], flow: { repo: "acme/w", number: 130 }, at: old(1) };
 const tree = ["acme/w#103", "acme/w#120", "acme/w#150"].map((i) => T(i, { repo: "acme/w", issue: i }));
 tree[1].workers = [W("#120 PR 1/1", "running")];
-const capacity = { slotsUsed: 3, slotsCap: 4, slotsFree: 1, activeRunningWorkers: 1, waitingPersonOpenTickets: 3, waitingPersonLaunchOffers: 1 };
-const full = { ...base, cards: [gate, offer, small, big], tree, capacity, openTickets: 3, maxTicketsTotal: 4 };
+const capacity = { slotsUsed: 3, slotsCap: 4, slotsFree: 1, activeWorkUsed: 3, activeWorkCap: 4, activeWorkFree: 1, activeRunningWorkers: 1,
+  waitingPersonOpenTickets: 3, waitingPersonLaunchOffers: 1 };
+const full = { ...base, cards: [gate, offer, small, big], tree, capacity, openTickets: 3, maxTicketsTotal: 4, maxActiveWork: 4 };
 "##;
 
 #[tokio::test]
@@ -14697,33 +14748,38 @@ const off = tele();
 const {{ capacity: _, ...older }} = full;
 emitState({{ ...older, flow: false }});
 const fallback = tele();
-emitState({{ ...base, flow: false, cards: [], tree: [], openTickets: 0, maxTicketsTotal: 14,
-  capacity: {{ slotsUsed: 0, slotsCap: 14, slotsFree: 14, activeRunningWorkers: 0, waitingPersonOpenTickets: 0, waitingPersonLaunchOffers: 0 }} }});
+emitState({{ ...base, flow: false, cards: [], tree: [], openTickets: 0, maxTicketsTotal: 14, maxActiveWork: 6,
+  capacity: {{ slotsUsed: 0, slotsCap: 14, slotsFree: 14, activeWorkUsed: 0, activeWorkCap: 6, activeWorkFree: 6, activeRunningWorkers: 0,
+    waitingPersonOpenTickets: 0, waitingPersonLaunchOffers: 0 }} }});
 const empty = {{ tele: tele(), clear: q("#p-dec").hasAttribute("data-clear"), bar: !q("#cards-empty").hidden, cards: order().length }};
 return {{ live, stale, derived, off, fallback, empty }};
 }}"##
         ),
     );
-    assert_eq!(r["live"], json!(["3/4 slots (1 free) · 1 running", "Waiting: 4 person · 7 dep · 2 slot"]), "{r}");
+    assert_eq!(
+        r["live"],
+        json!(["3/4 active (1 free) · 3/4 open · 1 worker running", "Waiting: 4 person · 7 dep · 2 slot"]),
+        "{r}"
+    );
     assert_eq!(r["stale"], r["live"], "a stale flow cache still serves its last counts: {r}");
     assert_eq!(
         r["derived"],
-        json!(["3/4 slots (1 free) · 1 running", "Waiting: 4 person · 1 dep · 2 slot"]),
+        json!(["3/4 active (1 free) · 3/4 open · 1 worker running", "Waiting: 4 person · 1 dep · 2 slot"]),
         "an older /api/flow without waitingByCause derives dep and slot from its lists: {r}"
     );
     assert_eq!(
         r["off"],
-        json!(["3/4 slots (1 free) · 1 running", "Waiting: 4 person"]),
+        json!(["3/4 active (1 free) · 3/4 open · 1 worker running", "Waiting: 4 person"]),
         "flow off drops dep and slot: {r}"
     );
     assert_eq!(
         r["fallback"],
-        json!(["3/4 slots (1 free) · 1 running", "Waiting: 4 person"]),
-        "an older /api/state without capacity counts open tickets and running workers itself: {r}"
+        json!(["3/4 active (1 free) · 3/4 open · 1 worker running", "Waiting: 4 person"]),
+        "an older /api/state without capacity counts open tickets, execution slots and running workers itself: {r}"
     );
     assert_eq!(
         r["empty"],
-        json!({"tele": ["0/14 slots (14 free) · 0 running", null], "clear": true, "bar": true, "cards": 0}),
+        json!({"tele": ["0/6 active (6 free) · 0/14 open · 0 workers running", null], "clear": true, "bar": true, "cards": 0}),
         "an empty board shows its free slots and one All clear bar: {r}"
     );
 }
@@ -14829,7 +14885,8 @@ const tree = [
   T("acme/l#51", { issue: "acme/l#51", workers: [W("#51 PR 1/1", "running")], lastProgressAt: ago(1) }),
   T("acme/x#9", { issue: "acme/x#9", lastProgressAt: ago(9) }),
 ];
-const capacity = { slotsUsed: 7, slotsCap: 8, slotsFree: 1, activeRunningWorkers: 2, waitingPersonOpenTickets: 2, waitingPersonLaunchOffers: 0 };
+const capacity = { slotsUsed: 7, slotsCap: 8, slotsFree: 1, activeWorkUsed: 5, activeWorkCap: 8, activeWorkFree: 3, activeRunningWorkers: 2,
+  waitingPersonOpenTickets: 2, waitingPersonLaunchOffers: 0 };
 const full = { ...base, cards: [blocker, gate], tree, capacity, openTickets: 7, maxTicketsTotal: 8, stallThresholdMins: 120 };
 "##;
 
@@ -14917,7 +14974,7 @@ return {{ viewBefore, goLabel, l1, trace, l2, back, kept, closed, byRow, crumbCl
         (&json!(true), &r["viewBefore"], &json!("Sync engine v2"), &json!(["Initiatives", "Sync engine v2"])),
         "Level 1 opens over the active view: {r}"
     );
-    assert_eq!(l1["head"], "Blocked on you3 slots (2 + watcher)", "{r}");
+    assert_eq!(l1["head"], "Blocked on you2 slots + watcher", "{r}");
     assert_eq!(l1["prog"], "2/6 done · 1 running · 1 blocked · 2 waiting", "{r}");
     let chain = l1["chain"].as_str().unwrap();
     for want in [
@@ -15047,7 +15104,7 @@ return {{ live, folded, reopened, swapped, offered, clashed, failed, recovered, 
                 "Blocked on you",
                 "2/6 done · 1 running · 1 blocked · 2 waiting",
                 "w#100 #101 #103",
-                "3 (2+w)",
+                "2 +w",
                 "w#103 holds 2/3 (incl. l#58)"
             ],
             [
@@ -15055,7 +15112,7 @@ return {{ live, folded, reopened, swapped, offered, clashed, failed, recovered, 
                 "Stalled 6h",
                 "0/4 done · 1 idle · 1 paused · 2 waiting",
                 "g#21 #22",
-                "2",
+                "1",
                 "Silent 6h (g#21/#22) · no card"
             ],
             [
@@ -15095,8 +15152,8 @@ return {{ live, folded, reopened, swapped, offered, clashed, failed, recovered, 
         live["body"].as_array().unwrap().iter().chain(live["foot"].as_array().unwrap()).map(|row| &row[4]).collect();
     assert_eq!(
         slots,
-        [&json!("3 (2+w)"), &json!("2"), &json!("1"), &json!("1")],
-        "the Slots column accounts for every used slot, and an initiative with no open ticket stays off the table: {r}"
+        [&json!("2 +w"), &json!("1"), &json!("1"), &json!("1")],
+        "the Slots column sums to capacity.activeWorkUsed, a paused ticket and the watcher hold none, and an initiative with no open ticket stays off the table: {r}"
     );
     assert!(
         !html.contains(r#"id="init-bar""#) && !html.contains(".sbar"),
@@ -15210,8 +15267,8 @@ return {{ older, off, tracked, empty }};
     assert_eq!(
         pick(&r["older"]),
         vec![
-            json!(["Blocked on you", "2 open · 1 running · 1 blocked", "w#100 #101 #103", "3 (2+w)"]),
-            json!(["Stalled 6h", "2 open · 1 idle · 1 paused", "g#21 #22", "2"]),
+            json!(["Blocked on you", "2 open · 1 running · 1 blocked", "w#100 #101 #103", "2 +w"]),
+            json!(["Stalled 6h", "2 open · 1 idle · 1 paused", "g#21 #22", "1"]),
         ],
         "an older /api/flow without initiatives groups by parent epic and derives health: {r}"
     );
@@ -15329,7 +15386,7 @@ return {{ auto, grouped, expanded, filtered, inspected, back, collapsed, traced,
                 [
                     "Sync engine v2Blocked on you",
                     "run-1 · epic w#100 · 5 graph nodes",
-                    "2/6 done · 3 slots (2+w) · 1 run · 2 wait",
+                    "2/6 done · 2 slots +w · 1 run · 2 wait",
                     "→ Holds 1 cross-group edge to Billing (w#103 → l#58)"
                 ]
             ],
@@ -15338,7 +15395,7 @@ return {{ auto, grouped, expanded, filtered, inspected, back, collapsed, traced,
                 [
                     "Offline modeStalled 6h",
                     "epic g#20 · no run · 2 graph nodes",
-                    "0/4 done · 2 slots · 0 run · 2 wait",
+                    "0/4 done · 1 slot · 0 run · 2 wait",
                     "Silent 6h (g#21/#22) · no card"
                 ]
             ],
