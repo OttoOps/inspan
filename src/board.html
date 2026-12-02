@@ -5397,7 +5397,7 @@ function patchRow(row, t, cards, st) {
   nj.hidden = t.joined !== false;
   setAttr(nj, "class", "tag" + (t.status === "stuck" ? " t-stuck" : ""));
   setText(nj, t.status === "stuck" ? (t.thread ? "never joined" : "did not start") : "not joined yet");
-  setPrChip(part(row, "pr"), t.pr, t.label, true);
+  setPrChip(part(row, "pr"), t.pr && t.pr.number && cards.some((c) => namesPr(c, t.pr)) ? null : t.pr, t.label, true);
   setIds(part(row, "ids"), ticketIds(t), t.label);
   const at = lastAt(t, cards);
   paintAge(part(row, "tm"), at.iso, at.local);
@@ -5478,11 +5478,9 @@ function setPause(host, x, label, pillPart, btnPart) {
 
 function needsLink(cards) {
   const c = cards[0];
-  const more = cards.length > 1 ? " +" + (cards.length - 1) : "";
-  if (FAIL_KINDS.has(c.kind)) return { text: "Blocked · " + c.id + more, cls: " r-fail" };
-  if (isMergeGate(c)) return { text: MERGE_GATE + " · " + c.id + more, cls: "" };
-  if (c.kind === "report") return { text: "Needs you · " + c.id + more, cls: " r-report" };
-  return { text: "Needs you · " + c.id + more, cls: "" };
+  const where = cards.length > 1 ? cards.length + " cards in Needs you" : "in Needs you";
+  const word = cardWord(c);
+  return { text: word ? word + " · " + where : cards.length > 1 ? where : "Reply " + where, cls: FAIL_KINDS.has(c.kind) ? " r-fail" : c.kind === "report" ? " r-report" : "" };
 }
 
 function noteOf(t) {
@@ -5520,7 +5518,7 @@ function patchTicket(el, t, ctx) {
       needs.hidden = false;
       setText(needs, nl.text);
       setAttr(needs, "class", "linkish needs" + nl.cls);
-      setAttr(needs, "aria-label", nl.text + ": go to card " + cards[0].id + " for " + t.label);
+      setAttr(needs, "aria-label", nl.text + ": go to the card for " + t.label);
       needs.onclick = () => jumpToCard(cards[0].id);
       note.hidden = true;
       setText(note, "");
@@ -5533,7 +5531,8 @@ function patchTicket(el, t, ctx) {
       note.classList.toggle("run", !!(d && d.run));
     }
   }
-  const ws = ctx.done ? [] : t.workers || [];
+  const carded = !ctx.done && cards.length > 0;
+  const ws = ctx.done || carded ? [] : t.workers || [];
   const live = ws.filter((w) => !w.done);
   const fin = ws.filter((w) => w.done);
   const extra = Math.max(0, live.length - WORKERS_SHOWN);
@@ -5574,11 +5573,11 @@ function patchTicket(el, t, ctx) {
   if (!stp && !ctx.done) { stp = statusPill("idle", "Idle", { class: "stp", "data-part": "stp" }); side.prepend(stp); }
   if (stp) {
     const [mk, word] = d && d.inherit ? d.inherit : ticketPill(t, cards, st);
-    stp.hidden = !!ctx.done || (!needs.hidden && needs.textContent.startsWith(word + " · "));
+    stp.hidden = !!ctx.done || carded;
     setStatusPill(stp, mk, word, "stp");
   }
   let hb = part(side, "holds");
-  const hold = !ctx.done && d && d.holds;
+  const hold = !ctx.done && !carded && d && d.holds;
   if (!hb && hold) { hb = h("span", { class: "holds num", "data-part": "holds" }); side.prepend(hb); }
   if (hb) {
     hb.hidden = !hold;
@@ -5587,7 +5586,7 @@ function patchTicket(el, t, ctx) {
       setAttr(hb, "title", t.label + " holds " + hold[0] + " issues directly and " + hold[1] + " in all");
     }
   }
-  const route = ctx.done ? null : routeOf(t);
+  const route = ctx.done || carded ? null : routeOf(t);
   let sp = part(side, "wstep");
   if (!sp && route) { sp = h("span", { class: "spill wstep", "data-part": "wstep" }, h("span", { class: "w" })); side.prepend(sp); }
   if (sp) {
@@ -6295,6 +6294,14 @@ function gateFor(pr, t, cards) {
   return cards.find((c) => isMergeGate(c) && (!t || !c.ticket || c.ticket === t.thread) && mine(c)) || null;
 }
 
+function namesPr(c, pr) {
+  const repo = prRepo(pr);
+  const same = prRefs(c.text).filter(([, n]) => n === Number(pr.number));
+  if (same.length) return same.some(([r]) => !repo || r === repo);
+  const p = parseAsk(c, true);
+  return new RegExp("\\bPR #" + pr.number + "\\b").test([p.ask, p.detail, p.link ? p.link.text : ""].join(" "));
+}
+
 function stationOf(w, t, cards) {
   const pr = livePr(w.pr);
   if (pr) {
@@ -6762,20 +6769,9 @@ function joinRefs(refs) {
 function initAttention(g, hl) {
   const facts = [];
   let tone = "";
-  const blocked = g.rows.filter((r) => r.st === "blocked" && r.n);
-  const top = blocked.map((r) => [r, reachOf(r.n.id)]).filter(([, x]) => x.trans.length)
-    .sort((a, b) => (b[1].trans.length - a[1].trans.length) || (b[1].direct.length - a[1].direct.length))[0];
-  if (top) {
-    const [r, x] = top;
-    const out = ((g.init && g.init.crossGroupEdgesOut) || []).filter((e) => refKey(e.fromIssue) === refKey(r.n.id)).map((e) => shortRef(e.toIssue));
-    facts.push(shortRef(r.n.id) + " holds " + x.direct.length + "/" + x.trans.length + (out.length ? " (incl. " + out.join(", ") + ")" : ""));
-    tone = "a-blk";
-  }
-  for (const r of g.rows) {
-    if (top && r === top[0]) continue;
-    const c = r.cards[0];
-    if (c) facts.push(r.t.label + " " + String(cardWord(c) || "card").toLowerCase());
-  }
+  const carded = g.rows.filter((r) => r.cards.length).sort((a, b) => (b.st === "blocked") - (a.st === "blocked"));
+  for (const r of carded) facts.push(r.t.label + " " + String(cardWord(r.cards[0]) || "card").toLowerCase());
+  if (carded.some((r) => r.st === "blocked")) tone = "a-blk";
   if (hl.state === "stalled") {
     const quiet = g.rows.filter((r) => r.st === "idle" || r.st === "pause").map((r) => r.t.issue || r.t.label);
     facts.push("Silent " + minsText(hl.mins || 0) + (quiet.length ? " (" + joinRefs(quiet) + ")" : "") + " · no card");

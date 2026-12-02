@@ -46,7 +46,39 @@ def pressed(m: dict[str, Any]) -> list[str] | None:
 def jump_matches(j: dict[str, Any]) -> bool:
     words = (j.get("button") or "").split(" · ")
     return j.get("focusedCard") is True and len(words) == 2 and j.get("key") is not None \
-        and words[1].split(" +")[0] == j["key"] and j.get("thread") is not None and j.get("ticket") == j["thread"]
+        and words[1] == WHERE and j.get("thread") is not None and j.get("ticket") == j["thread"]
+
+
+WHERE = "in Needs you"
+CARDED = {"widgets#103", "atlas#9", "ledger#40"}
+ATTENTION = {"widgets#103 blocked", "atlas#9 choice gate", "ledger#40 merge gate"}
+CODE = re.compile(r"\b[a-z]\d+\b|\b\d+/\d+\b|(?<![\w/])#\d+\b")
+
+
+def unexplained(text: str, *known: str) -> list[str]:
+    for k in known:
+        if k:
+            text = text.replace(k, " ")
+    return CODE.findall(text)
+
+
+def repeat_gate(report: dict[str, Any], layout: str) -> dict[str, Any]:
+    views = ("1440-light", "1440-dark", "1280-light")
+    seen: dict[str, Any] = {}
+    checks: dict[str, bool] = {}
+    for v in views:
+        still = report["stills"][f"{layout}-{v}"]
+        words = {c["label"]: c["kind"] for c in still["needs"]["cards"]}
+        rows = [r for r in still["rows"] if r["label"] in words and r["shown"]]
+        att = [(r["name"], f) for r in still["init"]["rows"] for f in r["attention"].split(" · ") if f.split(" ")[0] in words]
+        row_codes = {r["label"]: unexplained(r["seen"] or "", r["title"], r["label"], r["chip"], r["jump"]) for r in rows}
+        att_codes = {f: unexplained(f, f.split(" ")[0]) for _, f in att}
+        checks[v] = {r["label"] for r in rows} == CARDED \
+            and all(r["jump"] == f"{words[r['label']]} · {WHERE}" for r in rows) \
+            and not any(r["pillShown"] or r["holds"] or r["step"] or r["workers"] for r in rows) \
+            and not any(row_codes.values()) and {f for _, f in att} == ATTENTION and not any(att_codes.values())
+        seen[v] = {"rows": {r["label"]: [r["jump"], r["seen"]] for r in rows}, "rowCodes": row_codes, "attention": att, "attentionCodes": att_codes}
+    return {"pass": all(checks.values()), "checks": checks, "seen": seen}
 
 
 def layout_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
@@ -124,11 +156,9 @@ def layout_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
         },
         "rows": {
             "pass": all(r["note"] is None for r in card_rows)
-            and all(r["jump"].split(" · ")[0] in ("Blocked", "Needs you", "Merge gate") for r in card_rows)
-            and [r["label"] for r in blocked_rows] == ["widgets#103"]
-            and blocked_rows[0]["holds"] == "Holds 5/6"
+            and all(r["jump"].split(" · ")[0] in ("Blocked", "Choice gate", "Merge gate") for r in card_rows)
+            and not blocked_rows
             and all(r["dots"] == 0 for r in light["rows"])
-            and any(r["step"] == "Step 2/3" for r in light["rows"])
             and jump_matches(p["jump"])
             and one_mark,
             "oneMark": one_mark,
@@ -711,7 +741,7 @@ def main() -> None:
     ok = True
     for layout in ("dispatch", "workspace"):
         g = {
-            "tix": {**layout_gates(report, layout), "scroll": scroll_gate(report, layout)},
+            "tix": {**layout_gates(report, layout), "scroll": scroll_gate(report, layout), "repeat": repeat_gate(report, layout)},
             "prs": pr_gates(report, layout),
             "new": new_gates(report, layout),
             "page": page_gates(report, layout),

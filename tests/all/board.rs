@@ -2969,7 +2969,7 @@ return {{
     assert_eq!(r["joining"]["note"], "Launched, waiting for the thread to join", "{r}");
     assert_eq!(
         (&r["neverJoined"]["pill"], &r["neverJoined"]["word"], &r["neverJoined"]["tag"], &r["neverJoined"]["needs"]),
-        (&json!("s-fail"), &json!("Stuck"), &json!(["never joined", "tag t-stuck"]), &json!("Needs you · a9")),
+        (&json!("s-fail"), &json!("Stuck"), &json!(["never joined", "tag t-stuck"]), &json!("Report · in Needs you")),
         "a stuck launch keeps its Stuck pill while its never-joined report stays linked: {r}"
     );
     for k in ["preparing", "stuck", "joining", "neverJoined"] {
@@ -3231,6 +3231,9 @@ const rt = [T("acme/r#1", {{ progress: {{ step: 3, of: 4, merged: 1 }}, workers:
   W("#1 PR 2/4", "done", {{ step: step(2) }}),
   W("#1 PR 3/4", "idle", {{ step: step(3), pr: pr(13) }}),
   W("#1 PR 4/4", "idle", {{ step: step(4), pr: pr(14) }}),
+] }}), T("acme/s#3", {{ progress: {{ step: 3, of: 4, merged: 1 }}, workers: [
+  W("#3 PR 3/4", "idle", {{ step: step(3) }}),
+  W("#3 PR 4/4", "idle", {{ step: step(4) }}),
 ] }}), T("acme/q#2", {{ workers: [
   W("#2 PR 1/2", "idle", {{ step: {{ n: 1, of: 2 }}, pr: pr(13) }}),
   W("#2 PR 2/2", "idle", {{ step: {{ n: 2, of: 2 }}, pr: {{ number: 13, url: "https://github.com/acme/other/pull/13", state: "open" }} }}),
@@ -3241,14 +3244,16 @@ emitState({{ ...base, tree: rt, cards: [
   gate("g2", "**ACTION NEEDED:** decide each open review finding on #14"),
   {{ ...gate("g3", '**ACTION NEEDED:** reply "merge" to merge #13, here: https://github.com/acme/other/pull/13'), ticket: "t-acme/q#2", label: "acme/q#2" }},
 ] }});
-const pill = row("acme/r#1").querySelector('[data-part="wstep"]');
+const pill = row("acme/s#3").querySelector('[data-part="wstep"]');
+const carded = row("acme/r#1").querySelector('[data-part="wstep"]');
 const kinds = [...document.getElementById("prs").children].filter((e) => e.dataset.key)
   .map((e) => [e.dataset.key.replace("pr:https://github.com/", ""), e.dataset.kind]);
-return {{ step: [pill.textContent, pill.getAttribute("title")], kinds, dots: document.querySelectorAll("#open .st-dot").length }};
+return {{ step: [pill.textContent, pill.getAttribute("title")], cardedStep: !!carded && !carded.hidden, kinds, dots: document.querySelectorAll("#open .st-dot").length }};
 "##
         ),
     );
     assert_eq!(r["step"], json!(["Step 3/4", "Step 3 of 4 · 1 merged"]), "{r}");
+    assert_eq!(r["cardedStep"], false, "a row with a card leaves its step to the card: {r}");
     assert_eq!(r["dots"], 0, "the route reads as text, with no station dots: {r}");
     assert_eq!(
         r["kinds"],
@@ -4177,7 +4182,7 @@ return {{ text: needs.textContent, hidden: needs.hidden, toCard, back: document.
 "##
         ),
     );
-    assert_eq!(r["text"], "Merge gate · a1", "a merge gate reads the same on the row as on its card: {r}");
+    assert_eq!(r["text"], "Merge gate · in Needs you", "a merge gate reads the same on the row as on its card: {r}");
     assert_eq!(r["hidden"], false, "{r}");
     assert_eq!(r["toCard"], "a1", "{r}");
     assert_eq!(r["back"], TICKET, "{r}");
@@ -6228,7 +6233,7 @@ return {{
   keys, groups: groups(),
   states: keys.map((k) => q('#open [data-key="' + k + '"]').dataset.state),
   marks: ["acme/a#1", "acme/b#2"].map((l) => row(l).querySelector(".mk .mark").className),
-  worker: row("acme/a#1").querySelector(".wi .mark").className,
+  workers: row("acme/a#1").querySelectorAll(".wi").filter((w) => !w.classList.contains("gone")).length,
   running: String(document.querySelectorAll("#open .stp").filter((p) => p.textContent === "Running").length),
   need: document.getElementById("vn-dispatch").textContent,
   lead: (() => {{
@@ -6241,14 +6246,17 @@ return {{
     );
     assert_eq!(r["keys"], json!(["t-acme/a#1", "t-acme/c#3", "t-acme/b#2", "t-acme/e#5", "t-acme/d#4"]), "{r}");
     assert_eq!(r["states"], json!(["need", "fail", "run", "wait", "idle"]), "{r}");
-    assert_eq!(r["lead"], "Blocked · a9 +1", "a newer blocker leads the row like it leads the cards: {r}");
+    assert_eq!(
+        r["lead"], "Blocked · 2 cards in Needs you",
+        "a newer blocker leads the row like it leads the cards: {r}"
+    );
     assert_eq!(
         r["groups"],
         json!(["▸Needs you1 ticket", "▸Failed1 ticket", "▸Running1 ticket", "▸Waiting1 ticket", "▸Idle1 ticket"]),
         "{r}"
     );
     assert_eq!(r["marks"], json!(["mark s-need", "mark s-run"]), "{r}");
-    assert_eq!(r["worker"], "mark s-need", "{r}");
+    assert_eq!(r["workers"], 0, "a row with a card leaves its workers to the card: {r}");
     assert_eq!((&r["running"], &r["need"]), (&json!("1"), &json!("1")), "{r}");
 }
 
@@ -6271,22 +6279,37 @@ async fn a_blocked_row_carries_one_blocked_mark_in_both_layouts() {
         &format!(
             r##"{ROWS}
 {TIX}
-const blocker = {{ ...base.cards[0], id: "a7", kind: "blocker", ticket: "t-acme/w#103", label: "acme/w#103" }};
+const blocker = {{ ...base.cards[0], id: "a7", kind: "blocker", ticket: "t-acme/w#103", label: "acme/w#103",
+  text: "**ACTION NEEDED:** decide how to fix the failing check, here: https://github.com/acme/w/pull/44" }};
 const ask = {{ ...base.cards[0], id: "a8", kind: "gate", text: "Reply \"wide\" or \"narrow\" to set the scope", ticket: "t-loose#2", label: "loose#2" }};
+const plain = {{ ...base.cards[0], id: "a9", kind: "gate", text: "Decide the rollout plan", options: [], ticket: "t-loose#3", label: "loose#3" }};
+const error = {{ ...base.cards[0], id: "a6", kind: "error", ticket: "t-acme/w#104", label: "acme/w#104" }};
 const tree = [
-  T("acme/w#103", {{ repo: "acme/w", issue: "acme/w#103" }}),
+  T("acme/w#103", {{ repo: "acme/w", issue: "acme/w#103", pr: {{ number: 44, url: "https://github.com/acme/w/pull/44", state: "open" }} }}),
+  T("acme/w#104", {{ repo: "acme/w", issue: "acme/w#104" }}),
   T("loose#2", {{ gate: "scope" }}),
+  T("loose#3", {{ gate: "plan" }}),
   T("acme/l#5", {{ repo: "acme/l", issue: "acme/l#5", workers: [W("#5 PR 1/1", "running")] }}),
 ];
 const look = (label) => [row(label).querySelector(".mk .mark").className, bit(label, "needs"), bit(label, "stp")];
 const seen = {{}};
 for (const layout of ["dispatch", "workspace"]) {{
   document.documentElement.setAttribute("data-layout", layout);
-  emitState({{ ...base, cards: [blocker, ask], tree: tree.map((t) => ({{ ...t }})) }});
-  seen[layout] = {{ blocked: look("acme/w#103"), need: look("loose#2"), run: look("acme/l#5") }};
+  emitState({{ ...base, cards: [blocker, ask, plain, error], tree: tree.map((t) => ({{ ...t }})) }});
+  seen[layout] = {{ blocked: look("acme/w#103"), need: look("loose#2"), plain: look("loose#3"), error: look("acme/w#104"), run: look("acme/l#5"),
+    pr: !!row("acme/w#103").querySelector('[data-part="pr"] a') }};
+  emitState({{ ...base, cards: [ask, {{ ...plain, id: "a5", ticket: "t-loose#2", label: "loose#2" }}], tree: tree.map((t) => ({{ ...t }})) }});
+  seen[layout].two = bit("loose#2", "needs");
 }}
 emitState({{ ...base, cards: [ask], tree }});
 seen.cleared = look("acme/w#103");
+seen.clearedPr = !!row("acme/w#103").querySelector('[data-part="pr"] a');
+const chipWith = (text) => {{
+  emitState({{ ...base, cards: [{{ ...plain, id: "a4", ticket: "t-acme/w#103", label: "acme/w#103", text }}], tree }});
+  return !!row("acme/w#103").querySelector('[data-part="pr"] a');
+}};
+seen.chips = [chipWith("acme/w#44: choose a rollout plan"), chipWith("Merge PR #44 once https://github.com/acme/w/pull/45 lands"),
+  chipWith("**ACTION NEEDED:** merge it, here: https://github.com/acme/other/pull/44"), chipWith("PR #44 is ready.\n\n**ACTION NEEDED:** choose a rollout plan")];
 return seen;
 "##
         ),
@@ -6294,10 +6317,18 @@ return seen;
     for layout in ["dispatch", "workspace"] {
         assert_eq!(
             r[layout]["blocked"],
-            json!(["mark s-fail", "Blocked · a7", null]),
+            json!(["mark s-fail", "Blocked · in Needs you", null]),
             "the blocked glyph and its card link mark the row once, with no Blocked pill ({layout}): {r}"
         );
-        assert_eq!(r[layout]["need"], json!(["mark s-need", "Needs you · a8", null]), "{layout}: {r}");
+        assert_eq!(
+            r[layout]["need"],
+            json!(["mark s-need", "Choice gate · in Needs you", null]),
+            "the row names its card's kind ({layout}): {r}"
+        );
+        assert_eq!(r[layout]["plain"], json!(["mark s-need", "Reply in Needs you", null]), "{layout}: {r}");
+        assert_eq!(r[layout]["error"][1], "Error · in Needs you", "{layout}: {r}");
+        assert_eq!(r[layout]["pr"], false, "the card names the PR, so the row drops its chip ({layout}): {r}");
+        assert_eq!(r[layout]["two"], "Choice gate · 2 cards in Needs you", "{layout}: {r}");
         assert_eq!(
             r[layout]["run"],
             json!(["mark s-run", null, "Running"]),
@@ -6306,6 +6337,12 @@ return seen;
     }
     assert_eq!(r["cleared"][1], Value::Null, "{r}");
     assert!(r["cleared"][2].is_string(), "the pill returns once the card is answered: {r}");
+    assert_eq!(r["clearedPr"], true, "and so does the PR chip: {r}");
+    assert_eq!(
+        r["chips"],
+        json!([true, false, true, false]),
+        "an issue key or another repo's PR #44 is not the PR; PR #44 counts beside another PR's link or in the detail: {r}"
+    );
 }
 
 #[tokio::test]
@@ -6383,7 +6420,7 @@ return {{ landing, expanded, folded, filtered, byRepo }};
     );
     assert_eq!(
         r["landing"]["child"],
-        json!(["of w#100", "Blocked · a7", null, "tk is-child"]),
+        json!(["of w#100", "Blocked · in Needs you", null, "tk is-child"]),
         "a row with a card jumps to it instead of repeating its question: {r}"
     );
     assert_eq!(r["landing"]["keys"], "(acme/l#5)", "a folded group still names its tickets: {r}");
@@ -6598,6 +6635,10 @@ return {{
   jira: [bit("PROJ-7", "parent"), row("PROJ-7").dataset.init],
   tally: headBit("run:run-1", "gtally"), sub1: headBit("run:run-1", "gsub"),
   stall: headBit("epic:acme/g#20", "gstall"), receded: row("acme/a#9").hasAttribute("data-receded"),
+  failed: (() => {{
+    emitState({{ ...base, flow: true, cards: [gate], tree: tree.map((t) => t.label === "acme/w#103" ? {{ ...t, status: "failed" }} : t) }});
+    return [bit("acme/w#103", "holds"), bit("acme/w#103", "needs")];
+  }})(),
 }};
 }}"##
         ),
@@ -6626,7 +6667,12 @@ return {{
     );
     assert_eq!(r["sub"], json!(["└─ Sub-epic w#110 Conflict resolution (of w#100)"]), "{r}");
     assert_eq!(r["watch"], "epic watcher · run-1", "{r}");
-    assert_eq!(r["blocked"], json!(["of w#100", "Holds 5/6", "Blocked · a7"]), "{r}");
+    assert_eq!(
+        r["blocked"],
+        json!(["of w#100", null, "Blocked · in Needs you"]),
+        "a row with a card leaves what it holds to the card: {r}"
+    );
+    assert_eq!(r["failed"], json!(["Holds 5/6", null]), "a failed row with no card shows what it holds: {r}");
     assert_eq!(
         r["nested"],
         json!(["of w#110 → #100", "tk is-nested", null]),
@@ -6734,7 +6780,7 @@ return {{ landing, opened, merged, all, wip, folded, filtered, unfiltered, searc
         "an epic key in another case still lands in one group: {r}"
     );
     assert_eq!(r["landing"]["tix"], json!(["repo:acme/l", "epic:acme/w#100"]), "{r}");
-    assert_eq!(r["landing"]["jump"], "Merge gate · a8", "{r}");
+    assert_eq!(r["landing"]["jump"], "Merge gate · in Needs you", "{r}");
     assert_eq!(r["landing"]["foot"], json!([false, "false", "PR #41 (l#40)", "1", true]), "{r}");
     assert_eq!(r["opened"]["draft"], "shown", "{r}");
     assert_eq!(r["opened"]["heads"][2][1], "true", "{r}");
@@ -15852,7 +15898,7 @@ return {{ live, folded, reopened, swapped, offered, clashed, failed, recovered, 
                 "2/6 done · 1 running · 1 blocked · 2 waiting",
                 "w#100 #101 #103",
                 "2 +w",
-                "w#103 holds 2/3 (incl. l#58)"
+                "acme/w#103 blocked"
             ],
             [
                 "Offline modeepic g#20 · no run",

@@ -147,12 +147,16 @@ view as one page, so every list keeps enough height to read.
   even while other tickets run, unless a ticket is blocked on you.
   The epic's sub-issue tickets sit indented under it with an `of widgets#100`
   chip. A nested epic gets a one-line `Sub-epic widgets#110` header, and its
-  tickets read `of widgets#110 → #100`. A blocked or failed ticket that holds
-  other issues shows `Holds 5/6`: the issues it blocks directly, then in all.
+  tickets read `of widgets#110 → #100`. A failed ticket with no card that
+  holds other issues shows `Holds 5/6`: the issues it blocks directly, then in
+  all.
 
-  A ticket with an open card shows `Blocked · a2`, `Merge gate · a4` or
-  `Needs you · a3` in place of the card's question, and selecting it moves focus to that card. Other
-  rows show the last message, and a gate already answered reads "Answered:
+  A ticket with an open card shows its card's kind and where to answer it,
+  such as `Blocked · in Needs you` or `Merge gate · in Needs you`, in place of
+  the card's question, and selecting it moves focus to that card. The card
+  carries the rest, so the row shows no status pill, `Holds`, step or workers,
+  and no pull request pill when the card names that pull request.
+  Other rows show the last message, and a gate already answered reads "Answered:
   ...", or "Dismissed: ..." when you dismissed its card. The workers sit at
   the end of
   the row, with finished ones folded into a count that expands. A pull request
