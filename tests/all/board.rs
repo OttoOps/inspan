@@ -544,6 +544,7 @@ async fn an_ask_brief_lists_the_projects_and_sends_work_to_wf_dispatch() {
         assert!(msg.contains(t), "the brief teaches {t}: {msg}");
     }
     assert!(msg.contains("the launched ticket as [[ticket:<the label the call returns>]]"), "{msg}");
+    assert!(msg.contains("start the item with its one [[ticket:...]] or [[card:...]] token, then say why"), "{msg}");
     assert_eq!(h.fake.launched().len(), 1);
     assert!(h.app.store.pending_all().unwrap().is_empty());
 }
@@ -12599,7 +12600,7 @@ return {{ links: aa.querySelectorAll("a").map((a) => a.textContent), code: aa.qu
 }
 
 #[tokio::test]
-async fn settled_ask_rows_render_the_answer_on_one_line() {
+async fn settled_ask_rows_show_the_whole_answer_behind_show_all() {
     let s = start(H::new()).await;
     answered_ask(&s.h, "Which tickets wait on me and why?", WAITING).await;
     s.h.clock.advance_minutes(24 * 60);
@@ -12607,21 +12608,40 @@ async fn settled_ask_rows_render_the_answer_on_one_line() {
     let html = s.http.get(format!("{}/", s.base)).send().await.unwrap().text().await.unwrap();
     let st: Value = s.http.get(format!("{}/api/state", s.base)).send().await.unwrap().json().await.unwrap();
     assert_eq!(st["settled"]["asks"].as_array().unwrap().len(), 1, "{st}");
+    assert!(html.contains(".srow.open .sa { max-height: none; display: block; }"));
     let r = page_scenario(
         &html,
         &st,
         r#"
 emitState(base);
-const an = q('#settled .srow [data-part="a"]');
-return { text: an.textContent, blocks: an.querySelectorAll("li, p, ol, br").length, labels: an.querySelectorAll("a").map((a) => a.textContent), title: an.getAttribute("title") };"#,
+const row = q('#settled .srow.ask');
+const an = row.querySelector('[data-part="a"]');
+const more = row.querySelector('[data-part="more"]');
+const out = { cls: an.className, items: an.querySelectorAll("ol li").map((li) => li.textContent), lead: an.querySelector("p").textContent,
+  labels: an.querySelectorAll("a").map((a) => a.textContent), title: an.getAttribute("title"),
+  more: [more.hidden, more.textContent, more.getAttribute("aria-expanded")] };
+more.click();
+out.open = [row.classList.contains("open"), more.textContent, more.getAttribute("aria-expanded")];
+emitState(base);
+out.kept = row.classList.contains("open");
+return out;"#,
     );
+    assert_eq!(r["cls"], "meta sa md", "{r}");
+    assert_eq!(r["lead"], "Four tickets wait on you:");
     assert_eq!(
-        r["text"],
-        "Four tickets wait on you: 1. widgets#2 waits on a merge of a1. 2. widgets#17 is blocked on a login. 3. gadgets#657 waits on review. 4. widgets#96 waits on a deploy."
+        r["items"],
+        json!([
+            "widgets#2 waits on a merge of a1.",
+            "widgets#17 is blocked on a login.",
+            "gadgets#657 waits on review.",
+            "widgets#96 waits on a deploy."
+        ])
     );
-    assert_eq!(r["blocks"], 0);
     assert_eq!(r["labels"], json!(["widgets#2", "widgets#17", "gadgets#657", "widgets#96"]));
     assert!(!r["title"].as_str().unwrap().contains("http"), "{r}");
+    assert_eq!(r["more"], json!([false, "Show all", "false"]));
+    assert_eq!(r["open"], json!([true, "Show less", "true"]));
+    assert_eq!(r["kept"], true);
 }
 
 async fn ref_page(answers: &[(&str, &str)]) -> (String, Value) {
@@ -12896,7 +12916,7 @@ async fn settled_ask_rows_show_the_same_chips() {
 const b = board();
 emitState({{ ...b, asks: [], settled: {{ ...b.settled, asks: b.asks }} }});
 const an = q('#settled .srow [data-part="a"]');
-return {{ refs: refs(an), title: an.getAttribute("title") }};"##
+return {{ refs: refs(an), title: an.getAttribute("title"), more: q('#settled .srow [data-part="more"]').hidden }};"##
         ),
     );
     assert_eq!(
@@ -12905,6 +12925,157 @@ return {{ refs: refs(an), title: an.getAttribute("title") }};"##
         "{r}"
     );
     assert_eq!(r["title"], "t3-codemode#2 waits on b7 after PR #657 merged; widgets#99 is unknown.");
+    assert_eq!(r["more"], false, "a card chip's buttons can wrap past the clamp, so Show all stays");
+}
+
+const LAID: &str = "Three wait on you:
+
+1. [[ticket:acme/t3-codemode#2]] waits on review of [[pr:widgets#657]].
+2. [[card:b7]] - asks whether to merge.
+3. **[[ticket:widgets#41]]**: waits on a merge.";
+
+const LAY_PROBE: &str = r##"
+const laid = (aa) => aa.querySelectorAll("[data-lay]");
+const acts = (el) => el.querySelector(".act").querySelectorAll("button").map((b) => b.textContent);
+"##;
+
+#[tokio::test]
+async fn a_ticket_list_answer_lays_out_as_ticket_rows_and_cards_with_their_reasons() {
+    let (html, st) = ref_page(&[("Which tickets wait on me and why?", LAID)]).await;
+    assert!(html.contains(".ask .aa.laid { max-height: none; display: block; }"));
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{REF_BOARD}{LAY_PROBE}
+emitState(board());
+const aa = q("#asks .aa");
+const [one, two, three] = laid(aa);
+const out = {{
+  cls: aa.className, more: q('#asks [data-part="more"]').hidden, lead: aa.querySelector("p").textContent,
+  list: aa.querySelector(".lay").getAttribute("role"), roles: laid(aa).map((x) => [x.getAttribute("data-lay"), x.getAttribute("role")]),
+  one: [one.getAttribute("data-thread"), one.querySelector(".mk .mark").className, one.querySelector('[data-part="label"] a').getAttribute("href"),
+    one.querySelector(".why").textContent, refs(one.querySelector(".why")), !!one.querySelector(".act")],
+  two: [two.className, two.querySelector(".q").textContent, two.querySelector(".why").textContent, acts(two)],
+  three: [three.getAttribute("data-thread"), three.querySelector(".why").textContent, acts(three), three.querySelector('[data-part="needs"]').hidden],
+  title: aa.getAttribute("title"),
+}};
+const w = {{ thread: "w-1", label: "#2 PR 1/2", status: "running", done: false, joined: true, link: null, pr: null }};
+emitState(board({{ workers: [w] }}));
+out.same = laid(aa)[0] === one;
+out.workers = one.querySelectorAll(".wi").length;
+emitState(board({{ status: "failed", workers: [w] }}));
+out.failed = laid(aa)[0].querySelector(".mk .mark").className;
+return out;"##
+        ),
+    );
+    assert_eq!((&r["cls"], &r["more"]), (&json!("aa md laid"), &json!(true)), "{r}");
+    assert_eq!(r["lead"], "Three wait on you:");
+    assert_eq!(r["list"], "list");
+    assert_eq!(r["roles"], json!([["ticket", "listitem"], ["card", "listitem"], ["ticket", "listitem"]]), "{r}");
+    assert_eq!(
+        r["one"],
+        json!([
+            "t-t3-codemode#2",
+            "mark s-run",
+            "https://app.t3.codes/threads/env-1/launch%3Aa1",
+            "waits on review of #657 merged.",
+            [["pr", "#657 merged"]],
+            false
+        ]),
+        "{r}"
+    );
+    assert_eq!(r["two"][0], "lcard k-gate");
+    assert!(r["two"][1].as_str().unwrap().contains("merge"), "{r}");
+    assert_eq!(r["two"][2], "asks whether to merge.");
+    assert_eq!(r["two"][3], json!(["b7", "merge", "merge and deploy", "Reply"]));
+    let thread = st["tree"][0]["thread"].as_str().unwrap();
+    assert_eq!(
+        r["three"],
+        json!([thread, "waits on a merge.", ["b7", "merge", "merge and deploy", "Reply"], false]),
+        "{r}"
+    );
+    assert!(r["title"].as_str().unwrap().contains("1. t3-codemode#2 waits on review of #657 merged."), "{r}");
+    assert_eq!((&r["same"], &r["workers"]), (&json!(true), &json!(1)), "a row repaints in place from live state");
+    assert_eq!(r["failed"], "mark s-fail");
+}
+
+#[tokio::test]
+async fn a_reply_button_in_a_laid_out_answer_acts_on_the_card_itself() {
+    let rows = "1. [[ticket:widgets#41]]: waits on a merge.\n2. [[ticket:acme/t3-codemode#2]] waits on review.";
+    let (html, st) = ref_page(&[("Which tickets wait on me and why?", LAID), ("Rows only?", rows)]).await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{REF_BOARD}{LAY_PROBE}
+emitState(board());
+const ask = (text) => [...document.getElementById("asks").children].find((li) => li.querySelector(".aq").textContent === text).querySelector(".aa");
+const aa = ask("Which tickets wait on me and why?");
+const answer = (el, word) => el.querySelector(".act").querySelectorAll("button").find((b) => b.textContent === word);
+answer(laid(aa)[1], "merge").click();
+const out = {{ focused: document.activeElement.getAttribute("data-part"), sending: !card("b7").querySelector('[data-part="sending"]').hidden }};
+advance(5000);
+out.sent = answers().map((f) => [f.url, JSON.parse(f.body).text]);
+emitState(board());
+answer(laid(aa)[2], "Reply").click();
+out.reply = [document.activeElement.getAttribute("data-part"), card("b7").contains(document.activeElement)];
+const old = answer(laid(aa)[2], "merge and deploy");
+const b = board();
+emitState({{ ...b, cards: b.cards.map((c) => ({{ ...c, token: "fresh" }})) }});
+old.click();
+advance(5000);
+out.stale = answers().length;
+out.rebuilt = !aa.contains(old);
+const only = ask("Rows only?");
+emitState(b);
+const was = answer(laid(only)[0], "merge");
+emitState({{ ...b, cards: b.cards.map((c) => ({{ ...c, token: "fresh" }})) }});
+const now = answer(laid(only)[0], "merge");
+out.only = [!only.contains(was), !!now && now !== was];
+return out;"##
+        ),
+    );
+    assert_eq!((&r["focused"], &r["sending"]), (&json!("undo"), &json!(true)), "{r}");
+    assert_eq!(r["sent"].as_array().unwrap().len(), 1, "{r}");
+    assert!(r["sent"][0][0].as_str().unwrap().ends_with("/b7/answer") && r["sent"][0][1] == "merge", "{r}");
+    assert_eq!(r["reply"], json!(["input", true]), "{r}");
+    assert_eq!((&r["stale"], &r["rebuilt"]), (&json!(1), &json!(true)), "a button for a replaced card sends nothing");
+    assert_eq!(r["only"], json!([true, true]), "a row's buttons follow a replaced card it does not name");
+}
+
+#[tokio::test]
+async fn a_mixed_or_unresolved_list_falls_back_to_chips_in_text() {
+    let unknown = "1. [[ticket:acme/t3-codemode#2]] waits.\n2. [[ticket:acme/widgets#99]] is unknown.";
+    let mixed = "1. [[ticket:acme/t3-codemode#2]] waits on [[ticket:widgets#41]].\n2. [[card:b7]] asks.";
+    let led = "1. Waiting: [[ticket:acme/t3-codemode#2]].\n2. [[card:b7]] asks.";
+    let settled = "1. [[ticket:acme/gizmos#8]] shipped.\n2. [[card:b7]] asks.";
+    let stray = "1. [[ticket:acme/t3-codemode#2]] waits on [[ticket:acme/widgets#99]].\n2. [[card:b7]] asks.";
+    let (html, st) =
+        ref_page(&[("Unknown?", unknown), ("Mixed?", mixed), ("Led?", led), ("Settled?", settled), ("Stray?", stray)])
+            .await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{REF_BOARD}
+const b = board();
+const gone = T("gizmos#8", {{ issue: "acme/gizmos#8", done: true, settledAt: "12:00 MST" }});
+emitState({{ ...b, settled: {{ ...b.settled, tickets: [gone] }} }});
+const out = {{}};
+for (const li of document.getElementById("asks").children) {{
+  const aa = li.querySelector(".aa");
+  out[li.querySelector(".aq").textContent] = [aa.className, aa.querySelectorAll(".lay, [data-lay]").length, aa.querySelectorAll("ol li").length, refs(aa).map((x) => x[1])];
+}}
+return out;"##
+        ),
+    );
+    let chip = "b7mergemerge and deployReply";
+    assert_eq!(r["Unknown?"], json!(["aa md", 0, 2, ["t3-codemode#2"]]), "{r}");
+    assert_eq!(r["Mixed?"], json!(["aa md", 0, 2, ["t3-codemode#2", "widgets#41", chip]]), "{r}");
+    assert_eq!(r["Led?"], json!(["aa md", 0, 2, ["t3-codemode#2", chip]]), "{r}");
+    assert_eq!(r["Settled?"], json!(["aa md", 0, 2, ["gizmos#8", chip]]), "{r}");
+    assert_eq!(r["Stray?"], json!(["aa md", 0, 2, ["t3-codemode#2", chip]]), "{r}");
 }
 
 const REF_MORE: &str = r##"
