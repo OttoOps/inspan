@@ -6472,6 +6472,70 @@ return {{ landing, folded, resolved, later, reused: look() }};
 }
 
 #[tokio::test]
+async fn a_header_click_on_a_held_list_acts_on_the_group_it_shows() {
+    let (html, st) = two_gate_page().await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{ROWS}
+{TIX}
+const loose = [T("acme/w#101", {{ repo: "acme/w", issue: "acme/w#101", workers: [W("#101 PR", "running")] }})];
+const tied = [
+  T("acme/w#101", {{ repo: "acme/w", issue: "acme/w#101", parentIssue: "acme/w#100", workers: [W("#101 PR", "running")] }}),
+  T("acme/w#100", {{ repo: "acme/w", issue: "acme/w#100", isEpicWatcher: true, gate: "epic_run" }}),
+];
+emitState({{ ...base, cards: [], tree: loose }});
+const landing = {{ heads: heads(), row: rows().find((x) => x[0] === "acme/w#101")[1] }};
+document.getElementById("open").dispatch("pointerenter");
+emitState({{ ...base, cards: [], tree: tied }});
+const held = heads().map((x) => x[0]);
+head("repo:acme/w").firstChild.dispatch("click");
+advance(100);
+const said = document.getElementById("live").textContent;
+const opened = {{ heads: heads(), row: rows().find((x) => x[0] === "acme/w#101")[1] }};
+document.getElementById("open").dispatch("pointerleave");
+setTixBy("state");
+emitState({{ ...base, cards: [], tree: [T("acme/n#7", {{ thread: null, ticket: null, status: "launching", joined: false, launchId: "l7" }})] }});
+const pending = heads().map((x) => [x[0], x[2]]);
+document.getElementById("open").dispatch("pointerenter");
+emitState({{ ...base, cards: [], tree: [T("acme/n#7", {{ status: "running" }})] }});
+emitState({{ ...base, cards: [], tree: [T("acme/n#7", {{ status: "running" }}), T("acme/n#7", {{ thread: "t-acme/n#7-2", ticket: "t-acme/n#7-2", status: "running" }})] }});
+head("launch").firstChild.dispatch("click");
+const joined = {{ heads: heads().map((x) => [x[0], x[2]]), rows: rows() }};
+const twin = T("acme/n#7", {{ thread: "t-acme/n#7-3", ticket: "t-acme/n#7-3", status: "running" }});
+document.getElementById("open").dispatch("pointerleave");
+tix.open.clear();
+emitState({{ ...base, cards: [], tree: [T("acme/n#7", {{ thread: null, ticket: null, status: "launching", joined: false, launchId: "l7" }}), twin] }});
+document.getElementById("open").dispatch("pointerenter");
+emitState({{ ...base, cards: [], tree: [T("acme/n#7", {{ status: "running" }}), twin] }});
+head("launch").firstChild.dispatch("click");
+return {{ landing, held, said, ...opened, pending, joined, beside: {{ heads: heads().map((x) => [x[0], x[2]]), rows: rows() }} }};
+"##
+        ),
+    );
+    assert_eq!(r["landing"], json!({"heads": [["repo:acme/w", "acme/w", "false"]], "row": "hidden"}), "{r}");
+    assert_eq!(r["held"], json!(["repo:acme/w"]), "the held list keeps the header the operator sees: {r}");
+    assert_eq!(
+        (&r["heads"], &r["row"]),
+        (&json!([["epic:acme/w#100", "Epic run", "true"]]), &json!("shown")),
+        "the click opens the group the operator clicked, under its new id: {r}"
+    );
+    assert_eq!(r["said"], "acme/w expanded.", "{r}");
+    assert_eq!(r["pending"], json!([["launch", "true"]]), "{r}");
+    assert_eq!(
+        r["joined"],
+        json!({"heads": [["run", "false"]], "rows": [["acme/n#7", "hidden"], ["acme/n#7-2", "hidden"]]}),
+        "a click on a launching group whose ticket joined while held folds the group it moved to, even after a namesake arrives: {r}"
+    );
+    assert_eq!(
+        r["beside"],
+        json!({"heads": [["run", "false"]], "rows": [["acme/n#7", "hidden"], ["acme/n#7-3", "hidden"]]}),
+        "a namesake already on the list does not stop the joined row from carrying the click: {r}"
+    );
+}
+
+#[tokio::test]
 async fn flow_initiatives_group_open_tickets_and_nest_sub_epics_under_the_watcher() {
     let (html, st) = two_gate_page().await;
     let r = run_page_async(
