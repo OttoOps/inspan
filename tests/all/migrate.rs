@@ -63,12 +63,12 @@ impl Home {
             .env("USERPROFILE", self.dir.path())
             .env("XDG_CONFIG_HOME", self.dir.path().join("xdg"))
             .env("XDG_STATE_HOME", self.dir.path().join("state"))
-            .env("T3CM_STATE_DIR", self.dir.path().join("state"))
+            .env("INSPAN_STATE_DIR", self.dir.path().join("state"))
             .env("T3CODE_HOME", self.dir.path().join("t3"))
-            .env("T3CM_TAILSCALE_BIN", self.dir.path().join("no-tailscale"))
-            .env("T3CM_NO_UPDATE_CHECK", "1")
-            .env("T3CM_PORT", "0")
-            .env_remove("T3CM_CONFIG")
+            .env("INSPAN_TAILSCALE_BIN", self.dir.path().join("no-tailscale"))
+            .env("INSPAN_NO_UPDATE_CHECK", "1")
+            .env("INSPAN_PORT", "0")
+            .env_remove("INSPAN_CONFIG")
             .env_remove("T3WF_CONFIG")
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CODEX_HOME")
@@ -277,7 +277,7 @@ fn a_t3cm_config_in_the_legacy_folder_keeps_its_board_keys() {
     let h = Home::new();
     let service = json!({"board": {"ticketModel": "claude-sonnet-5-5"}});
     Home::write(&h.service_legacy(), service.clone());
-    let out = h.t3cm_with(&["migrate"], &[("T3CM_CONFIG", h.service_legacy().to_str().unwrap())]);
+    let out = h.t3cm_with(&["migrate"], &[("INSPAN_CONFIG", h.service_legacy().to_str().unwrap())]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
     assert_eq!(Home::read(&h.service_legacy()), service);
     assert!(!h.workflow_new().exists());
@@ -288,7 +288,7 @@ fn board_keys_move_out_of_a_t3cm_config_on_a_fresh_install() {
     let h = Home::new();
     let custom = h.dir.path().join("custom.json");
     Home::write(&custom, json!({"board": {"ticketModel": "claude-sonnet-5-5"}}));
-    let out = h.t3cm_with(&["migrate"], &[("T3CM_CONFIG", custom.to_str().unwrap())]);
+    let out = h.t3cm_with(&["migrate"], &[("INSPAN_CONFIG", custom.to_str().unwrap())]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
     assert_eq!(Home::read(&custom), json!({}));
     assert_eq!(Home::read(&h.workflow_new())["models"]["ticket"], json!({"model": "claude-sonnet-5-5"}));

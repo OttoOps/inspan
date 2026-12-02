@@ -425,10 +425,10 @@ fn t3cm(home: &Path) -> std::process::Command {
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_inspan"));
     cmd.env("HOME", home)
         .env("USERPROFILE", home)
-        .env("T3CM_CONFIG", home.join("none.json"))
-        .env("T3CM_TAILSCALE_BIN", home.join("no-tailscale"))
-        .env("T3CM_NO_UPDATE_CHECK", "1")
-        .env("T3CM_STATE_DIR", home.join("state"))
+        .env("INSPAN_CONFIG", home.join("none.json"))
+        .env("INSPAN_TAILSCALE_BIN", home.join("no-tailscale"))
+        .env("INSPAN_NO_UPDATE_CHECK", "1")
+        .env("INSPAN_STATE_DIR", home.join("state"))
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("XDG_STATE_HOME")
         .env_remove("CLAUDE_CONFIG_DIR")
@@ -1157,7 +1157,7 @@ fn doctor_warns_when_legacy_board_ticket_keys_are_set() {
     // Non-legacy board keys and null pool produce no legacy ticket warning.
     std::fs::write(&cfg_path, json!({"board": {"settleAfterHours": 48, "pool": null}}).to_string()).unwrap();
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
+        .env("INSPAN_CONFIG", &cfg_path)
         .args(["doctor", "--no-t3", "--json", "--repo"])
         .arg(&repo)
         .output()
@@ -1189,7 +1189,7 @@ fn doctor_warns_when_legacy_board_ticket_keys_are_set() {
     )
     .unwrap();
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
+        .env("INSPAN_CONFIG", &cfg_path)
         .args(["doctor", "--no-t3", "--json", "--repo"])
         .arg(&repo)
         .output()
@@ -1215,7 +1215,7 @@ fn doctor_warns_when_legacy_board_ticket_keys_are_set() {
     // When only ticketModel/ticketEffort are set, doctor advises moving them without mentioning ask box keys.
     std::fs::write(&cfg_path, json!({"board": {"ticketModel": "claude-opus-5-5"}}).to_string()).unwrap();
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
+        .env("INSPAN_CONFIG", &cfg_path)
         .args(["doctor", "--no-t3", "--json", "--repo"])
         .arg(&repo)
         .output()

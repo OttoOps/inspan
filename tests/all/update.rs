@@ -71,9 +71,9 @@ impl Env {
             .env_clear()
             .env("HOME", self.dir.path())
             .env("PATH", self.path())
-            .env("T3CM_RELEASES_URL", &self.url)
-            .env("T3CM_STATE_DIR", self.state())
-            .env("T3CM_CONFIG", self.dir.path().join("none.json"))
+            .env("INSPAN_RELEASES_URL", &self.url)
+            .env("INSPAN_STATE_DIR", self.state())
+            .env("INSPAN_CONFIG", self.dir.path().join("none.json"))
             .output()
             .unwrap()
     }
@@ -442,7 +442,7 @@ esac
         std::fs::write(svc.units().join(LEGACY_UNIT), legacy_unit()).unwrap();
         let drop_in = svc.units().join(format!("{LEGACY_UNIT}.d"));
         std::fs::create_dir_all(&drop_in).unwrap();
-        std::fs::write(drop_in.join("port.conf"), "[Service]\nEnvironment=T3CM_PORT=1\n").unwrap();
+        std::fs::write(drop_in.join("port.conf"), "[Service]\nEnvironment=INSPAN_PORT=1\n").unwrap();
         svc.restart_unit(LEGACY_UNIT);
         assert!(svc.serves(env!("CARGO_PKG_VERSION")), "the fake legacy service never served the current inspan");
         svc
@@ -468,7 +468,7 @@ esac
         inspan::fake::write_executable(
             &fake.join("service"),
             &format!(
-                "#!/bin/sh\nexport T3CODE_HOME='{home}' T3CM_T3_BIN='{home}/no-t3' T3CM_CONFIG='{home}/none.json' T3CM_NO_UPDATE_CHECK=1\n\
+                "#!/bin/sh\nexport T3CODE_HOME='{home}' INSPAN_T3_BIN='{home}/no-t3' INSPAN_CONFIG='{home}/none.json' INSPAN_NO_UPDATE_CHECK=1\n\
                  if [ \"$1\" = inspan ]; then bin=inspan; [ -e '{f}/inspan-crashes' ] && exit 1; else bin=t3cm; fi\n\
                  exec '{home}/.local/bin/'\"$bin\" serve --no-watcher --port {port} --state-dir '{f}/state'\n"
             ),
@@ -828,9 +828,9 @@ esac
                 .env_clear()
                 .env("HOME", svc.env.dir.path())
                 .env("PATH", svc.env.path())
-                .env("T3CM_RELEASES_URL", &svc.env.url)
-                .env("T3CM_STATE_DIR", svc.env.state())
-                .env("T3CM_CONFIG", svc.env.dir.path().join("none.json"))
+                .env("INSPAN_RELEASES_URL", &svc.env.url)
+                .env("INSPAN_STATE_DIR", svc.env.state())
+                .env("INSPAN_CONFIG", svc.env.dir.path().join("none.json"))
                 .output()
                 .unwrap();
             (out, svc)
@@ -1017,11 +1017,11 @@ async fn status_never_reports_an_older_release_as_latest() {
             .env_clear()
             .env("HOME", &home)
             .env("T3CODE_HOME", &home)
-            .env("T3CM_T3_BIN", home.join("no-t3"))
-            .env("T3CM_TAILSCALE_BIN", home.join("no-tailscale"))
-            .env("T3CM_CONFIG", home.join("none.json"))
-            .env("T3CM_RELEASES_URL", &url)
-            .env("T3CM_STATE_DIR", &state)
+            .env("INSPAN_T3_BIN", home.join("no-t3"))
+            .env("INSPAN_TAILSCALE_BIN", home.join("no-tailscale"))
+            .env("INSPAN_CONFIG", home.join("none.json"))
+            .env("INSPAN_RELEASES_URL", &url)
+            .env("INSPAN_STATE_DIR", &state)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null());
         c

@@ -142,13 +142,13 @@ impl SetupEnv {
             .env("HOME", &self.home)
             .env("USERPROFILE", &self.home)
             .env("PATH", &self.bin)
-            .env("T3CM_PORT", self.port.to_string())
-            .env("T3CM_STATE_DIR", self.dir.path().join("state"))
-            .env("T3CM_TAILSCALE_BIN", self.dir.path().join("no-tailscale"))
-            .env("T3CM_NO_UPDATE_CHECK", "1")
+            .env("INSPAN_PORT", self.port.to_string())
+            .env("INSPAN_STATE_DIR", self.dir.path().join("state"))
+            .env("INSPAN_TAILSCALE_BIN", self.dir.path().join("no-tailscale"))
+            .env("INSPAN_NO_UPDATE_CHECK", "1")
             .env_remove("T3CODE_HOME")
-            .env_remove("T3CM_T3_ORIGIN")
-            .env_remove("T3CM_T3_BIN")
+            .env_remove("INSPAN_T3_ORIGIN")
+            .env_remove("INSPAN_T3_BIN")
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CODEX_HOME")
@@ -473,9 +473,9 @@ async fn detect_queries_t3_directly_when_t3cm_service_is_stopped() {
             "detect",
             &[],
             None,
-            &[("T3CODE_HOME", &t3_home_str), ("T3CM_T3_BIN", &fake_t3_bin), ("FAKE_T3_LOG", &t3_log)],
+            &[("T3CODE_HOME", &t3_home_str), ("INSPAN_T3_BIN", &fake_t3_bin), ("FAKE_T3_LOG", &t3_log)],
         );
-        // Also verify explicit T3CM_T3_ORIGIN without any server-runtime.json.
+        // Also verify explicit INSPAN_T3_ORIGIN without any server-runtime.json.
         let empty_home = s.dir.path().join("no-runtime").to_string_lossy().into_owned();
         let origin = format!("http://{t3_addr}");
         let r2 = s.setup_raw(
@@ -484,8 +484,8 @@ async fn detect_queries_t3_directly_when_t3cm_service_is_stopped() {
             None,
             &[
                 ("T3CODE_HOME", &empty_home),
-                ("T3CM_T3_ORIGIN", &origin),
-                ("T3CM_T3_BIN", &fake_t3_bin),
+                ("INSPAN_T3_ORIGIN", &origin),
+                ("INSPAN_T3_BIN", &fake_t3_bin),
                 ("FAKE_T3_LOG", &t3_log),
             ],
         );
@@ -585,11 +585,11 @@ fn t3cm_probe_skips_the_proxy() {
 #[test]
 fn t3cm_bad_port_setting_is_reported() {
     let s = SetupEnv::new();
-    let out = s.setup_raw("detect", &["--no-t3"], None, &[("T3CM_PORT", "abc")]);
+    let out = s.setup_raw("detect", &["--no-t3"], None, &[("INSPAN_PORT", "abc")]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["t3cm"]["running"], false);
-    assert_eq!(v["t3cm"]["error"], "T3CM_PORT='abc' is not a port number");
+    assert_eq!(v["t3cm"]["error"], "INSPAN_PORT='abc' is not a port number");
 }
 
 // ---------------------------------------------------------------- Write

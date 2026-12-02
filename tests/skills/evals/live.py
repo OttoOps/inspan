@@ -47,7 +47,7 @@ CHECK_KINDS = ("tool", "bash", "text", "file", "gh", "glab", "t3", "repo")
 LINK_HEADING = "## inspan link"
 LINK_HEADINGS = (LINK_HEADING, "## t3-codemode link", "## t3-workflow link")
 BRIEF_TOOLS = 8
-T3CM_DEFAULTS = [
+INSPAN_DEFAULTS = [
     {"match": r"wf\.openChild", "result": {
         "brief": "## inspan link\nThis thread is a child on an inspan link. Before anything else, "
                  "call the inspan `execute` tool with:\nasync () => wf.join({ parent: \"mcp:launch:eval\", "
@@ -181,7 +181,7 @@ class Sandbox:
         ]
 
     def _write_t3cm_fixture(self):
-        rules = list(self.setup.get("t3cm", [])) + self._slot_defaults() + T3CM_DEFAULTS
+        rules = list(self.setup.get("t3cm", [])) + self._slot_defaults() + INSPAN_DEFAULTS
         text = json.dumps(rules).replace("{repo}", str(self.repo)).replace("{home}", str(self.home))
         (self.root / "t3cm.json").write_text(text)
 
@@ -204,9 +204,9 @@ class Sandbox:
         glab.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(HERE / 'fake_glab.py'))} \"$@\"\n")
         t3cm = self.bin / "inspan"
         t3cm.write_text(
-            f"#!/bin/sh\nT3CM_STUB_LOG={shlex.quote(str(self.t3cm_log))} "
-            f"T3CM_STUB_FIXTURE={shlex.quote(str(self.root / 't3cm.json'))} "
-            f"T3CM_STUB_CONFIG={shlex.quote(str(self.root / 't3cm-config.json'))} "
+            f"#!/bin/sh\nINSPAN_STUB_LOG={shlex.quote(str(self.t3cm_log))} "
+            f"INSPAN_STUB_FIXTURE={shlex.quote(str(self.root / 't3cm.json'))} "
+            f"INSPAN_STUB_CONFIG={shlex.quote(str(self.root / 't3cm-config.json'))} "
             f"exec {shlex.quote(sys.executable)} {shlex.quote(str(HERE / 'stub_t3cm_mcp.py'))} --cli \"$@\"\n"
         )
         sysctl = self.bin / "systemctl"
@@ -250,8 +250,8 @@ class Sandbox:
                                            "T3_STUB_FIXTURE": str(self.root / "t3.json")}}}
             if "t3cm" in self.setup:
                 servers["inspan"] = {"command": sys.executable, "args": [str(HERE / "stub_t3cm_mcp.py")],
-                                   "env": {"T3CM_STUB_LOG": str(self.t3cm_log),
-                                           "T3CM_STUB_FIXTURE": str(self.root / "t3cm.json")}}
+                                   "env": {"INSPAN_STUB_LOG": str(self.t3cm_log),
+                                           "INSPAN_STUB_FIXTURE": str(self.root / "t3cm.json")}}
             (self.repo / ".mcp.json").write_text(json.dumps({"mcpServers": servers}))
             (self.repo / ".git" / "info" / "exclude").write_text(".mcp.json\n")
         (self.root / "repo-base.json").write_text(json.dumps(repo_snapshot(self.repo)))
@@ -290,7 +290,7 @@ class Sandbox:
         return {**keep, "HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin",
                 "XDG_CONFIG_HOME": str(self.root / "config"), "XDG_STATE_HOME": str(self.root / "state"),
                 "T3CODE_HOME": str(self.root / "t3home"), "T3CODE_THREAD_ID": SELF,
-                "T3CM_PORT": str(free_port()),
+                "INSPAN_PORT": str(free_port()),
                 "GH_FAKE_DIR": str(self.root), "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": "file"}
 
     def prompt(self, text):

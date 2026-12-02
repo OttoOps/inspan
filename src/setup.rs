@@ -103,7 +103,7 @@ pub async fn probe_t3cm(home: &Path, port_raw: Option<&str>) -> T3cmProbe {
                         "binary": binary,
                         "running": false,
                         "connected": false,
-                        "error": format!("T3CM_PORT='{raw}' is not a port number"),
+                        "error": format!("INSPAN_PORT='{raw}' is not a port number"),
                     }),
                     port: None,
                     running: false,

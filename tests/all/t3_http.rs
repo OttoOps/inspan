@@ -110,7 +110,7 @@ async fn mcp(State(s): State<S>, headers: HeaderMap, Json(body): Json<Value>) ->
 
 #[tokio::test]
 async fn oauth_session_calls_reauth_and_revoke() {
-    if std::env::var_os("T3CM_T3_HTTP_CHILD").is_none() {
+    if std::env::var_os("INSPAN_T3_HTTP_CHILD").is_none() {
         let home = tempfile::tempdir().unwrap();
         let store = Store::open(&home.path().join("state")).unwrap();
         let label = inspan::t3_http::instance_label(store.path());
@@ -128,12 +128,12 @@ async fn oauth_session_calls_reauth_and_revoke() {
         ]);
         let out = tokio::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "t3_http::oauth_session_calls_reauth_and_revoke", "--nocapture"])
-            .env("T3CM_T3_HTTP_CHILD", "1")
+            .env("INSPAN_T3_HTTP_CHILD", "1")
             .env("FAKE_T3_LOG", &log)
             .env("FAKE_T3_SESSIONS", list.to_string())
             .env("T3CODE_HOME", home.path())
-            .env("T3CM_T3_BIN", &bin)
-            .env_remove("T3CM_T3_ORIGIN")
+            .env("INSPAN_T3_BIN", &bin)
+            .env_remove("INSPAN_T3_ORIGIN")
             .output()
             .await
             .unwrap();
@@ -248,17 +248,17 @@ async fn until(what: &str, deadline: std::time::Duration, mut ok: impl FnMut() -
 }
 
 async fn in_child(test: &str) -> bool {
-    if std::env::var_os("T3CM_T3_HTTP_CHILD").is_some() {
+    if std::env::var_os("INSPAN_T3_HTTP_CHILD").is_some() {
         return true;
     }
     let home = tempfile::tempdir().unwrap();
     let out = tokio::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture"])
-        .env("T3CM_T3_HTTP_CHILD", "1")
+        .env("INSPAN_T3_HTTP_CHILD", "1")
         .env("T3CODE_HOME", home.path())
         .env("HOME", home.path())
-        .env_remove("T3CM_T3_ORIGIN")
-        .env_remove("T3CM_T3_BIN")
+        .env_remove("INSPAN_T3_ORIGIN")
+        .env_remove("INSPAN_T3_BIN")
         .output()
         .await
         .unwrap();
@@ -402,7 +402,7 @@ async fn recovers_when_t3_never_answers_initialized() {
 async fn voice_session_is_lazy_stored_refreshed_rotated_and_redacted() {
     use inspan::clock::FakeClock;
 
-    if std::env::var_os("T3CM_T3_HTTP_CHILD").is_none() {
+    if std::env::var_os("INSPAN_T3_HTTP_CHILD").is_none() {
         let home = tempfile::tempdir().unwrap();
         let store = Store::open(&home.path().join("state")).unwrap();
         let mcp_label = inspan::t3_http::instance_label(store.path());
@@ -417,12 +417,12 @@ async fn voice_session_is_lazy_stored_refreshed_rotated_and_redacted() {
         ]);
         let out = tokio::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "t3_http::voice_session_is_lazy_stored_refreshed_rotated_and_redacted", "--nocapture"])
-            .env("T3CM_T3_HTTP_CHILD", "1")
+            .env("INSPAN_T3_HTTP_CHILD", "1")
             .env("FAKE_T3_LOG", home.path().join("t3.log"))
             .env("FAKE_T3_SESSIONS", list.to_string())
             .env("T3CODE_HOME", home.path())
-            .env("T3CM_T3_BIN", env!("CARGO_BIN_EXE_t3cm-fake-mcp"))
-            .env_remove("T3CM_T3_ORIGIN")
+            .env("INSPAN_T3_BIN", env!("CARGO_BIN_EXE_t3cm-fake-mcp"))
+            .env_remove("INSPAN_T3_ORIGIN")
             .output()
             .await
             .unwrap();
@@ -520,19 +520,19 @@ async fn t3_origin_must_be_loopback_http_or_https() {
     use inspan::store::StoredToken;
 
     const TEST: &str = "t3_http::t3_origin_must_be_loopback_http_or_https";
-    if std::env::var_os("T3CM_T3_HTTP_CHILD").is_none() {
+    if std::env::var_os("INSPAN_T3_HTTP_CHILD").is_none() {
         for explicit in [None, Some("http://t3.acme.example:3773/")] {
             let home = tempfile::tempdir().unwrap();
             let mut cmd = tokio::process::Command::new(std::env::current_exe().unwrap());
             cmd.args(["--exact", TEST, "--nocapture"])
-                .env("T3CM_T3_HTTP_CHILD", "1")
+                .env("INSPAN_T3_HTTP_CHILD", "1")
                 .env("T3CODE_HOME", home.path())
                 .env("HOME", home.path())
-                .env("T3CM_T3_BIN", env!("CARGO_BIN_EXE_t3cm-fake-mcp"))
+                .env("INSPAN_T3_BIN", env!("CARGO_BIN_EXE_t3cm-fake-mcp"))
                 .env("FAKE_T3_LOG", home.path().join("t3.log"))
-                .env_remove("T3CM_T3_ORIGIN");
+                .env_remove("INSPAN_T3_ORIGIN");
             if let Some(origin) = explicit {
-                cmd.env("T3CM_T3_ORIGIN", origin);
+                cmd.env("INSPAN_T3_ORIGIN", origin);
             }
             let out = cmd.output().await.unwrap();
             let stdout = String::from_utf8_lossy(&out.stdout);
@@ -578,9 +578,9 @@ async fn t3_origin_must_be_loopback_http_or_https() {
         assert!(log.is_empty(), "no pairing code was minted for a refused origin: {log}");
     };
 
-    if std::env::var_os("T3CM_T3_ORIGIN").is_some() {
+    if std::env::var_os("INSPAN_T3_ORIGIN").is_some() {
         runtime("http://127.0.0.1:3773");
-        refuses(&refusal("the T3 Code origin http://t3.acme.example:3773", "T3CM_T3_ORIGIN")).await;
+        refuses(&refusal("the T3 Code origin http://t3.acme.example:3773", "INSPAN_T3_ORIGIN")).await;
         return;
     }
 

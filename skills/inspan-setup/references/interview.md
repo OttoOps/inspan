@@ -240,7 +240,7 @@ maxTicketsTotal` and `inspan config get maxActiveWork` for the caps (`8` for
 the ticket cap when the file does not set it, and `null` for the execution
 cap, which then equals the ticket cap). Pass `--port <port>` to
 `inspan config` commands when the service runs on a non-default port
-(`T3CM_PORT`). Effective values materialize defaults such as `launch`, so use
+(`INSPAN_PORT`). Effective values materialize defaults such as `launch`, so use
 them for display only; keep omitted keys omitted when writing changes below.
 
 Ask one question at a time in this order, showing the current value on each
@@ -383,7 +383,7 @@ and [the `board.remote` keys](https://ottoops.com/t3-codemode/config.html#remote
 **The current setting** is the `remote` object that `inspan status` prints:
 `mode`, `enabled`, `origin`. When the service is not running,
 `inspan config get board.remote` shows what it will start with. When the
-service runs on a port other than the default (`T3CM_PORT`), pass the same
+service runs on a port other than the default (`INSPAN_PORT`), pass the same
 `--port <port>` to every `inspan status`, `inspan board expose` and
 `inspan board unexpose` below.
 

@@ -204,12 +204,12 @@ async fn stdio_crash_fails_now_and_later_calls_fast() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn stdio_env_passthrough_and_redaction() {
-    unsafe { std::env::set_var("T3CM_CLIENT_TEST_LEAK", "should-not-pass") };
+    unsafe { std::env::set_var("INSPAN_CLIENT_TEST_LEAK", "should-not-pass") };
     let c = stdio(&[("FAKE_TOKEN", TOKEN)]).await;
     assert_eq!(c.call("env", json!({"name": "FAKE_TOKEN"})).await.unwrap(), json!({"value": TOKEN}));
     let path = std::env::var("PATH").unwrap();
     assert_eq!(c.call("env", json!({"name": "PATH"})).await.unwrap(), json!({"value": path}));
-    assert_eq!(c.call("env", json!({"name": "T3CM_CLIENT_TEST_LEAK"})).await.unwrap(), json!({"value": null}));
+    assert_eq!(c.call("env", json!({"name": "INSPAN_CLIENT_TEST_LEAK"})).await.unwrap(), json!({"value": null}));
 
     let err = c.call("fail_with_env", json!({"name": "FAKE_TOKEN"})).await.unwrap_err();
     assert_eq!(err, UpstreamError::Tool(format!("fk.fail_with_env: token rejected: {REDACTED}")));

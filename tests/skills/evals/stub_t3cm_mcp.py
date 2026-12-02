@@ -19,7 +19,7 @@ DESCRIPTIONS = {
 
 
 def rules():
-    path = os.environ.get("T3CM_STUB_FIXTURE")
+    path = os.environ.get("INSPAN_STUB_FIXTURE")
     if not path:
         return []
     with open(path) as f:
@@ -27,14 +27,14 @@ def rules():
 
 
 def log(name, args):
-    path = os.environ.get("T3CM_STUB_LOG")
+    path = os.environ.get("INSPAN_STUB_LOG")
     if path:
         with open(path, "a") as f:
             f.write(json.dumps({"tool": name, "input": args}) + "\n")
 
 
 def earlier_calls(pattern):
-    path = os.environ.get("T3CM_STUB_LOG")
+    path = os.environ.get("INSPAN_STUB_LOG")
     if not path or not os.path.exists(path):
         return 0
     with open(path) as f:
@@ -88,7 +88,7 @@ def main():
             sys.stdout.write(text + "\n")
             return
         if args[:2] == ["config", "get"]:
-            with open(os.environ["T3CM_STUB_CONFIG"]) as f:
+            with open(os.environ["INSPAN_STUB_CONFIG"]) as f:
                 value = json.load(f)
             for key in (args[2].split(".") if len(args) > 2 else []):
                 value = value.get(key) if isinstance(value, dict) else None

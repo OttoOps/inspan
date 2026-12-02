@@ -915,7 +915,7 @@ the merge watch after `queued` or `waiting` instead when:
 - this ticket has no parent (the `wf.init` result has no `parent`, as with
   `root: true`), or
 - inspan's `config.json` sets `board.reconcileIdleMinutes` to `0`, which
-  turns the reconcile off. The file is at `$T3CM_CONFIG`, else in the
+  turns the reconcile off. The file is at `$INSPAN_CONFIG`, else in the
   inspan config directory (`~/.config/inspan/` on Linux,
   `~/Library/Application Support/inspan/` on macOS,
   `%LOCALAPPDATA%\inspan\` on Windows), or in the legacy `t3-codemode`
