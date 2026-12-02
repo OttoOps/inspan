@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO=OttoOps/t3-codemode
+REPO=OttoOps/inspan
 RELEASES="${INSPAN_RELEASES_URL:-${T3CM_RELEASES_URL:-https://github.com/$REPO/releases}}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" && pwd)"
 CRATE="$(dirname "$HERE")"

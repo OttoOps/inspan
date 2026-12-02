@@ -435,9 +435,9 @@ class RemoteBoardSetupTests(unittest.TestCase):
 
     def test_the_remote_interview_links_the_book(self):
         text = self.remote()
-        self.assertIn("https://ottoops.com/t3-codemode/board.html#remote-access", text)
-        self.assertIn("https://ottoops.com/t3-codemode/config.html#remote-board", text)
-        self.assertIn("https://ottoops.com/t3-codemode/board.html#reverse-proxy-examples", text)
+        self.assertIn("https://ottoops.com/inspan/board.html#remote-access", text)
+        self.assertIn("https://ottoops.com/inspan/config.html#remote-board", text)
+        self.assertIn("https://ottoops.com/inspan/board.html#reverse-proxy-examples", text)
         heads = {anchor(h) for h in re.findall(r"^#+ (.+)$", self.board, re.M)}
         self.assertTrue({"remote-access", "reverse-proxy-examples"} <= heads)
 
@@ -501,12 +501,12 @@ class FlowSetupTests(unittest.TestCase):
 
     def test_the_flow_interview_links_the_book(self):
         text = self.flow()
-        self.assertIn("https://ottoops.com/t3-codemode/config.html#flow", text)
-        self.assertIn("https://ottoops.com/t3-codemode/board.html#the-flow", text)
+        self.assertIn("https://ottoops.com/inspan/config.html#flow", text)
+        self.assertIn("https://ottoops.com/inspan/board.html#the-flow", text)
         config_heads = {anchor(h) for h in re.findall(r"^#+ (.+)$", self.config_doc, re.M)}
         board_heads = {anchor(h) for h in re.findall(r"^#+ (.+)$", self.board_doc, re.M)}
         self.assertIn("flow", config_heads)
-        self.assertIn("https://ottoops.com/t3-codemode/config.html#the-ticket-cap", text)
+        self.assertIn("https://ottoops.com/inspan/config.html#the-ticket-cap", text)
         self.assertIn("the-ticket-cap", config_heads)
         self.assertIn("the-flow", board_heads)
 
