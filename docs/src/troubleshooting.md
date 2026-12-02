@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with `t3cm status`. It prints the running service's `/healthz`, and most
+Start with `inspan status`. It prints the running service's `/healthz`, and most
 problems show up there:
 
 | Field | Tells you |
@@ -17,27 +17,27 @@ The service logs to:
 
 | OS | Logs | Service state |
 |---|---|---|
-| Linux | `journalctl --user -u t3-codemode` | `systemctl --user status t3-codemode` |
-| macOS | `~/Library/Logs/t3-codemode/t3cm.log`, and `launchd.log` beside it for what the service writes to stderr | `launchctl print gui/$(id -u)/com.ottoops.t3-codemode` |
-| Windows | `%LOCALAPPDATA%\t3-codemode\logs\t3cm.log` | `Get-ScheduledTask t3-codemode \| Get-ScheduledTaskInfo` |
+| Linux | `journalctl --user -u inspan` | `systemctl --user status inspan` |
+| macOS | `~/Library/Logs/inspan/inspan.log`, and `launchd.log` beside it for what the service writes to stderr | `launchctl print gui/$(id -u)/com.ottoops.inspan` |
+| Windows | `%LOCALAPPDATA%\inspan\logs\inspan.log` | `Get-ScheduledTask inspan \| Get-ScheduledTaskInfo` |
 
-A log file rolls to `t3cm.log.1` at start once it passes 10 MB. Set
+A log file rolls to `inspan.log.1` at start once it passes 10 MB. Set
 `RUST_LOG=debug` in the service's environment for more.
 
-## `is t3cm serving on 127.0.0.1:47731?`
+## `is inspan serving on 127.0.0.1:47731?`
 
-`t3cm status`, `exec` or `search` could not reach the service. The message
+`inspan status`, `exec` or `search` could not reach the service. The message
 goes on with the command that starts the service on your OS and where its logs
 are.
 
 - The service-state command in the table above shows whether it runs, and the
   log shows why it stopped. On Windows a stopped task starts again within five
-  minutes unless it is disabled; `Enable-ScheduledTask t3-codemode` and
-  `Start-ScheduledTask t3-codemode` bring it back now.
+  minutes unless it is disabled; `Enable-ScheduledTask inspan` and
+  `Start-ScheduledTask inspan` bring it back now.
 - `serve` fails with `binding 127.0.0.1:47731` when something else holds the
-  port. Pick another with `--port` or `T3CM_PORT`, and register the MCP server
+  port. Pick another with `--port` or `INSPAN_PORT`, and register the MCP server
   with the same port.
-- A service on another port needs `--port` or `T3CM_PORT` on the CLI too.
+- A service on another port needs `--port` or `INSPAN_PORT` on the CLI too.
 
 ## `t3.connected` is false
 
@@ -46,26 +46,26 @@ are.
 - `T3 Code is not running here: no readable .../server-runtime.json`: start T3
   Code. If T3 keeps its home somewhere other than `~/.t3`, set `T3CODE_HOME`
   for the service.
-- `t3cm refuses the T3 Code origin ... from ...`: the origin is plain
-  `http://` on a host that is not loopback, so t3cm will not send its T3
+- `inspan refuses the T3 Code origin ... from ...`: the origin is plain
+  `http://` on a host that is not loopback, so Inspan will not send its T3
   bearer there. Fix the source the message names: unset or correct
-  `T3CM_T3_ORIGIN`, or point T3 Code at a loopback or `https://` origin. See
+  `INSPAN_T3_ORIGIN`, or point T3 Code at a loopback or `https://` origin. See
   [Security model](security.md#t3-sign-in).
-- `no t3 binary found; set T3CM_T3_BIN`: the service could not find the `t3`
-  CLI it uses to mint pairing codes. Set `T3CM_T3_BIN` to its path.
+- `no t3 binary found; set INSPAN_T3_BIN`: the service could not find the `t3`
+  CLI it uses to mint pairing codes. Set `INSPAN_T3_BIN` to its path.
 - `` `t3 ...` failed: ``: the `t3` CLI ran and failed. The rest of the message
   is its stderr.
 - `T3 is unreachable: ...`: T3 Code is not answering on its origin, or a
   request to it timed out. The service keeps retrying, at least every 15
   seconds, so once T3 answers, `t3.connected` turns true and the board banner
-  clears without a restart. This covers T3 Code starting after t3cm, as after
-  a reboot, and T3 Code restarting while t3cm runs. Wakes that failed while
+  clears without a restart. This covers T3 Code starting after Inspan, as after
+  a reboot, and T3 Code restarting while Inspan runs. Wakes that failed while
   T3 was down stay queued and go out once it is back.
 
 If `lastError` is empty, the service log has the reason: a failed attempt goes
 to the log as `T3 not reachable, retrying`. After fixing the cause, run
-`t3cm auth` to sign in from your shell, with the service's `--state-dir` or
-`T3CM_STATE_DIR` if it uses one, then restart the service. It loads the saved
+`inspan auth` to sign in from your shell, with the service's `--state-dir` or
+`INSPAN_STATE_DIR` if it uses one, then restart the service. It loads the saved
 token from that state directory, or signs in again on its own. See
 [T3 sign-in](security.md#t3-sign-in) for the whole flow.
 
@@ -73,14 +73,14 @@ token from that state directory, or signs in again on its own. See
 
 - **A new T3 tool.** The catalog comes from T3's `tools/list`, refreshed every
   10 minutes. Restart the service to pick it up sooner.
-- **An upstream's tools.** Check the upstream's `state` in `t3cm status`.
+- **An upstream's tools.** Check the upstream's `state` in `inspan status`.
   `backoff` means it failed to connect; `lastError` says why and `retryAt` says
   when it tries again. `needs_auth` means the server wants a login: run the
   command its `lastError` names, and the next call after `retryAt` reconnects.
   `disabled` means `enabled: false` in the config. A tool
   that `allow` leaves out, or `deny` names, has no catalog entry at all.
 - **The client's tool list.** Claude Code and Antigravity load MCP servers at
-  session start. A thread opened before you installed or re-registered `t3cm`
+  session start. A thread opened before you installed or re-registered `inspan`
   keeps its old tool list until a new session starts.
 
 ## Antigravity text generation is unavailable
@@ -88,17 +88,17 @@ token from that state directory, or signs in again on its own. See
 T3 Code checks `<profile>/config/mcp_config.json` before using an Antigravity
 profile for system text-generation tasks such as title generation, and disables
 that role whenever `mcpServers` is non-empty. Antigravity agent threads still
-run as normal. Pick another provider as T3's system model, or remove `t3cm`
+run as normal. Pick another provider as T3's system model, or remove `inspan`
 from `mcpServers` in `~/.t3/userdata/providers/antigravity/<hash>/config/mcp_config.json`
 when no other servers remain in that object if you want Antigravity for system
 text generation.
 
-## `t3cm is busy`
+## `inspan is busy`
 
-`t3cm is busy: N runs are in progress and none finished within M ms; retry
+`inspan is busy: N runs are in progress and none finished within M ms; retry
 shortly` means other runs held every one of the `maxConcurrentRuns` slots for
 `runQueueMs`. It is safe to retry. If it happens often, `runs` in
-`t3cm status` shows the load; raise `maxConcurrentRuns` only with the memory
+`inspan status` shows the load; raise `maxConcurrentRuns` only with the memory
 math on [Configuration](config.md#sandbox-and-runs) in mind.
 
 ## A script is cut off
@@ -115,12 +115,12 @@ math on [Configuration](config.md#sandbox-and-runs) in mind.
 ## A call says `target_required` or "not running inside a T3 thread"
 
 `t3` calls reach T3 as the service's own MCP client, so T3 cannot tell which
-thread ran the script. The `X-T3-Thread` header tells `t3cm` who is calling, for
+thread ran the script. The `X-T3-Thread` header tells `inspan` who is calling, for
 `mem`, `vars` and `wf`, but T3 never sees it. A T3 tool that defaults to "this
 thread" or "this project" therefore needs an explicit target in every script:
 pass `allProjects: true`, a `projectId` or a `threadId`.
 
-## `... is denied by the t3-codemode deny list`
+## `... is denied by the inspan deny list`
 
 The tool is on the config's `deny` list, and the host refuses it however the
 script calls it. Retrying will not help. Remove it from `deny` if scripts
@@ -130,15 +130,15 @@ should reach it.
 
 The board answers only on its own host and port: `http://127.0.0.1:<port>/` or
 `http://localhost:<port>/`, where `<port>` is `47731` unless you changed it. A proxy, another hostname, or a page on another
-origin gets 403. POSTs from your own scripts also need the `X-T3CM-CSRF` token
+origin gets 403. POSTs from your own scripts also need the `X-Inspan-CSRF` token
 embedded in the page.
 
-## `t3cm update` rolled back
+## `inspan update` rolled back
 
-`t3cm update` puts the old binary back when the restarted service stops, or does not report the new version on `/healthz` within 45 seconds.
+`inspan update` puts the old binary back when the restarted service stops, or does not report the new version on `/healthz` within 45 seconds.
 The service log says why the new version did not start. If the release
 changed the systemd unit, the message names the saved copy. Install it as the
-update printed, then run `t3cm update` again. If the rollback fails too, the
+update printed, then run `inspan update` again. If the rollback fails too, the
 error says which step failed; check the service state with the command it
 names before you retry. To install a release by hand, download the installer
 as [Install](getting-started.md#install) shows and run it for that release:
@@ -148,43 +148,43 @@ as [Install](getting-started.md#install) shows and run it for that release:
 After an update with `--no-restart`, or one that found the service stopped,
 nothing was restarted, so there is nothing to roll back. If the new version
 misbehaves after you restart the service, run the command the update printed
-to go back to `t3cm.old`.
+to go back to `inspan.old`.
 
-`the service runs ..., but this is ...` means you ran a different `t3cm` than
+`the service runs ..., but this is ...` means you ran a different `inspan` than
 the one the service runs. Run the installed one, which the message names.
 
-`another t3cm update is running` means a second update started while one was
+`another inspan update is running` means a second update started while one was
 still going. Let the first one finish, then run it again if you still need to.
 
 `the service is running but nothing answers on 127.0.0.1:<port>` means the
 service serves another port, or it is up but not answering. Pass its port with
-`--port` (or `T3CM_PORT`) so the update can check the restart. If the port is
+`--port` (or `INSPAN_PORT`) so the update can check the restart. If the port is
 right and the service is stuck, stop it with the command the message names
-(`systemctl --user stop t3-codemode.service`, `launchctl kill TERM` on macOS, or
-`schtasks /End` on Windows) and run `t3cm update` again. The update changed nothing.
+(`systemctl --user stop inspan.service`, `launchctl kill TERM` on macOS, or
+`schtasks /End` on Windows) and run `inspan update` again. The update changed nothing.
 
-`a t3cm <version> answers on 127.0.0.1:<port>, but ... is t3cm <other>` means
+`an inspan <version> answers on 127.0.0.1:<port>, but ... is inspan <other>` means
 the service runs a different version than the binary on disk, usually after an
 update with `--no-restart`. Restart the service with the command the message
 names, so it runs the binary on disk, then run the update again. The update
 changed nothing.
 
-`the service on 127.0.0.1:<port> still runs t3cm <old>` comes from an update
-that found t3cm current but the service behind, and could not restart it: you
+`the service on 127.0.0.1:<port> still runs inspan <old>` comes from an update
+that found Inspan current but the service behind, and could not restart it: you
 passed `--no-restart`, or no systemd unit, launchd agent or scheduled task
 manages the service. Restart it with the command the message names.
 
-`a t3cm <version> answers on 127.0.0.1:<port>, but that listener is not the service`
+`an inspan <version> answers on 127.0.0.1:<port>, but that listener is not the service`
 (or `could not tell whether that listener is the service`) means an unmanaged
-`t3cm` is listening on that port, or `t3cm update` could not confirm the service
+Inspan is listening on that port, or `inspan update` could not confirm the service
 owns it, so it left the service running. Stop that process, pass the service's
-port with `--port` (or `T3CM_PORT`), or restart the service with the command the
+port with `--port` (or `INSPAN_PORT`), or restart the service with the command the
 message names.
 
 ## Still stuck
 
-Search the [issues](https://github.com/OttoOps/t3-codemode/issues), and open one
-with the `t3cm status` output (secrets removed) and the steps that led there.
+Search the [issues](https://github.com/OttoOps/inspan/issues), and open one
+with the `inspan status` output (secrets removed) and the steps that led there.
 Report anything that looks like a security problem through the
-[security policy](https://github.com/OttoOps/t3-codemode/blob/main/.github/SECURITY.md)
+[security policy](https://github.com/OttoOps/inspan/blob/main/.github/SECURITY.md)
 instead.

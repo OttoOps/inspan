@@ -3,7 +3,7 @@
 ## The config file
 
 The config is optional JSON at `config.json` in the config directory.
-`T3CM_CONFIG` points at a different file. Whatever it holds is deep-merged over
+`INSPAN_CONFIG` points at a different file. Whatever it holds is deep-merged over
 the built-in defaults, so a file only needs the keys you change:
 
 | OS | Config and state directory |
@@ -13,25 +13,25 @@ the built-in defaults, so a file only needs the keys you change:
 | Windows | `%LOCALAPPDATA%\inspan\` for both |
 
 Earlier releases used a `t3-codemode` directory in the same places. When
-`inspan/config.json` does not exist, t3cm reads and edits
+`inspan/config.json` does not exist, Inspan reads and edits
 `t3-codemode/config.json` instead. When both exist, `inspan/config.json` wins,
-and t3cm ignores the other file; it never merges the two. On its first start,
-`t3cm serve` moves the `t3-codemode` state directory to `inspan` when the
+and Inspan ignores the other file; it never merges the two. On its first start,
+`inspan serve` moves the `t3-codemode` state directory to `inspan` when the
 `inspan` one is empty or absent, and neither the config file it reads nor a
 `${file:}` reference in it points inside the `t3-codemode` directory. While `inspan` holds no `store.db` and
-`t3-codemode` does, the service keeps using the old store ([ADR 0024](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0024-service-and-workflow-config-files.md)).
+`t3-codemode` does, the service keeps using the old store ([ADR 0024](https://github.com/OttoOps/inspan/blob/main/docs/adr/0024-service-and-workflow-config-files.md)).
 
 The service reads the file at start, and again when
-[`t3cm config`](#change-the-config) or the board's
+[`inspan config`](#change-the-config) or the board's
 [Settings](board.md#settings) saves a change. It does not watch the file, so
 restart it after you edit the file another way or change a
 [restart-only key](#restart-only-keys):
 
 | OS | Restart |
 |---|---|
-| Linux | `systemctl --user restart t3-codemode` |
-| macOS | `launchctl kickstart -k gui/$(id -u)/com.ottoops.t3-codemode` |
-| Windows | `Stop-ScheduledTask t3-codemode; Start-ScheduledTask t3-codemode` |
+| Linux | `systemctl --user restart inspan` |
+| macOS | `launchctl kickstart -k gui/$(id -u)/com.ottoops.inspan` |
+| Windows | `Stop-ScheduledTask inspan; Start-ScheduledTask inspan` |
 
 ```json
 {
@@ -51,17 +51,17 @@ the [work profiles](#work-profiles) that overlay them, live in two other
 files, checked by the same rules:
 
 - `workflow.json` in the same config directory, for the user. `$T3WF_CONFIG`
-  points at a different file. `t3cm setup write` and the board's
+  points at a different file. `inspan setup write` and the board's
   [Workflow and model pickers](board.md#settings) write it.
 - `.inspan.json` at a repository's root, for that repository.
-  `t3cm setup write --repo-config` writes it.
+  `inspan setup write --repo-config` writes it.
 
 Earlier releases read `~/.config/t3-workflow/config.json` (under
 `$XDG_CONFIG_HOME` when that is set) and `.t3-workflow.json`. Each new file
 takes over from its old one the same way `config.json` does: while the new
-file does not exist, t3cm reads the old one; once it does, t3cm ignores the old
+file does not exist, Inspan reads the old one; once it does, Inspan ignores the old
 one and never merges the two. A link that points at nothing counts as no file.
-Every write goes to the new file, starting from what t3cm read, so the first
+Every write goes to the new file, starting from what Inspan read, so the first
 save on an older install copies its settings into the new file and leaves the
 old one as it was.
 
@@ -71,7 +71,7 @@ applies at once. `POST /reload` accepts the path of `workflow.json` as well as
 
 ### Move to the new files
 
-`t3cm migrate` copies each old file to its new path:
+`inspan migrate` copies each old file to its new path:
 
 | Old file | New file |
 |---|---|
@@ -82,26 +82,26 @@ applies at once. `POST /reload` accepts the path of `workflow.json` as well as
 It moves a repository's file when you pass `--repo <path>` or run it inside
 the repository. It copies a file only when the new one does not exist, so it
 never overwrites a new file, and the copy keeps the old file's permissions.
-Every old file stays as it was. An old file that fails the checks t3cm
+Every old file stays as it was. An old file that fails the checks Inspan
 applies when it reads the file is not copied, because the broken copy would
 take over from it; fix it and run `migrate` again. `migrate` leaves
-`installed.json` alone: the next `t3cm skills install` or `update` writes it
+`installed.json` alone: the next `inspan skills install` or `update` writes it
 to the inspan config folder.
 
 `migrate` also moves the legacy `board.instanceId`, `board.ticketModel`,
 `board.ticketEffort` and `board.pool` keys out of `config.json` into
 `models.ticket` in `workflow.json`, so no key belongs to both files. When
 `workflow.json` already sets `models.ticket`, that setting wins, and `migrate`
-removes the board keys without moving them. With `T3CM_CONFIG` set, it copies no
+removes the board keys without moving them. With `INSPAN_CONFIG` set, it copies no
 service config and moves the keys out of that file, unless the file is in the
 `t3-codemode` directory.
 
 It prints what it did with each file. A second run changes nothing. Restart
 the service afterwards so that it reads `inspan/config.json`.
 
-`t3cm doctor` names each old file that has not moved, with the `migrate`
+`inspan doctor` names each old file that has not moved, with the `migrate`
 command that moves it. It warns when an old file sits beside its new file:
-t3cm ignores the old file, so edits to it no longer apply.
+Inspan ignores the old file, so edits to it no longer apply.
 
 On macOS and Windows, where config and state share one directory, `migrate`
 moves only the config. Once `inspan` holds the copied config files, `serve`
@@ -117,7 +117,7 @@ keys carry it, beside the base slots:
 
 - `review` takes `null` (off), a skill name, or `{ "skill", "args"? }`,
   where `args` is a non-empty string the worker passes to the review skill.
-  t3cm never parses it.
+  Inspan never parses it.
 - `models.reviewer` is the model the review skill runs its reviewer on,
   with the same shape as `ticket` and `worker`: `model` with optional
   `effort` and `provider`, or `pool` alone. Unset, it resolves to `null`,
@@ -166,25 +166,25 @@ argument, else the profile on the caller's link or its parent's, else the
 first route matching the call's `files`, else the base slots
 ([wf](globals.md#wf)). `wf.launchTicket`, `wf.dispatch` and the flow store
 a profile on a ticket's link, and a GitHub issue's `profile:<name>` label
-gives a flow launch its profile. `t3cm slots --profile <name>` or
-`--files <path,...>` prints the overlay. `t3cm doctor` checks each
+gives a flow launch its profile. `inspan slots --profile <name>` or
+`--files <path,...>` prints the overlay. `inspan doctor` checks each
 profile's schema, skills, models, efforts and pools, each route's globs and
 target, and warns when a worker and its reviewer resolve to the same
-driver, in the base slots or in a profile that sets either. `t3cm setup
+driver, in the base slots or in a profile that sets either. `inspan setup
 write` merges `profiles` by name, where `null` deletes one, and `--unset`
 takes `models.reviewer`, `profiles.<name>`, `profiles` and `routes`.
-[ADR 0027](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0027-first-class-workflow-profiles.md)
+[ADR 0027](https://github.com/OttoOps/inspan/blob/main/docs/adr/0027-first-class-workflow-profiles.md)
 records the design.
 
 ## Change the config
 
 On a local board, [Settings](board.md#settings) edits every key with the same
 checks and reload as the commands below, apart from the few files it leaves to
-`t3cm config edit`. It uses the
+`inspan config edit`. It uses the
 [settings API](board.md#settings-api), which takes whole values in place of
 paths, so it always saves a list whole.
 
-`t3cm config` reads and changes the config file. Before it writes, it checks
+`inspan config` reads and changes the config file. Before it writes, it checks
 the whole result as config load does, so a rejected change prints the field
 that failed and leaves the file as it was. After `set`, `unset` or a saved
 `edit`, it asks the running service to reload the file and prints the keys
@@ -192,20 +192,20 @@ that still need a restart.
 
 | Command | Does |
 |---|---|
-| `t3cm config get [<path>]` | Prints the value in effect as JSON, defaults included. Without a path, it prints the whole config. |
-| `t3cm config set <path> <value>` | Changes one key. The value is parsed as JSON, and a value that is not JSON is taken as a string. |
-| `t3cm config unset <path>` | Removes one key from the file so that its default applies, or removes one item from a list. |
-| `t3cm config edit` | Opens a copy of the file in `$VISUAL` or `$EDITOR` and replaces the file once the copy is valid. |
-| `t3cm config validate` | Checks the file and exits 1 when it is invalid. |
+| `inspan config get [<path>]` | Prints the value in effect as JSON, defaults included. Without a path, it prints the whole config. |
+| `inspan config set <path> <value>` | Changes one key. The value is parsed as JSON, and a value that is not JSON is taken as a string. |
+| `inspan config unset <path>` | Removes one key from the file so that its default applies, or removes one item from a list. |
+| `inspan config edit` | Opens a copy of the file in `$VISUAL` or `$EDITOR` and replaces the file once the copy is valid. |
+| `inspan config validate` | Checks the file and exits 1 when it is invalid. |
 
 ```sh
-t3cm config get board.feed
-t3cm config set board.feed 80
-t3cm config set deny '["t3_project_delete", "t3_environment_unlink", "t3_thread_interrupt"]'
-t3cm config set pools.opus '{"driver": "claudeAgent", "model": "claude-opus-5-5", "members": [{"instanceId": "claude-a"}]}'
-t3cm config set pools.opus.members.0.weight 3
-t3cm config set 'pools."gpt-6.1".effort' high
-t3cm config unset board.feed
+inspan config get board.feed
+inspan config set board.feed 80
+inspan config set deny '["t3_project_delete", "t3_environment_unlink", "t3_thread_interrupt"]'
+inspan config set pools.opus '{"driver": "claudeAgent", "model": "claude-opus-5-5", "members": [{"instanceId": "claude-a"}]}'
+inspan config set pools.opus.members.0.weight 3
+inspan config set 'pools."gpt-6.1".effort' high
+inspan config unset board.feed
 ```
 
 A path joins key names with dots and names a list item by its index from 0,
@@ -225,13 +225,13 @@ longer follows the one it came from.
 change leaves the file valid. Use `edit` to repair a file with several errors
 or broken JSON.
 
-When a change adds or alters a pool, t3cm asks the running service whether
+When a change adds or alters a pool, Inspan asks the running service whether
 each member of that pool is a T3 provider instance and has the pool's
 `driver`. A change that repairs another key does not ask about a pool it
-leaves alone. When t3cm cannot read a pool's earlier entry, it counts that
+leaves alone. When Inspan cannot read a pool's earlier entry, it counts that
 pool as changed, so an `edit` that repairs broken JSON asks about every pool.
 `validate` asks about every pool. If the service or T3 does not answer, or you
-pass `--no-t3`, t3cm warns that it did not check the members and goes on,
+pass `--no-t3`, Inspan warns that it did not check the members and goes on,
 since each pick checks them again. `--port` names the service's port when it
 is not the default.
 
@@ -242,16 +242,16 @@ since the service last read it. The service checks the file first and keeps
 the config it was running when the file is invalid. A `set` that changes
 nothing still reloads.
 
-The reload goes to the service on `--port` or `T3CM_PORT`, and that service
+The reload goes to the service on `--port` or `INSPAN_PORT`, and that service
 reloads only when it reads the file you changed. If it reads another file,
-t3cm names that file. If no service answers, or the service is older than this
-t3cm, t3cm says that it did not reload and prints the restart command. t3cm
-saves the file in each case. When the service rejects the saved file, t3cm
+Inspan names that file. If no service answers, or the service is older than this
+Inspan, Inspan says that it did not reload and prints the restart command. Inspan
+saves the file in each case. When the service rejects the saved file, Inspan
 prints its error and exits 1.
 
 Work already under way can finish with the value it started with. An open
 link keeps its `link` numbers, a run keeps its CPU and time limits, and an
-open ask keeps its poll interval. A `t3cm stdio` process reads the file only
+open ask keeps its poll interval. An `inspan stdio` process reads the file only
 at start.
 
 ### Restart-only keys
@@ -266,23 +266,23 @@ at start.
 Every other key takes effect on reload. The service keeps the starting value
 of these four until it restarts, and each reload names the ones whose saved
 value differs from that.
-[ADR 0009](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0009-reload-config-in-place.md)
+[ADR 0009](https://github.com/OttoOps/inspan/blob/main/docs/adr/0009-reload-config-in-place.md)
 records why, and
-[ADR 0023](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0023-harness-interface.md)
+[ADR 0023](https://github.com/OttoOps/inspan/blob/main/docs/adr/0023-harness-interface.md)
 adds `harness`.
 
-### How t3cm writes the file
+### How Inspan writes the file
 
 A write replaces the file in one step. It keeps the file's permissions, a
-symlink to it, and the formatting of the values it does not change. t3cm
+symlink to it, and the formatting of the values it does not change. Inspan
 refuses to write when the file changed after it read it, and you run the
-command again. `t3cm config`, the board, `t3cm board expose` and
-`t3cm board unexpose` take turns through a lock file beside the config,
-`.config.json.t3cm-lock` for the default name. Your editor does not take that
+command again. `inspan config`, the board, `inspan board expose` and
+`inspan board unexpose` take turns through a lock file beside the config,
+`.config.json.inspan-lock` for the default name. Your editor does not take that
 lock, so its save during a write can still be lost.
 
-When the copy from `edit` is invalid and t3cm runs in a terminal, it offers to
-open the copy again. If t3cm does not save a copy that you changed, it keeps
+When the copy from `edit` is invalid and Inspan runs in a terminal, it offers to
+open the copy again. If Inspan does not save a copy that you changed, it keeps
 that copy and prints its path.
 
 ## Keys
@@ -334,7 +334,7 @@ digest of its next wake. A parent under an overseer thread keeps the usual
 path whatever `relay` says, so the switch matters on `ticket` -> `worker` for
 board tickets. Set `"relay": false` on a child policy to send those messages
 through the parent again. See
-[ADR 0013](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0013-relay-worker-gates-past-the-ticket.md).
+[ADR 0013](https://github.com/OttoOps/inspan/blob/main/docs/adr/0013-relay-worker-gates-past-the-ticket.md).
 The same switch covers a worker's [`wf.pr`](globals.md#wfpr) events: with
 `relay` on, the service checks an opened PR, records a new head and opens
 the merge card for a board ticket, and with it off each event wakes the
@@ -395,7 +395,7 @@ or waiting on a person, without holding back the flow. With
 `maxActiveWork: 2` and `maxTicketsTotal: 4`, two working tickets fill the
 execution slots and the flow waits; pausing one of them frees a pick, while a
 ticket running two workers fills both slots on its own. See
-[ADR 0028](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0028-execution-slots-beside-the-ticket-cap.md).
+[ADR 0028](https://github.com/OttoOps/inspan/blob/main/docs/adr/0028-execution-slots-beside-the-ticket-cap.md).
 
 ### Board
 
@@ -403,12 +403,12 @@ All under `board`:
 
 | Key | Default | Does |
 |---|---|---|
-| `ticketModel`, `ticketEffort` | `claude-opus-5-5`, `high` | Legacy fallback for ticket launches when `models.ticket` is unset in repo and user workflow configs. Move these into `models.ticket`; `t3cm doctor` warns when they are set. |
+| `ticketModel`, `ticketEffort` | `claude-opus-5-5`, `high` | Legacy fallback for ticket launches when `models.ticket` is unset in repo and user workflow configs. Move these into `models.ticket`; `inspan doctor` warns when they are set. |
 | `askInstanceId` | unset | Provider instance for the ask box when `askPool` is unset. When unset, defaults to an enabled `claudeAgent` instance for the default ask model. |
 | `askModel`, `askEffort` | `claude-haiku-5-5`, unset | Model and effort for the ask box's scratch threads when `askPool` is unset. |
 | `askPool` | unset | Pool from `pools` for the ask box. Takes precedence over `askInstanceId`, `askModel` and `askEffort`, running the picked member's model. See [Pools](#pools). |
-| `instanceId` | `claudeAgent` | Legacy fallback T3 provider instance for ticket launches when `models.ticket` is unset. No longer applies to the ask box; use `models.ticket` for tickets and `board.askInstanceId` for the ask box. `t3cm doctor` warns when it is set. |
-| `pool` | unset | Legacy fallback pool from `pools` for ticket launches when `models.ticket` is unset. No longer applies to the ask box; use `models.ticket` for tickets and `board.askPool` for the ask box. `t3cm doctor` warns when it is set. See [Pools](#pools). |
+| `instanceId` | `claudeAgent` | Legacy fallback T3 provider instance for ticket launches when `models.ticket` is unset. No longer applies to the ask box; use `models.ticket` for tickets and `board.askInstanceId` for the ask box. `inspan doctor` warns when it is set. |
+| `pool` | unset | Legacy fallback pool from `pools` for ticket launches when `models.ticket` is unset. No longer applies to the ask box; use `models.ticket` for tickets and `board.askPool` for the ask box. `inspan doctor` warns when it is set. See [Pools](#pools). |
 | `runtimeMode` | `full-access` | Runtime mode for launches. The service has no thread to inherit a mode from. |
 | `askPollSecs` | `4` | How often an open ask is checked for its answer |
 | `askTimeoutMinutes` | `15` | How long an ask may run |
@@ -424,7 +424,7 @@ All under `board`:
 #### Remote board
 
 `board.remote` is off by default (`null`). To serve the board over Tailscale
-Serve, run `t3cm board expose --tailscale` (which sets `tailscale serve` on
+Serve, run `inspan board expose --tailscale` (which sets `tailscale serve` on
 HTTPS port `47732` and writes `board.remote` for you) and restart the service,
 or edit `config.json` directly:
 
@@ -458,10 +458,10 @@ HTTPS origin:
 
 | Key | Default | Does |
 |---|---|---|
-| `mode` | `"off"` | `"off"`: refuse all remote and proxied requests (403). `"pairing"`: require a session cookie minted via `t3cm board pair` and redeemed through `/pair#<token>`. `"tailscale"`: verify `Tailscale-User-Login` (injected by Tailscale Serve) against `allowUsers` or the host's own Tailscale login. |
+| `mode` | `"off"` | `"off"`: refuse all remote and proxied requests (403). `"pairing"`: require a session cookie minted via `inspan board pair` and redeemed through `/pair#<token>`. `"tailscale"`: verify `Tailscale-User-Login` (injected by Tailscale Serve) against `allowUsers` or the host's own Tailscale login. |
 | `origin` | unset | Required when `mode` is not `"off"`. Canonical `https://` origin with no path, query, fragment, or credentials, such as `"https://box.acme.ts.net:47732"` or `"https://board.example.com"`. |
 | `allowUsers` | `[]` | Tailscale logins allowed in `"tailscale"` mode (matched case-insensitively). When omitted or empty, defaults to the host's own login from `tailscale status --json`. When non-empty, it replaces that default, so include your own login if you want to keep access. Ignored outside `"tailscale"` mode. |
-| `requirePairing` | `false` | When `true` in `"tailscale"` mode, requires both an allowed `Tailscale-User-Login` and a valid `__Host-t3cm_session` pairing cookie minted with `t3cm board pair`. Pairing is always required in `"pairing"` mode. |
+| `requirePairing` | `false` | When `true` in `"tailscale"` mode, requires both an allowed `Tailscale-User-Login` and a valid `__Host-inspan_session` pairing cookie minted with `inspan board pair`. Pairing is always required in `"pairing"` mode. |
 | `settingsUsers` | `[]` | Tailscale logins that may open [Settings](board.md#settings) from a remote board in `"tailscale"` mode (matched case-insensitively). When omitted or empty, only the host's own login may. When non-empty, it replaces that default. Each entry must also be in `allowUsers` when `allowUsers` is set. Ignored outside `"tailscale"` mode, where remote Settings stay closed. |
 
 `/mcp`, `/healthz` and `/reload` remain strictly loopback-only regardless of `board.remote`.
@@ -528,8 +528,8 @@ prices. The pool then fills the subscription until limit marking takes it out,
 and the metered accounts take over after that, cheapest first. Cost never overrides a reserve
 or a limit. The pick reason names the cost, as in
 `cheapest: cost 0, weighted: weight 1 of 2`. Costs come from config only, since
-t3cm cannot see provider pricing;
-[ADR 0004](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0004-cost-for-pool-picks.md)
+Inspan cannot see provider pricing;
+[ADR 0004](https://github.com/OttoOps/inspan/blob/main/docs/adr/0004-cost-for-pool-picks.md)
 records the choice.
 
 A pick skips a member that T3 reports as disabled or constrained, a member
@@ -588,8 +588,8 @@ included, else its instance's default, else `0`. Picks, `warnings` and
 `wf.pools()` all use the effective reserve, and `wf.pools()` reports it with
 `reserveInherited`, `true` when the member sets none. At load, an instance
 reserve must be from 0 to 100. Set and clear one with
-`t3cm config set instances.claude-prime.reserve 40` and
-`t3cm config unset instances.claude-prime.reserve`; `t3cm config unset
+`inspan config set instances.claude-prime.reserve 40` and
+`inspan config unset instances.claude-prime.reserve`; `inspan config unset
 pools.opus.members.0.reserve` returns a member to its instance's default.
 
 #### Sole members
@@ -650,13 +650,13 @@ named for its class:
 ```
 
 A mixed pool has no pool-level `driver`, `model` or `effort`, and config load
-rejects one that sets them. Every member needs a `model`. t3cm does not group
+rejects one that sets them. Every member needs a `model`. Inspan does not group
 models into tiers on its own, so a new model joins a tier when you add it to
 the pool. The same instance can be a member of several pools, each with its
 own model. Weights and credits are per pool, and a usage limit benches the
 instance in every pool it belongs to. With a mixed pool active for a board
 launch, passing `model` to `wf.launchTicket` overrides the pool, while passing
-`effort` alone fails since each member runs its own model. [ADR 0005](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0005-tiers-are-mixed-pools.md)
+`effort` alone fails since each member runs its own model. [ADR 0005](https://github.com/OttoOps/inspan/blob/main/docs/adr/0005-tiers-are-mixed-pools.md)
 records why tiers work this way.
 
 #### Limits
@@ -670,8 +670,8 @@ looks only at runs on pool members from the last 24 hours.
 
 The reset time comes from T3's limit snooze. With T3's "snooze limited
 threads" setting on, T3 snoozes a thread that stops on a limit until its
-account resets, and t3cm takes that time when it first sees the stop. With the
-setting off, t3cm cannot see the reset, so it holds the member for
+account resets, and Inspan takes that time when it first sees the stop. With the
+setting off, Inspan cannot see the reset, so it holds the member for
 `limitHoldMinutes` from when it saw the stop. Turn the setting on in T3 to get
 exact reset times.
 
@@ -683,8 +683,8 @@ A stop with a later reset extends a member's mark, and one with an earlier
 reset leaves it as it is. The
 pass clears a mark once its reset passes, and the member is picked again.
 Marks live in `store.db`, so they survive a restart. `wf.pools()` shows each
-mark's reset time and the thread that set it. [ADR 0001](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0001-usage-signal-for-pools.md)
-records why t3cm reads limits this way.
+mark's reset time and the thread that set it. [ADR 0001](https://github.com/OttoOps/inspan/blob/main/docs/adr/0001-usage-signal-for-pools.md)
+records why Inspan reads limits this way.
 
 Board ticket launches and `wf.launchTicket` resolve their pool or model from
 the `models.ticket` slot first, checking repo `.inspan.json` and
@@ -706,16 +706,16 @@ The workflow skills do that for each launch when their `model worker` or
 `model ticket` slot names a pool, as `"worker": {"pool": "opus"}`, and the
 worker does it for its reviewer when `model reviewer` names one, passing
 `avoidDriver` so a mixed pool gives it another provider; see
-[A pool on a model slot](https://github.com/OttoOps/t3-codemode/blob/main/skills/inspan-workflow/slots.md#a-pool-on-a-model-slot).
+[A pool on a model slot](https://github.com/OttoOps/inspan/blob/main/skills/inspan-workflow/slots.md#a-pool-on-a-model-slot).
 Pools are per T3 environment, since instance ids belong to one T3 server.
 
 #### Usage
 
-t3cm reads how much of each Claude account's usage window is left, so a
+Inspan reads how much of each Claude account's usage window is left, so a
 reserve works as a floor and `headroom` has something to compare. For every
 pool member whose driver is `claudeAgent`, it finds the instance's Claude home
 the way T3 does: the instance's `homePath` in T3's settings, else
-`CLAUDE_CONFIG_DIR` from T3's environment, else `~/.claude`. t3cm can read
+`CLAUDE_CONFIG_DIR` from T3's environment, else `~/.claude`. Inspan can read
 T3's environment only on Linux, and only while T3 runs, so elsewhere a Claude
 instance without a `homePath` reports no usage, since guessing `~/.claude`
 could read the wrong account. It reads the account's OAuth token from `.credentials.json` there
@@ -730,8 +730,8 @@ member. A member at 0% left is marked limited until its reset, as
 [Limits](#limits) describes.
 
 Each account is read at most once every 5 minutes, and a reading expires early
-at its window's reset. When the endpoint answers 429, t3cm waits for its
-`Retry-After`, from 5 to 60 minutes. t3cm never refreshes, writes or logs a
+at its window's reset. When the endpoint answers 429, Inspan waits for its
+`Retry-After`, from 5 to 60 minutes. Inspan never refreshes, writes or logs a
 token. When it cannot read a member's usage, because the credentials file is
 missing, the token has expired or was refused, or the endpoint answered with an
 error, that member reports no usage for the next 5 minutes, and the service
@@ -740,10 +740,10 @@ back once Claude Code runs on that account again.
 
 Members of other drivers report no usage, and neither does Claude Code on
 macOS, which keeps its token in the Keychain. Those members pick as they did
-before t3cm read usage: a reserve makes them a last resort, and only limit
+before Inspan read usage: a reserve makes them a last resort, and only limit
 stops bench them.
-[ADR 0020](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0020-claude-usage-source.md)
-records why t3cm reads usage this way.
+[ADR 0020](https://github.com/OttoOps/inspan/blob/main/docs/adr/0020-claude-usage-source.md)
+records why Inspan reads usage this way.
 
 #### Moving a limited thread
 
@@ -791,7 +791,7 @@ Add a `flow` block when you want to override which repositories are covered, or
 to enable the flow queue and automatic ticket launches as
 [The flow](board.md#the-flow) describes. You can set every `flow` key from the
 board's [Settings](board.md#settings) under **Flow**, from the
-`inspan-setup` interview, or with `t3cm config` without editing JSON by
+`inspan-setup` interview, or with `inspan config` without editing JSON by
 hand, and changes apply on reload with no restart. Existing `flow` blocks keep
 working unchanged, except one that sets `flow.maxTickets` above 8: it needs
 [`maxTicketsTotal`](#the-ticket-cap) set at least that high, or the config
@@ -861,7 +861,7 @@ oldest issue.
 
 An issue with a `profile:<name>` label launches with that
 [work profile](#work-profiles). When the repository's slots have no profile
-of that name, or t3cm cannot read them, the flow launches it without one
+of that name, or Inspan cannot read them, the flow launches it without one
 and says so in the activity feed.
 
 A flow ticket is an open board ticket, or a launch still waiting to join, for
@@ -924,7 +924,7 @@ is not tracked, and its ticket follows the repository's own documented steps.
 |---|---|---|
 | `<host>` | | A hostname without scheme, port or path, matched ignoring case. |
 | `<host>.kind` | | `gitlab`, the only kind so far. |
-| `<host>.cli` | `glab` | The command the service runs as `<cli> api --hostname <host>`. Its sign-in for that host decides what the board can read. t3cm holds no GitLab token. |
+| `<host>.cli` | `glab` | The command the service runs as `<cli> api --hostname <host>`. Its sign-in for that host decides what the board can read. Inspan holds no GitLab token. |
 
 ### GitHub App
 
@@ -955,13 +955,13 @@ reload.
 
 | Key | Default | Does |
 |---|---|---|
-| `harness` | `t3code` | The agent harness the service drives. `t3code`, T3 Code, is the only one so far, and t3cm rejects any other value. It needs a [restart](#restart-only-keys). The shown config leaves it out while it holds the default. |
+| `harness` | `t3code` | The agent harness the service drives. `t3code`, T3 Code, is the only one so far, and Inspan rejects any other value. It needs a [restart](#restart-only-keys). The shown config leaves it out while it holds the default. |
 
 ### Updates
 
 | Key | Default | Does |
 |---|---|---|
-| `updateCheck` | `true` | Check GitHub for a newer release: the service every hour, the CLI at most once a day. `false` turns off the CLI notice, the board's update button and the service's checks; `t3cm update` still works. See [Update](getting-started.md#update). |
+| `updateCheck` | `true` | Check GitHub for a newer release: the service every hour, the CLI at most once a day. `false` turns off the CLI notice, the board's update button and the service's checks; `inspan update` still works. See [Update](getting-started.md#update). |
 
 ### Upstreams
 
@@ -972,22 +972,22 @@ reload.
 
 | Variable | Does |
 |---|---|
-| `T3CM_CONFIG` | Path of the config file |
-| `T3CM_STATE_DIR` | State directory, same as `--state-dir` |
-| `T3CM_PORT` | Port for `serve`, `status`, `exec` and `search` (default `47731`) |
-| `T3CM_T3_BIN` | The `t3` binary used to mint pairing codes; see [Security model](security.md#t3-sign-in) |
-| `T3CM_TAILSCALE_BIN` | Override path to the `tailscale` CLI used by `board expose`, `board unexpose`, `doctor`, and Tailscale identity mode (otherwise discovered on `PATH`, in `/Applications/Tailscale.app` on macOS, or under `Program Files\Tailscale\tailscale.exe` on Windows/WSL) |
-| `T3CM_T3_ORIGIN` | T3's origin, when `server-runtime.json` has the wrong one. It must be loopback `http://` or `https://`; see [Security model](security.md#t3-sign-in) |
+| `INSPAN_CONFIG` | Path of the config file |
+| `INSPAN_STATE_DIR` | State directory, same as `--state-dir` |
+| `INSPAN_PORT` | Port for `serve`, `status`, `exec` and `search` (default `47731`) |
+| `INSPAN_T3_BIN` | The `t3` binary used to mint pairing codes; see [Security model](security.md#t3-sign-in) |
+| `INSPAN_TAILSCALE_BIN` | Override path to the `tailscale` CLI used by `board expose`, `board unexpose`, `doctor`, and Tailscale identity mode (otherwise discovered on `PATH`, in `/Applications/Tailscale.app` on macOS, or under `Program Files\Tailscale\tailscale.exe` on Windows/WSL) |
+| `INSPAN_T3_ORIGIN` | T3's origin, when `server-runtime.json` has the wrong one. It must be loopback `http://` or `https://`; see [Security model](security.md#t3-sign-in) |
 | `T3CODE_HOME` | T3's home directory (default `~/.t3`) |
-| `T3CM_TZ` | Time zone for times the board and `wf` show (default `America/Denver`; an unknown zone falls back to UTC) |
-| `T3CM_NO_UPDATE_CHECK` | Any value but `0` or `false` turns the release checks off, like `updateCheck: false`. `CI` does the same. |
-| `T3CM_RELEASES_URL` | Where `t3cm update` and the checks look for releases (default `https://github.com/OttoOps/t3-codemode/releases`); https, or plain http on `127.0.0.1` or `localhost` only, and with no user name or password in it. The installers read it too. |
+| `INSPAN_TZ` | Time zone for times the board and `wf` show (default `America/Denver`; an unknown zone falls back to UTC) |
+| `INSPAN_NO_UPDATE_CHECK` | Any value but `0` or `false` turns the release checks off, like `updateCheck: false`. `CI` does the same. |
+| `INSPAN_RELEASES_URL` | Where `inspan update` and the checks look for releases (default `https://github.com/OttoOps/inspan/releases`); https, or plain http on `127.0.0.1` or `localhost` only, and with no user name or password in it. The installers read it too. |
 | `RUST_LOG` | Log level |
 
 ## State
 
 State lives in SQLite at `store.db` in the state directory above
-(`--state-dir` or `T3CM_STATE_DIR` override it). It holds the T3 session, `mem`
+(`--state-dir` or `INSPAN_STATE_DIR` override it). It holds the T3 session, `mem`
 and `vars`, the workflow links and messages, the board's cards and feed, hashed
 remote pairing tokens and browser sessions, pool member credits, limits and pick
 history, and the cached T3 catalog for when T3 is down. Everything survives
@@ -998,7 +998,7 @@ check found and when. `github-app-tokens.json`, mode `0600`, holds the
 commands from writing it at once.
 
 On Linux and macOS the directory is `0700` and the database `0600`. On Windows
-t3cm sets no ACL of its own: the store relies on the per-user ACL that
+Inspan sets no ACL of its own: the store relies on the per-user ACL that
 `%LOCALAPPDATA%` already carries, which grants access to you, SYSTEM and
 Administrators, so a `--state-dir` outside your profile gets whatever its parent
 grants.

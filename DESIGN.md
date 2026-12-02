@@ -1,6 +1,6 @@
 ---
-name: "t3 board"
-description: "Nocturnal Swiss Railway Dispatch design system for t3 board (dark default with architectural daylight toggle)."
+name: "Inspan board"
+description: "Nocturnal Swiss Railway Dispatch design system for the Inspan board (dark default with architectural daylight toggle)."
 colors:
   station-slate: "#0c1017"
   railway-navy: "#131c2b"
@@ -142,13 +142,13 @@ components:
     height: "56px"
 ---
 
-# Design System: t3 board
+# Design System: Inspan board
 
 ## Overview
 
 **Creative North Star: "Nocturnal Swiss Railway Dispatch"**
 
-t3 board is the live operational control surface for autonomous ticket and pull request workflows in T3 Code (t3cm). Rather than burying live engineering state inside multi-column kanban boxes or generic chat feeds, the interface draws from nocturnal Swiss railway departure boards: high-contrast typography, rigid horizontal alignments, unambiguous signal colors, and instant scannability built for 3-to-15-second operational glances between coding sessions.
+The Inspan board is the live operational control surface for autonomous ticket and pull request workflows, run through harnesses such as T3 Code. Rather than burying live engineering state inside multi-column kanban boxes or generic chat feeds, the interface draws from nocturnal Swiss railway departure boards: high-contrast typography, rigid horizontal alignments, unambiguous signal colors, and instant scannability built for 3-to-15-second operational glances between coding sessions.
 
 Every architectural surface follows a strict hierarchy of urgency. Waiting human decisions lead the canvas with full-border tinted frames and one-click resolution controls, then collapse into a quiet single-line all-clear strip when zero gates remain. Beneath the interrupt zone, the Initiatives rollup gives each initiative's health and progress, then human-readable active issues grouped by initiative sit on the left while an aligned PR readiness ledger, grouped the same way, tracks open, merge-gated, and recently landed pull requests on the right.
 
@@ -198,7 +198,7 @@ Nocturnal Station Slate establishes a disciplined five-step dark tonal ladder wh
 
 ## Typography
 
-t3 board uses strictly zero-dependency system typography so local `t3cm` serving renders instantaneously under CSP policies that forbid remote font requests.
+The Inspan board uses strictly zero-dependency system typography so local `inspan` serving renders instantaneously under CSP policies that forbid remote font requests.
 
 - **Display & UI Sans (`--font-sans`):** `system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`
 - **Technical Monospace (`--font-mono`):** `ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace`
@@ -223,7 +223,7 @@ t3 board uses strictly zero-dependency system typography so local `t3cm` serving
 
 The board is structured as a full-bleed operational shell paired with a `1640px` maximum-width centered workspace (`padding: 20px 24px 40px`, `20px` vertical grid gap).
 
-- **Sticky Command Header (`.topbar`):** Full-width `56px` Railway Navy bar pinned to `top: 0` (`z-index: 40`). Houses the `26x26` railway switch brand mark and `t3 board` title on the left, horizontally scrollable primary view tabs (`Dispatch`, `New Issues`, `Queue & Graph`, `Activity & Settled`) with one canonical count badge each in the center, and compact utility actions (`Ask`, primary `Launch`, density toggle, theme toggle, keyboard shortcuts) on the right.
+- **Sticky Command Header (`.topbar`):** Full-width `56px` Railway Navy bar pinned to `top: 0` (`z-index: 40`). Houses the `26x26` railway switch brand mark and `Inspan` title on the left, horizontally scrollable primary view tabs (`Dispatch`, `New Issues`, `Queue & Graph`, `Activity & Settled`) with one canonical count badge each in the center, and compact utility actions (`Ask`, primary `Launch`, density toggle, theme toggle, keyboard shortcuts) on the right.
 - **Live Telemetry & Filter Strip (`.telemetry`):** Full-width status rail directly below the header (`padding: 7px 24px`, `12.5px` text) separated by `1px` vertical dividers. Displays connection status and snapshot timestamp, clickable flow-slot utilization (`2 / 2 slots`), landed PR total, an interactive pool routing popover trigger (`Pool claude: claudeSpare 100%`), scenario selector, and the `220px` `/` live search filter.
 - **Collapsible Interrupt Zone (`.needs-zone`):** Full-width region at the top of Dispatch. Expands into stacked decision gate cards when count > 0, and collapses into a single-line emerald `All clear` confirmation strip (`padding: 10px 16px`) when count = 0 so active work immediately rises into the top viewport.
 - **Two-Column Dispatch Split (`.dispatch-grid`):** Asymmetric `minmax(0, 1.24fr) minmax(0, 1fr)` grid with `24px` column gap (`align-items: start`). The wider left column gives the grouped `Issues in progress` rows room (plus a quiet blocked-queue footer bar when flow blockers exist). The right column holds `PRs in progress` (with an `Active 10 | Merged 1 | All 11` segmented control), grouped like the left column, with a collapsible `Recently merged` bar pinned to its bottom edge when viewing active PRs.
@@ -238,7 +238,7 @@ The board is structured as a full-bleed operational shell paired with a `1640px`
 
 ## Elevation & Depth
 
-t3 board relies on flat architectural tonal layering rather than drop-shadow depth.
+The Inspan board relies on flat architectural tonal layering rather than drop-shadow depth.
 
 - **Grounded Surfaces (Elevation 0):** The canvas (`#0c1017`), telemetry strip (`#101621`), panels (`#121822`), group headers and inset bars (`#161e2b`), and decision cards (`#1d170c` / `#241214` / `#0f1d16`) sit flush with zero box-shadows, separated cleanly by tonal steps, `1px` hairlines, and `2px` panel header rules.
 - **Floating Layers (Elevation 1):** Shadows appear exclusively when an element detaches above the workspace plane - specifically the `360px` pool routing `.popover` (`z-index: 50`), `460px` right-edge slide-over `.drawer` overlays (`z-index: 60`), native `<dialog>` shortcuts modal, and bottom-center `.toast` confirmations (`z-index: 80`). Floating surfaces carry `--shadow-pop`: `0 12px 32px rgba(0, 0, 0, 0.45)` in dark mode and `0 12px 28px rgba(15, 23, 42, 0.14)` in light mode.

@@ -1,7 +1,7 @@
-# Contributing to t3-codemode
+# Contributing to Inspan
 
 Bug reports, fixes, tests, documentation, ports to other platforms and new
-upstream integrations are welcome. t3-codemode is a prototype with no tagged
+upstream integrations are welcome. Inspan is a prototype with no tagged
 release, so the `execute` globals, the `wf` API, the board routes and the
 config format can still change.
 
@@ -85,7 +85,7 @@ workflow, which builds, signs and publishes it (ADR 0017).
 
 ## What this project will and will not take
 
-`t3cm` stays a local, single-user service in front of T3 Code. Changes that
+Inspan stays a local, single-user service in front of its harness, T3 Code. Changes that
 expose it beyond loopback by default, weaken the sandbox limits, or let
 `execute` code reach the filesystem, the network or the T3 token directly will
 be closed.
@@ -101,7 +101,7 @@ Test fixtures use made-up names such as `acme/widgets`.
 
 ## Find or propose work
 
-Search [existing issues](https://github.com/OttoOps/t3-codemode/issues)
+Search [existing issues](https://github.com/OttoOps/inspan/issues)
 before opening one. Describe the problem you want to solve and how someone can
 reproduce it. Discuss the approach in an issue before implementing a
 substantial feature or a change to:
@@ -113,8 +113,8 @@ substantial feature or a change to:
 Small fixes and documentation changes can go straight to a pull request.
 
 Look for work in issues labeled
-[good first issue](https://github.com/OttoOps/t3-codemode/labels/good%20first%20issue)
-or [help wanted](https://github.com/OttoOps/t3-codemode/labels/help%20wanted).
+[good first issue](https://github.com/OttoOps/inspan/labels/good%20first%20issue)
+or [help wanted](https://github.com/OttoOps/inspan/labels/help%20wanted).
 Comment on an issue you plan to take so others can coordinate with you. New bug
 reports and feature requests start with `needs-triage`, and maintainers handle
 the triage labels.
@@ -124,7 +124,7 @@ the triage labels.
 **Requirements.** Use Linux, macOS or Windows, Git, and Rust 1.95 or newer. CI
 runs the checks on Linux and macOS. Windows CI is paused until we have a
 code-signing certificate
-([#123](https://github.com/OttoOps/t3-codemode/issues/123)), so run the checks
+([#123](https://github.com/OttoOps/inspan/issues/123)), so run the checks
 yourself when you change Windows code. To change the installers or workflows, also
 install [ShellCheck](https://www.shellcheck.net/) and
 [actionlint](https://github.com/rhysd/actionlint); `deploy/install.ps1` must
@@ -133,9 +133,9 @@ run on Windows PowerShell 5.1.
 **Get the code.** Fork the repository, clone your fork, and create a branch:
 
 ```sh
-git clone https://github.com/YOUR_USERNAME/t3-codemode.git
-cd t3-codemode
-git remote add upstream https://github.com/OttoOps/t3-codemode.git
+git clone https://github.com/YOUR_USERNAME/inspan.git
+cd inspan
+git remote add upstream https://github.com/OttoOps/inspan.git
 git switch -c fix/describe-the-change
 ```
 
@@ -146,7 +146,7 @@ running T3 Code server.
 
 **Installer changes.** The release workflow's `install` job installs this run's
 own archives on Linux and macOS, starts the service, checks
-`t3cm status`, and uninstalls. It runs on pull requests that touch what is
+`inspan status`, and uninstalls. It runs on pull requests that touch what is
 built into the binary, which is `src/`, `skills/`, `build.rs` and the Cargo
 files, and on pull requests that touch `deploy/`, the workflow or its fake
 release host. To try `install.sh` locally without replacing your own install,
@@ -156,7 +156,7 @@ config:
 
 ```sh
 scratch=$(mktemp -d)
-archive=~/Downloads/t3cm-0.3.0-x86_64-unknown-linux-musl.tar.gz  # the archive you downloaded
+archive=~/Downloads/inspan-<version>-x86_64-unknown-linux-musl.tar.gz  # the archive you downloaded
 env -i HOME="$scratch" PATH=/usr/bin:/bin bash deploy/install.sh --files-only \
   --archive "$archive" --sums "$(dirname "$archive")/SHA256SUMS"
 ```
@@ -193,7 +193,7 @@ code tests were needed.
    an issue, add its trailer with
    `git commit -s --trailer "Github-Issue:#123"`.
 2. Push your branch to your fork and open a PR against
-   `OttoOps/t3-codemode`'s `main` branch. Draft PRs are useful for work that
+   `OttoOps/inspan`'s `main` branch. Draft PRs are useful for work that
    needs early feedback.
 3. Explain the change, link the issue, and list the checks you ran. Use
    `Closes #123` only when the PR fully addresses that issue.

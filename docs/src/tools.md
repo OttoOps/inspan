@@ -1,6 +1,6 @@
 # The two tools
 
-A client connected to `t3cm` sees two tools. `search` finds what to call, and
+A client connected to `inspan` sees two tools. `search` finds what to call, and
 `execute` calls it. The model writes a short async arrow function for each.
 
 ## search
@@ -97,15 +97,15 @@ characters of the line it failed on. A failed T3 or upstream call throws inside 
 
 A run that finds every slot taken waits up to `runQueueMs` (10 s) and then
 fails with a busy error that says to retry. See
-[Troubleshooting](troubleshooting.md#t3cm-is-busy).
+[Troubleshooting](troubleshooting.md#inspan-is-busy).
 
 ## From a shell
 
-`t3cm exec` and `t3cm search` call the running service's tools from a file or
+`inspan exec` and `inspan search` call the running service's tools from a file or
 stdin, for humans and scripts:
 
 ```bash
-t3cm search - <<'JS'
+inspan search - <<'JS'
 async () => catalog.filter(t => t.kind === "mcp").length
 JS
 ```

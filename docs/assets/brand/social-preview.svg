@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="title desc">
-  <title id="title">t3-codemode</title>
+  <title id="title">Inspan</title>
   <desc id="desc">Code Mode MCP service for T3 Code. Four incoming rails converge into two signal tracks.</desc>
   <rect width="1280" height="640" fill="#0c1017"/>
   <path d="M96 112H1184 M96 528H1184" fill="none" stroke="#233044" stroke-width="2"/>
@@ -13,7 +13,7 @@
     <path d="M352 320L446 370 352 420Z" fill="#e29524"/>
   </g>
   <g font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
-    <text x="472" y="315" fill="#eef2f7" font-size="92" font-weight="800" letter-spacing="-2.1">t3-codemode</text>
+    <text x="472" y="315" fill="#eef2f7" font-size="92" font-weight="800" letter-spacing="-2.1">Inspan</text>
     <text x="476" y="377" fill="#a3b3c9" font-size="34" font-weight="400">Code Mode MCP service for T3 Code</text>
   </g>
 </svg>

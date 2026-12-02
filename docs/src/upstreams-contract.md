@@ -5,7 +5,7 @@
 > references, differ from what the service does. [Upstreams](upstreams.md) and
 > the code are the current reference.
 
-t3-codemode becomes a Code Mode for any MCP servers. An **upstream** is another
+Inspan becomes a Code Mode for any MCP servers. An **upstream** is another
 MCP server (stdio or Streamable HTTP) listed in `config.json`. Its tools join
 the catalog under the upstream's **namespace**: `search` finds them, `execute`
 calls them. The service holds the upstream's credentials; they never reach the
@@ -34,7 +34,7 @@ manager owns only configured upstreams. Routing in `App`:
 
 ## 2. Config schema
 
-`~/.config/inspan/config.json` (or `$T3CM_CONFIG`) gains a top-level
+`~/.config/inspan/config.json` (or `$INSPAN_CONFIG`) gains a top-level
 `upstreams` array. Arrays replace the built-in default (`[]`) in the deep
 merge. Keys inside an upstream are snake_case, as below.
 
@@ -68,7 +68,7 @@ and references:
   `~\path`): the file's UTF-8 content with trailing `\r`/`\n` trimmed.
 - `$${` is a literal `${`. Any other `${` is a config error.
 
-Examples: `"Bearer ${env:LINEAR_TOKEN}"`, `"${file:~/.config/t3-codemode/gh.pat}"`.
+Examples: `"Bearer ${env:LINEAR_TOKEN}"`, `"${file:~/.config/inspan/gh.pat}"`.
 
 Secrets only by reference: a header named `Authorization`,
 `Proxy-Authorization` or `Cookie`, or any header or env name containing one of
@@ -102,7 +102,7 @@ every composed value that contains one.
       "transport": "http",
       "http": {
         "url": "https://mcp.linear.app/mcp",
-        "headers": { "Authorization": "Bearer ${file:~/.config/t3-codemode/linear.token}" }
+        "headers": { "Authorization": "Bearer ${file:~/.config/inspan/linear.token}" }
       },
       "allow": ["list_*", "get_*", "search_*"]
     },
@@ -134,7 +134,7 @@ src/upstream/config.rs       validate, references, resolve, globs, ToolFilter im
 src/upstream/manager.rs      UpstreamManager                                                              (manager)
 src/upstream/client_stdio.rs StdioClient                                                                  (client)
 src/upstream/client_http.rs  HttpClient                                                                   (client)
-tests/support/fake_mcp_server.rs  [[bin]] t3cm-fake-mcp, a scriptable stdio MCP server                    (client)
+tests/support/fake_mcp_server.rs  [[bin]] inspan-fake-mcp, a scriptable stdio MCP server                    (client)
 ```
 
 `src/config.rs` already has `#[serde(default)] pub upstreams: Vec<UpstreamConfig>`
@@ -155,7 +155,7 @@ pub const MAX_NAME_LEN: usize = 32;
 pub const DEFAULT_TIMEOUT_MS: u64 = 60_000;  MIN_TIMEOUT_MS = 100;  MAX_TIMEOUT_MS = 600_000;
 pub const CONNECT_TIMEOUT: Duration = 15 s;   // spawn/handshake + initialize + first tools/list
 pub const BACKOFF_MIN: Duration = 1 s;  BACKOFF_MAX: Duration = 60 s;
-pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";  CLIENT_NAME = "t3-codemode";
+pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";  CLIENT_NAME = "inspan";
 pub const STDERR_LINES: usize = 50;  ERROR_CHARS = 1000;  MIN_SECRET_LEN = 4;  REDACTED = "[redacted]";
 pub const SECRET_NAME_HINTS: &[&str];
 
@@ -349,7 +349,7 @@ Lifecycle per upstream (`UpstreamState`):
 - Duplicate tool names in one upstream's list: the first wins.
 - `call` order of checks: unknown namespace (`UnknownNamespace("unknown
   namespace \"x\"; namespaces are t3, cbm")`); filter (`Denied("ns.tool is
-  not allowed by the t3-codemode config for upstream ns; do not retry
+  not allowed by the Inspan config for upstream ns; do not retry
   it")`, without contacting the upstream); backoff; connect if needed;
   unknown tool against the known list (`UnknownTool("unknown tool ns.tool;
   use the search tool to find the right name")`, without calling); then the
@@ -455,7 +455,7 @@ ever contains a resolved secret or the code being run.
 
 | Builder | Owns (may edit) |
 |---|---|
-| client | `src/upstream/client_stdio.rs`, `src/upstream/client_http.rs`, `tests/upstream_client.rs`, `tests/support/fake_mcp_server.rs` (the `t3cm-fake-mcp` bin, declared), any new file under `tests/support/` |
+| client | `src/upstream/client_stdio.rs`, `src/upstream/client_http.rs`, `tests/upstream_client.rs`, `tests/support/fake_mcp_server.rs` (the `inspan-fake-mcp` bin, declared), any new file under `tests/support/` |
 | manager | `src/upstream/manager.rs`, `src/upstream/config.rs`, `tests/upstream_manager.rs` |
 | catalog | `src/catalog.rs`, `src/app.rs`, `src/mcp.rs`, `src/server.rs` (`/healthz` only), `src/sandbox.rs` and `src/types.rs` only if needed, `README.md`, `tests/upstream_catalog.rs` |
 
@@ -483,7 +483,7 @@ Dependencies available: `reqwest` (`json`, `stream`, `rustls-tls`),
 
 ### client: `tests/upstream_client.rs`
 
-The fake server is `env!("CARGO_BIN_EXE_t3cm-fake-mcp")`; its tools and
+The fake server is `env!("CARGO_BIN_EXE_inspan-fake-mcp")`; its tools and
 behaviors are the client builder's to design (suggested: `echo`, `structured`,
 `image`, `fail`, `rpc_error`, `sleep{ms}`, `crash`, `env{name}`,
 `fail_with_env{name}`, `notify_changed`, `ping_first`, two pages of

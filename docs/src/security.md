@@ -1,6 +1,6 @@
 # Security model
 
-`t3cm` is a local, single-user service. It holds a T3 session with
+Inspan is a local, single-user service. It holds a T3 session with
 `full-access` rights and runs code that a model wrote. The model below keeps
 that code inside a sandbox and keeps the service off the network.
 
@@ -23,7 +23,7 @@ The HTTP server splits `/mcp`, `/healthz`, `/reload` and `/capabilities` from th
   configured `https://` origin, and every remote read and write route requires
   remote authentication.
 
-See [ADR 0008](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0008-remote-board-trust-boundary.md)
+See [ADR 0008](https://github.com/OttoOps/inspan/blob/main/docs/adr/0008-remote-board-trust-boundary.md)
 for the split trust boundary and reverse-proxy trust assumptions.
 
 ## Board settings
@@ -73,9 +73,9 @@ launches, and an upstream tool that can write files or send HTTP to loopback.
 A remote board user can likewise launch a ticket or answer a card, and the
 agent that receives it could edit the file. Both restrictions block direct
 edits only, as
-[ADR 0010](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0010-keep-config-edits-local.md)
+[ADR 0010](https://github.com/OttoOps/inspan/blob/main/docs/adr/0010-keep-config-edits-local.md)
 records.
-[ADR 0011](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0011-settings-for-the-tailscale-owner.md)
+[ADR 0011](https://github.com/OttoOps/inspan/blob/main/docs/adr/0011-settings-for-the-tailscale-owner.md)
 opens the settings routes to the Tailscale owner.
 
 ## Config reload
@@ -90,7 +90,7 @@ code cannot call the route directly.
 ## Capabilities
 
 `GET /capabilities` returns the providers, models and options the service's
-harness reports. The `t3cm` CLI reads it to check pool members and to resolve
+harness reports. The `inspan` CLI reads it to check pool members and to resolve
 slots, so it never sends T3 tool calls through `execute` itself. It takes no
 input and changes nothing.
 
@@ -107,7 +107,7 @@ input and changes nothing.
     and has a single `Host` naming `127.0.0.1:<port>`, `localhost:<port>`, or
     `[::1]:<port>` on the service's own port. Local requests require any
     `Origin` header to match the service's own `http://` loopback origin and
-    require `X-T3CM-CSRF` on every mutating method (`POST`, `PUT`, `DELETE`).
+    require `X-Inspan-CSRF` on every mutating method (`POST`, `PUT`, `DELETE`).
   - Any other request (non-loopback `Host`, wrong port, missing or duplicate
     `Host`, or any proxy header) is **remote**. Because reverse proxies connect
     over `127.0.0.1`, proxy headers prevent a proxied request from falling into
@@ -127,10 +127,10 @@ input and changes nothing.
     match the configured `origin`.
   - `Origin`, when present, must match the configured `https://` `origin`.
   - Remote authentication must succeed:
-    - In `pairing` mode, the request must carry a valid `__Host-t3cm_session`
+    - In `pairing` mode, the request must carry a valid `__Host-inspan_session`
       cookie (`HttpOnly; Secure; SameSite=Strict; Path=/`) backed by a
       SHA-256-hashed 30-day session in `store.db`, minted from a single-use
-      5-minute `/pair#<token>` token via `t3cm board pair` and `POST /api/pair`
+      5-minute `/pair#<token>` token via `inspan board pair` and `POST /api/pair`
       (`GET /pair` and `POST /api/pair` enforce the same remote `Host`,
       `X-Forwarded-Proto`, and `Origin` checks before session auth; `/pair`
       never embeds the board CSRF token, and `POST /api/pair` requires
@@ -142,12 +142,12 @@ input and changes nothing.
       `tailscale status --json`). Any other login is refused with 403, and a
       missing header or unavailable host login is refused with 401. When
       `requirePairing: true` is also set, the request must also carry a
-      valid `__Host-t3cm_session` cookie (and `/pair` and `POST /api/pair`
+      valid `__Host-inspan_session` cookie (and `/pair` and `POST /api/pair`
       require an allowed `Tailscale-User-Login` before redeeming a token).
       `Tailscale-User-Login` grants no access when `board.remote.mode` is
       `"off"` or `"pairing"`.
   - Every mutating method (`POST`, `PUT`, `DELETE`) on authenticated board
-    routes still requires the per-process `X-T3CM-CSRF` header.
+    routes still requires the per-process `X-Inspan-CSRF` header.
   - `GET` and `PUT /api/settings` and `GET /api/settings/pools` answer a
     remote request only from the Tailscale owner over
     `X-Forwarded-Proto: https`, as [Board settings](#board-settings)
@@ -166,7 +166,7 @@ input and changes nothing.
     is `'self' 'unsafe-inline'`, and `'self'` admits only the dictation
     AudioWorklet at `/pcm-worklet.js`, with no `blob:` URL and no other
     origin.
-- **Reverse-proxy trust assumption.** Because `t3cm` listens on `127.0.0.1`,
+- **Reverse-proxy trust assumption.** Because `inspan` listens on `127.0.0.1`,
   any forwarder that sends a loopback `Host` with no forwarding headers looks
   identical on the wire to a direct loopback client. Any proxy fronting the
   board must terminate TLS, forward only board routes (never `/mcp`,
@@ -226,29 +226,29 @@ tool output or logs, and the service redacts any error text that contains it.
 ## The voice session
 
 Board dictation uses a second T3 bearer session with only the
-`orchestration:operate` scope, which t3cm mints with the `t3` CLI the first
-time a voice route is used. t3cm keeps and redacts it the same way as the MCP
+`orchestration:operate` scope, which Inspan mints with the `t3` CLI the first
+time a voice route is used. Inspan keeps and redacts it the same way as the MCP
 token, and
-[ADR 0022](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0022-voice-gets-its-own-t3-session.md)
+[ADR 0022](https://github.com/OttoOps/inspan/blob/main/docs/adr/0022-voice-gets-its-own-t3-session.md)
 records why. The board's
 `/api/voice/*` routes proxy T3 Code's Voice API behind the same board guard as
 every other board route, so the browser never holds a T3 credential:
 
 - T3 Code's replies, errors and stream frames pass through the redaction
   filter before they reach the browser. When T3 Code refuses the session
-  with 401, t3cm mints a new one and retries once. A transcription or cleanup
+  with 401, Inspan mints a new one and retries once. A transcription or cleanup
   that T3 Code still refuses with 401 or 403 reaches the browser as a 502.
-- A WebSocket request cannot carry the `X-T3CM-CSRF` header, so the stream
+- A WebSocket request cannot carry the `X-Inspan-CSRF` header, so the stream
   takes a ticket from `POST /api/voice/stream-ticket`, which does need it.
   The ticket keeps the permanent CSRF token out of the stream URL. It is
   random, held only in memory, single-use, and good for 30 seconds, and only
   for the loopback client or remote session that minted it.
-- For each stream, t3cm mints its own T3 media ticket and connects
+- For each stream, Inspan mints its own T3 media ticket and connects
   to `/ws/voice` at the T3 origin it already uses for MCP, and only over
   loopback `http://`. Like every T3 request, voice goes only to a loopback
   `http://` or an `https://` T3 origin (see [T3 sign-in](#t3-sign-in)), and
   the voice proxy checks the origin again before each request. While the stream is
-  open, t3cm re-checks a remote session every second, as `/api/events` does,
+  open, Inspan re-checks a remote session every second, as `/api/events` does,
   and closes the stream when the session is revoked or expires. A write to
   either side that stalls for 10 seconds also ends the stream.
 
@@ -263,26 +263,26 @@ the service runs T3's MCP OAuth flow against the local server:
 4. It exchanges the code with PKCE for a 30-day bearer token.
 
 The T3 origin comes from `~/.t3/userdata/server-runtime.json` (`T3CODE_HOME`
-moves `~/.t3`, and `T3CM_T3_ORIGIN` overrides the origin). The `t3` binary is
-`$T3CM_T3_BIN`, else the running server's executable when it is named `t3`
+moves `~/.t3`, and `INSPAN_T3_ORIGIN` overrides the origin). The `t3` binary is
+`$INSPAN_T3_BIN`, else the running server's executable when it is named `t3`
 (`t3.exe` on Windows), else the newest `~/.t3/wsl-runtime/sha256-*/t3`, else the
 newest `~/.t3/runtime/versions/*/t3` that T3's installer unpacks.
 
-t3cm accepts the T3 origin, from either source, only when its host is loopback
+Inspan accepts the T3 origin, from either source, only when its host is loopback
 (`localhost`, `*.localhost`, `127.0.0.0/8` or `::1`) or its scheme is
 `https://`. This is the rule upstreams follow, without their
 `allow_insecure` opt-out. A plain `http://` origin on any other host would carry
 the MCP bearer, the voice bearer and voice audio across the network in
-cleartext, so t3cm sends no request, mints no pairing code, and reads no
-server pid for it. t3cm follows no redirect from T3, so an accepted origin
-cannot send the bearer on to a cleartext one. `t3cm status` and `t3cm doctor` then report why, naming the
+cleartext, so Inspan sends no request, mints no pairing code, and reads no
+server pid for it. Inspan follows no redirect from T3, so an accepted origin
+cannot send the bearer on to a cleartext one. `inspan status` and `inspan doctor` then report why, naming the
 origin without any user name or password and naming where it came from
-(`T3CM_T3_ORIGIN` or the `server-runtime.json` path). t3cm signs in with a
+(`INSPAN_T3_ORIGIN` or the `server-runtime.json` path). Inspan signs in with a
 pairing code from the local `t3` CLI, so it serves a T3 Code on the same
 machine. To reach one through another address, put it behind `https://` or
 forward it to a loopback port.
 
-`t3cm auth` runs the flow on demand and prints only the new token's expiry.
+`inspan auth` runs the flow on demand and prints only the new token's expiry.
 
 ## Upstream credentials
 
@@ -319,7 +319,7 @@ forward it to a loopback port.
 ## On disk
 
 The store is `0700` and `0600` on Linux and macOS. On Windows it relies on the
-per-user ACL of `%LOCALAPPDATA%`, and t3cm sets no ACL of its own, so a
+per-user ACL of `%LOCALAPPDATA%`, and Inspan sets no ACL of its own, so a
 `--state-dir` elsewhere gets whatever its parent grants. Protect a custom state
 directory yourself, because the store holds the T3 token. See
 [Configuration](config.md#state).
@@ -327,5 +327,5 @@ directory yourself, because the store holds the T3 token. See
 ## Reporting a vulnerability
 
 Report suspected vulnerabilities privately through the
-[security policy](https://github.com/OttoOps/t3-codemode/blob/main/.github/SECURITY.md),
+[security policy](https://github.com/OttoOps/inspan/blob/main/.github/SECURITY.md),
 not in a public issue or pull request.

@@ -2,16 +2,16 @@
 
 Bug reports, fixes, tests, documentation, ports to other platforms and new
 upstream integrations are welcome. Start with the
-[contribution guide](https://github.com/OttoOps/t3-codemode/blob/main/.github/CONTRIBUTING.md).
+[contribution guide](https://github.com/OttoOps/inspan/blob/main/.github/CONTRIBUTING.md).
 It covers the DCO signoff every commit carries (`git commit -s`), how pull
 requests merge, and what the project will not take.
 
 Report vulnerabilities privately through the
-[security policy](https://github.com/OttoOps/t3-codemode/blob/main/.github/SECURITY.md).
+[security policy](https://github.com/OttoOps/inspan/blob/main/.github/SECURITY.md).
 Participation follows the
-[Code of Conduct](https://github.com/OttoOps/t3-codemode/blob/main/.github/CODE_OF_CONDUCT.md).
+[Code of Conduct](https://github.com/OttoOps/inspan/blob/main/.github/CODE_OF_CONDUCT.md).
 The code is under the
-[MIT license](https://github.com/OttoOps/t3-codemode/blob/main/LICENSE).
+[MIT license](https://github.com/OttoOps/inspan/blob/main/LICENSE).
 
 ## Checks
 
@@ -84,7 +84,7 @@ A hidden `bench` command measures latency and RSS against the in-process fake
 T3:
 
 ```bash
-t3cm bench -n 1000 --tools tests/fixtures/t3-tools.json
+inspan bench -n 1000 --tools tests/fixtures/t3-tools.json
 ```
 
 ### Thread lifecycle
@@ -230,7 +230,7 @@ from the Actions tab. It has three parts:
   by the `pr_chaos` tests, with the text summary and the `Reach` table in the
   job summary and an `lcov.info` in the `chaos-coverage` artifact.
 - **Mutation grading.** Paused until
-  [#494](https://github.com/OttoOps/t3-codemode/issues/494): the scheduled run
+  [#494](https://github.com/OttoOps/inspan/issues/494): the scheduled run
   skips it, and a dispatch runs it only when its `mutants` input is checked.
   `cargo-mutants`, configured in `.cargo/mutants.toml`, mutates `src/reconcile.rs`, `src/wf_pr.rs`, `src/merge.rs`, `src/board.rs`
   and `src/wf.rs` and grades each mutant with the `pr_chaos` tests only, so a
@@ -255,7 +255,7 @@ with `issues: write` granted to that job alone.
 
 `.github/workflows/mutants-diff.yml` runs the same mutation grading, limited to
 the lines a change makes. It is paused until
-[#494](https://github.com/OttoOps/t3-codemode/issues/494): pull requests no
+[#494](https://github.com/OttoOps/inspan/issues/494): pull requests no
 longer start it, and it runs only when dispatched from the Actions tab, where it
 grades the last commit of the branch it runs on. Its first step skips the rest
 when none of the changed files is in `.cargo/mutants.toml`'s `examine_globs`.
@@ -305,7 +305,7 @@ the sanitizer results.
 
 ## This site
 
-`docs/build.sh` generates the [API reference](api.md) page from `t3cm types`,
+`docs/build.sh` generates the [API reference](api.md) page from `inspan types`,
 then builds the site into `docs/book/` with mdBook 0.5.4. CI builds it on every
 pull request, checks its links with lychee, and deploys it to GitHub Pages from
 `main`. The pages are Markdown under `docs/src/`, and `docs/src/SUMMARY.md`
