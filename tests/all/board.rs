@@ -7043,6 +7043,11 @@ out.typed = read('reply "merge" to merge #64 after https://github.com/o/docs/iss
 out.typedHref = p(c0.id, "rev").querySelector("a").getAttribute("href");
 out.url = read('Copy the URL, then reply "https://github.com/o/docs/issues/64" and I launch the PR', { options: ["https://github.com/o/docs/issues/64"] })[0];
 out.quoted = read('reply "ship #64" to merge #64, here: https://github.com/o/t3-codemode/pull/64', { options: ["ship #64"] })[0];
+out.code = read('Pick a theme, then reply "use `green`" and I restyle the board', { options: ["use `green`"] })[0];
+out.curly = read('reply “https://github.com/o/docs/issues/64” to file it against issue #64', { options: ["https://github.com/o/docs/issues/64"] })[0];
+out.quotedHere = read('reply "post here: https://github.com/o/docs/issues/30" to merge #64, here: https://github.com/o/t3-codemode/pull/64', { options: ["post here: https://github.com/o/docs/issues/30"] });
+out.quotedHereHref = p(c0.id, "rev").querySelector("a").getAttribute("href");
+out.ready = read("PR 1/1 ready to merge: #7, head 1111111, checks passed, here: https://github.com/o/t3-codemode/pull/7")[0];
 const act = p(c0.id, "act");
 out.lead = [act.children[0].dataset.part, [...p(c0.id, "lead").querySelectorAll("button")].map((b) => b.textContent)];
 out.tail = [...act.querySelector(".tail").children].map((b) => b.dataset.part);
@@ -7084,7 +7089,16 @@ return out;
         "a quoted reply keeps its own words: {r}"
     );
     assert_eq!(r["quoted"], "Reply \"ship #64\" to merge PR #64", "a quoted reply keeps its own words: {r}");
-    assert_eq!(r["lead"], json!(["lead", ["ship #64"]]), "the reply leads the card's actions: {r}");
+    assert_eq!(r["code"], "Reply \"use green\" after you pick a theme, and I restyle the board", "{r}");
+    assert_eq!(r["curly"], "Reply “https://github.com/o/docs/issues/64” to file it against issue #64", "{r}");
+    assert_eq!(
+        r["quotedHere"],
+        json!(["Reply \"post here: https://github.com/o/docs/issues/30\" to merge PR #64", "Review PR #64"]),
+        "a here: inside the reply is part of the reply: {r}"
+    );
+    assert_eq!(r["quotedHereHref"], "https://github.com/o/t3-codemode/pull/64", "{r}");
+    assert_eq!(r["ready"], "PR #7 ready to merge, head 1111111, checks passed", "{r}");
+    assert_eq!(r["lead"], json!(["lead", ["merge"]]), "the reply leads the card's actions: {r}");
     assert_eq!(r["tail"], json!(["replybtn", "dismiss", "fullbtn"]), "{r}");
     assert_eq!(r["cta"], json!(["Reply with decision"]), "a card with no options leads with its reply: {r}");
     assert_eq!(r["ctaTail"], json!(["dismiss", "fullbtn"]), "{r}");

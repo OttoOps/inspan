@@ -2006,7 +2006,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
   :root[data-layout="workspace"] .ph { padding: 10px 12px; }
 }
 @media (min-width: 1121px) {
-  #cards { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr) auto auto auto; column-gap: 10px; row-gap: 6px; align-content: start; }
+  #cards { display: grid; grid-template-columns: auto auto fit-content(25%) minmax(0, 1fr) auto auto auto; column-gap: 10px; row-gap: 6px; align-content: start; }
   #cards > * { grid-column: 1 / -1; }
   :root[data-layout] .card {
     grid-template-columns: subgrid; column-gap: 10px; row-gap: 4px; align-items: center;
@@ -2016,7 +2016,9 @@ kbd { font-family: var(--mono); font-size: 12px; }
   :root[data-layout] .card .q .kw { grid-column: 1; grid-row: 1; margin: 0; }
   :root[data-layout] .card .ctx .lbl { grid-column: 2; grid-row: 1; max-width: none; }
   :root[data-layout] .card .act .lead { grid-column: 3; grid-row: 1; display: flex; align-items: center; gap: 6px; }
-  :root[data-layout] .card .act .opts { flex: 1 1 auto; flex-wrap: nowrap; gap: 6px; }
+  :root[data-layout] .card .act .lead { min-width: 0; }
+  :root[data-layout] .card .act .opts { flex: 1 1 auto; flex-wrap: wrap; gap: 6px; min-width: 0; }
+  :root[data-layout] .card .act .opts > .btn.answer { max-width: 16em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; line-height: 26px; text-align: center; }
   :root[data-layout] .card .act .opts > .btn.answer:only-child { flex: 1 1 auto; }
   :root[data-layout] .card [data-part="ask"] {
     grid-column: 4; grid-row: 1; min-width: 0; display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
@@ -3375,8 +3377,9 @@ function parseAsk(c, asSent) {
   const back = (t) => t.replace(/\uE000(\d+)\uE001/g, (_, i) => code[+i]);
   let s = plain(keep(line.replace(/ here:\s*`(https?:\/\/[^`]+)`/, " here: $1").replace(/,? here:\s*(`[^`]+`)/, ": $1"))).replace(/\s+/g, " ").trim();
   let detail = tidy(keep(pre));
-  const here = /^(.*?),? here: https?:\/\/\S+?(?:\s*\.)?(?:\s+(.*))?$/s.exec(s);
-  if (here) { s = here[1]; if (here[2]) detail = (detail ? detail + " " : "") + tidy(here[2]); }
+  const hi = unquoted(s).search(/,? here: https?:\/\//);
+  const here = hi < 0 ? null : /^,? here: https?:\/\/\S+?(?:\s*\.)?(?:\s+(.*))?$/s.exec(s.slice(hi));
+  if (here) { s = s.slice(0, hi); if (here[1]) detail = (detail ? detail + " " : "") + tidy(here[1]); }
   const opts = c.options || [];
   if (opts.length === 1 && !asSent) {
     const one = /^reply "[^"]+" to (.+)$/s.exec(s);
@@ -3391,14 +3394,19 @@ function parseAsk(c, asSent) {
   if (c.label && s.startsWith(c.label + " ")) s = s.slice(c.label.length + 1);
   const prs = new Set(prRefs(c.text).map(([, n]) => n));
   const issues = new Set([...String(c.text || "").matchAll(/https?:\/\/[^\s/]+\/[^\s]+?\/(?:-\/)?issues\/(\d+)/g)].map((m) => Number(m[1])));
-  const typed = s.replace(/"[^"]*"/g, (q) => "\uE000" + (code.push(q) - 1) + "\uE001").replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)]*/g, (_, k, n) => (k === "pull" ? "PR #" : "issue #") + n);
-  const at = / here:\s*`?(https?:\/\/[^\s`]+)/.exec(line);
-  return { ask: back(namePrs(tidy(typed), prs, issues)), detail: back(detail), link: linkOf(at ? at[1] : line) };
+  const typed = s.replace(/"[^"]*"|“[^”]*”/g, (q) => "\uE000" + (code.push(back(q)) - 1) + "\uE001").replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)]*/g, (_, k, n) => (k === "pull" ? "PR #" : "issue #") + n);
+  const bare = unquoted(line);
+  const at = / here:\s*`?(https?:\/\/[^\s`]+)/.exec(bare);
+  return { ask: back(namePrs(tidy(typed), prs, issues)), detail: back(detail), link: linkOf(at ? at[1] : bare) };
+}
+
+function unquoted(t) {
+  return t.replace(/"[^"]*"|“[^”]*”/g, (q) => " ".repeat(q.length));
 }
 
 function namePrs(s, prs, issues) {
   return s.split(/("[^"]*"|“[^”]*”)/).map((t, i) => i % 2 ? t : t
-    .replace(/(?:#\d+ )?PR \d+\/\d+ (#\d+)\b/g, "PR $1").replace(/(#\d+) \(PR \d+ of \d+\)/g, "PR $1")
+    .replace(/(?:#\d+ )?PR \d+\/\d+ (#\d+)\b/g, "PR $1").replace(/\bPR(?: \d+\/\d+)? ready to merge: (#\d+)\b/g, "PR $1 ready to merge").replace(/(#\d+) \(PR \d+ of \d+\)/g, "PR $1")
     .replace(/(?<![\w\/#-])(?<!\b(?:PRs?|[Pp]ull request|MR|[Ii]ssues?) )#(\d+)\b/g,
       (m, n, at, all) => prs.has(Number(n)) || (!issues.has(Number(n)) && /\bmerge $/i.test(all.slice(0, at))) ? "PR " + m : issues.has(Number(n)) ? "issue " + m : m)).join("");
 }
@@ -4269,7 +4277,7 @@ function patchCard(card, c) {
   if (opts.getAttribute("data-sig") !== sig) {
     setAttr(opts, "data-sig", sig);
     opts.replaceChildren(...[runCardButton(card, c)].filter(Boolean), ...(answerable(c) ? c.options.map((o, i) => h("button", { class: "btn answer", type: "button", "data-opt": String(i + 1),
-      "aria-label": o + ", reply to " + cardLabel(c),
+      "aria-label": o + ", reply to " + cardLabel(c), title: o,
       onclick: (e) => { if (!blocked(card)) startSend(card._card, "answer", o); else e.preventDefault(); } }, o)) : []));
   }
   const optioned = answerable(c) && c.options.length > 0;
