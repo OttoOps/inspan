@@ -3375,7 +3375,7 @@ function parseAsk(c, asSent) {
   const code = [];
   const keep = (t) => t.replace(/`([^`]+)`/g, (_, x) => "\uE000" + (code.push(x) - 1) + "\uE001");
   const back = (t) => t.replace(/\uE000(\d+)\uE001/g, (_, i) => code[+i]);
-  let s = plain(keep(line.replace(/ here:\s*`(https?:\/\/[^`]+)`/, " here: $1").replace(/,? here:\s*(`[^`]+`)/, ": $1"))).replace(/\s+/g, " ").trim();
+  let s = plain(keep(outside(outside(line, / here:\s*`(https?:\/\/[^`]+)`/, " here: $1"), /,? here:\s*(`[^`]+`)/, ": $1"))).replace(/\s+/g, " ").trim();
   let detail = tidy(keep(pre));
   const hi = unquoted(s).search(/,? here: https?:\/\//);
   const here = hi < 0 ? null : /^,? here: https?:\/\/\S+?(?:\s*\.)?(?:\s+(.*))?$/s.exec(s.slice(hi));
@@ -3392,8 +3392,9 @@ function parseAsk(c, asSent) {
   }
   s = s.replace(/,? (?:or review it first|or reply with changes)$/, "");
   if (c.label && s.startsWith(c.label + " ")) s = s.slice(c.label.length + 1);
-  const prs = new Set(prRefs(c.text).map(([, n]) => n));
-  const issues = new Set([...String(c.text || "").matchAll(/https?:\/\/[^\s/]+\/[^\s]+?\/(?:-\/)?issues\/(\d+)/g)].map((m) => Number(m[1])));
+  const said = unquoted(String(c.text || ""));
+  const prs = new Set(prRefs(said).map(([, n]) => n));
+  const issues = new Set([...said.matchAll(/https?:\/\/[^\s/]+\/[^\s]+?\/(?:-\/)?issues\/(\d+)/g)].map((m) => Number(m[1])));
   const typed = s.replace(/"[^"]*"|“[^”]*”/g, (q) => "\uE000" + (code.push(back(q)) - 1) + "\uE001").replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)]*/g, (_, k, n) => (k === "pull" ? "PR #" : "issue #") + n);
   const bare = unquoted(line);
   const at = / here:\s*`?(https?:\/\/[^\s`]+)/.exec(bare);
@@ -3401,7 +3402,12 @@ function parseAsk(c, asSent) {
 }
 
 function unquoted(t) {
-  return t.replace(/"[^"]*"|“[^”]*”/g, (q) => " ".repeat(q.length));
+  return t.replace(/`[^`]*`|"[^"]*"|“[^”]*”/g, (q) => q[0] === "`" ? q : " ".repeat(q.length));
+}
+
+function outside(t, re, to) {
+  const m = re.exec(unquoted(t));
+  return m ? t.slice(0, m.index) + t.slice(m.index, m.index + m[0].length).replace(re, to) + t.slice(m.index + m[0].length) : t;
 }
 
 function namePrs(s, prs, issues) {
