@@ -245,7 +245,8 @@ BOTTLENECK = [
     "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151)",
     "6 total (adds widgets#108 via #105)",
 ]
-TELE = "13/14 slots (1 free) · 6 running"
+SLOTS_USED = 12
+TELE = f"{SLOTS_USED}/14 slots (2 free) · 6 running"
 WAIT = "Waiting: 4 person · 11 dep · 12 slot"
 
 
@@ -268,7 +269,7 @@ def needs_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
         "equalWeight": all(len({o["look"] for o in c["opts"]}) == 1 for c in rest),
     }
     m3 = {
-        v: s["teleShown"] and s["tele"] == TELE and "13 running" not in s["tele"] and s["wait"] == WAIT
+        v: s["teleShown"] and s["tele"] == TELE and f"{SLOTS_USED} running" not in s["tele"] and s["wait"] == WAIT
         for v, s in st.items()
     }
     ph = report["phone"][layout]["landing"]
