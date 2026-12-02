@@ -91,6 +91,7 @@ pub struct InitiativeProgress {
 #[serde(rename_all = "camelCase")]
 pub struct InitiativeSlots {
     pub used: usize,
+    pub active_work: usize,
     pub active_workers: usize,
     pub includes_watcher: bool,
 }
@@ -171,6 +172,7 @@ struct OpenTicket {
     state: TicketState,
     running: bool,
     watcher: bool,
+    active: usize,
     last: Option<Timestamp>,
 }
 
@@ -278,6 +280,7 @@ fn open_tickets(tree: &[Value], cards: &CardsOn<'_>, by_thread: &HashMap<String,
                 state,
                 running,
                 watcher: t["isEpicWatcher"] == true,
+                active: t["activeSlots"].as_u64().map_or(0, |n| n as usize),
                 last: t["lastProgressAt"].as_str().and_then(parse_ts),
                 issue,
                 thread,
@@ -549,6 +552,7 @@ impl Ctx<'_> {
             progress: InitiativeProgress::default(),
             slots: InitiativeSlots {
                 used: tickets.iter().filter(|t| !t.watcher).count(),
+                active_work: tickets.iter().map(|t| t.active).sum(),
                 active_workers: tickets.iter().filter(|t| t.running).count(),
                 includes_watcher: tickets.iter().any(|t| t.watcher),
             },
@@ -1299,5 +1303,30 @@ mod tests {
         let run = init(&v, "run:run-1");
         assert!(run.slots.includes_watcher, "{:?}", run.slots);
         assert_eq!(run.slots.used, 1, "the watcher holds no slot");
+    }
+
+    #[test]
+    fn an_initiative_sums_its_tickets_execution_slots() {
+        let mut v = view(false, None);
+        let slotted = |id: &str, issue: &str, slots: u64| {
+            let status = if slots > 0 { "running" } else { "idle" };
+            let mut t = ticket(id, Some(issue), Some("acme/g#20"), status, NOW);
+            t["activeSlots"] = json!(slots);
+            t
+        };
+        let mut watcher = slotted("t0", "acme/g#20", 0);
+        watcher["isEpicWatcher"] = json!(true);
+        watcher["parentIssue"] = json!(null);
+        let tree =
+            [watcher, slotted("t1", "acme/g#21", 3), slotted("t2", "acme/g#22", 0), slotted("t3", "acme/g#23", 1)];
+        annotate(&mut v, &tree, &[], now());
+        let epic = init(&v, "epic:acme/g#20");
+        assert_eq!(
+            epic.slots,
+            InitiativeSlots { used: 3, active_work: 4, active_workers: 2, includes_watcher: true },
+            "a fan-out holds 3, a paused ticket none, the watcher none"
+        );
+        let json = serde_json::to_value(&epic.slots).unwrap();
+        assert_eq!(json["activeWork"], 4, "{json}");
     }
 }
