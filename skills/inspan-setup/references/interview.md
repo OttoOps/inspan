@@ -229,10 +229,10 @@ under `flow` and the caps as top-level keys beside it, not in the workflow
 slot config, so this section writes them through
 `inspan config` (which validates and reloads the running service with no
 restart) and step 3 records only `--asked flow`. Reference:
-[Flow config](https://ottoops.com/t3-codemode/config.html#flow),
-[The ticket cap](https://ottoops.com/t3-codemode/config.html#the-ticket-cap),
-[Execution slots](https://ottoops.com/t3-codemode/config.html#execution-slots) and
-[The flow](https://ottoops.com/t3-codemode/board.html#the-flow).
+[Flow config](https://ottoops.com/inspan/config.html#flow),
+[The ticket cap](https://ottoops.com/inspan/config.html#the-ticket-cap),
+[Execution slots](https://ottoops.com/inspan/config.html#execution-slots) and
+[The flow](https://ottoops.com/inspan/board.html#the-flow).
 
 **The current setting.** Run `inspan config get flow` to display the effective
 values (`null` when no `flow` block is set), and `inspan config get
@@ -377,8 +377,8 @@ Check the command output:
 phone, over HTTPS. It is set up here but is not a workflow slot: it lives in
 inspan's own `config.json` under `board.remote`, which the commands below
 write. The book is the reference for every detail this section leaves out:
-[Remote access](https://ottoops.com/t3-codemode/board.html#remote-access)
-and [the `board.remote` keys](https://ottoops.com/t3-codemode/config.html#remote-board).
+[Remote access](https://ottoops.com/inspan/board.html#remote-access)
+and [the `board.remote` keys](https://ottoops.com/inspan/config.html#remote-board).
 
 **The current setting** is the `remote` object that `inspan status` prints:
 `mode`, `enabled`, `origin`. When the service is not running,
@@ -469,7 +469,7 @@ set a non-empty list to keep with
 
 1. Ask which proxy, and the board's public HTTPS origin with no path, such
    as `https://board.example.com`. Point the user at that proxy's example in
-   [Reverse-proxy examples](https://ottoops.com/t3-codemode/board.html#reverse-proxy-examples):
+   [Reverse-proxy examples](https://ottoops.com/inspan/board.html#reverse-proxy-examples):
    the board's protection depends on the proxy following the rules there,
    and the user sets the proxy up. When `remote.mode` is `tailscale` now,
    [turn it off](#turn-it-off) first, so its Serve route goes too.

@@ -204,7 +204,7 @@ text-generation model, while Antigravity agent threads continue to work.
    against `SHA256SUMS`, installs `inspan` and its service, and registers the
    MCP server:
    - Linux or macOS: fetch
-     https://raw.githubusercontent.com/OttoOps/t3-codemode/main/deploy/install.sh
+     https://raw.githubusercontent.com/OttoOps/inspan/main/deploy/install.sh
      and run `bash install.sh`.
    - Windows: fetch `deploy/install.ps1` from the same place and run
      `powershell -ExecutionPolicy Bypass -File install.ps1`.
@@ -221,7 +221,7 @@ text-generation model, while Antigravity agent threads continue to work.
    - Check `rustc --version` reports 1.95 or newer. If Rust is missing or
      older, ask the user to install or update it through rustup, and stop
      until they have.
-   - Clone https://github.com/OttoOps/t3-codemode, or `git pull` in an
+   - Clone https://github.com/OttoOps/inspan, or `git pull` in an
      existing checkout.
    - Run `deploy/install.sh --from-source` there. The build takes a few
      minutes, so run it in the background.

@@ -7,8 +7,8 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub const REPO: &str = "OttoOps/t3-codemode";
-pub const RELEASES: &str = "https://github.com/OttoOps/t3-codemode/releases";
+pub const REPO: &str = "OttoOps/inspan";
+pub const RELEASES: &str = "https://github.com/OttoOps/inspan/releases";
 pub const RELEASES_ENV: &str = "INSPAN_RELEASES_URL";
 pub const NO_CHECK_ENV: &str = "INSPAN_NO_UPDATE_CHECK";
 pub const CLI_FRESH: SignedDuration = SignedDuration::from_hours(24);

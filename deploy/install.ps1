@@ -3,7 +3,7 @@
 Installs inspan on Windows: the binary, a t3cm.exe copy of it for one release, a per-user logon task that runs it, and the Claude Code and Antigravity MCP entries. It replaces the t3-codemode task an older release registered.
 
 .DESCRIPTION
-By default it downloads the latest release from OttoOps/t3-codemode, checks it against the
+By default it downloads the latest release from OttoOps/inspan, checks it against the
 release's SHA256SUMS and, with gh signed in, its build provenance. The task runs at logon as
 the current user, so no administrator rights are needed.
 
@@ -47,7 +47,7 @@ $Mode = $PSCmdlet.ParameterSetName
 if ($Workflow -and $NoWorkflow) {
     throw 'install.ps1: -Workflow and -NoWorkflow cannot be combined'
 }
-$Repo = 'OttoOps/t3-codemode'
+$Repo = 'OttoOps/inspan'
 $Releases = if ($env:INSPAN_RELEASES_URL) { $env:INSPAN_RELEASES_URL } elseif ($env:T3CM_RELEASES_URL) { $env:T3CM_RELEASES_URL } else { "https://github.com/$Repo/releases" }
 $Target = 'x86_64-pc-windows-msvc'
 $TaskName = 'inspan'
