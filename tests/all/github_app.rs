@@ -468,23 +468,51 @@ impl Cli {
     }
 
     async fn run(&self, args: &[&str], stdin: &str) -> (bool, String, String) {
-        run_with(&self.config, self.s.dir.path(), args, stdin).await
+        self.run_env(args, stdin, &[(THREAD, "thread-1")]).await
+    }
+
+    async fn run_env(&self, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> (bool, String, String) {
+        let mut cmd = command(Path::new(env!("CARGO_BIN_EXE_inspan")), &self.config, self.s.dir.path());
+        cmd.args(args).envs(env.iter().copied());
+        finish(cmd, stdin).await
     }
 }
 
-async fn run_with(config: &Path, home: &Path, args: &[&str], stdin: &str) -> (bool, String, String) {
-    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_inspan"))
-        .args(args)
-        .env("HOME", home)
+const THREAD: &str = "T3CODE_THREAD_ID";
+
+fn command(program: &Path, config: &Path, home: &Path) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(program);
+    for k in [
+        THREAD,
+        "INSPAN_GITHUB_APP",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_REPO",
+        "GH_HOST",
+        "INSPAN_STATE_DIR",
+        "T3CM_STATE_DIR",
+    ] {
+        cmd.env_remove(k);
+    }
+    cmd.env("HOME", home)
         .env("INSPAN_CONFIG", config)
         .env("INSPAN_STATE_DIR", home.join("state"))
         .env("INSPAN_NO_UPDATE_CHECK", "1")
+        .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("RUST_LOG", "trace")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+        .current_dir(home);
+    cmd
+}
+
+async fn run_with(config: &Path, home: &Path, args: &[&str], stdin: &str) -> (bool, String, String) {
+    let mut cmd = command(Path::new(env!("CARGO_BIN_EXE_inspan")), config, home);
+    cmd.args(args).env(THREAD, "thread-1");
+    finish(cmd, stdin).await
+}
+
+async fn finish(mut cmd: tokio::process::Command, stdin: &str) -> (bool, String, String) {
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let mut input = child.stdin.take().unwrap();
     input.write_all(stdin.as_bytes()).await.unwrap();
     drop(input);
@@ -552,7 +580,6 @@ async fn the_credential_helper_stays_silent_where_it_does_not_apply() {
     for (op, input) in [
         ("get", "protocol=https\nhost=gitlab.example.com\npath=acme/w.git\n"),
         ("get", "protocol=https\nhost=github.com\n"),
-        ("get", "protocol=https\nhost=github.com\npath=stranger/w.git\n"),
         ("store", "protocol=https\nhost=github.com\npath=acme/w.git\nusername=x\npassword=y\n"),
         ("erase", "protocol=https\nhost=github.com\npath=acme/w.git\n"),
     ] {
@@ -580,4 +607,456 @@ async fn a_failed_mint_leaves_git_to_its_other_helpers_without_leaking() {
     assert!(!ok);
     assert!(out.is_empty());
     assert!(!err.contains(leak), "{err}");
+}
+
+#[tokio::test]
+async fn the_credential_helper_answers_only_in_agent_sessions() {
+    let cli = Cli::new().await;
+    let input = "protocol=https\nhost=github.com\npath=acme/widgets.git\n\n";
+    for env in [vec![], vec![(THREAD, "")], vec![(THREAD, "thread-1"), ("INSPAN_GITHUB_APP", "off")]] {
+        let (ok, out, err) = cli.run_env(&["github-app", "credential", "get"], input, &env).await;
+        assert!(ok, "{env:?}: {err}");
+        assert!(out.is_empty() && err.is_empty(), "{env:?}: {out} {err}");
+    }
+    assert_eq!(cli.s.fake.lookups.load(Ordering::SeqCst), 0);
+    let (ok, out, _) = cli.run(&["github-app", "credential", "get"], input).await;
+    assert!(ok && out.starts_with("username=x-access-token\n"), "{out}");
+}
+
+#[tokio::test]
+async fn an_owner_without_an_installation_warns_once_then_stays_quiet() {
+    let cli = Cli::new().await;
+    let input = "protocol=https\nhost=github.com\npath=stranger/w.git\n\n";
+    let (ok, out, err) = cli.run(&["github-app", "credential", "get"], input).await;
+    assert!(ok && out.is_empty(), "{out}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains("no installation on stranger") && err.contains("falls back"), "{err}");
+    let (ok, out, err) = cli.run(&["github-app", "credential", "get"], input).await;
+    assert!(ok && out.is_empty() && err.is_empty(), "{out} {err}");
+    assert_eq!(cli.s.fake.lookups.load(Ordering::SeqCst), 2, "the miss is cached");
+    cli.s.fake.orgs.lock().unwrap().insert("stranger".into(), 44);
+    let (ok, printed, err) = cli.run(&["github-app", "token", "--owner", "stranger"], "").await;
+    assert!(ok, "the token command looks again: {err}");
+    let (_, out, _) = cli.run(&["github-app", "credential", "get"], input).await;
+    assert!(out.contains(&format!("password={}", printed.trim())), "{out}");
+}
+
+#[test]
+fn a_miss_expires_after_its_ttl() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let s = Setup::new().await;
+        assert!(s.app().token("stranger", now()).await.unwrap().is_none());
+        assert!(s.app().known_missing("Stranger", now()));
+        let later = now().checked_add(github_app::MISS_TTL).unwrap();
+        assert!(!s.app().known_missing("stranger", later));
+        assert!(!s.app().known_missing("acme", now()));
+    });
+}
+
+#[tokio::test]
+async fn an_unset_github_app_warns_in_an_agent_session() {
+    let s = Setup::new().await;
+    let missing = s.dir.path().join("none.json");
+    let (ok, out, err) = run_with(
+        &missing,
+        s.dir.path(),
+        &["github-app", "credential", "get"],
+        "protocol=https\nhost=github.com\npath=acme/w.git\n\n",
+    )
+    .await;
+    assert!(ok && out.is_empty(), "{out}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains("githubApp is not set"), "{err}");
+}
+
+struct GhLink {
+    _dir: tempfile::TempDir,
+    link: PathBuf,
+    path: std::ffi::OsString,
+    repo: PathBuf,
+}
+
+impl GhLink {
+    fn new() -> GhLink {
+        let dir = tempfile::tempdir().unwrap();
+        let links = dir.path().join("links");
+        let real = dir.path().join("real");
+        std::fs::create_dir_all(&links).unwrap();
+        std::fs::create_dir_all(&real).unwrap();
+        let link = links.join("gh");
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_inspan"), &link).unwrap();
+        let fake = real.join("gh");
+        std::fs::write(&fake, "#!/bin/sh\necho \"token=${GH_TOKEN:-none} args=$*\"\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut paths = vec![links, real];
+        paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+        let path = std::env::join_paths(paths).unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git").args(args).current_dir(&repo).status().unwrap().success())
+        };
+        git(&["init", "-q"]);
+        git(&["remote", "add", "origin", "https://github.com/acme/widgets.git"]);
+        GhLink { _dir: dir, link, path, repo }
+    }
+
+    async fn run(&self, cli: &Cli, args: &[&str], env: &[(&str, &str)]) -> (bool, String, String) {
+        let mut cmd = command(&self.link, &cli.config, cli.s.dir.path());
+        cmd.args(args).env("PATH", &self.path).current_dir(&self.repo).envs(env.iter().copied());
+        finish(cmd, "").await
+    }
+}
+
+#[tokio::test]
+async fn the_gh_link_hands_agent_sessions_the_app_token() {
+    let cli = Cli::new().await;
+    let gh = GhLink::new();
+    let (ok, out, err) = gh.run(&cli, &["api", "rate_limit"], &[(THREAD, "thread-1")]).await;
+    assert!(ok, "{err}");
+    assert_eq!(out, format!("token={} args=api rate_limit\n", Fake::token(1)));
+    assert!(err.is_empty(), "{err}");
+    let (_, out, _) = gh.run(&cli, &["pr", "list", "-R", "solo/tool"], &[(THREAD, "thread-1")]).await;
+    assert_eq!(out, format!("token={} args=pr list -R solo/tool\n", Fake::token(2)));
+}
+
+#[tokio::test]
+async fn the_gh_link_passes_through_outside_agent_sessions() {
+    let cli = Cli::new().await;
+    let gh = GhLink::new();
+    for env in [
+        vec![],
+        vec![(THREAD, "thread-1"), ("INSPAN_GITHUB_APP", "off")],
+        vec![(THREAD, "thread-1"), ("GH_HOST", "ghe.example.com")],
+    ] {
+        let (ok, out, err) = gh.run(&cli, &["issue", "view", "1"], &env).await;
+        assert!(ok, "{env:?}: {err}");
+        assert_eq!(out, "token=none args=issue view 1\n", "{env:?}");
+        assert!(err.is_empty(), "{env:?}: {err}");
+    }
+    let (_, out, _) = gh.run(&cli, &["api", "user"], &[(THREAD, "thread-1"), ("GH_TOKEN", "mine")]).await;
+    assert_eq!(out, "token=mine args=api user\n");
+    assert_eq!(cli.s.fake.lookups.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn the_gh_link_falls_back_with_one_warning() {
+    let leak = "ghs_ShouldNeverBeShown";
+    let fake = Fake::new();
+    *fake.fail_mint.lock().unwrap() = Some((500, json!({"message": format!("boom {leak}")})));
+    let cli = Cli::with(Setup::with(fake).await);
+    let gh = GhLink::new();
+    let (ok, out, err) = gh.run(&cli, &["api", "rate_limit"], &[(THREAD, "thread-1")]).await;
+    assert!(ok, "{err}");
+    assert_eq!(out, "token=none args=api rate_limit\n");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains("500") && err.contains("your own GitHub login") && !err.contains(leak), "{err}");
+    let (_, out, err) = gh.run(&cli, &["api", "repos/stranger/x"], &[(THREAD, "thread-1")]).await;
+    assert_eq!(out, "token=none args=api repos/stranger/x\n");
+    assert!(err.contains("no installation on stranger"), "{err}");
+}
+
+#[test]
+fn gh_arguments_name_the_owner() {
+    use inspan::agent_github::{Target, args_owner};
+    let owner = |o: &str| Target::Owner(o.into());
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(args_owner(&args(&["pr", "view", "-R", "acme/w"]), None), owner("acme"));
+    assert_eq!(args_owner(&args(&["pr", "view", "--repo=acme/w"]), None), owner("acme"));
+    assert_eq!(args_owner(&args(&["pr", "view", "-Racme/w"]), None), owner("acme"));
+    assert_eq!(args_owner(&args(&["pr", "view", "--repo", "github.com/acme/w"]), None), owner("acme"));
+    assert_eq!(args_owner(&args(&["pr", "view", "-R", "ghe.example.com/acme/w"]), None), Target::Elsewhere);
+    assert_eq!(args_owner(&args(&["issue", "list"]), Some("solo/tool")), owner("solo"));
+    assert_eq!(args_owner(&args(&["api", "-X", "GET", "/repos/acme/w/pulls"]), None), owner("acme"));
+    assert_eq!(args_owner(&args(&["api", "repos/{owner}/{repo}/pulls"]), None), Target::Unknown);
+    assert_eq!(args_owner(&args(&["api", "rate_limit"]), None), Target::Unknown);
+    assert_eq!(args_owner(&args(&["pr", "view", "https://github.com/solo/tool/pull/3"]), None), owner("solo"));
+    assert_eq!(args_owner(&args(&["issue", "view", "https://github.com/solo/tool/issues/3"]), None), owner("solo"));
+    assert_eq!(
+        args_owner(&args(&["pr", "create", "--body", "see https://github.com/solo/tool"]), None),
+        Target::Unknown
+    );
+    let none = Target::Unknown;
+    assert_eq!(args_owner(&args(&["pr", "create", "--body", "https://github.com/solo/tool/issues/1"]), None), none);
+    let fragment = "https://github.com/solo/tool/pull/3#issuecomment-9";
+    assert_eq!(args_owner(&args(&["pr", "view", fragment]), None), owner("solo"));
+    assert_eq!(args_owner(&args(&["issue", "view", "https://github.com/solo/tool/issues/3?x=1"]), None), owner("solo"));
+    use inspan::agent_github::url_conflict;
+    assert!(url_conflict(&args(&["pr", "view", "--comments", "https://github.com/solo/tool/pull/3"]), "acme"));
+    assert!(url_conflict(&args(&["pr", "view", "--comments", fragment]), "acme"));
+    assert!(!url_conflict(&args(&["pr", "view", "--comments", "https://github.com/ACME/w/pull/3"]), "acme"));
+    assert!(!url_conflict(&args(&["pr", "list"]), "acme"));
+    use inspan::agent_github::repo_spec_owner;
+    assert_eq!(repo_spec_owner("git@github.com:acme/w.git"), owner("acme"));
+    assert_eq!(repo_spec_owner("https://x-access-token@github.com/acme/w.git"), owner("acme"));
+    assert_eq!(repo_spec_owner("ssh://git@github.com/acme/w.git"), owner("acme"));
+    assert_eq!(repo_spec_owner("https://gitlab.example.com/acme/w.git"), Target::Elsewhere);
+}
+
+#[test]
+fn the_helper_goes_first_after_the_last_reset() {
+    use inspan::agent_github::{helper_value, wired_helpers};
+    let ours = helper_value(Path::new("/opt/bin/inspan"));
+    assert_eq!(ours, "!/opt/bin/inspan github-app credential");
+    assert_eq!(helper_value(Path::new("/a b/inspan")), "!'/a b/inspan' github-app credential");
+    let gh = "!/usr/bin/gh auth git-credential".to_string();
+    let list = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(wired_helpers(&list(&["", &gh]), &ours).unwrap(), list(&["", &ours, &gh]));
+    assert_eq!(wired_helpers(&list(&["store", "", &gh]), &ours).unwrap(), list(&["store", "", &ours, &gh]));
+    assert_eq!(
+        wired_helpers(&list(&["", "!/old/inspan github-app credential", &gh]), &ours).unwrap(),
+        list(&["", &ours, &gh])
+    );
+    let no_reset = wired_helpers(&list(&[&gh]), &ours).unwrap_err();
+    assert!(no_reset.contains("gh auth setup-git"), "{no_reset}");
+    assert!(wired_helpers(&[], &ours).is_err());
+    let storing = wired_helpers(&list(&["", &gh, "osxkeychain"]), &ours).unwrap_err();
+    assert!(storing.contains("osxkeychain"), "{storing}");
+}
+
+#[test]
+fn batched_graphql_variables_name_their_owner() {
+    use inspan::github::request_owner;
+    assert_eq!(request_owner(&json!({"owner": "acme", "name": "w"})).as_deref(), Some("acme"));
+    assert_eq!(request_owner(&json!({"o0": "acme", "r0": "w", "o1": "ACME", "r1": "x"})).as_deref(), Some("acme"));
+    assert_eq!(request_owner(&json!({"o0": "acme", "o1": "solo"})), None);
+    assert_eq!(request_owner(&json!({"labelableId": "I_1", "labelIds": []})), None);
+    assert_eq!(request_owner(&json!({"other": "acme"})), None);
+}
+
+fn git_global(home: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args(["config", "--global"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[tokio::test]
+async fn setup_wires_gh_and_git_and_remove_undoes_it() {
+    let cli = Cli::new().await;
+    let home = cli.s.dir.path();
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let gh = "!/usr/bin/gh auth git-credential";
+    std::fs::write(
+        home.join("gitconfig"),
+        format!("[credential \"https://github.com\"]\n\thelper =\n\thelper = {gh}\n"),
+    )
+    .unwrap();
+    let before = std::fs::read_to_string(home.join("gitconfig")).unwrap();
+    let bin_arg = bin.to_str().unwrap();
+    for _ in 0..2 {
+        let (ok, _, err) = cli.run_env(&["github-app", "setup", "--bin-dir", bin_arg], "", &[]).await;
+        assert!(ok, "{err}");
+        let helpers = git_global(home, &["--get-all", "credential.https://github.com.helper"]);
+        let ours = inspan::agent_github::helper_value(Path::new(env!("CARGO_BIN_EXE_inspan")));
+        assert_eq!(helpers, format!("\n{ours}\n{gh}\n"));
+        assert!(std::fs::read_link(bin.join("gh")).is_ok());
+        assert_eq!(git_global(home, &["--get", "credential.https://github.com.useHttpPath"]), "true\n");
+    }
+    let (ok, _, err) = cli.run_env(&["github-app", "setup", "--remove", "--bin-dir", bin_arg], "", &[]).await;
+    assert!(ok, "{err}");
+    assert_eq!(git_global(home, &["--get-all", "credential.https://github.com.helper"]), format!("\n{gh}\n"));
+    assert!(std::fs::symlink_metadata(bin.join("gh")).is_err());
+    assert_eq!(git_global(home, &["--get-all", "credential.https://github.com.useHttpPath"]), "");
+    let after = std::fs::read_to_string(home.join("gitconfig")).unwrap();
+    assert_eq!(after.replace(char::is_whitespace, ""), before.replace(char::is_whitespace, ""));
+}
+
+#[tokio::test]
+async fn setup_leaves_another_gh_alone_and_needs_the_config() {
+    let cli = Cli::new().await;
+    let home = cli.s.dir.path();
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("gh"), "not ours").unwrap();
+    let bin_arg = bin.to_str().unwrap();
+    let (ok, out, err) = cli.run_env(&["github-app", "setup", "--bin-dir", bin_arg], "", &[]).await;
+    assert!(ok, "{err}");
+    assert!(out.contains("another program"), "{out}");
+    assert!(out.contains("Left git alone"), "{out}");
+    assert_eq!(git_global(home, &["--get-all", "credential.https://github.com.helper"]), "");
+    assert_eq!(std::fs::read_to_string(bin.join("gh")).unwrap(), "not ours");
+    let (ok, _, _) = cli.run_env(&["github-app", "setup", "--remove", "--bin-dir", bin_arg], "", &[]).await;
+    assert!(ok);
+    assert_eq!(std::fs::read_to_string(bin.join("gh")).unwrap(), "not ours");
+
+    let missing = home.join("none.json");
+    let mut cmd = command(Path::new(env!("CARGO_BIN_EXE_inspan")), &missing, home);
+    cmd.args(["github-app", "setup", "--if-configured", "--bin-dir", bin_arg]);
+    let (ok, out, err) = finish(cmd, "").await;
+    assert!(ok && out.is_empty() && err.is_empty(), "{out} {err}");
+    let mut cmd = command(Path::new(env!("CARGO_BIN_EXE_inspan")), &missing, home);
+    cmd.args(["github-app", "setup", "--bin-dir", bin_arg]);
+    let (ok, _, err) = finish(cmd, "").await;
+    assert!(!ok && err.contains("githubApp is not set"), "{err}");
+}
+
+#[tokio::test]
+async fn the_credential_helper_reads_the_owner_from_the_checkout_without_a_path() {
+    let cli = Cli::new().await;
+    let gh = GhLink::new();
+    let mut cmd = command(Path::new(env!("CARGO_BIN_EXE_inspan")), &cli.config, cli.s.dir.path());
+    cmd.args(["github-app", "credential", "get"]).env(THREAD, "thread-1").current_dir(&gh.repo);
+    let (ok, out, err) = finish(cmd, "protocol=https\nhost=github.com\n\n").await;
+    assert!(ok, "{err}");
+    assert!(out.starts_with("username=x-access-token\npassword=ghs_"), "{out}");
+}
+
+#[test]
+fn the_effective_helper_chain_honors_resets_and_scopes() {
+    use inspan::agent_github::{effective_helpers, foreign_helper};
+    let e = |v: &[(&str, &str)]| v.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+    let ours = "!/opt/bin/inspan github-app credential";
+    let gh = "!/usr/bin/gh auth git-credential";
+    let chain = effective_helpers(&e(&[
+        ("credential.helper", "osxkeychain"),
+        ("credential.https://github.com.helper", ""),
+        ("credential.https://github.com.helper", ours),
+        ("credential.https://github.com.helper", gh),
+        ("credential.https://gitlab.example.com.helper", "store"),
+    ]));
+    assert_eq!(chain, vec![ours.to_string(), gh.to_string()]);
+    assert_eq!(foreign_helper(&chain), None);
+    let local = effective_helpers(&e(&[
+        ("credential.https://github.com.helper", ""),
+        ("credential.https://github.com.helper", ours),
+        ("credential.helper", "store"),
+    ]));
+    assert_eq!(foreign_helper(&local), Some("store"));
+    let scoped = effective_helpers(&e(&[
+        ("credential.https://github.com.helper", ""),
+        ("credential.https://github.com.helper", ours),
+        ("credential.https://github.com/acme/w.helper", "store"),
+        ("credential.https://github.com/acme/w.helper", ""),
+    ]));
+    assert_eq!(foreign_helper(&scoped), Some("store"), "a path-scoped reset does not clear the chain");
+    let other = effective_helpers(&e(&[
+        ("credential.https://gitlab.example.com/acme/w.helper", "store"),
+        ("credential.http://github.com.helper", "store"),
+    ]));
+    assert!(other.is_empty());
+    let user = effective_helpers(&e(&[
+        ("credential.https://github.com.helper", "store"),
+        ("credential.https://bot@github.com.helper", ""),
+        ("credential.https://github.com:443.helper", "cache"),
+        ("credential.https://github.com:8443.helper", "other"),
+        ("credential.https://github.com:0443.helper", "padded"),
+    ]));
+    let want: Vec<String> = ["store", "cache", "padded"].iter().map(|s| s.to_string()).collect();
+    assert_eq!(user, want, "a user-scoped reset clears nothing, and port 443 in any spelling is github.com");
+}
+
+fn local_git(repo: &Path, args: &[&str]) {
+    assert!(std::process::Command::new("git").args(args).current_dir(repo).status().unwrap().success());
+}
+
+#[tokio::test]
+async fn the_credential_helper_refuses_when_another_helper_would_store_the_token() {
+    let cli = Cli::new().await;
+    let gh = GhLink::new();
+    local_git(&gh.repo, &["config", "credential.helper", "store"]);
+    let mut cmd = command(Path::new(env!("CARGO_BIN_EXE_inspan")), &cli.config, cli.s.dir.path());
+    cmd.args(["github-app", "credential", "get"]).env(THREAD, "thread-1").current_dir(&gh.repo);
+    let (ok, out, err) = finish(cmd, "protocol=https\nhost=github.com\npath=acme/widgets.git\n\n").await;
+    assert!(ok && out.is_empty(), "{out}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains("\"store\"") && err.contains("falls back"), "{err}");
+    assert_eq!(cli.s.fake.mints.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn the_credential_helper_stays_out_of_a_checkout_with_two_owners() {
+    let cli = Cli::new().await;
+    let gh = GhLink::new();
+    local_git(&gh.repo, &["remote", "add", "upstream", "https://github.com/solo/tool.git"]);
+    let mut cmd = command(Path::new(env!("CARGO_BIN_EXE_inspan")), &cli.config, cli.s.dir.path());
+    cmd.args(["github-app", "credential", "get"]).env(THREAD, "thread-1").current_dir(&gh.repo);
+    let (ok, out, err) = finish(cmd, "protocol=https\nhost=github.com\n\n").await;
+    assert!(ok && out.is_empty() && err.is_empty(), "{out} {err}");
+    assert_eq!(cli.s.fake.lookups.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn the_credential_helper_refuses_a_path_scoped_storing_helper() {
+    let cli = Cli::new().await;
+    let gh = GhLink::new();
+    local_git(&gh.repo, &["config", "credential.https://github.com/acme/widgets.helper", "store"]);
+    let mut cmd = command(Path::new(env!("CARGO_BIN_EXE_inspan")), &cli.config, cli.s.dir.path());
+    cmd.args(["github-app", "credential", "get"]).env(THREAD, "thread-1").current_dir(&gh.repo);
+    let (ok, out, err) = finish(cmd, "protocol=https\nhost=github.com\n\n").await;
+    assert!(ok && out.is_empty(), "{out}");
+    assert!(err.contains("\"store\""), "{err}");
+    assert_eq!(cli.s.fake.mints.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn the_credential_helper_follows_push_url_rewrites() {
+    let cli = Cli::new().await;
+    let gh = GhLink::new();
+    local_git(&gh.repo, &["config", "url.https://github.com/solo/.pushInsteadOf", "https://github.com/acme/"]);
+    let mut cmd = command(Path::new(env!("CARGO_BIN_EXE_inspan")), &cli.config, cli.s.dir.path());
+    cmd.args(["github-app", "credential", "get"]).env(THREAD, "thread-1").current_dir(&gh.repo);
+    let (ok, out, err) = finish(cmd, "protocol=https\nhost=github.com\n\n").await;
+    assert!(ok && out.is_empty() && err.is_empty(), "{out} {err}");
+    assert_eq!(cli.s.fake.lookups.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn the_gh_link_keeps_your_login_when_a_url_names_another_owner() {
+    let cli = Cli::new().await;
+    let gh = GhLink::new();
+    let url = "https://github.com/solo/tool/pull/3";
+    let (ok, out, err) = gh.run(&cli, &["pr", "view", "--comments", url], &[(THREAD, "thread-1")]).await;
+    assert!(ok, "{err}");
+    assert_eq!(out, format!("token=none args=pr view --comments {url}\n"));
+    assert_eq!(cli.s.fake.lookups.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn remove_keeps_a_use_http_path_that_was_already_set() {
+    let cli = Cli::new().await;
+    let home = cli.s.dir.path();
+    let gh = "!/usr/bin/gh auth git-credential";
+    std::fs::write(
+        home.join("gitconfig"),
+        format!("[credential \"https://github.com\"]\n\thelper =\n\thelper = {gh}\n\tuseHttpPath = true\n"),
+    )
+    .unwrap();
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let bin_arg = bin.to_str().unwrap();
+    for args in
+        [&["github-app", "setup", "--bin-dir", bin_arg][..], &["github-app", "setup", "--remove", "--bin-dir", bin_arg]]
+    {
+        let (ok, _, err) = cli.run_env(args, "", &[]).await;
+        assert!(ok, "{err}");
+    }
+    assert_eq!(git_global(home, &["--get", "credential.https://github.com.useHttpPath"]), "true\n");
+}
+
+#[test]
+fn node_writes_route_by_the_callers_owner() {
+    use inspan::github::{repo_owner, shared_owner};
+    assert_eq!(shared_owner("acme/a", "ACME/b"), Some("acme"));
+    assert_eq!(shared_owner("acme/a", "solo/b"), None);
+    assert_eq!(repo_owner("acme/a"), Some("acme"));
+    assert_eq!(repo_owner("nope"), None);
+}
+
+#[tokio::test]
+async fn a_scoped_owner_reaches_calls_that_name_only_node_ids() {
+    use inspan::github::{as_owner, call_owner};
+    let labels = json!({"labelableId": "I_1", "labelIds": []});
+    assert_eq!(call_owner(&labels), None);
+    assert_eq!(as_owner(Some("acme"), async { call_owner(&labels) }).await.as_deref(), Some("acme"));
+    let named = json!({"owner": "solo", "name": "tool"});
+    assert_eq!(as_owner(Some("acme"), async { call_owner(&named) }).await.as_deref(), Some("solo"));
+    assert_eq!(as_owner(None, async { call_owner(&labels) }).await, None);
 }

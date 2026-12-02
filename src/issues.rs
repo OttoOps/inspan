@@ -1053,8 +1053,11 @@ impl Wf {
                     }
                     Ok(parent_node) => {
                         let canon = ref_slug(&parent_node.repo, parent_node.number);
-                        match github::add_sub_issue(&*self.github, &parent_node.id, &issue_node.id, plan.replace_parent)
-                            .await
+                        match github::as_owner(
+                            github::shared_owner(&parent_node.repo, &issue_node.repo),
+                            github::add_sub_issue(&*self.github, &parent_node.id, &issue_node.id, plan.replace_parent),
+                        )
+                        .await
                         {
                             Ok(LinkOutcome::Linked) => {
                                 parent_report = Some(LinkReport::ok(canon, "linked"));
@@ -1098,7 +1101,12 @@ impl Wf {
                 }
                 Ok(blocker_node) => {
                     let canon = ref_slug(&blocker_node.repo, blocker_node.number);
-                    match github::add_blocked_by(&*self.github, &issue_node.id, &blocker_node.id).await {
+                    match github::as_owner(
+                        github::shared_owner(&issue_node.repo, &blocker_node.repo),
+                        github::add_blocked_by(&*self.github, &issue_node.id, &blocker_node.id),
+                    )
+                    .await
+                    {
                         Ok(LinkOutcome::Linked) => {
                             blocked_reports.push(LinkReport::ok(canon, "linked"));
                         }
@@ -1180,7 +1188,12 @@ impl Wf {
             }
             if !to_add.is_empty() {
                 let ids: Vec<String> = to_add.iter().map(|(l, _)| l.id.clone()).collect();
-                match github::add_labels(&*self.github, &issue_node.id, &ids).await {
+                match github::as_owner(
+                    github::repo_owner(&issue_node.repo),
+                    github::add_labels(&*self.github, &issue_node.id, &ids),
+                )
+                .await
+                {
                     Ok(()) => {
                         for (lbl, created) in to_add {
                             label_reports.push(LabelReport {
@@ -1703,7 +1716,12 @@ impl Wf {
         }
         if !to_remove.is_empty() {
             let ids: Vec<String> = to_remove.iter().map(|l| l.id.clone()).collect();
-            match github::remove_labels(&*self.github, &issue_node.id, &ids).await {
+            match github::as_owner(
+                github::repo_owner(&issue_node.repo),
+                github::remove_labels(&*self.github, &issue_node.id, &ids),
+            )
+            .await
+            {
                 Ok(()) => {
                     for lbl in to_remove {
                         label_reports.push(LabelReport { name: lbl.name.clone(), status: "removed", error: None });
@@ -1898,9 +1916,17 @@ impl Wf {
                         from_canon = ref_slug(&from_node.repo, from_node.number);
                         to_canon = ref_slug(&to_node.repo, to_node.number);
                         let res = if kind == PARENT {
-                            github::remove_sub_issue(&*self.github, &to_node.id, &from_node.id).await
+                            github::as_owner(
+                                github::shared_owner(&to_node.repo, &from_node.repo),
+                                github::remove_sub_issue(&*self.github, &to_node.id, &from_node.id),
+                            )
+                            .await
                         } else {
-                            github::remove_blocked_by(&*self.github, &from_node.id, &to_node.id).await
+                            github::as_owner(
+                                github::shared_owner(&from_node.repo, &to_node.repo),
+                                github::remove_blocked_by(&*self.github, &from_node.id, &to_node.id),
+                            )
+                            .await
                         };
                         match res {
                             Ok(UnlinkOutcome::Removed) => status = "removed",
@@ -2134,34 +2160,38 @@ impl Wf {
             });
         }
         let ids: Vec<String> = present.iter().map(|l| l.id.clone()).collect();
-        Ok(match github::remove_labels(&*self.github, &node.id, &ids).await {
-            Ok(()) => OptInOutcome {
-                issue: canon,
-                status: "removed",
-                refused: None,
-                labels: present
-                    .iter()
-                    .map(|l| LabelReport { name: l.name.clone(), status: "removed", error: None })
-                    .collect(),
-                errors: Vec::new(),
+        Ok(
+            match github::as_owner(github::repo_owner(&node.repo), github::remove_labels(&*self.github, &node.id, &ids))
+                .await
+            {
+                Ok(()) => OptInOutcome {
+                    issue: canon,
+                    status: "removed",
+                    refused: None,
+                    labels: present
+                        .iter()
+                        .map(|l| LabelReport { name: l.name.clone(), status: "removed", error: None })
+                        .collect(),
+                    errors: Vec::new(),
+                },
+                Err(e) => {
+                    let mut out = OptInOutcome::failed(
+                        canon.clone(),
+                        WiringError {
+                            op: "removeLabels",
+                            target: canon,
+                            message: e.message.clone(),
+                            permission: e.permission,
+                        },
+                    );
+                    out.labels = present
+                        .iter()
+                        .map(|l| LabelReport { name: l.name.clone(), status: "error", error: Some(e.message.clone()) })
+                        .collect();
+                    out
+                }
             },
-            Err(e) => {
-                let mut out = OptInOutcome::failed(
-                    canon.clone(),
-                    WiringError {
-                        op: "removeLabels",
-                        target: canon,
-                        message: e.message.clone(),
-                        permission: e.permission,
-                    },
-                );
-                out.labels = present
-                    .iter()
-                    .map(|l| LabelReport { name: l.name.clone(), status: "error", error: Some(e.message.clone()) })
-                    .collect();
-                out
-            }
-        })
+        )
     }
 
     pub async fn report_issue(&self, me: &str, a: IssueArgs) -> Result<Value> {

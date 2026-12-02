@@ -22,6 +22,9 @@ pub const REFRESH_MARGIN: SignedDuration = SignedDuration::from_mins(5);
 pub const JWT_BACKDATE: SignedDuration = SignedDuration::from_secs(60);
 pub const JWT_AHEAD: SignedDuration = SignedDuration::from_secs(540);
 pub const GIT_USERNAME: &str = "x-access-token";
+pub const MISS_TTL: SignedDuration = SignedDuration::from_mins(15);
+pub const OPT_OUT_ENV: &str = "INSPAN_GITHUB_APP";
+pub const THREAD_ENV: &str = "T3CODE_THREAD_ID";
 const API_VERSION: &str = "2022-11-28";
 const MESSAGE_CAP: usize = 200;
 
@@ -59,6 +62,8 @@ struct Cache {
     installations: BTreeMap<String, u64>,
     #[serde(default)]
     tokens: BTreeMap<String, CachedToken>,
+    #[serde(default)]
+    missing: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -96,6 +101,17 @@ impl GithubApp {
         state_dir.join(CACHE_FILE)
     }
 
+    pub fn default_cache_path() -> PathBuf {
+        let dir = std::env::var_os("INSPAN_STATE_DIR").filter(|d| !d.is_empty()).map(PathBuf::from);
+        GithubApp::cache_path(&dir.unwrap_or_else(crate::platform::state_dir))
+    }
+
+    pub fn known_missing(&self, owner: &str, now: Timestamp) -> bool {
+        let owner = owner.to_ascii_lowercase();
+        !self.installations.contains_key(&owner)
+            && self.load_cache().missing.get(&owner).and_then(|t| parse_ts(t)).is_some_and(|until| until > now)
+    }
+
     pub fn jwt(&self, now: Timestamp) -> Result<String> {
         let iat = now.checked_sub(JWT_BACKDATE)?.as_second();
         let exp = now.checked_add(JWT_AHEAD)?.as_second();
@@ -122,7 +138,10 @@ impl GithubApp {
             Some(id) => id,
             None => match self.lookup(&owner, now).await? {
                 Some(id) => id,
-                None => return Ok(None),
+                None => {
+                    self.note_missing(&owner, now);
+                    return Ok(None);
+                }
             },
         };
         if let Some(hit) = cache.tokens.get(&installation.to_string())
@@ -145,9 +164,7 @@ impl GithubApp {
                     minted = self.mint(id, now).await?;
                 }
                 None => {
-                    let _ = self.update_cache(|c| {
-                        c.installations.remove(&owner);
-                    });
+                    self.note_missing(&owner, now);
                     return Ok(None);
                 }
             }
@@ -161,12 +178,22 @@ impl GithubApp {
                 if configured.is_none() {
                     c.installations.insert(owner.clone(), installation);
                 }
+                c.missing.retain(|o, until| *o != owner && parse_ts(until).is_some_and(|u| u > now));
                 c.tokens.retain(|_, t| parse_ts(&t.expires_at).is_some_and(|e| e > now));
                 c.tokens.insert(installation.to_string(), saved);
             })
             .err()
             .map(|e| format!("{e:#}"));
         Ok(Some(InstallationToken { token, expires_at, installation, cached: false, warning }))
+    }
+
+    fn note_missing(&self, owner: &str, now: Timestamp) {
+        let until = now.checked_add(MISS_TTL).map(iso).unwrap_or_default();
+        let _ = self.update_cache(|c| {
+            c.installations.remove(owner);
+            c.missing.retain(|_, u| parse_ts(u).is_some_and(|u| u > now));
+            c.missing.insert(owner.to_string(), until);
+        });
     }
 
     async fn lookup(&self, owner: &str, now: Timestamp) -> Result<Option<u64>> {
@@ -384,8 +411,13 @@ impl CredentialRequest {
         req
     }
 
+    pub fn is_github(&self) -> bool {
+        self.protocol.as_deref() == Some("https")
+            && self.host.as_deref().is_some_and(|h| h.eq_ignore_ascii_case("github.com"))
+    }
+
     pub fn github_owner(&self) -> Option<&str> {
-        if self.protocol.as_deref() != Some("https") || !self.host.as_deref()?.eq_ignore_ascii_case("github.com") {
+        if !self.is_github() {
             return None;
         }
         let owner = self.path.as_deref()?.trim_start_matches('/').split('/').next()?;
@@ -399,4 +431,58 @@ pub fn credential_answer(token: &InstallationToken) -> String {
         token.token.expose(),
         token.expires_at.as_second()
     )
+}
+
+pub fn agent_session() -> bool {
+    let thread = std::env::var(THREAD_ENV).is_ok_and(|t| !t.trim().is_empty());
+    let off = std::env::var(OPT_OUT_ENV)
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no"));
+    thread && !off
+}
+
+pub fn token_in_env() -> bool {
+    ["GH_TOKEN", "GITHUB_TOKEN"].iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
+}
+
+#[derive(Debug)]
+pub enum Route {
+    App(InstallationToken),
+    User(Option<String>),
+}
+
+pub async fn route(config: Option<&GithubAppConfig>, cache: PathBuf, owner: &str, now: Timestamp) -> Route {
+    let Some(config) = config else {
+        return Route::User(Some("githubApp is not set in the config".into()));
+    };
+    let app = match GithubApp::new(config, cache) {
+        Ok(app) => app,
+        Err(e) => return Route::User(Some(format!("{e:#}"))),
+    };
+    if app.known_missing(owner, now) {
+        return Route::User(None);
+    }
+    match app.token(owner, now).await {
+        Ok(Some(token)) => Route::App(token),
+        Ok(None) => Route::User(Some(format!("the GitHub App has no installation on {owner}"))),
+        Err(e) => Route::User(Some(format!("{e:#}"))),
+    }
+}
+
+pub fn fallback_line(reason: &str, then: &str) -> String {
+    format!("inspan github-app: {}; {then}", redact(reason))
+}
+
+pub async fn own_call_token(owner: &str) -> Result<Option<Secret>, String> {
+    if token_in_env() {
+        return Ok(None);
+    }
+    let config = crate::config::Config::load(&crate::config::default_path()).map_err(|e| format!("{e:#}"))?;
+    if config.github_app.is_none() {
+        return Ok(None);
+    }
+    match route(config.github_app.as_ref(), GithubApp::default_cache_path(), owner, Timestamp::now()).await {
+        Route::App(token) => Ok(Some(token.token)),
+        Route::User(None) => Ok(None),
+        Route::User(Some(reason)) => Err(reason),
+    }
 }

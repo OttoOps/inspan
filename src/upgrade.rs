@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use sha2::{Digest, Sha256};
 
+use crate::github_app::Secret;
 use crate::release::{self, Checked, REPO, Version};
 use crate::{drift, platform, skills, steps};
 
@@ -143,22 +144,49 @@ async fn fetch(client: &reqwest::Client, url: &str) -> Result<Vec<u8>> {
 }
 
 async fn quiet(cmd: &str, args: &[&str]) -> Option<std::process::Output> {
-    tokio::process::Command::new(cmd).args(args).stdin(Stdio::null()).env("GH_PROMPT_DISABLED", "1").output().await.ok()
+    gh_like(cmd, args, None).await
+}
+
+async fn gh_like(cmd: &str, args: &[&str], token: Option<&Secret>) -> Option<std::process::Output> {
+    let mut command = tokio::process::Command::new(cmd);
+    command.args(args).stdin(Stdio::null()).env("GH_PROMPT_DISABLED", "1");
+    if let Some(token) = token {
+        command.env("GH_TOKEN", token.expose());
+    }
+    command.output().await.ok()
 }
 
 async fn ok(cmd: &str, args: &[&str]) -> bool {
     quiet(cmd, args).await.is_some_and(|o| o.status.success())
 }
 
-async fn verify_provenance(file: &Path) -> Result<()> {
-    if !ok("gh", &["auth", "token", "--hostname", "github.com"]).await {
-        println!("gh is missing or not signed in; skipped the provenance check (gh attestation verify).");
-        return Ok(());
+async fn app_token() -> Option<Secret> {
+    let owner = crate::github_app::owner_of_repo(REPO)?;
+    match crate::github_app::own_call_token(owner).await {
+        Ok(token) => token,
+        Err(reason) => {
+            println!("{}", crate::github_app::fallback_line(&reason, "gh uses your own GitHub login"));
+            None
+        }
     }
+}
+
+async fn verify_provenance(file: &Path) -> Result<()> {
     let path = file.to_string_lossy();
-    let out = quiet("gh", &["attestation", "verify", &path, "-R", REPO])
-        .await
-        .ok_or_else(|| anyhow!("could not run gh attestation verify"))?;
+    let verify = ["attestation", "verify", &path, "-R", REPO];
+    let mut out = None;
+    if let Some(token) = app_token().await {
+        out = gh_like("gh", &verify, Some(&token)).await;
+    }
+    if !out.as_ref().is_some_and(|o| o.status.success()) {
+        if ok("gh", &["auth", "token", "--hostname", "github.com"]).await {
+            out = quiet("gh", &verify).await;
+        } else if out.is_none() {
+            println!("gh is missing or not signed in; skipped the provenance check (gh attestation verify).");
+            return Ok(());
+        }
+    }
+    let out = out.ok_or_else(|| anyhow!("could not run gh attestation verify"))?;
     if !out.status.success() {
         bail!(
             "gh attestation verify failed for {}: {}",
