@@ -5247,7 +5247,7 @@ const TIX_RANK = { blocked: 0, need: 1, fail: 2, run: 3, launch: 4, wait: 5, pau
 const TIX_STATE = { blocked: "Blocked", need: "Needs you", fail: "Failed", run: "Running", launch: "Launching", wait: "Waiting", pause: "Paused", idle: "Idle" };
 const TIX_TALLY = { blocked: "blocked", need: "needs you", fail: "failed", run: "running", launch: "launching", wait: "waiting", pause: "paused", idle: "idle" };
 const AD_HOC = "ad_hoc";
-const tix = { by: "initiative", open: new Map(), quiet: new Map(), layout: null };
+const tix = { by: "initiative", open: new Map(), quiet: new Map(), layout: null, shown: null, rekeyed: new Map() };
 try { const v = localStorage.getItem(TIX_BY_KEY); if (TIX_BY.includes(v)) tix.by = v; } catch (_) {}
 
 function tixKey(t) { return t.thread || "pending:" + t.label; }
@@ -5680,35 +5680,48 @@ function repaintTix() {
 
 function revealTicket(thread) {
   const el = $("open").querySelector('[data-thread="' + CSS.escape(thread) + '"]');
-  const g = el && el.hidden ? tixGroup(el.dataset.init) : null;
+  const g = el && el.hidden ? tixGroup(el.dataset.init, tix.layout) : null;
   if (!g) return;
   if (!g.open) tix.open.set(tix.by + ":" + g.id, tixHold(g, true));
   if (g.quiet.some((r) => r.t.thread === thread)) tix.quiet.set(g.id, true);
   repaintTix();
 }
 
-function tixGroup(id) {
-  return tix.layout ? tix.layout.groups.find((g) => g.id === id) || null : null;
+function tixGroup(id, L = tix.shown) {
+  return L ? L.groups.find((g) => g.id === id) || null : null;
 }
 
 function tixHold(g, open) {
   return { open, att: g.attention, cards: g.rows.flatMap((r) => r.cards.map(cardSeen)) };
 }
 
+function tixHeirs(g) {
+  const L = tix.layout;
+  if (!L) return [];
+  const now = (r) => {
+    const d = L.deco.get(tix.rekeyed.get(r.key) || r.key);
+    return d ? d.gid : null;
+  };
+  const ids = new Set(g.rows.map(now).filter((id) => id !== null));
+  return L.groups.filter((n) => ids.has(n.id));
+}
+
 function toggleTixGroup(id) {
   const g = tixGroup(id);
   if (!g) return;
-  tix.open.set(tix.by + ":" + id, tixHold(g, !g.open));
+  const heirs = tixHeirs(g);
+  for (const n of heirs) tix.open.set(tix.by + ":" + n.id, tixHold(n, !g.open));
   repaintTix();
-  announce(g.name + (g.open ? " collapsed." : " expanded."));
+  if (heirs.length) announce(g.name + (g.open ? " collapsed." : " expanded."));
 }
 
 function toggleTixQuiet(id) {
   const g = tixGroup(id);
   if (!g) return;
-  tix.quiet.set(id, !g.quietOpen);
+  const heirs = tixHeirs(g);
+  for (const n of heirs) tix.quiet.set(n.id, !g.quietOpen);
   repaintTix();
-  announce(g.quietOpen ? "Idle tickets folded." : "Idle tickets shown.");
+  if (heirs.length) announce(g.quietOpen ? "Idle tickets folded." : "Idle tickets shown.");
 }
 
 function setTixBy(by) {
@@ -5769,10 +5782,14 @@ function syncTickets(tree, cards, all) {
   const allDone = all.filter((t) => t.done);
   const po = panels.open, pd = panels.done;
   const ol = $("open");
+  const drawn = (u) => !!u.thread && !!ol.querySelector('[data-key="' + CSS.escape(u.thread) + '"]');
   for (const t of open) {
-    if (!t.thread || open.some((u) => u !== t && u.label === t.label)) continue;
+    if (!t.thread || open.some((u) => u !== t && u.label === t.label && !drawn(u))) continue;
     const was = ol.querySelector('[data-key="' + CSS.escape("pending:" + t.label) + '"]');
-    if (was && !ol.querySelector('[data-key="' + CSS.escape(t.thread) + '"]')) setAttr(was, "data-key", t.thread);
+    if (was && !drawn(t)) {
+      setAttr(was, "data-key", t.thread);
+      tix.rekeyed.set("pending:" + t.label, t.thread);
+    }
   }
   const lo = firstState || isLive(po);
   const L = tixLayout(open, needs, cardRank, allOpen);
@@ -5802,7 +5819,7 @@ function syncTickets(tree, cards, all) {
     quiet: firstState || refiltering,
     flash: true,
   });
-  if (lo) { paintTix(ol, L, focused); keepFocus(ol, fm); }
+  if (lo) { tix.shown = L; tix.rekeyed.clear(); paintTix(ol, L, focused); keepFocus(ol, fm); }
   po.heldList = heldOpen;
   pd.heldList = heldDone;
   emptyState("open-empty", !open.length && !items($("open")).length, allOpen.length ? "No open tickets match the filter." : null);
