@@ -104,6 +104,34 @@ async fn a_pr_merged_by_hand_resolves_its_gate_card_and_wakes_the_ticket_once() 
 }
 
 #[tokio::test]
+async fn the_board_names_a_followed_pr_head_and_its_merge_commit() {
+    let h = H::new();
+    ticket_with_worker(&h, 0).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", true));
+    merge_gate(&h, Some(HEAD)).await;
+    check(&h, 0).await;
+    let pr = || h.app.wf.tree().unwrap()[0]["workers"][0]["pr"].clone();
+    assert_eq!((&pr()["head"], &pr()["commit"]), (&json!(HEAD), &Value::Null), "{}", pr());
+
+    h.github.update_pr(
+        REPO,
+        7,
+        json!({"state": "MERGED", "mergeCommit": {"oid": MERGED}, "mergedAt": at(4), "closedAt": at(4)}),
+    );
+    h.clock.set(&at(10));
+    h.app.wf.board_tick().await.unwrap();
+    h.fake.set_prs(WORKER, vec![pull_request(REPO, 7, "merged")]);
+    h.tick(11).await;
+
+    assert_eq!(
+        (&pr()["state"], &pr()["head"], &pr()["commit"]),
+        (&json!("merged"), &json!(HEAD), &json!(MERGED)),
+        "{}",
+        pr()
+    );
+}
+
+#[tokio::test]
 async fn a_pr_closed_without_merging_resolves_its_card_and_tells_the_ticket() {
     let h = H::new();
     ticket_with_worker(&h, 0).await;

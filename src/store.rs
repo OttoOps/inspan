@@ -1524,6 +1524,11 @@ impl Store {
         Ok(rows.into_iter().map(|(repo, pr, event, ticket)| (repo, pr as u64, event, ticket)).collect())
     }
 
+    pub fn pr_merge_commits(&self, repo: &str, pr: u64) -> Result<Vec<String>> {
+        let sql = "SELECT substr(event, 8) FROM pr_events WHERE repo = ?1 AND pr = ?2 AND event LIKE 'merged:%' ORDER BY rowid";
+        self.with(|c| c.prepare(sql)?.query_map(params![repo, pr as i64], |r| r.get(0))?.collect())
+    }
+
     pub fn pr_event_mark(&self, repo: &str, pr: u64, event: &str, ticket: &str, at: &str) -> Result<bool> {
         let sql = "INSERT OR IGNORE INTO pr_events (repo, pr, event, ticket, at) VALUES (?1, ?2, ?3, ?4, ?5)";
         Ok(self.with(|c| c.execute(sql, params![repo, pr as i64, event, ticket, at]))? > 0)
