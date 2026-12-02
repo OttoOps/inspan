@@ -166,10 +166,12 @@ is `missing` or `stale`, install it, on a one-slot change too:
 inspan setup rule
 ```
 
-It writes the rule to `rules/t3-workflow-filed-issues.md` in the Claude
+It writes the rule to `rules/inspan-filed-issues.md` in the Claude
 Code config folder and as a marked block in Codex's global `AGENTS.md`
 (`AGENTS.override.md` when that file exists), and leaves the rest of that
-file as it was. An agent with no config folder is skipped. It records the
+file as it was. It removes the rule's older copy,
+`rules/t3-workflow-filed-issues.md`, and replaces the older
+`t3-workflow:filed-issues` block in place. An agent with no config folder is skipped. It records the
 step in the config when the config exists. Tell the user in one line what it
 wrote; new sessions load it. `inspan skills install` and `inspan skills update`
 install the same rule the same way.

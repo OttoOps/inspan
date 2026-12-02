@@ -434,9 +434,11 @@ which this release lists in `inspan-setup/steps.json`, skipping any agent
 that is absent:
 
 - `rule:filed-issues` writes the filed-issue rule to
-  `rules/t3-workflow-filed-issues.md` in `$CLAUDE_CONFIG_DIR` or `~/.claude`,
+  `rules/inspan-filed-issues.md` in `$CLAUDE_CONFIG_DIR` or `~/.claude`,
   and as a marked block in Codex's global `AGENTS.md` under `$CODEX_HOME` or
-  `~/.codex`.
+  `~/.codex`. It removes the copy an earlier release wrote to
+  `rules/t3-workflow-filed-issues.md` and replaces its `t3-workflow` block in
+  `AGENTS.md`.
 - `mcp:config-dir-header` adds the `X-T3-Config-Dir` header to an existing
   Claude Code `t3cm` entry.
 - `retire:t3wf` cleans up retired `t3wf` timers, shims and

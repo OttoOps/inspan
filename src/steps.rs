@@ -13,9 +13,12 @@ use crate::store::Store;
 pub const CATALOG: &str = "inspan-setup/steps.json";
 pub const RULE: &str = "inspan-workflow/rules/report-filed-issues.md";
 pub const RULE_STEP: &str = "rule:filed-issues";
-pub const RULE_FILE: &str = "t3-workflow-filed-issues.md";
-pub const RULE_START: &str = "<!-- t3-workflow:filed-issues:start -->";
-pub const RULE_END: &str = "<!-- t3-workflow:filed-issues:end -->";
+pub const RULE_FILE: &str = "inspan-filed-issues.md";
+pub const RULE_START: &str = "<!-- inspan:filed-issues:start -->";
+pub const RULE_END: &str = "<!-- inspan:filed-issues:end -->";
+pub const LEGACY_RULE_FILE: &str = "t3-workflow-filed-issues.md";
+pub const LEGACY_RULE_START: &str = "<!-- t3-workflow:filed-issues:start -->";
+pub const LEGACY_RULE_END: &str = "<!-- t3-workflow:filed-issues:end -->";
 pub const HEADER_STEP: &str = "mcp:config-dir-header";
 pub const RETIRE_T3WF_STEP: &str = "retire:t3wf";
 pub const T3WF_UNITS: [&str; 2] = ["t3wf-tick", "cbrip-t3wf-tick"];
@@ -184,6 +187,8 @@ pub struct RuleTarget {
     pub agent: String,
     pub path: PathBuf,
     pub status: RuleState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retire: Option<PathBuf>,
     #[serde(skip)]
     new: String,
 }
@@ -191,6 +196,18 @@ pub struct RuleTarget {
 impl RuleTarget {
     pub fn content(&self) -> &str {
         &self.new
+    }
+
+    pub fn write(&self) -> Result<()> {
+        write_atomic(&self.path, self.new.as_bytes())?;
+        if let Some(old) = &self.retire {
+            match std::fs::remove_file(old) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e).with_context(|| format!("removing {}", old.display())),
+            }
+        }
+        Ok(())
     }
 }
 
@@ -220,13 +237,29 @@ pub fn codex_block(text: &str) -> String {
     format!("{RULE_START}\n{}\n{RULE_END}\n", text.trim_end())
 }
 
+fn replace_block(old: &str, (start, end): (&str, &str), with: &str) -> Option<String> {
+    let s = old.find(start)?;
+    let e = old.find(end).filter(|e| *e > s)?;
+    let rest = old[e + end.len()..].trim_start_matches('\n');
+    if with.is_empty() {
+        let head = old[..s].trim_end_matches('\n');
+        return Some(match (head.is_empty(), rest.is_empty()) {
+            (true, _) => rest.to_string(),
+            (false, true) => format!("{head}\n"),
+            (false, false) => format!("{head}\n\n{rest}"),
+        });
+    }
+    let tail = if rest.is_empty() { String::new() } else { format!("\n{rest}") };
+    Some(format!("{}{with}{tail}", &old[..s]))
+}
+
 pub fn spliced(old: &str, block: &str) -> String {
-    if let (Some(start), Some(end)) = (old.find(RULE_START), old.find(RULE_END))
-        && end > start
-    {
-        let rest = old[end + RULE_END.len()..].trim_start_matches('\n');
-        let tail = if rest.is_empty() { String::new() } else { format!("\n{rest}") };
-        return format!("{}{block}{tail}", &old[..start]);
+    let (current, legacy) = ((RULE_START, RULE_END), (LEGACY_RULE_START, LEGACY_RULE_END));
+    if let Some(new) = replace_block(old, current, block) {
+        return replace_block(&new, legacy, "").unwrap_or(new);
+    }
+    if let Some(new) = replace_block(old, legacy, block) {
+        return new;
     }
     if old.trim().is_empty() { block.to_string() } else { format!("{}\n\n{block}", old.trim_end_matches('\n')) }
 }
@@ -241,32 +274,45 @@ pub fn rule_targets(env: &Env, bundle: &Bundle) -> Result<Vec<RuleTarget>> {
         [("claude", &env.claude, env.claude.join("rules").join(RULE_FILE)), ("codex", &env.codex, codex)]
     {
         if !home.is_dir() {
-            out.push(RuleTarget { agent: agent.into(), path, status: RuleState::NoAgent, new: String::new() });
+            out.push(RuleTarget {
+                agent: agent.into(),
+                path,
+                status: RuleState::NoAgent,
+                retire: None,
+                new: String::new(),
+            });
             continue;
         }
         let path = real(&path);
         let old = read_text(&path)?;
+        let mut retire = None;
         let (new, ours) = if agent == "claude" {
-            (text.clone(), !old.is_empty())
-        } else {
-            match (old.find(RULE_START), old.find(RULE_END)) {
-                (None, None) => {}
-                (Some(start), Some(end)) if end > start => {}
-                _ => bail!(
-                    "{} has a {RULE_START} or {RULE_END} marker without its pair; fix or remove it, then run the command again",
-                    path.display()
-                ),
+            let legacy = env.claude.join("rules").join(LEGACY_RULE_FILE);
+            if std::fs::symlink_metadata(&legacy).is_ok() {
+                retire = Some(legacy);
             }
-            (spliced(&old, &codex_block(&text)), old.contains(RULE_START))
+            (text.clone(), !old.is_empty() || retire.is_some())
+        } else {
+            for (start, end) in [(RULE_START, RULE_END), (LEGACY_RULE_START, LEGACY_RULE_END)] {
+                match (old.find(start), old.find(end)) {
+                    (None, None) => {}
+                    (Some(s), Some(e)) if e > s => {}
+                    _ => bail!(
+                        "{} has a {start} or {end} marker without its pair; fix or remove it, then run the command again",
+                        path.display()
+                    ),
+                }
+            }
+            (spliced(&old, &codex_block(&text)), old.contains(RULE_START) || old.contains(LEGACY_RULE_START))
         };
-        let status = if old == new {
+        let status = if old == new && retire.is_none() {
             RuleState::Current
         } else if ours {
             RuleState::Stale
         } else {
             RuleState::Missing
         };
-        out.push(RuleTarget { agent: agent.into(), path, status, new });
+        out.push(RuleTarget { agent: agent.into(), path, status, retire, new });
     }
     Ok(out)
 }
@@ -1521,8 +1567,9 @@ pub fn apply(env: &Env, bundle: &Bundle) -> Result<Applied> {
     let mut rule = rule_targets(env, bundle)?;
     if steps.iter().any(|s| s.id == RULE_STEP) {
         for t in rule.iter_mut().filter(|t| matches!(t.status, RuleState::Stale | RuleState::Missing)) {
-            write_atomic(&t.path, t.new.as_bytes())?;
+            t.write()?;
             t.status = RuleState::Current;
+            t.retire = None;
             wrote.push(t.path.clone());
         }
     }

@@ -40,7 +40,7 @@ fn read_config(home: &Path) -> Value {
 }
 
 fn claude_rule(home: &Path) -> PathBuf {
-    home.join(".claude").join("rules").join("t3-workflow-filed-issues.md")
+    home.join(".claude").join("rules").join("inspan-filed-issues.md")
 }
 
 fn rule_text() -> String {
@@ -120,7 +120,7 @@ fn a_symlinked_rules_folder_is_written_through() {
     }
     steps::apply(&Env::under(home.path(), None), &Bundle::embedded()).unwrap();
     assert!(std::fs::symlink_metadata(home.path().join(".claude").join("rules")).unwrap().file_type().is_symlink());
-    assert_eq!(std::fs::read_to_string(shared.join("t3-workflow-filed-issues.md")).unwrap(), rule_text());
+    assert_eq!(std::fs::read_to_string(shared.join("inspan-filed-issues.md")).unwrap(), rule_text());
 }
 
 fn release_with(steps_json: Value) -> Bundle {
