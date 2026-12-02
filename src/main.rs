@@ -215,7 +215,7 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum SkillsCmd {
-    /// Write the skills to ~/.agents/skills, link them into Claude Code's and Antigravity's skills folders, record them in ~/.config/t3-workflow/installed.json, and apply new setup steps
+    /// Write the skills to ~/.agents/skills, link them into Claude Code's and Antigravity's skills folders, record them in installed.json in the inspan config folder, and apply new setup steps
     Install {
         /// Replace skills another tool (npx skills, a copy) installed, and drop them from its lock file
         #[arg(long)]

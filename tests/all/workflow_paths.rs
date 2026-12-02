@@ -42,7 +42,16 @@ fn the_new_files_live_in_the_inspan_config_folder() {
     assert_eq!(h.folders.config, inspan::platform::config_dir_under(&h.home, None).join("workflow.json"));
     assert!(h.folders.config.parent().unwrap().ends_with("inspan"));
     assert_eq!(h.folders.legacy_config, h.home.join(".config").join("t3-workflow").join("config.json"));
-    assert_eq!(h.folders.manifest(), h.home.join(".config").join("t3-workflow").join("installed.json"));
+    let (new, legacy) =
+        (h.folders.config.with_file_name("installed.json"), h.folders.legacy_config.with_file_name("installed.json"));
+    assert_eq!(legacy, h.home.join(".config").join("t3-workflow").join("installed.json"));
+    assert_eq!(h.folders.manifest(), new);
+    std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+    std::fs::write(&legacy, "{}").unwrap();
+    assert_eq!(h.folders.manifest(), legacy, "an install not yet moved reads the legacy manifest");
+    std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+    std::fs::write(&new, "{}").unwrap();
+    assert_eq!(h.folders.manifest(), new);
 }
 
 #[test]

@@ -609,7 +609,8 @@ impl Folders {
     }
 
     pub fn manifest(&self) -> PathBuf {
-        self.legacy_config.parent().map_or_else(|| PathBuf::from("installed.json"), |d| d.join("installed.json"))
+        let beside = |p: &Path| p.with_file_name(crate::skills::MANIFEST_FILE);
+        crate::config::pick_path(beside(&self.config), beside(&self.legacy_config))
     }
 }
 

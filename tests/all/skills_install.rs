@@ -27,6 +27,10 @@ pub(crate) fn skills_dir(home: &Path) -> PathBuf {
     home.join(".agents").join("skills")
 }
 
+pub(crate) fn manifest_path(home: &Path) -> PathBuf {
+    inspan::platform::config_dir_under(home, None).join("installed.json")
+}
+
 pub(crate) fn repo_skills() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("skills")
 }
@@ -56,10 +60,7 @@ fn install_then_status_reports_every_skill_current_from_an_empty_home() {
     assert!(ok);
     assert_eq!(st["current"], true);
     assert_eq!(st["installed"], release);
-    let manifest: Value = serde_json::from_str(
-        &std::fs::read_to_string(home.path().join(".config").join("t3-workflow").join("installed.json")).unwrap(),
-    )
-    .unwrap();
+    let manifest: Value = serde_json::from_str(&std::fs::read_to_string(manifest_path(home.path())).unwrap()).unwrap();
     assert_eq!(manifest["release"], release);
     let files = manifest["files"].as_object().unwrap();
     assert!(files.keys().all(|k| !k.ends_with(".py")), "manifest must carry no .py files: {files:?}");
@@ -168,7 +169,7 @@ fn install_takes_over_an_npx_skills_install_only_when_asked() {
         assert!(text(&out).contains("inspan skills install --take-over"), "{}", text(&out));
     }
     assert_eq!(std::fs::read(&lock).unwrap(), before, "nothing changes without --take-over");
-    assert!(!home.path().join(".config").join("t3-workflow").join("installed.json").exists());
+    assert!(!manifest_path(home.path()).exists());
 
     let out = t3cm(home.path(), &["skills", "install", "--take-over"]);
     assert!(out.status.success(), "{}", text(&out));
@@ -261,7 +262,8 @@ fn install_honours_xdg_config_home_for_the_manifest() {
     let home = tempfile::tempdir().unwrap();
     let config = home.path().join("cfg");
     let paths = Paths::under(home.path(), Some(&config));
-    assert_eq!(paths.manifest, config.join("t3-workflow").join("installed.json"));
+    assert_eq!(paths.manifest, inspan::platform::config_dir_under(home.path(), Some(&config)).join("installed.json"));
+    assert_eq!(paths.legacy_manifest, config.join("t3-workflow").join("installed.json"));
     skills::sync(
         &paths,
         &bundle("0.1.0", &[("a/SKILL.md", MD)]),
@@ -334,6 +336,76 @@ fn npx_skew_counts_only_the_skills_it_installed() {
     std::fs::write(&paths.lock, r#"{"version":3,"skills":{"a":{"source":"acme/widgets","commit":"abc"}}}"#).unwrap();
     let f = skills::status(&paths, &b).unwrap().foreign.unwrap();
     assert_eq!((f.skills.as_slice(), f.differing_files, f.matches_release), (&["a".to_string()][..], 0, true));
+}
+
+const RENAMES: [(&str, &str); 5] = [
+    ("inspan-setup", "setup-t3-workflow"),
+    ("inspan-overseer", "t3-overseer"),
+    ("inspan-ticket", "t3-ticket"),
+    ("inspan-worker", "t3-worker"),
+    ("inspan-workflow", "t3-workflow"),
+];
+
+fn v026_install(home: &Path) {
+    let bundle = Bundle::embedded();
+    let mut files = serde_json::Map::new();
+    for (new, old) in RENAMES {
+        for rel in bundle.expected().keys().filter(|p| p.starts_with(&format!("{new}/"))) {
+            let old_rel = format!("{old}{}", &rel[new.len()..]);
+            let mut body = bundle.raw(rel).unwrap().to_vec();
+            if old_rel.ends_with("/SKILL.md") && old_rel.matches('/').count() == 1 {
+                let text = String::from_utf8(body).unwrap().replacen(
+                    "\n---\n",
+                    "\nmetadata:\n  t3-codemode-release: \"0.26.0\"\n---\n",
+                    1,
+                );
+                body = text.into_bytes();
+            }
+            let path = old_rel.split('/').fold(skills_dir(home), |acc, part| acc.join(part));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, &body).unwrap();
+            files.insert(old_rel, json!(skills::hash(&body)));
+        }
+    }
+    let manifest = json!({
+        "schema": 1,
+        "release": "0.26.0",
+        "dir": skills_dir(home),
+        "installedAt": "2026-10-01T00:00:00Z",
+        "skills": RENAMES.iter().map(|(_, old)| *old).collect::<Vec<_>>(),
+        "files": files,
+    });
+    let legacy = home.join(".config").join("t3-workflow").join("installed.json");
+    std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+    std::fs::write(legacy, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+}
+
+#[test]
+fn update_over_a_v0_26_0_install_leaves_only_the_inspan_skills() {
+    let home = tempfile::tempdir().unwrap();
+    v026_install(home.path());
+    let (ok, st) = status_json(home.path());
+    assert!(!ok);
+    assert_eq!(st["installed"], "0.26.0", "the legacy manifest is read: {st}");
+    assert_eq!(st["fix"], "inspan skills update");
+
+    let out = t3cm(home.path(), &["skills", "update"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let release = env!("CARGO_PKG_VERSION");
+    for (new, old) in RENAMES {
+        let md = std::fs::read_to_string(skills_dir(home.path()).join(new).join("SKILL.md")).unwrap();
+        assert!(md.contains(&format!("  inspan-release: \"{release}\"\n")), "{new}: {md}");
+        assert!(!md.contains("t3-codemode-release"), "{new}: {md}");
+        assert!(!skills_dir(home.path()).join(old).exists(), "{old} is left behind");
+    }
+    let manifest: Value = serde_json::from_str(&std::fs::read_to_string(manifest_path(home.path())).unwrap()).unwrap();
+    assert_eq!(manifest["release"], release);
+    let mut names: Vec<&str> = RENAMES.iter().map(|(new, _)| *new).collect();
+    names.sort();
+    assert_eq!(manifest["skills"], json!(names));
+    let (ok, st) = status_json(home.path());
+    assert!(ok, "{st}");
+    assert_eq!(st["installed"], release);
 }
 
 const OLD_MD: &str =
