@@ -1,0 +1,15 @@
+{
+  "source": "fixture/iter1/round-2/README.md#g1",
+  "anchors": [
+    {
+      "still": "fixture/iter1/round-2/g1/dispatch-1920-dark.webp",
+      "layout": "dispatch",
+      "words": "God, now I'm lost again. I think I guess Windows ready. I think it's ticket two or issue two, merge reply merge seventeen reply merge fifty-nine. Where is it 64? I don't know which these are, so unclear. I'm not even gonna answer the rest because I don't understand these most of the time. So much garbled text on that screen."
+    },
+    {
+      "still": "fixture/iter1/round-2/g1/workspace-1920-dark.webp",
+      "layout": "workspace",
+      "words": "I tried, but this one's even harder for me to read. The whole first line, which is two lines of text, it's just hard to look at. And then, okay, what checklist? It says per the checklist. Then reply Windows ready. Like, what checklist? I don't see a checklist. Now I have to figure out how to get back to the thread and then find the checklist, I guess. It should be something where I can hover it or I can tap it and it expands like a modal or something that shows me the thing. Right now this is actually more work, more cognitive load, than just using the chats."
+    }
+  ]
+}

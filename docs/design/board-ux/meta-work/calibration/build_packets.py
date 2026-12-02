@@ -3,12 +3,21 @@ for meta-work evaluation (#383).
 
 Usage:
     python3 build_packets.py <meta-work-dir> <out-dir> [--seed N | --key key.json] [--force]
+        [--candidate-dir DIR | --round-manifest JSON] [--perception perception.json]
+        [--g1-dir DIR] [--negative-anchors JSON]
 
 Creates:
     <out-dir>/layer1/<subject>-<stage>/   prompt.md + S-*.png
     <out-dir>/layer2/<judge>/             judge.md + <LETTER>-<n>.png
     <out-dir>/key.json                    letter-to-subject mapping (never inside packets)
+    <out-dir>/glance/<seat>-<layout>-<rung>/  prompt.md + G-1.png (rounds under the #525 panel with --g1-dir)
+    <out-dir>/key.json                    letter-to-subject mapping (never inside packets)
     <out-dir>/manifest.json               per-tier capture manifest & scripted Z5 path (never inside packets)
+
+A round built under the #525 panel records its seats, region marks, pairs,
+negative anchors and G1 ground truth in manifest.json `_round`. A `--key`
+replay reads `_round` from the manifest beside the key; a key with no
+`_round` beside it replays the round exactly as it was built before #525.
 """
 
 from __future__ import annotations
@@ -22,6 +31,9 @@ import sys
 from pathlib import Path
 from typing import Any
 from PIL import Image, ImageDraw
+
+import panel
+import perception_packets as pp
 
 
 # Surgical de-identification masks: (x0, y0, x1, y1, sample_x, sample_y)
@@ -798,6 +810,7 @@ def build_layer2(
     refs_dir: Path | None = None,
     replay_frozen: bool = False,
     criteria: list[str] | None = None,
+    extras: dict[str, Any] | None = None,
 ) -> tuple[dict[str, dict[str, str]], dict[str, int], list[str]]:
     cur = baseline_dir or (meta_dir / "current")
     refs = refs_dir or (meta_dir / "references")
@@ -865,6 +878,9 @@ def build_layer2(
         ],
     })
 
+    presenting = extras is not None and bool(extras.get("presentation"))
+    marked_specs = _resolve_marks(subjects, extras) if presenting else {}
+
     rng = random.Random(seed) if seed is not None else random.SystemRandom()
     alphabet = list("BCDFGHJKMNPQRSTVWXZ")
     key: dict[str, dict[str, str]] = {}
@@ -896,6 +912,7 @@ def build_layer2(
         dest.mkdir(parents=True, exist_ok=True)
         key[judge] = {}
         subj_lines: list[str] = []
+        marked_lines: dict[str, list[tuple[str, str]]] = {}
         for letter, name in pairs:
             key[judge][letter] = name
             subj_lines.append(f"## Subject {letter}\n")
@@ -903,7 +920,22 @@ def build_layer2(
                 fname = f"{letter}-{idx}.png"
                 process_image(src, dest / fname, mask_key=mask_key, mask_rects=mask_rects)
                 subj_lines.append(f"- `{fname}`: {caption}")
+            for extra_idx, (orig_idx, marks) in enumerate(marked_specs.get(name, []), len(subjects[name]) + 1):
+                fname = f"{letter}-{extra_idx}.png"
+                with Image.open(subjects[name][orig_idx - 1][0]) as orig, Image.open(dest / f"{letter}-{orig_idx}.png") as shown:
+                    scale = shown.width / orig.width
+                pp.draw_marks(dest / f"{letter}-{orig_idx}.png", dest / fname, marks, scale)
+                subj_lines.append(f"- `{fname}`: Same view as `{letter}-{orig_idx}.png` with numbered region marks ({_mark_ranges(marks)}).")
+                marked_lines.setdefault(letter, []).append((f"{letter}-{orig_idx}.png", fname))
             subj_lines.append("")
+
+        judge_rubric, judge_schema = rubric_text, schema_text
+        if presenting:
+            judge_pairs = pp.board_pairs(key[judge])
+            extras.setdefault("pairs", {})[judge] = judge_pairs
+            anchor_names = pp.write_negative_anchors(dest, extras.get("anchors") or [])
+            judge_rubric = pp.presentation_section(judge_pairs, marked_lines, anchor_names, extras.get("anchors") or []) + "\n" + rubric_text
+            judge_schema = schema_text.replace('{\n  "scores"', "{\n" + pp.presentation_schema(bool(judge_pairs)) + '  "scores"', 1)
 
         body = f"""# Blind comparative UX judging: meta-work organization and visibility
 
@@ -915,15 +947,54 @@ Rules:
 - Judge ONLY what the stills visibly show. Do not guess product names, and do not reward or penalize any subject for brand reputation.
 - Every subject is assigned a random letter in random order.
 
-{rubric_text}
+{judge_rubric}
 Reply with JSON only, no prose before or after, in this exact shape:
-{schema_text}
+{judge_schema}
 
 {chr(10).join(subj_lines)}"""
         (dest / "judge.md").write_text(body, encoding="utf-8")
 
-    still_counts = {name: len(entries) for name, entries in subjects.items()}
+    still_counts = {name: len(entries) + len(marked_specs.get(name, [])) for name, entries in subjects.items()}
     return key, still_counts, active_criteria
+
+
+def _mark_ranges(marks: list[dict[str, Any]]) -> str:
+    parts = []
+    for kind, word in (("pane", "panes"), ("card", "cards")):
+        ids = [m["id"] for m in marks if m["kind"] == kind]
+        if ids:
+            parts.append(f"{ids[0]}-{ids[-1]} are {word}" if len(ids) > 1 else f"{ids[0]} is a {kind}")
+    return ", ".join(parts)
+
+
+def _resolve_marks(
+    subjects: dict[str, list[tuple[Path, str | None, str, list[tuple[int, int, int, int, int, int]] | None]]],
+    extras: dict[str, Any],
+) -> dict[str, list[tuple[int, list[dict[str, Any]]]]]:
+    recorded: dict[str, dict[str, list[dict[str, Any]]]] = extras.get("replay_marks") or {}
+    perception = extras.get("perception")
+    resolved: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    specs: dict[str, list[tuple[int, list[dict[str, Any]]]]] = {}
+    for name, entries in subjects.items():
+        if not pp.is_board(name):
+            continue
+        for idx, (src, _mk, caption, _mr) in enumerate(entries, 1):
+            if not caption.startswith("Landing view, desktop"):
+                continue
+            marks = recorded.get(name, {}).get(str(idx))
+            theme = "dark" if " dark" in caption else "light"
+            if marks is None and perception is not None:
+                with Image.open(src) as im:
+                    marks = pp.marks_from_perception(perception, name, im.size, theme)
+            if not marks:
+                raise SystemExit(
+                    f"No region marks for {name} still {idx} ({src.name}): pass --perception with a {theme} landing "
+                    "view of this layout at the still's size for both the candidate and the baseline"
+                )
+            resolved.setdefault(name, {})[str(idx)] = marks
+            specs.setdefault(name, []).append((idx, marks))
+    extras["marks"] = resolved
+    return specs
 
 
 def prepare_out_dir(out_dir: Path, force: bool, is_replay: bool = False) -> None:
@@ -943,7 +1014,7 @@ def prepare_out_dir(out_dir: Path, force: bool, is_replay: bool = False) -> None
                 f"Output directory {out_dir} already exists and is non-empty. "
                 "Use a fresh directory (or pass --force to wipe stale packets first)."
             )
-        for sub in ("layer1", "layer2"):
+        for sub in ("layer1", "layer2", "glance"):
             p = out_dir / sub
             if p.exists():
                 shutil.rmtree(p)
@@ -954,22 +1025,85 @@ def prepare_out_dir(out_dir: Path, force: bool, is_replay: bool = False) -> None
     out_dir.mkdir(parents=True, exist_ok=True)
 
 
+def _round_extras(args: argparse.Namespace, replay_round: dict[str, Any] | None, has_candidate: bool) -> dict[str, Any]:
+    extras: dict[str, Any] = {"presentation": has_candidate}
+    if has_candidate:
+        if replay_round is not None:
+            extras["replay_marks"] = replay_round.get("marks") or {}
+        elif args.perception is None:
+            raise SystemExit("A candidate round under the #525 panel needs --perception for its region marks (see calibration/README.md)")
+        if args.perception is not None:
+            extras["perception"] = json.loads(args.perception.read_text(encoding="utf-8"))
+        recorded = (replay_round or {}).get("negative_anchors_spec")
+        if args.negative_anchors is not None:
+            spec = args.negative_anchors
+        elif recorded:
+            spec = args.meta_dir / recorded
+        else:
+            spec = Path(__file__).resolve().parent / "negative-anchors.json"
+        extras["anchors"] = pp.load_negative_anchors(args.meta_dir, spec)
+        extras["anchors_spec"] = spec
+    if replay_round is not None and replay_round.get("glance") and args.g1_dir is None:
+        raise SystemExit("This round has a glance tier: pass the same --g1-dir to replay it")
+    if args.g1_dir is not None:
+        extras["g1"] = pp.g1_truth(args.g1_dir)
+        extras["glance"] = pp.build_glance(args.g1_dir, args.out_dir, extras["g1"])
+    return extras
+
+
+def _rel(path: Path, meta_dir: Path) -> str:
+    try:
+        return str(path.resolve().relative_to(meta_dir.resolve()))
+    except ValueError:
+        return str(path)
+
+
+def _round_record(args: argparse.Namespace, extras: dict[str, Any], judges: list[str], replay_round: dict[str, Any] | None) -> dict[str, Any]:
+    if replay_round is not None and replay_round.get("panel"):
+        seats = replay_round["panel"]
+    else:
+        seats = panel.round_panel(judges)
+    record: dict[str, Any] = {"protocol": panel.PROTOCOL, "panel": seats}
+    if extras.get("marks"):
+        record["marks"] = extras["marks"]
+    if extras.get("pairs"):
+        record["pairs"] = extras["pairs"]
+    if extras.get("anchors"):
+        record["negative_anchors_spec"] = _rel(extras["anchors_spec"], args.meta_dir)
+        record["negative_anchors"] = [{"still": a["still"], "layout": a["layout"]} for a in extras["anchors"]]
+    if extras.get("g1"):
+        g1 = extras["g1"]
+        record["g1"] = {
+            "first": g1.get("first"),
+            "seed": g1.get("seed"),
+            "cutoff_s": panel.G1_CUTOFF_S,
+            "layouts": {layout: {"waiting": g1["layouts"][layout]["waiting"]} for layout in ("dispatch", "workspace")},
+        }
+        record["glance"] = extras["glance"]
+    return record
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("meta_dir", type=Path)
     parser.add_argument("out_dir", type=Path)
-    parser.add_argument("--judges", nargs="+", default=["claude_opus", "gpt_sol", "gemini_carbon"])
+    parser.add_argument("--judges", nargs="+", default=panel.seat_ids(panel.LAYER2_SEATS))
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--key", type=Path, default=None, help="Replay exact judge letter assignments from an existing key.json")
     parser.add_argument("--candidate-dir", type=Path, default=None, help="Optional candidate capture directory for same-round baseline-vs-candidate judging")
     parser.add_argument("--candidate-label", type=str, default="candidate", help="Identifier suffix/prefix for candidate subjects (default: candidate)")
     parser.add_argument("--round-manifest", type=Path, default=None, help="Optional JSON manifest with baseline_dir, candidate_dir, candidate_label, and references_dir")
     parser.add_argument("--full-condition4", action="store_true", help="Emit all 22 Condition 4 criteria in Layer 2 judge packets even without --candidate-dir")
-    parser.add_argument("--force", action="store_true", help="Remove existing layer1/layer2/key/manifest in out_dir before writing (refused if reply JSONs exist for a randomized round)")
+    parser.add_argument("--force", action="store_true", help="Remove existing layer1/layer2/glance/key/manifest in out_dir before writing (refused if reply JSONs exist for a randomized round)")
+    parser.add_argument("--perception", type=Path, default=None, help="perception.json from perception.py; its landing views give the Layer 2 region marks")
+    parser.add_argument("--g1-dir", type=Path, default=None, help="G1 stills (<layout>-1920-dark.webp) and the truth.json g1_variant.py wrote, for the glance tier and the owner's look")
+    parser.add_argument("--negative-anchors", type=Path, default=None, help="Owner-failed G1 stills and words pinned in every judge packet (default: calibration/negative-anchors.json)")
     args = parser.parse_args()
 
     if args.key is not None and args.seed is not None:
         raise SystemExit("Cannot combine --key and --seed.")
+    if args.key is None and sorted(args.judges) != sorted(panel.seat_ids(panel.LAYER2_SEATS)):
+        raise SystemExit(f"A new round seats the #525 Layer 2 panel {panel.seat_ids(panel.LAYER2_SEATS)}, not {args.judges}")
 
     baseline_dir: Path | None = None
     candidate_dir: Path | None = args.candidate_dir
@@ -991,8 +1125,24 @@ def main() -> None:
             refs_dir = p if p.is_absolute() else (base_parent / p)
 
     replay_key: dict[str, dict[str, str]] | None = None
+    replay_round: dict[str, Any] | None = None
     if args.key is not None:
         replay_key = json.loads(args.key.read_text(encoding="utf-8"))
+        sibling = args.key.parent / "manifest.json"
+        if sibling.exists():
+            replay_round = json.loads(sibling.read_text(encoding="utf-8")).get("_round")
+    legacy = replay_key is not None and replay_round is None
+    if args.round_manifest is not None and not args.perception:
+        rm_perception = json.loads(args.round_manifest.read_text(encoding="utf-8")).get("perception")
+        if rm_perception:
+            p = Path(rm_perception)
+            args.perception = p if p.is_absolute() else (args.round_manifest.parent / p)
+        rm_g1 = json.loads(args.round_manifest.read_text(encoding="utf-8")).get("g1_dir")
+        if rm_g1 and args.g1_dir is None:
+            p = Path(rm_g1)
+            args.g1_dir = p if p.is_absolute() else (args.round_manifest.parent / p)
+    if legacy and (args.perception or args.g1_dir or args.negative_anchors):
+        raise SystemExit("This key replays a round built before the #525 panel; --perception, --g1-dir and --negative-anchors do not apply")
 
     replay_frozen = replay_key is not None and candidate_dir is None and baseline_dir is None and not args.full_condition4
     prepare_out_dir(args.out_dir, args.force, is_replay=(replay_key is not None))
@@ -1005,6 +1155,7 @@ def main() -> None:
         replay_frozen=replay_frozen,
     )
     want_criteria = L2_CANDIDATE_CRITERIA if (candidate_dir is not None or args.full_condition4) else L2_CALIBRATION_CRITERIA
+    extras = None if legacy else _round_extras(args, replay_round, candidate_dir is not None)
     key, l2_still_counts, active_criteria = build_layer2(
         args.meta_dir,
         args.out_dir,
@@ -1017,11 +1168,14 @@ def main() -> None:
         refs_dir=refs_dir,
         replay_frozen=replay_frozen,
         criteria=want_criteria,
+        extras=extras,
     )
     l2_meta: dict[str, Any] = {"subject_still_counts": l2_still_counts}
     if active_criteria != L2_CALIBRATION_CRITERIA:
         l2_meta["criteria"] = active_criteria
     manifest["_layer2"] = l2_meta
+    if extras is not None:
+        manifest["_round"] = _round_record(args, extras, sorted(key.keys()), replay_round)
     (args.out_dir / "key.json").write_text(json.dumps(key, indent=2) + "\n", encoding="utf-8")
     (args.out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"Built Layer 1 and Layer 2 packets in {args.out_dir} ({len(active_criteria)} Layer 2 criteria)")
