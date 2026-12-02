@@ -320,7 +320,7 @@ def needs_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
     }
     ph = report["phone"][layout]["landing"]
     vh = ph["viewport"][1]
-    reads = {v: {c["label"]: read_card(c) for c in s["cards"]} for v, s in st.items()}
+    reads = {v: {f"{c['id']} {c['label']}": read_card(c) for c in s["cards"]} for v, s in st.items()}
     view = {v: len(s["cards"]) == 4 and all(c["full"] for c in s["cards"]) for v, s in st.items()}
     view["390-light"] = len(ph["cards"]) == 4 and all(c["full"] and c["bottom"] <= vh for c in ph["cards"]) and not ph["sideways"] and not ph["wide"]
     return {
