@@ -14,6 +14,7 @@ pub const RELEASE: &str = env!("CARGO_PKG_VERSION");
 pub const STAMP_KEY: &str = "inspan-release";
 pub const LEGACY_STAMP_KEY: &str = "t3-codemode-release";
 pub const MANIFEST_SCHEMA: u32 = 1;
+pub const MANIFEST_FILE: &str = "installed.json";
 pub const LEGACY_SKILLS: [&str; 5] = ["setup-t3-workflow", "t3-overseer", "t3-ticket", "t3-worker", "t3-workflow"];
 const RETIRED_FILES: &[&str] = &[
     "setup-t3-workflow/SKILL.md",
@@ -132,6 +133,7 @@ pub fn hash(bytes: &[u8]) -> String {
 pub struct Paths {
     pub dir: PathBuf,
     pub manifest: PathBuf,
+    pub legacy_manifest: PathBuf,
     pub lock: PathBuf,
 }
 
@@ -147,8 +149,16 @@ impl Paths {
         let agents = home.join(".agents");
         Paths {
             dir: agents.join("skills"),
-            manifest: config.join("t3-workflow").join("installed.json"),
+            manifest: crate::platform::config_dir_under(home, config_home).join(MANIFEST_FILE),
+            legacy_manifest: config.join("t3-workflow").join(MANIFEST_FILE),
             lock: agents.join(".skill-lock.json"),
+        }
+    }
+
+    pub fn load_manifest(&self) -> Result<Option<Manifest>> {
+        match Manifest::load(&self.manifest)? {
+            Some(m) => Ok(Some(m)),
+            None => Manifest::load(&self.legacy_manifest),
         }
     }
 }
@@ -320,7 +330,7 @@ fn check_links(dir: &Path, skills: &BTreeSet<String>) -> Result<()> {
 
 pub fn status(paths: &Paths, bundle: &Bundle) -> Result<Status> {
     let skills = bundle.skills();
-    let manifest = Manifest::load(&paths.manifest)?;
+    let manifest = paths.load_manifest()?;
     let expected = bundle.expected();
     let (_, locked) = lock_entries(&paths.lock, &known_names(&skills))?;
     let mut out = Vec::new();
@@ -566,7 +576,7 @@ fn foreign_message(f: &Foreign, dir: &Path) -> String {
 pub fn sync(paths: &Paths, bundle: &Bundle, opts: Options) -> Result<Report> {
     let skills = bundle.skills();
     check_links(&paths.dir, &skills)?;
-    let manifest = Manifest::load(&paths.manifest)?;
+    let manifest = paths.load_manifest()?;
     let (lock, locked) = lock_entries(&paths.lock, &known_names(&skills))?;
     let expected = bundle.expected();
     let mut report = Report {

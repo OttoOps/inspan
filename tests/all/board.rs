@@ -8137,7 +8137,7 @@ async fn an_npx_skills_install_shows_as_skew_with_the_take_over_fix() {
     let s = start(H::new()).await;
     let home = skills_home(&s.h);
     install_skills(&home, env!("CARGO_PKG_VERSION"));
-    std::fs::remove_file(home.join(".config").join("t3-workflow").join("installed.json")).unwrap();
+    std::fs::remove_file(inspan::skills::Paths::under(&home, None).manifest).unwrap();
     let lock =
         json!({"version": 3, "skills": {"inspan-worker": {"source": "OttoOps/t3-codemode", "commit": "8e179c3"}}});
     std::fs::write(home.join(".agents").join(".skill-lock.json"), lock.to_string()).unwrap();

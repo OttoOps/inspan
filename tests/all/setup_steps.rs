@@ -1124,6 +1124,7 @@ fn update_records_steps_from_a_legacy_config_into_workflow_json_only_when_it_is_
     assert!(t3cm(home.path(), &["skills", "install"]).status.success());
     std::fs::create_dir(home.path().join(".claude")).unwrap();
     let legacy = home.path().join(".config").join("t3-workflow").join("config.json");
+    std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
 
     let broken = json!({"version": 1, "review": 5}).to_string();
     std::fs::write(&legacy, &broken).unwrap();

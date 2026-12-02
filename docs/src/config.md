@@ -84,8 +84,9 @@ the repository. It copies a file only when the new one does not exist, so it
 never overwrites a new file, and the copy keeps the old file's permissions.
 Every old file stays as it was. An old file that fails the checks t3cm
 applies when it reads the file is not copied, because the broken copy would
-take over from it; fix it and run `migrate` again. `installed.json` stays in
-`~/.config/t3-workflow`.
+take over from it; fix it and run `migrate` again. `migrate` leaves
+`installed.json` alone: the next `t3cm skills install` or `update` writes it
+to the inspan config folder.
 
 `migrate` also moves the legacy `board.instanceId`, `board.ticketModel`,
 `board.ticketEffort` and `board.pool` keys out of `config.json` into

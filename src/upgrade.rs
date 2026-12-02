@@ -758,7 +758,7 @@ impl Swap {
 
 fn skills_managed() -> Result<Option<skills::Paths>> {
     let paths = skills::Paths::from_env()?;
-    Ok(skills::Manifest::load(&paths.manifest)?.is_some().then_some(paths))
+    Ok(paths.load_manifest()?.is_some().then_some(paths))
 }
 
 fn skills_behind() -> Result<bool> {
