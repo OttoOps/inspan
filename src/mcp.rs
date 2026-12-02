@@ -26,7 +26,7 @@ These T3 calls need no `search`:
 - t3.thread_launch({ projectId, title, message }) -> { threadId, link }
 - t3.thread_send({ threadId, message }) -> { threadId, link, status }
 - t3.thread_update({ threadId, action: "rename", title })
-For anything else, load `mcp__t3cm__search` with ToolSearch, then search for tool names and signatures; do not guess.
+For anything else, load `mcp__inspan__search` with ToolSearch, then search for tool names and signatures; do not guess.
 
 Write an async arrow function that returns a JSON-serializable value. TypeScript annotations are stripped. The ONLY globals are:
 - t3: every T3 Code tool by exact name, e.g. await t3.t3_thread_list({ allProjects: true }); also without the t3_ prefix, and t3.call(name, input).

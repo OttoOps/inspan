@@ -1171,20 +1171,19 @@ fn steps_malformed_claude_headers_does_not_abort_steps_status() {
     let s = SetupEnv::new();
     s.write_config(&json!({"version": 1, "steps": SLOT_STEPS}));
     let claude_json = s.home.join(".claude.json");
-    std::fs::write(&claude_json, json!({"mcpServers": {"t3cm": {"type": "http", "headers": 1}}}).to_string()).unwrap();
+    std::fs::write(&claude_json, json!({"mcpServers": {"inspan": {"type": "http", "headers": 1}}}).to_string())
+        .unwrap();
     assert!(s.missing_steps().contains(&"mcp:config-dir-header".to_string()));
     std::fs::write(
         &claude_json,
-        json!({"mcpServers": {"t3cm": {"type": "http", "headers": {"X-T3-Config-Dir": null}}}}).to_string(),
+        json!({"mcpServers": {"inspan": {"type": "http", "headers": {"X-T3-Config-Dir": null}}}}).to_string(),
     )
     .unwrap();
     assert!(s.missing_steps().contains(&"mcp:config-dir-header".to_string()));
-    std::fs::write(
-        &claude_json,
-        json!({"mcpServers": {"t3cm": {"type": "http", "headers": {"X-T3-Config-Dir": "${CLAUDE_CONFIG_DIR:-}"}}}})
-            .to_string(),
-    )
-    .unwrap();
+    let current = json!({"type": "http", "headers": {"X-T3-Config-Dir": "${CLAUDE_CONFIG_DIR:-}"}});
+    std::fs::write(&claude_json, json!({"mcpServers": {"t3cm": current}}).to_string()).unwrap();
+    assert!(s.missing_steps().contains(&"mcp:config-dir-header".to_string()), "a t3cm entry still needs renaming");
+    std::fs::write(&claude_json, json!({"mcpServers": {"inspan": current}}).to_string()).unwrap();
     assert!(!s.missing_steps().contains(&"mcp:config-dir-header".to_string()));
 }
 
@@ -1297,8 +1296,8 @@ fn steps_detect_reports_missing_antigravity_step_until_registered() {
         &agy,
         json!({
             "mcpServers": {
-                "t3cm": {
-                    "command": "/bin/t3cm",
+                "inspan": {
+                    "command": "/bin/inspan",
                     "args": ["stdio"],
                     "tools": {"search": {"eager": true}, "execute": {"eager": true}}
                 }

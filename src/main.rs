@@ -200,6 +200,9 @@ enum Cmd {
         #[arg(long)]
         tools: Option<PathBuf>,
     },
+    /// Bring the inspan MCP entries in Claude Code, Antigravity and Codex up to date, replacing t3cm ones
+    #[command(hide = true)]
+    McpUpdate,
     /// Register or remove inspan stdio in T3 Antigravity profiles' mcp_config.json
     #[command(hide = true)]
     AntigravityMcp {
@@ -1604,7 +1607,20 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         }
         Cmd::Migrate { repo } => return run_migrate(repo),
         Cmd::Bench { n, tools } => bench::run(n, tools.as_deref()).await?,
+        Cmd::McpUpdate => return run_mcp_update(),
         Cmd::AntigravityMcp { remove, bin } => return run_antigravity_mcp(remove, bin),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run_mcp_update() -> Result<ExitCode> {
+    let env = steps::Env::from_env()?;
+    let done = steps::update_entries(&env)?;
+    for line in &done.lines {
+        println!("{line}");
+    }
+    for w in &done.warnings {
+        eprintln!("Warning: {w}");
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -1612,7 +1628,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
 fn run_antigravity_mcp(remove: bool, bin: Option<PathBuf>) -> Result<ExitCode> {
     let mut env = steps::Env::from_env()?;
     if let Some(b) = bin {
-        env.t3cm_bin = b;
+        env.bin = b;
     }
     let targets = steps::antigravity_targets(&env);
     if remove {
@@ -1665,7 +1681,7 @@ fn run_antigravity_mcp(remove: bool, bin: Option<PathBuf>) -> Result<ExitCode> {
     for t in targets {
         match t.status {
             steps::AntigravityState::Missing | steps::AntigravityState::Stale => {
-                match steps::write_antigravity(&t.path, &env.t3cm_bin) {
+                match steps::write_antigravity(&t.path, &env.bin) {
                     Ok(true) => {
                         println!("Registered {} for Antigravity in {}", steps::MCP_NAME, t.path.display());
                         wrote = true;

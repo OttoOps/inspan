@@ -9,8 +9,8 @@ use crate::platform;
 use crate::skills::{self, Bundle};
 use crate::slots::{self, CONFIG_VERSION, Enabled, Folders, MODEL_ROLES, Resolver, SLOTS};
 use crate::steps::{
-    self, ANTIGRAVITY_STEP, AntigravityState, Env, HEADER_STEP, Kind, RETIRE_T3WF_STEP, RULE_STEP, RegState,
-    RetireState, RuleState,
+    self, ANTIGRAVITY_STEP, AntigravityState, CODEX_STEP, Env, HEADER_STEP, Kind, RETIRE_T3WF_STEP, RULE_STEP,
+    RegState, RetireState, RuleState,
 };
 
 pub const DEFAULT_PORT: u16 = 47731;
@@ -392,6 +392,8 @@ pub fn steps_status(env: &Env, bundle: &Bundle) -> Result<Value> {
     let antigravity_missing = steps::antigravity_targets(env)
         .iter()
         .any(|t| matches!(t.status, AntigravityState::Missing | AntigravityState::Stale));
+    let codex_missing =
+        crate::codex_mcp::inspect(&env.codex).is_some_and(|t| t.status == crate::codex_mcp::CodexState::Stale);
     let mut missing = Vec::new();
     for s in &catalog {
         if s.kind == Kind::Interview && !recorded.contains(&s.id) {
@@ -401,6 +403,7 @@ pub fn steps_status(env: &Env, bundle: &Bundle) -> Result<Value> {
                 HEADER_STEP => header_missing,
                 RETIRE_T3WF_STEP => retire_missing,
                 ANTIGRAVITY_STEP => antigravity_missing,
+                CODEX_STEP => codex_missing,
                 _ => rule_missing,
             };
             if is_missing {

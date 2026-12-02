@@ -916,7 +916,7 @@ fn board_link(label: &str, id: &Identity, profile: Option<&str>, launch_id: &str
     format!(
         "## t3-codemode link\n\
          This thread reports to the t3-codemode board, not to a parent thread. Before anything else, call \
-         mcp__t3cm__execute with:\n\
+         mcp__inspan__execute with:\n\
          {}\n\
          Send gates, blockers and the handoff with wf.send; the user answers them on the board and the answer \
          arrives here as a [t3cm reply]. Progress is wf.send({{ kind: \"note\" }}).",
@@ -1076,7 +1076,7 @@ pub fn ask_brief(question: &str, projects: Option<&[Value]>) -> String {
         "You are the board's agent. Read this request from the user, do one of the two things below, then stop:\n\n\
          {question}\n\n\
          T3 projects:\n{listed}\n\n\
-         1. A question about the board: answer it read-only. Use only the mcp__t3cm__execute tool, and only to read. \
+         1. A question about the board: answer it read-only. Use only the mcp__inspan__execute tool, and only to read. \
          These calls read the board:\n\
          - wf.board({{ parent: \"board\", all: true }}): every ticket, finished ones included, with its status, gate, link and workers\n\
          - wf.cards({{ all: true }}): every decision card, open or resolved, with how each was resolved\n\
@@ -1085,7 +1085,7 @@ pub fn ask_brief(question: &str, projects: Option<&[Value]>) -> String {
          For example: async () => ({{ board: await wf.board({{ parent: \"board\", all: true }}), cards: await wf.cards({{ all: true }}) }})\n\
          Answer in at most 6 lines of plain text. Name a thread by its link.\n\n\
          2. A request to do something (cut a release, fix, change or write something): do not do it in this thread. \
-         Pick the one project above that the request is about, then launch the work there with mcp__t3cm__execute:\n\
+         Pick the one project above that the request is about, then launch the work there with mcp__inspan__execute:\n\
          async () => wf.dispatch({{ project: \"<project id>\", request: \"<the request, word for word>\", title: \"<a 2 to 5 word topic>\" }})\n\
          Answer in one line that names the project and the launched thread by the link the call returns. \
          When no project above fits, or more than one could, launch nothing: answer with the projects that could \

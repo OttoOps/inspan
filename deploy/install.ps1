@@ -58,7 +58,9 @@ $ShimDir = Join-Path $env:LOCALAPPDATA 'Programs\t3-codemode'
 $Shim = Join-Path $ShimDir 't3cm.exe'
 $StoreDir = Join-Path $env:LOCALAPPDATA 'inspan'
 $Log = Join-Path $StoreDir 'logs\inspan.log'
-$McpName = 't3cm'
+$McpName = 'inspan'
+$LegacyMcpName = 't3cm'
+$McpBin = $Exe
 $McpAdd = @('mcp', 'add', '--transport', 'http', '--scope', 'user', $McpName, 'http://127.0.0.1:47731/mcp',
     '--header', 'X-T3-Thread: ${T3CODE_THREAD_ID}', '--header', 'X-T3-Config-Dir: ${CLAUDE_CONFIG_DIR:-}')
 $T3Home = if ($env:T3CODE_HOME) { $env:T3CODE_HOME } else { Join-Path $env:USERPROFILE '.t3' }
@@ -296,7 +298,7 @@ function Test-JsonDict([object]$Obj) {
     return ($null -ne $Obj -and $Obj -is [System.Collections.Generic.IDictionary[string, object]])
 }
 
-function Test-T3cmStdioEntry([object]$Entry) {
+function Test-OurStdioEntry([object]$Entry) {
     if (-not (Test-JsonDict $Entry)) {
         return $false
     }
@@ -309,10 +311,10 @@ function Test-T3cmStdioEntry([object]$Entry) {
         return $false
     }
     $base = ($cmd -replace '\\', '/').Split('/')[-1]
-    return ($base -ceq $McpName -or $base -ieq 't3cm.exe')
+    return ($base -ceq $McpName -or $base -ieq "$McpName.exe" -or $base -ceq $LegacyMcpName -or $base -ieq "$LegacyMcpName.exe")
 }
 
-function Test-T3cmAntigravityHelper {
+function Test-AntigravityHelper {
     return ((Test-Path -LiteralPath $Exe -PathType Leaf) -and (Invoke-Native $Exe @('antigravity-mcp', '--help')) -eq 0)
 }
 
@@ -334,8 +336,8 @@ function Register-AntigravityMcp {
     if (-not (Test-Path -LiteralPath $AntigravityDir -PathType Container)) {
         return
     }
-    if (Test-T3cmAntigravityHelper) {
-        & $Exe antigravity-mcp --bin $Shim | Out-Host
+    if (Test-AntigravityHelper) {
+        & $Exe antigravity-mcp --bin $McpBin | Out-Host
         return
     }
     $wrote = $false
@@ -364,9 +366,16 @@ function Register-AntigravityMcp {
             }
             $servers = $doc['mcpServers']
             $changed = $false
+            if ($LegacyMcpName -cne $McpName -and $servers.ContainsKey($LegacyMcpName) -and (Test-OurStdioEntry $servers[$LegacyMcpName])) {
+                if (-not $servers.ContainsKey($McpName)) {
+                    $servers[$McpName] = $servers[$LegacyMcpName]
+                }
+                [void]$servers.Remove($LegacyMcpName)
+                $changed = $true
+            }
             if ($servers.ContainsKey($McpName)) {
                 $existing = $servers[$McpName]
-                if (-not (Test-T3cmStdioEntry $existing)) {
+                if (-not (Test-OurStdioEntry $existing)) {
                     Write-Host "Antigravity already has an incompatible MCP server named $McpName in $cfg; left as is."
                     continue
                 }
@@ -405,7 +414,7 @@ function Register-AntigravityMcp {
                 $toolsCfg['search'] = $searchCfg
                 $toolsCfg['execute'] = $execCfg
                 $entry = New-JsonDict
-                $entry['command'] = $Shim
+                $entry['command'] = $McpBin
                 $entry['args'] = [object[]]@('stdio')
                 $entry['tools'] = $toolsCfg
                 $servers[$McpName] = $entry
@@ -429,7 +438,7 @@ function Unregister-AntigravityMcp {
     if (-not (Test-Path -LiteralPath $AntigravityDir -PathType Container)) {
         return $true
     }
-    if (Test-T3cmAntigravityHelper) {
+    if (Test-AntigravityHelper) {
         & $Exe antigravity-mcp --remove | Out-Host
         return ($LASTEXITCODE -eq 0)
     }
@@ -449,11 +458,14 @@ function Unregister-AntigravityMcp {
                 continue
             }
             $servers = $doc['mcpServers']
-            if (-not $servers.ContainsKey($McpName) -or -not (Test-T3cmStdioEntry $servers[$McpName])) {
+            $names = @(@($McpName, $LegacyMcpName) | Where-Object { $servers.ContainsKey($_) -and (Test-OurStdioEntry $servers[$_]) })
+            if ($names.Count -eq 0) {
                 continue
             }
             $owned = $true
-            [void]$servers.Remove($McpName)
+            foreach ($name in $names) {
+                [void]$servers.Remove($name)
+            }
             Write-Utf8NoBom $cfg (ConvertTo-LosslessJson $doc)
             Write-Host "Removed $McpName for Antigravity from $cfg"
         } catch {
@@ -467,11 +479,21 @@ function Unregister-AntigravityMcp {
 }
 
 function Register-Mcp {
+    if ((Invoke-Native $Exe @('mcp-update', '--help')) -eq 0) {
+        & $Exe mcp-update | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            Fail 'inspan mcp-update failed'
+        }
+    } else {
+        $script:McpName = $LegacyMcpName
+        $script:McpAdd[6] = $LegacyMcpName
+        $script:McpBin = $Shim
+    }
     if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
         Write-Host 'claude is not on PATH; register the MCP server yourself:'
         Write-Host "  claude $(($McpAdd | ForEach-Object { if ($_ -match ' ') { "'$_'" } else { $_ } }) -join ' ')"
     } elseif ((Invoke-Native claude @('mcp', 'get', $McpName)) -eq 0) {
-        Write-Host "Claude Code already has an MCP server named $McpName; left as is (inspan skills update adds X-T3-Config-Dir to it)."
+        Write-Host "Claude Code already has an MCP server named $McpName; left as is."
     } else {
         & claude @McpAdd
         if ($LASTEXITCODE -ne 0) {
@@ -690,9 +712,11 @@ function Uninstall-Inspan {
         Write-Warning "Kept $Exe because Antigravity MCP cleanup failed; fix permissions and run -Uninstall again."
     }
     if (Get-Command claude -ErrorAction SilentlyContinue) {
-        if ((Invoke-Native claude @('mcp', 'get', $McpName)) -eq 0 -and
-            (Invoke-Native claude @('mcp', 'remove', '--scope', 'user', $McpName)) -ne 0) {
-            Write-Warning "could not remove the $McpName MCP entry; retry with: claude mcp remove --scope user $McpName"
+        foreach ($name in @($McpName, $LegacyMcpName)) {
+            if ((Invoke-Native claude @('mcp', 'get', $name)) -eq 0 -and
+                (Invoke-Native claude @('mcp', 'remove', '--scope', 'user', $name)) -ne 0) {
+                Write-Warning "could not remove the $name MCP entry; retry with: claude mcp remove --scope user $name"
+            }
         }
     } else {
         Write-Host "claude is not on PATH; remove the MCP entry with: claude mcp remove --scope user $McpName"
