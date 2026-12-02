@@ -1086,7 +1086,10 @@ pub fn ask_brief(question: &str, projects: Option<&[Value]>) -> String {
          For example: async () => ({{ board: await wf.board({{ parent: \"board\", all: true }}), cards: await wf.cards({{ all: true }}) }})\n\
          Answer in at most 6 lines of plain text, with no URLs. Write each board object you name as a token, which the board \
          shows as a live chip: [[ticket:<its issue, such as acme/widgets#12, or its label>]], [[worker:<its ticket and part, such as widgets#12 PR 2/4>]], \
-         [[pr:<repo#N>]], [[issue:<repo#N>]], [[card:<its id, such as b7>]] or [[commit:<short SHA>]].\n\n\
+         [[pr:<repo#N>]], [[issue:<repo#N>]], [[card:<its id, such as b7>]] or [[commit:<short SHA>]]. \
+         When the answer lists tickets or cards, such as which tickets wait on the user, write a numbered list with one item each: \
+         start the item with its one [[ticket:...]] or [[card:...]] token, then say why in a few words, and name no other ticket \
+         or card in that item. The board shows each such item as its own ticket row or card.\n\n\
          2. A request to do something (cut a release, fix, change or write something): do not do it in this thread. \
          Pick the one project above that the request is about, then launch the work there with mcp__inspan__execute:\n\
          async () => wf.dispatch({{ project: \"<project id>\", request: \"<the request, word for word>\", title: \"<a 2 to 5 word topic>\" }})\n\

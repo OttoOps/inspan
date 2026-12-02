@@ -998,6 +998,9 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .srow { display: grid; grid-template-columns: minmax(0, 1fr) 112px 72px; align-items: center; gap: 8px; min-height: 48px; padding: 8px 16px; border-bottom: 1px solid var(--border); }
 .srow.ask { grid-template-columns: minmax(0, 1fr) 48px 72px; align-content: center; row-gap: 0; }
 .srow.ask .meta { grid-column: 1 / -1; }
+.srow .sa { max-height: 36px; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.srow.open .sa { max-height: none; display: block; }
+.srow.ask [data-part="more"] { justify-self: start; }
 .srow .tl { font-weight: 600; }
 .srow .when { color: var(--fg-2); font-size: 13px; }
 .srow:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -1075,6 +1078,17 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
 }
 .ask .aa.md { white-space: normal; }
+.ask .aa.laid { max-height: none; display: block; }
+.md .lay { display: grid; gap: 6px; }
+.md .lay .tk { border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }
+.md .lay .tr { padding: 6px 10px; }
+.md .lay .tk > :is(.why, .act) { margin: 0; min-height: 0; padding: 0 10px 6px 36px; }
+.md .lay .lcard { display: grid; gap: 4px; padding: 8px 12px; border: 1px solid var(--ochre-bd); border-radius: 4px; background: var(--ochre-bg); }
+.md .lay .lcard.k-fail { background: var(--red-bg); border-color: var(--red-bd); }
+.md .lay .lcard.k-report { background: var(--surface); border-color: var(--border); }
+.md .lay .lcard .q { font-size: 14px; }
+.md .lay .why { margin: 0; }
+.md .lay .act { gap: 6px; margin-top: 0; min-height: 0; }
 .md p, .md ol, .md ul { margin: 0; }
 .md ol, .md ul { padding-left: 20px; }
 .md ol { list-style: decimal; }
@@ -3069,17 +3083,93 @@ function plainAnswer(el, text) {
   setText(el, text);
 }
 
-function renderAnswer(el, src, cut, flat, ix) {
+const mdLines = (ls) => ls.flatMap((l, k) => k ? [h("br"), ...mdNodes(l)] : mdNodes(l));
+
+function renderAnswer(el, src, cut, ix, lay) {
   src = String(src || "");
-  const blocks = refBlocks(mdBlocks(src, cut), ix);
-  const key = src + (cut ? "\u0000cut" : "") + (flat ? "\u0000flat" : "") + refSig(blocks);
-  const lines = (ls) => ls.flatMap((l, k) => k ? [flat ? " " : h("br"), ...mdNodes(l)] : mdNodes(l));
-  refPaint(el, key, () => blocks.flatMap((b, k) => {
-    const sep = flat && k ? [" "] : [];
-    if (b.t === "p") return [...sep, h(flat ? "span" : "p", null, lines(b.lines))];
-    if (flat) return [...sep, h("span", null, b.items.flatMap((it, j) => [j ? " " : null, mdMark(b, j), ...lines(it)]))];
-    return [h(b.t, { start: b.t === "ol" && b.start !== 1 ? String(b.start) : null }, b.items.map((it) => h("li", null, lines(it))))];
-  }));
+  const refd = refBlocks(mdBlocks(src, cut), ix);
+  const blocks = lay && ix ? refd.map((b) => layBlock(b, ix)) : refd;
+  const laid = blocks.flatMap((b) => b.lay || []).map((x) => x.card ? refCard(x.card).sig : "-");
+  const key = src + (cut ? "\u0000cut" : "") + (lay ? "\u0000lay" + laid.join("\u0000") : "") + refSig(blocks);
+  const relay = () => {
+    if (!el._relay || !el._relay.length) return;
+    const needs = needsOf(state.cards);
+    for (const f of el._relay) f(needs);
+  };
+  const was = el._md;
+  refPaint(el, key, () => {
+    el._relay = [];
+    const nodes = blocks.map((b) => b.lay ? h("div", { class: "lay", role: "list" }, b.lay.map((x) => layEl(x, el._relay)))
+      : b.t === "p" ? h("p", null, mdLines(b.lines))
+      : h(b.t, { start: b.t === "ol" && b.start !== 1 ? String(b.start) : null }, b.items.map((it) => h("li", null, mdLines(it)))));
+    relay();
+    return nodes;
+  });
+  if (was === key) relay();
+  return blocks.some((b) => b.lay);
+}
+
+const LAY_SEP = /^\s*(?:[:;,]|[-\u2013\u2014](?=\s))?\s*/;
+
+function layBlock(b, ix) {
+  if (b.t === "p") return b;
+  const lay = b.items.map((it) => layItem(it, ix));
+  return lay.every(Boolean) ? { ...b, lay } : b;
+}
+
+function layItem(it, ix) {
+  const first = it[0] || [];
+  let k = 0;
+  while (k < first.length && first[k].t === "text" && !first[k].s.trim()) k += 1;
+  const n = first[k];
+  const kids = n && n.t === "b" ? n.kids.filter((x) => x.t !== "text" || x.s.trim()) : null;
+  const ref = !n ? null : n.t === "ref" ? n.ref : kids && kids.length === 1 && kids[0].t === "ref" ? kids[0].ref : null;
+  if (!ref || !(ref.kind === "card" || (ref.kind === "ticket" && !ref.settled))) return null;
+  const thread = ref.kind === "ticket" ? ref.t.thread : ref.c.ticket;
+  const named = [];
+  let stray = false;
+  const walk = (inl) => {
+    for (const x of inl) {
+      if (x.t === "ref") named.push(x.ref);
+      else if (x.t === "tok") stray = stray || x.kind === "ticket" || x.kind === "card";
+      else if (x.kids) walk(x.kids);
+    }
+  };
+  const rest = first.slice(k + 1);
+  if (rest[0] && rest[0].t === "text") rest[0] = { t: "text", s: rest[0].s.replace(LAY_SEP, "") };
+  const why = [rest, ...it.slice(1)].filter((l) => mdPlain(l).trim());
+  why.forEach(walk);
+  const mine = (r) => r.kind === "ticket" ? (ref.kind === "ticket" ? r.t === ref.t : !!thread && r.t.thread === thread)
+    : r.kind === "card" ? (ref.kind === "card" ? inst(r.c) === inst(ref.c) : !!thread && r.c.ticket === thread) : true;
+  if (stray || !named.every(mine)) return null;
+  const said = named.some((r) => r.kind === "card");
+  const card = ref.kind === "ticket" && !said ? sortCards(ref.cards).find((c) => Date.parse(c.at) < ix.until) || null : null;
+  return { ref, why, card };
+}
+
+function layEl(x, relay) {
+  const why = x.why.length ? h("p", { class: "why" }, mdLines(x.why)) : null;
+  if (x.ref.kind === "card") return layCard(x.ref.c, why);
+  const el = makeTicket();
+  setAttr(el, "data-lay", "ticket");
+  const { thread, label } = x.ref.t;
+  el.append(...[x.card ? h("div", { class: "act" }, cardGo(x.card), ...cardActs(x.card)) : null, why].filter(Boolean));
+  relay.push((needs) => {
+    const t = (state.tree || []).find((u) => thread ? u.thread === thread : !u.thread && u.label === label);
+    if (t) patchTicket(el, t, { needs, live: true, done: !!t.done, deco: null });
+  });
+  return el;
+}
+
+function layCard(c, why) {
+  const p = parseAsk(c, true);
+  const ask = h("span");
+  refText(ask, p.ask, refIndex(c.at, c.text));
+  const word = cardWord(c);
+  return h("div", { class: "lcard k-" + (FAIL_KINDS.has(c.kind) ? "fail" : c.kind), role: "listitem", "data-lay": "card" },
+    h("p", { class: "q" }, word ? statusPill(cardMk(c), word, { class: "kw" }) : null, ask),
+    why,
+    h("div", { class: "act" }, cardGo(c), c.label ? h("span", { class: "meta" }, c.label) : null, ...cardActs(c)));
 }
 
 function refText(el, text, ix) {
@@ -3451,9 +3541,20 @@ function ticketRef(r) {
       "aria-label": "Issue " + r.issue + " on GitHub", title: "Issue " + r.issue + " on GitHub" }) : null);
 }
 
+function cardMk(c) {
+  return FAIL_KINDS.has(c.kind) ? "fail" : c.kind === "report" ? "report" : "need";
+}
+
+function cardGo(c) {
+  return h("button", { class: "linkish rl", type: "button", "data-rk": "card\u0000" + inst(c) + "\u0000go", "aria-label": "Go to card " + cardLabel(c), onclick: () => jumpToCard(c.id) },
+    h("span", { class: "mark s-" + cardMk(c), "aria-hidden": "true" }), c.id);
+}
+
 function cardRef(c) {
-  const fail = FAIL_KINDS.has(c.kind);
-  const mk = fail ? "fail" : c.kind === "report" ? "report" : "need";
+  return h("span", { class: "ref", "data-ref": "card", title: plain(c.text) || null }, cardGo(c), ...cardActs(c));
+}
+
+function cardActs(c) {
   const shown = (go) => {
     const now = state && state.cards.find((x) => x.id === c.id && inst(x) === inst(c));
     if (!now) return null;
@@ -3464,12 +3565,11 @@ function cardRef(c) {
   const answer = (o) => () => shown((el, now) => { if (!blocked(el)) startSend(now, "answer", o); });
   const reply = () => shown((el) => openReply(el));
   const rk = (k) => "card\u0000" + inst(c) + "\u0000" + k;
-  return h("span", { class: "ref", "data-ref": "card", title: plain(c.text) || null },
-    h("button", { class: "linkish rl", type: "button", "data-rk": rk("go"), "aria-label": "Go to card " + cardLabel(c), onclick: () => jumpToCard(c.id) },
-      h("span", { class: "mark s-" + mk, "aria-hidden": "true" }), c.id),
+  return [
     ...(answerable(c) ? c.options : []).map((o) => h("button", { class: "btn answer", type: "button", "data-rk": rk("o\u0000" + o),
       "aria-label": o + ", reply to " + cardLabel(c), onclick: answer(o) }, o)),
-    c.ticket ? h("button", { class: "btn quiet", type: "button", "data-rk": rk("reply"), "aria-label": "Reply in your own words to " + cardLabel(c), onclick: reply }, "Reply") : null);
+    c.ticket ? h("button", { class: "btn quiet", type: "button", "data-rk": rk("reply"), "aria-label": "Reply in your own words to " + cardLabel(c), onclick: reply }, "Reply") : null,
+  ].filter(Boolean);
 }
 
 async function openThread(href) {
@@ -7005,21 +7105,16 @@ function patchAsk(el, a) {
   const ix = refIndex(a.at);
   const plain = a.answer ? answerPlain(a.answer, a.answerCut, ix) : "";
   setAttr(ans, "title", plain || null);
+  let laid = false;
   if (a.answer) {
-    renderAnswer(ans, a.answer, a.answerCut, false, ix);
-    setAttr(ans, "class", "aa md");
+    laid = renderAnswer(ans, a.answer, a.answerCut, ix, true);
+    setAttr(ans, "class", "aa md" + (laid ? " laid" : ""));
   } else {
     plainAnswer(ans, a.status === "running" ? "No answer yet." : a.status === "waiting" ? "The thread is waiting for input." : "No answer (" + (a.status || "failed") + ").");
     setAttr(ans, "class", "aa wait");
   }
   const more = part(el, "more");
-  const long = !!a.answer && (a.answer.length > 120 || plain.indexOf("\n") >= 0);
-  more.hidden = !long;
-  more.onclick = () => {
-    const o = el.classList.toggle("open");
-    setText(more, o ? "Show less" : "Show all");
-  };
-  setAttr(more, "aria-label", "Show all of the answer to " + quote(a.question));
+  showAll(el, more, !laid && !!a.answer && (a.answer.length > 120 || plain.indexOf("\n") >= 0 || !!ans.querySelector('[data-ref="card"]')), a.question);
   const d = part(el, "d");
   const sent = a.dispatched && typeof a.dispatched === "object" ? a.dispatched : null;
   d.hidden = !sent;
@@ -7082,7 +7177,20 @@ function makeSettled(it) {
     h("span", { class: "clip", "data-part": "q" }),
     h("span", { class: "meta", "data-part": "th" }),
     h("button", { class: "btn", type: "button", "data-part": "restore" }, "Restore"),
-    h("span", { class: "meta clip md", "data-part": "a" }));
+    h("div", { class: "meta sa md", "data-part": "a" }),
+    h("button", { class: "linkish meta", type: "button", "data-part": "more", hidden: true }, "Show all"));
+}
+
+function showAll(el, more, long, question) {
+  more.hidden = !long;
+  if (!long && el.classList.contains("open")) { el.classList.remove("open"); setText(more, "Show all"); }
+  more.onclick = () => {
+    const o = el.classList.toggle("open");
+    setText(more, o ? "Show less" : "Show all");
+    setAttr(more, "aria-expanded", o ? "true" : "false");
+  };
+  setAttr(more, "aria-label", "Show all of the answer to " + quote(question));
+  setAttr(more, "aria-expanded", el.classList.contains("open") ? "true" : "false");
 }
 
 function patchSettled(el, it) {
@@ -7104,9 +7212,11 @@ function patchSettled(el, it) {
     setAttr(q, "title", a.question);
     const an = part(el, "a");
     const ix = refIndex(a.at);
-    if (a.answer) renderAnswer(an, a.answer, a.answerCut, true, ix);
+    const said = a.answer ? answerPlain(a.answer, a.answerCut, ix) : "";
+    if (a.answer) renderAnswer(an, a.answer, a.answerCut, ix);
     else plainAnswer(an, "no answer");
-    setAttr(an, "title", a.answer ? answerPlain(a.answer, a.answerCut, ix) : null);
+    setAttr(an, "title", said || null);
+    showAll(el, part(el, "more"), said.length > 120 || said.indexOf("\n") >= 0 || !!an.querySelector('[data-ref="card"]'), a.question);
     setLink(part(el, "th"), a.link, "thread", "Open thread for the question " + quote(a.question));
     setAttr(r, "aria-label", "Restore the question " + quote(a.question));
     r.onclick = () => act(r, "/api/asks/" + encodeURIComponent(a.id) + "/restore");
@@ -11863,7 +11973,7 @@ function drMsg(el, meta, handle, head, word, iso, local) {
   let m = cut ? dr.msgs.get(handle) : null;
   if (cut && !m) { loadMsg(handle); m = dr.msgs.get(handle); }
   const full = m && typeof m.body === "string";
-  renderAnswer(el, full ? m.body : head, cut && !full, false, refIndex(iso));
+  renderAnswer(el, full ? m.body : head, cut && !full, refIndex(iso));
   el.hidden = false;
   drMeta(meta, word, iso, local, m && m.loading ? "Loading the full message." : m && m.error ? "The full message did not load: " + m.error : "");
 }
