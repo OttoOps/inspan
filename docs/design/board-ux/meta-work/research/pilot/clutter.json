@@ -1,0 +1,22 @@
+{
+  "dispatch": {
+    "feature_congestion": 3.66,
+    "subband_entropy": 3.14,
+    "regions": {
+      "needs_you": 4.9,
+      "initiatives": 2.74,
+      "issues": 4.22,
+      "prs": 3.7
+    }
+  },
+  "workspace": {
+    "feature_congestion": 3.31,
+    "subband_entropy": 2.88,
+    "regions": {
+      "needs_you": 5.08,
+      "initiatives": 2.53,
+      "issues": 3.9,
+      "prs": 3.8
+    }
+  }
+}
