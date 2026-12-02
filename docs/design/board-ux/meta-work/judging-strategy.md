@@ -16,22 +16,68 @@ same failure mode at higher stakes: an attractive summary bar or card grid can
 score well visually while hiding a cross-repo blocker, counting a blocked
 ticket as running, or burying an urgent decision card.
 
-To block that failure mode, evaluation runs in three ordered checks:
+To block that failure mode, evaluation runs in four ordered checks:
 
 1. **Automated Gates** verify deterministic layout, grouping, rollup, capacity
    and zoom invariants in the DOM and JSON payloads (`fixture/run.sh`).
-2. **Layer 1 (Blind Cold-Reader Comprehension and Cognitive-Load Probes)**
+2. **Perception tier** checks whether a person can read the board at a glance.
+   The owner's timed `G1` look gates Condition 1, measured perception checks
+   in code gate WCAG 1.4.3 and report the rest, and a glance tier of model
+   readers on downscaled stills is a diagnostic
+   ([Perception tier](#perception-tier)).
+3. **Layer 1 (Blind Cold-Reader Comprehension and Cognitive-Load Probes)**
    tests whether independent models reading de-identified captures can extract
    exact operational truth on the Phase 2 fixture without critical misreads and
    measures the interaction steps required to reach each answer.
-3. **Layer 2 (Blind Comparative UX Judging)** has at least three independent
-   judges from distinct model families score anonymized multi-state capture
-   bundles of the baseline, candidate(s) and Phase 1 cohort anchors, with
-   mandatory image-cited evidence and anti-slop checks.
+4. **Layer 2 (Blind Comparative UX Judging)** has three independent judges
+   from distinct model families score anonymized multi-state capture bundles of
+   the baseline, candidate(s) and Phase 1 cohort anchors, with mandatory
+   image-cited evidence, anti-slop checks, and visual-presentation questions
+   answered against region marks.
 
 Layer 2 scores cannot override a Layer 1 comprehension failure or a critical
-misread. Agent judging alone never ships a change; owner sign-off is the final
-gate.
+misread, and no model reader can stand in for the owner's `G1` look. Agent
+judging alone never ships a change; owner sign-off is the final gate.
+
+The perception tier, the panel and the presentation questions come from the
+[#525](https://github.com/OttoOps/t3-codemode/issues/525) survey,
+[`research/perception-judging-survey.md`](research/perception-judging-survey.md#recommended-method).
+In round 2 of [#398](https://github.com/OttoOps/t3-codemode/issues/398), three
+model readers named every waiting ticket on the `G1` stills in 4 to 7 seconds
+while the owner could not read them. A model that turns a still into text and
+searches it measures text recall, not whether a person can read the board.
+
+## Panel
+
+Every round records each seat's exact model and effort in the round manifest
+(`manifest.json` `_round.panel`), written by
+[`calibration/build_packets.py`](calibration/build_packets.py) from
+[`calibration/panel.py`](calibration/panel.py).
+
+| Layer | Seat | Family | Model | Effort |
+| --- | --- | --- | --- | --- |
+| Layer 1 | `claude_sonnet` | Claude | `claude-sonnet-5-5` | high |
+| Layer 1 | `gpt_sol` | GPT | `gpt-6.1-sol` | high |
+| Layer 1 | `gemini_flash` | Gemini | `gemini-4-neon` (baseline replies: `gemini-3.8-flash`) | high |
+| Layer 2 and glance tier | `claude_fable` | Claude | `claude-fable-5-2` | xhigh |
+| Layer 2 and glance tier | `gpt_astra` | GPT | `gpt-6.2-astra` | xhigh |
+| Layer 2 and glance tier | `gemini_neon` | Gemini | `gemini-4-neon` | xhigh |
+
+- **Layer 2 seats one judge per family.** `gemini-4-carbon` is dropped. A
+  second or third `gemini-4-neon` seat would add correlated votes and double
+  that family's weight in the unweighted cross-family mean.
+- **Layer 1 keeps its seats.** Its 12 baseline replies are copied from the
+  committed calibration run, so changing the seats would mean rerunning those
+  12 readers and losing comparison with rounds 1 and 2. The copy already mixes
+  models: the calibration's Gemini baseline reader was `gemini-3.8-flash`, and
+  the candidate is read by `gemini-4-neon` under the `gemini_flash` file
+  suffix, so the Gemini candidate-baseline gap carries a model difference as
+  well as a layout difference.
+- **Full-resolution model `G1` readers are dropped.** Round 2 showed them exact
+  while the owner failed, so they carry no signal for Condition 1. The glance
+  tier's 1/2 rung keeps a recall check on the same stills.
+- Stronger seats should judge craft better. Nothing in the survey suggests they
+  close the perception gap, which the perception tier addresses.
 
 ## Resolving the Phase 1 anchor questions
 
@@ -156,6 +202,13 @@ before sending a single prompt to a cold reader or judge:
    identical `acme/*` fixture data, running both subjects inside one cold-reader
    context would leak memorized answers from the first subject into the second.
    Each Layer 1 subject-tier pair runs in its own clean thread.
+8. **One image per glance read.** Each glance packet
+   (`glance/<seat>-<layout>-<rung>/`) holds one downscaled `G-1.png` with the
+   wordmark and `T3` prefix masked, and runs in its own fresh context with no
+   zoom or crop tool.
+9. **Marks and anchors carry no identity.** Region marks are numbers drawn from
+   DOM boxes, and the negative anchors are named `anchor-<n>.png`, a name no
+   subject letter can take. Pairs name only subject letters.
 
 **Known limit on public SaaS anchors.** Frontier models have seen public
 products such as Linear, GitHub Projects, Buildkite and Datadog in training
@@ -187,10 +240,9 @@ folders so a landing reader can never peek at scrolled or secondary states:
 
 ### Cold-reader panel
 
-Run every subject-tier packet independently across at least **three cold-reader
-models spanning three distinct model families** (Claude, GPT, Gemini; for
-example `claude-sonnet-5-5`, `gpt-6.1-sol`, `gemini-3.8-flash`). The authoring
-or coordinating model session never reads as a cold reader.
+Run every subject-tier packet independently on the three Layer 1 seats in
+[Panel](#panel), one per model family. The authoring or coordinating model
+session never reads as a cold reader.
 
 ### Ground-truthed Phase 2 probe battery
 
@@ -294,11 +346,11 @@ Rules:
 
 ### Judge panel
 
-At least **three independent judges spanning three distinct model families**:
-
-- One **Claude** model (for example `claude-opus-5-5`, high effort)
-- One **GPT** model (for example `gpt-6.2-sol`, high reasoning effort)
-- One **Gemini** model (for example `gemini-4-carbon`, high thought level)
+Three independent judges, one per model family, each at xhigh effort: the
+Layer 2 seats in [Panel](#panel) (`claude-fable-5-2`, `gpt-6.2-astra`,
+`gemini-4-neon`). The committed calibration run and rounds 1 and 2 used
+`claude-opus-5-5`, `gpt-6.2-sol` and `gemini-4-carbon` at high effort; their
+replies and keys stay as they were and still replay with `--key`.
 
 When a round is coordinated by a model from one of those families, that family's
 judge must run in a separate, fresh delegated thread on a distinct model or
@@ -389,9 +441,137 @@ Rules:
 - Populate slop_flags with any decorative KPI tiles, redundant badge walls,
   gratuitous chrome, or ungrounded metrics (empty list [] if none).
 
+[Candidate rounds: visual-presentation section answered before any score,
+ with negative anchors, region marks, the four presentation questions, owner
+ rules O1 to O4 and pairwise choices]
 [Criteria table C7, C8, C9, M9, M10, M11, Z6, N4, N5 with 1 / 3 / 5 anchors]
 [Fixed JSON schema and randomized Subject <LETTER> still lists]
 ```
+
+### Visual presentation, region marks and owner rules
+
+In every candidate round, each judge packet opens with a visual-presentation
+section that the judge answers before any score.
+
+- **Region marks.** Each board subject's desktop landing stills (light and
+  dark) appear twice: as captured, and as a marked copy with numbered
+  Set-of-Mark boxes on the panes and on the cards in the decisions region.
+  The boxes come from the DOM through the measured perception pass
+  (`--perception`), and `manifest.json` `_round.marks` records them with each
+  region's measured values.
+- **Presentation questions.** For every subject with a marked still: where the
+  eye lands first and whether that is where the waiting decisions are; how
+  dense each marked region is, rated 1 to 5, and which mark holds the most
+  text; which text is hard to look at (too small, faint, long or crowded); and
+  what has to be read twice. Every answer cites marks as `<still>#<n>`.
+- **Pairwise choice.** For each layout, each judge also makes a forced choice
+  between the candidate and the same-round baseline on each of the four
+  questions. A side wins a question with 2 of 3 judges. The result is
+  reported beside Condition 3 and does not gate until the owner sets a rule
+  for it.
+- **Check against measurement.** Judges never see the measured values. The
+  scorer records each region answer beside that region's measured values, and
+  flags a contradiction only for a directly verifiable claim: naming a pane as
+  holding the most text when another pane holds more characters. Citations to
+  a mark or still that does not exist are listed as invalid.
+- **Negative anchors.** The round 2 `G1` stills the owner could not read, with
+  the wordmark masked, are pinned in every judge packet as `anchor-1.png` and
+  `anchor-2.png` with the owner's words, as the low end of visual
+  presentation ([`calibration/negative-anchors.json`](calibration/negative-anchors.json)).
+  They are not subjects and get no scores.
+- **Owner rules.** The owner's round 2 complaints become pass or fail rules,
+  checked before scoring:
+
+  | Rule | The card passes when |
+  | --- | --- |
+  | `O1` | It shows one ticket or issue number, with no second number competing |
+  | `O2` | The reply is its single action |
+  | `O3` | Its prompt fits one line |
+  | `O4` | It refers to nothing it does not show or explain, such as "per the checklist" with no checklist |
+
+  Each verdict cites the subject's card marks it checked; a verdict without a
+  valid mark of that subject does not count. A rule fails on a subject when 2
+  of 3 judges fail it. A failed rule, or one without a counted verdict from
+  all three judges, fails Condition 3 on a candidate.
+
+The measured checks report the same properties directly (lines per Needs you
+card, identifiers per card, characters before the action), so a rule verdict
+can be compared with a number.
+
+## Perception tier
+
+### 1. The owner's timed `G1` look gates Condition 1
+
+No source supports a model reading a screenshot as a proxy for a person's
+glance, and round 2 showed the gap directly, so model readers cannot stand in
+for this look. Every round records its time and answer.
+
+- **Fixture.** [`calibration/g1_variant.py`](calibration/g1_variant.py) writes
+  a fresh variant of the `#67` live state for each layout: every issue and pull
+  request number is replaced, free-text replies are replaced, and the decision
+  cards are shuffled. The two layouts share no number or reply, and
+  `truth.json` holds each layout's ground truth.
+- **Order.** `--first` sets which layout the owner sees first, alternated from
+  the previous round, and `manifest.json` `_round.g1.first` records it.
+- **Protocol.** The owner sees each `G1` still full screen on their own monitor
+  at 1:1. A timer runs from display to the last spoken answer, with a 60-second
+  cutoff. The answer is scored against the variant's ground truth as exact,
+  partial or wrong; a look the owner abandons or that reaches the cutoff is not
+  exact. When the round has a candidate and a baseline, the owner also picks
+  which of the two `G1` stills was easier to read, in random order.
+- **Record.** `g1-owner.json` in the round folder holds the monitor size and
+  viewing distance once, and for each look its layout, order, time, answer,
+  confidence and the owner's words.
+- **Gate.** Condition 1 fails unless the owner's answer is exact on both
+  layouts, one look per layout, each under the cutoff, in the planned order.
+  A second look at a layout voids it. The time is
+  recorded; a glance-speed threshold
+  stays uncalibrated until the owner passes a still and there is a number to
+  hold.
+
+### 2. Measured perception checks
+
+[`calibration/perception.sh`](calibration/perception.sh) runs
+[`calibration/perception.js`](calibration/perception.js) over three stills per
+layout for the candidate and for the baseline: the `G1` variant at 1920x1080
+dark, and the Phase 2 landing at 1920x1080 dark and 1440x900 light. It also
+captures the 1440x900 dark landing, which gives the region marks for the dark
+Layer 2 still. [`calibration/perception.py`](calibration/perception.py) turns
+the reports into `perception.json`. Everything runs on the CPU and replays with
+the captures. The same checks on the round 2 `G1` stills the owner failed are
+committed in
+[`calibration/perception-reference.json`](calibration/perception-reference.json),
+and every round reports them beside the candidate and the baseline as the
+reference.
+
+| Check | How | Use |
+| --- | --- | --- |
+| Text contrast | WCAG ratio of every visible text node's composited colour against its composited background, inactive controls excluded. Where an image, gradient, filter or blend paints the background, the text keeps its computed colour and is measured against every colour covering at least 1% of its box in a second capture with every glyph's fill made transparent (`color` itself is kept, so `currentColor` backgrounds stay as rendered), the worst pair counting; text neither method resolves fails | Gate at WCAG 1.4.3 (4.5:1, or 3:1 for large text) on all three stills of each layout |
+| Control and state contrast | WCAG 1.4.11 ratio of each active, author-styled control's cues (border, fill, box shadow, and `::before`/`::after` fill or border) against the colour around it: its strongest cue for identification, and, for a selected, pressed, current, checked or expanded control, each cue that changes when the same control is flipped to the other state, reported separately | Report until the check is validated, then gate at 3:1 |
+| APCA Lc | APCA 0.0.98G on the same text pairs | Report |
+| Text size | Rendered x-height in px, and in degrees at the owner's recorded distance | Report against the 0.2 degree fluent-reading floor |
+| Lines per Needs you card | Line boxes of each card's prompt | Report |
+| Identifiers per card | Distinct `#N`, `owner/repo#N` and `PR n/m` tokens in each card | Report |
+| Characters before the action | Visible text before the card's first reply control | Report |
+| Text density per pane | Characters, text area and characters per 10,000 px per pane | Report |
+| Clutter per region | Feature Congestion pooled over DOM pane boxes ([`calibration/clutter.py`](calibration/clutter.py), promoted from the pilot) | Report |
+
+A reported check becomes a gate once the owner passes a still and the values
+between that still and the failed ones give a threshold, which the owner sets.
+
+### 3. Glance tier (diagnostic)
+
+- **Images.** `build_packets.py --g1-dir` scales each layout's `G1` variant
+  still to 1/2, 1/3 and 1/4 of its width, one packet per seat, layout and
+  rung, 18 in all, each in its own fresh context with no zoom tool.
+- **Questions.** The `G1` question (which tickets wait on the operator and what
+  reply each wants), how many decisions wait, which region holds them, and
+  which control on a card is its action.
+- **Result.** `score_calibration.py` records, per seat and layout, the
+  smallest rung at which the reader stays exact on all four.
+- **Status.** A diagnostic only. Even at the smallest rung a reader can answer
+  from what text it still recovers, so agreement with the owner's looks would
+  not show it measures perception.
 
 ## Anti-bias controls and agreement auditing
 
@@ -402,6 +582,8 @@ Rules:
 | Cross-subject memory contamination (Layer 1) | One subject-tier per fresh delegated cold-reader thread; Landing-Only folders physically exclude secondary states so peeking is impossible. |
 | Single-family / self-preference bias | Mandatory 3-family panel (Claude, GPT, Gemini) for both Layer 1 and Layer 2; unweighted cross-family mean; coordinator session never self-judges. |
 | Aesthetic halo effect (#28 to #67 failure) | Layer 1 comprehension accuracy and zero-critical-misread gate run independently and outrank Layer 2 visual scores. |
+| Text recall standing in for perception (#398 round 2) | The owner's timed `G1` look gates Condition 1 on fresh fixture variants; measured checks report what slowed the owner; the glance tier stays a diagnostic. |
+| Presentation claims without grounding | Every presentation answer cites region marks; the scorer lists invalid citations and flags claims that contradict the measured values. |
 | Verbosity or candidate sales-pitch bias | Judges see zero prose about candidate goals, design rationale or PR diffs; replies use a fixed one-sentence-evidence JSON schema. |
 | Rubric drift or `"n/a"` abuse | `score_calibration.py` computes exact agreement, within-1 agreement (`target >= 85%`), Krippendorff's interval alpha (`target >= 0.65`), flags every cell with spread `>= 2` and every numeric-vs-`"n/a"` split for wording inspection. |
 
@@ -420,15 +602,25 @@ The authoritative per-criterion thresholds ($\tau_{\text{land}}$,
 $\tau_{\text{full}}$, exact-accuracy floors and $\tau_{\text{iter1}}(c)$) live
 in one place: [`baseline.md`, Must achieve in Iteration 1](baseline.md#must-achieve-in-iteration-1).
 
-**Condition 1: Automated and Live-Load Gates (100% pass).**
+**Condition 1: Automated Gates, Text Contrast and the Owner's `G1` Look (100% pass).**
 Every Iteration 1 Automated Gate (`C1` to `C5`, `M1` to `M4`, `Z1` to `Z3`,
 using the thresholds in [`baseline.md`](baseline.md#1-automated-gates-12-of-12-pass-in-both-layouts))
 and every existing non-regression gate (`U1` to `U11`, `P1` to `P3`, `F1` to
-`F4`, `N1` to `N2`, `G1` to `G4`, `G6` to `G11`, and `L1` to `L7` where
-applicable) passes in both Dispatch and Workspace. `G1` runs separately on its
-original `#67` Live load fixture (`1920x1080` dark still), retaining both
-per-reader wall-time recording and the owner's timed cold look alongside `Z4`
-on the Phase 2 multi-initiative fixture.
+`F4`, `N1` to `N2`, `G2` to `G4`, `G6` to `G11`, and `L1` to `L7` where
+applicable) passes in both Dispatch and Workspace. In addition:
+
+- every candidate still in `perception.json` passes WCAG 1.4.3, and each layout
+  has all three measured stills; and
+- `G1` passes only on the owner's timed looks: exact on both layouts, each
+  under the 60-second cutoff, on fresh `G1` variants of the `#67` Live load
+  fixture (`1920x1080` dark), in the planned layout order, alternated between
+  rounds ([Perception tier](#1-the-owners-timed-g1-look-gates-condition-1)).
+  Model readers cannot stand in for this look, and every round records its
+  time and answer.
+
+`score_calibration.py` reports the owner's look and WCAG 1.4.3 as Condition 1
+for a round built under the #525 panel; the automated gates keep their own
+reports from `fixture/run.sh` and `build/run.sh`.
 
 **Condition 2: Layer 1 Comprehension Gain and Zero Critical Misreads.**
 For each layout $L \in \{\text{Dispatch}, \text{Workspace}\}$, against the
@@ -470,6 +662,8 @@ For each layout $L \in \{\text{Dispatch}, \text{Workspace}\}$, against the
 - **Anti-slop check.** No `slop_flags` defect is independently logged by
   $\ge 2$ judges on $S_L$ (otherwise the affected criterion is capped at `3.00`
   and Condition 3 fails).
+- **Owner rules.** No owner rule (`O1` to `O4`) is failed by $\ge 2$ judges on
+  $S_L$, and every rule has a verdict from all three judges.
 
 **Condition 4: Non-Regression on Existing Axes.**
 Every applicable existing judged criterion
@@ -484,7 +678,8 @@ $$\bar{x}(S_L, e) \ge \bar{x}(B_L, e) - 0.50$$
 
 **Condition 5: Mandatory Owner Sign-Off.**
 After Conditions 1 to 4 pass, commit the raw JSON scores, cold-reader
-transcripts, letter key and measured gate reports under
+transcripts, glance replies, `g1-owner.json`, `perception.json`, letter key and
+measured gate reports under
 `docs/design/board-ux/meta-work/` and present the before/after captures to the
 epic owner for explicit sign-off. No build or Iteration 1 design spec closes on
 agent scores alone.
