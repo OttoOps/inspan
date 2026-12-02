@@ -3494,7 +3494,8 @@ function parseAsk(c, asSent) {
   const hi = unquoted(s).search(/,? here: https?:\/\//);
   const here = hi < 0 ? null : /^,? here: https?:\/\/\S+?(?:\s*\.)?(?:\s+(.*))?$/s.exec(s.slice(hi));
   if (here) { s = s.slice(0, hi); if (here[1]) detail = (detail ? detail + " " : "") + tidy(here[1]); }
-  if (c.label && s.startsWith(c.label + " ")) s = s.slice(c.label.length + 1);
+  const own = c.label ? [c.label + ": ", c.label + " "].find((k) => s.startsWith(k)) : null;
+  if (own) s = s.slice(own.length);
   const opts = c.options || [];
   if (opts.length === 1 && !asSent) {
     const one = new RegExp("^reply (?:" + QUOTED + ") to (.+)$", "su").exec(s);
