@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.0](https://github.com/OttoOps/t3-codemode/compare/v0.29.1...v0.30.0) - 2026-12-02
+
+### Added
+
+- *(flow)* add maxActiveWork execution slots
+
+### Other
+
+- *(adr)* count execution slots beside ticket cap
+- *(flow)* document maxActiveWork execution slots
+- *(board)* check group-by, folds and jump keys
+- *(board)* expect watcher-free slot count in M3
+- *(board)* describe fold lapse and Failed watcher
+- *(design)* drop station tracks from DESIGN.md
+
 ## [0.29.1](https://github.com/OttoOps/t3-codemode/compare/v0.29.0...v0.29.1) - 2026-12-02
 
 ### Fixed
