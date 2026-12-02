@@ -744,25 +744,25 @@
           "pass": true,
           "checks": {
             "1440-light": {
-              "widgets#103": {
+              "a2 widgets#103": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
                 "oneLine": true
               },
-              "atlas#9": {
+              "a3 atlas#9": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
                 "oneLine": true
               },
-              "ledger#40": {
+              "a4 ledger#40": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
                 "oneLine": true
               },
-              "ledger#45": {
+              "a5 ledger#45": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
@@ -770,25 +770,25 @@
               }
             },
             "1440-dark": {
-              "widgets#103": {
+              "a2 widgets#103": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
                 "oneLine": true
               },
-              "atlas#9": {
+              "a3 atlas#9": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
                 "oneLine": true
               },
-              "ledger#40": {
+              "a4 ledger#40": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
                 "oneLine": true
               },
-              "ledger#45": {
+              "a5 ledger#45": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
@@ -796,25 +796,25 @@
               }
             },
             "1280-light": {
-              "widgets#103": {
+              "a2 widgets#103": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
                 "oneLine": true
               },
-              "atlas#9": {
+              "a3 atlas#9": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
                 "oneLine": true
               },
-              "ledger#40": {
+              "a4 ledger#40": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
                 "oneLine": true
               },
-              "ledger#45": {
+              "a5 ledger#45": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
@@ -2595,25 +2595,25 @@
           "pass": true,
           "checks": {
             "1440-light": {
-              "widgets#103": {
+              "a2 widgets#103": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
                 "oneLine": true
               },
-              "atlas#9": {
+              "a3 atlas#9": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
                 "oneLine": true
               },
-              "ledger#40": {
+              "a4 ledger#40": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
                 "oneLine": true
               },
-              "ledger#45": {
+              "a5 ledger#45": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
@@ -2621,25 +2621,25 @@
               }
             },
             "1440-dark": {
-              "widgets#103": {
+              "a2 widgets#103": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
                 "oneLine": true
               },
-              "atlas#9": {
+              "a3 atlas#9": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
                 "oneLine": true
               },
-              "ledger#40": {
+              "a4 ledger#40": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
                 "oneLine": true
               },
-              "ledger#45": {
+              "a5 ledger#45": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
@@ -2647,25 +2647,25 @@
               }
             },
             "1280-light": {
-              "widgets#103": {
+              "a2 widgets#103": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
                 "oneLine": true
               },
-              "atlas#9": {
+              "a3 atlas#9": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
                 "oneLine": true
               },
-              "ledger#40": {
+              "a4 ledger#40": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
                 "oneLine": true
               },
-              "ledger#45": {
+              "a5 ledger#45": {
                 "oneKey": true,
                 "prNamed": true,
                 "replyLeads": true,
