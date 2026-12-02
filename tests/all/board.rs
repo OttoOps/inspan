@@ -2352,9 +2352,9 @@ const ask = (opts) => {
 return { two: ask(["merge", "merge and deploy"]), one: ask(["merge"]), plain: (emitState({ ...base, cards: [c0] }), card(c0.id).querySelector('[data-part="ask"]').textContent) };
 "##,
     );
-    assert_eq!(r["two"], "Reply \"merge\" to merge #81, or reply \"merge and deploy\" to ship it too", "{r}");
+    assert_eq!(r["two"], "Reply \"merge\" to merge PR #81, or reply \"merge and deploy\" to ship it too", "{r}");
     assert_eq!(r["one"], r["two"], "a single option keeps the prompt as sent: {r}");
-    assert!(r["plain"].as_str().unwrap().contains("merge #81"), "{r}");
+    assert!(r["plain"].as_str().unwrap().contains("merge PR #81"), "{r}");
 }
 
 #[tokio::test]
@@ -4048,7 +4048,7 @@ return { off: link("c1"), runs: link("c2"), pr: link("c3") };
     );
     assert_eq!(r["off"], json!(["Card c1", "Open link", "Open link for card c1"]), "{r}");
     assert_eq!(r["runs"], json!(["Card c2", "Open link on GitHub", "Open link for card c2"]), "{r}");
-    assert_eq!(r["pr"], json!(["Card c3", "Review #3 on GitHub", "Review #3 for card c3"]), "{r}");
+    assert_eq!(r["pr"], json!(["Card c3", "Review PR #3 on GitHub", "Review PR #3 for card c3"]), "{r}");
 }
 
 #[tokio::test]
@@ -7011,9 +7011,57 @@ return {{
     );
     assert_eq!(r["titles"], json!(["Fix the grader", "Acme/api#86 owns the next deploy", "Windows signing"]), "{r}");
     assert_eq!(r["answered"], "Answered: approve the 2-PR split", "{r}");
-    assert_eq!(r["dismissed"], "Dismissed: merge #12", "{r}");
+    assert_eq!(r["dismissed"], "Dismissed: merge PR #12", "{r}");
     assert_eq!((&r["needsHidden"], &r["state"]), (&json!(true), &json!("idle")), "{r}");
     assert_eq!(r["note"], "PR 1/2 opened: #9, head 0123456", "{r}");
+}
+
+#[tokio::test]
+async fn a_needs_you_card_names_one_ticket_its_pr_and_leads_with_the_reply() {
+    let (html, st) = two_gate_page().await;
+    let r = page_scenario(
+        &html,
+        &st,
+        r##"
+const c0 = { ...base.cards[0], label: "t3-codemode#17", options: ["merge"] };
+const p = (id, part) => card(id).querySelector('[data-part="' + part + '"]');
+const read = (text, extra) => {
+  emitState({ ...base, cards: [{ ...c0, text, ...(extra || {}) }] });
+  return [p(c0.id, "ask").textContent, p(c0.id, "rev").textContent];
+};
+const out = {
+  split: read('reply "merge" to merge #17 PR 5/6 #63 (skills install guide in the README), or review it first, here: https://github.com/o/t3-codemode/pull/63 . Verified: APPROVED.'),
+  bare: read('reply "merge" to merge #64, or review it first, here: https://github.com/o/t3-codemode/pull/64'),
+  of: read('reply "merge" to merge #44 (PR 2 of 3) at head 9f03c5a, here: https://github.com/o/ledger/pull/44'),
+  issue: read('get a signing identity per #51, then reply "windows ready" and I launch the signing PR, here: https://github.com/o/t3-codemode/issues/51', { options: ["windows ready"] }),
+};
+out.then = p(c0.id, "detail").textContent;
+const act = p(c0.id, "act");
+out.lead = [act.children[0].dataset.part, [...p(c0.id, "lead").querySelectorAll("button")].map((b) => b.textContent)];
+out.tail = [...act.querySelector(".tail").children].map((b) => b.dataset.part);
+emitState({ ...base, cards: [{ ...c0, kind: "blocker", options: [], text: "worker cannot reach the registry; fix the token" }] });
+out.cta = [...p(c0.id, "lead").querySelectorAll("button")].map((b) => b.textContent);
+out.ctaTail = [...act.querySelector(".tail").children].map((b) => b.dataset.part);
+return out;
+"##,
+    );
+    assert_eq!(
+        r["split"],
+        json!(["Reply \"merge\" to merge PR #63 (skills install guide in the README)", "Review PR #63"]),
+        "the card names its ticket once and its PR as a PR: {r}"
+    );
+    assert_eq!(r["bare"], json!(["Reply \"merge\" to merge PR #64", "Review PR #64"]), "{r}");
+    assert_eq!(r["of"], json!(["Reply \"merge\" to merge PR #44 at head 9f03c5a", "Review PR #44"]), "{r}");
+    assert_eq!(
+        r["issue"],
+        json!(["Reply \"windows ready\" after you get a signing identity per #51", "Open issue #51"]),
+        "the reply leads the prompt, and an issue number is never named as a PR: {r}"
+    );
+    assert_eq!(r["then"], "Then I launch the signing PR", "{r}");
+    assert_eq!(r["lead"], json!(["lead", ["windows ready"]]), "the reply leads the card's actions: {r}");
+    assert_eq!(r["tail"], json!(["replybtn", "dismiss", "fullbtn"]), "{r}");
+    assert_eq!(r["cta"], json!(["Reply with decision"]), "a card with no options leads with its reply: {r}");
+    assert_eq!(r["ctaTail"], json!(["dismiss", "fullbtn"]), "{r}");
 }
 
 #[tokio::test]
@@ -7059,16 +7107,16 @@ return out;
     assert_eq!(r["order"], json!(["a2", "a1"]), "{r}");
     assert_eq!(
         r["ask"],
-        json!(["Reply \"merge\" to merge #64", "Worker cannot reach the registry; fix the token"]),
+        json!(["Reply \"merge\" to merge PR #64", "Worker cannot reach the registry; fix the token"]),
         "a card shows the prompt as sent: {r}"
     );
     assert_eq!(r["word"], json!(["Merge gate", "Blocked"]), "a merge gate card names its kind: {r}");
     assert_eq!(r["detail"], "Verified: approved at 905fcaa.", "{r}");
-    assert_eq!((&r["review"], &r["open"]), (&json!("Review #64"), &json!("Open link")), "{r}");
+    assert_eq!((&r["review"], &r["open"]), (&json!("Review PR #64"), &json!("Open link")), "{r}");
     assert_eq!(r["cls"], "card k-fail", "{r}");
     assert_eq!(r["title"], "reply \"merge\"", "{r}");
     assert_eq!(r["label"], "widgets#41", "{r}");
-    assert_eq!(r["then"], "Reopen #81, then reply \"merge\" to merge it", "{r}");
+    assert_eq!(r["then"], "Reopen PR #81, then reply \"merge\" to merge it", "{r}");
     assert_eq!(r["cmd"], "Start the code-mode service: inspan serve, then reply once it is healthy", "{r}");
     assert_eq!(r["href"], "https://github.com/o/widgets/pull/81", "{r}");
     assert_eq!(r["num"], "Restart job 12345678 after the fix", "{r}");
@@ -13358,7 +13406,7 @@ return {{ right, replaced, renewed, sending, pendingNames, undone, dismissing, s
             "Inspect",
             "Show in Tickets",
             "Full message",
-            "Review #81",
+            "Review PR #81",
             "Open thread"
         ]),
         "{r}"
