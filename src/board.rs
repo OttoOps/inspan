@@ -914,12 +914,13 @@ pub(crate) fn board_join_call(label: &str, id: &Identity, profile: Option<&str>,
 
 fn board_link(label: &str, id: &Identity, profile: Option<&str>, launch_id: &str) -> String {
     format!(
-        "## t3-codemode link\n\
-         This thread reports to the t3-codemode board, not to a parent thread. Before anything else, call \
+        "{}\n\
+         This thread reports to the inspan board, not to a parent thread. Before anything else, call \
          mcp__inspan__execute with:\n\
          {}\n\
          Send gates, blockers and the handoff with wf.send; the user answers them on the board and the answer \
-         arrives here as a [t3cm reply]. Progress is wf.send({{ kind: \"note\" }}).",
+         arrives here as an [inspan reply]. Progress is wf.send({{ kind: \"note\" }}).",
+        crate::wf::LINK_HEADING,
         board_join_call(label, id, profile, Some(launch_id))
     )
 }
@@ -2121,7 +2122,7 @@ impl Wf {
                 worker: None,
             })?;
             let mut out = json!({"handle": handle, "delivery": "board", "card": id, "options": options,
-                "detail": format!("on the user's board as {id}; the answer arrives here as a [t3cm reply]")});
+                "detail": format!("on the user's board as {id}; the answer arrives here as an [inspan reply]")});
             if kind == "gate" && options.is_empty() {
                 out["warning"] = json!(NO_BUTTONS);
             }

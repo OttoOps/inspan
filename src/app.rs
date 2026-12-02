@@ -505,12 +505,12 @@ impl App {
         if let Some(v) = out.vars {
             match self.triage_blocks_vars(caller_for_save.as_deref(), caller_from_arg) {
                 Ok(true) => {}
-                Err(e) => logs.push(format!("[t3cm] vars not saved: {e}")),
+                Err(e) => logs.push(format!("[inspan] vars not saved: {e}")),
                 Ok(false) => {
                     if v.to_string().len() > MAX_VALUE {
-                        logs.push("[t3cm] vars not saved: over 1 MB serialized".into());
+                        logs.push("[inspan] vars not saved: over 1 MB serialized".into());
                     } else if let Err(e) = self.store.kv_set(&ns, VARS_KEY, &v, &iso(self.clock.now())) {
-                        logs.push(format!("[t3cm] vars not saved: {e}"));
+                        logs.push(format!("[inspan] vars not saved: {e}"));
                     }
                 }
             }

@@ -45,7 +45,7 @@ fn github_events(h: &H) -> Vec<String> {
         .into_iter()
         .filter(|s| s["threadId"] == TICKET)
         .filter_map(|s| s["message"].as_str().map(String::from))
-        .filter(|m| m.contains("[t3cm event from=github"))
+        .filter(|m| m.contains("[inspan event from=github"))
         .collect()
 }
 
@@ -748,7 +748,7 @@ fn events_to(h: &H, ticket: &str) -> usize {
     h.sent()
         .iter()
         .filter(|s| s["threadId"] == ticket)
-        .filter(|s| s["message"].as_str().is_some_and(|m| m.contains("[t3cm event from=github")))
+        .filter(|s| s["message"].as_str().is_some_and(|m| m.contains("[inspan event from=github")))
         .count()
 }
 
@@ -1082,7 +1082,7 @@ async fn a_second_approved_exit_wakes_a_ticket_under_another_thread_again() {
         h.sent()
             .iter()
             .filter(|s| s["threadId"] == TICKET)
-            .filter(|s| s["message"].as_str().is_some_and(|m| m.contains("[t3cm report from=github")))
+            .filter(|s| s["message"].as_str().is_some_and(|m| m.contains("[inspan report from=github")))
             .count()
     };
     for (round, start) in [(1, 0), (2, 10)] {

@@ -56,7 +56,7 @@ async fn a_review_gate_goes_to_the_board_and_its_answer_back_to_the_worker() {
     assert_eq!(out["relayed"], "#41 PR 1/1");
     let worker = to(&h, WORKER);
     assert_eq!(worker.len(), 1);
-    assert!(worker[0].starts_with("[t3cm reply from=board msg="), "{}", worker[0]);
+    assert!(worker[0].starts_with("[inspan reply from=board msg="), "{}", worker[0]);
     assert!(worker[0].contains(&format!("The user says \"ship as is\" about {id}")), "{}", worker[0]);
     assert!(to(&h, TICKET).is_empty(), "the answer must not wake the ticket");
     assert!(open_cards(&h).is_empty());
@@ -264,7 +264,7 @@ async fn a_ticket_under_an_overseer_thread_keeps_todays_path() {
     h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#41 PR 1/1", "role": "worker"})).await;
     let r = h.wf(WORKER, "send", json!({"kind": "blocker", "body": BLOCKED})).await;
     assert_eq!(r["delivery"], "sent");
-    assert!(to(&h, TICKET)[0].starts_with("[t3cm blocker from=\"#41 PR 1/1\""));
+    assert!(to(&h, TICKET)[0].starts_with("[inspan blocker from=\"#41 PR 1/1\""));
     assert!(open_cards(&h).is_empty());
 }
 
@@ -275,7 +275,7 @@ async fn relay_off_on_the_worker_link_wakes_the_ticket() {
     board_ticket_with_worker(&h).await;
     let r = review_gate(&h).await;
     assert_eq!(r["delivery"], "sent");
-    assert!(to(&h, TICKET)[0].starts_with("[t3cm gate from=\"#41 PR 1/1\""));
+    assert!(to(&h, TICKET)[0].starts_with("[inspan gate from=\"#41 PR 1/1\""));
     assert!(open_cards(&h).is_empty());
 }
 
