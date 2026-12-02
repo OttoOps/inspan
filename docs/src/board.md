@@ -117,13 +117,23 @@ view as one page, so every list keeps enough height to read.
   groups start folded, and a folded header still names the initiative, its
   ticket count, the state tally, done of total when the flow knows it,
   `Stalled 6h` for a silent initiative, and the tickets it holds. Click a
-  header to open or fold it. Expand all opens every group; Fold healthy puts
-  the defaults back. An idle Standalone ticket with no card folds into a
-  one-line `1 idle` row that opens in place.
+  header to open or fold it. A group you open or fold by hand stays that way
+  while it still has, or still lacks, a blocked, failed or needs-you ticket,
+  as it did when you clicked. The hand setting ends when a card that was open
+  in the group when you clicked resolves, and the group goes back to its
+  default, so a card that arrives later opens it again. Expand
+  all opens every group. Fold healthy puts the Initiative defaults back. In
+  State and Repo, where every group starts open, Fold healthy folds each group
+  with no blocked, failed or needs-you ticket and keeps the rest open. An idle
+  Standalone ticket with no card folds into a one-line `1 idle` row that opens
+  in place.
 
   An epic's watcher ticket, the one that watches its run, leads its group with
-  an `epic watcher · run-1` chip, and its pill takes the most urgent state of
-  the epic's tickets: Blocked on you, Needs you, Running, Paused, then Idle.
+  an `epic watcher · run-1` chip. While grouped by initiative and with no
+  card of its own, its pill takes the most urgent state of the epic's
+  tickets: Blocked on you, Failed, Needs you, Running, Launching, Paused, then
+  Idle. So a failed child, or a failed watcher, makes the watcher read Failed
+  even while other tickets run, unless a ticket is blocked on you.
   The epic's sub-issue tickets sit indented under it with an `of widgets#100`
   chip. A nested epic gets a one-line `Sub-epic widgets#110` header, and its
   tickets read `of widgets#110 → #100`. A blocked or failed ticket that holds
