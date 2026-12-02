@@ -711,6 +711,7 @@ def _board_layer2_entries(
     bundle_dir: Path,
     suffix: str = "",
     replay_frozen: bool = False,
+    landing: dict[str, dict[int, str]] | None = None,
 ) -> dict[str, list[tuple[Path, str | None, str, list[tuple[int, int, int, int, int, int]] | None]]]:
     d_key = f"board_dispatch_{suffix}" if suffix else "board_dispatch"
     w_key = f"board_workspace_{suffix}" if suffix else "board_workspace"
@@ -728,6 +729,8 @@ def _board_layer2_entries(
                     item["caption"],
                     _parse_mask_rects(item.get("mask_rects")),
                 ))
+                if landing is not None and item.get("landing") in ("dark", "light"):
+                    landing.setdefault(full_key, {})[len(entries)] = item["landing"]
             if entries:
                 out[full_key] = entries
         if out:
@@ -740,6 +743,8 @@ def _board_layer2_entries(
     else:
         d_sw, d_sc, d_cl = _graph_capture_costs(probes.get("queue-runs-and-graph"), fallback=(1, 2, 1))
         w_sw, w_sc, w_cl = _graph_capture_costs(probes.get("workspace-runs-and-graph"), fallback=(1, 2, 1))
+    if landing is not None:
+        landing.update({d_key: {1: "light", 2: "dark"}, w_key: {1: "light", 2: "dark"}})
     return {
         d_key: [
             (bundle_dir / "dispatch-dispatch-1440-light.webp", "dispatch_desktop",
@@ -820,9 +825,10 @@ def build_layer2(
     )
 
     subjects: dict[str, list[tuple[Path, str | None, str, list[tuple[int, int, int, int, int, int]] | None]]] = {}
-    subjects.update(_board_layer2_entries(cur, suffix="", replay_frozen=replay_frozen))
+    landing: dict[str, dict[int, str]] = {}
+    subjects.update(_board_layer2_entries(cur, suffix="", replay_frozen=replay_frozen, landing=landing))
     if candidate_dir is not None:
-        subjects.update(_board_layer2_entries(candidate_dir, suffix=candidate_label, replay_frozen=False))
+        subjects.update(_board_layer2_entries(candidate_dir, suffix=candidate_label, replay_frozen=False, landing=landing))
     subjects.update({
         "github_projects": [
             (refs / "github-projects-hierarchy-view.webp", None,
@@ -879,7 +885,7 @@ def build_layer2(
     })
 
     presenting = extras is not None and bool(extras.get("presentation"))
-    marked_specs = _resolve_marks(subjects, extras) if presenting else {}
+    marked_specs = _resolve_marks(subjects, extras, landing) if presenting else {}
 
     rng = random.Random(seed) if seed is not None else random.SystemRandom()
     alphabet = list("BCDFGHJKMNPQRSTVWXZ")
@@ -970,6 +976,7 @@ def _mark_ranges(marks: list[dict[str, Any]]) -> str:
 def _resolve_marks(
     subjects: dict[str, list[tuple[Path, str | None, str, list[tuple[int, int, int, int, int, int]] | None]]],
     extras: dict[str, Any],
+    landing: dict[str, dict[int, str]],
 ) -> dict[str, list[tuple[int, list[dict[str, Any]]]]]:
     recorded: dict[str, dict[str, list[dict[str, Any]]]] = extras.get("replay_marks") or {}
     perception = extras.get("perception")
@@ -978,11 +985,16 @@ def _resolve_marks(
     for name, entries in subjects.items():
         if not pp.is_board(name):
             continue
-        for idx, (src, _mk, caption, _mr) in enumerate(entries, 1):
-            if not caption.startswith("Landing view, desktop"):
+        if not landing.get(name):
+            raise SystemExit(
+                f"No landing stills for {name}: give its desktop landing captures \"landing\": \"light\" or \"dark\" "
+                "in bundle.json layer2"
+            )
+        for idx, (src, _mk, _caption, _mr) in enumerate(entries, 1):
+            theme = landing[name].get(idx)
+            if theme is None:
                 continue
             marks = recorded.get(name, {}).get(str(idx))
-            theme = "dark" if " dark" in caption else "light"
             if marks is None and perception is not None:
                 with Image.open(src) as im:
                     marks = pp.marks_from_perception(perception, name, im.size, theme)
@@ -1132,19 +1144,19 @@ def main() -> None:
         if sibling.exists():
             replay_round = json.loads(sibling.read_text(encoding="utf-8")).get("_round")
     legacy = replay_key is not None and replay_round is None
-    if args.round_manifest is not None and not args.perception:
-        rm_perception = json.loads(args.round_manifest.read_text(encoding="utf-8")).get("perception")
-        if rm_perception:
+    if args.round_manifest is not None:
+        rm_paths = json.loads(args.round_manifest.read_text(encoding="utf-8"))
+        rm_perception, rm_g1 = rm_paths.get("perception"), rm_paths.get("g1_dir")
+        if rm_perception and args.perception is None:
             p = Path(rm_perception)
             args.perception = p if p.is_absolute() else (args.round_manifest.parent / p)
-        rm_g1 = json.loads(args.round_manifest.read_text(encoding="utf-8")).get("g1_dir")
         if rm_g1 and args.g1_dir is None:
             p = Path(rm_g1)
             args.g1_dir = p if p.is_absolute() else (args.round_manifest.parent / p)
     if legacy and (args.perception or args.g1_dir or args.negative_anchors):
         raise SystemExit("This key replays a round built before the #525 panel; --perception, --g1-dir and --negative-anchors do not apply")
 
-    replay_frozen = replay_key is not None and candidate_dir is None and baseline_dir is None and not args.full_condition4
+    replay_frozen = legacy and candidate_dir is None and baseline_dir is None and not args.full_condition4
     prepare_out_dir(args.out_dir, args.force, is_replay=(replay_key is not None))
     manifest = build_layer1(
         args.meta_dir,

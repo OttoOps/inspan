@@ -118,7 +118,10 @@ def score_view(view: dict[str, Any], px_cm: float | None, distance_cm: float | N
     for t in texts:
         fg, bg = t["fg"], t["bg"]
         if t.get("bg_unresolved"):
-            sample = sampled_ratio(bg_still, t["box"], t.get("fg_raw"))
+            fg_raw = t.get("fg_raw")
+            if fg_raw is not None and not t.get("fg_effects_unresolved"):
+                fg_raw = [*fg_raw[:3], (fg_raw[3] if len(fg_raw) > 3 else 1.0) * float(t.get("fg_opacity", 1.0))]
+            sample = None if t.get("fg_effects_unresolved") else sampled_ratio(bg_still, t["box"], fg_raw)
             if sample is None:
                 unresolved.append({"el": t["el"], "text": t["text"], "region": t.get("region")})
                 continue

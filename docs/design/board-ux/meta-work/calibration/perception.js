@@ -139,6 +139,20 @@ async (page) => {
       }
       return false;
     };
+    const fgEffect = (el) => {
+      let opacity = 1, unresolved = false, layered = false;
+      for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+        const cs = getComputedStyle(n);
+        if (cs.filter !== "none" || cs.mixBlendMode !== "normal") unresolved = true;
+        const c = rgb(cs.backgroundColor);
+        if ((c && c.a > 0) || cs.backgroundImage !== "none") layered = true;
+        if (+cs.opacity < 1) {
+          opacity *= +cs.opacity;
+          if (layered) unresolved = true;
+        }
+      }
+      return { opacity, unresolved };
+    };
     const ctx = document.createElement("canvas").getContext("2d");
     const xHeight = (cs) => {
       ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
@@ -180,6 +194,8 @@ async (page) => {
         fg_raw: fg ? [fg.r, fg.g, fg.b, fg.a] : null,
         bg: paint(el, null),
         bg_unresolved: painted(el),
+        fg_opacity: fgEffect(el).opacity,
+        fg_effects_unresolved: fgEffect(el).unresolved,
       });
     }
 

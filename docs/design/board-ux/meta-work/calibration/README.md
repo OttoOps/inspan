@@ -85,7 +85,10 @@ python3 docs/design/board-ux/meta-work/calibration/score_calibration.py \
    About 50 seconds per still on the CPU.
 
 3. Put the candidate's two `G1` stills in a folder as
-   `<layout>-1920-dark.png` beside the variants' `truth.json`, and build:
+   `<layout>-1920-dark.png` beside the variants' `truth.json`, and build.
+   Region marks go on the desktop landing stills, which a candidate's
+   `bundle.json` names with `"landing": "light"` or `"landing": "dark"` on
+   their `layer2` entries (`fixture/iter1/make_bundle.py` writes both):
 
    ```sh
    python3 docs/design/board-ux/meta-work/calibration/build_packets.py \
