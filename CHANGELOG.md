@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0](https://github.com/OttoOps/t3-codemode/compare/v0.28.0...v0.29.0) - 2026-12-02
+
+### Added
+
+- make the card undo window configurable
+
+### Fixed
+
+- *(judging)* parse to-go counts in M5 strings
+- *(judging)* align scorer with corrected M5 key
+- *(deploy)* put ~/.local/bin first in service PATH
+- *(board)* show instance display names, not IDs
+- *(judging)* pair slop flags by element
+- *(board)* drop the slot bar and doubled marks
+
+### Other
+
+- *(design)* clarify round 2 comparison columns
+- *(design)* record round 2 rescored verdict
+- *(design)* rescore iter1 rounds 1 and 2
+- *(design)* record owner Workspace G1 look
+- *(design)* record owner G1 look as failing
+- *(design)* split M5 penalty by reply
+- *(design)* narrow round 2 rollup claim
+- *(design)* record Iteration 1 round 2 verdict
+- *(board)* record Iteration 1 blind round 2
+- *(board)* capture Iteration 1 round 2 build
+
 ## [0.28.0](https://github.com/OttoOps/t3-codemode/compare/v0.27.0...v0.28.0) - 2026-12-01
 
 ### Added
