@@ -14,7 +14,7 @@ use crate::config_edit::{Document, Edit};
 use crate::contexts::ProjectFilter;
 use crate::field;
 use crate::flow::FlowPick;
-use crate::flow_run::{EPIC_GATE, EpicLaunch, RunArgs, RunCard, START_RUN, epic_run_offer};
+use crate::flow_run::{EpicLaunch, RunArgs, RunCard, RunWatch, START_RUN, epic_run_offer};
 use crate::flow_triage::ThreadStop;
 use crate::harness::{
     Delivery, HarnessError, Launch, Launched, Message, ModelSelection, Organize, Place, Project, ReadThread, Thread,
@@ -3264,8 +3264,13 @@ impl Wf {
     }
 
     fn open_ticket_count_but(&self, own: Option<u64>) -> Result<usize> {
+        self.open_ticket_count_with(own, &self.run_watch()?)
+    }
+
+    pub(crate) fn open_ticket_count_with(&self, own: Option<u64>, watch: &RunWatch) -> Result<usize> {
         let links = self.store.children(BOARD, true)?;
         let open: std::collections::HashSet<String> = links.iter().map(|l| l.child.clone()).collect();
+        let watchers = links.iter().filter(|l| self.watches_run(l, watch)).count();
         let pending: Vec<Pending> = self
             .store
             .pending_all()?
@@ -3277,7 +3282,7 @@ impl Wf {
                 || pending.iter().filter_map(|p| p.identity.issue.as_deref()).any(|i| self.same_issue_slug(i, issue))
         };
         let claimed = self.claimed_launches(own.as_slice()).iter().filter(|(_, issue)| !held(issue)).count();
-        Ok(open.len() + pending.len() + claimed)
+        Ok(open.len() - watchers + pending.len() + claimed)
     }
 
     pub(crate) fn ticket_cap_full(&self, own: Option<u64>) -> Result<Option<String>> {
@@ -4576,6 +4581,12 @@ impl Wf {
     }
 
     pub(crate) fn node_view(&self, ln: &Link) -> Value {
+        let watch =
+            if !ln.closed && ln.parent == BOARD { self.run_watch().unwrap_or_default() } else { RunWatch::default() };
+        self.node_view_in(ln, &watch)
+    }
+
+    pub(crate) fn node_view_in(&self, ln: &Link, watch: &RunWatch) -> Value {
         let live = self.live_of(&ln.child);
         let paused = !ln.closed && ln.paused_at.is_some();
         let status = match (ln.closed, chip(live.as_ref())) {
@@ -4607,7 +4618,7 @@ impl Wf {
         let mut v = self.titled(v, &ln.label, ln.identity.issue.as_deref(), ln.identity.part.as_deref());
         let open = !ln.closed;
         let extra = [
-            ("isEpicWatcher", (open && ln.gate.as_deref() == Some(EPIC_GATE)).then_some(json!(true))),
+            ("isEpicWatcher", self.watches_run(ln, watch).then_some(json!(true))),
             ("busySince", ln.busy_since.as_ref().filter(|_| open).map(|s| json!(s))),
             ("gateSince", ln.gate_since.as_ref().filter(|_| open && ln.gate.is_some()).map(|s| json!(s))),
             ("nudges", Some(json!(ln.nudges))),
@@ -4649,9 +4660,11 @@ impl Wf {
         let mut out = Vec::new();
         let mut dismissed: Option<Vec<String>> = None;
         let cards = self.cards()?;
+        let watch = self.run_watch()?;
         for t in open.iter().chain(closed.iter()) {
-            let mut v = self.node_view(t);
-            let workers: Vec<Value> = self.store.children(&t.child, false)?.iter().map(|w| self.node_view(w)).collect();
+            let mut v = self.node_view_in(t, &watch);
+            let workers: Vec<Value> =
+                self.store.children(&t.child, false)?.iter().map(|w| self.node_view_in(w, &watch)).collect();
             let card_ats =
                 cards.iter().filter(|c| c.ticket.as_deref() == Some(t.child.as_str())).map(|c| c.at.as_str());
             let worker_ats = workers.iter().filter_map(|w| w["upAt"].as_str());

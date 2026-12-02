@@ -234,6 +234,12 @@ pub struct RunCard {
     pub epic: String,
 }
 
+#[derive(Default)]
+pub(crate) struct RunWatch {
+    epics: HashSet<String>,
+    carded: HashSet<String>,
+}
+
 const EPIC_OFFER: &str = "flow_epic_offer:";
 pub(crate) const EPIC_GATE: &str = "epic_run";
 
@@ -828,6 +834,35 @@ impl Wf {
         run.epic().and_then(|e| self.epic_canon_key(e).ok()).is_some_and(|k| k == key)
     }
 
+    pub(crate) fn run_watch(&self) -> Result<RunWatch> {
+        let mut watch = RunWatch::default();
+        for run in self.flow_runs()?.iter().filter(|r| r.holds()) {
+            let Some(epic) = run.epic().and_then(|e| self.epic_canon_key(e).ok()) else { continue };
+            watch.epics.insert(epic);
+            watch.epics.extend(run.nested.iter().map(RunIssue::key));
+        }
+        watch.carded = self.cards()?.into_iter().filter(|c| c.run.is_some()).filter_map(|c| c.ticket).collect();
+        Ok(watch)
+    }
+
+    pub(crate) fn watches_run(&self, ln: &Link, watch: &RunWatch) -> bool {
+        let on_run = || match ln.identity.issue.as_deref() {
+            Some(issue) => self.epic_canon_key(issue).is_ok_and(|k| watch.epics.contains(&k)),
+            None => {
+                let aliases = self.repo_aliases_snapshot();
+                let (repo, _) = self.place(ln.project.as_deref(), &self.live_of(&ln.child).unwrap_or(Value::Null));
+                let split = |k: &String| k.rsplit_once('#').and_then(|(r, n)| Some((r.to_string(), n.parse().ok()?)));
+                watch
+                    .epics
+                    .iter()
+                    .filter_map(split)
+                    .any(|(r, n)| self.labels_issue(&aliases, &ln.label, repo.as_str(), &r, n))
+            }
+        };
+        let carded = ln.gate.as_deref() == Some(EPIC_GATE) && watch.carded.contains(&ln.child);
+        !ln.closed && ln.parent == BOARD && (carded || (!watch.epics.is_empty() && on_run()))
+    }
+
     pub(crate) fn epic_offer_on_join(&self, ln: &Link) -> Result<()> {
         let key = format!("{EPIC_OFFER}{}", ln.child);
         let Some(raw) = self.store.meta_get(&key)? else { return Ok(()) };
@@ -923,7 +958,12 @@ impl Wf {
         let graph = view.graph.as_ref().ok_or_else(|| anyhow!("flow graph unavailable"))?;
         let runs = self.flow_runs()?;
         let elsewhere: HashSet<String> = runs.iter().flat_map(FlowRun::held_keys).collect();
-        let cap_free = self.config().max_tickets_total.saturating_sub(self.open_ticket_count()?);
+        let mut watch = self.run_watch()?;
+        if let RunTarget::Epic { epic } = &target {
+            watch.epics.extend(self.epic_canon_key(epic).ok());
+            watch.epics.extend(rv.pre.iter().filter(|e| e.reason == Some("epic")).map(|e| e.issue.key()));
+        }
+        let cap_free = self.config().max_tickets_total.saturating_sub(self.open_ticket_count_with(None, &watch)?);
         let mut chosen = HashSet::new();
         let older = plan_active_runs(&runs, &view, cap_free, usize::MAX, rv.conflicts.as_ref(), &mut chosen);
         let cap_free = older.cap_free;

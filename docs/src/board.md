@@ -32,7 +32,8 @@ requests merged on open tickets, where the next ticket launch goes, as
 [filter bar](#filtering-the-page) with search. Below 1180 px the line wraps.
 
 The ticket count reads like "4 running · flow 6 · cap 8": the tickets open
-on the board, launches still waiting to join included, then the flow's
+on the board, launches still waiting to join included and epic watchers left
+out, then the flow's
 `maxTickets` and the [ticket cap](config.md#the-ticket-cap),
 `maxTicketsTotal`. The flow part is left out when no flow queue is set. At
 the cap, the dot turns to a warning ring and new launches are refused.
@@ -1669,6 +1670,8 @@ The top level gains:
     `capacity.slotsUsed` and `capacity.activeRunningWorkers` in
     `/api/state`. A row with no open ticket has zero slots.
     `slots.includesWatcher` is `true` when the row holds an epic's own ticket.
+    That watcher holds no slot, so `slots.used` leaves it out, as the
+    [ticket cap](config.md#the-ticket-cap) does.
   - `health.state` is `blocked_on_operator` with an open blocker card,
     `needs_you` with any other open card or a launch offer for one of its
     issues, `advancing` with a running worker, `stalled` when every ticket has

@@ -548,7 +548,7 @@ impl Ctx<'_> {
             due_on: None,
             progress: InitiativeProgress::default(),
             slots: InitiativeSlots {
-                used: tickets.len(),
+                used: tickets.iter().filter(|t| !t.watcher).count(),
                 active_workers: tickets.iter().filter(|t| t.running).count(),
                 includes_watcher: tickets.iter().any(|t| t.watcher),
             },
@@ -1256,5 +1256,48 @@ mod tests {
         assert_eq!(reach_of(&v, "acme/l#3").initiative_id.as_deref(), Some("run:run-2"));
         assert_eq!(run.top_bottleneck_issue_id.as_deref(), Some("acme/l#1"));
         assert!(run.cross_group_edges_out.is_none());
+    }
+    #[test]
+    fn an_epic_runs_rollup_marks_its_flagged_watcher_once_the_gate_clears() {
+        let issue = |id: &str| {
+            let n = node(id);
+            RunIssue {
+                id: n.id.clone(),
+                repo: n.repo.clone(),
+                number: n.number,
+                label: n.label.clone(),
+                url: n.url.clone(),
+                title: String::new(),
+            }
+        };
+        let mut sub = ticketed(node("acme/w#11"), "t11");
+        sub.parent = Some("acme/w#10".into());
+        let mut epic = ticketed(node("acme/w#10"), "t10");
+        epic.sub_issues = vec!["acme/w#11".into()];
+        let mut v = view(true, Some(vec![epic, sub]));
+        v.runs.push(RunView {
+            id: "run-1".into(),
+            target: RunTarget::Epic { epic: "acme/w#10".into() },
+            slots: 2,
+            state: RunState::Active,
+            started_at: NOW.into(),
+            updated_at: NOW.into(),
+            progress: RunProgress::default(),
+            members: vec![RunEntry {
+                issue: issue("acme/w#11"),
+                status: RUN_RUNNING,
+                reason: None,
+                on: Vec::new(),
+                why: String::new(),
+            }],
+            nested: Vec::new(),
+        });
+        let mut watcher = ticket("t10", Some("acme/w#10"), None, "idle", NOW);
+        watcher["isEpicWatcher"] = json!(true);
+        let tree = [watcher, ticket("t11", Some("acme/w#11"), Some("acme/w#10"), "running", NOW)];
+        annotate(&mut v, &tree, &[], now());
+        let run = init(&v, "run:run-1");
+        assert!(run.slots.includes_watcher, "{:?}", run.slots);
+        assert_eq!(run.slots.used, 1, "the watcher holds no slot");
     }
 }

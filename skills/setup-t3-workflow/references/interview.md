@@ -222,7 +222,7 @@ dependency graph and Up next queue cover, which open issues enter the queue,
 how many flow tickets run at once, how ready issues launch, and whether
 file-conflict edges serialize launches. This step also sets the ticket cap,
 `maxTicketsTotal`: the most tickets open on the board at once, from every
-launch, flow or not. Both live in t3cm's own `config.json`, the flow keys
+launch, flow or not, an epic run's watcher excepted. Both live in t3cm's own `config.json`, the flow keys
 under `flow` and the cap as a top-level key beside it, not in the workflow
 slot config, so this section writes them through
 `t3cm config` (which validates and reloads the running service with no

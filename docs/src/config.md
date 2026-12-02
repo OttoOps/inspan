@@ -343,7 +343,11 @@ ticket.
 `maxTicketsTotal` is the fail-safe on how much work runs at once. Every open
 board ticket counts against it, and so does a launch still waiting to join,
 whether the Launch form, a new-issue launch, `wf.launchTicket`, `wf.dispatch`
-or the flow queue started it. A launch at the cap is refused: it launches
+or the flow queue started it. An epic's watcher is the exception and holds no
+slot: the ticket waiting on its epic's run card, or an open ticket on the
+epic or a nested epic of an active or paused
+[flow run](globals.md#flow-runs). It counts again once the run is done or
+cancelled. A launch at the cap is refused: it launches
 nothing, returns an error that names the cap, and leaves an error card on the
 board. The flow queue holds instead, and picks again when a ticket closes.
 Nothing raises the cap at run time; change it in the config, from the
@@ -827,7 +831,7 @@ short label only when that repository name is unique among covered repos. A
 ticket takes one slot however many sub-issues or workers it runs. The free slots
 are `maxTickets` minus the flow tickets, and never fewer than zero. They also
 never exceed the room left under [`maxTicketsTotal`](#the-ticket-cap), which
-counts every open board ticket, flow or not.
+counts every open board ticket, flow or not, except an epic's watcher.
 
 ### Trackers
 
