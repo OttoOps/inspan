@@ -954,6 +954,10 @@ impl Wf {
         if slots == 0 {
             bail!("a flow run needs at least 1 slot");
         }
+        let active_cap = self.config().active_work_cap();
+        if slots > active_cap {
+            bail!("a flow run's slots ({slots}) must not exceed maxActiveWork ({active_cap})");
+        }
         let (view, rv) = self.flow_run_views(&target, scope).await?;
         let graph = view.graph.as_ref().ok_or_else(|| anyhow!("flow graph unavailable"))?;
         let runs = self.flow_runs()?;
@@ -963,7 +967,7 @@ impl Wf {
             watch.epics.extend(self.epic_canon_key(epic).ok());
             watch.epics.extend(rv.pre.iter().filter(|e| e.reason == Some("epic")).map(|e| e.issue.key()));
         }
-        let cap_free = self.config().max_tickets_total.saturating_sub(self.open_ticket_count_with(None, &watch)?);
+        let cap_free = self.flow_room_with(&watch)?;
         let mut chosen = HashSet::new();
         let older = plan_active_runs(&runs, &view, cap_free, usize::MAX, rv.conflicts.as_ref(), &mut chosen);
         let cap_free = older.cap_free;

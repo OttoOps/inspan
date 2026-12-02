@@ -654,7 +654,7 @@ impl Wf {
             "pr" => self.pr_call(caller, reported, args).await,
             _ => self.dispatch_inner(method, caller, args).await,
         };
-        if matches!(method, "send" | "close") {
+        if matches!(method, "send" | "close" | "pause") {
             self.flow_if_due().await;
         }
         if out.is_ok()
@@ -1159,10 +1159,12 @@ impl Wf {
             ln.gate_pr = None;
             wake = true;
         }
+        if closing {
+            self.flow_soon();
+        }
         if ln.parent == BOARD {
             if closing {
                 self.reach.hit(ReachPoint::TicketClosed);
-                self.flow_soon();
             }
             self.store.link_save(&ln)?;
             if closing && !self.sentinel(Sentinel::OutboxNoPurge) && self.store.outbox_drop_to(&ln.child)? > 0 {
@@ -1414,6 +1416,7 @@ impl Wf {
             return;
         }
         ln.paused_at = paused.then(|| self.now());
+        self.flow_soon();
         ln.nudges = 0;
         ln.escalated = false;
         ln.last_nudge = None;
@@ -1443,9 +1446,8 @@ impl Wf {
         if !self.sentinel(Sentinel::OutboxNoPurge) && self.store.outbox_drop_to(&ln.child)? > 0 {
             self.reach.hit(ReachPoint::OutboxHeldThenClosed);
         }
-        if ln.parent == BOARD {
-            self.flow_soon();
-        } else {
+        self.flow_soon();
+        if ln.parent != BOARD {
             self.drop_relayed(&ln.child, &ln.parent, "the worker's link closed")?;
         }
         Ok(json!({"closed": ln.label}))

@@ -348,6 +348,8 @@ pub struct Config {
     pub max_concurrent_runs: usize,
     pub run_queue_ms: u64,
     pub max_tickets_total: usize,
+    #[serde(default)]
+    pub max_active_work: Option<usize>,
     pub link: LinkParams,
     pub wake: Vec<String>,
     pub body_cap: usize,
@@ -807,6 +809,17 @@ impl Config {
         if self.max_tickets_total == 0 {
             return Err(invalid("maxTicketsTotal", "maxTicketsTotal must be at least 1"));
         }
+        if let Some(active) = self.max_active_work
+            && !(1..=self.max_tickets_total).contains(&active)
+        {
+            return Err(invalid(
+                "maxActiveWork",
+                format!(
+                    "maxActiveWork ({active}) must be from 1 to maxTicketsTotal ({}); lower maxActiveWork or raise maxTicketsTotal",
+                    self.max_tickets_total
+                ),
+            ));
+        }
         self.link.validate().map_err(|e| within(e, "link", "link"))?;
         let (active, idle) = (self.board.reconcile_active_minutes, self.board.reconcile_idle_minutes);
         if idle > 0 && !(1..=idle).contains(&active) {
@@ -898,6 +911,17 @@ impl Config {
                     ),
                 ));
             }
+            if let Some(max) = flow.max_tickets
+                && max > self.active_work_cap()
+            {
+                return Err(invalid(
+                    "flow.maxTickets",
+                    format!(
+                        "flow.maxTickets ({max}) must not exceed maxActiveWork ({}); lower flow.maxTickets or raise maxActiveWork",
+                        self.active_work_cap()
+                    ),
+                ));
+            }
         }
         self.trackers.validate().map_err(|e| within(e, "trackers", "trackers"))?;
         validate_forges(&self.forges)?;
@@ -924,6 +948,10 @@ impl Config {
             held.push("harness");
         }
         held
+    }
+
+    pub fn active_work_cap(&self) -> usize {
+        self.max_active_work.unwrap_or(self.max_tickets_total)
     }
 
     pub fn check_role(&self, role: &str) -> Result<()> {
