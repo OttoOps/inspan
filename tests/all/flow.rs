@@ -9269,16 +9269,19 @@ emitState({st});
 await tick();
 const card = document.querySelectorAll(".card").find((c) => c.getAttribute("data-kind") === "gate");
 const buttons = card.querySelectorAll('[data-part="opts"] button').map((b) => b.textContent);
+const run = card.querySelector('[data-part="runbtn"]');
+const after = [run.closest(".tail") !== null, run.closest('[data-part="lead"]') === null];
 card.querySelector('[data-part="runbtn"]').click();
 await tick();
 const posts = fetches.filter((f) => f.url === "/api/flow/runs/preview").map((f) => JSON.parse(f.body));
-return {{ buttons, open: q("#run-dlg").open, title: q("#run-h").textContent, posts,
+return {{ buttons, after, open: q("#run-dlg").open, title: q("#run-h").textContent, posts,
   start: q("#run-dlg").querySelectorAll('[data-part="start-l"] li').map((li) => li.querySelector(".tl").textContent) }};
 }}"##
         ),
     );
 
-    assert_eq!(r["buttons"], json!(["Preview run…", "start run", "split serially"]), "{r}");
+    assert_eq!(r["buttons"], json!(["start run", "split serially"]), "the reply leads the card: {r}");
+    assert_eq!(r["after"], json!([true, true]), "Preview run sits after the reply, not in its column: {r}");
     assert_eq!(r["open"], true, "{r}");
     assert_eq!(r["title"], "Launch epic widgets#10", "{r}");
     assert_eq!(r["posts"][0]["epic"], "acme/widgets#10", "{r}");

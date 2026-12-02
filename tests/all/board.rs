@@ -7072,10 +7072,10 @@ out.labelled = read('t3-codemode#17 get a signing identity, then reply "ready"',
 out.ready = read("PR 1/1 ready to merge: #7, head 1111111, checks passed, here: https://github.com/o/t3-codemode/pull/7")[0];
 const act = p(c0.id, "act");
 out.lead = [act.children[0].dataset.part, [...p(c0.id, "lead").querySelectorAll("button")].map((b) => b.textContent)];
-out.tail = [...act.querySelector(".tail").children].map((b) => b.dataset.part);
+out.tail = [...act.querySelector(".tail").children].filter((b) => b.tagName === "BUTTON" || b.firstChild).map((b) => b.dataset.part);
 emitState({ ...base, cards: [{ ...c0, kind: "blocker", options: [], text: "worker cannot reach the registry; fix the token" }] });
 out.cta = [...p(c0.id, "lead").querySelectorAll("button")].map((b) => b.textContent);
-out.ctaTail = [...act.querySelector(".tail").children].map((b) => b.dataset.part);
+out.ctaTail = [...act.querySelector(".tail").children].filter((b) => b.tagName === "BUTTON" || b.firstChild).map((b) => b.dataset.part);
 return out;
 "##,
     );
