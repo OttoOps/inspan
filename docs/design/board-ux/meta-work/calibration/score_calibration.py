@@ -667,7 +667,7 @@ def parse_state_counts(val: Any) -> tuple[dict[str, int], list[str]]:
                 bad.append(f"{kn}={v!r}")
         return counts, bad
     if isinstance(val, str):
-        for m in re.finditer(r"\b(\d+)\s+(done|running|ready|waiting|blocked|idle|paused|open|unstarted|needs[_ ]you)\b", val, re.I):
+        for m in re.finditer(r"\b(\d+)\s+(done|running|ready|waiting|blocked|idle|paused|open|unstarted|needs[_ ]you|to\s+go)\b", val, re.I):
             kn = re.sub(r"[\s\-]+", "_", m.group(2).lower())
             counts[kn] = int(m.group(1))
         return counts, bad
