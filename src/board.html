@@ -809,7 +809,7 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .reply { display: flex; flex-wrap: wrap; gap: 8px; }
 .reply > input { flex: 1 1 0; }
 .reply > .dict { flex: 1 1 100%; }
-.reply[hidden], .fullbox[hidden], .card .err[hidden] { display: none; }
+.reply[hidden], .card .err[hidden] { display: none; }
 .btn.mic { width: 32px; height: 32px; padding: 0; flex: none; }
 .btn.mic::before {
   content: ""; width: 16px; height: 16px; background: currentColor;
@@ -846,11 +846,27 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .dict-clean input { width: 14px; height: 14px; margin: 0; accent-color: var(--blue); }
 #ask .dict { margin-top: -2px; }
 #question { min-height: 32px; max-height: 200px; overflow-y: auto; }
-.fullbox { display: grid; gap: 8px; }
-.fullbox pre {
+.card .act [data-part="fullbtn"]::before { --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 1.5h3.5V5M10.5 1.5 6.5 5.5M5 10.5H1.5V7M1.5 10.5l4-4'/%3E%3C/svg%3E"); }
+dialog.cc-dlg { width: min(640px, calc(100vw - 32px)); max-width: none; max-height: min(720px, calc(100dvh - 32px)); padding: 0; border-color: var(--border-strong); border-radius: 4px; }
+dialog.cc-dlg[open] { display: flex; flex-direction: column; }
+dialog.cc-dlg::backdrop { background: rgb(6 9 14 / 0.55); }
+.cc-top { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.cc-top h2 { margin: 0; font: 700 15px/20px var(--mono); min-width: 0; overflow-wrap: anywhere; }
+.cc-top h2:focus { outline: none; }
+.cc-top h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cc-top .btn { margin-left: auto; flex: none; }
+.cc-body { display: grid; gap: 14px; padding: 14px 16px; overflow: auto; min-height: 0; }
+.cc-body section { display: grid; gap: 6px; min-width: 0; }
+.cc-body h3 { margin: 0; font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-2); }
+#cc-ask { margin: 0; font-size: 15px; line-height: 21px; font-weight: 600; overflow-wrap: anywhere; }
+#cc-det { margin: 0; overflow-wrap: anywhere; }
+.cc-body pre {
   white-space: pre-wrap; overflow-wrap: anywhere; font: 400 14px/20px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  margin: 0; max-height: 240px; overflow: auto;
+  margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2);
 }
+.cc-body .meta { margin: 0; }
+.cc-link { margin: 0; padding: 10px 16px; border-top: 1px solid var(--border); }
+.cc-link:empty { display: none; }
 .card .err, .perr { color: var(--fail); font-size: 13px; line-height: 18px; }
 .stale-item { opacity: 0.8; }
 .gone {
@@ -1896,7 +1912,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
 :root[data-layout="workspace"] .card > .q, :root[data-layout="workspace"] .card > .ctx, :root[data-layout="workspace"] .card > .detail { grid-column: 1; }
 :root[data-layout="workspace"] .card > .act, :root[data-layout="workspace"] .card > .sending { grid-column: 2; grid-row: 1 / span 3; margin-top: 0; }
 :root[data-layout="workspace"] .card > .sending { min-width: 280px; }
-:root[data-layout="workspace"] .card > .reply, :root[data-layout="workspace"] .card > .fullbox, :root[data-layout="workspace"] .card > .err { grid-column: 1 / -1; margin-top: 8px; }
+:root[data-layout="workspace"] .card > .reply, :root[data-layout="workspace"] .card > .err { grid-column: 1 / -1; margin-top: 8px; }
 :root[data-layout="workspace"] .q { font-size: 16px; line-height: 22px; font-weight: 600; -webkit-line-clamp: 1; }
 :root[data-layout="workspace"] .ctx .age { margin-left: 0; }
 :root[data-layout="workspace"] .act { flex-wrap: nowrap; justify-content: flex-end; }
@@ -2033,7 +2049,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
   :root[data-layout] .card .act .tail { grid-column: 7; grid-row: 1; margin-left: 0; gap: 0; }
   :root[data-layout] .card > .sending { grid-column: 3 / -1; grid-row: 1; margin-top: 0; min-height: 0; }
   :root[data-layout] .card:has(> .sending:not([hidden])) :is([data-part="ask"], [data-part="age"]) { display: none; }
-  :root[data-layout] .card > .bn, :root[data-layout] .card > .reply, :root[data-layout] .card > .fullbox, :root[data-layout] .card > .err { grid-column: 1 / -1; margin-top: 0; }
+  :root[data-layout] .card > .bn, :root[data-layout] .card > .reply, :root[data-layout] .card > .err { grid-column: 1 / -1; margin-top: 0; }
   :root[data-layout] .card .act .btn, :root[data-layout] .card .act .btn.answer { height: 28px; }
   .card .act [data-part="replybtn"]:not(.cta), .card .act [data-part="dismiss"] { width: 30px; padding: 0; font-size: 0; }
   .card .act [data-part="replybtn"]:not(.cta)::before, .card .act [data-part="dismiss"]::before {
@@ -2094,7 +2110,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
   :root[data-layout] .card [data-part="ask"] {
     grid-column: 1 / -1; grid-row: 2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
   }
-  :root[data-layout] .card > :is(.act, .sending, .bn, .reply, .fullbox, .err, .detail) { grid-column: 1 / -1; }
+  :root[data-layout] .card > :is(.act, .sending, .bn, .reply, .err, .detail) { grid-column: 1 / -1; }
   .card > .bn { display: block; padding-top: 4px; font-size: 12px; line-height: 16px; }
   .bn .btag { margin-right: 6px; }
   .bn .bchain { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
@@ -2683,6 +2699,30 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
   </div>
 </dialog>
 <dialog id="run-dlg" class="run-dlg" aria-labelledby="run-h" aria-describedby="run-sub"></dialog>
+<dialog id="cc-dlg" class="cc-dlg" aria-labelledby="cc-h">
+  <div class="cc-top">
+    <h2 id="cc-h" tabindex="-1"></h2>
+    <span id="cc-kw" hidden></span>
+    <button class="btn quiet" type="button" id="cc-close">Close</button>
+  </div>
+  <div class="cc-body">
+    <section aria-labelledby="cc-ask-h">
+      <h3 id="cc-ask-h">Asked</h3>
+      <p id="cc-ask"></p>
+      <p class="meta" id="cc-det" hidden></p>
+    </section>
+    <section id="cc-msg-sec" aria-labelledby="cc-msg-h">
+      <h3 id="cc-msg-h">Full message</h3>
+      <pre id="cc-msg"></pre>
+    </section>
+    <section id="cc-th-sec" aria-labelledby="cc-th-h">
+      <h3 id="cc-th-h">Thread's last message</h3>
+      <pre id="cc-th" hidden></pre>
+      <p class="meta" id="cc-th-note"></p>
+    </section>
+  </div>
+  <p class="meta cc-link" id="cc-link"></p>
+</dialog>
 <dialog id="settings-dlg" aria-labelledby="settings-h">
   <div class="conf-head">
     <div>
@@ -4343,8 +4383,8 @@ function makeCard(c) {
       h("button", { class: "btn quiet", type: "button", "data-part": "replybtn", onclick: () => openReply(card) }, "Reply"),
       h("button", { class: "btn quiet", type: "button", "data-part": "dismiss",
         onclick: () => { if (!blocked(card)) startSend(card._card, "dismiss", ""); } }, "Dismiss"),
-      h("button", { class: "btn quiet ic", type: "button", "data-part": "fullbtn", "aria-expanded": "false",
-        onclick: () => toggleFull(card) })));
+      h("button", { class: "btn quiet ic", type: "button", "data-part": "fullbtn", "aria-haspopup": "dialog", "aria-controls": "cc-dlg",
+        onclick: (e) => openCardCtx(card, e.currentTarget) })));
   const sending = h("div", { class: "sending", "data-part": "sending", hidden: true },
     h("span", { class: "what clip", "data-part": "what" }),
     h("button", { class: "btn", type: "button", "data-part": "undo", onclick: () => undo(card.dataset.id) }, "Undo"),
@@ -4369,14 +4409,13 @@ function makeCard(c) {
     h("button", { class: "btn", type: "submit", "data-part": "send" }, "Send"),
     dictBox);
   card._dict = dictSlot({ field: input, mic, box: dictBox, form, card });
-  const pre = h("pre", {}, "Loading...");
-  const full = h("div", { class: "fullbox", "data-part": "full", hidden: true }, pre, h("p", { class: "meta", "data-part": "th" }));
+  const th = h("p", { class: "meta", "data-part": "th", hidden: true });
   const err = h("p", { class: "err", "data-part": "err", hidden: true });
   const bnbtn = h("button", { class: "btn quiet", type: "button", "data-part": "bnbtn",
     onclick: () => { if (card._card) openDrawer({ kind: "card", key: card._card.id }, { el: bnbtn, item: card }); } }, "Inspect");
   const bn = h("p", { class: "bn", "data-part": "bn", hidden: true },
     h("span", { class: "btag" }, "Top bottleneck:"), h("span", { class: "bchain", "data-part": "bntext" }), bnbtn);
-  card.append(q, ctx, detail, act, bn, sending, form, full, err);
+  card.append(q, ctx, detail, act, bn, sending, form, th, err);
   return card;
 }
 
@@ -4390,11 +4429,9 @@ function inst(c) { return [c.at, c.ticket || "", c.handle || "", c.token || ""].
 
 function resetCard(card) {
   card._loaded = null;
-  part(card, "full").hidden = true;
-  card._full = { text: "Loading...", ok: false };
-  paintFull(card);
-  part(card, "q").hidden = false;
-  setAttr(part(card, "fullbtn"), "aria-expanded", "false");
+  card._full = null;
+  card._thread = null;
+  if (cardCtx.card === card) closeCardCtx(false);
   part(card, "reply").hidden = true;
   part(card, "input").value = "";
   part(card, "err").hidden = true;
@@ -4440,8 +4477,8 @@ function patchCard(card, c) {
   setAttr(ttl, "title", title || null);
   const fb = part(card, "fullbtn");
   fb.hidden = !c.handle;
-  setAttr(fb, "aria-label", "Full message for " + cardLabel(c));
-  setAttr(fb, "title", "Full message");
+  setAttr(fb, "aria-label", "Full ask and context for " + cardLabel(c));
+  setAttr(fb, "title", "Full ask and context");
   const ag = part(card, "age");
   paintAge(ag, c.at, c.atLocal);
   const p = parseAsk(c, true);
@@ -4458,7 +4495,6 @@ function patchCard(card, c) {
   det.hidden = !p.detail;
   refText(det, p.detail, ix);
   setAttr(det, "title", untok(p.detail) || null);
-  paintFull(card);
   const rev = part(card, "rev");
   if (p.link) setLink(rev, p.link.href, p.link.text, p.link.text + " for " + cardLabel(c));
   else if (rev.firstChild) rev.replaceChildren();
@@ -4470,6 +4506,7 @@ function patchCard(card, c) {
   const from = c.worker ? c.worker.label : (c.label || "");
   if (safeUrl(c.link)) setLink(th, c.link, c.worker ? "Open " + c.worker.label : "Open the thread", "Open thread " + from + " for " + c.id);
   else if (th.firstChild) th.replaceChildren();
+  if (cardCtx.card === card) paintCardCtx();
   const opts = part(card, "opts");
   const sig = optionsSig(c);
   if (opts.getAttribute("data-sig") !== sig) {
@@ -4661,17 +4698,33 @@ function closeReply(card) {
   part(card, "replybtn").focus();
 }
 
-function toggleFull(card) {
-  const box = part(card, "full");
-  const btn = part(card, "fullbtn");
-  const open = box.hidden;
-  box.hidden = !open;
-  part(card, "q").hidden = open;
-  setAttr(btn, "aria-expanded", open ? "true" : "false");
-  if (!open || !card._card || !card._card.handle || card._loaded === card._card.handle) return;
-  const hd = card._card.handle;
+const cardCtx = { card: null, c: null, from: null };
+
+function openCardCtx(card, from) {
+  const c = card._card;
+  if (!c) return;
+  const d = $("cc-dlg");
+  cardCtx.card = card;
+  cardCtx.c = c;
+  cardCtx.from = from || part(card, "fullbtn");
+  if (c.handle && card._loaded !== c.handle) loadCardMsg(card, c.handle);
+  loadCardThread(card, c);
+  paintCardCtx();
+  if (!d.open) { if (d.showModal) d.showModal(); else d.open = true; }
+  $("cc-h").focus();
+}
+
+function closeCardCtx(refocus) {
+  const d = $("cc-dlg");
+  const back = cardCtx.from;
+  cardCtx.card = cardCtx.c = cardCtx.from = null;
+  if (d.open) { if (d.close) d.close(); d.open = false; }
+  if (refocus && back && back.isConnected && !back.closest("[hidden], .gone")) back.focus();
+}
+
+function loadCardMsg(card, hd) {
   card._loaded = hd;
-  const show = (text, ok) => { card._full = { text, ok }; paintFull(card); };
+  const show = (text, ok) => { card._full = { text, ok }; if (cardCtx.card === card) paintCardCtx(); };
   show("Loading...", false);
   fetch("/api/msg/" + encodeURIComponent(hd), { credentials: "same-origin" })
     .then(async (r) => {
@@ -4683,10 +4736,68 @@ function toggleFull(card) {
     .catch((e) => { if (card._loaded !== hd) return; show(String(e.message || e), false); card._loaded = null; });
 }
 
-function paintFull(card) {
+function loadCardThread(card, c) {
+  const was = card._thread && card._thread.inst === inst(c) && typeof card._thread.message === "string" ? card._thread.message : undefined;
+  const mine = { inst: inst(c), loading: true, message: was };
+  card._thread = mine;
+  if (!isLoopbackHost()) { card._thread = { inst: mine.inst, remote: true }; return; }
+  const done = (v) => {
+    if (card._thread !== mine) return;
+    card._thread = { inst: mine.inst, ...v };
+    if (cardCtx.card === card) paintCardCtx();
+  };
+  fetch("/api/cards/" + encodeURIComponent(c.id) + "/context", { credentials: "same-origin" })
+    .then(async (r) => {
+      let m = null;
+      try { m = await r.json(); } catch (_) { m = null; }
+      if (r.status === 403 && !(m && m.auth)) return done({ remote: true });
+      if (handleAuthFailure(r.status, m, false)) return;
+      done(r.ok && m ? { message: typeof m.message === "string" ? m.message : "" } : { error: (m && m.error) || "HTTP " + r.status });
+    })
+    .catch((e) => done({ error: String((e && e.message) || e) }));
+}
+
+function paintCardCtx() {
+  const card = cardCtx.card;
+  if (card && card._card) cardCtx.c = card._card;
+  const c = cardCtx.c;
+  if (!card || !c) return;
+  const p = parseAsk(c, true);
+  const ix = refIndex(c.at, c.text);
+  setText($("cc-h"), c.label || "Card " + c.id);
+  const word = cardWord(c);
+  const kw = $("cc-kw");
+  kw.hidden = !word;
+  if (word) setStatusPill(kw, FAIL_KINDS.has(c.kind) ? "fail" : c.kind === "report" ? "report" : "need", word, "kw");
+  refText($("cc-ask"), p.ask, ix);
+  $("cc-det").hidden = !p.detail;
+  refText($("cc-det"), p.detail, ix);
   const f = card._full;
-  const box = part(card, "full");
-  if (f && box) refText(box.firstChild, f.text, f.ok && card._card ? refIndex(card._card.at) : null);
+  $("cc-msg-sec").hidden = !c.handle;
+  if (c.handle) refText($("cc-msg"), f ? f.text : "Loading...", f && f.ok ? refIndex(c.at) : null);
+  const t = card._thread;
+  const said = t && typeof t.message === "string" ? t.message.trim() : "";
+  const same = said && f && f.ok && said === String(f.text || "").trim();
+  const note = (!t || t.loading) && !said ? "Loading the thread's last message." : t.remote ? "The thread's last message shows only on this machine's board."
+    : t.error ? "The thread's last message did not load: " + t.error : !said ? "The thread has no message to show." : same ? "The thread's last message is the message above." : "";
+  $("cc-th-sec").hidden = false;
+  $("cc-th").hidden = !said || same;
+  if (said && !same) refText($("cc-th"), said, refIndex(c.at));
+  setText($("cc-th-note"), note);
+  $("cc-th-note").hidden = !note;
+  const link = $("cc-link");
+  if (safeUrl(c.link)) setLink(link, c.link, c.worker ? "Open " + c.worker.label : "Open the thread", "Open the thread for " + cardLabel(c));
+  else if (link.firstChild) link.replaceChildren();
+}
+
+function initCardCtx() {
+  const d = $("cc-dlg");
+  $("cc-close").addEventListener("click", () => closeCardCtx(true));
+  d.addEventListener("cancel", (e) => { e.preventDefault(); closeCardCtx(true); });
+  d.addEventListener("click", (e) => {
+    if (e.target === d) closeCardCtx(true);
+    else if (e.target.closest && e.target.closest("button") && e.target.closest("[data-ref]")) closeCardCtx(false);
+  }, true);
 }
 
 function goneCard(card) {
@@ -10889,6 +11000,7 @@ function showAuthScreen(status, data) {
     const dlg = $(id);
     if (dlg && dlg.open) { if (dlg.close) dlg.close(); else dlg.open = false; }
   }
+  closeCardCtx(false);
   const auth = data && data.auth && typeof data.auth === "object" ? data.auth : null;
   const kind = (auth && auth.kind) || (status === 403 ? "forbidden" : "pairing");
   const titleEl = $("auth-title");
@@ -12928,8 +13040,14 @@ function inspectClick(e) {
   if (!t || !t.closest || t.closest("#drawer, #composer, .ph, .tgroup, .tquiet, .tsub, [data-ref]")) return;
   const pr = t.closest("a.prl");
   if (!pr) {
-    if (t.closest("a, button, input, textarea, select, label, summary, .act, .reply, .fullbox, .sending")) return;
-    if (t.closest(".card") && !t.closest(".q, .ctx, .detail")) return;
+    if (t.closest("a, button, input, textarea, select, label, summary, .act, .reply, .sending")) return;
+    const card = t.closest(".card");
+    if (card && t.closest(".q, .detail")) {
+      const sel = window.getSelection ? String(window.getSelection() || "") : "";
+      if (!sel && card._card && !card.classList.contains("gone")) openCardCtx(card, card);
+      return;
+    }
+    if (card && !t.closest(".ctx")) return;
     const sel = window.getSelection ? String(window.getSelection() || "") : "";
     if (sel) return;
   }
@@ -13407,7 +13525,7 @@ function cardMenu(el) {
       { sep: true },
       inspect,
       id.disabled ? null : ctl(id, "Show in Tickets"),
-      ctl(full, full.getAttribute("aria-expanded") === "true" ? "Hide full message" : "Full message"),
+      ctl(full, "Full ask and context"),
       cmenuLink(el, rev.firstChild, rev.textContent),
       cmenuLink(part(el, "th"), part(el, "th").firstChild, "Open thread", true),
     ],
@@ -13427,7 +13545,7 @@ initListMenus();
 let gPending = false;
 let gTimer = 0;
 function dlgOpen() {
-  return !!($("keys").open || $("settings-dlg").open || $("run-dlg").open);
+  return !!($("keys").open || $("settings-dlg").open || $("run-dlg").open || $("cc-dlg").open);
 }
 
 document.addEventListener("keydown", (e) => {
@@ -13531,6 +13649,7 @@ function openKeys() {
 
 function wire() {
   initDrawer();
+  initCardCtx();
   initGraph();
   initGz();
   initRun();

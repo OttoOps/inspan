@@ -57,6 +57,7 @@ pub(crate) const NO_BUTTONS: &str = "this gate's card has no reply buttons, so t
 const MAX_TEXT: usize = 2000;
 const DISPATCH_TOPIC: usize = 40;
 const ANSWER_CAP: usize = 1500;
+const CARD_CONTEXT_CHARS: usize = 12000;
 const PROJECT_RETRY_MINS: f64 = 30.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4174,6 +4175,18 @@ impl Wf {
             }
         }
         Ok((th.unwrap_or_default(), None))
+    }
+
+    pub async fn card_context(&self, id: &str) -> Result<Value> {
+        let card =
+            self.cards()?.into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!("no open board card {id:?}"))?;
+        let sent = card.handle.as_deref().map(|h| self.store.msg_get(h)).transpose()?.flatten();
+        let thread = sent.map(|m| m.from).or_else(|| card.worker.map(|w| w.thread)).or(card.ticket);
+        let message = match &thread {
+            Some(t) => self.last_answer(t, CARD_CONTEXT_CHARS).await?.1,
+            None => None,
+        };
+        Ok(json!({"id": card.id, "thread": thread, "message": message}))
     }
 
     pub async fn check_asks(&self, only: Option<i64>) -> Result<bool> {

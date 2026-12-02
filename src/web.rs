@@ -984,6 +984,20 @@ async fn answer(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> R
     }
 }
 
+async fn card_context(
+    State(web): State<Web>,
+    Extension(kind): Extension<RequestKind>,
+    Path(id): Path<String>,
+) -> Response {
+    if kind == RequestKind::Remote {
+        return error(StatusCode::FORBIDDEN, "a card's thread context is only shown on loopback");
+    }
+    match web.app.wf.card_context(&id).await {
+        Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(v)),
+        Err(e) => failed(&web.app, e),
+    }
+}
+
 async fn dismiss(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> Response {
     let b: AtBody = if raw.is_empty() {
         AtBody::default()
@@ -1758,6 +1772,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/state", get(state))
         .route("/api/events", get(events))
         .route("/api/msg/{handle}", get(message))
+        .route("/api/cards/{id}/context", get(card_context))
         .route("/api/cards/{id}/answer", post(answer))
         .route("/api/cards/{id}/dismiss", post(dismiss))
         .route("/api/launch", post(launch))
