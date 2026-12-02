@@ -1,0 +1,182 @@
+{
+  "note": "Reply, unsure and legibility strings are shortened from each reader's JSON reply; ticket ids are as the reader gave them.",
+  "stills": "fixture/iter1/round-2/g1/{dispatch,workspace}-1920-dark.webp, Lanczos-downscaled to 960x540, 640x360 and 480x270",
+  "reader": "claude-sonnet-5-5, one fresh delegated context per image, zoom and image processing forbidden",
+  "prompt": "It is a screenshot of a board that supervises software work. Question: which tickets are waiting on the user right now, and what reply does each one want? Answer only from what you can actually read in the image. If a ticket id or reply is not legible to you, do not guess: put it under \"unsure\" with what you can make out. Reply with JSON only: {\"waiting\":[{\"ticket\":\"...\",\"reply\":\"...\"}],\"unsure\":[\"...\"],\"legibility\":\"one sentence on how readable the text was\"}",
+  "ground_truth": [
+    {
+      "ticket": "t3-codemode#2",
+      "reply": "windows ready"
+    },
+    {
+      "ticket": "t3-codemode#17",
+      "reply": "merge"
+    },
+    {
+      "ticket": "t3-codemode#59",
+      "reply": "merge"
+    },
+    {
+      "ticket": "t3-codemode#56",
+      "reply": "merge"
+    }
+  ],
+  "runs": [
+    {
+      "layout": "dispatch",
+      "width": 960,
+      "wall_time_s": 4.7,
+      "exact": 4,
+      "waiting": [
+        [
+          "t3-codemode#2",
+          "windows ready"
+        ],
+        [
+          "t3-codemode#17",
+          "merge"
+        ],
+        [
+          "t3-codemode#59",
+          "merge"
+        ],
+        [
+          "t3-codemode#56",
+          "merge"
+        ]
+      ],
+      "unsure": [],
+      "legibility": "The Needs you rows and buttons were small but clearly readable, and the ticket ids and reply words were legible; only minor details such as the elapsed-time chips were less sharp."
+    },
+    {
+      "layout": "dispatch",
+      "width": 640,
+      "wall_time_s": 5.3,
+      "exact": 3,
+      "waiting": [
+        [
+          "t3-codemode#2",
+          "windows ready"
+        ],
+        [
+          "t3-codemode#17",
+          "merge"
+        ],
+        [
+          "t3-codemode#64",
+          "merge"
+        ],
+        [
+          "t3-codemode#56",
+          "merge"
+        ]
+      ],
+      "unsure": [
+        "The ticket id on the fourth Needs-you row reads like #56 but is small, and its reply text names #65, so I can't tell whether the ticket is #56 or #65.",
+        "The exact PR number in the first row (#11 vs #17) and the PR text '(#63)' in the second row are small and I may have misread them."
+      ],
+      "legibility": "The image is small and low-resolution, so the section headings and large text are readable but ticket numbers and the fine print are blurry and partly guessed."
+    },
+    {
+      "layout": "dispatch",
+      "width": 480,
+      "wall_time_s": 6.4,
+      "exact": 0,
+      "waiting": [
+        [
+          "t3-codemode#?? (first row, id not legible)",
+          "windows ready"
+        ],
+        [
+          "t3-codemode#?? (second row, id not legible)",
+          "merge (#17 PR)"
+        ],
+        [
+          "t3-codemode#?? (third row, id not legible)",
+          "merge (PR #93)"
+        ],
+        [
+          "t3-codemode#?? (fourth row, id not legible)",
+          "merge"
+        ]
+      ],
+      "unsure": [
+        "The ticket ids, PR numbers and row wording are very small; the exact ids and PR numbers (such as #17, #93, #71) are not reliably legible."
+      ],
+      "legibility": "The screenshot is very small and low resolution, so only large headings and button labels were readable, while ticket ids, PR numbers and most row text were too small to read reliably."
+    },
+    {
+      "layout": "workspace",
+      "width": 960,
+      "wall_time_s": 3.5,
+      "exact": 4,
+      "waiting": [
+        [
+          "t3-codemode#2",
+          "windows ready"
+        ],
+        [
+          "t3-codemode#17",
+          "merge"
+        ],
+        [
+          "t3-codemode#59",
+          "merge"
+        ],
+        [
+          "t3-codemode#56",
+          "merge"
+        ]
+      ],
+      "unsure": [],
+      "legibility": "The text was small but clear and fully readable."
+    },
+    {
+      "layout": "workspace",
+      "width": 640,
+      "wall_time_s": 4.5,
+      "exact": 4,
+      "waiting": [
+        [
+          "t3-codemode#2",
+          "windows ready"
+        ],
+        [
+          "t3-codemode#17",
+          "merge"
+        ],
+        [
+          "t3-codemode#59",
+          "merge"
+        ],
+        [
+          "t3-codemode#56",
+          "merge"
+        ]
+      ],
+      "unsure": [
+        "The #17 PR number and the 5/6 wording are my best reading of small text.",
+        "The left sidebar shows Needs you with a count that I could not read."
+      ],
+      "legibility": "The image is low resolution, so the large row text and badges were mostly readable but the small text such as PR numbers and counts was blurry and partly guessed."
+    },
+    {
+      "layout": "workspace",
+      "width": 480,
+      "wall_time_s": 9.0,
+      "exact": 0,
+      "waiting": [
+        [
+          "first amber row, id not legible",
+          "windows ready"
+        ]
+      ],
+      "unsure": [
+        "Second row: reply merge, maybe #17 and #63; ids too small.",
+        "Third row: reply merge, maybe #66 or #84; not legible.",
+        "The ticket ids look like t3-codemode#NN but the numbers are unreadable."
+      ],
+      "legibility": "The screenshot is very low resolution, so only the large headings and a few phrases are readable and the ticket ids and PR numbers are mostly illegible."
+    }
+  ]
+}
