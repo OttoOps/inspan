@@ -12244,6 +12244,288 @@ return { text: an.textContent, blocks: an.querySelectorAll("li, p, ol, br").leng
     assert!(!r["title"].as_str().unwrap().contains("http"), "{r}");
 }
 
+async fn ref_page(answers: &[(&str, &str)]) -> (String, Value) {
+    let s = start(H::new()).await;
+    join_board(&s.h, TICKET, "widgets#41").await;
+    s.h.wf(TICKET, "send", json!({"kind": "gate", "gate": "merge", "body": GATE})).await;
+    for (q, a) in answers {
+        answered_ask(&s.h, q, a).await;
+    }
+    let html = s.http.get(format!("{}/", s.base)).send().await.unwrap().text().await.unwrap();
+    let st: Value = s.http.get(format!("{}/api/state", s.base)).send().await.unwrap().json().await.unwrap();
+    (html, st)
+}
+
+const REF_BOARD: &str = r##"
+const LINK = "https://app.t3.codes/threads/env-1/launch%3Aa1";
+const PR = (repo, number, state) => ({ number, state, url: "https://github.com/acme/" + repo + "/pull/" + number });
+const T = (label, extra) => ({ thread: "t-" + label, label, status: "idle", done: false, gate: null, pr: null, link: null, joined: true, lastUp: "10:00 MST", last: null, workers: [], ...extra });
+const board = (extra) => ({
+  ...base,
+  tree: [
+    T("t3-codemode#2", { issue: "acme/t3-codemode#2", status: "running", link: LINK, ...extra }),
+    { ...base.tree[0], issue: "acme/widgets#41", pr: PR("widgets", 657, "merged") },
+  ],
+  cards: base.cards.map((c) => ({ ...c, id: "b7" })),
+});
+const refs = (el) => el.querySelectorAll("[data-ref]").map((e) => [e.getAttribute("data-ref"), e.textContent]);
+"##;
+
+#[tokio::test]
+async fn an_answer_shows_ticket_card_and_pr_refs_as_live_chips() {
+    let answer = "Ticket t3-codemode#2 waits on card b7 after PR #657.\n\nNothing about widgets#99, PR #1 or c4.";
+    let (html, st) = ref_page(&[("Where do things stand?", answer)]).await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{REF_BOARD}
+emitState({{ ...board(), asks: [] }});
+emitState(board());
+advance(100);
+const aa = q("#asks .aa");
+const tk = aa.querySelector('[data-ref="ticket"]');
+const thread = tk.querySelector("a");
+const out = {{
+  refs: refs(aa),
+  anchors: aa.querySelectorAll("a").length,
+  text: aa.textContent,
+  title: aa.getAttribute("title"),
+  live: document.getElementById("live").textContent,
+  mark: tk.querySelector(".mark").className,
+  thread: [thread.getAttribute("href"), thread.getAttribute("aria-label"), thread.getAttribute("target")],
+  gh: tk.querySelector(".gh").getAttribute("href"),
+  go: tk.querySelector(".go").getAttribute("aria-label"),
+  pr: aa.querySelector('[data-ref="pr"]').getAttribute("href"),
+  opts: aa.querySelectorAll('[data-ref="card"] .answer').map((b) => b.getAttribute("aria-label")),
+}};
+thread.click();
+out.opened = fetches.filter((f) => f.url === "/api/open").length;
+emitState({{ ...board(), service: {{ ...base.service, openLinks: "tab" }} }});
+aa.querySelector('[data-ref="ticket"] a').click();
+out.tabbed = fetches.filter((f) => f.url === "/api/open").length;
+aa.querySelector('[data-ref="ticket"] .go').click();
+out.jumped = document.activeElement.getAttribute("data-thread");
+emitState(board({{ status: "failed" }}));
+out.failed = aa.querySelector('[data-ref="ticket"] .mark').className;
+aa.querySelector('[data-ref="card"] .answer').click();
+out.focused = document.activeElement.getAttribute("data-part");
+advance(5000);
+out.sent = answers().map((f) => [f.url, JSON.parse(f.body).text]);
+return out;"##
+        ),
+    );
+    assert_eq!(
+        r["refs"],
+        json!([["ticket", "t3-codemode#2"], ["card", "b7mergemerge and deployReply"], ["pr", "#657 merged"]]),
+        "{r}"
+    );
+    assert_eq!(r["anchors"], 3, "{r}");
+    assert!(r["text"].as_str().unwrap().ends_with("Nothing about widgets#99, PR #1 or c4."), "{r}");
+    let plain = "Ticket t3-codemode#2 waits on card b7 after PR #657 merged.\nNothing about widgets#99, PR #1 or c4.";
+    assert_eq!(r["title"], plain);
+    assert!(r["live"].as_str().unwrap().ends_with(plain), "{r}");
+    assert_eq!(r["mark"], "mark s-run");
+    assert_eq!(
+        r["thread"],
+        json!(["https://app.t3.codes/threads/env-1/launch%3Aa1", "Open thread t3-codemode#2, running", "_blank"])
+    );
+    assert_eq!(r["gh"], "https://github.com/acme/t3-codemode/issues/2");
+    assert_eq!(r["go"], "Show t3-codemode#2 in Tickets");
+    assert_eq!(r["pr"], "https://github.com/acme/widgets/pull/657");
+    assert_eq!(r["opts"], json!(["merge, reply to b7 widgets#41", "merge and deploy, reply to b7 widgets#41"]));
+    assert_eq!((&r["opened"], &r["tabbed"]), (&json!(1), &json!(1)), "the tab setting keeps the click in the browser");
+    assert_eq!(r["jumped"], "t-t3-codemode#2");
+    assert_eq!(r["failed"], "mark s-fail");
+    assert_eq!(r["focused"], "undo");
+    assert_eq!(r["sent"].as_array().unwrap().len(), 1, "{r}");
+    assert!(r["sent"][0][0].as_str().unwrap().ends_with("/answer") && r["sent"][0][1] == "merge", "{r}");
+}
+
+#[tokio::test]
+async fn refs_resolve_by_repo_thread_link_and_code_span_and_an_ambiguous_pr_stays_plain() {
+    let answer = "[the thread](https://app.t3.codes/threads/env-1/launch%3Aa1) and acme/widgets#41 wait on `b7`. \
+                  widgets PR #657 and gadgets PR #657 both landed, but PR #657 alone is ambiguous, \
+                  and PR #700 is, but other/gadgets PR #700 and sprockets PR #700 are not. \
+                  Again: `https://app.t3.codes/threads/env-1/launch%3Aa1`.";
+    let (html, st) = ref_page(&[("Which?", answer)]).await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{REF_BOARD}
+const two = board();
+two.tree.push(T("gadgets#5", {{ issue: "acme/gadgets#5", pr: PR("gadgets", 657, "open"), otherPrs: [PR("gadgets", 700, "open")] }}), T("sprockets#3", {{ issue: "acme/sprockets#3" }}));
+emitState(two);
+const aa = q("#asks .aa");
+return {{ refs: refs(aa), prs: aa.querySelectorAll('[data-ref="pr"]').map((a) => a.getAttribute("href")), code: aa.querySelectorAll("code").length,
+  go: aa.querySelectorAll('[data-ref="ticket"] .go').map((b) => b.getAttribute("aria-label")), text: aa.textContent }};"##
+        ),
+    );
+    assert_eq!(
+        r["refs"],
+        json!([
+            ["ticket", "t3-codemode#2"],
+            ["ticket", "widgets#41"],
+            ["card", "b7mergemerge and deployReply"],
+            ["pr", "#657 merged"],
+            ["pr", "#657 open"],
+            ["pr", "#700 open"],
+            ["ticket", "t3-codemode#2"]
+        ]),
+        "{r}"
+    );
+    assert_eq!(
+        r["prs"],
+        json!([
+            "https://github.com/acme/widgets/pull/657",
+            "https://github.com/acme/gadgets/pull/657",
+            "https://github.com/acme/gadgets/pull/700"
+        ])
+    );
+    assert_eq!(r["code"], 0);
+    assert_eq!(
+        r["go"],
+        json!(["Show t3-codemode#2 in Tickets", "Go to card b7 for widgets#41", "Show t3-codemode#2 in Tickets"])
+    );
+    assert!(r["text"].as_str().unwrap().contains("but other/gadgets PR #700 and sprockets PR #700 are not."), "{r}");
+}
+
+#[tokio::test]
+async fn a_repo_in_bold_or_code_still_qualifies_the_pr_after_it() {
+    let answer = "**other/gadgets** PR #700, `sprockets` PR #700, **gadgets** PR #657 and `widgets` PR #657. \
+                  **other/gadgets** `PR #700` stays code.";
+    let (html, st) = ref_page(&[("Which?", answer)]).await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{REF_BOARD}
+const two = board();
+two.tree.push(T("gadgets#5", {{ issue: "acme/gadgets#5", pr: PR("gadgets", 657, "open"), otherPrs: [PR("gadgets", 700, "open")] }}), T("sprockets#3", {{ issue: "acme/sprockets#3" }}));
+emitState(two);
+const aa = q("#asks .aa");
+return {{ refs: refs(aa), prs: aa.querySelectorAll('[data-ref="pr"]').map((a) => a.getAttribute("href")), code: aa.querySelectorAll("code").length }};"##
+        ),
+    );
+    assert_eq!(r["refs"], json!([["pr", "#657 open"], ["pr", "#657 merged"]]), "{r}");
+    assert_eq!(
+        r["prs"],
+        json!(["https://github.com/acme/gadgets/pull/657", "https://github.com/acme/widgets/pull/657"])
+    );
+    assert_eq!(r["code"], 3);
+}
+
+#[tokio::test]
+async fn a_chip_update_keeps_focus_on_the_same_control_or_falls_back_to_the_row() {
+    let (html, st) = ref_page(&[("Where?", "t3-codemode#2 after PR #657, see b7.")]).await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{REF_BOARD}
+emitState(board());
+const aa = q("#asks .aa");
+aa.querySelector('[data-ref="ticket"] a').focus();
+emitState(board({{ status: "failed" }}));
+const out = {{ kept: document.activeElement.getAttribute("aria-label") }};
+aa.querySelector('[data-ref="pr"]').focus();
+const b = board({{ status: "failed" }});
+b.tree[1] = {{ ...b.tree[1], pr: null }};
+emitState(b);
+out.row = document.activeElement.classList.contains("ask");
+out.refs = refs(aa);
+emitState(board());
+aa.querySelectorAll('[data-ref="card"] .answer')[0].focus();
+const one = board();
+one.cards = one.cards.map((c) => ({{ ...c, options: c.options.slice(1) }}));
+emitState(one);
+out.shifted = document.activeElement.classList.contains("ask");
+aa.querySelector('[data-ref="card"] .answer').focus();
+emitState({{ ...one, tree: board({{ status: "failed" }}).tree }});
+out.option = document.activeElement.textContent;
+return out;"##
+        ),
+    );
+    assert_eq!(r["kept"], "Open thread t3-codemode#2, failed", "{r}");
+    assert_eq!(r["row"], true, "{r}");
+    assert_eq!(r["refs"], json!([["ticket", "t3-codemode#2"], ["card", "b7mergemerge and deployReply"]]), "{r}");
+    assert_eq!(r["shifted"], true, "a removed option hands focus to the row, not the option that moved up");
+    assert_eq!(r["option"], "merge and deploy", "{r}");
+}
+
+#[tokio::test]
+async fn a_card_raised_after_the_answer_stays_plain() {
+    let (html, st) = ref_page(&[("Which card?", "Answer card b7.")]).await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{REF_BOARD}
+const b = board();
+emitState({{ ...b, cards: b.cards.map((c) => ({{ ...c, at: "2099-01-01T00:00:00.000Z" }})) }});
+const aa = q("#asks .aa");
+const before = refs(aa);
+emitState(b);
+return {{ before, after: refs(aa) }};"##
+        ),
+    );
+    assert_eq!(r["before"], json!([]), "{r}");
+    assert_eq!(r["after"], json!([["card", "b7mergemerge and deployReply"]]), "{r}");
+}
+
+#[tokio::test]
+async fn a_settled_ticket_shows_as_a_chip_that_jumps_to_its_settled_row() {
+    let (html, st) = ref_page(&[("Where did gizmos land?", "gizmos#8 shipped as PR #12.")]).await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{REF_BOARD}
+const b = board();
+const gone = T("gizmos#8", {{ issue: "acme/gizmos#8", done: true, link: LINK + "g", pr: PR("gizmos", 12, "merged"), settledAt: "12:00 MST" }});
+emitState({{ ...b, settled: {{ ...b.settled, tickets: [gone] }} }});
+const aa = q("#asks .aa");
+const tk = aa.querySelector('[data-ref="ticket"]');
+const out = {{ refs: refs(aa), title: tk.getAttribute("title"), mark: tk.querySelector(".mark").className,
+  go: tk.querySelector(".go").getAttribute("aria-label") }};
+tk.querySelector(".go").click();
+out.jumped = document.activeElement.getAttribute("data-key");
+out.tab = document.getElementById("app").getAttribute("data-tab");
+return out;"##
+        ),
+    );
+    assert_eq!(r["refs"], json!([["ticket", "gizmos#8"], ["pr", "#12 merged"]]), "{r}");
+    assert_eq!(r["title"], "gizmos#8, settled");
+    assert_eq!(r["mark"], "mark s-done");
+    assert_eq!(r["go"], "Show gizmos#8 in Settled");
+    assert_eq!((&r["jumped"], &r["tab"]), (&json!("t:t-gizmos#8"), &json!("settled")), "{r}");
+}
+
+#[tokio::test]
+async fn settled_ask_rows_show_the_same_chips() {
+    let (html, st) =
+        ref_page(&[("Where do things stand?", "t3-codemode#2 waits on b7 after PR #657; widgets#99 is unknown.")])
+            .await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{REF_BOARD}
+const b = board();
+emitState({{ ...b, asks: [], settled: {{ ...b.settled, asks: b.asks }} }});
+const an = q('#settled .srow [data-part="a"]');
+return {{ refs: refs(an), title: an.getAttribute("title") }};"##
+        ),
+    );
+    assert_eq!(
+        r["refs"],
+        json!([["ticket", "t3-codemode#2"], ["card", "b7mergemerge and deployReply"], ["pr", "#657 merged"]]),
+        "{r}"
+    );
+    assert_eq!(r["title"], "t3-codemode#2 waits on b7 after PR #657 merged; widgets#99 is unknown.");
+}
+
 #[tokio::test]
 async fn a_short_answer_keeps_a_link_before_dots_and_shows_all_lines() {
     let (html, st) = ask_page(&[("Docs?", "See https://acme.example/docs...\nsecond\nthird")]).await;

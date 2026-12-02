@@ -1084,6 +1084,20 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .ask .ad a { color: var(--accent); }
 .ask .btn { height: 24px; }
 .ask:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ref {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 18px; padding: 0 4px 0 6px; vertical-align: middle;
+  border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2); color: var(--fg);
+  font-size: 12px; line-height: 16px; font-weight: 600; white-space: nowrap;
+}
+.ref > .mark::before, .ref .rl > .mark::before { width: 10px; height: 10px; }
+.md .ref a, .ref .linkish { color: inherit; }
+.ref > a:not(.ri), .ref .rl { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ref .ri { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 14px; height: 14px; padding: 0; border: 0; background: none; color: var(--fg-2); cursor: pointer; }
+.ref .ri::before { content: ""; width: 10px; height: 10px; background: currentColor; -webkit-mask: var(--shape) center / contain no-repeat; mask: var(--shape) center / contain no-repeat; }
+.ref .ri:hover, .ref .ri:focus-visible { color: var(--fg); }
+.ref .ri.go { --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round'%3E%3Ccircle cx='6' cy='6' r='3.2'/%3E%3Cpath d='M6 .8v2M6 9.2v2M.8 6h2M9.2 6h2'/%3E%3C/svg%3E"); }
+.ref .ri.gh { --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.8 1.6h3.6v3.6M10.4 1.6 5.6 6.4'/%3E%3Cpath d='M8.8 7.4v3H1.6V3.2h3'/%3E%3C/svg%3E"); }
+.ref .btn { height: 16px; padding: 0 6px; gap: 4px; font-size: 11px; line-height: 14px; }
 
 #feed > li { padding: 8px 16px; }
 #feed li:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -3003,6 +3017,7 @@ function mdLinkText(n) {
 function mdNodes(inl) {
   return inl.flatMap((n) => {
     if (n.t === "text") return n.s;
+    if (n.t === "ref") return refChip(n.ref);
     if (n.t === "code") return h("code", null, n.s);
     if (n.t === "b") return h("strong", null, mdNodes(n.kids));
     const u = safeUrl(n.href);
@@ -3014,13 +3029,13 @@ function mdNodes(inl) {
 }
 
 function mdPlain(inl) {
-  return inl.map((n) => n.t === "text" || n.t === "code" ? n.s : n.t === "b" ? mdPlain(n.kids) : safeUrl(n.href) ? mdLinkText(n) : mdPlain(n.kids)).join("");
+  return inl.map((n) => n.t === "text" || n.t === "code" ? n.s : n.t === "ref" ? n.ref.label : n.t === "b" ? mdPlain(n.kids) : safeUrl(n.href) ? mdLinkText(n) : mdPlain(n.kids)).join("");
 }
 
 const mdMark = (b, k) => b.t === "ol" ? (b.start + k) + ". " : "• ";
 
-function answerPlain(src, cut) {
-  return mdBlocks(src, cut).flatMap((b) => b.t === "p" ? [b.lines.map(mdPlain).join("\n")]
+function answerPlain(src, cut, ix) {
+  return refBlocks(mdBlocks(src, cut), ix).flatMap((b) => b.t === "p" ? [b.lines.map(mdPlain).join("\n")]
     : b.items.map((it, k) => mdMark(b, k) + it.map(mdPlain).join("\n"))).join("\n");
 }
 
@@ -3029,18 +3044,234 @@ function plainAnswer(el, text) {
   setText(el, text);
 }
 
-function renderAnswer(el, src, cut, flat) {
+function renderAnswer(el, src, cut, flat, ix) {
   src = String(src || "");
-  const key = src + (cut ? "\u0000cut" : "") + (flat ? "\u0000flat" : "");
+  const blocks = refBlocks(mdBlocks(src, cut), ix);
+  const key = src + (cut ? "\u0000cut" : "") + (flat ? "\u0000flat" : "") + refSig(blocks);
   if (el._md === key) return;
   el._md = key;
   const lines = (ls) => ls.flatMap((l, k) => k ? [flat ? " " : h("br"), ...mdNodes(l)] : mdNodes(l));
-  el.replaceChildren(...mdBlocks(src, cut).flatMap((b, k) => {
+  const ctl = () => [...el.querySelectorAll("a, button")];
+  const rk = (x) => x.getAttribute("data-rk") || x.tagName + "\u0000" + (x.getAttribute("href") || "") + "\u0000" + x.textContent;
+  const had = focusInside(el) ? document.activeElement : null;
+  const fk = had ? rk(had) : null;
+  const nth = had ? ctl().filter((x) => rk(x) === fk).indexOf(had) : -1;
+  el.replaceChildren(...blocks.flatMap((b, k) => {
     const sep = flat && k ? [" "] : [];
     if (b.t === "p") return [...sep, h(flat ? "span" : "p", null, lines(b.lines))];
     if (flat) return [...sep, h("span", null, b.items.flatMap((it, j) => [j ? " " : null, mdMark(b, j), ...lines(it)]))];
     return [h(b.t, { start: b.t === "ol" && b.start !== 1 ? String(b.start) : null }, b.items.map((it) => h("li", null, lines(it))))];
   }));
+  if (!had) return;
+  const now = ctl().filter((x) => rk(x) === fk)[nth];
+  if (now) { now.focus(); return; }
+  const list = listOf(el);
+  const row = list && itemOf(list, el);
+  if (row) focusItem(list, row);
+}
+
+let refMemo = { s: null, ix: null };
+
+function refIndex(ask) {
+  const ix = refBoard();
+  const until = ix && ask ? Date.parse(ask.at) : NaN;
+  return until ? { ...ix, until } : ix;
+}
+
+function refBoard() {
+  const s = state;
+  if (!s) return null;
+  if (refMemo.s === s) return refMemo.ix;
+  const tickets = new Map(), links = new Map(), byUrl = new Map(), prs = new Map();
+  const add = (m, k, v) => {
+    if (!k) return;
+    const key = refKey(k);
+    const list = m.get(key) || [];
+    if (!list.includes(v)) list.push(v);
+    m.set(key, list);
+  };
+  const repos = new Set();
+  const repo = (r) => { if (r) { repos.add(r.toLowerCase()); repos.add(r.split("/").pop().toLowerCase()); } };
+  const live = new Set((s.tree || []).map((t) => t.thread).filter(Boolean));
+  const settled = ((s.settled && s.settled.tickets) || []).filter((t) => !t.thread || !live.has(t.thread));
+  for (const t of [...(s.tree || []), ...settled]) {
+    repo(t.repo);
+    repo(ghIssue(t.issue) && t.issue.split("#")[0]);
+    add(tickets, t.issue, t);
+    if (ghIssue(t.issue)) add(tickets, shortRef(t.issue), t);
+    add(tickets, t.label, t);
+    if (safeUrl(t.link)) links.set(t.link, t);
+    for (const x of [t, ...(t.workers || [])]) {
+      for (const pr of [x.pr, ...(x.otherPrs || [])].map(livePr)) if (pr && !byUrl.has(pr.url)) byUrl.set(pr.url, pr);
+    }
+  }
+  for (const pr of byUrl.values()) {
+    add(prs, String(pr.number), pr);
+    repo(prRepo(pr));
+  }
+  const ix = { s, tickets, links, prs, repos, settled: new Set(settled), cards: new Map((s.cards || []).map((c) => [c.id, c])) };
+  refMemo = { s, ix };
+  return ix;
+}
+
+function refTicket(ix, t) {
+  const cards = (ix.s.cards || []).filter((c) => c.ticket && c.ticket === t.thread);
+  const st = ticketState(t, cards);
+  const gi = ghIssue(t.issue);
+  const settled = ix.settled.has(t);
+  const r = { kind: "ticket", t, cards, settled, mk: settled ? "done" : markOf(st, cards), word: settled ? "settled" : stateWord(t, st), label: t.label, link: safeUrl(t.link),
+    gh: gi ? gi.url : issueUrl(t.label, t.repo), issue: gi ? gi.ref : t.label };
+  r.sig = JSON.stringify([r.kind, t.thread, settled, r.label, r.link, r.mk, r.word, r.gh, cards.map((c) => c.id)]);
+  return r;
+}
+
+function refPr(ix, n, repo) {
+  let list = ix.prs.get(n) || [];
+  if (repo) {
+    const want = repo.toLowerCase();
+    list = list.filter((pr) => { const r = prRepo(pr); return r === want || r.split("/").pop() === want; });
+  }
+  if (list.length !== 1) return null;
+  const pr = list[0];
+  const label = "#" + pr.number + " " + prWord(pr, prExec(pr));
+  return { kind: "pr", pr, label, sig: JSON.stringify(["pr", pr.url, label, prExec(pr)]) };
+}
+
+function refCard(c) {
+  return { kind: "card", c, label: c.id, sig: JSON.stringify(["card", c.id, inst(c), c.kind, c.label, c.options, answerable(c)]) };
+}
+
+const REF_REPO_PR = /([A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)?) PR ?#(\d+)(?!\w)/y;
+const REF_PR = /PR ?#(\d+)(?!\w)/y;
+const REF_TICKET = /[A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)?#\d+(?!\w)/y;
+const REF_CARD = /[a-d][1-9](?![\w#\/@-]|\.\w)/y;
+const REF_QUAL = /(?:^|[^\w.\/#@-])([A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)?) $/;
+
+function refQual(ix, lead) {
+  const q = REF_QUAL.exec(lead);
+  return q && (q[1].includes("/") || ix.repos.has(q[1].toLowerCase())) ? q[1] : null;
+}
+
+function refAt(s, i, ix, lead) {
+  if (!/\w/.test(s[i]) || (i && /[\w.\/#@-]/.test(s[i - 1]))) return null;
+  const at = (re) => { re.lastIndex = i; return re.exec(s); };
+  const prHit = (m, repo) => {
+    const ref = refPr(ix, m[m.length - 1], repo);
+    return ref ? { pre: m[0].slice(0, m[0].lastIndexOf("#")), len: m[0].length, ref } : null;
+  };
+  let m, hit;
+  if ((m = at(REF_REPO_PR)) && (m[1].includes("/") || ix.repos.has(m[1].toLowerCase()))) return prHit(m, m[1]) || { pre: m[0], len: m[0].length, ref: null };
+  if ((m = at(REF_PR))) {
+    const q = refQual(ix, (lead || "") + s.slice(0, i));
+    if (q) return prHit(m, q) || { pre: m[0], len: m[0].length, ref: null };
+    if ((hit = prHit(m, null))) return hit;
+  }
+  if ((m = at(REF_TICKET))) {
+    const list = ix.tickets.get(refKey(m[0])) || [];
+    if (list.length === 1) return { pre: "", len: m[0].length, ref: refTicket(ix, list[0]) };
+  }
+  if ((m = at(REF_CARD)) && ix.cards.has(m[0]) && !(Date.parse(ix.cards.get(m[0]).at) > ix.until)) return { pre: "", len: m[0].length, ref: refCard(ix.cards.get(m[0])) };
+  return null;
+}
+
+function refSplit(s, ix, lead) {
+  const out = [];
+  let buf = "";
+  const flush = () => { if (buf) out.push({ t: "text", s: buf }); buf = ""; };
+  for (let i = 0; i < s.length;) {
+    const hit = refAt(s, i, ix, lead);
+    if (!hit) { buf += s[i]; i += 1; continue; }
+    buf += hit.pre;
+    if (hit.ref) {
+      flush();
+      out.push({ t: "ref", ref: hit.ref });
+    }
+    i += hit.len;
+  }
+  flush();
+  return out;
+}
+
+function refInline(inl, ix, lead) {
+  let before = lead || "";
+  return inl.flatMap((n) => {
+    const at = before;
+    before += mdPlain([n]);
+    if (n.t === "text") return refSplit(n.s, ix, at);
+    if (n.t === "b") return [{ ...n, kids: refInline(n.kids, ix, at) }];
+    if (n.t === "code") {
+      if (ix.links.has(n.s)) return [{ t: "ref", ref: refTicket(ix, ix.links.get(n.s)) }];
+      const hit = refAt(n.s, 0, ix, at);
+      return hit && hit.ref && hit.len === n.s.length ? [hit.pre ? { t: "text", s: hit.pre } : null, { t: "ref", ref: hit.ref }].filter(Boolean) : [n];
+    }
+    const t = n.t === "a" && safeUrl(n.href) ? ix.links.get(n.href) : null;
+    return t ? [{ t: "ref", ref: refTicket(ix, t) }] : [n];
+  });
+}
+
+function refBlocks(blocks, ix) {
+  if (!ix) return blocks;
+  return blocks.map((b) => b.t === "p" ? { ...b, lines: b.lines.map((l) => refInline(l, ix)) }
+    : { ...b, items: b.items.map((it) => it.map((l) => refInline(l, ix))) });
+}
+
+function refSig(blocks) {
+  const sigs = [];
+  const walk = (inl) => { for (const n of inl) { if (n.t === "ref") sigs.push(n.ref.sig); else if (n.kids) walk(n.kids); } };
+  for (const b of blocks) for (const l of b.t === "p" ? b.lines : b.items.flat()) walk(l);
+  return sigs.length ? "\u0000" + sigs.join("\u0000") : "";
+}
+
+function refChip(r) {
+  if (r.kind === "pr") {
+    const a = prChip(r.pr, null, true);
+    a.setAttribute("data-ref", "pr");
+    a.setAttribute("data-rk", "pr\u0000" + r.pr.url);
+    return a;
+  }
+  if (r.kind === "ticket") return ticketRef(r);
+  return cardRef(r.c);
+}
+
+function ticketRef(r) {
+  const t = r.t;
+  const name = r.label + ", " + r.word;
+  const card = r.cards[0];
+  const go = card ? "Go to card " + card.id + " for " + r.label : "Show " + r.label + " in " + (r.settled ? "Settled" : "Tickets");
+  const rk = (k) => "ticket\u0000" + (t.thread || r.label) + "\u0000" + k;
+  const open = r.link ? threadLink(r.link, r.label, "Open thread " + name) : null;
+  if (open) open.setAttribute("data-rk", rk("open"));
+  return h("span", { class: "ref", "data-ref": "ticket", title: name },
+    h("span", { class: "mark s-" + r.mk, "aria-hidden": "true" }),
+    open || h("span", { class: "rl" }, r.label),
+    t.thread ? h("button", { class: "ri go", type: "button", "data-rk": rk("go"), "aria-label": go, title: go,
+      onclick: () => card ? jumpToCard(card.id) : r.settled ? jumpToSettled(t.thread) : jumpToTicket(t.thread) }) : null,
+    r.gh ? h("a", { class: "ri gh", "data-rk": rk("gh"), href: r.gh, target: "_blank", rel: "noopener noreferrer",
+      "aria-label": "Issue " + r.issue + " on GitHub", title: "Issue " + r.issue + " on GitHub" }) : null);
+}
+
+function cardRef(c) {
+  const fail = FAIL_KINDS.has(c.kind);
+  const mk = fail ? "fail" : c.kind === "report" ? "report" : "need";
+  const answer = (o) => () => {
+    const now = state && state.cards.find((x) => x.id === c.id && inst(x) === inst(c));
+    if (!now) return;
+    jumpToCard(now.id);
+    const el = cardEl(now.id);
+    if (el && el._card && inst(el._card) === inst(now) && !blocked(el)) startSend(now, "answer", o);
+  };
+  const reply = () => {
+    jumpToCard(c.id);
+    const el = cardEl(c.id);
+    if (el) openReply(el);
+  };
+  const rk = (k) => "card\u0000" + inst(c) + "\u0000" + k;
+  return h("span", { class: "ref", "data-ref": "card", title: plain(c.text) || null },
+    h("button", { class: "linkish rl", type: "button", "data-rk": rk("go"), "aria-label": "Go to card " + cardLabel(c), onclick: () => jumpToCard(c.id) },
+      h("span", { class: "mark s-" + mk, "aria-hidden": "true" }), c.id),
+    ...(answerable(c) ? c.options : []).map((o) => h("button", { class: "btn answer", type: "button", "data-rk": rk("o\u0000" + o),
+      "aria-label": o + ", reply to " + cardLabel(c), onclick: answer(o) }, o)),
+    c.ticket ? h("button", { class: "btn quiet", type: "button", "data-rk": rk("reply"), "aria-label": "Reply in your own words to " + cardLabel(c), onclick: reply }, "Reply") : null);
 }
 
 async function openThread(href) {
@@ -6500,10 +6731,11 @@ function patchAsk(el, a) {
   setAttr(s, "aria-label", "Settle the question " + quote(a.question));
   s.onclick = () => act(s, "/api/asks/" + encodeURIComponent(a.id) + "/settle");
   const ans = part(el, "a");
-  const plain = a.answer ? answerPlain(a.answer, a.answerCut) : "";
+  const ix = refIndex(a);
+  const plain = a.answer ? answerPlain(a.answer, a.answerCut, ix) : "";
   setAttr(ans, "title", plain || null);
   if (a.answer) {
-    renderAnswer(ans, a.answer, a.answerCut);
+    renderAnswer(ans, a.answer, a.answerCut, false, ix);
     setAttr(ans, "class", "aa md");
   } else {
     plainAnswer(ans, a.status === "running" ? "No answer yet." : a.status === "waiting" ? "The thread is waiting for input." : "No answer (" + (a.status || "failed") + ").");
@@ -6542,7 +6774,7 @@ function syncAsks(asks) {
     if (a.status === "answered" && a.answer && !answered.has(a.id)) {
       answered.add(a.id);
       if (!firstState) {
-        announce("Answer to " + quote(a.question) + ": " + answerPlain(a.answer, a.answerCut).slice(0, 300));
+        announce("Answer to " + quote(a.question) + ": " + answerPlain(a.answer, a.answerCut, refIndex(a)).slice(0, 300));
         askUnread = true;
       }
     }
@@ -6600,9 +6832,10 @@ function patchSettled(el, it) {
     setText(q, a.question);
     setAttr(q, "title", a.question);
     const an = part(el, "a");
-    if (a.answer) renderAnswer(an, a.answer, a.answerCut, true);
+    const ix = refIndex(a);
+    if (a.answer) renderAnswer(an, a.answer, a.answerCut, true, ix);
     else plainAnswer(an, "no answer");
-    setAttr(an, "title", a.answer ? answerPlain(a.answer, a.answerCut) : null);
+    setAttr(an, "title", a.answer ? answerPlain(a.answer, a.answerCut, ix) : null);
     setLink(part(el, "th"), a.link, "thread", "Open thread for the question " + quote(a.question));
     setAttr(r, "aria-label", "Restore the question " + quote(a.question));
     r.onclick = () => act(r, "/api/asks/" + encodeURIComponent(a.id) + "/restore");
@@ -10840,6 +11073,16 @@ function jumpToTicket(thread) {
     const el = $("open").querySelector('[data-thread="' + CSS.escape(thread) + '"]');
     if (el) { selectTab("open"); focusItem($("open"), el); }
   }
+}
+
+function jumpToSettled(thread) {
+  closeModals();
+  const row = () => [...$("settled").children].find((x) => x.dataset.key === "t:" + thread && !x.classList.contains("gone"));
+  let el = row();
+  if (!el) { panels.settled.force = true; render(state); panels.settled.force = false; el = row(); }
+  if (!el) { announce("That ticket is hidden by the filter."); return; }
+  selectTab("settled");
+  focusItem($("settled"), el);
 }
 
 const dr = { open: false, sub: null, from: null, marked: [], msgs: new Map(), scroll: null, rc: { sk: null, open: new Set(), peek: new Set(), url: new Map() } };
