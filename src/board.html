@@ -3419,8 +3419,8 @@ function namePrs(s, prs, issues) {
       (m, n, at, all) => prs.has(Number(n)) || (!issues.has(Number(n)) && /\bmerge $/i.test(all.slice(0, at))) ? "PR " + m : issues.has(Number(n)) ? "issue " + m : m)).join("");
 }
 
-function answeredText(head) {
-  const p = parseAsk({ text: head, options: [""] });
+function answeredText(head, label) {
+  const p = parseAsk({ text: head, label, options: [""] });
   const t = p.ask.replace(new RegExp("^Reply (?:" + QUOTED + ") to ", "u"), "");
   return /^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t;
 }
@@ -5363,7 +5363,7 @@ function needsLink(cards) {
 
 function noteOf(t) {
   if (!t.last) return t.joined === false ? launchNote(t) : "No messages yet";
-  if (t.last.kind === "gate") return (t.last.dismissed ? "Dismissed: " : "Answered: ") + answeredText(t.last.head);
+  if (t.last.kind === "gate") return (t.last.dismissed ? "Dismissed: " : "Answered: ") + answeredText(t.last.head, t.label);
   return tidy(t.last.head);
 }
 
