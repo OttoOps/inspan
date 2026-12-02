@@ -28,7 +28,8 @@ use crate::usage::UsageSource;
 
 pub const ACTIVE: &[&str] = &["preparing", "queued", "starting", "running"];
 pub const ENDED_BADLY: &[&str] = &["failed", "interrupted", "cancelled"];
-pub const WATCHER: &str = "t3cm";
+pub const WATCHER: &str = "inspan";
+pub const LEGACY_WATCHER: &str = "t3cm";
 const OPTION_KINDS: &[&str] = &["gate", "blocker", "report"];
 pub const LAST_PASS: &str = "watcher_last_pass";
 pub(crate) const NO_CALLER: &str = "wf needs the caller's T3 thread id: connect with the X-T3-Thread header \

@@ -1152,7 +1152,7 @@ fn open_unique_staging(
     let pid = std::process::id();
     for _ in 0..64 {
         let seq = AGY_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let tmp = dir.join(format!(".{name}.t3cm-tmp.{pid}.{seq}"));
+        let tmp = dir.join(format!(".{name}.inspan-tmp.{pid}.{seq}"));
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
         #[cfg(unix)]
@@ -1196,7 +1196,7 @@ where
 pub(crate) fn lock_beside(target: &Path) -> Result<std::fs::File> {
     let dir = target.parent().context("a file path has a parent")?;
     let name = target.file_name().unwrap_or_default().to_string_lossy();
-    let lock_path = dir.join(format!(".{name}.t3cm-lock"));
+    let lock_path = dir.join(format!(".{name}.inspan-lock"));
     let mut lock_opts = std::fs::OpenOptions::new();
     lock_opts.read(true).write(true).create(true);
     #[cfg(unix)]

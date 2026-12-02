@@ -33,7 +33,7 @@ one. The JSON it prints is the interview's only source of facts:
   when no `sol-loop` is installed.
 - `providers.enabled`: each T3 provider and its models with their effort
   values; `providers.error` when T3 did not answer.
-- `t3cm`: the binary, and whether the service runs and reaches T3.
+- `inspan`: the binary, and whether the service runs and reaches T3.
 - `rule`: the filed-issue rule for `claude` and `codex`, each with its
   `path` and a `status` of `current`, `stale`, `missing` or `no agent`;
   `rule.error` in their place when the rule could not be checked, which you
@@ -179,17 +179,17 @@ install the same rule the same way.
 ## 5. Check inspan
 
 `inspan` is required: it runs the link protocol, resolves every slot, and
-serves the board. Act on the `t3cm` field from step 1:
+serves the board. Act on the `inspan` field from step 1:
 
 - **`running` and `connected`**: nothing to do. When this Claude Code session
   lists no `mcp__inspan__execute`, say new sessions pick it up (and this
   session, like Codex, reaches it through `inspan exec -`).
-- **`binary` but not `running`**: show the user `t3cm.error`. A bad
+- **`binary` but not `running`**: show the user `inspan.error`. A bad
   `INSPAN_PORT` needs that variable fixed, and "did not answer like t3cm" means
   another service holds the port. Otherwise, give the start command from
   [When the service is down](../inspan-workflow/codemode.md#when-the-service-is-down).
 - **`running`, not `connected`**: the service cannot reach T3 Code; point
-  the user at the board at `t3cm.url` for its last error.
+  the user at the board at `inspan.url` for its last error.
 - **No `binary`**: install it with the user's go-ahead:
   [Installing inspan](../inspan-workflow/codemode.md#installing-inspan).
 

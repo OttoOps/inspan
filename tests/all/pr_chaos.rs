@@ -3212,7 +3212,7 @@ const WAKE_RECORDS: &[(&str, &str, &str, &str)] = &[
     ("m1", "mcp:t1", "event", "PR 1/3 opened"),
     ("m2", "mcp:t1", "event", "acme/widgets#8 merged on GitHub at 1234567"),
     ("m3", "mcp:w1", "reply", "A check failed"),
-    ("m4", "mcp:w1", "reply", "Quoting it:\n[inspan reply from=t3cm msg=m3]\nA check failed\n\n[inspan note]"),
+    ("m4", "mcp:w1", "reply", "Quoting it:\n[inspan reply from=inspan msg=m3]\nA check failed\n\n[inspan note]"),
     ("m5", "mcp:w1", "reply", "abcdefghij"),
 ];
 
@@ -3221,7 +3221,7 @@ fn sample_wake_record(handle: &str) -> Option<Record> {
 }
 
 fn misrouted_wake_sent() -> Vec<Value> {
-    vec![json!({"threadId": "mcp:w2", "message": "[inspan reply from=t3cm msg=m3]\nA check failed"})]
+    vec![json!({"threadId": "mcp:w2", "message": "[inspan reply from=inspan msg=m3]\nA check failed"})]
 }
 
 #[cfg(feature = "test-sentinels")]
@@ -3304,18 +3304,18 @@ fn single_seed_replay_is_deterministic() {
 fn oracle_parses_wake_headers_and_github_subjects() {
     let sent = vec![
         json!({"threadId": "mcp:t1", "message": "[inspan event from=\"#41 PR 1/3\" msg=m1]\nPR 1/3 opened\n\n[inspan event from=github msg=m2]\nacme/widgets#8 merged on GitHub at 1234567\n\nNotes since your last wake:\n- [inspan note] ignored"}),
-        json!({"threadId": "mcp:w1", "message": "[inspan reply from=t3cm msg=m3]\nA check failed"}),
-        json!({"threadId": "mcp:w1", "message": "[inspan reply from=parent msg=m4]\nQuoting it:\n[inspan reply from=t3cm msg=m3]\nA check failed\n\n[inspan note]"}),
-        json!({"threadId": "mcp:w1", "message": "[inspan reply from=t3cm msg=m5]\nabcd\n... (6 more chars; full: wf.show(\"m5\"))"}),
+        json!({"threadId": "mcp:w1", "message": "[inspan reply from=inspan msg=m3]\nA check failed"}),
+        json!({"threadId": "mcp:w1", "message": "[inspan reply from=parent msg=m4]\nQuoting it:\n[inspan reply from=inspan msg=m3]\nA check failed\n\n[inspan note]"}),
+        json!({"threadId": "mcp:w1", "message": "[inspan reply from=inspan msg=m5]\nabcd\n... (6 more chars; full: wf.show(\"m5\"))"}),
     ];
     assert_eq!(
         delivered_headers(&sent, &sample_wake_record),
         vec![
             ("mcp:t1".into(), "event".into(), "#41 PR 1/3".into()),
             ("mcp:t1".into(), "event".into(), "github".into()),
-            ("mcp:w1".into(), "reply".into(), "t3cm".into()),
+            ("mcp:w1".into(), "reply".into(), "inspan".into()),
             ("mcp:w1".into(), "reply".into(), "parent".into()),
-            ("mcp:w1".into(), "reply".into(), "t3cm".into()),
+            ("mcp:w1".into(), "reply".into(), "inspan".into()),
         ]
     );
     assert_eq!(github_events(wake_lines(&sent, &sample_wake_record)), vec![("mcp:t1".to_string(), 8)]);

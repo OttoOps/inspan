@@ -3622,7 +3622,7 @@ async function openThread(href) {
     const r = await fetch("/api/open", {
       method: "POST",
       credentials: "same-origin",
-      headers: { "Content-Type": "application/json", "X-T3CM-CSRF": CSRF },
+      headers: { "Content-Type": "application/json", "X-Inspan-CSRF": CSRF },
       body: JSON.stringify({ link: href }),
       signal: AbortSignal.timeout(3000),
     });
@@ -3778,7 +3778,7 @@ async function send(method, path, body) {
   const r = await fetch(path, {
     method,
     credentials: "same-origin",
-    headers: { "Content-Type": "application/json", "X-T3CM-CSRF": CSRF },
+    headers: { "Content-Type": "application/json", "X-Inspan-CSRF": CSRF },
     body: method === "GET" ? undefined : JSON.stringify(body || {}),
   });
   let data = null;
@@ -10401,7 +10401,7 @@ function notifyNew(s) {
   const where = only && filterCtx(s);
   for (const c of fresh) {
     if (only && !matches(cardDesc(c, where), only)) continue;
-    try { new Notification((c.label ? c.label + " " : "") + c.kind + " (" + c.id + ")", { body: plain(c.text), tag: "t3cm-" + c.id, icon: "/icon-192.png" }); }
+    try { new Notification((c.label ? c.label + " " : "") + c.kind + " (" + c.id + ")", { body: plain(c.text), tag: "inspan-" + c.id, icon: "/icon-192.png" }); }
     catch (err) {
       if (err && err.name === "TypeError") {
         notifyUnsupported = true;
@@ -17562,7 +17562,7 @@ function dictLostFail(s) {
 }
 
 async function dictFetch(path, init) {
-  const r = await fetch(path, { ...init, credentials: "same-origin", headers: { ...(init.headers || {}), "X-T3CM-CSRF": CSRF } });
+  const r = await fetch(path, { ...init, credentials: "same-origin", headers: { ...(init.headers || {}), "X-Inspan-CSRF": CSRF } });
   let data = null;
   try { data = await r.json(); } catch (_) { data = null; }
   if (!r.ok) {

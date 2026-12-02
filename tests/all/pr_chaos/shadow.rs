@@ -4,7 +4,7 @@ use super::{GhChecks, GhPrModel, HEADS, repo_key, sender};
 use crate::common::{CardView, LinkView, SeenView, Snapshot, WaitView};
 
 const BOARD: &str = "board";
-const T3CM: &str = "t3cm";
+const WATCHER: &str = "inspan";
 const MAX_FAILURES: u32 = 3;
 const EXIT_WINDOW_MINS: i64 = 30;
 const MAX_HOLD_MINS: f64 = 30.0;
@@ -733,7 +733,7 @@ impl Model {
     }
 
     fn reply_worker(&mut self, w: &str) {
-        self.deliver(w, "reply", T3CM);
+        self.deliver(w, "reply", WATCHER);
     }
 
     pub fn pr_opened(&mut self, w: &str, number: u64, sha: &str, no_ci: bool, gh: &BTreeMap<u64, GhPrModel>) -> String {
@@ -1590,7 +1590,7 @@ impl Model {
         let t = self.parent(&worker);
         if !self.events.contains(&(pr, "merged-in-code:ticket".into(), t.clone())) {
             if self.is_open(&t) {
-                self.deliver(&t, "event", T3CM);
+                self.deliver(&t, "event", WATCHER);
             }
             self.mark(pr, "merged-in-code:ticket", &t);
         }

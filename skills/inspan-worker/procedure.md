@@ -354,8 +354,8 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
   that comment says paused. Before that, CodeRabbit answers the command
   with "applicable only when automatic reviews are paused", and that reply
   is not a review starting.
-- **An `[inspan reply from=t3cm` about your PR:** a check failed, or the PR
-  changed, after a `waiting` ready. Treat it as the wake it names.
+- **An `[inspan reply from=inspan` (or `from=t3cm`) about your PR:** a
+  check failed, or the PR changed, after a `waiting` ready. Treat it as the wake it names.
 
 - **A message that opens with `[inspan nudge`:** "The link protocol"
   above. It sends you through your resume step, then a note, a gate, or the
@@ -371,8 +371,8 @@ the turn.
 Each arrives as a `reply` on the link; act on its body:
 
 - **"Merged #<number> at <sha>. Hand off."**: step 6, whatever the
-  brief's delivery. It may come from inspan (`from=t3cm`), which has already
-  deleted the PR's remote branch. It is sent when `merge` is this PR's
+  brief's delivery. It may come from inspan (`from=inspan`, or `from=t3cm`),
+  which has already deleted the PR's remote branch. It is sent when `merge` is this PR's
   last `pr`-scoped stage (including when later stages are `ticket`-scoped
   or `post-handoff`, or when a later `pr`-scoped stage such as `deploy` was
   skipped).

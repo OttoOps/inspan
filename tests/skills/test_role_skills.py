@@ -196,7 +196,7 @@ class MergeRouteTests(unittest.TestCase):
         word = " ".join(section(self.ticket, "### On the user's word").split())
         answer = (ROOT / "src" / "merge_answer.rs").read_text()
         self.assertIn("inspan runs this section in code", word)
-        self.assertIn("`[inspan event from=t3cm]`", word)
+        self.assertIn("`[inspan event from=inspan]`", word)
         for phrase in ("Remaining delivery stages for this PR, in order:", "Hand off.", "act on that outcome as"):
             self.assertIn(phrase, answer, f"src/merge_answer.rs no longer sends {phrase!r}")
         self.assertIn("Run them from item 4", word)

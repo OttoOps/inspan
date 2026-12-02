@@ -32,7 +32,8 @@ use crate::settings::SettingsBody;
 
 mod voice;
 
-pub const CSRF_HEADER: &str = "x-t3cm-csrf";
+pub const CSRF_HEADER: &str = "x-inspan-csrf";
+pub const LEGACY_CSRF_HEADER: &str = "x-t3cm-csrf";
 const PAGE: &str = include_str!("board.html");
 const PAIR_PAGE: &str = include_str!("pair.html");
 const ICON_SVG: &str = include_str!("icon.svg");
@@ -597,12 +598,13 @@ impl Web {
     }
 
     fn check_csrf(&self, headers: &HeaderMap) -> Option<Response> {
-        let ok = matches!(
-            single_header(headers, CSRF_HEADER),
-            SingleHeader::Present(t) if same_bytes(t.as_bytes(), self.app.csrf.as_bytes())
-        );
+        let sent = match single_header(headers, CSRF_HEADER) {
+            SingleHeader::Missing => single_header(headers, LEGACY_CSRF_HEADER),
+            sent => sent,
+        };
+        let ok = matches!(sent, SingleHeader::Present(t) if same_bytes(t.as_bytes(), self.app.csrf.as_bytes()));
         if !ok {
-            return Some(error(StatusCode::FORBIDDEN, "missing or wrong X-T3CM-CSRF token; reload the board"));
+            return Some(error(StatusCode::FORBIDDEN, "missing or wrong X-Inspan-CSRF token; reload the board"));
         }
         None
     }

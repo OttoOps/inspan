@@ -56,6 +56,7 @@ pub fn platform_info() -> Value {
         "system": system,
         "wsl": wsl,
         "systemdUser": user_units,
+        "inspanSupported": user_units,
         "t3cmSupported": user_units,
     })
 }
@@ -423,7 +424,7 @@ pub struct DetectInputs<'a> {
     pub listed: &'a [String],
     pub caps: &'a slots::Caps,
     pub providers: Value,
-    pub t3cm: Value,
+    pub inspan: Value,
 }
 
 pub fn detect_json(i: &DetectInputs) -> Result<Value> {
@@ -453,7 +454,8 @@ pub fn detect_json(i: &DetectInputs) -> Result<Value> {
         "providers": i.providers,
         "rule": rule_status(i.env, i.bundle),
         "steps": steps_status(i.env, i.bundle)?,
-        "t3cm": i.t3cm,
+        "inspan": i.inspan,
+        "t3cm": i.inspan,
     }))
 }
 

@@ -3308,7 +3308,7 @@ async fn board_sync_links_materializes_body_edges_idempotently_and_refreshes_gra
         .http
         .post(format!("{}/api/flow/sync-links", s.base))
         .header("Origin", "http://evil.example")
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -3319,7 +3319,7 @@ async fn board_sync_links_materializes_body_edges_idempotently_and_refreshes_gra
         .http
         .post(format!("{}/api/flow/sync-links", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .body("not-json")
         .send()
         .await
@@ -3330,7 +3330,7 @@ async fn board_sync_links_materializes_body_edges_idempotently_and_refreshes_gra
         .http
         .post(format!("{}/api/flow/sync-links", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({"extra": true}))
         .send()
         .await
@@ -3342,7 +3342,7 @@ async fn board_sync_links_materializes_body_edges_idempotently_and_refreshes_gra
         .http
         .post(format!("{}/api/flow/sync-links", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -3377,7 +3377,7 @@ async fn board_sync_links_materializes_body_edges_idempotently_and_refreshes_gra
         .http
         .post(format!("{}/api/flow/sync-links", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .send()
         .await
         .unwrap();
@@ -3421,7 +3421,7 @@ async fn board_sync_links_reports_permission_errors_parent_conflicts_and_self_lo
         .http
         .post(format!("{}/api/flow/sync-links", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -3478,7 +3478,7 @@ async fn board_sync_links_reports_permission_errors_parent_conflicts_and_self_lo
         .http
         .post(format!("{}/api/flow/sync-links", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -3508,7 +3508,7 @@ async fn board_sync_links_reports_permission_errors_parent_conflicts_and_self_lo
         .http
         .post(format!("{}/api/flow/sync-links", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -3535,7 +3535,7 @@ async fn board_sync_links_writes_graph_primary_parent_and_conflicts_lower_preced
         .http
         .post(format!("{}/api/flow/sync-links", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -3580,7 +3580,7 @@ async fn board_sync_links_writes_graph_primary_parent_and_conflicts_lower_preced
         .http
         .post(format!("{}/api/flow/sync-links", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -3734,7 +3734,7 @@ async fn board_sync_links_enforces_remote_auth_and_csrf() {
         .header("Host", "box.acme.ts.net:47732")
         .header("Origin", "https://box.acme.ts.net:47732")
         .header("X-Forwarded-Proto", "https")
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -3749,7 +3749,7 @@ async fn board_sync_links_enforces_remote_auth_and_csrf() {
         .header("Origin", "https://box.acme.ts.net:47732")
         .header("X-Forwarded-Proto", "https")
         .header("Tailscale-User-Login", "bob@acme.example")
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -3778,7 +3778,7 @@ async fn board_sync_links_enforces_remote_auth_and_csrf() {
         .header("Origin", "https://box.acme.ts.net:47732")
         .header("X-Forwarded-Proto", "https")
         .header("Tailscale-User-Login", "alice@acme.example")
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -3808,7 +3808,7 @@ async fn graph_tab_sync_button_syncs_body_links_updates_edges_and_shows_errors()
         .http
         .post(format!("{}/api/flow/sync-links", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -3870,7 +3870,7 @@ const syncReqs = [];
 fetchReply = (url, opts) => {{
   if (url === "/api/flow") return reply(200, view);
   if (url === "/api/flow/sync-links") {{
-    syncReqs.push({{ method: opts && opts.method, csrf: opts && opts.headers && opts.headers["X-T3CM-CSRF"] }});
+    syncReqs.push({{ method: opts && opts.method, csrf: opts && opts.headers && opts.headers["X-Inspan-CSRF"] }});
     if (mode === "ok") return reply(200, syncedRes);
     if (mode === "partial") return reply(200, partialRes);
     return reply(502, {{ error: "gh down" }});
@@ -5729,7 +5729,7 @@ async fn board_flow_edge_edits_confirm_dismiss_restore_add_remove_and_persist() 
         let csrf = s.csrf().to_string();
         async move {
             let r =
-                http.post(url).header("Origin", origin).header("X-T3CM-CSRF", csrf).json(&body).send().await.unwrap();
+                http.post(url).header("Origin", origin).header("X-Inspan-CSRF", csrf).json(&body).send().await.unwrap();
             let st = r.status().as_u16();
             let v: Value = r.json().await.unwrap();
             (st, v)
@@ -5871,7 +5871,7 @@ async fn board_flow_edge_edits_confirm_dismiss_restore_add_remove_and_persist() 
         .http
         .post(format!("{}/api/flow/sync-links", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -5948,7 +5948,7 @@ async fn board_flow_issue_updates_track_and_priority_labels_preserving_unrelated
         let csrf = s.csrf().to_string();
         async move {
             let r =
-                http.post(url).header("Origin", origin).header("X-T3CM-CSRF", csrf).json(&body).send().await.unwrap();
+                http.post(url).header("Origin", origin).header("X-Inspan-CSRF", csrf).json(&body).send().await.unwrap();
             let st = r.status().as_u16();
             let v: Value = r.json().await.unwrap();
             (st, v)
@@ -6073,7 +6073,7 @@ async fn board_triage_dag_proposes_read_only_and_writes_only_after_confirmation(
         .http
         .post(format!("{}/api/flow/triage", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -6128,7 +6128,7 @@ async fn board_triage_dag_proposes_read_only_and_writes_only_after_confirmation(
         .http
         .post(format!("{}/api/flow/triage", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -6169,7 +6169,7 @@ async fn board_triage_dag_proposes_read_only_and_writes_only_after_confirmation(
         .http
         .post(format!("{}/api/flow/triage/{tid}/dismiss", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({"changeIds": ["c3"]}))
         .send()
         .await
@@ -6182,7 +6182,7 @@ async fn board_triage_dag_proposes_read_only_and_writes_only_after_confirmation(
         .http
         .post(format!("{}/api/flow/triage/{tid}/apply", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({"changeIds": ["c1"]}))
         .send()
         .await
@@ -6199,7 +6199,7 @@ async fn board_triage_dag_proposes_read_only_and_writes_only_after_confirmation(
         .http
         .post(format!("{}/api/flow/triage/{tid}/apply", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({"all": true}))
         .send()
         .await
@@ -6227,7 +6227,7 @@ async fn board_triage_dag_proposes_read_only_and_writes_only_after_confirmation(
         .http
         .post(format!("{}/api/flow/triage/{tid}/dismiss", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({"all": true}))
         .send()
         .await
@@ -6239,7 +6239,7 @@ async fn board_triage_dag_proposes_read_only_and_writes_only_after_confirmation(
         .http
         .post(format!("{}/api/flow/triage/t999/dismiss", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({"all": true}))
         .send()
         .await
@@ -6252,7 +6252,7 @@ async fn board_triage_dag_proposes_read_only_and_writes_only_after_confirmation(
         .http
         .post(format!("{}/api/flow/triage", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -6276,7 +6276,7 @@ async fn board_triage_dag_proposes_read_only_and_writes_only_after_confirmation(
         .http
         .post(format!("{}/api/flow/triage/t2/apply", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({"all": true}))
         .send()
         .await
@@ -6299,7 +6299,7 @@ async fn board_triage_dag_proposes_read_only_and_writes_only_after_confirmation(
         .http
         .post(format!("{}/api/flow/triage", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -6322,7 +6322,7 @@ async fn board_triage_dag_proposes_read_only_and_writes_only_after_confirmation(
         tokio::time::sleep(std::time::Duration::from_millis(15)).await;
         http.post(dismiss_url)
             .header("Origin", origin)
-            .header("X-T3CM-CSRF", csrf)
+            .header("X-Inspan-CSRF", csrf)
             .json(&json!({"all": true}))
             .send()
             .await
@@ -6348,7 +6348,7 @@ async fn board_triage_dag_proposes_read_only_and_writes_only_after_confirmation(
         .http
         .post(format!("{}/api/flow/triage", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -6389,7 +6389,7 @@ async fn board_triage_dag_proposes_read_only_and_writes_only_after_confirmation(
         .http
         .post(format!("{}/api/flow/triage", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -6809,7 +6809,7 @@ async fn board_triage_dag_safety_guards_cycles_vars_and_scope() {
         .http
         .post(format!("{}/api/flow/triage", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -6916,7 +6916,7 @@ async fn board_triage_dag_safety_guards_cycles_vars_and_scope() {
         .http
         .post(format!("{}/api/flow/triage/t1/apply", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({"all": true}))
         .send()
         .await
@@ -6940,7 +6940,7 @@ async fn board_triage_dag_safety_guards_cycles_vars_and_scope() {
         .http
         .post(format!("{}/api/flow/triage", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -6954,7 +6954,7 @@ async fn board_triage_dag_safety_guards_cycles_vars_and_scope() {
         .http
         .post(format!("{}/api/flow/triage/t1/dismiss", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({"all": true}))
         .send()
         .await
@@ -6964,7 +6964,7 @@ async fn board_triage_dag_safety_guards_cycles_vars_and_scope() {
         .http
         .post(format!("{}/api/flow/triage/t1/apply", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({"changeIds": ["c2"]}))
         .send()
         .await
@@ -6976,7 +6976,7 @@ async fn board_triage_dag_safety_guards_cycles_vars_and_scope() {
         .http
         .post(format!("{}/api/flow/triage", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({}))
         .send()
         .await
@@ -7008,7 +7008,7 @@ async fn board_triage_dag_safety_guards_cycles_vars_and_scope() {
         async move {
             http.post(url)
                 .header("Origin", origin)
-                .header("X-T3CM-CSRF", csrf)
+                .header("X-Inspan-CSRF", csrf)
                 .json(&json!({"issue": "acme/widgets#1", "priority": prio}))
                 .send()
                 .await
@@ -7741,7 +7741,7 @@ async fn board_flow_opt_in_toggles_the_label_and_refreshes_the_ready_queue() {
         let csrf = s.csrf().to_string();
         async move {
             let r =
-                http.post(url).header("Origin", origin).header("X-T3CM-CSRF", csrf).json(&body).send().await.unwrap();
+                http.post(url).header("Origin", origin).header("X-Inspan-CSRF", csrf).json(&body).send().await.unwrap();
             let st = r.status().as_u16();
             let v: Value = r.json().await.unwrap();
             (st, v)
@@ -7857,7 +7857,7 @@ async fn board_flow_opt_in_needs_an_opt_in_label() {
         .http
         .post(format!("{}/api/flow/opt-in", s.base))
         .header("Origin", &s.base)
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .json(&json!({"issue": "acme/widgets#1", "on": true}))
         .send()
         .await

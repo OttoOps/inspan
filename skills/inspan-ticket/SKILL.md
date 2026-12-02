@@ -779,7 +779,8 @@ queue or a review block in the merge wait, deletes the remote branch once
 the forge shows the PR merged, and sends the worker "Merged #<number> at
 <merge commit sha>. Hand off." when no `pr`-scoped stage remains. Each step
 shows up as a "handled for you" line in the digest. This thread wakes only
-when stages remain, with an `[inspan event from=t3cm]` that says the PR is
+when stages remain, with an `[inspan event from=inspan]` (`from=t3cm` from
+a release before the rename) that says the PR is
 merged, names the remaining stages and the ones the user's answer approved,
 and says whether inspan told the worker. Run them from item 4. A merge inspan
 could not decide arrives as the user's answer, as below. When inspan ran

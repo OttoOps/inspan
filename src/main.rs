@@ -1451,7 +1451,7 @@ async fn run_setup(cmd: SetupCmd) -> Result<ExitCode> {
                 listed: &listed,
                 caps: &caps,
                 providers,
-                t3cm: probe.json,
+                inspan: probe.json,
             })?;
             println!("{}", serde_json::to_string_pretty(&out)?);
         }

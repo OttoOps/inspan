@@ -30,7 +30,7 @@ use crate::store::{
     ScratchLaunch,
 };
 use crate::t3::{BoxFut, truncate_chars};
-use crate::wf::{ACTIVE, ENDED_BADLY, HANDLED, WATCHER, Wf, capped, count, header};
+use crate::wf::{ACTIVE, ENDED_BADLY, HANDLED, LEGACY_WATCHER, WATCHER, Wf, capped, count, header};
 
 #[derive(Debug)]
 pub struct T3Unreachable(pub String);
@@ -2298,7 +2298,7 @@ impl Wf {
         let mut to: Vec<String> = labels.iter().map(|(c, _, _)| c.clone()).collect();
         to.push(BOARD.into());
         let label_of = |id: &str| -> String {
-            if id == WATCHER {
+            if id == WATCHER || id == LEGACY_WATCHER {
                 return "watcher".into();
             }
             labels.iter().find(|(c, _, _)| c == id).map(|(_, l, _)| l.clone()).unwrap_or_else(|| id.to_string())
@@ -3434,7 +3434,7 @@ impl Wf {
             unlinked: false,
             launch: PendingLaunch {
                 stage: Some(LaunchStage::Preparing),
-                client_request_id: Some(format!("t3cm-board-{}", random_id())),
+                client_request_id: Some(format!("inspan-board-{}", random_id())),
                 ..Default::default()
             },
             launch_id: Some(launch_id.clone()),
@@ -3570,7 +3570,7 @@ impl Wf {
             .into_iter()
             .find(|p| p.parent == BOARD && p.label == label)
             .ok_or_else(|| anyhow!("launch of {label}: its reservation is gone, so nothing was launched"))?;
-        let request_id = p.launch.client_request_id.clone().unwrap_or_else(|| format!("t3cm-board-{}", random_id()));
+        let request_id = p.launch.client_request_id.clone().unwrap_or_else(|| format!("inspan-board-{}", random_id()));
         let request = match launch {
             Some(launch) => {
                 launch.client_request_id = Some(request_id.clone());
@@ -3879,7 +3879,7 @@ impl Wf {
                 return Err(crate::detach::Carded(format!("{text} (recorded as board card {})", card["card"])).into());
             }
         };
-        let request_id = format!("t3cm-ask-{}", random_id());
+        let request_id = format!("inspan-ask-{}", random_id());
         let launch = ModelSelection::from_json(&resolved.selection).map(|model| Launch {
             place: Place::Scratch,
             title: format!(

@@ -39,7 +39,7 @@ pub struct HttpUsageApi {
 impl HttpUsageApi {
     pub fn new(url: &str) -> HttpUsageApi {
         let http = reqwest::Client::builder()
-            .user_agent(concat!("t3cm/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("inspan/", env!("CARGO_PKG_VERSION")))
             .timeout(TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .build()

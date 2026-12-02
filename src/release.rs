@@ -142,7 +142,7 @@ pub fn client(releases: &str, follow: bool) -> Result<reqwest::Client> {
     };
     let mut b = reqwest::Client::builder()
         .redirect(policy)
-        .user_agent(concat!("t3cm/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("inspan/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10));
     if local {
         b = b.no_proxy();
@@ -365,7 +365,7 @@ mod tests {
 
     #[test]
     fn the_cache_round_trips_and_ages() {
-        let dir = std::env::temp_dir().join(format!("t3cm-release-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("inspan-release-test-{}", std::process::id()));
         let c = Checked::now(&v("1.2.3"));
         write_cache(&dir, &c).unwrap();
         let back = read_cache(&dir).unwrap();

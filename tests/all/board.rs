@@ -886,7 +886,7 @@ impl Srv {
     ) -> reqwest::Response {
         let mut req = self.http.post(format!("{}{path}", self.base)).json(&body);
         if let Some(c) = csrf {
-            req = req.header("X-T3CM-CSRF", c);
+            req = req.header("X-Inspan-CSRF", c);
         }
         if let Some(o) = origin {
             req = req.header("Origin", o);
@@ -897,7 +897,7 @@ impl Srv {
     async fn put(&self, path: &str, body: Value, csrf: Option<&str>) -> reqwest::Response {
         let mut req = self.http.put(format!("{}{path}", self.base)).json(&body);
         if let Some(c) = csrf {
-            req = req.header("X-T3CM-CSRF", c);
+            req = req.header("X-Inspan-CSRF", c);
         }
         req.send().await.unwrap()
     }
@@ -905,7 +905,7 @@ impl Srv {
     async fn delete(&self, path: &str, csrf: Option<&str>) -> reqwest::Response {
         let mut req = self.http.delete(format!("{}{path}", self.base));
         if let Some(c) = csrf {
-            req = req.header("X-T3CM-CSRF", c);
+            req = req.header("X-Inspan-CSRF", c);
         }
         req.send().await.unwrap()
     }
@@ -922,7 +922,7 @@ impl Srv {
         let url = format!("{}/api/contexts/{}", self.base, id.replace(' ', "%20"));
         let mut req = self.http.request(method, url).json(&body).header("Origin", &self.base);
         if let Some(c) = csrf {
-            req = req.header("X-T3CM-CSRF", c);
+            req = req.header("X-Inspan-CSRF", c);
         }
         let r = req.send().await.unwrap();
         (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))
@@ -5604,7 +5604,7 @@ async fn context_routes_check_the_token_the_origin_and_the_input() {
         .http
         .put(format!("{}/api/contexts/c1", s.base))
         .json(&ok)
-        .header("X-T3CM-CSRF", &csrf)
+        .header("X-Inspan-CSRF", &csrf)
         .header("Origin", "https://evil.example")
         .send()
         .await
@@ -9979,11 +9979,11 @@ async fn board_refuses_remote_and_proxied_requests_when_remote_is_off() {
             let body: Value = r.json().await.unwrap();
             assert!(body["error"].is_string(), "{label} GET {route}: {body}");
         }
-        // Mutating routes are refused even when carrying a valid X-T3CM-CSRF token.
+        // Mutating routes are refused even when carrying a valid X-Inspan-CSRF token.
         let mut req = s
             .http
             .post(format!("{}/api/cards/a1/answer", s.base))
-            .header("X-T3CM-CSRF", &csrf)
+            .header("X-Inspan-CSRF", &csrf)
             .json(&json!({"text": "merge"}));
         for (k, v) in hdrs {
             req = req.header(*k, *v);
@@ -9994,7 +9994,7 @@ async fn board_refuses_remote_and_proxied_requests_when_remote_is_off() {
         let mut req = s
             .http
             .put(format!("{}/api/contexts/c1", s.base))
-            .header("X-T3CM-CSRF", &csrf)
+            .header("X-Inspan-CSRF", &csrf)
             .json(&json!({"name": "Work", "spec": {"projects": [], "statuses": [], "kinds": []}}));
         for (k, v) in hdrs {
             req = req.header(*k, *v);
@@ -10114,7 +10114,7 @@ async fn board_validates_configured_remote_origin_and_refuses_without_auth() {
             let mut req = s
                 .http
                 .post(format!("{}/api/cards/a1/answer", s.base))
-                .header("X-T3CM-CSRF", &csrf)
+                .header("X-Inspan-CSRF", &csrf)
                 .json(&json!({"text": "merge"}));
             for (k, v) in hdrs {
                 req = req.header(*k, *v);
@@ -10125,7 +10125,7 @@ async fn board_validates_configured_remote_origin_and_refuses_without_auth() {
             let mut req = s
                 .http
                 .put(format!("{}/api/contexts/c1", s.base))
-                .header("X-T3CM-CSRF", &csrf)
+                .header("X-Inspan-CSRF", &csrf)
                 .json(&json!({"name": "Work", "spec": {"projects": [], "statuses": [], "kinds": []}}));
             for (k, v) in hdrs {
                 req = req.header(*k, *v);
@@ -10439,7 +10439,7 @@ async fn pairing_flow_sets_secure_cookie_and_authenticates_remote_board() {
         .unwrap();
     assert_eq!(r.status(), 401);
 
-    // 10. Mutating routes still require X-T3CM-CSRF even with a valid session cookie.
+    // 10. Mutating routes still require X-Inspan-CSRF even with a valid session cookie.
     let r = s
         .http
         .post(format!("{}/api/cards/a1/answer", s.base))
@@ -10460,7 +10460,7 @@ async fn pairing_flow_sets_secure_cookie_and_authenticates_remote_board() {
         .header("Origin", "https://board.acme.example:47732")
         .header("X-Forwarded-Proto", "https")
         .header("Cookie", &cookie)
-        .header("X-T3CM-CSRF", &csrf)
+        .header("X-Inspan-CSRF", &csrf)
         .json(&json!({"text": "merge"}))
         .send()
         .await
@@ -10686,7 +10686,7 @@ async fn tailscale_mode_authenticates_host_login_and_allow_users() {
         .header("Origin", "https://box.acme.ts.net:47732")
         .header("X-Forwarded-Proto", "https")
         .header("Tailscale-User-Login", "alice@acme.example")
-        .header("X-T3CM-CSRF", &csrf)
+        .header("X-Inspan-CSRF", &csrf)
         .json(&json!({"text": "merge"}))
         .send()
         .await
@@ -11722,7 +11722,7 @@ async fn remote_open_endpoint_is_refused_server_side_in_both_pairing_and_tailsca
         .header("Origin", "https://board.acme.example:47732")
         .header("X-Forwarded-Proto", "https")
         .header("Cookie", &cookie)
-        .header("X-T3CM-CSRF", &csrf)
+        .header("X-Inspan-CSRF", &csrf)
         .json(&json!({"link": THREAD_LINK}))
         .send()
         .await
@@ -11750,7 +11750,7 @@ async fn remote_open_endpoint_is_refused_server_side_in_both_pairing_and_tailsca
         .header("Origin", "https://box.acme.ts.net:47732")
         .header("X-Forwarded-Proto", "https")
         .header("Tailscale-User-Login", "alice@acme.example")
-        .header("X-T3CM-CSRF", &ts_csrf)
+        .header("X-Inspan-CSRF", &ts_csrf)
         .json(&json!({"link": THREAD_LINK}))
         .send()
         .await

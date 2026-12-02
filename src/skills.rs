@@ -504,7 +504,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path.parent().context("a file path has a parent")?;
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".t3cm-tmp");
+    tmp.push(".inspan-tmp");
     let tmp = PathBuf::from(tmp);
     let perms = std::fs::metadata(path).ok().map(|m| m.permissions());
     let _ = std::fs::remove_file(&tmp);

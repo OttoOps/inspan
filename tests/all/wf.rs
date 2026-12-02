@@ -1145,7 +1145,7 @@ async fn flush_outbox_drops_unreopened_wakes_for_closed_links_but_delivers_reope
     assert!(h.app.store.outbox_all().unwrap().is_empty());
 
     // Defense-in-depth: a stale outbox row for an already-closed link is dropped on tick.
-    h.app.store.outbox_push(WORKER, "[inspan reply from=t3cm msg=m99]\nstale", "m99", T0).unwrap();
+    h.app.store.outbox_push(WORKER, "[inspan reply from=inspan msg=m99]\nstale", "m99", T0).unwrap();
     h.fake.update(WORKER, json!({"status": "idle", "updatedAt": at(1)}));
     h.tick(2).await;
     assert_eq!(h.app.wf.reach().count(inspan::reach::ReachPoint::OutboxHeldThenClosed), 2);

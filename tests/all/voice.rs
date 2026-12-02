@@ -201,7 +201,7 @@ impl Srv {
     async fn voice_post(&self, path: &str, body: Vec<u8>, csrf: bool) -> (u16, Value) {
         let mut req = self.http.post(format!("{}{path}", self.base)).body(body);
         if csrf {
-            req = req.header("X-T3CM-CSRF", self.csrf());
+            req = req.header("X-Inspan-CSRF", self.csrf());
         }
         let (code, text) = text_of(req.send().await.unwrap()).await;
         (code, serde_json::from_str(&text).unwrap_or(json!({"raw": text})))
@@ -367,7 +367,7 @@ async fn a_stream_needs_a_fresh_one_time_ticket_minted_with_csrf() {
     let resp = s
         .http
         .post(format!("{}/api/voice/stream-ticket", s.base))
-        .header("X-T3CM-CSRF", s.csrf())
+        .header("X-Inspan-CSRF", s.csrf())
         .header("Origin", "http://evil.example")
         .send()
         .await
@@ -420,7 +420,7 @@ async fn a_remote_ticket_opens_a_stream_only_for_the_session_that_minted_it() {
         ]
     };
     let mint = |c: &str| {
-        let mut req = s.http.post(format!("{}/api/voice/stream-ticket", s.base)).header("X-T3CM-CSRF", s.csrf());
+        let mut req = s.http.post(format!("{}/api/voice/stream-ticket", s.base)).header("X-Inspan-CSRF", s.csrf());
         for (k, v) in remote(c) {
             req = req.header(k, v);
         }

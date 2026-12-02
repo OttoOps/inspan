@@ -12,7 +12,8 @@ use crate::clock::iso;
 use crate::config::RemoteOrigin;
 use crate::store::{BoardSession, RedeemResult, Store};
 
-pub const SESSION_COOKIE: &str = "__Host-t3cm_session";
+pub const SESSION_COOKIE: &str = "__Host-inspan_session";
+pub const LEGACY_SESSION_COOKIE: &str = "__Host-t3cm_session";
 pub const PAIRING_TTL_SECS: i64 = 5 * 60;
 pub const SESSION_TTL_SECS: i64 = 30 * 24 * 60 * 60;
 pub const MAX_LABEL_LEN: usize = 80;
@@ -128,6 +129,13 @@ pub fn session_cookie_header(raw_session: &str) -> String {
 }
 
 pub fn extract_session_cookie(headers: &HeaderMap) -> CookieExtract<'_> {
+    match cookie_named(headers, SESSION_COOKIE) {
+        CookieExtract::Missing => cookie_named(headers, LEGACY_SESSION_COOKIE),
+        found => found,
+    }
+}
+
+fn cookie_named<'a>(headers: &'a HeaderMap, wanted: &str) -> CookieExtract<'a> {
     let mut found: Option<&str> = None;
     for raw in headers.get_all(header::COOKIE) {
         let Ok(s) = raw.to_str() else {
@@ -138,7 +146,7 @@ pub fn extract_session_cookie(headers: &HeaderMap) -> CookieExtract<'_> {
             let Some((name, value)) = part.split_once('=') else {
                 continue;
             };
-            if name.trim() == SESSION_COOKIE {
+            if name.trim() == wanted {
                 let value = value.trim();
                 if found.is_some() || value.is_empty() {
                     return CookieExtract::Invalid;
@@ -150,5 +158,30 @@ pub fn extract_session_cookie(headers: &HeaderMap) -> CookieExtract<'_> {
     match found {
         Some(v) => CookieExtract::Present(v),
         None => CookieExtract::Missing,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cookies(value: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, value.parse().unwrap());
+        h
+    }
+
+    #[test]
+    fn a_session_from_before_the_rename_still_signs_in() {
+        assert_eq!(extract_session_cookie(&cookies("__Host-t3cm_session=old; x=1")), CookieExtract::Present("old"));
+        assert_eq!(extract_session_cookie(&cookies("__Host-inspan_session=new")), CookieExtract::Present("new"));
+        assert_eq!(
+            extract_session_cookie(&cookies("__Host-t3cm_session=old; __Host-inspan_session=new")),
+            CookieExtract::Present("new")
+        );
+        assert_eq!(
+            extract_session_cookie(&cookies("__Host-t3cm_session=a; __Host-t3cm_session=b")),
+            CookieExtract::Invalid
+        );
     }
 }

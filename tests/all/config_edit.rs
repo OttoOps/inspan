@@ -513,7 +513,7 @@ fn saving_returns_the_next_revision() {
 }
 
 fn hold_lock(file: &Path) -> std::fs::File {
-    let name = format!(".{}.t3cm-lock", file.file_name().unwrap().to_string_lossy());
+    let name = format!(".{}.inspan-lock", file.file_name().unwrap().to_string_lossy());
     let path = file.with_file_name(name);
     let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).unwrap();
     lock.lock().unwrap();

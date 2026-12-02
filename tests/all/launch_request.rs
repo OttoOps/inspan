@@ -110,7 +110,7 @@ async fn a_board_launch_stores_its_request_id_and_stage_before_t3_is_called() {
     assert_eq!(held.thread, None);
     assert_eq!(held.launch.stage, Some(LaunchStage::Dispatching));
     let id = held.launch.client_request_id.clone().expect("a stored clientRequestId");
-    assert!(id.starts_with("t3cm-board-"), "{id}");
+    assert!(id.starts_with("inspan-board-"), "{id}");
     assert_eq!(held.launch.request.as_ref().unwrap()["clientRequestId"], json!(id));
     assert!(held.launch.pick.is_some(), "{held:?}");
     assert_eq!(request_ids(&h), std::slice::from_ref(&id));
@@ -239,7 +239,7 @@ async fn a_reservation_t3_was_never_asked_to_launch_is_dropped_after_a_restart()
         brief: None,
         nudged: None,
         unlinked: false,
-        launch: PendingLaunch { stage, client_request_id: Some(format!("t3cm-board-{label}")), ..Default::default() },
+        launch: PendingLaunch { stage, client_request_id: Some(format!("inspan-board-{label}")), ..Default::default() },
         launch_id: None,
         profile: None,
     };
@@ -275,7 +275,7 @@ async fn a_board_ask_stores_its_request_id_before_t3_is_called() {
     let (out, held) = tokio::join!(ask, held);
     let out = out.unwrap();
     assert_eq!(held.len(), 1, "{held:?}");
-    assert!(held[0].client_request_id.starts_with("t3cm-ask-"));
+    assert!(held[0].client_request_id.starts_with("inspan-ask-"));
     assert!(held[0].pick.is_some());
     assert_eq!(request_ids(&h), [held[0].client_request_id.clone()]);
     assert_eq!(out["thread"], "launch:1", "{out}");
@@ -402,7 +402,7 @@ async fn resend_after_replacement(h: &H) -> Pending {
     let replace = async {
         gate.arrived().await;
         let mut replacement = reservation(h);
-        replacement.launch.client_request_id = Some("t3cm-board-replacement".into());
+        replacement.launch.client_request_id = Some("inspan-board-replacement".into());
         h.app.store.pending_put(&replacement).unwrap();
         gate.release();
         replacement

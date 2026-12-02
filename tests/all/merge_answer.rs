@@ -129,7 +129,7 @@ async fn a_merge_answer_merges_in_code_and_sends_the_worker_its_handoff() {
     let commit = merge_commit(&h);
     let worker = to(&h, WORKER);
     assert_eq!(worker.len(), 1, "{worker:?}");
-    assert!(worker[0].starts_with("[inspan reply from=t3cm msg="), "{}", worker[0]);
+    assert!(worker[0].starts_with("[inspan reply from=inspan msg="), "{}", worker[0]);
     assert!(worker[0].contains(&handoff(&commit)), "{}", worker[0]);
     assert!(to(&h, TICKET).is_empty(), "a merge-only answer takes no ticket turn");
     assert!(cards(&h).is_empty(), "{:?}", cards(&h));
@@ -163,7 +163,7 @@ async fn a_chained_answer_merges_in_code_and_wakes_the_ticket_once_to_run_the_st
     let commit = merge_commit(&h);
     let woke = to(&h, TICKET);
     assert_eq!(woke.len(), 1, "{woke:?}");
-    assert!(woke[0].starts_with("[inspan event from=t3cm msg="), "{}", woke[0]);
+    assert!(woke[0].starts_with("[inspan event from=inspan msg="), "{}", woke[0]);
     assert!(
         woke[0].contains(&format!(
             "https://github.com/acme/widgets/pull/7 merged at {} on the user's \"merge and deploy\"",
