@@ -311,6 +311,7 @@ when `CI` is set.
 | `t3cm slots [--repo D] [--json] [--no-t3] [--profile NAME] [--files P,...]` | The T3 workflow slots as the service resolves them for this shell's agent and repository, with a [work profile](config.md#work-profiles) overlaid when `--profile` names one or `--files` matches a route ([Slots](#slots)) |
 | `t3cm doctor [--repo D] [--json] [--no-t3] [--resolve NAME] [--repair]` | Check the whole workflow install; exits 1 on any problem ([Slots](#slots)). `--repair` drops stuck or orphaned launches and gives back pool picks that launched nothing |
 | `t3cm migrate [--repo D]` | Copy legacy config files to their `inspan` paths and move legacy `board.*` ticket keys into `models.ticket` ([Move to the new files](config.md#move-to-the-new-files)) |
+| `inspan github-app token\|credential` | Mint a GitHub App installation token for agents, or answer git's credential helper protocol with one ([GitHub App for agents](github-app.md)) |
 | `t3cm board expose\|unexpose\|pair\|sessions\|revoke` | Serve the board over Tailscale Serve or stop serving it, pair browsers behind any HTTPS proxy, and end their sessions ([Remote access](board.md#remote-access)) |
 
 `--port` also reads `T3CM_PORT` (default `47731`), and `--state-dir` reads

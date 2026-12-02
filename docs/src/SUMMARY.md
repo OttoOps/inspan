@@ -10,6 +10,7 @@
 - [Execute globals](globals.md)
 - [The board](board.md)
 - [Upstreams](upstreams.md)
+- [GitHub App for agents](github-app.md)
 - [Security model](security.md)
 - [Troubleshooting](troubleshooting.md)
 
