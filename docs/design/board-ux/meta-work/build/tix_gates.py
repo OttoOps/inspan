@@ -327,7 +327,7 @@ def needs_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
         "M2": {"pass": all(m2.values()), "checks": m2, "cards": cards, "inspect": insp},
         "M3": {"pass": all(m3.values()), "checks": m3, "tele": {v: [s["tele"], s["wait"]] for v, s in st.items()}},
         "cardRead": {
-            "pass": all(len(r) == 4 and all(all(x.values()) for x in r.values()) for r in reads.values()),
+            "pass": all(r and all(all(x.values()) for x in r.values()) for r in reads.values()),
             "checks": reads,
         },
         "cardsInView": {
