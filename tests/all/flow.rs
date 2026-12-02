@@ -8676,6 +8676,137 @@ async fn an_epic_whose_run_is_already_open_launches_its_ticket_as_the_watcher() 
     assert!(told(&h, &watcher).iter().any(|m| m.contains("was cancelled")), "{:?}", told(&h, &watcher));
 }
 
+fn tree_row(h: &H, thread: &str) -> Value {
+    h.app.wf.tree().unwrap().into_iter().find(|t| t["ticket"] == thread).unwrap()
+}
+
+fn slots_used(h: &H) -> Value {
+    h.app.wf.snapshot().unwrap()["capacity"]["slotsUsed"].clone()
+}
+
+#[tokio::test]
+async fn an_epic_watcher_stays_flagged_while_its_run_is_open_and_holds_no_ticket_slot() {
+    let h = capped(2, 2, "ask");
+    epic(&h);
+    issue(&h, REPO, 13, &[], 4);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+    let watcher = join_launched(&h, 10).await;
+
+    assert_eq!(h.app.store.link_get(&watcher).unwrap().unwrap().gate.as_deref(), Some("epic_run"));
+    assert_eq!(tree_row(&h, &watcher)["isEpicWatcher"], true);
+    assert_eq!(slots_used(&h), 0, "a gated watcher holds no maxTicketsTotal slot");
+
+    let card = run_cards(&h)[0]["id"].as_str().unwrap().to_string();
+    h.app.wf.answer(&card, "start run").await.unwrap();
+
+    assert_eq!(tree_row(&h, &watcher)["isEpicWatcher"], true, "the watcher of a started run stays flagged");
+    assert_eq!(slots_used(&h), 1, "only widgets#11 holds a slot");
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#13' })").await);
+    assert_eq!(r["ok"], true, "the watcher leaves room under the cap of 2: {r}");
+    assert_eq!(slots_used(&h), 2);
+
+    result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
+    assert_eq!(tree_row(&h, &watcher)["isEpicWatcher"], true, "the watcher of a paused run stays flagged");
+    assert_eq!(slots_used(&h), 2);
+
+    result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+    assert_eq!(h.app.store.link_get(&watcher).unwrap().unwrap().gate.as_deref(), Some("epic_run"), "never cleared");
+    assert!(tree_row(&h, &watcher).get("isEpicWatcher").is_none(), "{}", tree_row(&h, &watcher));
+    assert_eq!(slots_used(&h), 3, "once its run closes the ticket counts again");
+}
+
+#[tokio::test]
+async fn an_epic_ticket_split_serially_holds_its_slot_though_its_gate_stays_set() {
+    let h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+    let watcher = join_launched(&h, 10).await;
+    let card = run_cards(&h)[0]["id"].as_str().unwrap().to_string();
+
+    h.app.wf.answer(&card, "split serially").await.unwrap();
+
+    assert_eq!(h.app.store.link_get(&watcher).unwrap().unwrap().gate.as_deref(), Some("epic_run"));
+    assert!(tree_row(&h, &watcher).get("isEpicWatcher").is_none(), "{}", tree_row(&h, &watcher));
+    assert_eq!(slots_used(&h), 1);
+}
+
+#[tokio::test]
+async fn a_pick_that_finishes_an_epic_run_offers_nothing_past_the_returning_watchers_slot() {
+    let h = capped(2, 2, "ask");
+    epic(&h);
+    issue(&h, REPO, 13, &[FLOW], 4);
+    ticket(&h, "mcp:t9", "gadgets#9").await;
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+    join_launched(&h, 10).await;
+    let card = run_cards(&h)[0]["id"].as_str().unwrap().to_string();
+    h.app.wf.answer(&card, "start run").await.unwrap();
+    finish(&h, 11).await;
+
+    finish(&h, 12).await;
+
+    assert_eq!(result(&h.exec("async () => wf.flow.runs()").await)[0]["state"], "done");
+    assert_eq!(slots_used(&h), 2, "the watcher counts again beside gadgets#9");
+    let offers: Vec<_> = h.app.wf.cards().unwrap().into_iter().filter(|c| c.flow.is_some()).collect();
+    assert!(offers.is_empty(), "no launch card past the cap: {offers:?}");
+}
+
+#[tokio::test]
+async fn an_epic_runs_preview_frees_the_slots_its_watchers_will_stop_holding() {
+    let h = capped(2, 2, "ask");
+    epic(&h);
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    ticket(&h, "mcp:t9", "gadgets#9").await;
+    assert_eq!(slots_used(&h), 2);
+
+    let p = result(&h.exec("async () => wf.flow.preview({ epic: 'acme/widgets#10' })").await);
+
+    assert_eq!(entry_labels(&p["start"]), ["widgets#11"], "the epic's own ticket will hold no slot: {p}");
+}
+
+#[tokio::test]
+async fn the_watcher_of_a_finished_epic_run_is_flagged_no_longer() {
+    let h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+    let watcher = join_launched(&h, 10).await;
+
+    assert_eq!(h.app.store.link_get(&watcher).unwrap().unwrap().gate, None, "a run already open raises no gate");
+    assert_eq!(tree_row(&h, &watcher)["isEpicWatcher"], true);
+
+    finish(&h, 11).await;
+    finish(&h, 12).await;
+
+    assert_eq!(result(&h.exec("async () => wf.flow.runs()").await)[0]["state"], "done");
+    assert!(tree_row(&h, &watcher).get("isEpicWatcher").is_none(), "{}", tree_row(&h, &watcher));
+    assert_eq!(slots_used(&h), 1, "the epic's ticket counts once its run is done");
+}
+
+#[tokio::test]
+async fn the_tickets_on_an_epic_and_its_nested_epic_watch_the_run_and_hold_no_slot() {
+    let h = capped(3, 3, "ask");
+    for n in 10..=13 {
+        issue(&h, REPO, n, &[], n as u32 - 9);
+    }
+    h.github.set_parent(REPO, 11, (REPO, 10));
+    h.github.set_parent(REPO, 12, (REPO, 11));
+    h.github.set_parent(REPO, 13, (REPO, 10));
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    ticket(&h, "mcp:t11", "widgets#11").await;
+    ticket(&h, "mcp:t9", "gadgets#9").await;
+    assert_eq!(slots_used(&h), 3);
+
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+
+    assert_eq!(tree_row(&h, "mcp:t10")["isEpicWatcher"], true);
+    assert_eq!(tree_row(&h, "mcp:t11")["isEpicWatcher"], true, "a nested epic's ticket watches the run too");
+    assert!(tree_row(&h, "mcp:t9").get("isEpicWatcher").is_none());
+    let mut launched = titles(&h);
+    launched.sort();
+    assert_eq!(launched, ["widgets#12: Issue 12", "widgets#13: Issue 13"], "the watchers leave two slots free");
+    assert_eq!(slots_used(&h), 3);
+}
+
 #[tokio::test]
 async fn a_plain_issue_launches_with_the_plain_brief() {
     let h = flowing(2);
@@ -9420,6 +9551,7 @@ async fn a_short_label_ticket_still_watches_its_epic_after_the_repo_is_renamed()
     let r = result(&h.exec("async () => wf.flow.start({ epic: 'acme/gizmos#10' })").await);
 
     assert_eq!(r["watchers"], json!(["mcp:t10"]), "{r}");
+    assert_eq!(tree_row(&h, "mcp:t10")["isEpicWatcher"], true, "the board flags the same watcher");
 }
 
 #[tokio::test]

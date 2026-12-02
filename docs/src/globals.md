@@ -594,7 +594,7 @@ GitHub remotes when `flow.repos` is omitted, with `flow.includeRepos` and
 | `enabled` | `false` when `flow.maxTickets` is unset, whether the config has no `flow` block or sets repo overrides only. Without `{ graph: true }`, every list is empty and `wf.flow()` reads nothing from GitHub. |
 | `launch`, `maxTickets` | The config's values, or `null` and `0` when the launch queue is off. |
 | `maxTicketsTotal` | The config's [ticket cap](config.md#the-ticket-cap) on open board tickets, set even when the launch queue is off. |
-| `free` | `maxTickets` minus the flow tickets running, never below zero and never more than `maxTicketsTotal` minus every open board ticket. |
+| `free` | `maxTickets` minus the flow tickets running, never below zero and never more than `maxTicketsTotal` minus the open board tickets the [ticket cap](config.md#the-ticket-cap) counts, which leave out epic watchers. |
 | `running` | The flow tickets: `label`, `repo`, `number`, `url`, and the ticket's `thread` and `link`. `thread` is `null` for a launch that hasn't joined yet. A ticket whose issue has closed isn't listed. |
 | `queue` | The ready issues in launch order. |
 | `blocked` | The matching issues held back by an open native or body-parsed blocker, an open `prStack` dependency, a `fileConflict` with a running ticket when `flow.serializeFileConflicts` is enabled, an unresolved blocker reference, a plain `blocked` label, or `blocked: external`, in the same order. |
@@ -689,7 +689,7 @@ nested epic, so a run never starts on part of an epic. It returns:
 | Field | Holds |
 |---|---|
 | `target` | `{ kind: "lane", lane }` or `{ kind: "epic", epic }`. |
-| `slots`, `free` | The run's slots, and how many issues it can start now: `slots`, never more than `maxTicketsTotal` minus every open board ticket. |
+| `slots`, `free` | The run's slots, and how many issues it can start now: `slots`, never more than `maxTicketsTotal` minus the open board tickets the [ticket cap](config.md#the-ticket-cap) counts, which leave out epic watchers. |
 | `optIn` | The issues the run would label with `flow.optIn.label`, through the same per-issue opt-in as the board's toggle. Empty when `flow.optIn` sets no label. |
 | `start` | The issues it launches at once, in queue order. |
 | `wait` | The rest of the run, each with `why` and `on`, the open blockers it waits on. An issue waiting only for a slot has no `on`. |
@@ -713,7 +713,8 @@ within the run's slots, even when `flow.launch` is `ask`, and raises no launch
 card for them. Each such pick carries `run` and posts "Flow run run-1
 launched widgets#2 (priority: none)" to the feed. Every launch counts against
 `maxTicketsTotal` with every other ticket, so a run never takes the board
-past the cap. Issues outside every run keep `flow.launch`.
+past the cap. The epic's own ticket and a nested epic's ticket, the run's
+watchers, hold no slot while the run is active or paused. Issues outside every run keep `flow.launch`.
 
 - `wf.flow.pause({ run })` stops a run's launches until
   `wf.flow.resume({ run })`, which runs a pick at once. A paused run's members

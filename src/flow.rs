@@ -3301,23 +3301,34 @@ impl Wf {
         let aliases = self.repo_aliases_snapshot();
         let repo = canonicalize_repo(&aliases, repo);
         let full = format!("{repo}#{number}");
-        let short = label_of(&repo, number);
         let ours = |t: &Ticket| match t.issue.as_deref() {
             Some(i) => self.same_issue_slug(i, &full),
-            None => match t.repo.as_deref() {
-                Some(r) if canonicalize_repo(&aliases, r).eq_ignore_ascii_case(&repo) => {
-                    [full.clone(), short.clone(), format!("{r}#{number}"), label_of(r, number)]
-                        .iter()
-                        .any(|l| t.label.eq_ignore_ascii_case(l))
-                }
-                Some(_) => t.label.eq_ignore_ascii_case(&full),
-                None => {
-                    t.label.eq_ignore_ascii_case(&full)
-                        || (t.label.eq_ignore_ascii_case(&short) && self.short_name_unique(&repo))
-                }
-            },
+            None => self.labels_issue(&aliases, &t.label, t.repo.as_deref(), &repo, number),
         };
         Ok(self.open_tickets()?.into_iter().filter(ours).filter_map(|t| t.thread).collect())
+    }
+
+    pub(crate) fn labels_issue(
+        &self,
+        aliases: &std::collections::HashMap<String, String>,
+        label: &str,
+        ticket_repo: Option<&str>,
+        repo: &str,
+        number: u64,
+    ) -> bool {
+        let full = format!("{repo}#{number}");
+        match ticket_repo {
+            Some(r) if canonicalize_repo(aliases, r).eq_ignore_ascii_case(repo) => {
+                [full, label_of(repo, number), format!("{r}#{number}"), label_of(r, number)]
+                    .iter()
+                    .any(|l| label.eq_ignore_ascii_case(l))
+            }
+            Some(_) => label.eq_ignore_ascii_case(&full),
+            None => {
+                label.eq_ignore_ascii_case(&full)
+                    || (label.eq_ignore_ascii_case(&label_of(repo, number)) && self.short_name_unique(repo))
+            }
+        }
     }
 
     fn open_tickets(&self) -> Result<Vec<Ticket>> {
@@ -3354,7 +3365,7 @@ impl Wf {
                 let link = l.link.clone().or_else(|| live.as_ref()?["link"].as_str().map(String::from));
                 let project =
                     l.project.clone().or_else(|| live.as_ref().and_then(|v| v["project"].as_str().map(String::from)));
-                let v = self.node_view(&l);
+                let v = self.node_view_in(&l, &crate::flow_run::RunWatch::default());
                 let repo = v["repo"].as_str().map(String::from);
                 let status = v["status"].as_str().unwrap_or("unknown").to_string();
                 Ticket { label: l.label, thread: Some(l.child), link, repo, project, issue: l.identity.issue, status }
@@ -4424,6 +4435,8 @@ impl Wf {
             Box::pin(self.nested_done(run, &plan.entries, &closed_tracked, |r| read_ok.contains(r))).await?;
             run_picks.extend(plan.start.into_iter().map(|i| (i, run.id())));
         }
+        let room = self.config().max_tickets_total.saturating_sub(self.open_ticket_count()?);
+        run_picks.truncate(room);
         let queue: Vec<FlowIssue> = view
             .queue
             .iter()
@@ -4433,7 +4446,7 @@ impl Wf {
             })
             .cloned()
             .collect();
-        let free = view.free.saturating_sub(run_picks.len()).min(active.cap_free);
+        let free = view.free.saturating_sub(run_picks.len()).min(active.cap_free).min(room - run_picks.len());
         let most_left = active.most;
         let flow_cards = self.flow_cards()?;
         let card_refs: Vec<(String, FlowPick)> = flow_cards.iter().map(|(c, p)| (c.id.clone(), p.clone())).collect();
