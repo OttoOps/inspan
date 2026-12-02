@@ -3384,15 +3384,16 @@ function parseAsk(c, asSent) {
   }
   const then = /^([A-Za-z].*?),? then reply ("[^"]+")(?:,? and (.+))?$/s.exec(s);
   if (then) {
-    s = "reply " + then[2] + " after you " + (/^(?!I\b)[A-Z][a-z]/.test(then[1]) ? then[1][0].toLowerCase() + then[1].slice(1) : then[1]);
-    if (then[3]) detail = "Then " + then[3] + (detail ? " " + detail : "");
+    s = "reply " + then[2] + " after you " + (/^(?!I\b)[A-Z][a-z]/.test(then[1]) ? then[1][0].toLowerCase() + then[1].slice(1) : then[1])
+      + (then[3] ? ", and " + then[3] : "");
   }
   s = s.replace(/,? (?:or review it first|or reply with changes)$/, "");
   if (c.label && s.startsWith(c.label + " ")) s = s.slice(c.label.length + 1);
   const prs = new Set(prRefs(c.text).map(([, n]) => n));
   const issues = new Set([...String(c.text || "").matchAll(/https?:\/\/[^\s/]+\/[^\s]+?\/(?:-\/)?issues\/(\d+)/g)].map((m) => Number(m[1])));
-  const typed = s.replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)]*/g, (_, k, n) => (k === "pull" ? "PR #" : "issue #") + n);
-  return { ask: back(namePrs(tidy(typed), prs, issues)), detail: back(detail), link: linkOf(line) };
+  const typed = s.replace(/"[^"]*"/g, (q) => "\uE000" + (code.push(q) - 1) + "\uE001").replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)]*/g, (_, k, n) => (k === "pull" ? "PR #" : "issue #") + n);
+  const at = / here:\s*`?(https?:\/\/[^\s`]+)/.exec(line);
+  return { ask: back(namePrs(tidy(typed), prs, issues)), detail: back(detail), link: linkOf(at ? at[1] : line) };
 }
 
 function namePrs(s, prs, issues) {
