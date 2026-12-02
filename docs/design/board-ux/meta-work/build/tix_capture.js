@@ -735,11 +735,17 @@ async (page) => {
       await click(`#tix-by [data-by="${by}"]`);
       steps[by] = await measure();
     }
-    await click('#open .tk [data-part="needs"]:not([hidden])');
-    steps.jump = await page.evaluate(() => {
-      const a = document.activeElement;
-      return { focusedCard: !!(a && a.closest && a.closest("#cards")), key: a && a.closest && a.closest("#cards [data-key]") ? a.closest("#cards [data-key]").dataset.key : null };
+    const jumpFrom = await page.evaluate(() => {
+      const b = document.querySelector('#open .tk [data-part="needs"]:not([hidden])');
+      const row = b && b.closest(".tk");
+      return { button: b ? b.textContent.replace(/\s+/g, " ").trim() : null, thread: row ? row.dataset.thread || null : null };
     });
+    await click('#open .tk [data-part="needs"]:not([hidden])');
+    steps.jump = await page.evaluate((from) => {
+      const a = document.activeElement;
+      const card = a && a.closest ? a.closest("#cards [data-key]") : null;
+      return { ...from, focusedCard: !!(a && a.closest && a.closest("#cards")), key: card ? card.dataset.key : null, ticket: card ? card.dataset.ticket || null : null };
+    }, jumpFrom);
     await open({ layout, theme: "light", w: 1440, h: 900 });
     await click('#cards [data-part="bnbtn"]');
     steps.inspect = await page.evaluate(() => ({
