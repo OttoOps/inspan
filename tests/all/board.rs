@@ -6432,6 +6432,46 @@ return {{ stp: bit("acme/w#100", "stp"), mark: w.querySelector(".mk .mark").clas
 }
 
 #[tokio::test]
+async fn a_hand_fold_ends_when_the_card_behind_it_resolves() {
+    let (html, st) = two_gate_page().await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{ROWS}
+{TIX}
+const tree = [
+  T("acme/w#101", {{ repo: "acme/w", issue: "acme/w#101", parentIssue: "acme/w#100", workers: [W("#101 PR", "running")] }}),
+  T("acme/w#100", {{ repo: "acme/w", issue: "acme/w#100", isEpicWatcher: true, gate: "epic_run" }}),
+];
+const ask = (id) => ({{ ...base.cards[1], id, ticket: "t-acme/w#101", label: "acme/w#101" }});
+const look = () => [heads().find((x) => x[0] === "epic:acme/w#100")[2], rows().find((x) => x[0] === "acme/w#101")[1]];
+emitState({{ ...base, cards: [ask("a8")], tree }});
+const landing = look();
+head("epic:acme/w#100").firstChild.dispatch("click");
+const folded = look();
+emitState({{ ...base, cards: [], tree }});
+const resolved = look();
+emitState({{ ...base, cards: [ask("a9")], tree }});
+const later = look();
+head("epic:acme/w#100").firstChild.dispatch("click");
+emitState({{ ...base, cards: [{{ ...ask("a9"), at: "2026-01-02T00:00:00Z" }}], tree }});
+return {{ landing, folded, resolved, later, reused: look() }};
+"##
+        ),
+    );
+    assert_eq!(r["landing"], json!(["true", "shown"]), "{r}");
+    assert_eq!(r["folded"], json!(["false", "hidden"]), "{r}");
+    assert_eq!(r["resolved"], json!(["false", "hidden"]), "{r}");
+    assert_eq!(
+        r["later"],
+        json!(["true", "shown"]),
+        "a fold made while a card was open ends with that card, so a later card opens the group: {r}"
+    );
+    assert_eq!(r["reused"], json!(["true", "shown"]), "a new card under a resolved card's id opens the group too: {r}");
+}
+
+#[tokio::test]
 async fn flow_initiatives_group_open_tickets_and_nest_sub_epics_under_the_watcher() {
     let (html, st) = two_gate_page().await;
     let r = run_page_async(
