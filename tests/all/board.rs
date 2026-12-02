@@ -7047,6 +7047,11 @@ out.code = read('Pick a theme, then reply "use `green`" and I restyle the board'
 out.curly = read('reply “https://github.com/o/docs/issues/64” to file it against issue #64', { options: ["https://github.com/o/docs/issues/64"] })[0];
 out.quotedHere = read('reply "post here: https://github.com/o/docs/issues/30" to merge #64, here: https://github.com/o/t3-codemode/pull/64', { options: ["post here: https://github.com/o/docs/issues/30"] });
 out.quotedHereHref = p(c0.id, "rev").querySelector("a").getAttribute("href");
+out.codeQuote = read('set `"` as the delimiter, then reply "post here: https://github.com/o/docs/issues/30" and I merge #64, here: https://github.com/o/t3-codemode/pull/64', { options: ["post here: https://github.com/o/docs/issues/30"] });
+out.codeQuoteHref = p(c0.id, "rev").querySelector("a").getAttribute("href");
+out.ticks = read('reply "post here: `https://github.com/o/docs/issues/30`" to merge #64, here: `https://github.com/o/t3-codemode/pull/64`. Verified: APPROVED.', { options: ["post here: https://github.com/o/docs/issues/30"] });
+out.ticksHref = p(c0.id, "rev").querySelector("a").getAttribute("href");
+out.replyUrl = read('reply "https://github.com/o/docs/issues/64" to merge #64', { options: ["https://github.com/o/docs/issues/64"] })[0];
 out.ready = read("PR 1/1 ready to merge: #7, head 1111111, checks passed, here: https://github.com/o/t3-codemode/pull/7")[0];
 const act = p(c0.id, "act");
 out.lead = [act.children[0].dataset.part, [...p(c0.id, "lead").querySelectorAll("button")].map((b) => b.textContent)];
@@ -7097,6 +7102,25 @@ return out;
         "a here: inside the reply is part of the reply: {r}"
     );
     assert_eq!(r["quotedHereHref"], "https://github.com/o/t3-codemode/pull/64", "{r}");
+    assert_eq!(
+        r["codeQuote"],
+        json!([
+            "Reply \"post here: https://github.com/o/docs/issues/30\" after you set \" as the delimiter, and I merge PR #64",
+            "Review PR #64"
+        ]),
+        "a quote mark in inline code opens no quoted reply: {r}"
+    );
+    assert_eq!(r["codeQuoteHref"], "https://github.com/o/t3-codemode/pull/64", "{r}");
+    assert_eq!(
+        r["ticks"],
+        json!(["Reply \"post here: https://github.com/o/docs/issues/30\" to merge PR #64", "Review PR #64"]),
+        "{r}"
+    );
+    assert_eq!(r["ticksHref"], "https://github.com/o/t3-codemode/pull/64", "{r}");
+    assert_eq!(
+        r["replyUrl"], "Reply \"https://github.com/o/docs/issues/64\" to merge PR #64",
+        "a link inside the reply does not type the prompt's refs: {r}"
+    );
     assert_eq!(r["ready"], "PR #7 ready to merge, head 1111111, checks passed", "{r}");
     assert_eq!(r["lead"], json!(["lead", ["merge"]]), "the reply leads the card's actions: {r}");
     assert_eq!(r["tail"], json!(["replybtn", "dismiss", "fullbtn"]), "{r}");
