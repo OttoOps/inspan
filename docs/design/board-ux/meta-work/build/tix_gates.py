@@ -289,10 +289,18 @@ def page_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
 CARD_ORDER = ["widgets#103", "atlas#9", "ledger#40", "ledger#45"]
 ASKS = {
     "widgets#103": "Decide how the v2 migration treats tenants with null cursors",
-    "atlas#9": 'Reply "streets" or "satellite" to pick the default basemap for new projects',
+    "atlas#9": 'Reply "streets" or "satellite" to pick the default basemap for new projects per the checklist',
     "ledger#40": 'Reply "merge" to merge PR #44 ready at head 9f03c5a',
     "ledger#45": "Launch ledger#45 next? (priority: high)",
 }
+CTX_LABEL = "atlas#9"
+CTX_ASK = "per the checklist"
+CTX_ITEMS = [
+    "streets: vector tiles, labels stay sharp, fits the 2 MB first-load budget",
+    "satellite: raster imagery, needs the imagery license, about 9 MB on first load",
+    "either way, the style switcher stays",
+]
+CTX_SAID = "Before you pick, the checklist from the issue"
 BOTTLENECK = [
     "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151)",
     "6 total (adds widgets#108 via #105)",
@@ -367,6 +375,31 @@ def needs_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
             "full": {v: [c["full"] for c in s["cards"]] for v, s in st.items()},
         },
     }
+
+
+def context_gate(report: dict[str, Any], layout: str) -> dict[str, Any]:
+    ctx = report["context"][layout]
+    if "missing" in ctx:
+        return {"pass": False, "missing": ctx["missing"]}
+
+    def shows(r: dict[str, Any]) -> bool:
+        msg, thread = r["msg"] or "", r["thread"] or ""
+        return (
+            r["open"] and r["modal"] and r["title"] == CTX_LABEL and r["ask"] == r["cardAsk"] and CTX_ASK in r["ask"]
+            and all(i in msg and i in thread for i in CTX_ITEMS) and CTX_SAID in thread and r["hash"] == "#dispatch" and r["view"] == "dispatch" and not r["drawer"]
+            and r["inView"] and not r["sideways"] and r["focus"] == "cc-h"
+        )
+
+    def back(r: dict[str, Any], to: str) -> bool:
+        return not r["open"] and r["view"] == "dispatch" and not r["drawer"] and r["focus"] == to
+
+    checks = {
+        "tap": shows(ctx["tap"]) and back(ctx["tapEsc"], ctx["tap"]["cardKey"]),
+        "keyboard": shows(ctx["key"]) and back(ctx["keyEsc"], "fullbtn"),
+        "dark": shows(ctx["dark"]),
+        "phone": shows(ctx["phone"]) and back(ctx["phoneEsc"], ctx["phone"]["cardKey"]),
+    }
+    return {"pass": all(checks.values()), "checks": checks, "probe": ctx}
 
 
 INIT_BODY = ["Sync engine v2", "Ledger v2", "Offline mode", "Billing", "Milestone v2.3"]
@@ -745,7 +778,7 @@ def main() -> None:
             "prs": pr_gates(report, layout),
             "new": new_gates(report, layout),
             "page": page_gates(report, layout),
-            "needs": needs_gates(report, layout),
+            "needs": {**needs_gates(report, layout), "context": context_gate(report, layout)},
             "init": init_gates(report, layout),
             "phone": phone_gates(report, layout),
             "keys": key_gates(report, layout),

@@ -2,7 +2,8 @@ async (page) => {
   const base = "__BOARD_URL__";
   const out = "__CAPTURE_DIR__";
   const now = "2026-11-25T18:00:00Z";
-  const report = { base, now, consoleErrors: [], externalRequests: [], stills: {}, tixScroll: {}, probes: {}, phone: {}, keys: {}, zoom: {}, graph: {} };
+  const ctxLabel = "atlas#9";
+  const report = { base, now, consoleErrors: [], externalRequests: [], stills: {}, tixScroll: {}, probes: {}, phone: {}, keys: {}, zoom: {}, graph: {}, context: {} };
 
   page.on("console", (msg) => { if (msg.type() === "error" && page.url().startsWith(base)) report.consoleErrors.push(msg.text()); });
   page.on("pageerror", (err) => report.consoleErrors.push(String(err)));
@@ -669,6 +670,68 @@ async (page) => {
     };
   });
 
+  const cardContext = async (layout) => {
+    const ctx = {};
+    const at = () => page.evaluate((label) => {
+      const c = [...document.querySelectorAll("#cards .card[data-key]")].find((x) => x.querySelector('[data-part="id"]').textContent.trim() === label);
+      return c ? `#cards .card[data-key="${c.dataset.key}"]` : null;
+    }, ctxLabel);
+    const read = (sel) => page.evaluate((sel) => {
+      const d = document.getElementById("cc-dlg");
+      const card = document.querySelector(sel);
+      const txt = (el) => (el && !el.closest("[hidden]") ? el.textContent.replace(/\s+/g, " ").trim() : null);
+      const raw = (el) => (el && !el.closest("[hidden]") ? el.textContent : null);
+      const r = d.getBoundingClientRect();
+      const a = document.activeElement;
+      const se = document.scrollingElement;
+      return {
+        open: d.open, modal: d.open && d.matches(":modal"), hash: location.hash, view: document.getElementById("app").dataset.view,
+        drawer: document.getElementById("drawer").classList.contains("open"),
+        title: txt(document.getElementById("cc-h")), kind: txt(document.getElementById("cc-kw")),
+        ask: txt(document.getElementById("cc-ask")), cardAsk: txt(card.querySelector('[data-part="ask"]')),
+        msg: raw(document.getElementById("cc-msg")), thread: raw(document.getElementById("cc-th")), note: txt(document.getElementById("cc-th-note")),
+        inView: d.open && r.width > 0 && r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth,
+        sideways: se.scrollWidth > se.clientWidth || d.scrollWidth > d.clientWidth + 1,
+        focus: !a ? null : a.id || (a.dataset && (a.dataset.part || a.dataset.key)) || a.tagName.toLowerCase(),
+        cardKey: card.dataset.key,
+      };
+    }, sel);
+    const settle = async () => { await page.waitForFunction(() => !/Loading/.test(document.getElementById("cc-dlg").textContent), null, { timeout: 5000 }).catch(() => {}); await page.waitForTimeout(150); };
+    await open({ layout, theme: "light", w: 1440, h: 900 });
+    let sel = await at();
+    if (!sel) return { missing: ctxLabel };
+    await page.click(`${sel} [data-part="ask"]`);
+    await settle();
+    ctx.tap = await read(sel);
+    await page.screenshot({ path: `${out}/${layout}-card-context.png`, fullPage: false });
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(150);
+    ctx.tapEsc = await read(sel);
+    await page.focus(`${sel} [data-part="fullbtn"]`);
+    await page.keyboard.press("Enter");
+    await settle();
+    ctx.key = await read(sel);
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(150);
+    ctx.keyEsc = await read(sel);
+    await open({ layout, theme: "dark", w: 1440, h: 900 });
+    sel = await at();
+    await page.click(`${sel} [data-part="ask"]`);
+    await settle();
+    ctx.dark = await read(sel);
+    await page.screenshot({ path: `${out}/${layout}-card-context-dark.png`, fullPage: false });
+    await open({ layout, theme: "light", w: 390, h: 844 });
+    sel = await at();
+    await page.click(`${sel} [data-part="ask"]`);
+    await settle();
+    ctx.phone = await read(sel);
+    await page.screenshot({ path: `${out}/${layout}-390-card-context.png`, fullPage: false });
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(150);
+    ctx.phoneEsc = await read(sel);
+    return ctx;
+  };
+
   const graphProbe = async (layout) => {
     const g = {};
     const toQueue = () => click(layout === "workspace" ? "#wn-graph" : "#vt-queue");
@@ -813,6 +876,7 @@ async (page) => {
     report.phone[layout] = ph;
     report.keys[layout] = await keys(layout);
     report.zoom[layout] = await zoom(layout);
+    report.context[layout] = await cardContext(layout);
   }
   return report;
 }

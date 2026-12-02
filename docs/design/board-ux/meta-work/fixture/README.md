@@ -42,7 +42,7 @@ Load at the fixed clock, from `../current/data.json`:
 | Open tickets | 10 to 14 | 13, with 16 workers |
 | Ticket slots | near `maxTicketsTotal` | 13 of 14, 1 free |
 | PRs active or merged | 12 to 18 | 15: 1 failing, 3 ready, 2 in review, 2 checks pending, 2 draft, 5 merged |
-| Decision cards | 2 to 4 | 4: a blocker, a scope question, a merge gate, a flow launch card |
+| Decision cards | 2 to 4 | 4: a blocker, a scope question that points at a checklist off the board, a merge gate, a flow launch card |
 | New issues | 15 or more | 16 across all 4 repos |
 | Graph nodes | 35 or more, several tracks | 50 nodes, 38 edges, 11 tracks |
 | One blocker holding 4 or more | yes | `widgets#103`: 5 direct, 6 transitive |
