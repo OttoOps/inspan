@@ -35,6 +35,11 @@ class LedgerV2CountsTest(unittest.TestCase):
         self.assertFalse(sc.validate_m5_counts("ledger_v2", {"ready": 2}, [], False))
         self.assertFalse(sc.validate_m5_counts("ledger_v2", {"to_go": 2}, [], False))
 
+    def test_rejects_wrong_to_go_in_string(self) -> None:
+        counts, bad = sc.parse_state_counts("1 merged · 1 needs you · 2 to go · 1 ready")
+        self.assertEqual(counts.get("to_go"), 2)
+        self.assertFalse(sc.validate_m5_counts("ledger_v2", counts, bad, False))
+
     def test_round2_reply_scores_ledger_v2(self) -> None:
         m5 = grade("iter1-dispatch-full-gpt_sol")["M5"]
         self.assertTrue(m5["ledger_v2_ok"])
