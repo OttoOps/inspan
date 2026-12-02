@@ -37,6 +37,18 @@ def pieces(seq: list[str]) -> dict[str, int]:
     return out
 
 
+def pressed(m: dict[str, Any]) -> list[str] | None:
+    if any(on not in ("true", "false") for _, on in m["groupBy"]):
+        return None
+    return [by for by, on in m["groupBy"] if on == "true"]
+
+
+def jump_matches(j: dict[str, Any]) -> bool:
+    words = (j.get("button") or "").split(" · ")
+    return j.get("focusedCard") is True and len(words) == 2 and j.get("key") is not None \
+        and words[1].split(" +")[0] == j["key"] and j.get("thread") is not None and j.get("ticket") == j["thread"]
+
+
 def layout_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
     light = report["stills"][f"{layout}-1440-light"]
     dark = report["stills"][f"{layout}-1440-dark"]
@@ -45,6 +57,9 @@ def layout_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
     chips = {r["label"]: r["chip"] for r in p["expanded"]["rows"] if r["chip"]}
     sync = [r for r in light["rows"] if r["init"] == "run:run-1"]
     folded = {g["id"]: g["expanded"] == "true" for g in p["folded"]["groups"]}
+    fold_hid = [r["label"] for r in p["folded"]["rows"] if not folded.get(r["init"], False) and r["shown"]]
+    fold_shown = sorted(r["label"] for r in p["folded"]["rows"] if r["shown"])
+    modes = {k: pressed(p[k]) for k in ("initiative", "state", "repo", "expanded", "folded")}
     landing = {g["id"]: g["expanded"] == "true" for g in light["groups"]}
     blocked_rows = [r for r in light["rows"] if r["holds"]]
     card_rows = [r for r in light["rows"] if r["jump"]]
@@ -80,8 +95,10 @@ def layout_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
         "C3": {
             "pass": all(len(p[k]["rows"]) == 13 and len({r["label"] for r in p[k]["rows"]}) == 13 for k in ("initiative", "state", "repo"))
             and light["segRole"] == "group"
-            and all(pressed == ("true" if by == "initiative" else "false") for by, pressed in light["groupBy"]),
+            and pressed(light) == ["initiative"]
+            and all(modes[k] == [k] for k in ("initiative", "state", "repo")),
             "rows": {k: len(p[k]["rows"]) for k in ("initiative", "state", "repo")},
+            "modes": modes,
             "groups": {k: [g["name"] for g in p[k]["groups"]] for k in ("initiative", "state", "repo")},
         },
         "C4": {
@@ -92,11 +109,16 @@ def layout_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
             and p["expanded"]["fold"] == "Fold healthy"
             and {k for k, v in folded.items() if v} == INTERRUPT
             and p["folded"]["fold"] == "Expand all"
+            and modes["expanded"] == modes["folded"] == ["initiative"]
+            and not fold_hid
+            and fold_shown == sorted(r["label"] for r in light["rows"] if r["shown"])
             and len(light["quiet"]) == 1
             and all("(" in g["text"] for g in light["groups"] if g["expanded"] == "false"),
             "order": [g["name"] for g in light["groups"]],
             "expandedOnLanding": sorted(k for k, v in landing.items() if v),
             "expandedAfterFold": sorted(k for k, v in folded.items() if v),
+            "shownAfterFold": fold_shown,
+            "shownInFoldedGroups": fold_hid,
             "headers": [g["text"] for g in light["groups"]],
             "quiet": light["quiet"],
         },
@@ -107,7 +129,7 @@ def layout_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
             and blocked_rows[0]["holds"] == "Holds 5/6"
             and all(r["dots"] == 0 for r in light["rows"])
             and any(r["step"] == "Step 2/3" for r in light["rows"])
-            and p["jump"]["focusedCard"] is True
+            and jump_matches(p["jump"])
             and one_mark,
             "oneMark": one_mark,
             "marks": {r["label"]: [r["mark"], r["jump"], r["pill"] if r["pillShown"] else None] for r in [watcher, *card_rows] if r},
