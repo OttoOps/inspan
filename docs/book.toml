@@ -1,5 +1,5 @@
 [book]
-title = "t3-codemode"
+title = "Inspan"
 authors = ["Paul Otto"]
 language = "en"
 src = "src"
@@ -8,5 +8,5 @@ src = "src"
 create-missing = false
 
 [output.html]
-site-url = "/t3-codemode/"
-git-repository-url = "https://github.com/OttoOps/t3-codemode"
+site-url = "/inspan/"
+git-repository-url = "https://github.com/OttoOps/inspan"

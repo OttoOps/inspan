@@ -2,7 +2,7 @@
 
 ## Supported code
 
-t3-codemode is a prototype with no tagged releases yet. We investigate
+Inspan is a prototype with no tagged releases yet. We investigate
 suspected vulnerabilities in the current `main` branch. Include the commit you
 tested so we can identify the affected code.
 
@@ -11,7 +11,7 @@ exist, this section will name the versions that receive security fixes.
 
 ## Report a vulnerability privately
 
-Use [GitHub private vulnerability reporting](https://github.com/OttoOps/t3-codemode/security/advisories/new).
+Use [GitHub private vulnerability reporting](https://github.com/OttoOps/inspan/security/advisories/new).
 Do not open a public issue or pull request with exploit details or live
 credentials. The maintainer, `potto007`, reviews reports through the private
 advisory and may invite the people needed to investigate or fix the problem.
@@ -20,7 +20,7 @@ Include what you know:
 
 - The affected component and the commit you tested.
 - The configuration, access and other prerequisites: your OS, the T3 Code
-  version, the `t3cm` config (with secrets removed), and any upstream MCP
+  version, the `inspan` config (with secrets removed), and any upstream MCP
   servers involved.
 - The security impact and the steps to reproduce.
 - A minimal proof that uses made-up tokens and a small script or request.
@@ -37,7 +37,7 @@ report and avoid adding further exploit detail there.
 
 Reports about these components belong here:
 
-- The `t3cm` service: the MCP endpoints (`/mcp`, stdio), the board page and its
+- The `inspan` service: the MCP endpoints (`/mcp`, stdio), the board page and its
   `/api` routes, and `/healthz`.
 - The QuickJS sandbox that runs `search` and `execute` code, and the host
   functions it exposes (`t3`, `wf`, `mem`, `vars`, upstream namespaces).
@@ -63,7 +63,7 @@ Out of scope here:
 - Faults in T3 Code itself. Report those to
   [pingdotgg/t3code](https://github.com/pingdotgg/t3code/security). Report
   them here too if this project's use of T3 creates or worsens the exposure.
-- Faults in an upstream MCP server you configured, unless `t3cm` makes them
+- Faults in an upstream MCP server you configured, unless `inspan` makes them
   worse.
 - Other local processes running as the same user. Any local process that can
   reach the port acts with the service's T3 session, the same trust boundary
@@ -72,7 +72,7 @@ Out of scope here:
   deploying it otherwise is an operator decision.
 
 Ordinary bugs, usage questions, and feature requests belong in
-[GitHub Issues](https://github.com/OttoOps/t3-codemode/issues).
+[GitHub Issues](https://github.com/OttoOps/inspan/issues).
 Conduct concerns follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Triage and disclosure

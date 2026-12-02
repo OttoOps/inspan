@@ -8,11 +8,11 @@ web
 
 ## Users
 
-Solo and small-team software engineers operating autonomous AI coding agents via T3 Code (`t3-codemode` / `t3cm`). They check the board throughout the workday on desktop browsers (and occasionally remotely on mobile via Tailscale) for quick 3-to-15-second operational glances between coding sessions, plus occasional triage bursts.
+Solo and small-team software engineers operating autonomous AI coding agents through Inspan (`inspan`), which supports harnesses such as T3 Code. They check the board throughout the workday on desktop browsers (and occasionally remotely on mobile via Tailscale) for quick 3-to-15-second operational glances between coding sessions, plus occasional triage bursts.
 
 ## Product Purpose
 
-The t3 board is the live operational control panel for autonomous ticket and PR workflows across one or many repositories. It replaces an LLM overseer thread by aggregating every ticket thread, worker thread, PR, human approval gate, newly filed issue, flow run, dependency graph, and activity stream into one local web UI.
+The Inspan board is the live operational control panel for autonomous ticket and PR workflows across one or many repositories. It replaces an LLM overseer thread by aggregating every ticket thread, worker thread, PR, human approval gate, newly filed issue, flow run, dependency graph, and activity stream into one local web UI.
 
 Success means an operator glancing at the board can answer both the **3-second tactical interrupt** and the **10-second meta-level portfolio check** without parsing prose, mentally reconstructing hierarchy, or opening GitHub tabs:
 
@@ -27,11 +27,11 @@ Success means an operator glancing at the board can answer both the **3-second t
 
 ## Positioning
 
-Unlike general issue trackers (Linear, Jira, GitHub Projects) or generic agent logs, t3 board couples deterministic workflow orchestration directly to live agent threads and GitHub PR readiness: gates enforce head-SHA merge checks, workers report structured multi-PR chains (`PR 4/10`), flow runs unwind epic and lane DAGs across repositories, and human replies route directly back into the exact waiting agent thread without spending tokens on an overseer LLM.
+Unlike general issue trackers (Linear, Jira, GitHub Projects) or generic agent logs, the Inspan board couples deterministic workflow orchestration directly to live agent threads and GitHub PR readiness: gates enforce head-SHA merge checks, workers report structured multi-PR chains (`PR 4/10`), flow runs unwind epic and lane DAGs across repositories, and human replies route directly back into the exact waiting agent thread without spending tokens on an overseer LLM.
 
 ## Operating Context
 
-- Served locally by the `t3cm` Rust daemon (`http://127.0.0.1:47731/`) and optionally remotely over Tailscale Serve HTTPS or pairing cookies.
+- Served locally by the `inspan` Rust daemon (`http://127.0.0.1:47731/`) and optionally remotely over Tailscale Serve HTTPS or pairing cookies.
 - Live state flows from `GET /api/state`, `GET /api/flow`, `GET /api/flow/runs`, `GET /api/usage-stats`, `GET /api/msg/{handle}`, and SSE `/api/events`.
 - Must work across quiet states (0 decisions waiting, 1-2 active tickets), busy multi-initiative states (4+ repos, 10-14 concurrent tickets near `maxTicketsTotal`, multiple flow runs and epics, nested sub-epics, stalled work, cross-repo blockers, 15+ active PRs, 15+ new issues, 50+ dependency graph nodes), and degraded states (flow off, stale GitHub reads, or Jira/GitLab trackers).
 - Desktop-primary at 1280px-1920px+ in both `Dispatch` and `Workspace` layouts, with responsive phone support (390px) providing 1-tap access to interrupts, initiatives, active issues, and PRs.

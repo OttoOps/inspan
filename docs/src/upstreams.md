@@ -30,7 +30,7 @@ connections the service started with.
       "transport": "http",
       "http": {
         "url": "https://mcp.linear.app/mcp",
-        "headers": { "Authorization": "Bearer ${file:~/.config/t3-codemode/linear.token}" }
+        "headers": { "Authorization": "Bearer ${file:~/.config/inspan/linear.token}" }
       },
       "allow": ["list_*", "get_*", "search_*"]
     }
@@ -51,9 +51,9 @@ connections the service started with.
 | `enabled` | `true` | `false`: no global, no catalog entries, never connects |
 | `timeout_ms` | `60000` | per request, 100 to 600000 |
 | `allow`, `deny` | `["*"]`, `[]` | tool-name globs (`*`, `?`); deny wins. A denied tool is absent from the catalog and its calls throw |
-| `about` | none | what the server is for, in one line of at most 120 characters with no control characters; t3cm adds it to its MCP [instructions](#instructions) and tool descriptions |
+| `about` | none | what the server is for, in one line of at most 120 characters with no control characters; Inspan adds it to its MCP [instructions](#instructions) and tool descriptions |
 
-`t3cm status` lists every configured upstream, disabled ones included, in config
+`inspan status` lists every configured upstream, disabled ones included, in config
 order, with `name`, `transport`, `enabled`, `state` (`disabled`, `idle`,
 `connecting`, `ready`, `backoff`, `needs_auth`), `tools`, `restarts`, `lastError` (redacted),
 `retryAt` and `server` (the upstream's `serverInfo` `name`, `title` and
@@ -73,9 +73,9 @@ claims it.
 
 ## Instructions
 
-MCP clients put the `instructions` from t3cm's `initialize` response into the
-model's system prompt, and t3cm names every enabled upstream there, so the
-model knows which servers it can reach through t3cm before it loads either
+MCP clients put the `instructions` from Inspan's `initialize` response into the
+model's system prompt, and Inspan names every enabled upstream there, so the
+model knows which servers it can reach through Inspan before it loads either
 tool. For example:
 
 > T3 Code's tools (threads, projects, PRs, issues, schedules) and these MCP
@@ -90,10 +90,10 @@ The middle sentence steers T3 work into `execute`. T3 Code's own prompt points
 at its direct `mcp__t3-code__*` tools, so without it a model makes each T3
 call on its own and pays a round trip, and the result's full size in context,
 for every one. The host's own tools, such as `t3_background_wait`,
-`delegate_task`, `html_render` and the `preview_*` tools, are not in t3cm's
+`delegate_task`, `html_render` and the `preview_*` tools, are not in Inspan's
 catalog, so they stay direct. The `execute` description carries the same steer
 with the input and result shapes of the common T3 calls, so those need no
-`search` first, and t3cm lists `execute` with `_meta["anthropic/alwaysLoad"]`,
+`search` first, and Inspan lists `execute` with `_meta["anthropic/alwaysLoad"]`,
 so Claude Code loads it at session start instead of deferring it behind
 ToolSearch. `search` stays deferred. The eval in `docs/evals/t3-routing/`
 measured this text against the alternatives (#385): one `execute` per
@@ -157,7 +157,7 @@ upstream in backoff: the first failure retries on next use, repeated failures
 back off from 1 s doubling to 60 s. A stdio server that reports, before
 `initialize`, that it needs a login (a JSON-RPC error with code 401 or 403, or
 `data.token_expired`, `data.login_required` or `data.auth_required` set) goes to
-`needs_auth` instead: t3cm logs its message once, background refreshes leave it
+`needs_auth` instead: Inspan logs its message once, background refreshes leave it
 alone, and calls into it fail at once with that message. The catalog keeps
 its last tool list and adds an entry of kind `status` that carries the message,
 so `search` shows it even for a server that never listed a tool. The first call at

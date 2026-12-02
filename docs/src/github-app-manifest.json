@@ -1,11 +1,11 @@
 {
   "name": "OttoOps Agents",
-  "url": "https://github.com/OttoOps/t3-codemode",
+  "url": "https://github.com/OttoOps/inspan",
   "description": "GitHub API and git traffic from agent sessions, on its own rate-limit bucket. Separate from the release App.",
   "public": false,
-  "redirect_url": "https://github.com/OttoOps/t3-codemode",
+  "redirect_url": "https://github.com/OttoOps/inspan",
   "hook_attributes": {
-    "url": "https://github.com/OttoOps/t3-codemode",
+    "url": "https://github.com/OttoOps/inspan",
     "active": false
   },
   "default_events": [],

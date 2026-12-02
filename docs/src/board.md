@@ -8,7 +8,7 @@ overseer thread runs, so no ticket's messages land in any model's context until
 someone asks.
 
 The page is `http://127.0.0.1:47731/` on the default port; use the port you
-gave `--port` or `T3CM_PORT` if you changed it. It is one embedded HTML file with no
+gave `--port` or `INSPAN_PORT` if you changed it. It is one embedded HTML file with no
 external requests, in light and dark, and it raises a browser notification for
 each new card while the tab is hidden.
 
@@ -316,16 +316,16 @@ sentence.
   beside Launch and Ask open, offer two modes for both ticket launches and the
   ask box: a **specific model** (provider
   instance, model and effort from T3's `orchestrator_capabilities`) or a **pool**
-  (only pools configured in t3cm). Saving the ticket model writes the user-config
+  (only pools configured in Inspan). Saving the ticket model writes the user-config
   layer of `models.ticket` ([`workflow.json`](config.md#the-workflow-config)); saving the ask
   model writes `board.askInstanceId`, `board.askModel`, `board.askEffort` or
-  `board.askPool` in t3cm's `config.json`. Both persist and take effect on the
+  `board.askPool` in Inspan's `config.json`. Both persist and take effect on the
   next launch or question with no restart. **Ask your agent** takes a question
   about the board or a request for work, and starts a short-lived scratch
   thread on the ask model. The thread gets the list of T3 projects (id, title
   and `owner/repo`). A question, such as "which tickets wait on me?", gets a
   read-only answer and launches nothing. A request, such as "cut a new release
-  for t3-codemode", is not done in the scratch thread: it picks the one
+  for Inspan", is not done in the scratch thread: it picks the one
   project the request is about and calls [`wf.dispatch`](#from-a-thread),
   which launches a thread in that project. The launched thread joins the board
   and shows in Dispatch under Issues in progress, and the answer names it and its project. When no
@@ -420,7 +420,7 @@ A `handoff` or `closed` message marks a ticket done.
 **Ask your agent** and each decision card's own-words reply have a microphone
 button. It records you, shows the words as T3 Code hears them, and puts the
 text in at the cursor. The speech runs on the T3 Code server on this machine,
-through t3cm, so the board needs no speech model of its own and the browser
+through Inspan, so the board needs no speech model of its own and the browser
 never sees T3 Code's token.
 
 Dictation needs:
@@ -473,7 +473,7 @@ When T3 Code reports `supportsStreaming` or `supportsBufferedStreaming` for its
 speech model, the board streams the audio in half-second chunks, at most two waiting for T3 Code at a time, and shows the words live.
 Otherwise it records first, sends the whole recording when you stop, and the
 line under the field says so. It falls back to the same one-shot path when the
-live stream cannot open, as with a T3 Code served over `https://`, which t3cm
+live stream cannot open, as with a T3 Code served over `https://`, which Inspan
 does not stream from.
 
 A decision card you are dictating into keeps its reply box open, and a live
@@ -490,7 +490,7 @@ it. When T3 Code reports `speech_busy` because another transcription is
 running, **Retry** sends the same recording again. When the voice connection drops after it
 opened, the recording stops, and **Retry** transcribes what you recorded in one go.
 
-The audio comes from a small AudioWorklet that t3cm serves at
+The audio comes from a small AudioWorklet that Inspan serves at
 `/pcm-worklet.js`. It turns the microphone into 16 kHz mono samples and sends
 nothing itself. It loads from the board's own origin, so the page's
 Content-Security-Policy allows it with `script-src 'self'` and no `blob:` URL.
@@ -499,7 +499,7 @@ The voice routes are in [HTTP routes](#http-routes).
 ## Settings
 
 On a board you open at a loopback address, the gear button in the header opens
-Settings, which edits all of t3cm's `config.json`. A remote board gets the
+Settings, which edits all of Inspan's `config.json`. A remote board gets the
 full dialog only when its own `GET /api/settings` answers 200, which needs all
 of these:
 
@@ -519,7 +519,7 @@ read returns.
 | Section | Holds |
 |---|---|
 | Launches | The ticket, worker and ask model pickers, and `board.runtimeMode` |
-| Workflow | The `review`, `passes`, `credentials` and `delivery` slots of the T3 workflow config, each with its own Save and Clear |
+| Workflow | The `review`, `passes`, `credentials` and `delivery` slots of the Inspan workflow config, each with its own Save and Clear |
 | Pools | Each [pool](config.md#pools) and its members, with each member's live state, and the [instance reserves](config.md#instance-reserves) |
 | Board | The other `board` keys, such as `feed`, the GitHub check intervals, `openLinks`, `layout` and `remote` |
 | Flow | Launch mode, `maxTickets`, the ticket cap `maxTicketsTotal`, the execution slots `maxActiveWork`, repository discovery (`repos`, `includeRepos`, `excludeRepos`), queue opt-in filter (`optIn.label`, `optIn.milestone`), and `serializeFileConflicts` |
@@ -549,7 +549,7 @@ the value in effect and where it comes from: `user config`, or `default` when
 gives workers: `claude-opus-5-5` at high effort when T3 offers it on Claude,
 and otherwise the provider's default model, which the heading shows as
 "provider default". **Clear** takes `models.worker` out of the user config, as
-`printf '{}\n' | t3cm setup write --unset models.worker` does, so the default
+`printf '{}\n' | inspan setup write --unset models.worker` does, so the default
 applies again. Under
 the picker, the board lists each project whose `.inspan.json` or
 `AGENTS.md` overrides `models.worker`, which wins over the user setting for
@@ -558,7 +558,7 @@ When the workflow config fails its checks, or names a version other than 1,
 the save writes nothing and shows the checker's message.
 
 **Workflow** edits the user-config layer of four
-[slots](getting-started.md#slots) in the T3 workflow config,
+[slots](getting-started.md#slots) in the Inspan workflow config,
 [`workflow.json`](config.md#the-workflow-config), the same file the worker picker writes.
 Each slot has its own section, Save and Clear, and Save settings does not
 include them. A section's heading shows the slot in effect and its layer:
@@ -575,7 +575,7 @@ The skill lists hold the skills installed for your user, under
 `~/.claude/skills`, `~/.agents/skills`, `~/.codex/skills`,
 `~/.gemini/config/skills` and enabled plugins. **Clear** takes the key out of
 the file, so the slot's default applies again, as
-`printf '{}\n' | t3cm setup write --unset <slot>` does. Under each section,
+`printf '{}\n' | inspan setup write --unset <slot>` does. Under each section,
 the board lists each project whose `.inspan.json` or `AGENTS.md` sets
 that slot, which wins over the user setting for that project, along with any
 problem in that file's setting.
@@ -588,7 +588,7 @@ refuses a skill that is not installed, or a bare name that matches more than
 one installed skill. A project whose `AGENTS.md` or `.inspan.json` says
 `tag-deploy` but names no deploy skill takes the skill from the user config,
 so a `delivery` change that would leave such a project with no deploy skill is
-refused too, and names the project. That way `t3cm doctor` still passes after
+refused too, and names the project. That way `inspan doctor` still passes after
 the save. A save keeps every other key in the file as it was, and it fails when another part of
 the file fails its checks; clearing the broken slot fixes that. The roles pick
 up a change the next time they look the slot up, with no restart.
@@ -599,19 +599,19 @@ any hand edit that was waiting in the file. The dialog lists those waiting keys
 before you save.
 A save can end in these ways:
 
-- An edit that fails t3cm's checks writes nothing. The error shows next to its
+- An edit that fails Inspan's checks writes nothing. The error shows next to its
   field and at the top of the dialog, where a click takes you to the field.
   Validation reports the first error it finds, so the next save can show
   another. When T3 does not answer, the save goes on with pool members that
-  t3cm could not check, and the dialog says so. That holds for a retry too. If
+  Inspan could not check, and the dialog says so. That holds for a retry too. If
   T3 rejects a member and then stops answering, saving again without a change
   writes that member with the warning.
 - Settings refuses to save when the file changed on disk since it read it. It
   finds the change when you save or when it reads the file again, lists the
   keys that changed and turns Save off until you discard your edits and load
   the file. You can copy your edits from All keys (JSON) first. An editor that
-  saves the file while t3cm writes it can still lose its change, as
-  [How t3cm writes the file](config.md#how-t3cm-writes-the-file) explains.
+  saves the file while Inspan writes it can still lose its change, as
+  [How Inspan writes the file](config.md#how-inspan-writes-the-file) explains.
 - A change to `maxConcurrentRuns`, `upstreams`, `board.remote` or `harness`
   waits in the saved file for a [restart](config.md#restart-only-keys). The
   dialog marks the first three fields **Needs restart** and lists every key
@@ -633,7 +633,7 @@ takes its instance's reserve again.
 
 **Rename** on a pool card takes a new name, which is trimmed and must not
 match another pool. The rename also moves `board.askPool` and legacy
-`board.pool` in the draft. When you save, t3cm moves `models.ticket` and
+`board.pool` in the draft. When you save, Inspan moves `models.ticket` and
 `models.worker` in the user workflow config too, if they name the pool. A
 repository's own workflow config (`AGENTS.md` or `.inspan.json`) keeps
 the old name, so the rename box lists the projects whose config names the
@@ -661,32 +661,32 @@ The dialog holds an edit it can't save as shown:
   rename box holds a name you haven't applied.
 
 The dialog cannot repair a file that is broken JSON. It shows the error, and
-`t3cm config edit` repairs the file. The dialog also refuses an integer beyond
+`inspan config edit` repairs the file. The dialog also refuses an integer beyond
 9007199254740991 in either direction, because a browser would round it. Edit a
-file that holds one with `t3cm config edit`. A whole number written with a
+file that holds one with `inspan config edit`. A whole number written with a
 decimal, such as `25.0`, becomes `25` when Settings saves the file, even when
 you did not edit it, and a number with more digits than a browser keeps is
 rounded, so `700000.00000000001` saves as `700000`. When All keys (JSON) repeats
 a key, the last one wins and Settings drops the others. When `link`, `board`,
 `board.remote`, `flow` or `flow.optIn` holds a list with entries, the dialog
-edits nothing until `t3cm config edit` makes it an object. The JSON editors
+edits nothing until `inspan config edit` makes it an object. The JSON editors
 show any literal credential in the file, so use an `${env:NAME}` or
 `${file:path}` reference in `upstreams`.
 
 ## Updates
 
-When a newer t3cm release is out, the header shows **Update to vX.Y.Z**. It
-opens a panel with the `t3cm update` command, a button that copies it, and a
+When a newer Inspan release is out, the header shows **Update to vX.Y.Z**. It
+opens a panel with the `inspan update` command, a button that copies it, and a
 link to the release notes. **Hide until the next release** hides the button
 until a later release comes out; the board remembers that per browser. After
 the service restarts on a new version, the page reconnects by itself. Once the
 service runs a newer version than the loaded page, the button reads **Reload
 for vX.Y.Z**, and a click loads the new board.
 
-When the T3 workflow skills are behind this release, edited, installed by
+When the Inspan workflow skills are behind this release, edited, installed by
 `npx skills`, or a setup step is missing, the header shows a warning button
 such as **Skills out of date** or **Setup step missing**. Its panel says what
-drifted and lists each command that fixes it, such as `t3cm skills update` or
+drifted and lists each command that fixes it, such as `inspan skills update` or
 `run inspan-setup: new slot models`, each with a copy button. The button
 goes away on the next check after the fix. A machine with no skills installed
 shows nothing.
@@ -694,7 +694,7 @@ shows nothing.
 When the skills are newer than the release the service runs, the service is
 the stale part, so the button reads **Service needs a restart** and its fix is
 this platform's restart command, such as
-`systemctl --user restart t3-codemode`. `t3cm doctor` reports the same
+`systemctl --user restart inspan`. `inspan doctor` reports the same
 mismatch with the same command.
 
 ## Launch routing
@@ -854,7 +854,7 @@ Picking a shorter prefix runs that prefix and opens the next stage's own
 remaining checklist in a final `report` and its `handoff` body without keeping
 the ticket open. Under `closeAfter: "all"`, each remaining `post-handoff`
 stage opens a `delivery:<id>` gate before the ticket closes.
-[ADR 0007](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0007-composable-delivery.md)
+[ADR 0007](https://github.com/OttoOps/inspan/blob/main/docs/adr/0007-composable-delivery.md)
 records the composable delivery design.
 
 ## Filtering the page
@@ -870,7 +870,7 @@ requests, the activity feed, the Settled section, the
   the ticket's `owner/repo`, or as its T3 project's title while the repo is
   not known. The filter keeps the T3 project id, so a pick still holds once
   the repo arrives, and
-  [ADR 0004](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0004-context-projects-by-id.md)
+  [ADR 0004](https://github.com/OttoOps/inspan/blob/main/docs/adr/0004-context-projects-by-id.md)
   has the reasoning. Status is running, ready to launch, needs you, blocked,
   blocked: external, paused, ready to merge, in review or CI, alert or done.
   A ticket can hold several: one whose worker runs while its pull request is
@@ -1059,7 +1059,7 @@ the page would show. `context` takes a saved [context](#contexts)'s id or its
 name, and uses only its projects. Its statuses, card kinds and search stay on
 the page. `projects` takes a list of T3 project ids. A repo or title value
 from an older context works there too. Both follow the page's rule from
-[ADR 0004](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0004-context-projects-by-id.md),
+[ADR 0004](https://github.com/OttoOps/inspan/blob/main/docs/adr/0004-context-projects-by-id.md),
 so a card or row matches by its project id, by the repo or title the board
 knows for that id, or, with no project id, by a repo the board ties to the
 picked id. A card or row with no project and no repo matches nothing. An
@@ -1083,7 +1083,7 @@ or a launch that has not joined yet, fails. Precedence for the launch model is:
 2. The repository's `.inspan.json` or `AGENTS.md`, reported as `".inspan.json"` or `"AGENTS.md"` (or `".t3-workflow.json"` while the repository still has only that older file).
 3. The user config's `models.ticket`, reported as `"user"`.
 4. Legacy `board.instanceId`, `ticketModel`, `ticketEffort` and `pool` in
-   t3cm's config, reported as `"board"`.
+   Inspan's config, reported as `"board"`.
 5. The built-in default, reported as `"default"`.
 
 The result always carries `instanceId`, `model`, `effort`, which is `null` when
@@ -1106,7 +1106,7 @@ names a T3 project by its id or title, ignoring case. The launch resolves
 applies `board.runtimeMode` the way `wf.launchTicket` does. The thread's brief
 is `request` word for word, followed by a board link, so the thread joins the
 board as a ticket. Its label and T3 title are the project title and `title`,
-as in `t3-codemode: release`. Without a `title`, the label uses the first
+as in `inspan: release`. Without a `title`, the label uses the first
 words of the request. When a ticket on the board, open or done, or a launch
 still waiting to join already has that label, the label gets ` (2)`, ` (3)`
 and so on. When the scratch thread of a question from Ask calls
@@ -1186,7 +1186,7 @@ tint holds still for a moment and then goes, with no fade.
 
 With a [`flow` block](config.md#flow) in the config, which you can set from
 [Settings](#settings) under **Flow**, from `inspan-setup`, or with
-`t3cm config`, the board starts the next ready issue when a ticket slot opens.
+`inspan config`, the board starts the next ready issue when a ticket slot opens.
 A slot opens when a flow ticket sends its
 handoff or `closed`, when its link closes because its thread is gone or
 archived, and when its issue closes. The board also picks again on each
@@ -1352,7 +1352,7 @@ issue with its status and the reason for it.
 
 `GET /api/flow` also returns `graph`, the issues across the covered repositories
 and the board's open tickets with the links between them. With no `flow` block,
-or when `flow.repos` is omitted, t3cm discovers covered repositories from active
+or when `flow.repos` is omitted, Inspan discovers covered repositories from active
 T3 projects' GitHub remotes and applies optional `flow.includeRepos` and
 `flow.excludeRepos` overrides. The graph reads every open issue across those
 repositories, so transitive blocker chains stay intact across unlabelled
@@ -1369,12 +1369,12 @@ already in that read, such as closed blockers or issues in uncovered
 repositories. Viewing the graph never enables auto-launching. Without
 `flow.maxTickets`, `enabled` stays `false` and the Flow queue panel stays hidden.
 
-t3cm parses dependencies from each open issue's body outside fenced code
+Inspan parses dependencies from each open issue's body outside fenced code
 blocks, inline code spans and HTML comments:
 
 - A canonical `## Flow` block with `Parent:`, `Blocked by:`, `Track:` and
   `Touches:`, or matching GitHub Issue Form sections: `### Parent / Epic`,
-  `### Blocked by`, `### Track` and `### Affected files`. t3cm ignores blank
+  `### Blocked by`, `### Track` and `### Affected files`. Inspan ignores blank
   `_No response_` fields.
 - Standard prose directives: `Depends on #N`, `Blocked by #N`, `After #N`,
   `Part of #N`, `Phase P<k> of #N` or `Phase <k> of #N`, cross-repo references
@@ -1384,18 +1384,18 @@ blocks, inline code spans and HTML comments:
 - Sibling title and phase references, such as `Depends on Phase 1` or
   `Blocked by "Setup auth"`, resolve against open and closed issues in the same
   epic or repository when unambiguous, so closing a referenced sibling unblocks
-  its dependents cleanly. t3cm flags unresolved or ambiguous references with a
+  its dependents cleanly. Inspan flags unresolved or ambiguous references with a
   diagnostic, and unresolved blocker references keep the issue out of the ready
   queue.
 
-t3cm also infers git and file-overlap edges from open pull requests, local T3
+Inspan also infers git and file-overlap edges from open pull requests, local T3
 worktrees, active ticket links and repository trees:
 
 - **`prStack` (`source: "git"`).** Reads each covered repo's open pull requests
   (`baseRefName`, `headRefName`, `closingIssuesReferences`, `Refs #N` and
   `<type>/<n>-...` branch names) and inspects local worktree branch ancestry
   with `git merge-base`. When PR B targets PR A's head branch or descends from
-  A's commits ahead of the default branch, t3cm emits a hard `prStack` edge
+  A's commits ahead of the default branch, Inspan emits a hard `prStack` edge
   between their issues. Active `inspan-ticket` / `inspan-worker` links carrying
   sequential `part: n/N` chains under the same parent emit `prStack` edges as
   well. A `prStack` edge holds the dependent issue out of `queue` until the
@@ -1415,7 +1415,7 @@ worktrees, active ticket links and repository trees:
   TypeScript imports, and Python imports, then maps those edges against each
   open issue's resolved target files and symbol references. When issue A touches
   a lower-level module or defines a unique symbol referenced by issue B's target
-  files or body, t3cm emits an advisory `codeDep` edge from B to A carrying
+  files or body, Inspan emits an advisory `codeDep` edge from B to A carrying
   `modules` or `symbols`. `codeDep` edges are advisory only and never hold
   readiness, enter `blocked`, hold launches even when
   `flow.serializeFileConflicts` is enabled, or raise cycle warnings. Queue-only
@@ -1605,7 +1605,7 @@ no library:
     from queued ones.
 - **Triage DAG.** Clicking **Triage DAG** starts a short-lived read-only scratch
   thread (`POST /api/flow/triage`) launched with `runtimeMode: "approval-required"`
-  and `interactionMode: "plan"` (and blocked from calling `t3cm` `execute`
+  and `interactionMode: "plan"` (and blocked from calling `inspan` `execute`
   operations) over the covered repositories' open issues, existing edges, and
   tracked file layout using the ask model. The thread proposes missing
   `blockedBy`, `parent`, `track`, and `priority` changes as a reviewable diff
@@ -1726,7 +1726,7 @@ The top level gains:
   `blocked` issues that wait on other work, leaving out those held only by a
   blocked label. `slot` is the queue less the launch offers. The route leaves
   `waitingByCause` out while the flow is off.
-- `syncedAt`: when t3cm last read the flow from GitHub.
+- `syncedAt`: when Inspan last read the flow from GitHub.
 - `stale`: `true` when GitHub failed and the route served the last view it
   read. The initiative rows still use the live tickets and cards, so slot and
   health counts stay current while the dependency and queue counts are as of
@@ -1930,7 +1930,7 @@ worker no slot of its own, so pausing one lets the flow launch again under
 The board is loopback-only by default. To open it from another device over
 HTTPS, expose it with Tailscale Serve or put your own HTTPS reverse proxy in
 front of `127.0.0.1:47731`, configure [`board.remote`](config.md#remote-board)
-in `config.json`, and restart `t3cm`. `/mcp`, `/healthz` and `/reload` stay
+in `config.json`, and restart `inspan`. `/mcp`, `/healthz` and `/reload` stay
 loopback-only.
 
 The `inspan-setup` skill offers remote access as its last slot. It runs
@@ -1940,29 +1940,29 @@ Five commands manage remote access from the host:
 
 | Command | Does |
 |---|---|
-| `t3cm board expose --tailscale` | Serves the board over Tailscale Serve and writes `board.remote` |
-| `t3cm board unexpose` | Removes the board's Tailscale Serve routes and sets `board.remote` to `{"mode": "off"}` |
-| `t3cm board pair` | Mints a single-use pairing link and QR code for one browser |
-| `t3cm board sessions` | Lists the paired browsers' active sessions |
-| `t3cm board revoke <ID>` or `--all` | Ends one session, or every session |
+| `inspan board expose --tailscale` | Serves the board over Tailscale Serve and writes `board.remote` |
+| `inspan board unexpose` | Removes the board's Tailscale Serve routes and sets `board.remote` to `{"mode": "off"}` |
+| `inspan board pair` | Mints a single-use pairing link and QR code for one browser |
+| `inspan board sessions` | Lists the paired browsers' active sessions |
+| `inspan board revoke <ID>` or `--all` | Ends one session, or every session |
 
 `board.remote` is a [restart-only key](config.md#restart-only-keys), so the
 service keeps its old remote settings until it restarts. `expose` and
 `unexpose` print the restart command for your platform, such as
-`systemctl --user restart t3-codemode` on Linux. `pair`, `sessions` and
+`systemctl --user restart inspan` on Linux. `pair`, `sessions` and
 `revoke` work on `store.db` in the state directory that `--state-dir` or
-`T3CM_STATE_DIR` sets, and each takes `--json`.
+`INSPAN_STATE_DIR` sets, and each takes `--json`.
 
 Pick the front end by who opens the board:
 
 - **Tailscale Serve,** when every device that opens it is on your tailnet.
-  Tailscale issues the certificate and tells `t3cm` who each caller is, so no
+  Tailscale issues the certificate and tells `inspan` who each caller is, so no
   browser needs pairing.
 - **Your own reverse proxy,** such as Caddy, nginx or Cloudflare Tunnel, when
   a device is not on your tailnet. You write `board.remote` yourself, with mode
   `"pairing"`, and pair each browser.
 
-`t3cm board expose` drives Tailscale only. Without `--tailscale` it stops and
+`inspan board expose` drives Tailscale only. Without `--tailscale` it stops and
 points you at `config.json`.
 
 ### Tailscale Serve
@@ -1970,15 +1970,15 @@ points you at `config.json`.
 Tailscale Serve terminates HTTPS with an automatic certificate on your
 tailnet's MagicDNS hostname (`https://box.acme.ts.net:47732/`) and injects the
 caller's `Tailscale-User-Login` header. Serve keeps the board on your tailnet;
-`t3cm` never turns on Funnel. `t3cm` defaults to HTTPS port `47732` so it does
+Inspan never turns on Funnel. Inspan defaults to HTTPS port `47732` so it does
 not collide with T3 Code's own `:443` binding.
 
 1. Make sure `tailscale status` shows Tailscale up on the host, and that
    MagicDNS and HTTPS Certificates are enabled in your Tailscale admin
-   console. `t3cm board expose` checks all three and stops with the fix when
+   console. `inspan board expose` checks all three and stops with the fix when
    one is missing.
 
-   `t3cm` runs `tailscale serve` as your own user. Tailscale on Linux, and
+   Inspan runs `tailscale serve` as your own user. Tailscale on Linux, and
    Tailscale installed inside a WSL distro, takes Serve changes only from root
    or its operator, so make your user the operator once:
 
@@ -1987,8 +1987,8 @@ not collide with T3 Code's own `:443` binding.
    ```
 
    Without it, `expose` fails with Tailscale's access-denied error and prints
-   that command as a hint. `t3cm` finds the `tailscale` CLI on `PATH`, or at
-   `T3CM_TAILSCALE_BIN`. Under WSL with no Linux `tailscale`, it uses Windows'
+   that command as a hint. Inspan finds the `tailscale` CLI on `PATH`, or at
+   `INSPAN_TAILSCALE_BIN`. Under WSL with no Linux `tailscale`, it uses Windows'
    `tailscale.exe` through interop, and the operator step does not apply.
 
    While any Serve handler on the node serves a local path or a Unix socket,
@@ -2001,12 +2001,12 @@ not collide with T3 Code's own `:443` binding.
 2. Expose the board and write `board.remote` in `config.json`:
 
    ```sh
-   t3cm board expose --tailscale
+   inspan board expose --tailscale
    ```
 
    This runs `tailscale serve --bg --https=47732 http://127.0.0.1:47731` and
    writes `board.remote` with `mode: "tailscale"` and
-   `origin: "https://box.acme.ts.net:47732"`. Restart the `t3cm` service so the
+   `origin: "https://box.acme.ts.net:47732"`. Restart the `inspan` service so the
    new config takes effect.
 
    Before it writes `board.remote`, `expose` checks the Serve port on this
@@ -2025,27 +2025,27 @@ not collide with T3 Code's own `:443` binding.
 
    - `--https-port <PORT>`: serve on a port other than `47732` (refuses to
      overwrite a port already serving a different target).
-   - `--port <PORT>`: target a non-default local `t3cm` port (defaults to
-     `T3CM_PORT` or `47731`). Pass the same `--port` to `t3cm status` and
-     `t3cm board unexpose`.
+   - `--port <PORT>`: target a non-default local `inspan` port (defaults to
+     `INSPAN_PORT` or `47731`). Pass the same `--port` to `inspan status` and
+     `inspan board unexpose`.
    - `--allow-user <LOGIN>`: repeatable explicit Tailscale login allowlist,
      written to `allowUsers`. Without it, only the host's own login, as
      `tailscale status --json` reports it, gets in. A list replaces that default, so
      include your own login to keep your access.
    - `--require-pairing`: also require a per-browser pairing cookie on top of
-     `Tailscale-User-Login`. With this enabled, run `t3cm board pair` for each
+     `Tailscale-User-Login`. With this enabled, run `inspan board pair` for each
      remote browser.
    - `--json`: machine-readable output.
 
    This mode needs no pairing. Tailscale Serve authenticates each
-   request and adds its `Tailscale-User-Login` header, and `t3cm` admits the
+   request and adds its `Tailscale-User-Login` header, and `inspan` admits the
    request when that login is allowed. Until you set `requirePairing`,
-   `t3cm board pair` refuses and says so.
+   `inspan board pair` refuses and says so.
 
 3. Restart the service, then check the result:
 
    ```sh
-   t3cm status
+   inspan status
    ```
 
    Its `remote` object, which loopback `GET /healthz` also returns, shows what
@@ -2075,18 +2075,18 @@ not collide with T3 Code's own `:443` binding.
    carries only `mode`, `enabled`, `origin`, `requirePairing` and
    `activeSessions`.
 
-   - `t3cm doctor` verifies that `config.json`, the running service, Tailscale
+   - `inspan doctor` verifies that `config.json`, the running service, Tailscale
      status, MagicDNS, HTTPS certificates (`CertDomains`), and
      `tailscale serve status` agree, and flags any drift or accidental Funnel /
      raw-TCP exposure. It also runs the IPv4 listener and TLS check that
      `expose` runs.
-   - `t3cm serve` never mutates Tailscale state on start or restart; only
-     `t3cm board expose` and `t3cm board unexpose` change `tailscale serve`.
+   - `inspan serve` never mutates Tailscale state on start or restart; only
+     `inspan board expose` and `inspan board unexpose` change `tailscale serve`.
 
 4. To turn remote access back off:
 
    ```sh
-   t3cm board unexpose
+   inspan board unexpose
    ```
 
    It removes the Serve routes that proxy to the board's local port on the
@@ -2105,7 +2105,7 @@ Use pairing mode behind Caddy, Cloudflare Tunnel, or nginx, or layer it on top
 of Tailscale Serve with `requirePairing: true`:
 
 1. Enable pairing mode with your public HTTPS origin in `config.json` (or run
-   `t3cm board expose --tailscale --require-pairing`) and restart the service:
+   `inspan board expose --tailscale --require-pairing`) and restart the service:
 
    ```json
    {
@@ -2118,18 +2118,18 @@ of Tailscale Serve with `requirePairing: true`:
    }
    ```
 
-   After the restart, `t3cm status` shows `remote.enabled: true`, and
+   After the restart, `inspan status` shows `remote.enabled: true`, and
    `remote.origin` is the HTTPS origin you configured, such as
    `"https://board.example.com"` behind a proxy.
 
 2. Mint a single-use 5-minute pairing URL and QR code on the host:
 
    ```sh
-   t3cm board pair --label "Phone"
+   inspan board pair --label "Phone"
    ```
 
    Pass `--no-qr` to print only the URL, or `--json` for machine-readable output.
-   `t3cm board pair` refuses while `board.remote` is off, and in `tailscale`
+   `inspan board pair` refuses while `board.remote` is off, and in `tailscale`
    mode without `requirePairing`.
 
 3. Scan the QR code or open the `https://board.example.com/pair#<token>` link
@@ -2143,9 +2143,9 @@ of Tailscale Serve with `requirePairing: true`:
 4. List or revoke sessions from the host CLI:
 
    ```sh
-   t3cm board sessions
-   t3cm board revoke s1
-   t3cm board revoke --all
+   inspan board sessions
+   inspan board revoke s1
+   inspan board revoke --all
    ```
 
    Revoking a session cuts off its API calls immediately with 401 and closes any
@@ -2188,10 +2188,10 @@ without changing direct loopback behavior:
   notifications unavailable instead of failing silently.
 - **Sign-in and expired sessions.** Opening `/` in a remote browser without an
   active session, or losing access while the tab is open (for example after
-  `t3cm board revoke`, 30-day session expiry, or a Tailscale login change that
+  `inspan board revoke`, 30-day session expiry, or a Tailscale login change that
   causes the `/api/events` live auth recheck to close the stream), stops
   background reconnect retries and displays a sign-in or access-denied screen
-  explaining whether to pair again with `t3cm board pair` or check Tailscale
+  explaining whether to pair again with `inspan board pair` or check Tailscale
   access.
 
 ### Reverse-proxy examples
@@ -2301,10 +2301,10 @@ server {
 
 ## Settings API
 
-`/api/settings` reads and saves all of t3cm's `config.json`. Its routes answer
+`/api/settings` reads and saves all of Inspan's `config.json`. Its routes answer
 direct loopback requests, and remote requests from the Tailscale owner as
 [Settings](#settings) describes. Any other signed-in remote browser gets 403,
-reads included. A `PUT` needs the `X-T3CM-CSRF` token either way. The service
+reads included. A `PUT` needs the `X-Inspan-CSRF` token either way. The service
 logs each remote save with the Tailscale login and the keys it changed.
 
 `GET /api/settings` returns these fields:
@@ -2314,7 +2314,7 @@ logs each remote save with the Tailscale login and the keys it changed.
 | `path` | The config file |
 | `revision` | An id for the file's content, which a save sends back |
 | `file` | The file as parsed JSON, or `{}` when there is none. The file sets a key when the key is present here, even at its default. `null` when the file is invalid JSON. |
-| `values` | The file merged over the defaults, as `t3cm config get` prints it. A `null` in a child role inherits the top-level value. `null` when the file is invalid. |
+| `values` | The file merged over the defaults, as `inspan config get` prints it. A `null` in a child role inherits the top-level value. `null` when the file is invalid. |
 | `defaults` | The built-in defaults in the shape of `values`. A key returns to its default when a save omits it. |
 | `running` | The config the service runs. It differs from `values` after a hand edit, and while a [restart-only key](config.md#restart-only-keys) waits for a restart. |
 | `restart` | Every restart-only key whose saved value differs from the running one. `null` when the file is invalid. |
@@ -2329,7 +2329,7 @@ A save that renames pools adds `"renames": {"<old>": "<new>"}`. Each old name
 must be in the saved file's `pools`, and each new name must be in `file.pools`.
 An old name must also be gone from `file.pools`, unless another rename takes
 it, as when two pools trade names. Otherwise the save is a 422 that writes
-nothing. After the file is saved, t3cm points `models.ticket`
+nothing. After the file is saved, Inspan points `models.ticket`
 and `models.worker` in the user workflow config that name an old pool at its
 new name. If that write fails, the save still stands and `warnings` says so.
 
@@ -2347,16 +2347,16 @@ these:
 |---|---|---|
 | 200 | `{revision, restart, warnings}` | The file is saved and `revision` is the one for the next save. `restart` lists every key that waits for a restart, earlier changes included. It is `null`, with a warning, when the save worked and the reload failed. |
 | 400 | `{error}` | The body lacks a revision or a `file` object, or has a key other than `revision`, `file` and `renames`. |
-| 409 | `{error}` | The file changed after the client read that revision, so t3cm wrote nothing and the client reads it again. |
-| 422 | `{error, errors}` | The result is invalid, so t3cm wrote nothing. Each of `errors` is `{field, message}`, and `field` is a dotted path such as `board.feed` or `pools."gpt-6.1".members.0.weight`. |
-| 500 | `{error}` | t3cm could not read or write the file. |
+| 409 | `{error}` | The file changed after the client read that revision, so Inspan wrote nothing and the client reads it again. |
+| 422 | `{error, errors}` | The result is invalid, so Inspan wrote nothing. Each of `errors` is `{field, message}`, and `field` is a dotted path such as `board.feed` or `pools."gpt-6.1".members.0.weight`. |
+| 500 | `{error}` | Inspan could not read or write the file. |
 
 Config validation reports the first error it finds, and the member check
 reports one error for each bad pool. The member check asks T3 about the pools
 that the save adds or changes. It skips a pool the save leaves alone, including
 when the save repairs an error elsewhere in the file. When T3 does not answer,
-the save goes on and `warnings` says that t3cm did not check the members. The
-route refuses to replace broken JSON, which `t3cm config edit` can repair.
+the save goes on and `warnings` says that Inspan did not check the members. The
+route refuses to replace broken JSON, which `inspan config edit` can repair.
 
 `GET /api/settings/pools` returns `{pools}`, which is the list `wf.pools()`
 gives for the running config, with each member's live state. It is a separate
@@ -2377,7 +2377,7 @@ model with `PUT` and `DELETE /api/models/worker`.
 |---|---|
 | `configPath` | The user workflow config |
 | `configError`, `configProblems` | Why the file cannot be read, and the checks it fails. The roles ignore the file while either is set. |
-| `slots` | For each of the four slots: `set` (whether the file sets the key), `value` (the key as the file has it, or `null`), `effective` (the slot as `wf.slot` resolves it from the user layer), `line` (the `t3cm slots` line), and for `delivery`, `form`: `steps` when the block uses `steps` or `closeAfter`, else `mode` |
+| `slots` | For each of the four slots: `set` (whether the file sets the key), `value` (the key as the file has it, or `null`), `effective` (the slot as `wf.slot` resolves it from the user layer), `line` (the `inspan slots` line), and for `delivery`, `form`: `steps` when the block uses `steps` or `closeAfter`, else `mode` |
 | `skills` | Each installed skill as `{name, where, inline}`, sorted by name |
 | `repoOverrides` | Each project whose `AGENTS.md` or `.inspan.json` sets one of the slots, as `{projectId, title, repo, slot, source, line}`, or with `error` in place of `line` for a setting the checks refuse. `slot` is `null` for a problem with the whole `.inspan.json`. |
 | `projectsError` | Why T3 could not list projects, or `null` |
@@ -2385,7 +2385,7 @@ model with `PUT` and `DELETE /api/models/worker`.
 
 `PUT /api/settings/workflow/<slot>` with `{"value": ...}` sets the slot to
 `value`, and `DELETE /api/settings/workflow/<slot>` drops it. Both need the
-`X-T3CM-CSRF` token and return the updated view. Any other slot name, a body
+`X-Inspan-CSRF` token and return the updated view. Any other slot name, a body
 with another key, or a value the checks refuse is a 400 that writes nothing.
 
 ## HTTP routes
@@ -2398,7 +2398,7 @@ with another key, or a value the checks refuse is a 400 that writes nothing.
 | `GET /pcm-worklet.js` | The embedded AudioWorklet that [dictation](#dictation) records with: 16 kHz mono Float32 PCM in 8,000-sample chunks, a level reading, and a five-minute cap (same board auth guards) |
 | `GET /pair` | Remote browser pairing page (enabled when `board.remote.mode` is `"pairing"`, or `"tailscale"` with `requirePairing: true`); reads the token from `#<token>`, clears the fragment, and posts to `POST /api/pair` |
 | `POST /api/pair` `{token, label?}` | Redeem a single-use 5-minute pairing token (`Content-Type: application/json`) over the remote HTTPS origin and set a 30-day `HttpOnly; Secure; SameSite=Strict; Path=/` session cookie |
-| `GET /api/state` | `{rev, cards, tree, feed, asks, settled, contexts, newIssues, dismissedIssues, flow, flowTriage, flowMaxTickets, maxTicketsTotal, maxActiveWork, openTickets, capacity, stallThresholdMins, counts, service, routing}`, with `counts.newIssues`. Each new or dismissed issue carries `coveredBy` ([new issues](#new-issues)). `flow` is `true` when the config has a `flow` block. `flowTriage` holds the latest unsettled [Triage DAG](#the-queue--graph-view) run (`{id, status, summary, changes, counts, ...}`) or `null`. `flowMaxTickets` is that block's `maxTickets`, or `null` without one. `openTickets` is the count the [ticket cap](config.md#the-ticket-cap) checks: every open board ticket plus every launch still waiting to join. Such a launch is a `tree` row with `joined: false`, its `launchId`, `hasThread` (whether T3 has made its thread yet) and `launch`: `preparing` before a thread exists, `joining` once one does, and `stuck` once the never-joined report has fired or the launch has outlived its link's `down` minutes. Its `status` is `launching` while preparing or while its joining thread runs, and `stuck` once stuck; the board shows these as Launching and Stuck, never Running, and a stuck launch keeps its Stuck pill while its never-joined report card stays linked from the row. `routing` is the [launch routing](#launch-routing) view from the watcher's last pass, the `wf.usageStats()` result for the default 24-hour window, or `null` before the first pass. `rev` is the board revision: it goes up with every change, keeps going up across a restart, and a state whose `rev` is at least a write's `rev` already holds that write; tickets, cards and feed items carry `repo` (`owner/repo`) and `project` (`{id, title}`), and tickets their thread `title`, with `last.dismissed` when the last message is a gate whose card you dismissed. A ticket's or worker's open `pr` carries `readiness` once a [GitHub reconcile](#github-reconcile) has read it open: `isDraft`, `mergeStateStatus` and `reviewDecision` as GitHub gives them, and `checks`. `reviewDecision` is `null` when the repository requires no review. `requestedChanges` is there only while `reviewDecision` is `CHANGES_REQUESTED` ([GitHub reconcile](#github-reconcile)). `checks` is `failing` when a check at the head failed, `pending` while one runs, `passing` when every check succeeded or was cancelled, skipped or neutral, and `null` when the head has no checks or has more than 100 and none of the first 100 failed. A pull request that no reconcile has read yet has no `readiness`. Every `pr` also carries `verdict`, the board's one-word reading of its state and readiness, and `ready`, `true` when that word is `ready` or `queued`. `verdict` is `merged`, `closed` or `queued` from the state, `open` before a reconcile has read the pull request, and otherwise one of `ready`, `failing` (approved, but a check failed), `draft`, `changes`, `checksFailing`, `checksPending`, `conflict`, `behind` or `review`, the same order the pill words follow. Tickets and workers carry `humanTitle`, the thread title without its leading label when the rest reads as a title, or else the issue's title, or `null` when neither is known. A rest that is empty, a URL, an issue reference or one word with no spaces, such as a gate slug, does not read as a title. `issueTitle` is the title of the node's `issue`, as the board last read it from the flow, a `wf.issue` report, a launch title, or GitHub. On each pass the board reads GitHub for up to 8 issues of open tickets and workers that have neither title, and an issue GitHub cannot find is not read again until a restart. `step` is `part` as numbers, `{n, of}`, or `null`. A ticket's `progress` is `{step, of, merged}` across its workers: `step` from its last unfinished worker with a part (else the highest), `of` the largest total, and `merged` the number of workers whose pull request merged, or `null` when no worker has a part. Tickets and workers carry `issue`, `parentIssue` and `part` (each `null` when unset; see [`wf`](globals.md#wf)), `paused`, `pausedAt` while paused, and `status: "paused"` in place of `idle` ([pausing](#pausing)). Times come as local clock strings with an ISO twin for ages: a ticket's `lastUp` and `upAt`, a settled ticket's `settledAt` and `settledIso`, and `service.watcher.lastPass` and `lastPassAt`. `service.update` is `null` while `updateCheck` is `false` or until a release check has answered, then `{current, latest, available, notes, command}`. `service.skills` is the skills check that `/healthz` also reports ([getting started](getting-started.md#install-the-skills-with-t3cm)). `maxActiveWork` is the [execution cap](config.md#execution-slots), which equals `maxTicketsTotal` when the config leaves it unset. `capacity` reports both budgets: `slotsUsed` is `openTickets`, `slotsCap` is `maxTicketsTotal`, `slotsFree` is what is left; `activeWorkUsed` is the execution slots in use, `activeWorkCap` is `maxActiveWork`, `activeWorkFree` is what is left, never below zero; `activeRunningWorkers` counts the running workers under open tickets, `waitingPersonOpenTickets` counts open cards that are not flow launch cards, and `waitingPersonLaunchOffers` counts open flow launch cards. Each open ticket and each launch still waiting to join carries `activeSlots`, the execution slots it holds, which sum to `activeWorkUsed` (a launch claimed but not yet on the board is counted in `activeWorkUsed` only). `stallThresholdMins` is 120, the minutes since `lastProgressAt` after which a client treats a ticket as stalled. Tickets and workers on a link also carry `nudges` and `escalated` from the watcher, `busySince` while the thread is busy, `gateSince` while a gate is open, `isEpicWatcher: true` on an epic's own ticket that watches its run ([An epic's own ticket](globals.md#an-epics-own-ticket)), and `tracker`, one of `github`, `gitlab` or `jira`, when the `issue` parses. `lastProgressAt` is the node's `upAt`. On a ticket it is the latest of its `upAt`, its workers' `upAt` and the `at` of its open cards. Each field is left out when it does not apply, so a client reads a missing one as unknown |
+| `GET /api/state` | `{rev, cards, tree, feed, asks, settled, contexts, newIssues, dismissedIssues, flow, flowTriage, flowMaxTickets, maxTicketsTotal, maxActiveWork, openTickets, capacity, stallThresholdMins, counts, service, routing}`, with `counts.newIssues`. Each new or dismissed issue carries `coveredBy` ([new issues](#new-issues)). `flow` is `true` when the config has a `flow` block. `flowTriage` holds the latest unsettled [Triage DAG](#the-queue--graph-view) run (`{id, status, summary, changes, counts, ...}`) or `null`. `flowMaxTickets` is that block's `maxTickets`, or `null` without one. `openTickets` is the count the [ticket cap](config.md#the-ticket-cap) checks: every open board ticket plus every launch still waiting to join. Such a launch is a `tree` row with `joined: false`, its `launchId`, `hasThread` (whether T3 has made its thread yet) and `launch`: `preparing` before a thread exists, `joining` once one does, and `stuck` once the never-joined report has fired or the launch has outlived its link's `down` minutes. Its `status` is `launching` while preparing or while its joining thread runs, and `stuck` once stuck; the board shows these as Launching and Stuck, never Running, and a stuck launch keeps its Stuck pill while its never-joined report card stays linked from the row. `routing` is the [launch routing](#launch-routing) view from the watcher's last pass, the `wf.usageStats()` result for the default 24-hour window, or `null` before the first pass. `rev` is the board revision: it goes up with every change, keeps going up across a restart, and a state whose `rev` is at least a write's `rev` already holds that write; tickets, cards and feed items carry `repo` (`owner/repo`) and `project` (`{id, title}`), and tickets their thread `title`, with `last.dismissed` when the last message is a gate whose card you dismissed. A ticket's or worker's open `pr` carries `readiness` once a [GitHub reconcile](#github-reconcile) has read it open: `isDraft`, `mergeStateStatus` and `reviewDecision` as GitHub gives them, and `checks`. `reviewDecision` is `null` when the repository requires no review. `requestedChanges` is there only while `reviewDecision` is `CHANGES_REQUESTED` ([GitHub reconcile](#github-reconcile)). `checks` is `failing` when a check at the head failed, `pending` while one runs, `passing` when every check succeeded or was cancelled, skipped or neutral, and `null` when the head has no checks or has more than 100 and none of the first 100 failed. A pull request that no reconcile has read yet has no `readiness`. Every `pr` also carries `verdict`, the board's one-word reading of its state and readiness, and `ready`, `true` when that word is `ready` or `queued`. `verdict` is `merged`, `closed` or `queued` from the state, `open` before a reconcile has read the pull request, and otherwise one of `ready`, `failing` (approved, but a check failed), `draft`, `changes`, `checksFailing`, `checksPending`, `conflict`, `behind` or `review`, the same order the pill words follow. Tickets and workers carry `humanTitle`, the thread title without its leading label when the rest reads as a title, or else the issue's title, or `null` when neither is known. A rest that is empty, a URL, an issue reference or one word with no spaces, such as a gate slug, does not read as a title. `issueTitle` is the title of the node's `issue`, as the board last read it from the flow, a `wf.issue` report, a launch title, or GitHub. On each pass the board reads GitHub for up to 8 issues of open tickets and workers that have neither title, and an issue GitHub cannot find is not read again until a restart. `step` is `part` as numbers, `{n, of}`, or `null`. A ticket's `progress` is `{step, of, merged}` across its workers: `step` from its last unfinished worker with a part (else the highest), `of` the largest total, and `merged` the number of workers whose pull request merged, or `null` when no worker has a part. Tickets and workers carry `issue`, `parentIssue` and `part` (each `null` when unset; see [`wf`](globals.md#wf)), `paused`, `pausedAt` while paused, and `status: "paused"` in place of `idle` ([pausing](#pausing)). Times come as local clock strings with an ISO twin for ages: a ticket's `lastUp` and `upAt`, a settled ticket's `settledAt` and `settledIso`, and `service.watcher.lastPass` and `lastPassAt`. `service.update` is `null` while `updateCheck` is `false` or until a release check has answered, then `{current, latest, available, notes, command}`. `service.skills` is the skills check that `/healthz` also reports ([getting started](getting-started.md#install-the-skills-with-inspan)). `maxActiveWork` is the [execution cap](config.md#execution-slots), which equals `maxTicketsTotal` when the config leaves it unset. `capacity` reports both budgets: `slotsUsed` is `openTickets`, `slotsCap` is `maxTicketsTotal`, `slotsFree` is what is left; `activeWorkUsed` is the execution slots in use, `activeWorkCap` is `maxActiveWork`, `activeWorkFree` is what is left, never below zero; `activeRunningWorkers` counts the running workers under open tickets, `waitingPersonOpenTickets` counts open cards that are not flow launch cards, and `waitingPersonLaunchOffers` counts open flow launch cards. Each open ticket and each launch still waiting to join carries `activeSlots`, the execution slots it holds, which sum to `activeWorkUsed` (a launch claimed but not yet on the board is counted in `activeWorkUsed` only). `stallThresholdMins` is 120, the minutes since `lastProgressAt` after which a client treats a ticket as stalled. Tickets and workers on a link also carry `nudges` and `escalated` from the watcher, `busySince` while the thread is busy, `gateSince` while a gate is open, `isEpicWatcher: true` on an epic's own ticket that watches its run ([An epic's own ticket](globals.md#an-epics-own-ticket)), and `tracker`, one of `github`, `gitlab` or `jira`, when the `issue` parses. `lastProgressAt` is the node's `upAt`. On a ticket it is the latest of its `upAt`, its workers' `upAt` and the `at` of its open cards. Each field is left out when it does not apply, so a client reads a missing one as unknown |
 | `GET /api/events` | SSE: a `state` event on every change, carrying the same `rev` (closes when a remote pairing session is revoked or expires, or when a Tailscale login is no longer allowed) |
 | `GET /api/msg/{handle}` | One stored message in full |
 | `POST /api/cards/{id}/answer` `{text}` | Reply to the card's ticket and resolve it; a flow launch card takes `launch` or `skip` instead ([The flow](#the-flow)) |
@@ -2411,14 +2411,14 @@ with another key, or a value the checks refuse is a 400 that writes nothing.
 | `PUT /api/models/ticket` `{mode, ...}` | Persist `models.ticket` to the user workflow config (`mode: "model"` with `provider`, `model`, `effort?`, or `mode: "pool"` with `pool`) after validating against live capabilities or configured pools; returns the updated `/api/models` view |
 | `PUT /api/models/worker` `{mode, ...}` | Persist `models.worker` to the user workflow config, with the same body and checks as `PUT /api/models/ticket`; keeps every other key in the file, and writes nothing when the result fails the workflow config checks; returns the updated `/api/models` view |
 | `DELETE /api/models/worker` | Drop `models.worker` from the user workflow config (and an emptied `models` block), so the default applies to worker launches; returns the updated `/api/models` view |
-| `PUT /api/models/ask` `{mode, ...}` | Persist the ask box mode to t3cm's `config.json` (`board.askInstanceId`/`askModel`/`askEffort` or `board.askPool`) and apply it live with no restart; returns the updated `/api/models` view |
+| `PUT /api/models/ask` `{mode, ...}` | Persist the ask box mode to Inspan's `config.json` (`board.askInstanceId`/`askModel`/`askEffort` or `board.askPool`) and apply it live with no restart; returns the updated `/api/models` view |
 | `GET /api/settings` | Loopback or the Tailscale owner: the config file, its revision, the saved, default and running values, the keys that need a restart, and any errors. See [Settings API](#settings-api) |
 | `GET /api/settings/workflow` | Loopback or the Tailscale owner: the `review`, `passes`, `credentials` and `delivery` slots of the user workflow config, the installed skills, and per-project repo overrides. See [Settings API](#settings-api) |
 | `PUT /api/settings/workflow/<slot>` `{value}` | Loopback or the Tailscale owner: set one of those slots in the user workflow config after the workflow config checks and an installed-skill check; keeps every other key; returns the updated view |
 | `DELETE /api/settings/workflow/<slot>` | Loopback or the Tailscale owner: drop one of those slots from the user workflow config, so its default applies; returns the updated view |
 | `PUT /api/settings` `{revision, file}` | Loopback or the Tailscale owner: check and save the whole config, then reload it; returns `{revision, restart, warnings}` (409 for a stale revision, 422 with per-field `errors` for an invalid result) |
 | `GET /api/settings/pools` | Loopback or the Tailscale owner: `{pools}`, each pool's live member state as `wf.pools()` reports it |
-| `POST /api/pending/{label}/drop` `{launchId}` | Drop a board launch that has not joined yet, keyed by its URL-encoded label, such as `widgets%239`. The drop frees the launch's [ticket cap](config.md#the-ticket-cap) slot, so the issue can launch again. It resolves the launch's never-joined card and gives back the pool pick the launch holds until T3 confirms it. Answers `{ok, label, issue, thread, link, picks, cards}`, or 404 when no launch with that label and `launchId` is waiting. `launchId` is the launch row's `launchId` from `/api/state`. Each launch gets its own, so a repeated or stale request never drops a launch that replaced it, even one opened in the same second. A launch with no thread yet answers 400 while its launch request to T3 is still in flight. Once that call ends, the drop also stops t3cm from resending the request |
+| `POST /api/pending/{label}/drop` `{launchId}` | Drop a board launch that has not joined yet, keyed by its URL-encoded label, such as `widgets%239`. The drop frees the launch's [ticket cap](config.md#the-ticket-cap) slot, so the issue can launch again. It resolves the launch's never-joined card and gives back the pool pick the launch holds until T3 confirms it. Answers `{ok, label, issue, thread, link, picks, cards}`, or 404 when no launch with that label and `launchId` is waiting. `launchId` is the launch row's `launchId` from `/api/state`. Each launch gets its own, so a repeated or stale request never drops a launch that replaced it, even one opened in the same second. A launch with no thread yet answers 400 while its launch request to T3 is still in flight. Once that call ends, the drop also stops Inspan from resending the request |
 | `POST /api/pending/{label}/retry` `{launchId}` | Drop that launch, then launch its issue again through the same path as `POST /api/launch`, with its parent issue, part and project. Answers `{ok, dropped, launch}`. Returns 404 when no such launch is waiting and 400 for a launch with no issue, such as a dispatch, which can only be dropped |
 | `POST /api/tickets/{thread}/close` `{notify?}` | Close an idle, paused or failed open ticket's link, resolve its open cards, and move it to Done; with `notify: true`, also message the thread (404 if not a board ticket, 400 if running, waiting or already done, 503 if T3 cannot verify the thread) |
 | `POST /api/tickets/{thread}/settle`, `/restore` | Settle a done ticket, or bring a settled one back (400 if open, or not settled) |
@@ -2443,9 +2443,9 @@ with another key, or a value the checks refuse is a 400 that writes nothing.
 | `GET /api/contexts` | `{contexts: [...]}`, sorted by name; each is `{id, name, spec, createdAt, updatedAt}`, and `spec` is `{projects, statuses, kinds, q?}`. Each project is a T3 project id, or, for an item with no project id, its lowercased `owner/repo` or title. A context saved before project ids holds an `owner/repo` or a project title instead, and an item matches it ignoring case |
 | `PUT /api/contexts/{id}` `{name, spec}` | Create the context (201) or replace its name and filter (200), answering `{context, rev}`. Leave out `spec` to rename an existing context, or `name` to change only its filter; either form needs the context to exist (404 if it does not). `id` is 1 to 64 letters, digits, `-` or `_`. Names are unique ignoring case (409), at most 60 characters, and never "All". Statuses are `running`, `waiting`, `blocked`, `done`, `paused`, `pr-green`, `pr-review`, `alert`, `ready` and `external`, and kinds are the card kinds. The board keeps at most 100 contexts |
 | `DELETE /api/contexts/{id}` | Delete the context (404 if there is none), answering `{deleted, rev}` |
-| `GET /api/voice/status` | T3 Code's speech status: `{available: true, state, modelId, model, supportsStreaming, supportsBufferedStreaming, supportsTranslation, supportsLanguageDetection, languages}`, where `state` is `ready`, `missing-model` or `transcribing` and a field T3 Code leaves out is left out, or `{available: false, reason}` when t3cm has no voice session, T3 Code is unreachable or has no voice API, or speech is unsupported on the host. Always 200 |
+| `GET /api/voice/status` | T3 Code's speech status: `{available: true, state, modelId, model, supportsStreaming, supportsBufferedStreaming, supportsTranslation, supportsLanguageDetection, languages}`, where `state` is `ready`, `missing-model` or `transcribing` and a field T3 Code leaves out is left out, or `{available: false, reason}` when Inspan has no voice session, T3 Code is unreachable or has no voice API, or speech is unsupported on the host. Always 200 |
 | `POST /api/voice/stream-ticket` | `{ticket, expiresAt}`: a single-use stream ticket that expires after 30 seconds and opens a stream only for the same loopback client or remote session that minted it. At most 32 wait at once (429) |
-| `GET /api/voice/stream?ticket=` | WebSocket bridge to T3 Code's `/ws/voice`. The ticket is consumed on use; a missing, expired, reused or other session's ticket is a 403 before the upgrade. The client sends JSON `{"type":"start","options":...}`, binary 16 kHz mono Float32 PCM chunks of at most 64,000 bytes, and JSON `{"type":"finish"}`; T3 Code answers JSON `ready`, `update` `{revision, text: {committed, tentative}}`, `finished` `{text}` and `error` `{message}`. When T3 Code cannot open the stream, or the stream drops, t3cm shuts down, or a remote session ends, the board sends an `error` frame and closes |
+| `GET /api/voice/stream?ticket=` | WebSocket bridge to T3 Code's `/ws/voice`. The ticket is consumed on use; a missing, expired, reused or other session's ticket is a 403 before the upgrade. The client sends JSON `{"type":"start","options":...}`, binary 16 kHz mono Float32 PCM chunks of at most 64,000 bytes, and JSON `{"type":"finish"}`; T3 Code answers JSON `ready`, `update` `{revision, text: {committed, tentative}}`, `finished` `{text}` and `error` `{message}`. When T3 Code cannot open the stream, or the stream drops, Inspan shuts down, or a remote session ends, the board sends an `error` frame and closes |
 | `POST /api/voice/transcribe` | One-shot transcription: the body is a 4-byte little-endian options length, the UTF-8 JSON options, then raw 16 kHz mono Float32 PCM, up to 20 MiB. Returns T3 Code's answer and status, such as `{text}`, or its error, such as `reason: "speech_busy"` while another transcription runs |
 | `POST /api/voice/post-process` `{options, transcript, draft: {text, selection}}` | T3 Code's transcript cleanup pass; returns `{text}` |
 | `POST /api/open` `{link}` | Loopback-only: open a T3 thread link in the running Windows desktop app (on Windows, or from WSL); returns `{opened}`, and the page opens a new tab when it is `false` (400 for a link that is not a T3 thread; 403 for authenticated remote requests, or the usual 401/403 guard refusal otherwise) |
@@ -2456,5 +2456,5 @@ Direct loopback requests require `Host` to be `127.0.0.1:<port>`,
 configured `https://` `origin` and pass remote authentication (except `GET /pair`
 and `POST /api/pair` in pairing mode, which sit before session auth). Every
 mutating board route (except `POST /api/pair`, which requires
-`Content-Type: application/json`) also requires the `X-T3CM-CSRF` header, which
+`Content-Type: application/json`) also requires the `X-Inspan-CSRF` header, which
 the page reads from its embedded token. See [Security model](security.md#network).

@@ -8,12 +8,12 @@ body:
         Search existing issues before opening a request, and link related work
         below.
 
-        `t3cm` stays a local, single-user service in front of T3 Code.
+        Inspan stays a local, single-user service in front of its harness, T3 Code.
         Proposals that expose it beyond loopback by default, weaken the
         sandbox limits, or let `execute` code reach the filesystem, the
         network or the T3 token directly are out of scope. See the
-        [contribution guide](https://github.com/OttoOps/t3-codemode/blob/main/.github/CONTRIBUTING.md).
-        Participation follows the [Code of Conduct](https://github.com/OttoOps/t3-codemode/blob/main/.github/CODE_OF_CONDUCT.md).
+        [contribution guide](https://github.com/OttoOps/inspan/blob/main/.github/CONTRIBUTING.md).
+        Participation follows the [Code of Conduct](https://github.com/OttoOps/inspan/blob/main/.github/CODE_OF_CONDUCT.md).
   - type: textarea
     id: problem
     attributes:
@@ -42,7 +42,7 @@ body:
     attributes:
       value: |
         ### Flow metadata (optional)
-        These optional fields match the canonical `## Flow` block (`Parent`, `Blocked by`, `Track`, `Priority`, `Touches`) that `t3cm` parses into the dependency graph and can sync to native GitHub links from the board. Leave any field blank if it does not apply.
+        These optional fields match the canonical `## Flow` block (`Parent`, `Blocked by`, `Track`, `Priority`, `Touches`) that Inspan parses into the dependency graph and can sync to native GitHub links from the board. Leave any field blank if it does not apply.
   - type: input
     id: flow_parent
     attributes:

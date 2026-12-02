@@ -270,7 +270,7 @@ parent and a child, and the service keeps every link and message in its store.
     none over MCP today, so they stay `null` against a real T3. The
     watcher reads each run's counts once, within a day of the run ending,
     counts them on the instance that ran it, and keeps them for 400 days.
-    [ADR 0012](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0012-token-counts-per-run.md)
+    [ADR 0012](https://github.com/OttoOps/inspan/blob/main/docs/adr/0012-token-counts-per-run.md)
     has the reasoning.
 
   `running` lists the active threads of every provider instance, counted the
@@ -280,8 +280,8 @@ parent and a child, and the service keeps every link and message in its store.
   throws.
 - `wf.status()` returns the service's state as the board header shows it:
   `version`, `t3`, `tokenExpiresAt`, `watcher`, `openLinks`, `update` and
-  `skills`, the check of the installed T3 workflow skills and setup steps
-  described in [Install the skills with t3cm](getting-started.md#install-the-skills-with-t3cm).
+  `skills`, the check of the installed Inspan workflow skills and setup steps
+  described in [Install the skills with Inspan](getting-started.md#install-the-skills-with-inspan).
   It needs no caller and reads the skills fresh.
 - `wf.slot(name, { repo?, instance?, skills?, files?, profile? })` returns one
   [slot](getting-started.md#slots), `review`, `passes`, `delivery`, `models` or
@@ -315,7 +315,7 @@ parent and a child, and the service keeps every link and message in its store.
   the `credentials` patterns and returns `{ match, skill, how, skipped }`, or
   `null` when none matches.
 - `wf.slots({ repo?, instance?, skills?, files?, profile? })` returns every
-  slot at once, as `t3cm slots --json` prints it, with the caller `context`
+  slot at once, as `inspan slots --json` prints it, with the caller `context`
   and `warnings`. `profile`, or a route matching `files`, overlays a work
   profile as `wf.slot` does, and `profile` names the one that applied.
   `profiles` lists every configured profile with its `source`, the slots it
@@ -351,7 +351,7 @@ included, and `wake: false` suppresses one, except that `handoff` and `closed`
 always wake a thread parent. A send to the board ignores `wake`, since the board
 turns messages into cards and feed entries. A wake is one compact
 `t3_thread_send` (mode `queue`) of the form
-`[t3cm <kind> from=<label> msg=<handle>]`, with the body capped at `bodyCap`.
+`[inspan <kind> from=<label> msg=<handle>]`, with the body capped at `bodyCap`.
 `wf.show(handle)` returns the rest.
 
 Wakes to a busy thread wait in an outbox and go out as one combined message
@@ -379,7 +379,7 @@ issue can launch again, and its never-joined card closes. A launch that is
 still running gets the never-joined report once it has waited `down` minutes.
 
 To clear a board launch by hand, use the board's
-[pending routes](board.md#http-routes) or `t3cm doctor --repair`. Dropping
+[pending routes](board.md#http-routes) or `inspan doctor --repair`. Dropping
 a launch frees its slot and closes its never-joined card. It also gives back
 the pool pick of a launch that never got a thread. Retrying a launch drops it,
 then launches its issue again.
@@ -388,7 +388,7 @@ Each launch on the pending list, from the board or from `wf.openChild`, has a
 `launchId`, and the `wf.join` call in its brief carries it. When the thread
 has no link to that parent yet, the join fails if no pending launch has that
 `launchId` any more, or if the row under its parent and label has a different
-one. A join with no `launchId`, from a brief sent before t3cm gave launches
+one. A join with no `launchId`, from a brief sent before Inspan gave launches
 ids, fails when that row names a different thread. It also fails on a board
 launch that has no thread yet, unless that launch is itself from before the
 upgrade. A thread whose launch was dropped can't join late, and can't take
@@ -445,7 +445,7 @@ sent before `wf.pr`, with a line saying why, and returns `status: "ticket"`
 and `why`. That covers a ticket under an overseer thread, `relay` off, a
 worker's second PR, a `mergeOnly` brief, `checks: "none"`, no stored format, a
 delivery slot without a builtin `merge` stage, and a PR it cannot read or
-verify. [ADR 0015](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0015-structured-pr-events-from-the-worker.md)
+verify. [ADR 0015](https://github.com/OttoOps/inspan/blob/main/docs/adr/0015-structured-pr-events-from-the-worker.md)
 lists every case.
 
 ```js
@@ -479,8 +479,8 @@ on the head running or failed, or `UNSTABLE` when every check on the head that d
 checks. A check that ended `FAILURE`, `ERROR`, `TIMED_OUT`, `ACTION_REQUIRED`,
 `STALE` or any other outcome makes it refuse, and a check still running makes
 the pull request not mergeable yet, so `wf.merge` records it as waiting.
-[ADR 0016](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0016-merge-on-the-boards-answer.md)
-moved that case from `refused` to `waiting` on a repo with no merge queue. [ADR 0003](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0003-unstable-merge-state.md)
+[ADR 0016](https://github.com/OttoOps/inspan/blob/main/docs/adr/0016-merge-on-the-boards-answer.md)
+moved that case from `refused` to `waiting` on a repo with no merge queue. [ADR 0003](https://github.com/OttoOps/inspan/blob/main/docs/adr/0003-unstable-merge-state.md)
 has the reasoning. `wf.merge` never turns on
 auto-merge: on a merge-queue repo, auto-merge set on an already mergeable pull
 request never joins the queue. Every result carries `status`, `repo`, `pr` and
@@ -582,7 +582,7 @@ The ticket gets the answer as before when the service cannot decide: the
 brief gave no `method`, the reconcile is off, no open worker link holds the
 pull request, or the card predates this behavior. A `refused` result, or a
 `wf.merge` call that throws, also goes to the ticket, with the outcome.
-[ADR 0016](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0016-merge-on-the-boards-answer.md)
+[ADR 0016](https://github.com/OttoOps/inspan/blob/main/docs/adr/0016-merge-on-the-boards-answer.md)
 records the rules.
 
 ### wf.flow
@@ -678,7 +678,7 @@ A flow run launches a whole lane of the dependency graph, or an epic's open
 sub-issues, in dependency order. Its ready issues start at once, and each of
 the rest starts when its blockers close and a slot frees, with no further
 clicks. The service stores each run in `store.db`, so a run carries on after a
-t3cm restart.
+Inspan restart.
 
 `wf.flow.preview({ lane?, epic?, slots? })` shows what a run would do before
 anything changes. It takes exactly one of `lane`, a lane name as the graph's
@@ -784,7 +784,7 @@ message never reaches the watcher while one of them is still open. Each pick
 reads the state of those sub-issues, and of the skipped ones a nested epic
 waits on, in one GraphQL read.
 
-When an epic run starts, finishes or is cancelled, t3cm sends a `[t3cm reply]`
+When an epic run starts, finishes or is cancelled, Inspan sends a `[inspan reply]`
 to each open board ticket on the epic, its watcher, and the start resolves the
 epic's run card. A ticket with no issue identity counts when its label is the
 epic's, such as `widgets#10`, and its repository is the epic's or no other

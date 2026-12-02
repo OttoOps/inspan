@@ -1,10 +1,10 @@
 # GitHub App for agents
 
-Agent sessions call the GitHub API through `gh`, through t3cm's own `gh`
+Agent sessions call the GitHub API through `gh`, through Inspan's own `gh`
 calls, and through git pushes. When they all sign in as one person, they
 share that person's rate limit. A GitHub App installation has its own limit,
 so `inspan github-app` mints installation tokens for agents to use instead.
-[ADR 0029](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0029-agent-github-traffic-through-an-app.md)
+[ADR 0029](https://github.com/OttoOps/inspan/blob/main/docs/adr/0029-agent-github-traffic-through-an-app.md)
 records the decision.
 
 This page covers registering the App, setting it up in the config, and the
@@ -76,7 +76,7 @@ These steps need an owner of the OttoOps organization. Each one is done once.
 
 ```sh
 inspan github-app token --owner OttoOps
-inspan github-app token --repo OttoOps/t3-codemode
+inspan github-app token --repo OttoOps/inspan
 ```
 
 `token` prints an installation token for the account that owns the
@@ -100,7 +100,7 @@ replaced by `<redacted>`.
 ## Git credential helper
 
 ```sh
-printf 'protocol=https\nhost=github.com\npath=OttoOps/t3-codemode.git\n\n' | inspan github-app credential get
+printf 'protocol=https\nhost=github.com\npath=OttoOps/inspan.git\n\n' | inspan github-app credential get
 ```
 
 `credential` answers git's
