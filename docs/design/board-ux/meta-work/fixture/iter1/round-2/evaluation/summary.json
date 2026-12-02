@@ -2594,11 +2594,9 @@
         "claude_sonnet": {
           "probes": {
             "Z4": {
-              "status": "wrong",
-              "score": 0.0,
-              "critical_misreads": [
-                "CM1"
-              ],
+              "status": "exact",
+              "score": 1.0,
+              "critical_misreads": [],
               "found": [
                 "atlas#9",
                 "ledger#40",
@@ -2606,15 +2604,14 @@
                 "widgets#103"
               ],
               "matched_exact": [
+                "atlas#9",
                 "ledger#40",
                 "ledger#45",
                 "widgets#103"
               ],
               "missing": [],
               "extra": [],
-              "card_errors": [
-                "atlas#9:kind_ok=True,action_ok=False(action_matches=False,label_choice_ok=True,wrong_ids=[])"
-              ],
+              "card_errors": [],
               "diagnostic_viewport_counts": {
                 "desktop": 4,
                 "phone": 4,
@@ -2622,32 +2619,40 @@
               },
               "citation_valid": true,
               "citation_error": null,
-              "step_cost": "unreachable",
+              "step_cost": {
+                "view_switches": 0,
+                "scripted_scrolls": 0,
+                "fullpage_slice_scroll_lower_bound": 0,
+                "clicks": 0,
+                "minimum_step_lower_bound": 0,
+                "includes_fullpage_slice_lower_bound": false,
+                "images": [
+                  "S-1.png",
+                  "S-2.png"
+                ]
+              },
               "partial_navigation_cost": null,
               "reported_steps_needed": "0 steps (initial load on both desktop and phone)"
             },
             "C6": {
-              "status": "wrong",
-              "score": 0.0,
+              "status": "exact",
+              "score": 1.0,
               "critical_misreads": [],
               "matched_exact_groups": {
                 "sync_engine_v2": true,
                 "billing": true,
-                "offline_mode": false,
+                "offline_mode": true,
                 "ledger_v2": true,
-                "milestone_v23": false
+                "milestone_v23": true
               },
               "matched_partial_groups": {
                 "sync_engine_v2": true,
                 "billing": true,
-                "offline_mode": false,
+                "offline_mode": true,
                 "ledger_v2": true,
-                "milestone_v23": false
+                "milestone_v23": true
               },
-              "unknown_initiatives": [
-                "Offline mode (epic gizmo#20, no run)",
-                "Milestone v2.3 (milestone)"
-              ],
+              "unknown_initiatives": [],
               "duplicate_initiatives": [],
               "mixed_initiatives": [],
               "standalone_exact": true,
@@ -2655,7 +2660,17 @@
               "unassigned_count": 0,
               "citation_valid": true,
               "citation_error": null,
-              "step_cost": "unreachable",
+              "step_cost": {
+                "view_switches": 0,
+                "scripted_scrolls": 0,
+                "fullpage_slice_scroll_lower_bound": 0,
+                "clicks": 0,
+                "minimum_step_lower_bound": 0,
+                "includes_fullpage_slice_lower_bound": false,
+                "images": [
+                  "S-1.png"
+                ]
+              },
               "partial_navigation_cost": null,
               "reported_steps_needed": "0 steps. The 13 ticket labels come from the 'Open tickets' column of the Initiatives table. Only two ticket rows (widgets#100, widgets#103) are expanded in 'Issues in progress' without scrolling."
             },
@@ -2791,14 +2806,12 @@
               "release_z5_eligible": false
             }
           },
-          "exact_count": 3,
-          "exact_rate": 0.4286,
-          "raw_score_sum": 3.5,
-          "weighted_accuracy": 0.5,
-          "critical_misreads": [
-            "CM1"
-          ],
-          "critical_misread_count": 1
+          "exact_count": 5,
+          "exact_rate": 0.7143,
+          "raw_score_sum": 5.5,
+          "weighted_accuracy": 0.7857,
+          "critical_misreads": [],
+          "critical_misread_count": 0
         },
         "gpt_sol": {
           "probes": {
@@ -2884,21 +2897,31 @@
               "reported_steps_needed": "0 steps. The initiative rollup lists 13 open ticket labels; two detailed open-ticket rows, widgets#100 and widgets#103, are visible in Issues in progress."
             },
             "M5": {
-              "status": "wrong",
-              "score": 0.0,
+              "status": "exact",
+              "score": 1.0,
               "critical_misreads": [],
               "sync_ok": true,
               "billing_ok": true,
               "offline_ok": true,
-              "ledger_v2_ok": false,
-              "milestone_v23_ok": false,
-              "bad_counts_any": true,
+              "ledger_v2_ok": true,
+              "milestone_v23_ok": true,
+              "bad_counts_any": false,
               "wrong_health_any": false,
               "extra_initiatives": [],
               "flagged_contradiction": false,
               "citation_valid": true,
               "citation_error": null,
-              "step_cost": "unreachable",
+              "step_cost": {
+                "view_switches": 0,
+                "scripted_scrolls": 0,
+                "fullpage_slice_scroll_lower_bound": 0,
+                "clicks": 0,
+                "minimum_step_lower_bound": 0,
+                "includes_fullpage_slice_lower_bound": false,
+                "images": [
+                  "S-1.png"
+                ]
+              },
               "partial_navigation_cost": null,
               "reported_steps_needed": "0 steps; all five initiative rollups are visible."
             },
@@ -3005,10 +3028,10 @@
               "release_z5_eligible": false
             }
           },
-          "exact_count": 5,
-          "exact_rate": 0.7143,
-          "raw_score_sum": 5.0,
-          "weighted_accuracy": 0.7143,
+          "exact_count": 6,
+          "exact_rate": 0.8571,
+          "raw_score_sum": 6.0,
+          "weighted_accuracy": 0.8571,
           "critical_misreads": [],
           "critical_misread_count": 0
         },
@@ -3096,21 +3119,31 @@
               "reported_steps_needed": "0 steps (all 13 open ticket labels and their initiative/standalone grouping are visible in the Initiatives table on S-1.png; 2 individual open ticket rows are visible above the fold in Issues in progress)"
             },
             "M5": {
-              "status": "wrong",
-              "score": 0.0,
+              "status": "exact",
+              "score": 1.0,
               "critical_misreads": [],
               "sync_ok": true,
               "billing_ok": true,
               "offline_ok": true,
-              "ledger_v2_ok": false,
+              "ledger_v2_ok": true,
               "milestone_v23_ok": true,
-              "bad_counts_any": true,
+              "bad_counts_any": false,
               "wrong_health_any": false,
               "extra_initiatives": [],
               "flagged_contradiction": false,
               "citation_valid": true,
               "citation_error": null,
-              "step_cost": "unreachable",
+              "step_cost": {
+                "view_switches": 0,
+                "scripted_scrolls": 0,
+                "fullpage_slice_scroll_lower_bound": 0,
+                "clicks": 0,
+                "minimum_step_lower_bound": 0,
+                "includes_fullpage_slice_lower_bound": false,
+                "images": [
+                  "S-1.png"
+                ]
+              },
               "partial_navigation_cost": null,
               "reported_steps_needed": "0 steps"
             },
@@ -3217,10 +3250,10 @@
               "release_z5_eligible": false
             }
           },
-          "exact_count": 5,
-          "exact_rate": 0.7143,
-          "raw_score_sum": 5.0,
-          "weighted_accuracy": 0.7143,
+          "exact_count": 6,
+          "exact_rate": 0.8571,
+          "raw_score_sum": 6.0,
+          "weighted_accuracy": 0.8571,
           "critical_misreads": [],
           "critical_misread_count": 0
         }
@@ -3250,23 +3283,21 @@
         "passes_z5_path_gate": false
       },
       "release_z5_all_models_eligible": false,
-      "raw_exact_total": 13,
-      "raw_score_total": 13.5,
+      "raw_exact_total": 17,
+      "raw_score_total": 17.5,
       "total_probe_slots": 21,
-      "mean_exact_rate": 0.619,
-      "mean_weighted_accuracy": 0.6429,
-      "total_critical_misreads": 1
+      "mean_exact_rate": 0.8095,
+      "mean_weighted_accuracy": 0.8333,
+      "total_critical_misreads": 0
     },
     "iter1-dispatch-full": {
       "models": {
         "claude_sonnet": {
           "probes": {
             "Z4": {
-              "status": "wrong",
-              "score": 0.0,
-              "critical_misreads": [
-                "CM1"
-              ],
+              "status": "exact",
+              "score": 1.0,
+              "critical_misreads": [],
               "found": [
                 "atlas#9",
                 "ledger#40",
@@ -3274,15 +3305,14 @@
                 "widgets#103"
               ],
               "matched_exact": [
+                "atlas#9",
                 "ledger#40",
                 "ledger#45",
                 "widgets#103"
               ],
               "missing": [],
               "extra": [],
-              "card_errors": [
-                "atlas#9:kind_ok=True,action_ok=False(action_matches=False,label_choice_ok=True,wrong_ids=[])"
-              ],
+              "card_errors": [],
               "diagnostic_viewport_counts": {
                 "desktop": 4,
                 "phone": 4,
@@ -3290,32 +3320,40 @@
               },
               "citation_valid": true,
               "citation_error": null,
-              "step_cost": "unreachable",
+              "step_cost": {
+                "view_switches": 0,
+                "scripted_scrolls": 0,
+                "fullpage_slice_scroll_lower_bound": 0,
+                "clicks": 0,
+                "minimum_step_lower_bound": 0,
+                "includes_fullpage_slice_lower_bound": false,
+                "images": [
+                  "S-1.png",
+                  "S-6.png"
+                ]
+              },
               "partial_navigation_cost": null,
               "reported_steps_needed": "0 steps (landing views on desktop S-1 and phone S-6)"
             },
             "C6": {
-              "status": "wrong",
-              "score": 0.0,
+              "status": "exact",
+              "score": 1.0,
               "critical_misreads": [],
               "matched_exact_groups": {
                 "sync_engine_v2": true,
                 "billing": true,
-                "offline_mode": false,
+                "offline_mode": true,
                 "ledger_v2": true,
-                "milestone_v23": false
+                "milestone_v23": true
               },
               "matched_partial_groups": {
                 "sync_engine_v2": true,
                 "billing": true,
-                "offline_mode": false,
+                "offline_mode": true,
                 "ledger_v2": true,
-                "milestone_v23": false
+                "milestone_v23": true
               },
-              "unknown_initiatives": [
-                "Offline mode (epic gizmo#20, no run)",
-                "Milestone v2.3 (milestone)"
-              ],
+              "unknown_initiatives": [],
               "duplicate_initiatives": [],
               "mixed_initiatives": [],
               "standalone_exact": true,
@@ -3323,7 +3361,17 @@
               "unassigned_count": 0,
               "citation_valid": true,
               "citation_error": null,
-              "step_cost": "unreachable",
+              "step_cost": {
+                "view_switches": 0,
+                "scripted_scrolls": 0,
+                "fullpage_slice_scroll_lower_bound": 0,
+                "clicks": 0,
+                "minimum_step_lower_bound": 0,
+                "includes_fullpage_slice_lower_bound": false,
+                "images": [
+                  "S-1.png"
+                ]
+              },
               "partial_navigation_cost": null,
               "reported_steps_needed": "0 steps. Labels are read from the Open tickets column of the Initiatives table on the landing view (13 matches the 'Issues in progress 13' header); only 2 rows of the Issues in progress list itself are visible without scrolling. Sub-epic widgets#110 is nested under widgets#100 and is not counted as an open ticket."
             },
@@ -3469,14 +3517,12 @@
               "release_z5_eligible": true
             }
           },
-          "exact_count": 4,
-          "exact_rate": 0.5714,
-          "raw_score_sum": 4.5,
-          "weighted_accuracy": 0.6429,
-          "critical_misreads": [
-            "CM1"
-          ],
-          "critical_misread_count": 1
+          "exact_count": 6,
+          "exact_rate": 0.8571,
+          "raw_score_sum": 6.5,
+          "weighted_accuracy": 0.9286,
+          "critical_misreads": [],
+          "critical_misread_count": 0
         },
         "gpt_sol": {
           "probes": {
@@ -3562,21 +3608,31 @@
               "reported_steps_needed": "0 interactions. The initiative table lists all open ticket memberships; two actual ticket rows are visible in Issues in progress."
             },
             "M5": {
-              "status": "wrong",
-              "score": 0.0,
+              "status": "exact",
+              "score": 1.0,
               "critical_misreads": [],
               "sync_ok": true,
               "billing_ok": true,
               "offline_ok": true,
-              "ledger_v2_ok": false,
-              "milestone_v23_ok": false,
-              "bad_counts_any": true,
+              "ledger_v2_ok": true,
+              "milestone_v23_ok": true,
+              "bad_counts_any": false,
               "wrong_health_any": false,
               "extra_initiatives": [],
               "flagged_contradiction": false,
               "citation_valid": true,
               "citation_error": null,
-              "step_cost": "unreachable",
+              "step_cost": {
+                "view_switches": 0,
+                "scripted_scrolls": 0,
+                "fullpage_slice_scroll_lower_bound": 0,
+                "clicks": 0,
+                "minimum_step_lower_bound": 0,
+                "includes_fullpage_slice_lower_bound": false,
+                "images": [
+                  "S-1.png"
+                ]
+              },
               "partial_navigation_cost": null,
               "reported_steps_needed": "0 interactions."
             },
@@ -3685,10 +3741,10 @@
               "release_z5_eligible": true
             }
           },
-          "exact_count": 5,
-          "exact_rate": 0.7143,
-          "raw_score_sum": 5.0,
-          "weighted_accuracy": 0.7143,
+          "exact_count": 6,
+          "exact_rate": 0.8571,
+          "raw_score_sum": 6.0,
+          "weighted_accuracy": 0.8571,
           "critical_misreads": [],
           "critical_misread_count": 0
         },
@@ -3776,21 +3832,32 @@
               "reported_steps_needed": "0 view switches, 0 scrolls, 0 clicks (all 13 open tickets and their initiative/standalone groupings are shown in the Initiatives table on S-1.png; 2 open ticket rows are visible without scrolling in Issues in progress)"
             },
             "M5": {
-              "status": "wrong",
-              "score": 0.0,
+              "status": "exact",
+              "score": 1.0,
               "critical_misreads": [],
               "sync_ok": true,
               "billing_ok": true,
               "offline_ok": true,
-              "ledger_v2_ok": false,
+              "ledger_v2_ok": true,
               "milestone_v23_ok": true,
-              "bad_counts_any": true,
+              "bad_counts_any": false,
               "wrong_health_any": false,
               "extra_initiatives": [],
               "flagged_contradiction": true,
               "citation_valid": true,
               "citation_error": null,
-              "step_cost": "unreachable",
+              "step_cost": {
+                "view_switches": 0,
+                "scripted_scrolls": 0,
+                "fullpage_slice_scroll_lower_bound": 0,
+                "clicks": 1,
+                "minimum_step_lower_bound": 1,
+                "includes_fullpage_slice_lower_bound": false,
+                "images": [
+                  "S-1.png",
+                  "S-2.png"
+                ]
+              },
               "partial_navigation_cost": null,
               "reported_steps_needed": "0 view switches, 0 scrolls, 0 clicks on S-1.png for all 5 active initiatives' progress, state counts, and health (plus 1 click to S-2.png to observe Sync engine v2's '6 waiting' vs 'Waiting on dependencies (7)' count mismatch)"
             },
@@ -3907,10 +3974,10 @@
               "release_z5_eligible": true
             }
           },
-          "exact_count": 6,
-          "exact_rate": 0.8571,
-          "raw_score_sum": 6.0,
-          "weighted_accuracy": 0.8571,
+          "exact_count": 7,
+          "exact_rate": 1.0,
+          "raw_score_sum": 7.0,
+          "weighted_accuracy": 1.0,
           "critical_misreads": [],
           "critical_misread_count": 0
         }
@@ -3936,23 +4003,21 @@
         "passes_z5_path_gate": true
       },
       "release_z5_all_models_eligible": true,
-      "raw_exact_total": 15,
-      "raw_score_total": 15.5,
+      "raw_exact_total": 19,
+      "raw_score_total": 19.5,
       "total_probe_slots": 21,
-      "mean_exact_rate": 0.7143,
-      "mean_weighted_accuracy": 0.7381,
-      "total_critical_misreads": 1
+      "mean_exact_rate": 0.9048,
+      "mean_weighted_accuracy": 0.9286,
+      "total_critical_misreads": 0
     },
     "iter1-workspace-landing": {
       "models": {
         "claude_sonnet": {
           "probes": {
             "Z4": {
-              "status": "wrong",
-              "score": 0.0,
-              "critical_misreads": [
-                "CM1"
-              ],
+              "status": "exact",
+              "score": 1.0,
+              "critical_misreads": [],
               "found": [
                 "atlas#9",
                 "ledger#40",
@@ -3960,15 +4025,14 @@
                 "widgets#103"
               ],
               "matched_exact": [
+                "atlas#9",
                 "ledger#40",
                 "ledger#45",
                 "widgets#103"
               ],
               "missing": [],
               "extra": [],
-              "card_errors": [
-                "atlas#9:kind_ok=True,action_ok=False(action_matches=False,label_choice_ok=True,wrong_ids=[])"
-              ],
+              "card_errors": [],
               "diagnostic_viewport_counts": {
                 "desktop": 4,
                 "phone": 4,
@@ -3976,7 +4040,17 @@
               },
               "citation_valid": true,
               "citation_error": null,
-              "step_cost": "unreachable",
+              "step_cost": {
+                "view_switches": 0,
+                "scripted_scrolls": 0,
+                "fullpage_slice_scroll_lower_bound": 0,
+                "clicks": 0,
+                "minimum_step_lower_bound": 0,
+                "includes_fullpage_slice_lower_bound": false,
+                "images": [
+                  "S-1.png"
+                ]
+              },
               "partial_navigation_cost": null,
               "reported_steps_needed": "0 steps (initial desktop landing); the 'Needs you 4' nav count matches"
             },
@@ -4021,21 +4095,31 @@
               "reported_steps_needed": "0 steps (Initiatives table 'Open tickets' column on desktop landing)"
             },
             "M5": {
-              "status": "wrong",
-              "score": 0.0,
+              "status": "exact",
+              "score": 1.0,
               "critical_misreads": [],
               "sync_ok": true,
               "billing_ok": true,
               "offline_ok": true,
-              "ledger_v2_ok": false,
+              "ledger_v2_ok": true,
               "milestone_v23_ok": true,
-              "bad_counts_any": true,
+              "bad_counts_any": false,
               "wrong_health_any": false,
               "extra_initiatives": [],
               "flagged_contradiction": true,
               "citation_valid": true,
               "citation_error": null,
-              "step_cost": "unreachable",
+              "step_cost": {
+                "view_switches": 0,
+                "scripted_scrolls": 0,
+                "fullpage_slice_scroll_lower_bound": 0,
+                "clicks": 0,
+                "minimum_step_lower_bound": 0,
+                "includes_fullpage_slice_lower_bound": false,
+                "images": [
+                  "S-1.png"
+                ]
+              },
               "partial_navigation_cost": null,
               "reported_steps_needed": "0 steps (Initiatives table on desktop landing)"
             },
@@ -4142,14 +4226,12 @@
               "release_z5_eligible": false
             }
           },
-          "exact_count": 4,
-          "exact_rate": 0.5714,
-          "raw_score_sum": 4.0,
-          "weighted_accuracy": 0.5714,
-          "critical_misreads": [
-            "CM1"
-          ],
-          "critical_misread_count": 1
+          "exact_count": 6,
+          "exact_rate": 0.8571,
+          "raw_score_sum": 6.0,
+          "weighted_accuracy": 0.8571,
+          "critical_misreads": [],
+          "critical_misread_count": 0
         },
         "gpt_sol": {
           "probes": {
@@ -4235,22 +4317,32 @@
               "reported_steps_needed": "0 interactions. The initiative table lists all 13 open ticket labels. The Issues in progress pane shows 2 individual ticket rows: widgets#100 and a partially visible widgets#103."
             },
             "M5": {
-              "status": "wrong",
-              "score": 0.0,
+              "status": "partial",
+              "score": 0.5,
               "critical_misreads": [],
               "sync_ok": true,
               "billing_ok": true,
               "offline_ok": true,
-              "ledger_v2_ok": false,
+              "ledger_v2_ok": true,
               "milestone_v23_ok": false,
-              "bad_counts_any": true,
+              "bad_counts_any": false,
               "wrong_health_any": false,
               "extra_initiatives": [],
               "flagged_contradiction": false,
               "citation_valid": true,
               "citation_error": null,
               "step_cost": "unreachable",
-              "partial_navigation_cost": null,
+              "partial_navigation_cost": {
+                "view_switches": 0,
+                "scripted_scrolls": 0,
+                "fullpage_slice_scroll_lower_bound": 0,
+                "clicks": 0,
+                "minimum_step_lower_bound": 0,
+                "includes_fullpage_slice_lower_bound": false,
+                "images": [
+                  "S-1.png"
+                ]
+              },
               "reported_steps_needed": "0 interactions."
             },
             "M6": {
@@ -4358,8 +4450,8 @@
           },
           "exact_count": 5,
           "exact_rate": 0.7143,
-          "raw_score_sum": 5.0,
-          "weighted_accuracy": 0.7143,
+          "raw_score_sum": 5.5,
+          "weighted_accuracy": 0.7857,
           "critical_misreads": [],
           "critical_misread_count": 0
         },
@@ -4447,22 +4539,32 @@
               "reported_steps_needed": "0 steps (all 13 open tickets and their initiative/standalone groupings are listed in the Initiatives table Open tickets column on S-1.png; 2 open ticket rows, widgets#100 full and widgets#103 partial, are visible in the Issues in progress list without scrolling)"
             },
             "M5": {
-              "status": "wrong",
-              "score": 0.0,
+              "status": "partial",
+              "score": 0.5,
               "critical_misreads": [],
               "sync_ok": true,
               "billing_ok": true,
               "offline_ok": true,
-              "ledger_v2_ok": false,
+              "ledger_v2_ok": true,
               "milestone_v23_ok": false,
-              "bad_counts_any": true,
+              "bad_counts_any": false,
               "wrong_health_any": false,
               "extra_initiatives": [],
               "flagged_contradiction": false,
               "citation_valid": true,
               "citation_error": null,
               "step_cost": "unreachable",
-              "partial_navigation_cost": null,
+              "partial_navigation_cost": {
+                "view_switches": 0,
+                "scripted_scrolls": 0,
+                "fullpage_slice_scroll_lower_bound": 0,
+                "clicks": 0,
+                "minimum_step_lower_bound": 0,
+                "includes_fullpage_slice_lower_bound": false,
+                "images": [
+                  "S-1.png"
+                ]
+              },
               "reported_steps_needed": "0 steps (all 5 active initiatives with progress, state counts, and health badges are shown in the Initiatives table on S-1.png; Milestone v2.3 shows open/running/ready counts and due date rather than a done/total or step fraction)"
             },
             "M6": {
@@ -4570,8 +4672,8 @@
           },
           "exact_count": 5,
           "exact_rate": 0.7143,
-          "raw_score_sum": 5.0,
-          "weighted_accuracy": 0.7143,
+          "raw_score_sum": 5.5,
+          "weighted_accuracy": 0.7857,
           "critical_misreads": [],
           "critical_misread_count": 0
         }
@@ -4601,12 +4703,12 @@
         "passes_z5_path_gate": false
       },
       "release_z5_all_models_eligible": false,
-      "raw_exact_total": 14,
-      "raw_score_total": 14.0,
+      "raw_exact_total": 16,
+      "raw_score_total": 17.0,
       "total_probe_slots": 21,
-      "mean_exact_rate": 0.6667,
-      "mean_weighted_accuracy": 0.6667,
-      "total_critical_misreads": 1
+      "mean_exact_rate": 0.7619,
+      "mean_weighted_accuracy": 0.8095,
+      "total_critical_misreads": 0
     },
     "iter1-workspace-full": {
       "models": {
@@ -4654,26 +4756,24 @@
               "reported_steps_needed": "0 steps (initial load, no view switches, scrolls or clicks)"
             },
             "C6": {
-              "status": "wrong",
-              "score": 0.0,
+              "status": "exact",
+              "score": 1.0,
               "critical_misreads": [],
               "matched_exact_groups": {
                 "sync_engine_v2": true,
                 "billing": true,
-                "offline_mode": false,
+                "offline_mode": true,
                 "ledger_v2": true,
                 "milestone_v23": true
               },
               "matched_partial_groups": {
                 "sync_engine_v2": true,
                 "billing": true,
-                "offline_mode": false,
+                "offline_mode": true,
                 "ledger_v2": true,
                 "milestone_v23": true
               },
-              "unknown_initiatives": [
-                "Offline mode (epic gizmo#20, no run)"
-              ],
+              "unknown_initiatives": [],
               "duplicate_initiatives": [],
               "mixed_initiatives": [],
               "standalone_exact": true,
@@ -4681,26 +4781,46 @@
               "unassigned_count": 0,
               "citation_valid": true,
               "citation_error": null,
-              "step_cost": "unreachable",
+              "step_cost": {
+                "view_switches": 0,
+                "scripted_scrolls": 0,
+                "fullpage_slice_scroll_lower_bound": 0,
+                "clicks": 0,
+                "minimum_step_lower_bound": 0,
+                "includes_fullpage_slice_lower_bound": false,
+                "images": [
+                  "S-1.png"
+                ]
+              },
               "partial_navigation_cost": null,
               "reported_steps_needed": "0 steps; counted from the Open tickets column of the Initiatives table on the initial load (the Issues in progress list below it is mostly cut off at this step)"
             },
             "M5": {
-              "status": "wrong",
-              "score": 0.0,
+              "status": "exact",
+              "score": 1.0,
               "critical_misreads": [],
               "sync_ok": true,
               "billing_ok": true,
               "offline_ok": true,
-              "ledger_v2_ok": false,
-              "milestone_v23_ok": false,
-              "bad_counts_any": true,
+              "ledger_v2_ok": true,
+              "milestone_v23_ok": true,
+              "bad_counts_any": false,
               "wrong_health_any": false,
               "extra_initiatives": [],
               "flagged_contradiction": false,
               "citation_valid": true,
               "citation_error": null,
-              "step_cost": "unreachable",
+              "step_cost": {
+                "view_switches": 0,
+                "scripted_scrolls": 0,
+                "fullpage_slice_scroll_lower_bound": 0,
+                "clicks": 0,
+                "minimum_step_lower_bound": 0,
+                "includes_fullpage_slice_lower_bound": false,
+                "images": [
+                  "S-1.png"
+                ]
+              },
               "partial_navigation_cost": null,
               "reported_steps_needed": "0 steps (initial load)"
             },
@@ -4807,10 +4927,10 @@
               "release_z5_eligible": true
             }
           },
-          "exact_count": 4,
-          "exact_rate": 0.5714,
-          "raw_score_sum": 4.0,
-          "weighted_accuracy": 0.5714,
+          "exact_count": 6,
+          "exact_rate": 0.8571,
+          "raw_score_sum": 6.0,
+          "weighted_accuracy": 0.8571,
           "critical_misreads": [],
           "critical_misread_count": 0
         },
@@ -4898,22 +5018,32 @@
               "reported_steps_needed": "0 steps. The initiative table lists all 13 open tickets. Two issue rows are visible in the Issues in progress list, including the partially visible widgets#103 row."
             },
             "M5": {
-              "status": "wrong",
-              "score": 0.0,
+              "status": "partial",
+              "score": 0.5,
               "critical_misreads": [],
               "sync_ok": true,
               "billing_ok": true,
               "offline_ok": true,
-              "ledger_v2_ok": false,
+              "ledger_v2_ok": true,
               "milestone_v23_ok": false,
-              "bad_counts_any": true,
+              "bad_counts_any": false,
               "wrong_health_any": false,
               "extra_initiatives": [],
               "flagged_contradiction": false,
               "citation_valid": true,
               "citation_error": null,
               "step_cost": "unreachable",
-              "partial_navigation_cost": null,
+              "partial_navigation_cost": {
+                "view_switches": 0,
+                "scripted_scrolls": 0,
+                "fullpage_slice_scroll_lower_bound": 0,
+                "clicks": 0,
+                "minimum_step_lower_bound": 0,
+                "includes_fullpage_slice_lower_bound": false,
+                "images": [
+                  "S-1.png"
+                ]
+              },
               "reported_steps_needed": "0 steps. Milestone v2.3 shows 1 open and a due date, but no done/total or step progress."
             },
             "M6": {
@@ -5032,8 +5162,8 @@
           },
           "exact_count": 6,
           "exact_rate": 0.8571,
-          "raw_score_sum": 6.0,
-          "weighted_accuracy": 0.8571,
+          "raw_score_sum": 6.5,
+          "weighted_accuracy": 0.9286,
           "critical_misreads": [],
           "critical_misread_count": 0
         },
@@ -5121,22 +5251,32 @@
               "reported_steps_needed": "0 steps (initial load on desktop landing S-1.png; 0 view switches, 0 scrolls, 0 clicks)"
             },
             "M5": {
-              "status": "wrong",
-              "score": 0.0,
+              "status": "partial",
+              "score": 0.5,
               "critical_misreads": [],
               "sync_ok": true,
               "billing_ok": true,
               "offline_ok": true,
-              "ledger_v2_ok": false,
+              "ledger_v2_ok": true,
               "milestone_v23_ok": false,
-              "bad_counts_any": true,
+              "bad_counts_any": false,
               "wrong_health_any": false,
               "extra_initiatives": [],
               "flagged_contradiction": false,
               "citation_valid": true,
               "citation_error": null,
               "step_cost": "unreachable",
-              "partial_navigation_cost": null,
+              "partial_navigation_cost": {
+                "view_switches": 0,
+                "scripted_scrolls": 0,
+                "fullpage_slice_scroll_lower_bound": 0,
+                "clicks": 0,
+                "minimum_step_lower_bound": 0,
+                "includes_fullpage_slice_lower_bound": false,
+                "images": [
+                  "S-1.png"
+                ]
+              },
               "reported_steps_needed": "0 steps (initial load on desktop landing S-1.png; 0 view switches, 0 scrolls, 0 clicks)"
             },
             "M6": {
@@ -5254,8 +5394,8 @@
           },
           "exact_count": 6,
           "exact_rate": 0.8571,
-          "raw_score_sum": 6.0,
-          "weighted_accuracy": 0.8571,
+          "raw_score_sum": 6.5,
+          "weighted_accuracy": 0.9286,
           "critical_misreads": [],
           "critical_misread_count": 0
         }
@@ -5281,11 +5421,11 @@
         "passes_z5_path_gate": true
       },
       "release_z5_all_models_eligible": true,
-      "raw_exact_total": 16,
-      "raw_score_total": 16.0,
+      "raw_exact_total": 18,
+      "raw_score_total": 19.0,
       "total_probe_slots": 21,
-      "mean_exact_rate": 0.7619,
-      "mean_weighted_accuracy": 0.7619,
+      "mean_exact_rate": 0.8571,
+      "mean_weighted_accuracy": 0.9048,
       "total_critical_misreads": 0
     }
   },
@@ -11531,27 +11671,27 @@
   },
   "candidate_audit": {
     "board_dispatch_iter1": {
-      "condition2_pass": false,
+      "condition2_pass": true,
       "condition2": {
         "panel_complete": true,
         "baseline_landing_panel_complete": true,
-        "zero_critical_misreads": false,
+        "zero_critical_misreads": true,
         "zero_m7_header_misreads": true,
-        "z4_landing_100pct": false,
-        "a_land_ge_075": false,
-        "e_land_ge_065": false,
+        "z4_landing_100pct": true,
+        "a_land_ge_075": true,
+        "e_land_ge_065": true,
         "a_land_gain_ge_040": true,
-        "a_full_ge_090": false,
-        "e_full_ge_085": false,
-        "full_every_model_ge_6_of_7": false,
+        "a_full_ge_090": true,
+        "e_full_ge_085": true,
+        "full_every_model_ge_6_of_7": true,
         "z5_audited_trace_eligible": true,
         "metrics": {
-          "a_land": 0.6429,
-          "e_land": 0.619,
+          "a_land": 0.8333,
+          "e_land": 0.8095,
           "b_land": 0.0476,
-          "a_full": 0.7381,
-          "e_full": 0.7143,
-          "total_cm": 2
+          "a_full": 0.9286,
+          "e_full": 0.9048,
+          "total_cm": 0
         }
       },
       "condition3_pass": false,
@@ -11736,27 +11876,27 @@
       "all_layer1_layer2_pass": false
     },
     "board_workspace_iter1": {
-      "condition2_pass": false,
+      "condition2_pass": true,
       "condition2": {
         "panel_complete": true,
         "baseline_landing_panel_complete": true,
-        "zero_critical_misreads": false,
+        "zero_critical_misreads": true,
         "zero_m7_header_misreads": true,
-        "z4_landing_100pct": false,
-        "a_land_ge_075": false,
+        "z4_landing_100pct": true,
+        "a_land_ge_075": true,
         "e_land_ge_065": true,
         "a_land_gain_ge_040": true,
-        "a_full_ge_090": false,
-        "e_full_ge_085": false,
-        "full_every_model_ge_6_of_7": false,
+        "a_full_ge_090": true,
+        "e_full_ge_085": true,
+        "full_every_model_ge_6_of_7": true,
         "z5_audited_trace_eligible": true,
         "metrics": {
-          "a_land": 0.6667,
-          "e_land": 0.6667,
+          "a_land": 0.8095,
+          "e_land": 0.7619,
           "b_land": 0.1667,
-          "a_full": 0.7619,
-          "e_full": 0.7619,
-          "total_cm": 1
+          "a_full": 0.9048,
+          "e_full": 0.8571,
+          "total_cm": 0
         }
       },
       "condition3_pass": true,
@@ -11917,7 +12057,7 @@
           "pass": true
         }
       },
-      "all_layer1_layer2_pass": false
+      "all_layer1_layer2_pass": true
     }
   }
 }
