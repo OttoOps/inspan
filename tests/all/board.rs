@@ -6999,6 +6999,7 @@ const tree = [
   T("acme/e#5", {{ last: {{ kind: "gate", dismissed: true, head: '**ACTION NEEDED:** reply "merge" to merge #12, here: https://github.com/acme/e/pull/12', at: "10:00 MST" }} }}),
   T("acme/f#6", {{ last: {{ kind: "gate", head: 'acme/f#6 get a signing identity, then reply "ready"', at: "10:00 MST" }} }}),
   T("acme/g#7", {{ last: {{ kind: "gate", dismissed: true, head: 'acme/g#7 get a signing identity, then reply "ready"', at: "10:00 MST" }} }}),
+  T("acme/h#8", {{ last: {{ kind: "gate", head: 'acme/h#8: get a signing identity, then reply "ready"', at: "10:00 MST" }} }}),
   T("acme/d#4", {{ last: {{ kind: "event", head: "PR 1/2 opened: https://github.com/acme/d/pull/9, head 0123456789abcdef0123 Publishing: template", at: "10:00 MST" }} }}),
 ];
 emitState({{ ...base, cards: [], tree }});
@@ -7007,7 +7008,7 @@ return {{
   titles: ["acme/a#1", "acme/b#2", "acme/c#3"].map((l) => text(l, "title")),
   answered: text("acme/c#3", "note"),
   dismissed: text("acme/e#5", "note"),
-  labelled: [text("acme/f#6", "note"), text("acme/g#7", "note")],
+  labelled: [text("acme/f#6", "note"), text("acme/g#7", "note"), text("acme/h#8", "note")],
   needsHidden: row("acme/c#3").querySelector('[data-part="needs"]').hidden,
   state: row("acme/c#3").dataset.state,
   note: text("acme/d#4", "note"),
@@ -7022,9 +7023,10 @@ return {{
         r["labelled"],
         json!([
             "Answered: reply \"ready\" after you get a signing identity",
-            "Dismissed: reply \"ready\" after you get a signing identity"
+            "Dismissed: reply \"ready\" after you get a signing identity",
+            "Answered: reply \"ready\" after you get a signing identity"
         ]),
-        "the row drops its own ticket key from the prompt: {r}"
+        "the row drops its own ticket key, with or without a colon, from the prompt: {r}"
     );
     assert_eq!((&r["needsHidden"], &r["state"]), (&json!(true), &json!("idle")), "{r}");
     assert_eq!(r["note"], "PR 1/2 opened: #9, head 0123456", "{r}");
