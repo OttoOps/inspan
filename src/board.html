@@ -5444,13 +5444,15 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
     byId.get(id).rows.push(r);
   }
   const deco = new Map();
+  const live = new Set([...needs.values()].flat().map(cardSeen));
   const groups = [...byId.values()].map((g) => {
     Object.assign(g, groupInfo(g.id, fx, every, by, names));
     g.attention = g.rows.some((r) => r.st === "blocked" || r.st === "fail" || r.st === "need");
     g.stall = by === "initiative" && !g.attention ? groupStall(g) : null;
     g.items = arrangeGroup(g, cmp, rootOf, up, by);
     g.quiet = g.items.filter((x) => x.r && x.r.quiet).map((x) => x.r);
-    const o = tix.open.get(by + ":" + g.id);
+    let o = tix.open.get(by + ":" + g.id);
+    if (o && o.cards.some((id) => !live.has(id))) { tix.open.delete(by + ":" + g.id); o = null; }
     g.open = o && o.att === g.attention ? o.open : by !== "initiative" || g.attention;
     g.quietOpen = !!tix.quiet.get(g.id);
     const lead = g.items.find((x) => x.r && x.r.watcher);
@@ -5680,7 +5682,7 @@ function revealTicket(thread) {
   const el = $("open").querySelector('[data-thread="' + CSS.escape(thread) + '"]');
   const g = el && el.hidden ? tixGroup(el.dataset.init) : null;
   if (!g) return;
-  if (!g.open) tix.open.set(tix.by + ":" + g.id, { open: true, att: g.attention });
+  if (!g.open) tix.open.set(tix.by + ":" + g.id, tixHold(g, true));
   if (g.quiet.some((r) => r.t.thread === thread)) tix.quiet.set(g.id, true);
   repaintTix();
 }
@@ -5689,10 +5691,14 @@ function tixGroup(id) {
   return tix.layout ? tix.layout.groups.find((g) => g.id === id) || null : null;
 }
 
+function tixHold(g, open) {
+  return { open, att: g.attention, cards: g.rows.flatMap((r) => r.cards.map(cardSeen)) };
+}
+
 function toggleTixGroup(id) {
   const g = tixGroup(id);
   if (!g) return;
-  tix.open.set(tix.by + ":" + id, { open: !g.open, att: g.attention });
+  tix.open.set(tix.by + ":" + id, tixHold(g, !g.open));
   repaintTix();
   announce(g.name + (g.open ? " collapsed." : " expanded."));
 }
@@ -5722,9 +5728,9 @@ function tixFold() {
   tix.quiet.clear();
   for (const g of L.groups) {
     if (!L.allOpen) {
-      tix.open.set(pre + g.id, { open: true, att: g.attention });
+      tix.open.set(pre + g.id, tixHold(g, true));
       if (g.quiet.length) tix.quiet.set(g.id, true);
-    } else if (tix.by !== "initiative") tix.open.set(pre + g.id, { open: g.attention, att: g.attention });
+    } else if (tix.by !== "initiative") tix.open.set(pre + g.id, tixHold(g, g.attention));
   }
   repaintTix();
   announce(L.allOpen ? "Healthy groups folded in Issues in progress." : "Every group expanded in Issues in progress.");
