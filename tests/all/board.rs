@@ -17009,3 +17009,203 @@ async fn launch_ticket_and_dispatch_resolve_and_carry_a_work_profile() {
         s.h.exec("async () => wf.dispatch({ project: 'p-widgets', request: 'Cut a release.', profile: 'gone' })").await;
     assert!(err_text(&out).contains("no profile \"gone\""), "{}", out.text);
 }
+
+const FOLD_PROBE: &str = r##"
+const fold = (k) => {
+  const pane = { dec: "p-dec", init: "p-init", tix: "p-tix", prs: "p-prs" }[k];
+  const btn = { dec: "dec-fold", init: "init-fold", tix: "tix-pfold", prs: "prs-fold" }[k];
+  return { folded: el(pane).hasAttribute("data-folded"), body: !el(k + "-body").hidden, text: el(btn).textContent,
+    expanded: el(btn).getAttribute("aria-expanded"), label: el(btn).getAttribute("aria-label"),
+    sum: el(k + "-fsum").hidden ? null : el(k + "-fsum").textContent, saved: localStorage.getItem("t3board." + k + "Fold") };
+};
+const said = () => { advance(100); return el("live").textContent; };
+const press = (id) => { el(id).dispatch("click"); return said(); };
+const grid = () => el("dgrid").getAttribute("data-fold");
+"##;
+
+fn fold_page(html: &str, st: &Value, prelude: &str, body: &str) -> Value {
+    run_page_async_with(
+        html,
+        prelude,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{INITS}
+{FOLD_PROBE}
+view = flowView({{ initiatives, syncedAt: ago(1), stale: false }});
+emitState({{ ...full, flow: true }});
+await settle();
+{body}
+}}"##
+        ),
+    )
+}
+
+#[tokio::test]
+async fn every_landing_pane_folds_to_a_summary_line_in_both_layouts() {
+    let (html, st) = two_gate_page().await;
+    let body = r##"
+const open = ["dec", "init", "tix", "prs"].map(fold);
+const told = { dec: press("dec-fold"), init: press("init-fold"), tix: press("tix-pfold"), prs: press("prs-fold") };
+const shut = ["dec", "init", "tix", "prs"].map(fold);
+const pr = (n, repo, extra) => ({ number: n, url: "https://github.com/" + repo + "/pull/" + n, state: "open", ...extra });
+const merge = { ...gate, id: "m1", kind: "gate", ticket: "t-acme/l#40", label: "acme/l#40", text: '**ACTION NEEDED:** reply "merge" to merge #44, here: https://github.com/acme/l/pull/44' };
+emitState({ ...full, flow: true, cards: [blocker, gate, merge], tree: [...tree,
+  T("acme/l#40", { repo: "acme/l", issue: "acme/l#40", workers: [W("#40 PR", "idle", { pr: pr(44, "acme/l", { verdict: "ready" }) })] })] });
+await settle();
+const live = { dec: fold("dec").sum, prs: fold("prs").sum };
+const back = press("dec-fold");
+return { open, said: told, shut, live, back, reopened: fold("dec"), layout: document.documentElement.getAttribute("data-layout") };
+"##;
+    for (prelude, layout) in
+        [("", "dispatch"), (r#"globalThis.__storage = { "t3board.layout": "workspace" };"#, "workspace")]
+    {
+        let r = fold_page(&html, &st, prelude, body);
+        assert_eq!(r["layout"], layout, "{r}");
+        for (i, name) in ["Needs you", "Initiatives", "Issues in progress", "PRs in progress"].iter().enumerate() {
+            assert_eq!(
+                (&r["open"][i]["folded"], &r["open"][i]["body"], &r["open"][i]["expanded"], &r["open"][i]["sum"]),
+                (&json!(false), &json!(true), &json!("true"), &Value::Null),
+                "{layout}: {name} starts open with no summary: {r}"
+            );
+            assert_eq!(r["open"][i]["label"], format!("Collapse {name}"), "{layout}: {r}");
+            let shut = &r["shut"][i];
+            assert_eq!(
+                (&shut["folded"], &shut["body"], &shut["text"], &shut["expanded"], &shut["saved"]),
+                (&json!(true), &json!(false), &json!("Expand"), &json!("false"), &json!("1")),
+                "{layout}: {name} folds its body away and remembers it: {r}"
+            );
+            assert_eq!(shut["label"], format!("Expand {name}"), "{layout}: {r}");
+        }
+        assert_eq!(
+            r["said"],
+            json!({"dec": "Needs you collapsed.", "init": "Initiatives collapsed.", "tix": "Issues in progress collapsed.", "prs": "PRs in progress collapsed."}),
+            "{layout}: each fold is announced: {r}"
+        );
+        let sums: Vec<&Value> = (0..4).map(|i| &r["shut"][i]["sum"]).collect();
+        assert_eq!(
+            sums,
+            [
+                &json!("2 waiting · 1 blocker"),
+                &json!("3 active · 1 needs you"),
+                &json!("7 open · 2 need you"),
+                &json!("2 active")
+            ],
+            "{layout}: a folded pane keeps its live counts on one line: {r}"
+        );
+        assert_eq!(
+            r["live"],
+            json!({"dec": "3 waiting · 1 blocker", "prs": "3 active · 1 merge gate"}),
+            "{layout}: the summary follows the board while folded: {r}"
+        );
+        assert_eq!(r["back"], "Needs you expanded.", "{layout}: {r}");
+        assert_eq!(
+            (&r["reopened"]["folded"], &r["reopened"]["body"], &r["reopened"]["sum"], &r["reopened"]["saved"]),
+            (&json!(false), &json!(true), &Value::Null, &json!("0")),
+            "{layout}: {r}"
+        );
+    }
+    for rule in [
+        ".fsum[hidden], .pane[data-folded] > .ph > :not(h2, .fsum, .pfold), .pane[data-folded] > .ph h2 :is(.n, .pill) { display: none; }",
+        r#":root[data-layout="workspace"] .app:not([data-wsnav="needs"]) #p-dec[data-folded] > .ph h2 { position: static;"#,
+        ".pane > .body[hidden] { display: none; }",
+    ] {
+        assert!(html.contains(rule), "missing {rule}");
+    }
+    assert!(
+        !html.contains(r#"#p-dec > .ph:not(:has(.newbtn:not(.off))) { display: none; }"#),
+        "Workspace keeps the Needs you header, so its fold control stays reachable"
+    );
+}
+
+#[tokio::test]
+async fn folding_one_side_of_the_grid_hands_its_width_to_the_other() {
+    let (html, st) = two_gate_page().await;
+    let r = fold_page(
+        &html,
+        &st,
+        "",
+        r##"
+const steps = [grid()];
+for (const id of ["tix-pfold", "prs-fold", "tix-pfold", "prs-fold"]) { el(id).dispatch("click"); steps.push(grid()); }
+return { steps };
+"##,
+    );
+    assert_eq!(r["steps"], json!([null, "tix", "both", "prs", null]), "{r}");
+    for rule in [
+        ".dgrid[data-fold] { display: flex; flex-direction: column; align-items: stretch; }",
+        ".dgrid[data-fold] > * { flex: 1 1 auto; min-height: 0; }",
+        r#".dgrid[data-fold="tix"] > #p-tix, .dgrid[data-fold="prs"] > .rstack, .dgrid[data-fold="both"] > * { flex: none; }"#,
+    ] {
+        assert!(html.contains(rule), "the open side takes the full width: missing {rule}");
+    }
+}
+
+#[tokio::test]
+async fn pane_folds_survive_a_reload() {
+    let (html, st) = two_gate_page().await;
+    let r = fold_page(
+        &html,
+        &st,
+        r#"globalThis.__storage = { "t3board.decFold": "1", "t3board.initFold": "1", "t3board.prsFold": "1" };"#,
+        r##"return { dec: fold("dec").folded, init: fold("init").folded, tix: fold("tix").folded, prs: fold("prs").folded, grid: grid() };"##,
+    );
+    assert_eq!(r, json!({"dec": true, "init": true, "tix": false, "prs": true, "grid": "prs"}));
+}
+
+#[tokio::test]
+async fn a_jump_into_a_folded_pane_opens_it() {
+    let (html, st) = two_gate_page().await;
+    let r = fold_page(
+        &html,
+        &st,
+        r#"globalThis.__storage = { "t3board.decFold": "1", "t3board.initFold": "1", "t3board.tixFold": "1", "t3board.prsFold": "1" };"#,
+        r##"
+jumpToCard("b1");
+const toCard = { dec: fold("dec"), focus: document.activeElement.dataset.key, said: said() };
+jumpToTicket("t-acme/w#103");
+const toTicket = { tix: fold("tix").folded, focus: document.activeElement.dataset.key, grid: grid() };
+jump("initiatives");
+const toInit = { init: fold("init").folded, focus: document.activeElement.id };
+jump("prs");
+const toPrs = { prs: fold("prs").folded, grid: grid() };
+el("tix-pfold").dispatch("click");
+said();
+el("phone-bar").append(h("button", { "data-ptab": "issues" }, "Issues"));
+setPhoneTab("issues");
+const toTab = { tix: fold("tix").folded, said: said() };
+return { toCard, toTicket, toInit, toPrs, toTab };
+"##,
+    );
+    assert_eq!(
+        (&r["toCard"]["dec"]["folded"], &r["toCard"]["dec"]["saved"], &r["toCard"]["focus"], &r["toCard"]["said"]),
+        (&json!(false), &json!("0"), &json!("b1"), &json!("Needs you expanded.")),
+        "a jump to a card opens Needs you: {r}"
+    );
+    assert_eq!(r["toTicket"], json!({"tix": false, "focus": "t-acme/w#103", "grid": "prs"}), "{r}");
+    assert_eq!(r["toInit"], json!({"init": false, "focus": "p-init"}), "{r}");
+    assert_eq!(r["toPrs"], json!({"prs": false, "grid": null}), "{r}");
+    assert_eq!(
+        r["toTab"],
+        json!({"tix": false, "said": "Issues. Issues in progress expanded."}),
+        "a phone tab opens its pane and says both in one announcement: {r}"
+    );
+}
+
+#[test]
+fn initiatives_are_capped_so_the_issue_and_pr_grid_keeps_a_floor() {
+    let html = include_str!("../../src/board.html");
+    let tall = &html[html.find("@media (min-width: 1121px) and (min-height: 600px)").unwrap()..];
+    let tall = &tall[..tall.find("\n}").unwrap()];
+    for rule in [
+        "#p-init { max-height: min(26%, 240px); min-height: 0; }",
+        "#view-dispatch > .dgrid { min-height: min(340px, 42%); }",
+        r#"#view-dispatch > .dgrid[data-fold="both"] { flex: none; min-height: 0; }"#,
+    ] {
+        assert!(tall.contains(rule), "missing {rule} in the desktop rules");
+    }
+    assert!(html.contains("#init-body { overflow-y: auto; }"), "Initiatives scrolls inside its own pane");
+    assert!(html.contains("#init-body .itab thead th { position: sticky; top: 0;"), "and keeps its column heads");
+}

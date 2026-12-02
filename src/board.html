@@ -574,6 +574,19 @@ a:hover > .spill, a:focus-visible > .spill { border-color: currentColor; }
 #p-dec > .ph { border-bottom: 0; padding: 0 2px 8px; height: auto; }
 #p-dec > .body { min-height: 0; }
 #p-dec[data-clear] > .ph { display: none; }
+.pane > .body[hidden] { display: none; }
+.pfold { flex: none; height: 24px; font-size: 12px; }
+.fsum { flex: 0 1 auto; min-width: 0; color: var(--fg-2); font-size: 13px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fsum::before { content: "· "; }
+.fsum[hidden], .pane[data-folded] > .ph > :not(h2, .fsum, .pfold), .pane[data-folded] > .ph h2 :is(.n, .pill) { display: none; }
+.pane[data-folded] .pfold { margin-left: auto; }
+#p-dec[data-folded], #p-init[data-folded], #p-tix[data-folded], #p-prs[data-folded] { flex: none; }
+#p-dec[data-folded] { background: var(--surface); border: 1px solid var(--border); }
+#p-dec[data-folded] > .ph { padding: 6px 16px; }
+#view-dispatch .pane[data-folded] > .ph { border-bottom: 0; flex-wrap: nowrap; }
+.dgrid[data-fold] { display: flex; flex-direction: column; align-items: stretch; }
+.dgrid[data-fold] > * { flex: 1 1 auto; min-height: 0; }
+.dgrid[data-fold="tix"] > #p-tix, .dgrid[data-fold="prs"] > .rstack, .dgrid[data-fold="both"] > * { flex: none; }
 #p-new .ph .btn { height: 28px; font-size: 13px; }
 #p-new .ph .btn .n, #dismissed-open .n { color: var(--fg-2); font-weight: 500; margin-left: 4px; }
 #p-new[data-view="dismissed"] .ph h2 { color: var(--fg-2); }
@@ -710,8 +723,8 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .isum { color: var(--fg-2); font-size: 12px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ifresh { color: var(--fg-2); font-size: 12px; line-height: 16px; white-space: nowrap; }
 .ifresh[hidden] { display: none; }
-#init-fold { height: 24px; font-size: 12px; }
-#init-body[hidden] { display: none; }
+#init-body { overflow-y: auto; }
+#init-body .itab thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
 .itab { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; line-height: 16px; }
 .itab th { padding: 3px 8px; text-align: left; font-size: 11px; line-height: 15px; font-weight: 600; color: var(--fg-2); border-bottom: 1px solid var(--border); }
 .itab td { padding: 3px 8px; vertical-align: middle; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1262,6 +1275,10 @@ kbd { font-family: var(--mono); font-size: 12px; }
   #p-tix, #p-prs, #p-act, #p-arch { min-height: 0; }
   .rstack { display: flex; flex-direction: column; min-height: 0; }
   #p-prs { flex: 1 1 0; }
+  #p-init { max-height: min(26%, 240px); min-height: 0; }
+  #view-dispatch > .dgrid { min-height: min(340px, 42%); }
+  #view-dispatch > .dgrid[data-fold="both"] { flex: none; min-height: 0; }
+  #view-dispatch:has(> .dgrid[data-fold="both"]) > #p-dec:not([data-folded], [data-clear]) { flex: 1 1 auto; max-height: none; }
 }
 @media (min-width: 641px) and (max-width: 1120px) and (min-height: 700px) {
   #p-dec { max-height: 30%; }
@@ -1918,7 +1935,8 @@ kbd { font-family: var(--mono); font-size: 12px; }
 :root[data-layout="workspace"] .tk.is-nested > .tr { padding-left: 52px; }
 :root[data-layout="workspace"] #p-dec > .ph { min-height: 0; padding: 0 0 8px; border: 0; }
 :root[data-layout="workspace"] .app:not([data-wsnav="needs"]) #p-dec > .ph h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-:root[data-layout="workspace"] .app:not([data-wsnav="needs"]) #p-dec > .ph:not(:has(.newbtn:not(.off))) { display: none; }
+:root[data-layout="workspace"] .app:not([data-wsnav="needs"]) #p-dec[data-folded] > .ph h2 { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+:root[data-layout="workspace"] #p-dec[data-folded] > .ph { padding: 8px 18px; }
 :root[data-layout="workspace"] .card {
   grid-template-columns: minmax(0, 1fr) auto; column-gap: 20px; row-gap: 2px; align-items: center; padding: 12px 18px; border-radius: 8px;
 }
@@ -1977,7 +1995,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
   :root[data-layout="workspace"] .app[data-wsnav="prs"] #p-tix,
   :root[data-layout="workspace"] .app:is([data-wsnav="needs"], [data-wsnav="prs"]) #p-init { display: none; }
 }
-:root[data-layout="workspace"] .app[data-wsnav="needs"] #p-dec { flex: 1 1 auto; max-height: none; }
+:root[data-layout="workspace"] .app[data-wsnav="needs"] #p-dec:not([data-folded]) { flex: 1 1 auto; max-height: none; }
 :root[data-layout="workspace"] .app[data-wsnav="needs"] #p-dec > .ph { min-height: 0; padding: 0 0 4px; }
 :root[data-layout="workspace"] .app[data-wsnav="needs"] .card > .detail { display: block; grid-column: 1; }
 :root[data-layout="workspace"] .app[data-wsnav="needs"] .q { -webkit-line-clamp: 3; }
@@ -2402,9 +2420,11 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
     <section class="pane needs" id="p-dec" aria-labelledby="h-dec">
       <div class="ph">
         <h2 id="h-dec">Needs you<span class="pill num" id="n-cards"></span></h2>
+        <span class="fsum" id="dec-fsum" hidden></span>
         <span class="newslot"><button class="newbtn off" type="button" id="new-cards" tabindex="-1" aria-hidden="true"></button></span>
+        <button class="btn quiet pfold" type="button" id="dec-fold" aria-expanded="true" aria-controls="dec-body">Collapse</button>
       </div>
-      <div class="body">
+      <div class="body" id="dec-body">
         <div class="scroll list" id="cards" aria-label="Needs you" aria-busy="true"></div>
         <p class="empty" id="cards-empty" data-empty="All clear - nothing waiting on your approval">Loading decisions...</p>
       </div>
@@ -2412,11 +2432,12 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
     <section class="pane" id="p-init" aria-labelledby="h-init">
       <div class="ph">
         <h2 id="h-init">Initiatives<span class="n num" id="n-init"></span></h2>
+        <span class="fsum" id="init-fsum" hidden></span>
         <div class="ilead">
           <span class="isum" id="init-sum"></span>
           <span class="ifresh" id="init-fresh" hidden></span>
         </div>
-        <button class="btn quiet" type="button" id="init-fold" aria-expanded="true" aria-controls="init-body">Collapse</button>
+        <button class="btn quiet pfold" type="button" id="init-fold" aria-expanded="true" aria-controls="init-body">Collapse</button>
       </div>
       <div class="body" id="init-body">
         <table class="itab" aria-labelledby="h-init">
@@ -2426,10 +2447,11 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
         </table>
       </div>
     </section>
-    <div class="dgrid">
+    <div class="dgrid" id="dgrid">
       <section class="pane" id="p-tix" aria-labelledby="h-tix">
         <div class="ph">
           <h2 id="h-tix">Issues in progress<span class="n num" id="n-open"></span></h2>
+          <span class="fsum" id="tix-fsum" hidden></span>
           <div class="tix-ctl">
             <div class="seg" role="group" aria-label="Group issues by" id="tix-by">
               <button class="btn" type="button" data-by="initiative" aria-pressed="true">Initiative</button>
@@ -2439,8 +2461,9 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
             <button class="btn quiet" type="button" id="tix-fold">Expand all</button>
             <span class="newslot"><button class="newbtn off" type="button" id="new-tix" tabindex="-1" aria-hidden="true"></button></span>
           </div>
+          <button class="btn quiet pfold" type="button" id="tix-pfold" aria-expanded="true" aria-controls="tix-body">Collapse</button>
         </div>
-        <div class="body">
+        <div class="body" id="tix-body">
           <div class="tp" id="tp-open">
             <div class="scroll rows" id="open" role="list" aria-label="Issues in progress"></div>
             <p class="empty" id="open-empty" data-empty="No open tickets. Launch an issue to start one.">Loading tickets...</p>
@@ -2452,13 +2475,15 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
         <section class="pane" id="p-prs" aria-labelledby="h-prs">
           <div class="ph">
             <h2 id="h-prs">PRs in progress<span class="n num" id="n-prs"></span></h2>
+            <span class="fsum" id="prs-fsum" hidden></span>
             <div class="seg" role="group" aria-label="Which pull requests" id="pr-filter">
               <button class="btn" type="button" data-prf="active" aria-pressed="true">Active<span class="n num" data-part="prn"></span></button>
               <button class="btn" type="button" data-prf="merged" aria-pressed="false">Merged<span class="n num" data-part="prn"></span></button>
               <button class="btn" type="button" data-prf="all" aria-pressed="false">All<span class="n num" data-part="prn"></span></button>
             </div>
+            <button class="btn quiet pfold" type="button" id="prs-fold" aria-expanded="true" aria-controls="prs-body">Collapse</button>
           </div>
-          <div class="body">
+          <div class="body" id="prs-body">
             <div class="scroll rows" id="prs" role="list" aria-label="Pull requests"></div>
             <p class="empty" id="prs-empty" hidden></p>
             <div class="mfoot" id="p-merged" hidden>
@@ -3868,9 +3893,11 @@ function setPhoneTab(key, focus) {
   if (!(key in PT_VIEW) && !(key in PT_SHOWS)) return;
   closeModals();
   const main = $("main");
+  let opened = [];
   if (PT_VIEW[key]) selectView(PT_VIEW[key]);
   else {
     ptab.on = key;
+    opened = (PT_SHOWS[key] || []).map((id) => unfold(id, true)).filter(Boolean);
     layout.nav = "overview";
     selectView("dispatch");
     main.scrollTop = 0;
@@ -3879,7 +3906,7 @@ function setPhoneTab(key, focus) {
   saveHash();
   const b = ptTab(key);
   if (b && focus) b.focus();
-  if (b) announce(b.firstChild.textContent + ".");
+  if (b) announce(b.firstChild.textContent + "." + opened.map((n) => " " + n + " expanded.").join(""));
 }
 
 function paintPhoneBar() {
@@ -3902,6 +3929,7 @@ function phoneCount(key, n, label) {
 }
 
 function wsReveal(list) {
+  unfold(list.id);
   ptReveal(list);
   if (layout.pref !== "workspace" || !viewIs("dispatch")) return;
   const shows = WS_LISTS[layout.nav];
@@ -4969,6 +4997,8 @@ function syncCards(cards, all) {
   emptyState("cards-empty", none, all.length ? "Nothing here matches the filter." : null);
   setAttr($("p-dec"), "data-clear", none && !all.length ? "" : null);
   setAttr($("p-dec"), "data-filtered", none && all.length ? "" : null);
+  const blocked = cards.filter((c) => FAIL_KINDS.has(c.kind)).length;
+  foldSum("dec", cards.length + " waiting" + (blocked ? " · " + blocked + (blocked === 1 ? " blocker" : " blockers") : ""));
   setAttr(list, "aria-busy", null);
   for (const k of goneNote.keys()) if (!all.some((c) => c.id === k) && !cardEl(k)) goneNote.delete(k);
 }
@@ -6520,6 +6550,8 @@ function syncTickets(tree, cards, all) {
   de.hidden = done.length > 0 || items($("done")).length > 0;
   setText(de, allDone.length ? "No finished tickets match " + ($("settled-filter").value.trim() ? "the search." : "the filter.") : "No finished tickets waiting to be settled.");
   setText($("n-open"), shown(open.length, allOpen.length));
+  const needing = open.filter((t) => needs.has(t.thread)).length;
+  foldSum("tix", open.length + " open" + (needing ? " · " + needing + (needing === 1 ? " needs you" : " need you") : ""));
   setText($("n-done"), shown(done.length, allDone.length));
   $("settle-all").hidden = !(allDone.length > 0 || state.asks.some(isClosedAsk));
 }
@@ -6840,6 +6872,8 @@ function syncPrs(s) {
   const pick = (list) => prf.mode === "active" ? list.filter((r) => !r.merged && !r.closed) : prf.mode === "merged" ? list.filter((r) => r.merged) : list;
   setText($("n-prs"), shown(shownRows.length, pick(all).length, true));
   const counts = { active: active.length, merged: merged.length, all: rows.length };
+  const gates = active.filter((r) => r.s.word === MERGE_GATE).length;
+  foldSum("prs", active.length + " active" + (gates ? " · " + gates + (gates === 1 ? " merge gate" : " merge gates") : ""));
   for (const b of $("pr-filter").querySelectorAll("[data-prf]")) {
     setText(part(b, "prn"), String(counts[b.dataset.prf]));
     setAttr(b, "aria-label", b.firstChild.textContent + ", " + counts[b.dataset.prf] + " pull " + (counts[b.dataset.prf] === 1 ? "request" : "requests"));
@@ -6965,7 +6999,6 @@ function paintTele(s) {
   setText($("t-merged-n"), String(prs.merged));
 }
 
-const INIT_FOLD_KEY = "t3board.initFold";
 const INIT_HEALTH = {
   blocked_on_operator: ["fail", "Blocked on you"],
   needs_you: ["need", "Needs you"],
@@ -6973,8 +7006,7 @@ const INIT_HEALTH = {
   advancing: ["adv", "Advancing"],
   idle: ["idle", "Idle"],
 };
-const inits = { active: 0, fold: false, sig: "" };
-try { inits.fold = localStorage.getItem(INIT_FOLD_KEY) === "1"; } catch (_) {}
+const inits = { active: 0, sig: "" };
 
 function initGroups(s) {
   const all = s.tree.filter((t) => !t.done);
@@ -7140,7 +7172,7 @@ function paintInit(s) {
   inits.active = body.length;
   const v = flow.view && flow.view.enabled ? flow.view : null;
   const fresh = v && (v.stale || flow.failed) ? "GitHub sync " + (v.syncedAt ? age(v.syncedAt) + " ago" : "stale") : "";
-  const sig = JSON.stringify([rows, fresh, inits.fold]);
+  const sig = JSON.stringify([rows, fresh]);
   if (sig === inits.sig) return;
   inits.sig = sig;
   setAttr(pane, "data-empty", rows.length ? null : "");
@@ -7154,11 +7186,8 @@ function paintInit(s) {
   sum.hidden = !!rows.length;
   $("init-rows").replaceChildren(...rows.filter((x) => !x.foot).map(makeInitRow));
   $("init-foot").replaceChildren(...rows.filter((x) => x.foot).map(makeInitRow));
-  const fold = $("init-fold");
-  $("init-body").hidden = !rows.length || inits.fold;
-  setText(fold, inits.fold ? "Expand" : "Collapse");
-  setAttr(fold, "aria-expanded", inits.fold ? "false" : "true");
-  setAttr(fold, "aria-label", (inits.fold ? "Expand" : "Collapse") + " Initiatives");
+  const needing = rows.filter((x) => !x.foot && (x.mk === "fail" || x.mk === "need")).length;
+  foldSum("init", body.length + " active" + (needing ? " · " + needing + (needing === 1 ? " needs you" : " need you") : ""));
 }
 
 function openInit(id, from) {
@@ -7173,11 +7202,54 @@ function initRowClick(e) {
   if (go) openInit(tr.dataset.init, { el: go, item: go });
 }
 
-function toggleInit() {
-  inits.fold = !inits.fold;
-  try { localStorage.setItem(INIT_FOLD_KEY, inits.fold ? "1" : "0"); } catch (_) {}
-  if (state) paintInit(state);
-  announce("Initiatives " + (inits.fold ? "collapsed." : "expanded."));
+const FOLDS = {
+  dec: { pane: "p-dec", body: "dec-body", btn: "dec-fold", name: "Needs you", lists: ["cards"] },
+  init: { pane: "p-init", body: "init-body", btn: "init-fold", name: "Initiatives", lists: [] },
+  tix: { pane: "p-tix", body: "tix-body", btn: "tix-pfold", name: "Issues in progress", lists: ["open"] },
+  prs: { pane: "p-prs", body: "prs-body", btn: "prs-fold", name: "PRs in progress", lists: ["prs", "merged"] },
+};
+const folds = { on: {}, sum: {} };
+for (const k in FOLDS) {
+  folds.on[k] = false;
+  folds.sum[k] = "";
+  try { folds.on[k] = localStorage.getItem("t3board." + k + "Fold") === "1"; } catch (_) {}
+}
+
+function paintFold(k) {
+  const f = FOLDS[k];
+  const pane = $(f.pane);
+  const idle = pane.hasAttribute(k === "dec" ? "data-clear" : "data-empty");
+  const on = folds.on[k] && !idle;
+  setAttr(pane, "data-folded", on);
+  $(f.body).hidden = on || (k === "init" && idle);
+  const btn = $(f.btn);
+  setText(btn, folds.on[k] ? "Expand" : "Collapse");
+  setAttr(btn, "aria-expanded", folds.on[k] ? "false" : "true");
+  setAttr(btn, "aria-label", (folds.on[k] ? "Expand " : "Collapse ") + f.name);
+  const sum = $(k + "-fsum");
+  sum.hidden = !on || !folds.sum[k];
+  setText(sum, on ? folds.sum[k] : "");
+  const t = folds.on.tix, p = folds.on.prs;
+  setAttr($("dgrid"), "data-fold", t && p ? "both" : t ? "tix" : p ? "prs" : null);
+}
+
+function foldSum(k, text) {
+  folds.sum[k] = text;
+  paintFold(k);
+}
+
+function setFold(k, on, quiet) {
+  folds.on[k] = on;
+  try { localStorage.setItem("t3board." + k + "Fold", on ? "1" : "0"); } catch (_) {}
+  paintFold(k);
+  if (!quiet) announce(FOLDS[k].name + (on ? " collapsed." : " expanded."));
+}
+
+function unfold(id, quiet) {
+  const k = Object.keys(FOLDS).find((k) => FOLDS[k].pane === id || FOLDS[k].lists.includes(id));
+  if (!k || !folds.on[k]) return null;
+  setFold(k, false, quiet);
+  return FOLDS[k].name;
 }
 
 const isClosedAsk = (a) => a.status !== "running" && a.status !== "waiting";
@@ -11536,6 +11608,7 @@ function jump(where) {
     const p = $("p-init");
     layout.nav = "overview";
     selectView("dispatch");
+    unfold(p.id);
     ptReveal(p);
     setAttr(p, "tabindex", "-1");
     p.focus();
@@ -13769,7 +13842,10 @@ function wire() {
   track("open", $("open"), $("new-tix"));
   for (const b of $("tix-by").querySelectorAll("[data-by]")) b.addEventListener("click", () => setTixBy(b.dataset.by));
   $("tix-fold").addEventListener("click", tixFold);
-  $("init-fold").addEventListener("click", toggleInit);
+  for (const k in FOLDS) {
+    $(FOLDS[k].btn).addEventListener("click", () => setFold(k, !folds.on[k]));
+    paintFold(k);
+  }
   for (const id of ["init-rows", "init-foot"]) $(id).addEventListener("click", initRowClick);
   $("top-need-jump").addEventListener("click", needJump);
   paintTixCtl(null);
