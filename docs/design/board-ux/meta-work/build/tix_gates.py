@@ -267,8 +267,9 @@ BOTTLENECK = [
     "widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151)",
     "6 total (adds widgets#108 via #105)",
 ]
-SLOTS_USED = 12
-TELE = f"{SLOTS_USED}/14 slots (2 free) · 6 running"
+ACTIVE_USED, ACTIVE_CAP = 11, 13
+OPEN_USED, OPEN_CAP = 12, 14
+TELE = f"{ACTIVE_USED}/{ACTIVE_CAP} active (2 free) · {OPEN_USED}/{OPEN_CAP} open · 6 workers running"
 WAIT = "Waiting: 4 person · 11 dep · 12 slot"
 
 
@@ -315,7 +316,7 @@ def needs_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
         "equalWeight": all(len({o["look"] for o in c["opts"]}) == 1 for c in rest),
     }
     m3 = {
-        v: s["teleShown"] and s["tele"] == TELE and f"{SLOTS_USED} running" not in s["tele"] and s["wait"] == WAIT
+        v: s["teleShown"] and s["tele"] == TELE and s["wait"] == WAIT
         for v, s in st.items()
     }
     ph = report["phone"][layout]["landing"]
@@ -351,8 +352,7 @@ OPEN_KEYS = {
 }
 OFFER = "ledger#45"
 INIT_HEALTH = ["Blocked on you", "Needs you", "Stalled 6h", "Advancing", "Advancing", "Needs you"]
-SLOTS_USED, SLOTS_CAP = 13, 14
-INIT_SLOTS = ["5 (4+w)", "1", "2", "2", "1", "2"]
+INIT_SLOTS = ["4 +w", "1", "1", "2", "1", "2"]
 LEDGER_PROGRESS = "Step 2/3 · 1 merged · 1 needs you · 1 to go · 1 ready"
 
 
@@ -415,7 +415,7 @@ def init_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
         "inView": all(len(s["rows"]) == 6 and all(r["full"] for r in s["rows"]) for s in st.values()),
         "health": [r["health"] for r in rows] == INIT_HEALTH and all(r["glyph"] for r in rows),
         "progress": all(t in sync.get("progress", "") for t in ("2/12 done", "3 running", "1 blocked", "6 waiting")) and "4 running" not in sync.get("progress", ""),
-        "slots": sync.get("slots") == "5 (4+w)" and sum(slots) == SLOTS_USED,
+        "slots": sync.get("slots") == "4 +w" and sum(slots) == ACTIVE_USED,
         "ledger": ledger.get("progress") == LEDGER_PROGRESS,
         "due": due.get("progress", "").endswith(" · due 2026-12-05"),
         "watcher": watcher.get("note") == "2/12 done · 3 running · 1 blocked · 6 waiting" and watcher.get("noteWhole") is True,
@@ -428,9 +428,9 @@ def init_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
     m3 = {
         "noGraphic": all(s["graphics"] == 0 for s in st.values()),
         "column": all(s["slotsHead"] == "Slots" and [r["slots"] for r in s["rows"]] == INIT_SLOTS for s in st.values())
-        and sum(slots) == SLOTS_USED,
+        and sum(slots) == ACTIVE_USED,
         "whole": all(len(s["rows"]) == 6 and all(r["slotsFull"] for r in s["rows"]) for s in st.values()),
-        "noRepeat": f"{SLOTS_USED}/{SLOTS_CAP}" not in light["header"],
+        "noRepeat": f"{ACTIVE_USED}/{ACTIVE_CAP}" not in light["header"],
     }
     cards = [c["label"] for c in report["stills"][f"{layout}-1440-light"]["needs"]["cards"]]
     m4 = {
@@ -540,7 +540,7 @@ def graph_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
         "summaryInView": len(a["summary"]) >= 6 and sum(b["inView"] for b in a["summary"]) == len(a["summary"])
         and sum(b["inView"] for b in a12["summary"]) >= 6,
         "coverage": nodes == 50 and "50 issues · 38 edges" in a["header"],
-        "summaryContent": sync["lines"][:3] == ["Sync engine v2Blocked on you", "run-1 · epic widgets#100 · 19 graph nodes", "2/12 done · 5 slots (4+w) · 3 run · 6 wait"]
+        "summaryContent": sync["lines"][:3] == ["Sync engine v2Blocked on you", "run-1 · epic widgets#100 · 19 graph nodes", "2/12 done · 4 slots +w · 3 run · 6 wait"]
         and sync["lines"][3:] == ["→ Holds 1 cross-group edge to Billing (widgets#103 → ledger#58)"]
         and billing["lines"][3:] == ["← Waiting on Sync engine v2 (widgets#103 blocks ledger#58)"]
         and all(b["expanded"] == "false" for b in a["summary"]),
