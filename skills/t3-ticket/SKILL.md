@@ -114,8 +114,10 @@ For example:
   again at the head the worker last named.
 
 Progress to a parent that needs no action goes up as
-`wf.send({ kind: "note", body })`. With a parent (the board or an overseer),
-three more rules hold:
+`wf.send({ kind: "note", body })`. Every `wf.send` body writes its tickets,
+workers, PRs, issues, cards and commits as
+[board references](../t3-workflow/SKILL.md#board-references). With a
+parent (the board or an overseer), three more rules hold:
 
 - While an action line waits on the user, send it up with
   `wf.send({ kind: "gate", gate: "<phase>", body: "<action line>", options })`,

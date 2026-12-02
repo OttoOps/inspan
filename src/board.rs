@@ -1084,11 +1084,13 @@ pub fn ask_brief(question: &str, projects: Option<&[Value]>) -> String {
          - wf.feed(): the latest notes and events\n\
          - wf.show(\"<handle>\"): one stored message in full\n\
          For example: async () => ({{ board: await wf.board({{ parent: \"board\", all: true }}), cards: await wf.cards({{ all: true }}) }})\n\
-         Answer in at most 6 lines of plain text. Name a thread by its link.\n\n\
+         Answer in at most 6 lines of plain text, with no URLs. Write each board object you name as a token, which the board \
+         shows as a live chip: [[ticket:<its issue, such as acme/widgets#12, or its label>]], [[worker:<its ticket and part, such as widgets#12 PR 2/4>]], \
+         [[pr:<repo#N>]], [[issue:<repo#N>]], [[card:<its id, such as b7>]] or [[commit:<short SHA>]].\n\n\
          2. A request to do something (cut a release, fix, change or write something): do not do it in this thread. \
          Pick the one project above that the request is about, then launch the work there with mcp__inspan__execute:\n\
          async () => wf.dispatch({{ project: \"<project id>\", request: \"<the request, word for word>\", title: \"<a 2 to 5 word topic>\" }})\n\
-         Answer in one line that names the project and the launched thread by the link the call returns. \
+         Answer in one line, with no URLs, that names the project and the launched ticket as [[ticket:<the label the call returns>]]. \
          When no project above fits, or more than one could, launch nothing: answer with the projects that could \
          fit and ask which one.\n\n\
          Do not message, answer, change or launch anything else."
@@ -4747,7 +4749,7 @@ impl Wf {
             v["joined"] = json!(true);
             v["last"] = match self.store.msg_last_from(&t.child)? {
                 Some(m) => {
-                    let mut last = json!({"handle": m.handle, "kind": m.kind, "head": truncate_chars(&m.head(usize::MAX), 140), "at": local_clock(&m.at), "iso": m.at});;
+                    let mut last = json!({"handle": m.handle, "kind": m.kind, "head": truncate_chars(&m.head(usize::MAX), 140), "at": local_clock(&m.at), "iso": m.at});
                     if m.kind == "gate" {
                         if dismissed.is_none() {
                             dismissed = Some(
