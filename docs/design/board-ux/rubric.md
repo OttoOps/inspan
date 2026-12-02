@@ -87,8 +87,8 @@ new round runs. The Functionality axis has no judged criteria, so for it
 "beats" means it passes every Functionality gate.
 
 For #67, a candidate also has to pass the task test (G1) on the live load,
-and the issue's owner signs off on the after-screenshots. Agent judging
-alone does not close it.
+owner's timed cold look included, and the issue's owner signs off on the
+after-screenshots. Agent judging alone does not close it.
 
 ## Judged scale
 
@@ -176,7 +176,7 @@ from [`live/before/report.json`](live/before/report.json) and the
 
 | ID | Criterion | Kind | Test | Baseline |
 | --- | --- | --- | --- | --- |
-| G1 | **What waits on me, and the reply, at a glance.** | Gate | The task test. Three cold readers (Claude Haiku, Sonnet and Opus), each allowed one look at the 1920 dark still and nothing else, name every ticket that waits on the user and the reply each one wants. Pass: each reader names exactly the tickets with an open decision card, with the right reply, and no "maybe" or extra ticket. Record each reader's wall time. The issue's owner also times one cold look at the candidate and at the current board. | Fails: all three found the four asks, but Haiku added a fifth (#67), and Sonnet and Opus could not tell whether #67 waits. 9.2 s, 17.0 s and 14.3 s. |
+| G1 | **What waits on me, and the reply, at a glance.** | Gate | The task test. Three cold readers (Claude Haiku, Sonnet and Opus), each allowed one look at the 1920 dark still and nothing else, name every ticket that waits on the user and the reply each one wants. Pass: each reader names exactly the tickets with an open decision card, with the right reply, and no "maybe" or extra ticket. Record each reader's wall time. The issue's owner then takes one timed cold look at a fresh 1920 dark still of each layout of the candidate and, unprompted, names every ticket that waits on him and the reply each one wants. Pass also needs the owner to name exactly those tickets and replies, sure of each, in a time close to the model readers'. Record his words verbatim and his time beside the model readers' answers. G1 fails when the owner fails, even if all three model readers pass. | Fails: all three found the four asks, but Haiku added a fifth (#67), and Sonnet and Opus could not tell whether #67 waits. 9.2 s, 17.0 s and 14.3 s. |
 | G2 | **No clipped text without an indicator.** | Gate | Every visible element whose text overflows its box ends in an ellipsis or an overflow count (`+3 more`), and its full text is reachable in a tooltip or a disclosure. No text is cut mid-word by a parent's edge. Screen-reader-only text is exempt. | Fails: the worker line (`.wl`) is cut by the row edge with no ellipsis or tooltip at 1366 and 390 (`#647 PR 2/2 gate: transcript-sour`). |
 | G3 | **Every state is distinct without color.** | Gate | `needs you`, `running`, `waiting`, `idle`, `failed` and `done` each have their own shape and word. In grayscale captures of the *Seeded* load, which has failed and waiting workers that the *Live* load lacks, and of the *Live* load, a judge tells all six apart. A ticket's state is the most urgent of its own and its workers' (needs you, then failed, running, waiting, idle, done). | Fails: all 8 open tickets read `idle` while 4 of their 18 workers run; `running` and `idle` share one hollow ring at the same weight. |
 | G4 | **Each color has one meaning.** | Gate | A script lists every rendered text and mark color with the elements that use it. Amber appears only on items with an open decision card and on the Decisions count. Red appears only on failed and blocker items. The accent appears only on links, focus and primary controls. No status hue is used for a heading, a stripe on every card, or a gate that has no open card. Extends P3. | Fails: amber marks `needs you`, every card's stripe and kind dot, and `gate:` text on workers whose gate was already answered. |
