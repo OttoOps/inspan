@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 
 const TICKET: &str = "mcp:live-ticket";
 const WORKER: &str = "mcp:live-worker";
-const QUEUE: &str = "T3CM_LIVE_QUEUE_REPO";
-const DIRECT: &str = "T3CM_LIVE_DIRECT_REPO";
+const QUEUE: &str = "INSPAN_LIVE_QUEUE_REPO";
+const DIRECT: &str = "INSPAN_LIVE_DIRECT_REPO";
 const TIMELINE: &str = "query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { \
 pullRequest(number: $n) { state headRefOid mergeStateStatus isInMergeQueue mergeCommit { oid } \
 timelineItems(first: 50, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, AUTO_MERGE_ENABLED_EVENT, \
@@ -197,7 +197,7 @@ impl Drop for Live {
 }
 
 #[tokio::test]
-#[ignore = "live GitHub: set T3CM_LIVE_QUEUE_REPO to a sandbox with a merge queue"]
+#[ignore = "live GitHub: set INSPAN_LIVE_QUEUE_REPO to a sandbox with a merge queue"]
 async fn live_a_clean_pr_is_queued_at_once_and_its_merge_wakes_the_ticket() {
     let l = Live::new(QUEUE).await;
     let (n, head) = l.open_pr("clean", "pass", 0).await;
@@ -215,7 +215,7 @@ async fn live_a_clean_pr_is_queued_at_once_and_its_merge_wakes_the_ticket() {
 }
 
 #[tokio::test]
-#[ignore = "live GitHub: set T3CM_LIVE_QUEUE_REPO to a sandbox with a merge queue"]
+#[ignore = "live GitHub: set INSPAN_LIVE_QUEUE_REPO to a sandbox with a merge queue"]
 async fn live_a_waiting_pr_is_queued_once_its_checks_pass() {
     let l = Live::new(QUEUE).await;
     let (n, head) = l.open_pr("waiting", "pass", 60).await;
@@ -232,7 +232,7 @@ async fn live_a_waiting_pr_is_queued_once_its_checks_pass() {
 }
 
 #[tokio::test]
-#[ignore = "live GitHub: set T3CM_LIVE_QUEUE_REPO to a sandbox with a merge queue"]
+#[ignore = "live GitHub: set INSPAN_LIVE_QUEUE_REPO to a sandbox with a merge queue"]
 async fn live_a_waiting_pr_whose_head_moves_gets_a_new_gate_and_is_not_queued() {
     let l = Live::new(QUEUE).await;
     let (n, head) = l.open_pr("moved", "pass", 60).await;
@@ -250,7 +250,7 @@ async fn live_a_waiting_pr_whose_head_moves_gets_a_new_gate_and_is_not_queued() 
 }
 
 #[tokio::test]
-#[ignore = "live GitHub: set T3CM_LIVE_QUEUE_REPO to a sandbox with a merge queue"]
+#[ignore = "live GitHub: set INSPAN_LIVE_QUEUE_REPO to a sandbox with a merge queue"]
 async fn live_a_pr_the_queue_drops_gets_one_report_with_the_reason() {
     let l = Live::new(QUEUE).await;
     let (n, head) = l.open_pr("dropped", "fail-in-queue", 0).await;
@@ -270,7 +270,7 @@ async fn live_a_pr_the_queue_drops_gets_one_report_with_the_reason() {
 }
 
 #[tokio::test]
-#[ignore = "live GitHub: set T3CM_LIVE_DIRECT_REPO to a sandbox without a merge queue"]
+#[ignore = "live GitHub: set INSPAN_LIVE_DIRECT_REPO to a sandbox without a merge queue"]
 async fn live_a_hand_merge_resolves_the_gate_and_wakes_the_ticket_once() {
     let l = Live::new(DIRECT).await;
     let (n, _) = l.open_pr("by-hand", "pass", 0).await;
@@ -288,7 +288,7 @@ async fn live_a_hand_merge_resolves_the_gate_and_wakes_the_ticket_once() {
 }
 
 #[tokio::test]
-#[ignore = "live GitHub: set T3CM_LIVE_DIRECT_REPO to a sandbox without a merge queue"]
+#[ignore = "live GitHub: set INSPAN_LIVE_DIRECT_REPO to a sandbox without a merge queue"]
 async fn live_a_pr_closed_on_github_resolves_its_card_and_tells_the_ticket() {
     let l = Live::new(DIRECT).await;
     let (n, _) = l.open_pr("closed", "pass", 0).await;
@@ -303,7 +303,7 @@ async fn live_a_pr_closed_on_github_resolves_its_card_and_tells_the_ticket() {
 }
 
 #[tokio::test]
-#[ignore = "live GitHub: set T3CM_LIVE_DIRECT_REPO to a sandbox without a merge queue"]
+#[ignore = "live GitHub: set INSPAN_LIVE_DIRECT_REPO to a sandbox without a merge queue"]
 async fn live_a_repo_without_a_queue_merges_directly_at_the_approved_head() {
     let l = Live::new(DIRECT).await;
     let (n, head) = l.open_pr("direct", "pass", 30).await;

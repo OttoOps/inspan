@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO=OttoOps/t3-codemode
-RELEASES="${T3CM_RELEASES_URL:-https://github.com/$REPO/releases}"
+RELEASES="${INSPAN_RELEASES_URL:-${T3CM_RELEASES_URL:-https://github.com/$REPO/releases}}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" && pwd)"
 CRATE="$(dirname "$HERE")"
 BIN_DIR="$HOME/.local/bin"
@@ -280,7 +280,8 @@ service_port() {
     port="$(printf '%s\n' "$shown" | sed -nE 's/.*argv\[\]=[^;]*--port[= ]+([0-9]+).*/\1/p')"
     if [ -z "$port" ]; then
       shown="$(systemctl --user show -p Environment --value "$UNIT" 2>/dev/null || true)"
-      port="$(printf ' %s\n' "$shown" | sed -nE 's/.*[[:space:]]"?T3CM_PORT=([0-9]+).*/\1/p')"
+      port="$(printf ' %s\n' "$shown" | sed -nE 's/.*[[:space:]]"?INSPAN_PORT=([0-9]+).*/\1/p')"
+      [ -n "$port" ] || port="$(printf ' %s\n' "$shown" | sed -nE 's/.*[[:space:]]"?T3CM_PORT=([0-9]+).*/\1/p')"
     fi
   fi
   port="${port##*$'\n'}"
@@ -825,7 +826,7 @@ install_release() {
     archive="$ARCHIVE" sums="$SUMS"
   else
     if [[ ! "$RELEASES" =~ ^(https://|http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/|$)) ]]; then
-      die "T3CM_RELEASES_URL must be https (plain http only on 127.0.0.1 or localhost): $RELEASES"
+      die "INSPAN_RELEASES_URL must be https (plain http only on 127.0.0.1 or localhost): $RELEASES"
     fi
     tag="${VERSION:-$(latest_tag)}"
     case "$tag" in v*) ;; *) tag="v$tag" ;; esac

@@ -41,10 +41,10 @@ impl Home {
             .env("XDG_CONFIG_HOME", self.dir.path().join("xdg"))
             .env("XDG_STATE_HOME", self.dir.path().join("state"))
             .env("T3CODE_HOME", self.dir.path().join("t3"))
-            .env("T3CM_NO_UPDATE_CHECK", "1")
-            .env("T3CM_PORT", "0")
-            .env_remove("T3CM_CONFIG")
-            .env_remove("T3CM_STATE_DIR")
+            .env("INSPAN_NO_UPDATE_CHECK", "1")
+            .env("INSPAN_PORT", "0")
+            .env_remove("INSPAN_CONFIG")
+            .env_remove("INSPAN_STATE_DIR")
             .env_remove("VISUAL")
             .env_remove("EDITOR")
             .output()
@@ -100,11 +100,11 @@ fn serve(h: &Home, envs: &[(&str, &Path)]) -> (Kill, u16) {
         .env("XDG_CONFIG_HOME", h.dir.path().join("xdg"))
         .env("XDG_STATE_HOME", h.dir.path().join("state"))
         .env("T3CODE_HOME", h.dir.path().join("t3"))
-        .env("T3CM_T3_BIN", h.dir.path().join("no-t3"))
-        .env("T3CM_TAILSCALE_BIN", h.dir.path().join("no-tailscale"))
-        .env("T3CM_NO_UPDATE_CHECK", "1")
-        .env_remove("T3CM_CONFIG")
-        .env_remove("T3CM_STATE_DIR")
+        .env("INSPAN_T3_BIN", h.dir.path().join("no-t3"))
+        .env("INSPAN_TAILSCALE_BIN", h.dir.path().join("no-tailscale"))
+        .env("INSPAN_NO_UPDATE_CHECK", "1")
+        .env_remove("INSPAN_CONFIG")
+        .env_remove("INSPAN_STATE_DIR")
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     for (k, v) in envs {
@@ -187,7 +187,7 @@ fn serve_keeps_the_legacy_state_that_holds_its_named_config() {
             std::os::unix::fs::symlink(&config, &link).unwrap();
             link
         };
-        let (_guard, port) = serve(&h, &[("T3CM_CONFIG", &given)]);
+        let (_guard, port) = serve(&h, &[("INSPAN_CONFIG", &given)]);
         assert!(config.is_file(), "{named}");
         assert!(legacy.join("store.db").is_file(), "{named}");
         assert!(!new.exists(), "{named}");
@@ -261,7 +261,7 @@ fn serve_keeps_the_legacy_state_that_holds_a_referenced_file() {
                 "http": {"url": "http://127.0.0.1:9/mcp", "headers": {"Authorization": reference}}
             }]}),
         );
-        let (_guard, _port) = serve(&h, &[("T3CM_CONFIG", &config)]);
+        let (_guard, _port) = serve(&h, &[("INSPAN_CONFIG", &config)]);
         assert!(token.is_file(), "{kind}");
         assert!(legacy.join("store.db").is_file(), "{kind}");
         assert!(!new.exists(), "{kind}");

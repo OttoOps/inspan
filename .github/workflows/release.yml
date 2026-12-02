@@ -395,6 +395,7 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       ARCHIVE: inspan-${{ needs.version.outputs.version }}-${{ matrix.target }}.${{ matrix.ext }}
       LEGACY_VERSION: 0.26.0
+      INSPAN_RELEASES_URL: http://127.0.0.1:8765
       T3CM_RELEASES_URL: http://127.0.0.1:8765
     steps:
       - uses: actions/checkout@v7

@@ -39,13 +39,13 @@ struct Cli {
 
 #[derive(clap::Args, Clone)]
 struct StateArgs {
-    #[arg(long, env = "T3CM_STATE_DIR")]
+    #[arg(long, env = "INSPAN_STATE_DIR")]
     state_dir: Option<PathBuf>,
 }
 
 #[derive(clap::Args, Clone)]
 struct PortArgs {
-    #[arg(long, env = "T3CM_PORT", default_value_t = 47731)]
+    #[arg(long, env = "INSPAN_PORT", default_value_t = 47731)]
     port: u16,
 }
 
@@ -285,7 +285,7 @@ enum SetupCmd {
         /// Skip querying T3 capabilities through the running service
         #[arg(long)]
         no_t3: bool,
-        #[arg(long, env = "T3CM_PORT")]
+        #[arg(long, env = "INSPAN_PORT")]
         port: Option<String>,
         #[command(flatten)]
         state: StateArgs,
@@ -315,7 +315,7 @@ enum SetupCmd {
         /// Skip querying T3 capabilities through the running service
         #[arg(long)]
         no_t3: bool,
-        #[arg(long, env = "T3CM_PORT")]
+        #[arg(long, env = "INSPAN_PORT")]
         port: Option<String>,
         #[command(flatten)]
         state: StateArgs,
@@ -817,7 +817,7 @@ async fn print_update_notice() {
         return;
     }
     let Ok(releases) = release::releases_url() else { return };
-    let dir = std::env::var_os("T3CM_STATE_DIR").filter(|d| !d.is_empty()).map(PathBuf::from);
+    let dir = std::env::var_os("INSPAN_STATE_DIR").filter(|d| !d.is_empty()).map(PathBuf::from);
     let dir = dir.unwrap_or_else(platform::state_dir);
     let check = release::known_latest(&dir, &releases, release::CLI_FRESH);
     let Ok(Some(latest)) = tokio::time::timeout(std::time::Duration::from_secs(3), check).await else { return };
@@ -1388,7 +1388,7 @@ fn run_migrate(repo: Option<PathBuf>) -> Result<ExitCode> {
     for line in &out.lines {
         println!("{line}");
     }
-    if std::env::var_os("T3CM_STATE_DIR").is_none_or(|v| v.is_empty())
+    if std::env::var_os("INSPAN_STATE_DIR").is_none_or(|v| v.is_empty())
         && let Some(note) = migrate::shared_state_note(
             &platform::config_dir(),
             &platform::new_state_dir(),
@@ -1807,8 +1807,18 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
     }
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    platform::adopt_legacy_env();
+    match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(rt) => rt.block_on(cli_main()),
+        Err(e) => {
+            eprintln!("{}: cannot start the async runtime: {e}", platform::invoked_name());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn cli_main() -> ExitCode {
     let name = platform::invoked_name();
     if name == platform::LEGACY_BIN {
         eprintln!("{}", platform::deprecation_notice());

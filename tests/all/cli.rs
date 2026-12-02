@@ -15,12 +15,34 @@ impl Drop for Kill {
 fn t3cm(home: &std::path::Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_inspan"));
     cmd.env("T3CODE_HOME", home)
-        .env("T3CM_T3_BIN", home.join("no-t3"))
-        .env("T3CM_TAILSCALE_BIN", home.join("no-tailscale"))
-        .env("T3CM_CONFIG", home.join("none.json"))
-        .env("T3CM_NO_UPDATE_CHECK", "1")
+        .env("INSPAN_T3_BIN", home.join("no-t3"))
+        .env("INSPAN_TAILSCALE_BIN", home.join("no-tailscale"))
+        .env("INSPAN_CONFIG", home.join("none.json"))
+        .env("INSPAN_NO_UPDATE_CHECK", "1")
         .env("RUST_LOG", "info");
     cmd
+}
+
+#[test]
+fn the_legacy_t3cm_variables_still_configure_inspan_until_the_new_ones_are_set() {
+    let home = tempfile::tempdir().unwrap();
+    let write = |name: &str, mode: &str| {
+        let path = home.path().join(name);
+        std::fs::write(
+            &path,
+            format!(r#"{{"board": {{"remote": {{"mode": "{mode}", "origin": "https://board.acme.example"}}}}}}"#),
+        )
+        .unwrap();
+        path
+    };
+    let (legacy, new) = (write("legacy.json", "pairing"), write("new.json", "off"));
+    let get = |cmd: &mut Command| {
+        let out = cmd.args(["config", "get", "board.remote.mode"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    assert_eq!(get(t3cm(home.path()).env_remove("INSPAN_CONFIG").env("T3CM_CONFIG", &legacy)), "\"pairing\"");
+    assert_eq!(get(t3cm(home.path()).env("INSPAN_CONFIG", &new).env("T3CM_CONFIG", &legacy)), "\"off\"");
 }
 
 #[test]
@@ -162,7 +184,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
 
     // 1. With board.remote off, `inspan board pair` fails with an actionable message.
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
+        .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "pair", "--state-dir"])
         .arg(&state)
         .output()
@@ -187,7 +209,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
     .unwrap();
 
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
+        .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "pair", "--label", "Phone", "--state-dir"])
         .arg(&state)
         .output()
@@ -207,7 +229,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
 
     // 3. Mint a second pairing link in JSON mode.
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
+        .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "pair", "--label", "Laptop", "--json", "--state-dir"])
         .arg(&state)
         .output()
@@ -222,7 +244,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
 
     // 4. Before redeeming, `board sessions` reports none.
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
+        .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "sessions", "--state-dir"])
         .arg(&state)
         .output()
@@ -238,7 +260,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
     drop(store);
 
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
+        .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "sessions", "--json", "--state-dir"])
         .arg(&state)
         .output()
@@ -252,7 +274,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
     assert_eq!(listed["sessions"][1]["label"], "Laptop");
 
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
+        .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "sessions", "--state-dir"])
         .arg(&state)
         .output()
@@ -266,7 +288,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
 
     // 6. Revoke s1 by id, then verify revoking s1 again fails.
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
+        .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "revoke", "s1", "--state-dir"])
         .arg(&state)
         .output()
@@ -275,7 +297,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("Revoked remote board session s1."));
 
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
+        .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "revoke", "s1", "--state-dir"])
         .arg(&state)
         .output()
@@ -284,7 +306,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
 
     // 7. Revoke remaining sessions with --all --json and confirm list is empty.
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
+        .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "revoke", "--all", "--json", "--state-dir"])
         .arg(&state)
         .output()
@@ -294,7 +316,7 @@ fn board_pair_sessions_and_revoke_cli_lifecycle() {
     assert_eq!(rev, json!({"revoked": 1, "all": true}));
 
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
+        .env("INSPAN_CONFIG", &cfg_path)
         .args(["board", "sessions", "--json", "--state-dir"])
         .arg(&state)
         .output()
@@ -361,8 +383,8 @@ exit 1
 
     // 1. `inspan board expose --tailscale` runs `tailscale serve` and writes config.json.
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
-        .env("T3CM_TAILSCALE_BIN", &fake_ts)
+        .env("INSPAN_CONFIG", &cfg_path)
+        .env("INSPAN_TAILSCALE_BIN", &fake_ts)
         .args(["board", "expose", "--tailscale", "--port", &port_str, "--json"])
         .output()
         .unwrap();
@@ -377,8 +399,8 @@ exit 1
 
     // 2. Without requirePairing, `inspan board pair` explains that Tailscale-User-Login suffices.
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
-        .env("T3CM_TAILSCALE_BIN", &fake_ts)
+        .env("INSPAN_CONFIG", &cfg_path)
+        .env("INSPAN_TAILSCALE_BIN", &fake_ts)
         .args(["board", "pair", "--no-qr", "--state-dir"])
         .arg(&state)
         .output()
@@ -389,15 +411,15 @@ exit 1
 
     // 3. Re-exposing with `--require-pairing` updates config and enables `inspan board pair`.
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
-        .env("T3CM_TAILSCALE_BIN", &fake_ts)
+        .env("INSPAN_CONFIG", &cfg_path)
+        .env("INSPAN_TAILSCALE_BIN", &fake_ts)
         .args(["board", "expose", "--tailscale", "--require-pairing", "--port", &port_str])
         .output()
         .unwrap();
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
-        .env("T3CM_TAILSCALE_BIN", &fake_ts)
+        .env("INSPAN_CONFIG", &cfg_path)
+        .env("INSPAN_TAILSCALE_BIN", &fake_ts)
         .args(["board", "pair", "--no-qr", "--json", "--state-dir"])
         .arg(&state)
         .output()
@@ -409,8 +431,8 @@ exit 1
     // 4. `inspan serve` reports remote state through `inspan status` and NEVER mutates Tailscale Serve.
     std::fs::write(&ts_log, "").unwrap();
     let child = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
-        .env("T3CM_TAILSCALE_BIN", &fake_ts)
+        .env("INSPAN_CONFIG", &cfg_path)
+        .env("INSPAN_TAILSCALE_BIN", &fake_ts)
         .args(["serve", "--no-watcher", "--port", &port_str, "--state-dir"])
         .arg(&state)
         .stdout(Stdio::null())
@@ -422,8 +444,8 @@ exit 1
     let deadline = Instant::now() + Duration::from_secs(30);
     let status_json = loop {
         let out = t3cm(home.path())
-            .env("T3CM_CONFIG", &cfg_path)
-            .env("T3CM_TAILSCALE_BIN", &fake_ts)
+            .env("INSPAN_CONFIG", &cfg_path)
+            .env("INSPAN_TAILSCALE_BIN", &fake_ts)
             .args(["status", "--port", &port_str])
             .output()
             .unwrap();
@@ -449,9 +471,9 @@ exit 1
     // 5. `inspan doctor` reports no remote problems when Serve matches config, and flags drift when Serve is cleared.
     let out = t3cm(home.path())
         .env("HOME", home.path())
-        .env("T3CM_CONFIG", &cfg_path)
-        .env("T3CM_TAILSCALE_BIN", &fake_ts)
-        .env("T3CM_STATE_DIR", &state)
+        .env("INSPAN_CONFIG", &cfg_path)
+        .env("INSPAN_TAILSCALE_BIN", &fake_ts)
+        .env("INSPAN_STATE_DIR", &state)
         .args(["doctor", "--no-t3", "--json", "--port", &port_str, "--repo"])
         .arg(&repo)
         .output()
@@ -469,9 +491,9 @@ exit 1
     std::fs::write(&ts_serve_file, "{}\n").unwrap();
     let out = t3cm(home.path())
         .env("HOME", home.path())
-        .env("T3CM_CONFIG", &cfg_path)
-        .env("T3CM_TAILSCALE_BIN", &fake_ts)
-        .env("T3CM_STATE_DIR", &state)
+        .env("INSPAN_CONFIG", &cfg_path)
+        .env("INSPAN_TAILSCALE_BIN", &fake_ts)
+        .env("INSPAN_STATE_DIR", &state)
         .args(["doctor", "--no-t3", "--json", "--port", &port_str, "--repo"])
         .arg(&repo)
         .output()
@@ -492,8 +514,8 @@ exit 1
     // First test when Serve handler is already absent: unexpose still turns off config without calling `off`.
     std::fs::write(&ts_log, "").unwrap();
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
-        .env("T3CM_TAILSCALE_BIN", &fake_ts)
+        .env("INSPAN_CONFIG", &cfg_path)
+        .env("INSPAN_TAILSCALE_BIN", &fake_ts)
         .args(["board", "unexpose", "--port", &port_str, "--json"])
         .output()
         .unwrap();
@@ -507,16 +529,16 @@ exit 1
 
     // Now re-expose and unexpose while active: removes exact --set-path=/ mount and sets config to off.
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
-        .env("T3CM_TAILSCALE_BIN", &fake_ts)
+        .env("INSPAN_CONFIG", &cfg_path)
+        .env("INSPAN_TAILSCALE_BIN", &fake_ts)
         .args(["board", "expose", "--tailscale", "--port", &port_str])
         .output()
         .unwrap();
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     std::fs::write(&ts_log, "").unwrap();
     let out = t3cm(home.path())
-        .env("T3CM_CONFIG", &cfg_path)
-        .env("T3CM_TAILSCALE_BIN", &fake_ts)
+        .env("INSPAN_CONFIG", &cfg_path)
+        .env("INSPAN_TAILSCALE_BIN", &fake_ts)
         .args(["board", "unexpose", "--port", &port_str, "--json"])
         .output()
         .unwrap();

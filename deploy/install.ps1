@@ -48,7 +48,7 @@ if ($Workflow -and $NoWorkflow) {
     throw 'install.ps1: -Workflow and -NoWorkflow cannot be combined'
 }
 $Repo = 'OttoOps/t3-codemode'
-$Releases = if ($env:T3CM_RELEASES_URL) { $env:T3CM_RELEASES_URL } else { "https://github.com/$Repo/releases" }
+$Releases = if ($env:INSPAN_RELEASES_URL) { $env:INSPAN_RELEASES_URL } elseif ($env:T3CM_RELEASES_URL) { $env:T3CM_RELEASES_URL } else { "https://github.com/$Repo/releases" }
 $Target = 'x86_64-pc-windows-msvc'
 $TaskName = 'inspan'
 $LegacyTaskName = 't3-codemode'
@@ -575,7 +575,7 @@ function Install-Inspan {
             $sumsFile = (Resolve-Path -LiteralPath $Sums).Path
         } else {
             if ($Releases -notmatch '^(https://|http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/|$))') {
-                Fail "T3CM_RELEASES_URL must be https (plain http only on 127.0.0.1 or localhost): $Releases"
+                Fail "INSPAN_RELEASES_URL must be https (plain http only on 127.0.0.1 or localhost): $Releases"
             }
             $tag = if ($Version) { $Version } else { Get-LatestTag }
             if (-not $tag.StartsWith('v')) {

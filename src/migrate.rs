@@ -41,7 +41,7 @@ pub struct Paths {
 
 pub fn paths(folders: &Folders, repo: Option<&Path>) -> Paths {
     let mut pairs = Vec::new();
-    let service = match std::env::var_os("T3CM_CONFIG").filter(|v| !v.is_empty()) {
+    let service = match std::env::var_os("INSPAN_CONFIG").filter(|v| !v.is_empty()) {
         Some(p) => PathBuf::from(p),
         None => {
             let new = platform::config_dir().join("config.json");

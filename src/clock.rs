@@ -58,7 +58,7 @@ pub fn minutes_since(clock: &dyn Clock, s: Option<&str>) -> Option<f64> {
 fn local_zone() -> &'static TimeZone {
     static TZ: OnceLock<TimeZone> = OnceLock::new();
     TZ.get_or_init(|| {
-        let name = std::env::var("T3CM_TZ").unwrap_or_else(|_| "America/Denver".into());
+        let name = std::env::var("INSPAN_TZ").unwrap_or_else(|_| "America/Denver".into());
         TimeZone::get(&name).unwrap_or(TimeZone::UTC)
     })
 }

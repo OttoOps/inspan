@@ -40,11 +40,11 @@ struct Runtime {
 
 fn runtime() -> Result<Runtime, T3Error> {
     let path = t3_home().join("userdata").join("server-runtime.json");
-    let explicit = std::env::var("T3CM_T3_ORIGIN").ok().filter(|s| !s.is_empty());
+    let explicit = std::env::var("INSPAN_T3_ORIGIN").ok().filter(|s| !s.is_empty());
     let parsed = std::fs::read_to_string(&path).ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
     if let Some(origin) = explicit {
         let pid = parsed.as_ref().and_then(|v| v["pid"].as_u64()).map(|p| p as u32);
-        return checked(origin, pid, "T3CM_T3_ORIGIN");
+        return checked(origin, pid, "INSPAN_T3_ORIGIN");
     }
     let raw = std::fs::read_to_string(&path)
         .map_err(|_| T3Error::Unavailable(format!("T3 Code is not running here: no readable {}", path.display())))?;
@@ -88,7 +88,7 @@ pub fn t3_pid() -> Option<u32> {
 }
 
 pub fn find_t3_binary() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("T3CM_T3_BIN") {
+    if let Ok(p) = std::env::var("INSPAN_T3_BIN") {
         return Some(PathBuf::from(p));
     }
     let name = exe_name("t3");
@@ -242,7 +242,8 @@ impl HttpT3 {
 
     async fn acquire(&self) -> Result<StoredToken, T3Error> {
         let rt = runtime()?;
-        let bin = find_t3_binary().ok_or_else(|| T3Error::Unavailable("no t3 binary found; set T3CM_T3_BIN".into()))?;
+        let bin =
+            find_t3_binary().ok_or_else(|| T3Error::Unavailable("no t3 binary found; set INSPAN_T3_BIN".into()))?;
         let origin = rt.origin;
         let reg = self
             .post_json(
@@ -492,7 +493,8 @@ impl HttpT3 {
     }
 
     async fn acquire_voice(&self) -> Result<StoredVoiceToken, T3Error> {
-        let bin = find_t3_binary().ok_or_else(|| T3Error::Unavailable("no t3 binary found; set T3CM_T3_BIN".into()))?;
+        let bin =
+            find_t3_binary().ok_or_else(|| T3Error::Unavailable("no t3 binary found; set INSPAN_T3_BIN".into()))?;
         let args = [
             "auth",
             "session",

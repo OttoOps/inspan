@@ -185,7 +185,7 @@ serves the board. Act on the `t3cm` field from step 1:
   lists no `mcp__inspan__execute`, say new sessions pick it up (and this
   session, like Codex, reaches it through `inspan exec -`).
 - **`binary` but not `running`**: show the user `t3cm.error`. A bad
-  `T3CM_PORT` needs that variable fixed, and "did not answer like t3cm" means
+  `INSPAN_PORT` needs that variable fixed, and "did not answer like t3cm" means
   another service holds the port. Otherwise, give the start command from
   [When the service is down](../inspan-workflow/codemode.md#when-the-service-is-down).
 - **`running`, not `connected`**: the service cannot reach T3 Code; point

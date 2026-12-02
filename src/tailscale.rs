@@ -16,7 +16,7 @@ use crate::config_edit::{Document, Edit};
 use crate::platform;
 
 pub const DEFAULT_HTTPS_PORT: u16 = 47732;
-pub const ENV_BIN: &str = "T3CM_TAILSCALE_BIN";
+pub const ENV_BIN: &str = "INSPAN_TAILSCALE_BIN";
 const MACOS_APP_BIN: &str = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 const CLI_TIMEOUT: Duration = Duration::from_secs(10);
 const TLS_PROBE_TIMEOUT: Duration = Duration::from_secs(15);

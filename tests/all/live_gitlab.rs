@@ -15,9 +15,9 @@ use serde_json::{Value, json};
 
 const TICKET: &str = "mcp:live-ticket";
 const WORKER: &str = "mcp:live-worker";
-const HOST: &str = "T3CM_LIVE_GITLAB_HOST";
-const DIRECT: &str = "T3CM_LIVE_GITLAB_DIRECT_PROJECT";
-const TRAIN: &str = "T3CM_LIVE_GITLAB_TRAIN_PROJECT";
+const HOST: &str = "INSPAN_LIVE_GITLAB_HOST";
+const DIRECT: &str = "INSPAN_LIVE_GITLAB_DIRECT_PROJECT";
+const TRAIN: &str = "INSPAN_LIVE_GITLAB_TRAIN_PROJECT";
 
 fn run(dir: &Path, cmd: &str, args: &[&str]) -> String {
     let out = Command::new(cmd).args(args).current_dir(dir).output().unwrap();
@@ -178,7 +178,7 @@ impl Drop for Live {
 }
 
 #[tokio::test]
-#[ignore = "live GitLab: set T3CM_LIVE_GITLAB_HOST and T3CM_LIVE_GITLAB_DIRECT_PROJECT, a sandbox without merge trains"]
+#[ignore = "live GitLab: set INSPAN_LIVE_GITLAB_HOST and INSPAN_LIVE_GITLAB_DIRECT_PROJECT, a sandbox without merge trains"]
 async fn live_a_mergeable_merge_request_merges_directly_at_the_approved_head() {
     let l = Live::new(DIRECT).await;
     let (iid, head) = l.open_mr("direct", 0).await;
@@ -197,7 +197,7 @@ async fn live_a_mergeable_merge_request_merges_directly_at_the_approved_head() {
 }
 
 #[tokio::test]
-#[ignore = "live GitLab: set T3CM_LIVE_GITLAB_HOST and T3CM_LIVE_GITLAB_DIRECT_PROJECT, a sandbox whose pipeline sleeps ci/delay seconds"]
+#[ignore = "live GitLab: set INSPAN_LIVE_GITLAB_HOST and INSPAN_LIVE_GITLAB_DIRECT_PROJECT, a sandbox whose pipeline sleeps ci/delay seconds"]
 async fn live_a_waiting_merge_request_merges_once_its_pipeline_passes() {
     let l = Live::new(DIRECT).await;
     let (iid, head) = l.open_mr("waiting", 90).await;
@@ -213,7 +213,7 @@ async fn live_a_waiting_merge_request_merges_once_its_pipeline_passes() {
 }
 
 #[tokio::test]
-#[ignore = "live GitLab: set T3CM_LIVE_GITLAB_HOST and T3CM_LIVE_GITLAB_TRAIN_PROJECT, a sandbox with merge trains"]
+#[ignore = "live GitLab: set INSPAN_LIVE_GITLAB_HOST and INSPAN_LIVE_GITLAB_TRAIN_PROJECT, a sandbox with merge trains"]
 async fn live_a_merge_train_project_queues_the_merge_request_and_its_merge_wakes_the_ticket() {
     let l = Live::new(TRAIN).await;
     let (iid, head) = l.open_mr("train", 0).await;

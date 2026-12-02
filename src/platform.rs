@@ -5,6 +5,26 @@ const LEGACY_APP: &str = "t3-codemode";
 pub const BIN: &str = "inspan";
 pub const LEGACY_BIN: &str = "t3cm";
 pub const STORE_FILE: &str = "store.db";
+pub const ENV_PREFIX: &str = "INSPAN_";
+pub const LEGACY_ENV_PREFIX: &str = "T3CM_";
+
+pub fn legacy_env_renames(
+    vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Vec<(String, std::ffi::OsString)> {
+    let vars: Vec<_> = vars.into_iter().collect();
+    let set = |name: &str| vars.iter().any(|(k, _)| k.to_str() == Some(name));
+    vars.iter()
+        .filter_map(|(k, v)| Some((format!("{ENV_PREFIX}{}", k.to_str()?.strip_prefix(LEGACY_ENV_PREFIX)?), v.clone())))
+        .filter(|(new, _)| !set(new))
+        .collect()
+}
+
+pub fn adopt_legacy_env() {
+    for (name, value) in legacy_env_renames(std::env::vars_os()) {
+        // SAFETY: main calls this before it starts the runtime, while the process has one thread.
+        unsafe { std::env::set_var(name, value) };
+    }
+}
 
 #[cfg(target_os = "linux")]
 pub fn home_dir() -> Option<PathBuf> {
@@ -535,6 +555,14 @@ mod tests {
     fn put(dir: &Path, name: &str) {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join(name), name).unwrap();
+    }
+
+    #[test]
+    fn legacy_variables_map_to_inspan_names_the_user_has_not_set() {
+        let vars =
+            [("T3CM_PORT", "1"), ("T3CM_CONFIG", "old"), ("INSPAN_CONFIG", "new"), ("T3CMX", "2"), ("PATH", "p")]
+                .map(|(k, v)| (k.into(), v.into()));
+        assert_eq!(super::legacy_env_renames(vars), vec![("INSPAN_PORT".to_string(), "1".into())]);
     }
 
     #[test]
