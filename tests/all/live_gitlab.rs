@@ -133,7 +133,7 @@ impl Live {
             .iter()
             .filter(|s| s["threadId"] == TICKET)
             .filter_map(|s| s["message"].as_str().map(String::from))
-            .filter(|m| m.contains("[t3cm event from=gitlab"))
+            .filter(|m| m.contains("[inspan event from=gitlab"))
             .collect()
     }
 

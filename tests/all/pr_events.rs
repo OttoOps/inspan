@@ -451,7 +451,7 @@ async fn a_pending_check_that_fails_later_comes_back_to_the_worker() {
     assert!(cards(&h).is_empty());
     let back = to(&h, WORKER);
     assert_eq!(back.len(), 1, "{back:?}");
-    assert!(back[0].starts_with("[t3cm reply from=t3cm msg="), "{}", back[0]);
+    assert!(back[0].starts_with("[inspan reply from=t3cm msg="), "{}", back[0]);
     assert!(
         back[0].contains("A check failed on https://github.com/acme/widgets/pull/7 at head 1111111: test (FAILURE)")
     );
@@ -512,7 +512,7 @@ async fn a_ticket_under_an_overseer_gets_ready_as_its_merge_gate() {
     assert_eq!(gate_of(&h, WORKER).as_deref(), Some("merge"));
     let woke = to(&h, TICKET);
     assert_eq!(woke.len(), 1);
-    assert!(woke[0].starts_with("[t3cm gate from=\"#41 PR 1/1\" msg="), "{}", woke[0]);
+    assert!(woke[0].starts_with("[inspan gate from=\"#41 PR 1/1\" msg="), "{}", woke[0]);
     assert!(woke[0].contains("gate=merge]"), "{}", woke[0]);
     assert!(
         woke[0].contains("PR 1/1 ready to merge: #7, head 1111111111111111111111111111111111111111, checks passed")

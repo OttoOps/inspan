@@ -92,7 +92,7 @@ fn wakes(h: &H) -> BTreeSet<Wake> {
     for s in h.sent() {
         let to = s["threadId"].as_str().unwrap_or_default();
         for line in s["message"].as_str().unwrap_or_default().lines() {
-            let Some(rest) = line.strip_prefix("[t3cm ") else { continue };
+            let Some(rest) = line.strip_prefix("[inspan ") else { continue };
             let Some((head, handle)) = rest.rsplit_once(" msg=") else { continue };
             let handle = handle.split([' ', ']']).next().unwrap_or_default();
             let Some(m) = h.app.store.msg_get(handle).unwrap() else { continue };

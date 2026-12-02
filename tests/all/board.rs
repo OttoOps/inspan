@@ -384,7 +384,7 @@ async fn dispatch_launches_the_request_in_the_named_project_and_it_joins_the_boa
     assert_eq!(l["title"], "t3-codemode: release");
     assert_eq!(l["modelSelection"]["model"], "claude-opus-5-5");
     let msg = l["message"].as_str().unwrap();
-    assert!(msg.starts_with("Cut a new release for t3-codemode.\n\n## t3-codemode link\n"), "{msg}");
+    assert!(msg.starts_with("Cut a new release for t3-codemode.\n\n## inspan link\n"), "{msg}");
     assert!(
         msg.contains(r#"wf.join({ parent: "board", label: "t3-codemode: release", role: "ticket", launchId: ""#),
         "{msg}"
@@ -762,7 +762,7 @@ async fn a_launched_ticket_that_stops_without_joining_is_nudged_once_with_its_jo
         let nudge = sent_to(&h, "launch:1");
         assert_eq!(nudge.len(), 1, "{status}");
         let m = nudge[0]["message"].as_str().unwrap();
-        assert!(m.starts_with("[t3cm nudge from=watcher"), "{m}");
+        assert!(m.starts_with("[inspan nudge from=watcher"), "{m}");
         assert!(
             m.contains(
                 r#"wf.join({ parent: "board", label: "widgets#9", role: "ticket", issue: "o/widgets#9", launchId: ""#
@@ -941,7 +941,7 @@ async fn the_answer_endpoint_sends_one_reply_and_resolves_the_card() {
     let sent = sent_to(&s.h, TICKET);
     assert_eq!(sent.len(), 1);
     let msg = sent[0]["message"].as_str().unwrap();
-    assert!(msg.starts_with("[t3cm reply from=board msg="), "{msg}");
+    assert!(msg.starts_with("[inspan reply from=board msg="), "{msg}");
     assert!(msg.contains("The user says \"merge and deploy\" about a1: reply \"merge\" to merge #81"), "{msg}");
     assert!(cards(&s.h).is_empty());
     let r = s.post("/api/cards/a1/answer", json!({"text": "again"}), Some(&s.csrf()), None).await;
@@ -1591,7 +1591,7 @@ async fn close_ticket_optionally_notifies_the_thread() {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0]["threadId"], TICKET);
     let msg = sent[0]["message"].as_str().unwrap();
-    assert!(msg.starts_with(&format!("[t3cm reply from=board msg={handle}]")), "{msg}");
+    assert!(msg.starts_with(&format!("[inspan reply from=board msg={handle}]")), "{msg}");
     assert!(msg.contains("widgets#41 was closed from the board"), "{msg}");
 
     // A T3 send failure still closes the ticket and reports the error in t3.

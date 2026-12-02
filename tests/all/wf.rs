@@ -58,7 +58,7 @@ async fn a_note_never_wakes_and_rides_the_next_wake_as_a_digest() {
     assert_eq!(s[0]["threadId"], TICKET);
     assert_eq!(s[0]["mode"], "queue");
     let msg = s[0]["message"].as_str().unwrap();
-    assert!(msg.starts_with("[t3cm event from=\"#41 PR 1/2\" msg=m3]\nPR opened"), "{msg}");
+    assert!(msg.starts_with("[inspan event from=\"#41 PR 1/2\" msg=m3]\nPR opened"), "{msg}");
     assert!(msg.contains("review clean [m2] (+1 earlier)"), "{msg}");
     assert_eq!(h.wf(TICKET, "inbox", json!({})).await, json!([]));
 }
@@ -106,7 +106,7 @@ async fn reply_reaches_the_child_and_a_closed_link_needs_reopen() {
     link_ticket_worker(&h).await;
     h.wf(TICKET, "reply", json!({"to": "#41 PR 1/2", "body": "The user says merge."})).await;
     assert_eq!(h.sent().last().unwrap()["threadId"], WORKER);
-    assert!(h.last_message().starts_with("[t3cm reply from=parent msg=m1]"));
+    assert!(h.last_message().starts_with("[inspan reply from=parent msg=m1]"));
     h.wf(TICKET, "close", json!({"child": WORKER})).await;
     assert!(h.wf_err(TICKET, "reply", json!({"to": WORKER, "body": "x"})).await.contains("reopen"));
     let r = h.wf(TICKET, "reply", json!({"to": WORKER, "body": "x", "reopen": true})).await;
@@ -186,7 +186,7 @@ async fn an_idle_child_is_nudged_twice_then_escalated_once() {
     assert!(h.tick(30).await.is_empty());
     assert_eq!(h.tick(45).await, vec!["nudge #41 PR 1/2 (1/2)"]);
     assert_eq!(h.sent().last().unwrap()["threadId"], WORKER);
-    assert!(h.last_message().starts_with("[t3cm nudge from=watcher msg="), "{}", h.last_message());
+    assert!(h.last_message().starts_with("[inspan nudge from=watcher msg="), "{}", h.last_message());
     assert!(h.tick(60).await.is_empty());
     assert_eq!(h.tick(90).await, vec!["nudge #41 PR 1/2 (2/2)"]);
     let out = h.tick(135).await;
@@ -194,7 +194,7 @@ async fn an_idle_child_is_nudged_twice_then_escalated_once() {
     let esc = h.sent().last().unwrap().clone();
     assert_eq!(esc["threadId"], TICKET);
     let msg = esc["message"].as_str().unwrap();
-    assert!(msg.starts_with("[t3cm escalate"), "{msg}");
+    assert!(msg.starts_with("[inspan escalate"), "{msg}");
     assert!(msg.contains("https://t3/mcp:worker"), "{msg}");
     let n = h.sent().len();
     h.tick(200).await;
@@ -1145,7 +1145,7 @@ async fn flush_outbox_drops_unreopened_wakes_for_closed_links_but_delivers_reope
     assert!(h.app.store.outbox_all().unwrap().is_empty());
 
     // Defense-in-depth: a stale outbox row for an already-closed link is dropped on tick.
-    h.app.store.outbox_push(WORKER, "[t3cm reply from=t3cm msg=m99]\nstale", "m99", T0).unwrap();
+    h.app.store.outbox_push(WORKER, "[inspan reply from=t3cm msg=m99]\nstale", "m99", T0).unwrap();
     h.fake.update(WORKER, json!({"status": "idle", "updatedAt": at(1)}));
     h.tick(2).await;
     assert_eq!(h.app.wf.reach().count(inspan::reach::ReachPoint::OutboxHeldThenClosed), 2);
@@ -1235,7 +1235,7 @@ async fn reopened_reply_held_alongside_a_stale_row_drops_only_the_stale_row() {
     h.app.store.meta_set(LAST_PASS, T0).unwrap();
     h.wf(TICKET, "close", json!({"child": WORKER})).await;
 
-    h.app.store.outbox_push(WORKER, "[t3cm reply from=parent msg=m98]\nstale", "m98", T0).unwrap();
+    h.app.store.outbox_push(WORKER, "[inspan reply from=parent msg=m98]\nstale", "m98", T0).unwrap();
     h.fake.update(WORKER, json!({"status": "running"}));
 
     let r = h.wf(TICKET, "reply", json!({"to": WORKER, "body": "reopened", "reopen": true})).await;
@@ -1323,9 +1323,76 @@ async fn a_crash_at_any_write_of_a_handoff_still_hands_off_to_the_parent() {
         let handoffs = h
             .sent()
             .iter()
-            .filter(|s| s["threadId"] == TICKET && s["message"].as_str().is_some_and(|m| m.contains("[t3cm handoff")))
+            .filter(|s| s["threadId"] == TICKET && s["message"].as_str().is_some_and(|m| m.contains("[inspan handoff")))
             .count();
         assert!(handoffs >= 1, "a crash at handoff write {k} of {writes} lost the handoff");
         assert!(link(&h, WORKER).closed, "a crash at handoff write {k} left the link open");
+    }
+}
+
+#[tokio::test]
+async fn a_child_brief_carries_the_inspan_link_block() {
+    let h = H::new();
+    h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
+    let brief = h.wf(TICKET, "openChild", json!({"role": "worker", "label": "w1"})).await["brief"].clone();
+    let brief = brief.as_str().unwrap();
+    assert!(
+        brief.starts_with(
+            "## inspan link\nThis thread is a child on an inspan link. Before anything else, call the inspan `execute` tool"
+        ),
+        "{brief}"
+    );
+}
+
+#[tokio::test]
+async fn a_thread_launched_with_a_legacy_link_block_still_joins_and_gets_wakes_and_gates() {
+    let legacy = [
+        ("## inspan link", None),
+        (
+            "## t3-codemode link",
+            Some(
+                "## t3-codemode link\nThis thread is a child on a t3-codemode link. Before anything else, call the t3cm `execute` tool with:",
+            ),
+        ),
+        (
+            "## t3-workflow link",
+            Some(
+                "## t3-workflow link\nThis thread is a child on a t3-workflow link. Call the t3cm `execute` tool with:",
+            ),
+        ),
+    ];
+    for (heading, block_head) in legacy {
+        let h = H::new();
+        h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
+        let brief = h.wf(TICKET, "openChild", json!({"role": "worker", "label": "w1"})).await["brief"].clone();
+        let brief = brief.as_str().unwrap();
+        let call = brief.lines().find(|l| l.starts_with("async () => wf.join(")).unwrap();
+        let block = match block_head {
+            None => brief.to_string(),
+            Some(head) => format!("{head}\n{}", &brief[brief.find(call).unwrap()..]),
+        };
+        let message = format!("Fix the widget.\n\n{block}");
+        let code = format!(
+            "async () => t3.call('t3_thread_launch', {{ projectId: 'p', title: 'w1', message: {} }})",
+            json!(message)
+        );
+        assert!(result(&h.exec_as(TICKET, &code).await)["threadId"].is_string(), "{heading}");
+
+        h.fake.update("launch:1", json!({"status": "idle"}));
+        assert_eq!(h.tick(5).await, vec!["nudge pending w1"], "{heading}");
+        let nudge = sent_to(&h, "launch:1");
+        assert!(nudge[0].starts_with("[inspan nudge from=watcher msg="), "{heading}: {}", nudge[0]);
+
+        assert_eq!(result(&h.exec_as("launch:1", call).await)["parent"], TICKET, "{heading}");
+        assert!(h.app.store.pending_all().unwrap().is_empty(), "{heading}");
+
+        h.wf(TICKET, "reply", json!({"to": "w1", "body": "go"})).await;
+        let reply = sent_to(&h, "launch:1").pop().unwrap();
+        assert!(reply.starts_with("[inspan reply from=parent msg="), "{heading}: {reply}");
+
+        h.wf("launch:1", "send", json!({"kind": "gate", "gate": "review", "body": "decide"})).await;
+        assert_eq!(link(&h, "launch:1").gate.as_deref(), Some("review"), "{heading}");
+        let gate = sent_to(&h, TICKET).pop().unwrap();
+        assert!(gate.starts_with("[inspan gate from=w1 msg="), "{heading}: {gate}");
     }
 }

@@ -298,8 +298,11 @@ fn launch_failure(r: &Value, fallback: &str) -> String {
 
 pub fn header(kind: &str, from: &str, handle: &str, gate: Option<&str>) -> String {
     let gate = gate.map(|g| format!(" gate={g}")).unwrap_or_default();
-    format!("[t3cm {kind} from={} msg={handle}{gate}]", quote_label(from))
+    format!("[inspan {kind} from={} msg={handle}{gate}]", quote_label(from))
 }
+
+pub const LINK_HEADING: &str = "## inspan link";
+const LINK_HEADINGS: [&str; 3] = [LINK_HEADING, "## t3-codemode link", "## t3-workflow link"];
 
 pub fn join_target(message: &str) -> Option<(String, String)> {
     let json_string = |s: &str| {
@@ -307,7 +310,10 @@ pub fn join_target(message: &str) -> Option<(String, String)> {
         let v = it.next()?.ok()?;
         Some((v, s[it.byte_offset()..].to_string()))
     };
-    let (_, block) = message.rsplit_once("## t3-codemode link\n")?;
+    let block = LINK_HEADINGS
+        .iter()
+        .filter_map(|h| message.rfind(&format!("{h}\n")).map(|at| &message[at + h.len() + 1..]))
+        .min_by_key(|block| block.len())?;
     let (_, rest) = block.split_once("async () => wf.join({ parent: ")?;
     let (parent, rest) = json_string(rest)?;
     let (label, _) = json_string(rest.strip_prefix(", label: ")?)?;
@@ -917,8 +923,8 @@ impl Wf {
         })?;
         let call = child_join_call(me, label, role, params, &identity, profile.as_deref(), Some(&launch_id));
         let brief = format!(
-            "## t3-codemode link\n\
-             This thread is a child on a t3-codemode link. Before anything else, call the t3cm `execute` tool with:\n\
+            "{LINK_HEADING}\n\
+             This thread is a child on an inspan link. Before anything else, call the inspan `execute` tool with:\n\
              {call}\n\
              Report routine progress with wf.send({{ kind: \"note\", body }}) (it never wakes the parent); \
              event, gate, blocker and handoff wake it. Finish with wf.send({{ kind: \"handoff\", body }})."
@@ -1239,7 +1245,7 @@ impl Wf {
         self.store.link_save(&ln)?;
         self.sync_relay_gate(&ticket.child)?;
         let mut out = json!({"handle": handle, "delivery": "board", "card": card, "options": options,
-            "detail": format!("on the user's board as {card}, past your parent; the answer arrives here as a [t3cm reply]")});
+            "detail": format!("on the user's board as {card}, past your parent; the answer arrives here as an [inspan reply]")});
         if kind == "gate" && options.is_empty() {
             out["warning"] = json!(NO_BUTTONS);
         }

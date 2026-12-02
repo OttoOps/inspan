@@ -2947,7 +2947,8 @@ mod tests {
             body: "acme/widgets#7 merged",
             at: "2026-11-17T12:01:00Z",
         };
-        let handle = a.pr_event_wake(&wake, |h| format!("[t3cm event from=github msg={h}]\nmerged")).unwrap().unwrap();
+        let handle =
+            a.pr_event_wake(&wake, |h| format!("[inspan event from=github msg={h}]\nmerged")).unwrap().unwrap();
         assert_eq!(a.msg_get(&handle).unwrap().unwrap().body, "acme/widgets#7 merged");
         assert_eq!(a.pr_events_all().unwrap(), vec![("acme/widgets".into(), 7, "merged".into(), "mcp:t1".into())]);
         assert!(b.pr_events_all().unwrap().is_empty());

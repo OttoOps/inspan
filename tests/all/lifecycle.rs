@@ -134,11 +134,11 @@ async fn an_idle_worker_is_escalated_after_its_missed_nudges() {
     h.tick(138).await;
     h.tick(184).await;
 
-    let nudges = sent_to(&h, WORKER).into_iter().filter(|m| m.starts_with("[t3cm nudge")).count();
+    let nudges = sent_to(&h, WORKER).into_iter().filter(|m| m.starts_with("[inspan nudge")).count();
     assert_eq!(nudges, 2);
     assert_eq!(before, 0);
     assert_eq!(reach(&h, ReachPoint::IdleEscalated), 1);
-    let escalations = sent_to(&h, TICKET).into_iter().filter(|m| m.starts_with("[t3cm escalate")).count();
+    let escalations = sent_to(&h, TICKET).into_iter().filter(|m| m.starts_with("[inspan escalate")).count();
     assert_eq!(escalations, 1);
 }
 
@@ -155,7 +155,7 @@ async fn a_run_that_ends_badly_is_nudged_once_at_once() {
     h.tick(8).await;
 
     assert_eq!(reach(&h, ReachPoint::BadEndNudged), 1);
-    let nudges: Vec<String> = sent_to(&h, WORKER).into_iter().filter(|m| m.starts_with("[t3cm nudge")).collect();
+    let nudges: Vec<String> = sent_to(&h, WORKER).into_iter().filter(|m| m.starts_with("[inspan nudge")).collect();
     assert_eq!(nudges.len(), 1, "{nudges:?}");
     assert!(nudges[0].contains("Your last run ended failed."), "{}", nudges[0]);
 }

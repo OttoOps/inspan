@@ -278,10 +278,10 @@ impl Wf {
                 p.launch_id.as_deref(),
             ),
         };
-        let why = format!("Your turn ended {ended:.0} min ago and this thread has not joined its t3cm link yet.");
+        let why = format!("Your turn ended {ended:.0} min ago and this thread has not joined its inspan link yet.");
         let handle = self.store.msg_new(WATCHER, thread, "nudge", &why, &now)?;
         let text = format!(
-            "{}\n{why} Before anything else, call the t3cm `execute` tool with:\n{call}\nThen carry on with your brief.",
+            "{}\n{why} Before anything else, call the inspan `execute` tool with:\n{call}\nThen carry on with your brief.",
             header("nudge", "watcher", &handle, None)
         );
         let send =

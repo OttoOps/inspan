@@ -38,7 +38,7 @@ fn events(h: &H, from: &str) -> Vec<String> {
         .into_iter()
         .filter(|s| s["threadId"] == TICKET)
         .filter_map(|s| s["message"].as_str().map(String::from))
-        .filter(|m| m.contains(&format!("[t3cm event from={from}")))
+        .filter(|m| m.contains(&format!("[inspan event from={from}")))
         .collect()
 }
 

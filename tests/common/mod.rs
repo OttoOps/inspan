@@ -263,7 +263,7 @@ pub struct Record {
 pub type Known<'a> = &'a dyn Fn(&str) -> Option<Record>;
 
 fn header_line(line: &str) -> Option<(String, String, String)> {
-    let rest = line.strip_prefix("[t3cm ")?.strip_suffix(']')?;
+    let rest = line.strip_prefix("[inspan ")?.strip_suffix(']')?;
     let (head, tail) = rest.rsplit_once(" msg=")?;
     let handle = tail.split(' ').next()?;
     let (kind, from) = head.split_once(" from=").filter(|(k, _)| !k.is_empty() && !k.contains(' '))?;
@@ -442,7 +442,7 @@ pub fn wake_lines(sent: &[Value], known: Known) -> Vec<WakeLine> {
             let subject = after.lines().next().unwrap_or_default().to_string();
             out.push(WakeLine { to: to.into(), kind, from, subject });
             match after[used..].strip_prefix("\n\n") {
-                Some(next) if next.starts_with("[t3cm ") => rest = next,
+                Some(next) if next.starts_with("[inspan ") => rest = next,
                 _ => break,
             }
         }

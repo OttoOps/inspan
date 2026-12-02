@@ -8550,7 +8550,7 @@ async fn launching_an_epics_ticket_offers_a_run_preview_in_place_of_a_serial_spl
     let brief = h.fake.launched()[0]["message"].as_str().unwrap().to_string();
     assert!(brief.contains("widgets#10 is an epic with open sub-issues"), "{brief}");
     assert!(brief.contains("\"Epic runs\""), "{brief}");
-    assert!(brief.find("\"Epic runs\"") < brief.find("## t3-codemode link"), "the link block stays last: {brief}");
+    assert!(brief.find("\"Epic runs\"") < brief.find("## inspan link"), "the link block stays last: {brief}");
     assert_eq!(r["epicRun"]["card"], Value::Null, "the card waits for the ticket to join: {r}");
     assert!(run_cards(&h).is_empty());
     let watcher = join_launched(&h, 10).await;
