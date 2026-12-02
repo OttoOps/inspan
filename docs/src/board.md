@@ -53,8 +53,23 @@ Dispatch, New Issues and Activity & Settled fill the window as fixed panes
 when it is wider than 1120 px and at least 600 px tall, or at least 641 px
 wide and 700 px tall. The page then never scrolls, and each pane scrolls its
 own list under the pointer. Needs you takes at most 40% of the height, or
-30% once the columns stack at 1120 px and below. A smaller window scrolls the
-view as one page, so every list keeps enough height to read.
+30% once the columns stack at 1120 px and below. Initiatives takes at most
+26% of the height or 240 px, whichever is less, and scrolls its own table
+under a fixed header row. Issues in progress and PRs in progress keep at
+least 42% of the height or 340 px, whichever is less, and Needs you gives up
+height before they do. A smaller window scrolls the view as one page, so
+every list keeps enough height to read.
+
+Each Dispatch pane, Needs you, Initiatives, Issues in progress and PRs in
+progress, has a Collapse button in its header, in both layouts. A folded pane
+shrinks to one header line that keeps its live counts, such as
+`Needs you · 7 waiting · 2 blockers` or
+`PRs in progress · 4 active · 1 merge gate`, and Expand opens it again. When
+Issues in progress or PRs in progress folds, the other one takes the full
+width. The board remembers each fold across reloads, and a jump into a
+folded pane, such as Go to card, a ticket chip or a `g` key, opens it. A
+screen reader hears each fold, and each button reports its state with
+`aria-expanded`.
 
 **Dispatch** is the first view, with three sections:
 
