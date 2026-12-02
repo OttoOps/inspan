@@ -373,6 +373,79 @@ pub struct Config {
     pub forges: Forges,
     #[serde(default, skip_serializing_if = "HarnessKind::is_default")]
     pub harness: HarnessKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_app: Option<GithubAppConfig>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AppId {
+    Number(u64),
+    Text(String),
+}
+
+impl AppId {
+    pub fn key(&self) -> String {
+        match self {
+            AppId::Number(n) => n.to_string(),
+            AppId::Text(s) => s.trim().to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GithubAppConfig {
+    pub app_id: AppId,
+    pub private_key_path: PathBuf,
+    #[serde(default)]
+    pub installations: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_url: Option<String>,
+}
+
+impl GithubAppConfig {
+    pub fn key_path(&self) -> PathBuf {
+        match self.private_key_path.strip_prefix("~") {
+            Ok(rest) => crate::platform::home().join(rest),
+            Err(_) => self.private_key_path.clone(),
+        }
+    }
+
+    pub fn api(&self) -> &str {
+        self.api_url.as_deref().unwrap_or(crate::github_app::DEFAULT_API).trim_end_matches('/')
+    }
+
+    fn validate(&self) -> Result<()> {
+        let empty = match &self.app_id {
+            AppId::Number(n) => *n == 0,
+            AppId::Text(s) => s.trim().is_empty(),
+        };
+        if empty {
+            return Err(invalid("githubApp.appId", "githubApp.appId must name the App's ID or client ID"));
+        }
+        if self.private_key_path.as_os_str().is_empty() {
+            return Err(invalid("githubApp.privateKeyPath", "githubApp.privateKeyPath must not be empty"));
+        }
+        for (owner, id) in &self.installations {
+            let at = field::display(&["githubApp", "installations", owner]);
+            if !crate::github_app::is_owner(owner) {
+                return Err(invalid(at, format!("githubApp.installations: {owner:?} is not a GitHub account name")));
+            }
+            if *id == 0 {
+                return Err(invalid(at, format!("githubApp.installations.{owner} must be a positive installation ID")));
+            }
+        }
+        if let Some(url) = &self.api_url
+            && !crate::github_app::is_api_url(url)
+        {
+            return Err(invalid(
+                "githubApp.apiUrl",
+                "githubApp.apiUrl must be an https URL, or plain http on 127.0.0.1 or localhost, with no user name or password",
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -925,6 +998,9 @@ impl Config {
         }
         self.trackers.validate().map_err(|e| within(e, "trackers", "trackers"))?;
         validate_forges(&self.forges)?;
+        if let Some(app) = &self.github_app {
+            app.validate()?;
+        }
         Ok(())
     }
 
