@@ -1083,6 +1083,37 @@ async fn state_launch_and_message_endpoints() {
 }
 
 #[tokio::test]
+async fn a_cards_context_is_the_asking_threads_last_message_read_only() {
+    let s = start(H::new()).await;
+    join_board(&s.h, TICKET, "widgets#41").await;
+    join_board(&s.h, "mcp:quiet", "widgets#42").await;
+    s.h.wf(TICKET, "send", json!({"kind": "gate", "body": GATE})).await;
+    s.h.wf("mcp:quiet", "send", json!({"kind": "blocker", "body": "stuck"})).await;
+    let checklist = "Windows signing checklist:\n- [ ] pick Azure Artifact Signing, an OV cert or SignPath\n- [ ] store the identity";
+    s.h.fake.set_items(
+        TICKET,
+        vec![
+            json!({"type": "user_message", "position": 0, "text": "ship it"}),
+            json!({"type": "assistant_message", "position": 2, "text": "Earlier plan."}),
+            json!({"type": "assistant_message", "position": 5, "text": checklist}),
+            json!({"type": "tool_call", "position": 6, "title": "wf.send"}),
+        ],
+    );
+    s.h.fake.put(thread("mcp:quiet", "idle", T0));
+    let get = |id: &str| s.http.get(format!("{}/api/cards/{id}/context", s.base)).send();
+    let r = get("a1").await.unwrap();
+    assert_eq!(r.status(), 200);
+    let v: Value = r.json().await.unwrap();
+    assert_eq!(v, json!({"id": "a1", "thread": TICKET, "message": checklist}));
+    let v: Value = get("a2").await.unwrap().json().await.unwrap();
+    assert_eq!(v, json!({"id": "a2", "thread": "mcp:quiet", "message": null}), "a thread with no message says so");
+    assert_eq!(get("zz").await.unwrap().status(), 404);
+    let r = s.post("/api/cards/a1/context", json!({}), Some(&s.csrf()), Some(&s.base)).await;
+    assert_eq!(r.status(), 405, "the context route only reads");
+    assert!(s.h.sent().is_empty(), "reading a card's context messages no thread");
+}
+
+#[tokio::test]
 async fn the_event_stream_pushes_state_when_a_card_appears() {
     let s = start(H::new()).await;
     join_board(&s.h, TICKET, "widgets#41").await;
@@ -2375,13 +2406,13 @@ async fn a_late_message_for_an_old_handle_never_replaces_the_new_one() {
             "async () => {{\n{PAGE_HELPERS}\nconst base = {st};\n{}\n}}",
             r##"
 const waiting = [];
-fetchReply = () => new Promise((resolve) => waiting.push(resolve));
+fetchReply = (url) => url.startsWith("/api/msg/") ? new Promise((resolve) => waiting.push(resolve)) : Promise.resolve({ ok: true, status: 200, json: async () => ({ message: null }) });
 const reply = (body) => ({ ok: true, json: async () => ({ body }) });
 const tick = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
 emitState(base);
 const c = card("a1");
 const btn = c.querySelector('[data-part="fullbtn"]');
-const pre = c.querySelector('[data-part="full"]').firstChild;
+const pre = document.getElementById("cc-msg");
 btn.dispatch("click");
 emitState({ ...base, cards: base.cards.map((x) => x.id === "a1" ? { ...x, handle: "m99" } : x) });
 btn.dispatch("click");
@@ -2420,8 +2451,7 @@ const after = {
   same: card("a1") === c,
   value: c.querySelector("input").value,
   reply: c.querySelector('[data-part="reply"]').hidden,
-  full: c.querySelector('[data-part="full"]').hidden,
-  expanded: c.querySelector('[data-part="fullbtn"]').getAttribute("aria-expanded"),
+  open: document.getElementById("cc-dlg").open,
 };
 emitState(reused);
 c.querySelector('[data-part="fullbtn"]').dispatch("click");
@@ -2431,8 +2461,7 @@ return { ...after, kept: c.querySelector("input").value, msgs: fetches.filter((f
     assert_eq!(r["same"], true, "{r}");
     assert_eq!(r["value"], "", "{r}");
     assert_eq!(r["reply"], true, "{r}");
-    assert_eq!(r["full"], true, "{r}");
-    assert_eq!(r["expanded"], "false", "{r}");
+    assert_eq!(r["open"], false, "the old decision's context closes: {r}");
     assert_eq!(r["kept"], "", "{r}");
     assert_eq!(r["msgs"].as_array().unwrap().len(), 2, "{r}");
     assert_eq!(r["msgs"][1], "/api/msg/m99", "{r}");
@@ -3827,7 +3856,7 @@ const nis = [{{ id: "n1", label: "acme/a#30", repo: "acme/a", number: 30, title:
 const s1 = {{ ...base, tree: base.tree.map((t) => t.thread === ticket.thread ? {{ ...t, last }} : t), newIssues: nis }};
 emitState(s1);
 const cid = s1.cards.find((c) => c.ticket === ticket.thread).id;
-click(card(cid).querySelector('[data-part="ask"]'));
+click(card(cid).querySelector('[data-part="ttl"]'));
 const fromCard = {{ id: dp("id").textContent, needs: [...dp("needs-l").children].map((c) => [c.querySelector('[data-part="go"]').textContent, c.hasAttribute("data-inspected")]),
   marked: inspected(), loading: dp("latest-m").textContent, latest: dp("latest-h").textContent }};
 await flush();
@@ -4045,6 +4074,156 @@ return { tickets: go("t"), decisions: go("d") };
 }
 
 #[tokio::test]
+async fn a_cards_prompt_opens_its_whole_ask_and_the_context_it_points_at_in_place() {
+    let (html, st) = two_gate_page().await;
+    let r = drawer_scenario(
+        &html,
+        &st,
+        r##"
+const list = "Windows signing checklist:\n- [ ] pick Azure Artifact Signing, an OV cert or SignPath\n- [ ] store the identity";
+const line = "get a Windows signing identity per the checklist, then reply \"windows ready\" and I launch the Windows signing PR, here: https://github.com/acme/a/issues/51";
+fetchReply = async (url) => ({ ok: true, status: 200, json: async () => url.startsWith("/api/msg/") ? { body: "**ACTION NEEDED:** " + line + "\n" + list }
+  : url.endsWith("/context") ? { id: "a1", thread: "mcp:ticket", message: "Before you reply, the checklist.\n" + list } : {} });
+emitState({ ...base, cards: base.cards.map((c, i) => i ? c : { ...c, text: line, options: ["windows ready"] }) });
+const id = base.cards[0].id;
+const c = card(id);
+const dlg = document.getElementById("cc-dlg");
+const byId = (name) => document.getElementById(name);
+const shownT = (name) => byId(name).hidden ? null : byId(name).textContent;
+click(c.querySelector('[data-part="ask"]'));
+await flush();
+const byTap = { open: !!dlg.open, drawer: dr().classList.contains("open"), title: byId("cc-h").textContent, kw: shownT("cc-kw"),
+  same: byId("cc-ask").textContent === c.querySelector('[data-part="ask"]').textContent, ask: byId("cc-ask").textContent,
+  msg: shownT("cc-msg"), thread: shownT("cc-th"), note: shownT("cc-th-note"), focus: document.activeElement === byId("cc-h"), held: dlgOpen() };
+press(byId("cc-h"), "j");
+const keysHeld = document.activeElement === byId("cc-h");
+byId("cc-close").dispatch("click");
+const closed = { open: !!dlg.open, back: document.activeElement === c };
+const btn = c.querySelector('[data-part="fullbtn"]');
+btn.focus();
+btn.dispatch("click");
+const byKey = { open: !!dlg.open, label: btn.getAttribute("aria-label"), popup: btn.getAttribute("aria-haspopup"), controls: btn.getAttribute("aria-controls") };
+dlg.dispatch("cancel");
+const esc = { open: !!dlg.open, back: document.activeElement === btn };
+const loads = fetches.filter((f) => f.url.startsWith("/api/msg/") || f.url.endsWith("/context")).map((f) => f.url.replace(/m\d+$/, "m"));
+click(c.querySelector('[data-part="ttl"]'));
+const ticketLine = { ctx: !!dlg.open, drawer: dr().classList.contains("open") };
+return { byTap, keysHeld, closed, byKey, esc, ticketLine, loads };
+"##,
+    );
+    let tap = &r["byTap"];
+    assert_eq!(tap["open"], true, "a tap on the prompt opens its context: {r}");
+    assert_eq!(tap["drawer"], false, "the prompt no longer opens the inspector: {r}");
+    assert_eq!(tap["title"], "widgets#41", "{r}");
+    assert_eq!(tap["kw"], "Choice gate", "{r}");
+    assert_eq!(tap["same"], true, "the dialog shows the card's prompt whole: {r}");
+    assert!(tap["ask"].as_str().unwrap().contains("per the checklist"), "{r}");
+    assert!(
+        tap["msg"].as_str().unwrap().contains("- [ ] store the identity"),
+        "the gate's full body carries the checklist: {r}"
+    );
+    assert!(tap["thread"].as_str().unwrap().starts_with("Before you reply, the checklist."), "{r}");
+    assert_eq!(tap["note"], Value::Null, "{r}");
+    assert_eq!(tap["focus"], true, "focus lands on the dialog's title: {r}");
+    assert_eq!(tap["held"], true, "single-key shortcuts stand down while it is open: {r}");
+    assert_eq!(r["keysHeld"], true, "{r}");
+    assert_eq!(r["closed"], json!({"open": false, "back": true}), "Close returns focus to the card: {r}");
+    assert_eq!(
+        r["byKey"],
+        json!({"open": true, "label": "Full ask and context for a1 widgets#41", "popup": "dialog", "controls": "cc-dlg"}),
+        "{r}"
+    );
+    assert_eq!(r["esc"], json!({"open": false, "back": true}), "Escape closes it and returns focus to the button: {r}");
+    assert_eq!(
+        r["ticketLine"],
+        json!({"ctx": false, "drawer": true}),
+        "the ticket line still opens the inspector: {r}"
+    );
+    assert_eq!(
+        r["loads"],
+        json!(["/api/msg/m", "/api/cards/a1/context", "/api/cards/a1/context"]),
+        "the full message loads once per decision, the thread's message on each open: {r}"
+    );
+}
+
+#[tokio::test]
+async fn a_cards_context_says_why_the_threads_message_is_missing() {
+    let (html, st) = two_gate_page().await;
+    let r = drawer_scenario(
+        &html,
+        &st,
+        r##"
+const body = "**ACTION NEEDED:** reply \"merge\" to merge #81, here: https://github.com/o/widgets/pull/81";
+let ctxReply = { status: 403, body: { error: "a card's thread context is only shown on loopback" } };
+fetchReply = async (url) => url.endsWith("/context") ? { ok: ctxReply.status === 200, status: ctxReply.status, json: async () => ctxReply.body }
+  : { ok: true, status: 200, json: async () => ({ body }) };
+emitState(base);
+const byId = (name) => document.getElementById(name);
+const openCard = async (id, reply) => {
+  ctxReply = reply;
+  card(id).querySelector('[data-part="fullbtn"]').dispatch("click");
+  await flush();
+  const out = { thread: byId("cc-th").hidden ? null : byId("cc-th").textContent, note: byId("cc-th-note").textContent };
+  byId("cc-close").dispatch("click");
+  return out;
+};
+const remote = await openCard("a1", { status: 403, body: { error: "loopback" } });
+location.hostname = "board.example";
+const before = fetches.filter((f) => f.url.endsWith("/context")).length;
+const paired = await openCard("a2", { status: 200, body: { id: "a2", message: "never fetched" } });
+paired.fetched = fetches.filter((f) => f.url.endsWith("/context")).length - before;
+paired.blocked = authBlocked;
+location.hostname = "127.0.0.1";
+const same = await openCard("a2", { status: 200, body: { id: "a2", message: body } });
+emitState({ ...base, cards: base.cards.map((c) => ({ ...c, at: "2099-01-01T00:00:00Z" })) });
+const none = await openCard("a1", { status: 200, body: { id: "a1", thread: null, message: null } });
+emitState({ ...base, cards: base.cards.map((c) => ({ ...c, at: "2099-01-01T00:00:01Z" })) });
+const down = await openCard("a2", { status: 400, body: { error: "T3 is down" } });
+const chip = card("a1");
+fetchReply = async (url) => ({ ok: true, status: 200, json: async () => url.endsWith("/context") ? { message: "Waiting on widgets#42 first." } : { body } });
+chip.querySelector('[data-part="fullbtn"]').dispatch("click");
+await flush();
+const go = byId("cc-th").querySelector('[data-ref="ticket"] button');
+const goName = go ? go.getAttribute("aria-label") : null;
+const capture = () => byId("cc-dlg").dispatch("click", { target: go });
+if (go) { capture(); go.dispatch("click"); }
+const fromChip = { goName, open: !!byId("cc-dlg").open, focus: document.activeElement === card("a2") };
+location.hostname = "board.example";
+fetchReply = async () => ({ ok: false, status: 401, json: async () => ({ error: "sign in" }) });
+emitState({ ...base, cards: base.cards.map((c) => ({ ...c, at: "2099-01-01T00:00:02Z" })) });
+card("a1").querySelector('[data-part="fullbtn"]').dispatch("click");
+const wasOpen = !!byId("cc-dlg").open;
+await flush();
+const expired = { wasOpen, open: !!byId("cc-dlg").open, blocked: authBlocked };
+return { remote, paired, same, none, down, fromChip, expired };
+"##,
+    );
+    assert_eq!(
+        r["remote"],
+        json!({"thread": null, "note": "The thread's last message shows only on this machine's board."}),
+        "{r}"
+    );
+    assert_eq!(
+        r["paired"],
+        json!({"thread": null, "note": "The thread's last message shows only on this machine's board.", "fetched": 0, "blocked": false}),
+        "a paired board never asks the loopback-only route, so it never reads as signed out: {r}"
+    );
+    assert_eq!(r["same"], json!({"thread": null, "note": "The thread's last message is the message above."}), "{r}");
+    assert_eq!(r["none"], json!({"thread": null, "note": "The thread has no message to show."}), "{r}");
+    assert_eq!(r["down"], json!({"thread": null, "note": "The thread's last message did not load: T3 is down"}), "{r}");
+    assert_eq!(
+        r["fromChip"],
+        json!({"goName": "Go to card a2 for widgets#42", "open": false, "focus": true}),
+        "a ref chip's board control closes the dialog and lands on the board: {r}"
+    );
+    assert_eq!(
+        r["expired"],
+        json!({"wasOpen": true, "open": false, "blocked": true}),
+        "an expired session closes the dialog so the sign-in screen is not inert: {r}"
+    );
+}
+
+#[tokio::test]
 async fn a_card_link_off_github_is_not_labelled_as_on_github() {
     let (html, st) = two_gate_page().await;
     let r = drawer_scenario(
@@ -4054,7 +4233,7 @@ async fn a_card_link_off_github_is_not_labelled_as_on_github() {
 const mk = (id, url) => ({ ...base.cards[0], id, ticket: null, label: null, text: "**ACTION NEEDED:** approve the deploy, here: " + url });
 emitState({ ...base, cards: [mk("c1", "https://ci.example.com/runs/5"), mk("c2", "https://github.com/acme/a/actions/runs/5"), mk("c3", "https://github.com/acme/a/pull/3")] });
 const link = (id) => {
-  click(card(id).querySelector('[data-part="ask"]'));
+  click(card(id).querySelector('[data-part="ttl"]'));
   return [dp("id").textContent, dp("gh-issue").textContent, dp("gh-issue").getAttribute("aria-label")];
 };
 return { off: link("c1"), runs: link("c2"), pr: link("c3") };
@@ -10217,6 +10396,16 @@ async fn pairing_flow_sets_secure_cookie_and_authenticates_remote_board() {
     }
     let r = s
         .http
+        .get(format!("{}/api/cards/a1/context", s.base))
+        .header("Host", "board.acme.example:47732")
+        .header("X-Forwarded-Proto", "https")
+        .header("Cookie", &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403, "a card's thread context stays loopback-only even with a valid pairing cookie");
+    let r = s
+        .http
         .post(format!("{}/mcp", s.base))
         .header("Host", "board.acme.example:47732")
         .header("X-Forwarded-Proto", "https")
@@ -13027,7 +13216,7 @@ emitState(b);
 const c = card("b7");
 c.querySelector('[data-part="fullbtn"]').dispatch("click");
 await tick();
-const pre = c.querySelector('[data-part="full"]').firstChild;
+const pre = document.getElementById("cc-msg");
 const out = {{ full: refs(pre), text: pre.textContent }};
 emitState({{ ...b, tree: b.tree.map((t, i) => i ? t : {{ ...t, workers: [{{ ...t.workers[0], status: "failed" }}] }}) }});
 out.live = pre.querySelector('[data-ref="worker"] .mark').className;
@@ -13054,8 +13243,9 @@ async fn a_full_message_that_arrives_after_its_card_is_gone_does_not_throw() {
 {PAGE_HELPERS}
 const base = {st};
 {REF_BOARD}
-let answer;
-fetchReply = (url) => new Promise((ok) => {{ answer = () => ok({{ ok: true, status: 200, json: async () => ({{ body: "Late t3-codemode#2." }}) }}); }});
+const lateReplies = [];
+const answer = () => lateReplies.forEach((a) => a());
+fetchReply = (url) => new Promise((ok) => {{ lateReplies.push(() => ok({{ ok: true, status: 200, json: async () => ({{ body: "Late t3-codemode#2." }}) }})); }});
 const tick = async () => {{ for (let i = 0; i < 5; i++) await Promise.resolve(); }};
 const b = board();
 b.cards = b.cards.map((c) => ({{ ...c, handle: "m9", text: "Raw?" }}));
@@ -13142,7 +13332,7 @@ emitState(b);
 const c = card("b7");
 c.querySelector('[data-part="fullbtn"]').dispatch("click");
 for (let i = 0; i < 5; i++) await Promise.resolve();
-const pre = c.querySelector('[data-part="full"]').firstChild;
+const pre = document.getElementById("cc-msg");
 return {{ refs: refs(pre), text: pre.textContent }};
 }}"##
         ),
@@ -14010,7 +14200,7 @@ return {{ right, replaced, renewed, sending, pendingNames, undone, dismissing, s
             "Dismiss",
             "Inspect",
             "Show in Tickets",
-            "Full message",
+            "Full ask and context",
             "Review PR #81",
             "Open thread"
         ]),
