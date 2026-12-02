@@ -314,6 +314,7 @@ the service is counted. On Linux, raise it only with `MemoryHigh` and
 | `digestLines` | `6` | Note and "handled for you" lines in the digest that rides on the next wake |
 | `roles` | see below | Per-role overrides for each child role |
 | `maxTicketsTotal` | `8` | The most tickets that can be open on the board at once, at least 1. See [the ticket cap](#the-ticket-cap). |
+| `maxActiveWork` | unset | The most execution slots the flow fills at once, from 1 to `maxTicketsTotal`. Unset, it equals `maxTicketsTotal`. See [execution slots](#execution-slots). |
 
 The built-in `roles` give an overseer's `ticket` children `down` 75, `stall`
 480, `bodyCap` 600, and a `wake` list without `event` and `reply`, so a
@@ -356,6 +357,44 @@ board's [Settings](board.md#settings) under **Flow**, or from the
 config that sets it higher fails validation, and Settings refuses to save it.
 The board header shows the count against the cap, such as
 "4 running · flow 6 · cap 8".
+
+### Execution slots
+
+`maxActiveWork` is the second budget, on how much of the open work runs at
+once. It is unset by default, which makes it equal to `maxTicketsTotal`, so a
+config without it behaves as before. Set it from 1 to `maxTicketsTotal`.
+`flow.maxTickets` must not be above it either.
+
+Each open board ticket takes execution slots by what it is doing:
+
+| Ticket | Execution slots |
+|---|---|
+| An epic's watcher, as the ticket cap counts it | 0 |
+| Paused ([`wf.pause`](globals.md#wf) or the board's Pause) | 0 |
+| Not paused, with no open worker | 1 |
+| Not paused, with open workers | one per open worker that is not paused, at least 1 |
+
+A launch still waiting to join takes 1, and so does a worker that a ticket
+opened and that has not joined yet. A ticket handing its work to its first
+worker keeps the same 1 slot. A ticket that is idle, or waits on an approval
+or a review, keeps its slot until it is paused or closes.
+
+The flow queue and [flow runs](globals.md#flow-runs) launch only while both
+budgets have room: a free execution slot under `maxActiveWork` and a free
+ticket slot under `maxTicketsTotal`. At either cap the flow holds, and it
+picks again when a ticket or worker closes or a ticket is paused. A launch
+by hand, from the Launch form, `wf.launchTicket` or `wf.dispatch`, checks
+`maxTicketsTotal` alone. The execution cap is soft for a ticket's own
+workers: `wf.openChild` never refuses a second or later worker, so a ticket
+can fan out past it, and the flow waits until the count drops again. A flow
+run's `slots` must not be above `maxActiveWork`.
+
+Set `maxActiveWork` below `maxTicketsTotal` to let tickets sit open, paused
+or waiting on a person, without holding back the flow. With
+`maxActiveWork: 2` and `maxTicketsTotal: 4`, two working tickets fill the
+execution slots and the flow waits; pausing one of them frees a pick, while a
+ticket running two workers fills both slots on its own. See
+[ADR 0028](https://github.com/OttoOps/t3-codemode/blob/main/docs/adr/0028-execution-slots-beside-the-ticket-cap.md).
 
 ### Board
 
@@ -792,7 +831,7 @@ leaves the flow queue and launching off.
 | `excludeRepos` | `[]` | `owner/name` repositories removed from the covered list, taking precedence over `repos`, discovery and `includeRepos`. |
 | `optIn.label` | unset | Optional label filter for the launch queue. When set, only open issues with this label enter `queue`, `blocked` or `skipped`. Other open issues still appear in the dependency graph so transitive blocker chains stay intact. |
 | `optIn.milestone` | unset | Optional milestone title filter for the launch queue, matched ignoring case. When both `optIn.label` and `optIn.milestone` are set, an issue must match both. When `optIn` is omitted, any open issue in a covered repo can enter the queue. |
-| `maxTickets` | unset | Enables the launch queue and caps how many flow tickets can be open on the board at once, from 1 to [`maxTicketsTotal`](#the-ticket-cap). Required when `launch` is `ask` or `auto`. Omit it for graph-only repository overrides. It is also the default slot count of a [flow run](globals.md#flow-runs). |
+| `maxTickets` | unset | Enables the launch queue and caps how many flow tickets can be open on the board at once, from 1 to [`maxActiveWork`](#execution-slots), which is [`maxTicketsTotal`](#the-ticket-cap) when unset. Required when `launch` is `ask` or `auto`. Omit it for graph-only repository overrides. It is also the default slot count of a [flow run](globals.md#flow-runs). |
 | `launch` | `ask` when `maxTickets` is set, else `off` | How a free slot launches the next ready issue: `ask` raises a launch card, `auto` launches it, and `off` launches nothing. A [flow run](globals.md#flow-runs)'s members launch on their own under `ask` too, and nothing launches under `off`. |
 | `serializeFileConflicts` | `false` | When `true`, serializes `fileConflict` pairs: holds an issue out of `queue` while a conflicting ticket is running, and prevents colliding ready issues from launching or being offered at the same time (keeping the higher-priority issue in queue order). |
 
@@ -828,10 +867,13 @@ A flow ticket is an open board ticket, or a launch still waiting to join, for
 an open issue in a covered repo. A ticket whose issue has closed no longer takes
 a slot. Tickets without a recorded issue reference or repository are matched by
 short label only when that repository name is unique among covered repos. A
-ticket takes one slot however many sub-issues or workers it runs. The free slots
-are `maxTickets` minus the flow tickets, and never fewer than zero. They also
+ticket takes one `maxTickets` slot however many sub-issues or workers it runs.
+The free slots
+are `maxTickets` minus the flow tickets that are not paused, and never fewer
+than zero. They also
 never exceed the room left under [`maxTicketsTotal`](#the-ticket-cap), which
-counts every open board ticket, flow or not, except an epic's watcher.
+counts every open board ticket, flow or not, except an epic's watcher, nor
+the free [execution slots](#execution-slots) under `maxActiveWork`.
 
 ### Trackers
 
