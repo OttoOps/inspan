@@ -25,6 +25,7 @@ pub struct Link {
 pub struct Linked {
     pub links: Vec<Link>,
     pub made: Vec<String>,
+    pub unlinked: Vec<String>,
     pub manual: Vec<String>,
     pub error: Option<String>,
 }
@@ -98,8 +99,22 @@ fn manual(l: &Link) -> String {
     }
 }
 
+fn unlink_retired(agent: &Agent, skills_dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for name in crate::skills::LEGACY_SKILLS {
+        let (path, target) = (agent.folder.join(name), skills_dir.join(name));
+        let ours = std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink())
+            && std::fs::read_link(&path).is_ok_and(|t| t == target)
+            && !target.exists();
+        if ours && std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir(&path)).is_ok() {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
 pub fn link(agent: &Agent, skills_dir: &Path, names: &BTreeSet<String>) -> Linked {
-    let mut out = Linked::default();
+    let mut out = Linked { unlinked: unlink_retired(agent, skills_dir), ..Linked::default() };
     for l in check(agent, skills_dir, names) {
         if l.state != LinkState::Missing || !l.target.is_dir() {
             continue;
@@ -144,6 +159,14 @@ pub fn describe_check(agent: &Agent, links: &[Link]) -> String {
 
 pub fn describe(agent: &Agent, l: &Linked) -> String {
     let mut out = String::new();
+    if !l.unlinked.is_empty() {
+        out.push_str(&format!(
+            "removed the links to retired {} from {} for {}\n",
+            l.unlinked.join(", "),
+            agent.folder.display(),
+            agent.name
+        ));
+    }
     if !l.made.is_empty() {
         out.push_str(&format!("linked {} into {} for {}\n", l.made.join(", "), agent.folder.display(), agent.name));
     }

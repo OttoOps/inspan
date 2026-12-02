@@ -481,6 +481,33 @@ fn claude_skill(home: &Path, name: &str) -> PathBuf {
 
 #[cfg(unix)]
 #[test]
+fn update_over_a_v0_26_0_install_relinks_claude_code_to_the_new_names() {
+    let home = tempfile::tempdir().unwrap();
+    v026_install(home.path());
+    std::fs::create_dir_all(home.path().join(".claude").join("skills")).unwrap();
+    for (_, old) in RENAMES {
+        std::os::unix::fs::symlink(skills_dir(home.path()).join(old), claude_skill(home.path(), old)).unwrap();
+    }
+    let mine = home.path().join("my-ticket");
+    std::fs::create_dir_all(&mine).unwrap();
+    std::fs::remove_file(claude_skill(home.path(), "t3-ticket")).unwrap();
+    std::os::unix::fs::symlink(&mine, claude_skill(home.path(), "t3-ticket")).unwrap();
+
+    let out = t3cm(home.path(), &["skills", "update", "--json"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["claudeLinks"]["unlinked"], json!(["setup-t3-workflow", "t3-overseer", "t3-worker", "t3-workflow"]));
+    for (new, old) in RENAMES {
+        assert!(std::fs::canonicalize(claude_skill(home.path(), new)).unwrap().ends_with(new), "{new}");
+        if old != "t3-ticket" {
+            assert!(std::fs::symlink_metadata(claude_skill(home.path(), old)).is_err(), "{old} is still linked");
+        }
+    }
+    assert_eq!(std::fs::read_link(claude_skill(home.path(), "t3-ticket")).unwrap(), mine);
+}
+
+#[cfg(unix)]
+#[test]
 fn install_links_every_skill_into_claude_codes_folder() {
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir(home.path().join(".claude")).unwrap();
