@@ -497,6 +497,10 @@ impl Fx {
                 let msg: Value = serde_json::from_str(msg).unwrap();
                 self.wf(&th, "send", msg).await;
             }
+            Ev::Said(label, text) => {
+                let th = self.ticket(label);
+                self.fake.set_items(&th, vec![json!({"type": "assistant_message", "position": 1, "text": text})]);
+            }
             Ev::OptIn => {
                 for (repo, n) in [("widgets", 141), ("widgets", 142), ("ledger", 45), ("atlas", 11)] {
                     self.opt_in(repo, n);
@@ -543,6 +547,7 @@ enum Ev {
     Pause(&'static str),
     File(usize),
     Send(&'static str, &'static str),
+    Said(&'static str, &'static str),
     OptIn,
     Tick,
     Reconcile,
@@ -565,7 +570,12 @@ const PRS: &[(&str, u64, &str, &str)] = &[
 ];
 
 const BLOCKER: &str = r#"{"kind": "blocker", "body": "**ACTION NEEDED:** decide how the v2 migration treats tenants with null cursors, here: https://github.com/acme/widgets/pull/203\nThe migrate_v2 check fails on 3 tenants whose cursor is null. Backfilling them is a data change the repo reserves for a person."}"#;
-const SCOPE: &str = r#"{"kind": "gate", "gate": "scope", "body": "**ACTION NEEDED:** reply \"streets\" or \"satellite\" to pick the default basemap for new projects, here: https://github.com/acme/atlas/issues/9", "options": ["streets", "satellite"]}"#;
+const SCOPE: &str = r#"{"kind": "gate", "gate": "scope", "body": "**ACTION NEEDED:** reply \"streets\" or \"satellite\" to pick the default basemap for new projects per the checklist, here: https://github.com/acme/atlas/issues/9\nBasemap checklist:\n- streets: vector tiles, labels stay sharp, fits the 2 MB first-load budget\n- satellite: raster imagery, needs the imagery license, about 9 MB on first load\n- either way, the style switcher stays", "options": ["streets", "satellite"]}"#;
+const SCOPE_SAID: &str = "The basemap is the last open question on atlas#9. Before you pick, the checklist from the issue:\n\
+- streets: vector tiles, labels stay sharp, fits the 2 MB first-load budget\n\
+- satellite: raster imagery, needs the imagery license, about 9 MB on first load\n\
+- either way, the style switcher stays\n\
+I sent the choice to the board and will wait for it.";
 const MERGE: &str = r#"{"kind": "gate", "gate": "merge", "body": "**ACTION NEEDED:** reply \"merge\" to merge #44 (PR 2 of 3) at head 9f03c5a, here: https://github.com/acme/ledger/pull/44", "options": ["merge", "hold"]}"#;
 
 fn timeline() -> Vec<(f64, Ev)> {
@@ -605,6 +615,7 @@ fn timeline() -> Vec<(f64, Ev)> {
         (-97.0, Ev::Worker("ledger#52", 1, 1, "running", &[("ledger", 62, "open")])),
         (-36.0, Ev::Send("widgets#103", BLOCKER)),
         (-25.0, Ev::Send("atlas#9", SCOPE)),
+        (-24.5, Ev::Said("atlas#9", SCOPE_SAID)),
         (-11.0, Ev::Send("ledger#40", MERGE)),
         (-1.0, Ev::OptIn),
     ]);

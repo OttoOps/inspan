@@ -63,7 +63,9 @@ breadcrumb, presses `j` and Escape, opens `Offline mode` by a row click and
 closes it from the breadcrumb, closes by the backdrop, and presses `Needs you`
 in the drawer, in the command bar, from a graph node on Queue & Graph and from
 a 390x844 Issues row, after opening and closing `Sync engine v2` from the keyboard
-at 390x844. `tix_gates.py` reads its `report.json` and writes
+at 390x844. Then it opens the `atlas#9` card's context by a tap on its prompt in
+light and dark and at 390x844, and by Enter on its full-ask button, and closes it
+with Escape. `tix_gates.py` reads its `report.json` and writes
 `gates.json`, with the gates under `tix`, `prs`, `new`, `page`, `needs`, `init`,
 `phone`, `keys`, `zoom` and `graph` for each layout:
 
@@ -92,6 +94,7 @@ at 390x844. `tix_gates.py` reads its `report.json` and writes
 | `needs` | `M2` | The cards rank `widgets#103`, `atlas#9`, `ledger#40`, `ledger#45`, each with its own prompt as sent, its pull request numbers written `PR #n`. Only the first carries the Top bottleneck row, reading `widgets#103 holds 5 direct (ledger#58 in Billing, widgets#104, widgets#105, widgets#107, widgets#151) · 6 total (adds widgets#108 via #105)`, and its Inspect opens `widgets#103` in the drawer without leaving Dispatch, with Escape returning focus to Inspect. The blocker offers `Reply with decision` and no Reply; each option card offers only its options, all styled alike. |
 | `needs` | `M3` | At 1440x900 light and dark and 1280x800, `#tele` reads `11/13 active (2 free) · 12/14 open · 6 workers running` and `Waiting: 4 person · 11 dep · 12 slot`. The `widgets#100` epic watcher holds no execution slot while its run is open. |
 | `needs` | `cardRead` | At 1440x900 light and dark and 1280x800, each card's row names one ticket key, its own; any other number is written `PR #n` or `issue #n`, with no `PR n/m` or `(PR n of m)` split marker, so `ledger#40` reads `Reply "merge" to merge PR #44 ready at head 9f03c5a`, its PR a ref chip that carries its state, beside `Review PR #44`. The card's reply (its first option, or `Reply with decision`) is its first action and sits on the prompt's row, left of the prompt, and the prompt keeps to one line. |
+| `needs` | `context` | The `atlas#9` card asks for a reply "per the checklist", and the checklist is not on the board. A tap on its prompt at 1440x900 light and dark and at 390x844, and Enter on its full-ask button, open a modal over Dispatch without leaving it: focus on the dialog's title `atlas#9`, the card's whole prompt, and the checklist from both the gate's full message and the asking thread's last message, wholly in view with nothing scrolling sideways. Escape closes it and returns focus to the card or the button. |
 | `needs` | `cardsInView` | All 4 cards sit wholly inside their scroll box and the viewport at 1440x900 light and dark, 1280x800 and 390x844, with nothing scrolling sideways. |
 | `init` | `M1` | At 1440x900 light and dark and 1280x800, `#p-init` sits between Needs you and the lists, and all 6 rows are wholly in view: `Sync engine v2`, `Ledger v2`, `Offline mode`, `Billing` and `Milestone v2.3` in the body and `Standalone` in the footer, under the 6 column headers and a visually hidden `Inspect` header over the `›` buttons. Health reads `Blocked on you`, `Needs you`, `Stalled 6h`, `Advancing`, `Advancing`, `Needs you`, each with its glyph. `Sync engine v2` reads `2/12 done · 3 running · 1 blocked · 6 waiting` and `4 +w`, and the `widgets#100` epic watcher row's run line reads the same split, `2/12 done · 3 running · 1 blocked · 6 waiting`, uncut. `Ledger v2` reads `Step 2/3 · 1 merged · 1 needs you · 1 to go · 1 ready`: its unstarted third PR is `1 to go`, and `1 ready` is the queued `ledger#73` on its track. `Milestone v2.3` ends with its whole due date, `due 2026-12-05`. The Slots column sums to the 11 execution slots in use, and at 1440x900 no Health, Progress, Open tickets, Slots or Attention cell is cut off. Collapse folds the table and Expand opens it again. |
 | `init` | `M3` | At 1440x900 light and dark and 1280x800, the Slots column gives the split of execution slots: under a `Slots` header the rows read `4 +w`, `1`, `1`, `2`, `1` and `2`, summing to 11, with the paused `gizmo#22` and the watcher holding none, each cell wholly in view. The header carries no slot bar or other graphic, and never repeats `11/13` as text. |
@@ -135,5 +138,6 @@ header, and a Jira group marked local state only.
 layout, the landing stills, Expand all, Recently merged opened, New issues
 by repository, the Issues in progress scroll slices and the 390x844 landing,
 Initiatives and Issues tabs, plus the
-zoom drawer at both levels and on the phone, and Queue & Graph on arrival,
-expanded and after Trace on Graph.
+zoom drawer at both levels and on the phone, Queue & Graph on arrival,
+expanded and after Trace on Graph, and the `atlas#9` card's context in light,
+dark and at 390x844.
