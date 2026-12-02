@@ -6408,6 +6408,30 @@ return {{ landing, expanded, folded, filtered, byRepo }};
 }
 
 #[tokio::test]
+async fn a_failed_watcher_with_no_card_reads_failed_while_a_child_runs() {
+    let (html, st) = two_gate_page().await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{ROWS}
+{TIX}
+const tree = [
+  T("acme/w#101", {{ repo: "acme/w", issue: "acme/w#101", parentIssue: "acme/w#100", workers: [W("#101 PR", "running")] }}),
+  T("acme/w#100", {{ repo: "acme/w", issue: "acme/w#100", isEpicWatcher: true, status: "failed" }}),
+];
+emitState({{ ...base, cards: [], tree }});
+const w = row("acme/w#100");
+return {{ stp: bit("acme/w#100", "stp"), mark: w.querySelector(".mk .mark").className, label: w.getAttribute("aria-label") }};
+"##
+        ),
+    );
+    assert_eq!(r["stp"], "Failed", "a failed watcher never reads Running: {r}");
+    assert_eq!(r["mark"], "mark s-fail", "{r}");
+    assert_eq!(r["label"], "acme/w#100, epic watcher, failed", "{r}");
+}
+
+#[tokio::test]
 async fn flow_initiatives_group_open_tickets_and_nest_sub_epics_under_the_watcher() {
     let (html, st) = two_gate_page().await;
     let r = run_page_async(
