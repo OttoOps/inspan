@@ -311,7 +311,7 @@ when `CI` is set.
 | `inspan slots [--repo D] [--json] [--no-t3] [--profile NAME] [--files P,...]` | The Inspan workflow slots as the service resolves them for this shell's agent and repository, with a [work profile](config.md#work-profiles) overlaid when `--profile` names one or `--files` matches a route ([Slots](#slots)) |
 | `inspan doctor [--repo D] [--json] [--no-t3] [--resolve NAME] [--repair]` | Check the whole workflow install; exits 1 on any problem ([Slots](#slots)). `--repair` drops stuck or orphaned launches and gives back pool picks that launched nothing |
 | `inspan migrate [--repo D]` | Copy legacy config files to their `inspan` paths and move legacy `board.*` ticket keys into `models.ticket` ([Move to the new files](config.md#move-to-the-new-files)) |
-| `inspan github-app token\|credential` | Mint a GitHub App installation token for agents, or answer git's credential helper protocol with one ([GitHub App for agents](github-app.md)) |
+| `inspan github-app token\|credential\|setup` | Mint a GitHub App installation token for agents, answer git's credential helper protocol with one, or route agent sessions' `gh` and git through the App ([GitHub App for agents](github-app.md)) |
 | `inspan board expose\|unexpose\|pair\|sessions\|revoke` | Serve the board over Tailscale Serve or stop serving it, pair browsers behind any HTTPS proxy, and end their sessions ([Remote access](board.md#remote-access)) |
 
 `--port` also reads `INSPAN_PORT` (default `47731`), and `--state-dir` reads

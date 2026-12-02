@@ -931,8 +931,8 @@ is not tracked, and its ticket follows the repository's own documented steps.
 `githubApp` names the GitHub App that `inspan github-app` mints installation
 tokens from, for agents to use in place of your own login. It is unset by
 default. [GitHub App for agents](github-app.md) covers registering the App and
-the commands. The service does not read these keys, so changing them needs no
-reload.
+the commands. The service reads these keys on each of its own `gh` calls, so
+changing them needs no reload.
 
 ```json
 {
@@ -981,6 +981,7 @@ reload.
 | `T3CODE_HOME` | T3's home directory (default `~/.t3`) |
 | `INSPAN_TZ` | Time zone for times the board and `wf` show (default `America/Denver`; an unknown zone falls back to UTC) |
 | `INSPAN_NO_UPDATE_CHECK` | Any value but `0` or `false` turns the release checks off, like `updateCheck: false`. `CI` does the same. |
+| `INSPAN_GITHUB_APP` | `off` keeps a session's `gh` and git on your own login when the [GitHub App](github-app.md#route-agents-through-the-app) is wired |
 | `INSPAN_RELEASES_URL` | Where `inspan update` and the checks look for releases (default `https://github.com/OttoOps/inspan/releases`); https, or plain http on `127.0.0.1` or `localhost` only, and with no user name or password in it. The installers read it too. |
 | `RUST_LOG` | Log level |
 
@@ -994,8 +995,9 @@ history, and the cached T3 catalog for when T3 is down. Everything survives
 restarts. Next to it, `update-check.json` holds the latest release the last
 check found and when. `github-app-tokens.json`, mode `0600`, holds the
 [GitHub App](github-app.md) installation tokens and lookups that
-`inspan github-app` cached, and `github-app-tokens.json.lock` keeps two
-commands from writing it at once.
+`inspan github-app` cached, including owners found to have no installation
+for 15 minutes. `github-app-tokens.json.lock` keeps two commands from writing
+it at once.
 
 On Linux and macOS the directory is `0700` and the database `0600`. On Windows
 Inspan sets no ACL of its own: the store relies on the per-user ACL that
