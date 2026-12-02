@@ -7036,6 +7036,8 @@ const out = {
   issue: read('get a signing identity per #51, then reply "windows ready" and I launch the signing PR, here: https://github.com/o/t3-codemode/issues/51', { options: ["windows ready"] }),
 };
 out.then = p(c0.id, "detail").textContent;
+out.cap = read('Get a signing identity, then reply "windows ready" and I launch the signing PR', { options: ["windows ready"] })[0];
+out.quoted = read('reply "ship #64" to merge #64, here: https://github.com/o/t3-codemode/pull/64', { options: ["ship #64"] })[0];
 const act = p(c0.id, "act");
 out.lead = [act.children[0].dataset.part, [...p(c0.id, "lead").querySelectorAll("button")].map((b) => b.textContent)];
 out.tail = [...act.querySelector(".tail").children].map((b) => b.dataset.part);
@@ -7054,11 +7056,13 @@ return out;
     assert_eq!(r["of"], json!(["Reply \"merge\" to merge PR #44 at head 9f03c5a", "Review PR #44"]), "{r}");
     assert_eq!(
         r["issue"],
-        json!(["Reply \"windows ready\" after you get a signing identity per #51", "Open issue #51"]),
+        json!(["Reply \"windows ready\" after you get a signing identity per issue #51", "Open issue #51"]),
         "the reply leads the prompt, and an issue number is never named as a PR: {r}"
     );
     assert_eq!(r["then"], "Then I launch the signing PR", "{r}");
-    assert_eq!(r["lead"], json!(["lead", ["windows ready"]]), "the reply leads the card's actions: {r}");
+    assert_eq!(r["cap"], "Reply \"windows ready\" after you get a signing identity", "{r}");
+    assert_eq!(r["quoted"], "Reply \"ship #64\" to merge PR #64", "a quoted reply keeps its own words: {r}");
+    assert_eq!(r["lead"], json!(["lead", ["ship #64"]]), "the reply leads the card's actions: {r}");
     assert_eq!(r["tail"], json!(["replybtn", "dismiss", "fullbtn"]), "{r}");
     assert_eq!(r["cta"], json!(["Reply with decision"]), "a card with no options leads with its reply: {r}");
     assert_eq!(r["ctaTail"], json!(["dismiss", "fullbtn"]), "{r}");
