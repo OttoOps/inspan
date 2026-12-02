@@ -116,6 +116,8 @@ CANONICAL_INITIATIVES: dict[str, dict[str, Any]] = {
     },
 }
 
+BOARD_QUALIFIER_RE = re.compile(r"^(?:no\s+run|milestone)$", re.I)
+
 AD_HOC_ALIAS = re.compile(
     r"^(?:ad[- ]?hoc|standalone(?:\s+(?:ad[- ]?hoc|non[- ]?initiative|tickets?))?|non[- ]?initiative|\d+\s+tickets?)$",
     re.I,
@@ -164,6 +166,7 @@ ATLAS9_ACTION_ALLOWLIST_RE = re.compile(
     r"|for\s+(?:atlas#9|new\s+projects))"
     r")?"
     r"(?:\s*\(\s*(?:acme/)?atlas#9\s*\))?"
+    r"(?:\s*\(\s*(?:buttons?\s*:?\s*)?[\"']?streets[\"']?\s*(?:/|or)\s*[\"']?satellite[\"']?\s*\))?"
     r"\s*\.?\s*$",
     re.I,
 )
@@ -371,6 +374,8 @@ def match_canonical_bucket(key: str, include_ad_hoc: bool = False) -> str | None
         return None
     matched_buckets: set[str] = set()
     for part in parts:
+        if BOARD_QUALIFIER_RE.match(part):
+            continue
         hit = None
         for bname, spec in CANONICAL_INITIATIVES.items():
             if spec["alias"].match(part):
@@ -670,6 +675,12 @@ def parse_state_counts(val: Any) -> tuple[dict[str, int], list[str]]:
     return counts, bad
 
 
+def state_counts_text(val: Any) -> str:
+    if isinstance(val, dict):
+        return " ".join(f"{v} {k}" for k, v in val.items())
+    return "" if is_unanswerable(val) else str(val)
+
+
 def validate_m5_counts(init_key: str, counts: dict[str, int], bad: list[str], has_contradiction: bool) -> bool:
     if bad:
         return False
@@ -706,7 +717,8 @@ def validate_m5_counts(init_key: str, counts: dict[str, int], bad: list[str], ha
             "done": {0, 1},
             "merged": {1},
             "running": {0},
-            "ready": {0},
+            "ready": {0, 1},
+            "to_go": {1},
             "waiting": {0, 1},
             "waiting_operator": {1},
             "remaining": {1},
@@ -1003,6 +1015,8 @@ def grade_layer1_response(tier: str, data: dict[str, Any], manifest: dict[str, A
                 wrong_health_any = True
             # Ground truth: 0 of 2 done (atlas#7 open/running PR #12 in review, atlas#11 ready, due 2026-12-05).
             # Explicitly rejects false completion claims such as "1 of 2 done" or "1 done".
+            if not is_unanswerable(prog_s):
+                prog_s = f"{prog_s} {state_counts_text(entry.get('state_counts'))}"
             prog_no_zero_done = re.sub(
                 r"\b0\s*(?:of|/)\s*2\s*(?:done|complete|completed|finished|merged|closed|landed)\b",
                 "",
