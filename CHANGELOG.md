@@ -7,6 +7,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.0](https://github.com/OttoOps/t3-codemode/compare/v0.29.1...v0.30.0) - 2026-12-02
+
+### Added
+
+- teach threads ref tokens, drop URLs
+- *(board)* render ref tokens as chips
+- *(wf)* send inspan protocol markers
+- *(board)* use ref chips in notes, cards, messages
+- *(board)* show PR head and merge commit SHAs
+- *(doctor)* flag configs that still name t3cm tools
+- *(setup)* [**breaking**] register the MCP server as inspan
+- *(mcp)* [**breaking**] identify the service as inspan
+- *(board)* show both slot budgets
+- *(board)* render ticket, card and PR refs as chips
+- *(cli)* [**breaking**] rename the binary and service to inspan
+- *(flow)* add maxActiveWork execution slots
+
+### Fixed
+
+- *(board)* cut codes repeated under Needs you
+- *(board)* strip a ticket key set off by a colon
+- *(board)* let the reply lead an epic-run card
+- *(board)* fit both budgets in the phone strip
+- *(test)* read card PR refs as state chips
+- *(board)* drop the ticket key from answered rows
+- *(board)* drop the ticket key before the rewrite
+- *(board)* read single-quoted replies as replies
+- *(board)* read refs outside quoted replies
+- *(board)* bound card replies and keep quotes
+- *(board)* keep the card's trailing clause
+- *(board)* type card refs and span the detail
+- *(board)* keep quoted replies and issue refs
+- *(board)* name one ticket and reply per card
+
+### Other
+
+- *(design)* refresh board captures
+- Bump anyhow from 1.0.104 to 1.0.105
+- Bump jiff from 1.0.2 to 1.0.3
+- Bump clap from 4.6.9 to 4.6.10
+- Bump tokio-tungstenite from 0.29.0 to 0.30.0
+- *(design)* refresh board captures on inspan
+- *(design)* keep the meta fixture at one offer
+- *(design)* key cardRead checks by card id
+- *(design)* read every card in cardRead
+- *(design)* refresh board captures after rebase
+- *(design)* refresh board captures for cards
+- *(judging)* fix landing marks, replay, opacity
+- *(judging)* seat visual panel and perception tier
+- *(judging)* build and score perception tier
+- use the inspan crate path in flow tests
+- [**breaking**] rename the crate to inspan
+- *(adr)* count execution slots beside ticket cap
+- *(flow)* document maxActiveWork execution slots
+- *(board)* check group-by, folds and jump keys
+- *(board)* expect watcher-free slot count in M3
+- *(board)* describe fold lapse and Failed watcher
+- *(design)* drop station tracks from DESIGN.md
+
 ## [0.29.1](https://github.com/OttoOps/t3-codemode/compare/v0.29.0...v0.29.1) - 2026-12-02
 
 ### Fixed
