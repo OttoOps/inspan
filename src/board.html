@@ -936,6 +936,7 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 }
 .tr .mk { align-self: center; grid-row: 1; }
 .tr .mk .mark::before { width: 14px; height: 14px; }
+.tr .mk.lent { visibility: hidden; }
 .tr .t1 { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; min-width: 0; line-height: 20px; }
 .tr .tl, .prow .pb, .mrow .pb, .ref {
   flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -5097,7 +5098,7 @@ function patchTicket(el, t, ctx) {
   setAttr(el, "aria-label", t.label + ", " + (d && d.inherit ? "epic watcher, " + d.inherit[1].toLowerCase() : stateWord(t, st)));
   const row = el.querySelector(".tr");
   patchRow(row, t, cards, st);
-  if (d && d.inherit) setMark(row.querySelector(".mk").firstChild, d.inherit[0]);
+  row.querySelector(".mk").classList.toggle("lent", !!(d && d.inherit));
   patchChip(row, "parent", d && d.chip, d && d.chipTip);
   patchChip(row, "wchip", d && d.watch, null);
   const needs = part(el, "needs");

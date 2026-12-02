@@ -6330,6 +6330,7 @@ emitState({{ ...base, cards: [blocker, gate], tree }});
 const landing = {{
   heads: heads(), rows: rows(), fold: q("#tix-fold").textContent,
   watcher: [bit("acme/w#100", "stp"), bit("acme/w#100", "wchip"), row("acme/w#100").className],
+  watcherMark: [row("acme/w#100").querySelector(".mk").className, row("acme/w#100").getAttribute("aria-label")],
   child: [bit("acme/w#103", "parent"), bit("acme/w#103", "needs"), bit("acme/w#103", "note"), row("acme/w#103").className],
   keys: headBit("repo:acme/l", "gkeys"), tally: headBit("epic:acme/w#100", "gtally"),
   quiet: kids().filter((e) => e.classList.contains("tquiet")).map((e) => e.textContent),
@@ -6343,7 +6344,7 @@ setFilter({{ statuses: ["running"] }});
 const filtered = [row("acme/w#111").dataset.init, bit("acme/w#111", "parent")];
 setFilter({{}});
 setTixBy("repo");
-const byRepo = {{ heads: heads(), rows: rows().length, chip: bit("acme/w#103", "parent") }};
+const byRepo = {{ heads: heads(), rows: rows().length, chip: bit("acme/w#103", "parent"), mark: row("acme/w#100").querySelector(".mk").className }};
 return {{ landing, expanded, folded, filtered, byRepo }};
 "##
         ),
@@ -6373,6 +6374,11 @@ return {{ landing, expanded, folded, filtered, byRepo }};
     );
     assert_eq!(r["landing"]["watcher"], json!(["Blocked on you", "epic watcher", "tk is-watcher"]), "{r}");
     assert_eq!(
+        r["landing"]["watcherMark"],
+        json!(["mk lent", "acme/w#100, epic watcher, blocked on you"]),
+        "the watcher marks its inherited state once, with the pill and no leading glyph: {r}"
+    );
+    assert_eq!(
         r["landing"]["child"],
         json!(["of w#100", "Blocked · a7", null, "tk is-child"]),
         "a row with a card jumps to it instead of repeating its question: {r}"
@@ -6396,8 +6402,8 @@ return {{ landing, expanded, folded, filtered, byRepo }};
     );
     assert_eq!(
         r["byRepo"],
-        json!({"heads": [["acme/l", "acme/l", "true"], ["acme/w", "acme/w", "true"], ["", "No repository", "true"]], "rows": 8, "chip": "of w#100"}),
-        "switching the grouping keeps every row: {r}"
+        json!({"heads": [["acme/l", "acme/l", "true"], ["acme/w", "acme/w", "true"], ["", "No repository", "true"]], "rows": 8, "chip": "of w#100", "mark": "mk"}),
+        "switching the grouping keeps every row, and the watcher's own glyph returns: {r}"
     );
 }
 
