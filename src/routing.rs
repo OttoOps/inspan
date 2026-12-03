@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Result, anyhow, bail};
 use jiff::Timestamp;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::board::BaseSpec;
@@ -213,6 +214,58 @@ pub fn fingerprint(v: &Value) -> Value {
     ])
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct UsageStats {
+    pub mode: String,
+    pub source: Option<String>,
+    pub pool: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mixed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[cfg_attr(test, ts(type = "string | null"))]
+    pub driver: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[cfg_attr(test, ts(type = "string | null"))]
+    pub model: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[cfg_attr(test, ts(type = "string | null"))]
+    pub effort: Option<Value>,
+    pub strategy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub move_on_limit: Option<Value>,
+    pub error: Option<String>,
+    pub warnings: Vec<String>,
+    pub members: Vec<Value>,
+    pub window: String,
+    pub since: Option<String>,
+    pub since_local: Option<String>,
+    pub at: String,
+    pub picks: u64,
+    pub share_basis: String,
+    pub reasons: Value,
+    pub series: Value,
+    pub recent: Vec<Value>,
+    pub former: Vec<Value>,
+    pub tokens: Value,
+    pub token_series: Value,
+    pub running: Option<Vec<RunningInstance>>,
+    pub running_error: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct RunningInstance {
+    pub instance_id: String,
+    pub threads: u64,
+}
+
+fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
+}
+
 impl Wf {
     pub async fn usage_stats(&self, window: Option<&str>) -> Result<Value> {
         let window = parse_window(window)?;
@@ -257,6 +310,9 @@ impl Wf {
                 out["runningError"] = json!(self.t3.redact(format!("{e:#}")));
             }
         }
+        let typed = serde_json::to_value(serde_json::from_value::<UsageStats>(out.clone())?)?;
+        debug_assert_eq!(typed, out, "usage stats drifted from UsageStats");
+        let out = typed;
         Ok(crate::upstream::redact_json(out, &|s| self.t3.redact(s)))
     }
 

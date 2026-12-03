@@ -183,6 +183,16 @@ actionlint                          # when you change a workflow
 
 `cargo fmt` applies the formatting rather than just reporting it.
 
+**Board API types.** The TypeScript types in `web/src/api/generated/` are
+generated from the Rust structs behind the board's HTTP API with
+[ts-rs](https://github.com/Aleph-Alpha/ts-rs), a test-only dependency (ADR
+0030). `cargo test` fails when they no longer match the Rust types. After
+changing a board API payload, regenerate them and commit the result:
+
+```sh
+INSPAN_WRITE_BINDINGS=1 cargo test --lib bindings
+```
+
 For documentation-only changes, check the examples and links, and say that no
 code tests were needed.
 

@@ -2,6 +2,8 @@ pub mod agent_github;
 pub mod agent_link;
 pub mod app;
 pub mod bench;
+#[cfg(test)]
+mod bindings;
 pub mod board;
 pub mod board_layouts;
 pub mod board_workflow;
