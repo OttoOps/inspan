@@ -1,6 +1,8 @@
 import type { PaneSpec } from "../layout/registry";
+import { Initiatives, useInitiativesSummary } from "./Initiatives";
 import { NeedsYou, useNeedsYouSummary } from "./NeedsYou";
 import { placeholderBody, usePlaceholderSummary } from "./Placeholder";
+import { PrsInProgress, usePrsSummary } from "./PrsInProgress";
 
 export const DISPATCH_PANES: readonly PaneSpec[] = [
   {
@@ -16,8 +18,8 @@ export const DISPATCH_PANES: readonly PaneSpec[] = [
     title: "Initiatives",
     icon: "initiatives",
     constraints: { minimumWidth: 240, minimumHeight: 96, maximumHeight: 320 },
-    Body: placeholderBody("Initiatives"),
-    useSummary: usePlaceholderSummary,
+    Body: Initiatives,
+    useSummary: useInitiativesSummary,
   },
   {
     id: "issues",
@@ -32,7 +34,7 @@ export const DISPATCH_PANES: readonly PaneSpec[] = [
     title: "PRs in progress",
     icon: "prs",
     constraints: { minimumWidth: 160, minimumHeight: 120 },
-    Body: placeholderBody("PRs in progress"),
-    useSummary: usePlaceholderSummary,
+    Body: PrsInProgress,
+    useSummary: usePrsSummary,
   },
 ];
