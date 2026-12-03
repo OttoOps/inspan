@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { BUILTIN_ARRANGEMENTS } from "../layout/presets";
 import { Workbench } from "../layout/Workbench";
 import { DISPATCH_PANES } from "../panes";
+import { InspectProvider } from "../panes/inspect";
+import { PaneMemoryProvider } from "../panes/memory";
 import { useBoard } from "../store/react";
 import { isStale, type Connection } from "../store/store";
 import type { PrefStorage, Prefs, ThemePref } from "../theme/prefs";
@@ -86,15 +88,19 @@ export function App({ initialPrefs, storage }: AppProps) {
             {auth.message}
           </p>
         ) : (
-          <Workbench
-            panes={DISPATCH_PANES}
-            presets={BUILTIN_ARRANGEMENTS}
-            sidebar={prefs.skin === "workspace"}
-            bucket={bucket}
-            editing={editing}
-            onEditingChange={setEditing}
-            storage={storage}
-          />
+          <InspectProvider>
+            <PaneMemoryProvider>
+              <Workbench
+                panes={DISPATCH_PANES}
+                presets={BUILTIN_ARRANGEMENTS}
+                sidebar={prefs.skin === "workspace"}
+                bucket={bucket}
+                editing={editing}
+                onEditingChange={setEditing}
+                storage={storage}
+              />
+            </PaneMemoryProvider>
+          </InspectProvider>
         )}
       </main>
     </div>

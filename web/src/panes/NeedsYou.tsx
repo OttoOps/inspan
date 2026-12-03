@@ -7,25 +7,16 @@ import type { PaneSummary } from "../layout/registry";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend } from "../store/store";
 import { age, bottleneckOf, cardWord, FlowIndex, isFail, parseAsk, plain, safeUrl, sortCards, ticketOf, ticketTitle, toneOf, untok, type Ask, type Tone } from "./needs";
+import { AGE_TICK_MS, useNow } from "./hooks";
 import "./needs.css";
 
 const UNDO_TICK_MS = 100;
-const AGE_TICK_MS = 30000;
 const TONE_ICON: Record<Tone, IconName> = { gate: "gate", fail: "blocker", report: "report" };
 
 type Announce = (text: string) => void;
 
 const cardName = (c: PlacedCard) => (c.label ? `${c.id} ${c.label}` : c.id);
 const quote = (s: string) => `“${s}”`;
-
-function useNow(every: number): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), every);
-    return () => clearInterval(timer);
-  }, [every]);
-  return now;
-}
 
 function errorText(e: unknown): string {
   return isApiError(e) || e instanceof Error ? e.message : String(e);

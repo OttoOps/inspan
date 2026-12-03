@@ -1,0 +1,24 @@
+.mark {
+  display: inline-flex; align-items: center; gap: 4px;
+  min-width: 0; max-width: 100%;
+  font: 600 12px/16px var(--sans); white-space: nowrap;
+}
+.mark-ico { flex: none; width: 12px; height: 12px; }
+.mark-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mark.spill {
+  height: 18px; padding: 0 8px; border-radius: 9px;
+  border: 1px solid color-mix(in srgb, currentColor 75%, transparent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.mark.spill .mark-w {
+  color: color-mix(in srgb, currentColor 72%, var(--fg));
+  font: 700 11px/16px var(--mono); letter-spacing: 0.03em; text-transform: uppercase;
+}
+
+.s-need { color: var(--need); }
+.s-fail, .s-alert { color: var(--fail); }
+.s-run, .s-ready { color: var(--fg); }
+.s-wait, .s-idle, .s-pr-closed { color: var(--fg-2); font-weight: 500; }
+.s-launch, .s-pr-review { color: var(--review); }
+.s-pause { color: var(--pause); }
+.s-done, .s-adv, .s-pr-merged, .s-pr-green { color: var(--done); }

@@ -81,7 +81,8 @@ describe("Workbench", () => {
     const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
     expect(titles).toEqual(["Needs you", "Initiatives", "Issues in progress", "PRs in progress"]);
     expect(within(pane("needs")).getByText("Merge PR #81 at d4db97c? Checks are green.")).toBeInTheDocument();
-    expect(within(pane("initiatives")).getByText(/not on \/v2 yet/)).toBeInTheDocument();
+    expect(within(pane("issues")).getByText(/not on \/v2 yet/)).toBeInTheDocument();
+    expect(within(pane("initiatives")).getByText("No active initiatives")).toBeInTheDocument();
     const headers = document.querySelectorAll<HTMLElement>(".dv-tabs-and-actions-container");
     expect(headers.length).toBe(4);
     for (const header of headers) expect(header.style.display).toBe("none");

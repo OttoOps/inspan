@@ -1,5 +1,6 @@
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
+import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 
@@ -40,17 +41,23 @@ export function prRefs(text: string): [string, number][] {
   ]);
 }
 
-function isMergeGate(card: Pick<PlacedCard, "kind" | "text">): boolean {
+export function isMergeGate(card: Pick<PlacedCard, "kind" | "text">): boolean {
   return card.kind === "gate" && /\bmerge\b/i.test(card.text) && (prRefs(card.text).length > 0 || /#\d+\b/.test(card.text));
 }
 
-export function cardWord(card: Pick<PlacedCard, "kind" | "text" | "flow" | "options">): string {
+export const MERGE_GATE = "Merge gate";
+
+export function knownCardWord(card: Pick<PlacedCard, "kind" | "text" | "flow" | "options">): string | null {
   const word = KIND_WORD[card.kind];
   if (word) return word;
-  if (isMergeGate(card)) return "Merge gate";
+  if (isMergeGate(card)) return MERGE_GATE;
   if (card.flow) return "Launch offer";
   if (card.kind === "gate" && card.options.length > 0) return "Choice gate";
-  return card.kind === "gate" ? "Gate" : cap(card.kind);
+  return null;
+}
+
+export function cardWord(card: Pick<PlacedCard, "kind" | "text" | "flow" | "options">): string {
+  return knownCardWord(card) ?? (card.kind === "gate" ? "Gate" : cap(card.kind));
 }
 
 const cap = (s: string) => (s ? (s[0] ?? "").toUpperCase() + s.slice(1) : s);
@@ -217,14 +224,14 @@ export function ticketTitle(t: TreeTicket | null): string {
   return typeof t.gate === "string" && t.gate ? humanize(t.gate) : "";
 }
 
-const refKey = (ref: string | null | undefined) => (ref ?? "").toLowerCase();
+export const refKey = (ref: string | null | undefined) => (ref ?? "").toLowerCase();
 
-function shortRef(ref: string): string {
+export function shortRef(ref: string): string {
   const m = /([^/\s]+)#(\d+)$/.exec(ref);
   return m ? `${m[1]}#${m[2]}` : ref;
 }
 
-function rootTail(p: string, root: string): string {
+export function rootTail(p: string, root: string): string {
   const a = /^(.*)#(\d+)$/.exec(p);
   const b = /^(.*)#(\d+)$/.exec(root);
   return a && b && (a[1] ?? "").toLowerCase() === (b[1] ?? "").toLowerCase() ? `#${b[2]}` : shortRef(root);
@@ -240,6 +247,8 @@ export class FlowIndex {
   readonly nodes = new Map<string, GraphNode>();
   readonly byThread = new Map<string, GraphNode>();
   readonly inits = new Map<string, string>();
+  readonly rollups = new Map<string, InitiativeRollup>();
+  readonly lanes = new Map<string, string>();
   private readonly reach = new Map<string, Reach>();
 
   constructor(readonly view: FlowView | null) {
@@ -247,7 +256,11 @@ export class FlowIndex {
       this.nodes.set(refKey(n.id), n);
       if (n.ticket?.thread) this.byThread.set(n.ticket.thread, n);
     }
-    for (const i of view?.initiatives ?? []) this.inits.set(i.id, i.name);
+    for (const i of view?.initiatives ?? []) {
+      this.inits.set(i.id, i.name);
+      this.rollups.set(i.id, i);
+    }
+    for (const r of view?.runs ?? []) if (r.target.kind === "lane") this.lanes.set(r.id, r.target.lane);
   }
 
   get enabled(): boolean {

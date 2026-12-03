@@ -1,0 +1,300 @@
+import type { GraphNode } from "../api/generated/GraphNode";
+import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { FAIL_KINDS, refKey, shortRef, sortCards, ticketTitle, type FlowIndex } from "./needs";
+
+export interface PrReadiness {
+  isDraft?: boolean;
+  checks?: string | null;
+  reviewDecision?: string | null;
+  mergeStateStatus?: string | null;
+}
+
+export interface TreePr {
+  url?: string | null;
+  number?: number | null;
+  state?: string | null;
+  verdict?: string | null;
+  repository?: string | null;
+  readiness?: PrReadiness | null;
+}
+
+export interface Step {
+  n?: number;
+  of?: number;
+}
+
+export interface TreeWorker {
+  thread?: string | null;
+  label?: string;
+  status?: string;
+  gate?: string | null;
+  done?: boolean;
+  paused?: boolean;
+  pr?: TreePr | null;
+  otherPrs?: TreePr[];
+  prTracked?: boolean;
+  title?: string | null;
+  humanTitle?: string | null;
+  issueTitle?: string | null;
+  step?: Step | null;
+  upAt?: string | null;
+  lastUp?: string | null;
+}
+
+export interface Ticket extends TreeWorker {
+  label: string;
+  issue?: string | null;
+  parentIssue?: string | null;
+  repo?: string | null;
+  project?: { title?: string | null } | null;
+  workers?: TreeWorker[];
+  progress?: { step?: number; of?: number; merged?: number } | null;
+  isEpicWatcher?: boolean;
+  activeSlots?: number;
+  lastProgressAt?: string | null;
+  tracker?: string | null;
+}
+
+export type OwnState = "fail" | "run" | "launch" | "wait" | "pause" | "done" | "idle";
+export type TicketState = OwnState | "need";
+export type RowState = TicketState | "blocked";
+
+export const AD_HOC = "ad_hoc";
+
+export function ticketsOf(tree: readonly JsonValue[]): Ticket[] {
+  return tree.filter((v): v is JsonValue & object => v !== null && typeof v === "object" && !Array.isArray(v)).map((v) => {
+    const t = v as unknown as Ticket;
+    return typeof t.label === "string" ? t : { ...t, label: String(t.label ?? "") };
+  });
+}
+
+export function ownState(s: string | undefined): OwnState {
+  if (s === "failed" || s === "gone" || s === "stuck") return "fail";
+  if (s === "running") return "run";
+  if (s === "launching") return "launch";
+  if (s === "waiting") return "wait";
+  if (s === "paused") return "pause";
+  return s === "done" ? "done" : "idle";
+}
+
+export function workerState(w: TreeWorker, cards: readonly PlacedCard[]): TicketState {
+  if (w.done) return "done";
+  const s = ownState(w.status);
+  if (s === "idle" && w.gate && cards.some((c) => c.kind === "gate")) return "need";
+  return s;
+}
+
+export function ticketState(t: Ticket, cards: readonly PlacedCard[]): TicketState {
+  if (t.status === "stuck") return "fail";
+  if (cards.length) return "need";
+  if (t.done) return "done";
+  const all = [ownState(t.status), ...(t.workers ?? []).filter((w) => !w.done).map((w) => workerState(w, cards))];
+  for (const k of ["fail", "run", "launch", "wait"] as const) if (all.includes(k)) return k;
+  return all[0] === "pause" ? "pause" : "idle";
+}
+
+export function rowState(t: Ticket, cards: readonly PlacedCard[]): RowState {
+  const st = ticketState(t, cards);
+  return st === "need" && cards.some((c) => FAIL_KINDS.has(c.kind)) ? "blocked" : st;
+}
+
+export function isWatcher(t: Ticket): boolean {
+  return t.isEpicWatcher === true || t.gate === "epic_run";
+}
+
+export function titleOf(t: Ticket): string {
+  return ticketTitle({
+    label: t.label,
+    title: t.title ?? undefined,
+    humanTitle: t.humanTitle ?? undefined,
+    gate: t.gate ?? undefined,
+  });
+}
+
+export function activeSlotsOf(t: Ticket): number {
+  if (typeof t.activeSlots === "number") return t.activeSlots;
+  if (t.done || t.isEpicWatcher || t.paused) return 0;
+  return Math.max(1, (t.workers ?? []).filter((w) => !w.done && !w.paused).length);
+}
+
+export function sinceMins(t: Ticket, now: number): number | null {
+  const at = Date.parse(t.lastProgressAt ?? t.upAt ?? "");
+  return at ? Math.floor((now - at) / 60000) : null;
+}
+
+export function minsText(m: number): string {
+  return m >= 60 ? `${Math.floor(m / 60)}h` : `${Math.max(0, m)}m`;
+}
+
+export function needsOf(cards: readonly PlacedCard[], fx: FlowIndex, tree: readonly JsonValue[]): Map<string, PlacedCard[]> {
+  const m = new Map<string, PlacedCard[]>();
+  for (const c of cards) {
+    if (!c.ticket) continue;
+    const list = m.get(c.ticket) ?? [];
+    list.push(c);
+    m.set(c.ticket, list);
+  }
+  for (const [k, v] of m) m.set(k, sortCards(v, fx, tree));
+  return m;
+}
+
+const ORDER: readonly TicketState[] = ["need", "fail", "run", "launch", "wait", "idle", "pause", "done"];
+
+export function openByRank(tickets: readonly Ticket[], needs: Map<string, PlacedCard[]>, cardRank: Map<string, number>): Ticket[] {
+  const rank = (t: Ticket): [number, number] => {
+    const cs = (t.thread && needs.get(t.thread)) || [];
+    return [ORDER.indexOf(ticketState(t, cs)), cs.length ? Math.min(...cs.map((c) => cardRank.get(c.id) ?? 0)) : 0];
+  };
+  return tickets
+    .filter((t) => !t.done)
+    .map((t, i) => ({ t, i, r: rank(t) }))
+    .sort((a, b) => a.r[0] - b.r[0] || a.r[1] - b.r[1] || a.i - b.i)
+    .map((x) => x.t);
+}
+
+export interface TicketRow {
+  t: Ticket;
+  i: number;
+  key: string;
+  cards: PlacedCard[];
+  n: GraphNode | null;
+  st: RowState;
+  watcher: boolean;
+}
+
+export interface TicketGroup {
+  id: string;
+  name: string;
+  kind: string;
+  sub: string;
+  init: InitiativeRollup | null;
+  rows: TicketRow[];
+  attention: boolean;
+  stall: number | null;
+}
+
+export interface Dispatch {
+  tickets: Ticket[];
+  open: Ticket[];
+  needs: Map<string, PlacedCard[]>;
+  groups: TicketGroup[];
+  groupOf: Map<string, string>;
+}
+
+export const tixKey = (t: Ticket) => t.thread || `pending:${t.label}`;
+
+function initiativeOf(t: Ticket, fx: FlowIndex, n: GraphNode | null, parents: Set<string>, rootOf: (p: string) => string): string {
+  if (fx.rollups.size) {
+    if (n?.initiativeId && fx.rollups.has(n.initiativeId)) return n.initiativeId;
+    const p = t.parentIssue ? fx.nodes.get(refKey(t.parentIssue)) : undefined;
+    if (p?.initiativeId && fx.rollups.has(p.initiativeId)) return p.initiativeId;
+  }
+  if (t.parentIssue) return `epic:${refKey(rootOf(t.parentIssue))}`;
+  if (t.issue && (isWatcher(t) || parents.has(refKey(t.issue)))) return `epic:${refKey(t.issue)}`;
+  const place = t.repo || t.project?.title;
+  return place ? `repo:${place}` : AD_HOC;
+}
+
+function groupInfo(id: string, fx: FlowIndex, open: readonly Ticket[], names: Map<string, string>): Pick<TicketGroup, "name" | "kind" | "sub" | "init"> {
+  const i = fx.rollups.get(id);
+  if (i) {
+    const sub: string[] = [];
+    if (i.runId) sub.push(i.runId);
+    if (i.kind === "epic_run" && i.epicId) sub.push(`epic ${shortRef(i.epicId)}`);
+    if (i.kind === "epic" && i.epicId) sub.push(`epic ${shortRef(i.epicId)} · no run`);
+    if (i.kind === "lane_run") sub.push(`lane ${(i.runId && fx.lanes.get(i.runId)) || i.name}`);
+    if (i.kind === "track") sub.push(`track ${id.replace(/^track:/, "")}`);
+    if (i.kind === "milestone") sub.push(`milestone${i.dueOn ? ` · due ${i.dueOn}` : ""}`);
+    return { name: i.name, kind: i.kind, sub: sub.join(" · "), init: i };
+  }
+  if (id === AD_HOC) return { name: "Standalone", kind: AD_HOC, sub: "", init: null };
+  if (id.startsWith("epic:")) {
+    const ref = names.get(id.slice(5)) ?? id.slice(5);
+    const e = open.find((t) => refKey(t.issue) === refKey(ref));
+    return { name: (e && titleOf(e)) || shortRef(ref), kind: "epic", sub: `epic ${shortRef(ref)}`, init: null };
+  }
+  return { name: id.slice(5), kind: "repo", sub: "repo", init: null };
+}
+
+function groupStall(g: TicketGroup, limit: number, now: number): number | null {
+  if (g.init) return g.init.health.state === "stalled" ? (g.init.health.stalledMins ?? 0) : null;
+  if (!limit || g.rows.some((r) => r.st !== "idle" && r.st !== "pause")) return null;
+  const ms = g.rows.map((r) => sinceMins(r.t, now)).filter((m): m is number => m !== null);
+  if (!ms.length) return null;
+  const m = Math.min(...ms);
+  return m >= limit ? m : null;
+}
+
+const holdsOf = (r: TicketRow) => r.n?.transitiveUnlocksCount ?? 0;
+const failing = (r: TicketRow) => r.st === "blocked" || r.st === "fail";
+
+export function dispatchOf(
+  tree: readonly JsonValue[],
+  cards: readonly PlacedCard[],
+  fx: FlowIndex,
+  opts: { stallThresholdMins: number; now: number },
+): Dispatch {
+  const tickets = ticketsOf(tree);
+  const needs = needsOf(cards, fx, tree);
+  const cardRank = new Map(sortCards(cards, fx, tree).map((c, i) => [c.id, i]));
+  const every = tickets.filter((t) => !t.done);
+  const open = openByRank(tickets, needs, cardRank);
+  const parents = new Set(every.map((t) => refKey(t.parentIssue)).filter(Boolean));
+  const names = new Map<string, string>();
+  for (const t of every) for (const r of [t.issue, t.parentIssue]) if (r && !names.has(refKey(r))) names.set(refKey(r), r);
+  const up = new Map(every.filter((t) => t.issue && t.parentIssue).map((t) => [refKey(t.issue), t.parentIssue as string]));
+  const rootOf = (start: string) => {
+    let p = start;
+    const seen = new Set<string>();
+    while (up.has(refKey(p)) && !seen.has(refKey(p))) {
+      seen.add(refKey(p));
+      p = up.get(refKey(p)) ?? p;
+    }
+    return p;
+  };
+  const byId = new Map<string, TicketGroup>();
+  const groupOf = new Map<string, string>();
+  open.forEach((t, i) => {
+    const cs = (t.thread && needs.get(t.thread)) || [];
+    const n = (t.thread ? fx.byThread.get(t.thread) : undefined) ?? (t.issue ? fx.nodes.get(refKey(t.issue)) : undefined) ?? null;
+    const row: TicketRow = { t, i, key: tixKey(t), cards: cs, n, st: rowState(t, cs), watcher: isWatcher(t) };
+    const id = initiativeOf(t, fx, n, parents, rootOf);
+    let g = byId.get(id);
+    if (!g) {
+      g = { id, ...groupInfo(id, fx, every, names), rows: [], attention: false, stall: null };
+      byId.set(id, g);
+    }
+    g.rows.push(row);
+    groupOf.set(row.key, id);
+  });
+  const groups = [...byId.values()];
+  for (const g of groups) {
+    g.attention = g.rows.some((r) => failing(r) || r.st === "need");
+    g.stall = g.attention ? null : groupStall(g, opts.stallThresholdMins, opts.now);
+  }
+  const tier = (g: TicketGroup) =>
+    g.kind === AD_HOC
+      ? 5
+      : g.rows.some(failing)
+        ? 0
+        : g.attention
+          ? 1
+          : g.stall !== null
+            ? 2
+            : g.rows.some((r) => r.st === "run" || r.st === "launch" || r.st === "wait")
+              ? 3
+              : 4;
+  const most = (g: TicketGroup) => Math.max(0, ...g.rows.filter(failing).map(holdsOf));
+  const slots = (g: TicketGroup) => g.rows.reduce((n, r) => n + activeSlotsOf(r.t), 0);
+  const due = (g: TicketGroup) => g.init?.dueOn || "9999";
+  groups.sort(
+    (a, b) =>
+      tier(a) - tier(b) ||
+      (tier(a) === 0 ? most(b) - most(a) : 0) ||
+      (tier(a) === 3 ? slots(b) - slots(a) || due(a).localeCompare(due(b)) : 0) ||
+      a.name.localeCompare(b.name),
+  );
+  return { tickets, open, needs, groups, groupOf };
+}
