@@ -1,5 +1,7 @@
 # How strong AI PR reviewers are built: methods and evidence
 
+> **Correction.** The 52.5% figure for the agentic `codex exec` review below came from a run given a later version of the pull request description, which described the fix for one major defect. Rerun with the description as it stood at review time, the same prompt scored 47.5% and 50.5%. See [benchmark.md](benchmark.md) for those reruns and the comparison of review briefs.
+
 Research date: 2026-12-03. Scope: what makes an AI pull-request reviewer catch real bugs at or above CodeRabbit's level, on frontier models, local models or both. Every claim carries a source and its date. "Vendor-reported" marks numbers a vendor published about its own product; "self-run" marks a benchmark where the publisher also competes.
 
 Local context: on t3-codemode PR #461 (22 verified defects, severity-weighted recall) CodeRabbit round 1 scored 42%, PR-Agent diff-only 26-27%, a single 560k-token stuffed call 42%, and an agentic `codex exec` with the PR body and a whole-project prompt 52.5% (`../bench/context-investigation.md`).

@@ -1,5 +1,7 @@
 # AI PR reviewers to replace or supplement CodeRabbit - December 2026
 
+> **Correction.** The 52.5% figure for the agentic `codex exec` review below came from a run given a later version of the pull request description, which described the fix for one major defect. Rerun with the description as it stood at review time, the same prompt scored 47.5% and 50.5%. See [benchmark.md](benchmark.md) for those reruns and the comparison of review briefs.
+
 Every web source below was read on **2026-12-03** unless a different date is given. "Vendor" marks a benchmark run by a company that sells one of the tools it ranks. This survey does not repeat the adoption and security survey (`inspan/docs/research/ai-pr-reviewers-2026-11.md`), PR-Agent's internals, or the context methods in `bench/context-investigation.md`.
 
 ## The workload (measured with `gh`, 2026-12-03)
