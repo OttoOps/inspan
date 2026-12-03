@@ -80,6 +80,7 @@ pub struct Rollup {
     pub failing: Vec<String>,
     pub pending: Vec<String>,
     pub settled: Vec<String>,
+    pub advisory: Vec<String>,
     pub complete: bool,
 }
 

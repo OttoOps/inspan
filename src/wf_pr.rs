@@ -1138,11 +1138,16 @@ impl Wf {
             Err(why) => return self.fallback(me, ln, e, &why, None, true).await,
         };
         let mut body = action_line(e, &head, &plan.options, blocker.as_deref());
-        let checks_summary = if non_success.is_empty() {
-            format!("Every check passed at head {head}.")
+        let advisory = pr.change.checks.as_ref().map(|c| c.advisory.clone()).unwrap_or_default();
+        let every = if advisory.is_empty() { "Every check" } else { "Every required check" };
+        let mut checks_summary = if non_success.is_empty() {
+            format!("{every} passed at head {head}.")
         } else {
-            format!("Every check met merge policy at head {head} (settled non-success: {}).", non_success.join(", "))
+            format!("{every} met merge policy at head {head} (settled non-success: {}).", non_success.join(", "))
         };
+        if !advisory.is_empty() {
+            checks_summary.push_str(&format!(" Not required, so not waited on: {}.", advisory.join(", ")));
+        }
         body.push_str(&format!("\n\n{checks_summary} A merge approval holds for this head only."));
         if !plan.later.is_empty() {
             body.push_str(&format!("\nLater stages open their own gate: {}.", plan.later.join(", ")));
@@ -1226,8 +1231,12 @@ impl Wf {
         }
         self.handled(me, &t.child, &note)?;
         self.changed();
-        Ok(json!({"status": "gated", "card": card, "options": plan.options, "head": head,
-            "detail": format!("on the user's board as card {card}; \"Merged ... Hand off.\" arrives once it merges")}))
+        let mut out = json!({"status": "gated", "card": card, "options": plan.options, "head": head,
+            "detail": format!("on the user's board as card {card}; \"Merged ... Hand off.\" arrives once it merges")});
+        if !advisory.is_empty() {
+            out["advisory"] = json!(advisory);
+        }
+        Ok(out)
     }
 
     async fn ticket_files(

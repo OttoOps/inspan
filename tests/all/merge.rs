@@ -137,6 +137,63 @@ async fn an_explicit_method_overrides_the_repo_default() {
     assert_eq!(h.github.calls()[1]["variables"]["method"], "SQUASH");
 }
 
+fn mutants_running(required: &str) -> Value {
+    json!([
+        check_run("DCO", "SUCCESS"),
+        {"__typename": "CheckRun", "name": required, "status": "COMPLETED", "conclusion": "SUCCESS"},
+        {"__typename": "CheckRun", "name": "mutants", "status": "IN_PROGRESS", "conclusion": null}
+    ])
+}
+
+#[tokio::test]
+async fn a_running_check_the_base_does_not_require_does_not_hold_the_merge() {
+    let h = H::new();
+    h.github.require_checks(REPO, &["check", "DCO"]);
+    h.github.set_pr(REPO, 8, github_pr(HEAD, "UNSTABLE", false));
+    h.github.set_checks(REPO, 8, mutants_running("check"));
+
+    let r = merge(&h, args(8)).await;
+
+    assert_eq!(r["status"], "merged", "{r}");
+    assert_eq!(r["advisory"], json!(["mutants (IN_PROGRESS)"]));
+    assert_eq!(h.github.operations(), ["read", "mergePullRequest"]);
+}
+
+#[tokio::test]
+async fn a_running_required_check_still_holds_the_merge() {
+    let h = H::new();
+    h.github.require_checks(REPO, &["check", "DCO"]);
+    h.github.set_pr(REPO, 8, github_pr(HEAD, "UNSTABLE", false));
+    h.github.set_checks(
+        REPO,
+        8,
+        json!([
+            check_run("DCO", "SUCCESS"),
+            {"__typename": "CheckRun", "name": "check", "status": "IN_PROGRESS", "conclusion": null},
+            {"__typename": "CheckRun", "name": "mutants", "status": "IN_PROGRESS", "conclusion": null}
+        ]),
+    );
+
+    let r = merge(&h, args(8)).await;
+
+    assert_eq!(r["status"], "waiting", "{r}");
+    assert_eq!(r["advisory"], json!(["mutants (IN_PROGRESS)"]));
+    assert!(mutations(&h).is_empty(), "{:?}", h.github.operations());
+}
+
+#[tokio::test]
+async fn with_no_required_checks_every_running_check_holds_the_merge() {
+    let h = H::new();
+    h.github.set_pr(REPO, 8, github_pr(HEAD, "UNSTABLE", false));
+    h.github.set_checks(REPO, 8, mutants_running("check"));
+
+    let r = merge(&h, args(8)).await;
+
+    assert_eq!(r["status"], "waiting", "{r}");
+    assert!(r.get("advisory").is_none(), "{r}");
+    assert!(mutations(&h).is_empty(), "{:?}", h.github.operations());
+}
+
 #[tokio::test]
 async fn a_moved_head_is_refused_before_any_mutation() {
     let h = H::new();

@@ -1507,6 +1507,31 @@ async fn a_waiting_pr_with_a_running_check_at_unstable_is_neither_queued_nor_rep
 }
 
 #[tokio::test]
+async fn a_waiting_pr_is_queued_once_its_required_checks_pass_past_a_running_advisory_one() {
+    let h = H::new();
+    ticket_with_worker(&h, 0).await;
+    h.github.require_checks(REPO, &["check", "DCO"]);
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "BLOCKED", true));
+    assert_eq!(wf_merge(&h, 7, HEAD).await["status"], "waiting");
+    let mutants = json!({"__typename": "CheckRun", "name": "mutants", "status": "IN_PROGRESS"});
+
+    let running = json!({"__typename": "CheckRun", "name": "check", "status": "IN_PROGRESS"});
+    h.github.set_checks(REPO, 7, json!([check_run("DCO", "SUCCESS"), running, mutants.clone()]));
+    h.github.update_pr(REPO, 7, json!({"mergeStateStatus": "UNSTABLE"}));
+    check(&h, 2).await;
+    assert!(h.github.operations().iter().all(|o| !o.ends_with("PullRequest")), "{:?}", h.github.operations());
+    assert_eq!(wait_status(&h), ["waiting"]);
+
+    h.github.set_checks(REPO, 7, json!([check_run("DCO", "SUCCESS"), check_run("check", "SUCCESS"), mutants]));
+    check(&h, 4).await;
+
+    let mutations: Vec<String> = h.github.operations().into_iter().filter(|o| o.ends_with("PullRequest")).collect();
+    assert_eq!(mutations, ["enqueuePullRequest"]);
+    assert_eq!(wait_status(&h), ["sent"]);
+    assert!(cards(&h, false).is_empty());
+}
+
+#[tokio::test]
 async fn a_held_card_resolves_when_the_pr_is_queued_outside_the_board() {
     let h = H::new();
     ticket_with_worker(&h, 0).await;

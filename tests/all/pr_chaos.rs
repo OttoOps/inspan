@@ -43,6 +43,7 @@ fn same_head(a: &str, b: &str) -> bool {
 }
 
 const REPO: &str = "acme/widgets";
+const ADVISORY: &str = "mutants";
 const LAB: &str = "gitlab.acme.example";
 const LAB_KEY: &str = "gitlab.acme.example/acme/widgets";
 
@@ -275,6 +276,7 @@ fn setup_chaos(in_memory: bool) -> (H, BTreeMap<u64, GhPrModel>) {
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     std::fs::write(p, cfg.to_string()).unwrap();
     h.fake.set_projects(vec![project("proj:widgets", &repo.to_string_lossy())]);
+    h.github.require_checks(REPO, &["ci"]);
 
     for (i, &t) in TICKETS.iter().enumerate() {
         let mut th = thread(t, "idle", T0);
@@ -324,6 +326,7 @@ fn sync_lab(h: &H, prs: &BTreeMap<u64, GhPrModel>) {
             GhChecks::Passing => Some("success"),
             GhChecks::Failing => Some("failed"),
             GhChecks::Cancelled => Some("manual"),
+            GhChecks::Advisory => Some("success"),
             GhChecks::Unread => None,
         };
         let own = status.map(|s| gitlab_pipeline(100 + number, head, &format!("refs/merge-requests/{number}/head"), s));
@@ -372,6 +375,7 @@ fn render_checks(checks: GhChecks) -> Value {
         GhChecks::Passing => json!([check_run("ci", "SUCCESS")]),
         GhChecks::Failing => json!([check_run("ci", "FAILURE")]),
         GhChecks::Cancelled => json!([check_run("ci", "SUCCESS"), check_run("opt", "CANCELLED")]),
+        GhChecks::Advisory => json!([check_run("ci", "SUCCESS"), pending_check(ADVISORY)]),
         GhChecks::Unread => json!([]),
     }
 }
@@ -477,7 +481,8 @@ fn fake_mirror_diff(h: &H, prs: &BTreeMap<u64, GhPrModel>) -> Option<String> {
             return Some(format!("#{n} was removed but the fake still has it"));
         }
         let contexts = &pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"];
-        let pending = contexts.as_array().into_iter().flatten().any(|c| c["status"] != "COMPLETED");
+        let pending =
+            contexts.as_array().into_iter().flatten().any(|c| c["status"] != "COMPLETED" && c["name"] != ADVISORY);
         let failing = contexts.as_array().into_iter().flatten().any(|c| c["conclusion"] == "FAILURE");
         let checks = match (contexts.as_array().is_some_and(Vec::is_empty), failing, pending) {
             (true, ..) => "unread",
@@ -489,7 +494,7 @@ fn fake_mirror_diff(h: &H, prs: &BTreeMap<u64, GhPrModel>) -> Option<String> {
             GhChecks::Pending => "pending",
             GhChecks::Failing => "failing",
             GhChecks::Unread => "unread",
-            GhChecks::Passing | GhChecks::Cancelled => "passed",
+            GhChecks::Passing | GhChecks::Cancelled | GhChecks::Advisory => "passed",
         };
         let removed = pr["timelineItems"]["nodes"][0].as_object().map(|r| {
             (
@@ -722,7 +727,8 @@ fn assert_invariants(
                     && !m.draft
                     && same_head(HEADS[m.head_idx], &p.head)
                     && (m.checks == GhChecks::Pending
-                        || (matches!(m.checks, GhChecks::Passing | GhChecks::Cancelled) && m.merge_state == "UNKNOWN"));
+                        || (matches!(m.checks, GhChecks::Passing | GhChecks::Cancelled | GhChecks::Advisory)
+                            && m.merge_state == "UNKNOWN"));
                 oracle_assert!(
                     should_keep_waiting,
                     "worker {w} stayed stuck in pr.waiting=true after healthy reconcile: pr={p:?} gh={m:?}\n{}",

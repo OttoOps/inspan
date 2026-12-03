@@ -15,18 +15,15 @@ use crate::t3::BoxFut;
 const BATCH: usize = 100;
 const SETTLED: &[&str] = &["SUCCESS", "CANCELLED", "SKIPPED", "NEUTRAL"];
 
-const CHECKS: &str = "fragment Checks on PullRequest { commits(last: 1) { nodes { commit { oid \
-statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename \
-... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } } }";
 const PR_FIELDS: &str = "fragment F on PullRequest { id state isDraft headRefOid mergeStateStatus reviewDecision \
 isMergeQueueEnabled isInMergeQueue mergeQueueEntry { position } mergeCommit { oid } mergedAt closedAt \
 timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { \
-reason createdAt } } } closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } } ...Checks }";
+reason createdAt } } } closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } } }";
 const VIEW_PR: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { \
 viewerDefaultMergeMethod pullRequest(number: $number) { id state isDraft headRefOid mergeStateStatus reviewDecision body \
 isMergeQueueEnabled isInMergeQueue mergeQueueEntry { position } mergeCommit { oid } \
 latestOpinionatedReviews(first: 100) { nodes { state author { login } commit { oid } } } \
-files(first: 100) { pageInfo { hasNextPage } nodes { path } } ...Checks } } }";
+files(first: 100) { pageInfo { hasNextPage } nodes { path } }";
 const ENQUEUE_PR: &str = "mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: { \
 pullRequestId: $id, expectedHeadOid: $head }) { mergeQueueEntry { position } } }";
 const MERGE_PR: &str = "mutation($id: ID!, $head: GitObjectID!, $method: PullRequestMergeMethod!) { \
@@ -50,6 +47,15 @@ impl GithubHost {
     }
 }
 
+fn checks(number: &str) -> String {
+    let required = format!("isRequired(pullRequestNumber: {number})");
+    format!(
+        "commits(last: 1) {{ nodes {{ commit {{ oid statusCheckRollup {{ contexts(first: 100) {{ \
+pageInfo {{ hasNextPage }} nodes {{ __typename ... on CheckRun {{ name status conclusion {required} }} \
+... on StatusContext {{ context state {required} }} }} }} }} }} }} }}"
+    )
+}
+
 fn not_github(r: &ChangeRef) -> String {
     format!("{}#{} is not on GitHub ({:?})", r.repo, r.number, r.forge)
 }
@@ -58,30 +64,49 @@ fn owner_name(r: &ChangeRef) -> (&str, &str) {
     r.repo.split_once('/').unwrap_or_default()
 }
 
+enum Outcome<'a> {
+    Passed,
+    Settled(&'a str),
+    Pending(&'a str),
+    Failed(&'a str),
+}
+
+fn outcome(c: &Value) -> (&str, Outcome<'_>) {
+    let text = |k: &str| c[k].as_str().unwrap_or("unknown");
+    if c["__typename"] == "StatusContext" {
+        let state = text("state");
+        let o = match state {
+            "SUCCESS" => Outcome::Passed,
+            "PENDING" | "EXPECTED" => Outcome::Pending(state),
+            s => Outcome::Failed(s),
+        };
+        return (text("context"), o);
+    }
+    let o = match (text("status"), text("conclusion")) {
+        (s, _) if s != "COMPLETED" => Outcome::Pending(s),
+        (_, "SUCCESS") => Outcome::Passed,
+        (_, c) if SETTLED.contains(&c) => Outcome::Settled(c),
+        (_, c) => Outcome::Failed(c),
+    };
+    (text("name"), o)
+}
+
 fn rollup(pr: &Value) -> Option<Rollup> {
     let commit = &pr["commits"]["nodes"][0]["commit"];
     let contexts = &commit["statusCheckRollup"]["contexts"];
     let head = pr["headRefOid"].as_str().unwrap_or_default();
     let at_head = commit["oid"].as_str().is_some_and(|o| !o.is_empty() && o.eq_ignore_ascii_case(head));
     let nodes = contexts["nodes"].as_array().filter(|_| at_head)?;
+    let gated = nodes.iter().any(|c| c["isRequired"] == true);
     let mut r = Rollup::default();
     for c in nodes {
-        let text = |k: &str| c[k].as_str().unwrap_or("unknown");
-        if c["__typename"] == "StatusContext" {
-            match text("state") {
-                "SUCCESS" => {}
-                "PENDING" | "EXPECTED" => r.pending.push(text("context").to_string()),
-                s => r.failing.push(format!("{} ({s})", text("context"))),
-            }
-        } else if c["status"] != "COMPLETED" {
-            r.pending.push(text("name").to_string());
-        } else {
-            let conclusion = text("conclusion");
-            if !SETTLED.contains(&conclusion) {
-                r.failing.push(format!("{} ({conclusion})", text("name")));
-            } else if conclusion != "SUCCESS" {
-                r.settled.push(format!("{} ({conclusion})", text("name")));
-            }
+        let holds = !gated || c["isRequired"] == true;
+        match outcome(c) {
+            (_, Outcome::Passed) => {}
+            (name, Outcome::Settled(s)) => r.settled.push(format!("{name} ({s})")),
+            (name, Outcome::Pending(_)) if holds => r.pending.push(name.to_string()),
+            (name, Outcome::Failed(f)) if holds => r.failing.push(format!("{name} ({f})")),
+            (name, Outcome::Pending(s) | Outcome::Failed(s)) => r.advisory.push(format!("{name} ({s})")),
         }
     }
     r.complete = !nodes.is_empty() && contexts["pageInfo"]["hasNextPage"] != true;
@@ -228,13 +253,14 @@ fn batch_query(chunk: &[&ChangeRef]) -> (String, Value) {
         let (owner, name) = owner_name(r);
         params.push(format!("$o{i}: String!, $r{i}: String!, $n{i}: Int!"));
         fields.push(format!(
-            "p{i}: repository(owner: $o{i}, name: $r{i}) {{ viewerDefaultMergeMethod pullRequest(number: $n{i}) {{ ...F }} }}"
+            "p{i}: repository(owner: $o{i}, name: $r{i}) {{ viewerDefaultMergeMethod pullRequest(number: $n{i}) {{ ...F {} }} }}",
+            checks(&format!("$n{i}"))
         ));
         vars.insert(format!("o{i}"), json!(owner));
         vars.insert(format!("r{i}"), json!(name));
         vars.insert(format!("n{i}"), json!(r.number));
     }
-    let query = format!("query Reconcile({}) {{ {} }} {PR_FIELDS} {CHECKS}", params.join(", "), fields.join(" "));
+    let query = format!("query Reconcile({}) {{ {} }} {PR_FIELDS}", params.join(", "), fields.join(" "));
     (query, Value::Object(vars))
 }
 
@@ -329,7 +355,7 @@ impl CodeHost for GithubHost {
                 bail!("{}", not_github(r));
             }
             let (owner, name) = owner_name(r);
-            let query = format!("{VIEW_PR} {CHECKS}");
+            let query = format!("{VIEW_PR} {} }} }} }}", checks("$number"));
             let resp = self.0.graphql(&query, json!({"owner": owner, "name": name, "number": r.number})).await?;
             if let Some(e) = errors(&resp) {
                 return Ok(Viewed::Refused(e));
@@ -415,6 +441,47 @@ pub fn github_host(github: Arc<dyn GitHub>) -> Arc<dyn CodeHost> {
 mod tests {
     use super::*;
     use crate::fake::{FakeGitHub, github_pr};
+
+    fn head_checks(nodes: Value) -> Value {
+        json!({"headRefOid": "abc", "commits": {"nodes": [{"commit": {"oid": "abc", "statusCheckRollup": {
+            "contexts": {"pageInfo": {"hasNextPage": false}, "nodes": nodes}}}}]}})
+    }
+
+    fn contexts(required: bool) -> Value {
+        json!([
+            {"__typename": "CheckRun", "name": "check", "status": "COMPLETED", "conclusion": "SUCCESS", "isRequired": required},
+            {"__typename": "StatusContext", "context": "DCO", "state": "PENDING", "isRequired": required},
+            {"__typename": "CheckRun", "name": "mutants", "status": "QUEUED", "conclusion": null, "isRequired": false},
+            {"__typename": "StatusContext", "context": "lint", "state": "ERROR", "isRequired": false},
+            {"__typename": "CheckRun", "name": "bot", "status": "COMPLETED", "conclusion": "CANCELLED", "isRequired": false}
+        ])
+    }
+
+    #[test]
+    fn checks_the_base_does_not_require_are_advisory_once_any_check_is_required() {
+        let r = rollup(&head_checks(contexts(true))).unwrap();
+
+        let strings = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            r,
+            Rollup {
+                failing: vec![],
+                pending: strings(&["DCO"]),
+                settled: strings(&["bot (CANCELLED)"]),
+                advisory: strings(&["mutants (QUEUED)", "lint (ERROR)"]),
+                complete: true,
+            }
+        );
+    }
+
+    #[test]
+    fn with_no_required_check_every_check_holds() {
+        let r = rollup(&head_checks(contexts(false))).unwrap();
+
+        assert_eq!(r.pending, ["DCO", "mutants"]);
+        assert_eq!(r.failing, ["lint (ERROR)"]);
+        assert!(r.advisory.is_empty(), "{r:?}");
+    }
 
     #[tokio::test]
     async fn reads_github_refs_and_turns_other_forges_away() {

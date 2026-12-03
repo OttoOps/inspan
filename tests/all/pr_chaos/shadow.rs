@@ -162,7 +162,7 @@ fn gh_head(m: &GhPrModel) -> String {
 fn check_state(m: &GhPrModel) -> Cs {
     match m.checks {
         GhChecks::Pending => Cs::Pending,
-        GhChecks::Passing | GhChecks::Cancelled => Cs::Passed,
+        GhChecks::Passing | GhChecks::Cancelled | GhChecks::Advisory => Cs::Passed,
         GhChecks::Failing => Cs::Failing,
         GhChecks::Unread => Cs::Unread,
     }
