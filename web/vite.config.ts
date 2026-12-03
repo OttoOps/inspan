@@ -4,6 +4,10 @@ import { defineConfig } from "vitest/config";
 
 const inspan = process.env.INSPAN_URL ?? "http://127.0.0.1:47731";
 
+const V2_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; " +
+  "img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 const tokenSources: ReadonlyArray<readonly [string, RegExp]> = [
   ["/v2/", /<meta name="inspan-csrf" content="([^"{}]+)">/],
   ["/", /const CSRF = "([^"{}]+)";/],
@@ -66,6 +70,7 @@ export default defineConfig({
   },
   preview: {
     proxy: {},
+    headers: { "Content-Security-Policy": V2_CSP },
   },
   build: {
     outDir: "dist",
