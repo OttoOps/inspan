@@ -2,13 +2,26 @@ name: mutants-diff
 
 on:
   workflow_dispatch:
+    inputs:
+      base:
+        description: Commit to diff from (default the parent of head)
+        required: false
+        default: ""
+      head:
+        description: Commit to grade (default the dispatched commit)
+        required: false
+        default: ""
+      shards:
+        description: Shards to split the mutants across (1-20)
+        required: false
+        default: "1"
 
 permissions:
   contents: read
 
 concurrency:
-  group: mutants-diff-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: mutants-diff-${{ github.ref }}
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -16,71 +29,159 @@ defaults:
 
 env:
   CARGO_TERM_COLOR: always
-  RUSTFLAGS: -C link-arg=-fuse-ld=mold
 
 jobs:
-  mutants:
-    name: mutants (diff, advisory)
+  plan:
+    name: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+      head: ${{ steps.scope.outputs.head }}
+      shards: ${{ steps.scope.outputs.shards }}
+      count: ${{ steps.scope.outputs.count }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Diff against the PR base
+          fetch-depth: 0
+      - name: Diff the graded commits
         id: scope
+        env:
+          BASE: ${{ inputs.base }}
+          HEAD_SHA: ${{ inputs.head }}
+          SHARDS: ${{ inputs.shards }}
         run: |
-          git diff --no-ext-diff --no-color --src-prefix=a/ --dst-prefix=b/ HEAD^1 HEAD >pr.diff
-          files=$(git diff --name-only --no-renames HEAD^1 HEAD | python3 .github/scripts/mutants-scope.py .cargo/mutants.toml)
+          [[ $SHARDS =~ ^([1-9]|1[0-9]|20)$ ]] || { echo "shards must be 1-20, got '$SHARDS'"; exit 1; }
+          head=$(git rev-parse --verify "${HEAD_SHA:-HEAD}^{commit}")
+          base=$(git rev-parse --verify "${BASE:-$head^1}^{commit}")
+          echo "Grading $base..$head"
+          mkdir -p plan
+          git diff --no-ext-diff --no-color --src-prefix=a/ --dst-prefix=b/ "$base" "$head" >plan/pr.diff
+          files=$(git diff --name-only --no-renames "$base" "$head" | python3 .github/scripts/mutants-scope.py .cargo/mutants.toml)
+          {
+            echo "head=$head"
+            echo "shards=$(python3 -c 'import json,sys; print(json.dumps(list(range(int(sys.argv[1])))))' "$SHARDS")"
+            echo "count=$SHARDS"
+          } >>"$GITHUB_OUTPUT"
           if [ -z "$files" ]; then
             echo "run=false" >>"$GITHUB_OUTPUT"
             {
               echo "## Diff mutation grading"
               echo
-              echo "No file in \`.cargo/mutants.toml\` changed, so no mutants ran."
+              echo "No file in \`.cargo/mutants.toml\` changed in \`$base..$head\`, so no mutants ran."
             } >>"$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           printf '%s\n' "$files"
           echo "run=true" >>"$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable as of 2026-10-16
+      - uses: actions/upload-artifact@v7
         if: steps.scope.outputs.run == 'true'
         with:
+          name: mutants-diff-plan
+          path: plan/
+          retention-days: 1
+
+  mutants:
+    name: mutants (${{ matrix.shard }}/${{ needs.plan.outputs.count }})
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check out the graded commit with this branch's grading setup
+        env:
+          HEAD_SHA: ${{ needs.plan.outputs.head }}
+        run: |
+          if [[ $HEAD_SHA != "$(git rev-parse HEAD)" ]]; then
+            mkdir -p "$RUNNER_TEMP/grading"
+            cp .cargo/mutants.toml .cargo/config.toml "$RUNNER_TEMP/grading/"
+            git checkout --quiet --detach "$HEAD_SHA"
+            cp "$RUNNER_TEMP/grading/mutants.toml" "$RUNNER_TEMP/grading/config.toml" .cargo/
+          fi
+      - uses: actions/download-artifact@v8
+        with:
+          name: mutants-diff-plan
+          path: ${{ runner.temp }}/plan
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable as of 2026-10-16
+        with:
           toolchain: stable
-      - name: Install mold
-        if: steps.scope.outputs.run == 'true'
-        run: sudo apt-get update && sudo apt-get install -y mold
       - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
-        if: steps.scope.outputs.run == 'true'
         with:
           tool: cargo-mutants@27.1.0,cargo-nextest@0.9.151
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: steps.scope.outputs.run == 'true'
         with:
           key: chaos-mutants-diff
+          save-if: ${{ matrix.shard == 0 }}
       - name: Grade the mutants in the diff
         id: grade
-        if: steps.scope.outputs.run == 'true'
+        timeout-minutes: 110
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ needs.plan.outputs.count }}
         run: |
-          mkdir -p mutants-diff
           set +e
-          cargo mutants --in-place --in-diff pr.diff --output mutants-diff
+          sudo systemd-run --scope --quiet --unit="mutants-$SHARD" -p MemoryMax=10G -p MemorySwapMax=0 -p OOMPolicy=continue -p RuntimeMaxSec=105min -- \
+            sudo -u "$USER" env -u CARGO_INCREMENTAL "PATH=$PATH" "CARGO_TERM_COLOR=$CARGO_TERM_COLOR" \
+            cargo mutants --in-place --in-diff "$RUNNER_TEMP/plan/pr.diff" --shard "$SHARD/$SHARDS" --output "mutants-$SHARD"
           code=$?
+          sudo systemctl stop "mutants-$SHARD.scope" 2>/dev/null || true
           set -e
+          echo "cargo-mutants exited $code"
           case $code in
-            0|2|3) ;;
-            *) echo "cargo-mutants exited $code"; exit "$code" ;;
+            0|2|3) mkdir -p "mutants-$SHARD/mutants.out" && touch "mutants-$SHARD/mutants.out/complete" ;;
+            *) exit "$code" ;;
           esac
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mutants-diff-shard-${{ matrix.shard }}
+          path: mutants-${{ matrix.shard }}/mutants.out/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  report:
+    name: mutants report
+    needs: [plan, mutants]
+    if: ${{ !cancelled() && needs.plan.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: mutants-diff-shard-*
+          path: shards
       - name: Job summary
-        if: steps.grade.outcome == 'success'
+        env:
+          SHARDS: ${{ needs.plan.outputs.count }}
         run: |
-          .github/scripts/mutants-summary.sh mutants-diff mutants-diff-summary diff
+          mkdir -p shards
+          finished=$(find shards -name complete | wc -l)
+          partial=$((finished < SHARDS))
+          .github/scripts/mutants-summary.sh shards mutants-diff-summary diff "$partial"
+          {
+            if ((partial)); then
+              echo "**$((SHARDS - finished)) of $SHARDS shards did not finish**, so the counts above are partial."
+              echo
+            fi
+            python3 .github/scripts/mutants-timing.py shards
+          } >>mutants-diff-summary/summary.md
           cat mutants-diff-summary/summary.md >>"$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
-        if: steps.grade.outcome == 'success'
         with:
           name: mutants-diff
-          path: mutants-diff-summary/
+          path: |
+            mutants-diff-summary/
+            shards/**/outcomes.json
           if-no-files-found: ignore
           retention-days: 14
