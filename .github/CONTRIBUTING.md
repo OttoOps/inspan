@@ -147,8 +147,8 @@ running T3 Code server.
 **Installer changes.** The release workflow's `install` job installs this run's
 own archives on Linux and macOS, starts the service, checks
 `inspan status`, and uninstalls. It runs on pull requests that touch what is
-built into the binary, which is `src/`, `skills/`, `build.rs` and the Cargo
-files, and on pull requests that touch `deploy/`, the workflow or its fake
+built into the binary, which is `src/`, `skills/`, `web/`, `build.rs` and the
+Cargo files, and on pull requests that touch `deploy/`, the workflow or its fake
 release host. To try `install.sh` locally without replacing your own install,
 run it in a clean environment with a scratch `HOME`, so it touches neither
 your binary, your unit or agent, your running service, nor your Claude Code
@@ -192,6 +192,35 @@ changing a board API payload, regenerate them and commit the result:
 ```sh
 INSPAN_WRITE_BINDINGS=1 cargo test --lib bindings
 ```
+
+**The web board (`web/`).** The board at `/v2` is a Vite, TypeScript and
+React app in `web/` (ADR 0030). `build.rs` embeds `web/dist/` into the binary,
+so build the app before you build inspan, with Node 24 from `web/.nvmrc`:
+
+```sh
+npm --prefix web ci && npm --prefix web run build && cargo build --release
+```
+
+Without `web/dist/`, `cargo build` and `cargo test` still pass, print a
+`web/dist is missing` warning, and `/v2` answers 503 with a page that says how
+to build it. CI builds `web/dist/` once and shares it with every Rust job and
+release build, and sets `INSPAN_REQUIRE_WEB=1` so a build without it fails.
+Set that variable yourself to make a local build refuse to skip the app.
+
+To work on the app, run a local inspan (`cargo run -- serve`, or your
+installed service) and start the Vite dev server:
+
+```sh
+cd web
+npm run dev                                  # http://localhost:5173/v2/
+INSPAN_URL=http://127.0.0.1:47800 npm run dev  # an inspan serving on --port 47800
+```
+
+The dev server proxies `/api` to the inspan at `INSPAN_URL` (default
+`http://127.0.0.1:47731`) and fills the page's CSRF token from it, so live
+data and card answers work while Vite reloads your edits. Check the app with
+`npm run typecheck`, `npm test` and `npm run build`, and run `npm run e2e`
+after `npx playwright install chromium-headless-shell`.
 
 For documentation-only changes, check the examples and links, and say that no
 code tests were needed.
