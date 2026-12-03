@@ -4,6 +4,8 @@ import type { PlacedCard } from "./generated/PlacedCard";
 import type { UsageStats } from "./generated/UsageStats";
 import type { HttpClient, RequestOptions } from "./http";
 
+export const OPEN_TIMEOUT_MS = 3000;
+
 export type UsageWindow = "1h" | "24h" | "7d" | "all";
 
 export interface CardReply {
@@ -14,12 +16,29 @@ export function cardInstance(card: Pick<PlacedCard, "at" | "ticket" | "handle" |
   return [card.at, card.ticket ?? "", card.handle ?? "", card.token].join("|");
 }
 
+export interface CardMessage {
+  body: string;
+  from?: string;
+}
+
+export interface CardContext {
+  thread?: string | null;
+  message?: string | null;
+}
+
+export function cardKey(card: Pick<PlacedCard, "id" | "at" | "ticket" | "handle" | "token">): string {
+  return `${card.id}\u0000${cardInstance(card)}`;
+}
+
 export interface BoardApi {
   state(options?: RequestOptions): Promise<BoardState>;
   flow(options?: RequestOptions): Promise<FlowView>;
   usageStats(window?: UsageWindow, options?: RequestOptions): Promise<UsageStats>;
   answerCard(card: PlacedCard, reply: CardReply): Promise<unknown>;
   dismissCard(card: PlacedCard): Promise<unknown>;
+  message(handle: string, options?: RequestOptions): Promise<CardMessage>;
+  cardContext(id: string, options?: RequestOptions): Promise<CardContext>;
+  openLink(link: string): Promise<{ opened?: boolean }>;
 }
 
 export function createBoardApi(http: HttpClient): BoardApi {
@@ -32,5 +51,8 @@ export function createBoardApi(http: HttpClient): BoardApi {
     answerCard: (card, reply) =>
       http.request("POST", cardPath(card.id, "answer"), { body: { text: reply.text, at: card.at, token: card.token } }),
     dismissCard: (card) => http.request("POST", cardPath(card.id, "dismiss"), { body: { at: card.at, token: card.token } }),
+    message: (handle, options) => http.get<CardMessage>(`/api/msg/${encodeURIComponent(handle)}`, options),
+    cardContext: (id, options) => http.get<CardContext>(`/api/cards/${encodeURIComponent(id)}/context`, options),
+    openLink: (link) => http.request("POST", "/api/open", { body: { link }, signal: AbortSignal.timeout(OPEN_TIMEOUT_MS) }),
   };
 }

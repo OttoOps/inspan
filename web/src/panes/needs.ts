@@ -1,0 +1,373 @@
+import type { FlowView } from "../api/generated/FlowView";
+import type { GraphNode } from "../api/generated/GraphNode";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+
+export const FAIL_KINDS: ReadonlySet<string> = new Set(["blocker", "error", "escalate"]);
+const KIND_RANK: Readonly<Record<string, number>> = { blocker: 0, error: 0, escalate: 0, gate: 1, report: 2 };
+const KIND_WORD: Readonly<Record<string, string>> = { blocker: "Blocked", error: "Error", escalate: "Escalated", report: "Report" };
+
+export type Tone = "gate" | "fail" | "report";
+
+export function toneOf(card: Pick<PlacedCard, "kind">): Tone {
+  if (FAIL_KINDS.has(card.kind)) return "fail";
+  return card.kind === "report" ? "report" : "gate";
+}
+
+export function isFail(card: Pick<PlacedCard, "kind">): boolean {
+  return FAIL_KINDS.has(card.kind);
+}
+
+const REF_TOK = /\[\[([a-z]+):([^[\]\n]+)\]\]/g;
+const REF_TOK_CUT = /\[\[[a-z]*(?::([^[\]\n]*?))?\]?(\.\.\.|…)(?=[*_`~]*$)/;
+
+export function untok(text: string): string {
+  return text.replace(REF_TOK, (_, _kind: string, id: string) => id.trim()).replace(REF_TOK_CUT, (_, id: string | undefined, cut: string) => (id ?? "").trim() + cut);
+}
+
+function unmark(text: string): string {
+  return text.replace(/\*\*ACTION NEEDED:\*\*\s*/g, "").replace(/\*\*|__|`/g, "");
+}
+
+export function plain(text: string): string {
+  return unmark(untok(text));
+}
+
+export function prRefs(text: string): [string, number][] {
+  return [...text.matchAll(/https?:\/\/[^\s/]+\/([^\s]+?)\/(?:-\/)?(?:pull|merge_requests)\/(\d+)/g)].map((m) => [
+    (m[1] ?? "").toLowerCase(),
+    Number(m[2]),
+  ]);
+}
+
+function isMergeGate(card: Pick<PlacedCard, "kind" | "text">): boolean {
+  return card.kind === "gate" && /\bmerge\b/i.test(card.text) && (prRefs(card.text).length > 0 || /#\d+\b/.test(card.text));
+}
+
+export function cardWord(card: Pick<PlacedCard, "kind" | "text" | "flow" | "options">): string {
+  const word = KIND_WORD[card.kind];
+  if (word) return word;
+  if (isMergeGate(card)) return "Merge gate";
+  if (card.flow) return "Launch offer";
+  if (card.kind === "gate" && card.options.length > 0) return "Choice gate";
+  return card.kind === "gate" ? "Gate" : cap(card.kind);
+}
+
+const cap = (s: string) => (s ? (s[0] ?? "").toUpperCase() + s.slice(1) : s);
+
+const TOK_ANY = /\[\[[a-z]+:[^[\]\n]+\]\]|\[\[[a-z]*(?::[^[\]\n]*?)?\]?(?:\.\.\.|…)(?=[*_`~]*$)/g;
+const QUOTED = String.raw`"[^"]*"|“[^”]*”|(?<![\p{L}\p{N}])'(?:[^']|'(?=[\p{L}\p{N}]))*'(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])‘(?:[^’]|’(?=[\p{L}\p{N}]))*’(?![\p{L}\p{N}])`;
+
+function tidy(raw: string): string {
+  const toks: string[] = [];
+  let t = unmark(raw.replace(TOK_ANY, (x) => "" + (toks.push(x) - 1) + "")).replace(/\s*Publishing:.*$/s, "");
+  t = t.replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/(\d+)[^\s,;)]*/g, "#$1");
+  t = t.replace(/\b(?=[0-9a-f]*[a-f])([0-9a-f]{7})[0-9a-f]{1,33}\b/g, "$1");
+  t = t.replace(/((?:\b(?:head|commit|from|at|sha)\s+|\()\d{7})\d{1,33}\b/gi, "$1");
+  t = t.replace(/(#\d+),? \1\b/g, "$1").replace(/\s+/g, " ").trim();
+  t = t.replace(/\.\.\.$/, "…");
+  if (/^[a-z]+(?:\s|:|,|$)/.test(t)) t = cap(t);
+  return t.replace(/(\d+)/g, (_, i: string) => toks[Number(i)] ?? "");
+}
+
+function actionOf(text: string): { pre: string; line: string } {
+  const i = text.indexOf("**ACTION NEEDED:**");
+  return i < 0 ? { pre: "", line: text } : { pre: text.slice(0, i), line: text.slice(i) };
+}
+
+export interface AskLink {
+  href: string;
+  text: string;
+}
+
+function linkOf(raw: string): AskLink | null {
+  const m = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)`]*/.exec(raw);
+  if (m) return { href: m[0].replace(/[.]+$/, ""), text: (m[1] === "pull" ? "Review PR #" : "Open issue #") + m[2] };
+  const u = /https?:\/\/[^\s,;)`]+/.exec(raw);
+  return u ? { href: u[0].replace(/[.]+$/, ""), text: "Open link" } : null;
+}
+
+function unquoted(t: string): string {
+  return t.replace(new RegExp("`[^`]*`|" + QUOTED, "gu"), (q) => (q[0] === "`" ? q : " ".repeat(q.length)));
+}
+
+function outside(t: string, re: RegExp, to: string): string {
+  const m = re.exec(unquoted(t));
+  return m ? t.slice(0, m.index) + t.slice(m.index, m.index + m[0].length).replace(re, to) + t.slice(m.index + m[0].length) : t;
+}
+
+function namePrs(s: string, prs: Set<number>, issues: Set<number>): string {
+  return s
+    .split(new RegExp("(" + QUOTED + ")", "u"))
+    .map((t, i) =>
+      i % 2
+        ? t
+        : t
+            .replace(/(?:#\d+ )?PR \d+\/\d+ (#\d+)\b/g, "PR $1")
+            .replace(/\bPR(?: \d+\/\d+)? ready to merge: (#\d+)\b/g, "PR $1 ready to merge")
+            .replace(/(#\d+) \(PR \d+ of \d+\)/g, "PR $1")
+            .replace(/(?<![\w/#-])(?<!\b(?:PRs?|[Pp]ull request|MR|[Ii]ssues?) )#(\d+)\b/g, (m, n: string, at: number, all: string) =>
+              prs.has(Number(n)) || (!issues.has(Number(n)) && /\bmerge $/i.test(all.slice(0, at)))
+                ? "PR " + m
+                : issues.has(Number(n))
+                  ? "issue " + m
+                  : m,
+            ),
+    )
+    .join("");
+}
+
+export interface Ask {
+  ask: string;
+  detail: string;
+  link: AskLink | null;
+}
+
+export function parseAsk(card: Pick<PlacedCard, "text" | "label">): Ask {
+  const { pre, line } = actionOf(card.text);
+  const code: string[] = [];
+  const keep = (t: string) =>
+    t.replace(/`([^`]+)`|\[\[[a-z]+:[^[\]\n]+\]\]/g, (tok, x: string | undefined) => "" + (code.push(x === undefined ? tok : x) - 1) + "");
+  const back = (t: string) => t.replace(/(\d+)/g, (_, i: string) => code[Number(i)] ?? "");
+  let s = unmark(keep(outside(outside(line, / here:\s*`(https?:\/\/[^`]+)`/, " here: $1"), /,? here:\s*(`[^`]+`)/, ": $1")))
+    .replace(/\s+/g, " ")
+    .trim();
+  let detail = tidy(keep(pre));
+  const hi = unquoted(s).search(/,? here: https?:\/\//);
+  const here = hi < 0 ? null : /^,? here: https?:\/\/\S+?(?:\s*\.)?(?:\s+(.*))?$/s.exec(s.slice(hi));
+  if (here) {
+    s = s.slice(0, hi);
+    if (here[1]) detail = (detail ? detail + " " : "") + tidy(here[1]);
+  }
+  const own = card.label ? [card.label + ": ", card.label + " "].find((k) => s.startsWith(k)) : undefined;
+  if (own) s = s.slice(own.length);
+  const then = new RegExp("^([A-Za-z].*?),? then reply (" + QUOTED + ")(?:,? and (.+))?$", "su").exec(s);
+  if (then) {
+    const first = then[1] ?? "";
+    s =
+      "reply " +
+      then[2] +
+      " after you " +
+      (/^(?!I\b)[A-Z][a-z]/.test(first) ? first[0]?.toLowerCase() + first.slice(1) : first) +
+      (then[3] ? ", and " + then[3] : "");
+  }
+  s = s.replace(/,? (?:or review it first|or reply with changes)$/, "");
+  const said = unquoted(card.text);
+  const prs = new Set(prRefs(said).map(([, n]) => n));
+  const issues = new Set([...said.matchAll(/https?:\/\/[^\s/]+\/[^\s]+?\/(?:-\/)?issues\/(\d+)/g)].map((m) => Number(m[1])));
+  const typed = s
+    .replace(new RegExp(QUOTED, "gu"), (q) => "" + (code.push(back(q)) - 1) + "")
+    .replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)]*/g, (_, k: string, n: string) => (k === "pull" ? "PR #" : "issue #") + n);
+  const bare = unquoted(line);
+  const at = / here:\s*`?(https?:\/\/[^\s`]+)/.exec(bare);
+  return {
+    ask: untok(back(namePrs(tidy(typed), prs, issues))),
+    detail: untok(back(detail)),
+    link: linkOf(at?.[1] ?? bare),
+  };
+}
+
+export function safeUrl(u: string | null | undefined): string | null {
+  return typeof u === "string" && /^https?:\/\//.test(u) ? u : null;
+}
+
+export function age(iso: string, now: number): string {
+  const t = Date.parse(iso);
+  if (!t) return "";
+  const m = Math.max(0, Math.round((now - t) / 60000));
+  if (m < 1) return "now";
+  if (m < 60) return `${m}m`;
+  const hrs = Math.floor(m / 60);
+  if (hrs < 48) return `${hrs}h ${m % 60}m`;
+  return `${Math.floor(hrs / 24)}d`;
+}
+
+interface TreeTicket {
+  thread?: string;
+  issue?: string;
+  label?: string;
+  title?: string;
+  humanTitle?: string;
+  gate?: string;
+}
+
+function asTicket(v: JsonValue): TreeTicket | null {
+  return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as TreeTicket) : null;
+}
+
+export function ticketOf(card: Pick<PlacedCard, "ticket">, tree: readonly JsonValue[]): TreeTicket | null {
+  if (!card.ticket) return null;
+  for (const v of tree) {
+    const t = asTicket(v);
+    if (t?.thread === card.ticket) return t;
+  }
+  return null;
+}
+
+function humanize(slug: string): string {
+  return cap(slug.replace(/^gate:\s*/, "").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim());
+}
+
+export function ticketTitle(t: TreeTicket | null): string {
+  if (!t) return "";
+  if (typeof t.humanTitle === "string" && t.humanTitle) return t.humanTitle;
+  const raw = (typeof t.title === "string" ? t.title : "").trim();
+  const bare = raw.replace(/^\S*#\d+:\s*/, "");
+  if (bare && bare !== t.label && !/^https?:\/\/\S+$/.test(bare)) return bare;
+  return typeof t.gate === "string" && t.gate ? humanize(t.gate) : "";
+}
+
+const refKey = (ref: string | null | undefined) => (ref ?? "").toLowerCase();
+
+function shortRef(ref: string): string {
+  const m = /([^/\s]+)#(\d+)$/.exec(ref);
+  return m ? `${m[1]}#${m[2]}` : ref;
+}
+
+function rootTail(p: string, root: string): string {
+  const a = /^(.*)#(\d+)$/.exec(p);
+  const b = /^(.*)#(\d+)$/.exec(root);
+  return a && b && (a[1] ?? "").toLowerCase() === (b[1] ?? "").toLowerCase() ? `#${b[2]}` : shortRef(root);
+}
+
+interface Reach {
+  direct: string[];
+  trans: string[];
+  via: Map<string, string>;
+}
+
+export class FlowIndex {
+  readonly nodes = new Map<string, GraphNode>();
+  readonly byThread = new Map<string, GraphNode>();
+  readonly inits = new Map<string, string>();
+  private readonly reach = new Map<string, Reach>();
+
+  constructor(readonly view: FlowView | null) {
+    for (const n of view?.graph?.nodes ?? []) {
+      this.nodes.set(refKey(n.id), n);
+      if (n.ticket?.thread) this.byThread.set(n.ticket.thread, n);
+    }
+    for (const i of view?.initiatives ?? []) this.inits.set(i.id, i.name);
+  }
+
+  get enabled(): boolean {
+    return this.view?.enabled === true;
+  }
+
+  nodeOf(card: PlacedCard, tree: readonly JsonValue[]): GraphNode | null {
+    if (!this.enabled) return null;
+    const t = ticketOf(card, tree);
+    return (
+      (card.ticket ? this.byThread.get(card.ticket) : undefined) ??
+      (t?.issue ? this.nodes.get(refKey(t.issue)) : undefined) ??
+      (card.flow ? this.nodes.get(refKey(`${card.flow.repo}#${card.flow.number}`)) : undefined) ??
+      null
+    );
+  }
+
+  reachOf(id: string): Reach {
+    const k = refKey(id);
+    const hit = this.reach.get(k);
+    if (hit) return hit;
+    const direct = this.nodes.get(k)?.unlocks ?? [];
+    const seen = new Set([k]);
+    const trans: string[] = [];
+    const via = new Map<string, string>();
+    let edge: [string, string][] = [];
+    for (const d of direct) {
+      if (seen.has(refKey(d))) continue;
+      seen.add(refKey(d));
+      trans.push(d);
+      edge.push([d, d]);
+    }
+    while (edge.length) {
+      const next: [string, string][] = [];
+      for (const [x, from] of edge) {
+        for (const y of this.nodes.get(refKey(x))?.unlocks ?? []) {
+          if (seen.has(refKey(y))) continue;
+          seen.add(refKey(y));
+          trans.push(y);
+          via.set(refKey(y), from);
+          next.push([y, from]);
+        }
+      }
+      edge = next;
+    }
+    const r = { direct, trans, via };
+    this.reach.set(k, r);
+    return r;
+  }
+
+  impact(card: PlacedCard, tree: readonly JsonValue[]): [number, number] {
+    const n = this.nodeOf(card, tree);
+    if (!n) return [0, 0];
+    return [n.transitiveUnlocksCount ?? this.reachOf(n.id).trans.length, n.directUnlocksCount ?? n.unlocks.length];
+  }
+}
+
+export function sortCards(cards: readonly PlacedCard[], fx: FlowIndex, tree: readonly JsonValue[]): PlacedCard[] {
+  return cards
+    .map((c, i) => {
+      const [tr, di] = fx.impact(c, tree);
+      return { c, i, k: KIND_RANK[c.kind] ?? 2, tr, di, at: Date.parse(c.at) || Infinity };
+    })
+    .sort((a, b) => a.k - b.k || b.tr - a.tr || b.di - a.di || a.at - b.at || a.i - b.i)
+    .map((x) => x.c);
+}
+
+export interface Bottleneck {
+  cardId: string;
+  text: string;
+}
+
+interface Candidate {
+  issueId: string;
+  directIssues: string[];
+  transitiveIssues: string[];
+  crossScopeIssues: { issueId: string; initiativeId?: string | null }[];
+  directCount?: number;
+  transitiveCount?: number;
+}
+
+export function bottleneckOf(cards: readonly PlacedCard[], fx: FlowIndex, tree: readonly JsonValue[]): Bottleneck | null {
+  if (!fx.enabled) return null;
+  const top = fx.view?.topBottleneck ?? null;
+  let tb: Candidate | null = top;
+  let host = top
+    ? (cards.find((c) => c.id === top.cardId) ??
+      cards.find((c) => refKey(fx.nodeOf(c, tree)?.id) === refKey(top.issueId)))
+    : undefined;
+  if (!top) {
+    host = sortCards(cards.filter(isFail), fx, tree)[0];
+    const n = host ? fx.nodeOf(host, tree) : null;
+    const r = n ? fx.reachOf(n.id) : null;
+    if (!n || !r || !r.trans.length) return null;
+    const root = n.initiativeId;
+    const cross = r.trans
+      .map((x) => fx.nodes.get(refKey(x)))
+      .filter((m): m is GraphNode => !!m && ((!!root && !!m.initiativeId && m.initiativeId !== root) || refKey(m.repo) !== refKey(n.repo)))
+      .map((m) => ({ issueId: m.id, initiativeId: m.initiativeId ?? null }));
+    tb = { issueId: n.id, directIssues: r.direct, transitiveIssues: r.trans, crossScopeIssues: cross };
+  }
+  if (!host || !tb || !tb.transitiveIssues.length) return null;
+  const cross = new Map(tb.crossScopeIssues.map((x) => [refKey(x.issueId), x.initiativeId ? fx.inits.get(x.initiativeId) : undefined]));
+  const label = (x: string) => {
+    const name = cross.get(refKey(x));
+    return shortRef(x) + (name ? ` in ${name}` : "");
+  };
+  const direct = [...tb.directIssues].sort((a, b) => Number(cross.has(refKey(b))) - Number(cross.has(refKey(a))));
+  const dset = new Set(direct.map(refKey));
+  const via = fx.reachOf(tb.issueId).via;
+  const adds = tb.transitiveIssues
+    .filter((x) => !dset.has(refKey(x)))
+    .map((x) => {
+      const from = via.get(refKey(x));
+      return label(x) + (from ? ` via ${rootTail(x, from)}` : "");
+    });
+  const total = tb.transitiveCount ?? tb.transitiveIssues.length;
+  const text =
+    `${shortRef(tb.issueId)} holds ${tb.directCount ?? direct.length} direct (${direct.map(label).join(", ")})` +
+    ` · ${total} total` +
+    (adds.length ? ` (adds ${adds.join(", ")})` : "");
+  return { cardId: host.id, text };
+}

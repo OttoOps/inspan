@@ -18,6 +18,9 @@ function renderApp(state: BoardApi["state"] = () => new Promise<never>(() => {})
     usageStats: vi.fn(async () => usageStats()),
     answerCard: vi.fn(),
     dismissCard: vi.fn(),
+    message: vi.fn(async () => ({ body: "" })),
+    cardContext: vi.fn(async () => ({ message: "" })),
+    openLink: vi.fn(async () => ({ opened: true })),
   };
   const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
   const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
@@ -51,8 +54,8 @@ describe("App shell", () => {
       sources.last().emit("state", boardState({ cards: [card(), card({ id: "c2", kind: "blocker", text: "Sign in again" })] })),
     );
     expect(screen.getByRole("heading", { name: "Needs you" })).toBeInTheDocument();
-    expect(screen.getByText("Merge #81 at d4db97c?")).toBeInTheDocument();
-    expect(screen.getByText("Blocker")).toBeInTheDocument();
+    expect(screen.getByText("Merge PR #81 at d4db97c? Checks are green.")).toBeInTheDocument();
+    expect(screen.getByText("Blocked")).toBeInTheDocument();
   });
 
   it("flags the board as stale while it is offline", async () => {
@@ -69,7 +72,7 @@ describe("App shell", () => {
     vi.mocked(store.layoutClient.list).mockRejectedValueOnce(new ApiError("auth", "Pair this device again.", 401));
     await act(async () => store.refreshLayouts());
     expect(screen.getByRole("alert")).toHaveTextContent("Pair this device again.");
-    expect(screen.queryByText("Merge #81 at d4db97c?")).not.toBeInTheDocument();
+    expect(screen.queryByText("Merge PR #81 at d4db97c? Checks are green.")).not.toBeInTheDocument();
     expect(screen.queryByText("1 / 2 slots")).not.toBeInTheDocument();
   });
 
