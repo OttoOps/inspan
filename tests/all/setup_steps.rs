@@ -1244,3 +1244,181 @@ fn update_entries_replaces_t3cm_in_claude_antigravity_and_codex() {
     let again = steps::update_entries(&env).unwrap();
     assert!(again.lines.is_empty() && again.warnings.is_empty(), "{again:?}");
 }
+
+#[cfg(target_os = "linux")]
+mod install_move {
+    use super::*;
+    use std::time::Duration;
+
+    const LEGACY_UNIT: &str = "[Unit]\nDescription=t3-codemode: test\n[Service]\nExecStart=%h/.local/bin/t3cm serve\n";
+    const LEGACY_BIN: &str = "#!/bin/sh\necho 't3cm 0.0.1'\n";
+
+    struct Legacy {
+        home: tempfile::TempDir,
+        _pkg: tempfile::TempDir,
+        archive: PathBuf,
+        sums: PathBuf,
+        port: u16,
+    }
+
+    impl Legacy {
+        fn new() -> Legacy {
+            let home = tempfile::tempdir().unwrap();
+            let pkg = tempfile::tempdir().unwrap();
+            let (archive, sums) = release_archive(pkg.path());
+            let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+            let legacy = Legacy { home, _pkg: pkg, archive, sums, port };
+            std::fs::create_dir_all(legacy.units().join("t3-codemode.service.d")).unwrap();
+            std::fs::create_dir_all(legacy.fake()).unwrap();
+            std::fs::write(legacy.units().join("t3-codemode.service"), LEGACY_UNIT).unwrap();
+            inspan::fake::write_executable(&legacy.bin().join("t3cm"), LEGACY_BIN);
+            std::fs::write(legacy.fake().join("port"), port.to_string()).unwrap();
+            legacy.write_systemctl();
+            legacy
+        }
+
+        fn home(&self) -> &Path {
+            self.home.path()
+        }
+
+        fn fake(&self) -> PathBuf {
+            self.home().join("fake")
+        }
+
+        fn units(&self) -> PathBuf {
+            self.home().join(".config/systemd/user")
+        }
+
+        fn bin(&self) -> PathBuf {
+            self.home().join(".local/bin")
+        }
+
+        fn drop_in(&self, name: &str, text: &str) {
+            std::fs::write(self.units().join("t3-codemode.service.d").join(name), text).unwrap();
+        }
+
+        fn write_systemctl(&self) {
+            let (s, u, h) = (
+                self.fake().display().to_string(),
+                self.units().display().to_string(),
+                self.home().display().to_string(),
+            );
+            inspan::fake::write_executable(
+                &self.fake().join("systemctl"),
+                &format!(
+                    r#"#!/bin/sh
+PATH=/usr/bin:/bin
+S='{s}' U='{u}' H='{h}'
+echo "$*" >> "$S/calls"
+unit=""
+for a in "$@"; do case "$a" in *.service) unit="$a" ;; esac; done
+stop() {{ if [ -f "$S/$unit.pid" ]; then kill "$(cat "$S/$unit.pid")" 2>/dev/null; rm -f "$S/$unit.pid"; fi; }}
+case "$2" in
+  cat) [ -e "$U/$unit" ] ;;
+  show)
+    case "$4" in
+      EnvironmentFiles) for f in "$U/$unit.d"/*.conf; do [ -f "$f" ] && sed -nE 's/^EnvironmentFile=-?(.*)/\1 (ignore_errors=no)/p' "$f"; done ;;
+      Environment) cat "$S/environment" 2>/dev/null ;;
+    esac ;;
+  stop) stop ;;
+  disable)
+    stop
+    if [ -L "$U/$unit" ]; then rm "$U/$unit"; fi ;;
+  restart)
+    stop
+    T3CODE_HOME="$H/.t3" INSPAN_T3_BIN="$H/no-t3" INSPAN_CONFIG="$H/none.json" INSPAN_NO_UPDATE_CHECK=1 \
+      setsid "$H/.local/bin/inspan" serve --no-watcher --port "$(cat "$S/port")" --state-dir "$S/state" >> "$S/log" 2>&1 < /dev/null &
+    echo $! > "$S/$unit.pid" ;;
+esac
+exit 0
+"#
+                ),
+            );
+        }
+
+        fn install(&self) -> Output {
+            Command::new("bash")
+                .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("deploy/install.sh"))
+                .args(["--no-workflow", "--archive"])
+                .arg(&self.archive)
+                .arg("--sums")
+                .arg(&self.sums)
+                .env_clear()
+                .env("HOME", self.home())
+                .env("PATH", format!("{}:/usr/bin:/bin", self.fake().display()))
+                .output()
+                .unwrap()
+        }
+    }
+
+    impl Drop for Legacy {
+        fn drop(&mut self) {
+            if let Some(pid) = std::fs::read_to_string(self.fake().join("inspan.service.pid"))
+                .ok()
+                .and_then(|p| p.trim().parse::<i32>().ok())
+            {
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
+        }
+    }
+
+    fn moves_with_the_port_in_an_environment_file(var: &str, environment: &str) {
+        let legacy = Legacy::new();
+        let env_dir = legacy.home().join("env.d");
+        std::fs::create_dir_all(&env_dir).unwrap();
+        std::fs::write(env_dir.join("a.env"), format!("{var}=1\n")).unwrap();
+        std::fs::write(env_dir.join("z.env"), format!("# the port\n{var}={}\n", legacy.port)).unwrap();
+        std::fs::write(legacy.fake().join("environment"), environment).unwrap();
+        legacy.drop_in("env.conf", &format!("[Service]\nEnvironmentFile=-{}/*.env\n", env_dir.display()));
+        let exec = "[Service]\nExecStart=\nExecStart=%h/.local/bin/t3cm serve --log-file /tmp/.local/bin/t3cm\n";
+        legacy.drop_in("exec.conf", exec);
+        legacy.drop_in("quoted.conf", "[Service]\nExecStart=\"/home/With Space/.local/bin/t3cm\" serve\n");
+        let started = std::time::Instant::now();
+        let out = legacy.install();
+        let t = text(&out);
+        assert!(out.status.success(), "{t}");
+        assert!(started.elapsed() < Duration::from_secs(40), "the install waited out the health check: {t}");
+        assert!(t.contains("Removed t3-codemode.service; inspan.service replaces it."), "{t}");
+        assert!(!legacy.units().join("t3-codemode.service").exists());
+        assert_eq!(
+            std::fs::read_to_string(legacy.units().join("inspan.service.d/exec.conf")).unwrap(),
+            "[Service]\nExecStart=\nExecStart=%h/.local/bin/inspan serve --log-file /tmp/.local/bin/t3cm\n",
+            "only the executable is renamed"
+        );
+        assert_eq!(
+            std::fs::read_to_string(legacy.units().join("inspan.service.d/quoted.conf")).unwrap(),
+            "[Service]\nExecStart=\"/home/With Space/.local/bin/inspan\" serve\n",
+            "a quoted path with a space is renamed"
+        );
+    }
+
+    #[test]
+    fn install_sh_finds_an_inspan_port_set_in_an_environment_file() {
+        moves_with_the_port_in_an_environment_file("INSPAN_PORT", "INSPAN_PORT=1 T3CM_PORT=1");
+    }
+
+    #[test]
+    fn install_sh_finds_a_t3cm_port_set_in_an_environment_file() {
+        moves_with_the_port_in_an_environment_file("T3CM_PORT", "T3CM_PORT=1");
+    }
+
+    #[test]
+    fn install_sh_keeps_an_inspan_unit_it_never_replaced() {
+        let legacy = Legacy::new();
+        let linked = legacy.home().join("linked/inspan.service");
+        std::fs::create_dir_all(linked.parent().unwrap()).unwrap();
+        std::fs::write(&linked, "an earlier unit").unwrap();
+        std::os::unix::fs::symlink(&linked, legacy.units().join("inspan.service")).unwrap();
+        std::fs::create_dir_all(legacy.bin().join("t3cm.new/blocks-the-shim")).unwrap();
+        let out = legacy.install();
+        let t = text(&out);
+        assert!(!out.status.success(), "{t}");
+        assert!(t.contains("could not put the new files"), "{t}");
+        assert!(t.contains("Put the old service and binary back"), "{t}");
+        assert_eq!(std::fs::read_link(legacy.units().join("inspan.service")).unwrap(), linked, "the linked unit stays");
+        assert_eq!(std::fs::read_to_string(&linked).unwrap(), "an earlier unit");
+        assert_eq!(std::fs::read_to_string(legacy.units().join("t3-codemode.service")).unwrap(), LEGACY_UNIT);
+        assert_eq!(std::fs::read_to_string(legacy.bin().join("t3cm")).unwrap(), LEGACY_BIN);
+        assert!(!legacy.bin().join("inspan").exists());
+    }
+}
