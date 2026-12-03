@@ -207,8 +207,8 @@ to build it. CI builds `web/dist/` once and shares it with every Rust job and
 release build, and sets `INSPAN_REQUIRE_WEB=1` so a build without it fails.
 Set that variable yourself to make a local build refuse to skip the app.
 
-To work on the app, run a local inspan (`cargo run -- serve`, or your
-installed service) and start the Vite dev server:
+To work on the app, run a local inspan with `cargo run -- serve` or use your
+installed service, then start the Vite dev server:
 
 ```sh
 cd web
@@ -217,8 +217,8 @@ npm run dev                                  # http://localhost:5173/v2/
 INSPAN_URL=http://127.0.0.1:47800 npm run dev  # an inspan serving on --port 47800
 ```
 
-The dev server proxies `/api` to the inspan at `INSPAN_URL` (default
-`http://127.0.0.1:47731`) and fills the page's CSRF token from it, so live
+The dev server proxies `/api` to the inspan at `INSPAN_URL`, which defaults
+to `http://127.0.0.1:47731`, and fills the page's CSRF token from it, so live
 data and card answers work while Vite reloads your edits. It refuses `/api`
 requests from any other origin, and it does not proxy WebSockets. Check the
 app with `npm run typecheck`, `npm test` and `npm run build`, and run
