@@ -17,6 +17,7 @@ use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 use crate::app::App;
 use crate::board::{CardRef, LaunchArgs, ModelSettingBody, T3Unreachable, parse_issue};
+use crate::board_layouts::{LayoutError, MAX_BODY_BYTES as LAYOUT_BODY_LIMIT};
 use crate::board_workflow::WorkflowSlotBody;
 use crate::clock::iso;
 use crate::config::{BoardRemoteConfig, RemoteMode, RemoteOrigin};
@@ -1601,6 +1602,38 @@ async fn delete_context(State(web): State<Web>, Path(id): Path<String>) -> Respo
     }
 }
 
+fn layout_failed(app: &App, e: LayoutError) -> Response {
+    let status = match e {
+        LayoutError::Invalid(_) => StatusCode::BAD_REQUEST,
+        LayoutError::Missing(_) => StatusCode::NOT_FOUND,
+        LayoutError::Taken(_) => StatusCode::CONFLICT,
+        LayoutError::Protected(_) => StatusCode::FORBIDDEN,
+        LayoutError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    error(status, app.t3.redact(e.to_string()))
+}
+
+async fn get_board_layouts(State(web): State<Web>) -> Response {
+    match web.app.wf.board_layouts() {
+        Ok(v) => json_ok(StatusCode::OK, json!(v)),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, web.app.t3.redact(format!("{e:#}"))),
+    }
+}
+
+async fn put_board_layout(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> Response {
+    match web.app.wf.put_board_layout(&id, &raw) {
+        Ok((created, saved)) => json_ok(if created { StatusCode::CREATED } else { StatusCode::OK }, json!(saved)),
+        Err(e) => layout_failed(&web.app, e),
+    }
+}
+
+async fn delete_board_layout(State(web): State<Web>, Path(id): Path<String>) -> Response {
+    match web.app.wf.delete_board_layout(&id) {
+        Ok(()) => json_ok(StatusCode::OK, json!({"deleted": id})),
+        Err(e) => layout_failed(&web.app, e),
+    }
+}
+
 async fn get_models(State(web): State<Web>) -> Response {
     match web.app.wf.models_view().await {
         Ok(v) => json_ok(StatusCode::OK, v),
@@ -1813,6 +1846,11 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/open", post(open_link))
         .route("/api/contexts", get(list_contexts))
         .route("/api/contexts/{id}", put(put_context).delete(delete_context))
+        .route("/api/board/layouts", get(get_board_layouts))
+        .route(
+            "/api/board/layouts/{id}",
+            put(put_board_layout).delete(delete_board_layout).layer(DefaultBodyLimit::max(LAYOUT_BODY_LIMIT)),
+        )
         .route("/api/voice/status", get(voice::status))
         .route("/api/voice/stream-ticket", post(voice::stream_ticket))
         .route("/api/voice/stream", get(voice::stream))
