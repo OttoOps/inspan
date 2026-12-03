@@ -979,7 +979,7 @@ changing them needs no reload.
 | `INSPAN_TAILSCALE_BIN` | Override path to the `tailscale` CLI used by `board expose`, `board unexpose`, `doctor`, and Tailscale identity mode (otherwise discovered on `PATH`, in `/Applications/Tailscale.app` on macOS, or under `Program Files\Tailscale\tailscale.exe` on Windows/WSL) |
 | `INSPAN_T3_ORIGIN` | T3's origin, when `server-runtime.json` has the wrong one. It must be loopback `http://` or `https://`; see [Security model](security.md#t3-sign-in) |
 | `T3CODE_HOME` | T3's home directory (default `~/.t3`) |
-| `INSPAN_TZ` | Time zone for times the board and `wf` show (default `America/Denver`; an unknown zone falls back to UTC) |
+| `INSPAN_TZ` | IANA time zone for times the board and `wf` show, such as `Europe/Berlin` (default: the host's system zone). An unknown zone logs a warning and falls back to the system zone, or to UTC when the system zone cannot be read. |
 | `INSPAN_NO_UPDATE_CHECK` | Any value but `0` or `false` turns the release checks off, like `updateCheck: false`. `CI` does the same. |
 | `INSPAN_GITHUB_APP` | `off` keeps a session's `gh` and git on your own login when the [GitHub App](github-app.md#route-agents-through-the-app) is wired |
 | `INSPAN_RELEASES_URL` | Where `inspan update` and the checks look for releases (default `https://github.com/OttoOps/inspan/releases`); https, or plain http on `127.0.0.1` or `localhost` only, and with no user name or password in it. The installers read it too. |

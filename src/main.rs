@@ -1535,6 +1535,8 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 Some(Err(e)) => tracing::warn!("legacy state directory takeover: {e:#}"),
                 _ => {}
             }
+            let zone = inspan::clock::local_zone();
+            tracing::info!(time_zone = zone.iana_name().unwrap_or("unnamed"), "showing local times");
             if log_file.is_some() {
                 release_own_console();
             }
