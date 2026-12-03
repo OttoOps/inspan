@@ -22,6 +22,15 @@ async function fetchCsrf(): Promise<string | null> {
   return null;
 }
 
+function isForeignOrigin(origin: string | undefined, host: string | undefined): boolean {
+  if (!origin) return false;
+  try {
+    return new URL(origin).host !== host;
+  } catch {
+    return true;
+  }
+}
+
 function inspanCsrf(): Plugin {
   return {
     name: "inspan-csrf",
@@ -41,11 +50,12 @@ export default defineConfig({
   base: "/v2/",
   plugins: [react(), inspanCsrf()],
   server: {
+    cors: false,
     proxy: {
       "/api": {
         target: inspan,
         changeOrigin: true,
-        ws: true,
+        bypass: (req) => (isForeignOrigin(req.headers.origin, req.headers.host) ? false : undefined),
         configure: (proxy) => {
           proxy.on("proxyReq", (req) => {
             req.removeHeader("origin");

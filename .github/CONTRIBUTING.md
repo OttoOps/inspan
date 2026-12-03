@@ -212,15 +212,17 @@ installed service) and start the Vite dev server:
 
 ```sh
 cd web
+npm ci
 npm run dev                                  # http://localhost:5173/v2/
 INSPAN_URL=http://127.0.0.1:47800 npm run dev  # an inspan serving on --port 47800
 ```
 
 The dev server proxies `/api` to the inspan at `INSPAN_URL` (default
 `http://127.0.0.1:47731`) and fills the page's CSRF token from it, so live
-data and card answers work while Vite reloads your edits. Check the app with
-`npm run typecheck`, `npm test` and `npm run build`, and run `npm run e2e`
-after `npx playwright install chromium-headless-shell`.
+data and card answers work while Vite reloads your edits. It refuses `/api`
+requests from any other origin, and it does not proxy WebSockets. Check the
+app with `npm run typecheck`, `npm test` and `npm run build`, and run
+`npm run e2e` after `npx playwright install chromium-headless-shell`.
 
 For documentation-only changes, check the examples and links, and say that no
 code tests were needed.
