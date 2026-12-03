@@ -1,0 +1,153 @@
+import type { BoardLayouts } from "../api/generated/BoardLayouts";
+import type { BoardState } from "../api/generated/BoardState";
+import type { FlowView } from "../api/generated/FlowView";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { UsageStats } from "../api/generated/UsageStats";
+
+export function card(overrides: Partial<PlacedCard> = {}): PlacedCard {
+  return {
+    repo: "acme/widgets",
+    project: null,
+    id: "c1",
+    kind: "gate",
+    label: "widgets#12",
+    ticket: "thread-1",
+    link: null,
+    text: "Merge #81 at d4db97c?\nChecks are green.",
+    handle: "m1",
+    options: ["merge", "hold"],
+    at: "2026-12-01T10:00:00Z",
+    atLocal: "2026-12-01 03:00",
+    token: "tok-1",
+    ...overrides,
+  };
+}
+
+export function boardState(overrides: Partial<BoardState> = {}): BoardState {
+  return {
+    rev: 1,
+    cards: [],
+    tree: [],
+    feed: [],
+    asks: [],
+    settled: { tickets: [], asks: [] },
+    contexts: [],
+    newIssues: [],
+    dismissedIssues: [],
+    flow: false,
+    flowTriage: null,
+    counts: { cards: 0, tickets: 2, running: 1, settled: 0, newIssues: 0 },
+    flowMaxTickets: null,
+    maxTicketsTotal: 4,
+    maxActiveWork: 4,
+    openTickets: 2,
+    capacity: {
+      slotsUsed: 1,
+      slotsCap: 2,
+      slotsFree: 1,
+      activeWorkUsed: 1,
+      activeWorkCap: 4,
+      activeWorkFree: 3,
+      activeRunningWorkers: 1,
+      waitingPersonOpenTickets: 0,
+      waitingPersonLaunchOffers: 0,
+    },
+    stallThresholdMins: 240,
+    service: {
+      version: "0.35.0",
+      t3: { connected: true, lastError: null },
+      tokenExpiresAt: null,
+      watcher: { lastPass: null, lastPassAt: null, alive: true },
+      openLinks: "tab",
+      undoSecs: 5,
+      update: null,
+      skills: null,
+      modelsRev: 0,
+      modelsSession: "s",
+    },
+    routing: null,
+    ...overrides,
+  };
+}
+
+export function flowView(overrides: Partial<FlowView> = {}): FlowView {
+  return {
+    enabled: true,
+    launch: null,
+    maxTickets: 2,
+    maxTicketsTotal: 4,
+    free: 1,
+    running: [],
+    queue: [],
+    blocked: [],
+    skipped: [],
+    ...overrides,
+  };
+}
+
+export function usageStats(overrides: Partial<UsageStats> = {}): UsageStats {
+  return {
+    mode: "pool",
+    source: null,
+    pool: null,
+    strategy: null,
+    error: null,
+    warnings: [],
+    members: [],
+    window: "24h",
+    since: null,
+    sinceLocal: null,
+    at: "2026-12-01T10:00:00Z",
+    picks: 0,
+    shareBasis: "picks",
+    reasons: null,
+    series: null,
+    recent: [],
+    former: [],
+    tokens: null,
+    tokenSeries: null,
+    running: null,
+    runningError: null,
+    ...overrides,
+  };
+}
+
+export function boardLayouts(overrides: Partial<BoardLayouts> = {}): BoardLayouts {
+  return {
+    version: 1,
+    defaultPreset: "stacked-dispatch",
+    maxBytes: 262144,
+    buckets: [],
+    presets: [
+      { id: "stacked-dispatch", name: "Stacked Dispatch", builtin: true, bucket: null, layout: null, updatedAt: null },
+      { id: "classic-3-column", name: "Classic 3-Column", builtin: true, bucket: null, layout: null, updatedAt: null },
+      { id: "split-triage", name: "Split Triage", builtin: true, bucket: null, layout: null, updatedAt: null },
+    ],
+    discarded: [],
+    ...overrides,
+  };
+}
+
+export interface Call {
+  url: string;
+  init: RequestInit;
+}
+
+export type Reply = { status: number; body?: unknown; text?: string } | { throws: unknown };
+
+export function fakeFetch(reply: (call: Call) => Reply) {
+  const calls: Call[] = [];
+  const fn = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
+    const call = { url: String(input), init };
+    calls.push(call);
+    const r = reply(call);
+    if ("throws" in r) throw r.throws;
+    const text = r.text ?? (r.body === undefined ? "" : JSON.stringify(r.body));
+    return new Response(text, { status: r.status, headers: { "Content-Type": "application/json" } });
+  };
+  return { fetch: fn as typeof fetch, calls };
+}
+
+export function headersOf(call: Call | undefined): Record<string, string> {
+  return (call?.init.headers ?? {}) as Record<string, string>;
+}

@@ -1,0 +1,335 @@
+import { cardInstance, type BoardApi, type UsageWindow } from "../api/board";
+import { ApiError, isApiError } from "../api/errors";
+import type { BoardLayouts } from "../api/generated/BoardLayouts";
+import type { BoardState } from "../api/generated/BoardState";
+import type { FlowView } from "../api/generated/FlowView";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { UsageStats } from "../api/generated/UsageStats";
+import type { LayoutClient } from "../api/layouts";
+import { DEFAULT_UNDO_SECS, UndoQueue, type UndoEntry, type UndoOutcome } from "../api/undo";
+import type { EventSourceFactory, EventSourceLike } from "./eventSource";
+
+export const EVENTS_PATH = "/api/events";
+export const BACKOFF_START_MS = 1000;
+export const BACKOFF_MAX_MS = 30000;
+export const PROBE_TIMEOUT_MS = 5000;
+
+export type Connection = "connecting" | "live" | "offline" | "auth";
+
+export interface Snapshot<T> {
+  readonly data: T | null;
+  readonly at: number | null;
+  readonly error: ApiError | null;
+  readonly loading: boolean;
+}
+
+export interface BoardStoreState {
+  readonly connection: Connection;
+  readonly board: BoardState | null;
+  readonly boardAt: number | null;
+  readonly offlineSince: number | null;
+  readonly retryAt: number | null;
+  readonly flow: Snapshot<FlowView>;
+  readonly usage: Snapshot<UsageStats>;
+  readonly layouts: Snapshot<BoardLayouts>;
+  readonly usageWindow: UsageWindow;
+  readonly auth: ApiError | null;
+  readonly pending: readonly UndoEntry[];
+}
+
+const empty = <T>(): Snapshot<T> => ({ data: null, at: null, error: null, loading: false });
+
+export function initialState(): BoardStoreState {
+  return {
+    connection: "connecting",
+    board: null,
+    boardAt: null,
+    offlineSince: null,
+    retryAt: null,
+    flow: empty(),
+    usage: empty(),
+    layouts: empty(),
+    usageWindow: "24h",
+    auth: null,
+    pending: [],
+  };
+}
+
+export function isStale(state: BoardStoreState): boolean {
+  if (state.board === null) return false;
+  if (state.connection !== "live") return true;
+  return state.board.flow && (state.flow.error !== null || state.flow.data?.stale === true);
+}
+
+export interface BoardStoreOptions {
+  api: BoardApi;
+  layouts: LayoutClient;
+  eventSource: EventSourceFactory;
+  loopback: boolean;
+  now?: () => number;
+}
+
+type SnapshotKey = "flow" | "usage" | "layouts";
+
+export interface BoardStore {
+  getState(): BoardStoreState;
+  subscribe(listener: () => void): () => void;
+  start(): void;
+  stop(): void;
+  reconnect(): void;
+  refreshFlow(): Promise<void>;
+  refreshUsage(window?: UsageWindow): Promise<void>;
+  refreshLayouts(): Promise<void>;
+  answerCard(card: PlacedCard, text: string): Promise<UndoOutcome> | null;
+  dismissCard(card: PlacedCard): Promise<UndoOutcome> | null;
+  undo(cardId: string): boolean;
+  readonly layoutClient: LayoutClient;
+}
+
+export function createBoardStore(options: BoardStoreOptions): BoardStore {
+  const now = options.now ?? Date.now;
+  const listeners = new Set<() => void>();
+  let state = initialState();
+  let es: EventSourceLike | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let backoff = BACKOFF_START_MS;
+  let running = false;
+  let generation = 0;
+  let session = 0;
+  let startup: AbortController | null = null;
+  const seq: Record<SnapshotKey, number> = { flow: 0, usage: 0, layouts: 0 };
+  const flowLoad = { busy: false, again: false };
+
+  const undo = new UndoQueue({
+    windowMs: () => (state.board?.service.undoSecs || DEFAULT_UNDO_SECS) * 1000,
+    now,
+  });
+
+  function set(patch: Partial<BoardStoreState>): void {
+    state = { ...state, ...patch };
+    for (const listener of [...listeners]) listener();
+  }
+
+  undo.subscribe(() => {
+    if (undo.entries() !== state.pending) set({ pending: undo.entries() });
+  });
+
+  function blockAuth(error: ApiError): void {
+    running = false;
+    generation += 1;
+    cancelStartup();
+    closeStream();
+    clearRetry();
+    undo.clear();
+    set({ connection: "auth", auth: error, retryAt: null });
+  }
+
+  function handleError(error: unknown): ApiError | null {
+    if (!isApiError(error)) return null;
+    if (error.kind === "auth") blockAuth(error);
+    return error;
+  }
+
+  function closeStream(): void {
+    if (es) {
+      es.onerror = null;
+      es.close();
+      es = null;
+    }
+  }
+
+  function clearRetry(): void {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  }
+
+  function scheduleReconnect(): void {
+    if (!running || retryTimer !== null) return;
+    const wait = backoff;
+    backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
+    set({ retryAt: now() + wait });
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      connect();
+    }, wait);
+  }
+
+  function goOffline(): void {
+    set({ connection: "offline", offlineSince: state.offlineSince ?? now() });
+  }
+
+  async function probe(mine: number): Promise<void> {
+    try {
+      const board = await options.api.state({ signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+      if (mine !== generation) return;
+      if (running) set({ board, boardAt: now() });
+    } catch (error) {
+      if (mine !== generation) return;
+      handleError(error);
+    }
+    if (mine === generation) scheduleReconnect();
+  }
+
+  function cancelStartup(): void {
+    startup?.abort();
+    startup = null;
+  }
+
+  async function firstSnapshot(): Promise<void> {
+    const mine = new AbortController();
+    startup = mine;
+    try {
+      const board = await options.api.state({ signal: mine.signal });
+      if (startup === mine && running && state.board === null) set({ board, boardAt: now() });
+    } catch (error) {
+      if (startup === mine) handleError(error);
+    } finally {
+      if (startup === mine) startup = null;
+    }
+  }
+
+  function onState(source: EventSourceLike, event: MessageEvent<string>): void {
+    if (!running || es !== source) return;
+    let board: BoardState;
+    try {
+      board = JSON.parse(event.data) as BoardState;
+    } catch {
+      return;
+    }
+    cancelStartup();
+    backoff = BACKOFF_START_MS;
+    const wasLive = state.connection === "live";
+    const revChanged = state.board?.rev !== board.rev;
+    set({ connection: "live", board, boardAt: now(), offlineSince: null, retryAt: null });
+    if (!wasLive) {
+      void refreshFlow();
+      void refreshUsage();
+      void refreshLayouts();
+    } else if (revChanged && board.flow) {
+      void refreshFlow();
+    }
+  }
+
+  function connect(): void {
+    if (!running) return;
+    generation += 1;
+    clearRetry();
+    closeStream();
+    const source = options.eventSource(EVENTS_PATH);
+    es = source;
+    source.addEventListener("state", (event) => onState(source, event));
+    source.onerror = () => {
+      if (es !== source) return;
+      closeStream();
+      if (!running) return;
+      const mine = generation;
+      goOffline();
+      if (mine !== generation) return;
+      if (options.loopback) scheduleReconnect();
+      else void probe(mine);
+    };
+  }
+
+  async function load<K extends SnapshotKey>(key: K, fetcher: () => Promise<NonNullable<BoardStoreState[K]["data"]>>): Promise<void> {
+    const mine = ++seq[key];
+    const life = session;
+    const current = () => mine === seq[key] && life === session;
+    set({ [key]: { ...state[key], loading: true } } as Partial<BoardStoreState>);
+    try {
+      const data = await fetcher();
+      if (!current()) return;
+      set({ [key]: { data, at: now(), error: null, loading: false } } as Partial<BoardStoreState>);
+    } catch (error) {
+      if (!current()) return;
+      const apiError = handleError(error);
+      if (state.connection === "auth") return;
+      set({ [key]: { ...state[key], error: apiError ?? new ApiError("network", String(error)), loading: false } } as Partial<BoardStoreState>);
+    }
+  }
+
+  async function refreshFlow(): Promise<void> {
+    if (flowLoad.busy) {
+      flowLoad.again = true;
+      return;
+    }
+    flowLoad.busy = true;
+    try {
+      await load("flow", () => options.api.flow());
+    } finally {
+      flowLoad.busy = false;
+    }
+    if (flowLoad.again) {
+      flowLoad.again = false;
+      await refreshFlow();
+    }
+  }
+
+  function refreshUsage(window: UsageWindow = state.usageWindow): Promise<void> {
+    if (window !== state.usageWindow) set({ usageWindow: window });
+    return load("usage", () => options.api.usageStats(window));
+  }
+
+  function refreshLayouts(): Promise<void> {
+    return load("layouts", () => options.layouts.list());
+  }
+
+  function cardGuard(card: PlacedCard): () => string | null {
+    const want = cardInstance(card);
+    return () => {
+      if (state.connection !== "live") return `${card.id} was not sent because the board is offline. Send it again after it reconnects.`;
+      const current = state.board?.cards.find((c) => c.id === card.id);
+      if (!current || cardInstance(current) !== want) return `${card.id} was already resolved. Nothing was sent.`;
+      return null;
+    };
+  }
+
+  function sendLater(card: PlacedCard, label: string, run: () => Promise<unknown>): Promise<UndoOutcome> | null {
+    if (state.connection === "auth") return null;
+    const outcome = undo.schedule({ key: card.id, label, guard: cardGuard(card), run });
+    return outcome?.then((o) => {
+      if (o.status === "failed") handleError(o.error);
+      return o;
+    }) ?? null;
+  }
+
+  return {
+    getState: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    start() {
+      if (running || state.connection === "auth") return;
+      running = true;
+      set({ connection: state.board ? "offline" : "connecting" });
+      connect();
+      if (state.board === null) void firstSnapshot();
+    },
+    stop() {
+      running = false;
+      generation += 1;
+      session += 1;
+      for (const key of Object.keys(seq) as SnapshotKey[]) {
+        if (state[key].loading) set({ [key]: { ...state[key], loading: false } } as Partial<BoardStoreState>);
+      }
+      cancelStartup();
+      closeStream();
+      clearRetry();
+      undo.clear();
+    },
+    reconnect() {
+      if (!running || state.connection === "live") return;
+      backoff = BACKOFF_START_MS;
+      connect();
+    },
+    refreshFlow,
+    refreshUsage,
+    refreshLayouts,
+    answerCard: (card, text) => sendLater(card, `Reply "${text}" to ${card.label ?? card.id}`, () => options.api.answerCard(card, { text })),
+    dismissCard: (card) => sendLater(card, `Dismiss ${card.label ?? card.id}`, () => options.api.dismissCard(card)),
+    undo: (cardId) => undo.cancel(cardId),
+    layoutClient: options.layouts,
+  };
+}

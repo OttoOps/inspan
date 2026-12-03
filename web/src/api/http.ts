@@ -1,0 +1,85 @@
+import { CSRF_HEADER } from "./csrf";
+import { ApiError, errorMessage, isAuthRefusal, isCsrfRefusal } from "./errors";
+
+export type Method = "GET" | "POST" | "PUT" | "DELETE";
+
+export interface HttpClientOptions {
+  csrf: string;
+  loopback: boolean;
+  fetch?: typeof fetch;
+  onAuthFailure?: (error: ApiError) => void;
+}
+
+export interface RequestOptions {
+  signal?: AbortSignal;
+  body?: unknown;
+  rawBody?: string;
+}
+
+export interface HttpClient {
+  request<T>(method: Method, path: string, options?: RequestOptions): Promise<T>;
+  get<T>(path: string, options?: RequestOptions): Promise<T>;
+  readonly loopback: boolean;
+}
+
+function isAbort(e: unknown): boolean {
+  return e !== null && typeof e === "object" && (e as { name?: unknown }).name === "AbortError";
+}
+
+export function createHttpClient(options: HttpClientOptions): HttpClient {
+  const doFetch = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+
+  async function request<T>(method: Method, path: string, opts: RequestOptions = {}): Promise<T> {
+    const mutation = method !== "GET";
+    const headers: Record<string, string> = { Accept: "application/json" };
+    let body: string | undefined;
+    if (mutation) {
+      headers[CSRF_HEADER] = options.csrf;
+      if (opts.rawBody !== undefined || opts.body !== undefined) {
+        headers["Content-Type"] = "application/json";
+        body = opts.rawBody ?? JSON.stringify(opts.body);
+      }
+    }
+    const init: RequestInit = { method, headers, credentials: "same-origin", cache: "no-store" };
+    if (body !== undefined) init.body = body;
+    if (opts.signal) init.signal = opts.signal;
+
+    let res: Response;
+    try {
+      res = await doFetch(path, init);
+    } catch (e) {
+      if (isAbort(e)) throw e;
+      throw new ApiError("network", "The board could not reach inspan.", 0, null);
+    }
+
+    const text = await res.text();
+    let data: unknown = null;
+    let parsed = true;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        parsed = false;
+      }
+    }
+
+    if (!res.ok) {
+      const message = errorMessage(res.status, data);
+      if (isAuthRefusal(res.status, data, mutation, options.loopback)) {
+        const err = new ApiError("auth", message, res.status, data);
+        options.onAuthFailure?.(err);
+        throw err;
+      }
+      const kind = isCsrfRefusal(res.status, data) ? "csrf" : "http";
+      throw new ApiError(kind, message, res.status, data);
+    }
+    if (!parsed) throw new ApiError("parse", `inspan sent a reply that is not JSON for ${path}.`, res.status, text);
+    return data as T;
+  }
+
+  return {
+    request,
+    get: <T>(path: string, opts?: RequestOptions) => request<T>("GET", path, opts),
+    loopback: options.loopback,
+  };
+}

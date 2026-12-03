@@ -1,0 +1,39 @@
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { createBoardApi } from "./api/board";
+import { isLoopbackHost, readCsrfToken } from "./api/csrf";
+import { createHttpClient } from "./api/http";
+import { createLayoutClient } from "./api/layouts";
+import { App } from "./shell/App";
+import { browserEventSource } from "./store/eventSource";
+import { BoardStoreProvider } from "./store/react";
+import { createBoardStore } from "./store/store";
+import { loadPrefs, safeStorage } from "./theme/prefs";
+import "./theme/tokens.css";
+import "./theme/base.css";
+import "./shell/shell.css";
+
+const storage = safeStorage();
+const loopback = isLoopbackHost(window.location.hostname);
+const http = createHttpClient({ csrf: readCsrfToken(), loopback });
+const store = createBoardStore({
+  api: createBoardApi(http),
+  layouts: createLayoutClient(http),
+  eventSource: browserEventSource,
+  loopback,
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") store.reconnect();
+});
+store.start();
+
+const root = document.getElementById("root");
+if (!root) throw new Error("index.html has no #root element");
+createRoot(root).render(
+  <StrictMode>
+    <BoardStoreProvider store={store}>
+      <App initialPrefs={loadPrefs(storage)} storage={storage} />
+    </BoardStoreProvider>
+  </StrictMode>,
+);
