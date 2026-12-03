@@ -1,0 +1,114 @@
+use axum::extract::{Path, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+
+use super::Web;
+
+mod embedded {
+    include!(concat!(env!("OUT_DIR"), "/web.rs"));
+}
+
+pub const EMBEDDED: bool = embedded::BUILT;
+pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
+img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const INDEX: &str = "index.html";
+const CSRF_PLACEHOLDER: &str = r#"<meta name="inspan-csrf" content="{{CSRF}}">"#;
+const IMMUTABLE: &str = "private, max-age=31536000, immutable";
+const NOT_BUILT: &str = r#"<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Inspan web app not built</title></head>
+<body>
+<h1>The web app is not in this build</h1>
+<p>This inspan binary was built without <code>web/dist</code>, so it has no <code>/v2</code> board to serve.
+In the source tree, run <code>npm --prefix web ci &amp;&amp; npm --prefix web run build</code>, rebuild inspan, and reload.</p>
+<p>The board at <a href="/">/</a> works without it.</p>
+</body>
+</html>
+"#;
+
+fn file(path: &str) -> Option<&'static [u8]> {
+    embedded::FILES.iter().find(|(p, _)| *p == path).map(|(_, bytes)| *bytes)
+}
+
+fn content_type(path: &str) -> &'static str {
+    let ext = path.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    match ext {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" | "map" => "application/json",
+        "webmanifest" => "application/manifest+json; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
+        "txt" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+fn respond(status: StatusCode, content_type: &'static str, cache: &'static str, body: impl IntoResponse) -> Response {
+    (
+        status,
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
+            (header::CACHE_CONTROL, HeaderValue::from_static(cache)),
+            (header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP)),
+            (header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
+            (header::REFERRER_POLICY, HeaderValue::from_static("no-referrer")),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+pub(super) async fn index(State(web): State<Web>) -> Response {
+    let Some(html) = file(INDEX).and_then(|b| std::str::from_utf8(b).ok()) else {
+        return respond(StatusCode::SERVICE_UNAVAILABLE, "text/html; charset=utf-8", "no-store", NOT_BUILT);
+    };
+    let wf = web.app.wf.clone();
+    tokio::spawn(async move {
+        if let Err(e) = wf.reconcile_soon().await {
+            tracing::warn!("github reconcile on /v2 load failed: {e:#}");
+        }
+    });
+    let filled = html.replacen(
+        CSRF_PLACEHOLDER,
+        &format!(r#"<meta name="inspan-csrf" content="{}">"#, super::escape_html(&web.app.csrf)),
+        1,
+    );
+    respond(StatusCode::OK, "text/html; charset=utf-8", "no-store", filled)
+}
+
+pub(super) async fn asset(Path(path): Path<String>) -> Response {
+    match file(&path).filter(|_| path != INDEX) {
+        Some(bytes) => {
+            let cache = if path.starts_with("assets/") { IMMUTABLE } else { "no-store" };
+            respond(StatusCode::OK, content_type(&path), cache, bytes)
+        }
+        None => super::error(StatusCode::NOT_FOUND, "no such /v2 file"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_types_cover_what_vite_emits() {
+        assert_eq!(content_type("assets/index-abc.js"), "text/javascript; charset=utf-8");
+        assert_eq!(content_type("assets/index-abc.css"), "text/css; charset=utf-8");
+        assert_eq!(content_type("assets/logo.svg"), "image/svg+xml");
+        assert_eq!(content_type("assets/blob"), "application/octet-stream");
+    }
+
+    #[test]
+    fn an_embedded_build_carries_the_csrf_placeholder() {
+        if EMBEDDED {
+            let html = std::str::from_utf8(file(INDEX).expect("index.html is embedded")).unwrap();
+            assert!(html.contains(CSRF_PLACEHOLDER), "{html}");
+        } else {
+            assert!(embedded::FILES.is_empty());
+        }
+    }
+}
