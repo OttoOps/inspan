@@ -187,14 +187,21 @@ result:
 2. **`args` set:** append it, as it is, after any model arguments.
 3. **`model` and `args` both `null`:** no arguments.
 
+Draft the PR description before the review, as step 3 will open the PR
+with it: Publishing, step 1 only, saved to a file outside the worktree. The
+reviewer checks the PR's claims, so the draft states them: what changed and
+why, what it promises, and the checks you ran with their results.
+
 Run the skill on this branch before anything is pushed, passing the
 arguments: for `invoke: "skill"`, as the Skill tool's `args`; for
 `invoke: "inline"`, read its `path` and apply it with
 `Arguments: <arguments>` as the first line of its text, the way the Skill
 tool hands a skill its arguments. Its intent is the PR's acceptance line,
-and its out-of-scope is the work the brief gives to later PRs. When the
-review names the thread it launched on a pool pick, report it with
-`wf.picked`, as
+with the issue's acceptance criteria when the issue states them. Its PR
+description is the draft, passed to the reviewer whole. Its out-of-scope is
+the work the brief gives to later PRs: findings not to report, never code
+not to read. When the review names the thread it launched on a pool pick,
+report it with `wf.picked`, as
 [A pool on a model slot](../inspan-workflow/slots.md#a-pool-on-a-model-slot)
 says. Follow the review to its verdict. Name any review worktree it could
 not remove in the `wf.pr` opened call's `body` (step 3). Commit each fix the
@@ -221,10 +228,11 @@ does not.
 
 ## 3. Open the PR and watch it
 
-1. Write the PR description through the Publishing section below, all three
-   steps, before you push. When the brief names an issue, never use `Closes`
-   or `Fixes`: the orchestrator closes the issue after delivery, not at
-   merge.
+1. Finish the PR description from the review's draft: bring it up to date
+   with the fixes the review led to, then take it through the Publishing
+   section below, all three steps, before you push. When the brief names an
+   issue, never use `Closes` or `Fixes`: the orchestrator closes the issue
+   after delivery, not at merge.
    - With tracker `github-issues`: the description carries `Refs #<number>`
      for each issue the brief names (sub-issue and issue).
    - With a non-GitHub tracker (`jira`, `gitlab-issues`, or another tracker

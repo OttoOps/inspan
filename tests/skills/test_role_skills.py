@@ -709,6 +709,14 @@ class WorkProfileTests(unittest.TestCase):
                       "A `modelSelection` of `null` means T3 does not offer the reviewer's model"):
             self.assertIn(token, review)
 
+    def test_the_worker_drafts_the_pr_description_before_the_review(self):
+        review = self.flat(self.worker, "### Independent review")
+        draft = review.index("Draft the PR description before the review")
+        self.assertLess(draft, review.index("Run the skill on this branch"))
+        self.assertIn("Its PR description is the draft, passed to the reviewer whole.", review)
+        self.assertIn("never code not to read", review)
+        self.assertIn("Finish the PR description from the review's draft", self.flat(self.worker, "## 3. Open the PR and watch it"))
+
     def test_the_ticket_resolves_and_passes_each_prs_profile(self):
         split = self.flat(self.ticket, "## 2. Read the work and split it")
         for token in ("**work profile**", "`profile:<name>` label", 'profile: { name, source: "link" }',
