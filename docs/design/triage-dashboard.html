@@ -1,0 +1,2263 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>inspan - Live Attack Plan &amp; Dependency Map</title>
+<style>
+  :root {
+    --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  :root, [data-theme="dark"] {
+    --bg: #0c0f14;
+    --surface: #131821;
+    --surface-2: #19202c;
+    --surface-hover: #1f2837;
+    --border: #252e3f;
+    --border-strong: #344157;
+    --fg: #e8edf5;
+    --fg-2: #a8b3c7;
+    --fg-3: #6e7b91;
+    --selection: rgba(59, 130, 246, 0.3);
+
+    --c-focus: #60a5fa;
+    --c-focus-bg: rgba(59, 130, 246, 0.14);
+    --c-focus-bd: rgba(96, 165, 250, 0.45);
+
+    --c-pr-green: #34d399;
+    --c-pr-green-bg: rgba(16, 185, 129, 0.14);
+    --c-pr-green-bd: rgba(52, 211, 153, 0.45);
+
+    --c-pr-review: #38bdf8;
+    --c-pr-review-bg: rgba(56, 189, 248, 0.13);
+    --c-pr-review-bd: rgba(56, 189, 248, 0.42);
+
+    --c-paused: #fbbf24;
+    --c-paused-bg: rgba(245, 158, 11, 0.13);
+    --c-paused-bd: rgba(251, 191, 36, 0.42);
+
+    --c-blocked: #fb7185;
+    --c-blocked-bg: rgba(244, 63, 94, 0.12);
+    --c-blocked-bd: rgba(251, 113, 133, 0.38);
+
+    --c-ready: #4ade80;
+    --c-ready-bg: rgba(34, 197, 94, 0.12);
+    --c-ready-bd: rgba(74, 222, 128, 0.38);
+
+    --c-external: #c084fc;
+    --c-external-bg: rgba(168, 85, 247, 0.13);
+    --c-external-bd: rgba(192, 132, 252, 0.42);
+
+    --c-done: #7c899e;
+    --c-done-bg: rgba(100, 116, 139, 0.14);
+    --c-done-bd: rgba(124, 137, 158, 0.32);
+
+    --c-alert: #fb923c;
+    --c-alert-bg: rgba(249, 115, 22, 0.14);
+    --c-alert-bd: rgba(251, 146, 60, 0.45);
+
+    --edge-default: #3a465c;
+    --edge-done: #333e52;
+    --shadow-drawer: -12px 0 36px rgba(0, 0, 0, 0.45);
+    --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
+  }
+
+  [data-theme="light"] {
+    --bg: #f4f6f9;
+    --surface: #ffffff;
+    --surface-2: #f8fafc;
+    --surface-hover: #eef2f7;
+    --border: #dde3ec;
+    --border-strong: #c2ccd9;
+    --fg: #0f172a;
+    --fg-2: #475569;
+    --fg-3: #64748b;
+    --selection: rgba(37, 99, 235, 0.18);
+
+    --c-focus: #1d4ed8;
+    --c-focus-bg: rgba(37, 99, 235, 0.09);
+    --c-focus-bd: rgba(37, 99, 235, 0.38);
+
+    --c-pr-green: #047857;
+    --c-pr-green-bg: rgba(5, 150, 105, 0.10);
+    --c-pr-green-bd: rgba(5, 150, 105, 0.38);
+
+    --c-pr-review: #0369a1;
+    --c-pr-review-bg: rgba(2, 132, 199, 0.09);
+    --c-pr-review-bd: rgba(2, 132, 199, 0.36);
+
+    --c-paused: #b45309;
+    --c-paused-bg: rgba(217, 119, 6, 0.10);
+    --c-paused-bd: rgba(217, 119, 6, 0.38);
+
+    --c-blocked: #be123c;
+    --c-blocked-bg: rgba(225, 29, 72, 0.08);
+    --c-blocked-bd: rgba(225, 29, 72, 0.32);
+
+    --c-ready: #15803d;
+    --c-ready-bg: rgba(22, 163, 74, 0.09);
+    --c-ready-bd: rgba(22, 163, 74, 0.34);
+
+    --c-external: #7e22ce;
+    --c-external-bg: rgba(147, 51, 234, 0.09);
+    --c-external-bd: rgba(147, 51, 234, 0.34);
+
+    --c-done: #64748b;
+    --c-done-bg: rgba(100, 116, 139, 0.10);
+    --c-done-bd: rgba(100, 116, 139, 0.30);
+
+    --c-alert: #c2410c;
+    --c-alert-bg: rgba(234, 88, 12, 0.09);
+    --c-alert-bd: rgba(234, 88, 12, 0.36);
+
+    --edge-default: #b8c4d6;
+    --edge-done: #cbd5e1;
+    --shadow-drawer: -12px 0 36px rgba(15, 23, 42, 0.14);
+    --shadow-pop: 0 12px 32px rgba(15, 23, 42, 0.16);
+  }
+
+  * { box-sizing: border-box; }
+  ::selection { background: var(--selection); }
+
+  html {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+  }
+
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 999px;
+    border: 2px solid var(--bg);
+  }
+  ::-webkit-scrollbar-thumb:hover { background: var(--fg-3); }
+
+  a { color: inherit; text-decoration: none; }
+  button { font-family: inherit; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--c-focus); outline-offset: 2px; }
+  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+  @keyframes pulse-live {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.84); }
+  }
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
+
+  /* Sticky Topbar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    background: color-mix(in srgb, var(--bg) 92%, transparent);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 12px 24px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 18px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 17.5px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    color: var(--fg);
+  }
+  .live-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg-2);
+    transition: border-color 140ms var(--ease-out), color 140ms var(--ease-out);
+  }
+  .live-pill:hover { border-color: var(--border-strong); color: var(--fg); }
+  .live-pill.is-live {
+    border-color: var(--c-pr-green-bd);
+    background: var(--c-pr-green-bg);
+    color: var(--c-pr-green);
+  }
+  .live-pill.is-error {
+    border-color: var(--c-alert-bd);
+    background: var(--c-alert-bg);
+    color: var(--c-alert);
+  }
+  .live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .live-pill.is-live .live-dot { animation: pulse-live 2.2s ease-in-out infinite; }
+  .sync-meta {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--fg-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .ext-links {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--fg-2);
+  }
+  .ext-links a {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    transition: border-color 140ms var(--ease-out), color 140ms var(--ease-out);
+  }
+  .ext-links a:hover { border-color: var(--c-focus-bd); color: var(--c-focus); }
+
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    position: relative;
+  }
+  .search-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .search-wrap svg {
+    position: absolute;
+    left: 10px;
+    color: var(--fg-3);
+    pointer-events: none;
+  }
+  .search-input {
+    width: 210px;
+    padding: 6px 26px 6px 30px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 12.5px;
+    font-family: inherit;
+    transition: border-color 140ms var(--ease-out), width 180ms var(--ease-out);
+  }
+  .search-input::placeholder { color: var(--fg-3); }
+  .search-input:focus { outline: none; border-color: var(--c-focus); width: 250px; }
+  .kbd-hint {
+    position: absolute;
+    right: 7px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--fg-3);
+    padding: 0 4px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    pointer-events: none;
+  }
+  .ctrl-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg-2);
+    font-size: 12px;
+    font-weight: 550;
+    transition: border-color 140ms var(--ease-out), color 140ms var(--ease-out), background 140ms var(--ease-out);
+  }
+  .ctrl-btn:hover { border-color: var(--border-strong); color: var(--fg); }
+  .ctrl-btn.is-on {
+    border-color: var(--c-focus-bd);
+    background: var(--c-focus-bg);
+    color: var(--c-focus);
+  }
+  .ctrl-btn.is-busy svg { animation: spin 0.8s linear infinite; }
+
+  /* Source Config Popover */
+  .popover {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: 0;
+    width: 370px;
+    max-width: 92vw;
+    padding: 16px;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    box-shadow: var(--shadow-pop);
+    z-index: 60;
+    display: none;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .popover.open { display: flex; }
+  .popover h4 {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--fg);
+  }
+  .popover p {
+    margin: 0;
+    font-size: 12px;
+    color: var(--fg-2);
+    line-height: 1.45;
+  }
+  .pop-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .pop-field label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--fg-2);
+  }
+  .pop-input {
+    width: 100%;
+    padding: 7px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--fg);
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+  .pop-input:focus { outline: none; border-color: var(--c-focus); }
+  .pop-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .pop-note {
+    font-size: 11px;
+    color: var(--fg-3);
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    line-height: 1.45;
+  }
+  .pop-note code {
+    font-family: var(--font-mono);
+    color: var(--fg);
+  }
+
+  /* Main Container */
+  .page {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 20px 24px 64px;
+    display: flex;
+    flex-direction: column;
+    gap: 26px;
+  }
+
+  /* Operational Pulse Strip */
+  .pulse {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 1080px) { .pulse { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 620px) { .pulse { grid-template-columns: 1fr; } }
+  .pulse-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    text-align: left;
+    transition: border-color 140ms var(--ease-out), background 140ms var(--ease-out);
+  }
+  .pulse-item:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+  .pulse-item.is-active {
+    border-color: var(--st-bd, var(--c-focus-bd));
+    background: var(--st-bg, var(--c-focus-bg));
+  }
+  .pulse-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .pulse-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--st, var(--fg-2));
+  }
+  .pulse-count {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--fg);
+    font-variant-numeric: tabular-nums;
+  }
+  .pulse-detail {
+    font-size: 12px;
+    color: var(--fg-2);
+    line-height: 1.4;
+  }
+  .pulse-detail strong { color: var(--fg); font-weight: 600; }
+
+  /* Filter Toolbar */
+  .filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    padding: 10px 14px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .pill-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .pill-group-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--fg-3);
+    margin-right: 4px;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--fg-2);
+    font-size: 12px;
+    font-weight: 500;
+    transition: all 140ms var(--ease-out);
+  }
+  .pill:hover { border-color: var(--border-strong); color: var(--fg); }
+  .pill.active {
+    background: var(--c-focus-bg);
+    border-color: var(--c-focus-bd);
+    color: var(--c-focus);
+    font-weight: 600;
+  }
+  .pill .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+
+  /* Section Headings */
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin-bottom: 12px;
+  }
+  .section-head h2 {
+    margin: 0;
+    font-size: 15.5px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--fg);
+  }
+  .section-sub { font-size: 12.5px; color: var(--fg-2); }
+
+  /* Dependency Graph Container */
+  .graph-shell {
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .graph-scroll { overflow-x: auto; padding: 12px 16px 14px; }
+  .graph-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 18px;
+    padding: 10px 16px;
+    border-top: 1px solid var(--border);
+    background: var(--surface-2);
+    font-size: 12px;
+    color: var(--fg-2);
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+  }
+  .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+  .swatch { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .line-swatch {
+    width: 22px;
+    height: 0;
+    display: inline-block;
+    border-top: 2px solid var(--edge-default);
+  }
+  .line-swatch.dashed { border-top-style: dashed; }
+  .line-swatch.updated { border-top-color: var(--c-focus); }
+
+  /* SVG Graph Styles */
+  svg.dag { display: block; font-family: var(--font-sans); user-select: none; }
+  .lane-bg { fill: var(--surface-2); stroke: var(--border); stroke-width: 1; }
+  .lane-title {
+    font-size: 11px;
+    font-weight: 700;
+    fill: var(--fg-3);
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+  }
+  .lane-note { font-size: 11px; fill: var(--fg-3); }
+  .dag-edge {
+    fill: none;
+    stroke: var(--edge-default);
+    stroke-width: 1.75;
+    transition: opacity 160ms var(--ease-out), stroke 160ms var(--ease-out), stroke-width 160ms var(--ease-out);
+  }
+  .dag-edge.is-done { stroke: var(--edge-done); stroke-dasharray: 4 4; }
+  .dag-edge.is-new-link { stroke: var(--c-focus); stroke-opacity: 0.72; }
+  .dag-edge.is-dim { opacity: 0.14; }
+  .dag-edge.is-up { stroke: var(--c-blocked); stroke-width: 2.4; opacity: 1; }
+  .dag-edge.is-down { stroke: var(--c-focus); stroke-width: 2.4; opacity: 1; }
+
+  .dag-node { cursor: pointer; transition: opacity 160ms var(--ease-out); }
+  .dag-node.is-dim { opacity: 0.24; }
+  .dag-node .node-box {
+    fill: var(--surface);
+    stroke: var(--node-bd, var(--border));
+    stroke-width: 1.25;
+    transition: stroke 140ms var(--ease-out), fill 140ms var(--ease-out), stroke-width 140ms var(--ease-out);
+  }
+  .dag-node:hover .node-box,
+  .dag-node.is-selected .node-box {
+    stroke: var(--node-c, var(--c-focus));
+    stroke-width: 2;
+    fill: var(--surface-hover);
+  }
+  .dag-node .node-num {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 700;
+    fill: var(--fg);
+  }
+  .dag-node.st-done .node-num,
+  .dag-node.st-done .node-title { fill: var(--fg-3); }
+  .dag-node .node-badge-bg { fill: var(--node-bg, var(--surface-2)); }
+  .dag-node .node-badge-txt {
+    font-size: 10px;
+    font-weight: 650;
+    fill: var(--node-c, var(--fg-2));
+  }
+  .dag-node .node-title { font-size: 11.5px; font-weight: 500; fill: var(--fg); }
+  .dag-node .node-meta { font-family: var(--font-mono); font-size: 10px; fill: var(--fg-3); }
+
+  /* Wave Grid */
+  .waves-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  @media (max-width: 980px) { .waves-grid { grid-template-columns: 1fr; } }
+  .wave-panel {
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .wave-header {
+    padding: 14px 16px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-2);
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .wave-header h3 {
+    margin: 0;
+    font-size: 14.5px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    color: var(--fg);
+  }
+  .wave-goal { margin: 3px 0 0; font-size: 12px; color: var(--fg-2); }
+  .wave-count {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--fg-2);
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    white-space: nowrap;
+  }
+  .issue-list { display: flex; flex-direction: column; }
+  .issue-row {
+    display: grid;
+    grid-template-columns: 54px minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 8px 12px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    transition: background 120ms var(--ease-out);
+  }
+  .issue-row:last-child { border-bottom: none; }
+  .issue-row:hover { background: var(--surface-hover); }
+  .issue-row.is-selected { background: var(--c-focus-bg); }
+  .row-num {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--fg);
+    padding-top: 1px;
+  }
+  .row-body { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .row-title { font-size: 13px; font-weight: 550; color: var(--fg); line-height: 1.35; }
+  .row-sub { font-size: 11.5px; color: var(--fg-2); line-height: 1.4; }
+  .row-tags {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.4;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .badge.st-focus { color: var(--c-focus); background: var(--c-focus-bg); border-color: var(--c-focus-bd); }
+  .badge.st-pr-green { color: var(--c-pr-green); background: var(--c-pr-green-bg); border-color: var(--c-pr-green-bd); }
+  .badge.st-pr-review { color: var(--c-pr-review); background: var(--c-pr-review-bg); border-color: var(--c-pr-review-bd); }
+  .badge.st-paused { color: var(--c-paused); background: var(--c-paused-bg); border-color: var(--c-paused-bd); }
+  .badge.st-blocked { color: var(--c-blocked); background: var(--c-blocked-bg); border-color: var(--c-blocked-bd); }
+  .badge.st-ready { color: var(--c-ready); background: var(--c-ready-bg); border-color: var(--c-ready-bd); }
+  .badge.st-external { color: var(--c-external); background: var(--c-external-bg); border-color: var(--c-external-bd); }
+  .badge.st-done { color: var(--c-done); background: var(--c-done-bg); border-color: var(--c-done-bd); }
+  .badge.st-alert { color: var(--c-alert); background: var(--c-alert-bg); border-color: var(--c-alert-bd); }
+
+  .pri-tag { font-family: var(--font-mono); font-size: 10.5px; color: var(--fg-3); }
+  .pri-tag.high { color: var(--c-blocked); font-weight: 600; }
+
+  /* Two-column Decisions & Spec Footer */
+  .notes-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    gap: 16px;
+  }
+  @media (max-width: 980px) { .notes-grid { grid-template-columns: 1fr; } }
+  .note-panel {
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    padding: 16px 18px;
+  }
+  .note-panel h3 {
+    margin: 0 0 10px;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+  }
+  .delta-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--fg-2);
+  }
+  .delta-list li {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr);
+    gap: 8px;
+    align-items: start;
+  }
+  .delta-list strong { color: var(--fg); font-weight: 600; }
+  .delta-list code {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    padding: 0 4px;
+    border-radius: 4px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--fg);
+  }
+  .code-block {
+    margin: 10px 0 0;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.55;
+    overflow-x: auto;
+    color: var(--fg);
+  }
+
+  /* Non-modal Inspector Drawer */
+  .drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 410px;
+    max-width: 94vw;
+    background: var(--surface);
+    border-left: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-drawer);
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    transform: translateX(102%);
+    transition: transform 220ms var(--ease-out);
+  }
+  .drawer.open { transform: translateX(0); }
+  .drawer-head {
+    padding: 16px 18px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .drawer-head h3 {
+    margin: 4px 0 0;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.35;
+    letter-spacing: -0.015em;
+  }
+  .drawer-close {
+    padding: 5px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--fg-2);
+    display: inline-flex;
+  }
+  .drawer-close:hover { color: var(--fg); border-color: var(--border-strong); }
+  .drawer-body {
+    padding: 16px 18px 24px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    font-size: 13px;
+  }
+  .drawer-meta { display: flex; flex-wrap: wrap; gap: 6px; }
+  .drawer-section h4 {
+    margin: 0 0 6px;
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--fg-3);
+  }
+  .drawer-section p { margin: 0; color: var(--fg-2); line-height: 1.5; }
+  .rel-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .rel-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--fg);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  .rel-chip:hover { border-color: var(--c-focus); color: var(--c-focus); }
+  .gh-cta {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 8px 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--c-focus-bd);
+    background: var(--c-focus-bg);
+    color: var(--c-focus);
+    font-size: 12.5px;
+    font-weight: 600;
+    transition: background 140ms var(--ease-out);
+  }
+  .gh-cta:hover { background: color-mix(in srgb, var(--c-focus) 22%, transparent); }
+  .empty-wave { padding: 18px 16px; font-size: 12.5px; color: var(--fg-3); }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <h1>inspan Attack Plan</h1>
+      <button id="liveBadge" class="live-pill" type="button" title="Configure live data source">
+        <span class="live-dot"></span>
+        <span id="liveLabel">Connecting...</span>
+      </button>
+      <span id="syncMeta" class="sync-meta">syncing</span>
+      <span class="ext-links">
+        <a href="https://github.com/orgs/OttoOps/projects/1" target="_blank" rel="noopener">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M6 2v12M10 2v8"/></svg>
+          Project
+        </a>
+        <a id="msLink" href="https://github.com/OttoOps/inspan/milestone/1" target="_blank" rel="noopener">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 3h8l2 3-2 3H3V3zM3 9v5"/></svg>
+          <span id="msCount">v0.7.0</span>
+        </a>
+        <a id="prLink" href="https://github.com/OttoOps/inspan/pulls" target="_blank" rel="noopener">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4.5" cy="4" r="1.75"/><circle cx="4.5" cy="12" r="1.75"/><circle cx="11.5" cy="12" r="1.75"/><path d="M4.5 5.75v4.5M11.5 10.25V6.5a2 2 0 0 0-2-2H8"/></svg>
+          <span id="prCount">PRs</span>
+        </a>
+      </span>
+    </div>
+
+    <div class="controls">
+      <div class="search-wrap">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg>
+        <input id="search" class="search-input" type="search" placeholder="Filter #issue, PR, note..." aria-label="Filter issues">
+        <span class="kbd-hint">/</span>
+      </div>
+
+      <button id="refreshBtn" class="ctrl-btn" type="button" title="Refresh now (shortcut: r)">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.5v2.8h-2.8"/></svg>
+        <span>Refresh</span>
+      </button>
+
+      <button id="autoBtn" class="ctrl-btn is-on" type="button" title="Toggle auto-refresh">
+        <span id="autoLabel">Auto 60s</span>
+      </button>
+
+      <button id="themeToggle" class="ctrl-btn" type="button" aria-label="Toggle color theme">
+        <svg id="themeIcon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13.5 9.8A5.5 5.5 0 0 1 6.2 2.5a5.5 5.5 0 1 0 7.3 7.3z"/></svg>
+        <span id="themeLabel">Light</span>
+      </button>
+
+      <!-- Live Source Popover -->
+      <div id="sourcePopover" class="popover" role="dialog" aria-label="Live data source configuration">
+        <h4>Live Data Source</h4>
+        <p>Opened via <code>file://</code>, this page polls GitHub's public API with ETag caching (304s don't consume rate limit). For live <code>blockedBy</code> edges, PR reviews, and local <code>inspan</code> thread state, use either option below:</p>
+
+        <div class="pop-field">
+          <label for="ghToken">Optional GitHub PAT (stored in browser localStorage only)</label>
+          <input id="ghToken" class="pop-input" type="password" placeholder="ghp_... or github_pat_... (5,000 req/hr GraphQL)">
+        </div>
+
+        <div class="pop-field">
+          <label for="bridgeUrl">Optional local bridge URL (gh GraphQL + inspan :47731)</label>
+          <input id="bridgeUrl" class="pop-input" type="text" placeholder="http://127.0.0.1:47739/api/live">
+        </div>
+
+        <div class="pop-actions">
+          <button id="clearSource" class="ctrl-btn" type="button">Reset to Public API</button>
+          <div style="display:flex;gap:6px">
+            <button id="closePop" class="ctrl-btn" type="button">Cancel</button>
+            <button id="saveSource" class="ctrl-btn is-on" type="button">Save &amp; Sync</button>
+          </div>
+        </div>
+
+        <div class="pop-note">
+          Zero-token full stack (GitHub GraphQL + live <code>inspan</code> board):<br>
+          <code>python3 docs/design/triage-live.py</code> then open <code>http://127.0.0.1:47739/</code>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="page">
+
+  <!-- Dynamic Operational Pulse Strip -->
+  <section id="pulseStrip" class="pulse" aria-label="Live operational summary"></section>
+
+  <!-- Interactive Filters -->
+  <section class="filter-bar" aria-label="Filter dashboard">
+    <div class="pill-group" id="wavePills">
+      <span class="pill-group-label">Wave</span>
+      <button class="pill active" data-wave="all" type="button">All</button>
+      <button class="pill" data-wave="wave1" type="button">Wave 1 - v0.7.0</button>
+      <button class="pill" data-wave="wave2" type="button">Wave 2 - v0.8.0</button>
+      <button class="pill" data-wave="wave3" type="button">Wave 3 - Pools &amp; UI</button>
+      <button class="pill" data-wave="parked" type="button">Parked &amp; Filler</button>
+    </div>
+    <div class="pill-group" id="statusPills">
+      <span class="pill-group-label">State</span>
+      <button class="pill active" data-status="all" type="button">All</button>
+      <button class="pill" data-status="focus" type="button"><span class="dot" style="color:var(--c-focus)"></span>Running</button>
+      <button class="pill" data-status="pr-green" type="button"><span class="dot" style="color:var(--c-pr-green)"></span>PR Green</button>
+      <button class="pill" data-status="pr-review" type="button"><span class="dot" style="color:var(--c-pr-review)"></span>PR Review</button>
+      <button class="pill" data-status="paused" type="button"><span class="dot" style="color:var(--c-paused)"></span>Paused</button>
+      <button class="pill" data-status="blocked" type="button"><span class="dot" style="color:var(--c-blocked)"></span>Blocked</button>
+      <button class="pill" data-status="ready" type="button"><span class="dot" style="color:var(--c-ready)"></span>Ready</button>
+      <button class="pill" data-status="external" type="button"><span class="dot" style="color:var(--c-external)"></span>External</button>
+      <button class="pill" data-status="done" type="button"><span class="dot" style="color:var(--c-done)"></span>Done</button>
+    </div>
+  </section>
+
+  <!-- Swimlane Dependency Graph -->
+  <section aria-label="Dependency graph">
+    <div class="section-head">
+      <h2>Dependency Graph by Execution Track</h2>
+      <span class="section-sub">Hover any node to trace upstream blockers and downstream unlocks - click to inspect live PRs &amp; notes</span>
+    </div>
+    <div class="graph-shell">
+      <div class="graph-scroll">
+        <svg id="dagSvg" class="dag" viewBox="0 0 1240 830" width="1240" height="830" role="img" aria-label="Swimlane dependency graph of inspan issues"></svg>
+      </div>
+      <div class="graph-footer">
+        <div class="legend">
+          <span class="legend-item"><span class="swatch" style="background:var(--c-focus)"></span>Running</span>
+          <span class="legend-item"><span class="swatch" style="background:var(--c-pr-green)"></span>PR passing / queued</span>
+          <span class="legend-item"><span class="swatch" style="background:var(--c-pr-review)"></span>PR in review / CI</span>
+          <span class="legend-item"><span class="swatch" style="background:var(--c-paused)"></span>Paused worker</span>
+          <span class="legend-item"><span class="swatch" style="background:var(--c-blocked)"></span>Blocked</span>
+          <span class="legend-item"><span class="swatch" style="background:var(--c-ready)"></span>Ready</span>
+          <span class="legend-item"><span class="swatch" style="background:var(--c-external)"></span>External</span>
+          <span class="legend-item"><span class="swatch" style="background:var(--c-done)"></span>Done</span>
+        </div>
+        <div class="legend">
+          <span class="legend-item"><span class="line-swatch"></span>open blocker</span>
+          <span class="legend-item"><span class="line-swatch updated"></span>updated Nov 20 link</span>
+          <span class="legend-item"><span class="line-swatch dashed"></span>cleared blocker</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3-Wave Attack Plan + Parked -->
+  <section aria-label="Wave execution plan">
+    <div class="section-head">
+      <h2>3-Wave Attack Plan</h2>
+      <span class="section-sub">Synchronized with live GitHub issues &amp; PRs - newly filed issues appear automatically</span>
+    </div>
+    <div id="wavesGrid" class="waves-grid"></div>
+  </section>
+
+  <!-- Key Updates & Settled #101 Design -->
+  <section class="notes-grid" aria-label="Decisions and settled design">
+    <div class="note-panel">
+      <h3>Graph &amp; Execution Corrections Applied (Nov 20)</h3>
+      <ul class="delta-list">
+        <li>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="var(--c-focus)" stroke-width="1.7"><path d="m3 8.5 3 3 7-7"/></svg>
+          <span><strong>De-risked #118 early:</strong> re-linked blocker from <code>#117</code> to <code>#115</code>. Run the 2-Codex-thread <code>env_http_headers</code> gate right after #115 lands instead of gating v0.7.0 at the finish line.</span>
+        </li>
+        <li>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="var(--c-focus)" stroke-width="1.7"><path d="m3 8.5 3 3 7-7"/></svg>
+          <span><strong>Serialized pool stack:</strong> linked <code>#108 -> #109 -> #110 -> #111</code>. Stops rebase churn on <code>src/pools.rs</code> and lets #108 settle mixed-provider/tier schema before cost weighting, thread transfer (cross-driver guard), and settings UI.</span>
+        </li>
+        <li>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="var(--c-focus)" stroke-width="1.7"><path d="m3 8.5 3 3 7-7"/></svg>
+          <span><strong>ADR-0004 bump on #117:</strong> <code>docs/adr/0003-unstable-merge-state.md</code> was taken by #124, so #117 now targets ADR-0004. Also confirmed #91 items 1, 2, 6 moved to #101, so #91 has no <code>skills/</code> collision with #117.</span>
+        </li>
+        <li>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="var(--c-focus)" stroke-width="1.7"><path d="m3 8.5 3 3 7-7"/></svg>
+          <span><strong>Paused 6 non-PR workers:</strong> #121 (at <code>431f8b9</code>), #119, #91 PR 2/3, #110, #126, and #127 are parked cleanly while #115 lands. Resume #126, #127, and #91 before cutting v0.7.0.</span>
+        </li>
+        <li>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="var(--c-focus)" stroke-width="1.7"><path d="m3 8.5 3 3 7-7"/></svg>
+          <span><strong>Bundled Windows re-enable:</strong> linked <code>#125 -> #123</code> alongside <code>#51 -> #123</code> so the Windows recovery hint ships before Windows CI/releases turn back on.</span>
+        </li>
+      </ul>
+    </div>
+
+    <div class="note-panel">
+      <h3>#101 Composable Delivery Slot - Settled Spec (Ready Post-#117)</h3>
+      <ul class="delta-list">
+        <li>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="var(--c-pr-green)" stroke-width="1.7"><circle cx="8" cy="8" r="5"/><path d="M8 5.5v5M5.5 8h5"/></svg>
+          <span><strong>Config:</strong> repo-root <code>.t3-workflow.json</code> (highest layer above <code>AGENTS.md</code> and user config). Legacy <code>merge</code> and <code>tag-deploy</code> normalize automatically in <code>src/slots.rs</code>.</span>
+        </li>
+        <li>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="var(--c-pr-green)" stroke-width="1.7"><circle cx="8" cy="8" r="5"/><path d="M8 5.5v5M5.5 8h5"/></svg>
+          <span><strong>Batching &amp; chaining:</strong> <code>scope: "pr" | "ticket" | "post-handoff"</code> cleanly separates worker handoff, combined-SHA deploys, and cross-ticket/live publishing. Consecutive <code>gate: "chain"</code> stages compose arbitrarily via explicit <code>options</code>.</span>
+        </li>
+        <li>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="var(--c-pr-green)" stroke-width="1.7"><circle cx="8" cy="8" r="5"/><path d="M8 5.5v5M5.5 8h5"/></svg>
+          <span><strong>3-PR split:</strong> PR 1 (#91 items 1, 2, 6) -> PR 2 (<code>src/slots.rs</code> + <code>.t3-workflow.json</code> + <code>t3cm doctor</code>) -> PR 3 (<code>t3-ticket</code>, <code>t3-worker</code>, setup interview, docs &amp; ADR).</span>
+        </li>
+      </ul>
+      <pre class="code-block">{
+  "delivery": {
+    "steps": [
+      { "id": "merge",   "kind": "builtin", "gate": "always", "scope": "pr" },
+      { "id": "deploy",  "skill": "deploy", "gate": "chain",  "scope": "ticket", "watch": true },
+      { "id": "publish", "skill": "lms-publish", "gate": "always",
+        "scope": "post-handoff", "paths": ["training/**"] }
+    ],
+    "closeAfter": "ticket"
+  }
+}</pre>
+    </div>
+  </section>
+
+</main>
+
+<!-- Non-modal Issue Inspector Drawer -->
+<aside id="drawer" class="drawer" aria-label="Issue inspector" aria-hidden="true">
+  <div class="drawer-head">
+    <div>
+      <span id="dNum" class="mono" style="font-size:12px;font-weight:700;color:var(--fg-2)"></span>
+      <h3 id="dTitle"></h3>
+    </div>
+    <button id="drawerClose" class="drawer-close" type="button" aria-label="Close inspector">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m4 4 8 8M12 4l-8 8"/></svg>
+    </button>
+  </div>
+  <div id="drawerBody" class="drawer-body"></div>
+</aside>
+
+<script>
+const OWNER = "OttoOps";
+const NAME = "inspan";
+const REPO = `https://github.com/${OWNER}/${NAME}`;
+const API_BASE = `https://api.github.com/repos/${OWNER}/${NAME}`;
+
+const STATUS_META = {
+  "focus":     { label: "Running",     color: "var(--c-focus)",     bg: "var(--c-focus-bg)",     bd: "var(--c-focus-bd)" },
+  "pr-green":  { label: "PR Green",    color: "var(--c-pr-green)",  bg: "var(--c-pr-green-bg)",  bd: "var(--c-pr-green-bd)" },
+  "pr-review": { label: "PR Review",   color: "var(--c-pr-review)", bg: "var(--c-pr-review-bg)", bd: "var(--c-pr-review-bd)" },
+  "paused":    { label: "Paused",      color: "var(--c-paused)",    bg: "var(--c-paused-bg)",    bd: "var(--c-paused-bd)" },
+  "blocked":   { label: "Blocked",     color: "var(--c-blocked)",   bg: "var(--c-blocked-bg)",   bd: "var(--c-blocked-bd)" },
+  "ready":     { label: "Ready",       color: "var(--c-ready)",     bg: "var(--c-ready-bg)",     bd: "var(--c-ready-bd)" },
+  "external":  { label: "External",    color: "var(--c-external)",  bg: "var(--c-external-bg)",  bd: "var(--c-external-bd)" },
+  "done":      { label: "Done",        color: "var(--c-done)",      bg: "var(--c-done-bg)",      bd: "var(--c-done-bd)" },
+  "alert":     { label: "Attention",   color: "var(--c-alert)",     bg: "var(--c-alert-bg)",     bd: "var(--c-alert-bd)" }
+};
+
+// Strategic annotations & offline fallback baseline (overlaid with live GitHub + inspan state on every sync)
+const BASELINE_ISSUES = [
+  { id: 115, title: "resolve slots in the t3cm service", wave: "wave1", status: "pr-review", priority: "high", milestone: "v0.7.0", parent: 105, part: "PR 1/4 of #105", pr: { number: 136, state: "changes requested · CI pending" }, sub: "PR #136 open - #1 priority unlocking #116, #118 spike, and #106", notes: "Adds src/slots.rs, caller context/config-dir headers, wf.slot, wf.renewal, wf.slots, t3cm slots, and t3cm doctor. Keep full focus on landing PR #136." },
+  { id: 118, title: "register t3cm for Codex", wave: "wave1", status: "blocked", priority: "high", milestone: "v0.7.0", parent: 105, part: "PR 4/4 of #105", pr: null, sub: "Re-linked to #115 - run 2-thread env_http_headers spike early", notes: "Re-linked blocker from #117 to #115 on Nov 20. Run the 2-Codex-thread header isolation test right after #115 lands: ship in v0.7.0 if it passes, defer cleanly if not." },
+  { id: 116, title: "move setup detect and write to t3cm", wave: "wave1", status: "blocked", priority: "high", milestone: "v0.7.0", parent: 105, part: "PR 2/4 of #105", pr: null, sub: "Starts immediately after #115 merges - removes setup_workflow.py", notes: "Ports setup_workflow.py and test_setup.py into t3cm setup detect|write and switches setup-t3-workflow/SKILL.md to t3cm." },
+  { id: 117, title: "retire t3wf", wave: "wave1", status: "blocked", priority: "high", milestone: "v0.7.0", parent: 105, part: "PR 3/4 of #105", pr: null, sub: "Writes ADR-0004 (not 0003) - absorbs #62 & #58 codemode.md", notes: "Deletes t3wf.py, slots.py, t3api.py, defaults.json, and t3-role.json; rewrites skills/docs to pure wf.* and wf.slot. Write ADR-0004 (ADR-0003 was taken by #124). Confirmed #91 no longer touches skills/." },
+  { id: 62,  title: "fix the wf.board() example in codemode.md", wave: "wave1", status: "blocked", priority: "low", milestone: "v0.7.0", parent: null, part: null, pr: null, sub: "Absorbed directly into #117 when codemode.md is rewritten", notes: "Closed automatically by #117's PR (Closes #117 and #62)." },
+  { id: 105, title: "Retire t3wf: t3cm runs the whole T3 workflow", wave: "wave1", status: "focus", priority: "high", milestone: "v0.7.0", parent: null, part: "Epic", pr: { number: 136, state: "PR 1/4 open" }, sub: "Parent epic for #115 -> #116 -> #117 + #118", notes: "Umbrella issue for cutting over to pure t3cm with zero Python fallback." },
+  { id: 60,  title: "let wf.init clear its own pending launch", wave: "wave1", status: "done", priority: "medium", milestone: null, parent: null, part: "Closed", pr: { number: 131, state: "merged" }, sub: "Merged via PR #131 - 1 of 3 blockers for #103 cleared", notes: "Merged via PR #131; #103 now waits only on #106 and #119." },
+  { id: 126, title: "An up-to-date t3cm update gives no take-over hint", wave: "wave1", status: "paused", priority: "medium", milestone: "v0.7.0", parent: null, part: null, pr: null, sub: "Worker paused (fix green locally) - resume before v0.7.0 cut", notes: "Fix and regression tests written on fix/126-uptodate-takeover-hint. Quick win to resume before cutting v0.7.0." },
+  { id: 127, title: "Take update.lock before the up-to-date skills sync", wave: "wave1", status: "paused", priority: "medium", milestone: "v0.7.0", parent: null, part: null, pr: null, sub: "Worker paused - resume before v0.7.0 cut", notes: "Prevents concurrent t3cm update / skills sync runs from leaving skill files and installed.json mismatched." },
+  { id: 91,  title: "close the merge gaps left by #56", wave: "wave1", status: "paused", priority: "high", milestone: null, parent: null, part: "PR 2/3 paused", pr: null, sub: "PR 1/3 (#124) merged; PR 2/3 paused; items 1,2,6 moved to #101", notes: "Remaining PRs (2/3 late queue removal, 3/3 atomic gate/card clear + long error test) touch only Rust service code, not skills/." },
+  { id: 96,  title: "t3cm owns and updates the workflow skills", wave: "wave1", status: "done", priority: "high", milestone: "v0.7.0", parent: null, part: "Closed", pr: { number: 114, state: "merged" }, sub: "Completed via PR #114", notes: "t3cm now embeds, installs, and syncs workflow skills across install.sh, install.ps1, and t3cm update." },
+  { id: 61,  title: "make link bind atomic across processes", wave: "wave1", status: "done", priority: "high", milestone: null, parent: null, part: "Closed", pr: { number: 129, state: "merged" }, sub: "Merged via PR #129", notes: "Closed via PR #129." },
+  { id: 122, title: "Disable the Windows build in CI until code signing", wave: "wave1", status: "done", priority: "high", milestone: null, parent: null, part: "Closed", pr: { number: 130, state: "merged" }, sub: "Merged via PR #130 - Windows stays paused until #123", notes: "Windows CI and release archives disabled until signing cert (#51) and recovery hint fix (#125) land." },
+
+  { id: 106, title: "choose the model board launches use", wave: "wave2", status: "blocked", priority: "medium", milestone: null, parent: null, part: null, pr: null, sub: "Unblocks right after #115 (no need to wait for #117)", notes: "Adds 3 launch modes (T3 default, specific model, or pool) to board launches and Ask. Defines launch config contract for #103, #111, #112, and #121." },
+  { id: 101, title: "make delivery a composable workflow slot", wave: "wave2", status: "blocked", priority: "medium", milestone: null, parent: null, part: "Spec settled", pr: null, sub: "Spec settled Nov 20: .t3-workflow.json, post-handoff, chainable gates + #91 (1,2,6)", notes: "Settled design posted on #101: repo-root .t3-workflow.json, ordered delivery.steps with scope (pr | ticket | post-handoff), arbitrary gate chaining via explicit options, closeAfter, and bundled #91 items 1, 2, 6 in PR 1 of 3." },
+  { id: 119, title: "render board answer links", wave: "wave2", status: "paused", priority: "medium", milestone: null, parent: 102, part: "#102 1/2", pr: null, sub: "Worker paused (was in Sol review r3) - unblocks #103", notes: "Safe DOM Markdown subset renderer for Ask answers using h() (never innerHTML). Nearly ready to open PR when resumed." },
+  { id: 103, title: "Ask runs requests in the right project", wave: "wave2", status: "blocked", priority: "medium", milestone: null, parent: null, part: null, pr: null, sub: "#60 is merged; waits on #106 and #119", notes: "Upgrades Ask into 'Ask your agent' with wf.dispatch({ project, request, title }) so board requests spin up real project tickets." },
+  { id: 120, title: "board primitives for answers and notes", wave: "wave2", status: "ready", priority: "low", milestone: null, parent: 102, part: "#102 2/2", pr: null, sub: "Best started after #103 so primitives cover dispatched threads", notes: "Typed UI components for tickets, workers, PRs, issues, cards, and asks inside Ask answers." },
+  { id: 102, title: "render board answers as links, then primitives", wave: "wave2", status: "paused", priority: "medium", milestone: null, parent: null, part: "Epic", pr: null, sub: "Parent epic for #119 (paused) and #120", notes: "Two-phase Ask answer rendering upgrade." },
+  { id: 121, title: "launch the next ready issue when a slot opens", wave: "wave2", status: "paused", priority: "medium", milestone: null, parent: null, part: "PR 1/3 paused", pr: null, sub: "Paused at local commit 431f8b9 (build green) - enable after #106 + v0.7.0", notes: "PR 1/3 (flow config + src/flow.rs + wf.flow()) compiled green locally at 431f8b9 on feat/121-flow-ready-queue, unpushed." },
+
+  { id: 108, title: "mixed-provider pools with capability tiers", wave: "wave3", status: "pr-green", priority: "low", milestone: null, parent: null, part: "PR 1/2 queued", pr: { number: 135, state: "approved & queued" }, sub: "PR #135 approved & queued - first in serialized pool stack (#108 -> #109 -> #110)", notes: "Relaxes same-driver/same-model constraint for opt-in mixed pools and adds capability tiers." },
+  { id: 109, title: "weight pool picks by cost", wave: "wave3", status: "pr-green", priority: "low", milestone: null, parent: null, part: "PR 2/2 queued", pr: { number: 134, state: "approved & queued" }, sub: "PR #134 approved & queued - serialized behind #108 on src/pools.rs", notes: "Adds cheapest pool strategy and cost weighting." },
+  { id: 110, title: "move limited threads to another pool member", wave: "wave3", status: "paused", priority: "low", milestone: null, parent: null, part: "PR 1/2 paused", pr: null, sub: "Worker paused - serialized behind #109; needs cross-driver guard", notes: "Uses t3_thread_transfer when a pool member hits usage limits. Must guard against cross-driver moves in mixed pools." },
+  { id: 111, title: "add a settings dialog for the t3cm config", wave: "wave3", status: "blocked", priority: "low", milestone: null, parent: null, part: null, pr: null, sub: "Blocked by #106 and #110 - build once after config schemas freeze", notes: "Gear button dialog on the board for launches, pools, board settings, link timings, runtime, and upstreams." },
+  { id: 112, title: "show launch routing and token volume on board", wave: "wave3", status: "blocked", priority: "low", milestone: null, parent: null, part: "Part external", pr: null, sub: "Blocked by #106; token-volume panel stays external until T3 exposes usage", notes: "Compact header routing indicator can ship after #106; token-volume breakdown waits on T3 telemetry." },
+
+  { id: 58,  title: "Release and installer follow-ups from #2", wave: "parked", status: "pr-review", priority: "medium", milestone: null, parent: null, part: "PR 2/2 open", pr: { number: 137, state: "approved · CI pending" }, sub: "PR #132 merged; PR #137 (2/2) open and approved, CI pending", notes: "PR #132 fixed ci.yml/dco.yml; PR #137 fixes release workflow triggers & polls. Its codemode.md item is absorbed by #117." },
+  { id: 75,  title: "Follow-ups from board saved contexts", wave: "parked", status: "ready", priority: "low", milestone: null, parent: null, part: "PR 1/4 merged", pr: { number: 133, state: "PR 1/4 merged" }, sub: "PR #133 merged - hold PRs 2-4 until after v0.7.0", notes: "PR #133 (Unicode case folding) merged cleanly. Keep PRs 2-4 parked until v0.7.0 ships." },
+  { id: 128, title: "Unix link fallback prints ln -s, which fails again", wave: "parked", status: "ready", priority: "low", milestone: null, parent: null, part: null, pr: null, sub: "Rare edge case (non-symlink FS on Unix) - low-priority filler", notes: "CodeRabbit follow-up from #114." },
+  { id: 51,  title: "Sign Windows release builds", wave: "parked", status: "external", priority: "low", milestone: null, parent: null, part: "Windows batch", pr: null, sub: "Waiting on Windows code-signing certificate", notes: "External dependency gating Windows CI/release re-enable (#123)." },
+  { id: 125, title: "Windows: update's skills recovery hint needs t3cm.exe path", wave: "parked", status: "ready", priority: "low", milestone: null, parent: null, part: "Windows batch", pr: null, sub: "Bundled before #123 turns Windows releases back on", notes: "Linked as a blocker of #123 so it ships as part of the Windows re-enable batch." },
+  { id: 123, title: "Re-enable Windows CI and releases with signed binaries", wave: "parked", status: "external", priority: "low", milestone: null, parent: null, part: "Windows batch", pr: null, sub: "Blocked by #51 (signing cert) and #125 (t3cm.exe hint)", notes: "Windows users stay on v0.6.0 until both #51 and #125 are resolved." },
+  { id: 107, title: "add a usage source for pool headroom", wave: "parked", status: "external", priority: "low", milestone: null, parent: null, part: null, pr: null, sub: "Blocked externally - needs provider usage APIs exposed by T3", notes: "Parked until T3 Code exposes real headroom / usage metrics." }
+];
+
+const PAUSED_IDS = new Set([91, 102, 110, 119, 121, 126, 127]);
+const UPDATED_EDGE_KEYS = new Set(["115->118", "108->109", "109->110", "110->111", "125->123"]);
+
+// Known branch/slug hints for mapping PRs to specific sub-issues when PR title/body references parent
+const BRANCH_ISSUE_HINTS = [
+  { pattern: /105-service-slots/i, issue: 115 },
+  { pattern: /105-setup-commands/i, issue: 116 },
+  { pattern: /105-retire-t3wf/i, issue: 117 },
+  { pattern: /105-codex-mcp/i, issue: 118 }
+];
+
+const BASELINE_EDGES = [
+  { from: 115, to: 116 },
+  { from: 116, to: 117 },
+  { from: 117, to: 101 },
+  { from: 117, to: 62 },
+  { from: 115, to: 118, updated: true },
+  { from: 96,  to: 118 },
+  { from: 115, to: 106 },
+  { from: 106, to: 103 },
+  { from: 60,  to: 103 },
+  { from: 119, to: 103 },
+  { from: 106, to: 112 },
+  { from: 106, to: 111 },
+  { from: 108, to: 109, updated: true },
+  { from: 109, to: 110, updated: true },
+  { from: 110, to: 111, updated: true },
+  { from: 51,  to: 123 },
+  { from: 125, to: 123, updated: true }
+];
+
+const NW = 184, NH = 74;
+const LAYOUT = {
+  115: { x: 24,  y: 44  },
+  116: { x: 256, y: 44  },
+  117: { x: 488, y: 44  },
+  101: { x: 740, y: 34  },
+  62:  { x: 740, y: 124 },
+  96:  { x: 24,  y: 134 },
+  118: { x: 256, y: 134 },
+
+  106: { x: 256, y: 260 },
+  60:  { x: 256, y: 344 },
+  119: { x: 256, y: 428 },
+  112: { x: 540, y: 260 },
+  103: { x: 540, y: 368 },
+
+  108: { x: 24,  y: 556 },
+  109: { x: 256, y: 556 },
+  110: { x: 488, y: 556 },
+  111: { x: 740, y: 556 },
+
+  51:  { x: 24,  y: 680 },
+  125: { x: 24,  y: 760 },
+  123: { x: 256, y: 720 },
+  107: { x: 540, y: 720 }
+};
+
+const LANES = [
+  { y: 10,  h: 206, title: "Track 1 - Workflow Core (v0.7.0 Critical Path -> #101)", note: "Pure t3cm cutover: #115 unlocks #116 + #118 spike" },
+  { y: 228, h: 282, title: "Track 2 - Board Control Plane (v0.8.0)", note: "#106 launch model + #103 Ask dispatcher" },
+  { y: 522, h: 118, title: "Track 3 - Serialized Pool Stack -> Config UI", note: "Serialized Nov 20 to eliminate src/pools.rs churn" },
+  { y: 652, h: 170, title: "Track 4 - Windows Batch & External Holds", note: "Paused until signing cert (#51), hint fix (#125), or T3 usage API (#107)" }
+];
+
+const WAVES = [
+  { id: "wave1",  title: "Wave 1 - Cut v0.7.0 Fast", goal: "Land #115 -> #116 -> #117 (+ #118 if spike passes), resume #126/#127/#91, tag v0.7.0." },
+  { id: "wave2",  title: "Wave 2 - Board as Control Plane (v0.8.0)", goal: "Launch model (#106), Ask dispatcher (#103), composable delivery (#101), then enable #121." },
+  { id: "wave3",  title: "Wave 3 - Pools & Config UI (Serialized)", goal: "Merge #108 -> #109 -> #110 in strict order, then build #111 & #112 once against frozen schemas." },
+  { id: "parked", title: "Parked, Filler & External", goal: "Low-priority follow-ups, Windows signing batch, and externally blocked items." }
+];
+
+// Live mutable model
+let ISSUES = BASELINE_ISSUES.map(i => ({ ...i, pr: i.pr ? { ...i.pr } : null }));
+let EDGES = BASELINE_EDGES.map(e => ({ ...e }));
+let BY_ID = {};
+let UP = {}, DOWN = {};
+let OPEN_PRS = [];
+let T3_CARDS = [];
+
+let state = {
+  wave: "all",
+  status: "all",
+  query: "",
+  selectedId: null,
+  hoverId: null,
+  autoRefresh: true,
+  refreshSecs: 60,
+  liveMode: "connecting", // "bridge" | "graphql" | "rest" | "offline"
+  lastSync: null,
+  rateRemaining: null,
+  lastError: null
+};
+
+// In-memory ETag cache so 304 responses cost 0 GitHub rate limit
+const etagCache = new Map();
+
+function rebuildIndices() {
+  BY_ID = Object.fromEntries(ISSUES.map(i => [i.id, i]));
+  UP = {}; DOWN = {};
+  ISSUES.forEach(i => { UP[i.id] = []; DOWN[i.id] = []; });
+  EDGES.forEach(e => {
+    const fromDone = BY_ID[e.from] && BY_ID[e.from].status === "done";
+    e.done = Boolean(fromDone);
+    e.updated = UPDATED_EDGE_KEYS.has(`${e.from}->${e.to}`);
+    if (DOWN[e.from]) DOWN[e.from].push(e.to);
+    if (UP[e.to]) UP[e.to].push(e.from);
+  });
+}
+
+function classifyWave(ghIssue, existing) {
+  if (existing) return existing.wave;
+  const labels = (ghIssue.labels || []).map(l => typeof l === "string" ? l : l.name);
+  const ms = ghIssue.milestone ? (typeof ghIssue.milestone === "string" ? ghIssue.milestone : ghIssue.milestone.title) : null;
+  if (ms === "v0.7.0") return "wave1";
+  if (labels.includes("blocked: external")) return "parked";
+  if (labels.includes("workflow-track") || /board|ui|ask|delivery/i.test(ghIssue.title || "")) return "wave2";
+  if (/pool/i.test(ghIssue.title || "")) return "wave3";
+  return "wave2";
+}
+
+function extractPriority(labels, fallback = "medium") {
+  const names = (labels || []).map(l => typeof l === "string" ? l : l.name);
+  if (names.includes("priority: high")) return "high";
+  if (names.includes("priority: medium")) return "medium";
+  if (names.includes("priority: low")) return "low";
+  return fallback;
+}
+
+function matchPrToIssues(pr) {
+  const hits = new Set();
+  const branch = pr.headRefName || (pr.head && pr.head.ref) || "";
+  for (const h of BRANCH_ISSUE_HINTS) {
+    if (h.pattern.test(branch)) hits.add(h.issue);
+  }
+  const body = `${pr.title || ""}\n${pr.body || ""}`;
+  const closeRe = /\b(?:closes|fixes|resolves|refs)\s+#(\d+)/gi;
+  let m;
+  while ((m = closeRe.exec(body)) !== null) hits.add(Number(m[1]));
+  const branchNum = branch.match(/(?:^|\/)(\d+)-/);
+  if (branchNum && hits.size === 0) hits.add(Number(branchNum[1]));
+  return [...hits];
+}
+
+function deriveStatus(issue, openPr, liveT3Ticket, openBlockerIds, hasKnownEdges) {
+  if (issue.ghState === "CLOSED" || issue.ghState === "closed") return "done";
+  const labels = issue.labels || [];
+  if (labels.includes("blocked: external") && !openPr) return "external";
+
+  if (openPr) {
+    if (openPr.queued || (openPr.review === "APPROVED" && openPr.checks === "passing")) return "pr-green";
+    return "pr-review";
+  }
+
+  if (liveT3Ticket && (liveT3Ticket.status === "running" || liveT3Ticket.hasRunningWorker)) {
+    return "focus";
+  }
+  if (PAUSED_IDS.has(issue.id)) return "paused";
+  if (openBlockerIds.length > 0) return "blocked";
+  if (!hasKnownEdges && labels.includes("blocked")) return "blocked";
+  if (issue.id === 105 || issue.id === 115) return "focus";
+  return "ready";
+}
+
+function applyLiveData({ ghIssues, ghPrs, ghEdges, t3State, modeLabel }) {
+  const baseById = Object.fromEntries(BASELINE_ISSUES.map(i => [i.id, i]));
+  const prByIssue = new Map();
+  OPEN_PRS = ghPrs || [];
+
+  for (const pr of OPEN_PRS) {
+    const targets = matchPrToIssues(pr);
+    for (const id of targets) {
+      if (!prByIssue.has(id)) prByIssue.set(id, pr);
+    }
+  }
+
+  // Index live inspan tickets by issue number if available
+  const t3ByIssue = new Map();
+  T3_CARDS = (t3State && t3State.cards) ? t3State.cards : [];
+  if (t3State && Array.isArray(t3State.tree)) {
+    for (const t of t3State.tree) {
+      const m = `${t.label || ""} ${t.title || ""}`.match(/#(\d+)/);
+      if (m) {
+        const hasRunningWorker = Array.isArray(t.workers) && t.workers.some(w => w.status === "running");
+        t3ByIssue.set(Number(m[1]), { ...t, hasRunningWorker });
+      }
+    }
+  }
+
+  // Update edges if GraphQL / bridge gave live blockedBy links
+  if (Array.isArray(ghEdges) && ghEdges.length > 0) {
+    const seen = new Set();
+    const merged = [];
+    for (const e of ghEdges) {
+      const k = `${e.from}->${e.to}`;
+      if (!seen.has(k)) { seen.add(k); merged.push({ from: e.from, to: e.to }); }
+    }
+    // Keep historical cleared edges for #96 -> #118 if #96 wasn't in OPEN query
+    if (!seen.has("96->118")) merged.push({ from: 96, to: 118 });
+    EDGES = merged;
+  }
+
+  // Merge live GitHub issues with baseline metadata
+  const seenIds = new Set();
+  const nextIssues = [];
+
+  for (const gi of ghIssues) {
+    const id = gi.number;
+    if (gi.pull_request) continue; // REST /issues returns PRs too
+    const base = baseById[id];
+    const isClosed = gi.state === "closed" || gi.state === "CLOSED";
+    // Include all OPEN issues, plus closed issues that are in our baseline (like #60, #61, #96, #122)
+    if (isClosed && !base) continue;
+
+    seenIds.add(id);
+    const labels = (gi.labels || []).map(l => typeof l === "string" ? l : l.name);
+    const milestone = gi.milestone ? (typeof gi.milestone === "string" ? gi.milestone : gi.milestone.title) : null;
+    const openPr = prByIssue.get(id) || null;
+    const t3Ticket = t3ByIssue.get(id) || null;
+
+    const cleanTitle = (gi.title || (base && base.title) || "").replace(/^(?:feat!?|fix|docs|ci|chore):\s*/i, "");
+    const item = {
+      id,
+      title: cleanTitle || gi.title,
+      rawTitle: gi.title,
+      wave: classifyWave(gi, base),
+      priority: extractPriority(labels, base ? base.priority : "medium"),
+      milestone,
+      parent: gi.parent || (base ? base.parent : null),
+      part: base ? base.part : (isClosed ? "Closed" : "New"),
+      labels,
+      ghState: gi.state,
+      updatedAt: gi.updatedAt || gi.updated_at || null,
+      pr: openPr
+        ? { number: openPr.number, state: openPr.stateLabel, url: openPr.url, queued: openPr.queued, checks: openPr.checks, review: openPr.review }
+        : (isClosed && base && base.pr ? base.pr : null),
+      t3: t3Ticket,
+      sub: base ? base.sub : (isClosed ? "Closed on GitHub" : `Filed live (${labels.join(", ") || "untriaged"})`),
+      notes: base ? base.notes : (gi.body ? gi.body.slice(0, 320).replace(/\s+/g, " ") + (gi.body.length > 320 ? "..." : "") : "Live issue fetched from GitHub.")
+    };
+
+    // Refresh sub-line dynamically when PR or closed state changed
+    if (isClosed) {
+      item.part = "Closed";
+      item.sub = item.pr ? `Closed (PR #${item.pr.number} merged)` : "Closed on GitHub";
+    } else if (openPr) {
+      item.sub = `PR #${openPr.number} (${openPr.stateLabel}) - ${base ? base.sub.replace(/^PR #\d+[^-]*-\s*/i, "") : openPr.title}`;
+    } else if (t3Ticket && t3Ticket.hasRunningWorker) {
+      item.sub = `Active worker running in inspan - ${base ? base.sub : ""}`;
+    }
+
+    nextIssues.push(item);
+  }
+
+  // Keep any baseline closed issues not returned in recent page
+  for (const base of BASELINE_ISSUES) {
+    if (!seenIds.has(base.id)) nextIssues.push({ ...base });
+  }
+
+  // Compute open blockers and final status
+  const stateById = Object.fromEntries(nextIssues.map(i => [i.id, i.ghState]));
+  for (const item of nextIssues) {
+    const incoming = EDGES.filter(e => e.to === item.id);
+    const openBlockers = incoming
+      .map(e => e.from)
+      .filter(fid => {
+        const st = stateById[fid];
+        return st !== "closed" && st !== "CLOSED";
+      });
+    item.openBlockers = openBlockers;
+    // Also detect active sub-issue worker under a running parent ticket (e.g. #105 PR 2/4 -> #116)
+    let effectiveT3 = item.t3;
+    if (!effectiveT3 && item.parent && t3ByIssue.has(item.parent)) {
+      const parentT3 = t3ByIssue.get(item.parent);
+      const partMatch = (item.part || "").match(/PR\s+(\d+)\/(\d+)/i);
+      if (partMatch && Array.isArray(parentT3.workers)) {
+        const needle = `PR ${partMatch[1]}/${partMatch[2]}`;
+        const activeChild = parentT3.workers.find(w => `${w.label || ""} ${w.title || ""}`.includes(needle) && w.status === "running");
+        if (activeChild) effectiveT3 = { ...parentT3, status: "running", hasRunningWorker: true };
+      }
+    }
+    item.status = deriveStatus(
+      item,
+      item.pr && item.ghState !== "closed" && item.ghState !== "CLOSED" ? item.pr : null,
+      effectiveT3,
+      openBlockers,
+      incoming.length > 0
+    );
+  }
+
+  // Sort within waves: baseline order first, then newest issue number
+  const orderIndex = Object.fromEntries(BASELINE_ISSUES.map((b, idx) => [b.id, idx]));
+  nextIssues.sort((a, b) => {
+    const ai = orderIndex[a.id] ?? 9999;
+    const bi = orderIndex[b.id] ?? 9999;
+    if (ai !== bi) return ai - bi;
+    return b.id - a.id;
+  });
+
+  ISSUES = nextIssues;
+  rebuildIndices();
+  state.liveMode = modeLabel;
+  state.lastSync = new Date();
+  state.lastError = null;
+  syncUI();
+}
+
+async function fetchJsonCached(url, headers = {}) {
+  const cached = etagCache.get(url);
+  const reqHeaders = { Accept: "application/vnd.github+json", ...headers };
+  if (cached && cached.etag) reqHeaders["If-None-Match"] = cached.etag;
+
+  const res = await fetch(url, { headers: reqHeaders });
+  const rem = res.headers.get("x-ratelimit-remaining");
+  if (rem !== null) state.rateRemaining = Number(rem);
+
+  if (res.status === 304 && cached) return cached.data;
+  if (!res.ok) throw new Error(`GitHub ${res.status}: ${res.statusText}`);
+  const data = await res.json();
+  const etag = res.headers.get("etag");
+  if (etag) etagCache.set(url, { etag, data });
+  return data;
+}
+
+async function syncFromPublicRest() {
+  const [issuesRaw, pullsRaw] = await Promise.all([
+    fetchJsonCached(`${API_BASE}/issues?state=all&per_page=100&sort=updated`),
+    fetchJsonCached(`${API_BASE}/pulls?state=open&per_page=50`)
+  ]);
+
+  // Fetch live check-runs for open PRs (capped to 8 to preserve unauthenticated rate limit)
+  const prs = await Promise.all(pullsRaw.slice(0, 8).map(async pr => {
+    let checks = "pending";
+    try {
+      const cr = await fetchJsonCached(`${API_BASE}/commits/${pr.head.sha}/check-runs?per_page=50`);
+      const runs = cr.check_runs || [];
+      if (runs.length > 0) {
+        const anyPending = runs.some(r => r.status !== "completed");
+        const anyFailed = runs.some(r => r.status === "completed" && !["success", "skipped", "neutral", "cancelled"].includes(r.conclusion));
+        checks = anyFailed ? "failing" : anyPending ? "pending" : "passing";
+      }
+    } catch (_) { /* ignore check-run errors */ }
+    const stateLabel = checks === "passing" ? "CI passing" : checks === "failing" ? "CI failing" : "CI pending";
+    return {
+      number: pr.number,
+      title: pr.title,
+      body: pr.body || "",
+      url: pr.html_url,
+      headRefName: pr.head.ref,
+      checks,
+      review: null,
+      queued: false,
+      stateLabel
+    };
+  }));
+
+  applyLiveData({
+    ghIssues: issuesRaw,
+    ghPrs: prs,
+    ghEdges: null,
+    t3State: null,
+    modeLabel: "rest"
+  });
+}
+
+async function syncFromGraphQL(token) {
+  const query = `{
+    repository(owner: "${OWNER}", name: "${NAME}") {
+      issues(first: 80, orderBy: {field: UPDATED_AT, direction: DESC}) {
+        nodes {
+          number title state body updatedAt
+          milestone { title }
+          labels(first: 10) { nodes { name } }
+          blockedBy(first: 10) { nodes { number state } }
+          parent { number }
+        }
+      }
+      pullRequests(states: OPEN, first: 30) {
+        nodes {
+          number title body url headRefName reviewDecision isInMergeQueue
+          commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+        }
+      }
+    }
+  }`;
+
+  const res = await fetch("https://api.github.com/graphql", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      "GraphQL-Features": "issue_dependencies"
+    },
+    body: JSON.stringify({ query })
+  });
+  const rem = res.headers.get("x-ratelimit-remaining");
+  if (rem !== null) state.rateRemaining = Number(rem);
+  if (!res.ok) throw new Error(`GraphQL ${res.status}`);
+  const payload = await res.json();
+  if (payload.errors && payload.errors.length) throw new Error(payload.errors[0].message);
+
+  const repo = payload.data.repository;
+  const ghEdges = [];
+  const ghIssues = repo.issues.nodes.map(n => {
+    (n.blockedBy && n.blockedBy.nodes || []).forEach(b => ghEdges.push({ from: b.number, to: n.number }));
+    return {
+      number: n.number,
+      title: n.title,
+      state: n.state,
+      body: n.body,
+      updatedAt: n.updatedAt,
+      milestone: n.milestone,
+      labels: (n.labels && n.labels.nodes) || [],
+      parent: n.parent ? n.parent.number : null
+    };
+  });
+
+  const ghPrs = repo.pullRequests.nodes.map(pr => {
+    const rollup = pr.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state || "PENDING";
+    const checks = rollup === "SUCCESS" ? "passing" : (rollup === "FAILURE" || rollup === "ERROR") ? "failing" : "pending";
+    const review = pr.reviewDecision || null;
+    const parts = [];
+    if (pr.isInMergeQueue) parts.push("queued");
+    else if (review === "APPROVED") parts.push("approved");
+    else if (review === "CHANGES_REQUESTED") parts.push("changes req.");
+    parts.push(`CI ${checks}`);
+    return {
+      number: pr.number,
+      title: pr.title,
+      body: pr.body || "",
+      url: pr.url,
+      headRefName: pr.headRefName,
+      checks,
+      review,
+      queued: Boolean(pr.isInMergeQueue),
+      stateLabel: parts.join(" · ")
+    };
+  });
+
+  applyLiveData({ ghIssues, ghPrs, ghEdges, t3State: null, modeLabel: "graphql" });
+}
+
+async function syncFromBridge(url) {
+  const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) throw new Error(`Bridge ${res.status}`);
+  const data = await res.json();
+  applyLiveData({
+    ghIssues: data.issues || [],
+    ghPrs: data.pullRequests || [],
+    ghEdges: data.edges || [],
+    t3State: data.t3State || null,
+    modeLabel: "bridge"
+  });
+}
+
+// Safe storage wrapper (falls back to in-memory Map in sandboxed iframes/asset views without allow-same-origin)
+const memStore = new Map();
+let hasLocalStorage = false;
+try {
+  const k = "__t3cm_probe__";
+  window.localStorage.setItem(k, "1");
+  window.localStorage.removeItem(k);
+  hasLocalStorage = true;
+} catch (_) {
+  hasLocalStorage = false;
+}
+function storeGet(key) {
+  if (hasLocalStorage) {
+    try { return window.localStorage.getItem(key) || ""; } catch (_) {}
+  }
+  return memStore.get(key) || "";
+}
+function storeSet(key, val) {
+  if (val) memStore.set(key, val); else memStore.delete(key);
+  if (hasLocalStorage) {
+    try {
+      if (val) window.localStorage.setItem(key, val);
+      else window.localStorage.removeItem(key);
+    } catch (_) {}
+  }
+}
+
+async function refreshLive() {
+  const btn = document.getElementById("refreshBtn");
+  btn.classList.add("is-busy");
+  try {
+    const customBridge = storeGet("t3cm_dash_bridge");
+    const token = storeGet("t3cm_dash_token");
+    const isHostedBridge = (location.protocol === "http:" || location.protocol === "https:")
+      && !location.pathname.startsWith("/api/assets/");
+
+    if (customBridge) {
+      await syncFromBridge(customBridge);
+    } else if (isHostedBridge) {
+      try {
+        await syncFromBridge(new URL("api/live", location.href).toString());
+      } catch (bridgeErr) {
+        if (token) await syncFromGraphQL(token);
+        else await syncFromPublicRest();
+      }
+    } else if (token) {
+      await syncFromGraphQL(token);
+    } else {
+      await syncFromPublicRest();
+    }
+  } catch (err) {
+    state.lastError = err.message || String(err);
+    if (!state.lastSync) state.liveMode = "offline";
+    updateLiveHeader();
+  } finally {
+    btn.classList.remove("is-busy");
+  }
+}
+
+function updateLiveHeader() {
+  const badge = document.getElementById("liveBadge");
+  const label = document.getElementById("liveLabel");
+  const meta = document.getElementById("syncMeta");
+
+  badge.classList.remove("is-live", "is-error");
+  if (state.lastError && state.liveMode === "offline") {
+    badge.classList.add("is-error");
+    label.textContent = "Offline Snapshot";
+    meta.textContent = state.lastError;
+  } else if (state.liveMode === "bridge") {
+    badge.classList.add("is-live");
+    label.textContent = "Live · GH + inspan";
+  } else if (state.liveMode === "graphql") {
+    badge.classList.add("is-live");
+    label.textContent = "Live · GitHub GraphQL";
+  } else if (state.liveMode === "rest") {
+    badge.classList.add("is-live");
+    label.textContent = "Live · GitHub API";
+  } else {
+    label.textContent = "Connecting...";
+  }
+
+  if (state.lastSync) {
+    const t = state.lastSync.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+    const rl = state.rateRemaining !== null ? ` · ${state.rateRemaining} req left` : "";
+    const errSuffix = state.lastError ? ` · retry needed` : "";
+    meta.textContent = `Synced ${t}${rl}${errSuffix}`;
+  }
+
+  const v07Open = ISSUES.filter(i => i.milestone === "v0.7.0" && i.status !== "done").length;
+  const openPrTotal = state.lastSync
+    ? OPEN_PRS.length
+    : new Set(ISSUES.filter(i => i.pr && i.status.startsWith("pr-")).map(i => i.pr.number)).size;
+  document.getElementById("msCount").textContent = `v0.7.0 (${v07Open} open)`;
+  document.getElementById("prCount").textContent = `${openPrTotal} open PRs`;
+}
+
+function renderPulse() {
+  const strip = document.getElementById("pulseStrip");
+  const focusIssue = BY_ID[115] && BY_ID[115].status !== "done" ? BY_ID[115] : ISSUES.find(i => i.wave === "wave1" && i.status !== "done");
+  const prGreen = ISSUES.filter(i => i.status === "pr-green");
+  const prReview = ISSUES.filter(i => i.status === "pr-review");
+  const paused = ISSUES.filter(i => i.status === "paused");
+  const ready = ISSUES.filter(i => i.status === "ready");
+  const v07Done = ISSUES.filter(i => i.milestone === "v0.7.0" && i.status === "done").length;
+  const v07Total = ISSUES.filter(i => i.milestone === "v0.7.0").length;
+
+  const cardsHtml = [
+    {
+      attr: focusIssue ? `data-inspect="${focusIssue.id}"` : `data-quick-status="focus"`,
+      st: "var(--c-focus)", bg: "var(--c-focus-bg)", bd: "var(--c-focus-bd)",
+      icon: `<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2"/>`,
+      label: "Primary Focus",
+      count: focusIssue ? `#${focusIssue.id}` : "v0.7.0",
+      detail: focusIssue
+        ? `<strong>#${focusIssue.id}</strong> (${focusIssue.pr ? `PR #${focusIssue.pr.number} ${focusIssue.pr.state}` : STATUS_META[focusIssue.status].label}) - v0.7.0 is <strong>${v07Done}/${v07Total}</strong> done`
+        : `All Wave 1 items done - ready to tag v0.7.0`
+    },
+    {
+      attr: `data-quick-status="pr-green"`,
+      st: "var(--c-pr-green)", bg: "var(--c-pr-green-bg)", bd: "var(--c-pr-green-bd)",
+      icon: `<path d="m3.5 8.5 3 3 6-6.5"/>`,
+      label: "PRs Green / Queued",
+      count: String(prGreen.length),
+      detail: prGreen.length
+        ? prGreen.slice(0, 3).map(i => `<strong>PR #${i.pr ? i.pr.number : "?"}</strong> (#${i.id})`).join(", ") + (prGreen.length > 3 ? ` +${prGreen.length - 3}` : "")
+        : `No green PRs waiting right now`
+    },
+    {
+      attr: `data-quick-status="pr-review"`,
+      st: "var(--c-pr-review)", bg: "var(--c-pr-review-bg)", bd: "var(--c-pr-review-bd)",
+      icon: `<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.5l2 1.5"/>`,
+      label: "PRs In Review / CI",
+      count: String(prReview.length),
+      detail: prReview.length
+        ? prReview.slice(0, 3).map(i => `<strong>PR #${i.pr ? i.pr.number : "?"}</strong> (#${i.id})`).join(", ") + (prReview.length > 3 ? ` +${prReview.length - 3}` : "")
+        : `No PRs waiting on review or CI`
+    },
+    {
+      attr: `data-quick-status="paused"`,
+      st: "var(--c-paused)", bg: "var(--c-paused-bg)", bd: "var(--c-paused-bd)",
+      icon: `<path d="M5.5 3.5v9M10.5 3.5v9"/>`,
+      label: "Paused Workers",
+      count: String(paused.length),
+      detail: paused.length
+        ? `<strong>${paused.slice(0, 6).map(i => "#" + i.id).join(", ")}</strong> cleanly parked`
+        : `No workers paused`
+    },
+    {
+      attr: T3_CARDS.length ? `data-quick-status="alert"` : `data-quick-status="ready"`,
+      st: T3_CARDS.length ? "var(--c-alert)" : "var(--c-ready)",
+      bg: T3_CARDS.length ? "var(--c-alert-bg)" : "var(--c-ready-bg)",
+      bd: T3_CARDS.length ? "var(--c-alert-bd)" : "var(--c-ready-bd)",
+      icon: T3_CARDS.length
+        ? `<path d="M8 2.5 14 13H2L8 2.5z"/><path d="M8 6.5v3M8 11.3v.2"/>`
+        : `<path d="M3 8h10M9 4l4 4-4 4"/>`,
+      label: T3_CARDS.length ? "Board Needs You" : "Ready & Unblocked",
+      count: String(T3_CARDS.length || ready.length),
+      detail: T3_CARDS.length
+        ? `${T3_CARDS.length} open gate/report card(s) on local inspan board`
+        : (ready.length ? `<strong>${ready.slice(0, 4).map(i => "#" + i.id).join(", ")}</strong> unblocked to pick up` : `Everything active or blocked`)
+    }
+  ];
+
+  strip.innerHTML = cardsHtml.map(c => `
+    <button class="pulse-item${c.attr.includes(`"${state.status}"`) ? " is-active" : ""}" ${c.attr} style="--st:${c.st};--st-bg:${c.bg};--st-bd:${c.bd}" type="button">
+      <div class="pulse-head">
+        <span class="pulse-label">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7">${c.icon}</svg>
+          ${c.label}
+        </span>
+        <span class="pulse-count">${c.count}</span>
+      </div>
+      <div class="pulse-detail">${c.detail}</div>
+    </button>
+  `).join("");
+
+  strip.querySelectorAll("[data-quick-status]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const s = btn.dataset.quickStatus;
+      state.status = state.status === s ? "all" : s;
+      syncUI();
+    });
+  });
+  strip.querySelectorAll("[data-inspect]").forEach(btn => {
+    btn.addEventListener("click", () => selectIssue(Number(btn.dataset.inspect)));
+  });
+}
+
+function walk(start, map) {
+  const seen = new Set();
+  const stack = [...(map[start] || [])];
+  while (stack.length) {
+    const cur = stack.pop();
+    if (!seen.has(cur)) {
+      seen.add(cur);
+      (map[cur] || []).forEach(n => stack.push(n));
+    }
+  }
+  return seen;
+}
+
+function wrapText(text, maxChars, maxLines = 2) {
+  const words = text.split(/\s+/);
+  const lines = [];
+  let line = "";
+  for (const w of words) {
+    if (!line) { line = w; continue; }
+    if ((line + " " + w).length <= maxChars) {
+      line += " " + w;
+    } else {
+      lines.push(line);
+      line = w;
+      if (lines.length === maxLines - 1) break;
+    }
+  }
+  if (line && lines.length < maxLines) lines.push(line);
+  const joined = lines.join(" ");
+  if (joined.length < text.length && lines.length === maxLines) {
+    lines[maxLines - 1] = lines[maxLines - 1].slice(0, Math.max(0, maxChars - 1)) + "...";
+  }
+  return lines;
+}
+
+function el(tag, attrs = {}, parent = null) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (parent) parent.appendChild(node);
+  return node;
+}
+
+function renderDAG() {
+  const svg = document.getElementById("dagSvg");
+  svg.innerHTML = "";
+
+  const defs = el("defs", {}, svg);
+  const markers = [
+    ["arr-def", "var(--edge-default)"],
+    ["arr-done", "var(--edge-done)"],
+    ["arr-upd", "var(--c-focus)"],
+    ["arr-up", "var(--c-blocked)"],
+    ["arr-down", "var(--c-focus)"]
+  ];
+  for (const [id, fill] of markers) {
+    const m = el("marker", {
+      id, viewBox: "0 0 10 10", refX: "8.5", refY: "5",
+      markerWidth: "6.5", markerHeight: "6.5", orient: "auto-start-reverse"
+    }, defs);
+    el("path", { d: "M0,1 L9,5 L0,9 z", fill }, m);
+  }
+
+  for (const lane of LANES) {
+    el("rect", { x: 8, y: lane.y, width: 1224, height: lane.h, rx: 12, class: "lane-bg" }, svg);
+    const t = el("text", { x: 24, y: lane.y + 20, class: "lane-title" }, svg);
+    t.textContent = lane.title;
+    const n = el("text", { x: 1216, y: lane.y + 20, "text-anchor": "end", class: "lane-note" }, svg);
+    n.textContent = lane.note;
+  }
+
+  // Right-side operational callouts inside Track 1 & Track 2
+  const calloutG = el("g", {}, svg);
+  el("rect", {
+    x: 966, y: 34, width: 248, height: 164, rx: 10,
+    fill: "var(--surface)", stroke: "var(--border)", "stroke-width": 1
+  }, calloutG);
+  const cTitle = el("text", { x: 982, y: 56, class: "lane-title", style: "fill:var(--fg)" }, calloutG);
+  cTitle.textContent = "NEXT UNLOCKS AFTER #115";
+  const b1 = [
+    { y: 80,  c: "var(--c-focus)",     t: "1. Spike #118 Codex headers" },
+    { y: 102, c: "var(--c-focus)",     t: "2. Launch #116 (setup in Rust)" },
+    { y: 124, c: "var(--c-pr-review)", t: "3. Launch #106 (board model)" },
+    { y: 148, c: "var(--c-paused)",    t: "4. Resume #126, #127, #91" },
+    { y: 172, c: "var(--c-pr-green)",  t: "5. #117 (ADR-0004) -> v0.7.0" }
+  ];
+  for (const b of b1) {
+    el("circle", { cx: 986, cy: b.y - 4, r: 3.5, fill: b.c }, calloutG);
+    const tx = el("text", { x: 998, y: b.y, style: "font-size:11.5px;fill:var(--fg-2)" }, calloutG);
+    tx.textContent = b.t;
+  }
+
+  el("rect", {
+    x: 966, y: 260, width: 248, height: 164, rx: 10,
+    fill: "var(--surface)", stroke: "var(--border)", "stroke-width": 1
+  }, calloutG);
+  const c2Title = el("text", { x: 982, y: 282, class: "lane-title", style: "fill:var(--fg)" }, calloutG);
+  c2Title.textContent = "CONTROL PLANE ORDER";
+  const i60Done = BY_ID[60] && BY_ID[60].status === "done";
+  const b2 = [
+    { y: 306, c: i60Done ? "var(--c-done)" : "var(--c-pr-green)", t: i60Done ? "#60 merged (PR #131 done)" : "Merge PR #131 (#60) now" },
+    { y: 328, c: "var(--c-paused)",   t: "Resume #119 after #115" },
+    { y: 350, c: "var(--c-blocked)",  t: "#106 + #119 -> #103" },
+    { y: 372, c: "var(--c-ready)",    t: "#120 primitives after #103" },
+    { y: 396, c: "var(--c-paused)",   t: "Enable #121 post-v0.7.0" }
+  ];
+  for (const b of b2) {
+    el("circle", { cx: 986, cy: b.y - 4, r: 3.5, fill: b.c }, calloutG);
+    const tx = el("text", { x: 998, y: b.y, style: "font-size:11.5px;fill:var(--fg-2)" }, calloutG);
+    tx.textContent = b.t;
+  }
+
+  const focusId = state.hoverId || state.selectedId;
+  const upSet = focusId ? walk(focusId, UP) : null;
+  const downSet = focusId ? walk(focusId, DOWN) : null;
+
+  const edgesG = el("g", {}, svg);
+  for (const e of EDGES) {
+    const a = LAYOUT[e.from], b = LAYOUT[e.to];
+    if (!a || !b) continue;
+
+    let d;
+    const sameRow = Math.abs(a.y - b.y) < 12;
+    const x1 = a.x + NW, y1 = a.y + NH / 2;
+    const x2 = b.x,      y2 = b.y + NH / 2;
+
+    if (e.from === 115 && e.to === 106) {
+      const sx = a.x + NW * 0.72, sy = a.y + NH;
+      const mx = a.x + NW + 24;
+      d = `M${sx},${sy} C${sx},${sy + 14} ${mx},${sy + 14} ${mx},${sy + 36} L${mx},${y2 - 20} C${mx},${y2} ${mx + 10},${y2} ${x2 - 4},${y2}`;
+    } else if (e.from === 106 && e.to === 111) {
+      const sx = x1, sy = y1 + 16;
+      const dropX = 486;
+      const busY = 516;
+      const tx = b.x + NW / 2, ty = b.y;
+      d = `M${sx},${sy} C${sx + 26},${sy} ${dropX},${sy + 14} ${dropX},${sy + 38} L${dropX},${busY - 14} C${dropX},${busY} ${dropX + 12},${busY} ${dropX + 26},${busY} L${tx - 16},${busY} C${tx},${busY} ${tx},${busY + 12} ${tx},${ty - 4}`;
+    } else if (sameRow) {
+      d = `M${x1},${y1} L${x2 - 4},${y2}`;
+    } else {
+      const dx = Math.max(28, (x2 - x1) * 0.48);
+      d = `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2 - 4},${y2}`;
+    }
+
+    let cls = "dag-edge";
+    let marker = "url(#arr-def)";
+    if (e.done) { cls += " is-done"; marker = "url(#arr-done)"; }
+    else if (e.updated) { cls += " is-new-link"; marker = "url(#arr-upd)"; }
+
+    if (focusId) {
+      const isUp = (e.to === focusId || upSet.has(e.to)) && upSet.has(e.from);
+      const isDown = (e.from === focusId || downSet.has(e.from)) && downSet.has(e.to);
+      if (isUp) { cls += " is-up"; marker = "url(#arr-up)"; }
+      else if (isDown) { cls += " is-down"; marker = "url(#arr-down)"; }
+      else { cls += " is-dim"; }
+    }
+
+    el("path", { d, class: cls, "marker-end": marker }, edgesG);
+  }
+
+  const nodesG = el("g", {}, svg);
+  for (const [idStr, pos] of Object.entries(LAYOUT)) {
+    const id = Number(idStr);
+    const issue = BY_ID[id];
+    if (!issue) continue;
+    const st = STATUS_META[issue.status] || STATUS_META.ready;
+
+    let cls = `dag-node st-${issue.status}`;
+    if (state.selectedId === id) cls += " is-selected";
+    if (!issueMatchesFilters(issue)) {
+      cls += " is-dim";
+    } else if (focusId && focusId !== id && !upSet.has(id) && !downSet.has(id)) {
+      cls += " is-dim";
+    }
+
+    const g = el("g", {
+      class: cls,
+      transform: `translate(${pos.x},${pos.y})`,
+      style: `--node-c:${st.color};--node-bg:${st.bg};--node-bd:${st.bd}`,
+      tabindex: "0",
+      role: "button",
+      "aria-label": `#${issue.id} ${issue.title} (${st.label})`
+    }, nodesG);
+
+    el("rect", { x: 0, y: 0, width: NW, height: NH, rx: 10, class: "node-box" }, g);
+
+    const numTxt = el("text", { x: 11, y: 20, class: "node-num" }, g);
+    numTxt.textContent = `#${issue.id}`;
+
+    const pillLabel = issue.pr && issue.status.startsWith("pr-")
+      ? `PR #${issue.pr.number}`
+      : st.label;
+    const pillW = Math.max(52, pillLabel.length * 6.2 + 14);
+    el("rect", { x: NW - pillW - 9, y: 8, width: pillW, height: 17, rx: 8.5, class: "node-badge-bg" }, g);
+    const pillTxt = el("text", { x: NW - pillW / 2 - 9, y: 19.8, "text-anchor": "middle", class: "node-badge-txt" }, g);
+    pillTxt.textContent = pillLabel;
+
+    const lines = wrapText(issue.title, 25, 2);
+    lines.forEach((ln, idx) => {
+      const t = el("text", { x: 11, y: 38 + idx * 14, class: "node-title" }, g);
+      t.textContent = ln;
+    });
+
+    const metaParts = [];
+    if (issue.part) metaParts.push(issue.part);
+    else metaParts.push(issue.priority);
+    if (issue.milestone) metaParts.push(issue.milestone);
+    if (id === 117) metaParts.push("ADR-0004");
+    const metaTxt = el("text", { x: 11, y: 66, class: "node-meta" }, g);
+    metaTxt.textContent = metaParts.join(" · ");
+
+    g.addEventListener("mouseenter", () => {
+      if (state.hoverId !== id) { state.hoverId = id; renderDAG(); }
+    });
+    g.addEventListener("mouseleave", () => {
+      if (state.hoverId === id) { state.hoverId = null; renderDAG(); }
+    });
+    g.addEventListener("click", () => selectIssue(id));
+    g.addEventListener("keydown", ev => {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); selectIssue(id); }
+    });
+  }
+}
+
+function issueMatchesFilters(issue) {
+  if (state.wave !== "all" && issue.wave !== state.wave) return false;
+  if (state.status !== "all" && issue.status !== state.status) return false;
+  if (state.query) {
+    const q = state.query.toLowerCase();
+    const hay = `#${issue.id} ${issue.title} ${issue.sub} ${issue.notes} ${issue.milestone || ""} ${issue.priority} ${issue.pr ? "pr #" + issue.pr.number : ""}`.toLowerCase();
+    if (!hay.includes(q)) return false;
+  }
+  return true;
+}
+
+function renderWaves() {
+  const grid = document.getElementById("wavesGrid");
+  grid.innerHTML = "";
+  const allBtn = document.querySelector('#wavePills .pill[data-wave="all"]');
+  if (allBtn) allBtn.textContent = `All (${ISSUES.length})`;
+
+  for (const w of WAVES) {
+    if (state.wave !== "all" && state.wave !== w.id) continue;
+    const items = ISSUES.filter(i => i.wave === w.id);
+    const visible = items.filter(issueMatchesFilters);
+
+    const panel = document.createElement("div");
+    panel.className = "wave-panel";
+    panel.innerHTML = `
+      <div class="wave-header">
+        <div>
+          <h3>${w.title}</h3>
+          <p class="wave-goal">${w.goal}</p>
+        </div>
+        <span class="wave-count">${visible.length}/${items.length}</span>
+      </div>
+      <div class="issue-list"></div>
+    `;
+
+    const list = panel.querySelector(".issue-list");
+    if (visible.length === 0) {
+      list.innerHTML = `<div class="empty-wave">No issues in this wave match the current filter.</div>`;
+    } else {
+      for (const issue of visible) {
+        const st = STATUS_META[issue.status] || STATUS_META.ready;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `issue-row${state.selectedId === issue.id ? " is-selected" : ""}`;
+        const badgeText = issue.pr && issue.status.startsWith("pr-")
+          ? `PR #${issue.pr.number} - ${issue.pr.queued ? "Queued" : issue.status === "pr-green" ? "Green" : "Review"}`
+          : st.label;
+
+        btn.innerHTML = `
+          <span class="row-num">#${issue.id}</span>
+          <span class="row-body">
+            <span class="row-title">${escapeHtml(issue.title)}</span>
+            <span class="row-sub">${escapeHtml(issue.sub)}</span>
+          </span>
+          <span class="row-tags">
+            <span class="badge st-${issue.status}">${escapeHtml(badgeText)}</span>
+            <span class="pri-tag ${issue.priority === "high" ? "high" : ""}">${issue.milestone ? escapeHtml(issue.milestone) + " · " : ""}${escapeHtml(issue.priority)}</span>
+          </span>
+        `;
+        btn.addEventListener("click", () => selectIssue(issue.id));
+        list.appendChild(btn);
+      }
+    }
+    grid.appendChild(panel);
+  }
+}
+
+function selectIssue(id) {
+  state.selectedId = id;
+  renderDAG();
+  renderWaves();
+  if (BY_ID[id]) openDrawer(BY_ID[id]);
+}
+
+function openDrawer(issue) {
+  const drawer = document.getElementById("drawer");
+  const st = STATUS_META[issue.status] || STATUS_META.ready;
+  document.getElementById("dNum").textContent = `#${issue.id}${issue.part ? " · " + issue.part : ""}`;
+  document.getElementById("dTitle").textContent = issue.title;
+
+  const blockers = EDGES.filter(e => e.to === issue.id).map(e => ({ id: e.from, done: e.done, updated: e.updated }));
+  const unlocks  = EDGES.filter(e => e.from === issue.id).map(e => ({ id: e.to, done: e.done, updated: e.updated }));
+  const children = ISSUES.filter(i => i.parent === issue.id);
+  const waveObj = WAVES.find(w => w.id === issue.wave) || WAVES[0];
+
+  let html = `
+    <div class="drawer-meta">
+      <span class="badge st-${issue.status}">${st.label}</span>
+      <span class="badge" style="border-color:var(--border);color:var(--fg-2)">${waveObj.title.split(" - ")[0]}</span>
+      <span class="badge" style="border-color:var(--border);color:var(--fg-2)">priority: ${escapeHtml(issue.priority)}</span>
+      ${issue.milestone ? `<span class="badge" style="border-color:var(--c-focus-bd);color:var(--c-focus)">${escapeHtml(issue.milestone)}</span>` : ""}
+      ${issue.pr ? `<span class="badge st-${issue.status === "done" ? "done" : issue.status.startsWith("pr-") ? issue.status : "pr-review"}">PR #${issue.pr.number} (${escapeHtml(issue.pr.state)})</span>` : ""}
+    </div>
+
+    <div class="drawer-section">
+      <h4>Strategic Note</h4>
+      <p>${escapeHtml(issue.notes)}</p>
+    </div>
+  `;
+
+  if (issue.t3) {
+    html += `<div class="drawer-section"><h4>Live inspan Board State</h4><p>Ticket <code>${escapeHtml(issue.t3.label)}</code> is <strong>${escapeHtml(issue.t3.status)}</strong>${issue.t3.hasRunningWorker ? " with an active worker running" : ""}.</p></div>`;
+  }
+  if (blockers.length) {
+    html += `<div class="drawer-section"><h4>Blocked By (${blockers.length})</h4><div class="rel-chips">${
+      blockers.map(b => `<button class="rel-chip" data-jump="${b.id}" type="button">#${b.id} ${b.done ? "(done)" : b.updated ? "(new)" : ""}</button>`).join("")
+    }</div></div>`;
+  }
+  if (unlocks.length) {
+    html += `<div class="drawer-section"><h4>Unlocks (${unlocks.length})</h4><div class="rel-chips">${
+      unlocks.map(u => `<button class="rel-chip" data-jump="${u.id}" type="button">#${u.id} ${u.updated ? "(new)" : ""}</button>`).join("")
+    }</div></div>`;
+  }
+  if (children.length) {
+    html += `<div class="drawer-section"><h4>Sub-Issues (${children.length})</h4><div class="rel-chips">${
+      children.map(c => `<button class="rel-chip" data-jump="${c.id}" type="button">#${c.id} (${(STATUS_META[c.status] || STATUS_META.ready).label})</button>`).join("")
+    }</div></div>`;
+  }
+  if (issue.parent) {
+    html += `<div class="drawer-section"><h4>Parent Epic</h4><div class="rel-chips"><button class="rel-chip" data-jump="${issue.parent}" type="button">#${issue.parent}</button></div></div>`;
+  }
+
+  html += `
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+      <a class="gh-cta" href="${REPO}/issues/${issue.id}" target="_blank" rel="noopener">Open #${issue.id} on GitHub</a>
+      ${issue.pr ? `<a class="gh-cta" href="${REPO}/pull/${issue.pr.number}" target="_blank" rel="noopener">Open PR #${issue.pr.number}</a>` : ""}
+    </div>
+  `;
+
+  const body = document.getElementById("drawerBody");
+  body.innerHTML = html;
+  body.querySelectorAll("[data-jump]").forEach(btn => {
+    btn.addEventListener("click", () => selectIssue(Number(btn.dataset.jump)));
+  });
+
+  drawer.classList.add("open");
+  drawer.setAttribute("aria-hidden", "false");
+}
+
+function closeDrawer() {
+  state.selectedId = null;
+  const drawer = document.getElementById("drawer");
+  drawer.classList.remove("open");
+  drawer.setAttribute("aria-hidden", "true");
+  renderDAG();
+  renderWaves();
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
+}
+
+function syncUI() {
+  document.querySelectorAll("#wavePills .pill").forEach(b => b.classList.toggle("active", b.dataset.wave === state.wave));
+  document.querySelectorAll("#statusPills .pill").forEach(b => b.classList.toggle("active", b.dataset.status === state.status));
+  updateLiveHeader();
+  renderPulse();
+  renderDAG();
+  renderWaves();
+  if (state.selectedId && BY_ID[state.selectedId]) openDrawer(BY_ID[state.selectedId]);
+}
+
+// Event bindings
+document.querySelectorAll("#wavePills .pill").forEach(btn => {
+  btn.addEventListener("click", () => { state.wave = btn.dataset.wave; syncUI(); });
+});
+document.querySelectorAll("#statusPills .pill").forEach(btn => {
+  btn.addEventListener("click", () => { state.status = btn.dataset.status; syncUI(); });
+});
+
+const searchInput = document.getElementById("search");
+searchInput.addEventListener("input", () => { state.query = searchInput.value.trim(); syncUI(); });
+document.getElementById("drawerClose").addEventListener("click", closeDrawer);
+document.getElementById("refreshBtn").addEventListener("click", refreshLive);
+
+// Auto-refresh timer
+let timer = null;
+const autoBtn = document.getElementById("autoBtn");
+const autoLabel = document.getElementById("autoLabel");
+function resetTimer() {
+  if (timer) clearInterval(timer);
+  if (state.autoRefresh) {
+    const ms = state.liveMode === "bridge" ? 30000 : 60000;
+    autoLabel.textContent = `Auto ${ms / 1000}s`;
+    autoBtn.classList.add("is-on");
+    timer = setInterval(() => { if (!document.hidden) refreshLive(); }, ms);
+  } else {
+    autoLabel.textContent = "Auto Off";
+    autoBtn.classList.remove("is-on");
+  }
+}
+autoBtn.addEventListener("click", () => { state.autoRefresh = !state.autoRefresh; resetTimer(); });
+
+// Live source popover
+const pop = document.getElementById("sourcePopover");
+const tokenInput = document.getElementById("ghToken");
+const bridgeInput = document.getElementById("bridgeUrl");
+document.getElementById("liveBadge").addEventListener("click", () => {
+  tokenInput.value = storeGet("t3cm_dash_token");
+  bridgeInput.value = storeGet("t3cm_dash_bridge");
+  pop.classList.toggle("open");
+});
+document.getElementById("closePop").addEventListener("click", () => pop.classList.remove("open"));
+document.getElementById("saveSource").addEventListener("click", () => {
+  storeSet("t3cm_dash_token", tokenInput.value.trim());
+  storeSet("t3cm_dash_bridge", bridgeInput.value.trim());
+  etagCache.clear();
+  pop.classList.remove("open");
+  refreshLive();
+});
+document.getElementById("clearSource").addEventListener("click", () => {
+  storeSet("t3cm_dash_token", "");
+  storeSet("t3cm_dash_bridge", "");
+  tokenInput.value = "";
+  bridgeInput.value = "";
+  etagCache.clear();
+  pop.classList.remove("open");
+  refreshLive();
+});
+
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") {
+    if (pop.classList.contains("open")) pop.classList.remove("open");
+    else if (state.selectedId) closeDrawer();
+    else if (state.query) { searchInput.value = ""; state.query = ""; syncUI(); }
+  } else if (e.key === "/" && document.activeElement !== searchInput && !pop.contains(document.activeElement)) {
+    e.preventDefault();
+    searchInput.focus();
+  } else if (e.key === "r" && document.activeElement !== searchInput && !pop.contains(document.activeElement) && !e.metaKey && !e.ctrlKey) {
+    refreshLive();
+  }
+});
+
+// Theme toggle
+const root = document.documentElement;
+const themeBtn = document.getElementById("themeToggle");
+const themeLabel = document.getElementById("themeLabel");
+const themeIcon = document.getElementById("themeIcon");
+function applyTheme(t) {
+  root.setAttribute("data-theme", t);
+  themeLabel.textContent = t === "dark" ? "Light" : "Dark";
+  themeIcon.innerHTML = t === "dark"
+    ? '<circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3"/>'
+    : '<path d="M13.5 9.8A5.5 5.5 0 0 1 6.2 2.5a5.5 5.5 0 1 0 7.3 7.3z"/>';
+}
+const prefersLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
+applyTheme(prefersLight ? "light" : "dark");
+themeBtn.addEventListener("click", () => applyTheme(root.getAttribute("data-theme") === "dark" ? "light" : "dark"));
+
+// Boot: render baseline immediately, then pull live data
+rebuildIndices();
+syncUI();
+resetTimer();
+refreshLive().then(resetTimer);
+</script>
+</body>
+</html>
