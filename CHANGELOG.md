@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.0](https://github.com/OttoOps/inspan/compare/v0.32.0...v0.33.0) - 2026-12-03
+
+### Added
+
+- move release and docs links to OttoOps/inspan
+- say inspan in the binary's messages and UI
+- rename wire names to inspan, keep the old
+- rename T3CM_* variables to INSPAN_*
+
+### Fixed
+
+- *(board)* cap Initiatives and fold landing panes
+
+### Other
+
+- add the t3-codemode to Inspan migration guide
+- describe the crate as Inspan
+- rebrand the docs and README to Inspan
+- rename test fixtures and stubs to inspan
+- *(design)* point the G1 follow-up at #568
+- *(design)* record G1 on the #524 fixes
+- *(design)* make the owner's cold look gate G1
+
 ### Migrating from t3-codemode
 
 t3-codemode is now Inspan: the `t3cm` command is `inspan`, the service is
