@@ -8,5 +8,6 @@ examine_globs = [
 profile = "mutants"
 test_tool = "nextest"
 additional_cargo_args = ["--test", "all"]
-additional_cargo_test_args = ["-E", "test(/^pr_chaos::/)"]
 minimum_test_timeout = 60
+timeout_multiplier = 2.0
+build_timeout_multiplier = 2.0
