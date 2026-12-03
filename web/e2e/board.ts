@@ -143,3 +143,20 @@ export async function watchCsp(page: Page): Promise<() => Promise<string[]>> {
     ...(await page.evaluate(() => (window as unknown as { __cspViolations: string[] }).__cspViolations)),
   ];
 }
+
+export async function holdStream(page: Page, state: unknown): Promise<void> {
+  await page.addInitScript((data: string) => {
+    class HeldEventSource extends EventTarget {
+      onerror: ((event: Event) => void) | null = null;
+      readyState = 1;
+      constructor(readonly url: string) {
+        super();
+        setTimeout(() => this.dispatchEvent(new MessageEvent("state", { data })), 0);
+      }
+      close(): void {
+        this.readyState = 2;
+      }
+    }
+    Object.assign(window, { EventSource: HeldEventSource });
+  }, JSON.stringify(state));
+}
