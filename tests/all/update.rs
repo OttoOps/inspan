@@ -493,6 +493,13 @@ case "$2" in
         elif [ "$4" = FragmentPath ]; then cat "$S/$key.fragment" 2>/dev/null || echo '{u}'/"$unit";
         elif alive && [ ! -e "$S/hide-pid" ]; then cat "$S/$key.pid"; else echo 0; fi ;;
   stop) stop ;;
+  disable)
+    l='{u}'/"$unit"
+    while [ -L "$l" ]; do
+      n=$(readlink "$l"); rm "$l"
+      case "$n" in /*) l="$n" ;; *) l='{u}'/"$n" ;; esac
+      case "$l" in '{u}'/*) ;; *) break ;; esac
+    done ;;
   restart)
     stop
     setsid "$S/service" "$key" >> "$S/log" 2>&1 < /dev/null &
@@ -606,6 +613,58 @@ esac
         assert_eq!(std::fs::read_to_string(bin.join("inspan")).unwrap(), "an earlier inspan");
         assert_eq!(std::fs::read_to_string(svc.units().join("inspan.service")).unwrap(), "an earlier unit");
         assert_eq!(leftovers(&svc.env.bin), ["inspan", "t3cm"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_move_keeps_a_dangling_inspan_unit_link() {
+        let svc = legacy_installed().await;
+        std::fs::write(svc.fake().join("inspan-crashes"), "").unwrap();
+        let elsewhere = svc.env.dir.path().join("units-elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let hop = svc.units().join("hop.service");
+        std::os::unix::fs::symlink(elsewhere.join("inspan.service"), &hop).unwrap();
+        let link = svc.units().join("inspan.service");
+        std::os::unix::fs::symlink(&hop, &link).unwrap();
+        let (out, svc) = tokio::task::spawn_blocking(move || (legacy_update(&svc), svc)).await.unwrap();
+        let t = text(&out);
+        assert!(!out.status.success(), "{t}");
+        assert!(t.contains("the t3-codemode service is back as it was"), "{t}");
+        assert!(svc.alive("t3-codemode") && !svc.alive("inspan"));
+        assert_eq!(std::fs::read_link(&link).unwrap(), hop, "the link stays");
+        assert_eq!(std::fs::read_link(&hop).unwrap(), elsewhere.join("inspan.service"), "so does the link it names");
+        assert!(!elsewhere.join("inspan.service").exists(), "the unit the move wrote through the link goes");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_move_never_removes_a_file_it_did_not_create() {
+        let svc = legacy_installed().await;
+        let link = svc.units().join("inspan.service");
+        std::os::unix::fs::symlink("inspan.service.d/port.conf", &link).unwrap();
+        let port_conf = svc.units().join(format!("{LEGACY_UNIT}.d/port.conf"));
+        let before = std::fs::read_to_string(&port_conf).unwrap();
+        let (out, svc) = tokio::task::spawn_blocking(move || (legacy_update(&svc), svc)).await.unwrap();
+        let t = text(&out);
+        assert!(!out.status.success(), "{t}");
+        assert!(t.contains("the t3-codemode service is back as it was"), "{t}");
+        assert!(svc.alive("t3-codemode") && !svc.alive("inspan"));
+        assert_eq!(std::fs::read_to_string(&port_conf).unwrap(), before, "the legacy drop-in it moved comes back");
+        assert_eq!(std::fs::read_link(&link).unwrap(), Path::new("inspan.service.d/port.conf"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_move_leaves_the_legacy_unit_untouched() {
+        let svc = legacy_installed().await;
+        std::fs::write(svc.fake().join("inspan-crashes"), "").unwrap();
+        let unit = svc.units().join(LEGACY_UNIT);
+        let long_ago = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        std::fs::File::options().write(true).open(&unit).unwrap().set_modified(long_ago).unwrap();
+        let (out, svc) = tokio::task::spawn_blocking(move || (legacy_update(&svc), svc)).await.unwrap();
+        let t = text(&out);
+        assert!(!out.status.success(), "{t}");
+        assert!(t.contains("the t3-codemode service is back as it was"), "{t}");
+        assert!(svc.alive("t3-codemode"));
+        assert_eq!(std::fs::read_to_string(&unit).unwrap(), legacy_unit());
+        assert_eq!(std::fs::metadata(&unit).unwrap().modified().unwrap(), long_ago, "the rollback never rewrites it");
     }
 
     #[tokio::test(flavor = "multi_thread")]
