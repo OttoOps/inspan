@@ -57,6 +57,7 @@ export function boardState(overrides: Partial<BoardState> = {}): BoardState {
       version: "0.35.0",
       t3: { connected: true, lastError: null },
       tokenExpiresAt: null,
+      tokenExpiresIso: null,
       watcher: { lastPass: null, lastPassAt: null, alive: true },
       openLinks: "tab",
       undoSecs: 5,

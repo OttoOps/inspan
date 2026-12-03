@@ -279,7 +279,8 @@ parent and a child, and the service keeps every link and message in its store.
   answer. The pick history keeps the latest 2000 picks, and a bad window
   throws.
 - `wf.status()` returns the service's state as the board header shows it:
-  `version`, `t3`, `tokenExpiresAt`, `watcher`, `openLinks`, `update` and
+  `version`, `t3`, `tokenExpiresAt` (in the server's zone) and
+  `tokenExpiresIso`, `watcher`, `openLinks`, `update` and
   `skills`, the check of the installed Inspan workflow skills and setup steps
   described in [Install the skills with Inspan](getting-started.md#install-the-skills-with-inspan).
   It needs no caller and reads the skills fresh.

@@ -1657,6 +1657,49 @@ async fn close_ticket_optionally_notifies_the_thread() {
 }
 
 #[tokio::test]
+async fn the_service_view_sends_the_token_expiry_as_iso_beside_its_text() {
+    use inspan::app::App;
+    use inspan::clock::{FakeClock, local_datetime, parse_ts};
+    use inspan::fake::{FakeDesktop, FakeGitHub, FakeRemotes, FakeT3, FakeTailscale};
+    use inspan::store::Store;
+    use inspan::t3::{BoxFut, T3Client, T3Error, T3Status};
+    use std::sync::Arc;
+
+    const EXPIRES: &str = "2026-11-19T17:00:00Z";
+
+    struct ExpiringT3(FakeT3);
+
+    impl T3Client for ExpiringT3 {
+        fn call<'a>(&'a self, tool: &'a str, args: Value) -> BoxFut<'a, Result<Value, T3Error>> {
+            self.0.call(tool, args)
+        }
+
+        fn list_tools(&self) -> BoxFut<'_, Result<Vec<Value>, T3Error>> {
+            self.0.list_tools()
+        }
+
+        fn status(&self) -> T3Status {
+            T3Status { connected: true, token_expires_at: Some(EXPIRES.into()), ..T3Status::default() }
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::with_host_and_tailscale(
+        Config::default(),
+        Arc::new(Store::open(dir.path()).unwrap()),
+        Arc::new(ExpiringT3(FakeT3::new())),
+        Arc::new(FakeClock::at(T0)),
+        Arc::new(FakeRemotes::default()),
+        Arc::new(FakeGitHub::default()),
+        Arc::new(FakeDesktop::default()),
+        Arc::new(FakeTailscale::default()),
+    );
+    let v = app.wf.service_view();
+    assert_eq!(v["tokenExpiresIso"], EXPIRES, "{v}");
+    assert_eq!(v["tokenExpiresAt"], local_datetime(parse_ts(EXPIRES).unwrap()), "the server's text stays: {v}");
+}
+
+#[tokio::test]
 async fn close_ticket_refuses_when_a_newer_running_observation_overtakes_a_stale_idle_read() {
     use inspan::app::App;
     use inspan::clock::FakeClock;
@@ -7496,8 +7539,18 @@ return { before, open, ...kept, split: li().length };
     assert_eq!(r["evicted"], true, "an open group stays open when its oldest row leaves the feed: {r}");
 }
 
+pub(crate) const PIN_GMT9: &str = r#"
+globalThis.Intl = { DateTimeFormat: function () { return { formatToParts: (d) => {
+  const z = new Date(d.getTime() + 9 * 3600000);
+  const two = (n) => String(n).padStart(2, "0");
+  return [["year", String(z.getUTCFullYear())], ["literal", "-"], ["month", two(z.getUTCMonth() + 1)], ["literal", "-"], ["day", two(z.getUTCDate())],
+    ["literal", ", "], ["hour", two(z.getUTCHours())], ["literal", ":"], ["minute", two(z.getUTCMinutes())], ["literal", " "], ["timeZoneName", "GMT+9"]]
+    .map(([type, value]) => ({ type, value }));
+} }; } };
+"#;
+
 #[tokio::test]
-async fn an_age_tooltip_names_the_zone_its_clock_reads_in() {
+async fn an_age_tooltip_reads_in_the_viewers_zone() {
     let (html, st) = two_gate_page().await;
     let r = page_scenario(
         &html,
@@ -7506,19 +7559,45 @@ async fn an_age_tooltip_names_the_zone_its_clock_reads_in() {
             r##"{ROWS}
 const tree = [T("acme/a#1", {{ status: "running", lastUp: "16:21 MST", upAt: "2026-11-18T23:21:00Z" }}), T("acme/b#2", {{ lastUp: "16:00 MST" }})];
 const tip = () => row("acme/a#1").querySelector('[data-part="tm"]').getAttribute("title");
-globalThis.Intl = {{ DateTimeFormat: function () {{ return {{ formatToParts: () => [{{ type: "hour", value: "23" }}, {{ type: "timeZoneName", value: "UTC" }}] }}; }} }};
+{PIN_GMT9}
 emitState({{ ...base, cards: [], tree }});
-const browser = tip();
+const viewer = tip();
 delete globalThis.Intl;
 emitState({{ ...base, cards: [], tree: [{{ ...tree[0], upAt: "2026-11-18T23:22:00Z" }}, tree[1]] }});
-return {{ browser, bare: tip() }};
+return {{ viewer, bare: tip() }};
 "##
         ),
     );
-    let browser = r["browser"].as_str().unwrap_or_default();
-    assert!(browser.ends_with(" UTC"), "the label names the browser zone the time is read in: {r}");
+    assert_eq!(r["viewer"], "2026-11-19 08:21 GMT+9", "the tooltip reads the time in the browser's zone: {r}");
+    assert_eq!(r["bare"], "16:21 MST", "without Intl the tooltip keeps the server's own time: {r}");
+}
+
+#[tokio::test]
+async fn the_service_tooltip_reads_in_the_viewers_zone() {
+    let (html, st) = two_gate_page().await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"
+const service = {{ ...base.service, tokenExpiresAt: "2026-11-19 10:00 MST", tokenExpiresIso: "2026-11-19T17:00:00Z",
+  watcher: {{ ...base.service.watcher, alive: true, lastPass: "09:30 MST", lastPassAt: "2026-11-19T16:30:00Z" }} }};
+{PIN_GMT9}
+emitState({{ ...base, service }});
+const viewer = document.getElementById("svc").title;
+delete globalThis.Intl;
+emitState({{ ...base, service: {{ ...service, watcher: {{ ...service.watcher, lastPassAt: "2026-11-19T16:31:00Z" }} }} }});
+return {{ viewer, bare: document.getElementById("svc").title }};
+"##
+        ),
+    );
+    let viewer = r["viewer"].as_str().unwrap_or_default();
+    for want in ["Last check 2026-11-20 01:30 GMT+9", "T3 token expires 2026-11-20 02:00 GMT+9", "Times are GMT+9"] {
+        assert!(viewer.contains(want), "missing {want}: {r}");
+    }
+    assert!(!viewer.contains("MST"), "no server-zone time when the browser can read its own: {r}");
     let bare = r["bare"].as_str().unwrap_or_default();
-    assert!(!bare.contains("MST") && !bare.contains("UTC"), "no zone label without Intl: {r}");
+    assert!(bare.contains("Last check 09:30 MST") && bare.contains("T3 token expires 2026-11-19 10:00 MST"), "{r}");
 }
 
 #[tokio::test]

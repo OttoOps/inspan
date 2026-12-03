@@ -7,7 +7,7 @@ use inspan::fake::{Failure, FakeTokens, Rule, disabled_provider, project, provid
 use inspan::server;
 use inspan::store::{Limit, PickRecord};
 
-use crate::board::run_page_async_with;
+use crate::board::{PIN_GMT9, run_page_async_with};
 use crate::common::*;
 
 const OPUS: &str = "claude-opus-5-5";
@@ -459,6 +459,25 @@ return {
     assert!(tip.contains(&format!("Limit resets {reset} (usage limit)")), "{tip}");
     assert_eq!(r["hook"], json!(["pool"]));
     assert_eq!(r["opens"], "function");
+}
+
+#[tokio::test]
+async fn a_limited_members_reset_reads_in_the_viewers_zone() {
+    let r = header(
+        one_to_three(),
+        |h| limit(h, "claude-a"),
+        &format!(
+            r##"{PIN_GMT9}
+emitState(base);
+document.getElementById("route-btn").dispatch("click");
+return {{ wide: text("route-wide"), tipText: tip().textContent }};"##
+        ),
+    )
+    .await;
+    assert_eq!(r["wide"], "claude-b 75%claude-a 25% until 06:00", "{r}");
+    let tip = r["tipText"].as_str().unwrap();
+    assert!(tip.contains("limited until 06:00. Limit resets 06:00 (usage limit)"), "{tip}");
+    assert!(!tip.contains(&local_clock(RESET)), "no server-zone time when the browser can read its own: {tip}");
 }
 
 #[tokio::test]

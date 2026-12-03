@@ -1361,6 +1361,7 @@ pub struct ServiceView {
     pub version: &'static str,
     pub t3: ServiceT3,
     pub token_expires_at: Option<String>,
+    pub token_expires_iso: Option<String>,
     pub watcher: WatcherView,
     pub open_links: OpenLinks,
     pub undo_secs: u64,
@@ -5009,6 +5010,7 @@ impl Wf {
             version: env!("CARGO_PKG_VERSION"),
             t3: ServiceT3 { connected: t3.connected, last_error: t3.last_error },
             token_expires_at: t3.token_expires_at.as_deref().map(local_clock_date),
+            token_expires_iso: t3.token_expires_at,
             watcher: WatcherView {
                 last_pass: last.as_deref().map(local_clock),
                 last_pass_at: last,
