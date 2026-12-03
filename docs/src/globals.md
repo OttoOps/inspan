@@ -418,15 +418,25 @@ itself. Each step lands in the ticket's digest as a "handled for you" line.
 | `opened`, with `publishing` | Checks that the Publishing line names the format and each pass, and that the description on the forge has every heading, element and `Refs #<n>` line the format sets | `open`, or `rewrite` with the rewrite request in `message` and the gaps in `missing` |
 | `updated` | Records the new head and drops any merge card for an older head | `recorded`, with the `dropped` card ids |
 | `ready` | Reads the PR on its forge, resolves the [delivery slot](config.md#workflow-layer) for its changed files, and opens the ticket's merge card with the answers the slot calls for | `gated` with the `card` and its `options` |
-| `ready`, any check still running, required or not, such as CodeRabbit's | Marks the PR; PR reconcile opens the card once every check finishes | `waiting` |
-| `ready`, a check failed | Nothing on the board; a failure reconcile finds later comes back as a reply | `failing` with the `checks` |
+| `ready`, a check that counts still running | Marks the PR; PR reconcile opens the card once every check that counts finishes | `waiting` |
+| `ready`, a check that counts failed | Nothing on the board; a failure reconcile finds later comes back as a reply | `failing` with the `checks` |
 | `ready`, draft, moved head or merge conflict | Nothing | `refused` with a `reason` |
+
+A check counts when the PR's base branch requires it, through a ruleset or
+branch protection. When the base requires no checks, every check on the head
+counts, CodeRabbit's included. A check that does not count, such as a
+`mutants` job, holds nothing. The merge card names it while it runs or after
+it fails, and the `gated` result lists it in `advisory`. GitHub's
+`isRequired` field tells the two apart in the same query that reads the
+checks. GitLab merge requests judge every status on their pipeline, as before.
+[ADR 0031](https://github.com/OttoOps/inspan/blob/main/docs/adr/0031-gate-merges-on-required-checks.md)
+has the reasoning.
 
 The format comes from the ticket's `wf.openChild({..., pr})`. `format: "pr"`
 requires the `pr` skill's Summary, Evidence and Merge Danger sections with
 their elements, and `sections` maps more headings to the text each must
-hold. A PR whose merge state is `BLOCKED` or `BEHIND` with every check passed
-still gets its card, and the card names the block. For each reviewer whose
+hold. A PR whose merge state is `BLOCKED` or `BEHIND` with every check that
+counts passed still gets its card, and the card names the block. For each reviewer whose
 latest review requests changes, it names the reviewer and the commit that
 review is on, as the current head or an earlier head.
 
@@ -466,15 +476,16 @@ GitHub computes the merge state lazily, so while an open pull request reports
 | Is already in the merge queue | Nothing | `queued` with its position and `approval` id |
 | Has a merge queue and is mergeable | `enqueuePullRequest` with `expectedHeadOid = head` | `queued` with its position and `approval` id. The id is `null` when reconcile retired the wait while the enqueue was in flight |
 | Has a merge queue and is not mergeable yet | Records it as waiting to be queued | `waiting` with its `mergeState` and `approval` id |
-| Is `CLEAN` or `HAS_HOOKS` with a check on its head still running | Records it as waiting | `waiting` with its `mergeState` and `approval` id |
+| Is `CLEAN` or `HAS_HOOKS` with a check that counts still running on its head | Records it as waiting | `waiting` with its `mergeState` and `approval` id |
 | Has no merge queue and is mergeable | `mergePullRequest` with `method`, else the repo's default, and `expectedHeadOid = head` | `merged` with the commit |
-| Has no merge queue, and is `BLOCKED`, `UNKNOWN`, or `UNSTABLE` with a check still running | Records it as waiting to be merged | `waiting` with its `mergeState` and `approval` id |
+| Has no merge queue, and is `BLOCKED`, `UNKNOWN`, or `UNSTABLE` with a check that counts still running | Records it as waiting to be merged | `waiting` with its `mergeState` and `approval` id |
 | Has no merge queue and is `BEHIND`, `DIRTY` or otherwise not mergeable | Nothing | `refused` |
-| Has a check on its head that failed | Nothing | `refused`, naming the check |
+| Has a check that counts on its head that failed | Nothing | `refused`, naming the check |
 
 Mergeable means a `mergeStateStatus` of `CLEAN` or `HAS_HOOKS` with no check
-on the head running or failed, or `UNSTABLE` when every check on the head that did not pass ended `CANCELLED`, `SKIPPED` or
-`NEUTRAL`. GitHub's own merge button accepts any `UNSTABLE` pull request, but
+that counts running or failed on the head, or `UNSTABLE` when every check that counts and did not pass ended `CANCELLED`, `SKIPPED` or
+`NEUTRAL`. Checks count as [`wf.pr`](#wfpr) says, and a check that does not
+count shows up in the result's `advisory` while it runs or after it fails. GitHub's own merge button accepts any `UNSTABLE` pull request, but
 `UNSTABLE` also covers a failed optional check, so `wf.merge` reads the
 checks. A check that ended `FAILURE`, `ERROR`, `TIMED_OUT`, `ACTION_REQUIRED`,
 `STALE` or any other outcome makes it refuse, and a check still running makes

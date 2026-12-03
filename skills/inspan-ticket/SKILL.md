@@ -651,9 +651,12 @@ A worker's "ready to merge" message that reaches this thread (above), or
 a merge card inspan opened arrives only when inspan could not merge on it
 ("On the user's word"); go straight there. Verify on the forge first.
 
-- **GitHub:** `gh pr view <number> -R <repo> --json state,isDraft,headRefOid,mergeStateStatus,statusCheckRollup,files`.
-  The PR is open and not a draft, `headRefOid` equals the head the worker
-  named, every check passed, and `mergeStateStatus` is `CLEAN`.
+- **GitHub:** `gh pr view <number> -R <repo> --json state,isDraft,headRefOid,mergeStateStatus,statusCheckRollup,files`,
+  and `gh pr checks <number> -R <repo> --required` for the checks the base
+  branch requires. The PR is open and not a draft, `headRefOid` equals the
+  head the worker named, every check that counts (below) passed, and
+  `mergeStateStatus` is `CLEAN`, or `UNSTABLE` only from checks that do not
+  count.
 - **Tracked GitLab:** `glab api --hostname <host>
   projects/<enc path>/merge_requests/<iid>` shows `state` `opened`,
   `draft` false, `sha` equal to the head the worker named, and
@@ -689,10 +692,15 @@ a merge card inspan opened arrives only when inspan could not merge on it
 - **Untracked forge:** the repo's documented status command shows the same
   facts.
 
-Every check means every check on the head, CodeRabbit's and any other bot
-reviewer's included, even where the repo does not require it. A pending
-check is waited out (end the turn; the worker reports again). A failing one
-goes back to the worker. In a repo with no CI, run the brief's checks on the
+The checks that count are the ones the PR's base branch requires, through
+a ruleset or branch protection. A check the base does not require, such as
+a `mutants` job, is advisory. Name it when it is pending or failed, and
+neither wait for it nor send it back. When the base requires no checks at
+all, every check on the head counts, CodeRabbit's and any other bot
+reviewer's included. A pending check that counts is waited out (end the
+turn; the worker reports again). A failing one goes back to the worker.
+Where a repo enforces CodeRabbit's approval, the ruleset's required review
+holds the merge and keeps `mergeStateStatus` at `BLOCKED` until it approves. In a repo with no CI, run the brief's checks on the
 PR head yourself, in a detached temporary worktree that you remove
 afterwards (`git -C <main workspace root> worktree add --detach <tmp path>
 <head sha>`, run, `git -C <main workspace root> worktree remove <tmp
@@ -794,9 +802,10 @@ Record the approved stage ids from the user's reply so later `gate: "chain"`
 stages in that prefix run without a second gate.
 
 1. Check the PR against the head the answered gate names: it is open, not a
-   draft, and at that head, and no check failed, and take the full SHA from
-   its `headRefOid` (`sha` on GitLab). A failing check goes back to the
-   worker, even when the forge would merge the PR anyway (`UNSTABLE`). A
+   draft, and at that head, and no check that counts ("Ready to merge")
+   failed, and take the full SHA from its `headRefOid` (`sha` on GitLab). A
+   failing check that counts goes back to the worker, even when the forge
+   would merge the PR anyway (`UNSTABLE`); an advisory one holds nothing. A
    check still running needs nothing from this thread: `wf.merge` holds the
    approval as `waiting` until it finishes, so the approved merge proceeds
    without a second "merge". `wf.merge` handles the merge state. A head that
@@ -967,8 +976,9 @@ query='query{repository(owner:"<owner>",name:"<name>"){pullRequest(number:<numbe
 isDraft mergeCommit{oid} headRefOid mergeStateStatus isInMergeQueue
 autoMergeRequest{enabledAt} commits(last:1){nodes{commit{oid
 statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename
-... on CheckRun{name status conclusion} ... on StatusContext{context
-state}}}}}}}}}}'`, falling back to `gh pr view <number> -R <repo> --json
+... on CheckRun{name status conclusion isRequired(pullRequestNumber:<number>)}
+... on StatusContext{context state
+isRequired(pullRequestNumber:<number>)}}}}}}}}}}'`, falling back to `gh pr view <number> -R <repo> --json
 statusCheckRollup` when `hasNextPage` is true). On a tracked GitLab host,
 each run reads the MR (`glab api --hostname <host> projects/<enc
 path>/merge_requests/<iid>`), its train car (`projects/<enc
@@ -1008,13 +1018,15 @@ is `idle`, `fresh` or `stale` is in the queue;
     End the turn quietly.
   - With the reconcile off (`board.reconcileIdleMinutes` `0`): nothing
     queues it for you. Before calling `wf.merge` again, repeat "On the
-    user's word" item 1's check gate on the approved head: when `isDraft` is
-    true or any check failed (even at `UNSTABLE`), delete the task, clear
-    `wf.gate({ clear: true })` when this thread has a parent, and send it
-    back to the worker; when any check is still pending (including an
-    optional check that re-ran while `mergeStateStatus` is `CLEAN` or
-    `HAS_HOOKS`), do not call `wf.merge` and end the turn quietly. Only once
-    every check has finished with none failed and `mergeStateStatus` is
+    user's word" item 1's check gate on the approved head, where a check
+    counts when its `isRequired` is true, or every check counts when none
+    is: when `isDraft` is true or any check that counts failed (even at
+    `UNSTABLE`), delete the task, clear `wf.gate({ clear: true })` when this
+    thread has a parent, and send it back to the worker; when any check
+    that counts is still pending (including one that re-ran while
+    `mergeStateStatus` is `CLEAN` or `HAS_HOOKS`), do not call `wf.merge`
+    and end the turn quietly. Only once every check that counts has
+    finished with none failed and `mergeStateStatus` is
     `CLEAN`, `HAS_HOOKS`, or `UNSTABLE`, call `wf.merge` again at the
     approved head and act on its outcome as item 2 says, except that a
     `queued` or `waiting` outcome updates this task's prompt with the new

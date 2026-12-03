@@ -220,7 +220,9 @@ class MergeRouteTests(unittest.TestCase):
         self.assertIn("isDraft", query)
         self.assertIn("statusCheckRollup", query)
         self.assertIn('Before calling `wf.merge` again, repeat "On the user\'s word" item 1\'s check gate', watch)
-        self.assertIn("including an optional check that re-ran while `mergeStateStatus` is `CLEAN` or `HAS_HOOKS`", watch)
+        self.assertIn("isRequired(pullRequestNumber:<number>)", query)
+        self.assertIn("a check counts when its `isRequired` is true, or every check counts when none is", watch)
+        self.assertIn("including one that re-ran while `mergeStateStatus` is `CLEAN` or `HAS_HOOKS`", watch)
         self.assertIn("do not call `wf.merge` and end the turn quietly", watch)
 
     def test_an_untracked_forge_ticket_starts_its_merge_watch_when_the_pr_opens(self):
