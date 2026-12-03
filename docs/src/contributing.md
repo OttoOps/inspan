@@ -248,10 +248,12 @@ from the Actions tab. It has three parts:
   [#494](https://github.com/OttoOps/inspan/issues/494): the scheduled run
   skips it, and a dispatch runs it only when its `mutants` input is checked.
   `cargo-mutants`, configured in `.cargo/mutants.toml`, mutates `src/reconcile.rs`, `src/wf_pr.rs`, `src/merge.rs`, `src/board.rs`
-  and `src/wf.rs` and grades each mutant with the `pr_chaos` tests only, so a
-  survivor is a change the chaos oracle does not notice. Eight shards run in
-  parallel, and the `mutants-survivors` artifact collects `missed.txt` and
-  `timeout.txt`.
+  and `src/wf.rs` and grades each mutant with the whole `--test all` suite
+  under nextest, so a survivor is a change no test notices. Eight shards run
+  in parallel, and the `mutants-survivors` artifact collects `missed.txt` and
+  `timeout.txt`. At about 90 seconds a mutant, the eight shards cannot grade
+  every mutant in their 300 minutes, so #494 moves this job to its own
+  sized workflow.
 
 A dispatch can set the seed count, the first seed, and a planted sentinel. A
 sentinel builds with `test-sentinels`, so the sweep fails on purpose and shows
@@ -271,23 +273,42 @@ with `issues: write` granted to that job alone.
 `.github/workflows/mutants-diff.yml` runs the same mutation grading, limited to
 the lines a change makes. It is paused until
 [#494](https://github.com/OttoOps/inspan/issues/494): pull requests no
-longer start it, and it runs only when dispatched from the Actions tab, where it
-grades the last commit of the branch it runs on. Its first step skips the rest
-when none of the changed files is in `.cargo/mutants.toml`'s `examine_globs`.
-Otherwise it diffs that commit against its parent, runs
-`cargo mutants --in-diff` with the `mutants` profile and the `pr_chaos` tests,
-and writes the caught, missed, timeout and unviable counts per file to the job
-summary, with each missed and timed-out mutant listed below the table. The
-`mutants-diff` artifact holds the same files.
+longer start it, and it runs only when dispatched. To grade a branch, run:
+
+```bash
+gh workflow run mutants-diff.yml --ref <branch> -f base=<commit> -f head=<commit> -f shards=<n>
+```
+
+`head` defaults to the tip of `<branch>` and `base` to the parent of `head`,
+so a dispatch with no inputs grades the branch's last commit. Both commits must be
+in this repository, so a pull request from a fork is graded after its commits
+are pushed here. To grade a whole
+pull request, pass its merge base as `base`. When `head` is not the tip of
+`<branch>`, the job checks `head` out and copies `.cargo/mutants.toml` and
+`.cargo/config.toml` from `<branch>` over it, so an older commit is graded
+with the current grading setup. `shards`, from 1 to 20 and 1 by default, splits
+the mutants across that many jobs. A mutant takes about 90 seconds and each shard
+spends about 10 minutes on setup and the baseline run, so allow one shard for
+every 20 or so mutants.
+
+A plan job diffs `base..head` and stops when none of the changed files is in
+`.cargo/mutants.toml`'s `examine_globs`. Each shard runs
+`cargo mutants --in-diff` with the `mutants` profile and the whole `--test all`
+suite under nextest, inside a 10 GiB memory cap so one mutant cannot exhaust
+the runner. The report job runs even when shards fail, merges what they
+produced, and writes the caught, missed, timeout and unviable counts per file
+to the job summary, followed by each missed and timed-out mutant and the
+seconds per mutant, split into build and test. When a shard did not finish,
+the summary says how many and marks the counts as partial. The `mutants-diff` artifact holds the
+summary and each shard's `outcomes.json`.
 
 The check is advisory. It runs in its own workflow, outside the required
-`check` job in `ci.yml`, and it passes when mutants survive. It fails only when
-cargo-mutants itself fails, such as when the unmutated tree does not build.
-Expect survivors in `src/board.rs` rendering code, which the chaos tests do not
-reach. A survivor in code your PR adds is worth a look: either a `pr_chaos`
-invariant should notice the change, or the line is outside what the chaos
-oracle checks. It needs no secrets and runs with `contents: read`, so it works
-the same on pull requests from forks.
+`check` job in `ci.yml`, and it passes when mutants survive. A shard fails only
+when cargo-mutants itself fails, such as when the unmutated tree does not build
+or its tests fail. A survivor means no test in the suite notices that change:
+either a test should, or the line does nothing a test can see. It needs no
+secrets and runs with `contents: read`, so it works the same on pull requests
+from forks.
 
 ### Fuzzing
 
