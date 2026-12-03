@@ -9,7 +9,7 @@ mod embedded {
 }
 
 pub const EMBEDDED: bool = embedded::BUILT;
-pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
 img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const INDEX: &str = "index.html";
 const CSRF_PLACEHOLDER: &str = r#"<meta name="inspan-csrf" content="{{CSRF}}">"#;
@@ -81,12 +81,9 @@ pub(super) async fn index(State(web): State<Web>) -> Response {
 }
 
 pub(super) async fn asset(Path(path): Path<String>) -> Response {
-    match file(&path).filter(|_| path != INDEX) {
-        Some(bytes) => {
-            let cache = if path.starts_with("assets/") { IMMUTABLE } else { "no-store" };
-            respond(StatusCode::OK, content_type(&path), cache, bytes)
-        }
-        None => super::error(StatusCode::NOT_FOUND, "no such /v2 file"),
+    match file(&format!("assets/{path}")) {
+        Some(bytes) => respond(StatusCode::OK, content_type(&path), IMMUTABLE, bytes),
+        None => super::error(StatusCode::NOT_FOUND, "no such /v2 asset"),
     }
 }
 
