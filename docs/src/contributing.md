@@ -34,8 +34,8 @@ npm --prefix web ci && npm --prefix web run build && cargo build --release
 ```
 
 Without `web/dist/` the Rust checks still pass and `/v2` answers 503 with the
-build command. For live work on the app, run a local inspan and
-`npm run dev` in `web/`: Vite serves `http://localhost:5173/v2/` and proxies
+build command. For live work on the app, run a local inspan, then
+`npm ci && npm run dev` in `web/`: Vite serves `http://localhost:5173/v2/` and proxies
 `/api` to the inspan at `INSPAN_URL` (default `http://127.0.0.1:47731`). The
 [contribution guide](https://github.com/OttoOps/inspan/blob/main/.github/CONTRIBUTING.md)
 has the details and the app's own checks.
