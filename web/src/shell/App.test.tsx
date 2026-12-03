@@ -1,0 +1,87 @@
+import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import type { BoardApi } from "../api/board";
+import { ApiError } from "../api/errors";
+import type { LayoutClient } from "../api/layouts";
+import { BoardStoreProvider } from "../store/react";
+import { createBoardStore } from "../store/store";
+import { boardLayouts, boardState, card, flowView, usageStats } from "../test/fixtures";
+import { fakeEventSources } from "../test/fakeEventSource";
+import { App } from "./App";
+
+function renderApp(state: BoardApi["state"] = () => new Promise<never>(() => {})) {
+  const sources = fakeEventSources();
+  const api: BoardApi = {
+    state: vi.fn(state),
+    flow: vi.fn(async () => flowView()),
+    usageStats: vi.fn(async () => usageStats()),
+    answerCard: vi.fn(),
+    dismissCard: vi.fn(),
+  };
+  const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+  const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
+  store.start();
+  render(
+    <BoardStoreProvider store={store}>
+      <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "dispatch" }} storage={null} />
+    </BoardStoreProvider>,
+  );
+  return { store, sources };
+}
+
+describe("App shell", () => {
+  it("shows a loading line until the first snapshot arrives", () => {
+    renderApp();
+    expect(screen.getByText("Loading the board.")).toBeInTheDocument();
+    expect(screen.getByText("Connecting")).toBeInTheDocument();
+  });
+
+  it("renders the all-clear strip from an empty snapshot", async () => {
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", boardState()));
+    expect(screen.getByText("All clear. Nothing is waiting on you.")).toBeInTheDocument();
+    expect(screen.getByText("Live")).toBeInTheDocument();
+    expect(screen.getByText("1 / 2 slots")).toBeInTheDocument();
+  });
+
+  it("renders waiting cards with their human headline", async () => {
+    const { sources } = renderApp();
+    await act(async () =>
+      sources.last().emit("state", boardState({ cards: [card(), card({ id: "c2", kind: "blocker", text: "Sign in again" })] })),
+    );
+    expect(screen.getByRole("heading", { name: "Needs you" })).toBeInTheDocument();
+    expect(screen.getByText("Merge #81 at d4db97c?")).toBeInTheDocument();
+    expect(screen.getByText("Blocker")).toBeInTheDocument();
+  });
+
+  it("flags the board as stale while it is offline", async () => {
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", boardState()));
+    await act(async () => sources.last().fail());
+    expect(screen.getByText("Offline, reconnecting")).toBeInTheDocument();
+    expect(screen.getByText("Stale")).toBeInTheDocument();
+  });
+
+  it("hides the last session's board once the session is refused", async () => {
+    const { store, sources } = renderApp();
+    await act(async () => sources.last().emit("state", boardState({ cards: [card()] })));
+    vi.mocked(store.layoutClient.list).mockRejectedValueOnce(new ApiError("auth", "Pair this device again.", 401));
+    await act(async () => store.refreshLayouts());
+    expect(screen.getByRole("alert")).toHaveTextContent("Pair this device again.");
+    expect(screen.queryByText("Merge #81 at d4db97c?")).not.toBeInTheDocument();
+    expect(screen.queryByText("1 / 2 slots")).not.toBeInTheDocument();
+  });
+
+  it("switches theme, density and skin on the root element", async () => {
+    const user = userEvent.setup();
+    renderApp();
+    const root = document.documentElement;
+    await user.click(screen.getByRole("button", { name: "Theme: dark" }));
+    expect(root.dataset.theme).toBe("light");
+    await user.click(screen.getByRole("button", { name: "Compact" }));
+    expect(root.dataset.density).toBe("compact");
+    await user.click(screen.getByRole("button", { name: "Layout: dispatch" }));
+    expect(root.dataset.layout).toBe("workspace");
+  });
+});
