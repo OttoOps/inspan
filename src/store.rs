@@ -82,6 +82,8 @@ CREATE TABLE IF NOT EXISTS flow_dismissed_edges (
 CREATE TABLE IF NOT EXISTS flow_runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ask_launches (request TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS launch_after (thread TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS board_layouts (
+  kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (kind, id));
 "#;
 
 fn retire_pending(
@@ -673,6 +675,14 @@ pub struct BoardContext {
     pub name: String,
     pub spec: ContextSpec,
     pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayoutRow {
+    pub kind: String,
+    pub id: String,
+    pub data: String,
     pub updated_at: String,
 }
 
@@ -2346,6 +2356,46 @@ impl Store {
         )?;
         self.commit(tx)?;
         Ok(if old.is_some() { ContextPut::Updated(saved) } else { ContextPut::Created(saved) })
+    }
+
+    fn board_layouts_in(c: &Connection) -> rusqlite::Result<Vec<LayoutRow>> {
+        let mut st = c.prepare("SELECT kind, id, data, updated_at FROM board_layouts ORDER BY kind, id")?;
+        st.query_map([], |r| Ok(LayoutRow { kind: r.get(0)?, id: r.get(1)?, data: r.get(2)?, updated_at: r.get(3)? }))?
+            .collect()
+    }
+
+    pub fn board_layouts_all(&self) -> Result<Vec<LayoutRow>> {
+        self.with(Self::board_layouts_in)
+    }
+
+    /// Upsert one layout row after `check` accepts the rows already stored, in one immediate
+    /// transaction, so two services sharing `store.db` cannot both pass a name or count check.
+    pub fn board_layout_put<E>(
+        &self,
+        kind: &str,
+        id: &str,
+        data: &str,
+        at: &str,
+        check: impl FnOnce(&[LayoutRow]) -> std::result::Result<(), E>,
+    ) -> Result<std::result::Result<bool, E>> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let rows = Self::board_layouts_in(&tx)?;
+        if let Err(e) = check(&rows) {
+            return Ok(Err(e));
+        }
+        let existed = rows.iter().any(|r| r.kind == kind && r.id == id);
+        tx.execute(
+            "INSERT INTO board_layouts (kind, id, data, updated_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (kind, id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
+            params![kind, id, data, at],
+        )?;
+        self.commit(tx)?;
+        Ok(Ok(!existed))
+    }
+
+    pub fn board_layout_delete(&self, kind: &str, id: &str) -> Result<bool> {
+        Ok(self.with(|c| c.execute("DELETE FROM board_layouts WHERE kind = ?1 AND id = ?2", params![kind, id]))? > 0)
     }
 
     pub fn context_delete(&self, id: &str) -> Result<bool> {

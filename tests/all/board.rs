@@ -934,7 +934,7 @@ impl Srv {
         (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))
     }
 
-    async fn restart(mut self) -> Srv {
+    pub(crate) async fn restart(mut self) -> Srv {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
@@ -9929,6 +9929,7 @@ async fn board_refuses_remote_and_proxied_requests_when_remote_is_off() {
         format!("/api/msg/{handle}"),
         "/api/models".to_string(),
         "/api/contexts".to_string(),
+        "/api/board/layouts".to_string(),
         "/api/new-issues".to_string(),
     ];
 
@@ -10594,7 +10595,7 @@ async fn revoking_or_expiring_a_session_closes_its_open_sse_stream_and_cuts_off_
     assert_eq!(r.status(), 401);
 }
 
-fn tailscale_config(allow_users: Option<Vec<&str>>, require_pairing: bool) -> Config {
+pub(crate) fn tailscale_config(allow_users: Option<Vec<&str>>, require_pairing: bool) -> Config {
     let mut remote = serde_json::Map::new();
     remote.insert("mode".into(), json!("tailscale"));
     remote.insert("origin".into(), json!("https://box.acme.ts.net:47732"));

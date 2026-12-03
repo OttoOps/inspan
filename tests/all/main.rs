@@ -4,6 +4,7 @@ mod common;
 mod http_server;
 
 mod board;
+mod board_layouts;
 mod cli;
 mod config_edit;
 #[cfg(unix)]

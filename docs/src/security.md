@@ -118,7 +118,7 @@ input and changes nothing.
   board request must satisfy all of the following on both read routes (`/`,
   `/manifest.webmanifest`, `/icon.svg`, `/icon-192.png`, `/icon-512.png`,
   `/pcm-worklet.js`, `/api/state`, `/api/events`, `/api/msg/*`, `/api/contexts`,
-  `/api/new-issues`, `/api/flow`, `/api/usage-stats`, `/api/voice/status`,
+  `/api/board/layouts`, `/api/new-issues`, `/api/flow`, `/api/usage-stats`, `/api/voice/status`,
   `/api/voice/stream`) and mutating routes:
   - `X-Forwarded-Proto`, when present, must be `https`.
   - `Host` must match the configured `origin`, or `Host` must be the service's

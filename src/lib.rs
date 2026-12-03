@@ -2,6 +2,7 @@ pub mod agent_link;
 pub mod app;
 pub mod bench;
 pub mod board;
+pub mod board_layouts;
 pub mod board_workflow;
 pub mod catalog;
 pub mod claude_usage;
