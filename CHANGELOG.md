@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0](https://github.com/OttoOps/inspan/compare/v0.33.0...v0.34.0) - 2026-12-03
+
+### Added
+
+- wire the agent App from the installers
+- route agent gh and git through the App
+- *(board)* persist board layouts in SQLite
+
+### Fixed
+
+- *(install)* harden the legacy service move
+- *(update)* harden the service move rollback
+
+### Other
+
+- route agents through the GitHub App
+- *(adr)* record the bundled board frontend
+
 ## [0.33.0](https://github.com/OttoOps/inspan/compare/v0.32.0...v0.33.0) - 2026-12-03
 
 ### Added
