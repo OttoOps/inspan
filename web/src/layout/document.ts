@@ -1,0 +1,165 @@
+import type { DockviewApi, SerializedDockview } from "dockview-react";
+import type { BoardLayouts } from "../api/generated/BoardLayouts";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { BUCKETS, DEFAULT_PRESET, isBuiltinPreset, resolveLayout, type Bucket } from "../api/layouts";
+import type { PrefStorage } from "../theme/prefs";
+
+export const DOC_SCHEMA = 1;
+export const CACHE_PREFIX = "inspan.layout.";
+
+export interface LayoutMeta {
+  schema: typeof DOC_SCHEMA;
+  hidden: string[];
+}
+
+export type LayoutDoc = SerializedDockview & { inspan: LayoutMeta };
+
+export interface LayoutSource {
+  preset: string;
+  layout: JsonValue | null;
+}
+
+export const DEFAULT_SOURCE: LayoutSource = { preset: DEFAULT_PRESET, layout: null };
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export interface FoldedSize {
+  id: string;
+  size: number;
+  row: boolean;
+}
+
+interface GridNode {
+  type: string;
+  data: unknown;
+  size?: number;
+}
+
+function pathTo(node: GridNode, id: string): GridNode[] | null {
+  if (node.type === "leaf") {
+    const views = isObject(node.data) && Array.isArray(node.data.views) ? node.data.views : [];
+    return views.includes(id) ? [node] : null;
+  }
+  for (const child of Array.isArray(node.data) ? (node.data as GridNode[]) : []) {
+    const path = pathTo(child, id);
+    if (path) return [node, ...path];
+  }
+  return null;
+}
+
+export function unfold(root: GridNode, folds: readonly FoldedSize[]): void {
+  const done = new Set<GridNode>();
+  for (const fold of folds) {
+    const path = pathTo(root, fold.id);
+    const at = path ? path.length - (fold.row ? 2 : 1) : -1;
+    const target = path?.[at];
+    const parent = path?.[at - 1];
+    if (!target || !parent || done.has(target) || typeof target.size !== "number") continue;
+    const siblings = (parent.data as GridNode[]).filter((n) => n !== target && typeof n.size === "number");
+    const donor = siblings.reduce<GridNode | null>((best, n) => ((n.size ?? 0) > (best?.size ?? 0) ? n : best), null);
+    const delta = fold.size - target.size;
+    if (!donor || (donor.size ?? 0) - delta <= 0) continue;
+    done.add(target);
+    target.size = fold.size;
+    donor.size = (donor.size ?? 0) - delta;
+  }
+}
+
+export function serializeLayout(api: DockviewApi, paneIds: readonly string[], folds: readonly FoldedSize[] = []): LayoutDoc {
+  const doc = structuredClone(api.toJSON());
+  const { maximizedNode: _maximized, ...grid } = doc.grid as SerializedDockview["grid"] & { maximizedNode?: unknown };
+  unfold(grid.root as unknown as GridNode, folds);
+  const shown = new Set(api.panels.map((p) => p.id));
+  return { ...doc, grid, inspan: { schema: DOC_SCHEMA, hidden: paneIds.filter((id) => !shown.has(id)) } };
+}
+
+function leafViews(node: unknown, out: string[]): boolean {
+  if (!isObject(node)) return false;
+  if (node.type === "leaf") {
+    const views = isObject(node.data) ? node.data.views : null;
+    if (!Array.isArray(views) || views.length === 0 || !views.every((v) => typeof v === "string")) return false;
+    const activeView = isObject(node.data) ? node.data.activeView : undefined;
+    if (activeView !== undefined && (typeof activeView !== "string" || !views.includes(activeView))) return false;
+    out.push(...(views as string[]));
+    return true;
+  }
+  return node.type === "branch" && Array.isArray(node.data) && node.data.every((child) => leafViews(child, out));
+}
+
+export function asJson(doc: LayoutDoc): JsonValue {
+  return doc as unknown as JsonValue;
+}
+
+export function readLayout(value: unknown, paneIds: readonly string[]): LayoutDoc | null {
+  if (!isObject(value) || !isObject(value.inspan) || value.inspan.schema !== DOC_SCHEMA) return null;
+  const { grid, panels } = value;
+  if (!isObject(grid) || !isObject(grid.root) || grid.root.type !== "branch" || !isObject(panels)) return null;
+  const known = new Set(paneIds);
+  const ids = Object.keys(panels);
+  if (ids.length === 0 || !ids.every((id) => known.has(id))) return null;
+  if (!ids.every((id) => isObject(panels[id]) && panels[id].id === id && panels[id].contentComponent === id)) return null;
+  const views: string[] = [];
+  if (!leafViews(grid.root, views) || views.length !== ids.length || stableKey([...views].sort()) !== stableKey([...ids].sort())) return null;
+  const shown = new Set(ids);
+  const hidden = Array.isArray(value.inspan.hidden)
+    ? value.inspan.hidden.filter((id): id is string => typeof id === "string" && known.has(id) && !shown.has(id))
+    : [];
+  return { ...(value as unknown as SerializedDockview), inspan: { schema: DOC_SCHEMA, hidden } };
+}
+
+export function stableKey(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    isObject(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v,
+  );
+}
+
+function isBoardLayouts(value: unknown): value is BoardLayouts {
+  return isObject(value) && Array.isArray(value.buckets) && Array.isArray(value.presets) && typeof value.defaultPreset === "string";
+}
+
+export function serverSource(layouts: unknown, bucket: Bucket): LayoutSource | null {
+  if (!isBoardLayouts(layouts)) return null;
+  const resolved = resolveLayout(layouts, bucket);
+  return { preset: resolved.presetId, layout: resolved.layout };
+}
+
+export function readCache(storage: PrefStorage | null, bucket: Bucket): LayoutSource | null {
+  try {
+    const raw = storage?.getItem(CACHE_PREFIX + bucket);
+    if (!raw) return null;
+    const value: unknown = JSON.parse(raw);
+    if (!isObject(value) || typeof value.preset !== "string" || !("layout" in value)) return null;
+    return { preset: value.preset, layout: (value.layout ?? null) as JsonValue | null };
+  } catch {
+    return null;
+  }
+}
+
+export function writeCache(storage: PrefStorage | null, bucket: Bucket, source: LayoutSource): void {
+  try {
+    storage?.setItem(CACHE_PREFIX + bucket, JSON.stringify({ preset: source.preset, layout: source.layout }));
+  } catch {
+    return;
+  }
+}
+
+const MAX_ID = 64;
+
+function nonce(): string {
+  return Math.random().toString(36).slice(2, 7).padEnd(5, "0");
+}
+
+export function presetIdFor(name: string, taken: ReadonlySet<string>, suffix: () => string = nonce): string {
+  const slug = name
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, MAX_ID - 14);
+  const base = slug && !isBuiltinPreset(slug) && !(BUCKETS as readonly string[]).includes(slug) ? slug : `preset-${slug}`.replace(/-+$/, "");
+  let id = `${base}-${suffix()}`;
+  while (taken.has(id)) id = `${base}-${suffix()}`;
+  return id;
+}

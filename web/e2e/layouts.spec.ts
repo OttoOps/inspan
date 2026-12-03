@@ -1,0 +1,344 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { boardState, FakeLayouts, gateCards, serveBoard, serveLayouts, watchCsp } from "./board";
+
+let violations: (() => Promise<string[]>) | null = null;
+let layouts = new FakeLayouts();
+
+async function open(page: Page, width = 1400) {
+  await page.setViewportSize({ width, height: 900 });
+  violations = await watchCsp(page);
+  await serveBoard(page, boardState(gateCards(3)));
+  await serveLayouts(page, layouts);
+  await page.goto("./");
+}
+
+test.beforeEach(() => {
+  layouts = new FakeLayouts();
+});
+
+test.afterEach(async () => {
+  if (!violations) return;
+  const seen = await violations();
+  violations = null;
+  expect(seen).toEqual([]);
+});
+
+function pane(page: Page, id: string): Locator {
+  return page.locator(`[data-pane="${id}"]`);
+}
+
+function group(page: Page, id: string): Locator {
+  return page.locator(".dv-groupview").filter({ has: pane(page, id) });
+}
+
+function tab(page: Page, title: string): Locator {
+  return page.locator(".dv-tab").filter({ hasText: title });
+}
+
+function stack(page: Page, title: string): Locator {
+  return page.locator(".dv-groupview").filter({ has: tab(page, title) });
+}
+
+async function box(locator: Locator) {
+  const b = await locator.boundingBox();
+  if (!b) throw new Error("not laid out");
+  return b;
+}
+
+async function ready(page: Page) {
+  await expect(page.getByRole("heading", { name: "Needs you" })).toBeVisible();
+}
+
+async function editLayout(page: Page) {
+  await page.getByRole("button", { name: "Edit layout" }).click();
+  await expect(page.getByRole("toolbar", { name: "Edit layout" })).toBeVisible();
+}
+
+async function dragTab(page: Page, title: string, target: Locator, fx: number, fy: number) {
+  const from = await box(tab(page, title));
+  const to = await box(target);
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + from.width / 2 + 10, from.y + from.height / 2 + 10, { steps: 4 });
+  await page.mouse.move(to.x + to.width * fx, to.y + to.height * fy, { steps: 12 });
+  await page.mouse.up();
+}
+
+function savedDesktop() {
+  return layouts.buckets.get("desktop");
+}
+
+async function hiddenHeaders(page: Page) {
+  for (const header of await page.locator(".dv-tabs-and-actions-container").all()) await expect(header).toBeHidden();
+  await expect(page.locator("[draggable='true']")).toHaveCount(0);
+}
+
+test.describe("desktop", () => {
+  test.skip(({ isMobile }) => isMobile, "Edit Layout runs at desktop width");
+
+  for (const theme of ["dark", "light"] as const) {
+    test(`Edit Layout shows drag tabs and pane toggles, and Done hides them in ${theme}`, async ({ page }) => {
+      await open(page);
+      await ready(page);
+      if (theme === "light") {
+        await page.getByRole("button", { name: "Theme: dark" }).click();
+        await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      }
+      await hiddenHeaders(page);
+      await editLayout(page);
+      for (const title of ["Needs you", "Initiatives", "Issues in progress", "PRs in progress"]) {
+        await expect(tab(page, title)).toBeVisible();
+        await expect(page.getByRole("group", { name: "Panes on the board" }).getByRole("button", { name: title })).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
+      }
+      await expect(page.getByRole("button", { name: "Maximize Needs you" })).toBeDisabled();
+      await expect(page.locator(".dv-default-tab-action").first()).toBeHidden();
+      await page.getByRole("button", { name: "Done" }).click();
+      await expect(page.getByRole("toolbar", { name: "Edit layout" })).toBeHidden();
+      await hiddenHeaders(page);
+      expect(layouts.puts).toEqual([]);
+    });
+  }
+
+  test("a dragged pane stacks as a tab and the stack comes back after a reload", async ({ page }) => {
+    await open(page);
+    await ready(page);
+    await editLayout(page);
+    await dragTab(page, "PRs in progress", pane(page, "needs"), 0.5, 0.6);
+    await expect(stack(page, "Needs you").locator(".dv-tab")).toHaveCount(2);
+    await expect(stack(page, "Needs you")).toContainText("PRs in progress");
+    await expect.poll(() => JSON.stringify(savedDesktop()?.layout ?? null)).toContain('"prs"');
+
+    await page.getByRole("button", { name: "Done" }).click();
+    await expect(stack(page, "Needs you").locator(".dv-tabs-and-actions-container")).toBeVisible();
+    await expect(group(page, "issues").locator(".dv-tabs-and-actions-container")).toBeHidden();
+    await expect(page.locator("[draggable='true']")).toHaveCount(0);
+
+    await page.reload();
+    await expect(tab(page, "PRs in progress")).toBeVisible();
+    await expect(group(page, "issues").locator(".dv-tab")).toHaveCount(1);
+    await expect(stack(page, "Needs you").locator(".dv-tab")).toHaveCount(2);
+    await tab(page, "Needs you").click();
+    await expect(pane(page, "needs")).toBeVisible();
+  });
+
+  test("a pane dropped on an edge splits beside its target", async ({ page }) => {
+    await open(page);
+    await ready(page);
+    await editLayout(page);
+    await dragTab(page, "Initiatives", pane(page, "needs"), 0.95, 0.5);
+    const needs = await box(pane(page, "needs"));
+    const initiatives = await box(pane(page, "initiatives"));
+    expect(initiatives.x).toBeGreaterThan(needs.x + needs.width - 10);
+    expect(Math.abs(initiatives.y - needs.y)).toBeLessThan(4);
+    await expect.poll(() => savedDesktop() !== undefined).toBe(true);
+  });
+
+  test("hides and shows panes, and a hidden pane stays hidden after a reload", async ({ page }) => {
+    await open(page);
+    await ready(page);
+    await editLayout(page);
+    const toggles = page.getByRole("group", { name: "Panes on the board" });
+    await toggles.getByRole("button", { name: "Initiatives" }).click();
+    await expect(pane(page, "initiatives")).toHaveCount(0);
+    await expect(toggles.getByRole("button", { name: "Initiatives" })).toHaveAttribute("aria-pressed", "false");
+    await expect.poll(() => JSON.stringify(savedDesktop()?.layout ?? null)).toContain('"hidden":["initiatives"]');
+
+    await page.reload();
+    await ready(page);
+    await expect(pane(page, "initiatives")).toHaveCount(0);
+    await editLayout(page);
+    await toggles.getByRole("button", { name: "Initiatives" }).click();
+    await expect(pane(page, "initiatives")).toBeVisible();
+    await expect.poll(() => JSON.stringify(savedDesktop()?.layout ?? null)).toContain('"hidden":[]');
+  });
+
+  test("a pane hidden just before a reload stays hidden", async ({ page }) => {
+    await open(page);
+    await ready(page);
+    await editLayout(page);
+    await page.getByRole("group", { name: "Panes on the board" }).getByRole("button", { name: "Initiatives" }).click();
+    await page.reload();
+    await ready(page);
+    await expect(pane(page, "initiatives")).toHaveCount(0);
+    expect(JSON.stringify(savedDesktop()?.layout ?? null)).toContain('"hidden":["initiatives"]');
+  });
+
+  test("a restored pane fits a narrow window", async ({ page }) => {
+    await open(page, 800);
+    await ready(page);
+    await editLayout(page);
+    await page.getByLabel("Presets").selectOption({ label: "Classic 3-Column" });
+    await expect(pane(page, "initiatives")).toHaveCount(0);
+    await page.getByRole("group", { name: "Panes on the board" }).getByRole("button", { name: "Initiatives" }).click();
+    await expect(pane(page, "initiatives")).toBeVisible();
+    const restored = await box(pane(page, "initiatives"));
+    expect(restored.x + restored.width).toBeLessThanOrEqual(800);
+  });
+
+  test("Restore follows the tab shown in a maximized stack", async ({ page }) => {
+    await open(page);
+    await ready(page);
+    await editLayout(page);
+    await dragTab(page, "PRs in progress", pane(page, "needs"), 0.5, 0.6);
+    await expect(stack(page, "Needs you").locator(".dv-tab")).toHaveCount(2);
+    await page.getByRole("button", { name: "Done" }).click();
+    await tab(page, "Needs you").click();
+    await page.getByRole("button", { name: "Maximize Needs you" }).click();
+    await expect(pane(page, "issues")).toBeHidden();
+    await tab(page, "PRs in progress").click();
+    await page.getByRole("button", { name: "Restore PRs in progress" }).click();
+    await expect(pane(page, "issues")).toBeVisible();
+  });
+
+  test("keeps the last pane on the board", async ({ page }) => {
+    await open(page);
+    await ready(page);
+    await editLayout(page);
+    const toggles = page.getByRole("group", { name: "Panes on the board" });
+    for (const title of ["Needs you", "Initiatives", "Issues in progress"]) await toggles.getByRole("button", { name: title }).click();
+    await expect(toggles.getByRole("button", { name: "PRs in progress" })).toBeDisabled();
+    await expect(pane(page, "prs")).toBeVisible();
+  });
+
+  test("switches between built-in presets and remembers the choice", async ({ page }) => {
+    await open(page);
+    await ready(page);
+    await editLayout(page);
+    const presets = page.getByLabel("Presets");
+    await expect(presets).toHaveValue("stacked-dispatch");
+
+    await presets.selectOption({ label: "Classic 3-Column" });
+    const dock = await box(page.locator(".bench-dock"));
+    await expect(pane(page, "initiatives")).toHaveCount(0);
+    const needs = await box(pane(page, "needs"));
+    const issues = await box(pane(page, "issues"));
+    const prs = await box(pane(page, "prs"));
+    expect(needs.height).toBeGreaterThan(dock.height * 0.9);
+    expect(needs.x).toBeLessThan(issues.x);
+    expect(issues.x).toBeLessThan(prs.x);
+    expect(Math.round(issues.y)).toBe(Math.round(needs.y));
+    await expect.poll(() => savedDesktop()?.active).toBe("classic-3-column");
+
+    await page.reload();
+    await ready(page);
+    await expect(pane(page, "initiatives")).toHaveCount(0);
+    expect((await box(pane(page, "needs"))).height).toBeGreaterThan(dock.height * 0.9);
+
+    await editLayout(page);
+    await presets.selectOption({ label: "Split Triage" });
+    await expect(pane(page, "prs")).toHaveCount(0);
+    const left = await box(pane(page, "needs"));
+    const right = await box(pane(page, "issues"));
+    expect(left.x).toBeLessThan(right.x);
+    expect(right.height).toBeGreaterThan(dock.height * 0.9);
+    await expect.poll(() => savedDesktop()?.active).toBe("split-triage");
+  });
+
+  test("a resized border comes back after a reload and Reset returns to the preset", async ({ page }) => {
+    await open(page);
+    await ready(page);
+    const start = await box(pane(page, "needs"));
+    const sash = page.getByRole("separator", { name: "Resize Needs you and Initiatives" });
+    await sash.focus();
+    for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowDown");
+    expect((await box(pane(page, "needs"))).height).toBeCloseTo(start.height + 64, 0);
+    await expect.poll(() => savedDesktop() !== undefined).toBe(true);
+
+    await page.reload();
+    await ready(page);
+    await expect.poll(async () => Math.round((await box(pane(page, "needs"))).height)).toBe(Math.round(start.height + 64));
+
+    await editLayout(page);
+    await page.getByRole("toolbar", { name: "Edit layout" }).getByRole("button", { name: "Reset", exact: true }).click();
+    await page.getByRole("button", { name: "Done" }).click();
+    await expect.poll(async () => Math.abs((await box(pane(page, "needs"))).height - start.height)).toBeLessThan(4);
+    await expect.poll(() => layouts.puts.at(-1)?.body.layout).toBeNull();
+  });
+
+  test("saves a named preset and switches back to it", async ({ page }) => {
+    await open(page);
+    await ready(page);
+    await editLayout(page);
+    await page.getByRole("group", { name: "Panes on the board" }).getByRole("button", { name: "PRs in progress" }).click();
+    await page.getByRole("button", { name: "Save preset" }).click();
+    await page.getByLabel("Preset name").fill("Focus");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByLabel("Preset name")).toBeHidden();
+    await expect.poll(() => [...layouts.presets.values()].find((p) => p.name === "Focus")?.id).toMatch(/^focus-[a-z0-9]{5}$/);
+    const id = [...layouts.presets.values()].find((p) => p.name === "Focus")?.id ?? "";
+    await expect.poll(() => savedDesktop()?.active).toBe(id);
+
+    const presets = page.getByLabel("Presets");
+    await expect(presets).toHaveValue(id);
+    await presets.selectOption({ label: "Stacked Dispatch" });
+    await expect(pane(page, "prs")).toBeVisible();
+    await presets.selectOption({ label: "Focus" });
+    await expect(pane(page, "prs")).toHaveCount(0);
+
+    await page.reload();
+    await ready(page);
+    await expect(pane(page, "prs")).toHaveCount(0);
+    await editLayout(page);
+    await expect(presets).toHaveValue(id);
+  });
+
+  test("an unreadable saved layout falls back to Stacked Dispatch", async ({ page }) => {
+    layouts.buckets.set("desktop", {
+      bucket: "desktop",
+      active: "stacked-dispatch",
+      layout: { grid: { root: { type: "branch", data: [] } }, panels: { ghost: {} }, inspan: { schema: 0 } },
+      updatedAt: null,
+    });
+    await open(page);
+    await ready(page);
+    for (const id of ["needs", "initiatives", "issues", "prs"]) await expect(pane(page, id)).toBeVisible();
+    expect((await box(pane(page, "needs"))).y).toBeLessThan((await box(pane(page, "issues"))).y);
+  });
+
+  test("a phone-width window shows the tab bar and leaves the desktop layout alone", async ({ page }) => {
+    await open(page);
+    await ready(page);
+    await editLayout(page);
+    await page.getByLabel("Presets").selectOption({ label: "Classic 3-Column" });
+    await expect.poll(() => savedDesktop()?.active).toBe("classic-3-column");
+    const saved = JSON.stringify(savedDesktop());
+    const puts = layouts.puts.length;
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("tablist", { name: "Board sections" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Edit layout" })).toHaveCount(0);
+    await page.getByRole("tab", { name: /Initiatives/ }).click();
+    await expect(page.getByRole("tabpanel")).toHaveAttribute("data-pane", "initiatives");
+
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await ready(page);
+    await expect(pane(page, "initiatives")).toHaveCount(0);
+    expect(layouts.puts.length).toBe(puts);
+    expect(JSON.stringify(savedDesktop())).toBe(saved);
+  });
+});
+
+test.describe("phone", () => {
+  test.skip(({ isMobile }) => !isMobile, "the phone tab bar runs at 390 px");
+
+  test("shows one pane at a time under a tab bar", async ({ page }) => {
+    await open(page, 390);
+    const bar = page.getByRole("tablist", { name: "Board sections" });
+    await expect(bar).toBeVisible();
+    await expect(page.getByRole("tab", { name: /Needs you/ })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tabpanel")).toHaveAttribute("data-pane", "needs");
+    await expect(page.locator(".dv-dockview")).toHaveCount(0);
+
+    await page.getByRole("tab", { name: /Issues in progress/ }).click();
+    await expect(page.getByRole("tabpanel")).toHaveAttribute("data-pane", "issues");
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("tab", { name: /PRs in progress/ })).toBeFocused();
+    await expect(page.getByRole("tabpanel")).toHaveAttribute("data-pane", "prs");
+
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(layouts.puts).toEqual([]);
+  });
+});

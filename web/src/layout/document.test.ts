@@ -1,0 +1,133 @@
+import { describe, expect, it } from "vitest";
+import { boardLayouts } from "../test/fixtures";
+import { CACHE_PREFIX, presetIdFor, readCache, readLayout, serverSource, stableKey, unfold, writeCache } from "./document";
+
+const IDS = ["needs", "initiatives", "issues", "prs"];
+
+function doc(overrides: Record<string, unknown> = {}) {
+  return {
+    grid: { root: { type: "branch", data: [{ type: "leaf", data: { views: ["needs"], id: "1" }, size: 100 }], size: 100 }, width: 100, height: 100, orientation: "VERTICAL" },
+    panels: { needs: { id: "needs", contentComponent: "needs", title: "Needs you" } },
+    inspan: { schema: 1, hidden: ["prs"] },
+    ...overrides,
+  };
+}
+
+function memory(): { getItem(k: string): string | null; setItem(k: string, v: string): void; data: Map<string, string> } {
+  const data = new Map<string, string>();
+  return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v) };
+}
+
+describe("layout documents", () => {
+  it("reads a saved document of this schema and drops unknown hidden ids", () => {
+    const read = readLayout(doc({ inspan: { schema: 1, hidden: ["prs", "ghost", 4] } }), IDS);
+    expect(read?.inspan.hidden).toEqual(["prs"]);
+  });
+
+  it.each([
+    ["an older schema", doc({ inspan: { schema: 0, hidden: [] } })],
+    ["no schema marker", doc({ inspan: undefined })],
+    ["an unknown pane", doc({ panels: { ghost: { id: "ghost", contentComponent: "ghost" } } })],
+    ["a renamed component", doc({ panels: { needs: { id: "needs", contentComponent: "prs" } } })],
+    ["a panel whose id is not its key", doc({ panels: { needs: { id: "ghost", contentComponent: "needs" } } })],
+    ["an active view outside its group", doc({ grid: { root: { type: "branch", data: [{ type: "leaf", data: { views: ["needs"], activeView: "prs" } }] } } })],
+    ["no panels", doc({ panels: {} })],
+    ["a leaf root", doc({ grid: { root: { type: "leaf", data: {} } } })],
+    ["an empty grid", doc({ grid: { root: { type: "branch", data: [] } }, inspan: { schema: 1, hidden: ["needs", "initiatives", "issues", "prs"] } })],
+    ["a panel the grid does not place", doc({ panels: { needs: { id: "needs", contentComponent: "needs" }, prs: { id: "prs", contentComponent: "prs" } } })],
+    ["a grid view with no panel", doc({ grid: { root: { type: "branch", data: [{ type: "leaf", data: { views: ["needs", "prs"] } }] } } })],
+    ["not an object", "stacked"],
+    ["null", null],
+  ])("refuses %s", (_name, value) => {
+    expect(readLayout(value, IDS)).toBeNull();
+  });
+
+  it("lists a hidden pane only when the grid does not place it", () => {
+    expect(readLayout(doc({ inspan: { schema: 1, hidden: ["needs", "prs"] } }), IDS)?.inspan.hidden).toEqual(["prs"]);
+  });
+
+  it("saves a folded pane at its expanded size, taken from its largest sibling", () => {
+    const leaf = (views: string[], size: number) => ({ type: "leaf", data: { views }, size });
+    const root = {
+      type: "branch",
+      data: [leaf(["needs"], 50), leaf(["initiatives"], 168), { type: "branch", data: [leaf(["issues"], 700), leaf(["prs"], 500)], size: 482 }],
+    };
+    unfold(root, [{ id: "needs", size: 300, row: false }]);
+    expect(root.data.map((n) => n.size)).toEqual([300, 168, 232]);
+
+    const row = {
+      type: "branch",
+      data: [leaf(["needs"], 600), { type: "branch", data: [leaf(["issues"], 700), leaf(["prs"], 500)], size: 50 }],
+    };
+    unfold(row, [
+      { id: "issues", size: 400, row: true },
+      { id: "prs", size: 400, row: true },
+    ]);
+    expect(row.data.map((n) => n.size)).toEqual([250, 400]);
+
+    const nested = {
+      type: "branch",
+      data: [leaf(["needs"], 600), { type: "branch", data: [leaf(["issues"], 50), leaf(["prs"], 1150)], size: 50 }],
+    };
+    unfold(nested, [
+      { id: "issues", size: 400, row: true },
+      { id: "issues", size: 754, row: false },
+      { id: "prs", size: 400, row: true },
+    ]);
+    expect(nested.data.map((n) => n.size)).toEqual([250, 400]);
+    expect((nested.data[1] as { data: { size: number }[] }).data.map((n) => n.size)).toEqual([754, 446]);
+  });
+
+  it("compares documents regardless of key order", () => {
+    expect(stableKey({ a: 1, b: { c: [1, { e: 2, d: 3 }] } })).toBe(stableKey({ b: { c: [1, { d: 3, e: 2 }] }, a: 1 }));
+    expect(stableKey({ a: 1 })).not.toBe(stableKey({ a: 2 }));
+  });
+
+  it("resolves the server's layout for a bucket, and nothing from a malformed reply", () => {
+    const layouts = boardLayouts({ buckets: [{ bucket: "desktop", active: "split-triage", layout: null, updatedAt: null }] });
+    expect(serverSource(layouts, "desktop")).toEqual({ preset: "split-triage", layout: null });
+    expect(serverSource(layouts, "tablet")).toEqual({ preset: "stacked-dispatch", layout: null });
+    expect(serverSource({}, "desktop")).toBeNull();
+    expect(serverSource(null, "desktop")).toBeNull();
+  });
+
+  it("caches a bucket's layout and reads it back", () => {
+    const storage = memory();
+    writeCache(storage, "desktop", { preset: "focus", layout: { a: 1 } });
+    expect(storage.data.has(`${CACHE_PREFIX}desktop`)).toBe(true);
+    expect(readCache(storage, "desktop")).toEqual({ preset: "focus", layout: { a: 1 } });
+    expect(readCache(storage, "tablet")).toBeNull();
+  });
+
+  it("works without storage, with storage that throws, and with junk in it", () => {
+    const throwing = {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("denied");
+      },
+    };
+    expect(() => writeCache(throwing, "desktop", { preset: "x", layout: null })).not.toThrow();
+    expect(readCache(throwing, "desktop")).toBeNull();
+    expect(readCache(null, "desktop")).toBeNull();
+    const junk = memory();
+    junk.setItem(`${CACHE_PREFIX}desktop`, "{not json");
+    expect(readCache(junk, "desktop")).toBeNull();
+    junk.setItem(`${CACHE_PREFIX}desktop`, JSON.stringify({ layout: null }));
+    expect(readCache(junk, "desktop")).toBeNull();
+  });
+
+  it("turns a preset name into a fresh id the server accepts", () => {
+    const fixed = () => "abcde";
+    expect(presetIdFor("Morning Triage!", new Set(), fixed)).toBe("morning-triage-abcde");
+    expect(presetIdFor("Desktop", new Set(), fixed)).toBe("preset-desktop-abcde");
+    expect(presetIdFor("Split Triage", new Set(), fixed)).toBe("preset-split-triage-abcde");
+    expect(presetIdFor("☕", new Set(), fixed)).toBe("preset-abcde");
+    const suffixes = ["taken", "fresh"];
+    expect(presetIdFor("Focus", new Set(["focus-taken"]), () => suffixes.shift() ?? "")).toBe("focus-fresh");
+    expect(presetIdFor("x".repeat(100), new Set()).length).toBeLessThanOrEqual(64);
+    expect(presetIdFor("y".repeat(100), new Set()).length).toBeLessThanOrEqual(64);
+    expect(presetIdFor("Focus", new Set())).toMatch(/^focus-[a-z0-9]{5}$/);
+  });
+});

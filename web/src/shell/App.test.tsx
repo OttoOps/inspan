@@ -84,4 +84,28 @@ describe("App shell", () => {
     await user.click(screen.getByRole("button", { name: "Layout: dispatch" }));
     expect(root.dataset.layout).toBe("workspace");
   });
+
+  it("toggles Edit Layout from the top bar and drops it at phone width", async () => {
+    const user = userEvent.setup();
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", boardState()));
+    const edit = screen.getByRole("button", { name: "Edit layout" });
+    await user.click(edit);
+    expect(edit).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("toolbar", { name: "Edit layout" })).toBeInTheDocument();
+    const width = window.innerWidth;
+    try {
+      window.innerWidth = 390;
+      await act(async () => window.dispatchEvent(new Event("resize")));
+      expect(screen.queryByRole("button", { name: "Edit layout" })).toBeNull();
+      expect(screen.queryByRole("toolbar", { name: "Edit layout" })).toBeNull();
+      expect(screen.getByRole("tablist", { name: "Board sections" })).toBeInTheDocument();
+      window.innerWidth = width;
+      await act(async () => window.dispatchEvent(new Event("resize")));
+      expect(screen.getByRole("button", { name: "Edit layout" })).toHaveAttribute("aria-pressed", "false");
+    } finally {
+      window.innerWidth = width;
+    }
+  });
 });
+

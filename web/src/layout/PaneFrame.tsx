@@ -34,6 +34,7 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
   const maximized = useWorkbenchValue((c) => c.isMaximized(spec.id));
   const anyMaximized = useWorkbenchValue((c) => c.anyMaximized());
   const canCollapse = useWorkbenchValue((c) => c.canCollapse(spec.id));
+  const editing = useWorkbenchValue((c) => c.isEditing());
   const summary = spec.useSummary();
   const body = useRef<HTMLDivElement>(null);
   const scrollTop = useRef(0);
@@ -97,6 +98,7 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
             aria-label={maximized ? `Restore ${spec.title}` : `Maximize ${spec.title}`}
             title={maximized ? "Restore (Esc)" : "Maximize"}
             aria-pressed={maximized}
+            disabled={editing}
             onClick={() => controller.toggleMaximize(spec.id)}
           >
             <Icon name={maximized ? "restore" : "maximize"} />

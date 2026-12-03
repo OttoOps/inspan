@@ -1,4 +1,4 @@
-import type { DockviewApi, DockviewGroupPanel } from "dockview-react";
+import type { DockviewApi, DockviewGroupPanel, IDockviewGroupPanel } from "dockview-react";
 import { COLLAPSED_SIZE, type PaneConstraints, type PaneSpec } from "./registry";
 
 export type Axis = "width" | "height";
@@ -28,6 +28,19 @@ export function groupConstraints(c: PaneConstraints) {
   };
 }
 
+export function stackConstraints(specs: readonly PaneSpec[]) {
+  const caps = (pick: (c: PaneConstraints) => number | undefined) => {
+    const values = specs.map((s) => pick(s.constraints));
+    return values.some((v) => v === undefined) ? undefined : Math.max(...(values as number[]));
+  };
+  return groupConstraints({
+    minimumWidth: Math.max(0, ...specs.map((s) => s.constraints.minimumWidth)),
+    minimumHeight: Math.max(0, ...specs.map((s) => s.constraints.minimumHeight)),
+    maximumWidth: caps((c) => c.maximumWidth),
+    maximumHeight: caps((c) => c.maximumHeight),
+  });
+}
+
 export function foldAxis(group: DockviewGroupPanel): Axis | null {
   const split = group.element.closest(".dv-split-view-container");
   const views = split?.querySelector(":scope > .dv-view-container")?.children.length ?? 0;
@@ -43,7 +56,9 @@ export class WorkbenchController {
   private api: DockviewApi | null = null;
   private readonly specs: ReadonlyMap<string, PaneSpec>;
   private readonly folded = new Map<string, Folded>();
-  private maximizedId: string | null = null;
+  private maximizedGroup: string | null = null;
+  private editing = false;
+  private shown = new Set<string>();
   private defaults = new Map<string, Rect>();
   private readonly listeners = new Set<() => void>();
   private readonly disposables: { dispose(): void }[] = [];
@@ -65,17 +80,43 @@ export class WorkbenchController {
     this.api = api;
     this.disposables.push(
       api.onDidMaximizedGroupChange((e) => {
-        const id = e.group.activePanel?.id ?? null;
-        const spec = id ? this.specs.get(id) : undefined;
-        this.maximizedId = e.isMaximized ? id : null;
+        this.maximizedGroup = e.isMaximized ? e.group.id : null;
         if (e.isMaximized) e.group.api.setConstraints({ maximumWidth: UNBOUNDED, maximumHeight: UNBOUNDED });
-        else if (spec) e.group.api.setConstraints(groupConstraints(spec.constraints));
+        else this.constrain(e.group);
         this.emit();
       }),
-      api.onDidAddPanel(() => this.syncHeaders()),
-      api.onDidRemovePanel(() => this.syncHeaders()),
+      api.onDidAddPanel(() => this.sync()),
+      api.onDidRemovePanel(() => this.sync()),
+      api.onDidMovePanel(() => this.sync()),
       api.onDidAddGroup(() => this.syncHeaders()),
+      api.onDidLayoutFromJSON(() => this.sync()),
+      api.onDidActivePanelChange(() => this.emit()),
     );
+    this.sync();
+  }
+
+  private constrain(group: IDockviewGroupPanel): void {
+    const specs = group.panels.flatMap((p) => this.specs.get(p.id) ?? []);
+    if (specs.length > 0) group.api.setConstraints(stackConstraints(specs));
+  }
+
+  private sync(): void {
+    const api = this.api;
+    if (!api) return;
+    for (const group of api.groups) {
+      if (group.panels.some((p) => this.folded.has(p.id)) || group.api.isMaximized()) continue;
+      this.constrain(group);
+    }
+    this.syncHeaders();
+    const shown = new Set(api.panels.map((p) => p.id));
+    for (const id of this.folded.keys()) if (!shown.has(id)) this.folded.delete(id);
+    this.shown = shown;
+    this.emit();
+  }
+
+  reset(): void {
+    this.folded.clear();
+    this.maximizedGroup = null;
   }
 
   dispose(): void {
@@ -85,7 +126,7 @@ export class WorkbenchController {
 
   syncHeaders(): void {
     for (const group of this.api?.groups ?? []) {
-      group.header.hidden = group.panels.length <= 1;
+      group.header.hidden = !this.editing && group.panels.length <= 1;
     }
   }
 
@@ -117,9 +158,52 @@ export class WorkbenchController {
     return { members: paneIdsIn(split), view };
   }
 
+  isEditing(): boolean {
+    return this.editing;
+  }
+
+  setEditing(on: boolean): void {
+    if (on === this.editing) return;
+    if (on) {
+      this.restore();
+      for (const id of [...this.folded.keys()]) this.expand(id);
+    }
+    this.editing = on;
+    this.syncHeaders();
+    this.emit();
+  }
+
+  isShown(id: string): boolean {
+    return this.shown.has(id);
+  }
+
+  canHide(id: string): boolean {
+    return this.shown.has(id) && this.shown.size > 1;
+  }
+
+  hide(id: string): boolean {
+    const panel = this.api?.getPanel(id);
+    if (!this.api || !panel || !this.canHide(id)) return false;
+    this.folded.delete(id);
+    this.api.removePanel(panel);
+    return true;
+  }
+
+  show(id: string): boolean {
+    const spec = this.specs.get(id);
+    if (!this.api || !spec || this.api.getPanel(id)) return false;
+    const widest = this.api.groups.reduce<IDockviewGroupPanel | null>((best, g) => (g.api.width > (best?.api.width ?? -1) ? g : best), null);
+    const need = widest ? Math.max(spec.constraints.minimumWidth, ...widest.panels.map((p) => this.specs.get(p.id)?.constraints.minimumWidth ?? 0)) : 0;
+    const position = widest ? { referenceGroup: widest, direction: widest.api.width / 2 >= need ? ("right" as const) : ("within" as const) } : undefined;
+    const panel = this.api.addPanel({ id, component: id, title: spec.title, position });
+    this.constrain(panel.group);
+    return true;
+  }
+
   canCollapse(id: string): boolean {
+    if (this.editing) return false;
     const group = this.api?.getPanel(id)?.group;
-    const axis = group ? foldAxis(group) : null;
+    const axis = group && group.panels.length === 1 ? foldAxis(group) : null;
     if (!group || !axis) return false;
     if (this.hasOpenSibling(group.element.closest(".dv-view"), axis)) return true;
     const row = axis === "width" ? this.rowOf(group) : null;
@@ -127,11 +211,19 @@ export class WorkbenchController {
   }
 
   isMaximized(id: string): boolean {
-    return this.maximizedId === id;
+    return this.maximizedGroup !== null && this.api?.getPanel(id)?.group.id === this.maximizedGroup;
   }
 
   anyMaximized(): boolean {
-    return this.maximizedId !== null;
+    return this.maximizedGroup !== null;
+  }
+
+  foldedSizes(): { id: string; size: number; row: boolean }[] {
+    const out: { id: string; size: number; row: boolean }[] = [];
+    for (const [id, outer] of this.folded) {
+      for (let fold: Folded | undefined = outer; fold; fold = fold.prior) out.push({ id, size: fold.size, row: fold.row === true });
+    }
+    return out;
   }
 
   private fold(id: string, fold: Folded, constraints: object, size: { width?: number; height?: number } | null): void {
@@ -188,7 +280,7 @@ export class WorkbenchController {
       }
     }
     this.folded.delete(id);
-    panel.group.api.setConstraints(groupConstraints(spec.constraints));
+    this.constrain(panel.group);
     panel.group.api.setSize({ [fold.axis]: fold.size });
     if (fold.prior) panel.group.api.setSize({ [fold.prior.axis]: fold.prior.size });
     this.emit();
@@ -220,7 +312,7 @@ export class WorkbenchController {
   reveal(id: string): void {
     const panel = this.api?.getPanel(id);
     if (!panel) return;
-    if (this.maximizedId && this.maximizedId !== id) this.restore();
+    if (this.anyMaximized() && !this.isMaximized(id)) this.restore();
     this.expand(id);
     panel.api.setActive();
   }

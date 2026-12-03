@@ -1,9 +1,11 @@
-import { stackedDispatch } from "../layout/stackedDispatch";
+import { useEffect, useState } from "react";
+import { BUILTIN_ARRANGEMENTS } from "../layout/presets";
 import { Workbench } from "../layout/Workbench";
 import { DISPATCH_PANES } from "../panes";
 import { useBoard } from "../store/react";
 import { isStale, type Connection } from "../store/store";
 import type { PrefStorage, Prefs, ThemePref } from "../theme/prefs";
+import { useViewportBucket } from "./useBucket";
 import { usePrefs } from "./usePrefs";
 
 const CONNECTION_LABEL: Record<Connection, string> = {
@@ -26,12 +28,25 @@ export function App({ initialPrefs, storage }: AppProps) {
   const board = useBoard((s) => s.board);
   const stale = useBoard(isStale);
   const auth = useBoard((s) => s.auth);
+  const bucket = useViewportBucket();
+  const [editingWanted, setEditing] = useState(false);
+  const canEdit = bucket !== "phone" && !auth;
+  const editing = editingWanted && canEdit;
+
+  useEffect(() => {
+    if (!canEdit) setEditing(false);
+  }, [canEdit]);
 
   return (
     <div className="app">
       <header className="top">
         <span className="brand">Inspan</span>
         <div className="tools">
+          {canEdit ? (
+            <button className="hbtn" type="button" aria-pressed={editing} onClick={() => setEditing(!editing)}>
+              Edit layout
+            </button>
+          ) : null}
           <button className="hbtn" type="button" onClick={() => setPrefs({ theme: NEXT_THEME[prefs.theme] })}>
             Theme: {prefs.theme}
           </button>
@@ -71,7 +86,15 @@ export function App({ initialPrefs, storage }: AppProps) {
             {auth.message}
           </p>
         ) : (
-          <Workbench panes={DISPATCH_PANES} arrangement={stackedDispatch} sidebar={prefs.skin === "workspace"} />
+          <Workbench
+            panes={DISPATCH_PANES}
+            presets={BUILTIN_ARRANGEMENTS}
+            sidebar={prefs.skin === "workspace"}
+            bucket={bucket}
+            editing={editing}
+            onEditingChange={setEditing}
+            storage={storage}
+          />
         )}
       </main>
     </div>

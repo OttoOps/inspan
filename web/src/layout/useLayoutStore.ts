@@ -1,0 +1,306 @@
+import type { DockviewApi } from "dockview-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isApiError } from "../api/errors";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import type { LayoutPreset } from "../api/generated/LayoutPreset";
+import { DEFAULT_PRESET, type Bucket } from "../api/layouts";
+import { useBoard, useBoardStore } from "../store/react";
+import type { PrefStorage } from "../theme/prefs";
+import type { WorkbenchController } from "./controller";
+import {
+  asJson,
+  DEFAULT_SOURCE,
+  presetIdFor,
+  readCache,
+  readLayout,
+  serializeLayout,
+  serverSource,
+  stableKey,
+  writeCache,
+  type LayoutSource,
+} from "./document";
+import type { BuiltinPreset } from "./presets";
+import type { PaneSpec } from "./registry";
+import { saveQueueFor } from "./saveQueue";
+
+export interface PresetChoice {
+  id: string;
+  name: string;
+  builtin: boolean;
+}
+
+export interface LayoutStore {
+  onReady(api: DockviewApi): void;
+  settle(api: DockviewApi): boolean;
+  begin(): void;
+  changed(moved?: boolean): void;
+  presets: readonly PresetChoice[];
+  active: string;
+  apply(id: string): void;
+  reset(): void;
+  savePreset(name: string): Promise<string | null>;
+  toggle(id: string): void;
+  error: string | null;
+}
+
+interface Options {
+  panes: readonly PaneSpec[];
+  builtins: readonly BuiltinPreset[];
+  bucket: Bucket;
+  storage: PrefStorage | null;
+  controller: WorkbenchController;
+}
+
+function message(error: unknown): string {
+  return isApiError(error) ? error.message : String(error);
+}
+
+function customPresets(data: unknown): LayoutPreset[] {
+  const presets = (data as { presets?: unknown } | null)?.presets;
+  return Array.isArray(presets) ? (presets as LayoutPreset[]).filter((p) => !p.builtin) : [];
+}
+
+export function useLayoutStore({ panes, builtins, bucket, storage, controller }: Options): LayoutStore {
+  const store = useBoardStore();
+  const queue = saveQueueFor(store.layoutClient);
+  const data = useBoard((s) => s.layouts.data);
+  const ids = useMemo(() => panes.map((p) => p.id), [panes]);
+  const api = useRef<DockviewApi | null>(null);
+  const ready = useRef<DockviewApi | null>(null);
+  const applied = useRef<string | null>(null);
+  const gesture = useRef<string | null>(null);
+  const dirty = useRef(false);
+  const loading = useRef(false);
+  const pendingSize = useRef<BuiltinPreset["arrangement"] | null>(null);
+  const [active, setActive] = useState(DEFAULT_PRESET);
+  const activeRef = useRef(DEFAULT_PRESET);
+  const [error, setError] = useState<string | null>(null);
+  const allCustom = useMemo(() => customPresets(data), [data]);
+  const custom = useMemo(() => allCustom.filter((p) => p.bucket === null || p.bucket === bucket), [allCustom, bucket]);
+  const allCustomRef = useRef(allCustom);
+  allCustomRef.current = allCustom;
+  const customRef = useRef(custom);
+  customRef.current = custom;
+
+  const builtin = useCallback((id: string) => builtins.find((b) => b.id === id) ?? null, [builtins]);
+  const fallback = builtins.find((b) => b.id === DEFAULT_PRESET) ?? builtins[0];
+
+  const markActive = useCallback((id: string) => {
+    activeRef.current = id;
+    setActive(id);
+  }, []);
+
+  const current = useCallback(
+    (dock: DockviewApi) => asJson(serializeLayout(dock, ids, controller.foldedSizes())),
+    [ids, controller],
+  );
+
+  const settleNow = useCallback(
+    (dock: DockviewApi): boolean => {
+      if (dock.width === 0 || dock.height === 0) return false;
+      pendingSize.current?.size(dock);
+      pendingSize.current = null;
+      requestAnimationFrame(() => controller.recordDefaults());
+      return true;
+    },
+    [controller],
+  );
+
+  const load = useCallback(
+    (source: LayoutSource) => {
+      const dock = api.current;
+      if (!dock) return;
+      loading.current = true;
+      try {
+        controller.reset();
+        dock.clear();
+        const doc = source.layout === null ? null : readLayout(source.layout, ids);
+        let loaded = false;
+        if (doc) {
+          try {
+            dock.fromJSON(doc);
+            loaded = dock.panels.length > 0;
+          } catch {
+            loaded = false;
+          }
+          if (!loaded) dock.clear();
+        }
+        const preset = loaded ? null : ((source.layout === null ? builtin(source.preset) : null) ?? fallback);
+        if (loaded && doc) {
+          const hidden = new Set(doc.inspan.hidden);
+          for (const id of ids) if (!hidden.has(id) && !dock.getPanel(id)) controller.show(id);
+          pendingSize.current = null;
+        } else if (preset) {
+          preset.arrangement.place(dock, panes);
+          pendingSize.current = preset.arrangement;
+        }
+        markActive(loaded ? source.preset : (preset?.id ?? DEFAULT_PRESET));
+        applied.current = stableKey(source);
+      } finally {
+        loading.current = false;
+      }
+      controller.syncHeaders();
+      requestAnimationFrame(() => settleNow(dock));
+    },
+    [controller, ids, panes, builtin, fallback, markActive, settleNow],
+  );
+
+  const send = useCallback(
+    (shown: LayoutSource, layout: JsonValue | null) => {
+      writeCache(storage, bucket, shown);
+      void queue.save(bucket, { preset: shown.preset, layout }).then(() => {
+        if (queue.pending(bucket)) return;
+        const writes = queue.writes(bucket);
+        void store.refreshLayouts().then(() => {
+          if (store.getState().layouts.error === null && queue.writes(bucket) === writes) queue.confirm(bucket);
+        });
+      });
+    },
+    [queue, bucket, store, storage],
+  );
+
+  useEffect(
+    () =>
+      queue.watch(bucket, (result) =>
+        setError(result.ok ? null : `Layout not saved: ${message(result.error)}`),
+      ),
+    [queue, bucket],
+  );
+
+  const persist = useCallback(
+    (dock: DockviewApi) => {
+      dirty.current = true;
+      const source = { preset: activeRef.current, layout: current(dock) };
+      applied.current = stableKey(source);
+      send(source, source.layout);
+    },
+    [current, send],
+  );
+
+  const begin = useCallback(() => {
+    const dock = api.current;
+    gesture.current = dock ? stableKey(current(dock)) : null;
+  }, [current]);
+
+  const changed = useCallback(
+    (moved = true) => {
+      const dock = api.current;
+      const before = gesture.current;
+      gesture.current = null;
+      if (!dock || loading.current || !moved) return;
+      if (before !== null && stableKey(current(dock)) === before) return;
+      persist(dock);
+    },
+    [current, persist],
+  );
+
+  useEffect(() => {
+    api.current = ready.current;
+    return () => {
+      api.current = null;
+    };
+  }, []);
+
+  const onReady = useCallback(
+    (dock: DockviewApi) => {
+      ready.current = dock;
+      api.current = dock;
+      const server = serverSource(store.getState().layouts.data, bucket);
+      const cached = readCache(storage, bucket);
+      const unsettled = queue.pending(bucket) || queue.unread(bucket);
+      load((unsettled ? (cached ?? server) : (server ?? cached)) ?? DEFAULT_SOURCE);
+      const failed = queue.failure(bucket);
+      if (failed) setError(`Layout not saved: ${message(failed)}`);
+    },
+    [load, store, bucket, storage, queue],
+  );
+
+  useEffect(() => {
+    if (!api.current || dirty.current || queue.pending(bucket) || queue.unread(bucket)) return;
+    const source = serverSource(data, bucket);
+    if (!source) return;
+    const preset = source.layout === null ? customRef.current.find((p) => p.id === source.preset) : undefined;
+    writeCache(storage, bucket, preset ? { preset: source.preset, layout: preset.layout } : source);
+    if (stableKey(source) !== applied.current) load(source);
+  }, [data, bucket, storage, load, queue]);
+
+  const choose = useCallback(
+    (id: string) => {
+      const preset = customRef.current.find((p) => p.id === id);
+      if (!preset && !builtin(id)) return;
+      dirty.current = true;
+      const resolved = { preset: id, layout: preset ? preset.layout : null };
+      load(resolved);
+      send(resolved, null);
+    },
+    [builtin, load, send],
+  );
+
+  const savePreset = useCallback(
+    async (name: string): Promise<string | null> => {
+      const dock = api.current;
+      const trimmed = name.trim();
+      if (!dock) return "The layout is not ready yet.";
+      if (!trimmed) return "Name the preset.";
+      const same = customRef.current.find((p) => p.name.toLowerCase() === trimmed.toLowerCase());
+      const id = same?.id ?? presetIdFor(trimmed, new Set(allCustomRef.current.map((p) => p.id)));
+      const layout = current(dock);
+      const submitted = queue.writes(bucket);
+      const chosen = activeRef.current;
+      try {
+        await store.layoutClient.savePreset(id, { name: trimmed, layout });
+      } catch (e) {
+        return message(e);
+      }
+      const mounted = api.current === dock;
+      if (mounted && activeRef.current !== chosen) {
+        void store.refreshLayouts();
+        return null;
+      }
+      if (mounted) markActive(id);
+      if (queue.writes(bucket) === submitted) {
+        if (mounted) {
+          dirty.current = true;
+          applied.current = stableKey({ preset: id, layout: null });
+        }
+        send({ preset: id, layout }, null);
+      } else if (mounted) {
+        persist(dock);
+      }
+      void store.refreshLayouts();
+      return null;
+    },
+    [current, store, markActive, queue, bucket, send, persist],
+  );
+
+  const toggle = useCallback(
+    (id: string) => {
+      const dock = api.current;
+      const done = controller.isShown(id) ? controller.hide(id) : controller.show(id);
+      if (done && dock) persist(dock);
+    },
+    [controller, persist],
+  );
+
+  const presets = useMemo<PresetChoice[]>(
+    () => [
+      ...builtins.map((b) => ({ id: b.id, name: b.name, builtin: true })),
+      ...custom.map((p) => ({ id: p.id, name: p.name, builtin: false })),
+    ],
+    [builtins, custom],
+  );
+
+  return {
+    onReady,
+    settle: settleNow,
+    begin,
+    changed,
+    presets,
+    active,
+    apply: choose,
+    reset: () => choose(activeRef.current),
+    savePreset,
+    toggle,
+    error,
+  };
+}
