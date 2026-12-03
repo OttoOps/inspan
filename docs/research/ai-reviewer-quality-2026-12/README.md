@@ -10,6 +10,7 @@ matches or beats CodeRabbit on finding real defects.
 |---|---|
 | [methods.md](methods.md) | How strong AI reviewers are built, with measured effects and sources |
 | [options.md](options.md) | Hosted and self-run reviewers: limits, pricing, model access, published evidence |
+| [benchmark.md](benchmark.md) | The current review-loop brief against a rewritten one, scored on #461 |
 
 Related: [ai-pr-reviewers-2026-11.md](../ai-pr-reviewers-2026-11.md) (how 45
 community projects run AI review, and the security of their setups) and
@@ -21,13 +22,15 @@ CodeRabbit rounds did to #78 and #80).
 1. **Drop PR-Agent.** On a 22-defect benchmark of #461 it sees only the
    diff, makes one model call and has no tools. Its best run, with GPT-6.2 Sol,
    found 27% of the severity-weighted defects. The same model run as an agent
-   with `codex exec` found more.
+   with `codex exec` and a good brief found 57% on average.
 2. **The local loops are limited by their brief, not their model.** The
    reviewer is an agent with full access, but the brief limits it to the
    diff, omits the pull request description (written after the review), asks
    for a verdict as early as possible, and classes other paths and rare cases
-   as nits. On #461 the loop approved the commit on which CodeRabbit's first
-   round then found seven issues, two of them major.
+   as nits. On #461 that brief, given to GPT-6.2 Sol, caught 5% of the
+   weighted defects in each of three runs. A rewritten brief, given to the same
+   model, caught 57% on average (35-76%), against 42% for CodeRabbit's first
+   round ([benchmark.md](benchmark.md)).
 3. **CodeRabbit's recall is near the top of the market; its precision is
    not.** On Martian's independent benchmark it has recall 59.5 against a best
    of about 66, and precision 32.6, the lowest of the established tools.
@@ -73,10 +76,10 @@ findings ledger (helps the loop converge, not recall).
 - Severity follows impact and likelihood. Wrong-target sends, data loss,
   disclosure, wedges on normal paths, broken boundary contracts and broken
   documentation promises are never nits.
-- On non-trivial changes, two independent reviewers in the first round
-  (GPT-6.2 Sol through `codex exec`, and Claude Opus), findings combined and
-  checked. Later rounds use one reviewer on open findings and changed code,
-  with a round cap.
+- On non-trivial changes, two independent first-round reviews, findings
+  combined and checked. On #461 a second GPT-6.2 Sol run added more than a
+  Claude Opus run (70% against 67% for the pair). Later rounds use one
+  reviewer on open findings and changed code, with a round cap.
 
 **At pull request time:**
 
