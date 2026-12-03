@@ -296,9 +296,11 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
 
 ## 4. On a wake
 
-- **A check failed:** read the run log (`gh run view <run id> --log-failed`,
-  or `glab ci trace <job id>` for the failed job on GitLab), fix the cause,
-  push.
+- **A check failed:** on GitHub, when the base branch requires checks
+  (`gh pr checks <number> --required`) and this one is not among them, it
+  holds nothing: name it in a `note` and push nothing for it. Otherwise read
+  the run log (`gh run view <run id> --log-failed`, or `glab ci trace <job
+  id>` for the failed job on GitLab), fix the cause, push.
 - **A comment or review from a person:** answer it in the PR or change the
   code, push. A reply posted on the PR goes through Publishing.
 - **A review from a bot reviewer** (CodeRabbit or any other automated
@@ -324,10 +326,13 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
 - **A conflict:** `git fetch origin`, rebase on `origin/main`, re-run the
   done-checks, push with `--force-with-lease=<branch>:<old head sha>`. The
   PR targets `main`; it is never stacked on another PR.
-- **The required checks passed:** call ready only once every check on
-  the head has finished, CodeRabbit's and any other bot reviewer's
-  included, even where the repo does not require it, and you have read
-  any review a bot posted of that head:
+- **The required checks passed:** call ready only once every check the
+  base branch requires has passed on the head, CodeRabbit's check and any
+  other bot reviewer's has finished, and you have read any review a bot
+  posted of that head. Where the base requires no checks, every check on
+  the head has to pass. Other checks, such as a `mutants` job, need not
+  finish, because inspan names them on the merge card and they hold
+  nothing. Then call:
   `await wf.pr({ event: "ready", repo: "<repo>", pr: <number>, head: "<sha>" })`.
   A brief that says to report ready whatever the bot's state means its
   review decision, never a check still running. A merge approval holds
@@ -337,8 +342,9 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
   - `gated`: the merge card is on the user's board, and your link holds
     the `merge` gate. Wait for the "Merged" message, which inspan sends
     itself when it merges on the user's answer.
-  - `waiting`: a check is still running. inspan opens the merge card once it
-    finishes, or `detail` says to call ready again.
+  - `waiting`: a check the base requires is still running, or any check
+    where it requires none. inspan opens the merge card once it finishes, or
+    `detail` says to call ready again.
   - `failing`, or `refused`: for a draft with green checks, mark the PR
     ready for review and call `wf.pr` ready again at the same SHA without
     pushing; for a failing check, moved head, or conflict, handle it as the
