@@ -1,4 +1,4 @@
-import { cardInstance, type BoardApi, type UsageWindow } from "../api/board";
+import { cardInstance, cardKey, type BoardApi, type CardContext, type CardMessage, type UsageWindow } from "../api/board";
 import { ApiError, isApiError } from "../api/errors";
 import type { BoardLayouts } from "../api/generated/BoardLayouts";
 import type { BoardState } from "../api/generated/BoardState";
@@ -15,8 +15,24 @@ export const BACKOFF_MAX_MS = 30000;
 export const PROBE_TIMEOUT_MS = 5000;
 export const LAYOUTS_RETRY_MS = 5000;
 export const LAYOUTS_RETRIES = 4;
+const T3_THREAD = /^https:\/\/app\.t3\.codes\/threads\/[A-Za-z0-9._~%-]+\/[A-Za-z0-9._~%-]+$/;
 
 export type Connection = "connecting" | "live" | "offline" | "auth";
+
+export type SendKind = "answer" | "dismiss";
+export type SendPhase = "waiting" | "sending" | "sent" | "failed";
+
+export interface CardSend {
+  readonly key: string;
+  readonly id: string;
+  readonly inst: string;
+  readonly kind: SendKind;
+  readonly text: string;
+  readonly phase: SendPhase;
+  readonly ms: number;
+  readonly until: number;
+  readonly error: string | null;
+}
 
 export interface Snapshot<T> {
   readonly data: T | null;
@@ -37,6 +53,14 @@ export interface BoardStoreState {
   readonly usageWindow: UsageWindow;
   readonly auth: ApiError | null;
   readonly pending: readonly UndoEntry[];
+  readonly sends: readonly CardSend[];
+  readonly notices: readonly Notice[];
+}
+
+export interface Notice {
+  readonly id: number;
+  readonly tone: "fail" | "done";
+  readonly text: string;
 }
 
 const empty = <T>(): Snapshot<T> => ({ data: null, at: null, error: null, loading: false });
@@ -54,6 +78,8 @@ export function initialState(): BoardStoreState {
     usageWindow: "24h",
     auth: null,
     pending: [],
+    sends: [],
+    notices: [],
   };
 }
 
@@ -84,7 +110,13 @@ export interface BoardStore {
   refreshLayouts(): Promise<void>;
   answerCard(card: PlacedCard, text: string): Promise<UndoOutcome> | null;
   dismissCard(card: PlacedCard): Promise<UndoOutcome> | null;
-  undo(cardId: string): boolean;
+  undo(key: string): boolean;
+  dismissNotice(id: number): void;
+  draft(key: string): string;
+  setDraft(key: string, value: string): void;
+  openThread(href: string): boolean;
+  readMessage(handle: string): Promise<CardMessage>;
+  readCardContext(id: string): Promise<CardContext | null>;
   readonly layoutClient: LayoutClient;
 }
 
@@ -115,8 +147,49 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     for (const listener of [...listeners]) listener();
   }
 
+  const waiting = new Map<string, { id: string; inst: string; kind: SendKind; text: string }>();
+  const settled = new Map<string, CardSend>();
+  const drafts = new Map<string, string>();
+  let noticeSeq = 0;
+
+  function sendsNow(): CardSend[] {
+    const live = undo.entries().flatMap((entry): CardSend[] => {
+      const meta = waiting.get(entry.key);
+      if (!meta) return [];
+      const phase: SendPhase = entry.sending ? "sending" : "waiting";
+      return [{ key: entry.key, ...meta, phase, ms: entry.ms, until: entry.until, error: null }];
+    });
+    return [...live, ...[...settled.values()].filter((s) => !waiting.has(s.key))];
+  }
+
+  function notify(tone: Notice["tone"], text: string): void {
+    const kept = tone === "done" ? state.notices.filter((n) => n.tone === "fail") : state.notices;
+    set({ notices: [{ id: ++noticeSeq, tone, text }, ...kept] });
+  }
+
+  function dropSuperseded(board: BoardState): void {
+    for (const [key, meta] of waiting) {
+      if (board.cards.some((c) => cardKey(c) === key)) continue;
+      const replaced = board.cards.some((c) => c.id === meta.id);
+      undo.drop(key, replaced ? `${meta.id} was already resolved. Nothing was sent.` : `${meta.id} was resolved elsewhere. Nothing was sent.`);
+    }
+  }
+
+  function pruneSettled(board: BoardState): boolean {
+    let changed = false;
+    for (const key of drafts.keys()) {
+      if (!board.cards.some((c) => cardKey(c) === key)) drafts.delete(key);
+    }
+    for (const key of settled.keys()) {
+      if (board.cards.some((c) => cardKey(c) === key)) continue;
+      settled.delete(key);
+      changed = true;
+    }
+    return changed;
+  }
+
   undo.subscribe(() => {
-    if (undo.entries() !== state.pending) set({ pending: undo.entries() });
+    if (undo.entries() !== state.pending) set({ pending: undo.entries(), sends: sendsNow() });
   });
 
   function blockAuth(error: ApiError): void {
@@ -125,8 +198,9 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     cancelStartup();
     closeStream();
     clearRetry();
+    settled.clear();
     undo.clear();
-    set({ connection: "auth", auth: error, retryAt: null });
+    set({ connection: "auth", auth: error, retryAt: null, notices: [] });
   }
 
   function handleError(error: unknown): ApiError | null {
@@ -207,7 +281,9 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     backoff = BACKOFF_START_MS;
     const wasLive = state.connection === "live";
     const revChanged = state.board?.rev !== board.rev;
-    set({ connection: "live", board, boardAt: now(), offlineSince: null, retryAt: null });
+    dropSuperseded(board);
+    const pruned = pruneSettled(board);
+    set({ connection: "live", board, boardAt: now(), offlineSince: null, retryAt: null, ...(pruned ? { sends: sendsNow() } : {}) });
     if (!wasLive) {
       void refreshFlow();
       void refreshUsage();
@@ -309,13 +385,51 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     };
   }
 
-  function sendLater(card: PlacedCard, label: string, run: () => Promise<unknown>): Promise<UndoOutcome> | null {
-    if (state.connection === "auth") return null;
-    const outcome = undo.schedule({ key: card.id, label, guard: cardGuard(card), run });
-    return outcome?.then((o) => {
+  function sendLater(card: PlacedCard, kind: SendKind, text: string, run: () => Promise<unknown>): Promise<UndoOutcome> | null {
+    const key = cardKey(card);
+    if (state.connection === "auth" || undo.has(key)) return null;
+    const who = card.label ?? card.id;
+    const label = kind === "dismiss" ? `Dismissing ${card.id}` : `Sending \u201c${text}\u201d to ${who}`;
+    settled.delete(key);
+    waiting.set(key, { id: card.id, inst: cardInstance(card), kind, text });
+    const outcome = undo.schedule({ key, label, guard: cardGuard(card), run });
+    if (!outcome) {
+      waiting.delete(key);
+      return null;
+    }
+    return outcome.then((o) => {
+      const meta = waiting.get(key);
+      waiting.delete(key);
       if (o.status === "failed") handleError(o.error);
+      if (meta && state.connection !== "auth") settle(key, meta, o);
+      set({ sends: sendsNow() });
       return o;
-    }) ?? null;
+    });
+  }
+
+  function settle(key: string, meta: { id: string; inst: string; kind: SendKind; text: string }, o: UndoOutcome): void {
+    const reply = meta.kind === "answer" ? ` Your reply was \u201c${meta.text}\u201d.` : "";
+    const present = state.board?.cards.some((c) => cardKey(c) === key) ?? false;
+    if (o.status === "sent") {
+      if (present) settled.set(key, { key, ...meta, phase: "sent", ms: 0, until: 0, error: null });
+      if (meta.kind === "answer" && drafts.get(key)?.trim() === meta.text) drafts.delete(key);
+      notify("done", meta.kind === "dismiss" ? `${meta.id} dismissed.` : `${meta.id} answered: ${meta.text}`);
+    } else if (o.status === "failed") {
+      const error = isApiError(o.error) ? o.error.message : String(o.error);
+      if (present) settled.set(key, { key, ...meta, phase: "failed", ms: 0, until: 0, error });
+      notify("fail", `${meta.id}: ${error.replace(/\.+$/, "")}.${reply}`);
+    } else if (o.status === "skipped") {
+      notify("fail", `${o.reason}${reply}`);
+    }
+  }
+
+  async function read<T>(fetcher: () => Promise<T>): Promise<T> {
+    try {
+      return await fetcher();
+    } catch (error) {
+      handleError(error);
+      throw error;
+    }
   }
 
   return {
@@ -343,6 +457,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       closeStream();
       clearRetry();
       clearLayoutsRetry();
+      settled.clear();
       undo.clear();
     },
     reconnect() {
@@ -353,9 +468,27 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     refreshFlow,
     refreshUsage,
     refreshLayouts,
-    answerCard: (card, text) => sendLater(card, `Reply "${text}" to ${card.label ?? card.id}`, () => options.api.answerCard(card, { text })),
-    dismissCard: (card) => sendLater(card, `Dismiss ${card.label ?? card.id}`, () => options.api.dismissCard(card)),
-    undo: (cardId) => undo.cancel(cardId),
+    answerCard: (card, text) => sendLater(card, "answer", text, () => options.api.answerCard(card, { text })),
+    dismissCard: (card) => sendLater(card, "dismiss", "", () => options.api.dismissCard(card)),
+    undo: (key) => undo.cancel(key),
+    dismissNotice: (id) => set({ notices: state.notices.filter((n) => n.id !== id) }),
+    draft: (key) => drafts.get(key) ?? "",
+    setDraft(key, value) {
+      if (value) drafts.set(key, value);
+      else drafts.delete(key);
+    },
+    openThread(href) {
+      if (!options.loopback || state.board?.service.openLinks === "tab" || !T3_THREAD.test(href)) return false;
+      void options.api.openLink(href).then(
+        (r) => r.opened === true,
+        () => false,
+      ).then((opened) => {
+        if (!opened) window.open(href, "_blank", "noopener,noreferrer");
+      });
+      return true;
+    },
+    readMessage: (handle) => read(() => options.api.message(handle)),
+    readCardContext: (id) => (options.loopback ? read(() => options.api.cardContext(id)) : Promise.resolve(null)),
     layoutClient: options.layouts,
   };
 }

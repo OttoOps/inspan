@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BoardApi } from "../api/board";
+import { cardKey, type BoardApi } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { LayoutClient } from "../api/layouts";
 import { boardLayouts, boardState, card, flowView, usageStats } from "../test/fixtures";
@@ -13,6 +13,9 @@ function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
     usageStats: vi.fn(async () => usageStats()),
     answerCard: vi.fn(async () => ({ ok: true })),
     dismissCard: vi.fn(async () => ({ ok: true })),
+    message: vi.fn(async () => ({ body: "" })),
+    cardContext: vi.fn(async () => ({ message: "" })),
+    openLink: vi.fn(async () => ({ opened: true })),
     ...overrides,
   };
 }
@@ -402,18 +405,84 @@ describe("board store", () => {
     it("sends an answer after the undo window", async () => {
       const { store, api, c } = await live();
       const done = store.answerCard(c, "merge");
-      expect(store.getState().pending.map((p) => p.key)).toEqual([c.id]);
+      expect(store.getState().pending.map((p) => p.key)).toEqual([cardKey(c)]);
       await vi.advanceTimersByTimeAsync(5000);
       await expect(done).resolves.toEqual({ status: "sent" });
       expect(api.answerCard).toHaveBeenCalledWith(c, { text: "merge" });
       expect(store.getState().pending).toEqual([]);
     });
 
+    it("tracks a reply from waiting to sent until the card resolves", async () => {
+      const { store, sources, c } = await live();
+      void store.answerCard(c, "merge");
+      expect(store.getState().sends).toMatchObject([{ id: c.id, kind: "answer", text: "merge", phase: "waiting", ms: 5000 }]);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(store.getState().sends).toMatchObject([{ id: c.id, phase: "sent" }]);
+      sources.last().emit("state", boardState({ rev: 2, cards: [] }));
+      expect(store.getState().sends).toEqual([]);
+    });
+
+    it("keeps a failed send's error until the next try", async () => {
+      const { store, c } = await live({ dismissCard: vi.fn(async () => Promise.reject(new ApiError("http", "gone", 409))) });
+      void store.dismissCard(c);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(store.getState().sends).toMatchObject([{ id: c.id, phase: "failed", error: "gone" }]);
+      void store.answerCard(c, "merge");
+      expect(store.getState().sends).toMatchObject([{ id: c.id, phase: "waiting", error: null }]);
+    });
+
+    it("keeps every refused reply's exact text until it is dismissed", async () => {
+      const refused = vi.fn(async () => Promise.reject(new ApiError("http", "closed.", 409)));
+      const { store, sources } = await live({ answerCard: refused });
+      const cards = Array.from({ length: 5 }, (_, i) => card({ id: `c${i}`, token: `t${i}` }));
+      sources.last().emit("state", boardState({ rev: 2, cards }));
+      for (const c of cards) void store.answerCard(c, `Deploy v1..v2... #${c.id}`);
+      await vi.advanceTimersByTimeAsync(5000);
+      const ok = card({ id: "c9", token: "t9" });
+      sources.last().emit("state", boardState({ rev: 3, cards: [ok] }));
+      vi.mocked(refused).mockImplementation(async () => ({ ok: true }));
+      void store.answerCard(ok, "merge");
+      await vi.advanceTimersByTimeAsync(5000);
+      const fails = store.getState().notices.filter((n) => n.tone === "fail");
+      expect(fails).toHaveLength(5);
+      expect(fails.map((n) => n.text)).toContain("c0: closed. Your reply was \u201cDeploy v1..v2... #c0\u201d.");
+      expect(store.getState().notices.filter((n) => n.tone === "done").map((n) => n.text)).toEqual(["c9 answered: merge"]);
+      store.dismissNotice(fails[0]!.id);
+      expect(store.getState().notices.filter((n) => n.tone === "fail")).toHaveLength(4);
+    });
+
+    it("keeps the latest success notice when a failure follows it", async () => {
+      const answer = vi.fn<BoardApi["answerCard"]>(async () => ({ ok: true }));
+      const { store, sources } = await live({ answerCard: answer });
+      const [a, b] = [card({ id: "c1", token: "t1" }), card({ id: "c2", token: "t2" })];
+      sources.last().emit("state", boardState({ rev: 2, cards: [a, b] }));
+      void store.answerCard(a, "merge");
+      await vi.advanceTimersByTimeAsync(5000);
+      answer.mockImplementation(async () => Promise.reject(new ApiError("http", "closed", 409)));
+      void store.answerCard(b, "hold");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(store.getState().notices.map((n) => n.text)).toEqual(["c2: closed. Your reply was \u201chold\u201d.", "c1 answered: merge"]);
+    });
+
+    it("refuses a second send for a card already waiting", async () => {
+      const { store, c } = await live();
+      expect(store.answerCard(c, "merge")).not.toBeNull();
+      expect(store.dismissCard(c)).toBeNull();
+    });
+
+    it("reads a card's thread context only on loopback", async () => {
+      const remote = setup({ loopback: false });
+      await expect(remote.store.readCardContext("c1")).resolves.toBeNull();
+      expect(remote.api.cardContext).not.toHaveBeenCalled();
+      const local = setup();
+      await expect(local.store.readCardContext("c1")).resolves.toEqual({ message: "" });
+    });
+
     it("sends nothing when undone", async () => {
       const { store, api, c } = await live();
       const done = store.dismissCard(c);
       await vi.advanceTimersByTimeAsync(1000);
-      expect(store.undo(c.id)).toBe(true);
+      expect(store.undo(cardKey(c))).toBe(true);
       await vi.advanceTimersByTimeAsync(10000);
       await expect(done).resolves.toEqual({ status: "cancelled" });
       expect(api.dismissCard).not.toHaveBeenCalled();

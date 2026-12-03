@@ -10,6 +10,10 @@ const PATHS = {
   maximize: "M9.5 2.5h4v4 M13.5 2.5 9 7 M6.5 13.5h-4v-4 M2.5 13.5 7 9",
   restore: "M13.5 6.5h-4v-4 M9.5 6.5 14 2 M2.5 9.5h4v4 M6.5 9.5 2 14",
   rail: "M2.5 3h11v10h-11Z M6 3v10",
+  reply: "M2.5 3.5h11v7.5h-6l-3 2.5V11h-2Z",
+  dismiss: "M4 4l8 8 M12 4l-8 8",
+  message: "M3.5 2.5h9v11h-9Z M5.8 5.5h4.4 M5.8 8h4.4 M5.8 10.5h2.6",
+  report: "M3 13.5V2.5 M3 3h9.5v6.5H3",
 } as const;
 
 export type IconName = keyof typeof PATHS;

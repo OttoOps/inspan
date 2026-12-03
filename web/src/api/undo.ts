@@ -82,6 +82,14 @@ export class UndoQueue {
     return true;
   }
 
+  drop(key: string, reason: string): boolean {
+    const slot = this.slots.get(key);
+    if (!slot || slot.entry.sending) return false;
+    clearTimeout(slot.timer);
+    this.finish(key, { status: "skipped", reason });
+    return true;
+  }
+
   clear(): void {
     for (const [key, slot] of [...this.slots]) {
       if (slot.entry.sending) continue;

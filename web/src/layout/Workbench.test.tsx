@@ -43,6 +43,9 @@ function renderWorkbench({ sidebar = false, bucket = "desktop", editing = false,
     usageStats: vi.fn(async () => usageStats()),
     answerCard: vi.fn(),
     dismissCard: vi.fn(),
+    message: vi.fn(async () => ({ body: "" })),
+    cardContext: vi.fn(async () => ({ message: "" })),
+    openLink: vi.fn(async () => ({ opened: true })),
   };
   const layouts: LayoutClient = {
     list: vi.fn(async () => boardLayouts()),
@@ -77,7 +80,7 @@ describe("Workbench", () => {
     await emit();
     const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
     expect(titles).toEqual(["Needs you", "Initiatives", "Issues in progress", "PRs in progress"]);
-    expect(within(pane("needs")).getByText("Merge #81 at d4db97c?")).toBeInTheDocument();
+    expect(within(pane("needs")).getByText("Merge PR #81 at d4db97c? Checks are green.")).toBeInTheDocument();
     expect(within(pane("initiatives")).getByText(/not on \/v2 yet/)).toBeInTheDocument();
     const headers = document.querySelectorAll<HTMLElement>(".dv-tabs-and-actions-container");
     expect(headers.length).toBe(4);

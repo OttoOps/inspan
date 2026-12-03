@@ -140,7 +140,6 @@
 @container pane (max-width: 380px) {
   .pane-summary-text { display: none; }
   .pane-title { font-size: 15.5px; }
-  .gate-card { padding: 10px 12px; }
 }
 @container pane (max-width: 260px) {
   .pane-signal-word { display: none; }

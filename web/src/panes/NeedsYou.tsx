@@ -1,41 +1,586 @@
-import { useMemo } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { cardInstance, cardKey } from "../api/board";
+import { isApiError } from "../api/errors";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import { Icon, type IconName } from "../layout/icons";
 import type { PaneSummary } from "../layout/registry";
-import { useBoard } from "../store/react";
+import { useBoard, useBoardStore } from "../store/react";
+import type { CardSend } from "../store/store";
+import { age, bottleneckOf, cardWord, FlowIndex, isFail, parseAsk, plain, safeUrl, sortCards, ticketOf, ticketTitle, toneOf, untok, type Ask, type Tone } from "./needs";
+import "./needs.css";
 
-function firstLine(text: string): string {
-  return text.split("\n", 1)[0]?.trim() ?? "";
+const UNDO_TICK_MS = 100;
+const AGE_TICK_MS = 30000;
+const TONE_ICON: Record<Tone, IconName> = { gate: "gate", fail: "blocker", report: "report" };
+
+type Announce = (text: string) => void;
+
+const cardName = (c: PlacedCard) => (c.label ? `${c.id} ${c.label}` : c.id);
+const quote = (s: string) => `“${s}”`;
+
+function useNow(every: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), every);
+    return () => clearInterval(timer);
+  }, [every]);
+  return now;
 }
 
-function GateCard({ card }: { card: PlacedCard }) {
-  const blocker = card.kind === "blocker";
+function errorText(e: unknown): string {
+  return isApiError(e) || e instanceof Error ? e.message : String(e);
+}
+
+function KindPill({ card, tone }: { card: PlacedCard; tone: Tone }) {
   return (
-    <li className={blocker ? "gate-card kind-blocker" : "gate-card"} data-card={card.id}>
-      <p className="gate-tag">{blocker ? "Blocker" : "Gate"}</p>
-      <p className="row-title">{firstLine(card.text) || card.id}</p>
-      <p className="row-meta">
-        <span className="badge">{card.label ?? card.id}</span>
+    <span className={`nc-kw is-${tone}`}>
+      <Icon name={TONE_ICON[tone]} small />
+      {cardWord(card)}
+    </span>
+  );
+}
+
+function ThreadLink({ href, label, children }: { href: string; label: string; children: string }) {
+  const store = useBoardStore();
+  const click = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    if (store.openThread(href)) e.preventDefault();
+  };
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} onClick={click}>
+      {children}
+    </a>
+  );
+}
+
+function UndoBar({ until, ms }: { until: number; ms: number }) {
+  const fill = useRef<HTMLSpanElement>(null);
+  const secs = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const paint = () => {
+      const left = Math.max(0, until - Date.now());
+      if (fill.current) fill.current.style.transform = `scaleX(${ms > 0 ? (left / ms).toFixed(3) : "0"})`;
+      if (secs.current) secs.current.textContent = `${Math.ceil(left / 1000)}s`;
+    };
+    paint();
+    const timer = setInterval(paint, UNDO_TICK_MS);
+    return () => clearInterval(timer);
+  }, [until, ms]);
+  return (
+    <span className="nc-undo-bar" aria-hidden="true">
+      <span className="nc-undo-track">
+        <span className="nc-undo-fill" ref={fill} />
+      </span>
+      <span className="nc-undo-secs num" ref={secs} />
+    </span>
+  );
+}
+
+interface CardProps {
+  card: PlacedCard;
+  ask: Ask;
+  send: CardSend | null;
+  title: string;
+  bottleneck: string | null;
+  offline: boolean;
+  undoSecs: number;
+  now: number;
+  announce: Announce;
+  openFull: (card: PlacedCard, from: HTMLElement) => void;
+}
+
+function NeedCard({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull }: CardProps) {
+  const store = useBoardStore();
+  const qid = useId();
+  const key = cardKey(card);
+  const [draft, setDraftText] = useState(() => store.draft(key));
+  const [replying, setReplying] = useState(() => draft !== "");
+  const root = useRef<HTMLElement>(null);
+  const phase = useRef(send?.phase ?? null);
+  const undoBtn = useRef<HTMLButtonElement>(null);
+  const replyBtn = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const refocus = useRef<"undo" | "act" | "reply" | null>(null);
+  const tone = toneOf(card);
+  const who = card.label ?? card.id;
+  const name = cardName(card);
+  const waiting = send !== null && send.phase !== "failed";
+  const blocked = offline || waiting;
+  const answerable = !!(card.ticket || card.flow);
+  const options = answerable ? card.options : [];
+  const primary = options.length === 0 && card.kind !== "report" && !!card.ticket;
+
+  const setDraft = (value: string) => {
+    setDraftText(value);
+    store.setDraft(key, value);
+  };
+
+  useLayoutEffect(() => {
+    const was = phase.current;
+    phase.current = send?.phase ?? null;
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (was === "waiting" && send?.phase !== "waiting" && lost && !refocus.current) root.current?.focus();
+  });
+
+  useLayoutEffect(() => {
+    const want = refocus.current;
+    if (!want) return;
+    refocus.current = null;
+    if (want === "undo") undoBtn.current?.focus();
+    else if (want === "reply") input.current?.focus();
+    else root.current?.querySelector<HTMLElement>(".nc-act button")?.focus();
+  });
+
+  const start = (kind: "answer" | "dismiss", text: string) => {
+    if (blocked) return;
+    const pending = kind === "answer" ? store.answerCard(card, text) : store.dismissCard(card);
+    if (!pending) return;
+    if (root.current?.contains(document.activeElement)) refocus.current = "undo";
+    const secs = `${undoSecs} ${undoSecs === 1 ? "second" : "seconds"}`;
+    announce(`${kind === "dismiss" ? `Dismissing ${card.id}` : `Sending ${quote(text)} to ${who}`} in ${secs}. Undo to cancel.`);
+  };
+
+  const undo = () => {
+    if (!store.undo(key)) return;
+    refocus.current = "act";
+    announce(`Cancelled. Nothing was sent for ${card.id}.`);
+  };
+
+  const openReply = () => {
+    if (!card.ticket) return;
+    if (input.current) {
+      input.current.focus();
+      return;
+    }
+    refocus.current = "reply";
+    setReplying(true);
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const text = draft.trim();
+    if (text && card.ticket) start("answer", text);
+  };
+
+  const escape = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Escape" || draft) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setReplying(false);
+    replyBtn.current?.focus();
+  };
+
+  const replyButton = (
+    <button
+      ref={replyBtn}
+      type="button"
+      className={primary ? "nc-btn nc-cta" : "nc-btn nc-quiet nc-ic"}
+      aria-label={primary ? `Reply with decision to ${name}` : `Reply in your own words to ${name}`}
+      aria-disabled={card.ticket ? undefined : "true"}
+      aria-expanded={replying}
+      title={card.ticket ? (primary ? undefined : "Reply in your own words") : "This card has no ticket to answer"}
+      onClick={openReply}
+    >
+      {primary ? null : <Icon name="reply" small />}
+      <span className="nc-btn-text">{primary ? "Reply with decision" : "Reply"}</span>
+    </button>
+  );
+
+  const link = safeUrl(card.link);
+  const review = ask.link && safeUrl(ask.link.href) ? ask.link : null;
+  const sent = send?.phase === "sent";
+  const what = !send
+    ? ""
+    : send.kind === "dismiss"
+      ? `${sent ? "Dismissed" : "Dismissing"} ${card.id}`
+      : `${sent ? "Sent" : "Sending"} ${quote(send.text)} to ${who}`;
+
+  return (
+    <article ref={root} tabIndex={-1} className={`nc k-${tone}`} data-card={card.id} data-kind={card.kind} aria-labelledby={qid}>
+      <p className="nc-q" id={qid} title={plain(card.text)}>
+        <KindPill card={card} tone={tone} />
+        <span className="nc-ask">{ask.ask || card.id}</span>
       </p>
-    </li>
+      <p className="nc-ctx">
+        <span className="badge">{card.label ?? "no ticket"}</span>
+        {title ? (
+          <span className="nc-ttl" title={title}>
+            {title}
+          </span>
+        ) : null}
+        <span className="nc-age num" title={card.atLocal || undefined}>
+          {age(card.at, now) || card.atLocal}
+        </span>
+      </p>
+      {ask.detail ? (
+        <p className="nc-detail" title={ask.detail}>
+          {ask.detail}
+        </p>
+      ) : null}
+      {waiting && send ? (
+        <div className="nc-sending" data-phase={send.phase}>
+          <span className="nc-what">{sent ? `${what}. Waiting for the ticket.` : what}</span>
+          {send.phase === "waiting" ? (
+            <>
+              <button
+                ref={undoBtn}
+                type="button"
+                className="nc-btn nc-undo"
+                aria-label={`Undo ${send.kind === "dismiss" ? `dismiss of ${card.id}` : `reply ${quote(send.text)} to ${card.id}`}`}
+                onClick={undo}
+              >
+                Undo
+              </button>
+              <UndoBar until={send.until} ms={send.ms} />
+            </>
+          ) : null}
+        </div>
+      ) : (
+        <div className="nc-act">
+          {options.length || primary ? (
+            <span className="nc-opts">
+              {options.map((o) => (
+                <button
+                  key={o}
+                  type="button"
+                  className="nc-btn nc-answer"
+                  aria-label={`${o}, reply to ${name}`}
+                  aria-disabled={blocked ? "true" : undefined}
+                  title={o}
+                  onClick={() => start("answer", o)}
+                >
+                  {o}
+                </button>
+              ))}
+              {primary ? replyButton : null}
+            </span>
+          ) : null}
+          {review ? (
+            <span className="nc-rev">
+              <ThreadLink href={review.href} label={`${review.text} for ${name}`}>
+                {review.text}
+              </ThreadLink>
+            </span>
+          ) : null}
+          <span className="nc-tail">
+            {primary ? null : replyButton}
+            <button
+              type="button"
+              className="nc-btn nc-quiet nc-ic"
+              aria-label={`Dismiss ${name}`}
+              aria-disabled={blocked ? "true" : undefined}
+              title="Dismiss"
+              onClick={() => start("dismiss", "")}
+            >
+              <Icon name="dismiss" small />
+              <span className="nc-btn-text">Dismiss</span>
+            </button>
+            {card.handle ? (
+              <button
+                type="button"
+                className="nc-btn nc-quiet nc-ic"
+                aria-label={`Full ask and context for ${name}`}
+                aria-haspopup="dialog"
+                title="Full message"
+                onClick={(e) => openFull(card, e.currentTarget)}
+              >
+                <Icon name="message" small />
+                <span className="nc-btn-text">Full message</span>
+              </button>
+            ) : null}
+          </span>
+        </div>
+      )}
+      {bottleneck ? (
+        <p className="nc-bn">
+          <span className="nc-btag">Top bottleneck:</span>
+          <span className="nc-bchain" title={bottleneck}>
+            {bottleneck}
+          </span>
+        </p>
+      ) : null}
+      {replying && !waiting ? (
+        <form className="nc-reply" onSubmit={submit}>
+          <input
+            ref={input}
+            type="text"
+            autoComplete="off"
+            aria-label={`Reply to ${name}`}
+            placeholder={card.ticket ? "Reply in your own words" : "This card has no ticket to answer"}
+            disabled={!card.ticket}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={escape}
+          />
+          <button type="submit" className="nc-btn" aria-label={`Send reply to ${name}`} aria-disabled={blocked ? "true" : undefined}>
+            Send
+          </button>
+        </form>
+      ) : null}
+      {link ? (
+        <p className="nc-th">
+          <ThreadLink href={link} label={`Open thread ${card.worker?.label ?? card.label ?? ""} for ${card.id}`}>
+            {card.worker ? `Open ${card.worker.label}` : "Open the thread"}
+          </ThreadLink>
+        </p>
+      ) : null}
+      {send?.phase === "failed" ? (
+        <p className="nc-err" role="alert">
+          {send.error}
+        </p>
+      ) : null}
+    </article>
+  );
+}
+
+type Loaded = { state: "loading" } | { state: "ok"; text: string; from?: string | null } | { state: "error"; text: string };
+type ThreadContext = { state: "loading" } | { state: "ok"; text: string; thread: string | null } | { state: "error"; text: string } | { state: "remote" };
+
+function FullMessage({ card, ask, onClose }: { card: PlacedCard; ask: Ask; onClose: () => void }) {
+  const store = useBoardStore();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const hid = useId();
+  const [msg, setMsg] = useState<Loaded>({ state: "loading" });
+  const [thread, setThread] = useState<ThreadContext>({ state: "loading" });
+  const close = useRef(onClose);
+  close.current = onClose;
+
+  useEffect(() => {
+    const d = dialog.current;
+    if (!d) return;
+    if (!d.open) {
+      if (typeof d.showModal === "function") d.showModal();
+      else d.setAttribute("open", "");
+    }
+    heading.current?.focus();
+    return () => {
+      if (d.open && typeof d.close === "function") d.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!card.handle) return;
+    let live = true;
+    store.readMessage(card.handle).then(
+      (m) => live && setMsg({ state: "ok", text: untok(m.body), from: m.from ?? null }),
+      (e: unknown) => live && setMsg({ state: "error", text: errorText(e) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [store, card.handle]);
+
+  useEffect(() => {
+    let live = true;
+    store.readCardContext(card.id).then(
+      (m) =>
+        live &&
+        setThread(m === null ? { state: "remote" } : { state: "ok", text: typeof m.message === "string" ? m.message : "", thread: m.thread ?? null }),
+      (e: unknown) => live && setThread({ state: "error", text: errorText(e) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [store, card.id, card.at, card.token]);
+
+  const expected = card.handle ? (msg.state === "ok" ? (msg.from ?? null) : null) : (card.worker?.thread ?? card.ticket);
+  const unverified = !!card.handle && msg.state === "error";
+  const vouched = thread.state === "ok" && (card.handle ? msg.state === "ok" && !!expected && thread.thread === expected : (thread.thread ?? null) === expected);
+  const moved = thread.state === "ok" && !unverified && !vouched && !(card.handle && msg.state === "loading");
+  const said = vouched ? thread.text.trim() : "";
+  const same = said !== "" && msg.state === "ok" && said === msg.text.trim();
+  const note =
+    thread.state === "loading" || (card.handle && msg.state === "loading")
+      ? "Loading the thread's last message."
+      : unverified && thread.state === "ok"
+        ? "The thread's last message is not shown because the full message did not load."
+      : moved
+        ? "This card has changed since it was shown. Reopen it for the thread's last message."
+      : thread.state === "remote"
+        ? "The thread's last message shows only on this machine's board."
+        : thread.state === "error"
+          ? `The thread's last message did not load: ${thread.text}`
+          : !said
+            ? "The thread has no message to show."
+            : same
+              ? "The thread's last message is the message above."
+              : "";
+  const link = safeUrl(card.link);
+
+  return (
+    <dialog
+      ref={dialog}
+      className="nc-dlg"
+      aria-labelledby={hid}
+      onCancel={(e) => {
+        e.preventDefault();
+        close.current();
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        close.current();
+      }}
+      onClick={(e) => {
+        if (e.target === dialog.current) close.current();
+      }}
+    >
+      <div className="nc-dlg-top">
+        <h2 id={hid} ref={heading} tabIndex={-1}>
+          {card.label ?? `Card ${card.id}`}
+        </h2>
+        <KindPill card={card} tone={toneOf(card)} />
+        <button type="button" className="nc-btn nc-quiet nc-dlg-close" onClick={() => close.current()}>
+          Close
+        </button>
+      </div>
+      <div className="nc-dlg-body">
+        <section>
+          <h3>Asked</h3>
+          <p>{ask.ask || card.id}</p>
+          {ask.detail ? <p className="nc-dlg-meta">{ask.detail}</p> : null}
+        </section>
+        {card.handle ? (
+          <section>
+            <h3>Full message</h3>
+            <pre data-state={msg.state}>{msg.state === "loading" ? "Loading..." : msg.text}</pre>
+          </section>
+        ) : null}
+        <section>
+          <h3>Thread&apos;s last message</h3>
+          {said && !same ? <pre>{said}</pre> : null}
+          {note ? <p className="nc-dlg-meta">{note}</p> : null}
+        </section>
+      </div>
+      {link ? (
+        <p className="nc-dlg-link">
+          <ThreadLink href={link} label={`Open the thread for ${cardName(card)}`}>
+            {card.worker ? `Open ${card.worker.label}` : "Open the thread"}
+          </ThreadLink>
+        </p>
+      ) : null}
+    </dialog>
   );
 }
 
 export function NeedsYou() {
   const board = useBoard((s) => s.board);
-  if (!board) return <p className="pane-note">Loading the board.</p>;
-  if (board.cards.length === 0) {
-    return (
-      <p className="all-clear" role="status">
-        All clear. Nothing is waiting on you.
+  const flow = useBoard((s) => s.flow.data);
+  const sends = useBoard((s) => s.sends);
+  const offline = useBoard((s) => s.connection !== "live");
+  const now = useNow(AGE_TICK_MS);
+  const [said, setSaid] = useState("");
+  const notices = useBoard((s) => s.notices);
+  const store = useBoardStore();
+  const restore = useRef<HTMLElement | null>(null);
+  const [full, setFull] = useState<{ key: string; from: HTMLElement } | null>(null);
+
+  const announce = useCallback<Announce>((text) => setSaid(text), []);
+  const openFull = useCallback((card: PlacedCard, from: HTMLElement) => setFull({ key: cardKey(card), from }), []);
+
+  const cards = board?.cards;
+  const tree = board?.tree;
+  const flowOn = board?.flow === true;
+  const fx = useMemo(() => new FlowIndex(flowOn ? flow : null), [flow, flowOn]);
+  const sorted = useMemo(() => (cards && tree ? sortCards(cards, fx, tree) : []), [cards, tree, fx]);
+  const asks = useMemo(() => new Map(sorted.map((c) => [cardKey(c), parseAsk(c)])), [sorted]);
+  const bn = useMemo(() => (cards && tree ? bottleneckOf(cards, fx, tree) : null), [cards, tree, fx]);
+  const fullCard = full ? (sorted.find((c) => cardKey(c) === full.key) ?? null) : null;
+  const pane = useRef<HTMLDivElement>(null);
+  const focused = useRef<{ key: string; at: number } | null>(null);
+
+  const trackFocus = (e: FocusEvent<HTMLDivElement>) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>("[data-key]");
+    const key = el?.dataset.key;
+    if (key) focused.current = { key, at: sorted.findIndex((c) => cardKey(c) === key) };
+  };
+
+  useLayoutEffect(() => {
+    const was = focused.current;
+    if (!was || sorted.some((c) => cardKey(c) === was.key)) return;
+    focused.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const items = pane.current?.querySelectorAll<HTMLElement>("article.nc");
+    const next = items?.[Math.min(Math.max(was.at, 0), items.length - 1)] ?? pane.current?.querySelector<HTMLElement>(".all-clear");
+    next?.focus();
+  });
+
+  useEffect(() => {
+    if (full && !fullCard) setFull(null);
+  }, [full, fullCard]);
+
+  const closeFull = () => {
+    restore.current = full?.from ?? null;
+    setFull(null);
+  };
+
+  useLayoutEffect(() => {
+    const from = restore.current;
+    if (full || !from) return;
+    restore.current = null;
+    if (from.isConnected) from.focus();
+  });
+
+  const live = (
+    <>
+      <p className="sr" role="status" aria-live="polite">
+        {said}
       </p>
+      {notices.map((n) => (
+        <p key={n.id} className={`nc-alert is-${n.tone}`} role={n.tone === "fail" ? "alert" : "status"}>
+          <Icon name={n.tone === "fail" ? "blocker" : "clear"} small />
+          <span className="nc-alert-text">{n.text}</span>
+          <button type="button" className="nc-btn nc-quiet nc-ic" aria-label="Dismiss this notice" onClick={() => store.dismissNotice(n.id)}>
+            <Icon name="dismiss" small />
+          </button>
+        </p>
+      ))}
+    </>
+  );
+
+  if (!board || !tree) return <p className="pane-note">Loading the board.</p>;
+  if (sorted.length === 0) {
+    return (
+      <div ref={pane} className="nc-pane">
+        {live}
+        <p className="all-clear" role="status" tabIndex={-1}>
+          <Icon name="clear" small />
+          <span className="all-clear-text">All clear. Nothing is waiting on you.</span>
+        </p>
+      </div>
     );
   }
   return (
-    <ul className="gate-list">
-      {board.cards.map((card) => (
-        <GateCard key={card.id} card={card} />
-      ))}
-    </ul>
+    <div ref={pane} className="nc-pane" onFocus={trackFocus}>
+      {live}
+      <div className="nc-list" role="list" aria-label="Needs you">
+        {sorted.map((card) => {
+          const key = cardKey(card);
+          const inst = cardInstance(card);
+          const send = sends.find((s) => s.id === card.id && s.inst === inst) ?? null;
+          return (
+            <div role="listitem" key={key} className="nc-item" data-key={key}>
+              <NeedCard
+                card={card}
+                ask={asks.get(key) ?? parseAsk(card)}
+                send={send}
+                title={ticketTitle(ticketOf(card, tree))}
+                bottleneck={bn?.cardId === card.id ? bn.text : null}
+                offline={offline}
+                undoSecs={board.service.undoSecs || 5}
+                now={now}
+                announce={announce}
+                openFull={openFull}
+              />
+            </div>
+          );
+        })}
+      </div>
+      {fullCard ? <FullMessage card={fullCard} ask={asks.get(cardKey(fullCard)) ?? parseAsk(fullCard)} onClose={closeFull} /> : null}
+    </div>
   );
 }
 
@@ -43,7 +588,7 @@ export function useNeedsYouSummary(): PaneSummary {
   const cards = useBoard((s) => s.board?.cards);
   return useMemo(() => {
     if (!cards) return { count: null, text: "Loading", urgency: null };
-    const blockers = cards.filter((c) => c.kind === "blocker").length;
+    const blockers = cards.filter(isFail).length;
     if (blockers > 0) return { count: cards.length, text: blockers === 1 ? "1 blocker" : `${blockers} blockers`, urgency: "blocker" };
     if (cards.length > 0) return { count: cards.length, text: "Waiting", urgency: "gate" };
     return { count: 0, text: "All clear", urgency: "clear" };
