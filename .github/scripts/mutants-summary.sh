@@ -4,6 +4,7 @@ set -euo pipefail
 shards_dir=$1
 out=$2
 mode=${3:-nightly}
+partial=${4:-0}
 mkdir -p "$out"
 
 for kind in caught missed timeout unviable; do
@@ -16,11 +17,11 @@ count() { grep -c . "$1" || true; }
   if [[ $mode == diff ]]; then
     echo "## Diff mutation grading"
     echo
-    echo "cargo-mutants over the lines this PR changes in the files in \`.cargo/mutants.toml\`, graded by the \`pr_chaos\` tests. Advisory: a missed mutant does not block the merge."
+    echo "cargo-mutants over the changed lines in the files in \`.cargo/mutants.toml\`, graded by the tests \`.cargo/mutants.toml\` selects. Advisory: a missed mutant does not block the merge."
   else
     echo "## Mutation grading"
     echo
-    echo "cargo-mutants over the files in \`.cargo/mutants.toml\`, graded by the \`pr_chaos\` tests."
+    echo "cargo-mutants over the files in \`.cargo/mutants.toml\`, graded by the tests \`.cargo/mutants.toml\` selects."
   fi
   echo
   echo "| file | caught | missed | timeout | unviable |"
@@ -36,7 +37,7 @@ count() { grep -c . "$1" || true; }
   echo "| **total** | $(count "$out/caught.txt") | $(count "$out/missed.txt") | $(count "$out/timeout.txt") | $(count "$out/unviable.txt") |"
   echo
   if [[ $mode == diff ]]; then
-    if ! grep -q . "$out"/{caught,missed,timeout,unviable}.txt; then
+    if [[ $partial == 0 ]] && ! grep -q . "$out"/{caught,missed,timeout,unviable}.txt; then
       echo "The changed lines hold no mutants."
       echo
     fi
