@@ -11,6 +11,7 @@ on:
       - build.rs
       - src/**
       - skills/**
+      - web/**
       - deploy/**
       - .github/scripts/fake_releases.py
       - .github/scripts/install_legacy.sh
@@ -86,9 +87,35 @@ jobs:
             echo "installs=$linux_installs" >> "$GITHUB_OUTPUT"
           fi
 
+  web:
+    name: web
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.nvmrc
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 1
+
   build:
     name: build (${{ matrix.target }})
-    needs: version
+    needs: [version, web]
     if: needs.version.outputs.build == 'true'
     permissions:
       contents: read
@@ -105,10 +132,15 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       ARCHIVE: inspan-${{ needs.version.outputs.version }}-${{ matrix.target }}
       LEGACY: t3cm-${{ needs.version.outputs.version }}-${{ matrix.target }}
+      INSPAN_REQUIRE_WEB: "1"
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}

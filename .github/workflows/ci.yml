@@ -77,7 +77,7 @@ jobs:
 
   platform:
     name: check (${{ matrix.os }})
-    needs: changes
+    needs: [changes, web]
     if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
@@ -87,8 +87,13 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      INSPAN_REQUIRE_WEB: "1"
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -118,11 +123,17 @@ jobs:
 
   sentinel:
     name: sentinel
-    needs: changes
+    needs: [changes, web]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    env:
+      INSPAN_REQUIRE_WEB: "1"
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
       - uses: dtolnay/rust-toolchain@stable
       - name: Install mold
         run: |
@@ -135,7 +146,7 @@ jobs:
   web:
     name: web
     needs: changes
-    if: needs.changes.outputs.web == 'true'
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -153,6 +164,12 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 1
 
   check:
     needs: [changes, platform, sentinel, web]
@@ -175,7 +192,7 @@ jobs:
               *) exit 1 ;;
             esac
           done
-          case "$WEB_CHANGED/$WEB" in
-            true/success|false/skipped) ;;
+          case "$CODE/$WEB_CHANGED/$WEB" in
+            true/*/success|false/true/success|false/false/skipped) ;;
             *) exit 1 ;;
           esac
