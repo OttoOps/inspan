@@ -13,6 +13,8 @@ export const EVENTS_PATH = "/api/events";
 export const BACKOFF_START_MS = 1000;
 export const BACKOFF_MAX_MS = 30000;
 export const PROBE_TIMEOUT_MS = 5000;
+export const LAYOUTS_RETRY_MS = 5000;
+export const LAYOUTS_RETRIES = 4;
 
 export type Connection = "connecting" | "live" | "offline" | "auth";
 
@@ -99,6 +101,9 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   let startup: AbortController | null = null;
   const seq: Record<SnapshotKey, number> = { flow: 0, usage: 0, layouts: 0 };
   const flowLoad = { busy: false, again: false };
+  let layoutsRetry: ReturnType<typeof setTimeout> | null = null;
+  let layoutsFailures = 0;
+  let layoutsRead = 0;
 
   const undo = new UndoQueue({
     windowMs: () => (state.board?.service.undoSecs || DEFAULT_UNDO_SECS) * 1000,
@@ -206,7 +211,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     if (!wasLive) {
       void refreshFlow();
       void refreshUsage();
-      void refreshLayouts();
+      if (!state.layouts.loading) void refreshLayouts();
     } else if (revChanged && board.flow) {
       void refreshFlow();
     }
@@ -271,8 +276,27 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     return load("usage", () => options.api.usageStats(window));
   }
 
-  function refreshLayouts(): Promise<void> {
-    return load("layouts", () => options.layouts.list());
+  function clearLayoutsRetry(): void {
+    if (layoutsRetry !== null) clearTimeout(layoutsRetry);
+    layoutsRetry = null;
+  }
+
+  async function refreshLayouts(): Promise<void> {
+    clearLayoutsRetry();
+    const mine = ++layoutsRead;
+    const life = session;
+    await load("layouts", () => options.layouts.list());
+    if (mine !== layoutsRead || life !== session) return;
+    if (state.layouts.error === null) {
+      layoutsFailures = 0;
+      return;
+    }
+    if (!running || state.connection === "auth" || state.layouts.data !== null || layoutsFailures >= LAYOUTS_RETRIES) return;
+    layoutsFailures += 1;
+    layoutsRetry = setTimeout(() => {
+      layoutsRetry = null;
+      if (running && life === session) void refreshLayouts();
+    }, LAYOUTS_RETRY_MS * layoutsFailures);
   }
 
   function cardGuard(card: PlacedCard): () => string | null {
@@ -306,6 +330,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       set({ connection: state.board ? "offline" : "connecting" });
       connect();
       if (state.board === null) void firstSnapshot();
+      if (state.layouts.data === null) void refreshLayouts();
     },
     stop() {
       running = false;
@@ -317,6 +342,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       cancelStartup();
       closeStream();
       clearRetry();
+      clearLayoutsRetry();
       undo.clear();
     },
     reconnect() {

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { boardState, serveBoard, watchCsp } from "./board";
 
-test("renders the shell from the event stream with no external requests", async ({ page }) => {
+test("renders the shell from the event stream with no external requests", async ({ page, isMobile }) => {
   const external: string[] = [];
   page.on("request", (req) => {
     if (!req.url().startsWith("http://127.0.0.1")) external.push(req.url());
@@ -11,7 +11,8 @@ test("renders the shell from the event stream with no external requests", async 
   await page.goto("./");
   await expect(page.getByText("All clear. Nothing is waiting on you.")).toBeVisible();
   await expect(page.getByText("0 / 2 slots")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "PRs in progress" })).toBeVisible();
+  if (isMobile) await expect(page.getByRole("tab", { name: /PRs in progress/ })).toBeVisible();
+  else await expect(page.getByRole("heading", { name: "PRs in progress" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(external).toEqual([]);
   expect(await violations()).toEqual([]);

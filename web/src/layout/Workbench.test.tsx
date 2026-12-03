@@ -1,17 +1,41 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { BoardApi } from "../api/board";
-import type { LayoutClient } from "../api/layouts";
+import { ApiError } from "../api/errors";
+import type { Bucket, LayoutClient } from "../api/layouts";
 import { DISPATCH_PANES } from "../panes";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { boardLayouts, boardState, card, flowView, usageStats } from "../test/fixtures";
-import { stackedDispatch } from "./stackedDispatch";
-import { Workbench } from "./Workbench";
+import { BUILTIN_ARRANGEMENTS } from "./presets";
+import type { PrefStorage } from "../theme/prefs";
+import { CACHE_PREFIX } from "./document";
+import { Workbench, type WorkbenchProps } from "./Workbench";
 
-function renderWorkbench({ sidebar = false } = {}) {
+interface Setup {
+  sidebar?: boolean;
+  bucket?: Bucket;
+  editing?: boolean;
+  storage?: PrefStorage | null;
+  layouts?: Partial<LayoutClient>;
+}
+
+function Harness({ initial, ...props }: Omit<WorkbenchProps, "editing" | "onEditingChange"> & { initial: boolean }) {
+  const [editing, setEditing] = useState(initial);
+  return (
+    <>
+      <button type="button" onClick={() => setEditing(true)}>
+        Start editing
+      </button>
+      <Workbench {...props} editing={editing} onEditingChange={setEditing} />
+    </>
+  );
+}
+
+function renderWorkbench({ sidebar = false, bucket = "desktop", editing = false, storage = null, layouts: client = {} }: Setup = {}) {
   const sources = fakeEventSources();
   const api: BoardApi = {
     state: vi.fn(() => new Promise<never>(() => {})),
@@ -20,17 +44,25 @@ function renderWorkbench({ sidebar = false } = {}) {
     answerCard: vi.fn(),
     dismissCard: vi.fn(),
   };
-  const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+  const layouts: LayoutClient = {
+    list: vi.fn(async () => boardLayouts()),
+    saveBucket: vi.fn(async (b: Bucket, save) => ({ bucket: b, active: save.preset, layout: save.layout ?? null, updatedAt: null })),
+    savePreset: vi.fn(async (id: string, save) => ({ id, name: save.name, builtin: false, bucket: null, layout: save.layout, updatedAt: null })),
+    remove: vi.fn(),
+    ...client,
+  };
   const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
   store.start();
-  const view = render(
+  const tree = (b: Bucket) => (
     <BoardStoreProvider store={store}>
       <input aria-label="Search" />
-      <Workbench panes={DISPATCH_PANES} arrangement={stackedDispatch} sidebar={sidebar} />
-    </BoardStoreProvider>,
+      <Harness panes={DISPATCH_PANES} presets={BUILTIN_ARRANGEMENTS} sidebar={sidebar} bucket={b} initial={editing} storage={storage} />
+    </BoardStoreProvider>
   );
+  const view = render(tree(bucket));
   const emit = (cards = [card()]) => act(async () => sources.last().emit("state", boardState({ cards })));
-  return { ...view, emit };
+  const setBucket = (b: Bucket) => view.rerender(tree(b));
+  return { ...view, emit, layouts, setBucket };
 }
 
 function pane(id: string): HTMLElement {
@@ -180,3 +212,353 @@ describe("Workbench", () => {
     expect(pane("needs")).not.toHaveAttribute("data-folded");
   });
 });
+
+function memoryStorage(entries: Record<string, string> = {}): PrefStorage & { data: Map<string, string> } {
+  const data = new Map(Object.entries(entries));
+  return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v) };
+}
+
+function headers(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>(".dv-tabs-and-actions-container"));
+}
+
+function toggles() {
+  return within(screen.getByRole("group", { name: "Panes on the board" }));
+}
+
+async function savedLayout(layouts: LayoutClient): Promise<unknown> {
+  await waitFor(() => expect(layouts.saveBucket).toHaveBeenCalled());
+  const calls = vi.mocked(layouts.saveBucket).mock.calls;
+  return calls[calls.length - 1]?.[1].layout;
+}
+
+describe("Edit Layout", () => {
+  it("shows every group's tab while editing and hides them again on Done", async () => {
+    const user = userEvent.setup();
+    renderWorkbench();
+    for (const header of headers()) expect(header.style.display).toBe("none");
+    await user.click(screen.getByRole("button", { name: "Start editing" }));
+    expect(screen.getByRole("toolbar", { name: "Edit layout" })).toBeInTheDocument();
+    for (const header of headers()) expect(header.style.display).not.toBe("none");
+    expect(screen.getByRole("button", { name: "Maximize Needs you" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Collapse Needs you" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("toolbar", { name: "Edit layout" })).toBeNull();
+    for (const header of headers()) expect(header.style.display).toBe("none");
+  });
+
+  it("leaves Edit Layout on Esc", async () => {
+    const user = userEvent.setup();
+    renderWorkbench({ editing: true });
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("toolbar", { name: "Edit layout" })).toBeNull();
+  });
+
+  it("expands folded panes when Edit Layout starts", async () => {
+    const user = userEvent.setup();
+    renderWorkbench();
+    await user.click(screen.getByRole("button", { name: "Collapse Needs you" }));
+    await user.click(screen.getByRole("button", { name: "Start editing" }));
+    expect(pane("needs")).not.toHaveAttribute("data-folded");
+  });
+
+  it("hides and restores a pane and saves the bucket each time", async () => {
+    const user = userEvent.setup();
+    const { layouts } = renderWorkbench({ editing: true });
+    await user.click(toggles().getByRole("button", { name: "Initiatives" }));
+    expect(document.querySelector('[data-pane="initiatives"]')).toBeNull();
+    expect(toggles().getByRole("button", { name: "Initiatives" })).toHaveAttribute("aria-pressed", "false");
+    expect(await savedLayout(layouts)).toMatchObject({ inspan: { schema: 1, hidden: ["initiatives"] } });
+    expect(vi.mocked(layouts.saveBucket).mock.calls[0]?.[0]).toBe("desktop");
+    expect(vi.mocked(layouts.saveBucket).mock.calls[0]?.[1].preset).toBe("stacked-dispatch");
+
+    vi.mocked(layouts.saveBucket).mockClear();
+    await user.click(toggles().getByRole("button", { name: "Initiatives" }));
+    expect(pane("initiatives")).toBeInTheDocument();
+    expect(await savedLayout(layouts)).toMatchObject({ inspan: { hidden: [] } });
+  });
+
+  it("never hides the last pane", async () => {
+    const user = userEvent.setup();
+    renderWorkbench({ editing: true });
+    for (const name of ["Needs you", "Initiatives", "Issues in progress"]) await user.click(toggles().getByRole("button", { name }));
+    expect(toggles().getByRole("button", { name: "PRs in progress" })).toBeDisabled();
+  });
+
+  it("switches to a built-in preset and saves the bucket on it", async () => {
+    const user = userEvent.setup();
+    const { layouts } = renderWorkbench({ editing: true });
+    await user.selectOptions(screen.getByLabelText("Presets"), "Split Triage");
+    expect(document.querySelector('[data-pane="initiatives"]')).toBeNull();
+    expect(document.querySelector('[data-pane="prs"]')).toBeNull();
+    expect(pane("needs")).toBeInTheDocument();
+    expect(pane("issues")).toBeInTheDocument();
+    await waitFor(() => expect(layouts.saveBucket).toHaveBeenCalledWith("desktop", { preset: "split-triage", layout: null }));
+    expect(screen.getByLabelText("Presets")).toHaveValue("split-triage");
+  });
+
+  it("saves a named preset with the current layout and follows it", async () => {
+    const user = userEvent.setup();
+    const { layouts } = renderWorkbench({ editing: true });
+    await user.click(toggles().getByRole("button", { name: "PRs in progress" }));
+    await user.click(screen.getByRole("button", { name: "Save preset" }));
+    await user.type(screen.getByLabelText("Preset name"), "Morning focus{Enter}");
+    await waitFor(() => expect(layouts.savePreset).toHaveBeenCalled());
+    const [id, save] = vi.mocked(layouts.savePreset).mock.calls[0] ?? [];
+    expect(id).toMatch(/^morning-focus-[a-z0-9]{5}$/);
+    expect(save).toMatchObject({ name: "Morning focus", layout: { inspan: { hidden: ["prs"] } } });
+    await waitFor(() => expect(layouts.saveBucket).toHaveBeenLastCalledWith("desktop", { preset: id, layout: null }));
+    expect(screen.queryByLabelText("Preset name")).toBeNull();
+  });
+
+  it("keeps an edit made while a preset was being saved", async () => {
+    const user = userEvent.setup();
+    let finish: () => void = () => {};
+    const savePreset = vi.fn(
+      (id: string, save: { name: string; layout: unknown }) =>
+        new Promise<never>((resolve) => {
+          finish = () => resolve({ id, name: save.name, builtin: false, bucket: null, layout: save.layout, updatedAt: null } as never);
+        }),
+    );
+    const { layouts } = renderWorkbench({ editing: true, layouts: { savePreset } });
+    await user.click(screen.getByRole("button", { name: "Save preset" }));
+    await user.type(screen.getByLabelText("Preset name"), "Focus{Enter}");
+    await user.click(toggles().getByRole("button", { name: "Initiatives" }));
+    await act(async () => finish());
+    const id = savePreset.mock.calls[0]?.[0];
+    await waitFor(() => expect(vi.mocked(layouts.saveBucket).mock.calls.at(-1)?.[1].preset).toBe(id));
+    expect(vi.mocked(layouts.saveBucket).mock.calls.at(-1)?.[1].layout).toMatchObject({ inspan: { hidden: ["initiatives"] } });
+  });
+
+  it("keeps a named preset's layout in the first-paint cache when it is chosen", async () => {
+    const user = userEvent.setup();
+    const layout = { grid: { root: { type: "branch", data: [{ type: "leaf", data: { views: ["needs"] } }] } }, panels: { needs: { id: "needs", contentComponent: "needs" } }, inspan: { schema: 1, hidden: [] } };
+    const storage = memoryStorage();
+    const { emit, layouts } = renderWorkbench({
+      editing: true,
+      storage,
+      layouts: {
+        list: vi.fn(async () =>
+          boardLayouts({ presets: [...boardLayouts().presets, { id: "focus-abcde", name: "Focus", builtin: false, bucket: null, layout: layout as never, updatedAt: null }] }),
+        ),
+      },
+    });
+    await emit();
+    await user.selectOptions(await screen.findByLabelText("Presets"), "Focus");
+    await waitFor(() => expect(layouts.saveBucket).toHaveBeenCalledWith("desktop", { preset: "focus-abcde", layout: null }));
+    await waitFor(() => expect(JSON.parse(storage.data.get(`${CACHE_PREFIX}desktop`) ?? "null")).toEqual({ preset: "focus-abcde", layout }));
+  });
+
+  it("does not offer to close a pane from its tab", async () => {
+    const user = userEvent.setup();
+    renderWorkbench({ editing: true });
+    expect(document.querySelector(".dv-default-tab-action")).toBeNull();
+    const tab = document.querySelector<HTMLElement>(".dv-tab");
+    if (!tab) throw new Error("no tab");
+    tab.focus();
+    await user.keyboard("{Delete}{Backspace}");
+    expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(4);
+  });
+
+  it("does not let a preset save that finishes after a remount undo a newer edit", async () => {
+    const user = userEvent.setup();
+    let finish: () => void = () => {};
+    const savePreset = vi.fn(
+      (id: string, save: { name: string; layout: unknown }) =>
+        new Promise<never>((resolve) => {
+          finish = () => resolve({ id, name: save.name, builtin: false, bucket: null, layout: save.layout, updatedAt: null } as never);
+        }),
+    );
+    const { layouts, setBucket } = renderWorkbench({ editing: true, layouts: { savePreset } });
+    await user.click(screen.getByRole("button", { name: "Save preset" }));
+    await user.type(screen.getByLabelText("Preset name"), "Focus{Enter}");
+    setBucket("phone");
+    setBucket("desktop");
+    await user.click(screen.getByRole("button", { name: "Start editing" }));
+    await user.click(toggles().getByRole("button", { name: "PRs in progress" }));
+    await waitFor(() => expect(layouts.saveBucket).toHaveBeenCalled());
+    await act(async () => finish());
+    await act(async () => {});
+    const last = vi.mocked(layouts.saveBucket).mock.calls.at(-1)?.[1];
+    expect(last?.preset).toBe("stacked-dispatch");
+    expect(last?.layout).toMatchObject({ inspan: { hidden: ["prs"] } });
+  });
+
+  it("keeps a preset chosen while a named preset was being saved", async () => {
+    const user = userEvent.setup();
+    let finish: () => void = () => {};
+    const savePreset = vi.fn(
+      (id: string, save: { name: string; layout: unknown }) =>
+        new Promise<never>((resolve) => {
+          finish = () => resolve({ id, name: save.name, builtin: false, bucket: null, layout: save.layout, updatedAt: null } as never);
+        }),
+    );
+    const { layouts } = renderWorkbench({ editing: true, layouts: { savePreset } });
+    await user.click(screen.getByRole("button", { name: "Save preset" }));
+    await user.type(screen.getByLabelText("Preset name"), "Focus{Enter}");
+    await user.selectOptions(screen.getByLabelText("Presets"), "Split Triage");
+    await act(async () => finish());
+    await act(async () => {});
+    expect(vi.mocked(layouts.saveBucket).mock.calls.at(-1)?.[1]).toEqual({ preset: "split-triage", layout: null });
+    expect(screen.getByLabelText("Presets")).toHaveValue("split-triage");
+  });
+
+  it("paints its own saved layout after a remount that comes before the server's copy", async () => {
+    const user = userEvent.setup();
+    const list = vi.fn().mockResolvedValueOnce(boardLayouts()).mockImplementation(() => new Promise<never>(() => {}));
+    const storage = memoryStorage();
+    const { emit, layouts, setBucket } = renderWorkbench({ editing: true, storage, layouts: { list } });
+    await emit();
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await user.click(toggles().getByRole("button", { name: "PRs in progress" }));
+    await waitFor(() => expect(layouts.saveBucket).toHaveBeenCalled());
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    setBucket("phone");
+    setBucket("desktop");
+    expect(document.querySelector('[data-pane="prs"]')).toBeNull();
+  });
+
+  it("says why a preset was not saved and keeps the form open", async () => {
+    const user = userEvent.setup();
+    renderWorkbench({
+      editing: true,
+      layouts: { savePreset: vi.fn(async () => Promise.reject(new ApiError("http", 'a layout preset named "Focus" exists', 409, null))) },
+    });
+    await user.click(screen.getByRole("button", { name: "Save preset" }));
+    await user.type(screen.getByLabelText("Preset name"), "Focus{Enter}");
+    expect(await screen.findByText('a layout preset named "Focus" exists')).toHaveAttribute("role", "alert");
+    expect(screen.getByLabelText("Preset name")).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("says when a layout change could not be saved", async () => {
+    const user = userEvent.setup();
+    renderWorkbench({ editing: true, layouts: { saveBucket: vi.fn(async () => Promise.reject(new ApiError("network", "inspan is unreachable", 0, null))) } });
+    await user.click(toggles().getByRole("button", { name: "Initiatives" }));
+    expect(await screen.findByText("Layout not saved: inspan is unreachable", {}, { timeout: 2000 })).toHaveAttribute("role", "alert");
+  });
+});
+
+describe("saved layouts", () => {
+  it("does not save a border press that moved nothing while the saved layout arrived", async () => {
+    const { emit, layouts } = renderWorkbench({
+      layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "split-triage", layout: null, updatedAt: null }] })) },
+    });
+    const sash = document.querySelector<HTMLElement>(".dv-sash");
+    if (!sash) throw new Error("no sash");
+    await act(async () => sash.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 5, clientY: 5 })));
+    await emit();
+    await waitFor(() => expect(document.querySelector('[data-pane="prs"]')).toBeNull());
+    await act(async () => document.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 5, clientY: 5 })));
+    expect(layouts.saveBucket).not.toHaveBeenCalled();
+  });
+
+  it("reports a save that failed while the workbench was away", async () => {
+    const user = userEvent.setup();
+    let fail: () => void = () => {};
+    const saveBucket = vi.fn(
+      () =>
+        new Promise<never>((_resolve, reject) => {
+          fail = () => reject(new ApiError("http", "inspan is restarting", 503, null));
+        }),
+    );
+    const { setBucket } = renderWorkbench({ editing: true, layouts: { saveBucket } });
+    await user.click(toggles().getByRole("button", { name: "Initiatives" }));
+    setBucket("phone");
+    setBucket("desktop");
+    await act(async () => fail());
+    expect(await screen.findByText("Layout not saved: inspan is restarting")).toHaveAttribute("role", "alert");
+    setBucket("phone");
+    setBucket("desktop");
+    expect(screen.getByText("Layout not saved: inspan is restarting")).toHaveAttribute("role", "alert");
+  });
+
+  it("asks the server again after a save fails, so a remount sees what it kept", async () => {
+    const user = userEvent.setup();
+    const { layouts } = renderWorkbench({
+      editing: true,
+      layouts: { saveBucket: vi.fn(async () => Promise.reject(new ApiError("http", "bad layout", 400, null))) },
+    });
+    await user.click(toggles().getByRole("button", { name: "Initiatives" }));
+    await waitFor(() => expect(vi.mocked(layouts.list).mock.calls.length).toBeGreaterThanOrEqual(2));
+  });
+
+  it("does not save when a border is clicked without moving", async () => {
+    const { layouts } = renderWorkbench();
+    const sash = document.querySelector<HTMLElement>(".dv-sash");
+    if (!sash) throw new Error("no sash");
+    await act(async () => {
+      sash.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      document.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    });
+    expect(layouts.saveBucket).not.toHaveBeenCalled();
+  });
+
+  async function savedDoc(): Promise<unknown> {
+    const user = userEvent.setup();
+    const first = renderWorkbench({ editing: true });
+    await user.click(toggles().getByRole("button", { name: "PRs in progress" }));
+    const layout = await savedLayout(first.layouts);
+    first.unmount();
+    return layout;
+  }
+
+  it("restores the bucket's saved layout from the server", async () => {
+    const layout = await savedDoc();
+    const { emit } = renderWorkbench({
+      layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "stacked-dispatch", layout: layout as never, updatedAt: null }] })) },
+    });
+    expect(pane("prs")).toBeInTheDocument();
+    await emit();
+    await waitFor(() => expect(document.querySelector('[data-pane="prs"]')).toBeNull());
+    expect(pane("needs")).toBeInTheDocument();
+  });
+
+  it("paints from the cached layout before the server answers", async () => {
+    const layout = await savedDoc();
+    const storage = memoryStorage({ [`${CACHE_PREFIX}desktop`]: JSON.stringify({ preset: "stacked-dispatch", layout }) });
+    renderWorkbench({ storage, layouts: { list: vi.fn(() => new Promise<never>(() => {})) } });
+    expect(document.querySelector('[data-pane="prs"]')).toBeNull();
+    expect(pane("issues")).toBeInTheDocument();
+  });
+
+  it("falls back to Stacked Dispatch when the saved layout is unreadable", async () => {
+    const broken = { grid: { root: { type: "branch", data: [] } }, panels: { needs: { id: "needs" } }, inspan: { schema: 99, hidden: [] } };
+    const storage = memoryStorage({ [`${CACHE_PREFIX}desktop`]: JSON.stringify({ preset: "split-triage", layout: broken }) });
+    renderWorkbench({ storage });
+    const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(titles).toEqual(["Needs you", "Initiatives", "Issues in progress", "PRs in progress"]);
+  });
+
+  it("keeps the server's answer in the first-paint cache", async () => {
+    const storage = memoryStorage();
+    const { emit } = renderWorkbench({
+      storage,
+      layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "split-triage", layout: null, updatedAt: null }] })) },
+    });
+    await emit();
+    await waitFor(() => expect(storage.data.get(`${CACHE_PREFIX}desktop`)).toBe(JSON.stringify({ preset: "split-triage", layout: null })));
+    expect(document.querySelector('[data-pane="prs"]')).toBeNull();
+  });
+});
+
+describe("phone tab bar", () => {
+  it("shows one pane at a time under a tab bar and saves nothing", async () => {
+    const user = userEvent.setup();
+    const { emit, layouts } = renderWorkbench({ bucket: "phone" });
+    await emit([card(), card({ id: "c2" })]);
+    expect(document.querySelector(".dv-dockview")).toBeNull();
+    const needs = screen.getByRole("tab", { name: /Needs you/ });
+    expect(needs).toHaveAttribute("aria-selected", "true");
+    expect(within(needs).getByText("2")).toHaveAttribute("data-urgency", "gate");
+    expect(screen.getByRole("tabpanel")).toHaveAttribute("data-pane", "needs");
+
+    await user.click(screen.getByRole("tab", { name: /Issues in progress/ }));
+    expect(screen.getByRole("tabpanel")).toHaveAttribute("data-pane", "issues");
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("tab", { name: /PRs in progress/ })).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(screen.getByRole("tab", { name: /Needs you/ })).toHaveFocus();
+    expect(layouts.saveBucket).not.toHaveBeenCalled();
+  });
+});
+

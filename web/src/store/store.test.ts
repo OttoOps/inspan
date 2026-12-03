@@ -4,7 +4,7 @@ import { ApiError } from "../api/errors";
 import type { LayoutClient } from "../api/layouts";
 import { boardLayouts, boardState, card, flowView, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
-import { BACKOFF_MAX_MS, BACKOFF_START_MS, createBoardStore, EVENTS_PATH, isStale } from "./store";
+import { BACKOFF_MAX_MS, BACKOFF_START_MS, createBoardStore, EVENTS_PATH, isStale, LAYOUTS_RETRIES, LAYOUTS_RETRY_MS } from "./store";
 
 function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
   return {
@@ -56,11 +56,57 @@ describe("board store", () => {
     expect(store.getState().layouts.data?.defaultPreset).toBe("stacked-dispatch");
   });
 
-  it("paints the /api/state snapshot while the stream is silent", async () => {
-    const { store } = setup();
+  it("asks for the saved layouts again a few times when reading them fails", async () => {
+    const list = vi.fn().mockRejectedValue(new ApiError("http", "unavailable", 503, null));
+    const { store, sources } = setup({ layouts: { list } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().layouts.error).not.toBeNull();
+    list.mockResolvedValueOnce(boardLayouts());
+    await vi.advanceTimersByTimeAsync(LAYOUTS_RETRY_MS);
+    expect(store.getState().layouts.data?.defaultPreset).toBe("stacked-dispatch");
+    const calls = list.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(LAYOUTS_RETRY_MS * 20);
+    expect(list).toHaveBeenCalledTimes(calls);
+  });
+
+  it("leaves no layouts retry behind after stop when reads overlap", async () => {
+    const replies: ((fail: boolean) => void)[] = [];
+    const list = vi.fn(
+      () =>
+        new Promise<ReturnType<typeof boardLayouts>>((resolve, reject) => {
+          replies.push((fail) => (fail ? reject(new ApiError("http", "unavailable", 503, null)) : resolve(boardLayouts())));
+        }),
+    );
+    const { store } = setup({ layouts: { list } });
+    store.start();
+    void store.refreshLayouts();
+    expect(list).toHaveBeenCalledTimes(2);
+    replies[1]?.(true);
+    await vi.advanceTimersByTimeAsync(0);
+    replies[0]?.(true);
+    await vi.advanceTimersByTimeAsync(0);
+    store.stop();
+    await vi.advanceTimersByTimeAsync(LAYOUTS_RETRY_MS * 100);
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops asking for the saved layouts after a bounded number of failures", async () => {
+    const list = vi.fn().mockRejectedValue(new ApiError("http", "unavailable", 503, null));
+    const { store, layouts } = setup({ layouts: { list } });
+    store.start();
+    await vi.advanceTimersByTimeAsync(LAYOUTS_RETRY_MS * 100);
+    expect(layouts.list).toHaveBeenCalledTimes(LAYOUTS_RETRIES + 1);
+  });
+
+  it("paints the /api/state snapshot and the saved layouts while the stream is silent", async () => {
+    const { store, layouts } = setup();
     store.start();
     await vi.advanceTimersByTimeAsync(0);
     expect(store.getState().board?.rev).toBe(1);
+    expect(layouts.list).toHaveBeenCalledTimes(1);
+    expect(store.getState().layouts.data?.defaultPreset).toBe("stacked-dispatch");
     expect(store.getState().connection).toBe("connecting");
     expect(isStale(store.getState())).toBe(true);
   });
