@@ -10165,7 +10165,7 @@ async fn board_validates_configured_remote_origin_and_refuses_without_auth() {
     }
 }
 
-fn pairing_config() -> Config {
+pub(crate) fn pairing_config() -> Config {
     Config::from_value(json!({
         "board": {
             "remote": {

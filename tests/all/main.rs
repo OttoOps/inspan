@@ -53,5 +53,6 @@ mod upstream_client;
 mod upstream_e2e;
 mod upstream_manager;
 mod voice;
+mod web_v2;
 mod wf;
 mod workflow_paths;

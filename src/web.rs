@@ -31,7 +31,10 @@ use crate::pairing::{self, CookieExtract};
 use crate::server::{RequestKind, SingleHeader, classify_request, is_own_loopback_host_str, single_header};
 use crate::settings::SettingsBody;
 
+mod v2;
 mod voice;
+
+pub use v2::{CSP as V2_CSP, EMBEDDED as V2_EMBEDDED};
 
 #[cfg(test)]
 pub(crate) use voice::VoiceStatus;
@@ -619,7 +622,8 @@ async fn board_guard(
     mut req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    let is_root_html = req.method() == Method::GET && req.uri().path() == "/" && accepts_html(req.headers());
+    let is_root_html =
+        req.method() == Method::GET && matches!(req.uri().path(), "/" | "/v2" | "/v2/") && accepts_html(req.headers());
     let headers = req.headers();
     let mutating = is_mutating(req.method());
     let kind = classify_request(headers, web.port);
@@ -1802,6 +1806,9 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route_layer(axum::middleware::from_fn_with_state(web.clone(), settings_guard));
     let board = Router::new()
         .route("/", get(page))
+        .route("/v2", get(v2::index))
+        .route("/v2/", get(v2::index))
+        .route("/v2/{*path}", get(v2::asset))
         .route("/manifest.webmanifest", get(manifest))
         .route("/icon.svg", get(icon_svg))
         .route("/icon-192.png", get(icon_192))
