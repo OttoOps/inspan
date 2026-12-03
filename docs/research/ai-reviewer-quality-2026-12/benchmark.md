@@ -33,6 +33,7 @@ findings and checked against the code.
 | Rewritten brief: read the whole project, description as claims to verify, probes encouraged, severity by impact, up to 15 findings, verdict last | GPT-6.2 Sol high, `codex exec` | 3 |
 | Whole-project prompt (the earlier prototype, with the correct description) | GPT-6.2 Sol high, `codex exec` | 2 |
 | Rewritten brief | Claude Opus 5.5 high, `claude -p` | 2 |
+| Rewritten brief | Gemini 4 Neon high, `agy -p` | 3 |
 
 ## Results
 
@@ -45,6 +46,7 @@ CodeRabbit round 1 scored 42.4% and the best diff-only PR-Agent run 27.3%.
 | Rewritten brief, Sol | **56.6%** (35.4-75.8) | 77% | 12-15 | 412-593 s |
 | Whole-project prompt, Sol | 49.0% (47.5-50.5) | 78% | 11-12 | 313-374 s |
 | Rewritten brief, Opus | 22.7% (21.2-24.2) | 65% | 6-8 | 473-501 s |
+| Rewritten brief, Neon | 32.0% (26.8-38.9) | 85% | 6-9 | 755-877 s |
 
 Per run:
 
@@ -60,6 +62,9 @@ Per run:
 | whole-project-2 | 11 | 7 / 2 / 0 / 2 | 73% | 50.5% | G1, G4 |
 | opus-1 | 8 | 5 / 0 / 1 / 2 | 62% | 21.2% | G2 |
 | opus-2 | 6 | 4 / 0 / 1 / 1 | 67% | 24.2% | G1, G3 |
+| neon-1 | 6 | 5 / 1 / 0 / 0 | 92% | 30.3% | G1, G2 |
+| neon-2 | 9 | 6 / 2 / 0 / 1 | 78% | 38.9% | G1, G3 |
+| neon-3 | 7 | 5 / 2 / 0 / 0 | 86% | 26.8% | G1 |
 
 Combining runs (union of the defects caught, over G1-G22):
 
@@ -67,8 +72,11 @@ Combining runs (union of the defects caught, over G1-G22):
 |---|---|
 | Two rewritten-brief Sol runs, mean of the three pairs | 70.4% |
 | One rewritten-brief Sol run plus one Opus run, mean of the six pairs | 66.8% |
+| One rewritten-brief Sol run plus one Neon run, mean of the nine pairs | 68.6% |
+| Two Neon runs, mean of the three pairs | 45.6% |
 | All three rewritten-brief Sol runs | 75.8% |
 | Both whole-project runs | 77.8% |
+| All three Sol runs plus all three Neon runs | 92.4% |
 
 ## What it shows
 
@@ -82,9 +90,12 @@ Combining runs (union of the defects caught, over G1-G22):
 - **Runs vary a lot.** The three rewritten-brief runs ranged from 35% to 76%.
   A second sample of the same model is the cheapest gain: two runs averaged
   70.4%.
-- **Opus did not add much here.** With the same brief it scored 22.7%, and
-  pairing it with a Sol run did worse than pairing two Sol runs. This is one
-  pull request, so it does not settle which second reviewer is best.
+- **Opus and Neon did not add much here.** With the same brief Opus scored
+  22.7% and Neon 32.0%. Neon was the most precise reviewer (85% strict
+  precision) and one Neon run found G2, which no Sol run did, but it took
+  12-15 minutes a run. Pairing either with a Sol run did slightly worse than
+  pairing two Sol runs (66.8% and 68.6% against 70.4%). This is one pull
+  request, so it does not settle which second reviewer is best.
 - **The leaked description inflated the earlier prototype by a few points,
   not a lot.** Rerun with the correct description, it scored 47.5% and 50.5%,
   against 52.5% before; one rerun still found G3.
@@ -96,7 +107,7 @@ Combining runs (union of the defects caught, over G1-G22):
 - One verifier per group of reviews, not two independent judges. Earlier
   rounds had two judges, who agreed on every metric.
 - The runs could read T3 Code's source, which CodeRabbit cannot.
-- G23-G28 were found by the reviews being scored; the recall figures above
+- G23-G28, and four nits the Neon runs found, were found by the reviews being scored; the recall figures above
   leave them out.
 - The current brief was run on Sol through `codex exec`; on #461 itself the
   loop ran on a different model and reviewed an earlier commit.
