@@ -20,6 +20,7 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
       os: ${{ steps.diff.outputs.os }}
+      web: ${{ steps.diff.outputs.web }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -32,19 +33,29 @@ jobs:
           linux='["ubuntu-latest","ubuntu-24.04-arm"]'
           every='["ubuntu-latest","ubuntu-24.04-arm","macos-15"]'
           if [ -z "$BASE" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            echo "os=$linux" >> "$GITHUB_OUTPUT"
+            {
+              echo "code=true"
+              echo "os=$linux"
+              echo "web=true"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git fetch --no-tags --depth=1 origin "$BASE"
           if python3 .github/scripts/is_release_bump.py "$BASE"; then
-            echo "code=false" >> "$GITHUB_OUTPUT"
-            echo "os=$linux" >> "$GITHUB_OUTPUT"
+            {
+              echo "code=false"
+              echo "os=$linux"
+              echo "web=false"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           files=$(git diff --name-only --no-renames "$BASE" HEAD)
           code=false
+          web=false
           while IFS= read -r path; do
+            case "$path" in
+              web/*|.github/workflows/ci.yml) web=true ;;
+            esac
             case "$path" in
               .github/workflows/ci.yml|.github/scripts/*.py|deploy/inspan.service|deploy/com.ottoops.inspan.plist) code=true ;;
               docs/*|deploy/*|.github/*|LICENSE|.coderabbit.yaml|.gitignore) ;;
@@ -56,6 +67,8 @@ jobs:
           printf '%s\n' "$files"
           echo "code=$code"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "web=$web"
+          echo "web=$web" >> "$GITHUB_OUTPUT"
           if [ "$(python3 .github/scripts/macos_scope.py "$BASE")" = true ]; then
             echo "os=$every" >> "$GITHUB_OUTPUT"
           else
@@ -119,17 +132,41 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked --features test-sentinels --test all sentinel_acceptance
 
+  web:
+    name: web
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
   check:
-    needs: [changes, platform, sentinel]
+    needs: [changes, platform, sentinel, web]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Every platform and the sentinels passed, or the change needs none
+      - name: Every platform, the sentinels and the web app passed, or the change needs none
         env:
           CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           PLATFORM: ${{ needs.platform.result }}
           SENTINEL: ${{ needs.sentinel.result }}
+          WEB_CHANGED: ${{ needs.changes.outputs.web }}
+          WEB: ${{ needs.web.result }}
         run: |
           test "$CHANGES" = success
           for result in "$PLATFORM" "$SENTINEL"; do
@@ -138,3 +175,7 @@ jobs:
               *) exit 1 ;;
             esac
           done
+          case "$WEB_CHANGED/$WEB" in
+            true/success|false/skipped) ;;
+            *) exit 1 ;;
+          esac
