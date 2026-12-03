@@ -1,7 +1,9 @@
 use crate::board::{pairing_config, start};
 use crate::common::*;
-use inspan::web::{V2_CSP, V2_EMBEDDED};
+use inspan::web::V2_EMBEDDED;
 
+const V2_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
+img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const BOARD_CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; \
 connect-src 'self'; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -36,11 +38,6 @@ async fn v2_serves_the_embedded_app_under_a_self_only_csp_with_the_csrf_token_fi
         assert!(!html.contains("<style"), "{html}");
         assert!(!html.contains("http://") && !html.contains("https://"), "no external origin: {html}");
     }
-
-    for directive in ["script-src 'self';", "style-src 'self';", "connect-src 'self';", "base-uri 'none';"] {
-        assert!(V2_CSP.contains(directive), "{V2_CSP}");
-    }
-    assert!(!V2_CSP.contains("unsafe-inline"), "{V2_CSP}");
 
     let missing = s.http.get(format!("{}/v2/assets/nope.js", s.base)).send().await.unwrap();
     assert_eq!(missing.status(), 404);

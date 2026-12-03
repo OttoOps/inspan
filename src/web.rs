@@ -34,7 +34,7 @@ use crate::settings::SettingsBody;
 mod v2;
 mod voice;
 
-pub use v2::{CSP as V2_CSP, EMBEDDED as V2_EMBEDDED};
+pub use v2::EMBEDDED as V2_EMBEDDED;
 
 #[cfg(test)]
 pub(crate) use voice::VoiceStatus;
@@ -1808,7 +1808,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/", get(page))
         .route("/v2", get(v2::index))
         .route("/v2/", get(v2::index))
-        .route("/v2/{*path}", get(v2::asset))
+        .route("/v2/assets/{*path}", get(v2::asset))
         .route("/manifest.webmanifest", get(manifest))
         .route("/icon.svg", get(icon_svg))
         .route("/icon-192.png", get(icon_192))
