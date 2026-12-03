@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.0](https://github.com/OttoOps/inspan/compare/v0.35.1...v0.36.0) - 2026-12-03
+
+### Added
+
+- *(web)* proxy /api in the Vite dev server
+- *(board)* serve the embedded web app at /v2
+- *(board)* scaffold the web/ frontend app
+
+### Fixed
+
+- *(web)* refuse cross-origin dev proxy requests
+- *(board)* serve only /v2/assets/* as files
+
+### Other
+
+- tighten the web dev loop wording
+- describe the web app build and dev loop
+- share one web/dist build with Rust jobs
+- check the web app in a web job
+
 ## [0.35.1](https://github.com/OttoOps/inspan/compare/v0.35.0...v0.35.1) - 2026-12-03
 
 ### Other
