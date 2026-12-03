@@ -365,7 +365,7 @@ async fn a_change_request_on_an_earlier_commit_is_named_on_the_card_as_an_earlie
 }
 
 #[tokio::test]
-async fn a_running_coderabbit_check_holds_the_merge_card_until_it_finishes() {
+async fn with_no_required_checks_a_running_coderabbit_check_holds_the_merge_card() {
     let h = setup(merge_and_deploy());
     ticket_and_worker(&h, "1/2", Some(pr_format())).await;
     open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
@@ -394,6 +394,80 @@ async fn a_running_coderabbit_check_holds_the_merge_card_until_it_finishes() {
     assert_eq!(open.len(), 1, "{open:?}");
     assert!(open[0]["text"].as_str().unwrap().starts_with("merge #7 at head 1111111"), "{open:?}");
     assert_eq!(gate_of(&h, TICKET).as_deref(), Some("merge"));
+}
+
+fn required_passed_and(extra: Value) -> Value {
+    json!([check_run("DCO", "SUCCESS"), check_run("check", "SUCCESS"), extra])
+}
+
+#[tokio::test]
+async fn a_running_check_the_base_does_not_require_holds_no_merge_card() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    h.github.require_checks(REPO, &["check", "DCO"]);
+    h.github.update_pr(REPO, 7, json!({"mergeStateStatus": "UNSTABLE"}));
+    h.github.set_checks(REPO, 7, required_passed_and(pending_check("mutants")));
+
+    let r = pr_event(&h, ready(HEAD)).await;
+
+    assert_eq!(r["status"], "gated", "{r}");
+    assert_eq!(r["advisory"], json!(["mutants (IN_PROGRESS)"]));
+    let open = cards(&h);
+    assert_eq!(open.len(), 1, "{open:?}");
+    let body = card_body(&h, &open[0]).await;
+    assert!(
+        body.contains(&format!(
+            "Every required check passed at head {HEAD}. Not required, so not waited on: mutants (IN_PROGRESS)."
+        )),
+        "{body}"
+    );
+    assert_eq!(gate_of(&h, TICKET).as_deref(), Some("merge"));
+}
+
+#[tokio::test]
+async fn a_failed_check_the_base_does_not_require_is_named_but_holds_nothing() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    h.github.require_checks(REPO, &["check", "DCO"]);
+    h.github.update_pr(REPO, 7, json!({"mergeStateStatus": "UNSTABLE"}));
+    h.github.set_checks(REPO, 7, required_passed_and(check_run("mutants", "FAILURE")));
+
+    let r = pr_event(&h, ready(HEAD)).await;
+
+    assert_eq!(r["status"], "gated", "{r}");
+    assert_eq!(r["advisory"], json!(["mutants (FAILURE)"]));
+    assert!(to(&h, WORKER).is_empty(), "an advisory failure is not sent back to the worker");
+}
+
+#[tokio::test]
+async fn a_running_required_check_holds_the_merge_card_while_an_advisory_one_does_not() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    h.github.require_checks(REPO, &["check", "DCO"]);
+    h.github.update_pr(REPO, 7, json!({"mergeStateStatus": "BLOCKED"}));
+    h.github.set_checks(
+        REPO,
+        7,
+        json!([check_run("DCO", "SUCCESS"), pending_check("check"), pending_check("mutants")]),
+    );
+
+    let r = pr_event(&h, ready(HEAD)).await;
+    assert_eq!(r["status"], "waiting", "{r}");
+    assert_eq!(r["pending"], "checks still running: check");
+    h.app.wf.reconcile().await.unwrap();
+    assert!(cards(&h).is_empty(), "the required check still runs: no card yet");
+
+    h.github.update_pr(REPO, 7, json!({"mergeStateStatus": "UNSTABLE"}));
+    h.github.set_checks(REPO, 7, required_passed_and(pending_check("mutants")));
+    h.app.wf.reconcile().await.unwrap();
+
+    let open = cards(&h);
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert!(open[0]["text"].as_str().unwrap().starts_with("merge #7 at head 1111111"), "{open:?}");
+    assert!(card_body(&h, &open[0]).await.contains("Not required, so not waited on: mutants (IN_PROGRESS)."));
 }
 
 #[tokio::test]

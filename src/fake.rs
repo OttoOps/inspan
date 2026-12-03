@@ -884,9 +884,22 @@ struct GhState {
     unknown_reads: usize,
     queues: BTreeMap<String, Vec<u64>>,
     id_seq: u64,
+    required: BTreeMap<String, Vec<String>>,
 }
 
 impl GhState {
+    fn stamp_required(&self, repo: &str, pr: &mut Value, query: &str, number: &str) {
+        if !query.contains(&format!("isRequired(pullRequestNumber: {number})")) {
+            return;
+        }
+        let required = self.required.get(&repo.to_ascii_lowercase());
+        let contexts = &mut pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"];
+        for c in contexts.as_array_mut().into_iter().flatten() {
+            let name = c["name"].as_str().or_else(|| c["context"].as_str()).unwrap_or_default();
+            c["isRequired"] = json!(required.is_some_and(|r| r.iter().any(|n| n == name)));
+        }
+    }
+
     fn pr_mut(&mut self, repo: &str, number: u64) -> &mut Value {
         self.prs.get_mut(&(repo.to_ascii_lowercase(), number)).expect("known pull request")
     }
@@ -1105,6 +1118,10 @@ impl FakeGitHub {
         for (k, v) in patch.as_object().expect("object patch") {
             pr[k] = v.clone();
         }
+    }
+
+    pub fn require_checks(&self, repo: &str, names: &[&str]) {
+        self.st().required.insert(repo.to_ascii_lowercase(), names.iter().map(|n| n.to_string()).collect());
     }
 
     pub fn set_checks(&self, repo: &str, number: u64, checks: Value) {
@@ -2285,6 +2302,8 @@ impl FakeGitHub {
                     errs.push(
                         json!({"type": "NOT_FOUND", "path": [alias, "pullRequest"], "message": "no pull request"}),
                     );
+                } else {
+                    st.stamp_required(&repo, &mut pr, query, &format!("$n{i}"));
                 }
                 let mut repository = st.repos[&repo].clone();
                 repository["pullRequest"] = pr;
@@ -2303,13 +2322,16 @@ impl FakeGitHub {
                 return Ok(gh_error(&format!("Could not resolve to a Repository with the name '{repo}'.")));
             };
             let number = variables["number"].as_u64().unwrap();
-            let mut pr = st.prs.get(&(repo, number)).cloned().unwrap_or(Value::Null);
+            let mut pr = st.prs.get(&(repo.clone(), number)).cloned().unwrap_or(Value::Null);
             if st.unknown_reads > 0 && !pr.is_null() {
                 st.unknown_reads -= 1;
                 pr["mergeStateStatus"] = json!("UNKNOWN");
             }
             if pr["headRef"].is_object() && pr["headRef"]["target"].is_null() {
                 pr["headRef"]["target"] = json!({"oid": pr["headRefOid"]});
+            }
+            if !pr.is_null() {
+                st.stamp_required(&repo, &mut pr, query, "$number");
             }
             let mut repository = meta;
             repository["pullRequest"] = pr;

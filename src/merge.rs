@@ -241,14 +241,27 @@ impl Wf {
     }
 
     async fn merge_once(&self, at: &Attempt<'_>, prior: &Seen) -> Result<Option<Value>> {
-        let (r, out, kind) = (at.r, at.out, at.kind);
-        let forge = r.forge.name();
-        let head = out.head.as_str();
-        let pr = match self.view_settled(r).await? {
+        let (out, kind) = (at.out, at.kind);
+        let pr = match self.view_settled(at.r).await? {
             Viewed::Refused(e) => return Ok(Some(out.refused(e))),
             Viewed::NotFound => return Ok(Some(out.refused(format!("{}#{} is not a {kind}", out.repo, out.pr)))),
             Viewed::Found(d) => d.change,
         };
+        let advisory = match pr.head == out.head {
+            true => pr.checks.as_ref().map(|c| c.advisory.clone()).unwrap_or_default(),
+            false => Vec::new(),
+        };
+        let mut v = self.merge_read(at, prior, pr).await?;
+        if let Some(v) = v.as_mut().filter(|_| !advisory.is_empty()) {
+            v["advisory"] = json!(advisory);
+        }
+        Ok(v)
+    }
+
+    async fn merge_read(&self, at: &Attempt<'_>, prior: &Seen, pr: Change) -> Result<Option<Value>> {
+        let (r, out, kind) = (at.r, at.out, at.kind);
+        let forge = r.forge.name();
+        let head = out.head.as_str();
         let now = pr.head.clone();
         match pr.state {
             State::Merged => {

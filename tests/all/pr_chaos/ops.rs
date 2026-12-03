@@ -72,6 +72,7 @@ pub enum GhChecks {
     Passing,
     Failing,
     Cancelled,
+    Advisory,
     Unread,
 }
 
@@ -688,6 +689,7 @@ fn decode_one(u: &mut Unstructured<'_>, weights: &OpWeights, total: u32) -> arbi
                 GhChecks::Passing,
                 GhChecks::Failing,
                 GhChecks::Cancelled,
+                GhChecks::Advisory,
                 GhChecks::Unread,
             ];
             const STATES: &[GhMergeState] = &[
