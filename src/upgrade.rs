@@ -1029,23 +1029,26 @@ pub fn carry_drop_in(text: &str) -> String {
 
 fn rename_exe(body: &str) -> String {
     const OLD: &str = "/.local/bin/t3cm";
-    let (mut out, mut rest) = (String::new(), body);
-    while let Some(i) = rest.find(OLD) {
-        let after = &rest[i + OLD.len()..];
-        let whole = after.chars().next().is_none_or(|c| c.is_whitespace() || c == '"' || c == '\'');
-        out.push_str(&rest[..i]);
-        out.push_str(if whole { "/.local/bin/inspan" } else { OLD });
-        rest = after;
+    let Some(eq) = body.find('=') else { return body.to_string() };
+    let value = &body[eq + 1..];
+    let after_prefix = value.trim_start_matches(|c: char| c.is_whitespace() || "@-:+!".contains(c));
+    let quote = after_prefix.chars().next().filter(|c| *c == '"' || *c == '\'');
+    let start = eq + 1 + (value.len() - after_prefix.len()) + quote.map_or(0, char::len_utf8);
+    let token = &body[start..];
+    let end = token.find(|c: char| quote.map_or(c.is_whitespace(), |q| c == q)).unwrap_or(token.len());
+    if !token[..end].ends_with(OLD) {
+        return body.to_string();
     }
-    out + rest
+    let cut = start + end - OLD.len();
+    format!("{}/.local/bin/inspan{}", &body[..cut], &body[start + end..])
 }
 
-fn rewrite_file(path: &Path, text: &str) -> Result<()> {
+fn write_like(path: &Path, text: &str, like: &Path) -> Result<()> {
     use std::io::Write;
     let staged = sibling(path, ".new");
     let _ = std::fs::remove_file(&staged);
     let written = (|| -> std::io::Result<()> {
-        let perms = std::fs::metadata(path)?.permissions();
+        let perms = std::fs::metadata(like)?.permissions();
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
         #[cfg(unix)]
@@ -1062,30 +1065,65 @@ fn rewrite_file(path: &Path, text: &str) -> Result<()> {
     written.with_context(|| format!("writing {}", path.display()))
 }
 
-fn carry_drop_ins(dir: &Path) -> Result<Vec<(PathBuf, String)>> {
-    let mut originals = Vec::new();
+struct Carried {
+    path: PathBuf,
+    old: PathBuf,
+}
+
+fn carry_drop_ins(dir: &Path) -> Result<Vec<Carried>> {
+    carry_drop_ins_with(dir, write_like)
+}
+
+fn carry_drop_ins_with(dir: &Path, mut write: impl FnMut(&Path, &str, &Path) -> Result<()>) -> Result<Vec<Carried>> {
+    let mut carried = Vec::new();
     let mut carry = || -> Result<()> {
+        let mut paths = Vec::new();
         for entry in std::fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
-            let path = entry?.path();
+            paths.push(entry?.path());
+        }
+        paths.sort();
+        for path in paths {
             if path.extension().is_none_or(|e| e != "conf") {
                 continue;
             }
             let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-            let carried = carry_drop_in(&text);
-            if carried != text {
-                rewrite_file(&path, &carried)?;
-                originals.push((path, text));
+            let new = carry_drop_in(&text);
+            if new == text {
+                continue;
             }
+            let old = sibling(&path, ".old");
+            if std::fs::symlink_metadata(&old).is_ok() {
+                bail!("{} already exists", old.display());
+            }
+            std::fs::rename(&path, &old).with_context(|| format!("moving {} aside", path.display()))?;
+            carried.push(Carried { path: path.clone(), old: old.clone() });
+            write(&path, &new, &old)?;
         }
         Ok(())
     };
-    if let Err(e) = carry() {
-        for (path, text) in &originals {
-            let _ = rewrite_file(path, text);
-        }
-        return Err(e);
+    match carry() {
+        Ok(()) => Ok(carried),
+        Err(e) => Err(match restore_drop_ins(&carried) {
+            Ok(()) => e,
+            Err(r) => e.context(r),
+        }),
     }
-    Ok(originals)
+}
+
+fn restore_drop_ins(carried: &[Carried]) -> std::result::Result<(), String> {
+    let failed: Vec<String> = carried
+        .iter()
+        .filter_map(|c| {
+            std::fs::rename(&c.old, &c.path)
+                .err()
+                .map(|e| format!("{} (its original is {}): {e}", c.path.display(), c.old.display()))
+        })
+        .collect();
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("putting back the original overrides failed for {}", failed.join("; ")))
+    }
 }
 
 fn drop_in_dirs() -> (PathBuf, PathBuf) {
@@ -1424,16 +1462,59 @@ fn read_if_there(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-async fn revive_legacy(
-    m: Manager,
-    uid: u32,
-    file: Option<PathBuf>,
-    kept: Option<Vec<u8>>,
-    e: anyhow::Error,
-) -> anyhow::Error {
-    if let (Some(f), Some(bytes)) = (&file, &kept) {
-        let _ = std::fs::write(f, bytes);
+enum Prior {
+    Missing,
+    Dangling { links: Vec<(PathBuf, PathBuf)>, target: PathBuf },
+    Bytes(Vec<u8>),
+}
+
+fn dangling_chain(path: &Path) -> (Vec<(PathBuf, PathBuf)>, PathBuf) {
+    let (mut links, mut leaf) = (Vec::new(), path.to_path_buf());
+    for _ in 0..40 {
+        let Ok(next) = std::fs::read_link(&leaf) else { break };
+        let resolved = leaf.parent().map_or_else(|| next.clone(), |dir| dir.join(&next));
+        links.push((leaf, next));
+        leaf = resolved;
     }
+    (links, leaf)
+}
+
+fn read_prior(path: &Path) -> Result<Prior> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Prior::Bytes(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(match dangling_chain(path) {
+            (links, _) if links.is_empty() => Prior::Missing,
+            (links, target) => Prior::Dangling { links, target },
+        }),
+        Err(e) => Err(e).with_context(|| format!("reading {}, so the service was left as it is", path.display())),
+    }
+}
+
+fn put_back(path: &Path, prior: &Prior, made_target: bool) {
+    match prior {
+        Prior::Bytes(bytes) => {
+            let _ = std::fs::write(path, bytes);
+        }
+        Prior::Missing => {
+            let _ = std::fs::remove_file(path);
+        }
+        Prior::Dangling { links, target } => {
+            if made_target {
+                let _ = std::fs::remove_file(target);
+            }
+            for (link, points_to) in links {
+                #[cfg(unix)]
+                if std::fs::symlink_metadata(link).is_err() {
+                    let _ = std::os::unix::fs::symlink(points_to, link);
+                }
+                #[cfg(not(unix))]
+                let _ = (link, points_to);
+            }
+        }
+    }
+}
+
+async fn revive_legacy(m: Manager, uid: u32, file: Option<PathBuf>, e: anyhow::Error) -> anyhow::Error {
     match run_steps(&revive_legacy_steps(m, uid, &file.unwrap_or_default())).await {
         Ok(()) => e.context(format!("the {LEGACY_TASK} service is back as it was")),
         Err(r) => e.context(format!("bringing back the {LEGACY_TASK} service failed too: {r:#}")),
@@ -1461,7 +1542,7 @@ async fn move_service(m: Manager, o: &Opts, current: &Version, exe: &Path) -> Re
     let kept = legacy_file.as_deref().map(read_if_there).transpose()?.flatten();
     check_legacy(m, uid, &legacy, kept.as_deref()).await?;
     let new_file = new_file(m, kept.as_deref())?;
-    let prior_new_file = new_file.as_ref().map(|(path, _)| read_if_there(path)).transpose()?.flatten();
+    let prior_new_file = new_file.as_ref().map(|(path, _)| read_prior(path)).transpose()?;
     println!("Moving the service from {LEGACY_TASK} to {}; this restarts it.", platform::BIN);
     run_quietly(&retire_legacy_steps(m, uid)).await;
     match m {
@@ -1469,7 +1550,7 @@ async fn move_service(m: Manager, o: &Opts, current: &Version, exe: &Path) -> Re
         Manager::Task => task_gone(&legacy).await,
         Manager::Systemd => {}
     }
-    let revive = |e: anyhow::Error| revive_legacy(m, uid, legacy_file.clone(), kept.clone(), e);
+    let revive = |e: anyhow::Error| revive_legacy(m, uid, legacy_file.clone(), e);
     if legacy_running(m, uid).await {
         let e = anyhow!("the {LEGACY_TASK} service did not stop, so it was left to run; stop it, then update again");
         return Err(revive(e).await);
@@ -1484,8 +1565,9 @@ async fn move_service(m: Manager, o: &Opts, current: &Version, exe: &Path) -> Re
             std::fs::rename(&old_drop_in, &new_drop_in).with_context(|| format!("moving {}", old_drop_in.display()))
         };
         let moved = moved.and_then(|()| {
-            carry_drop_ins(&new_drop_in).inspect_err(|_| {
-                let _ = std::fs::rename(&new_drop_in, &old_drop_in);
+            carry_drop_ins(&new_drop_in).map_err(|e| match std::fs::rename(&new_drop_in, &old_drop_in) {
+                Ok(()) => e,
+                Err(r) => e.context(format!("moving {} back failed: {r}", new_drop_in.display())),
             })
         });
         match moved {
@@ -1495,36 +1577,49 @@ async fn move_service(m: Manager, o: &Opts, current: &Version, exe: &Path) -> Re
             }
         }
     }
-    let undo_drop_in = || {
-        if moved_drop_in {
-            for (path, text) in &carried {
-                let _ = rewrite_file(path, text);
-            }
-            let _ = std::fs::rename(&new_drop_in, &old_drop_in);
+    let undo_drop_in = |e: anyhow::Error| -> anyhow::Error {
+        if !moved_drop_in {
+            return e;
+        }
+        let e = match restore_drop_ins(&carried) {
+            Ok(()) => e,
+            Err(r) => e.context(r),
+        };
+        match std::fs::rename(&new_drop_in, &old_drop_in) {
+            Ok(()) => e,
+            Err(r) => e.context(format!("moving {} back failed: {r}", new_drop_in.display())),
         }
     };
     let placed = match place_binary(exe) {
         Ok(p) => p,
-        Err(e) => {
-            undo_drop_in();
-            return Err(revive(e).await);
-        }
+        Err(e) => return Err(revive(undo_drop_in(e)).await),
     };
     let shim = match ensure_shim() {
         Ok(s) => s,
         Err(e) => {
             placed.roll_back();
-            undo_drop_in();
-            return Err(revive(e).await);
+            return Err(revive(undo_drop_in(e)).await);
         }
     };
+    let made_target = std::cell::Cell::new(false);
     let started = async {
         let file = match &new_file {
             Some((path, bytes)) => {
                 if let Some(dir) = path.parent() {
                     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
                 }
-                std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))?;
+                match &prior_new_file {
+                    Some(Prior::Dangling { target, .. }) => {
+                        use std::io::Write;
+                        let mut f =
+                            std::fs::OpenOptions::new().write(true).create_new(true).open(target).with_context(
+                                || format!("creating {}, which {} names", target.display(), path.display()),
+                            )?;
+                        made_target.set(true);
+                        f.write_all(bytes).with_context(|| format!("writing {}", target.display()))?;
+                    }
+                    _ => std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))?,
+                }
                 path.clone()
             }
             None => PathBuf::new(),
@@ -1548,6 +1643,9 @@ async fn move_service(m: Manager, o: &Opts, current: &Version, exe: &Path) -> Re
             if let Err(e) = run_steps(&drop_legacy_steps(m)).await {
                 println!("Could not finish removing the {LEGACY_TASK} service: {e:#}");
             }
+            for c in &carried {
+                let _ = std::fs::remove_file(&c.old);
+            }
             shim.finish();
             placed.finish();
             println!(
@@ -1561,16 +1659,13 @@ async fn move_service(m: Manager, o: &Opts, current: &Version, exe: &Path) -> Re
         }
         Err(e) => {
             run_quietly(&stop_steps(m, uid)).await;
-            if let Some((path, _)) = &new_file {
-                let _ = match &prior_new_file {
-                    Some(bytes) => std::fs::write(path, bytes),
-                    None => std::fs::remove_file(path),
-                };
+            if let (Some((path, _)), Some(prior)) = (&new_file, &prior_new_file) {
+                put_back(path, prior, made_target.get());
             }
-            undo_drop_in();
+            let e = undo_drop_in(e.context(format!("the {} service did not come up", platform::BIN)));
             shim.roll_back();
             placed.roll_back();
-            Err(revive(e.context(format!("the {} service did not come up", platform::BIN))).await)
+            Err(revive(e).await)
         }
     }
 }
@@ -1849,6 +1944,105 @@ mod tests {
         assert_eq!(
             carry_drop_in("ExecStart=%h/.local/bin/t3cm\tserve\nExecStart=/opt/.local/bin/t3cmx serve\n"),
             "ExecStart=%h/.local/bin/inspan\tserve\nExecStart=/opt/.local/bin/t3cmx serve\n"
+        );
+    }
+
+    #[test]
+    fn only_the_executable_of_an_exec_start_is_renamed() {
+        assert_eq!(
+            carry_drop_in("ExecStart=%h/.local/bin/t3cm serve --log-file /tmp/.local/bin/t3cm\n"),
+            "ExecStart=%h/.local/bin/inspan serve --log-file /tmp/.local/bin/t3cm\n"
+        );
+        assert_eq!(
+            carry_drop_in("ExecStart=/usr/bin/env %h/.local/bin/t3cm serve\n"),
+            "ExecStart=/usr/bin/env %h/.local/bin/t3cm serve\n"
+        );
+        assert_eq!(
+            carry_drop_in("ExecStart=\"/home/With Space/.local/bin/t3cm\" serve --x \"/a/.local/bin/t3cm\"\n"),
+            "ExecStart=\"/home/With Space/.local/bin/inspan\" serve --x \"/a/.local/bin/t3cm\"\n"
+        );
+        assert_eq!(
+            carry_drop_in("  ExecStart= @%h/.local/bin/t3cm t3cm serve\n"),
+            "  ExecStart= @%h/.local/bin/inspan t3cm serve\n"
+        );
+    }
+
+    fn drop_ins(texts: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in texts {
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        dir
+    }
+
+    fn listing(dir: &Path) -> Vec<(String, String)> {
+        let mut files: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| {
+                let p = e.unwrap().path();
+                let text = std::fs::read_to_string(&p).unwrap_or_default();
+                (p.file_name().unwrap().to_string_lossy().into_owned(), text)
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    const A_CONF: &str = "[Service]\nExecStart=\nExecStart=%h/.local/bin/t3cm serve\n";
+    const B_CONF: &str = "[Service]\nExecStartPre=\nExecStart=\nExecStart=%h/.local/bin/t3cm serve --port 1\n";
+
+    #[test]
+    fn a_drop_in_write_that_fails_puts_back_the_ones_before_it() {
+        let dir = drop_ins(&[("a.conf", A_CONF), ("b.conf", B_CONF)]);
+        let mut writes = 0;
+        let failed = carry_drop_ins_with(dir.path(), |path, text, like| {
+            writes += 1;
+            if writes > 1 {
+                bail!("no space left on device");
+            }
+            write_like(path, text, like)
+        });
+        let e = format!("{:#}", failed.err().expect("the second write fails"));
+        assert!(e.contains("no space left on device"), "{e}");
+        assert_eq!(
+            listing(dir.path()),
+            [("a.conf".to_string(), A_CONF.to_string()), ("b.conf".to_string(), B_CONF.to_string())],
+            "both originals come back and nothing is left beside them"
+        );
+    }
+
+    #[test]
+    fn a_drop_in_that_cannot_be_put_back_is_reported_and_kept() {
+        let dir = drop_ins(&[("a.conf", A_CONF), ("b.conf", B_CONF)]);
+        let a = dir.path().join("a.conf");
+        let mut writes = 0;
+        let failed = carry_drop_ins_with(dir.path(), |path, text, like| {
+            writes += 1;
+            if writes > 1 {
+                std::fs::remove_file(&a).unwrap();
+                std::fs::create_dir(&a).unwrap();
+                std::fs::write(a.join("x"), "").unwrap();
+                bail!("no space left on device");
+            }
+            write_like(path, text, like)
+        });
+        let e = format!("{:#}", failed.err().expect("the second write fails"));
+        assert!(e.contains("putting back the original overrides failed") && e.contains("a.conf.old"), "{e}");
+        assert_eq!(std::fs::read_to_string(dir.path().join("a.conf.old")).unwrap(), A_CONF);
+        assert_eq!(std::fs::read_to_string(dir.path().join("b.conf")).unwrap(), B_CONF);
+    }
+
+    #[test]
+    fn carried_drop_ins_keep_their_originals_until_the_move_finishes() {
+        let dir = drop_ins(&[("a.conf", A_CONF), ("same.conf", "[Service]\nNice=3\n")]);
+        let carried = carry_drop_ins(dir.path()).unwrap();
+        assert_eq!(carried.len(), 1);
+        assert_eq!(std::fs::read_to_string(dir.path().join("a.conf.old")).unwrap(), A_CONF);
+        assert_eq!(std::fs::read_to_string(dir.path().join("a.conf")).unwrap(), carry_drop_in(A_CONF));
+        restore_drop_ins(&carried).unwrap();
+        assert_eq!(
+            listing(dir.path()),
+            [("a.conf".to_string(), A_CONF.to_string()), ("same.conf".to_string(), "[Service]\nNice=3\n".to_string())]
         );
     }
 
