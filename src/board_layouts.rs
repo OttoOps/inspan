@@ -24,6 +24,7 @@ const PRESET: &str = "preset";
 const BUCKET: &str = "bucket";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct PresetBody {
     pub version: u32,
@@ -34,15 +35,18 @@ pub struct PresetBody {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct BucketBody {
     pub version: u32,
     pub preset: String,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub layout: Option<Value>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct LayoutPreset {
     pub id: String,
@@ -54,6 +58,7 @@ pub struct LayoutPreset {
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct BucketLayout {
     pub bucket: String,
@@ -63,6 +68,7 @@ pub struct BucketLayout {
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct BoardLayouts {
     pub version: u32,
@@ -74,10 +80,17 @@ pub struct BoardLayouts {
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum LayoutSaved {
     Preset(LayoutPreset),
     Bucket(BucketLayout),
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct LayoutDeleted {
+    pub deleted: String,
 }
 
 #[derive(Debug)]

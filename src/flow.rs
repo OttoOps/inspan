@@ -129,6 +129,7 @@ pub const WARN_UNRESOLVED: &str = "unresolved";
 pub const WARN_BLOCKED_LABEL: &str = "blockedLabel";
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct IssueRef {
     pub repo: String,
@@ -139,6 +140,7 @@ pub struct IssueRef {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Milestone {
     pub title: String,
@@ -146,6 +148,7 @@ pub struct Milestone {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct FlowIssue {
     pub repo: String,
@@ -154,7 +157,7 @@ pub struct FlowIssue {
     pub url: String,
     pub title: String,
     pub priority: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
     pub milestone: Option<Milestone>,
     pub created_at: String,
@@ -165,6 +168,7 @@ pub struct FlowIssue {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct FlowPick {
     pub repo: String,
@@ -176,6 +180,7 @@ pub struct FlowPick {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PrStackBlock {
     pub repo: String,
@@ -195,6 +200,7 @@ pub struct PrStackBlock {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct FileConflictBlock {
     pub repo: String,
@@ -205,6 +211,7 @@ pub struct FileConflictBlock {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct BlockedIssue {
     #[serde(flatten)]
@@ -223,6 +230,7 @@ pub struct BlockedIssue {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct FlowTicket {
     pub label: String,
@@ -234,6 +242,7 @@ pub struct FlowTicket {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct FlowView {
     pub enabled: bool,
@@ -245,36 +254,39 @@ pub struct FlowView {
     pub queue: Vec<FlowIssue>,
     pub blocked: Vec<BlockedIssue>,
     pub skipped: Vec<FlowIssue>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runs: Vec<crate::flow_run::RunView>,
     #[serde(skip)]
     pub(crate) parent_held: HashSet<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph: Option<Graph>,
     #[serde(flatten)]
     pub rollups: crate::flow_rollup::FlowRollups,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct GraphWarning {
     pub kind: &'static str,
     pub message: String,
     pub nodes: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct NodeWarning {
     pub kind: &'static str,
     pub message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct DismissedEdge {
     pub from: String,
@@ -284,6 +296,7 @@ pub struct DismissedEdge {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Graph {
     pub nodes: Vec<GraphNode>,
@@ -294,6 +307,7 @@ pub struct Graph {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct GraphEdge {
     pub from: String,
@@ -319,6 +333,7 @@ pub struct GraphEdge {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct GraphTicket {
     pub thread: Option<String>,
@@ -327,6 +342,7 @@ pub struct GraphTicket {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct GraphNode {
     pub id: String,
@@ -339,7 +355,7 @@ pub struct GraphNode {
     pub tracked: bool,
     pub labels: Vec<String>,
     pub priority: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
     pub milestone: Option<Milestone>,
     pub track: String,
@@ -355,18 +371,19 @@ pub struct GraphNode {
     pub external: bool,
     pub ticket: Option<GraphTicket>,
     pub warnings: Vec<NodeWarning>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opt_in: Option<NodeOptIn>,
     #[serde(flatten)]
     pub reach: crate::flow_rollup::NodeReach,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct NodeOptIn {
     pub on: bool,
     pub in_flow: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locked: Option<&'static str>,
 }
 

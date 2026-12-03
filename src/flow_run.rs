@@ -26,6 +26,7 @@ pub const SPLIT_SERIALLY: &str = "split serially";
 const NESTED_EPIC: &str = "Its own sub-issues run in this run";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum RunState {
     Active,
@@ -35,6 +36,7 @@ pub enum RunState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum RunTarget {
     Lane { lane: String },
@@ -51,6 +53,7 @@ impl std::fmt::Display for RunTarget {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RunIssue {
     pub id: String,
@@ -139,14 +142,15 @@ impl FlowRun {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RunEntry {
     #[serde(flatten)]
     pub issue: RunIssue,
     pub status: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<&'static str>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub on: Vec<String>,
     pub why: String,
 }
@@ -162,6 +166,7 @@ impl RunEntry {
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RunProgress {
     pub total: usize,
@@ -174,6 +179,7 @@ pub struct RunProgress {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RunView {
     pub id: String,
@@ -184,7 +190,7 @@ pub struct RunView {
     pub updated_at: String,
     pub progress: RunProgress,
     pub members: Vec<RunEntry>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nested: Vec<RunIssue>,
 }
 
@@ -229,6 +235,7 @@ pub(crate) struct ActiveRuns<'a> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RunCard {
     pub epic: String,

@@ -1,0 +1,79 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use ts_rs::{Config, ExportError, TS};
+
+use crate::board::BoardState;
+use crate::board_layouts::{BoardLayouts, BucketBody, LayoutDeleted, LayoutSaved, PresetBody};
+use crate::contexts::{ContextBody, ContextDeleted, ContextList, ContextSaved};
+use crate::flow::FlowView;
+use crate::routing::UsageStats;
+use crate::settings::{Saved, SettingsBody, SettingsView};
+use crate::web::VoiceStatus;
+
+const WRITE: &str = "INSPAN_WRITE_BINDINGS";
+
+fn generated() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("web/src/api/generated")
+}
+
+fn export(dir: &Path) -> Result<(), ExportError> {
+    let cfg = Config::new().with_out_dir(dir).with_large_int("number");
+    BoardState::export_all(&cfg)?;
+    FlowView::export_all(&cfg)?;
+    UsageStats::export_all(&cfg)?;
+    SettingsView::export_all(&cfg)?;
+    SettingsBody::export_all(&cfg)?;
+    Saved::export_all(&cfg)?;
+    ContextList::export_all(&cfg)?;
+    ContextSaved::export_all(&cfg)?;
+    ContextDeleted::export_all(&cfg)?;
+    ContextBody::export_all(&cfg)?;
+    VoiceStatus::export_all(&cfg)?;
+    BoardLayouts::export_all(&cfg)?;
+    LayoutSaved::export_all(&cfg)?;
+    LayoutDeleted::export_all(&cfg)?;
+    PresetBody::export_all(&cfg)?;
+    BucketBody::export_all(&cfg)?;
+    Ok(())
+}
+
+fn files(dir: &Path) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Ok(entries) = std::fs::read_dir(dir) else { return out };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            for (rel, text) in files(&path) {
+                out.insert(format!("{}/{rel}", entry.file_name().to_string_lossy()), text);
+            }
+        } else {
+            out.insert(entry.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(&path).unwrap());
+        }
+    }
+    out
+}
+
+#[test]
+fn committed_bindings_match_the_rust_types() {
+    if std::env::var_os(WRITE).is_some() {
+        let _ = std::fs::remove_dir_all(generated());
+        export(&generated()).unwrap();
+        return;
+    }
+    let fresh = tempfile::tempdir().unwrap();
+    export(fresh.path()).unwrap();
+    let want = files(fresh.path());
+    let have = files(&generated());
+    let drifted: Vec<&String> = want
+        .keys()
+        .chain(have.keys())
+        .filter(|name| want.get(*name) != have.get(*name))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert!(
+        drifted.is_empty(),
+        "web/src/api/generated/ is out of date for {drifted:?}; regenerate it with `{WRITE}=1 cargo test --lib bindings`"
+    );
+}

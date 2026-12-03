@@ -13,6 +13,7 @@ const EMPTY_FILE: &str = "{}\n";
 pub const MEMBER_CHECK_BUDGET: std::time::Duration = std::time::Duration::from_secs(15);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(transparent)]
 pub struct Revision(String);
 
@@ -39,6 +40,7 @@ impl std::fmt::Display for Stale {
 impl std::error::Error for Stale {}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct FieldError {
     pub field: String,
     pub message: String,

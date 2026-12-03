@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use anyhow::bail;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::board::CARD_KINDS;
@@ -19,12 +19,35 @@ const MAX_PROJECT: usize = 200;
 const MAX_QUERY: usize = 200;
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct ContextBody {
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub name: Option<String>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub spec: Option<ContextSpec>,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ContextList {
+    pub contexts: Vec<BoardContext>,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ContextSaved {
+    pub context: BoardContext,
+    pub rev: u64,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ContextDeleted {
+    pub deleted: String,
+    pub rev: u64,
 }
 
 #[derive(Debug)]

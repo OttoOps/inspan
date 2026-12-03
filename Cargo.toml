@@ -73,6 +73,7 @@ arbtest = "0.3"
 axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "tokio", "ws"] }
 socket2 = "0.6"
 tempfile = "3"
+ts-rs = { version = "12", features = ["no-serde-warnings", "serde-json-impl"] }
 tokio = { version = "1", features = ["test-util"] }
 
 [profile.dev.package."*"]

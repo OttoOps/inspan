@@ -285,6 +285,21 @@ async fn voice_status_proxies_t3_with_the_bearer_kept_server_side() {
 }
 
 #[tokio::test]
+async fn voice_status_ignores_t3s_own_reason_and_availability_when_supported() {
+    let mut upstream = ready();
+    upstream["reason"] = json!({"detail": "not a string"});
+    upstream["available"] = json!("yes");
+    let (s, _) = board_with_voice(Some(upstream), &[TOKEN]).await;
+    let (code, body) = s.voice_get("/api/voice/status").await;
+    assert_eq!(code, 200);
+    assert_eq!(
+        (&body["available"], &body["state"], body.get("reason")),
+        (&json!(true), &json!("ready"), None),
+        "{body}"
+    );
+}
+
+#[tokio::test]
 async fn voice_status_is_cleanly_unavailable_when_t3_cannot_serve_it() {
     let s = start(H::new()).await;
     let (code, body) = s.voice_get("/api/voice/status").await;

@@ -9,7 +9,8 @@ use axum::http::{StatusCode, Uri, header};
 use axum::response::Response;
 use futures_util::{Sink, SinkExt, StreamExt};
 use jiff::{SignedDuration, Timestamp};
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -27,16 +28,35 @@ const MAX_TICKETS: usize = 32;
 const MAX_CLIENT_MESSAGE: usize = 192 * 1024;
 const QUICK: Duration = Duration::from_secs(10);
 const SLOW: Duration = Duration::from_secs(300);
-const STATUS_FIELDS: &[&str] = &[
-    "state",
-    "modelId",
-    "model",
-    "supportsStreaming",
-    "supportsBufferedStreaming",
-    "supportsTranslation",
-    "supportsLanguageDetection",
-    "languages",
-];
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VoiceStatus {
+    #[serde(skip_deserializing)]
+    pub available: bool,
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    pub state: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    pub model_id: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    pub model: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    pub supports_streaming: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    pub supports_buffered_streaming: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    pub supports_translation: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    pub supports_language_detection: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    pub languages: Option<Value>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
+}
 
 type Upstream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -141,7 +161,8 @@ async fn relay(web: &Web, resp: reqwest::Response) -> Response {
 }
 
 fn unavailable(web: &Web, reason: String) -> Response {
-    json_ok(StatusCode::OK, json!({"available": false, "reason": web.app.redact(reason)}))
+    let status = VoiceStatus { available: false, reason: Some(web.app.redact(reason)), ..VoiceStatus::default() };
+    json_ok(StatusCode::OK, json!(status))
 }
 
 pub(super) async fn status(State(web): State<Web>) -> Response {
@@ -168,14 +189,8 @@ pub(super) async fn status(State(web): State<Web>) -> Response {
         }
         None => return unavailable(&web, "T3 Code sent an unreadable voice status".into()),
     }
-    let mut out = Map::new();
-    out.insert("available".into(), json!(true));
-    for field in STATUS_FIELDS {
-        if let Some(value) = v.get(*field) {
-            out.insert((*field).into(), value.clone());
-        }
-    }
-    json_ok(StatusCode::OK, web.app.redact_value(Value::Object(out)))
+    let status = VoiceStatus { available: true, reason: None, ..serde_json::from_value(v).unwrap_or_default() };
+    json_ok(StatusCode::OK, web.app.redact_value(json!(status)))
 }
 
 pub(super) async fn stream_ticket(

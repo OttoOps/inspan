@@ -17,12 +17,12 @@ use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 use crate::app::App;
 use crate::board::{CardRef, LaunchArgs, ModelSettingBody, T3Unreachable, parse_issue};
-use crate::board_layouts::{LayoutError, MAX_BODY_BYTES as LAYOUT_BODY_LIMIT};
+use crate::board_layouts::{LayoutDeleted, LayoutError, MAX_BODY_BYTES as LAYOUT_BODY_LIMIT};
 use crate::board_workflow::WorkflowSlotBody;
 use crate::clock::iso;
 use crate::config::{BoardRemoteConfig, RemoteMode, RemoteOrigin};
 use crate::config_edit::{Rejected, Stale};
-use crate::contexts::{ContextBody, ContextError};
+use crate::contexts::{ContextBody, ContextDeleted, ContextError, ContextList, ContextSaved};
 use crate::flow_run::{RunAction, RunArgs};
 use crate::flow_triage::{TriageApplyArgs, TriageDismissArgs, TriageRunning};
 use crate::issues::{FlowEdgeArgs, FlowIssueUpdateArgs, FlowOptInArgs};
@@ -32,6 +32,9 @@ use crate::server::{RequestKind, SingleHeader, classify_request, is_own_loopback
 use crate::settings::SettingsBody;
 
 mod voice;
+
+#[cfg(test)]
+pub(crate) use voice::VoiceStatus;
 
 pub const CSRF_HEADER: &str = "x-inspan-csrf";
 pub const LEGACY_CSRF_HEADER: &str = "x-t3cm-csrf";
@@ -1577,7 +1580,7 @@ fn context_failed(app: &App, e: ContextError) -> Response {
 
 async fn list_contexts(State(web): State<Web>) -> Response {
     match web.app.wf.contexts() {
-        Ok(v) => json_ok(StatusCode::OK, json!({"contexts": v})),
+        Ok(contexts) => json_ok(StatusCode::OK, json!(ContextList { contexts })),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
     }
 }
@@ -1588,8 +1591,8 @@ async fn put_context(State(web): State<Web>, Path(id): Path<String>, raw: Bytes)
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
     };
     match web.app.wf.put_context(&id, b) {
-        Ok((created, c, rev)) => {
-            json_ok(if created { StatusCode::CREATED } else { StatusCode::OK }, json!({"context": c, "rev": rev}))
+        Ok((created, context, rev)) => {
+            json_ok(if created { StatusCode::CREATED } else { StatusCode::OK }, json!(ContextSaved { context, rev }))
         }
         Err(e) => context_failed(&web.app, e),
     }
@@ -1597,7 +1600,7 @@ async fn put_context(State(web): State<Web>, Path(id): Path<String>, raw: Bytes)
 
 async fn delete_context(State(web): State<Web>, Path(id): Path<String>) -> Response {
     match web.app.wf.delete_context(&id) {
-        Ok(rev) => json_ok(StatusCode::OK, json!({"deleted": id, "rev": rev})),
+        Ok(rev) => json_ok(StatusCode::OK, json!(ContextDeleted { deleted: id, rev })),
         Err(e) => context_failed(&web.app, e),
     }
 }
@@ -1629,7 +1632,7 @@ async fn put_board_layout(State(web): State<Web>, Path(id): Path<String>, raw: B
 
 async fn delete_board_layout(State(web): State<Web>, Path(id): Path<String>) -> Response {
     match web.app.wf.delete_board_layout(&id) {
-        Ok(()) => json_ok(StatusCode::OK, json!({"deleted": id})),
+        Ok(()) => json_ok(StatusCode::OK, json!(LayoutDeleted { deleted: id })),
         Err(e) => layout_failed(&web.app, e),
     }
 }
@@ -1735,7 +1738,7 @@ fn settings_failed(app: &App, e: anyhow::Error) -> Response {
 
 async fn get_settings(State(web): State<Web>) -> Response {
     match web.app.wf.settings().await {
-        Ok(v) => json_ok(StatusCode::OK, v),
+        Ok(v) => json_ok(StatusCode::OK, json!(v)),
         Err(e) => settings_failed(&web.app, e),
     }
 }

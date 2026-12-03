@@ -11,15 +11,18 @@ use crate::harness::to_json;
 use crate::wf::Wf;
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct SettingsBody {
     pub revision: Revision,
     pub file: Map<String, Value>,
     #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<BTreeMap<String, String>>", optional))]
     pub renames: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Saved {
     pub revision: Revision,
     pub restart: Option<Vec<&'static str>>,
@@ -28,8 +31,21 @@ pub struct Saved {
     pub changed: Vec<String>,
 }
 
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SettingsView {
+    pub path: String,
+    pub revision: Revision,
+    pub file: Option<Value>,
+    pub values: Option<Value>,
+    pub defaults: Value,
+    pub running: Value,
+    pub restart: Option<Vec<&'static str>>,
+    pub errors: Vec<FieldError>,
+}
+
 impl Wf {
-    pub async fn settings(&self) -> Result<Value> {
+    pub async fn settings(&self) -> Result<SettingsView> {
         let _g = self.config_lock.lock().await;
         let path = self.config_path();
         let file = Document::read(&path)?;
@@ -38,16 +54,16 @@ impl Wf {
             Ok(mut saved) => (Some(effective(&saved)), Some(saved.hold_restart_only(&running)), Vec::new()),
             Err(rejected) => (None, None, rejected.errors),
         };
-        Ok(json!({
-            "path": path.to_string_lossy(),
-            "revision": file.revision(),
-            "file": file.value().ok(),
-            "values": values,
-            "defaults": effective(&Config::default()),
-            "running": effective(&running),
-            "restart": restart,
-            "errors": errors,
-        }))
+        Ok(SettingsView {
+            path: path.to_string_lossy().into_owned(),
+            revision: file.revision().clone(),
+            file: file.value().ok(),
+            values,
+            defaults: effective(&Config::default()),
+            running: effective(&running),
+            restart,
+            errors,
+        })
     }
 
     pub async fn save_settings(&self, body: SettingsBody) -> Result<Saved> {

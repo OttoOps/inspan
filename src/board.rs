@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::clock::{local_clock, parse_ts};
-use crate::config::{Config, parse_host_header};
+use crate::config::{Config, OpenLinks, parse_host_header};
 use crate::config_edit::{Document, Edit};
 use crate::contexts::ProjectFilter;
 use crate::field;
@@ -26,8 +26,8 @@ use crate::pools::{HeldPick, Picked};
 use crate::reconcile::{CardPr, card_pr};
 use crate::slots::{self, Caps, REPO_CONFIG_FILE};
 use crate::store::{
-    AfterLaunch, AskLaunch, Identity, LaunchAfter, LaunchStage, Link, LinkPr, Pending, PendingLaunch, PickHold,
-    ScratchLaunch,
+    AfterLaunch, AskLaunch, BoardContext, Identity, LaunchAfter, LaunchStage, Link, LinkPr, Pending, PendingLaunch,
+    PickHold, ScratchLaunch,
 };
 use crate::t3::{BoxFut, truncate_chars};
 use crate::wf::{ACTIVE, ENDED_BADLY, HANDLED, LEGACY_WATCHER, WATCHER, Wf, capped, count, header};
@@ -604,6 +604,7 @@ fn same_card(card: &Card, id: &str, want: &CardRef) -> Result<()> {
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Card {
     pub id: String,
@@ -616,12 +617,12 @@ pub struct Card {
     pub options: Vec<String>,
     pub at: String,
     pub at_local: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution: Option<String>,
     pub token: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<String>,
     #[serde(skip)]
     pub seq: i64,
@@ -629,15 +630,16 @@ pub struct Card {
     pub pr: Option<CardPr>,
     #[serde(skip)]
     pub offer: Option<Offer>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow: Option<FlowPick>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<RunCard>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker: Option<CardWorker>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CardWorker {
     pub thread: String,
@@ -1263,7 +1265,7 @@ pub(crate) struct SlotCounts {
     pub active: usize,
 }
 
-pub(crate) fn capacity_of(used: SlotCounts, cap: usize, active_cap: usize, tree: &[Value], cards: &[Card]) -> Value {
+pub(crate) fn capacity_of(used: SlotCounts, cap: usize, active_cap: usize, tree: &[Value], cards: &[Card]) -> Capacity {
     let running = tree
         .iter()
         .filter(|t| t["done"] == false)
@@ -1271,14 +1273,118 @@ pub(crate) fn capacity_of(used: SlotCounts, cap: usize, active_cap: usize, tree:
         .filter(|w| w["status"] == "running")
         .count();
     let offers = cards.iter().filter(|c| c.flow.is_some()).count();
-    json!({
-        "slotsUsed": used.open, "slotsCap": cap, "slotsFree": cap.saturating_sub(used.open),
-        "activeWorkUsed": used.active, "activeWorkCap": active_cap,
-        "activeWorkFree": active_cap.saturating_sub(used.active),
-        "activeRunningWorkers": running,
-        "waitingPersonOpenTickets": cards.len() - offers,
-        "waitingPersonLaunchOffers": offers,
-    })
+    Capacity {
+        slots_used: used.open,
+        slots_cap: cap,
+        slots_free: cap.saturating_sub(used.open),
+        active_work_used: used.active,
+        active_work_cap: active_cap,
+        active_work_free: active_cap.saturating_sub(used.active),
+        active_running_workers: running,
+        waiting_person_open_tickets: cards.len() - offers,
+        waiting_person_launch_offers: offers,
+    }
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct Capacity {
+    pub slots_used: usize,
+    pub slots_cap: usize,
+    pub slots_free: usize,
+    pub active_work_used: usize,
+    pub active_work_cap: usize,
+    pub active_work_free: usize,
+    pub active_running_workers: usize,
+    pub waiting_person_open_tickets: usize,
+    pub waiting_person_launch_offers: usize,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct BoardState {
+    pub rev: u64,
+    pub cards: Vec<PlacedCard>,
+    pub tree: Vec<Value>,
+    pub feed: Vec<Value>,
+    pub asks: Vec<Value>,
+    pub settled: Settled,
+    pub contexts: Vec<BoardContext>,
+    pub new_issues: Vec<Value>,
+    pub dismissed_issues: Vec<Value>,
+    pub flow: bool,
+    pub flow_triage: Value,
+    pub counts: StateCounts,
+    pub flow_max_tickets: Option<usize>,
+    pub max_tickets_total: usize,
+    pub max_active_work: usize,
+    pub open_tickets: usize,
+    pub capacity: Capacity,
+    pub stall_threshold_mins: u64,
+    pub service: ServiceView,
+    pub routing: Value,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PlacedCard {
+    #[serde(flatten)]
+    pub card: Card,
+    pub repo: Value,
+    pub project: Value,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Settled {
+    pub tickets: Vec<Value>,
+    pub asks: Vec<Value>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StateCounts {
+    pub cards: usize,
+    pub tickets: usize,
+    pub running: usize,
+    pub settled: usize,
+    pub new_issues: usize,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceView {
+    pub version: &'static str,
+    pub t3: ServiceT3,
+    pub token_expires_at: Option<String>,
+    pub watcher: WatcherView,
+    pub open_links: OpenLinks,
+    pub undo_secs: u64,
+    pub update: Value,
+    pub skills: Value,
+    pub models_rev: u64,
+    pub models_session: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceT3 {
+    pub connected: bool,
+    pub last_error: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct WatcherView {
+    pub last_pass: Option<String>,
+    pub last_pass_at: Option<String>,
+    pub alive: bool,
 }
 
 fn progress_of(workers: &[Value]) -> Value {
@@ -4825,19 +4931,29 @@ impl Wf {
         Ok(self.store.asks_unsettled(ASKS_SHOWN)?.iter().map(|(seq, d)| ask_view(*seq, d)).collect())
     }
 
-    fn settled(&self) -> Result<(Value, usize)> {
+    fn settled(&self) -> Result<(Settled, usize)> {
         let mut tickets = self.settled_tickets()?;
         let total = tickets.len() + self.store.asks_settled_count()?;
         tickets.truncate(SETTLED_SHOWN);
         let asks: Vec<Value> =
             self.store.asks_settled(SETTLED_SHOWN)?.iter().map(|(seq, d)| ask_view(*seq, d)).collect();
-        Ok((json!({"tickets": tickets, "asks": asks}), total))
+        Ok((Settled { tickets, asks }, total))
     }
 
     pub fn snapshot(&self) -> Result<Value> {
+        Ok(serde_json::to_value(self.board_state()?)?)
+    }
+
+    pub fn board_state(&self) -> Result<BoardState> {
         let rev = self.revision();
         let raw_cards = self.cards()?;
-        let cards: Vec<Value> = raw_cards.iter().map(|c| self.placed(json!(c), c.ticket.as_deref())).collect();
+        let cards: Vec<PlacedCard> = raw_cards
+            .iter()
+            .map(|c| {
+                let (repo, project) = c.ticket.as_deref().map_or((Value::Null, Value::Null), |t| self.place_of(t));
+                PlacedCard { card: c.clone(), repo, project }
+            })
+            .collect();
         let tree = self.tree()?;
         let slots = self.slot_counts()?;
         let open_tickets = slots.open;
@@ -4852,46 +4968,59 @@ impl Wf {
         let running = tree.iter().filter(|t| t["status"] == "running").count();
         let flow_cfg = self.config().flow.clone();
         let flow_queue = flow_cfg.as_ref().filter(|f| f.queue_enabled());
-        Ok(json!({
-            "rev": rev,
-            "cards": cards,
-            "tree": tree,
-            "feed": feed,
-            "asks": asks,
-            "settled": settled,
-            "contexts": contexts,
-            "newIssues": new_issues,
-            "dismissedIssues": dismissed_issues,
-            "flow": flow_queue.is_some(),
-            "flowTriage": self.flow_triage_view()?,
-            "counts": {"cards": cards.len(), "tickets": open, "running": running, "settled": settled_total,
-                       "newIssues": new_issues.len()},
-            "flowMaxTickets": flow_queue.and_then(|f| f.max_tickets),
-            "maxTicketsTotal": self.config().max_tickets_total,
-            "maxActiveWork": self.config().active_work_cap(),
-            "openTickets": open_tickets,
-            "capacity": capacity,
-            "stallThresholdMins": STALL_THRESHOLD_MINS,
-            "service": self.service_view(),
-            "routing": self.routing_view(),
-        }))
+        Ok(BoardState {
+            rev,
+            counts: StateCounts {
+                cards: cards.len(),
+                tickets: open,
+                running,
+                settled: settled_total,
+                new_issues: new_issues.len(),
+            },
+            cards,
+            tree,
+            feed,
+            asks,
+            settled,
+            contexts,
+            new_issues,
+            dismissed_issues,
+            flow: flow_queue.is_some(),
+            flow_triage: self.flow_triage_view()?,
+            flow_max_tickets: flow_queue.and_then(|f| f.max_tickets),
+            max_tickets_total: self.config().max_tickets_total,
+            max_active_work: self.config().active_work_cap(),
+            open_tickets,
+            capacity,
+            stall_threshold_mins: STALL_THRESHOLD_MINS,
+            service: self.service_state(),
+            routing: self.routing_view(),
+        })
     }
 
     pub fn service_view(&self) -> Value {
+        json!(self.service_state())
+    }
+
+    pub fn service_state(&self) -> ServiceView {
         let t3 = self.t3.status();
         let last = self.store.meta_get(crate::wf::LAST_PASS).ok().flatten();
-        json!({
-            "version": env!("CARGO_PKG_VERSION"),
-            "t3": {"connected": t3.connected, "lastError": t3.last_error},
-            "tokenExpiresAt": t3.token_expires_at.as_deref().map(local_clock_date),
-            "watcher": {"lastPass": last.as_deref().map(local_clock), "lastPassAt": last, "alive": self.watcher_alive()},
-            "openLinks": self.config().board.open_links,
-            "undoSecs": self.config().board.undo_secs,
-            "update": self.update_view(),
-            "skills": self.skills_view(),
-            "modelsRev": self.models_rev.load(Ordering::Acquire),
-            "modelsSession": self.models_session,
-        })
+        ServiceView {
+            version: env!("CARGO_PKG_VERSION"),
+            t3: ServiceT3 { connected: t3.connected, last_error: t3.last_error },
+            token_expires_at: t3.token_expires_at.as_deref().map(local_clock_date),
+            watcher: WatcherView {
+                last_pass: last.as_deref().map(local_clock),
+                last_pass_at: last,
+                alive: self.watcher_alive(),
+            },
+            open_links: self.config().board.open_links,
+            undo_secs: self.config().board.undo_secs,
+            update: self.update_view(),
+            skills: self.skills_view(),
+            models_rev: self.models_rev.load(Ordering::Acquire),
+            models_session: self.models_session.clone(),
+        }
     }
 
     async fn validate_model_setting(&self, body: ModelSettingBody) -> Result<ValidatedModelSetting> {
