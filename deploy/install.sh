@@ -273,15 +273,30 @@ keep_binaries() {
   done
 }
 
+env_file_port() {
+  local pattern file value port=""
+  while IFS= read -r pattern; do
+    while IFS= read -r file; do
+      [ -r "$file" ] || continue
+      value="$(sed -nE "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*[\"']?([0-9]+).*/\\1/p" "$file" | tail -n 1)"
+      port="${value:-$port}"
+    done < <(compgen -G "${pattern% (ignore_errors=*)}" | LC_ALL=C sort)
+  done < <(systemctl --user show -p EnvironmentFiles --value "$UNIT" 2>/dev/null || true)
+  echo "$port"
+}
+
 service_port() {
-  local port="" shown
+  local port="" shown name
   if [ "$OS" = linux ]; then
     shown="$(systemctl --user show -p ExecStart --value "$UNIT" 2>/dev/null || true)"
     port="$(printf '%s\n' "$shown" | sed -nE 's/.*argv\[\]=[^;]*--port[= ]+([0-9]+).*/\1/p')"
     if [ -z "$port" ]; then
       shown="$(systemctl --user show -p Environment --value "$UNIT" 2>/dev/null || true)"
-      port="$(printf ' %s\n' "$shown" | sed -nE 's/.*[[:space:]]"?INSPAN_PORT=([0-9]+).*/\1/p')"
-      [ -n "$port" ] || port="$(printf ' %s\n' "$shown" | sed -nE 's/.*[[:space:]]"?T3CM_PORT=([0-9]+).*/\1/p')"
+      for name in INSPAN_PORT T3CM_PORT; do
+        port="$(env_file_port "$name")"
+        [ -n "$port" ] || port="$(printf ' %s\n' "$shown" | sed -nE "s/.*[[:space:]]\"?$name=([0-9]+).*/\\1/p")"
+        [ -z "$port" ] || break
+      done
     fi
   fi
   port="${port##*$'\n'}"
@@ -311,7 +326,11 @@ move_drop_ins() {
   for conf in "$new"/*.conf; do
     [ -f "$conf" ] || continue
     cp -p "$conf" "$conf.new" \
-      && sed -E '/^[[:space:]]*ExecStart=/ s#/\.local/bin/t3cm([[:space:]"'"'"']|$)#/.local/bin/inspan\1#g' "$conf" > "$conf.new" \
+      && sed -E \
+        -e 's#^([[:space:]]*ExecStart=[[:space:]@:+!-]*)"([^"]*/\.local/bin/)t3cm"#\1"\2inspan"#' \
+        -e "s#^([[:space:]]*ExecStart=[[:space:]@:+!-]*)'([^']*/\\.local/bin/)t3cm'#\\1'\\2inspan'#" \
+        -e 's#^([[:space:]]*ExecStart=[[:space:]@:+!-]*[^[:space:]"'"'"']*/\.local/bin/)t3cm([[:space:]]|$)#\1inspan\2#' \
+        "$conf" > "$conf.new" \
       && mv -f "$conf.new" "$conf" || return 1
   done
 }
@@ -339,8 +358,8 @@ restore_service_file() {
 place_new_files() {
   mv -f "$BIN_DIR/$BIN.new" "$BIN_DIR/$BIN" && install_shim || return 1
   case "$OS" in
-    linux) mkdir -p "$UNIT_DIR" && keep_service_file "$UNIT_DIR/$UNIT" && mv -f "$WORK/$UNIT" "$UNIT_DIR/$UNIT" && move_drop_ins ;;
-    macos) mkdir -p "$AGENT_DIR" "$MAC_LOGS" && keep_service_file "$AGENT_DIR/$LABEL.plist" && mv -f "$WORK/$LABEL.plist" "$AGENT_DIR/$LABEL.plist" ;;
+    linux) mkdir -p "$UNIT_DIR" && keep_service_file "$UNIT_DIR/$UNIT" && SERVICE_FILE_PLACED=1 && mv -f "$WORK/$UNIT" "$UNIT_DIR/$UNIT" && move_drop_ins ;;
+    macos) mkdir -p "$AGENT_DIR" "$MAC_LOGS" && keep_service_file "$AGENT_DIR/$LABEL.plist" && SERVICE_FILE_PLACED=1 && mv -f "$WORK/$LABEL.plist" "$AGENT_DIR/$LABEL.plist" ;;
   esac
 }
 
@@ -349,14 +368,18 @@ revive_legacy_service() {
   local name
   case "$OS" in
     linux)
-      systemctl --user disable --now "$UNIT" 2>/dev/null || true
-      restore_service_file "$UNIT_DIR/$UNIT" || true
+      if [ -n "${SERVICE_FILE_PLACED:-}" ]; then
+        systemctl --user disable --now "$UNIT" 2>/dev/null || true
+        restore_service_file "$UNIT_DIR/$UNIT" || true
+      fi
       restore_drop_ins || true
       systemctl --user daemon-reload || true
       ;;
     macos)
-      (launchd_unload "$LABEL") || true
-      restore_service_file "$AGENT_DIR/$LABEL.plist" || true
+      if [ -n "${SERVICE_FILE_PLACED:-}" ]; then
+        (launchd_unload "$LABEL") || true
+        restore_service_file "$AGENT_DIR/$LABEL.plist" || true
+      fi
       ;;
   esac
   for name in "$BIN" "$SHIM"; do
