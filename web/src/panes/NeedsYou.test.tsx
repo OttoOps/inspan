@@ -1,0 +1,470 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BoardApi } from "../api/board";
+import { ApiError } from "../api/errors";
+import type { BoardState } from "../api/generated/BoardState";
+import type { FlowView } from "../api/generated/FlowView";
+import type { GraphNode } from "../api/generated/GraphNode";
+import type { LayoutClient } from "../api/layouts";
+import { BoardStoreProvider } from "../store/react";
+import { createBoardStore } from "../store/store";
+import { boardLayouts, boardState, card, flowView, usageStats } from "../test/fixtures";
+import { fakeEventSources } from "../test/fakeEventSource";
+import { NeedsYou, useNeedsYouSummary } from "./NeedsYou";
+
+function Summary() {
+  const s = useNeedsYouSummary();
+  return <p data-testid="summary">{`${s.count ?? "-"} ${s.text} ${s.urgency ?? ""}`}</p>;
+}
+
+function Host() {
+  const [shown, setShown] = useState(true);
+  return (
+    <>
+      <button type="button" onClick={() => setShown((v) => !v)}>
+        Switch tab
+      </button>
+      {shown ? <NeedsYou /> : null}
+    </>
+  );
+}
+
+async function mount(state: BoardState, opts: { flow?: FlowView; loopback?: boolean; api?: Partial<BoardApi> } = {}) {
+  const sources = fakeEventSources();
+  const api: BoardApi = {
+    state: vi.fn(() => new Promise<never>(() => {})),
+    flow: vi.fn(async () => opts.flow ?? flowView({ enabled: false })),
+    usageStats: vi.fn(async () => usageStats()),
+    answerCard: vi.fn(async () => ({ ok: true })),
+    dismissCard: vi.fn(async () => ({ ok: true })),
+    message: vi.fn(async () => ({ body: "Full body of the ask.\nSecond line.", from: "worker-1" })),
+    cardContext: vi.fn(async () => ({ thread: "worker-1", message: "The thread said this last." })),
+    openLink: vi.fn(async () => ({ opened: true })),
+    ...opts.api,
+  };
+  const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+  const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: opts.loopback ?? true });
+  store.start();
+  const user = userEvent.setup({ delay: null, advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+  render(
+    <BoardStoreProvider store={store}>
+      <Summary />
+      <Host />
+    </BoardStoreProvider>,
+  );
+  await act(async () => {
+    sources.last().emit("state", state);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const emit = (next: BoardState) =>
+    act(async () => {
+      sources.last().emit("state", next);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  return { api, store, sources, user, emit };
+}
+
+const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+describe("Needs you pane", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-01T10:30:00Z") });
+    vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("shows a single-line all-clear strip when nothing waits", async () => {
+    await mount(boardState());
+    expect(screen.getByText("All clear. Nothing is waiting on you.")).toBeInTheDocument();
+    expect(screen.getByTestId("summary")).toHaveTextContent("0 All clear clear");
+  });
+
+  it("renders a gate card with its kind, ask, ticket, age and options", async () => {
+    await mount(boardState({ cards: [card()] }));
+    const c = screen.getByRole("article");
+    expect(within(c).getByText("Merge gate")).toBeInTheDocument();
+    expect(within(c).getByText("Merge PR #81 at d4db97c? Checks are green.")).toBeInTheDocument();
+    expect(within(c).getByText("widgets#12")).toBeInTheDocument();
+    expect(within(c).getByText("30m")).toBeInTheDocument();
+    expect(within(c).getByRole("button", { name: "merge, reply to c1 widgets#12" })).toBeInTheDocument();
+    expect(within(c).getByRole("button", { name: "hold, reply to c1 widgets#12" })).toBeInTheDocument();
+    expect(screen.getByTestId("summary")).toHaveTextContent("1 Waiting gate");
+  });
+
+  it("sorts blockers first and counts them in the summary bar", async () => {
+    await mount(boardState({ cards: [card(), card({ id: "c2", kind: "escalate", text: "Sign in again", token: "t2" })] }));
+    const [first, second] = screen.getAllByRole("article");
+    expect(first).toHaveAttribute("data-card", "c2");
+    expect(second).toHaveAttribute("data-card", "c1");
+    expect(within(first!).getByText("Escalated")).toBeInTheDocument();
+    expect(screen.getByTestId("summary")).toHaveTextContent("2 1 blocker blocker");
+  });
+
+  it("holds a one-click reply for the undo window, then sends it", async () => {
+    const { api, user } = await mount(boardState({ cards: [card()] }));
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    const undo = screen.getByRole("button", { name: "Undo reply “merge” to c1" });
+    expect(undo).toHaveFocus();
+    expect(screen.getByText("Sending “merge” to widgets#12")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Sending “merge” to widgets#12 in 5 seconds. Undo to cancel.");
+    await tick(4900);
+    expect(api.answerCard).not.toHaveBeenCalled();
+    await tick(200);
+    expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "merge" });
+    expect(screen.getByText("Sent “merge” to widgets#12. Waiting for the ticket.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Undo/ })).not.toBeInTheDocument();
+  });
+
+  it("cancels the reply on Undo and sends nothing", async () => {
+    const { api, user } = await mount(boardState({ cards: [card()] }));
+    await user.click(screen.getByRole("button", { name: "hold, reply to c1 widgets#12" }));
+    await tick(2000);
+    await user.click(screen.getByRole("button", { name: /^Undo/ }));
+    expect(screen.getByRole("status")).toHaveTextContent("Cancelled. Nothing was sent for c1.");
+    expect(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" })).toHaveFocus();
+    await tick(10000);
+    expect(api.answerCard).not.toHaveBeenCalled();
+  });
+
+  it("counts the undo bar down in place without replacing its nodes", async () => {
+    const { user } = await mount(boardState({ cards: [card()] }));
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    const undo = screen.getByRole("button", { name: /^Undo/ });
+    const fill = document.querySelector<HTMLElement>(".nc-undo-fill")!;
+    const secs = document.querySelector<HTMLElement>(".nc-undo-secs")!;
+    expect(secs).toHaveTextContent("5s");
+    await tick(2500);
+    expect(secs).toHaveTextContent("3s");
+    expect(fill.style.transform).toMatch(/^scaleX\(0\.[45]\d*\)$/);
+    expect(document.querySelector(".nc-undo-fill")).toBe(fill);
+    expect(screen.getByRole("button", { name: /^Undo/ })).toBe(undo);
+    expect(undo).toHaveFocus();
+  });
+
+  it("sends a custom reply typed in the card", async () => {
+    const { api, user } = await mount(boardState({ cards: [card()] }));
+    await user.click(screen.getByRole("button", { name: "Reply in your own words to c1 widgets#12" }));
+    const input = screen.getByRole("textbox", { name: "Reply to c1 widgets#12" });
+    expect(input).toHaveFocus();
+    await user.type(input, "merge after the release");
+    await user.click(screen.getByRole("button", { name: "Send reply to c1 widgets#12" }));
+    expect(screen.getByText("Sending “merge after the release” to widgets#12")).toBeInTheDocument();
+    await tick(5000);
+    expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "merge after the release" });
+  });
+
+  it("offers Reply with decision on a card with no options and closes an empty reply on Escape", async () => {
+    const { user } = await mount(boardState({ cards: [card({ options: [], text: "Pick a name for the crate" })] }));
+    const reply = screen.getByRole("button", { name: "Reply with decision to c1 widgets#12" });
+    await user.click(reply);
+    expect(screen.getByRole("textbox")).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(reply).toHaveFocus();
+  });
+
+  it("dismisses a card after the undo window", async () => {
+    const { api, user } = await mount(boardState({ cards: [card()] }));
+    await user.click(screen.getByRole("button", { name: "Dismiss c1 widgets#12" }));
+    expect(screen.getByText("Dismissing c1")).toBeInTheDocument();
+    await tick(5000);
+    expect(api.dismissCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }));
+  });
+
+  it("shows the error and restores the actions when a send fails", async () => {
+    const { user } = await mount(boardState({ cards: [card()] }), {
+      api: { answerCard: vi.fn(async () => Promise.reject(new ApiError("http", "card c1 is stale", 409))) },
+    });
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await tick(5000);
+    expect(screen.getAllByRole("alert").map((a) => a.textContent)).toContain("card c1 is stale");
+    expect(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" })).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("drops a reply whose card was resolved elsewhere and says so", async () => {
+    const { api, user, emit } = await mount(boardState({ cards: [card()] }));
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await emit(boardState({ rev: 2, cards: [] }));
+    expect(screen.getByText("All clear. Nothing is waiting on you.")).toBeInTheDocument();
+    await tick(5000);
+    expect(api.answerCard).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("c1 was resolved elsewhere. Nothing was sent. Your reply was \u201cmerge\u201d.");
+  });
+
+  it("drops a waiting reply when a new ask reuses the card id and leaves the new card answerable", async () => {
+    const { api, user, emit } = await mount(boardState({ cards: [card()] }));
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await emit(boardState({ rev: 2, cards: [card({ at: "2026-12-01T10:20:00Z", token: "tok-2", text: "Ship the docs?" })] }));
+    expect(screen.getByRole("alert")).toHaveTextContent("c1 was already resolved. Nothing was sent.");
+    const merge = screen.getByRole("button", { name: "merge, reply to c1 widgets#12" });
+    expect(merge).not.toHaveAttribute("aria-disabled");
+    await user.click(merge);
+    await tick(5000);
+    expect(api.answerCard).toHaveBeenCalledTimes(1);
+    expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ token: "tok-2" }), { text: "merge" });
+  });
+
+  it("keeps an unsent custom reply when the pane unmounts and comes back", async () => {
+    const { user } = await mount(boardState({ cards: [card()] }));
+    await user.click(screen.getByRole("button", { name: "Reply in your own words to c1 widgets#12" }));
+    await user.type(screen.getByRole("textbox"), "after the release");
+    await user.click(screen.getByRole("button", { name: "Switch tab" }));
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Switch tab" }));
+    expect(screen.getByRole("textbox", { name: "Reply to c1 widgets#12" })).toHaveValue("after the release");
+  });
+
+  it("keeps the answers live when only the flow read fails", async () => {
+    const { store } = await mount(boardState({ flow: true, cards: [card()] }), {
+      api: { flow: vi.fn(async () => Promise.reject(new ApiError("http", "flow is down", 502))) },
+    });
+    await act(() => store.refreshFlow());
+    expect(store.getState().flow.error).not.toBeNull();
+    expect(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" })).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("reads Sending while the request is in flight and moves focus to the card when Undo goes", async () => {
+    let finish: (v: unknown) => void = () => {};
+    const { user } = await mount(boardState({ cards: [card()] }), { api: { answerCard: vi.fn(() => new Promise((r) => (finish = r))) } });
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await tick(5000);
+    expect(screen.getByText("Sending \u201cmerge\u201d to widgets#12")).toBeInTheDocument();
+    expect(screen.getByRole("article")).toHaveFocus();
+    await act(async () => finish({ ok: true }));
+    expect(screen.getByText("Sent \u201cmerge\u201d to widgets#12. Waiting for the ticket.")).toBeInTheDocument();
+    expect(screen.getByText("c1 answered: merge")).toBeVisible();
+  });
+
+  it("moves focus to the next card when the focused card resolves", async () => {
+    const { user, emit } = await mount(boardState({ cards: [card(), card({ id: "c2", token: "t2", at: "2026-12-01T10:10:00Z" })] }));
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await tick(5000);
+    await emit(boardState({ rev: 2, cards: [card({ id: "c2", token: "t2", at: "2026-12-01T10:10:00Z" })] }));
+    expect(screen.getByRole("article")).toHaveAttribute("data-card", "c2");
+    expect(screen.getByRole("article")).toHaveFocus();
+  });
+
+  it("opens thread links on the desktop when the board is set to", async () => {
+    const service = { ...boardState().service, openLinks: "desktop" as const };
+    const { api, user } = await mount(boardState({ service, cards: [card({ link: "https://app.t3.codes/threads/p/t" })] }));
+    await user.click(screen.getByRole("link", { name: /^Open thread/ }));
+    expect(api.openLink).toHaveBeenCalledWith("https://app.t3.codes/threads/p/t");
+  });
+
+  it("keeps a refused custom reply and its text visible after its card and the pane go away", async () => {
+    let refuse: (e: unknown) => void = () => {};
+    const { user, emit } = await mount(boardState({ cards: [card()] }), {
+      api: {
+        answerCard: vi
+          .fn<BoardApi["answerCard"]>(async () => ({ ok: true }))
+          .mockImplementationOnce(() => new Promise((_, reject) => (refuse = reject))),
+      },
+    });
+    await user.click(screen.getByRole("button", { name: "Reply in your own words to c1 widgets#12" }));
+    await user.type(screen.getByRole("textbox"), "ship it Friday");
+    await user.click(screen.getByRole("button", { name: "Send reply to c1 widgets#12" }));
+    await tick(5000);
+    await user.click(screen.getByRole("button", { name: "Switch tab" }));
+    await emit(boardState({ rev: 2, cards: [] }));
+    await act(async () => refuse(new ApiError("http", "the ticket is closed", 409)));
+    await user.click(screen.getByRole("button", { name: "Switch tab" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("c1: the ticket is closed. Your reply was \u201cship it Friday\u201d.");
+    await emit(boardState({ rev: 3, cards: [card({ id: "c2", token: "t2" })] }));
+    await user.click(screen.getByRole("button", { name: "merge, reply to c2 widgets#12" }));
+    await tick(5000);
+    expect(screen.getByText("c2 answered: merge")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("the ticket is closed");
+  });
+
+  it("lets a replacement card act while the old card's send is still in flight", async () => {
+    const { api, user, emit } = await mount(boardState({ cards: [card()] }), {
+      api: { answerCard: vi.fn(() => new Promise<never>(() => {})) },
+    });
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await tick(5000);
+    await emit(boardState({ rev: 2, cards: [card({ token: "tok-2", at: "2026-12-01T10:20:00Z" })] }));
+    await user.click(screen.getByRole("button", { name: "Dismiss c1 widgets#12" }));
+    expect(screen.getByText("Dismissing c1")).toBeInTheDocument();
+    await tick(5000);
+    expect(api.dismissCard).toHaveBeenCalledWith(expect.objectContaining({ token: "tok-2" }));
+  });
+
+  it("refuses to show another thread's message after the card id was reused", async () => {
+    const { user } = await mount(boardState({ cards: [card({ ticket: "thread-1" })] }), {
+      api: {
+        message: vi.fn(async () => ({ body: "The ask.", from: "thread-1" })),
+        cardContext: vi.fn(async () => ({ thread: "thread-9", message: "Someone else's reply." })),
+      },
+    });
+    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12" }));
+    await tick(0);
+    expect(screen.queryByText("Someone else's reply.")).not.toBeInTheDocument();
+    expect(screen.getByText("This card has changed since it was shown. Reopen it for the thread's last message.")).toBeInTheDocument();
+  });
+
+  it("withholds the thread's message when the full message cannot vouch for it", async () => {
+    const { user } = await mount(boardState({ cards: [card()] }), {
+      api: {
+        message: vi.fn(async () => Promise.reject(new ApiError("http", "no message", 404))),
+        cardContext: vi.fn(async () => ({ thread: "thread-9", message: "Someone else's reply." })),
+      },
+    });
+    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12" }));
+    await tick(0);
+    expect(screen.queryByText("Someone else's reply.")).not.toBeInTheDocument();
+    expect(screen.getByText("The thread's last message is not shown because the full message did not load.")).toBeInTheDocument();
+  });
+
+  it("shows no thread message while the full message is still loading", async () => {
+    const { user } = await mount(boardState({ cards: [card()] }), {
+      api: {
+        message: vi.fn(() => new Promise<never>(() => {})),
+        cardContext: vi.fn(async () => ({ message: "Unvouched text." })),
+      },
+    });
+    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12" }));
+    await tick(0);
+    expect(screen.queryByText("Unvouched text.")).not.toBeInTheDocument();
+    expect(screen.getByText("Loading the thread's last message.")).toBeInTheDocument();
+  });
+
+  it("focuses the open reply field when Reply is pressed again", async () => {
+    const { user } = await mount(boardState({ cards: [card()] }));
+    const reply = screen.getByRole("button", { name: "Reply in your own words to c1 widgets#12" });
+    await user.click(reply);
+    await user.click(reply);
+    expect(screen.getByRole("textbox")).toHaveFocus();
+  });
+
+  it("routes a thread URL in the ask through the desktop opener", async () => {
+    const service = { ...boardState().service, openLinks: "desktop" as const };
+    const { api, user } = await mount(boardState({ service, cards: [card({ text: "Check the worker, here: https://app.t3.codes/threads/p/w" })] }));
+    await user.click(screen.getByRole("link", { name: "Open link for c1 widgets#12" }));
+    expect(api.openLink).toHaveBeenCalledWith("https://app.t3.codes/threads/p/w");
+  });
+
+  it("closes the full message on Escape before anything else hears it", async () => {
+    const { user } = await mount(boardState({ cards: [card()] }));
+    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12" }));
+    const heard = vi.fn((e: KeyboardEvent) => e.defaultPrevented);
+    document.addEventListener("keydown", heard);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    document.removeEventListener("keydown", heard);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it("disables the answers while the board is offline", async () => {
+    const { sources, api, user } = await mount(boardState({ cards: [card()] }));
+    await act(async () => sources.last().fail());
+    const merge = screen.getByRole("button", { name: "merge, reply to c1 widgets#12" });
+    expect(merge).toHaveAttribute("aria-disabled", "true");
+    await user.click(merge);
+    await tick(10000);
+    expect(api.answerCard).not.toHaveBeenCalled();
+  });
+
+  it("opens the full message with the thread's last message and returns focus on close", async () => {
+    const { api, user } = await mount(boardState({ cards: [card({ link: "https://app.t3.codes/threads/p/t" })] }));
+    const open = screen.getByRole("button", { name: "Full ask and context for c1 widgets#12" });
+    await user.click(open);
+    await tick(0);
+    const dialog = screen.getByRole("dialog", { name: "widgets#12" });
+    expect(api.message).toHaveBeenCalledWith("m1");
+    expect(within(dialog).getByText(/Full body of the ask\./)).toBeInTheDocument();
+    expect(within(dialog).getByText("The thread said this last.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Open the thread for c1 widgets#12" })).toHaveAttribute("href", "https://app.t3.codes/threads/p/t");
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(open).toHaveFocus();
+  });
+
+  it("explains that the thread's last message shows only on loopback", async () => {
+    const { api, user } = await mount(boardState({ cards: [card()] }), { loopback: false });
+    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12" }));
+    await tick(0);
+    expect(api.cardContext).not.toHaveBeenCalled();
+    expect(screen.getByText("The thread's last message shows only on this machine's board.")).toBeInTheDocument();
+  });
+
+  it("calls out the top bottleneck on the card that holds it", async () => {
+    const node = (id: string, unlocks: string[], thread: string | null = null): GraphNode => ({
+      id,
+      repo: "acme/widgets",
+      number: Number(id.split("#")[1]),
+      label: id,
+      url: `https://github.com/${id.replace("#", "/issues/")}`,
+      title: null,
+      state: "open",
+      tracked: true,
+      labels: [],
+      priority: null,
+      milestone: null,
+      track: "main",
+      trackBy: "default",
+      parent: null,
+      subIssues: [],
+      moreSubIssues: false,
+      blockedBy: [],
+      moreBlockers: false,
+      unlocks,
+      flowList: null,
+      ready: false,
+      external: false,
+      ticket: thread ? { thread, link: null, status: "running" } : null,
+      warnings: [],
+    });
+    const flow = flowView({
+      graph: {
+        nodes: [node("acme/widgets#12", ["acme/widgets#13"], "thread-2"), node("acme/widgets#13", ["acme/widgets#14"]), node("acme/widgets#14", [])],
+        edges: [],
+        warnings: [],
+      },
+      topBottleneck: {
+        issueId: "acme/widgets#12",
+        cardId: "c2",
+        initiativeId: "i1",
+        directCount: 1,
+        directIssues: ["acme/widgets#13"],
+        transitiveCount: 2,
+        transitiveIssues: ["acme/widgets#13", "acme/widgets#14"],
+        crossScopeIssues: [],
+      },
+    });
+    const cards = [card(), card({ id: "c2", kind: "blocker", ticket: "thread-2", text: "CI is red", token: "t2" })];
+    const { emit } = await mount(boardState({ flow: true, cards }), { flow });
+    const holder = screen.getAllByRole("article").find((a) => a.getAttribute("data-card") === "c2")!;
+    expect(within(holder).getByText("Top bottleneck:")).toBeInTheDocument();
+    expect(within(holder).getByText("widgets#12 holds 1 direct (widgets#13) · 2 total (adds widgets#14 via #13)")).toBeInTheDocument();
+    expect(screen.getAllByText("Top bottleneck:")).toHaveLength(1);
+    await emit(boardState({ rev: 2, flow: false, cards }));
+    expect(screen.queryByText("Top bottleneck:")).not.toBeInTheDocument();
+  });
+
+  it("keeps a container-query reflow for narrow and wide slots", () => {
+    const css = readFileSync(resolve(__dirname, "needs.css"), "utf8");
+    const blocks = [...css.matchAll(/@container pane \(([^)]+)\) \{([\s\S]*?)\n\}/g)].map((m) => ({ when: m[1], body: m[2] ?? "" }));
+    const narrow = blocks.find((b) => b.when === "max-width: 480px");
+    const tight = blocks.find((b) => b.when === "max-width: 300px");
+    const wide = blocks.find((b) => b.when === "min-width: 760px");
+    expect(narrow?.body).toMatch(/\.nc-tail \.nc-ic \.nc-btn-text \{[^}]*clip-path/);
+    expect(narrow?.body).toMatch(/\.nc-bchain \{[^}]*white-space: normal/);
+    expect(tight?.body).toMatch(/\.nc-opts \.nc-btn \{[^}]*flex: 1 1 100%/);
+    expect(wide?.body).toMatch(/\.nc > \.nc-act, \.nc > \.nc-sending \{[^}]*grid-column: 2/);
+  });
+
+  it("names every icon-only action so the narrow reflow keeps it reachable", async () => {
+    await mount(boardState({ cards: [card()] }));
+    for (const b of document.querySelectorAll<HTMLButtonElement>(".nc-tail .nc-ic")) {
+      expect(b.getAttribute("aria-label")).toBeTruthy();
+      expect(b.querySelector(".nc-btn-text")?.textContent).toBeTruthy();
+    }
+  });
+});

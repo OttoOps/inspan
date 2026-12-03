@@ -31,6 +31,17 @@ describe("UndoQueue", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it("drops a waiting job with a reason and frees its key", async () => {
+    const q = queue();
+    const run = vi.fn(async () => undefined);
+    const done = q.schedule({ key: "c1", label: "reply", run });
+    expect(q.drop("c1", "c1 was replaced")).toBe(true);
+    await expect(done).resolves.toEqual({ status: "skipped", reason: "c1 was replaced" });
+    expect(q.has("c1")).toBe(false);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("refuses a second job for a key that is already waiting", () => {
     const q = queue();
     expect(q.schedule({ key: "c1", label: "a", run: async () => undefined })).not.toBeNull();
