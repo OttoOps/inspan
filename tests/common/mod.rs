@@ -67,6 +67,7 @@ impl H {
     }
 
     fn build_with_store(dir: tempfile::TempDir, tools: Vec<Value>, config: Config, store: Store, in_memory: bool) -> H {
+        inspan::clock::pin_local_zone(jiff::tz::TimeZone::get("America/Denver").unwrap());
         let fake = Arc::new(FakeT3::with_tools(tools));
         for id in [BOSS, TICKET, WORKER] {
             fake.put(thread(id, "idle", T0));
