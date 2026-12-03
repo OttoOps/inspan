@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.37.0](https://github.com/OttoOps/inspan/compare/v0.36.0...v0.37.0) - 2026-12-03
+
+### Added
+
+- *(web)* add Edit Layout, presets and saved layouts
+- *(web)* add the dockview workbench shell
+- *(board)* show times in the viewer's zone
+
+### Fixed
+
+- *(wf)* gate merges on required checks only
+- *(clock)* default to the host's time zone
+
+### Other
+
+- let maintainers skip the Codex gate
+- run the Codex gate on pull_request
+- add Gemini 4 Neon to the brief benchmark
+- draft the PR description before review
+- gate merges on a Codex review status
+- benchmark review-loop briefs on #461
+- research AI reviewer quality
+- say merges wait on required checks only
+
 ## [0.36.0](https://github.com/OttoOps/inspan/compare/v0.35.1...v0.36.0) - 2026-12-03
 
 ### Added
