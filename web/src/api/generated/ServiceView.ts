@@ -4,4 +4,4 @@ import type { ServiceT3 } from "./ServiceT3";
 import type { WatcherView } from "./WatcherView";
 import type { JsonValue } from "./serde_json/JsonValue";
 
-export type ServiceView = { version: string, t3: ServiceT3, tokenExpiresAt: string | null, watcher: WatcherView, openLinks: OpenLinks, undoSecs: number, update: JsonValue, skills: JsonValue, modelsRev: number, modelsSession: string, };
+export type ServiceView = { version: string, t3: ServiceT3, tokenExpiresAt: string | null, tokenExpiresIso: string | null, watcher: WatcherView, openLinks: OpenLinks, undoSecs: number, update: JsonValue, skills: JsonValue, modelsRev: number, modelsSession: string, };

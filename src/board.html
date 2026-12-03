@@ -3667,14 +3667,45 @@ function age(iso) {
   return Math.floor(hrs / 24) + "d";
 }
 
-function stamp(iso) {
+const DTF_OPTS = { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short", calendar: "gregory", numberingSystem: "latn" };
+let dtf = { intl: null, f: null };
+
+function zoned(iso) {
   const t = Date.parse(iso);
-  if (!t) return null;
-  const d = new Date(t);
-  const two = (n) => String(n).padStart(2, "0");
-  let tz = "";
-  try { tz = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts(d).find((p) => p.type === "timeZoneName").value; } catch (_) { tz = ""; }
-  return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes()) + (tz ? " " + tz : "");
+  const I = globalThis.Intl;
+  if (!t || !I || !I.DateTimeFormat) return null;
+  const o = { year: "", month: "", day: "", hour: "", minute: "", timeZoneName: "" };
+  try {
+    if (dtf.intl !== I) dtf = { intl: I, f: new I.DateTimeFormat(undefined, DTF_OPTS) };
+    for (const p of dtf.f.formatToParts(new Date(t))) if (p.type in o) o[p.type] = p.value;
+  } catch (_) { return null; }
+  if (o.hour === "24") o.hour = "00";
+  return o;
+}
+
+function stamp(iso) {
+  const z = zoned(iso);
+  return z ? z.year + "-" + z.month + "-" + z.day + " " + z.hour + ":" + z.minute + (z.timeZoneName ? " " + z.timeZoneName : "") : null;
+}
+
+function hm(iso, local) {
+  const z = zoned(iso);
+  return z ? z.hour + ":" + z.minute : local ? clock(local) : "";
+}
+
+function ymdhm(iso, local) {
+  const z = zoned(iso);
+  return z ? z.year + "-" + z.month + "-" + z.day + " " + z.hour + ":" + z.minute : local ? clock(local) : "";
+}
+
+function viewerZone() {
+  const z = zoned(new Date().toISOString());
+  return z && z.timeZoneName ? z.timeZoneName : zone;
+}
+
+function memberReason(m) {
+  const r = m.reason || "";
+  return /^limited until /.test(r) && Date.parse(m.limitedUntil) ? "limited until " + hm(m.limitedUntil, m.limitedUntilLocal) : r;
 }
 
 function paintAge(el, iso, local) {
@@ -7180,7 +7211,7 @@ function paintInit(s) {
   const fr = $("init-fresh");
   fr.hidden = !fresh;
   setText(fr, fresh);
-  setAttr(fr, "title", fresh && v.syncedAt ? "Last GitHub sync " + stamp(v.syncedAt) + ". Live ticket state is current." : null);
+  setAttr(fr, "title", fresh && v.syncedAt ? "Last GitHub sync " + (stamp(v.syncedAt) || v.syncedAt) + ". Live ticket state is current." : null);
   const sum = $("init-sum");
   setText(sum, rows.length ? "" : "No active initiatives");
   sum.hidden = !!rows.length;
@@ -9659,7 +9690,7 @@ function paintGraphFresh() {
   const fr = $("graph-fresh");
   fr.hidden = !fresh;
   setText(fr, fresh);
-  setAttr(fr, "title", fresh && v.syncedAt ? "Last GitHub sync " + stamp(v.syncedAt) + ". Live ticket state is current." : null);
+  setAttr(fr, "title", fresh && v.syncedAt ? "Last GitHub sync " + (stamp(v.syncedAt) || v.syncedAt) + ". Live ticket state is current." : null);
 }
 
 function graphBuild(box, lay, edges) {
@@ -10515,10 +10546,11 @@ function paintService(s) {
   setText(text, facts.join(" · "));
   setText(short, cls === "ok" ? "Live" : cls === "warn" ? "Checks stopped" : "T3 not connected");
   const tips = [];
-  if (Date.parse(passAt)) tips.push("Last check " + stamp(passAt));
+  if (Date.parse(passAt)) tips.push("Last check " + (stamp(passAt) || svc.watcher.lastPass || passAt));
   else if (svc.watcher.lastPass) tips.push("Last check " + svc.watcher.lastPass);
-  if (svc.tokenExpiresAt) tips.push("T3 token expires " + svc.tokenExpiresAt);
-  if (zone) tips.push("Times are " + zone);
+  if (svc.tokenExpiresIso || svc.tokenExpiresAt) tips.push("T3 token expires " + (stamp(svc.tokenExpiresIso) || svc.tokenExpiresAt));
+  const tz = viewerZone();
+  if (tz) tips.push("Times are " + tz);
   $("svc").title = [facts.join(" · ")].concat(tips).join(". ");
 }
 
@@ -10709,7 +10741,7 @@ function routePct(m) {
 }
 
 function routeReset(m) {
-  return m.status === "limited" && m.limitedUntilLocal ? "until " + clock(m.limitedUntilLocal) : "";
+  return m.status === "limited" && (m.limitedUntil || m.limitedUntilLocal) ? "until " + hm(m.limitedUntil, m.limitedUntilLocal) : "";
 }
 
 function routeLabel(r, m, short) {
@@ -10745,8 +10777,8 @@ function routeTip(r) {
     if (r.mode === "pool") bits.push(routePct(m));
     if (typeof m.running === "number") bits.push(m.running + " running");
     const why = [];
-    if (m.reason) why.push(m.reason);
-    if (m.status === "limited" && m.limitedUntilLocal) why.push("Limit resets " + clock(m.limitedUntilLocal) + (m.limitReason ? " (" + m.limitReason + ")" : ""));
+    if (m.reason) why.push(memberReason(m));
+    if (m.status === "limited" && (m.limitedUntil || m.limitedUntilLocal)) why.push("Limit resets " + hm(m.limitedUntil, m.limitedUntilLocal) + (m.limitReason ? " (" + m.limitReason + ")" : ""));
     rows.push(h("div", { class: "rrow" }, h("span", { class: "rdot " + m.status, "aria-hidden": "true" }), h("span", {}, bits.join(" · ")),
       why.length ? h("span", { class: "why" }, why.join(". ")) : null));
   }
@@ -10921,10 +10953,10 @@ function rpMember(d, m) {
   const facts = [ROUTE_STATUS[m.status] || m.status];
   if (pool) facts.push(m.picks + (m.picks === 1 ? " pick" : " picks"));
   if (typeof m.running === "number") facts.push(m.running + " running");
-  if (typeof m.usageLeft === "number") facts.push(Math.round(m.usageLeft) + "% usage left" + (m.usageResetsAtLocal ? ", resets " + clock(m.usageResetsAtLocal) : ""));
+  if (typeof m.usageLeft === "number") facts.push(Math.round(m.usageLeft) + "% usage left" + (m.usageResetsAt || m.usageResetsAtLocal ? ", resets " + ymdhm(m.usageResetsAt, m.usageResetsAtLocal) : ""));
   if (!pool) facts.push(...[m.model, m.effort && "effort " + m.effort].filter(Boolean));
-  const until = m.limitedUntilLocal
-    ? h("span", { class: "rp-until" }, "resets " + clock(m.limitedUntilLocal) + (m.limitReason ? " (" + m.limitReason + ")" : "")) : null;
+  const until = m.limitedUntil || m.limitedUntilLocal
+    ? h("span", { class: "rp-until" }, "resets " + hm(m.limitedUntil, m.limitedUntilLocal) + (m.limitReason ? " (" + m.limitReason + ")" : "")) : null;
   const picked = rpCounts(m.reasons, RP_PICK);
   const skipped = rpCounts(m.skips, RP_SKIP);
   const why = [m.status !== "ready" && m.reason && !/^limited until/.test(m.reason) ? m.reason : null,
@@ -10978,7 +11010,7 @@ function rpSeries(d, ids) {
   sec.hidden = false;
   const most = rpBars($("rp-series"), buckets, ids, ids, (b, id) => (b.counts || {})[id] || 0, (n) => n + (n === 1 ? " pick" : " picks"));
   setAttr($("rp-series"), "aria-label", d.picks + (d.picks === 1 ? " pick" : " picks") + " " + rpSpan(d) + " in " + buckets.length + " bars of " + rpWidth(s.bucketMinutes) + ", at most " + most + " in one bar");
-  setText($("rp-from"), d.sinceLocal ? clock(d.sinceLocal) : "first pick");
+  setText($("rp-from"), d.since || d.sinceLocal ? hm(d.since, d.sinceLocal) : "first pick");
   setText($("rp-to"), "now");
   $("rp-key").replaceChildren(...ids.map((id) => h("li", {}, h("span", { class: "rp-sw " + rpColor(ids, id), "aria-hidden": "true" }), instanceName(id))));
 }
@@ -11029,7 +11061,7 @@ function rpTokens(d, colors) {
   const value = (b, id) => ((b.input || {})[id] || 0) + ((b.output || {})[id] || 0);
   const most = rpBars($("rp-tok-series"), buckets, ids, colors, value, (n) => rpTok(n) + " tokens");
   setAttr($("rp-tok-series"), "aria-label", rpTok(sum(t)) + " tokens " + span + " in " + buckets.length + " bars of " + rpWidth(s.bucketMinutes) + ", at most " + rpTok(most) + " in one bar");
-  setText($("rp-tok-from"), d.sinceLocal ? clock(d.sinceLocal) : "first run");
+  setText($("rp-tok-from"), d.since || d.sinceLocal ? hm(d.since, d.sinceLocal) : "first run");
   $("rp-tok-key").replaceChildren(...ids.map((id) => h("li", {}, h("span", { class: "rp-sw " + rpColor(colors, id), "aria-hidden": "true" }), instanceName(id) + " " + rpTok(sum(by[id])))));
 }
 
@@ -11065,7 +11097,7 @@ function rpPaint(d) {
   setText($("rp-why"), [picks ? "Picks: " + picks + "." : null, skips ? "Skips: " + skips + "." : null].filter(Boolean).join(" "));
   const recent = (d.recent || []).slice(0, 5);
   $("rp-recent-sec").hidden = !recent.length;
-  $("rp-recent").replaceChildren(...recent.map((p) => h("li", {}, h("span", { class: "tm" }, clock(p.atLocal)),
+  $("rp-recent").replaceChildren(...recent.map((p) => h("li", {}, h("span", { class: "tm" }, hm(p.at, p.atLocal)),
     h("span", { class: "clip" }, instanceName(p.instanceId) + " · " + (RP_PICK[p.kind] || p.kind)))));
 }
 
@@ -16485,10 +16517,10 @@ function paintPoolStates() {
           const [word, kind] = getAt(CONF_MEMBER_STATE, [m.state]) || ["State unknown", null];
           tone = kind;
           text = [
-            m.reason ? word + ": " + m.reason : word,
+            m.reason ? word + ": " + memberReason(m) : word,
             m.limitReason,
             typeof m.running === "number" ? m.running + " running" : "",
-            typeof m.usageLeft === "number" ? m.usageLeft + "% left" + (m.usageResetsAtLocal ? ", resets " + clock(m.usageResetsAtLocal) : "") : "",
+            typeof m.usageLeft === "number" ? m.usageLeft + "% left" + (m.usageResetsAt || m.usageResetsAtLocal ? ", resets " + ymdhm(m.usageResetsAt, m.usageResetsAtLocal) : "") : "",
           ].filter(Boolean).join(" · ");
         }
       }
