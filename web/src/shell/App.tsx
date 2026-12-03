@@ -1,4 +1,6 @@
-import type { PlacedCard } from "../api/generated/PlacedCard";
+import { stackedDispatch } from "../layout/stackedDispatch";
+import { Workbench } from "../layout/Workbench";
+import { DISPATCH_PANES } from "../panes";
 import { useBoard } from "../store/react";
 import { isStale, type Connection } from "../store/store";
 import type { PrefStorage, Prefs, ThemePref } from "../theme/prefs";
@@ -12,46 +14,6 @@ const CONNECTION_LABEL: Record<Connection, string> = {
 };
 
 const NEXT_THEME: Record<ThemePref, ThemePref> = { dark: "light", light: "system", system: "dark" };
-
-function firstLine(text: string): string {
-  return text.split("\n", 1)[0]?.trim() ?? "";
-}
-
-function GateCard({ card }: { card: PlacedCard }) {
-  const blocker = card.kind === "blocker";
-  return (
-    <li className={blocker ? "gate-card kind-blocker" : "gate-card"} data-card={card.id}>
-      <p className="gate-tag">{blocker ? "Blocker" : "Gate"}</p>
-      <p className="row-title">{firstLine(card.text) || card.id}</p>
-      <p className="row-meta">
-        <span className="badge">{card.label ?? card.id}</span>
-      </p>
-    </li>
-  );
-}
-
-function NeedsYou({ cards }: { cards: readonly PlacedCard[] }) {
-  if (cards.length === 0) {
-    return (
-      <p className="all-clear" role="status">
-        All clear. Nothing is waiting on you.
-      </p>
-    );
-  }
-  return (
-    <section className="panel" aria-labelledby="needs-h">
-      <div className="panel-head">
-        <h2 id="needs-h">Needs you</h2>
-        <span className="num">{cards.length}</span>
-      </div>
-      <ul className="rows">
-        {cards.map((card) => (
-          <GateCard key={card.id} card={card} />
-        ))}
-      </ul>
-    </section>
-  );
-}
 
 export interface AppProps {
   initialPrefs: Prefs;
@@ -104,17 +66,13 @@ export function App({ initialPrefs, storage }: AppProps) {
         {board && !auth ? <span className="num">{board.counts.tickets} tickets</span> : null}
       </div>
       <main className="main">
-        <div className="workspace">
-          {auth ? (
-            <p className="notice" role="alert">
-              {auth.message}
-            </p>
-          ) : board ? (
-            <NeedsYou cards={board.cards} />
-          ) : (
-            <p className="row-meta">Loading the board.</p>
-          )}
-        </div>
+        {auth ? (
+          <p className="notice" role="alert">
+            {auth.message}
+          </p>
+        ) : (
+          <Workbench panes={DISPATCH_PANES} arrangement={stackedDispatch} sidebar={prefs.skin === "workspace"} />
+        )}
       </main>
     </div>
   );
