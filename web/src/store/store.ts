@@ -15,6 +15,7 @@ export const BACKOFF_MAX_MS = 30000;
 export const PROBE_TIMEOUT_MS = 5000;
 export const LAYOUTS_RETRY_MS = 5000;
 export const LAYOUTS_RETRIES = 4;
+export const FLOW_POLL_MS = 60000;
 const T3_THREAD = /^https:\/\/app\.t3\.codes\/threads\/[A-Za-z0-9._~%-]+\/[A-Za-z0-9._~%-]+$/;
 
 export type Connection = "connecting" | "live" | "offline" | "auth";
@@ -95,6 +96,7 @@ export interface BoardStoreOptions {
   eventSource: EventSourceFactory;
   loopback: boolean;
   now?: () => number;
+  visible?: () => boolean;
 }
 
 type SnapshotKey = "flow" | "usage" | "layouts";
@@ -134,6 +136,8 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   const seq: Record<SnapshotKey, number> = { flow: 0, usage: 0, layouts: 0 };
   const flowLoad = { busy: false, again: false };
   let layoutsRetry: ReturnType<typeof setTimeout> | null = null;
+  let flowPoll: ReturnType<typeof setInterval> | null = null;
+  const visible = options.visible ?? (() => true);
   let layoutsFailures = 0;
   let layoutsRead = 0;
 
@@ -198,6 +202,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     cancelStartup();
     closeStream();
     clearRetry();
+    stopFlowPoll();
     settled.clear();
     undo.clear();
     set({ connection: "auth", auth: error, retryAt: null, notices: [] });
@@ -214,6 +219,13 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       es.onerror = null;
       es.close();
       es = null;
+    }
+  }
+
+  function stopFlowPoll(): void {
+    if (flowPoll !== null) {
+      clearInterval(flowPoll);
+      flowPoll = null;
     }
   }
 
@@ -443,6 +455,9 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       running = true;
       set({ connection: state.board ? "offline" : "connecting" });
       connect();
+      flowPoll ??= setInterval(() => {
+        if (state.connection === "live" && state.board?.flow && visible() && !flowLoad.busy) void refreshFlow();
+      }, FLOW_POLL_MS);
       if (state.board === null) void firstSnapshot();
       if (state.layouts.data === null) void refreshLayouts();
     },
@@ -457,6 +472,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       closeStream();
       clearRetry();
       clearLayoutsRetry();
+      stopFlowPoll();
       settled.clear();
       undo.clear();
     },

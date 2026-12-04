@@ -4,7 +4,7 @@ import { ApiError } from "../api/errors";
 import type { LayoutClient } from "../api/layouts";
 import { boardLayouts, boardState, card, flowView, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
-import { BACKOFF_MAX_MS, BACKOFF_START_MS, createBoardStore, EVENTS_PATH, isStale, LAYOUTS_RETRIES, LAYOUTS_RETRY_MS } from "./store";
+import { BACKOFF_MAX_MS, BACKOFF_START_MS, createBoardStore, EVENTS_PATH, FLOW_POLL_MS, isStale, LAYOUTS_RETRIES, LAYOUTS_RETRY_MS } from "./store";
 
 function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
   return {
@@ -147,13 +147,54 @@ describe("board store", () => {
     const { store, sources, api } = setup();
     store.start();
     sources.last().emit("state", boardState({ rev: 1, flow: true }));
-    await vi.runOnlyPendingTimersAsync();
+    await vi.advanceTimersByTimeAsync(0);
     sources.last().emit("state", boardState({ rev: 1, flow: true }));
-    await vi.runOnlyPendingTimersAsync();
+    await vi.advanceTimersByTimeAsync(0);
     expect(api.flow).toHaveBeenCalledTimes(1);
     sources.last().emit("state", boardState({ rev: 2, flow: true }));
-    await vi.runOnlyPendingTimersAsync();
+    await vi.advanceTimersByTimeAsync(0);
     expect(api.flow).toHaveBeenCalledTimes(2);
+  });
+
+  it("polls the flow snapshot every minute while live, visible and flow is on", async () => {
+    let shown = true;
+    const sources = fakeEventSources();
+    const api = fakeApi();
+    const store = createBoardStore({ api, layouts: fakeLayouts(), eventSource: sources.factory, loopback: true, visible: () => shown });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.flow).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(FLOW_POLL_MS);
+    expect(api.flow).toHaveBeenCalledTimes(2);
+    shown = false;
+    await vi.advanceTimersByTimeAsync(FLOW_POLL_MS);
+    expect(api.flow).toHaveBeenCalledTimes(2);
+    shown = true;
+    sources.last().emit("state", boardState({ rev: 1, flow: false }));
+    await vi.advanceTimersByTimeAsync(FLOW_POLL_MS);
+    expect(api.flow).toHaveBeenCalledTimes(2);
+    store.stop();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(FLOW_POLL_MS * 2);
+    expect(api.flow).toHaveBeenCalledTimes(2);
+  });
+
+  it("skips a poll tick while a flow read is still in flight", async () => {
+    let shown = true;
+    let release: (() => void) | null = null;
+    const flow = vi.fn(() => new Promise<ReturnType<typeof flowView>>((resolve) => (release = () => resolve(flowView()))));
+    const sources = fakeEventSources();
+    const store = createBoardStore({ api: fakeApi({ flow }), layouts: fakeLayouts(), eventSource: sources.factory, loopback: true, visible: () => shown });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(FLOW_POLL_MS);
+    expect(flow).toHaveBeenCalledTimes(1);
+    shown = false;
+    release!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(flow).toHaveBeenCalledTimes(1);
+    store.stop();
   });
 
   it("goes offline, keeps the last board as stale, and reconnects with backoff", async () => {
