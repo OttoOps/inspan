@@ -1,0 +1,259 @@
+export type Inline = { t: "text"; s: string } | { t: "code"; s: string } | { t: "b"; kids: Inline[] } | { t: "a"; href: string; kids: Inline[]; bare: boolean };
+export type Line = Inline[];
+export type ListBlock = { t: "ul" | "ol"; start: number; items: Line[][]; depth: 0 | 1; cont: boolean };
+export type Block =
+  | { t: "p"; lines: Line[] }
+  | { t: "h"; level: number; lines: Line[] }
+  | { t: "table"; head: Line[]; align: string[]; rows: Line[][] }
+  | ListBlock;
+
+export function mdInline(s: string, inLabel = false): Line {
+  const out: Line = [];
+  let buf = "";
+  const push = (n: Inline) => {
+    if (buf) out.push({ t: "text", s: buf });
+    buf = "";
+    out.push(n);
+  };
+  let i = 0;
+  while (i < s.length) {
+    const rest = s.slice(i);
+    let m: RegExpExecArray | null;
+    if ((m = /^`([^`\n]+)`/.exec(rest))) {
+      push({ t: "code", s: m[1] ?? "" });
+      i += m[0].length;
+      continue;
+    }
+    if ((m = /^\*\*(?=\S)(.*?\S)\*\*/.exec(rest))) {
+      push({ t: "b", kids: mdInline(m[1] ?? "", inLabel) });
+      i += m[0].length;
+      continue;
+    }
+    if (!inLabel && (m = /^\[([^\]\n]*)\]\(\s*<?((?:[^\s<>()]|\([^\s<>()]*\))*)>?\s*\)/.exec(rest))) {
+      push({ t: "a", kids: mdInline(m[1] ?? "", true), href: m[2] ?? "", bare: false });
+      i += m[0].length;
+      continue;
+    }
+    if (!inLabel && /^https?:\/\//.test(rest) && !/[\w/]$/.test(s.slice(0, i))) {
+      let u = /^[^\s<>]+/.exec(rest)?.[0] ?? "";
+      while (/[.,;:!?'"*)\]]$/.test(u) && !(u.endsWith(")") && (u.match(/\(/g) ?? []).length >= (u.match(/\)/g) ?? []).length)) u = u.slice(0, -1);
+      push({ t: "a", href: u, kids: [], bare: true });
+      i += u.length;
+      continue;
+    }
+    buf += rest[0];
+    i += 1;
+  }
+  if (buf) out.push({ t: "text", s: buf });
+  return out;
+}
+
+export function mdPlain(inl: Line): string {
+  return inl.map((n) => (n.t === "text" || n.t === "code" ? n.s : n.t === "b" ? mdPlain(n.kids) : n.bare || !n.kids.length ? n.href : mdPlain(n.kids))).join("");
+}
+
+const SEP = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+const cells = (line: string) =>
+  line
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/(?<!\\)\|$/, "")
+    .split(/(?<!\\)\|/)
+    .map((x) => x.trim().replace(/\\\|/g, "|"));
+
+export function mdBlocks(src: string): Block[] {
+  const lines = src.replace(/\r\n?/g, "\n").replace(/\s+$/, "").split("\n");
+  const blocks: Block[] = [];
+  let cur: Block | null = null;
+  let top: { t: "ul" | "ol"; ind: number; start: number; n: number } | null = null;
+  let skip = -1;
+  lines.forEach((raw, n) => {
+    if (n === skip) return;
+    const line = raw.replace(/\s+$/, "");
+    let m: RegExpExecArray | null;
+    if (!line.trim()) {
+      cur = null;
+      return;
+    }
+    if (cur?.t === "table" && line.includes("|")) {
+      cur.rows.push(cells(line).map((c) => mdInline(c)));
+      return;
+    }
+    const next = lines[n + 1];
+    if (line.includes("|") && next !== undefined && SEP.test(next) && next.includes("-")) {
+      const align = cells(next).map((x) => (/^:-+:$/.test(x) ? "center" : /-:$/.test(x) ? "right" : /^:-/.test(x) ? "left" : ""));
+      blocks.push((cur = { t: "table", head: cells(line).map((c) => mdInline(c)), align, rows: [] }));
+      top = null;
+      skip = n + 1;
+      return;
+    }
+    if ((m = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?$/.exec(line))) {
+      blocks.push({ t: "h", level: (m[1] ?? "").length, lines: [mdInline(m[2] ?? "")] });
+      cur = top = null;
+      return;
+    }
+    const ind = (/^\s*/.exec(raw)?.[0] ?? "").replace(/\t/g, "    ").length;
+    if ((m = /^\s*(\d{1,9})[.)]\s+(.*)$/.exec(line)) || (m = /^\s*([-*+])\s+(.*)$/.exec(line))) {
+      const t = /\d/.test(m[1] ?? "") ? "ol" : "ul";
+      const num = Number(m[1]);
+      let list: ListBlock;
+      if (top && ind >= top.ind + 2) {
+        if (cur && cur.t === t && cur.depth) list = cur;
+        else blocks.push((list = { t, start: t === "ol" ? num : 0, items: [], depth: 1, cont: false }));
+      } else if (cur && cur.t === t && !cur.depth) list = cur;
+      else {
+        const cont = !!cur && (cur.t === "ul" || cur.t === "ol") && cur.depth === 1 && top?.t === t;
+        blocks.push((list = { t, start: t === "ol" ? (cont && top ? top.start + top.n : num) : 0, items: [], depth: 0, cont }));
+        if (!cont) top = { t, ind, start: list.start, n: 0 };
+      }
+      if (!list.depth && top) top.n += 1;
+      list.items.push([mdInline(m[2] ?? "")]);
+      cur = list;
+    } else if (cur && (cur.t === "ul" || cur.t === "ol") && /^\s/.test(raw)) cur.items[cur.items.length - 1]?.push(mdInline(line.trim()));
+    else if (cur?.t === "p") cur.lines.push(mdInline(line));
+    else {
+      blocks.push((cur = { t: "p", lines: [mdInline(line)] }));
+      top = null;
+    }
+  });
+  return blocks;
+}
+
+const MARK = "**ACTION NEEDED:**";
+const QUOTED = String.raw`"[^"]*"|“[^”]*”`;
+const HERE_AT = /,? here:\s*`?https?:\/\//;
+const unquoted = (t: string) => t.replace(new RegExp("`[^`]*`|" + QUOTED, "gu"), (q) => (q[0] === "`" ? q : " ".repeat(q.length)));
+const cap = (s: string) => (s ? (s[0] ?? "").toUpperCase() + s.slice(1) : s);
+
+export function gateBody(text: string): string {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const i = lines.findIndex((l) => l.includes(MARK));
+  if (i < 0) return lines.join("\n");
+  const l = lines[i] ?? "";
+  const at = l.indexOf(MARK);
+  const act = l.slice(at);
+  const hi = unquoted(act).search(HERE_AT);
+  const rest = hi < 0 ? "" : (/^,? here:\s*`?https?:\/\/[^\s`]+?`?(?:\s*\.)?(?:\s+(.*))?$/s.exec(act.slice(hi))?.[1] ?? "");
+  const keep = [l.slice(0, at).trim(), rest.trim()].filter(Boolean).join(" ");
+  if (keep) lines[i] = keep;
+  else lines.splice(i, 1);
+  return lines.join("\n").replace(/^\s*\n/, "");
+}
+
+const optKey = (t: string) =>
+  t
+    .trim()
+    .replace(/:$/, "")
+    .trim()
+    .replace(/^["“'‘]|["”'’]$/g, "")
+    .trim()
+    .toLowerCase();
+const OPT_SEP = /^\s*[:\-–—]\s*/;
+
+function optItem(it: Line[], want: Map<string, number>): { i: number; lines: Line[] } | null {
+  const l = it[0] ?? [];
+  const f = l[0];
+  if (!f) return null;
+  let i: number | undefined;
+  let first: Line;
+  if (f.t === "b" || f.t === "code") {
+    i = want.get(optKey(f.t === "b" ? mdPlain(f.kids) : f.s));
+    const r = l[1];
+    first = r && r.t === "text" ? [{ t: "text", s: r.s.replace(OPT_SEP, "") }, ...l.slice(2)] : l.slice(1);
+  } else if (f.t === "text") {
+    const m = /^\s*["“]([^"”]+)["”]/.exec(f.s);
+    if (!m || !OPT_SEP.test(f.s.slice(m[0].length))) return null;
+    i = want.get(optKey(m[1] ?? ""));
+    first = [{ t: "text", s: f.s.slice(m[0].length).replace(OPT_SEP, "") }, ...l.slice(1)];
+  } else return null;
+  if (i === undefined) return null;
+  return { i, lines: [first, ...it.slice(1)].filter((x) => mdPlain(x).trim()) };
+}
+
+export interface GateParts {
+  ask: Line[] | null;
+  why: (Line[] | null)[];
+  blocks: Block[];
+}
+
+export function gateParts(options: readonly string[], body: string): GateParts {
+  const want = new Map(options.map((o, i) => [optKey(o), i]));
+  const why: (Line[] | null)[] = options.map(() => null);
+  let ask: Line[] | null = null;
+  const blocks: Block[] = [];
+  let dropped = false;
+  for (const b of mdBlocks(body)) {
+    const list = b.t === "ul" || b.t === "ol" ? b : null;
+    if (list?.depth && dropped) continue;
+    dropped = false;
+    const l = b.t === "p" ? (b.lines[0] ?? []) : [];
+    const f = l[0];
+    if (!ask && b.t === "p" && f?.t === "b" && /^decide:?$/i.test(mdPlain(f.kids).trim())) {
+      const r = l[1];
+      ask = [r?.t === "text" ? [{ t: "text", s: r.s.replace(/^\s*:?\s*/, "") }, ...l.slice(2)] : l.slice(1), ...b.lines.slice(1)];
+      continue;
+    }
+    if (list && !list.depth && want.size) {
+      const items = list.items.filter((it) => {
+        const hit = optItem(it, want);
+        if (!hit || why[hit.i]) return true;
+        why[hit.i] = hit.lines;
+        return false;
+      });
+      if (!items.length) {
+        dropped = true;
+        continue;
+      }
+      if (items.length < list.items.length) {
+        blocks.push({ ...list, items });
+        continue;
+      }
+    }
+    blocks.push(b);
+  }
+  return { ask, why, blocks };
+}
+
+export function optWhy(text: string, options: readonly string[]): (string | null)[] {
+  const i = text.indexOf(MARK);
+  let s = (i < 0 ? text : text.slice(i)).replace(/\*\*ACTION NEEDED:\*\*\s*/g, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ");
+  const hi = unquoted(s).search(HERE_AT);
+  if (hi >= 0) s = s.slice(0, hi);
+  const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const at = options
+    .map((o, k) => {
+      const m = new RegExp('["“]' + esc(o) + '["”]', "u").exec(s);
+      return m ? { k, start: m.index, end: m.index + m[0].length } : null;
+    })
+    .filter((x): x is { k: number; start: number; end: number } => x !== null)
+    .sort((a, b) => a.start - b.start);
+  const why: (string | null)[] = options.map(() => null);
+  at.forEach((x, n) => {
+    const seg = s
+      .slice(x.end, at[n + 1]?.start ?? s.length)
+      .replace(/,?\s*(?:\b(?:or|and)\b)?\s*(?:\b(?:reply|answer|say)\b)?\s*$/i, "")
+      .replace(/,? (?:or review it first|or reply with changes)$/i, "")
+      .replace(/^\s*[,:;\-–—]?\s*/, "")
+      .replace(/^(?:to|and|so)\s+/i, "")
+      .trim();
+    if (seg) why[x.k] = cap(seg);
+  });
+  return why;
+}
+
+export function linkName(href: string, fallback: string): string {
+  const m = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/compare\/([^?#\s]+)/.exec(href);
+  if (!m) return fallback;
+  let range = m[1] ?? "";
+  try {
+    range = decodeURIComponent(range);
+  } catch {
+    return fallback;
+  }
+  return "Diff " + range.replace(/\.\.\.?/, "…");
+}
+
+export function splitLabel(label: string | null | undefined): { ref: string | null; title: string } | null {
+  const m = /^(\S+#\d+):\s+(.+)$/s.exec(label ?? "");
+  return m ? { ref: m[1] ?? null, title: cap((m[2] ?? "").trim()) } : null;
+}
