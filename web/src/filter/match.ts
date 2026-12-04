@@ -217,7 +217,7 @@ export function prDesc(r: PrRow, ctx: FilterCtx): Desc {
 
 const GH_URL = /^https?:\/\/(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d+)\/?(?:[?#].*)?$/;
 
-const GH_REFS = /https?:\/\/(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d+)(?![\w-])/g;
+const GH_REFS = /https?:\/\/(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d+)(?![\w%-])/g;
 
 export function termsOf(q: string): string[] {
   return q.toLowerCase().split(/\s+/).filter(Boolean);
