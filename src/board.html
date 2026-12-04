@@ -900,7 +900,6 @@ dialog.cc-dlg::backdrop { background: rgb(6 9 14 / 0.55); }
 .cc-md ul, .cc-md ol { display: grid; gap: 4px; padding-left: 20px; }
 .cc-md .md-sub { margin-top: 4px; }
 .cc-md li.md-task { list-style: none; margin-left: -20px; display: grid; grid-template-columns: 20px minmax(0, 1fr); }
-.cc-md li.md-task > ul, .cc-md li.md-task > ol, .cc-md li.md-task > dl { grid-column: 2; }
 .md-tick { font-weight: 700; color: var(--fg-3); }
 .t-done > .md-tick { color: var(--emerald); }
 .t-no > .md-tick { color: var(--red); }
@@ -3267,7 +3266,10 @@ function mdItem(it) {
   const task = mdTask(it);
   if (!task) return h("li", null, mdLines(it));
   const [glyph, said] = MD_TICK[task.k];
-  return h("li", { class: "md-task t-" + task.k }, h("span", { class: "md-tick", "aria-hidden": "true" }, glyph), h("span", { class: "sr" }, said), mdLines(task.lines));
+  const body = h("span", null, mdLines(task.lines));
+  const li = h("li", { class: "md-task t-" + task.k }, h("span", { class: "md-tick", "aria-hidden": "true" }, glyph), h("span", { class: "sr" }, said), body);
+  li._body = body;
+  return li;
 }
 
 const MD_NUM = /^[\s\d.,:%+\-\u2013/]*\d[\s\d.,:%+\-\u2013/]*$/;
@@ -3291,12 +3293,12 @@ function mdEls(blocks, opt) {
       if (kvs.length && kvs.every(Boolean)) {
         const at = last;
         const kids = kvs.flatMap((x) => [h("dt", null, x.key), (last = h("dd", null, mdLines(mdTrim(x.lines))))]);
-        if (b.depth && at) { at.append(h("dl", { class: "md-kv" }, kids)); last = at; continue; }
+        if (b.depth && at) { (at._body || at).append(h("dl", { class: "md-kv" }, kids)); last = at; continue; }
         out.push((list = h("dl", { class: "md-kv" }, kids)));
         continue;
       }
       const lis = b.items.map(mdItem);
-      if (b.depth && last) { last.append(h(b.t, { class: "md-sub" }, lis)); continue; }
+      if (b.depth && last) { (last._body || last).append(h(b.t, { class: "md-sub" }, lis)); continue; }
       if (b.cont && list && list.tagName === b.t.toUpperCase()) { list.append(...lis); last = lis[lis.length - 1]; continue; }
       out.push((list = h(b.t, { start: b.t === "ol" && b.start !== 1 ? String(b.start) : null }, lis)));
       last = lis[lis.length - 1];
@@ -5166,7 +5168,8 @@ function optWhy(c) {
 
 function linkName(href, fallback) {
   const m = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/compare\/([^?#\s]+)/.exec(href || "");
-  return m ? "Diff " + decodeURIComponent(m[1]).replace(/\.\.\.?/, "…") : fallback;
+  if (!m) return fallback;
+  try { return "Diff " + decodeURIComponent(m[1]).replace(/\.\.\.?/, "…"); } catch (_) { return fallback; }
 }
 
 function ctxAnswer(n) {

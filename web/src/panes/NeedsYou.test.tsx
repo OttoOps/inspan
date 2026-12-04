@@ -389,6 +389,80 @@ describe("Needs you pane", () => {
     expect(open).toHaveFocus();
   });
 
+  const gateLine =
+    '**ACTION NEEDED:** reply "open the PR" to open it with the last review fix unverified by the reviewer, or "review again" for one more gpt-6.2-sol round, here: https://github.com/acme/widgets/compare/main...ci/12-grading';
+  const gateCard = () =>
+    card({ text: gateLine, options: ["open the PR", "review again"], label: "widgets#12: mutation grading that finishes", link: "https://app.t3.codes/threads/p/t" });
+
+  it("leads the full message with the decision and lays out its details", async () => {
+    const body = [
+      gateLine,
+      "**Decide:** Open the PR now, or run one more review round?",
+      '- "open the PR": the S3 fix ships without a reviewer re-check',
+      '- "review again": one more gpt-6.2-sol round on the S3 fix',
+      "",
+      "### Open (1)",
+      "- **S3** upload races leftover writers",
+      "  - **Reviewer:** nextest keeps appending after an OOM kill",
+      "  - **Fix:** stop the `mutants-$SHARD` scope",
+      "",
+      "### Resolved (1)",
+      "- [x] S1 completion marker",
+      "",
+      "### Evidence",
+      "| Graded | Caught | Missed |",
+      "| --- | --- | --- |",
+      "| widgets#40 diff | 24 | 3 |",
+    ].join("\n");
+    const { user } = await mount(boardState({ cards: [gateCard()] }), {
+      api: { message: vi.fn(async () => ({ body, from: "worker-1" })), cardContext: vi.fn(async () => ({ thread: "worker-1", message: body })) },
+    });
+    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));
+    await tick(0);
+    const dialog = screen.getByRole("dialog", { name: "widgets#12 Mutation grading that finishes" });
+    const call = within(dialog).getByRole("region", { name: "Your call" });
+    expect(within(call).getByText("Open the PR now, or run one more review round?")).toBeInTheDocument();
+    const rows = within(call).getAllByRole("button").map((b) => [b.textContent, b.nextElementSibling?.textContent ?? null]);
+    expect(rows).toEqual([
+      ["open the PR", "the S3 fix ships without a reviewer re-check"],
+      ["review again", "one more gpt-6.2-sol round on the S3 fix"],
+    ]);
+    expect(within(call).getByRole("link", { name: "↗ Diff main…ci/12-grading" })).toHaveAttribute("href", "https://github.com/acme/widgets/compare/main...ci/12-grading");
+    const details = within(dialog).getByRole("heading", { name: "Details" }).parentElement as HTMLElement;
+    expect(details).not.toHaveTextContent("ACTION NEEDED");
+    expect(details).not.toHaveTextContent("Decide");
+    expect(within(details).getAllByRole("heading", { level: 4 }).map((h) => h.textContent)).toEqual(["Open (1)", "Resolved (1)", "Evidence"]);
+    expect([...details.querySelectorAll("li .md-kv dt")].map((d) => d.textContent)).toEqual(["Reviewer", "Fix"]);
+    expect(details.querySelector("li.md-task.t-done")).toHaveTextContent("Done: S1 completion marker");
+    expect([...details.querySelectorAll("td")].map((td) => td.className)).toEqual(["", "a-right num", "a-right num"]);
+    expect(within(dialog).getByText("The thread's last message is the message above.")).toBeInTheDocument();
+  });
+
+  it("gives a prose gate one row per answer from its action line", async () => {
+    const { user } = await mount(boardState({ cards: [gateCard()] }), {
+      api: { message: vi.fn(async () => ({ body: gateLine + "\nReview loop ran 5 rounds.", from: "worker-1" })) },
+    });
+    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));
+    await tick(0);
+    const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
+    expect(within(call).queryByText(/^Reply/)).not.toBeInTheDocument();
+    expect(within(call).getAllByRole("button").map((b) => b.nextElementSibling?.textContent)).toEqual([
+      "Open it with the last review fix unverified by the reviewer",
+      "For one more gpt-6.2-sol round",
+    ]);
+  });
+
+  it("answers from the full message through the card's undo window", async () => {
+    const { api, user } = await mount(boardState({ cards: [gateCard()] }));
+    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));
+    await tick(0);
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "review again, reply to c1 widgets#12: mutation grading that finishes" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Undo reply/ })).toHaveFocus();
+    await tick(5000);
+    expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "review again" });
+  });
+
   it("explains that the thread's last message shows only on loopback", async () => {
     const { api, user } = await mount(boardState({ cards: [card()] }), { loopback: false });
     await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12" }));

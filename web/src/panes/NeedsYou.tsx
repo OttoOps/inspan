@@ -8,6 +8,8 @@ import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend } from "../store/store";
 import { age, bottleneckOf, cardWord, FlowIndex, isFail, parseAsk, plain, safeUrl, sortCards, ticketOf, ticketTitle, toneOf, untok, type Ask, type Tone } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
+import { gateBody, gateParts, linkName, mdBlocks, optWhy, splitLabel } from "./markdown";
+import { Lines, Markdown } from "./Markdown";
 import "./needs.css";
 
 const UNDO_TICK_MS = 100;
@@ -230,10 +232,11 @@ function NeedCard({ card, ask, send, title, bottleneck, offline, undoSecs, now, 
         <div className="nc-act">
           {options.length || primary ? (
             <span className="nc-opts">
-              {options.map((o) => (
+              {options.map((o, i) => (
                 <button
                   key={o}
                   type="button"
+                  data-opt={i + 1}
                   className="nc-btn nc-answer"
                   aria-label={`${o}, reply to ${name}`}
                   aria-disabled={blocked ? "true" : undefined}
@@ -327,7 +330,7 @@ function NeedCard({ card, ask, send, title, bottleneck, offline, undoSecs, now, 
 type Loaded = { state: "loading" } | { state: "ok"; text: string; from?: string | null } | { state: "error"; text: string };
 type ThreadContext = { state: "loading" } | { state: "ok"; text: string; thread: string | null } | { state: "error"; text: string } | { state: "remote" };
 
-function FullMessage({ card, ask, onClose }: { card: PlacedCard; ask: Ask; onClose: () => void }) {
+function FullMessage({ card, ask, onClose, onAnswer }: { card: PlacedCard; ask: Ask; onClose: () => void; onAnswer: (n: number) => void }) {
   const store = useBoardStore();
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -379,8 +382,8 @@ function FullMessage({ card, ask, onClose }: { card: PlacedCard; ask: Ask; onClo
   const unverified = !!card.handle && msg.state === "error";
   const vouched = thread.state === "ok" && (card.handle ? msg.state === "ok" && !!expected && thread.thread === expected : (thread.thread ?? null) === expected);
   const moved = thread.state === "ok" && !unverified && !vouched && !(card.handle && msg.state === "loading");
-  const said = vouched ? thread.text.trim() : "";
-  const same = said !== "" && msg.state === "ok" && said === msg.text.trim();
+  const said0 = vouched ? thread.text.trim() : "";
+  const same = said0 !== "" && msg.state === "ok" && said0 === msg.text.trim();
   const note =
     thread.state === "loading" || (card.handle && msg.state === "loading")
       ? "Loading the thread's last message."
@@ -392,12 +395,21 @@ function FullMessage({ card, ask, onClose }: { card: PlacedCard; ask: Ask; onClo
         ? "The thread's last message shows only on this machine's board."
         : thread.state === "error"
           ? `The thread's last message did not load: ${thread.text}`
-          : !said
+          : !said0
             ? "The thread has no message to show."
             : same
               ? "The thread's last message is the message above."
               : "";
   const link = safeUrl(card.link);
+  const tone = toneOf(card);
+  const named = splitLabel(card.label);
+  const options = card.ticket || card.flow ? card.options : [];
+  const ok = !!card.handle && msg.state === "ok";
+  const parts = ok ? gateParts(options, gateBody(msg.text)) : { ask: null, why: [], blocks: [] };
+  const said = optWhy(untok(card.text), options);
+  const why = options.map((_, i) => parts.why[i] ?? said[i] ?? null);
+  const rows = options.length >= 2 && why.every((w) => w !== null);
+  const here = ask.link && safeUrl(ask.link.href) ? ask.link : null;
 
   return (
     <dialog
@@ -419,8 +431,9 @@ function FullMessage({ card, ask, onClose }: { card: PlacedCard; ask: Ask; onClo
       }}
     >
       <div className="nc-dlg-top">
-        <h2 id={hid} ref={heading} tabIndex={-1}>
-          {card.label ?? `Card ${card.id}`}
+        {named?.ref ? <span className="badge nc-dlg-ref">{named.ref}</span> : null}
+        <h2 id={hid} ref={heading} tabIndex={-1} aria-label={named?.ref ? `${named.ref} ${named.title}` : undefined}>
+          {named ? named.title : (card.label ?? `Card ${card.id}`)}
         </h2>
         <KindPill card={card} tone={toneOf(card)} />
         <button type="button" className="nc-btn nc-quiet nc-dlg-close" onClick={() => close.current()}>
@@ -428,20 +441,54 @@ function FullMessage({ card, ask, onClose }: { card: PlacedCard; ask: Ask; onClo
         </button>
       </div>
       <div className="nc-dlg-body">
-        <section>
-          <h3>Asked</h3>
-          <p>{ask.ask || card.id}</p>
-          {ask.detail ? <p className="nc-dlg-meta">{ask.detail}</p> : null}
+        <section className={`nc-decide k-${tone}`} aria-label={tone === "report" ? "Reported" : "Your call"}>
+          <h3>{tone === "report" ? "Reported" : "Your call"}</h3>
+          {parts.ask ? (
+            <p className="nc-dlg-ask">
+              <Lines lines={parts.ask} />
+            </p>
+          ) : rows ? null : (
+            <p className="nc-dlg-ask">{ask.ask || card.id}</p>
+          )}
+          {options.length ? (
+            <div className="nc-dlg-opts" role="group" aria-label="Answers">
+              {options.map((o, i) => {
+                const w = why[i];
+                return (
+                  <div className="nc-dlg-opt" key={o}>
+                    <button type="button" className="nc-btn nc-answer" aria-label={`${o}, reply to ${cardName(card)}`} onClick={() => onAnswer(i + 1)}>
+                      {o}
+                    </button>
+                    {w ? <span className="nc-dlg-why">{typeof w === "string" ? w : <Lines lines={w} />}</span> : null}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+          {!ok && ask.detail ? <p className="nc-dlg-meta">{ask.detail}</p> : null}
+          {here ? (
+            <p className="nc-dlg-here">
+              <a href={here.href} target="_blank" rel="noopener noreferrer">
+                ↗ {linkName(here.href, here.text)}
+              </a>
+            </p>
+          ) : null}
         </section>
-        {card.handle ? (
+        {card.handle && !(ok && parts.blocks.length === 0) ? (
           <section>
-            <h3>Full message</h3>
-            <pre data-state={msg.state}>{msg.state === "loading" ? "Loading..." : msg.text}</pre>
+            <h3>Details</h3>
+            {ok ? (
+              <Markdown blocks={parts.blocks} kv className="md nc-md" />
+            ) : (
+              <p className="nc-dlg-meta" data-state={msg.state}>
+                {msg.state === "loading" ? "Loading..." : msg.text}
+              </p>
+            )}
           </section>
         ) : null}
         <section>
           <h3>Thread&apos;s last message</h3>
-          {said && !same ? <pre>{said}</pre> : null}
+          {said0 && !same ? <Markdown blocks={mdBlocks(said0)} kv className="md nc-md nc-quote" /> : null}
           {note ? <p className="nc-dlg-meta">{note}</p> : null}
         </section>
       </div>
@@ -508,6 +555,25 @@ export function NeedsYou() {
     setFull(null);
   };
 
+  const answerAfter = useRef<{ key: string; n: number; from: HTMLElement } | null>(null);
+  const answerFull = (n: number) => {
+    if (!full) return;
+    answerAfter.current = { key: full.key, n, from: full.from };
+    setFull(null);
+  };
+
+  useLayoutEffect(() => {
+    const a = answerAfter.current;
+    if (!a || full) return;
+    answerAfter.current = null;
+    const item = [...(pane.current?.querySelectorAll<HTMLElement>(".nc-item") ?? [])].find((el) => el.dataset.key === a.key);
+    const btn = item?.querySelector<HTMLButtonElement>(`button[data-opt="${a.n}"]`);
+    if (btn) {
+      btn.focus();
+      btn.click();
+    } else if (a.from.isConnected) a.from.focus();
+  });
+
   useLayoutEffect(() => {
     const from = restore.current;
     if (full || !from) return;
@@ -570,7 +636,7 @@ export function NeedsYou() {
           );
         })}
       </div>
-      {fullCard ? <FullMessage card={fullCard} ask={asks.get(cardKey(fullCard)) ?? parseAsk(fullCard)} onClose={closeFull} /> : null}
+      {fullCard ? <FullMessage card={fullCard} ask={asks.get(cardKey(fullCard)) ?? parseAsk(fullCard)} onClose={closeFull} onAnswer={answerFull} /> : null}
     </div>
   );
 }
