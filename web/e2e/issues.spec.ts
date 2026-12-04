@@ -1,0 +1,272 @@
+import { expect, test, type Page } from "@playwright/test";
+import { boardState, contrast, fits, holdStream, pane, serveBoard, shown, slot, watchCsp } from "./board";
+
+let violations: (() => Promise<string[]>) | null = null;
+
+test.beforeEach(async ({ page }) => {
+  violations = await watchCsp(page);
+});
+
+test.afterEach(async ({}, testInfo) => {
+  if (!violations || testInfo.status === "skipped") return;
+  const seen = await violations();
+  violations = null;
+  expect(seen).toEqual([]);
+});
+
+const ago = (m: number) => new Date(Date.now() - m * 60000).toISOString();
+
+function ticket(repo: string, n: number, extra: Record<string, unknown> = {}) {
+  return {
+    thread: `th-${repo}-${n}`,
+    label: `${repo}#${n}`,
+    issue: `acme/${repo}#${n}`,
+    repo: `acme/${repo}`,
+    title: `${repo} ticket ${n} with a title long enough to wrap in a narrow slot`,
+    status: "idle",
+    done: false,
+    workers: [],
+    upAt: ago(12),
+    lastProgressAt: ago(12),
+    activeSlots: 1,
+    ...extra,
+  };
+}
+
+function issues() {
+  const tree = [
+    ticket("widgets", 12, {
+      status: "running",
+      progress: { step: 2, of: 3, merged: 1 },
+      last: { kind: "report", head: "Opened the pull request for the pane port" },
+      workers: [
+        { thread: "w-1", label: "widgets#12 PR 1/3", status: "idle", done: true, step: { n: 1, of: 3 }, upAt: ago(40) },
+        {
+          thread: "w-2",
+          label: "widgets#12 PR 2/3 port the Issues in progress pane to the workbench",
+          link: "https://app.t3.codes/threads/p/w-2",
+          status: "running",
+          step: { n: 2, of: 3 },
+          pr: { url: "https://github.com/acme/widgets/pull/83", number: 83, state: "open", verdict: "review" },
+          upAt: ago(4),
+        },
+      ],
+    }),
+    ticket("widgets", 13, { parentIssue: "acme/widgets#12" }),
+    ticket("widgets", 14, { parentIssue: "acme/widgets#13" }),
+    ticket("gizmo", 30, { status: "paused", paused: true }),
+    ticket("ledger", 40, { lastProgressAt: ago(300), upAt: ago(300) }),
+    { ...ticket("ledger", 41), thread: null, joined: false, launch: "stuck", status: "stuck", launchId: "L41" },
+  ];
+  const gate = {
+    repo: "acme/widgets",
+    project: null,
+    id: "c1",
+    kind: "gate",
+    label: "widgets#13",
+    ticket: "th-widgets-13",
+    link: null,
+    text: "Merge https://github.com/acme/widgets/pull/82 at d4db97c?",
+    handle: "m1",
+    options: ["merge", "hold"],
+    at: ago(5),
+    atLocal: "03:25",
+    token: "tok-1",
+  };
+  const cards = [
+    gate,
+    {
+      ...gate,
+      id: "c2",
+      label: "widgets#14",
+      ticket: "th-widgets-14",
+      text: "Merge https://github.com/acme/widgets/pull/84 at d4db97c?",
+      handle: "m2",
+      token: "tok-2",
+    },
+  ];
+  return { ...boardState(cards), tree, counts: { cards: 1, tickets: tree.length, running: 1, settled: 0, newIssues: 0 } };
+}
+
+async function open(page: Page) {
+  const state = issues();
+  await serveBoard(page, state);
+  await holdStream(page, state);
+  await page.goto("./");
+}
+
+const row = (page: Page, key: string) => pane(page, "issues").locator(`.ix-row[data-key="${key}"]`);
+async function listFits(page: Page) {
+  expect(
+    await pane(page, "issues")
+      .locator(".ix-list")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+  ).toBe(true);
+}
+
+const head = (page: Page, id: string) => pane(page, "issues").locator(`[data-group="${id}"] > .ix-hd`);
+
+test.describe("desktop", () => {
+  test.skip(({ isMobile }) => isMobile, "resizes a desktop viewport");
+
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 1000 });
+  });
+
+  test("groups issues three ways and expands or folds the groups", async ({ page }) => {
+    await open(page);
+    const ix = pane(page, "issues");
+    await expect(ix.locator(".pane-bar")).toContainText("6 open · 2 need you");
+    await expect(head(page, "epic:acme/widgets#12")).toHaveAttribute("aria-expanded", "true");
+    await expect(row(page, "th-widgets-13")).toContainText("of widgets#12");
+    await expect(row(page, "th-widgets-12")).toContainText("Step 2/3");
+    await expect(row(page, "th-widgets-14")).toHaveAttribute("data-rel", "nested");
+    await expect(row(page, "th-widgets-14")).toContainText("of widgets#13 → #12");
+    await expect(head(page, "repo:acme/gizmo")).toHaveAttribute("aria-expanded", "false");
+    await expect(head(page, "repo:acme/ledger")).toHaveAttribute("aria-expanded", "true");
+    await ix.getByRole("button", { name: "Expand every group in Issues in progress" }).click();
+    await expect(head(page, "repo:acme/gizmo")).toHaveAttribute("aria-expanded", "true");
+    await ix.getByRole("button", { name: "Fold healthy groups in Issues in progress" }).click();
+    await expect(head(page, "repo:acme/gizmo")).toHaveAttribute("aria-expanded", "false");
+
+    await ix.getByRole("button", { name: "State" }).click();
+    await expect(ix.locator(".ix-list > [data-group]")).toHaveCount(5);
+    await expect(head(page, "need")).toContainText("Needs you");
+    await ix.getByRole("button", { name: "Repo" }).click();
+    await expect(head(page, "acme/widgets")).toContainText("3 tickets");
+    await page.reload();
+    await expect(ix.getByRole("button", { name: "Repo" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("pauses, resumes and retries a launch through the board API", async ({ page }) => {
+    const posts: string[] = [];
+    await page.route(/\/api\/(links|tickets|pending)\//, async (route) => {
+      const req = route.request();
+      posts.push(`${req.method()} ${new URL(req.url()).pathname} ${req.postData() ?? ""}`);
+      await route.fulfill({ status: 200, json: { ok: true } });
+    });
+    await open(page);
+    const ix = pane(page, "issues");
+    await ix.getByRole("button", { name: "Expand every group in Issues in progress" }).click();
+    await row(page, "th-widgets-12").getByRole("button", { name: "Pause widgets#12", exact: true }).click();
+    await row(page, "th-gizmo-30").getByRole("button", { name: "Resume gizmo#30" }).click();
+    await row(page, "pending:ledger#41").getByRole("button", { name: "Retry the launch of ledger#41" }).click();
+    await expect(ix.getByRole("status")).toHaveText("Launching ledger#41 again.");
+    expect(posts).toEqual([
+      "POST /api/links/th-widgets-12/pause {}",
+      "POST /api/links/th-gizmo-30/resume {}",
+      'POST /api/pending/ledger%2341/retry {"launchId":"L41"}',
+    ]);
+  });
+
+  test("expands a collapsed Needs you and focuses the card a row jumps to", async ({ page }) => {
+    await open(page);
+    await page.getByRole("button", { name: "Collapse Needs you" }).click();
+    await expect(pane(page, "needs")).toHaveAttribute("data-folded", /.+/);
+    await row(page, "th-widgets-13").getByRole("button", { name: "Merge gate · in Needs you: go to the card for widgets#13" }).click();
+    await expect(pane(page, "needs")).not.toHaveAttribute("data-folded");
+    await expect(page.locator('[data-card="c1"]')).toBeFocused();
+    await expect(page.locator('[data-card="c1"]')).toBeInViewport();
+  });
+
+  test("reflows rows in wide and narrow dock slots down to the dock minimum", async ({ page }) => {
+    await open(page);
+    const r = row(page, "th-widgets-12");
+    await expect(r).toBeVisible();
+    await slot(page, "issues", 900);
+    const t = await r.locator(".ix-1").boundingBox();
+    const side = await r.locator(".ix-side").boundingBox();
+    expect(t && side && Math.abs(t.y - side.y) < 8 && side.x > t.x).toBe(true);
+    await fits(page, "issues");
+    await listFits(page);
+    await slot(page, "issues", 480);
+    await expect.poll(async () => (await r.locator(".ix-side").boundingBox())!.y).toBeGreaterThan((await r.locator(".ix-1").boundingBox())!.y + 10);
+    await fits(page, "issues");
+    await listFits(page);
+    await slot(page, "issues", 320);
+    await expect.poll(() => shown(r.locator(".ix-mk"))).toBe(false);
+    const seg = await pane(page, "issues").locator(".ix-seg").boundingBox();
+    const body = await pane(page, "issues").locator(".pane-body").boundingBox();
+    expect(seg && body && seg.width > body.width - 40).toBe(true);
+    await fits(page, "issues");
+    await listFits(page);
+    await slot(page, "issues", 160);
+    await expect.poll(() => shown(r.locator(".ix-age"))).toBe(false);
+    await expect
+      .poll(() =>
+        pane(page, "issues")
+          .locator(".ix-seg")
+          .evaluate((el) => getComputedStyle(el).flexDirection),
+      )
+      .toBe("column");
+    await fits(page, "issues");
+    await listFits(page);
+  });
+
+  test("keeps row text at AA contrast in every theme and layout", async ({ page }) => {
+    await open(page);
+    const ix = pane(page, "issues");
+    await ix.getByRole("button", { name: "Expand every group in Issues in progress" }).click();
+    const targets = {
+      step: row(page, "th-widgets-12").locator(".ix-step"),
+      pill: row(page, "th-widgets-12").locator(".ix-side .mark-w"),
+      note: row(page, "th-widgets-12").locator(".ix-note"),
+      more: row(page, "th-widgets-12").locator(".ix-wdone .mark-w"),
+      chip: row(page, "th-widgets-13").locator(".ix-chip"),
+      jump: row(page, "th-widgets-13").locator(".ix-needs"),
+      label: row(page, "th-widgets-13").locator(".ix-l a, .ix-l").first(),
+      tag: row(page, "pending:ledger#41").locator(".ix-tag"),
+      act: row(page, "th-gizmo-30").locator(".ix-act").first(),
+      paused: row(page, "th-gizmo-30").locator(".ix-side .mark-w"),
+      tally: head(page, "repo:acme/ledger").locator(".ix-hd-r"),
+      sub: head(page, "epic:acme/widgets#12").locator(".ix-hd-sub"),
+      seg: ix.locator(".ix-seg-btn[aria-pressed='true']"),
+      fold: ix.locator(".ix-fold"),
+    };
+    for (const skin of ["dispatch", "workspace"]) {
+      for (const theme of ["dark", "light"]) {
+        await page.evaluate(
+          ([l, t]) => {
+            document.documentElement.dataset.layout = l;
+            document.documentElement.dataset.theme = t;
+          },
+          [skin, theme],
+        );
+        await page.mouse.move(0, 0);
+        for (const [name, l] of Object.entries(targets)) expect(await contrast(l), `${skin} ${theme} ${name}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  test("keeps the issue list reachable in a short dock", async ({ page }) => {
+    await open(page);
+    const ix = pane(page, "issues");
+    await ix.evaluate((el) => {
+      (el as HTMLElement).style.height = "140px";
+    });
+    await expect(ix.locator(".ix-pane")).toHaveAttribute("data-short", "");
+    const body = ix.locator(".pane-body");
+    await expect.poll(() => body.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    const list = await ix.locator(".ix-list").boundingBox();
+    await page.mouse.move(list!.x + 20, list!.y + 10);
+    for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 200);
+    await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  });
+});
+
+test.describe("phone", () => {
+  test.skip(({ isMobile }) => !isMobile, "the phone tab bar runs at 390 px");
+
+  test("shows issues without sideways scroll and jumps to the Needs you tab", async ({ page }) => {
+    await open(page);
+    await page.getByRole("tab", { name: /Issues in progress/ }).click();
+    const r = row(page, "th-widgets-13");
+    await expect(r).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.getByRole("button", { name: "Expand every group in Issues in progress" }).click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await r.getByRole("button", { name: /go to the card for widgets#13/ }).click();
+    await expect(page.getByRole("tabpanel")).toHaveAttribute("data-pane", "needs");
+    await expect(page.locator('[data-card="c1"]')).toBeFocused();
+  });
+});

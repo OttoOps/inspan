@@ -1,4 +1,4 @@
-import type { Page, Route } from "@playwright/test";
+import { expect, type Locator, type Page, type Route } from "@playwright/test";
 
 export function boardState(cards: unknown[] = []) {
   return {
@@ -159,4 +159,49 @@ export async function holdStream(page: Page, state: unknown): Promise<void> {
     }
     Object.assign(window, { EventSource: HeldEventSource });
   }, JSON.stringify(state));
+}
+
+export const pane = (page: Page, id: string) => page.locator(`[data-pane="${id}"]`);
+
+export async function slot(page: Page, id: string, width: number) {
+  await pane(page, id).evaluate((el, w) => {
+    (el as HTMLElement).style.width = `${w}px`;
+  }, width);
+}
+
+export async function contrast(l: Locator): Promise<number> {
+  return l.evaluate((el) => {
+    const parse = (c: string): number[] => {
+      const srgb = /color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.]+))?\)/.exec(c);
+      if (srgb) return [Number(srgb[1]) * 255, Number(srgb[2]) * 255, Number(srgb[3]) * 255, srgb[4] === undefined ? 1 : Number(srgb[4])];
+      const rgb = /rgba?\(([\d.]+),? ([\d.]+),? ([\d.]+)(?:,? \/? ?([\d.]+))?\)/.exec(c);
+      if (!rgb) throw new Error(`unparsed color ${c}`);
+      return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3]), rgb[4] === undefined ? 1 : Number(rgb[4])];
+    };
+    const layers: number[][] = [];
+    for (let n: Element | null = el; n; n = n.parentElement) {
+      const bg = parse(getComputedStyle(n).backgroundColor);
+      if ((bg[3] ?? 0) > 0) layers.push(bg);
+      if ((bg[3] ?? 0) >= 1) break;
+    }
+    let under = [255, 255, 255];
+    for (const [r = 0, g = 0, b = 0, a = 1] of layers.reverse()) under = [r * a + under[0]! * (1 - a), g * a + under[1]! * (1 - a), b * a + under[2]! * (1 - a)];
+    const [fr = 0, fg = 0, fb = 0, fa = 1] = parse(getComputedStyle(el).color);
+    const fore = [fr * fa + under[0]! * (1 - fa), fg * fa + under[1]! * (1 - fa), fb * fa + under[2]! * (1 - fa)];
+    const lum = (c: number[]) =>
+      c.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i]!, 0);
+    const [hi, lo] = [lum(fore), lum(under)].sort((a, b) => b - a);
+    return (hi! + 0.05) / (lo! + 0.05);
+  });
+}
+
+export async function shown(l: Locator): Promise<boolean> {
+  return l.evaluate((el) => getComputedStyle(el).display !== "none");
+}
+
+export async function fits(page: Page, id: string) {
+  const p = await pane(page, id).boundingBox();
+  const inner = await pane(page, id).locator(".pane-body").evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+  expect(p).not.toBeNull();
+  expect(inner).toBe(true);
 }
