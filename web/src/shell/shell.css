@@ -20,6 +20,23 @@
 .top h1 { font: 800 17px/22px var(--sans); letter-spacing: -0.02em; white-space: nowrap; }
 .app[data-sidebar] .top .brand { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
+.views { display: flex; align-items: stretch; gap: 2px; align-self: stretch; min-width: 0; }
+.vtab {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 0 10px; margin-bottom: -1px;
+  border: 0; border-bottom: 2px solid transparent; background: none;
+  color: var(--header-muted); font: 600 13px/1.3 var(--sans); white-space: nowrap; cursor: pointer;
+}
+.vtab:hover { color: var(--header-fg); }
+.vtab[aria-selected="true"] { color: var(--header-fg); border-bottom-color: var(--go); }
+.vtab:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: var(--r-md); }
+.vtab-n { padding: 0 6px; border-radius: var(--r-sm); background: rgb(255 255 255 / 0.1); font: 700 11.5px/18px var(--mono); }
+:root[data-layout="workspace"] .vtab-n { background: var(--code-bg); color: var(--code-fg); }
+.vtab-n[data-hot] { background: var(--go); color: var(--go-ink); }
+
+.solo { height: 100%; min-height: 0; padding: var(--sp-sm) 12px 12px; box-sizing: border-box; --pane-inset: 0px; }
+.solo-pane { width: 100%; max-width: var(--workspace-max); margin-inline: auto; height: 100%; }
+
 .tools { display: flex; align-items: center; gap: 6px; margin-left: auto; min-width: 0; }
 .tools > * { flex-shrink: 0; }
 .hbtn {
@@ -196,8 +213,19 @@ a.hbtn { text-decoration: none; }
   .route-pop { left: 12px; right: 12px; top: calc(100% + 4px); width: auto; max-width: none; }
   .route[data-open]::after { display: none; }
 }
+@media (max-width: 940px) {
+  .app:has(> .top .views) { grid-template-rows: auto auto minmax(0, 1fr); }
+  .top:has(.views) { flex-wrap: wrap; row-gap: 0; }
+  .top:has(.views) > .brand, .top:has(.views) > .tools { min-height: var(--topbar-h); }
+  .views { order: 3; flex: 1 1 100%; margin: 0 calc(-1 * var(--sp-lg)); padding: 0 4px; border-top: 1px solid var(--header-border); }
+  .vtab { flex: 1 1 0; justify-content: center; min-width: 0; height: 44px; padding: 0 6px; }
+}
 @media (max-width: 640px) {
+  .solo { padding: var(--sp-sm) 0 0; }
+  .solo-pane { border-radius: 0; border-inline: 0; }
   .top { padding: 0 12px; gap: var(--sp-sm); }
+  .top:has(.views) > .brand, .top:has(.views) > .tools { min-height: 52px; }
+  .views { margin: 0 -12px; }
   .top h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .tools { gap: 4px; }
   .hbtn { height: 34px; }

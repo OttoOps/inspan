@@ -311,7 +311,7 @@ test.describe("desktop", () => {
     await expect(page.getByRole("tablist", { name: "Board sections" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Edit layout" })).toHaveCount(0);
     await page.getByRole("tab", { name: /Initiatives/ }).click();
-    await expect(page.getByRole("tabpanel")).toHaveAttribute("data-pane", "initiatives");
+    await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", "initiatives");
 
     await page.setViewportSize({ width: 1400, height: 900 });
     await ready(page);
@@ -329,14 +329,14 @@ test.describe("phone", () => {
     const bar = page.getByRole("tablist", { name: "Board sections" });
     await expect(bar).toBeVisible();
     await expect(page.getByRole("tab", { name: /Needs you/ })).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByRole("tabpanel")).toHaveAttribute("data-pane", "needs");
+    await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", "needs");
     await expect(page.locator(".dv-dockview")).toHaveCount(0);
 
     await page.getByRole("tab", { name: /Issues in progress/ }).click();
-    await expect(page.getByRole("tabpanel")).toHaveAttribute("data-pane", "issues");
+    await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", "issues");
     await page.keyboard.press("ArrowRight");
     await expect(page.getByRole("tab", { name: /PRs in progress/ })).toBeFocused();
-    await expect(page.getByRole("tabpanel")).toHaveAttribute("data-pane", "prs");
+    await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", "prs");
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(layouts.puts).toEqual([]);

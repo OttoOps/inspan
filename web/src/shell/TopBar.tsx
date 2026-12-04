@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Icon, type IconName } from "../layout/icons";
 import type { PrefStorage, Prefs, Skin, ThemePref } from "../theme/prefs";
 import { BrandMark } from "./Brand";
@@ -9,7 +10,7 @@ const THEME_ICON: Record<ThemePref, IconName> = { dark: "themeDark", light: "the
 const NEXT_SKIN: Record<Skin, Skin> = { dispatch: "workspace", workspace: "dispatch" };
 const SKIN_WORD: Record<Skin, string> = { dispatch: "Dispatch", workspace: "Workspace" };
 const SKIN_ICON: Record<Skin, IconName> = { dispatch: "layoutDispatch", workspace: "layoutWorkspace" };
-const ELSEWHERE = "Launch, Ask, New issues, Queue & Graph, Activity and Settings are on the full board";
+const ELSEWHERE = "Launch, Ask, Queue & Graph, Activity and Settings are on the full board";
 
 export interface TopBarProps {
   prefs: Prefs;
@@ -19,9 +20,10 @@ export interface TopBarProps {
   onEditingChange: (editing: boolean) => void;
   storage: PrefStorage | null;
   onShortcuts: () => void;
+  children?: ReactNode;
 }
 
-export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, storage, onShortcuts }: TopBarProps) {
+export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, storage, onShortcuts, children }: TopBarProps) {
   const compact = prefs.density === "compact";
   const theme = THEME_WORD[prefs.theme];
   const skin = SKIN_WORD[prefs.skin];
@@ -31,6 +33,7 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
         <BrandMark />
         <h1>Inspan</h1>
       </span>
+      {children}
       <div className="tools">
         {canEdit ? (
           <button className="hbtn" type="button" aria-pressed={editing} onClick={() => onEditingChange(!editing)}>

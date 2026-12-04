@@ -10,11 +10,18 @@ export function useRevealPane(): RevealPane {
 
 export class PaneNavHost {
   private target: RevealPane | null = null;
+  private pending: string | null = null;
 
-  readonly reveal: RevealPane = (id) => this.target?.(id);
+  readonly reveal: RevealPane = (id) => {
+    if (this.target) this.target(id);
+    else this.pending = id;
+  };
 
   register(target: RevealPane): () => void {
     this.target = target;
+    const wanted = this.pending;
+    this.pending = null;
+    if (wanted) target(wanted);
     return () => {
       if (this.target === target) this.target = null;
     };

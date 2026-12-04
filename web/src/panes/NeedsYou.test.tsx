@@ -49,6 +49,7 @@ async function mount(state: BoardState, opts: { flow?: FlowView; loopback?: bool
     closeTicket: vi.fn(async () => ({ ok: true })),
     settleTicket: vi.fn(async () => ({ ok: true })),
     pendingLaunch: vi.fn(async () => ({})),
+    newIssue: vi.fn(async () => ({})),
     putContext: vi.fn(async (id: string, body: ContextBody) => ({ context: { id, name: body.name ?? id, spec: body.spec ?? {}, createdAt: "", updatedAt: "" }, rev: 2 })),
     deleteContext: vi.fn(async (id: string) => ({ deleted: id, rev: 2 })),
     ...opts.api,

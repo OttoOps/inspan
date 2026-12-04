@@ -7,7 +7,7 @@ import { Initiatives } from "../panes/Initiatives";
 import { IssuesInProgress } from "../panes/IssuesInProgress";
 import { isInspected, useInspector, type InspectTarget } from "../panes/inspect";
 import { modalOpen } from "../shell/keys";
-import { boardState, card } from "../test/fixtures";
+import { boardState, card, newIssue } from "../test/fixtures";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { InspectorDrawer } from "./InspectorDrawer";
 
@@ -369,5 +369,103 @@ describe("Inspector drawer", () => {
     await user.click(document.querySelector<HTMLElement>(".insp-scrim")!);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(opener).toHaveFocus();
+  });
+});
+
+describe("Inspector drawer on a new issue", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+    vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
+    localStorage.clear();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  const covered = newIssue("n2", "acme/widgets", 22, {
+    title: "Wire export",
+    note: "Found while reviewing **#81**.",
+    coveredBy: [
+      {
+        kind: "worker",
+        ticket: "widgets#12",
+        ticketThread: "th-12",
+        worker: "widgets#12 PR 1/1",
+        thread: "w-12",
+        link: null,
+        status: "running",
+        pr: null,
+      },
+    ],
+  });
+  const gone = newIssue("n4", "acme/ledger", 3, { title: "Ledger cleanup", dismissed: true, dismissedAt: "2026-12-01T10:20:00Z" });
+  const state = (over: Partial<BoardState> = {}) => ({ tree: [ticket(12)], newIssues: [covered], dismissedIssues: [gone], ...over });
+  const openers: [InspectTarget, string][] = [
+    [{ kind: "new", key: "n2" }, "open n2"],
+    [{ kind: "new", key: "n4" }, "open n4"],
+    [{ kind: "new", key: "n9" }, "open n9"],
+  ];
+
+  it("shows the issue with its cover, note and actions", async () => {
+    const { user, api } = await mount(state(), { openers });
+    await user.click(screen.getByRole("button", { name: "open n2" }));
+    const d = drawer();
+    expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Wire export");
+    expect(within(d).getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("New issueswidgets#22");
+    expect(within(d).getByText("new issue")).toBeInTheDocument();
+    expect(within(d).getByText("acme/widgets")).toBeInTheDocument();
+    expect(within(d).getByRole("link", { name: "Open issue widgets#22 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/22");
+    expect(within(d).getByRole("link", { name: "Open the thread that filed widgets#22" })).toHaveTextContent("Open filing thread");
+    const cov = within(d).getByRole("region", { name: /Already covered/ });
+    expect(cov).toHaveTextContent("A worker is on it: widgets#12 PR 1/1 under widgets#12");
+    const note = within(d).getByRole("region", { name: "Note from the filing thread" });
+    expect(note.querySelector("strong")).toHaveTextContent("#81");
+    expect(note).toHaveTextContent("Filed by Fix flaky sync · 30m");
+    await user.click(within(d).getByRole("button", { name: /^Launch another ticket for widgets#22, already covered/ }));
+    await settle();
+    expect(api.newIssue).toHaveBeenCalledWith("n2", "launch");
+    expect(announced()).toContain("Launched widgets#22.");
+    await user.click(within(d).getByRole("button", { name: "Dismiss widgets#22" }));
+    await settle();
+    expect(api.newIssue).toHaveBeenCalledWith("n2", "dismiss");
+    await user.click(within(cov).getByRole("button", { name: /Inspect it before launching widgets#22/ }));
+    expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 12");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "open n2" })).toHaveFocus();
+  });
+
+  it("restores a dismissed issue and offers no launch", async () => {
+    const { user, api } = await mount(state(), { openers });
+    await user.click(screen.getByRole("button", { name: "open n4" }));
+    const d = drawer();
+    expect(within(d).getByText("dismissed")).toBeInTheDocument();
+    expect(within(d).queryByRole("button", { name: /^Launch/ })).toBeNull();
+    expect(within(d).getByRole("region", { name: "Filed" })).toHaveTextContent("Dismissed · 10m");
+    await user.click(within(d).getByRole("button", { name: "Restore ledger#3" }));
+    await settle();
+    expect(api.newIssue).toHaveBeenCalledWith("n4", "restore");
+  });
+
+  it("shows a failed action in the error strip", async () => {
+    const { user, api } = await mount(state(), { openers });
+    vi.mocked(api.newIssue).mockResolvedValueOnce({ ok: false, error: "no free slot" });
+    await user.click(screen.getByRole("button", { name: "open n2" }));
+    await user.click(within(drawer()).getByRole("button", { name: /^Launch another ticket/ }));
+    await settle();
+    expect(within(drawer()).getByRole("alert")).toHaveTextContent(/^Launch another ticket for widgets#22, .*: no free slot/);
+  });
+
+  it("keeps the last details when the issue leaves New issues, and says so when it is already gone", async () => {
+    const { user, emit } = await mount(state(), { openers });
+    await user.click(screen.getByRole("button", { name: "open n9" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(announced()).toContain("This issue is no longer in New issues.");
+    await user.click(screen.getByRole("button", { name: "open n2" }));
+    await emit(boardState({ ...state({ newIssues: [] }), rev: 2 }));
+    const d = drawer();
+    expect(within(d).getByText("This issue is no longer in New issues. Its last known state is below.")).toBeInTheDocument();
+    expect(within(d).getByRole("button", { name: "Dismiss widgets#22" })).toHaveAttribute("aria-disabled", "true");
   });
 });

@@ -1,8 +1,9 @@
-import { createContext, useCallback, useContext, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useState, useSyncExternalStore, type ReactNode, type UIEvent } from "react";
 
 class Memory {
   private readonly values = new Map<string, unknown>();
   private readonly listeners = new Set<() => void>();
+  readonly scrolls = new Map<string, number>();
 
   get<T>(key: string, initial: T): T {
     return this.values.has(key) ? (this.values.get(key) as T) : initial;
@@ -24,6 +25,24 @@ const MemoryContext = createContext<Memory | null>(null);
 export function PaneMemoryProvider({ children }: { children: ReactNode }) {
   const [memory] = useState(() => new Memory());
   return <MemoryContext.Provider value={memory}>{children}</MemoryContext.Provider>;
+}
+
+export interface PaneScroll {
+  ref: (el: HTMLElement | null) => void;
+  onScroll: (e: UIEvent<HTMLElement>) => void;
+}
+
+export function usePaneScroll(key: string): PaneScroll {
+  const memory = useContext(MemoryContext);
+  const ref = useCallback(
+    (el: HTMLElement | null) => {
+      const top = memory?.scrolls.get(key);
+      if (el) el.scrollTop = top ?? 0;
+    },
+    [memory, key],
+  );
+  const onScroll = useCallback((e: UIEvent<HTMLElement>) => memory?.scrolls.set(key, e.currentTarget.scrollTop), [memory, key]);
+  return { ref, onScroll };
 }
 
 export type PaneMemorySet<T> = (next: T | ((current: T) => T)) => void;

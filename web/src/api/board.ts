@@ -39,6 +39,14 @@ export interface LaunchReply {
   launch?: { ok?: boolean; error?: string | null } | null;
 }
 
+export type IssueStep = "launch" | "dismiss" | "restore";
+
+export interface IssueReply {
+  ok?: boolean;
+  error?: string | null;
+  card?: string | null;
+}
+
 export interface BoardApi {
   state(options?: RequestOptions): Promise<BoardState>;
   flow(options?: RequestOptions): Promise<FlowView>;
@@ -52,6 +60,7 @@ export interface BoardApi {
   closeTicket(thread: string): Promise<unknown>;
   settleTicket(thread: string, settled: boolean): Promise<unknown>;
   pendingLaunch(label: string, step: LaunchStep, launchId: string): Promise<LaunchReply>;
+  newIssue(id: string, step: IssueStep): Promise<IssueReply>;
   putContext(id: string, body: ContextBody): Promise<ContextSaved>;
   deleteContext(id: string): Promise<ContextDeleted>;
 }
@@ -75,6 +84,7 @@ export function createBoardApi(http: HttpClient): BoardApi {
     settleTicket: (thread, settled) => http.request("POST", `/api/tickets/${encodeURIComponent(thread)}/${settled ? "settle" : "restore"}`, { body: {} }),
     pendingLaunch: (label, step, launchId) =>
       http.request("POST", `/api/pending/${encodeURIComponent(label)}/${step}`, { body: { launchId } }),
+    newIssue: (id, step) => http.request<IssueReply>("POST", `/api/new-issues/${encodeURIComponent(id)}/${step}`, { body: {} }),
     putContext: (id, body) => http.request<ContextSaved>("PUT", contextPath(id), { body }),
     deleteContext: (id) => http.request<ContextDeleted>("DELETE", contextPath(id)),
   };

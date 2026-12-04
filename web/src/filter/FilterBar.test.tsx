@@ -5,7 +5,7 @@ import type { BoardContext } from "../api/generated/BoardContext";
 import type { BoardState } from "../api/generated/BoardState";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { PaneNavContext } from "../layout/nav";
-import { boardState, card } from "../test/fixtures";
+import { boardState, card, newIssue } from "../test/fixtures";
 import { mountPane, NOW, pr, ticket, worker } from "../test/tickets";
 import { CTX_KEY, type CtxStorage } from "./contexts";
 import { FilterBar } from "./FilterBar";
@@ -194,6 +194,22 @@ describe("FilterBar", () => {
     const loose = { ...pr(605), thread: "solo", issueRef: "acme/plugin#604", issueTitle: "Board misses the PR" } as unknown as JsonValue;
     const { user } = await mount({ tree: [ticket(12)], cards: [], loosePrs: [loose] });
     await user.type(search(), "misses");
+    await settle();
+    expect(screen.queryByText(/Nothing on the board matches/)).toBeNull();
+  });
+
+  it("counts a new or dismissed issue as a match", async () => {
+    const { user } = await mount({
+      tree: [ticket(12)],
+      cards: [],
+      newIssues: [newIssue("n1", "acme/gizmo", 7, { title: "Quokka export" })],
+      dismissedIssues: [newIssue("n2", "acme/gizmo", 8, { title: "Wombat cleanup", dismissed: true })],
+    });
+    await user.type(search(), "quokka");
+    await settle();
+    expect(screen.queryByText(/Nothing on the board matches/)).toBeNull();
+    await user.clear(search());
+    await user.type(search(), "wombat");
     await settle();
     expect(screen.queryByText(/Nothing on the board matches/)).toBeNull();
   });

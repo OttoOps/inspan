@@ -1,0 +1,274 @@
+import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { useBoardStore } from "../store/react";
+import { firstRow, focusStop, openerOf as rowOpener } from "../layout/rowNav";
+import "./rowMenu.css";
+
+export interface MenuItem {
+  id?: string;
+  label: string;
+  name?: string;
+  disabled?: boolean;
+  run?: () => void;
+  href?: string;
+  thread?: boolean;
+}
+
+export type MenuEntry = MenuItem | "sep" | null | undefined | false;
+
+export interface MenuSpec {
+  label: string;
+  items: MenuEntry[];
+}
+
+interface At {
+  x: number;
+  y: number;
+  above: number;
+}
+
+interface Open {
+  row: HTMLElement;
+  at: At;
+  from: HTMLElement;
+  pane: HTMLElement | null;
+  sig: string;
+}
+
+const EDGE = 8;
+const ITEM = '[role="menuitem"]';
+const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function openerOf(target: Element, row: HTMLElement): HTMLElement {
+  const own = target.closest<HTMLElement>(FOCUSABLE);
+  if (own && row.contains(own)) return own;
+  if (row.tabIndex >= 0) return row;
+  return row.querySelector<HTMLElement>(FOCUSABLE) ?? row;
+}
+
+function tidy(items: readonly MenuEntry[]): (MenuItem | "sep")[] {
+  const out: (MenuItem | "sep")[] = [];
+  for (const it of items) {
+    if (!it) continue;
+    if (it === "sep") {
+      if (out.length && out[out.length - 1] !== "sep") out.push("sep");
+    } else out.push(it);
+  }
+  while (out[out.length - 1] === "sep") out.pop();
+  return out;
+}
+
+function sigOf(spec: MenuSpec): string {
+  return tidy(spec.items)
+    .map((it) => (it === "sep" ? "|" : (it.id ?? it.label)))
+    .join(",");
+}
+
+function usable(spec: MenuSpec | null): spec is MenuSpec {
+  return !!spec && tidy(spec.items).some((x) => x !== "sep");
+}
+
+function nativeMenu(t: EventTarget | null): boolean {
+  if (t instanceof Element && t.closest("input, textarea, select, [contenteditable]")) return true;
+  const sel = typeof window.getSelection === "function" ? window.getSelection() : null;
+  if (!sel || sel.isCollapsed || !String(sel)) return false;
+  return !(t instanceof Node) || typeof sel.containsNode !== "function" || sel.containsNode(t, true);
+}
+
+function atOf(el: HTMLElement): At {
+  const r = el.getBoundingClientRect();
+  return { x: r.left + 12, y: r.bottom, above: r.top };
+}
+
+export interface RowMenuHandlers {
+  onContextMenu(e: MouseEvent<HTMLElement>): void;
+  onKeyDown(e: KeyboardEvent<HTMLElement>): void;
+}
+
+export function useRowMenu(rowSel: string, build: (row: HTMLElement) => MenuSpec | null): [RowMenuHandlers, ReactNode] {
+  const [open, setOpen] = useState<Open | null>(null);
+  const latest = useRef(build);
+  latest.current = build;
+
+  const show = useCallback(
+    (target: EventTarget | null, box: HTMLElement, at: (row: HTMLElement) => At): boolean => {
+      if (!(target instanceof Element) || nativeMenu(target)) return false;
+      const row = target.closest<HTMLElement>(rowSel);
+      if (!row || !box.contains(row)) return false;
+      const spec = latest.current(row);
+      if (!usable(spec)) return false;
+      setOpen({ row, at: at(row), from: openerOf(target, row), pane: row.closest<HTMLElement>("[data-pane]") ?? box, sig: sigOf(spec) });
+      return true;
+    },
+    [rowSel],
+  );
+
+  const handlers: RowMenuHandlers = {
+    onContextMenu(e) {
+      if (show(e.target, e.currentTarget, () => ({ x: e.clientX, y: e.clientY, above: e.clientY }))) e.preventDefault();
+    },
+    onKeyDown(e) {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
+      const t = e.target instanceof HTMLElement ? e.target : null;
+      if (t && show(t, e.currentTarget, () => atOf(t))) e.preventDefault();
+    },
+  };
+
+  const current = useRef<Open | null>(null);
+  current.current = open;
+
+  const close = useCallback((back: boolean) => {
+    const o = current.current;
+    if (!o) return;
+    current.current = null;
+    setOpen(null);
+    if (!back) return;
+    if (o.from.isConnected && !o.from.closest("[data-gone]")) return o.from.focus();
+    const stop = o.pane?.isConnected ? firstRow(o.pane) : undefined;
+    if (stop) focusStop(rowOpener(stop) ?? stop);
+  }, []);
+
+  const spec = open && open.row.isConnected ? build(open.row) : null;
+  const lost = !!open && (!usable(spec) || sigOf(spec) !== open.sig);
+  useLayoutEffect(() => {
+    if (lost) close(!document.activeElement || document.activeElement === document.body);
+  }, [lost, close]);
+  const menu = open && spec && !lost ? <RowMenu open={open} spec={spec} onClose={close} /> : null;
+  return [handlers, menu];
+}
+
+function RowMenu({ open, spec, onClose }: { open: Open; spec: MenuSpec; onClose: (back: boolean) => void }) {
+  const store = useBoardStore();
+  const box = useRef<HTMLDivElement>(null);
+  const items = tidy(spec.items);
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const x = Math.max(EDGE, Math.min(open.at.x, vw - r.width - EDGE));
+    const y = open.at.y + r.height > vh - EDGE ? Math.max(EDGE, open.at.above - r.height) : open.at.y;
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    (el.querySelector<HTMLElement>(`${ITEM}:not([aria-disabled="true"])`) ?? el.querySelector<HTMLElement>(ITEM))?.focus();
+  }, [open]);
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || document.activeElement !== document.body) return;
+    (el.querySelector<HTMLElement>(`${ITEM}:not([aria-disabled="true"])`) ?? el.querySelector<HTMLElement>(ITEM))?.focus();
+  });
+
+  useLayoutEffect(() => {
+    const inside = (t: EventTarget | null) => t instanceof Node && !!box.current?.contains(t);
+    const down = (e: Event) => {
+      if (!inside(e.target)) onClose(false);
+    };
+    const focus = (e: FocusEvent) => {
+      if (!inside(e.target)) onClose(false);
+    };
+    const scroll = (e: Event) => {
+      if (!inside(e.target)) onClose(false);
+    };
+    const away = () => onClose(false);
+    document.addEventListener("pointerdown", down, true);
+    document.addEventListener("focusin", focus);
+    document.addEventListener("scroll", scroll, true);
+    window.addEventListener("resize", away);
+    window.addEventListener("blur", away);
+    return () => {
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("focusin", focus);
+      document.removeEventListener("scroll", scroll, true);
+      window.removeEventListener("resize", away);
+      window.removeEventListener("blur", away);
+    };
+  }, [onClose]);
+
+  const run = (it: MenuItem) => {
+    if (it.disabled) return;
+    onClose(true);
+    it.run?.();
+  };
+
+  const key = (e: KeyboardEvent<HTMLDivElement>) => {
+    const all = [...(box.current?.querySelectorAll<HTMLElement>(ITEM) ?? [])];
+    const i = all.indexOf(document.activeElement as HTMLElement);
+    const go = (j: number) => {
+      e.preventDefault();
+      if (all.length) all[((j % all.length) + all.length) % all.length]?.focus();
+    };
+    const k = e.key;
+    if (k === "ArrowDown") return go(i + 1);
+    if (k === "ArrowUp") return go(i < 0 ? -1 : i - 1);
+    if (k === "Home" || k === "PageUp") return go(0);
+    if (k === "End" || k === "PageDown") return go(-1);
+    if (k === "Tab") return go(e.shiftKey ? (i < 0 ? -1 : i - 1) : i + 1);
+    if (k === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      return onClose(true);
+    }
+    if (k === "ContextMenu" || (k === "F10" && e.shiftKey)) return e.preventDefault();
+    if (k === " " && all[i]?.tagName === "A") {
+      e.preventDefault();
+      all[i]?.click();
+      return;
+    }
+    if (k.length === 1 && k.trim() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const low = k.toLowerCase();
+      for (let s = 1; s <= all.length; s++) {
+        const el = all[(i + s) % all.length];
+        if (el?.textContent?.trim().toLowerCase().startsWith(low)) return go(i + s);
+      }
+      e.preventDefault();
+    }
+  };
+
+  return createPortal(
+    <div ref={box} className="rmenu" role="menu" aria-label={spec.label} onKeyDown={key} onContextMenu={(e) => e.preventDefault()}>
+      {items.map((it, n) => {
+        if (it === "sep") return <div key={`s${n}`} className="rmenu-sep" role="separator" />;
+        if (it.href && !it.disabled) {
+          const href = it.href;
+          return (
+            <a
+              key={it.id ?? `${n}:${it.label}`}
+              className="rmenu-item"
+              role="menuitem"
+              tabIndex={-1}
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={it.name}
+              onClick={(e) => {
+                if (it.thread && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && store.openThread(href)) e.preventDefault();
+                onClose(true);
+              }}
+            >
+              {it.label}
+            </a>
+          );
+        }
+        return (
+          <button
+            key={it.id ?? `${n}:${it.label}`}
+            type="button"
+            className="rmenu-item"
+            role="menuitem"
+            tabIndex={-1}
+            aria-label={it.name}
+            aria-disabled={it.disabled || undefined}
+            onClick={() => run(it)}
+          >
+            {it.label}
+          </button>
+        );
+      })}
+    </div>,
+    document.body,
+  );
+}

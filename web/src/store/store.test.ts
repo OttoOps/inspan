@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cardKey, type BoardApi } from "../api/board";
+import { cardKey, type BoardApi, type IssueReply } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { ContextBody } from "../api/generated/ContextBody";
 import type { LayoutClient } from "../api/layouts";
-import { boardLayouts, boardState, card, flowView, usageStats } from "../test/fixtures";
+import { boardLayouts, boardState, card, flowView, newIssue as fixtureIssue, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
-import { BACKOFF_MAX_MS, BACKOFF_START_MS, createBoardStore, EVENTS_PATH, FLOW_POLL_MS, isStale, LAYOUTS_RETRIES, LAYOUTS_RETRY_MS } from "./store";
+import { BACKOFF_MAX_MS, BACKOFF_START_MS, createBoardStore, EVENTS_PATH, FLOW_POLL_MS, isStale, ISSUE_LAND_MS, LAYOUTS_RETRIES, LAYOUTS_RETRY_MS } from "./store";
 
 function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
   return {
@@ -21,6 +21,7 @@ function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
     closeTicket: vi.fn(async () => ({ ok: true })),
     settleTicket: vi.fn(async () => ({ ok: true })),
     pendingLaunch: vi.fn(async () => ({})),
+    newIssue: vi.fn(async () => ({})),
     putContext: vi.fn(async (id: string, body: ContextBody) => ({ context: { id, name: body.name ?? id, spec: body.spec ?? {}, createdAt: "", updatedAt: "" }, rev: 2 })),
     deleteContext: vi.fn(async (id: string) => ({ deleted: id, rev: 2 })),
     ...overrides,
@@ -577,5 +578,79 @@ describe("board store", () => {
       expect(api.answerCard).not.toHaveBeenCalled();
       expect(store.answerCard(c, "merge")).toBeNull();
     });
+  });
+});
+
+describe("new issue actions", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const open = (rev: number) => boardState({ rev, newIssues: [fixtureIssue("n3")] });
+  const off = (rev: number) => boardState({ rev, dismissedIssues: [fixtureIssue("n3", "acme/widgets", 21, { dismissed: true })] });
+
+  async function live(api: Partial<BoardApi>, board: ReturnType<typeof boardState>) {
+    const s = setup({ api });
+    s.store.start();
+    s.sources.last().emit("state", board);
+    return s;
+  }
+
+  it("keeps a step busy until a snapshot shows its result", async () => {
+    let done: (v: IssueReply) => void = () => {};
+    const newIssue = vi.fn(() => new Promise<IssueReply>((r) => (done = r)));
+    const { store, sources } = await live({ newIssue }, open(1));
+    const run = store.issueAction({ kind: "dismiss", id: "n3" });
+    expect(newIssue).toHaveBeenCalledWith("n3", "dismiss");
+    expect(store.getState().issueBusy).toEqual(["dismiss:n3"]);
+    await store.issueAction({ kind: "dismiss", id: "n3" });
+    expect(newIssue).toHaveBeenCalledTimes(1);
+    done({ ok: true });
+    await run;
+    expect(store.getState().issueBusy).toEqual(["dismiss:n3"]);
+    sources.last().emit("state", open(2));
+    expect(store.getState().issueBusy).toEqual(["dismiss:n3"]);
+    await store.issueAction({ kind: "dismiss", id: "n3" });
+    expect(newIssue).toHaveBeenCalledTimes(1);
+    sources.last().emit("state", off(3));
+    expect(store.getState().issueBusy).toEqual([]);
+  });
+
+  it("frees a step at once when its result landed before the reply", async () => {
+    let done: (v: IssueReply) => void = () => {};
+    const { store, sources } = await live({ newIssue: vi.fn(() => new Promise<IssueReply>((r) => (done = r))) }, off(1));
+    const run = store.issueAction({ kind: "restore", id: "n3" });
+    sources.last().emit("state", open(2));
+    expect(store.getState().issueBusy).toEqual(["restore:n3"]);
+    done({ ok: true });
+    await run;
+    expect(store.getState().issueBusy).toEqual([]);
+  });
+
+  it("frees a launch once a snapshot shows it covered", async () => {
+    const { store, sources } = await live({ newIssue: vi.fn(async () => ({ ok: true })) }, open(1));
+    await store.issueAction({ kind: "launch", id: "n3" });
+    expect(store.getState().issueBusy).toEqual(["launch:n3"]);
+    const covered = fixtureIssue("n3", "acme/widgets", 21, { coveredBy: [{ kind: "worker", ticket: "widgets#21", ticketThread: "t1", worker: "w", thread: "w1", link: null, status: null, pr: null }] });
+    sources.last().emit("state", boardState({ rev: 2, newIssues: [covered] }));
+    expect(store.getState().issueBusy).toEqual([]);
+  });
+
+  it("releases a step after a while when no snapshot shows its result", async () => {
+    const { store } = await live({ newIssue: vi.fn(async () => ({ ok: true })) }, off(1));
+    await store.issueAction({ kind: "restore", id: "n3" });
+    expect(store.getState().issueBusy).toEqual(["restore:n3"]);
+    vi.advanceTimersByTime(ISSUE_LAND_MS);
+    expect(store.getState().issueBusy).toEqual([]);
+  });
+
+  it("fails a launch the server refused and clears the busy mark", async () => {
+    const { store } = setup({ api: { newIssue: vi.fn(async () => ({ ok: false, error: "no free slot", card: "c4" })) } });
+    await expect(store.issueAction({ kind: "launch", id: "n1" })).rejects.toThrow("no free slot (card c4)");
+    expect(store.getState().issueBusy).toEqual([]);
+  });
+
+  it("passes on a request error", async () => {
+    const { store } = setup({ api: { newIssue: vi.fn(async () => Promise.reject(new ApiError("http", "new issue n1 is already dismissed", 400, null))) } });
+    await expect(store.issueAction({ kind: "dismiss", id: "n1" })).rejects.toThrow("already dismissed");
   });
 });

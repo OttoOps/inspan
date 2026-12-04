@@ -1,6 +1,7 @@
 import type { BoardLayouts } from "../api/generated/BoardLayouts";
 import type { BoardState } from "../api/generated/BoardState";
 import type { FlowView } from "../api/generated/FlowView";
+import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { UsageStats } from "../api/generated/UsageStats";
 
@@ -152,4 +153,28 @@ export function fakeFetch(reply: (call: Call) => Reply) {
 
 export function headersOf(call: Call | undefined): Record<string, string> {
   return (call?.init.headers ?? {}) as Record<string, string>;
+}
+
+export function newIssue(id: string, repo = "acme/widgets", number = 21, overrides: Partial<NewIssueView> = {}): NewIssueView {
+  const short = repo.split("/")[1] ?? repo;
+  return {
+    id,
+    url: `https://github.com/${repo}/issues/${number}`,
+    repo,
+    number,
+    label: `${short}#${number}`,
+    title: `${short} issue ${number}`,
+    note: null,
+    thread: "th-a",
+    threadLink: "https://app.t3.codes/threads/p/th-a",
+    threadTitle: "Fix flaky sync",
+    at: "2026-12-01T10:00:00Z",
+    atLocal: "03:00 MST",
+    dismissed: false,
+    dismissedAt: null,
+    dismissedAtLocal: null,
+    restoredAt: null,
+    coveredBy: [],
+    ...overrides,
+  };
 }

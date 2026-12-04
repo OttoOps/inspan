@@ -1,4 +1,4 @@
-import { cardInstance, cardKey, type BoardApi, type CardContext, type CardMessage, type LaunchReply, type UsageWindow } from "../api/board";
+import { cardInstance, cardKey, type BoardApi, type CardContext, type CardMessage, type IssueStep, type LaunchReply, type UsageWindow } from "../api/board";
 import { ApiError, isApiError } from "../api/errors";
 import type { BoardLayouts } from "../api/generated/BoardLayouts";
 import type { BoardState } from "../api/generated/BoardState";
@@ -16,6 +16,7 @@ export const EVENTS_PATH = "/api/events";
 export const BACKOFF_START_MS = 1000;
 export const BACKOFF_MAX_MS = 30000;
 export const PROBE_TIMEOUT_MS = 5000;
+export const ISSUE_LAND_MS = 5000;
 export const LAYOUTS_RETRY_MS = 5000;
 export const LAYOUTS_RETRIES = 4;
 export const FLOW_POLL_MS = 60000;
@@ -59,6 +60,7 @@ export interface BoardStoreState {
   readonly pending: readonly UndoEntry[];
   readonly sends: readonly CardSend[];
   readonly notices: readonly Notice[];
+  readonly issueBusy: readonly string[];
 }
 
 export interface Notice {
@@ -84,6 +86,7 @@ export function initialState(): BoardStoreState {
     pending: [],
     sends: [],
     notices: [],
+    issueBusy: [],
   };
 }
 
@@ -98,6 +101,11 @@ export type TicketAction =
   | { kind: "close"; thread: string }
   | { kind: "settle" | "restore"; thread: string }
   | { kind: "retry" | "drop"; label: string; launchId: string };
+
+export interface IssueAction {
+  kind: IssueStep;
+  id: string;
+}
 
 export interface BoardStoreOptions {
   api: BoardApi;
@@ -129,9 +137,20 @@ export interface BoardStore {
   readMessage(handle: string): Promise<CardMessage>;
   readCardContext(id: string): Promise<CardContext | null>;
   ticketAction(action: TicketAction): Promise<LaunchReply | null>;
+  issueAction(action: IssueAction): Promise<void>;
   putContext(id: string, body: ContextBody): Promise<ContextSaved>;
   deleteContext(id: string): Promise<ContextDeleted>;
   readonly layoutClient: LayoutClient;
+}
+
+function issueLanded(a: IssueAction, before: BoardState | null): (b: BoardState) => boolean {
+  const covers = before?.newIssues.find((i) => i.id === a.id)?.coveredBy.length ?? 0;
+  return (b) => {
+    const open = b.newIssues.find((i) => i.id === a.id);
+    if (a.kind === "dismiss") return !open;
+    if (a.kind === "restore") return !b.dismissedIssues.some((i) => i.id === a.id);
+    return !open || open.coveredBy.length > covers;
+  };
 }
 
 export function createBoardStore(options: BoardStoreOptions): BoardStore {
@@ -157,6 +176,20 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     windowMs: () => (state.board?.service.undoSecs || DEFAULT_UNDO_SECS) * 1000,
     now,
   });
+
+  const landing = new Map<string, { timer: ReturnType<typeof setTimeout>; landed: (b: BoardState) => boolean }>();
+
+  function unbusy(keys: readonly string[]): Partial<BoardStoreState> {
+    for (const k of keys) {
+      clearTimeout(landing.get(k)?.timer);
+      landing.delete(k);
+    }
+    return { issueBusy: state.issueBusy.filter((k) => !keys.includes(k)) };
+  }
+
+  function landedIn(board: BoardState): string[] {
+    return [...landing].filter(([, l]) => l.landed(board)).map(([k]) => k);
+  }
 
   function set(patch: Partial<BoardStoreState>): void {
     state = { ...state, ...patch };
@@ -307,7 +340,15 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     const revChanged = state.board?.rev !== board.rev;
     dropSuperseded(board);
     const pruned = pruneSettled(board);
-    set({ connection: "live", board, boardAt: now(), offlineSince: null, retryAt: null, ...(pruned ? { sends: sendsNow() } : {}) });
+    set({
+      connection: "live",
+      board,
+      boardAt: now(),
+      offlineSince: null,
+      retryAt: null,
+      ...(pruned ? { sends: sendsNow() } : {}),
+      ...(landing.size ? unbusy(landedIn(board)) : {}),
+    });
     if (!wasLive) {
       void refreshFlow();
       void refreshUsage();
@@ -485,6 +526,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       clearRetry();
       clearLayoutsRetry();
       stopFlowPoll();
+      if (landing.size) set(unbusy([...landing.keys()]));
       settled.clear();
       undo.clear();
     },
@@ -536,6 +578,23 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
             return null;
         }
       }),
+    async issueAction(a) {
+      const key = `${a.kind}:${a.id}`;
+      if (state.issueBusy.includes(key)) return;
+      set({ issueBusy: [...state.issueBusy, key] });
+      const landed = issueLanded(a, state.board);
+      try {
+        await read(async () => {
+          const r = await options.api.newIssue(a.id, a.kind);
+          if (a.kind === "launch" && r?.ok === false) throw new Error(`${r.error || "The launch failed"}${r.card ? ` (card ${r.card})` : ""}`);
+        });
+      } catch (error) {
+        set(unbusy([key]));
+        throw error;
+      }
+      if (!running || (state.board && landed(state.board))) return set(unbusy([key]));
+      landing.set(key, { timer: setTimeout(() => set(unbusy([key])), ISSUE_LAND_MS), landed });
+    },
     readCardContext: (id) => (options.loopback ? read(() => options.api.cardContext(id)) : Promise.resolve(null)),
     layoutClient: options.layouts,
   };

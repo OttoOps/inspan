@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { fireEvent, renderHook } from "@testing-library/react";
-import { moveRow, openerOf, paneBodies, stopsIn } from "./rowNav";
+import { firstRow, moveRow, openerOf, paneBodies, stopsIn } from "./rowNav";
 import { useRowNav } from "./useRowNav";
 
 function mount(html: string): HTMLElement {
@@ -74,6 +74,25 @@ describe("row navigation", () => {
     expect(moveRow(root, document.activeElement, 1)?.dataset.key).toBe("t3");
     expect(moveRow(root, document.activeElement, 1)?.dataset.key).toBe("t3");
     expect(moveRow(root, document.activeElement, -1)?.dataset.key).toBe("t1");
+  });
+
+  it("stops on New issues group headers and finds the first row past them", () => {
+    const root = mount(`
+      <section data-pane="newIssues"><div class="pane-body"><div role="list" class="ni-list">
+        <div role="listitem" class="ni-hd">acme/widgets</div>
+        <div role="listitem" class="ni-row" data-key="n1"><button class="ni-t">One</button></div>
+        <div role="listitem" class="ni-row" data-key="n2" data-gone=""></div>
+        <div role="listitem" class="ni-hd">acme/gizmo</div>
+        <div role="listitem" class="ni-row" data-key="n3"><button class="ni-t">Three</button></div>
+      </div></div></section>`);
+    const body = root.querySelector<HTMLElement>(".pane-body")!;
+    expect(stopsIn(body).map((s) => s.dataset.key ?? s.textContent)).toEqual(["acme/widgets", "n1", "acme/gizmo", "n3"]);
+    expect(firstRow(body)?.dataset.key).toBe("n1");
+    root.querySelector<HTMLElement>(".ni-t")?.focus();
+    expect(moveRow(root, document.activeElement, -1)?.textContent).toBe("acme/widgets");
+    expect(document.activeElement).toHaveClass("ni-hd");
+    expect(moveRow(root, document.activeElement, 1)?.dataset.key).toBe("n1");
+    expect(moveRow(root, document.activeElement, 1)?.textContent).toBe("acme/gizmo");
   });
 
   it("enters the list of the pane whose header has focus", () => {
