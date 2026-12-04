@@ -10,6 +10,19 @@ describe("mdBlocks inline work", () => {
     expect(performance.now() - t0).toBeLessThan(1500);
     expect(blocks).toHaveLength(lines.length);
   });
+
+  it("parses long runs of whitespace in linear time", () => {
+    const sp = " ".repeat(80_000);
+    const t0 = performance.now();
+    for (const src of ["| h |\n" + sp + "x", "| h |\n|-" + sp + "x", "# a" + sp + "#x", "x" + sp + "x", sp + "x", "- a\n" + sp + "x"]) mdBlocks(src);
+    expect(performance.now() - t0).toBeLessThan(1500);
+  });
+
+  it("still reads headings with closing hashes and aligned separators", () => {
+    expect(mdBlocks("## Open (2) ##")).toEqual([{ t: "h", level: 2, lines: [[{ t: "text", s: "Open (2)" }]] }]);
+    const table = mdBlocks("| a | b |\n|:--| --:|\n| 1 | 2 |")[0];
+    expect(table && table.t === "table" ? table.align : null).toEqual(["left", "right"]);
+  });
 });
 
 describe("mdBlocks tables", () => {
