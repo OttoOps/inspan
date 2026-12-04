@@ -143,13 +143,13 @@ async fn post_mcp(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) 
         Value::Array(batch) => {
             let mut out = Vec::new();
             for m in batch {
-                if let Some(r) = mcp::handle_with(&app, m, caller.as_deref(), &reported).await {
+                if let Some(r) = answer(&app, m, caller.as_deref(), &reported).await {
                     out.push(r);
                 }
             }
             if out.is_empty() { None } else { Some(Value::Array(out)) }
         }
-        m => mcp::handle_with(&app, m, caller.as_deref(), &reported).await,
+        m => answer(&app, m, caller.as_deref(), &reported).await,
     };
     let Some(reply) = reply else {
         return StatusCode::ACCEPTED.into_response();
@@ -159,6 +159,16 @@ async fn post_mcp(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) 
         resp.headers_mut().insert("mcp-session-id", v);
     }
     resp
+}
+
+async fn answer(app: &Arc<App>, msg: Value, caller: Option<&str>, reported: &Reported) -> Option<Value> {
+    if msg.get("method").and_then(Value::as_str) != Some("tools/call") {
+        return mcp::handle_with(app, msg, caller, reported).await;
+    }
+    let Some(_call) = app.drain.admit() else {
+        return msg.get("id").cloned().map(mcp::refused_while_stopping);
+    };
+    mcp::handle_with(app, msg, caller, reported).await
 }
 
 async fn not_allowed() -> Response {
@@ -234,10 +244,15 @@ pub async fn serve(
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
     let port = listener.local_addr()?.port();
-    let stopping = app.stopping.clone();
+    let draining = app.clone();
     let shutdown = async move {
         shutdown.await;
-        stopping.send_replace(true);
+        let calls = draining.drain.in_flight();
+        if calls > 0 {
+            tracing::info!(calls, "still serving the board until the tool calls in flight finish");
+        }
+        draining.drain.finish().await;
+        draining.stopping.send_replace(true);
     };
     axum::serve(listener, router(app, port)).with_graceful_shutdown(shutdown).await
 }

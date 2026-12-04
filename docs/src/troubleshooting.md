@@ -9,7 +9,7 @@ problems show up there:
 | `t3` | `connected`, `origin`, `tokenExpiresAt` and `lastError` for the T3 session |
 | `tools` | How many T3 tools the catalog holds |
 | `watcher` | `lastPass`, `alive` and `intervalSecs` for the workflow watcher |
-| `runs` | `running`, `queued` and `max` for sandbox runs |
+| `runs` | `running`, `queued` and `max` for sandbox runs, `calls` (tool calls in flight) and `draining` (`true` while a stopping service lets them finish) |
 | `store` | The path of `store.db` |
 | `upstreams` | One object per configured upstream, with its `state` and `lastError` |
 

@@ -240,7 +240,9 @@ binary in place and keeps the old one next to it as `inspan.old`.
 When the service is running, `inspan update` restarts it: on Linux with
 `systemctl --user restart`, on macOS with `launchctl kickstart -k`, and on
 Windows with the scheduled task's `/End` and `/Run`. Under systemd, runs in
-flight finish first, up to systemd's stop timeout. On macOS and Windows the
+flight finish first, up to systemd's stop timeout: the service keeps serving
+the board while they finish, refuses new tool calls with a retry message, and
+reports `"draining": true` under `runs` in `/healthz`. On macOS and Windows the
 restart ends runs in flight. The board reconnects by itself. The update then
 waits for `/healthz` to report the new version.
 If the service stops or does not report it within 45 seconds, `inspan update`

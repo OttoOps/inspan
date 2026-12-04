@@ -20,6 +20,7 @@ pub mod contexts;
 pub mod desktop;
 mod detach;
 pub mod doctor;
+pub mod drain;
 pub mod drift;
 pub mod editor;
 pub mod fake;

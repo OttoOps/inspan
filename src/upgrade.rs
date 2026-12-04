@@ -1878,7 +1878,7 @@ pub async fn run(o: Opts) -> Result<()> {
     };
 
     if m.drains() {
-        println!("Restarting the service; runs in flight finish first.");
+        println!("Restarting the service; runs in flight finish first, and the board stays up until they do.");
     } else {
         println!("Restarting the service; this ends runs in flight.");
     }

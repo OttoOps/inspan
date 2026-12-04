@@ -233,6 +233,47 @@ async fn the_capabilities_route_passes_a_search_to_the_catalog() {
 }
 
 #[tokio::test]
+async fn a_stopping_server_serves_the_board_until_its_tool_calls_finish() {
+    let h = H::new();
+    let (listener, addr) = server::bind(0).await.unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let served = tokio::spawn(server::serve(h.app.clone(), listener, async move {
+        let _ = rx.await;
+    }));
+    let s = Srv {
+        base: format!("http://{addr}"),
+        http: reqwest::Client::builder().no_proxy().build().unwrap(),
+        _h: h,
+        stop: None,
+    };
+    let slow = s.call("execute", json!({"code": "async () => (await t3.call('sleep', { ms: 1500 })).ms"}), None);
+    let stopping = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        tx.send(()).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let health: Value = s.http.get(format!("{}/healthz", s.base)).send().await.unwrap().json().await.unwrap();
+        let board = s.http.get(format!("{}/", s.base)).send().await.unwrap().status();
+        let refused = s.call("execute", json!({"code": "async () => 1"}), None).await;
+        let listed = s.rpc(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}), None).await.status();
+        (health, board, refused, listed)
+    };
+    let (done, (health, board, refused, listed)) = tokio::join!(slow, stopping);
+    assert_eq!(
+        (health["runs"]["draining"].clone(), health["runs"]["calls"].clone()),
+        (json!(true), json!(1)),
+        "{health}"
+    );
+    assert_eq!(board, 200);
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(refused["content"][0]["text"].as_str().unwrap().contains("inspan is stopping"), "{refused}");
+    assert_eq!(listed, 200);
+    assert_eq!(done["isError"], Value::Null, "{done}");
+    assert!(done["content"][0]["text"].as_str().unwrap().contains("1500"), "{done}");
+    tokio::time::timeout(std::time::Duration::from_secs(5), served).await.unwrap().unwrap().unwrap();
+    assert!(s.http.get(format!("{}/healthz", s.base)).send().await.is_err());
+}
+
+#[tokio::test]
 async fn mcp_and_healthz_refuse_remote_hosts_origins_and_proxy_headers() {
     let cfg = inspan::config::Config::from_value(json!({
         "board": {
