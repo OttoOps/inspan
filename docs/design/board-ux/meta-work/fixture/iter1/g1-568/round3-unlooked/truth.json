@@ -1,0 +1,105 @@
+{
+  "seed": 438787621,
+  "first": "workspace",
+  "source": "state.json",
+  "avoid": [
+    "docs/design/board-ux/meta-work/fixture/iter1/g1",
+    "docs/design/board-ux/meta-work/fixture/iter1/g1-524",
+    "docs/design/board-ux/meta-work/fixture/iter1/round-2/g1",
+    "docs/design/board-ux/meta-work/fixture/iter1/g1-568"
+  ],
+  "layouts": {
+    "dispatch": {
+      "waiting": [
+        {
+          "ticket": "t3-codemode#241",
+          "reply": "merge",
+          "options": [
+            "merge"
+          ],
+          "target": "OttoOps/t3-codemode PR #431"
+        },
+        {
+          "ticket": "t3-codemode#781",
+          "reply": "unblock",
+          "options": [
+            "unblock"
+          ],
+          "target": "OttoOps/t3-codemode issue #359"
+        },
+        {
+          "ticket": "t3-codemode#214",
+          "reply": "merge",
+          "options": [
+            "merge"
+          ],
+          "target": "OttoOps/t3-codemode PR #301"
+        },
+        {
+          "ticket": "t3-codemode#882",
+          "reply": "merge",
+          "options": [
+            "merge"
+          ],
+          "target": "OttoOps/t3-codemode PR #318"
+        }
+      ],
+      "visible": [
+        "t3-codemode#214",
+        "t3-codemode#229",
+        "t3-codemode#241",
+        "t3-codemode#689",
+        "t3-codemode#781",
+        "t3-codemode#882",
+        "web#599",
+        "web#897"
+      ]
+    },
+    "workspace": {
+      "waiting": [
+        {
+          "ticket": "t3-codemode#156",
+          "reply": "merge",
+          "options": [
+            "merge"
+          ],
+          "target": "OttoOps/t3-codemode PR #907"
+        },
+        {
+          "ticket": "t3-codemode#835",
+          "reply": "merge",
+          "options": [
+            "merge"
+          ],
+          "target": "OttoOps/t3-codemode PR #487"
+        },
+        {
+          "ticket": "t3-codemode#242",
+          "reply": "go ahead",
+          "options": [
+            "go ahead"
+          ],
+          "target": "OttoOps/t3-codemode issue #319"
+        },
+        {
+          "ticket": "t3-codemode#433",
+          "reply": "merge",
+          "options": [
+            "merge"
+          ],
+          "target": "OttoOps/t3-codemode PR #719"
+        }
+      ],
+      "visible": [
+        "t3-codemode#156",
+        "t3-codemode#213",
+        "t3-codemode#242",
+        "t3-codemode#433",
+        "t3-codemode#801",
+        "t3-codemode#835",
+        "web#139",
+        "web#271"
+      ]
+    }
+  }
+}

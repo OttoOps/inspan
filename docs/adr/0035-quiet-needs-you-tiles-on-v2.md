@@ -53,7 +53,8 @@ of the tile, because the owner's first timed look at the foot layout took
 The reply is the tile's one filled control, filled in `ink-primary` with
 `panel-elevated` text, the highest contrast on the tile without a hue. It
 was `code-slate` until his second look, with the reply already under the
-number, took 20 s against an 18.0 s bar. A blocker tile stays flat;
+number, took 20 s against an 18.0 s bar; with the ink fill his third look
+passed in 15.8 s against 16.6 s. A blocker tile stays flat;
 its kind line reads `Blocker` in `vermilion-text` with the warning triangle.
 Amber marks only the pane's count badge.
 

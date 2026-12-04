@@ -5,21 +5,21 @@
   "tiles": [
     {
       "id": "b6",
-      "label": "t3-codemode#252",
+      "label": "t3-codemode#242",
       "inView": true,
-      "number": "#252",
+      "number": "#242",
       "numberMatches": true,
       "answers": [
-        "resume"
+        "go ahead"
       ],
       "answersMatch": true,
       "enabled": true
     },
     {
       "id": "c5",
-      "label": "t3-codemode#107",
+      "label": "t3-codemode#835",
       "inView": true,
-      "number": "#107",
+      "number": "#835",
       "numberMatches": true,
       "answers": [
         "merge"
@@ -29,9 +29,9 @@
     },
     {
       "id": "c6",
-      "label": "t3-codemode#613",
+      "label": "t3-codemode#433",
       "inView": true,
-      "number": "#613",
+      "number": "#433",
       "numberMatches": true,
       "answers": [
         "merge"
@@ -41,9 +41,9 @@
     },
     {
       "id": "c8",
-      "label": "t3-codemode#711",
+      "label": "t3-codemode#156",
       "inView": true,
-      "number": "#711",
+      "number": "#156",
       "numberMatches": true,
       "answers": [
         "merge"
