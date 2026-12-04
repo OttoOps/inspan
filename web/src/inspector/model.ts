@@ -1,0 +1,606 @@
+import type { BoardState } from "../api/generated/BoardState";
+import type { GraphEdge } from "../api/generated/GraphEdge";
+import type { GraphNode } from "../api/generated/GraphNode";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import { initRows, type InitRow } from "../panes/initiatives";
+import type { InspectTarget } from "../panes/inspect";
+import { issueLayout, markOf, prChip, stateWord, ticketPill, WORDS, type IssueGroup, type PrChip, type RowDeco } from "../panes/issues";
+import type { MarkState } from "../panes/Mark";
+import { FAIL_KINDS, knownCardWord, parseAsk, refKey, safeUrl, shortRef, type Ask, type FlowIndex } from "../panes/needs";
+import { livePr, prExec, prRows, prState, type LivePr, type PrRow } from "../panes/prs";
+import {
+  AD_HOC,
+  ownState,
+  ticketsOf,
+  ticketState,
+  titleOf,
+  workerState,
+  type Dispatch,
+  type LastMessage,
+  type Ticket,
+  type TicketGroup,
+  type TicketRow,
+  type TicketState,
+  type TreePr,
+  type TreeWorker,
+} from "../panes/tickets";
+
+export type Worker = TreeWorker & { part?: string | null; issue?: string | null; parentIssue?: string | null };
+export type Last = LastMessage & { handle?: string | null; iso?: string | null; at?: string | null };
+
+export interface Ctx {
+  board: BoardState;
+  fx: FlowIndex;
+  d: Dispatch;
+  settled: Ticket[];
+  now: number;
+}
+
+export type Hit =
+  | { kind: "init"; g: TicketGroup }
+  | { kind: "ticket"; t: Ticket; settled: boolean }
+  | { kind: "card"; c: PlacedCard }
+  | { kind: "issue"; n: GraphNode };
+
+export function ctxOf(board: BoardState, fx: FlowIndex, d: Dispatch, now: number): Ctx {
+  return { board, fx, d, settled: ticketsOf(board.settled.tickets), now };
+}
+
+export function targetKey(t: InspectTarget): string {
+  return [t.kind, t.key, t.kind === "ticket" ? (t.worker ?? "") : "", t.kind === "ticket" ? (t.card ?? "") : ""].join("|");
+}
+
+export function subjectKey(t: InspectTarget): string {
+  return `${t.kind}|${t.key}`;
+}
+
+export function resolve(t: InspectTarget, c: Ctx): InspectTarget {
+  if (t.kind !== "card") return t;
+  const card = c.board.cards.find((x) => x.id === t.key);
+  return card?.ticket && c.d.tickets.some((x) => x.thread === card.ticket) ? { kind: "ticket", key: card.ticket, worker: null, card: card.id } : t;
+}
+
+export const graphNode = (c: Ctx, id: string | null | undefined): GraphNode | null => (id ? (c.fx.nodes.get(refKey(id)) ?? null) : null);
+
+export function find(t: InspectTarget, c: Ctx): Hit | null {
+  if (t.kind === "init") {
+    const g = c.d.groups.find((x) => x.id === t.key);
+    return g ? { kind: "init", g } : null;
+  }
+  if (t.kind === "issue") {
+    const n = graphNode(c, t.key);
+    return n ? { kind: "issue", n } : null;
+  }
+  if (t.kind === "ticket") {
+    const live = c.d.tickets.find((x) => x.thread === t.key);
+    if (live) return { kind: "ticket", t: live, settled: false };
+    const st = c.settled.find((x) => x.thread === t.key);
+    return st ? { kind: "ticket", t: st, settled: true } : null;
+  }
+  const card = c.board.cards.find((x) => x.id === t.key);
+  return card ? { kind: "card", c: card } : null;
+}
+
+export function graphTarget(n: GraphNode, c: Ctx): InspectTarget {
+  const th = n.ticket?.thread;
+  if (th && (c.d.tickets.some((t) => t.thread === th) || c.settled.some((t) => t.thread === th))) return { kind: "ticket", key: th, worker: null };
+  return { kind: "issue", key: n.id };
+}
+
+export function goneSaid(t: InspectTarget): string {
+  if (t.kind === "init") return "This initiative has no open tickets now.";
+  if (t.kind === "issue") return "This issue is no longer in the graph.";
+  if (t.kind === "card") return `Card ${t.key} was resolved.`;
+  return "This ticket is no longer on the board.";
+}
+
+export const goneText = (t: InspectTarget) => `${goneSaid(t)} Its last known state is below.`;
+
+export interface GhIssue {
+  ref: string;
+  n: string;
+  url: string;
+}
+
+export function ghIssue(ref: string | null | undefined): GhIssue | null {
+  const m = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(ref ?? "");
+  return m ? { ref: `${m[1]}#${m[2]}`, n: m[2] ?? "", url: `https://github.com/${m[1]}/issues/${m[2]}` } : null;
+}
+
+export interface Ids {
+  issue: GhIssue | null;
+  pr: LivePr | null;
+  parent: GhIssue | null;
+}
+
+const hasIds = (x: Worker | Ticket) => !!(ghIssue(x.issue) || ghIssue(x.parentIssue));
+
+export function workerIds(w: Worker): Ids | null {
+  return hasIds(w) ? { issue: ghIssue(w.issue), pr: livePr(w.pr), parent: ghIssue(w.parentIssue) } : null;
+}
+
+export function ticketIds(t: Ticket): Ids | null {
+  const ws = ((t.workers ?? []) as Worker[]).filter(hasIds);
+  const tpr = livePr(t.pr);
+  const w = ws.find((x) => livePr(x.pr) && tpr && x.pr?.url === tpr.url) ?? ws.filter((x) => !x.done).pop() ?? ws[ws.length - 1];
+  if (w) return { issue: ghIssue(w.issue), pr: livePr(w.pr), parent: ghIssue(w.parentIssue) ?? (w.issue !== t.issue ? ghIssue(t.issue) : null) };
+  return hasIds(t) ? { issue: ghIssue(t.issue), pr: tpr, parent: ghIssue(t.parentIssue) } : null;
+}
+
+export function issueUrl(label: string, repo: string | null | undefined): string | null {
+  const m = /^(?:([\w.-]+\/[\w.-]+)|([\w.-]+))?#(\d+)$/.exec(label);
+  if (!m) return null;
+  let r = m[1] ?? "";
+  const known = /^[\w.-]+\/[\w.-]+$/.test(repo ?? "") ? (repo ?? "") : "";
+  if (!r && known && (!m[2] || m[2].toLowerCase() === (known.split("/")[1] ?? "").toLowerCase())) r = known;
+  return r ? `https://github.com/${r}/issues/${m[3]}` : null;
+}
+
+export function partTag(t: Ticket, w: Worker | null): string {
+  const tagOf = (x: Worker) => {
+    const m = /\bPR \d+\/\d+\b/.exec(x.label ?? "");
+    return m ? m[0] : /^\d+\/\d+$/.test(x.part ?? "") ? `PR ${x.part}` : "";
+  };
+  const ws = ((t.workers ?? []) as Worker[]).filter(tagOf);
+  const pick = w ?? ws.filter((x) => !x.done).pop() ?? ws[ws.length - 1];
+  return pick ? tagOf(pick) : "";
+}
+
+export interface RcItem {
+  id: string | number;
+  summary: string;
+  url?: string | null;
+  path?: string | null;
+  line?: number | null;
+  author?: string | null;
+  outdated?: boolean | null;
+  excerpt?: string | null;
+  reply?: { author?: string | null; body?: string | null } | null;
+}
+
+export interface Rc {
+  items: RcItem[];
+  total: number | null;
+}
+
+interface RcReadiness {
+  reviewDecision?: string | null;
+  requestedChanges?: { total?: number | null; items?: unknown } | null;
+}
+
+export function requestedChanges(raw: TreePr | null | undefined): Rc | null {
+  const p = livePr(raw);
+  const r = p && prState(p) === "open" ? (p.readiness as RcReadiness | null | undefined) : null;
+  const rc = r && r.reviewDecision === "CHANGES_REQUESTED" ? r.requestedChanges : null;
+  const list: unknown[] = rc && Array.isArray(rc.items) ? rc.items : [];
+  const items = list.filter(
+    (x): x is RcItem => !!x && typeof x === "object" && (x as RcItem).id != null && typeof (x as RcItem).summary === "string",
+  );
+  if (!items.length) return null;
+  const total = typeof rc?.total === "number" && Number.isFinite(rc.total) ? Math.max(rc.total, items.length) : null;
+  return { items, total };
+}
+
+export const rcCount = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+export function splitTone(pr: TreePr): MarkState {
+  return prExec(pr) ?? "pr-review";
+}
+
+export interface CardView {
+  ask: Ask;
+  mark: MarkState;
+  word: string;
+}
+
+export function cardView(c: PlacedCard): CardView {
+  return {
+    ask: parseAsk(c),
+    mark: FAIL_KINDS.has(c.kind) ? "fail" : c.kind === "report" ? "idle" : "need",
+    word: knownCardWord(c) ?? "Decision",
+  };
+}
+
+export const cardLabel = (c: PlacedCard) => (c.label ? `${c.id} ${c.label}` : c.id);
+
+export function placeOf(repo: unknown, project: unknown): { repo: string; project: string } {
+  const r = typeof repo === "string" ? repo : "";
+  const title = project && typeof project === "object" && !Array.isArray(project) ? (project as { title?: unknown }).title : null;
+  const p = typeof title === "string" ? title : "";
+  return { repo: r, project: !p || p === r || p === r.split("/").pop() ? "" : p };
+}
+
+export function ticketCards(t: Ticket, c: Ctx, settled: boolean): PlacedCard[] {
+  return settled || !t.thread ? [] : (c.d.needs.get(t.thread) ?? []);
+}
+
+const ORDER: readonly TicketState[] = ["need", "fail", "run", "launch", "wait", "idle", "pause", "done"];
+
+export function sortedWorkers(t: Ticket, cards: readonly PlacedCard[]): Worker[] {
+  const rank = (w: Worker) => (w.done ? 100 : 0) + ORDER.indexOf(workerState(w, cards));
+  return ((t.workers ?? []) as Worker[])
+    .map((w, i) => ({ w, i }))
+    .sort((a, b) => rank(a.w) - rank(b.w) || a.i - b.i)
+    .map((x) => x.w);
+}
+
+export const workerKey = (w: Worker) => w.thread || w.label || "";
+
+export function ticketPr(t: Ticket, fw: Worker | null): TreePr | null {
+  const live = (t.workers ?? []).filter((w) => !w.done && livePr(w.pr));
+  return (fw && livePr(fw.pr) ? fw.pr : null) ?? (livePr(t.pr) ? t.pr : null) ?? live[live.length - 1]?.pr ?? null;
+}
+
+export const LAST_WORD: Readonly<Record<string, string>> = {
+  gate: "Latest gate",
+  blocker: "Blocker",
+  error: "Error",
+  escalate: "Escalation",
+  handoff: "Handoff",
+  closed: "Closed",
+  report: "Report",
+  event: "Latest event",
+  note: "Latest note",
+};
+
+export function isCut(last: Last | null | undefined): boolean {
+  return !!last?.handle && /\.\.\.$/.test(last.head ?? "");
+}
+
+export function graphTicket(n: GraphNode, c: Ctx): Ticket | null {
+  const th = n.ticket?.thread;
+  return th ? (c.d.tickets.find((t) => t.thread === th) ?? null) : null;
+}
+
+export const isPendingNode = (n: GraphNode) => !!n.ticket && !n.ticket.thread;
+
+function ticketIssueKey(t: Ticket): string | null {
+  if (typeof t.issue === "string" && t.issue.trim()) {
+    const own = ghIssue(t.issue.trim());
+    return own ? own.ref.toLowerCase() : null;
+  }
+  const m = /^(?:([\w.-]+\/[\w.-]+)|([\w.-]+))?#(\d+)$/.exec(t.label);
+  if (!m) return null;
+  let r = m[1] ?? "";
+  const known = /^[\w.-]+\/[\w.-]+$/.test(t.repo ?? "") ? (t.repo ?? "") : "";
+  if (!r && known && (!m[2] || m[2].toLowerCase() === (known.split("/")[1] ?? "").toLowerCase())) r = known;
+  return r ? `${r}#${m[3]}`.toLowerCase() : null;
+}
+
+export function pendingTicket(n: GraphNode, c: Ctx): Ticket | null {
+  if (!isPendingNode(n)) return null;
+  const open = c.d.tickets.filter((t) => !t.done && !t.thread);
+  if (!open.length) return null;
+  if (n.id.startsWith("pending:")) {
+    const label = n.id.slice("pending:".length);
+    return open.find((t) => t.label === label) ?? null;
+  }
+  const byIssue = open.filter((t) => ticketIssueKey(t) === n.id.toLowerCase());
+  if (byIssue.length === 1) return byIssue[0] ?? null;
+  const low = n.label.toLowerCase();
+  const byLabel = low ? open.filter((t) => !(typeof t.issue === "string" && t.issue.trim()) && !ticketIssueKey(t) && t.label.toLowerCase() === low) : [];
+  return byLabel.length === 1 ? (byLabel[0] ?? null) : null;
+}
+
+export function graphState(n: GraphNode, c: Ctx): [MarkState, string] {
+  const t = graphTicket(n, c);
+  if (t) {
+    const cards = ticketCards(t, c, false);
+    const st = ticketState(t, cards);
+    return [markOf(st, cards), stateWord(t, st)];
+  }
+  if (n.ticket) {
+    const th = n.ticket.thread;
+    if (th && c.settled.some((x) => x.thread === th)) return ["done", WORDS.done];
+    const status = n.ticket.status || (th ? "" : "launching");
+    const st = ownState(status);
+    return [st, stateWord({ label: n.label, status }, st)];
+  }
+  if (n.state === "closed") return ["done", "closed"];
+  if (n.ready) return ["pr-green", "ready"];
+  if (n.external) return ["external", "external"];
+  if (n.flowList === "blocked") return ["wait", "blocked"];
+  if (n.flowList === "skipped") return ["idle", "skipped"];
+  return ["idle", n.state === "open" ? "open" : "issue"];
+}
+
+export function pendingSaid(tk: { thread: string | null; status: string }): string {
+  const stuck = tk.status === "stuck";
+  if (!tk.thread) return `${stuck ? "Launch did not start" : "Preparing launch"}; the thread has not joined yet.`;
+  return stuck ? "Launched, but the thread never joined." : "Launched; the thread has not joined yet.";
+}
+
+export function flowSaid(n: GraphNode, c: Ctx): string {
+  const out: string[] = [];
+  const warns = n.warnings ?? [];
+  const view = c.fx.view;
+  if (n.state === "closed") out.push("Closed on GitHub.");
+  if (n.ticket && isPendingNode(n)) out.push(pendingSaid(n.ticket));
+  else if (n.flowList === "queue") out.push("In the ready queue: opted in, no open blocker and no ticket yet.");
+  else if (n.flowList === "blocked") {
+    const b = (view?.blocked ?? []).find((x) => `${x.repo}#${x.number}`.toLowerCase() === n.id.toLowerCase());
+    if (n.external) out.push("Held by blockers outside the covered repos, or labelled blocked: external.");
+    else if (b?.prStack?.length) out.push("Held by a stacked PR until its base PR merges.");
+    else if (b?.fileConflicts?.length) out.push("Held by a file conflict with a running ticket.");
+    else if (warns.some((w) => w.kind === "blockedLabel")) out.push("Held by a plain blocked label with no open blocker linked.");
+    else if (warns.some((w) => w.kind === "unresolved")) out.push("Held by an unresolved dependency reference.");
+    else out.push("Held by an open blocker.");
+  } else if (n.flowList === "skipped") out.push("Skipped on a launch card. It stays out of the queue until its labels or blockers change.");
+  else if (n.ticket) out.push(`Its board ticket is ${n.ticket.status || "open"}.`);
+  else if (!n.tracked) out.push("Not opted into the flow. It shows because an issue the board tracks links to it.");
+  else if (view?.enabled && n.state !== "closed") out.push("Not opted into the flow.");
+  return out.join(" ");
+}
+
+export function nodeOfHit(h: Hit, c: Ctx): GraphNode | null {
+  if (h.kind === "issue") return h.n;
+  if (h.kind === "card") return c.fx.nodeOf(h.c, c.board.tree);
+  if (h.kind === "ticket") return (h.t.thread ? c.fx.byThread.get(h.t.thread) : undefined) ?? graphNode(c, h.t.issue);
+  return null;
+}
+
+export function flowNodeOf(h: Hit, c: Ctx): GraphNode | null {
+  if (!c.fx.enabled || !c.fx.view?.graph) return null;
+  if (h.kind === "issue") return h.n;
+  if (h.kind === "ticket" && h.t.thread) return c.fx.byThread.get(h.t.thread) ?? null;
+  return null;
+}
+
+export interface Down {
+  id: string;
+  node: GraphNode | null;
+  direct: boolean;
+  via: string | null;
+  repo: string;
+  init: string;
+}
+
+export function downRows(n: GraphNode, c: Ctx): Down[] {
+  const r = c.fx.reachOf(n.id);
+  const direct = new Set(r.direct.map(refKey));
+  return r.trans.map((id) => {
+    const m = graphNode(c, id);
+    const repo = m?.repo ?? "";
+    const ini = m?.initiativeId && m.initiativeId !== n.initiativeId ? c.fx.rollups.get(m.initiativeId) : undefined;
+    return {
+      id,
+      node: m,
+      direct: direct.has(refKey(id)),
+      via: r.via.get(refKey(id)) ?? null,
+      repo: repo && refKey(repo) !== refKey(n.repo) ? repo : "",
+      init: ini ? ini.name + (ini.runId ? ` (${ini.runId})` : "") : "",
+    };
+  });
+}
+
+export const downWhere = (d: Down) => [d.repo ? `cross-repo ${d.repo}` : "", d.init ? `in ${d.init}` : ""].filter(Boolean).join(", ");
+
+export interface DepEntry {
+  id: string;
+  label: string;
+  title: string;
+  node: GraphNode | null;
+  state: [MarkState, string] | null;
+  src: string;
+  detail: string;
+  detailTitle: string;
+}
+
+export interface DepRow {
+  key: string;
+  name: string;
+  list: DepEntry[];
+  more: boolean;
+}
+
+export interface Deps {
+  lane: string;
+  warnings: { kind: string; message: string }[];
+  rows: DepRow[];
+  moreUrl: string | null;
+}
+
+const DEP_ROWS: [keyof Pick<GraphNode, "blockedBy" | "unlocks" | "subIssues"> | "parent", string][] = [
+  ["blockedBy", "Blocked by"],
+  ["unlocks", "Unlocks"],
+  ["parent", "Parent"],
+  ["subIssues", "Sub-issues"],
+];
+
+const LANE_BY: Readonly<Record<string, string>> = {
+  label: "its track label",
+  epic: "its parent epic",
+  milestone: "its milestone",
+  component: "the issues linked to it",
+  independent: "unlinked issues in its repository",
+};
+
+function depSource(edges: readonly GraphEdge[], n: GraphNode, key: string, other: string): string {
+  const match = edges.find((e) => {
+    if (key === "blockedBy") return e.kind === "blockedBy" && e.from === n.id && e.to === other;
+    if (key === "unlocks") return e.kind === "blockedBy" && e.from === other && e.to === n.id;
+    if (key === "parent") return e.kind === "parent" && e.from === n.id && e.to === other;
+    return e.kind === "parent" && e.from === other && e.to === n.id;
+  });
+  return match?.source || "github";
+}
+
+function prStackDetail(e: GraphEdge): string {
+  const bits: string[] = [];
+  if (e.branch && e.baseBranch) bits.push(`${e.branch}${e.pr ? ` (PR #${e.pr})` : ""} on ${e.baseBranch}${e.basePr ? ` (PR #${e.basePr})` : ""}`);
+  else if (e.baseBranch) bits.push(`branch ${e.baseBranch}${e.basePr ? ` (PR #${e.basePr})` : ""}`);
+  else if (e.branch) bits.push(`branch ${e.branch}${e.pr ? ` (PR #${e.pr})` : ""}`);
+  else if (e.pr || e.basePr) bits.push(`${e.pr ? `PR #${e.pr}` : "stacked"}${e.basePr ? ` on PR #${e.basePr}` : ""}`);
+  if (e.part) bits.push(`part ${e.part}`);
+  return bits.join(" · ");
+}
+
+function listDetail(list: readonly string[], limit: number): string {
+  if (!list.length) return "";
+  return limit && list.length > limit ? `${list.slice(0, limit).join(", ")} (+${list.length - limit} more)` : list.join(", ");
+}
+
+const codeList = (e: GraphEdge) => [...(e.modules ?? []), ...(e.symbols ?? []).map((s) => `symbol ${s}`)];
+
+export function srcTitle(src: string, key: string): string {
+  if (src === "body") return "Parsed from issue body";
+  if (src === "git") return "Inferred from git / PR stack";
+  if (src === "code") return key === "codeDep" || key === "codeDepBy" ? "Advisory hint from static module/symbol dependencies" : "Inferred from overlapping files";
+  return `Source: ${src}`;
+}
+
+export function depsOf(n: GraphNode, c: Ctx): Deps {
+  const edges = c.fx.view?.graph?.edges ?? [];
+  const entry = (id: string, src: string, detail = "", detailTitle = ""): DepEntry => {
+    const x = graphNode(c, id);
+    return { id, label: x?.label || id, title: x?.title ?? "", node: x, state: x ? graphState(x, c) : null, src, detail, detailTitle };
+  };
+  const stackUp = edges.filter((e) => e.kind === "prStack" && e.from === n.id);
+  const stackDown = edges.filter((e) => e.kind === "prStack" && e.to === n.id);
+  const conflicts = edges.filter((e) => e.kind === "fileConflict" && (e.from === n.id || e.to === n.id));
+  const codeDeps = edges.filter((e) => e.kind === "codeDep" && e.from === n.id);
+  const codeBy = edges.filter((e) => e.kind === "codeDep" && e.to === n.id);
+  const linked = n.blockedBy.length > 0 || n.unlocks.length > 0 || n.subIssues.length > 0 || !!n.parent || stackUp.length > 0 || stackDown.length > 0;
+  const why = n.trackBy === "component" && !linked ? "" : (LANE_BY[n.trackBy] ?? "");
+  const rows: DepRow[] = DEP_ROWS.map(([k, name]) => {
+    const ids = k === "parent" ? (n.parent ? [n.parent] : []) : n[k];
+    return { key: k, name, list: ids.filter(Boolean).map((id) => entry(id, depSource(edges, n, k, id))), more: false };
+  });
+  const push = (key: string, name: string, list: DepEntry[]) => {
+    if (list.length) rows.push({ key, name, list, more: false });
+  };
+  push("prStack", "PR stack", stackUp.map((e) => entry(e.to, e.source || "git", prStackDetail(e), prStackDetail(e))));
+  push("stackedBy", "Stacked", stackDown.map((e) => entry(e.from, e.source || "git", prStackDetail(e), prStackDetail(e))));
+  push(
+    "fileConflict",
+    "File conflicts",
+    conflicts.map((e) => entry(e.from === n.id ? e.to : e.from, e.source || "code", listDetail(e.files ?? [], 4), listDetail(e.files ?? [], 0))),
+  );
+  push("codeDep", "Code deps", codeDeps.map((e) => entry(e.to, e.source || "code", listDetail(codeList(e), 4), listDetail(codeList(e), 0))));
+  push("codeDepBy", "Code used by", codeBy.map((e) => entry(e.from, e.source || "code", listDetail(codeList(e), 4), listDetail(codeList(e), 0))));
+  for (const r of rows) r.more = (r.key === "blockedBy" && n.moreBlockers) || (r.key === "subIssues" && n.moreSubIssues);
+  return {
+    lane: n.track ? `Lane ${n.track}${why ? `, from ${why}` : ""}.` : "",
+    warnings: (n.warnings ?? []).map((w) => ({ kind: w.kind, message: w.message })),
+    rows: rows.filter((r) => r.list.length || r.more),
+    moreUrl: safeUrl(n.url),
+  };
+}
+
+export const zoomName = (g: TicketGroup) => (g.kind === AD_HOC ? "Standalone" : g.name);
+
+export function hitGroup(h: Hit, c: Ctx): TicketGroup | null {
+  if (h.kind === "init") return h.g;
+  const th = h.kind === "ticket" ? h.t.thread : h.kind === "card" ? h.c.ticket : (h.n.ticket?.thread ?? null);
+  const g = th ? c.d.groups.find((x) => x.rows.some((r) => r.t.thread === th)) : undefined;
+  if (g) return g;
+  const n = nodeOfHit(h, c);
+  return (n?.initiativeId && c.d.groups.find((x) => x.id === n.initiativeId)) || null;
+}
+
+export function hitLabel(h: Hit): string {
+  if (h.kind === "ticket") return shortRef(h.t.issue || h.t.label);
+  if (h.kind === "card") return h.c.label || `Card ${h.c.id}`;
+  if (h.kind === "issue") return h.n.label || h.n.id;
+  return "";
+}
+
+export function initRowOf(g: TicketGroup, c: Ctx): InitRow | null {
+  return initRows(c.d, { fx: c.fx, cards: c.board.cards, stallThresholdMins: c.board.stallThresholdMins, now: c.now }).find((x) => x.id === g.id) ?? null;
+}
+
+export const slotsText = (x: InitRow) => `${x.slots} ${x.slots === 1 ? "slot" : "slots"}${x.watchers ? " + watcher" : ""}`;
+
+export interface Chain {
+  r: TicketRow;
+  rows: Down[];
+  pr: PrChip | null;
+  ask: string;
+  askWord: string;
+}
+
+export function blockerChains(g: TicketGroup, c: Ctx): Chain[] {
+  return g.rows
+    .filter((r): r is TicketRow & { n: GraphNode } => (r.st === "blocked" || r.st === "fail") && !!r.n)
+    .map((r) => ({ r, rows: downRows(r.n, c) }))
+    .filter((x) => x.rows.length)
+    .sort((a, b) => b.rows.length - a.rows.length || b.rows.filter((d) => d.direct).length - a.rows.filter((d) => d.direct).length)
+    .map(({ r, rows }) => {
+      const t = r.t;
+      const raw = [t, ...(t.workers ?? []).filter((w) => !w.done)].map((x) => livePr(x.pr)).filter((p): p is LivePr => p !== null).pop() ?? null;
+      const first = r.cards[0];
+      return { r, rows, pr: prChip(raw), ask: first ? parseAsk(first).ask : "", askWord: first ? (knownCardWord(first) ?? "Needs you") : "" };
+    });
+}
+
+export interface ZoomTicket {
+  r: TicketRow;
+  rel: "child" | "nested" | null;
+  pill: [MarkState, string];
+}
+
+export type ZoomItem = { sub: { ref: string; title: string }; r?: undefined } | (ZoomTicket & { sub?: undefined });
+
+export function zoomTickets(g: TicketGroup, c: Ctx): ZoomItem[] {
+  const L = issueLayout(c.d, "initiative", { fx: c.fx, cards: c.board.cards, tree: c.board.tree });
+  const ig: IssueGroup | undefined = L.groups.find((x) => x.id === g.id);
+  if (!ig) return [];
+  const lead = ig.items.find((x) => x.r?.watcher)?.r;
+  const leadPill = lead ? (L.deco.get(lead.key) as RowDeco | undefined)?.inherit : null;
+  return ig.items.flatMap((x): ZoomItem[] => {
+    if (x.sub) return [{ sub: { ref: x.sub.ref, title: x.sub.title } }];
+    const r = x.r;
+    if (!r.t.thread) return [];
+    const pill = r.watcher && !r.cards.length && leadPill ? leadPill : ticketPill(r.t, r.cards, ticketState(r.t, r.cards));
+    return [{ r, rel: r.rel, pill }];
+  });
+}
+
+export function zoomPrs(g: TicketGroup, c: Ctx): PrRow[] {
+  return prRows(
+    g.rows.map((r) => r.t),
+    c.board.cards,
+  ).filter((r) => r.pr && !r.merged && !r.closed && r.t.thread);
+}
+
+export interface Backlog {
+  word: string;
+  ids: string[];
+}
+
+export function backlogOf(g: TicketGroup, c: Ctx): Backlog[] | null {
+  if (!c.fx.enabled || g.kind === AD_HOC) return null;
+  const live = new Set(g.rows.map((r) => (r.n ? refKey(r.n.id) : "")).filter(Boolean));
+  const nodes = [...c.fx.nodes.values()].filter((n) => n.initiativeId === g.id && !live.has(refKey(n.id)) && !n.subIssues.length);
+  const open = (n: GraphNode) => n.state !== "closed";
+  const held = (n: GraphNode) =>
+    n.blockedBy.some((b) => {
+      const m = graphNode(c, b);
+      return !m || open(m);
+    });
+  const by = (f: (n: GraphNode) => boolean) =>
+    nodes
+      .filter(f)
+      .map((n) => n.id)
+      .sort((a, b) => shortRef(a).localeCompare(shortRef(b), undefined, { numeric: true }));
+  const out: Backlog[] = [
+    { word: "Waiting on dependencies", ids: by((n) => open(n) && !n.ready && held(n)) },
+    { word: "Ready", ids: by((n) => open(n) && n.ready) },
+    { word: "Not started", ids: by((n) => open(n) && !n.ready && !held(n)) },
+    { word: "Done", ids: by((n) => !open(n)) },
+  ];
+  return out.filter((b) => b.ids.length);
+}
+
+export function externalThreads(c: Ctx): Set<string> {
+  const out = new Set<string>();
+  for (const n of c.fx.nodes.values()) if (n.external && n.ticket?.thread) out.add(n.ticket.thread);
+  return out;
+}
+
+export function headOf(h: Hit, c: Ctx): string {
+  if (h.kind === "init") return initRowOf(h.g, c)?.name ?? zoomName(h.g);
+  if (h.kind === "issue") return h.n.title || h.n.label || h.n.id;
+  if (h.kind === "card") return cardView(h.c).ask.ask || h.c.label || `Card ${h.c.id}`;
+  return titleOf(h.t) || h.t.label;
+}

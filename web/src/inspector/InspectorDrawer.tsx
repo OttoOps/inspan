@@ -1,0 +1,984 @@
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { GraphNode } from "../api/generated/GraphNode";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import { useNeedsYouCount } from "../filter/useNeedsYouCount";
+import { AGE_TICK_MS, useNow } from "../panes/hooks";
+import { sameTarget, useInspector, type InspectTarget } from "../panes/inspect";
+import { markOf, pendingActs, stateWord, WORDS } from "../panes/issues";
+import { Mark, type MarkState } from "../panes/Mark";
+import { age, safeUrl, shortRef, untok } from "../panes/needs";
+import { livePr, prKey, prTitle, shortLabel } from "../panes/prs";
+import { ticketState, titleOf, workerState, type Ticket } from "../panes/tickets";
+import { useDispatch } from "../panes/useDispatch";
+import { useBoardStore } from "../store/react";
+import type { TicketAction } from "../store/store";
+import {
+  backlogOf,
+  blockerChains,
+  cardLabel,
+  cardView,
+  ctxOf,
+  depsOf,
+  downRows,
+  downWhere,
+  externalThreads,
+  find,
+  flowNodeOf,
+  flowSaid,
+  goneSaid,
+  goneText,
+  graphNode,
+  graphState,
+  graphTarget,
+  headOf,
+  hitGroup,
+  hitLabel,
+  initRowOf,
+  isCut,
+  isPendingNode,
+  issueUrl,
+  LAST_WORD,
+  nodeOfHit,
+  partTag,
+  pendingSaid,
+  pendingTicket,
+  placeOf,
+  resolve,
+  slotsText,
+  sortedWorkers,
+  srcTitle,
+  subjectKey,
+  targetKey,
+  ticketCards,
+  ticketIds,
+  ticketPr,
+  workerIds,
+  workerKey,
+  zoomName,
+  zoomPrs,
+  zoomTickets,
+  type Ctx,
+  type Hit,
+  type Last,
+  type Worker,
+} from "./model";
+import { Btn, ExtLink, GoneContext, IdChips, PrPill, RcPanel, Sec, T3Link, type Disclosure } from "./parts";
+import "./inspector.css";
+
+export interface InspectorDrawerProps {
+  onGoToCard(cardId: string | null): void;
+}
+
+type Msg = { state: "loading" } | { state: "ok"; body: string } | { state: "error"; error: string };
+
+interface Shown {
+  key: string;
+  hit: Hit;
+  ctx: Ctx;
+}
+
+interface Rc {
+  sk: string;
+  open: ReadonlySet<string>;
+  peek: ReadonlySet<string>;
+}
+
+const EXTERNAL_TIP = "Blocked from outside: labelled blocked: external, or every open blocker is outside the covered repos";
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const MSG_CAP = 64;
+
+const cap = (s: string) => (s ? (s[0] ?? "").toUpperCase() + s.slice(1) : s);
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+interface Env {
+  uid: string;
+  ctx: Ctx;
+  dis: Disclosure;
+  busy: ReadonlySet<string>;
+  go(target: InspectTarget): void;
+  act(action: TicketAction, said: string): void;
+  goCard(id: string): void;
+  msg(handle: string): Msg | undefined;
+}
+
+function actionKey(a: TicketAction): string {
+  return "label" in a ? `${a.kind}:${a.label}` : `${a.kind}:${a.thread}`;
+}
+
+function Age({ iso, local, now }: { iso: string | null | undefined; local?: string | null; now: number }) {
+  const text = iso && Date.parse(iso) ? age(iso, now) : (local ?? "");
+  return text ? (
+    <span className="num" title={iso ?? local ?? undefined}>
+      {text}
+    </span>
+  ) : null;
+}
+
+function Meta({ parts }: { parts: ReactNode[] }) {
+  const list = parts.filter((p) => p !== null && p !== undefined && p !== "" && p !== false);
+  if (!list.length) return null;
+  return (
+    <p className="insp-meta">
+      {list.map((p, i) => (
+        <span key={i}>
+          {i ? " · " : ""}
+          {p}
+        </span>
+      ))}
+    </p>
+  );
+}
+
+function Pills({
+  mark,
+  word,
+  pr,
+  owner,
+  paused,
+  ext,
+  place,
+  node,
+  env,
+}: {
+  mark: MarkState;
+  word: string;
+  pr: Ticket["pr"];
+  owner: string;
+  paused: boolean;
+  ext: boolean;
+  place: { repo: string; project: string };
+  node: GraphNode | null;
+  env: Env;
+}) {
+  const ms = node?.milestone?.title ? node.milestone : null;
+  return (
+    <div className="insp-pills">
+      <Mark state={mark} word={word} pill />
+      <PrPill pr={pr} owner={owner} scope="top" panel={`${env.uid}-rc-top`} dis={env.dis} />
+      {paused ? <Mark state="pause" word="paused" pill /> : null}
+      {ext ? (
+        <span title={EXTERNAL_TIP}>
+          <Mark state="external" word="external" pill />
+        </span>
+      ) : null}
+      {place.repo ? (
+        <span className="insp-chip" title={`Repository ${place.repo}`}>
+          {place.repo}
+        </span>
+      ) : null}
+      {place.project ? (
+        <span className="insp-chip" title={`Project ${place.project}`}>
+          {place.project}
+        </span>
+      ) : null}
+      {node?.priority ? (
+        <span className="insp-chip" title="Priority from its priority: label">
+          {`priority: ${node.priority}`}
+        </span>
+      ) : null}
+      {ms ? (
+        <span className="insp-chip" title={`Milestone ${ms.title}${ms.dueOn ? `, due ${ms.dueOn.slice(0, 10)}` : ""}`}>
+          {ms.title}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function ActBtn({ action, text, label, env }: { action: TicketAction; text: string; label: string; env: Env }) {
+  return (
+    <Btn label={label} busy={env.busy.has(actionKey(action))} onClick={() => env.act(action, label)}>
+      {text}
+    </Btn>
+  );
+}
+
+function PauseBtn({ thread, paused, label, env, quiet }: { thread: string; paused: boolean; label: string; env: Env; quiet?: boolean }) {
+  const action: TicketAction = { kind: paused ? "resume" : "pause", thread };
+  return (
+    <Btn className={quiet ? "insp-btn insp-quiet" : "insp-btn"} label={`${paused ? "Resume" : "Pause"} ${label}`} busy={env.busy.has(actionKey(action))} onClick={() => env.act(action, `${paused ? "Resume" : "Pause"} ${label}`)}>
+      {paused ? "Resume" : "Pause"}
+    </Btn>
+  );
+}
+
+function LaunchBtns({ t, label, env }: { t: Ticket; label: string; env: Env }) {
+  const pa = pendingActs(t);
+  if (!t.launchId) return null;
+  return (
+    <>
+      {pa.retry ? <ActBtn action={{ kind: "retry", label: t.label, launchId: t.launchId }} text="Retry launch" label={`Retry the launch of ${label}`} env={env} /> : null}
+      {pa.drop ? <ActBtn action={{ kind: "drop", label: t.label, launchId: t.launchId }} text="Drop launch" label={`Drop the launch of ${label}`} env={env} /> : null}
+    </>
+  );
+}
+
+function CardItem({ c, inspected, env }: { c: PlacedCard; inspected: boolean; env: Env }) {
+  const k = cardView(c);
+  return (
+    <li className="insp-card" data-inspected={inspected ? "true" : undefined}>
+      <Mark state={k.mark} word={k.word} pill />
+      <span className="insp-dq">{k.ask.ask}</span>
+      {k.ask.detail ? <span className="insp-meta">{k.ask.detail}</span> : null}
+      <Btn label={`Go to card ${cardLabel(c)} in Needs you`} onClick={() => env.goCard(c.id)}>
+        {`Go to card ${c.id}`}
+      </Btn>
+    </li>
+  );
+}
+
+function MsgBody({ head, handle, env }: { head: string; handle: string | null; env: Env }) {
+  const m = handle ? env.msg(handle) : undefined;
+  return <div className="insp-text">{untok(m?.state === "ok" ? m.body : head)}</div>;
+}
+
+function msgSaid(m: Msg | undefined): string {
+  if (m?.state === "loading") return "Loading the full message.";
+  if (m?.state === "error") return `The full message did not load: ${m.error}`;
+  return "";
+}
+
+function DepsSec({ n, env }: { n: GraphNode; env: Env }) {
+  const deps = depsOf(n, env.ctx);
+  const said = (k: number) => `${k} ${k === 1 ? "issue" : "issues"}`;
+  return (
+    <Sec uid={env.uid} name="deps" title="Dependencies">
+      {deps.lane ? <p className="insp-lane">{deps.lane}</p> : null}
+      {deps.warnings.length ? (
+        <div className="insp-warns" role="status">
+          <ul>
+            {deps.warnings.map((w, i) => (
+              <li key={i} data-kind={w.kind}>
+                {w.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      <div className="insp-deps">
+        {deps.rows.length ? (
+          deps.rows.map((r) => (
+            <div key={r.key} className="insp-dep" data-dep={r.key} role="group" aria-label={`${r.name}, ${said(r.list.length)}`}>
+              <span>{r.name}</span>
+              <ul>
+                {r.list.map((e) => (
+                  <li key={`${e.id}|${e.detail}`}>
+                    {e.node ? (
+                      <Btn
+                        className="insp-link insp-depbtn"
+                        label={`Inspect ${e.label}${e.title ? `: ${e.title}` : ""}${e.state ? `, ${e.state[1]}` : ""}`}
+                        title={e.label}
+                        onClick={() => env.go(graphTarget(e.node as GraphNode, env.ctx))}
+                      >
+                        <span className="insp-chip">{e.label}</span>
+                      </Btn>
+                    ) : (
+                      <span className="insp-chip insp-gone-dep" title={e.label}>
+                        {e.label}
+                      </span>
+                    )}
+                    {e.state ? <Mark state={e.state[0]} word={e.state[1]} pill /> : null}
+                    {e.src && e.src !== "github" ? (
+                      <span className="insp-tag" title={srcTitle(e.src, r.key)}>
+                        {e.src}
+                      </span>
+                    ) : null}
+                    {e.detail ? (
+                      <span className="insp-detail" title={e.detailTitle || e.detail}>
+                        {e.detail}
+                      </span>
+                    ) : null}
+                  </li>
+                ))}
+                {r.more && deps.moreUrl ? (
+                  <li>
+                    <ExtLink href={deps.moreUrl}>and more on GitHub</ExtLink>
+                  </li>
+                ) : null}
+              </ul>
+            </div>
+          ))
+        ) : (
+          <p className="insp-meta">No blockers, unlocks, parent or sub-issues.</p>
+        )}
+      </div>
+    </Sec>
+  );
+}
+
+function DownSec({ n, env }: { n: GraphNode | null; env: Env }) {
+  const rows = n ? downRows(n, env.ctx) : [];
+  if (!rows.length) return null;
+  const direct = rows.filter((d) => d.direct).length;
+  return (
+    <Sec uid={env.uid} name="down" title="Downstream impact" n={`${direct} direct · ${rows.length} transitive`}>
+      <table className="insp-down">
+        <thead>
+          <tr>
+            <th scope="col">Issue</th>
+            <th scope="col">Held as</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((d) => (
+            <tr key={d.id}>
+              <td>
+                {d.node ? (
+                  <Btn className="insp-link insp-zk" onClick={() => env.go(graphTarget(d.node as GraphNode, env.ctx))}>
+                    {shortRef(d.id)}
+                  </Btn>
+                ) : (
+                  <span className="insp-zk">{shortRef(d.id)}</span>
+                )}
+                {d.repo ? <span className="insp-ztag insp-x">{`cross-repo ${d.repo}`}</span> : null}
+                {d.init ? <span className="insp-ztag">{d.init}</span> : null}
+              </td>
+              <td>{d.direct ? "Direct unlock" : `Transitive${d.via ? ` via ${shortRef(d.via)}` : ""}`}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Sec>
+  );
+}
+
+function TicketBody({ t, settled, sub, env }: { t: Ticket; settled: boolean; sub: InspectTarget & { kind: "ticket" }; env: Env }) {
+  const { ctx } = env;
+  const cards = ticketCards(t, ctx, settled);
+  const st = settled ? "done" : ticketState(t, cards);
+  const workers = sortedWorkers(t, cards);
+  const fw = sub.worker ? (workers.find((w) => workerKey(w) === sub.worker) ?? null) : null;
+  const pr = ticketPr(t, fw);
+  const gn = flowNodeOf({ kind: "ticket", t, settled }, ctx);
+  const ext = !settled && !t.done && !!t.thread && externalThreads(ctx).has(t.thread);
+  const prl = livePr(pr);
+  const gh = issueUrl(t.label, t.repo);
+  const link = safeUrl(t.link);
+  const last = t.last as Last | null | undefined;
+  const cut = isCut(last);
+  const handle = cut ? (last?.handle ?? null) : null;
+  const lastWord = last ? (LAST_WORD[last.kind ?? ""] ?? "Latest message") + (last.kind === "gate" && !cards.length ? (last.dismissed ? ", dismissed" : ", answered") : "") : "";
+  return (
+    <>
+      <Pills
+        mark={markOf(st, cards)}
+        word={settled ? "settled" : stateWord(t, st)}
+        pr={pr}
+        owner={t.label}
+        paused={!settled && !t.done && !!t.paused}
+        ext={ext}
+        place={placeOf(t.repo, t.project)}
+        node={gn}
+        env={env}
+      />
+      <RcPanel pr={pr} scope="top" id={`${env.uid}-rc-top`} dis={env.dis} />
+      <div className="insp-acts" role="group" aria-label="Actions">
+        {gh ? (
+          <ExtLink className="insp-btn" href={gh} label={`Open issue ${t.label} on GitHub`}>
+            Open issue on GitHub
+          </ExtLink>
+        ) : null}
+        {prl ? (
+          <ExtLink className="insp-btn" href={prl.url} label={`Open PR #${prl.number} for ${t.label} on GitHub`}>
+            {`Open PR #${prl.number} on GitHub`}
+          </ExtLink>
+        ) : null}
+        {link ? (
+          <T3Link className="insp-btn" href={link} label={`Open the T3 thread for ${t.label}`}>
+            Open T3 thread
+          </T3Link>
+        ) : null}
+        {!settled && !t.done && t.thread && t.joined !== false ? <PauseBtn thread={t.thread} paused={!!t.paused} label={t.label} env={env} /> : null}
+        {!settled ? <LaunchBtns t={t} label={t.label} env={env} /> : null}
+      </div>
+      {cards.length ? (
+        <Sec uid={env.uid} name="needs" title="Needs you" n={cards.length}>
+          <ul className="insp-list">
+            {cards.map((c) => (
+              <CardItem key={c.id} c={c} inspected={sub.card === c.id} env={env} />
+            ))}
+          </ul>
+        </Sec>
+      ) : null}
+      <DownSec n={nodeOfHit({ kind: "ticket", t, settled }, ctx)} env={env} />
+      {last ? (
+        <Sec uid={env.uid} name="latest" title={lastWord}>
+          <MsgBody head={last.head ?? ""} handle={handle} env={env} />
+          <Meta parts={[<Age key="a" iso={last.iso} local={last.at} now={ctx.now} />, msgSaid(handle ? env.msg(handle) : undefined)]} />
+        </Sec>
+      ) : null}
+      {workers.length ? (
+        <Sec uid={env.uid} name="workers" title="Workers" n={workers.length}>
+          <ul className="insp-list">
+            {workers.map((w, i) => (
+              <WorkerItem key={workerKey(w) || i} w={w} t={t} cards={cards} inspected={!!sub.worker && sub.worker === workerKey(w)} panel={`${env.uid}-rc-w${i}`} env={env} />
+            ))}
+          </ul>
+        </Sec>
+      ) : null}
+      {gn ? <DepsSec n={gn} env={env} /> : null}
+    </>
+  );
+}
+
+function WorkerItem({ w, t, cards, inspected, panel, env }: { w: Worker; t: Ticket; cards: readonly PlacedCard[]; inspected: boolean; panel: string; env: Env }) {
+  const st = workerState(w, cards);
+  const name = shortLabel(w, t);
+  const link = safeUrl(w.link);
+  const scope = `w:${workerKey(w)}`;
+  return (
+    <li className="insp-w" data-worker={workerKey(w)} data-inspected={inspected ? "true" : undefined}>
+      <Mark state={st} word={WORDS[st]} pill />
+      <span className="insp-wn" title={w.label}>
+        {link ? (
+          <T3Link href={link} label={`Open worker thread ${w.label ?? name}, ${WORDS[st]}`}>
+            {name}
+          </T3Link>
+        ) : (
+          name
+        )}
+      </span>
+      <span className="insp-wa">
+        <PrPill pr={w.pr} owner={w.label ?? name} scope={scope} panel={panel} dis={env.dis} />
+        {w.thread && w.joined !== false && !w.done ? <PauseBtn thread={w.thread} paused={!!w.paused} label={w.label ?? name} env={env} quiet /> : null}
+      </span>
+      <RcPanel pr={w.pr} scope={scope} id={panel} dis={env.dis} />
+    </li>
+  );
+}
+
+function CardBody({ c, env }: { c: PlacedCard; env: Env }) {
+  const k = cardView(c);
+  const l = k.ask.link;
+  const link = safeUrl(c.link);
+  const href = l ? safeUrl(l.href) : null;
+  return (
+    <>
+      <Pills mark={k.mark} word={k.word} pr={null} owner={c.label ?? c.id} paused={false} ext={false} place={placeOf(c.repo, c.project)} node={null} env={env} />
+      <div className="insp-acts" role="group" aria-label="Actions">
+        {l && href ? (
+          <ExtLink className="insp-btn" href={href} label={`${l.text} for card ${cardLabel(c)}`}>
+            {l.text + (/^https:\/\/github\.com\//.test(href) ? " on GitHub" : "")}
+          </ExtLink>
+        ) : null}
+        {link ? (
+          <T3Link className="insp-btn" href={link} label={`Open the T3 thread for ${cardLabel(c)}`}>
+            Open T3 thread
+          </T3Link>
+        ) : null}
+        <Btn label={`Go to card ${cardLabel(c)} in Needs you`} onClick={() => env.goCard(c.id)}>
+          {`Go to card ${c.id}`}
+        </Btn>
+      </div>
+      <DownSec n={nodeOfHit({ kind: "card", c }, env.ctx)} env={env} />
+      <Sec uid={env.uid} name="note" title="Message">
+        <div className="insp-text">{untok(c.text)}</div>
+        <Meta parts={[<Age key="a" iso={c.at} local={c.atLocal} now={env.ctx.now} />]} />
+      </Sec>
+    </>
+  );
+}
+
+function IssueBody({ n, env }: { n: GraphNode; env: Env }) {
+  const { ctx } = env;
+  const [mk, word] = graphState(n, ctx);
+  const label = n.label || n.id;
+  const pt = pendingTicket(n, ctx);
+  const said = flowSaid(n, ctx);
+  const t3 = safeUrl(n.ticket?.link);
+  const gh = safeUrl(n.url);
+  return (
+    <>
+      <Pills
+        mark={mk}
+        word={word}
+        pr={null}
+        owner={label}
+        paused={false}
+        ext={n.external && mk !== "external"}
+        place={placeOf(n.repo || pt?.repo || "", pt?.project)}
+        node={n}
+        env={env}
+      />
+      <div className="insp-acts" role="group" aria-label="Actions">
+        {gh ? (
+          <ExtLink className="insp-btn" href={gh} label={`Open issue ${label} on GitHub`}>
+            Open issue on GitHub
+          </ExtLink>
+        ) : null}
+        {pt ? <LaunchBtns t={pt} label={label} env={env} /> : null}
+        {t3 ? (
+          <T3Link className="insp-btn" href={t3} label={`Open the T3 thread for ${label}`}>
+            Open T3 thread
+          </T3Link>
+        ) : null}
+      </div>
+      <DownSec n={n} env={env} />
+      {said ? (
+        <Sec uid={env.uid} name="note" title="Flow">
+          <p className="insp-meta">{said}</p>
+        </Sec>
+      ) : null}
+      <DepsSec n={n} env={env} />
+    </>
+  );
+}
+
+function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
+  const { ctx } = env;
+  const g = hit.g;
+  const x = initRowOf(g, ctx);
+  if (!x) return null;
+  const p = x.progress;
+  const chains = blockerChains(g, ctx);
+  const tix = zoomTickets(g, ctx);
+  const prs = zoomPrs(g, ctx);
+  const blog = backlogOf(g, ctx);
+  const ticket = (r: { t: Ticket }, worker: string | null = null): InspectTarget => ({ kind: "ticket", key: r.t.thread ?? "", worker });
+  return (
+    <>
+      <p className="insp-zhead">
+        <Mark state={x.mark} word={x.word} />
+        <span className="num">{slotsText(x)}</span>
+      </p>
+      <Sec uid={env.uid} name="zprog" title={g.init?.runId ? "Run progress" : "Progress"}>
+        <div className="insp-zprog">
+          {p.sum && p.segs.length ? (
+            <span className="insp-bar" aria-hidden="true">
+              {p.segs.map(([cls, n]) => (
+                <span key={cls} className={cls} style={{ flexGrow: n }} />
+              ))}
+            </span>
+          ) : null}
+          <span className="num">
+            <b>{p.lead}</b>
+            {p.rest ? ` · ${p.rest}` : ""}
+          </span>
+        </div>
+      </Sec>
+      {chains.length ? (
+        <Sec uid={env.uid} name="chain" title="Blocker chain" n={chains.length}>
+          <div className="insp-chains">
+            {chains.map(({ r, rows, pr, ask, askWord }) => {
+              const label = shortRef(r.t.issue || r.t.label);
+              const direct = rows.filter((d) => d.direct);
+              const adds = rows.filter((d) => !d.direct);
+              return (
+                <div key={r.key} className="insp-chain">
+                  <p className="insp-ch1">
+                    <b>{`${label} ${titleOf(r.t)}`}</b>
+                    {pr ? (
+                      <ExtLink className="insp-prl" href={pr.pr.url} label={`PR #${pr.pr.number} ${pr.said} for ${r.t.label}`}>
+                        <Mark state={pr.mark} word={`#${pr.pr.number} ${pr.word}`} pill />
+                      </ExtLink>
+                    ) : null}
+                  </p>
+                  {ask ? (
+                    <p className="insp-chk">
+                      <b>{`${askWord}: `}</b>
+                      {ask}
+                    </p>
+                  ) : null}
+                  <p className="insp-chk">
+                    <b>{`Holds ${direct.length} direct: `}</b>
+                    {direct.map((d) => shortRef(d.id) + (downWhere(d) ? ` (${downWhere(d)})` : "")).join(", ")}
+                  </p>
+                  <p className="insp-chk">
+                    <b>{`${rows.length} transitive total`}</b>
+                    {adds.length ? `: adds ${adds.map((d) => shortRef(d.id) + (d.via ? ` via ${shortRef(d.via)}` : "")).join(", ")}` : ""}
+                  </p>
+                  <div className="insp-chacts">
+                    <Btn label={`Inspect ${label}`} onClick={() => env.go(ticket(r))}>
+                      {`Inspect ${label}`}
+                    </Btn>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Sec>
+      ) : null}
+      {tix.length ? (
+        <Sec uid={env.uid} name="ztix" title="Open tickets" n={g.rows.length}>
+          <ul className="insp-zl">
+            {tix.map((it) =>
+              it.sub ? (
+                <li key={`sub:${it.sub.ref}`} className="insp-child">
+                  <span className="insp-zt">{`Nested sub-epic ${shortRef(it.sub.ref)}${it.sub.title ? `: ${it.sub.title}` : ""}`}</span>
+                </li>
+              ) : (
+                <li key={it.r.key} className={it.rel === "child" ? "insp-child" : it.rel === "nested" ? "insp-nested" : undefined}>
+                  <Btn className="insp-zgo" onClick={() => env.go(ticket(it.r))}>
+                    <span className="insp-zk">{shortRef(it.r.t.issue || it.r.t.label)}</span>
+                    <span className="insp-zt">{titleOf(it.r.t)}</span>
+                    {it.r.watcher ? <span className="insp-zw">epic watcher</span> : null}
+                  </Btn>
+                  <span className="insp-zr">
+                    <Mark state={it.pill[0]} word={it.pill[1]} pill />
+                  </span>
+                </li>
+              ),
+            )}
+          </ul>
+        </Sec>
+      ) : null}
+      {prs.length ? (
+        <Sec uid={env.uid} name="zprs" title="Active PRs" n={prs.length}>
+          <ul className="insp-zl">
+            {prs.map((r) => {
+              const src = r.w ?? r.t;
+              return (
+                <li key={r.key}>
+                  <span className="insp-zpr">
+                    {r.pr ? <ExtLink href={r.pr.url}>{`PR #${r.pr.number}`}</ExtLink> : null}
+                    <Btn className="insp-zgo" onClick={() => env.go(ticket(r, r.w ? (r.w.thread ?? r.w.label ?? null) : null))}>
+                      <span className="insp-zt">{prTitle(r)}</span>
+                    </Btn>
+                  </span>
+                  <span className="insp-zr">
+                    <span>{prKey(r.t)}</span>
+                    <Mark state={r.s.mark} word={cap(r.s.word)} pill />
+                    <Age iso={src.upAt} local={src.lastUp} now={ctx.now} />
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </Sec>
+      ) : null}
+      {blog?.length ? (
+        <Sec uid={env.uid} name="blog" title="Backlog and done">
+          <div className="insp-blog">
+            {blog.map((b) => (
+              <p key={b.word}>
+                <b>{`${b.word} (${b.ids.length}): `}</b>
+                {b.ids.map((id, i) => {
+                  const n = graphNode(ctx, id);
+                  return (
+                    <span key={id}>
+                      {i ? ", " : ""}
+                      {n ? (
+                        <Btn className="insp-link" label={`Inspect ${shortRef(id)}${n.title ? `: ${n.title}` : ""}`} onClick={() => env.go(graphTarget(n, ctx))}>
+                          {shortRef(id)}
+                        </Btn>
+                      ) : (
+                        shortRef(id)
+                      )}
+                    </span>
+                  );
+                })}
+              </p>
+            ))}
+          </div>
+        </Sec>
+      ) : null}
+    </>
+  );
+}
+
+function Crumb({ hit, env, onClose }: { hit: Hit; env: Env; onClose: () => void }) {
+  const g = hitGroup(hit, env.ctx);
+  const item = hit.kind !== "init" ? hitLabel(hit) : "";
+  const here = (text: string) => (
+    <span aria-current="page" title={text}>
+      {text}
+    </span>
+  );
+  return (
+    <nav className="insp-crumb" aria-label="Breadcrumb">
+      <ol>
+        <li>
+          <Btn className="insp-link" onClick={onClose}>
+            Initiatives
+          </Btn>
+        </li>
+        {g ? (
+          <li>
+            {item ? (
+              <Btn className="insp-link" onClick={() => env.go({ kind: "init", key: g.id })}>
+                {zoomName(g)}
+              </Btn>
+            ) : (
+              here(zoomName(g))
+            )}
+          </li>
+        ) : null}
+        {item ? <li>{here(item)}</li> : null}
+      </ol>
+    </nav>
+  );
+}
+
+function headParts(hit: Hit, sub: InspectTarget, ctx: Ctx): { id: string; tag: string; ids: ReturnType<typeof ticketIds> } {
+  if (hit.kind === "init") {
+    const x = initRowOf(hit.g, ctx);
+    return { id: x ? x.meta || x.name : zoomName(hit.g), tag: x?.tag ?? "", ids: null };
+  }
+  if (hit.kind === "card") return { id: hit.c.label || `Card ${hit.c.id}`, tag: "", ids: null };
+  if (hit.kind === "issue") return { id: hit.n.label || hit.n.id, tag: "", ids: null };
+  const t = hit.t;
+  const worker = sub.kind === "ticket" ? sub.worker : null;
+  const fw = worker ? (((t.workers ?? []) as Worker[]).find((w) => workerKey(w) === worker) ?? null) : null;
+  return { id: t.label, tag: partTag(t, fw), ids: fw ? workerIds(fw) : ticketIds(t) };
+}
+
+function openedSaid(hit: Hit, sub: InspectTarget, ctx: Ctx): string {
+  if (hit.kind === "issue" && isPendingNode(hit.n) && hit.n.ticket) return `${hit.n.label || hit.n.id}: ${pendingSaid(hit.n.ticket)}`;
+  return `${sub.kind === "init" ? "Initiative opened: " : "Details opened: "}${headOf(hit, ctx)}.`;
+}
+
+export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
+  const { current, inspect, close } = useInspector();
+  const store = useBoardStore();
+  const now = useNow(AGE_TICK_MS);
+  const view = useDispatch(now);
+  const needs = useNeedsYouCount();
+  const uid = useId();
+  const titleId = `${uid}-title`;
+  const [said, setSaid] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const [rc, setRc] = useState<Rc>({ sk: "", open: new Set(), peek: new Set() });
+  const [, setMsgTick] = useState(0);
+  const msgs = useRef(new Map<string, Msg>());
+  const last = useRef<Shown | null>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const wasOpen = useRef(false);
+  const liveKey = useRef("");
+
+  const ctx = useMemo(() => (view ? ctxOf(view.board, view.fx, view.d, now) : null), [view, now]);
+  const sub = current && ctx ? resolve(current, ctx) : current;
+  const fresh = sub ? targetKey(sub) : "";
+  const live = sub && ctx ? find(sub, ctx) : null;
+  const shown: Shown | null = live && ctx && sub ? { key: subjectKey(sub), hit: live, ctx } : sub && last.current?.key === subjectKey(sub) ? last.current : null;
+  const gone = !live && !!shown;
+  liveKey.current = fresh;
+
+  useLayoutEffect(() => {
+    if (shown && live) last.current = shown;
+  });
+
+  useLayoutEffect(() => {
+    if (current && sub && !sameTarget(current, sub)) inspect(sub, null);
+  }, [current, sub, inspect]);
+
+  useLayoutEffect(() => {
+    if (current && ctx && sub && !shown) {
+      close(false);
+      setSaid(goneSaid(sub));
+    }
+  }, [current, ctx, sub, shown, close]);
+
+  const shownHit = shown?.hit ?? null;
+  const shownCtx = shown?.ctx ?? null;
+  const opened = shownHit && shownCtx && sub ? openedSaid(shownHit, sub, shownCtx) : "";
+
+  useLayoutEffect(() => {
+    if (!fresh || !opened) return;
+    wasOpen.current = true;
+    setErr(null);
+    for (const [k, v] of msgs.current) if (v.state === "error") msgs.current.delete(k);
+    if (body.current) body.current.scrollTop = 0;
+    title.current?.focus();
+    dialog.current?.querySelector<HTMLElement>(".insp-w[data-inspected]")?.scrollIntoView?.({ block: "nearest" });
+    setSaid(opened);
+  }, [fresh]);
+
+  useEffect(() => {
+    if (current || !wasOpen.current) return;
+    wasOpen.current = false;
+    last.current = null;
+    setErr(null);
+    setSaid("Details closed.");
+  }, [current]);
+
+  useLayoutEffect(() => {
+    const d = dialog.current;
+    if (!d) return;
+    const a = document.activeElement;
+    if (!a || a === document.body || !d.contains(a) || a.closest("[hidden]")) title.current?.focus();
+  });
+
+  useLayoutEffect(() => {
+    if (!current) return;
+    const trap = (e: FocusEvent) => {
+      const d = dialog.current;
+      if (d && e.target instanceof Node && !d.contains(e.target)) title.current?.focus();
+    };
+    document.addEventListener("focusin", trap);
+    return () => document.removeEventListener("focusin", trap);
+  }, [current]);
+
+  const handle = shownHit?.kind === "ticket" && isCut(shownHit.t.last as Last | null) ? ((shownHit.t.last as Last).handle ?? null) : null;
+
+  useEffect(() => {
+    if (!handle || msgs.current.has(handle)) return;
+    const put = (v: Msg) => {
+      msgs.current.set(handle, v);
+      while (msgs.current.size > MSG_CAP) {
+        const first = msgs.current.keys().next().value;
+        if (first === undefined) break;
+        msgs.current.delete(first);
+      }
+      setMsgTick((n) => n + 1);
+    };
+    const mine: Msg = { state: "loading" };
+    put(mine);
+    store.readMessage(handle).then(
+      (m) => {
+        if (msgs.current.get(handle) === mine) put(typeof m.body === "string" ? { state: "ok", body: m.body } : { state: "error", error: "no message body" });
+      },
+      (e: unknown) => {
+        if (msgs.current.get(handle) === mine) put({ state: "error", error: errText(e) });
+      },
+    );
+  }, [handle, store]);
+
+  const go = useCallback((t: InspectTarget) => inspect(t, null), [inspect]);
+
+  const act = useCallback(
+    (action: TicketAction, label: string) => {
+      const key = actionKey(action);
+      const mine = liveKey.current;
+      setBusy((b) => new Set(b).add(key));
+      setErr(null);
+      store
+        .ticketAction(action)
+        .then((r) => {
+          if (action.kind !== "retry" && action.kind !== "drop") return;
+          if (r?.launch && r.launch.ok === false) throw new Error(`Dropped ${action.label}, but launching it again failed: ${r.launch.error || "no reason given"}`);
+          setSaid(action.kind === "retry" ? `Launching ${action.label} again.` : `Dropped ${action.label}'s launch. Its slot is free.`);
+        })
+        .catch((e: unknown) => {
+          const text = `${label}: ${errText(e) || "failed"}`;
+          if (liveKey.current === mine) setErr(text);
+          setSaid(text);
+        })
+        .finally(() =>
+          setBusy((b) => {
+            const next = new Set(b);
+            next.delete(key);
+            return next;
+          }),
+        );
+    },
+    [store],
+  );
+
+  const goCard = useCallback(
+    (id: string | null) => {
+      close(false);
+      onGoToCard(id);
+    },
+    [close, onGoToCard],
+  );
+
+  const cur: Rc = rc.sk === fresh ? rc : { sk: fresh, open: new Set(), peek: new Set() };
+  const dis: Disclosure = {
+    open: (k) => cur.open.has(k),
+    peek: (k) => cur.peek.has(k),
+    flip: (set, k) =>
+      setRc((prev) => {
+        const base = prev.sk === fresh ? prev : { sk: fresh, open: new Set<string>(), peek: new Set<string>() };
+        const next = new Set(base[set]);
+        if (!next.delete(k)) next.add(k);
+        return { ...base, [set]: next };
+      }),
+  };
+
+  const region = (
+    <p className="sr" role="status" aria-live="polite">
+      {said}
+    </p>
+  );
+
+  if (!current || !sub || !shownHit || !shownCtx) return region;
+
+  const env: Env = { uid, ctx: shownCtx, dis, busy, go, act, goCard, msg: (h) => msgs.current.get(h) };
+  const head = headParts(shownHit, sub, shownCtx);
+  const heading = headOf(shownHit, shownCtx);
+
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+      return;
+    }
+    if (e.key !== "Tab" || !dialog.current) return;
+    const list = [...dialog.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.closest("[hidden]"));
+    const firstEl = list[0];
+    const lastEl = list[list.length - 1];
+    if (!firstEl || !lastEl) return;
+    const a = document.activeElement;
+    if (e.shiftKey && a === firstEl) {
+      e.preventDefault();
+      lastEl.focus();
+    } else if (!e.shiftKey && a === lastEl) {
+      e.preventDefault();
+      firstEl.focus();
+    }
+  };
+
+  return (
+    <>
+      {region}
+      <div className="insp-scrim" aria-hidden="true" onClick={() => close(true)} />
+      <div ref={dialog} className="insp" role="dialog" aria-modal="true" aria-labelledby={titleId} data-kind={sub.kind} data-gone={gone ? "" : undefined} onKeyDown={onKey}>
+        <GoneContext.Provider value={gone}>
+          <div className="insp-top">
+            <Crumb hit={shownHit} env={env} onClose={() => close(true)} />
+            <div className="insp-tacts">
+              {needs > 0 ? (
+                <Btn className="insp-btn insp-need" label={`Go to Needs you, ${needs} ${needs === 1 ? "card" : "cards"}`} onClick={() => goCard(null)}>
+                  {`Needs you ${needs}`}
+                </Btn>
+              ) : null}
+              <button type="button" className="insp-btn" aria-label="Close details" title="Close details (Esc)" onClick={() => close(true)}>
+                Close
+              </button>
+            </div>
+          </div>
+          <div className="insp-head">
+            <p className="insp-id">
+              <span className="insp-chip" title={head.id}>
+                {head.id}
+              </span>
+              {head.tag ? <span className="insp-tag">{head.tag}</span> : null}
+              <IdChips ids={head.ids} owner={head.id} />
+            </p>
+            <h2 id={titleId} ref={title} tabIndex={-1}>
+              {heading}
+            </h2>
+          </div>
+          <div ref={body} className="insp-body">
+            {gone ? (
+              <p className="insp-gone" role="status">
+                {goneText(sub)}
+              </p>
+            ) : null}
+            {shownHit.kind === "init" ? (
+              <InitBody hit={shownHit} env={env} />
+            ) : shownHit.kind === "ticket" && sub.kind === "ticket" ? (
+              <TicketBody t={shownHit.t} settled={shownHit.settled} sub={sub} env={env} />
+            ) : shownHit.kind === "card" ? (
+              <CardBody c={shownHit.c} env={env} />
+            ) : shownHit.kind === "issue" ? (
+              <IssueBody n={shownHit.n} env={env} />
+            ) : null}
+          </div>
+          {err ? (
+            <div className="insp-err" role="alert">
+              <span>{err}</span>
+              <button type="button" className="insp-btn insp-quiet" onClick={() => setErr(null)}>
+                Close
+              </button>
+            </div>
+          ) : null}
+        </GoneContext.Provider>
+      </div>
+    </>
+  );
+}

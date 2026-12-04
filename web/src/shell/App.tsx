@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
+import { InspectorDrawer } from "../inspector";
+import { PaneNavContext, PaneNavHost, PaneNavHostContext } from "../layout/nav";
 import { BUILTIN_ARRANGEMENTS } from "../layout/presets";
 import { Workbench } from "../layout/Workbench";
 import { DISPATCH_PANES } from "../panes";
@@ -23,16 +25,36 @@ export interface AppProps {
 
 export function App({ initialPrefs, storage }: AppProps) {
   useEffect(() => loadShortcuts(storage), [storage]);
+  const [nav] = useState(() => new PaneNavHost());
   return (
-    <InspectProvider>
-      <FilterProvider>
-        <Shell initialPrefs={initialPrefs} storage={storage} />
-      </FilterProvider>
-    </InspectProvider>
+    <PaneNavHostContext.Provider value={nav}>
+      <PaneNavContext.Provider value={nav.reveal}>
+        <InspectProvider>
+          <FilterProvider>
+            <Shell initialPrefs={initialPrefs} storage={storage} nav={nav} />
+          </FilterProvider>
+        </InspectProvider>
+      </PaneNavContext.Provider>
+    </PaneNavHostContext.Provider>
   );
 }
 
-function Shell({ initialPrefs, storage }: AppProps) {
+const FIND_FRAMES = 20;
+
+function focusCard(id: string | null, frames = FIND_FRAMES): void {
+  const pane = document.querySelector<HTMLElement>('[data-pane="needs"]');
+  const card = id ? pane?.querySelector<HTMLElement>(`article.nc[data-card="${CSS.escape(id)}"]`) : null;
+  const el = card ?? pane?.querySelector<HTMLElement>("article.nc") ?? pane?.querySelector<HTMLElement>(".all-clear");
+  if (el && (!id || card)) {
+    el.focus();
+    el.scrollIntoView?.({ block: "nearest" });
+    return;
+  }
+  if (frames > 0) requestAnimationFrame(() => focusCard(id, frames - 1));
+  else el?.focus();
+}
+
+function Shell({ initialPrefs, storage, nav }: AppProps & { nav: PaneNavHost }) {
   const [prefs, setPrefs] = usePrefs(initialPrefs, storage);
   const auth = useBoard((s) => s.auth);
   const bucket = useViewportBucket();
@@ -65,7 +87,17 @@ function Shell({ initialPrefs, storage }: AppProps) {
     return () => document.removeEventListener("keydown", onKey);
   }, [prefs.theme, prefs.density, setPrefs]);
 
-  const onNeedsJump = useCallback(() => closeInspector(), [closeInspector]);
+  const goToCard = useCallback(
+    (id: string | null) => {
+      nav.reveal("needs");
+      requestAnimationFrame(() => focusCard(id));
+    },
+    [nav],
+  );
+  const onNeedsJump = useCallback(() => {
+    closeInspector(false);
+    goToCard(null);
+  }, [closeInspector, goToCard]);
 
   return (
     <div className="app" data-sidebar={sidebar ? "" : undefined}>
@@ -98,6 +130,7 @@ function Shell({ initialPrefs, storage }: AppProps) {
           </PaneMemoryProvider>
         )}
       </main>
+      {auth ? null : <InspectorDrawer onGoToCard={goToCard} />}
       <ShortcutsDialog open={keysOpen} onClose={() => setKeysOpen(false)} />
     </div>
   );
