@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.40.2](https://github.com/OttoOps/inspan/compare/v0.40.1...v0.40.2) - 2026-12-04
+
+### Fixed
+
+- route only repo commands the link can read
+- keep unknown hosts and copilot off the App
+- catch nested aliases and GitHub URL forms
+- skip unusable remotes and gh aliases
+- skip option values and match gh URL kinds
+- match gh's -R, URL and remote rules
+- *(board)* guard loose PR head clear
+- *(mutants)* post the PR comment from the run
+
+### Other
+
+- *(adr)* post the mutants comment from the run
+
 ## [0.40.1](https://github.com/OttoOps/inspan/compare/v0.40.0...v0.40.1) - 2026-12-04
 
 ### Fixed
