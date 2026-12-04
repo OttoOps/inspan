@@ -55,7 +55,7 @@ export function rollup(id: string, overrides: Partial<InitiativeRollup> = {}): I
     repo: "acme/widgets",
     runId: id,
     epicId: "acme/widgets#100",
-    progress: { done: 2, total: 5, running: 1, blocked: 0, needsYou: 0, idle: 0, paused: 0, waiting: 0, ready: 2 },
+    progress: { done: 2, total: 5, running: 1, blocked: 0, needsYou: 0, idle: 0, paused: 0, waiting: 0, ready: 2, skipped: 0 },
     slots: { used: 1, activeWork: 1, activeWorkers: 1, includesWatcher: false },
     health: { state: "advancing", reason: "" },
     ...overrides,

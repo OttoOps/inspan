@@ -418,10 +418,12 @@ takes none of the sub-issues and launches no workers.
    planned with that comment (`gh issue close <s> -R <repo> --reason "not
    planned" --comment "<text>"`), and its Status moved to Not planned.
 5. **A nested epic done.** On `Every sub-issue of nested epic ... is
-   done`, take the nested epics it names in the order given, deepest first.
-   Close each one whose sub-issues are all closed on GitHub, with the
-   outcome as the comment through Publishing, so the issues it blocks can
-   launch, and move each one you closed to Done. Leave the gate open.
+   done` (or `done or skipped`), take the nested epics it names in the
+   order given, deepest first. Close each one whose sub-issues are all
+   closed on GitHub, with the outcome as the comment through Publishing,
+   so the issues it blocks can launch, and move each one you closed to
+   Done. When the message names a skipped sub-issue, show the user an
+   action line naming it, as item 6 says. Leave the gate open.
 6. **The end.** On `Flow run <id> finished`, check every member and nested
    epic on GitHub. Close each nested epic whose sub-issues are all closed,
    then the epic, each with the outcome as the comment through Publishing,

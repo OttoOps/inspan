@@ -87,6 +87,7 @@ pub struct InitiativeProgress {
     pub paused: usize,
     pub waiting: usize,
     pub ready: usize,
+    pub skipped: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more_sub_issues: Option<bool>,
 }
@@ -615,7 +616,8 @@ impl Ctx<'_> {
                             (Some(live), _) => tally(&mut p, live),
                             (None, RUN_RUNNING) => p.waiting += 1,
                             (None, RUN_START | RUN_READY) => p.ready += 1,
-                            (None, RUN_WAITING | RUN_SKIPPED) => p.waiting += 1,
+                            (None, RUN_WAITING) => p.waiting += 1,
+                            (None, RUN_SKIPPED) => p.skipped += 1,
                             _ => p.done += 1,
                         }
                         counted.insert(k);
@@ -1271,6 +1273,7 @@ mod tests {
                 entry("acme/l#1", RUN_RUNNING),
                 entry("acme/l#2", RUN_WAITING),
                 entry("acme/l#4", RUN_RUNNING),
+                entry("acme/l#5", RUN_SKIPPED),
             ],
             nested: Vec::new(),
         });
@@ -1284,7 +1287,14 @@ mod tests {
         assert_eq!((run.kind, run.name.as_str()), ("lane_run", "Billing"));
         assert_eq!(
             run.progress,
-            InitiativeProgress { done: 1, total: Some(4), running: 1, waiting: 2, ..InitiativeProgress::default() }
+            InitiativeProgress {
+                done: 1,
+                total: Some(5),
+                running: 1,
+                waiting: 2,
+                skipped: 1,
+                ..InitiativeProgress::default()
+            }
         );
         assert_eq!(reach_of(&v, "acme/l#3").initiative_id.as_deref(), Some("run:run-2"));
         assert_eq!(run.top_bottleneck_issue_id.as_deref(), Some("acme/l#1"));

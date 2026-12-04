@@ -68,6 +68,18 @@ describe("Initiatives pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("2 2 active");
   });
 
+  it("counts a run's skipped members apart from its waiting ones", async () => {
+    const progress = { done: 10, total: 11, running: 0, blocked: 0, needsYou: 0, idle: 0, paused: 0, waiting: 0, ready: 0, skipped: 1 };
+    const flow = flowWith([rollup("run-1", { progress })], [node(12, "run-1")]);
+    await mount({ flow: true, tree: [ticket(12)] })({ flow });
+    expect(cells("run-1")[2]).toBe("10/11 done · 1 skipped");
+    const bar = row("run-1").querySelector(".ini-bar")!;
+    expect([...bar.children].map((s) => [s.className, (s as HTMLElement).style.flexGrow])).toEqual([
+      ["g-done", "10"],
+      ["g-skip", "1"],
+    ]);
+  });
+
   it("flags a blocked initiative first and raises a blocker in the summary bar", async () => {
     const tree = [ticket(12), ticket(30, { issue: "acme/gizmo#30", label: "gizmo#30", repo: "acme/gizmo" })];
     const cards = [card({ id: "c1", kind: "blocker", text: "Sign in again", ticket: "th-30", label: "gizmo#30" })];

@@ -777,7 +777,7 @@ either kind while the run is active or paused. Issues outside every run keep `fl
   while its ticket holds an open blocker or gate card, so `done`, `running`,
   `blocked`, `ready`, `waiting` and `skipped` add up to `total`.
   A member is `done` once it has no ticket and is no longer open in the flow.
-  A run turns `done` once every member is. `wf.flow()` returns the same list
+  A run turns `done` once every member is `done` or `skipped`. `wf.flow()` returns the same list
   in `runs`, and leaves `runs` out when there are none.
 
 #### An epic's own ticket
@@ -816,8 +816,8 @@ While an epic run is active or paused, its members stay in the queue when the
 epic or a nested epic has a ticket of its own. A lane run still leaves out the
 sub-issues of an epic with a ticket, as `parentTicket`.
 
-An epic run finishes once every member is done and every sub-issue that
-already had a ticket when it started is closed on GitHub, so the finish
+An epic run finishes once every member is done or skipped and every sub-issue
+that already had a ticket when it started is closed on GitHub, so the finish
 message never reaches the watcher while one of them is still open. Each pick
 reads the state of those sub-issues, and of the skipped ones a nested epic
 waits on, in one GraphQL read.
@@ -826,10 +826,12 @@ When an epic run starts, finishes or is cancelled, Inspan sends a `[inspan reply
 to each open board ticket on the epic, its watcher, and the start resolves the
 epic's run card. A ticket with no issue identity counts when its label is the
 epic's, such as `widgets#10`, and its repository is the epic's or no other
-known repository shares its name. Once every run member under a nested epic
-is done, and every other sub-issue it had open at the start is closed, such as
+known repository shares its name. The finish message names each member the
+run skipped, which is still open, so the watcher brings it to the user to rule
+on; the board's feed event names them too. Once every run member under a
+nested epic is done or skipped, and every other sub-issue it had open at the start is closed, such as
 one that already had a ticket or one the run skipped as external, the watcher
-hears once that the nested epic can close. With no
+hears once that the nested epic can close, with any skipped member named. With no
 watcher yet, the notice waits for the first pick after one joins. Nested epics
 that come due together arrive in one message, deepest first, so an issue
 blocked by one can launch once it closes. `wf.flow.start` lists those tickets in `watchers`, and `wf.flow.runs()`

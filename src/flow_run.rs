@@ -281,6 +281,36 @@ fn key_done(k: &str, entries: &[RunEntry], closed: &HashSet<String>, read_ok: &i
     }
 }
 
+fn settled(e: &RunEntry, read_ok: &impl Fn(&str) -> bool) -> bool {
+    matches!(e.status, RUN_DONE | RUN_SKIPPED) && read_ok(&e.issue.repo)
+}
+
+fn key_settled(k: &str, entries: &[RunEntry], closed: &HashSet<String>, read_ok: &impl Fn(&str) -> bool) -> bool {
+    match entries.iter().find(|e| e.issue.key() == k) {
+        Some(e) => settled(e, read_ok),
+        None => closed.contains(k),
+    }
+}
+
+fn skipped_labels<'a>(entries: impl IntoIterator<Item = &'a RunEntry>) -> Vec<&'a str> {
+    entries.into_iter().filter(|e| e.status == RUN_SKIPPED).map(|e| e.issue.label.as_str()).collect()
+}
+
+fn skipped_clause(skipped: &[&str]) -> String {
+    match skipped {
+        [] => String::new(),
+        [one] => format!(
+            " Sub-issue {one} was skipped and is still open: bring it to the user to rule on, as the inspan-ticket \
+             skill's \"Epic runs\" section says."
+        ),
+        many => format!(
+            " Sub-issues {} were skipped and are still open: bring each to the user to rule on, as the \
+             inspan-ticket skill's \"Epic runs\" section says.",
+            many.join(", ")
+        ),
+    }
+}
+
 fn canon_key(aliases: &HashMap<String, String>, k: &str) -> String {
     match k.rsplit_once('#').and_then(|(r, n)| Some((r, n.parse().ok()?))) {
         Some((r, n)) => node_key(&canonicalize_repo(aliases, r), n),
@@ -711,22 +741,28 @@ impl Wf {
         closed: &HashSet<String>,
         read_ok: impl Fn(&str) -> bool,
     ) -> bool {
-        entries.iter().all(|e| e.status == RUN_DONE && read_ok(&e.issue.repo))
+        entries.iter().all(|e| settled(e, &read_ok))
             && run.running.iter().all(|k| key_done(k, entries, closed, &read_ok))
     }
 
-    pub(crate) async fn finish_run(&self, run: &FlowRun) -> Result<()> {
+    pub(crate) async fn finish_run(&self, run: &FlowRun, entries: &[RunEntry]) -> Result<()> {
         let mut run = run.clone();
         run.state = RunState::Done;
         run.updated_at = self.now();
         self.save_run(&run)?;
-        self.flow_event(&format!("Flow run {} finished: nothing in {} is left to launch", run.id(), run.target));
+        let skipped = skipped_labels(entries);
+        let left = match skipped.as_slice() {
+            [] => String::new(),
+            s => format!("; skipped and still open: {}", s.join(", ")),
+        };
+        self.flow_event(&format!("Flow run {} finished: nothing in {} is left to launch{left}", run.id(), run.target));
         if let Some(epic) = run.epic() {
             let body = format!(
-                "Flow run {} finished: nothing in epic {epic} is left to launch. As its watcher, close each nested \
+                "Flow run {} finished: nothing in epic {epic} is left to launch.{} As its watcher, close each nested \
                  epic and then the epic once every sub-issue is closed, as the inspan-ticket skill's \"Epic runs\" \
                  section says.",
-                run.id()
+                run.id(),
+                skipped_clause(&skipped)
             );
             self.tell_epic_watchers(epic, &body, Some("the run finished")).await?;
         }
@@ -741,7 +777,7 @@ impl Wf {
         read_ok: impl Fn(&str) -> bool,
     ) -> Result<()> {
         let Some(epic) = run.epic() else { return Ok(()) };
-        let done = |k: &String| key_done(k, entries, closed, &read_ok);
+        let done = |k: &String| key_settled(k, entries, closed, &read_ok);
         let mut ready: Vec<(&RunIssue, usize)> = run
             .nested
             .iter()
@@ -758,19 +794,24 @@ impl Wf {
             return Ok(());
         }
         let labels: Vec<&str> = ready.iter().map(|(n, _)| n.label.as_str()).collect();
-        let body = match labels.as_slice() {
+        let under: HashSet<&String> = ready.iter().filter_map(|(n, _)| run.within.get(&n.key())).flatten().collect();
+        let skipped = skipped_labels(entries.iter().filter(|e| under.contains(&e.issue.key())));
+        let state = if skipped.is_empty() { "done" } else { "done or skipped" };
+        let mut body = match labels.as_slice() {
             [one] => format!(
-                "Every sub-issue of nested epic {one} in flow run {} is done. As the watcher of epic {epic}, close \
-                 {one} once all its sub-issues are closed, so the issues it blocks can launch.",
+                "Every sub-issue of nested epic {one} in flow run {} is {state}. As the watcher of epic {epic}, \
+                 close {one} once all its sub-issues are closed, so the issues it blocks can launch.",
                 run.id()
             ),
             many => format!(
-                "Every sub-issue of nested epics {} in flow run {} is done. As the watcher of epic {epic}, close \
-                 them in that order, each once all its sub-issues are closed, so the issues they block can launch.",
+                "Every sub-issue of nested epics {} in flow run {} is {state}. As the watcher of epic {epic}, \
+                 close them in that order, each once all its sub-issues are closed, so the issues they block can \
+                 launch.",
                 many.join(", then "),
                 run.id()
             ),
         };
+        body.push_str(&skipped_clause(&skipped));
         self.tell_epic_watchers(epic, &body, None).await?;
         let mut saved = run.clone();
         saved.told.extend(ready.iter().map(|(n, _)| n.key()));

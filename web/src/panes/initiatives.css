@@ -47,6 +47,7 @@
 .ini-bar .g-need { background: var(--ochre); }
 .ini-bar .g-stall { background: var(--violet); }
 .ini-bar .g-wait { background: var(--border-strong); }
+.ini-bar .g-skip { background: var(--fg-3); }
 .ini-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); }
 .ini-txt b { color: var(--fg); font-weight: 600; }
 
