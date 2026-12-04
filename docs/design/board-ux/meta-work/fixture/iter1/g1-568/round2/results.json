@@ -218,8 +218,14 @@
   "owner": {
     "layout": "workspace",
     "bar_s": 18.0,
-    "words": null,
-    "time_s": null,
-    "pass": null
+    "words": "Three twenty access ready yes eight fifty two merge yes nine zero nine merge yes four seventeen merge yes.",
+    "time_s": 20.0,
+    "time_as_given": "20 seconds",
+    "tickets": "all four named (#320, #852, #909, #417), no other",
+    "replies": "all four right",
+    "sure": "yes, no hedge",
+    "could_act": "yes on each",
+    "pass": false,
+    "why": "20 s is over the 18.0 s bar; everything else passes"
   }
 }
