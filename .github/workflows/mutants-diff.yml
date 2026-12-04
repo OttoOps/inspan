@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       base:
-        description: Grade what head adds since its merge base with this commit (default the parent of head)
+        description: Grade what head adds since its merge base with this commit (default the parent of head, or the pull request's base with pr)
         required: false
         default: ""
       head:
@@ -37,6 +37,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       run: ${{ steps.count.outputs.run || steps.scope.outputs.run }}
       reason: ${{ steps.count.outputs.reason || steps.scope.outputs.reason }}
@@ -60,6 +61,10 @@ jobs:
         run: |
           [[ -z $PR || $PR =~ ^[1-9][0-9]*$ ]] || { echo "pr must be a pull request number, got '$PR'"; exit 1; }
           head=$(git rev-parse --verify "${HEAD_SHA:-HEAD}^{commit}")
+          if [[ -n $PR ]]; then
+            BASE=$(gh api "repos/$REPO/pulls/$PR" --jq .base.sha)
+            echo "Diffing from #$PR's base, $BASE."
+          fi
           from=$(git rev-parse --verify "${BASE:-$head^1}^{commit}")
           base=$(git merge-base "$from" "$head") || { echo "$from and $head share no history"; exit 1; }
           echo "Grading $base..$head"

@@ -34,6 +34,7 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
           CREATED: ${{ github.event.workflow_run.created_at }}
         run: |
           if ! gh run download "$RUN_ID" -R "$REPO" -n mutants-diff-comment -D "$RUNNER_TEMP/in"; then
@@ -50,8 +51,19 @@ jobs:
             echo "#$pr is not open, so the results are not posted."
             exit 0
           fi
-          if ! gh api --paginate "repos/$REPO/pulls/$pr/commits" --jq '.[].sha' | grep -qx "$head"; then
-            echo "::warning::$head is not a commit of #$pr, so the results are not posted there."
+          pr_head=$(jq -r .head.sha <<<"$info")
+          if [[ $(jq -r .head.repo.full_name <<<"$info") == "$REPO" ]]; then
+            want=$(jq -r .head.ref <<<"$info")
+          else
+            want="mutants/pr-$pr"
+          fi
+          if [[ $BRANCH != "$want" ]]; then
+            echo "::warning::Run $RUN_ID graded $BRANCH, but #$pr is graded from $want, so the results are not posted there."
+            exit 0
+          fi
+          ahead() { [[ $(gh api "repos/$REPO/compare/$1...$2" --jq .status 2>/dev/null || true) == ahead ]]; }
+          if [[ $head != "$pr_head" ]] && ! ahead "$head" "$pr_head"; then
+            echo "::warning::$head is not in #$pr's history, so the results are not posted there."
             exit 0
           fi
           existing=$(gh api --paginate "repos/$REPO/issues/$pr/comments" \
@@ -59,9 +71,14 @@ jobs:
             | jq -cs '.[0] // empty')
           : >"$RUNNER_TEMP/existing.md"
           [[ -z $existing ]] || jq -r .body <<<"$existing" >"$RUNNER_TEMP/existing.md"
+          behind=()
+          shown=$(python3 .github/scripts/mutants_pr.py shown-head "$RUNNER_TEMP/existing.md")
+          if [[ -n $shown && $shown != "$head" ]] && ahead "$head" "$shown"; then
+            behind=(--behind)
+          fi
           action=$(python3 .github/scripts/mutants_pr.py comment --meta "$in/meta.json" --missed "$in/missed.txt" \
             --diff "$in/pr.diff" --existing "$RUNNER_TEMP/existing.md" --repo "$REPO" --run-id "$RUN_ID" \
-            --run-url "$RUN_URL" --created "$CREATED" --pr-head "$(jq -r .head.sha <<<"$info")" --out "$RUNNER_TEMP/body.md")
+            --run-url "$RUN_URL" --created "$CREATED" --pr-head "$pr_head" "${behind[@]}" --out "$RUNNER_TEMP/body.md")
           if [[ $action == superseded ]]; then
             echo "#$pr's mutants comment already holds a newer run's results."
             exit 0

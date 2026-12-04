@@ -85,6 +85,10 @@ class TestAddedLines(unittest.TestCase):
         self.assertEqual(added["src/new.rs"], {1, 2})
         self.assertNotIn("src/gone.rs", added)
 
+    def test_unicode_line_separators_stay_inside_their_line(self) -> None:
+        diff = "diff --git a/src/x.rs b/src/x.rs\n--- a/src/x.rs\n+++ b/src/x.rs\n@@ -1,0 +1,2 @@\n+// a\u2028+++ b/other\n+fn x() {}\n"
+        self.assertEqual(mp.added_lines(diff), {"src/x.rs": {1, 2}})
+
     def test_body_lines_that_look_like_headers_stay_body_lines(self) -> None:
         self.assertIn(41, mp.added_lines(DIFF)["src/wf.rs"])
 
@@ -132,17 +136,48 @@ class TestRender(unittest.TestCase):
         self.assertIn("**105 mutants survived", body)
         self.assertIn("- and 5 more, listed in the run summary.", body)
 
+    def test_long_mutations_stay_inside_the_comment_limit(self) -> None:
+        missed = "".join(f"src/new.rs:1:{i}: replace {'x' * 700} {i} with b\n" for i in range(1, 101))
+        body = render(missed=missed)
+        self.assertLess(len(body), 65_536)
+        self.assertRegex(body, r"- and \d+ more, listed in the run summary.")
+
 
 class TestOrdering(unittest.TestCase):
-    def test_an_older_run_never_overwrites_a_newer_one(self) -> None:
-        existing = render()
-        self.assertTrue(mp.superseded(existing, "2026-12-04T04:59:59Z"))
-        self.assertFalse(mp.superseded(existing, "2026-12-04T05:00:00Z"))
-        self.assertFalse(mp.superseded(existing, "2026-12-04T06:00:00Z"))
+    A, B, C = "a" * 40, "b" * 40, "c" * 40
+
+    def shown(self, head: str, created: str = "2026-12-04T05:00:00Z", run: int = 42) -> str:
+        return render({**META, "head": head}).replace('"created":"2026-12-04T05:00:00Z","run":42', f'"created":"{created}","run":{run}')
 
     def test_no_or_unreadable_comment_never_supersedes(self) -> None:
-        self.assertFalse(mp.superseded("", "2026-12-04T05:00:00Z"))
-        self.assertFalse(mp.superseded(mp.MARKER + "{not json -->\n", "2026-12-04T05:00:00Z"))
+        self.assertFalse(mp.superseded("", "2026-12-04T05:00:00Z", 1, self.A, self.A, False))
+        self.assertFalse(mp.superseded(mp.MARKER + "{not json -->\n", "2026-12-04T05:00:00Z", 1, self.A, self.A, False))
+
+    def test_the_current_head_replaces_an_older_head_whatever_the_times(self) -> None:
+        self.assertFalse(mp.superseded(self.shown(self.A, "2026-12-04T09:00:00Z"), "2026-12-04T05:00:00Z", 1, self.B, self.B, False))
+
+    def test_an_older_run_of_the_current_head_does_not_replace_a_newer_one(self) -> None:
+        existing = self.shown(self.B, "2026-12-04T05:00:00Z", 42)
+        self.assertTrue(mp.superseded(existing, "2026-12-04T04:00:00Z", 41, self.B, self.B, False))
+        self.assertTrue(mp.superseded(existing, "2026-12-04T05:00:00Z", 41, self.B, self.B, False))
+        self.assertFalse(mp.superseded(existing, "2026-12-04T05:00:00Z", 43, self.B, self.B, False))
+
+    def test_an_old_head_never_replaces_the_current_head_even_dispatched_later(self) -> None:
+        self.assertTrue(mp.superseded(self.shown(self.B), "2026-12-04T09:00:00Z", 99, self.A, self.B, False))
+
+    def test_between_stale_heads_ancestry_then_time_decides(self) -> None:
+        existing = self.shown(self.B, "2026-12-04T05:00:00Z")
+        self.assertTrue(mp.superseded(existing, "2026-12-04T09:00:00Z", 99, self.A, self.C, True))
+        self.assertFalse(mp.superseded(existing, "2026-12-04T09:00:00Z", 99, self.A, self.C, False))
+        self.assertTrue(mp.superseded(existing, "2026-12-04T04:00:00Z", 1, self.A, self.C, False))
+
+    def test_shown_head_reads_the_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "existing.md"
+            path.write_text(self.shown(self.B))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                mp.main(["shown-head", str(path)])
+            self.assertEqual(out.getvalue(), self.B + "\n")
 
 
 class TestCli(unittest.TestCase):
