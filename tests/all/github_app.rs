@@ -853,6 +853,19 @@ fn gh_arguments_name_the_owner() {
     assert_eq!(args_owner(&args(&["api", "repos/acme/gadgets"]), Some("acme/widgets")), repo("acme", "gadgets"));
     assert_eq!(args_owner(&args(&["api", "repos/{owner}/{repo}"]), Some("acme/widgets")), repo("acme", "widgets"));
     assert_eq!(args_owner(&args(&["repo", "view", "--json=name", "acme/x"]), None), repo("acme", "x"));
+    for url in [
+        "HTTPS://GITHUB.COM/acme/x/pull/3",
+        "http://github.com/acme/x/pull/3",
+        "https://www.github.com/acme/x/issues/3",
+    ] {
+        assert_eq!(args_owner(&args(&["pr", "view", url]), Some("solo/tool")), repo("solo", "tool"), "{url}");
+        assert_eq!(args_owner(&args(&["pr", "view", url]), None), repo("acme", "x"), "{url}");
+    }
+    assert!(url_conflict(&args(&["pr", "view", "-R", "acme/w", "HTTPS://GitHub.com/solo/tool/pull/3"]), "acme"));
+    assert_eq!(args_owner(&args(&["pr", "list", "-R=acme/x"]), Some("solo/tool")), repo("acme", "x"));
+    assert_eq!(args_owner(&args(&["pr", "list", "-R", "acme/w", "-R", "acme/x"]), None), repo("acme", "x"));
+    assert_eq!(args_owner(&args(&["pr", "list", "--repo=acme/w", "-Racme/x"]), None), repo("acme", "x"));
+    assert_eq!(args_owner(&args(&["pr", "list", "-R", "not a repo"]), None), Target::Elsewhere);
     assert_eq!(args_owner(&args(&["repo", "view", "-b", "feat/x"]), None), Target::Unknown);
     assert_eq!(args_owner(&args(&["repo", "view", "--web=false", "acme/x"]), None), repo("acme", "x"));
     assert_eq!(args_owner(&args(&["repo", "view", "--web", "acme/x"]), None), repo("acme", "x"));
@@ -1392,6 +1405,13 @@ async fn the_gh_link_checks_the_repository_gh_will_use() {
     git(&["config", "remote.origin.gh-resolved", "acme/gadgets"]);
     let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
     assert_eq!(out, "token=none args=pr list\n", "a default set to a repository with no remote");
+    git(&["config", "remote.origin.gh-resolved", "base"]);
+    git(&["remote", "add", "upstream", "https://github.com/acme/gadgets.git"]);
+    git(&["config", "remote.upstream.gh-resolved", "base"]);
+    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert_eq!(out, "token=none args=pr list\n", "gh ranks marked remotes too, upstream first");
+    git(&["config", "--unset", "remote.upstream.gh-resolved"]);
+    git(&["remote", "remove", "upstream"]);
     let (_, out, _) =
         gh.run(&cli, &["api", "repos/acme/gadgets"], &[(THREAD, "thread-1"), ("GH_REPO", "acme/widgets")]).await;
     assert_eq!(out, "token=none args=api repos/acme/gadgets\n", "gh api's endpoint beats GH_REPO");
