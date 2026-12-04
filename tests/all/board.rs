@@ -17294,3 +17294,119 @@ fn initiatives_are_capped_so_the_issue_and_pr_grid_keeps_a_floor() {
     assert!(html.contains("#init-body { overflow-y: auto; }"), "Initiatives scrolls inside its own pane");
     assert!(html.contains("#init-body .itab thead th { position: sticky; top: 0;"), "and keeps its column heads");
 }
+
+#[tokio::test]
+async fn the_search_reaches_every_pane_and_says_when_nothing_matches() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{INITS}
+const names = () => [...table().body, ...table().foot].map((row) => row[0]);
+const empty = (id) => el(id).hidden ? null : el(id).textContent;
+const nm = () => el("no-match").hidden ? null : {{
+  text: el("no-match-text").textContent, in: el("no-match").parentNode.id,
+  links: el("no-match-offers").querySelectorAll("a").map((a) => [a.textContent, a.getAttribute("href"), a.getAttribute("target")]),
+}};
+const panes = () => ({{ init: names(), initSum: el("init-sum").hidden ? null : el("init-sum").textContent, nInit: el("n-init").textContent,
+  open: [...el("open").children].filter((e) => e.dataset.key).length, openEmpty: empty("open-empty"),
+  prs: [...el("prs").children].filter((e) => e.dataset.key && !e.hidden).length, prsEmpty: empty("prs-empty"),
+  cardsEmpty: empty("cards-empty"), feedEmpty: empty("feed-empty"), newEmpty: empty("nis-empty"), noMatch: nm() }});
+const box = el("filter-q");
+const search = (text) => {{ box.value = ""; box.focus(); typeKeys(text); advance(200); return panes(); }};
+view = flowView({{ initiatives, syncedAt: ago(1), stale: false }});
+const issue = (id, url, repo, number) => ({{ id, url, repo, number, label: repo.split("/").pop() + "#" + number, title: "Reported " + id, thread: "t-acme/w#101", at: ago(5) }});
+const newIssues = [issue("n1", "https://github.com/acme/n/issues/3", "acme/n", 3), issue("n2", "https://gitlab.example/grp/proj/-/issues/4", "grp/proj", 4)];
+const jira = T("PROJ-9", {{ tracker: "jira", issue: "PROJ-9", lastProgressAt: ago(4),
+  workers: [W("PROJ-9 PR 1/1", "running", {{ pr: {{ number: 12, url: "https://github.com/acme/p/pull/12", state: "open" }} }})] }});
+emitState({{ ...full, flow: true, tree: [...tree, jira], newIssues, feed: [{{ handle: "m91", at: "10:00 MST", iso: "2026-11-17T17:00:00Z", label: "w#101", kind: "note", head: "tests green", ticket: "t-acme/w#101", repo: "acme/widgets" }}] }});
+await settle();
+const before = panes();
+const nothing = search("zzzqqq");
+const billing = search("billing");
+const graphOnly = search("w#108").noMatch;
+const number = search("605");
+const hash = search("#605");
+const url = search("https://github.com/acme/w/pull/605?x=1");
+const ref = search("acme/l#7");
+search("zzzqqq");
+selectView("activity");
+const moved = nm();
+selectView("dispatch");
+box.dispatch("keydown", {{ key: "Escape", stopPropagation() {{}} }});
+const cleared = panes();
+search("zzzqqq");
+emitState({{ ...full, flow: true, cards: [], tree: [], feed: [], newIssues: [], dismissedIssues: [{{ ...newIssues[0], dismissed: true, dismissedAt: ago(1) }}] }});
+await settle();
+el("dec-fold").dispatch("click");
+const bare = {{ ...panes(), dismissedRoute: !el("dismissed-open").hidden, decFold: el("dec-fsum").hidden ? null : el("dec-fsum").textContent }};
+el("dec-fold").dispatch("click");
+return {{ before, nothing, billing, graphOnly, number, hash, url, ref, moved, cleared, bare }};
+}}"##
+        ),
+    );
+    let before = &r["before"];
+    assert_eq!(before["init"].as_array().unwrap().len(), 4, "{r}");
+    assert_eq!(before["noMatch"], Value::Null, "{r}");
+    assert!(before["prs"].as_u64().unwrap() > 0, "{r}");
+    let none = &r["nothing"];
+    assert_eq!(none["init"], json!([]), "Initiatives filters too: {r}");
+    assert_eq!(none["initSum"], "No initiatives match the filter.", "{r}");
+    assert_eq!(none["nInit"], "0/3", "{r}");
+    assert_eq!((&none["open"], &none["openEmpty"]), (&json!(0), &json!("No open tickets match the filter.")), "{r}");
+    assert_eq!((&none["prs"], &none["prsEmpty"]), (&json!(0), &json!("No pull requests match the filter.")), "{r}");
+    assert_eq!(none["cardsEmpty"], "Nothing here matches the filter.", "{r}");
+    assert_eq!(none["feedEmpty"], "No activity matches the filter.", "{r}");
+    assert_eq!(none["newEmpty"], "No new issues match the filter.", "{r}");
+    assert_eq!(
+        none["noMatch"],
+        json!({"text": "Nothing on the board matches \u{201c}zzzqqq\u{201d}.", "in": "view-dispatch", "links": []}),
+        "{r}"
+    );
+    let billing = &r["billing"];
+    assert_eq!(billing["init"], json!(["Billingrun-2 · lane Billing"]), "an initiative matches by its own name: {r}");
+    assert_eq!(billing["nInit"], "1/3", "{r}");
+    assert_eq!(billing["noMatch"], Value::Null, "{r}");
+    assert_eq!(r["graphOnly"], Value::Null, "an issue only on the graph counts as a match: {r}");
+    let gh = |repo: &str| json!([format!("{repo}#605"), format!("https://github.com/{repo}/issues/605"), "_blank"]);
+    let offers = json!([gh("acme/g"), gh("acme/l"), gh("acme/n"), gh("acme/p"), gh("acme/w"), gh("acme/x")]);
+    assert_eq!(r["number"]["noMatch"]["text"], "Nothing on the board matches \u{201c}605\u{201d}.", "{r}");
+    assert_eq!(
+        r["number"]["noMatch"]["links"], offers,
+        "a bare number offers one link per GitHub repo the board knows, not a GitLab one or a bare project path: {r}"
+    );
+    assert_eq!(r["hash"]["noMatch"]["links"], offers, "{r}");
+    assert_eq!(
+        r["url"]["noMatch"]["links"],
+        json!([["acme/w#605", "https://github.com/acme/w/pull/605?x=1", "_blank"]]),
+        "a GitHub URL offers itself: {r}"
+    );
+    assert_eq!(
+        r["ref"]["noMatch"]["links"],
+        json!([["acme/l#7", "https://github.com/acme/l/issues/7", "_blank"]]),
+        "{r}"
+    );
+    assert_eq!(r["moved"]["in"], "view-activity", "the line follows the open view: {r}");
+    let cleared = &r["cleared"];
+    assert_eq!(cleared["noMatch"], Value::Null, "{r}");
+    assert_eq!(cleared["init"], before["init"], "{r}");
+    assert_eq!(cleared["prs"], before["prs"], "{r}");
+    let bare = &r["bare"];
+    assert_eq!(
+        [&bare["openEmpty"], &bare["prsEmpty"], &bare["cardsEmpty"], &bare["feedEmpty"], &bare["newEmpty"]],
+        [
+            &json!("No open tickets match the filter."),
+            &json!("No pull requests match the filter."),
+            &json!("Nothing here matches the filter."),
+            &json!("No activity matches the filter."),
+            &json!("No new issues match the filter.")
+        ],
+        "a pane with nothing in it still says the search ran: {r}"
+    );
+    assert_eq!(bare["dismissedRoute"], true, "the search keeps the Dismissed issues shortcut: {r}");
+    assert_eq!(bare["decFold"], "none match the filter", "a folded Needs you says the search ran: {r}");
+}
