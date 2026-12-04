@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.41.0](https://github.com/OttoOps/inspan/compare/v0.40.2...v0.41.0) - 2026-12-04
+
+### Added
+
+- *(web)* port the New issues triage view
+- *(board)* type the new issue views
+
+### Other
+
+- *(adr)* let a dispatch grade 55 wide
+- *(mutants)* let a dispatch set its width
+
 ## [0.40.2](https://github.com/OttoOps/inspan/compare/v0.40.1...v0.40.2) - 2026-12-04
 
 ### Fixed
