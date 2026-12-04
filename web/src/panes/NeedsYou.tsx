@@ -273,6 +273,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     if ((was === "waiting" || was === "sending") && send?.phase !== was && owns.current && lost && !refocus.current) {
       const reply = send?.phase === "failed" ? root.current?.querySelector<HTMLElement>(".nc-act button") : null;
       (reply ?? root.current)?.focus();
+      owns.current = false;
     }
     if (!send || send.phase === "failed") owns.current = false;
   });

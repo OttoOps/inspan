@@ -101,7 +101,12 @@ function unquoted(t: string): string {
 
 function hereUrl(text: string): string | null {
   const flat = (line: Inline[]): Inline[] => line.flatMap((t) => (t.t === "b" ? flat(t.kids) : [t]));
-  const toks = flat(mdInline(unquoted(actionOf(text).line).replace(/\n/g, " ")));
+  const toks = flat(mdInline(unquoted(actionOf(text).line).replace(/\n/g, " "))).reduce<Inline[]>((out, t) => {
+    const last = out[out.length - 1];
+    if (t.t === "text" && last?.t === "text") out[out.length - 1] = { t: "text", s: last.s + t.s };
+    else out.push(t);
+    return out;
+  }, []);
   for (let i = 0; i + 1 < toks.length; i++) {
     const t = toks[i];
     const next = toks[i + 1];
