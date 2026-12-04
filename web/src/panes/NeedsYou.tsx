@@ -8,7 +8,7 @@ import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend } from "../store/store";
 import { age, bottleneckOf, cardWord, FlowIndex, isFail, parseAsk, plain, safeUrl, sortCards, ticketOf, ticketTitle, toneOf, untok, type Ask, type Tone } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
-import { gateBody, gateParts, linkName, mdBlocks, optWhy, splitLabel } from "./markdown";
+import { actionText, askCovered, gateBody, gateParts, linkName, mdBlocks, optWhy, splitLabel } from "./markdown";
 import { Lines, Markdown } from "./Markdown";
 import "./needs.css";
 
@@ -405,11 +405,13 @@ function FullMessage({ card, ask, onClose, onAnswer }: { card: PlacedCard; ask: 
   const named = splitLabel(card.label);
   const options = card.ticket || card.flow ? card.options : [];
   const ok = !!card.handle && msg.state === "ok";
-  const parts = ok ? gateParts(options, gateBody(msg.text)) : { ask: null, why: [], blocks: [] };
-  const said = optWhy(untok(card.text), options);
+  const parts = ok ? gateParts(options, gateBody(msg.text)) : { ask: null, why: [], subs: [], blocks: [] };
+  const act = (ok ? actionText(msg.text) : null) ?? untok(card.text);
+  const full = ok && act !== untok(card.text) ? parseAsk({ text: act, label: card.label }) : ask;
+  const said = optWhy(act, options);
   const why = options.map((_, i) => parts.why[i] ?? said[i] ?? null);
-  const rows = options.length >= 2 && why.every((w) => w !== null);
-  const here = ask.link && safeUrl(ask.link.href) ? ask.link : null;
+  const rows = options.length >= 2 && why.every((w) => w !== null) && askCovered(act, options);
+  const here = full.link && safeUrl(full.link.href) ? full.link : null;
 
   return (
     <dialog
@@ -448,7 +450,7 @@ function FullMessage({ card, ask, onClose, onAnswer }: { card: PlacedCard; ask: 
               <Lines lines={parts.ask} />
             </p>
           ) : rows ? null : (
-            <p className="nc-dlg-ask">{ask.ask || card.id}</p>
+            <p className="nc-dlg-ask">{full.ask || card.id}</p>
           )}
           {options.length ? (
             <div className="nc-dlg-opts" role="group" aria-label="Answers">
@@ -459,13 +461,18 @@ function FullMessage({ card, ask, onClose, onAnswer }: { card: PlacedCard; ask: 
                     <button type="button" className="nc-btn nc-answer" aria-label={`${o}, reply to ${cardName(card)}`} onClick={() => onAnswer(i + 1)}>
                       {o}
                     </button>
-                    {w ? <span className="nc-dlg-why">{typeof w === "string" ? w : <Lines lines={w} />}</span> : null}
+                    {w || parts.subs[i]?.length ? (
+                      <div className="nc-dlg-why">
+                        {w ? typeof w === "string" ? w : <Lines lines={w} /> : null}
+                        {parts.subs[i]?.length ? <Markdown blocks={parts.subs[i] ?? []} kv className="md nc-md" /> : null}
+                      </div>
+                    ) : null}
                   </div>
                 );
               })}
             </div>
           ) : null}
-          {!ok && ask.detail ? <p className="nc-dlg-meta">{ask.detail}</p> : null}
+          {!ok && full.detail ? <p className="nc-dlg-meta">{full.detail}</p> : null}
           {here ? (
             <p className="nc-dlg-here">
               <a href={here.href} target="_blank" rel="noopener noreferrer">
