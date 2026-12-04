@@ -13,7 +13,7 @@ test.skip(({ isMobile }) => isMobile, "the workbench geometry runs at desktop wi
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   violations = await watchCsp(page);
-  await serveBoard(page, boardState(gateCards(12, 1)));
+  await serveBoard(page, boardState(gateCards(40, 1)));
   await page.goto("./");
   await expect(page.getByRole("heading", { name: "Needs you" })).toBeVisible();
   await expect.poll(() => sashValue(page.getByRole("separator", { name: ISSUES_PRS }))).toBe(55);
@@ -126,7 +126,7 @@ test("a pane collapses to its summary bar and its siblings take the space", asyn
   await page.getByRole("button", { name: "Collapse Needs you" }).click();
   await expect(needs).toHaveAttribute("data-folded", "height");
   expect((await box(needs)).height).toBe(COLLAPSED_FRAME);
-  await expect(needs.locator(".pane-count")).toHaveText("12");
+  await expect(needs.locator(".pane-count")).toHaveText("40");
   await expect(needs.getByText("1 blocker")).toBeVisible();
   expect((await box(pane(page, "issues"))).height).toBeGreaterThan(issuesBefore.height + before.height - COLLAPSED_FRAME - 4);
 
