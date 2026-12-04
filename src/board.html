@@ -7102,7 +7102,8 @@ function ticketPill(t, cards, st) {
 
 function looseTicket(p, tree) {
   const ref = p.issueRef || p.issue || null;
-  const known = ref && tree.find((t) => !t.done && t.issue && refKey(t.issue) === refKey(ref));
+  const known = (ref && tree.find((t) => !t.done && t.issue && refKey(t.issue) === refKey(ref)))
+    || (p.thread && tree.find((t) => !t.done && !t.issue && t.thread === p.thread));
   if (known) return known;
   const title = p.issueTitle || p.threadTitle || null;
   return { label: ref ? shortRef(ref) : "#" + p.number, issue: ref, repo: prRepo(p), title, humanTitle: title, pr: p, upAt: p.at || null, workers: [], loose: true };

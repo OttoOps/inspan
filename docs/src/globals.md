@@ -475,7 +475,8 @@ progress with its readiness, or at once and with no readiness when
 `pr` URL and the `issue`. A new head hides the old head's readiness until a
 reconcile reads that head on the forge, or 30 minutes after the report, when
 the forge's head wins. A pull request another thread's report or T3 link put
-on the board is refused until it merges or closes. It opens no card and merges nothing; `ready`
+on the board is refused until it merges or closes; one the board found from
+GitHub's closing references moves to the thread that reports it. It opens no card and merges nothing; `ready`
 from such a thread is refused, and so is `issue` from a thread with a link.
 An issue you launched as a ticket still counts as reported. A new pull
 request past 10 on the board for that thread, or 200 in all, is refused.

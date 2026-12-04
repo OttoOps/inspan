@@ -885,6 +885,7 @@ struct GhState {
     queues: BTreeMap<String, Vec<u64>>,
     id_seq: u64,
     required: BTreeMap<String, Vec<String>>,
+    closing: BTreeMap<(String, u64), Vec<(String, u64)>>,
 }
 
 impl GhState {
@@ -1236,6 +1237,12 @@ impl FakeGitHub {
             .unwrap_or_default()
     }
 
+    /// Have issue `repo#issue` list `prs` (each `(repo, number)`) as the pull requests that close it.
+    pub fn set_closing(&self, repo: &str, issue: u64, prs: &[(&str, u64)]) {
+        let prs = prs.iter().map(|(r, n)| (r.to_string(), *n)).collect();
+        self.st().closing.insert((repo.to_ascii_lowercase(), issue), prs);
+    }
+
     pub fn set_issue(&self, repo: &str, issue: Value) {
         let mut st = self.st();
         let mut issue = issue;
@@ -1391,12 +1398,45 @@ fn batch_targets(st: &GhState, variables: &Value) -> Vec<(String, Vec<String>)> 
     out
 }
 
+fn closing_prs(st: &GhState, query: &str, variables: &Value) -> Value {
+    let mut data = serde_json::Map::new();
+    for j in 0.. {
+        let Some(owner) = variables[format!("o{j}")].as_str() else { break };
+        let repo = format!("{owner}/{}", variables[format!("r{j}")].as_str().unwrap_or_default()).to_ascii_lowercase();
+        let start = query.find(&format!("r{j}: repository(")).unwrap_or(query.len());
+        let end = query[start..].find(&format!(" r{}: repository(", j + 1)).map_or(query.len(), |e| start + e);
+        let mut issues = serde_json::Map::new();
+        let parts: Vec<&str> = query[start..end].split(": issue(").collect();
+        for before in &parts[..parts.len() - 1] {
+            let Some(k) = before.rsplit(' ').next().and_then(|a| a.strip_prefix('i')) else { continue };
+            let Some(number) = variables[format!("n{k}")].as_u64() else { continue };
+            let nodes: Vec<Value> = st
+                .closing
+                .get(&(repo.clone(), number))
+                .into_iter()
+                .flatten()
+                .map(|(r, n)| {
+                    let state = st.prs.get(&(r.to_ascii_lowercase(), *n)).map_or(json!("OPEN"), |p| p["state"].clone());
+                    json!({"number": n, "url": format!("https://github.com/{r}/pull/{n}"), "state": state,
+                           "repository": {"nameWithOwner": r}})
+                })
+                .collect();
+            issues.insert(format!("i{k}"), json!({"closedByPullRequestsReferences": {"nodes": nodes}}));
+        }
+        data.insert(format!("r{j}"), Value::Object(issues));
+    }
+    json!({"data": data})
+}
+
 fn operation(query: &str) -> &'static str {
     if query.starts_with("query Reconcile(") {
         return "reconcile";
     }
     if query.starts_with("query RequestedChanges(") {
         return "requestedChanges";
+    }
+    if query.starts_with("query ClosingPrs(") {
+        return "closingPrs";
     }
     if query.starts_with("query RepoCanonical(") {
         return "repoCanonical";
@@ -2262,6 +2302,9 @@ impl FakeGitHub {
         }
         if op == "flowTickets" {
             return Ok(flow_tickets(&st, variables));
+        }
+        if op == "closingPrs" {
+            return Ok(closing_prs(&st, query, variables));
         }
         if op == "requestedChanges" {
             let repo = format!("{}/{}", variables["owner"].as_str().unwrap(), variables["name"].as_str().unwrap())

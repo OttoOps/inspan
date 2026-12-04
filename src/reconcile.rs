@@ -335,10 +335,17 @@ impl Wf {
         }
         self.store.meta_set(LAST_CHECK, &self.now())?;
         self.learn_card_prs()?;
+        let mut failed = Vec::new();
+        match self.learn_closing_prs().await {
+            Ok(true) => {
+                self.changed();
+            }
+            Ok(false) => {}
+            Err(e) => failed.push(format!("pull requests that close board issues: {e:#}")),
+        }
         let floor = self.store.meta_get(SINCE)?.unwrap_or_default();
         let tracked = self.tracked(&floor)?;
         let mut pass = Pass::default();
-        let mut failed = Vec::new();
         let mut unread: Vec<(String, u64)> = Vec::new();
         let list: Vec<&Tracked> = tracked.values().collect();
         for chunk in list.chunks(BATCH) {
@@ -723,7 +730,12 @@ impl Wf {
             self.store.pr_seen_put(&seen)?;
             if o.state != State::Open {
                 moved |= self.store.loose_pr_end(&t.repo, t.number, &self.now(), read_at)?;
-            } else if self.store.loose_pr_reopen(&t.repo, t.number)? {
+            } else if self.store.loose_pr_reopen(
+                &t.repo,
+                t.number,
+                crate::loose::LOOSE_PER_THREAD,
+                crate::loose::LOOSE_TOTAL,
+            )? {
                 moved = true;
             } else if let Some(l) = self.store.loose_pr_get(&t.repo, t.number)?
                 && let Some(h) = l.head.as_deref()

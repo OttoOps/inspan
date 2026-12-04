@@ -281,6 +281,12 @@ describe("PRs in progress pane", () => {
       expect(within(row).getByText("CI failing")).toBeInTheDocument();
     });
 
+    it("joins a ticket with no issue that owns the row", async () => {
+      await mount({ tree: [ticket(604, { issue: null })], loosePrs: [loose(605, { thread: "th-604" })] });
+      const row = document.querySelector<HTMLElement>(`[data-key="${url(605)}"]`)!;
+      expect(row).toHaveAttribute("data-thread", "th-604");
+    });
+
     it("shows a pull request a worker already shows only once", async () => {
       await mount({ tree: [ticket(12, { pr: pr(605, { verdict: "ready" }) })], loosePrs: [loose(605)] });
       expect(rowKeys(document.querySelector(".pr-list")!)).toEqual([url(605)]);

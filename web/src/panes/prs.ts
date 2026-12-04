@@ -156,7 +156,8 @@ export function loosePrs(raw: readonly JsonValue[] | undefined): LoosePr[] {
 
 function looseTicket(p: LoosePr, tickets: readonly Ticket[]): Ticket {
   const ref = p.issueRef ?? p.issue ?? null;
-  const known = ref ? tickets.find((t) => !t.done && t.issue && refKey(t.issue) === refKey(ref)) : undefined;
+  const byIssue = ref ? tickets.find((t) => !t.done && t.issue && refKey(t.issue) === refKey(ref)) : undefined;
+  const known = byIssue ?? (p.thread ? tickets.find((t) => !t.done && !t.issue && t.thread === p.thread) : undefined);
   if (known) return known;
   const title = p.issueTitle || p.threadTitle || null;
   return { label: ref ? shortRef(ref) : `#${p.number ?? ""}`, issue: ref, repo: prRepo(p), title, humanTitle: title, pr: p, upAt: p.at ?? null, workers: [] };

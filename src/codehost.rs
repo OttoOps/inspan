@@ -126,6 +126,13 @@ pub struct Detail {
 
 pub const REQUESTED_CHANGES_CAP: usize = 20;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosingPr {
+    pub issue: ChangeRef,
+    pub pr: ChangeRef,
+    pub url: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestedChanges {
     pub items: Vec<RequestedChange>,
@@ -211,6 +218,12 @@ pub trait CodeHost: Send + Sync {
     fn requested_changes<'a>(&'a self, _r: &'a ChangeRef) -> BoxFut<'a, Result<Option<RequestedChanges>>> {
         Box::pin(async { Ok(None) })
     }
+
+    /// The open pull requests that say they close each of `issues`, where `ChangeRef::number` is
+    /// the issue number. A forge that cannot tell returns none.
+    fn closing_prs<'a>(&'a self, _issues: &'a [ChangeRef]) -> BoxFut<'a, Result<Vec<ClosingPr>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 pub struct Router {
@@ -272,5 +285,17 @@ impl CodeHost for Router {
 
     fn requested_changes<'a>(&'a self, r: &'a ChangeRef) -> BoxFut<'a, Result<Option<RequestedChanges>>> {
         self.of(r).requested_changes(r)
+    }
+
+    fn closing_prs<'a>(&'a self, issues: &'a [ChangeRef]) -> BoxFut<'a, Result<Vec<ClosingPr>>> {
+        Box::pin(async move {
+            let (hub, lab): (Vec<ChangeRef>, Vec<ChangeRef>) =
+                issues.iter().cloned().partition(|r| r.forge == Forge::Github);
+            let mut out = if hub.is_empty() { Vec::new() } else { self.github.closing_prs(&hub).await? };
+            if !lab.is_empty() {
+                out.extend(self.gitlab.closing_prs(&lab).await?);
+            }
+            Ok(out)
+        })
     }
 }
