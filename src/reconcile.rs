@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::board::{BOARD, Card, NewCard, gh_name};
 use crate::clock::{local_clock, parse_ts};
-use crate::codehost::{Change, ChangeRef, CodeHost, Landed, Landing, Read, State};
+use crate::codehost::{Change, ChangeRef, CodeHost, Forge, Landed, Landing, Read, State};
 use crate::config::{ForgeKind, Forges};
 use crate::merge::{Ready, checks, ready};
 use crate::reach::ReachPoint;
@@ -344,14 +344,24 @@ impl Wf {
         for chunk in list.chunks(BATCH) {
             let refs: Vec<ChangeRef> = chunk.iter().map(|t| t.change()).collect();
             let read_at = self.now();
-            let reads = self.host.read(&refs).await?;
-            if reads.len() != chunk.len() {
-                bail!("the code host returned {} reads for {} pull requests", reads.len(), chunk.len());
-            }
+            let rechecks = self.loose_rechecks(chunk)?;
+            let reads = match self.host.read(&refs).await {
+                Ok(reads) if reads.len() == chunk.len() => reads,
+                Err(e) => {
+                    let github_first = chunk.iter().any(|t| t.change().forge == Forge::Github);
+                    let attempted = rechecks.iter().filter(|(t, _)| !github_first || t.change().forge == Forge::Github);
+                    self.loose_rechecked(attempted, &read_at)?;
+                    return Err(e);
+                }
+                Ok(reads) => {
+                    self.loose_rechecked(rechecks.iter(), &read_at)?;
+                    bail!("the code host returned {} reads for {} pull requests", reads.len(), chunk.len());
+                }
+            };
             for (t, read) in chunk.iter().zip(reads) {
                 let done = match read {
                     Read::Found(o) => self.fix(t, *o, &read_at, &floor, &mut pass).await,
-                    Read::NotFound(why) => self.missing(t, &why, &mut pass).await,
+                    Read::NotFound(why) => self.missing(t, &why, &read_at, &mut pass).await,
                     Read::Failed(why) => {
                         self.reach.hit(ReachPoint::ReconcilePrReadFailed);
                         Err(anyhow!("{why}"))
@@ -362,6 +372,7 @@ impl Wf {
                     failed.push(format!("{}: {e:#}", t.label()));
                 }
             }
+            self.loose_rechecked(rechecks.iter(), &read_at)?;
         }
         for row in self.store.pr_seen_all()? {
             if !tracked.contains_key(&(row.repo.clone(), row.pr)) {
@@ -425,6 +436,24 @@ impl Wf {
         Ok(Some(pass.actions))
     }
 
+    fn loose_rechecks<'t>(&self, chunk: &[&'t Tracked]) -> Result<Vec<(&'t Tracked, String)>> {
+        let mut out = Vec::new();
+        for t in chunk {
+            let row = self.store.loose_pr_get(&t.repo, t.number)?.filter(|l| l.recheck);
+            if let Some(asked) = row.and_then(|l| l.checked_at) {
+                out.push((*t, asked));
+            }
+        }
+        Ok(out)
+    }
+
+    fn loose_rechecked<'a>(&self, done: impl Iterator<Item = &'a (&'a Tracked, String)>, read_at: &str) -> Result<()> {
+        for (t, asked) in done {
+            self.store.loose_pr_rechecked(&t.repo, t.number, asked, read_at)?;
+        }
+        Ok(())
+    }
+
     fn learn_card_prs(&self) -> Result<()> {
         for (_, data, _, seq) in self.store.waiting_data(BOARD, false)? {
             let Some(mut data) = data.filter(|d| d.get("pr").is_none()) else { continue };
@@ -479,6 +508,9 @@ impl Wf {
             let t = add(&mut map, &w.repo, w.pr);
             t.add(w.thread.as_deref(), &w.at);
             t.approval = Some(w.approval);
+        }
+        for loose in self.store.loose_prs()?.into_iter().filter(|l| l.ended_at.is_none() || l.recheck) {
+            add(&mut map, &loose.repo, loose.number).add(None, &loose.at);
         }
         for row in self.store.pr_seen_all()? {
             let live = (row.queued || row.left.is_some()) && row.state == "OPEN";
@@ -687,8 +719,24 @@ impl Wf {
                 rev: 0,
             };
             let shown = |p: &PrSeen| (p.state.clone(), p.queued, readiness(p), p.head.clone());
-            let moved = prev.as_ref().map(shown) != Some(shown(&seen));
+            let mut moved = prev.as_ref().map(shown) != Some(shown(&seen));
             self.store.pr_seen_put(&seen)?;
+            if o.state != State::Open {
+                moved |= self.store.loose_pr_end(&t.repo, t.number, &self.now(), read_at)?;
+            } else if self.store.loose_pr_reopen(&t.repo, t.number)? {
+                moved = true;
+            } else if let Some(mut l) = self.store.loose_pr_get(&t.repo, t.number)?
+                && let Some(h) = l.head.as_deref()
+                && l.head_at.as_deref().is_some_and(|at| {
+                    at < read_at
+                        && (crate::wf_pr::same_head(h, &o.head)
+                            || self.mins(Some(at)).is_some_and(|m| m > crate::loose::REPORTED_HEAD_KEPT_MINS))
+                })
+            {
+                l.head = None;
+                self.store.loose_pr_save(&l)?;
+                moved = true;
+            }
             if moved {
                 self.changed();
             }
@@ -709,9 +757,12 @@ impl Wf {
         }
     }
 
-    async fn missing(&self, t: &Tracked, why: &str, pass: &mut Pass) -> Result<()> {
+    async fn missing(&self, t: &Tracked, why: &str, read_at: &str, pass: &mut Pass) -> Result<()> {
         let _g = self.lock.lock().await;
         self.store.pr_seen_remove(&t.repo, t.number)?;
+        if self.store.loose_pr_end(&t.repo, t.number, &self.now(), read_at)? {
+            self.changed();
+        }
         if let Some(w) = self.wait(t)? {
             self.failed(t, w, why, None, pass)?;
         }

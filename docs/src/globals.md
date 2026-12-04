@@ -463,6 +463,25 @@ lists every case.
 async () => wf.pr({ event: "ready", repo: "acme/widgets", pr: 7, head: "d4db97c" })
 ```
 
+A thread with no inspan link, which reported an issue with
+[`wf.issue`](#wf), can report a pull request it opens for that issue
+with `opened` or `updated`, and needs no `publishing`. The service records it
+against a reported issue: the one `issue` names, else the one it was
+recorded against while you have not dismissed it, else the thread's newest
+open report in the pull request's repository, else its newest open report.
+Once the board's next reconcile reads it open, the board shows it in PRs in
+progress with its readiness, or at once and with no readiness when
+`reconcileIdleMinutes` is `0`. The call returns `status: "loose"` with the
+`pr` URL and the `issue`. A new head hides the old head's readiness until a
+reconcile reads that head on the forge, or 30 minutes after the report, when
+the forge's head wins. A pull request another thread's report or T3 link put
+on the board is refused until it merges or closes. It opens no card and merges nothing; `ready`
+from such a thread is refused, and so is `issue` from a thread with a link.
+An issue you launched as a ticket still counts as reported. A new pull
+request past 10 on the board for that thread, or 200 in all, is refused.
+A thread with no link and no reported issue gets an error telling it to tell
+the user about the pull request directly.
+
 ### wf.merge
 
 `wf.merge` reads the pull request in one GraphQL query, then does one of these.

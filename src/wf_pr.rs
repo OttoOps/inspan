@@ -15,7 +15,7 @@ use crate::merge::{CheckState, check_state};
 use crate::reach::ReachPoint;
 use crate::reconcile::{CardPr, CardStage, change_refs, gl_name};
 use crate::slots::{Caps, glob_matches};
-use crate::store::{Link, LinkPr, PrBrief};
+use crate::store::{Link, LinkPr, LoosePr, LooseSource, PrBrief};
 use crate::wf::{HANDLED, NO_CALLER, SendArgs, WATCHER, Wf, header};
 use crate::wf_slots::Reported;
 
@@ -36,6 +36,7 @@ struct PrArgs {
     publishing: Option<String>,
     checks: Option<String>,
     body: Option<String>,
+    issue: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -55,10 +56,11 @@ struct Event {
     publishing: String,
     no_ci: bool,
     body: Option<String>,
+    issue: Option<String>,
 }
 
 impl Event {
-    fn checked(a: PrArgs, host: &dyn CodeHost, forges: &Forges) -> Result<Event> {
+    fn checked(a: PrArgs, host: &dyn CodeHost, forges: &Forges, linked: bool) -> Result<Event> {
         let kind = match a.event.as_str() {
             "opened" => Kind::Opened,
             "updated" => Kind::Updated,
@@ -71,7 +73,7 @@ impl Event {
             bail!("wf.pr: head must be the head commit SHA, 7 to 40 hex characters, got {:?}", a.head);
         }
         let publishing = a.publishing.unwrap_or_default().trim().to_string();
-        if kind == Kind::Opened && publishing.is_empty() {
+        if linked && kind == Kind::Opened && publishing.is_empty() {
             bail!("wf.pr: opened needs publishing, the Publishing line from the procedure's Publishing section");
         }
         let no_ci = match a.checks.as_deref().map(str::trim) {
@@ -83,9 +85,13 @@ impl Event {
             bail!("wf.pr: checks applies only to opened");
         }
         let body = a.body.map(|b| b.trim().to_string()).filter(|b| !b.is_empty());
+        let issue = a.issue.map(|i| i.trim().to_string()).filter(|i| !i.is_empty());
+        if linked && issue.is_some() {
+            bail!("wf.pr: issue applies only to a thread with no inspan link; a worker's link already names its issue");
+        }
         let url = host.url(&change);
         let (repo, number) = (change.key(), change.number);
-        Ok(Event { kind, change, repo, number, url, head, publishing, no_ci, body })
+        Ok(Event { kind, change, repo, number, url, head, publishing, no_ci, body, issue })
     }
 
     fn of_link(p: &LinkPr, host: &dyn CodeHost) -> Event {
@@ -100,6 +106,7 @@ impl Event {
             publishing: String::new(),
             no_ci: false,
             body: None,
+            issue: None,
         }
     }
 
@@ -641,7 +648,11 @@ impl Wf {
         let me = caller.filter(|c| !c.is_empty()).ok_or_else(|| anyhow!(NO_CALLER))?;
         let args = if args.is_null() { json!({}) } else { args };
         let a: PrArgs = serde_json::from_value(args).map_err(|e| anyhow!("wf.pr: {e}"))?;
-        let e = Event::checked(a, &*self.host, &self.config().forges)?;
+        let linked = self.store.link_get(me)?.is_some();
+        let e = Event::checked(a, &*self.host, &self.config().forges, linked)?;
+        if !linked {
+            return self.loose_report(me, &e).await;
+        }
         let (ln, ticket) = {
             let _g = self.lock.lock().await;
             let (mut ln, ticket) = self.route(me, &e)?;
@@ -681,6 +692,64 @@ impl Wf {
             }
             Kind::Ready => self.pr_ready(me, rep, &ln, &ticket, &e, ReadySource::Direct).await,
         }
+    }
+
+    async fn loose_report(&self, me: &str, e: &Event) -> Result<Value> {
+        if e.kind == Kind::Ready {
+            bail!("wf.pr: ready needs an inspan link; this thread's PR shows on the board, and the user merges it");
+        }
+        if e.number > i32::MAX as u64 {
+            bail!("wf.pr: pr {} is not a pull request number", e.number);
+        }
+        let _g = self.lock.lock().await;
+        if self.store.link_get(me)?.is_some() {
+            bail!("wf.pr: this thread joined an inspan link while reporting; call wf.pr again");
+        }
+        let stored = self.store.loose_pr_get(&e.repo, e.number)?;
+        if stored.as_ref().is_some_and(|k| k.thread != me && k.ended_at.is_none()) {
+            bail!("wf.pr: {} is on the board for another thread's report; tell the user about the PR directly", e.url);
+        }
+        let kept = stored.filter(|k| k.thread == me);
+        let none = || {
+            anyhow!(
+                "wf.pr: this thread has no open parent link and reported no open board issue with wf.issue; \
+                 tell the user about the PR directly"
+            )
+        };
+        let dismissed = |k: &LoosePr| -> Result<bool> {
+            let row = self.store.new_issue_by_key(&k.issue_ref.to_ascii_lowercase())?;
+            Ok(row.is_some_and(|(_, i)| i.dismissed_at.is_some()))
+        };
+        let mut row = match (e.issue.as_deref(), kept) {
+            (None, Some(k)) if !dismissed(&k)? => {
+                let mut r = k;
+                r.url = e.url.clone();
+                r.ended_at = None;
+                r
+            }
+            (named, kept) => {
+                let issue = self.loose_issue(me, &e.repo, named)?.ok_or_else(none)?;
+                let mut r = self.loose_row(me, &issue, &e.url, &e.repo, e.number);
+                if let Some(k) = kept {
+                    r.at = k.at;
+                }
+                r
+            }
+        };
+        row.source = LooseSource::Report;
+        row.head = Some(e.head.clone());
+        row.head_at = Some(self.now());
+        self.loose_save(&row)?;
+        self.changed();
+        let message = if self.config().board.reconcile_idle_minutes == 0 {
+            format!("{} shows in the board's PRs in progress for {}", row.url, row.issue_ref)
+        } else {
+            format!(
+                "{} shows in the board's PRs in progress for {} once the board's next reconcile reads it open",
+                row.url, row.issue_ref
+            )
+        };
+        Ok(json!({"status": "loose", "pr": row.url, "issue": row.issue, "message": message}))
     }
 
     fn route(&self, me: &str, e: &Event) -> Result<(Link, std::result::Result<Link, String>)> {

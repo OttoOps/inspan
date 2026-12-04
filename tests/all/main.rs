@@ -24,6 +24,7 @@ mod launch_request;
 mod lifecycle;
 mod live_github;
 mod live_gitlab;
+mod loose_prs;
 mod mcp_http;
 mod memory;
 mod merge;

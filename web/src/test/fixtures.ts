@@ -34,6 +34,7 @@ export function boardState(overrides: Partial<BoardState> = {}): BoardState {
     contexts: [],
     newIssues: [],
     dismissedIssues: [],
+    loosePrs: [],
     flow: false,
     flowTriage: null,
     counts: { cards: 0, tickets: 2, running: 1, settled: 0, newIssues: 0 },
