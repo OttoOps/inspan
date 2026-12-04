@@ -721,6 +721,7 @@ describe("Needs you pane", () => {
     const css = readFileSync(resolve(__dirname, "needs.css"), "utf8");
     expect(css).toMatch(/\.nc-list \{[^}]*grid-template-columns: repeat\(auto-fit, minmax\(min\(340px, 100%\), 1fr\)\)/);
     expect(css).toMatch(/\.nc-btn\.nc-answer \{[^}]*max-width: 100%[^}]*white-space: normal/);
+    expect(css).toMatch(/\.nc-btn\.nc-answer \{[^}]*background: var\(--fg\);[^}]*color: var\(--surface-2\)/);
     expect(css).not.toMatch(/\.nc \{[^}]*ochre/);
     const tight = [...css.matchAll(/@container pane \(([^)]+)\) \{([\s\S]*?)\n\}/g)].find((m) => m[1] === "max-width: 300px");
     expect(tight?.[2]).toMatch(/\.nc-opts \.nc-btn \{[^}]*flex: 1 1 100%/);
