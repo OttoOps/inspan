@@ -859,6 +859,23 @@ fn gh_arguments_name_the_owner() {
         assert_eq!(repo_spec_owner(url), Target::Elsewhere, "{url}");
     }
     assert_eq!(args_owner(&args(&["pr", "view", "https://api.github.com/acme/x/pull/3"]), None), Target::Elsewhere);
+    assert_eq!(args_owner(&args(&["pr", "view", "https://user@github.com/acme/x/pull/3"]), None), repo("acme", "x"));
+    assert_eq!(repo_spec_owner("deploy@github.com:acme/w.git"), repo("acme", "w"));
+    assert_eq!(repo_spec_owner("github.com:acme/w"), repo("acme", "w"));
+    assert_eq!(
+        args_owner(&args(&["issue", "list", "--author", "-R=acme/widgets"]), Some("solo/tool")),
+        Target::Elsewhere
+    );
+    assert_eq!(
+        args_owner(&args(&["pr", "view", "--unknown", "https://github.com/acme/x/pull/3"]), None),
+        Target::Elsewhere
+    );
+    assert_eq!(args_owner(&args(&["repo", "view", "--unknown", "acme/x"]), None), Target::Elsewhere);
+    assert_eq!(
+        args_owner(&args(&["pr", "view", "--web", "https://github.com/acme/x/pull/3"]), None),
+        repo("acme", "x")
+    );
+    assert_eq!(args_owner(&args(&["pr", "list", "--author", "x", "-R", "acme/w"]), None), repo("acme", "w"));
     assert_eq!(args_owner(&args(&["api", "repos/acme"]), None), Target::repo("acme", None));
     assert_eq!(args_owner(&args(&["api", "repos/acme/w?per_page=1"]), None), repo("acme", "w"));
     assert_eq!(repo_spec_owner("acme/w.git"), Target::Repo { owner: "acme".into(), name: Some("w".into()) });
@@ -937,6 +954,23 @@ fn gh_arguments_name_the_owner() {
     assert!(!own_login_command(&args(&["--version"])));
     assert!(own_login_command(&args(&["extension", "exec", "dash"])));
     assert!(own_login_command(&args(&["copilot", "explain", "ls"])));
+    for command in [
+        &["browse"][..],
+        &["ssh-key", "list"],
+        &["gpg-key", "list"],
+        &["gist", "create", "f"],
+        &["skill", "install", "acme/x", "s"],
+        &["search", "repos", "x"],
+        &["status"],
+        &["repo", "create", "x"],
+        &["repo", "fork", "acme/x"],
+        &["repo", "list"],
+    ] {
+        assert!(own_login_command(&args(command)), "{command:?}");
+    }
+    for command in [&["repo", "view", "acme/x"][..], &["pr", "merge", "3"], &["issue", "list"], &["api", "graphql"]] {
+        assert!(!own_login_command(&args(command)), "{command:?}");
+    }
     assert!(!own_login_command(&args(&["discussion", "list"])));
     let config = "version: 1\naliases:\n    co: pr checkout\n\n    'issue mine': issue list --mention @me\n    issue foo:bar: '!gh issue list'\n    \"pr x: y\": pr list\n# note\nhttp_unix_socket:\n    x: y\n";
     let aliases = inspan::agent_github::alias_keys(config);
@@ -1479,6 +1513,22 @@ async fn the_gh_link_checks_the_repository_gh_will_use() {
     let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
     assert_eq!(out, "token=none args=pr list\n", "a remote URL with a port still ranks");
     git(&["remote", "remove", "upstream"]);
+    git(&["remote", "add", "upstream", "deploy@github.com:acme/gadgets.git"]);
+    git(&["config", "remote.upstream.gh-resolved", "base"]);
+    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert_eq!(out, "token=none args=pr list\n", "an SCP remote with any user still ranks");
+    git(&["remote", "remove", "upstream"]);
+    git(&["config", "--add", "remote.origin.gh-resolved", "acme/gadgets"]);
+    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert_eq!(out, "token=none args=pr list\n", "the last gh-resolved value wins");
+    git(&["config", "--unset-all", "remote.origin.gh-resolved"]);
+    git(&["config", "remote.origin.gh-resolved", "base"]);
+    git(&["remote", "add", "local", "../elsewhere"]);
+    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert_eq!(out, "token=none args=pr list\n", "a remote the link cannot read keeps the user login");
+    git(&["remote", "remove", "local"]);
+    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert_eq!(out, format!("token={} args=pr list\n", Fake::token(1)));
     git(&["remote", "add", "mirror", "https://api.github.com/acme/widgets"]);
     let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
     assert_eq!(out, "token=none args=pr list\n", "a remote on a GitHub host gh may skip keeps the user login");

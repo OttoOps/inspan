@@ -147,14 +147,25 @@ before.
 `inspan github-app setup --remove` undoes both, and the uninstallers run it.
 It leaves `useHttpPath` set when it was set before `setup` ran.
 
+The link routes only commands that act on one repository: `gh api`,
+`cache`, `discussion`, `issue`, `label`, `pr`, `release`, `run` and
+`workflow`, and the `gh repo` commands that name an existing repository,
+`view`, `clone`, `sync`, `edit`, `delete`, `archive`, `unarchive`,
+`rename`, `set-default`, `deploy-key` and `autolink`. Every other command
+runs with your own login. That covers account commands such as `gh ssh-key`
+and `gh gist`, `gh repo create`, `fork` and `list`, the commands that start
+another program, such as `gh browse`, `gh copilot` and `gh extension`,
+`gh auth`, `gh config`, and every alias and extension.
+
 To find the repository for `gh`, the link looks at these, in order:
 
-1. the `OWNER/NAME` or URL argument of `gh repo view`, `clone`, `fork`,
-   `edit`, `delete`, `archive`, `unarchive`, `sync`, `create` and
-   `set-default`,
+1. the `OWNER/NAME` or URL argument of a routed `gh repo` command,
 2. a `repos/OWNER/...` endpoint given to `gh api`,
 3. `-R` or `--repo`, the last one when the command repeats it, but not
-   the value of another option such as `--search`,
+   the value of another option such as `--search`. A `-R`, a URL or, for
+   `gh repo`, an `OWNER/NAME` right after an option the link does not know
+   keeps your own login, because the link cannot tell whether that option
+   takes a value,
 4. `GH_REPO`,
 5. a URL argument on github.com that the command reads: a pull request URL
    for `gh pr`, or an issue or pull request URL for `gh issue`, but not
@@ -163,8 +174,10 @@ To find the repository for `gh`, the link looks at these, in order:
    repo set-default` chose, else the remote named `upstream`, `github` or
    `origin`, in that order, else the first remote by name. Only remotes
    whose fetch URL names a github.com repository count, also with a port,
-   `www.`, `ssh.github.com` over SSH or a `git://` scheme. A remote on any
-   other github.com subdomain keeps the command on your own login. When
+   a user name, `www.`, `ssh.github.com` over SSH, an SCP-style
+   `HOST:OWNER/NAME` or a `git://` scheme. A remote on any other github.com
+   subdomain, or one whose URL the link cannot read, keeps the command on
+   your own login. When
    several counted remotes carry a `gh repo set-default` mark, the same
    order picks one.
 
@@ -187,13 +200,11 @@ has `GH_TOKEN` or `GITHUB_TOKEN` set, and every one with `GH_HOST` set to a
 host other than github.com, and every one with a `--hostname` argument
 naming another host, wherever it appears. So do the `gh auth` and `gh config`
 commands, including `gh auth git-credential`, which git runs as a credential
-helper after inspan's own helper has decided. Every command `gh` does not
-ship, such as an alias like the default `co` or an extension, runs with your
-own login too, and so do `gh extension`, `gh copilot`, which runs a separate
-Copilot CLI, and an alias that extends a command,
-such as `gh issue mine`, because the link does not follow what an alias
-expands to or what an extension does. The link reads aliases from `gh`'s
-`config.yml`. A command
+helper after inspan's own helper has decided. An alias that extends a routed
+command, such as `gh issue mine`, runs with your own login too, because the
+link does not follow what an alias expands to. The link reads aliases from
+`gh`'s `config.yml`. When one remote carries several `gh repo set-default`
+marks, the link uses the last, as `gh` does. A command
 that names an owner but no repository, such as `gh api repos/OWNER`, uses the
 owner's installation without checking a repository. When a pull request or
 issue URL argument, or a `gh issue transfer` destination, names another
