@@ -9,6 +9,7 @@ import {
 import "dockview-react/dist/styles/dockview.css";
 import { useCallback, useEffect, useMemo, useRef, useState, type FunctionComponent } from "react";
 import type { Bucket } from "../api/layouts";
+import { singleKey, typingInto } from "../shell/keys";
 import type { PrefStorage } from "../theme/prefs";
 import { WorkbenchContext } from "./context";
 import { WorkbenchController } from "./controller";
@@ -24,11 +25,6 @@ import { useLayoutStore } from "./useLayoutStore";
 import "./workbench.css";
 
 const THEME = { name: "inspan", className: "dockview-theme-inspan" };
-
-function typingInto(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
-}
 
 export interface WorkbenchProps {
   panes: readonly PaneSpec[];
@@ -172,7 +168,7 @@ function DockBench({ panes, presets, sidebar, bucket, editing, onEditingChange, 
         onEditingChange(false);
         return;
       }
-      if (sidebar && e.key === "[" && !e.altKey && !e.ctrlKey && !e.metaKey && !typingInto(e.target)) {
+      if (sidebar && e.key === "[" && singleKey(e)) {
         e.preventDefault();
         toggleRail();
       }
