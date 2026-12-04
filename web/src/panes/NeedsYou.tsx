@@ -78,10 +78,10 @@ function UndoBar({ until, ms }: { until: number; ms: number }) {
   }, [until, ms]);
   return (
     <span className="nc-undo-bar" aria-hidden="true">
-      <span className="nc-undo-track">
+      <span className="nc-undo-track" aria-hidden="true">
         <span className="nc-undo-fill" ref={fill} />
       </span>
-      <span className="nc-undo-secs num" ref={secs} />
+      <span className="nc-undo-secs num" aria-hidden="true" ref={secs} />
     </span>
   );
 }
@@ -193,7 +193,15 @@ function useClamped<T extends HTMLElement>(text: string) {
   useLayoutEffect(() => {
     const node = el.current;
     if (!node) return;
-    const check = () => setCut(node.scrollHeight > node.clientHeight + 1);
+    const check = () => {
+      const shown = node.clientHeight;
+      node.style.setProperty("line-clamp", "none");
+      node.style.setProperty("-webkit-line-clamp", "none");
+      const whole = node.scrollHeight;
+      node.style.removeProperty("line-clamp");
+      node.style.removeProperty("-webkit-line-clamp");
+      setCut(whole > shown + 1);
+    };
     check();
     if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(check);
@@ -248,6 +256,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const rest = heading ? short || (isMergeGate(card) ? "" : ask.detail) : "";
   const more = !!ask.detail && rest !== ask.detail;
   const [askEl, cut] = useClamped<HTMLParagraphElement>(rest);
+  const [titleEl, titleCut] = useClamped<HTMLParagraphElement>(lead);
+  const actHeight = useRef(0);
 
   const setDraft = (value: string) => {
     setDraftText(value);
@@ -259,6 +269,11 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     phase.current = send?.phase ?? null;
     const lost = !document.activeElement || document.activeElement === document.body;
     if (was === "waiting" && send?.phase !== "waiting" && lost && !refocus.current) root.current?.focus();
+  });
+
+  useLayoutEffect(() => {
+    const act = root.current?.querySelector<HTMLElement>(".nc-act");
+    if (act) actHeight.current = act.offsetHeight;
   });
 
   useLayoutEffect(() => {
@@ -354,7 +369,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         </span>
       </p>
       {waiting && send ? (
-        <div className="nc-sending" data-phase={send.phase}>
+        <div className="nc-sending" data-phase={send.phase} style={actHeight.current ? { minHeight: actHeight.current } : undefined}>
           <span className="nc-what">{sent ? `${what}. Waiting for the ticket.` : what}</span>
           {send.phase === "waiting" ? (
             <>
@@ -426,7 +441,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           {send.error}
         </p>
       ) : null}
-      <p className="nc-title nc-open" title={heading ? lead : plain(card.text)} onClick={openDetails}>
+      <p ref={titleEl} className="nc-title nc-open" title={heading ? lead : plain(card.text)} onClick={openDetails}>
         {lead}
       </p>
       <div className="nc-body">
@@ -435,7 +450,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             {rest}
           </p>
         ) : null}
-        {cut || more ? (
+        {cut || titleCut || more ? (
           <button type="button" className="nc-full" aria-label={`Full ask for ${name}`} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)}>
             Full ask
           </button>

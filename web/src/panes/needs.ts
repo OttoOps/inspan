@@ -394,6 +394,8 @@ const TILE_FAIL_WORD: Readonly<Record<string, string>> = { blocker: "Blocker", e
 
 export function mergePr(card: Pick<PlacedCard, "kind" | "text">): number | null {
   if (!isMergeGate(card)) return null;
+  const here = / here:\s*(?:`|\[[^\]]*\]\()?https?:\/\/[^\s/]+\/[^\s]+?\/(?:-\/)?(?:pull|merge_requests)\/(\d+)/.exec(card.text);
+  if (here) return Number(here[1]);
   const said = plain(card.text);
   const url = prRefs(said)[0];
   if (url) return url[1];
@@ -425,14 +427,15 @@ export function tileKey(label: string | null | undefined): TileKey | null {
   return { num: `#${m[2]}`, repo: repo.slice(repo.lastIndexOf("/") + 1) };
 }
 
-export function tileAsk(card: Pick<PlacedCard, "kind" | "text" | "options">, ask: string): string {
+export function tileAsk(card: Pick<PlacedCard, "kind" | "text" | "options" | "label">, ask: string): string {
   const whole = ask.trim();
   let s = whole;
   const opts = card.options.map((o) => o.toLowerCase());
   const said = (q: string) => opts.includes(q.slice(1, -1).toLowerCase());
   if (isMergeGate(card)) {
-    const m = new RegExp(`^Reply (${QUOTED}) to merge (?:PR )?#\\d+(?: at (?:head )?[0-9a-f]{7,40})?[.,;:]?\\s*`, "iu").exec(s);
-    if (m && said(m[1] ?? "")) s = s.slice(m[0].length);
+    const m = new RegExp(`^Reply (${QUOTED}) to merge (?:PR )?#(\\d+)(?: at (?:head )?[0-9a-f]{7,40})?[.,;:]?\\s*`, "iu").exec(s);
+    const n = Number(m?.[2]);
+    if (m && said(m[1] ?? "") && (n === mergePr(card) || tileKey(card.label)?.num === `#${n}`)) s = s.slice(m[0].length);
     const note = /^\((.+)\)\.?$/s.exec(s);
     if (note) s = note[1] ?? "";
   }
