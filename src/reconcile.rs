@@ -725,17 +725,15 @@ impl Wf {
                 moved |= self.store.loose_pr_end(&t.repo, t.number, &self.now(), read_at)?;
             } else if self.store.loose_pr_reopen(&t.repo, t.number)? {
                 moved = true;
-            } else if let Some(mut l) = self.store.loose_pr_get(&t.repo, t.number)?
+            } else if let Some(l) = self.store.loose_pr_get(&t.repo, t.number)?
                 && let Some(h) = l.head.as_deref()
-                && l.head_at.as_deref().is_some_and(|at| {
-                    at < read_at
+                && let Some(at) = l.head_at.as_deref().filter(|at| {
+                    *at < read_at
                         && (crate::wf_pr::same_head(h, &o.head)
                             || self.mins(Some(at)).is_some_and(|m| m > crate::loose::REPORTED_HEAD_KEPT_MINS))
                 })
             {
-                l.head = None;
-                self.store.loose_pr_save(&l)?;
-                moved = true;
+                moved |= self.store.loose_pr_clear_head(&t.repo, t.number, h, at)?;
             }
             if moved {
                 self.changed();

@@ -164,8 +164,7 @@ impl Wf {
         let mut out = Vec::new();
         for row in self.store.loose_prs()?.into_iter().filter(|r| r.ended_at.is_none()) {
             let Some(r) = change_refs(&row.url, &forges).into_iter().next() else { continue };
-            let seen = self.store.pr_seen_get(&row.repo, row.number)?;
-            let seen = match seen {
+            let seen = match checking.then(|| self.store.pr_seen_get(&row.repo, row.number)).transpose()?.flatten() {
                 Some(s) if s.state == "OPEN" => Some(s),
                 None if !checking => None,
                 _ => continue,
