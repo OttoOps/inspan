@@ -1,6 +1,7 @@
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { MarkState } from "./Mark";
-import { isMergeGate, MERGE_GATE, prRefs, safeUrl, shortRef } from "./needs";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { isMergeGate, MERGE_GATE, prRefs, refKey, safeUrl, shortRef } from "./needs";
 import { AD_HOC, ownState, tixKey, titleOf, workerState, type Dispatch, type Ticket, type TreePr, type TreeWorker } from "./tickets";
 
 type PrMark = MarkState;
@@ -139,9 +140,36 @@ export interface PrRow {
   at: number;
 }
 
+export interface LoosePr extends TreePr {
+  thread?: string | null;
+  threadLink?: string | null;
+  threadTitle?: string | null;
+  issue?: string | null;
+  issueRef?: string | null;
+  issueTitle?: string | null;
+  at?: string | null;
+}
+
+export function loosePrs(raw: readonly JsonValue[] | undefined): LoosePr[] {
+  return (raw ?? []).filter((v): v is JsonValue & object => v !== null && typeof v === "object" && !Array.isArray(v)).map((v) => v as unknown as LoosePr);
+}
+
+function looseTicket(p: LoosePr, tickets: readonly Ticket[]): Ticket {
+  const ref = p.issueRef ?? p.issue ?? null;
+  const known = ref ? tickets.find((t) => !t.done && t.issue && refKey(t.issue) === refKey(ref)) : undefined;
+  if (known) return known;
+  const title = p.issueTitle || p.threadTitle || null;
+  return { label: ref ? shortRef(ref) : `#${p.number ?? ""}`, issue: ref, repo: prRepo(p), title, humanTitle: title, pr: p, upAt: p.at ?? null, workers: [] };
+}
+
 const RANK: Record<StationKind, number> = { gate: 0, blocked: 1, ready: 2, review: 3, running: 4, paused: 5, remaining: 6, merged: 7, done: 8 };
 
-export function prRows(tickets: readonly Ticket[], cards: readonly PlacedCard[]): PrRow[] {
+function prIdentity(url: string): string {
+  const m = /^https?:\/\/(?:www\.)?([^\s/]+)\/([^\s?#]+?)\/(?:-\/)?(pull|merge_requests)\/(\d+)(?:[/?#]|$)/i.exec(url.trim());
+  return (m ? `pr:${m[1]}/${m[2]}/${m[3]}/${m[4]}` : `pr:${url}`).toLowerCase();
+}
+
+export function prRows(tickets: readonly Ticket[], cards: readonly PlacedCard[], loose: readonly LoosePr[] = []): PrRow[] {
   const rows: PrRow[] = [];
   const seen = new Set<string>();
   for (const t of tickets) {
@@ -155,8 +183,9 @@ export function prRows(tickets: readonly Ticket[], cards: readonly PlacedCard[])
       const wip = running && prs.every(shut) && (!prs.length || w.prTracked !== true);
       for (const pr of [...prs, ...(wip ? [null] : [])]) {
         const key = pr ? `pr:${pr.url}` : `w:${w?.thread ?? ""}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
+        const id = pr ? prIdentity(pr.url) : key.toLowerCase();
+        if (seen.has(id)) continue;
+        seen.add(id);
         const verdict = pr ? prVerdict(pr) : null;
         rows.push({
           key,
@@ -171,6 +200,15 @@ export function prRows(tickets: readonly Ticket[], cards: readonly PlacedCard[])
         });
       }
     }
+  }
+  for (const p of loose) {
+    const pr = livePr(p);
+    if (!pr || seen.has(prIdentity(pr.url))) continue;
+    seen.add(prIdentity(pr.url));
+    const key = `pr:${pr.url}`;
+    const t = looseTicket(p, tickets);
+    const verdict = prVerdict(pr);
+    rows.push({ key, t, w: null, pr, s: stationOf(null, pr, t, cards), of: 0, merged: verdict === "merged", closed: verdict === "closed", at: Date.parse(p.at ?? "") || 0 });
   }
   return rows.sort((a, b) => RANK[a.s.kind] - RANK[b.s.kind] || b.at - a.at);
 }
@@ -261,13 +299,14 @@ export interface PrView {
 export interface PrViewOptions {
   keep?: (r: PrRow) => boolean;
   order?: Dispatch;
+  loose?: readonly LoosePr[];
 }
 
 const pick = (rows: readonly PrRow[], mode: PrFilter) =>
   mode === "active" ? rows.filter((r) => !r.merged && !r.closed) : mode === "merged" ? rows.filter((r) => r.merged) : [...rows];
 
 export function prView(d: Dispatch, cards: readonly PlacedCard[], mode: PrFilter, opts: PrViewOptions = {}): PrView {
-  const every = prRows(d.tickets, cards);
+  const every = prRows(d.tickets, cards, opts.loose);
   const all = opts.keep ? every.filter(opts.keep) : every;
   const active = pick(all, "active");
   const merged = pick(all, "merged").sort((a, b) => b.at - a.at);

@@ -5526,6 +5526,7 @@ function knownPlaces() {
     for (const t of state.settled.tickets) add(t);
     for (const c of state.cards) add(c);
     for (const f of state.feed) add(f);
+    for (const r of prRows(state.tree, [], state.loosePrs)) if (r.t.loose) add(r.t);
   }
   placesOf = state;
   places = m;
@@ -7099,7 +7100,20 @@ function ticketPill(t, cards, st) {
   return ["idle", "Idle"];
 }
 
-function prRows(tree, cards) {
+function looseTicket(p, tree) {
+  const ref = p.issueRef || p.issue || null;
+  const known = ref && tree.find((t) => !t.done && t.issue && refKey(t.issue) === refKey(ref));
+  if (known) return known;
+  const title = p.issueTitle || p.threadTitle || null;
+  return { label: ref ? shortRef(ref) : "#" + p.number, issue: ref, repo: prRepo(p), title, humanTitle: title, pr: p, upAt: p.at || null, workers: [], loose: true };
+}
+
+function prIdentity(url) {
+  const m = /^https?:\/\/(?:www\.)?([^\s/]+)\/([^\s?#]+?)\/(?:-\/)?(pull|merge_requests)\/(\d+)(?:[/?#]|$)/i.exec(String(url).trim());
+  return (m ? "pr:" + m[1] + "/" + m[2] + "/" + m[3] + "/" + m[4] : "pr:" + url).toLowerCase();
+}
+
+function prRows(tree, cards, loose) {
   const rows = [];
   const seen = new Set();
   for (const t of tree) {
@@ -7113,13 +7127,23 @@ function prRows(tree, cards) {
       const wip = running && prs.every(shut) && (!prs.length || w.prTracked !== true);
       for (const pr of [...prs, ...(wip ? [null] : [])]) {
         const key = pr ? "pr:" + pr.url : "w:" + w.thread;
-        if (seen.has(key)) continue;
-        seen.add(key);
+        const id = pr ? prIdentity(pr.url) : key.toLowerCase();
+        if (seen.has(id)) continue;
+        seen.add(id);
         const s = stationOf(w ? { ...w, pr } : { pr }, t, cards);
         rows.push({ key, t, w, pr, s, of, merged: !!pr && prVerdict(pr) === "merged", closed: !!pr && prVerdict(pr) === "closed",
           at: Date.parse((w || t).upAt) || 0 });
       }
     }
+  }
+  for (const p of loose || []) {
+    const pr = livePr(p);
+    if (!pr || seen.has(prIdentity(pr.url))) continue;
+    seen.add(prIdentity(pr.url));
+    const t = looseTicket(p, tree);
+    const v = prVerdict(pr);
+    rows.push({ key: "pr:" + pr.url, t, w: null, pr, s: stationOf({ pr }, t, cards), of: 0, merged: v === "merged", closed: v === "closed",
+      at: Date.parse(p.at) || 0 });
   }
   const rank = { gate: 0, blocked: 1, ready: 2, review: 3, running: 4, paused: 5, remaining: 6, merged: 7 };
   return rows.sort((a, b) => (rank[a.s.kind] - rank[b.s.kind]) || (b.at - a.at));
@@ -7289,7 +7313,7 @@ function toggleMerged() {
 }
 
 function syncPrs(s) {
-  const all = prRows(s.tree, s.cards);
+  const all = prRows(s.tree, s.cards, s.loosePrs);
   const ctx = filtering() ? filterCtx(s) : null;
   const rows = ctx ? all.filter((r) => matches(prDesc(r, ctx))) : all;
   const active = rows.filter((r) => !r.merged && !r.closed);
@@ -7339,7 +7363,7 @@ function boardHit(s, v) {
   if ([...s.settled.tickets.map((t) => ({ kind: "t", t })), ...s.settled.asks.map((a) => ({ kind: "a", a }))].some((it) => matches(settledDesc(it)))) return true;
   if ([...(s.newIssues || []), ...(s.dismissedIssues || [])].some((i) => matches(newDesc(i)))) return true;
   const ctx = filterCtx(s);
-  return prRows(s.tree, s.cards).some((r) => matches(prDesc(r, ctx)));
+  return prRows(s.tree, s.cards, s.loosePrs).some((r) => matches(prDesc(r, ctx)));
 }
 
 function boardRepos() {

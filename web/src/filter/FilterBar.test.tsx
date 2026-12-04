@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/errors";
 import type { BoardContext } from "../api/generated/BoardContext";
 import type { BoardState } from "../api/generated/BoardState";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { PaneNavContext } from "../layout/nav";
 import { boardState, card } from "../test/fixtures";
 import { mountPane, NOW, pr, ticket, worker } from "../test/tickets";
@@ -185,6 +186,14 @@ describe("FilterBar", () => {
     expect(screen.getByRole("link", { name: "Open acme/widgets#605 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/605");
     await user.clear(search());
     await user.type(search(), "widgets");
+    await settle();
+    expect(screen.queryByText(/Nothing on the board matches/)).toBeNull();
+  });
+
+  it("finds a pull request from a thread inspan did not launch", async () => {
+    const loose = { ...pr(605), thread: "solo", issueRef: "acme/plugin#604", issueTitle: "Board misses the PR" } as unknown as JsonValue;
+    const { user } = await mount({ tree: [ticket(12)], cards: [], loosePrs: [loose] });
+    await user.type(search(), "misses");
     await settle();
     expect(screen.queryByText(/Nothing on the board matches/)).toBeNull();
   });
