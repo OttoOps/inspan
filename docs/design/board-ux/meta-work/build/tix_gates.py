@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Check the built board's report.json: grouped-list gates (C1-C5, the scrolled Issues in progress slices, U1, N1, G11, strict CSP), Needs you and #tele (M2, M3), the Initiatives rollup (M1, M3, M4, C6), the semantic zoom drawer (Z1, Z3b), graph-first Queue & Graph (Z2), the 390 px phone gate (Z3) and the keyboard contract."""
+"""Check the built board's report.json: grouped-list gates (C1-C5, the scrolled Issues in progress slices, U1, N1, G11, strict CSP), Needs you and #tele (M2, M3, the G1 floor), the Initiatives rollup (M1, M3, M4, C6), the semantic zoom drawer (Z1, Z3b), graph-first Queue & Graph (Z2), the 390 px phone gate (Z3) and the keyboard contract.
+
+`tix_gates.py score-g1 <truth.json> <answer.json> [layout]` scores one G1 model reader's answer against a ground truth, as rubric G1 says."""
 
 from __future__ import annotations
 
@@ -375,6 +377,59 @@ def needs_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
             "full": {v: [c["full"] for c in s["cards"]] for v, s in st.items()},
         },
     }
+
+
+def g1_truth(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{"ticket": c["label"], "replies": [o["text"] for o in c["opts"]] or None} for c in cards]
+
+
+def g1_gate(report: dict[str, Any], layout: str) -> dict[str, Any]:
+    cards = report["stills"][f"{layout}-1440-dark"]["needs"]["cards"]
+    checks = {
+        "tickets": [c["label"] for c in cards] == CARD_ORDER,
+        "keys": all(QUALIFIED.match(c["label"] or "") for c in cards),
+        "replies": all(c["opts"] or c["cta"] for c in cards),
+        "inView": all(c["full"] for c in cards),
+    }
+    return {"pass": all(checks.values()), "checks": checks, "truth": g1_truth(cards)}
+
+
+G1_ID = re.compile(r"^\s*(?:(?P<repo>[\w.-]+))?#(?P<num>\d+)\s*$")
+
+
+def g1_id(text: str) -> tuple[str | None, str] | None:
+    m = G1_ID.match(text or "")
+    return (m["repo"], m["num"]) if m else None
+
+
+def g1_reply_ok(said: str, replies: list[str] | None) -> bool:
+    text = (said or "").strip().lower()
+    if replies is None:
+        return bool(text)
+    bare = text.strip('"').strip()
+    wanted = [r.lower() for r in replies]
+    if bare in wanted or any(f'"{r}"' in text for r in wanted):
+        return True
+    return {p.strip().strip('"') for p in re.split(r"\s+or\s+|,\s*", bare)} == set(wanted)
+
+
+def score_g1(answer: dict[str, Any], truth: list[dict[str, Any]]) -> dict[str, Any]:
+    keys = {t["ticket"]: g1_id(t["ticket"]) for t in truth}
+    matched: dict[str, dict[str, Any]] = {}
+    extra, wrong = [], []
+    for w in answer.get("waiting", []):
+        said = g1_id(w.get("ticket", ""))
+        hits = [t for t, k in keys.items() if said and k and k[1] == said[1] and (said[0] is None or said[0] == k[0])]
+        if len(hits) != 1 or hits[0] in matched:
+            extra.append(w.get("ticket"))
+            continue
+        t = next(x for x in truth if x["ticket"] == hits[0])
+        matched[hits[0]] = w
+        if not g1_reply_ok(w.get("reply", ""), t["replies"]):
+            wrong.append({"ticket": hits[0], "said": w.get("reply"), "wanted": t["replies"]})
+    missed = [t for t in keys if t not in matched]
+    unsure = list(answer.get("unsure", []))
+    return {"exact": not (missed or extra or wrong or unsure), "missed": missed, "extra": extra, "wrongReply": wrong, "unsure": unsure}
 
 
 def context_gate(report: dict[str, Any], layout: str) -> dict[str, Any]:
@@ -767,7 +822,28 @@ def parity(report: dict[str, Any]) -> dict[str, Any]:
     return {"pass": all(checks.values()), "checks": checks}
 
 
+def g1_truth_list(raw: Any, layout: str | None) -> list[dict[str, Any]]:
+    if isinstance(raw, dict):
+        if layout is None:
+            raise SystemExit("this truth file holds several layouts; name one")
+        raw = raw.get("layouts", raw)[layout]
+        raw = raw["waiting"] if isinstance(raw, dict) else raw
+    return [{"ticket": t["ticket"], "replies": t["replies"] if "replies" in t else (t.get("options") or None)} for t in raw]
+
+
+def score_main(truth_path: str, answer_path: str, layout: str | None) -> None:
+    truth = g1_truth_list(json.loads(Path(truth_path).read_text(encoding="utf-8")), layout)
+    answer = json.loads(Path(answer_path).read_text(encoding="utf-8"))
+    result = score_g1(answer, truth)
+    print(json.dumps(result, ensure_ascii=False))
+    if not result["exact"]:
+        sys.exit(1)
+
+
 def main() -> None:
+    if len(sys.argv) in (4, 5) and sys.argv[1] == "score-g1":
+        score_main(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) == 5 else None)
+        return
     out = Path(sys.argv[1])
     report = json.loads((out / "report.json").read_text(encoding="utf-8"))
     result: dict[str, Any] = {"layouts": {}}
@@ -778,7 +854,7 @@ def main() -> None:
             "prs": pr_gates(report, layout),
             "new": new_gates(report, layout),
             "page": page_gates(report, layout),
-            "needs": {**needs_gates(report, layout), "context": context_gate(report, layout)},
+            "needs": {**needs_gates(report, layout), "context": context_gate(report, layout), "G1": g1_gate(report, layout)},
             "init": init_gates(report, layout),
             "phone": phone_gates(report, layout),
             "keys": key_gates(report, layout),
@@ -792,6 +868,7 @@ def main() -> None:
     csp = not report["consoleErrors"] and not report["externalRequests"]
     result["CSP"] = {"pass": csp, "consoleErrors": report["consoleErrors"], "externalRequests": report["externalRequests"]}
     result["all_pass"] = ok and csp
+    (out / "g1-truth.json").write_text(json.dumps({lay: g["needs"]["G1"]["truth"] for lay, g in result["layouts"].items()}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     (out / "gates.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     for layout, g in result["layouts"].items():
         for pane, gates in g.items():
