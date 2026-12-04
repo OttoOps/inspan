@@ -77,6 +77,8 @@ const cells = (line: string) =>
     .split(/(?<!\\)\|/)
     .map((x) => x.trim().replace(/\\\|/g, "|"));
 
+const BREAKS_TABLE = /^\s*(?:[-*+]|\d{1,9}[.)])\s/;
+
 export function mdBlocks(src: string): Block[] {
   const lines = src.replace(/\r\n?/g, "\n").trimEnd().split("\n");
   const blocks: Block[] = [];
@@ -91,8 +93,11 @@ export function mdBlocks(src: string): Block[] {
       cur = null;
       return;
     }
-    if (cur?.t === "table" && line.includes("|") && cur.rows.length < TABLE_MAX_ROWS) {
-      cur.rows.push(cells(line).map((c) => mdInline(c)));
+    if (cur?.t === "table" && line.includes("|") && cur.rows.length < TABLE_MAX_ROWS && !BREAKS_TABLE.test(line) && !headOf(line)) {
+      const row = cells(line);
+      const w = Math.max(cur.head.length, 1);
+      if (row.length > w) row.splice(w - 1, row.length, row.slice(w - 1).join(" | "));
+      cur.rows.push(row.map((c) => mdInline(c)));
       return;
     }
     const next = lines[n + 1];

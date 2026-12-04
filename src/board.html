@@ -3161,6 +3161,7 @@ function mdSep(line) {
   const inner = t.slice(t.startsWith("|") ? 1 : 0, t.endsWith("|") && t.length > 1 ? -1 : undefined);
   return inner.split("|").every((c) => /^:?-+:?$/.test(c.trim()));
 }
+const MD_BREAKS_TABLE = /^\s*(?:[-*+]|\d{1,9}[.)])\s/;
 function mdHead(line) {
   const m = /^ {0,3}(#{1,6})[ \t]/.exec(line);
   if (!m) return null;
@@ -3185,7 +3186,13 @@ function mdBlocks(src, cut) {
     const inl = (t) => mdInline(t, tail, false, end);
     let m;
     if (!line.trim()) { cur = null; return; }
-    if (cur && cur.t === "table" && line.includes("|") && cur.rows.length < MD_MAX_ROWS) { cur.rows.push(mdCells(line).map(inl)); return; }
+    if (cur && cur.t === "table" && line.includes("|") && cur.rows.length < MD_MAX_ROWS && !MD_BREAKS_TABLE.test(line) && !mdHead(line)) {
+      const row = mdCells(line);
+      const w = Math.max(cur.head.length, 1);
+      if (row.length > w) row.splice(w - 1, row.length, row.slice(w - 1).join(" | "));
+      cur.rows.push(row.map(inl));
+      return;
+    }
     if (line.includes("|") && n + 1 < lines.length && mdSep(lines[n + 1]) && mdCells(line).length <= MD_MAX_COLS) {
       const head = mdCells(line);
       const align = mdCells(lines[n + 1]).map((x) => /^:-+:$/.test(x) ? "center" : /-:$/.test(x) ? "right" : /^:-/.test(x) ? "left" : "");
@@ -3304,10 +3311,10 @@ function mdItem(it) {
   return li;
 }
 
-const MD_NUM = /^[\s\d.,:%+\-\u2013/]*\d[\s\d.,:%+\-\u2013/]*$/;
+const mdNum = (t) => /\d/.test(t) && /^[\s\d.,:%+\-\u2013/]*$/.test(t);
 
 function mdTable(b) {
-  const num = b.head.map((_, i) => b.rows.length > 0 && b.rows.every((r) => { const t = mdPlain(r[i] || []).trim(); return !t || t === "-" || MD_NUM.test(t); }));
+  const num = b.head.map((_, i) => b.rows.length > 0 && b.rows.every((r) => { const t = mdPlain(r[i] || []).trim(); return !t || t === "-" || mdNum(t); }));
   const cls = (i) => b.align[i] ? "a-" + b.align[i] : num[i] ? "a-right num" : null;
   return h("div", { class: "md-tw" }, h("table", { class: "md-table" },
     h("thead", null, h("tr", null, b.head.map((c, i) => h("th", { scope: "col", class: cls(i) }, mdNodes(c))))),

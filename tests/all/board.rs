@@ -4389,9 +4389,16 @@ async fn a_gate_dialog_keeps_notes_nested_under_an_answer_bullet() {
 async fn a_gate_dialog_parses_long_hostile_lines_without_stalling() {
     let (html, st) = two_gate_page().await;
     let sp = " ".repeat(20_000);
-    let body =
-        ["[".repeat(20_000), "**a ".repeat(5_000), format!("# a{sp}#x"), format!("x{sp}x"), format!("| h |\n|-{sp}x")]
-            .join("\n\n");
+    let digits = "1".repeat(20_000);
+    let body = [
+        "[".repeat(20_000),
+        "**a ".repeat(5_000),
+        format!("# a{sp}#x"),
+        format!("x{sp}x"),
+        format!("| h |\n|-{sp}x"),
+        format!("| n |\n| - |\n| {digits}x |"),
+    ]
+    .join("\n\n");
     let r = drawer_scenario(
         &html,
         &st,
@@ -4443,6 +4450,22 @@ async fn a_gate_dialog_keeps_the_ask_when_an_answer_is_quoted_twice() {
     );
     assert_eq!(r["opts"], json!([["merge", null], ["review again", null]]), "{r}");
     assert!(r["ask"].as_str().unwrap_or("").contains("skip the"), "{r}");
+}
+
+#[tokio::test]
+async fn a_gate_dialog_ends_a_table_at_a_list_item() {
+    let (html, st) = two_gate_page().await;
+    let body = "| a |\n| - |\n| 1 | 2 |\n- Do not run `deploy | sh` before taking a backup";
+    let r = drawer_scenario(
+        &html,
+        &st,
+        &gate_ctx_scenario(
+            body,
+            "return { cells: ctx.msg.querySelectorAll(\"td\").map((t) => t.textContent), li: ctx.msg.querySelectorAll(\"li\").map((l) => l.textContent) };",
+        ),
+    );
+    assert_eq!(r["cells"], json!(["1 | 2"]), "{r}");
+    assert_eq!(r["li"], json!(["Do not run deploy | sh before taking a backup"]), "{r}");
 }
 
 #[tokio::test]

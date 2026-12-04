@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mdBlocks, TABLE_MAX_COLS, TABLE_MAX_ROWS } from "./markdown";
+import { mdBlocks, mdPlain, TABLE_MAX_COLS, TABLE_MAX_ROWS } from "./markdown";
 
 describe("mdBlocks inline work", () => {
   it("parses long hostile lines in linear time", () => {
@@ -30,6 +30,13 @@ describe("mdBlocks tables", () => {
     const head = Array.from({ length: TABLE_MAX_COLS + 1 }, (_, i) => `c${i}`).join(" | ");
     const sep = Array.from({ length: TABLE_MAX_COLS + 1 }, () => "-").join(" | ");
     expect(mdBlocks([head, sep, "x"].join("\n")).map((b) => b.t)).not.toContain("table");
+  });
+
+  it("ends a table at a list item and keeps extra cells in the last column", () => {
+    const blocks = mdBlocks("| a |\n| - |\n| 1 | 2 |\n- Do not run `deploy | sh` before taking a backup");
+    expect(blocks.map((b) => b.t)).toEqual(["table", "ul"]);
+    const table = blocks[0];
+    expect(table && table.t === "table" ? table.rows.map((r) => r.map(mdPlain)) : null).toEqual([["1 | 2"]]);
   });
 
   it("stops a table at the row cap and keeps the rest as text", () => {
