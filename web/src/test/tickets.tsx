@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { vi } from "vitest";
 import type { BoardApi } from "../api/board";
 import type { BoardState } from "../api/generated/BoardState";
+import type { ContextBody } from "../api/generated/ContextBody";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
@@ -110,6 +111,8 @@ export async function mountPane(ui: ReactNode, state: BoardState, opts: { flow?:
     pauseLink: vi.fn(async () => ({ ok: true })),
     closeTicket: vi.fn(async () => ({ ok: true })),
     pendingLaunch: vi.fn(async () => ({})),
+    putContext: vi.fn(async (id: string, body: ContextBody) => ({ context: { id, name: body.name ?? id, spec: body.spec ?? {}, createdAt: "", updatedAt: "" }, rev: 2 })),
+    deleteContext: vi.fn(async (id: string) => ({ deleted: id, rev: 2 })),
   };
   const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
   const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });

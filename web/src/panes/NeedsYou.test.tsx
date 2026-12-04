@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardApi } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { BoardState } from "../api/generated/BoardState";
+import type { ContextBody } from "../api/generated/ContextBody";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { LayoutClient } from "../api/layouts";
@@ -47,6 +48,8 @@ async function mount(state: BoardState, opts: { flow?: FlowView; loopback?: bool
     pauseLink: vi.fn(async () => ({ ok: true })),
     closeTicket: vi.fn(async () => ({ ok: true })),
     pendingLaunch: vi.fn(async () => ({})),
+    putContext: vi.fn(async (id: string, body: ContextBody) => ({ context: { id, name: body.name ?? id, spec: body.spec ?? {}, createdAt: "", updatedAt: "" }, rev: 2 })),
+    deleteContext: vi.fn(async (id: string) => ({ deleted: id, rev: 2 })),
     ...opts.api,
   };
   const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };

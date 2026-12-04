@@ -4,6 +4,7 @@ import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { BoardApi } from "../api/board";
 import { ApiError } from "../api/errors";
+import type { ContextBody } from "../api/generated/ContextBody";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { Bucket, LayoutClient } from "../api/layouts";
 import { DISPATCH_PANES } from "../panes";
@@ -51,6 +52,8 @@ function renderWorkbench({ sidebar = false, bucket = "desktop", editing = false,
     pauseLink: vi.fn(async () => ({ ok: true })),
     closeTicket: vi.fn(async () => ({ ok: true })),
     pendingLaunch: vi.fn(async () => ({})),
+    putContext: vi.fn(async (id: string, body: ContextBody) => ({ context: { id, name: body.name ?? id, spec: body.spec ?? {}, createdAt: "", updatedAt: "" }, rev: 2 })),
+    deleteContext: vi.fn(async (id: string) => ({ deleted: id, rev: 2 })),
   };
   const layouts: LayoutClient = {
     list: vi.fn(async () => boardLayouts()),
