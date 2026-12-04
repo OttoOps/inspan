@@ -61,6 +61,11 @@ struct Fake {
     mints: AtomicUsize,
     auth: Mutex<Vec<String>>,
     fail_mint: Mutex<Option<(u16, Value)>>,
+    selected: Mutex<BTreeMap<u64, Vec<String>>>,
+    repo_lookups: AtomicUsize,
+    omit_selection: Mutex<bool>,
+    renamed: Mutex<BTreeMap<String, String>>,
+    relative_redirect: Mutex<bool>,
 }
 
 impl Fake {
@@ -75,6 +80,40 @@ impl Fake {
 
     fn token(n: usize) -> String {
         format!("ghs_FakeInstallToken{n:04}")
+    }
+
+    fn select(&self, installation: u64, repos: &[&str]) {
+        self.selected.lock().unwrap().insert(installation, repos.iter().map(|r| r.to_string()).collect());
+    }
+
+    fn owner_installation(&self, owner: &str) -> Option<u64> {
+        self.orgs.lock().unwrap().get(owner).copied().or_else(|| self.users.get(owner).copied())
+    }
+}
+
+async fn repo_installation(
+    State(fake): State<Arc<Fake>>,
+    UrlPath((owner, name)): UrlPath<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    fake.repo_lookups.fetch_add(1, Ordering::SeqCst);
+    fake.auth.lock().unwrap().push(headers["authorization"].to_str().unwrap().to_string());
+    if let Some(new) = fake.renamed.lock().unwrap().get(&name).cloned() {
+        let host = headers["host"].to_str().unwrap();
+        let relative = *fake.relative_redirect.lock().unwrap();
+        let to = format!(
+            "{}/repos/{owner}/{new}/installation",
+            if relative { String::new() } else { format!("http://{host}") }
+        );
+        return (StatusCode::MOVED_PERMANENTLY, [("location", to)], Json(json!({"message": "Moved Permanently"})))
+            .into_response();
+    }
+    let reaches = fake.owner_installation(&owner).filter(|id| {
+        fake.selected.lock().unwrap().get(id).is_none_or(|repos| repos.iter().any(|r| r.eq_ignore_ascii_case(&name)))
+    });
+    match reaches {
+        Some(id) => Json(json!({"id": id, "account": {"login": owner}})).into_response(),
+        None => (StatusCode::NOT_FOUND, Json(json!({"message": "Not Found"}))).into_response(),
     }
 }
 
@@ -107,16 +146,18 @@ async fn access_token(State(fake): State<Arc<Fake>>, UrlPath(id): UrlPath<u64>, 
     let issued = fake.issued_at.lock().unwrap().unwrap_or_else(now);
     let minutes = *fake.lifetime_minutes.lock().unwrap();
     let expires = issued.checked_add(SignedDuration::from_mins(minutes)).unwrap();
-    (
-        StatusCode::CREATED,
-        Json(json!({"token": Fake::token(n), "expires_at": iso(expires), "permissions": {}, "installation": id})),
-    )
-        .into_response()
+    let mut body = json!({"token": Fake::token(n), "expires_at": iso(expires), "permissions": {}, "installation": id});
+    if !*fake.omit_selection.lock().unwrap() {
+        let selected = fake.selected.lock().unwrap().contains_key(&id);
+        body["repository_selection"] = json!(if selected { "selected" } else { "all" });
+    }
+    (StatusCode::CREATED, Json(body)).into_response()
 }
 
 async fn start(fake: Fake) -> (Arc<Fake>, String) {
     let fake = Arc::new(fake);
     let app = Router::new()
+        .route("/repos/{owner}/{name}/installation", get(repo_installation))
         .route("/{kind}/{owner}/installation", get(installation))
         .route("/app/installations/{id}/access_tokens", post(access_token))
         .with_state(fake.clone());
@@ -720,6 +761,9 @@ async fn the_gh_link_hands_agent_sessions_the_app_token() {
     assert!(err.is_empty(), "{err}");
     let (_, out, _) = gh.run(&cli, &["pr", "list", "-R", "solo/tool"], &[(THREAD, "thread-1")]).await;
     assert_eq!(out, format!("token={} args=pr list -R solo/tool\n", Fake::token(2)));
+    let (_, out, _) = gh.run(&cli, &["api", "repos/acme/gadgets"], &[(THREAD, "thread-1")]).await;
+    assert_eq!(out, format!("token={} args=api repos/acme/gadgets\n", Fake::token(1)));
+    assert_eq!(cli.s.fake.repo_lookups.load(Ordering::SeqCst), 0, "an all-repositories installation needs no lookup");
 }
 
 #[tokio::test]
@@ -761,19 +805,22 @@ async fn the_gh_link_falls_back_with_one_warning() {
 #[test]
 fn gh_arguments_name_the_owner() {
     use inspan::agent_github::{Target, args_owner};
-    let owner = |o: &str| Target::Owner(o.into());
+    let repo = |o: &str, n: &str| Target::repo(o, Some(n));
     let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(args_owner(&args(&["pr", "view", "-R", "acme/w"]), None), owner("acme"));
-    assert_eq!(args_owner(&args(&["pr", "view", "--repo=acme/w"]), None), owner("acme"));
-    assert_eq!(args_owner(&args(&["pr", "view", "-Racme/w"]), None), owner("acme"));
-    assert_eq!(args_owner(&args(&["pr", "view", "--repo", "github.com/acme/w"]), None), owner("acme"));
+    assert_eq!(args_owner(&args(&["pr", "view", "-R", "acme/w"]), None), repo("acme", "w"));
+    assert_eq!(args_owner(&args(&["pr", "view", "--repo=acme/w"]), None), repo("acme", "w"));
+    assert_eq!(args_owner(&args(&["pr", "view", "-Racme/w"]), None), repo("acme", "w"));
+    assert_eq!(args_owner(&args(&["pr", "view", "--repo", "github.com/acme/w"]), None), repo("acme", "w"));
     assert_eq!(args_owner(&args(&["pr", "view", "-R", "ghe.example.com/acme/w"]), None), Target::Elsewhere);
-    assert_eq!(args_owner(&args(&["issue", "list"]), Some("solo/tool")), owner("solo"));
-    assert_eq!(args_owner(&args(&["api", "-X", "GET", "/repos/acme/w/pulls"]), None), owner("acme"));
+    assert_eq!(args_owner(&args(&["issue", "list"]), Some("solo/tool")), repo("solo", "tool"));
+    assert_eq!(args_owner(&args(&["api", "-X", "GET", "/repos/acme/w/pulls"]), None), repo("acme", "w"));
     assert_eq!(args_owner(&args(&["api", "repos/{owner}/{repo}/pulls"]), None), Target::Unknown);
     assert_eq!(args_owner(&args(&["api", "rate_limit"]), None), Target::Unknown);
-    assert_eq!(args_owner(&args(&["pr", "view", "https://github.com/solo/tool/pull/3"]), None), owner("solo"));
-    assert_eq!(args_owner(&args(&["issue", "view", "https://github.com/solo/tool/issues/3"]), None), owner("solo"));
+    assert_eq!(args_owner(&args(&["pr", "view", "https://github.com/solo/tool/pull/3"]), None), repo("solo", "tool"));
+    assert_eq!(
+        args_owner(&args(&["issue", "view", "https://github.com/solo/tool/issues/3"]), None),
+        repo("solo", "tool")
+    );
     assert_eq!(
         args_owner(&args(&["pr", "create", "--body", "see https://github.com/solo/tool"]), None),
         Target::Unknown
@@ -781,18 +828,127 @@ fn gh_arguments_name_the_owner() {
     let none = Target::Unknown;
     assert_eq!(args_owner(&args(&["pr", "create", "--body", "https://github.com/solo/tool/issues/1"]), None), none);
     let fragment = "https://github.com/solo/tool/pull/3#issuecomment-9";
-    assert_eq!(args_owner(&args(&["pr", "view", fragment]), None), owner("solo"));
-    assert_eq!(args_owner(&args(&["issue", "view", "https://github.com/solo/tool/issues/3?x=1"]), None), owner("solo"));
+    assert_eq!(args_owner(&args(&["pr", "view", fragment]), None), repo("solo", "tool"));
+    assert_eq!(
+        args_owner(&args(&["issue", "view", "https://github.com/solo/tool/issues/3?x=1"]), None),
+        repo("solo", "tool")
+    );
     use inspan::agent_github::url_conflict;
     assert!(url_conflict(&args(&["pr", "view", "--comments", "https://github.com/solo/tool/pull/3"]), "acme"));
     assert!(url_conflict(&args(&["pr", "view", "--comments", fragment]), "acme"));
     assert!(!url_conflict(&args(&["pr", "view", "--comments", "https://github.com/ACME/w/pull/3"]), "acme"));
     assert!(!url_conflict(&args(&["pr", "list"]), "acme"));
     use inspan::agent_github::repo_spec_owner;
-    assert_eq!(repo_spec_owner("git@github.com:acme/w.git"), owner("acme"));
-    assert_eq!(repo_spec_owner("https://x-access-token@github.com/acme/w.git"), owner("acme"));
-    assert_eq!(repo_spec_owner("ssh://git@github.com/acme/w.git"), owner("acme"));
+    assert_eq!(repo_spec_owner("git@github.com:acme/w.git"), repo("acme", "w"));
+    assert_eq!(repo_spec_owner("https://x-access-token@github.com/acme/w.git"), repo("acme", "w"));
+    assert_eq!(repo_spec_owner("ssh://git@github.com/acme/w.git"), repo("acme", "w"));
     assert_eq!(repo_spec_owner("https://gitlab.example.com/acme/w.git"), Target::Elsewhere);
+    assert_eq!(args_owner(&args(&["api", "repos/acme"]), None), Target::repo("acme", None));
+    assert_eq!(args_owner(&args(&["api", "repos/acme/w?per_page=1"]), None), repo("acme", "w"));
+    assert_eq!(repo_spec_owner("acme/w.git"), Target::Repo { owner: "acme".into(), name: Some("w".into()) });
+    assert_eq!(args_owner(&args(&["repo", "view", "acme/x", "--json", "name"]), Some("solo/tool")), repo("acme", "x"));
+    assert_eq!(args_owner(&args(&["repo", "clone", "https://github.com/acme/x.git"]), None), repo("acme", "x"));
+    assert_eq!(args_owner(&args(&["repo", "view", "--json", "name"]), Some("solo/tool")), repo("solo", "tool"));
+    assert_eq!(args_owner(&args(&["repo", "list", "acme/x"]), None), Target::Unknown);
+    assert_eq!(args_owner(&args(&["api", "repos/acme/gadgets"]), Some("acme/widgets")), repo("acme", "gadgets"));
+    assert_eq!(args_owner(&args(&["api", "repos/{owner}/{repo}"]), Some("acme/widgets")), repo("acme", "widgets"));
+    assert_eq!(args_owner(&args(&["repo", "view", "--json=name", "acme/x"]), None), repo("acme", "x"));
+    assert_eq!(args_owner(&args(&["repo", "view", "-b", "feat/x"]), None), Target::Unknown);
+    assert_eq!(args_owner(&args(&["repo", "view", "--web=false", "acme/x"]), None), repo("acme", "x"));
+    assert_eq!(args_owner(&args(&["repo", "view", "--web", "acme/x"]), None), repo("acme", "x"));
+    assert_eq!(args_owner(&args(&["repo", "view", "--", "acme/x"]), None), repo("acme", "x"));
+    assert_eq!(args_owner(&args(&["repo", "clone", "acme/x", "--", "--depth", "a/b"]), None), repo("acme", "x"));
+    use inspan::agent_github::with_api_name;
+    let resolve = |a: &[&str], gh_repo: &str| {
+        let a = args(a);
+        with_api_name(args_owner(&a, Some(gh_repo)), &a)
+    };
+    assert_eq!(resolve(&["api", "repos/{owner}/gadgets/pulls"], "acme/widgets"), repo("acme", "gadgets"));
+    assert_eq!(resolve(&["api", "repos/acme/{repo}/issues"], "acme/gadgets"), repo("acme", "gadgets"));
+    assert_eq!(resolve(&["api", "repos/acme/{repo}/issues"], "solo/tool"), repo("acme", "tool"));
+    assert_eq!(resolve(&["api", "repos/{owner}/{repo}"], "acme/widgets"), repo("acme", "widgets"));
+    assert_eq!(resolve(&["api", "repos/acme/{repo}-docs"], "acme/widgets"), repo("acme", "widgets-docs"));
+    assert_eq!(resolve(&["api", "{owner}/acme/gadgets"], "repos/widgets"), repo("acme", "gadgets"));
+    assert_eq!(resolve(&["api", "orgs/{owner}/teams"], "acme/widgets"), repo("acme", "widgets"));
+    let absolute = ["api", "https://api.github.com/repos/{owner}/gadgets/issues"];
+    assert_eq!(resolve(&absolute, "acme/widgets"), repo("acme", "gadgets"));
+    assert_eq!(resolve(&["api", "HTTPS://API.GitHub.com/repos/acme/gadgets"], "acme/widgets"), repo("acme", "gadgets"));
+    assert_eq!(resolve(&["api", "https://example.invalid/repos/acme/widgets"], "acme/widgets"), Target::Elsewhere);
+    let extra = args(&["api", "repos/acme/widgets", "--input", "https://api.github.com/repos/acme/gadgets"]);
+    assert_eq!(named_repos(&extra, "acme", Some("widgets")), vec!["widgets".to_string(), "gadgets".to_string()]);
+    assert_eq!(resolve(&["api", "repos/{owner}/{nope}"], "acme/widgets"), Target::Elsewhere);
+    let bare = args(&["api", "repos/{owner}/x"]);
+    assert_eq!(with_api_name(args_owner(&bare, None), &bare), Target::Elsewhere, "no base to fill it from");
+    assert_eq!(resolve(&["api", "-H", "Accept: x", "repos/acme/gadgets"], "acme/widgets"), repo("acme", "gadgets"));
+    assert_eq!(
+        resolve(&["api", "--header", "Accept: x", "repos/acme/gadgets"], "acme/widgets"),
+        repo("acme", "gadgets")
+    );
+    use inspan::agent_github::host_elsewhere;
+    assert!(host_elsewhere(&args(&["api", "--hostname", "ghe.example.com", "repos/acme/w"])));
+    assert!(host_elsewhere(&args(&["api", "--hostname=ghe.example.com", "user"])));
+    assert!(!host_elsewhere(&args(&["api", "--hostname", "GitHub.com", "user"])));
+    assert!(!host_elsewhere(&args(&["api", "user"])));
+    assert!(
+        host_elsewhere(&args(&["pr", "create", "--body", "--hostname=example.invalid"])),
+        "unclear keeps your login"
+    );
+    assert!(host_elsewhere(&args(&["api", "--hostname"])));
+    use inspan::agent_github::own_login_command;
+    assert!(own_login_command(&args(&["auth", "token", "-h", "sample.ghe.com"])));
+    assert!(own_login_command(&args(&["auth", "status", "-t", "--hostname", "sample.ghe.com"])));
+    assert!(own_login_command(&args(&["config", "get", "-h", "sample.ghe.com", "git_protocol"])));
+    assert!(!own_login_command(&args(&["pr", "list"])));
+    assert!(host_elsewhere(&args(&["auth", "status", "--hostname", "acme.ghe.com"])));
+    use inspan::agent_github::named_repos;
+    let both = args(&["pr", "diff", "-R", "acme/w", "https://github.com/ACME/x/pull/3"]);
+    assert_eq!(named_repos(&both, "acme", Some("w")), vec!["w".to_string(), "x".to_string()]);
+    assert_eq!(named_repos(&args(&["pr", "list"]), "acme", None), Vec::<String>::new());
+    let transfer = args(&["issue", "transfer", "1", "acme/gadgets", "-R", "acme/widgets"]);
+    assert_eq!(named_repos(&transfer, "acme", Some("widgets")), vec!["widgets".to_string(), "gadgets".to_string()]);
+    assert!(url_conflict(&args(&["issue", "transfer", "1", "solo/tool"]), "acme"));
+    let body = args(&["issue", "create", "--body", "https://github.com/acme/gadgets/issues/1"]);
+    assert_eq!(named_repos(&body, "acme", Some("widgets")), vec!["widgets".to_string()]);
+    assert!(!url_conflict(&args(&["issue", "create", "-b", "https://github.com/solo/tool/issues/1"]), "acme"));
+    for edit in [
+        args(&["repo", "edit", "--default-branch", "acme/widgets", "acme/gadgets"]),
+        args(&["repo", "edit", "acme/gadgets", "--default-branch", "acme/widgets"]),
+        args(&["repo", "edit", "--template", "acme/gadgets"]),
+    ] {
+        let target = args_owner(&edit, Some("acme/widgets"));
+        let Target::Repo { owner, name } = target else { panic!("{edit:?}") };
+        let mut names = named_repos(&edit, &owner, name.as_deref());
+        names.sort();
+        assert!(names.contains(&"gadgets".to_string()), "{edit:?}: {names:?}");
+    }
+    assert!(
+        url_conflict(&args(&["repo", "view", "acme/x", "--weird", "feat/y"]), "acme"),
+        "an unclear value keeps your login"
+    );
+    assert!(!url_conflict(&args(&["repo", "view", "acme/x", "-b", "feat/y"]), "acme"));
+    for sync in [
+        args(&["repo", "sync", "acme/widgets", "--source", "acme/gadgets"]),
+        args(&["repo", "sync", "acme/widgets", "--source=acme/gadgets"]),
+        args(&["repo", "sync", "acme/widgets", "-s", "acme/gadgets"]),
+        args(&["repo", "sync", "acme/widgets", "-sacme/gadgets"]),
+        args(&["repo", "sync", "acme/widgets", "-s=acme/gadgets"]),
+    ] {
+        let mut names = named_repos(&sync, "acme", Some("widgets"));
+        names.sort();
+        assert_eq!(names, vec!["gadgets".to_string(), "widgets".to_string()], "{sync:?}");
+    }
+    let homepage =
+        args(&["repo", "edit", "acme/widgets", "--homepage", "https://docs.example.invalid/products/widgets"]);
+    assert!(!url_conflict(&homepage, "acme"));
+    assert_eq!(named_repos(&homepage, "acme", Some("widgets")), vec!["widgets".to_string()]);
+    let input = args(&["api", "--input", "repos/acme/widgets", "--method", "GET", "repos/{owner}/gadgets"]);
+    let target = with_api_name(args_owner(&input, Some("acme/widgets")), &input);
+    assert_eq!(target, repo("acme", "gadgets"));
+    let mut names = named_repos(&input, "acme", Some("gadgets"));
+    names.sort();
+    assert_eq!(names, vec!["gadgets".to_string(), "widgets".to_string()]);
+    let two = args(&["api", "repos/acme/widgets", "-f", "x=1", "repos/acme/gadgets"]);
+    assert_eq!(named_repos(&two, "acme", Some("widgets")), vec!["widgets".to_string(), "gadgets".to_string()]);
 }
 
 #[test]
@@ -817,13 +973,17 @@ fn the_helper_goes_first_after_the_last_reset() {
 }
 
 #[test]
-fn batched_graphql_variables_name_their_owner() {
-    use inspan::github::request_owner;
-    assert_eq!(request_owner(&json!({"owner": "acme", "name": "w"})).as_deref(), Some("acme"));
-    assert_eq!(request_owner(&json!({"o0": "acme", "r0": "w", "o1": "ACME", "r1": "x"})).as_deref(), Some("acme"));
-    assert_eq!(request_owner(&json!({"o0": "acme", "o1": "solo"})), None);
-    assert_eq!(request_owner(&json!({"labelableId": "I_1", "labelIds": []})), None);
-    assert_eq!(request_owner(&json!({"other": "acme"})), None);
+fn batched_graphql_variables_name_their_repositories() {
+    use inspan::github::{Scope, request_scope};
+    let scope = |o: &str, n: &[&str]| Some(Scope { owner: o.into(), names: n.iter().map(|n| n.to_string()).collect() });
+    assert_eq!(request_scope(&json!({"owner": "acme", "name": "w"})), scope("acme", &["w"]));
+    assert_eq!(request_scope(&json!({"owner": "acme"})), scope("acme", &[]));
+    let batch = json!({"o0": "acme", "r0": "w", "o1": "ACME", "r1": "x", "o2": "acme", "r2": "W"});
+    assert_eq!(request_scope(&batch), scope("acme", &["w", "x"]));
+    assert_eq!(request_scope(&json!({"o0": "acme", "r0": "w", "o1": "acme"})), scope("acme", &[]));
+    assert_eq!(request_scope(&json!({"o0": "acme", "o1": "solo"})), None);
+    assert_eq!(request_scope(&json!({"labelableId": "I_1", "labelIds": []})), None);
+    assert_eq!(request_scope(&json!({"other": "acme"})), None);
 }
 
 fn git_global(home: &Path, args: &[&str]) -> String {
@@ -1013,9 +1173,10 @@ async fn the_gh_link_keeps_your_login_when_a_url_names_another_owner() {
     let cli = Cli::new().await;
     let gh = GhLink::new();
     let url = "https://github.com/solo/tool/pull/3";
-    let (ok, out, err) = gh.run(&cli, &["pr", "view", "--comments", url], &[(THREAD, "thread-1")]).await;
+    let (ok, out, err) =
+        gh.run(&cli, &["pr", "view", "-R", "acme/widgets", "--comments", url], &[(THREAD, "thread-1")]).await;
     assert!(ok, "{err}");
-    assert_eq!(out, format!("token=none args=pr view --comments {url}\n"));
+    assert_eq!(out, format!("token=none args=pr view -R acme/widgets --comments {url}\n"));
     assert_eq!(cli.s.fake.lookups.load(Ordering::SeqCst), 0);
 }
 
@@ -1042,21 +1203,251 @@ async fn remove_keeps_a_use_http_path_that_was_already_set() {
 }
 
 #[test]
-fn node_writes_route_by_the_callers_owner() {
-    use inspan::github::{repo_owner, shared_owner};
-    assert_eq!(shared_owner("acme/a", "ACME/b"), Some("acme"));
-    assert_eq!(shared_owner("acme/a", "solo/b"), None);
-    assert_eq!(repo_owner("acme/a"), Some("acme"));
-    assert_eq!(repo_owner("nope"), None);
+fn node_writes_route_by_the_callers_repositories() {
+    use inspan::github::{Scope, repos_scope};
+    let scope = |o: &str, n: &[&str]| Some(Scope { owner: o.into(), names: n.iter().map(|n| n.to_string()).collect() });
+    assert_eq!(repos_scope(&["acme/a", "ACME/b"]), scope("acme", &["a", "b"]));
+    assert_eq!(repos_scope(&["acme/a", "acme/A"]), scope("acme", &["a"]));
+    assert_eq!(repos_scope(&["acme/a", "solo/b"]), None);
+    assert_eq!(repos_scope(&["acme/a"]), scope("acme", &["a"]));
+    assert_eq!(repos_scope(&["nope"]), None);
+    assert_eq!(repos_scope(&["acme/a", "nope"]), None);
+    assert_eq!(repos_scope(&[]), None);
 }
 
 #[tokio::test]
-async fn a_scoped_owner_reaches_calls_that_name_only_node_ids() {
-    use inspan::github::{as_owner, call_owner};
+async fn a_scoped_repository_reaches_calls_that_name_only_node_ids() {
+    use inspan::github::{as_repos, call_scope};
     let labels = json!({"labelableId": "I_1", "labelIds": []});
-    assert_eq!(call_owner(&labels), None);
-    assert_eq!(as_owner(Some("acme"), async { call_owner(&labels) }).await.as_deref(), Some("acme"));
+    let owner = |s: Option<inspan::github::Scope>| s.map(|s| (s.owner, s.names));
+    assert_eq!(call_scope(&labels), None);
+    let scoped = as_repos(&["acme/w"], async { call_scope(&labels) }).await;
+    assert_eq!(owner(scoped), Some(("acme".into(), vec!["w".into()])));
     let named = json!({"owner": "solo", "name": "tool"});
-    assert_eq!(as_owner(Some("acme"), async { call_owner(&named) }).await.as_deref(), Some("solo"));
-    assert_eq!(as_owner(None, async { call_owner(&labels) }).await, None);
+    let scoped = as_repos(&["acme/w"], async { call_scope(&named) }).await;
+    assert_eq!(owner(scoped), Some(("solo".into(), vec!["tool".into()])));
+    assert_eq!(as_repos(&["acme/w", "solo/tool"], async { call_scope(&labels) }).await, None);
+}
+
+#[tokio::test]
+async fn a_selected_installation_reaches_only_its_repositories() {
+    let s = Setup::new().await;
+    s.fake.select(11, &["widgets"]);
+    let app = s.app();
+    let token = app.token("acme", now()).await.unwrap().unwrap();
+    assert!(!token.all_repos);
+    assert_eq!(app.unreachable(&token, "acme", &["widgets"], false, now()).await.unwrap(), None);
+    assert_eq!(
+        app.unreachable(&token, "ACME", &["Widgets", "gadgets"], false, now()).await.unwrap().as_deref(),
+        Some("gadgets")
+    );
+    assert_eq!(s.fake.repo_lookups.load(Ordering::SeqCst), 2);
+    assert_eq!(app.unreachable(&token, "acme", &["gadgets"], false, now()).await.unwrap().as_deref(), Some("gadgets"));
+    assert_eq!(app.unreachable(&token, "acme", &["widgets"], false, now()).await.unwrap(), None);
+    assert_eq!(s.fake.repo_lookups.load(Ordering::SeqCst), 2, "both answers are cached");
+    assert!(app.known_unreachable("acme", &["gadgets"], now()));
+    assert!(!app.known_unreachable("acme", &["widgets"], now()));
+    let later = now().checked_add(github_app::MISS_TTL).unwrap();
+    assert!(!app.known_unreachable("acme", &["gadgets"], later), "a miss is looked up again after its TTL");
+    s.fake.select(11, &["widgets", "gadgets"]);
+    assert_eq!(app.unreachable(&token, "acme", &["gadgets"], true, now()).await.unwrap(), None, "fresh looks again");
+    let cached = app.token("acme", now()).await.unwrap().unwrap();
+    assert!(cached.cached && !cached.all_repos, "the selection is kept with the cached token");
+    assert!(app.unreachable(&token, "acme", &["../x"], false, now()).await.is_err());
+}
+
+#[tokio::test]
+async fn an_all_repositories_installation_needs_no_repository_lookup() {
+    let s = Setup::new().await;
+    let app = s.app();
+    for _ in 0..2 {
+        let token = app.token("acme", now()).await.unwrap().unwrap();
+        assert!(token.all_repos);
+        assert_eq!(app.unreachable(&token, "acme", &["anything"], false, now()).await.unwrap(), None);
+    }
+    assert_eq!(s.fake.mints.load(Ordering::SeqCst), 1);
+    assert_eq!(s.fake.repo_lookups.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_token_without_a_selection_checks_each_repository() {
+    let fake = Fake::new();
+    *fake.omit_selection.lock().unwrap() = true;
+    let s = Setup::with(fake).await;
+    let app = s.app();
+    let token = app.token("acme", now()).await.unwrap().unwrap();
+    assert!(!token.all_repos);
+    assert_eq!(app.unreachable(&token, "acme", &["widgets"], false, now()).await.unwrap(), None);
+    assert_eq!(s.fake.repo_lookups.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn the_service_route_falls_back_for_a_repository_outside_the_selection() {
+    use inspan::github_app::Route;
+    let s = Setup::new().await;
+    s.fake.select(11, &["widgets"]);
+    let config = s.config();
+    let route = |names: &'static [&'static str]| github_app::route(Some(&config), s.cache(), "acme", names, now());
+    match route(&["gadgets"]).await {
+        Route::User(Some(reason)) => assert!(reason.contains("does not include acme/gadgets"), "{reason}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(route(&["gadgets"]).await, Route::User(None)), "a known miss stays quiet");
+    assert!(matches!(route(&["widgets"]).await, Route::App(_)));
+    assert!(
+        matches!(route(&["widgets", "gadgets"]).await, Route::User(None)),
+        "every named repository must be reachable"
+    );
+    assert!(matches!(route(&[]).await, Route::App(_)), "an unnamed repository routes by owner");
+    assert_eq!(s.fake.repo_lookups.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn the_credential_helper_falls_back_for_a_repository_outside_the_selection() {
+    let fake = Fake::new();
+    fake.select(11, &["widgets"]);
+    let cli = Cli::with(Setup::with(fake).await);
+    let outside = "protocol=https\nhost=github.com\npath=acme/gadgets.git\n\n";
+    let (ok, out, err) = cli.run(&["github-app", "credential", "get"], outside).await;
+    assert!(ok && out.is_empty(), "{out}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains("does not include acme/gadgets") && err.contains("falls back"), "{err}");
+    let (ok, out, err) = cli.run(&["github-app", "credential", "get"], outside).await;
+    assert!(ok && out.is_empty() && err.is_empty(), "{out} {err}");
+    let inside = "protocol=https\nhost=github.com\npath=acme/widgets.git\n\n";
+    let (ok, out, err) = cli.run(&["github-app", "credential", "get"], inside).await;
+    assert!(ok && out.starts_with("username=x-access-token\npassword=ghs_"), "{out} {err}");
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(cli.s.fake.repo_lookups.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn the_gh_link_falls_back_for_a_repository_outside_the_selection() {
+    let fake = Fake::new();
+    fake.select(11, &["widgets"]);
+    let cli = Cli::with(Setup::with(fake).await);
+    let gh = GhLink::new();
+    let env = [(THREAD, "thread-1")];
+    let (ok, out, err) = gh.run(&cli, &["pr", "list", "-R", "acme/gadgets"], &env).await;
+    assert!(ok, "{err}");
+    assert_eq!(out, "token=none args=pr list -R acme/gadgets\n");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains("does not include acme/gadgets") && err.contains("your own GitHub login"), "{err}");
+    let (_, out, err) = gh.run(&cli, &["api", "repos/acme/gadgets"], &env).await;
+    assert_eq!(out, "token=none args=api repos/acme/gadgets\n");
+    assert!(err.is_empty(), "the warning comes once: {err}");
+    let (_, out, err) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert_eq!(out, format!("token={} args=pr list\n", Fake::token(1)), "the checkout's acme/widgets: {err}");
+    let url = "https://github.com/acme/gadgets/pull/3";
+    let (_, out, _) = gh.run(&cli, &["pr", "view", url], &env).await;
+    assert_eq!(out, format!("token=none args=pr view {url}\n"));
+    let (_, out, _) = gh.run(&cli, &["pr", "diff", "-R", "acme/widgets", url], &env).await;
+    assert_eq!(out, format!("token=none args=pr diff -R acme/widgets {url}\n"), "a second named repository counts");
+}
+
+#[tokio::test]
+async fn the_token_command_refuses_a_repository_outside_the_selection_and_looks_again() {
+    let fake = Fake::new();
+    fake.select(11, &["widgets"]);
+    let cli = Cli::with(Setup::with(fake).await);
+    let (ok, out, err) = cli.run(&["github-app", "token", "--repo", "acme/gadgets"], "").await;
+    assert!(!ok && out.is_empty(), "{out}");
+    assert!(err.contains("does not include acme/gadgets"), "{err}");
+    cli.s.fake.select(11, &["widgets", "gadgets"]);
+    let (ok, out, err) = cli.run(&["github-app", "token", "--repo", "acme/gadgets"], "").await;
+    assert!(ok && out.starts_with("ghs_"), "{err}");
+    let input = "protocol=https\nhost=github.com\npath=acme/gadgets.git\n\n";
+    let (_, out, _) = cli.run(&["github-app", "credential", "get"], input).await;
+    assert!(out.starts_with("username=x-access-token"), "the fresh lookup replaced the cached miss: {out}");
+}
+
+#[tokio::test]
+async fn the_gh_link_checks_the_repository_gh_will_use() {
+    let fake = Fake::new();
+    fake.select(11, &["widgets"]);
+    let cli = Cli::with(Setup::with(fake).await);
+    let gh = GhLink::new();
+    let env = [(THREAD, "thread-1")];
+    let (_, out, err) = gh.run(&cli, &["repo", "view", "acme/gadgets"], &env).await;
+    assert_eq!(out, "token=none args=repo view acme/gadgets\n");
+    assert!(err.contains("does not include acme/gadgets"), "{err}");
+    let (_, out, err) = gh.run(&cli, &["auth", "git-credential", "get"], &env).await;
+    assert_eq!(out, "token=none args=auth git-credential get\n", "git's next helper keeps your login: {err}");
+    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert_eq!(out, format!("token={} args=pr list\n", Fake::token(1)));
+    let status = std::process::Command::new("git")
+        .args(["remote", "add", "upstream", "https://github.com/acme/gadgets.git"])
+        .current_dir(&gh.repo)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert_eq!(out, "token=none args=pr list\n", "gh ranks upstream ahead of origin");
+    let git = |a: &[&str]| {
+        assert!(std::process::Command::new("git").args(a).current_dir(&gh.repo).status().unwrap().success())
+    };
+    git(&["remote", "remove", "upstream"]);
+    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert_eq!(out, format!("token={} args=pr list\n", Fake::token(1)));
+    git(&["config", "remote.origin.gh-resolved", "acme/gadgets"]);
+    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert_eq!(out, "token=none args=pr list\n", "a default set to a repository with no remote");
+    let (_, out, _) =
+        gh.run(&cli, &["api", "repos/acme/gadgets"], &[(THREAD, "thread-1"), ("GH_REPO", "acme/widgets")]).await;
+    assert_eq!(out, "token=none args=api repos/acme/gadgets\n", "gh api's endpoint beats GH_REPO");
+    let lookups = cli.s.fake.repo_lookups.load(Ordering::SeqCst);
+    let (_, out, err) = gh.run(&cli, &["api", "--hostname", "ghe.example.com", "repos/acme/widgets"], &env).await;
+    assert_eq!(out, "token=none args=api --hostname ghe.example.com repos/acme/widgets\n", "{err}");
+    assert_eq!(cli.s.fake.repo_lookups.load(Ordering::SeqCst), lookups, "another host costs no lookup");
+}
+
+#[tokio::test]
+async fn the_credential_helper_needs_a_path_for_a_selected_installation() {
+    let fake = Fake::new();
+    fake.select(11, &["widgets"]);
+    let cli = Cli::with(Setup::with(fake).await);
+    let gh = GhLink::new();
+    let mut cmd = command(Path::new(env!("CARGO_BIN_EXE_inspan")), &cli.config, cli.s.dir.path());
+    cmd.args(["github-app", "credential", "get"]).env(THREAD, "thread-1").current_dir(&gh.repo);
+    let (ok, out, err) = finish(cmd, "protocol=https\nhost=github.com\n\n").await;
+    assert!(ok && out.is_empty(), "{out}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains("useHttpPath") && err.contains("falls back"), "{err}");
+}
+
+#[tokio::test]
+async fn an_all_repositories_token_outranks_a_cached_miss() {
+    let fake = Fake::new();
+    fake.select(11, &["widgets"]);
+    *fake.lifetime_minutes.lock().unwrap() = 10;
+    let s = Setup::with(fake).await;
+    let app = s.app();
+    let token = app.token("acme", now()).await.unwrap().unwrap();
+    assert_eq!(app.unreachable(&token, "acme", &["gadgets"], false, now()).await.unwrap().as_deref(), Some("gadgets"));
+    assert!(app.known_unreachable("acme", &["gadgets"], now()));
+    s.fake.selected.lock().unwrap().clear();
+    let later = now().checked_add(SignedDuration::from_mins(6)).unwrap();
+    *s.fake.issued_at.lock().unwrap() = Some(later);
+    let fresh = app.token("acme", later).await.unwrap().unwrap();
+    assert!(!fresh.cached && fresh.all_repos);
+    assert!(!app.known_unreachable("acme", &["gadgets"], later), "the widened installation is used at once");
+}
+
+#[tokio::test]
+async fn a_renamed_repository_follows_github_s_redirect() {
+    let s = Setup::new().await;
+    s.fake.select(11, &["widgets"]);
+    s.fake.renamed.lock().unwrap().insert("old-widgets".into(), "widgets".into());
+    let app = s.app();
+    let token = app.token("acme", now()).await.unwrap().unwrap();
+    assert_eq!(app.unreachable(&token, "acme", &["old-widgets"], false, now()).await.unwrap(), None);
+    assert_eq!(s.fake.repo_lookups.load(Ordering::SeqCst), 2);
+    *s.fake.relative_redirect.lock().unwrap() = true;
+    s.fake.renamed.lock().unwrap().insert("older-widgets".into(), "widgets".into());
+    assert_eq!(app.unreachable(&token, "acme", &["older-widgets"], false, now()).await.unwrap(), None);
+    assert_eq!(s.fake.repo_lookups.load(Ordering::SeqCst), 4);
+    let mut shouting = s.config();
+    shouting.api_url = Some(s.api.replace("http://", "HTTP://"));
+    let app = GithubApp::new(&shouting, s.cache()).unwrap();
+    assert_eq!(app.unreachable(&token, "acme", &["old-widgets"], true, now()).await.unwrap(), None);
 }
