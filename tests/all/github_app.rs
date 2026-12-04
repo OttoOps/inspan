@@ -855,6 +855,10 @@ fn gh_arguments_name_the_owner() {
         assert_eq!(repo_spec_owner(url), repo("acme", "w"), "{url}");
     }
     assert_eq!(repo_spec_owner("https://github.com.example.com/acme/w"), Target::Elsewhere);
+    for url in ["https://api.github.com/acme/w", "https://ssh.github.com/acme/w", "git://gist.github.com/acme/w"] {
+        assert_eq!(repo_spec_owner(url), Target::Elsewhere, "{url}");
+    }
+    assert_eq!(args_owner(&args(&["pr", "view", "https://api.github.com/acme/x/pull/3"]), None), Target::Elsewhere);
     assert_eq!(args_owner(&args(&["api", "repos/acme"]), None), Target::repo("acme", None));
     assert_eq!(args_owner(&args(&["api", "repos/acme/w?per_page=1"]), None), repo("acme", "w"));
     assert_eq!(repo_spec_owner("acme/w.git"), Target::Repo { owner: "acme".into(), name: Some("w".into()) });
@@ -932,10 +936,12 @@ fn gh_arguments_name_the_owner() {
     assert!(!own_login_command(&args(&["pr", "checkout", "12"])));
     assert!(!own_login_command(&args(&["--version"])));
     assert!(own_login_command(&args(&["extension", "exec", "dash"])));
+    assert!(own_login_command(&args(&["copilot", "explain", "ls"])));
     assert!(!own_login_command(&args(&["discussion", "list"])));
-    let config = "version: 1\naliases:\n    co: pr checkout\n\n    'issue mine': issue list --mention @me\n# note\nhttp_unix_socket:\n    x: y\n";
+    let config = "version: 1\naliases:\n    co: pr checkout\n\n    'issue mine': issue list --mention @me\n    issue foo:bar: '!gh issue list'\n    \"pr x: y\": pr list\n# note\nhttp_unix_socket:\n    x: y\n";
     let aliases = inspan::agent_github::alias_keys(config);
-    assert_eq!(aliases, ["co", "issue mine"]);
+    assert_eq!(aliases, ["co", "issue mine", "issue foo:bar", "pr x: y"]);
+    assert!(inspan::agent_github::alias_command(&args(&["issue", "foo:bar"]), &aliases));
     assert!(inspan::agent_github::alias_command(&args(&["issue", "mine", "-L", "5"]), &aliases));
     assert!(!inspan::agent_github::alias_command(&args(&["issue", "list"]), &aliases));
     assert!(!inspan::agent_github::alias_command(&args(&["issue"]), &aliases));
@@ -1473,6 +1479,10 @@ async fn the_gh_link_checks_the_repository_gh_will_use() {
     let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
     assert_eq!(out, "token=none args=pr list\n", "a remote URL with a port still ranks");
     git(&["remote", "remove", "upstream"]);
+    git(&["remote", "add", "mirror", "https://api.github.com/acme/widgets"]);
+    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert_eq!(out, "token=none args=pr list\n", "a remote on a GitHub host gh may skip keeps the user login");
+    git(&["remote", "remove", "mirror"]);
     let (_, out, _) =
         gh.run(&cli, &["api", "repos/acme/gadgets"], &[(THREAD, "thread-1"), ("GH_REPO", "acme/widgets")]).await;
     assert_eq!(out, "token=none args=api repos/acme/gadgets\n", "gh api's endpoint beats GH_REPO");

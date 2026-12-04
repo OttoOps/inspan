@@ -163,8 +163,10 @@ To find the repository for `gh`, the link looks at these, in order:
    repo set-default` chose, else the remote named `upstream`, `github` or
    `origin`, in that order, else the first remote by name. Only remotes
    whose fetch URL names a github.com repository count, also with a port,
-   a subdomain such as `www.` or a `git://` scheme, and when several
-   of them carry a `gh repo set-default` mark, the same order picks one.
+   `www.`, `ssh.github.com` over SSH or a `git://` scheme. A remote on any
+   other github.com subdomain keeps the command on your own login. When
+   several counted remotes carry a `gh repo set-default` mark, the same
+   order picks one.
 
 In a `gh api` endpoint, `{owner}` and `{repo}` take their values from the
 rest of the list, the way `gh` fills them in, also inside a longer segment
@@ -187,7 +189,8 @@ naming another host, wherever it appears. So do the `gh auth` and `gh config`
 commands, including `gh auth git-credential`, which git runs as a credential
 helper after inspan's own helper has decided. Every command `gh` does not
 ship, such as an alias like the default `co` or an extension, runs with your
-own login too, and so do `gh extension` and an alias that extends a command,
+own login too, and so do `gh extension`, `gh copilot`, which runs a separate
+Copilot CLI, and an alias that extends a command,
 such as `gh issue mine`, because the link does not follow what an alias
 expands to or what an extension does. The link reads aliases from `gh`'s
 `config.yml`. A command
