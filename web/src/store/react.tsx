@@ -7,6 +7,10 @@ export function BoardStoreProvider({ store, children }: { store: BoardStore; chi
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;
 }
 
+export function useOptionalBoardStore(): BoardStore | null {
+  return useContext(StoreContext);
+}
+
 export function useBoardStore(): BoardStore {
   const store = useContext(StoreContext);
   if (!store) throw new Error("useBoardStore needs a BoardStoreProvider above it");

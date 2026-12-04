@@ -4493,6 +4493,38 @@ async fn a_gate_dialog_shows_an_oversized_message_as_plain_text() {
 }
 
 #[tokio::test]
+async fn a_gate_dialog_ignores_empty_answer_bullets() {
+    let (html, st) = two_gate_page().await;
+    let r = drawer_scenario(
+        &html,
+        &st,
+        &gate_ctx_scenario("- \"open the PR\":\n- \"review again\":", "return { ...ctx, msg: null };"),
+    );
+    assert_eq!(
+        r["opts"],
+        json!([
+            ["open the PR", "Open it with the last review fix unverified by the reviewer"],
+            ["review again", "For one more gpt-6.2-sol round"]
+        ]),
+        "{r}"
+    );
+}
+
+#[tokio::test]
+async fn a_gate_dialog_keeps_the_ask_when_answer_bullets_replace_the_action_lines_words() {
+    let (html, st) = two_gate_page().await;
+    let line = "reply \"deploy\" or \"hold\"; take a production backup first";
+    let body =
+        format!("**ACTION NEEDED:** {line}\n- \"deploy\": ships the release\n- \"hold\": leaves production unchanged");
+    let r = drawer_scenario(
+        &html,
+        &st,
+        &gate_ctx_custom(line, &["deploy", "hold"], &body, "return { ...ctx, msg: null };"),
+    );
+    assert!(r["ask"].as_str().unwrap_or("").contains("production backup"), "{r}");
+}
+
+#[tokio::test]
 async fn a_gate_dialog_renders_a_bare_url_scheme() {
     let (html, st) = two_gate_page().await;
     let r = drawer_scenario(

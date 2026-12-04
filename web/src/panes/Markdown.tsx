@@ -1,6 +1,20 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type MouseEvent, type ReactNode } from "react";
+import { useOptionalBoardStore } from "../store/react";
 import { mdPlain, type Block, type Line, type ListBlock } from "./markdown";
 import { safeUrl } from "./needs";
+
+function MdLink({ href, children }: { href: string; children: ReactNode }) {
+  const store = useOptionalBoardStore();
+  const click = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (!store || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    if (store.openThread(href)) e.preventDefault();
+  };
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" title={href} onClick={click}>
+      {children}
+    </a>
+  );
+}
 
 export function Inlines({ line }: { line: Line }) {
   return (
@@ -17,9 +31,9 @@ export function Inlines({ line }: { line: Line }) {
         const u = safeUrl(n.href);
         if (!u) return <Inlines key={i} line={n.kids} />;
         return (
-          <a key={i} href={u} target="_blank" rel="noopener noreferrer" title={u}>
+          <MdLink key={i} href={u}>
             {n.bare || !n.kids.length ? u : <Inlines line={n.kids} />}
-          </a>
+          </MdLink>
         );
       })}
     </>

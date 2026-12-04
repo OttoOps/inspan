@@ -218,7 +218,8 @@ function optItem(it: Line[], want: Map<string, number>): { i: number; lines: Lin
     first = [{ t: "text", s: f.s.slice(m[0].length).replace(OPT_SEP, "") }, ...l.slice(1)];
   } else return null;
   if (i === undefined) return null;
-  return { i, lines: [first, ...it.slice(1)].filter((x) => mdPlain(x).trim()) };
+  const lines = [first, ...it.slice(1)].filter((x) => mdPlain(x).trim());
+  return lines.length ? { i, lines } : null;
 }
 
 export interface GateParts {

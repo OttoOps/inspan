@@ -5171,7 +5171,8 @@ function optItem(it, want) {
     first = [{ t: "text", s: f.s.slice(m[0].length).replace(OPT_SEP, "") }, ...l.slice(1)];
   }
   if (i === undefined) return null;
-  return { i, lines: [first, ...it.slice(1)].filter((x) => mdPlain(x).trim()) };
+  const lines = [first, ...it.slice(1)].filter((x) => mdPlain(x).trim());
+  return lines.length ? { i, lines } : null;
 }
 
 function gateParts(c, body) {
@@ -5295,7 +5296,7 @@ function paintCardCtx() {
   const opts = answerable(c) ? c.options || [] : [];
   const said = optWhy(cc);
   const why = opts.map((_, i) => parts.why[i] ? { md: parts.why[i] } : said[i] ? { text: said[i] } : null);
-  const rows = opts.length >= 2 && why.every(Boolean) && askCovered(cc);
+  const rows = opts.length >= 2 && opts.every((_, i) => !parts.why[i] && !(parts.subs[i] && parts.subs[i].length) && said[i]) && askCovered(cc);
   const ask = $("cc-ask");
   const asked = parts.ask && parts.ask.map((l) => ix ? refInline(l, ix) : l);
   if (asked) refPaint(ask, "\u0000decide" + JSON.stringify(parts.ask) + refSig([{ t: "p", lines: asked }]), () => mdLines(asked));
