@@ -5628,7 +5628,7 @@ impl Wf {
                 });
             }
 
-            let ask = if let Some(pool) = &ask_cfg.pool {
+            let mut ask = if let Some(pool) = &ask_cfg.pool {
                 self.inspect_pool(caps_base.as_ref(), pool, "board")
             } else {
                 let source = if ask_cfg.explicit { "board" } else { "default" };
@@ -5656,6 +5656,10 @@ impl Wf {
                 .await
             };
 
+            let targets = [&mut ticket, &mut worker, &mut ask].into_iter();
+            self.report_direct_reserves(&config, targets.chain(&mut repo_overrides).chain(&mut worker_repo_overrides))
+                .await;
+
             if self.models_rev.load(Ordering::Acquire) != rev && attempt < 2 {
                 attempt += 1;
                 continue;
@@ -5680,6 +5684,25 @@ impl Wf {
                 "modelsRev": rev,
                 "modelsSession": self.models_session,
             }));
+        }
+    }
+
+    async fn report_direct_reserves<'a>(&self, config: &Config, targets: impl Iterator<Item = &'a mut Value>) {
+        let targets: Vec<&mut Value> = targets.filter(|t| t["mode"] != "pool").collect();
+        let ids: std::collections::BTreeSet<String> =
+            targets.iter().filter_map(|t| t["instanceId"].as_str().map(String::from)).collect();
+        let usage = if ids.is_empty() {
+            Default::default()
+        } else {
+            self.current_usage_of(&ids.into_iter().collect::<Vec<_>>()).await
+        };
+        for t in targets {
+            let id = t["instanceId"].as_str().map(String::from);
+            let reserve = id.as_deref().map(|i| crate::pools::instance_reserve(&config.instances, i));
+            let why = crate::pools::report_direct_reserve(t, reserve, id.as_deref().and_then(|i| usage.get(i)))
+                .filter(|_| t["error"].is_null());
+            t["status"] = json!(why.as_ref().map(|_| "reserve"));
+            t["reason"] = json!(why);
         }
     }
 

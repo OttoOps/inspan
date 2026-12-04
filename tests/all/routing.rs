@@ -3,7 +3,7 @@ use inspan::config::Config;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use inspan::fake::{Failure, FakeTokens, Rule, disabled_provider, project, provider, thread};
+use inspan::fake::{Failure, FakeTokens, FakeUsage, Rule, disabled_provider, project, provider, thread};
 use inspan::server;
 use inspan::store::{Limit, PickRecord};
 
@@ -173,6 +173,75 @@ async fn usage_stats_without_a_pool_reports_the_single_launch_selection() {
     assert_eq!((m["status"].clone(), m["share"].clone(), m["running"].clone()), (json!("ready"), json!(1), json!(1)));
     assert_eq!(m["driver"], "claudeAgent");
     assert_eq!(v["running"], json!([{"instanceId": "claudeAgent", "threads": 1}]));
+}
+
+fn direct(reserve: Option<f64>, left: Option<f64>) -> H {
+    let c = reserve.map_or_else(|| json!({}), |r| json!({"instances": {"claudeAgent": {"reserve": r}}}));
+    let h = H::build(Vec::new(), Config::from_value(c).unwrap());
+    let u = Arc::new(FakeUsage::default());
+    if let Some(left) = left {
+        u.set("claudeAgent", left, Some(RESET));
+    }
+    h.app.wf.set_usage_source(Some(u));
+    h
+}
+
+fn reserve_fields(m: &Value) -> Value {
+    let num = |v: &Value| v.as_f64().map_or(Value::Null, |n| json!(n));
+    json!([m["status"], m["reason"], num(&m["reserve"]), num(&m["usageLeft"]), m["usageResetsAt"]])
+}
+
+#[tokio::test]
+async fn a_single_target_inside_its_reserve_reports_reserve_status() {
+    for left in [10.0, 6.0] {
+        let v = stats(&direct(Some(10.0), Some(left)), "").await;
+        let m = &v["members"][0];
+        let why = format!("inside its 10% reserve with {left}% left");
+        assert_eq!(reserve_fields(m), json!(["reserve", why, 10.0, left, RESET]));
+        assert_eq!(m["state"], "ready");
+        assert_eq!(m["usageResetsAtLocal"], inspan::clock::local_datetime(RESET.parse().unwrap()));
+    }
+}
+
+#[tokio::test]
+async fn a_single_target_above_its_reserve_or_without_one_stays_ready() {
+    let cases = [
+        (Some(10.0), Some(40.0), json!(["ready", null, 10.0, 40.0, RESET])),
+        (Some(0.0), Some(3.0), json!(["ready", null, 0.0, 3.0, RESET])),
+        (Some(0.0), Some(0.0), json!(["ready", null, 0.0, 0.0, RESET])),
+        (None, Some(3.0), json!(["ready", null, 0.0, 3.0, RESET])),
+        (Some(10.0), None, json!(["ready", null, 10.0, null, null])),
+    ];
+    for (reserve, left, want) in cases {
+        let v = stats(&direct(reserve, left), "").await;
+        assert_eq!(reserve_fields(&v["members"][0]), want, "reserve {reserve:?}, left {left:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_limited_single_target_keeps_its_limit_over_its_reserve() {
+    let h = direct(Some(10.0), Some(2.0));
+    limit(&h, "claudeAgent");
+    let m = stats(&h, "").await["members"][0].clone();
+    assert_eq!((m["status"].clone(), m["usageLeft"].as_f64()), (json!("limited"), Some(2.0)));
+}
+
+#[tokio::test]
+async fn the_models_view_reports_reserve_status_on_direct_targets() {
+    let b = Board::start(direct(Some(10.0), Some(6.0))).await;
+    let (status, v) = b.get("/api/models").await;
+    assert_eq!(status, 200, "{v}");
+    for key in ["ticket", "ask"] {
+        assert_eq!(
+            reserve_fields(&v[key]),
+            json!(["reserve", "inside its 10% reserve with 6% left", 10.0, 6.0, RESET]),
+            "{key}: {}",
+            v[key]
+        );
+    }
+    let b = Board::start(direct(Some(10.0), Some(40.0))).await;
+    let (_, v) = b.get("/api/models").await;
+    assert_eq!(reserve_fields(&v["ticket"]), json!([null, null, 10.0, 40.0, RESET]));
 }
 
 fn run(id: &str, n: u64, instance: &str, completed: &str) -> Value {

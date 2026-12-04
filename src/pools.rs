@@ -97,9 +97,27 @@ impl PoolMember {
     pub fn reserve_in(&self, instances: &Instances) -> Reserve {
         match self.reserve {
             Some(percent) => Reserve { percent, inherited: false },
-            None => Reserve { percent: instances.get(&self.instance_id).map_or(0.0, |i| i.reserve), inherited: true },
+            None => Reserve { percent: instance_reserve(instances, &self.instance_id), inherited: true },
         }
     }
+}
+
+pub fn instance_reserve(instances: &Instances, id: &str) -> f64 {
+    instances.get(id).map_or(0.0, |i| i.reserve)
+}
+
+pub(crate) fn inside_reserve(reserve: f64, usage: Option<&Usage>) -> Option<String> {
+    let left = usage?.left;
+    (reserve > 0.0 && left <= reserve).then(|| format!("inside its {reserve}% reserve with {} left", pct(left)))
+}
+
+pub(crate) fn report_direct_reserve(target: &mut Value, reserve: Option<f64>, usage: Option<&Usage>) -> Option<String> {
+    target["reserve"] = json!(reserve);
+    target["usageLeft"] = json!(usage.map(|u| u.left));
+    target["usageResetsAt"] = json!(usage.and_then(|u| u.resets_at.clone()));
+    target["usageResetsAtLocal"] =
+        json!(usage.and_then(|u| u.resets_at.as_deref()).and_then(parse_ts).map(local_datetime));
+    inside_reserve(reserve?, usage)
 }
 
 fn blank(v: &Option<String>) -> bool {
@@ -634,6 +652,10 @@ impl Wf {
 
     pub fn set_usage_source(&self, source: Option<Arc<dyn UsageSource>>) {
         *self.usage.lock().unwrap_or_else(|e| e.into_inner()) = source;
+    }
+
+    pub(crate) async fn current_usage_of(&self, instances: &[String]) -> BTreeMap<String, Usage> {
+        current(self.usage_of(instances).await, self.clock.now())
     }
 
     pub(crate) async fn usage_of(&self, instances: &[String]) -> BTreeMap<String, Usage> {
