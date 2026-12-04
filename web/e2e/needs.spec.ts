@@ -86,6 +86,10 @@ test("keeps the title still through Undo and tabs answers, more, then Full ask",
   await answer.click();
   await expect(c0.getByRole("button", { name: /^Undo reply/ })).toBeVisible();
   expect((await c0.locator(".nc-title").boundingBox())?.y).toBe(narrow?.y);
+  const status = c0.locator(".nc-what");
+  await status.click();
+  await expect(status).toHaveAttribute("aria-expanded", "true");
+  await expect(status).toHaveCSS("white-space", "normal");
 });
 
 test("opens the full message for a card", async ({ page }) => {

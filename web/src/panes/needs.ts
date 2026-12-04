@@ -99,7 +99,10 @@ function unquoted(t: string): string {
 }
 
 function hereUrl(text: string): string | null {
-  return / here:\s*(?:`|\[[^\]]*\]\()?(https?:\/\/[^\s`)]+)/.exec(unquoted(actionOf(text).line))?.[1] ?? null;
+  const prose = unquoted(actionOf(text).line).replace(/`[^`]*`/g, (q: string, at: number, all: string) =>
+    /\bhere:\s*$/.test(all.slice(0, at)) ? q : " ".repeat(q.length),
+  );
+  return / here:\s*(?:`|\[[^\]]*\]\(\s*<?)?(https?:\/\/[^\s`)<>]+)/.exec(prose)?.[1] ?? null;
 }
 
 function outside(t: string, re: RegExp, to: string): string {

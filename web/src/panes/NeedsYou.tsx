@@ -258,6 +258,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const [askEl, cut] = useClamped<HTMLParagraphElement>(rest);
   const [titleEl, titleCut] = useClamped<HTMLParagraphElement>(lead);
   const actHeight = useRef(0);
+  const [whole, setWhole] = useState(false);
 
   const setDraft = (value: string) => {
     setDraftText(value);
@@ -283,6 +284,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const start = (kind: "answer" | "dismiss", text: string) => {
     if (blocked) return;
     actHeight.current = root.current?.querySelector<HTMLElement>(".nc-act")?.offsetHeight ?? 0;
+    setWhole(false);
     const pending = kind === "answer" ? store.answerCard(card, text) : store.dismissCard(card);
     if (!pending) return;
     if (root.current?.contains(document.activeElement) || document.activeElement === document.body) refocus.current = "undo";
@@ -366,9 +368,9 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       </p>
       {waiting && send ? (
         <div className="nc-sending" data-phase={send.phase} style={actHeight.current ? { minHeight: actHeight.current } : undefined}>
-          <span className="nc-what" title={sent ? `${what}. Waiting for the ticket.` : what}>
+          <button type="button" className="nc-what" aria-expanded={whole} data-open={whole ? "true" : undefined} onClick={() => setWhole((v) => !v)}>
             {sent ? `${what}. Waiting for the ticket.` : what}
-          </span>
+          </button>
           {send.phase === "waiting" ? (
             <>
               <button
