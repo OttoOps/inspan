@@ -115,6 +115,7 @@ a.hbtn { text-decoration: none; }
 .stale { color: var(--need); font-family: var(--mono); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.02em; }
 
 .t-need {
+  position: relative; z-index: 56;
   display: inline-flex; align-items: center; gap: 6px;
   height: 28px; padding: 0 10px; border-radius: var(--r-md);
   background: var(--ochre-bg); border: 1px solid var(--ochre-bd); color: var(--ochre-text);
@@ -131,8 +132,8 @@ a.hbtn { text-decoration: none; }
 .rdot[data-status="reserve"] { background: var(--ochre); }
 .rdot[data-status="limited"] { background: var(--red); border-radius: 1px; }
 .rdot[data-status="unknown"] { background: transparent; border: 2px solid var(--fg-3); }
-.route-pop { translate: calc(-1 * var(--shift, 0px)) 0; }
-.route-pop::before { content: ""; position: absolute; left: 0; right: 0; top: -10px; height: 10px; }
+.route-pop { translate: calc(-1 * var(--shift, 0px)) 0; max-height: var(--room, 70vh); overflow-y: auto; overscroll-behavior: contain; }
+.route[data-open]::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 10px; }
 .rrow { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 2px 8px; align-items: center; }
 .rrow .why { grid-column: 2; }
 .pop .why { color: var(--fg-2); }
@@ -193,7 +194,7 @@ a.hbtn { text-decoration: none; }
   .tele { position: relative; }
   .route { position: static; }
   .route-pop { left: 12px; right: 12px; top: calc(100% + 4px); width: auto; max-width: none; }
-  .route-pop::before { display: none; }
+  .route[data-open]::after { display: none; }
 }
 @media (max-width: 640px) {
   .top { padding: 0 12px; gap: var(--sp-sm); }
@@ -206,3 +207,13 @@ a.hbtn { text-decoration: none; }
   .t-btn { min-height: 36px; }
   .main > .notice { margin: 14px; }
 }
+
+.skips { position: absolute; top: 0; left: 0; z-index: 90; }
+.skip {
+  position: absolute; top: 6px; left: 6px; white-space: nowrap;
+  padding: 8px 12px; border-radius: var(--r-md);
+  background: var(--surface); color: var(--fg); border: 1px solid var(--border-strong);
+  font: 600 13px/1.3 var(--sans); text-decoration: none;
+  transform: translateY(-200%);
+}
+.skip:focus, .skip:focus-visible { transform: none; outline: 2px solid var(--accent); outline-offset: 2px; }

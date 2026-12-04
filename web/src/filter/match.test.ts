@@ -106,6 +106,7 @@ describe("filter matching", () => {
     expect(hit(one(b), "605")).toBe(true);
     expect(hit(one(b), "#605")).toBe(true);
     expect(hit(one(b), "acme/widgets#12")).toBe(true);
+    expect(hit(one(b), "https://github.com/acme/widgets/issues/12")).toBe(true);
     expect(hit(one(b, 2), "LEDGER import")).toBe(true);
     expect(matches(cardDesc(b.cards[0]!, ctx), f({ q: "fail main" }), ctx.known)).toBe(true);
   });
@@ -118,6 +119,8 @@ describe("filter matching", () => {
     expect(matches(prDesc(row, ctx), f({ q: "605" }), ctx.known)).toBe(true);
     expect(matches(prDesc(row, ctx), f({ q: "w-12 label" }), ctx.known)).toBe(true);
     expect(matches(prDesc(row, ctx), f({ q: "gizmo" }), ctx.known)).toBe(false);
+    expect(matches(prDesc(row, ctx), f({ q: "https://github.com/acme/widgets/pull/605" }), ctx.known)).toBe(true);
+    expect(matches(prDesc(row, ctx), f({ q: "https://github.com/acme/gizmo/pull/605" }), ctx.known)).toBe(false);
   });
 
   it("matches an initiative by its name or through its tickets", () => {
@@ -179,7 +182,15 @@ describe("GitHub lookups", () => {
     expect(lookupOf("https://github.com/acme/widgets/issues/7#issuecomment-1", [])).toEqual({ label: "acme/widgets#7", url: "https://github.com/acme/widgets/issues/7" });
     expect(lookupOf("acme/widgets#605", [])).toEqual({ label: "acme/widgets#605", url: "https://github.com/acme/widgets/issues/605" });
     expect(lookupOf("#605", ["acme/widgets"])).toEqual({ label: "acme/widgets#605", url: "https://github.com/acme/widgets/issues/605" });
-    expect(lookupOf("605", ["acme/widgets", "acme/gizmo"])).toEqual({ label: "#605", url: null });
+    expect(lookupOf("605", ["acme/widgets", "acme/gizmo"])).toEqual({
+      label: "#605",
+      url: null,
+      choices: [
+        { label: "acme/widgets#605", url: "https://github.com/acme/widgets/issues/605" },
+        { label: "acme/gizmo#605", url: "https://github.com/acme/gizmo/issues/605" },
+      ],
+    });
+    expect(lookupOf("605", [])).toEqual({ label: "#605", url: null });
     expect(lookupOf("zzzqqq", ["acme/widgets"])).toBeNull();
     expect(reposOf(knownPlaces(board()))).toEqual(["acme/widgets", "acme/gizmo"]);
   });

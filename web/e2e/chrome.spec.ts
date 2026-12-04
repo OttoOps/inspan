@@ -32,11 +32,11 @@ const ROUTING = {
   ],
 };
 
-function state() {
+function state(routing: object = ROUTING) {
   return {
     ...boardState(gateCards(6, 1)),
     service: SERVICE,
-    routing: ROUTING,
+    routing,
     capacity: {
       slotsUsed: 2,
       slotsCap: 2,
@@ -53,13 +53,13 @@ function state() {
 
 let violations: (() => Promise<string[]>) | null = null;
 
-async function open(page: Page, prefs: { theme?: string; layout?: string } = {}) {
+async function open(page: Page, prefs: { theme?: string; layout?: string } = {}, board: object = state()) {
   violations = await watchCsp(page);
   await page.addInitScript((p: { theme?: string; layout?: string }) => {
     if (p.theme) localStorage.setItem("t3board.theme", p.theme);
     if (p.layout) localStorage.setItem("t3board.layout", p.layout);
   }, prefs);
-  await serveBoard(page, state());
+  await serveBoard(page, board);
   await page.goto("./");
   await expect(page.getByRole("button", { name: /^Launch routing/ })).toBeVisible();
 }
@@ -165,6 +165,20 @@ test("the routing popover stays on screen at 860 px", async ({ page, isMobile })
   await open(page);
   await page.getByRole("button", { name: /^Launch routing/ }).click();
   await onTop(page, page.getByRole("group", { name: "Launch routing" }));
+});
+
+test("a large pool's routing popover fits the screen and scrolls", async ({ page, isMobile }) => {
+  const members = Array.from({ length: 30 }, (_, i) => ({ instanceId: `claude-${i}`, status: "ready", share: 1 / 30, reason: "", running: 0 }));
+  await open(page, {}, state({ ...ROUTING, members }));
+  const btn = page.getByRole("button", { name: /^Launch routing/ });
+  if (isMobile) await btn.tap();
+  else await btn.click();
+  const pop = page.getByRole("group", { name: "Launch routing" });
+  await expect(pop).toContainText("claude-29");
+  const box = await pop.boundingBox();
+  const height = page.viewportSize()?.height ?? 0;
+  expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(height);
+  expect(await pop.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
 });
 
 test("the update and skills popovers sit over the strip and panes", async ({ page }) => {

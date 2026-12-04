@@ -80,6 +80,20 @@ describe("panes under the board filter", () => {
     expect(sum("prs")).toBe("2 2 active");
   });
 
+  it("says the search ran in a pane that had nothing to show", async () => {
+    const { find } = await mount({ tree: [ticket(13, { title: "Style the cards" })] });
+    await find("zzzqqq");
+    expect(within(pane("prs")).getByText("No pull requests match the filter.")).toBeInTheDocument();
+  });
+
+  it("says when only a recently merged pull request matches the search", async () => {
+    const merged = pr(70, { state: "merged", verdict: "merged", url: "https://github.com/acme/widgets/pull/70" });
+    const { find } = await mount({ tree: [...tree(), ticket(14, { title: "Merged pane port", workers: [worker("w-14", { done: true, pr: merged })] })] });
+    await find("#70");
+    expect(within(pane("prs")).getByText("No active pull requests match the filter. 1 recently merged does, below.")).toBeInTheDocument();
+    expect(within(pane("prs")).getByRole("button", { name: /^Recently merged, 1/ })).toBeInTheDocument();
+  });
+
   it("gives every pane its own no-match text and a visible/total count when a search empties it", async () => {
     const { find } = await mount();
     await find("zzzqqq");

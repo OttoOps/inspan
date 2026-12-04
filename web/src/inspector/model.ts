@@ -226,7 +226,15 @@ export function sortedWorkers(t: Ticket, cards: readonly PlacedCard[]): Worker[]
 
 export const workerKey = (w: Worker) => w.thread || w.label || "";
 
-export function ticketPr(t: Ticket, fw: Worker | null): TreePr | null {
+export function pickedPr(t: Ticket, url: string | null | undefined): TreePr | null {
+  if (!url) return null;
+  const all = [t, ...((t.workers ?? []) as Worker[])].flatMap((x) => [x.pr, ...(x.otherPrs ?? [])]);
+  return all.find((p) => !!p && p.url === url) ?? null;
+}
+
+export function ticketPr(t: Ticket, fw: Worker | null, url?: string | null): TreePr | null {
+  const picked = pickedPr(t, url);
+  if (picked) return picked;
   const live = (t.workers ?? []).filter((w) => !w.done && livePr(w.pr));
   return (fw && livePr(fw.pr) ? fw.pr : null) ?? (livePr(t.pr) ? t.pr : null) ?? live[live.length - 1]?.pr ?? null;
 }

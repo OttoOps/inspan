@@ -625,7 +625,7 @@ export function IssuesInProgress() {
   };
 
   const ctx: RowCtx = { now, busy, act, jump, wopen, flipWorkers, external };
-  const unmatched = !!view?.filter.on && !!view.d.open.length;
+  const unmatched = !!view?.filter.on;
 
   return (
     <div ref={pane} className="ix-pane" data-by={by} data-short={short ? "" : undefined} onFocus={track} onBlur={untrack}>

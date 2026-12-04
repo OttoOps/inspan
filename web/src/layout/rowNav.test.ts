@@ -24,7 +24,7 @@ const BOARD = `
       <div class="nc-item" data-key="b"><article class="nc" tabindex="-1">B</article></div>
     </div>
   </div></section>
-  <section data-pane="issues"><div class="pane-body">
+  <section data-pane="issues"><header><button class="pane-btn">Maximize</button></header><div class="pane-body">
     <div class="ix-list">
       <div role="listitem" class="ix-group"><button class="ix-hd">Sync engine</button>
         <div role="list">
@@ -49,6 +49,14 @@ describe("row navigation", () => {
     expect(paneBodies(root).map((b) => b.closest<HTMLElement>("[data-pane]")?.dataset.pane)).toEqual(["needs", "issues", "prs"]);
   });
 
+  it("skips a pane the dock hides behind a maximized one", () => {
+    const root = mount(BOARD);
+    root.querySelector<HTMLElement>('[data-pane="needs"]')?.style.setProperty("visibility", "hidden");
+    root.querySelector<HTMLElement>(".pr-hd")?.focus();
+    expect(moveRow(root, document.activeElement, 1)?.dataset.key).toBe("p1");
+    expect(moveRow(root, document.body, 1)?.textContent).toBe("Sync engine");
+  });
+
   it("starts in Needs you when nothing has focus", () => {
     const root = mount(BOARD);
     const el = moveRow(root, document.body, 1);
@@ -66,6 +74,12 @@ describe("row navigation", () => {
     expect(moveRow(root, document.activeElement, 1)?.dataset.key).toBe("t3");
     expect(moveRow(root, document.activeElement, 1)?.dataset.key).toBe("t3");
     expect(moveRow(root, document.activeElement, -1)?.dataset.key).toBe("t1");
+  });
+
+  it("enters the list of the pane whose header has focus", () => {
+    const root = mount(BOARD);
+    root.querySelector<HTMLElement>('[data-pane="issues"] .pane-btn')?.focus();
+    expect(moveRow(root, document.activeElement, 1)?.textContent).toBe("Sync engine");
   });
 
   it("moves from a control inside a row to the next row", () => {

@@ -20,8 +20,12 @@ function shown(el: Element): boolean {
   return el.closest("[hidden]") === null && el.getAttribute("aria-hidden") !== "true";
 }
 
+function rendered(el: HTMLElement): boolean {
+  return shown(el) && getComputedStyle(el).visibility !== "hidden";
+}
+
 export function paneBodies(root: ParentNode): HTMLElement[] {
-  const bodies = [...root.querySelectorAll<HTMLElement>("[data-pane] .pane-body")].filter(shown);
+  const bodies = [...root.querySelectorAll<HTMLElement>("[data-pane] .pane-body")].filter(rendered);
   const rank = (el: HTMLElement) => {
     const i = PANE_ORDER.indexOf(el.closest<HTMLElement>("[data-pane]")?.dataset.pane ?? "");
     return i < 0 ? PANE_ORDER.length : i;
@@ -39,7 +43,7 @@ export function stopOf(el: Element | null): HTMLElement | null {
 
 function currentBody(root: ParentNode, active: Element | null): HTMLElement | null {
   const bodies = paneBodies(root);
-  const holder = active ? bodies.find((b) => b.contains(active)) : undefined;
+  const holder = active ? bodies.find((b) => (b.closest("[data-pane]") ?? b).contains(active)) : undefined;
   if (holder && stopsIn(holder).length) return holder;
   return bodies.find((b) => stopsIn(b).length > 0) ?? null;
 }

@@ -220,6 +220,28 @@ test.describe("desktop", () => {
     await expect(d).toHaveCount(0);
   });
 
+  test("the telemetry Needs you button works over the open drawer", async ({ page }) => {
+    await open(page);
+    await inspectRow(page);
+    await expect(drawer(page)).toBeVisible();
+    await page.locator(".t-need").click();
+    await expect(drawer(page)).toHaveCount(0);
+    await expect(pane(page, "needs").locator('article.nc[data-card="c1"]')).toBeFocused();
+  });
+
+  test("skip links reveal and focus each core pane", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("Tab");
+    const skip = page.getByRole("link", { name: "Skip to Needs you" });
+    await expect(skip).toBeFocused();
+    await expect(skip).toBeInViewport();
+    await page.keyboard.press("Enter");
+    await expect(pane(page, "needs").locator('article.nc[data-card="c1"]')).toBeFocused();
+    await page.getByRole("link", { name: "Skip to PRs in progress" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(pane(page, "prs").locator(":focus")).toHaveCount(1);
+  });
+
   test("zooms between the initiative and an item and closes from the scrim", async ({ page }) => {
     await open(page);
     const go = pane(page, "initiatives").getByRole("button", { name: "Inspect Drawer port" });

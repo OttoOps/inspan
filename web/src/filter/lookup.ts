@@ -3,7 +3,10 @@ import type { Known } from "./match";
 export interface Lookup {
   label: string;
   url: string | null;
+  choices?: { label: string; url: string }[];
 }
+
+const MAX_CHOICES = 6;
 
 const URL_REF = /^https?:\/\/(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+)\/(pull|issues)\/(\d+)\/?(?:[?#].*)?$/i;
 const REPO_REF = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
@@ -25,5 +28,7 @@ export function lookupOf(raw: string, repos: readonly string[]): Lookup | null {
   m = NUM_REF.exec(q);
   if (!m) return null;
   const only = repos.length === 1 ? repos[0] : undefined;
-  return only ? { label: `${only}#${m[1]}`, url: `https://github.com/${only}/issues/${m[1]}` } : { label: `#${m[1]}`, url: null };
+  if (only) return { label: `${only}#${m[1]}`, url: `https://github.com/${only}/issues/${m[1]}` };
+  const choices = repos.slice(0, MAX_CHOICES).map((r) => ({ label: `${r}#${m[1]}`, url: `https://github.com/${r}/issues/${m[1]}` }));
+  return choices.length ? { label: `#${m[1]}`, url: null, choices } : { label: `#${m[1]}`, url: null };
 }

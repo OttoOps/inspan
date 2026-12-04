@@ -51,6 +51,7 @@ import {
   targetKey,
   ticketCards,
   ticketIds,
+  pickedPr,
   ticketPr,
   workerIds,
   workerKey,
@@ -348,7 +349,7 @@ function TicketBody({ t, settled, sub, env }: { t: Ticket; settled: boolean; sub
   const st = settled ? "done" : ticketState(t, cards);
   const workers = sortedWorkers(t, cards);
   const fw = sub.worker ? (workers.find((w) => workerKey(w) === sub.worker) ?? null) : null;
-  const pr = ticketPr(t, fw);
+  const pr = ticketPr(t, fw, sub.pr);
   const gn = flowNodeOf({ kind: "ticket", t, settled }, ctx);
   const ext = !settled && !t.done && !!t.thread && externalThreads(ctx).has(t.thread);
   const prl = livePr(pr);
@@ -719,7 +720,9 @@ function headParts(hit: Hit, sub: InspectTarget, ctx: Ctx): { id: string; tag: s
   const t = hit.t;
   const worker = sub.kind === "ticket" ? sub.worker : null;
   const fw = worker ? (((t.workers ?? []) as Worker[]).find((w) => workerKey(w) === worker) ?? null) : null;
-  return { id: t.label, tag: partTag(t, fw), ids: fw ? workerIds(fw) : ticketIds(t) };
+  const ids = fw ? workerIds(fw) : ticketIds(t);
+  const picked = livePr(pickedPr(t, sub.kind === "ticket" ? sub.pr : null));
+  return { id: t.label, tag: partTag(t, fw), ids: ids && picked ? { ...ids, pr: picked } : ids };
 }
 
 function openedSaid(hit: Hit, sub: InspectTarget, ctx: Ctx): string {
