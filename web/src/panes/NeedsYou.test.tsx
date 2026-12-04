@@ -127,6 +127,28 @@ describe("Needs you pane", () => {
     expect(within(c).getByText("Skills install guide in the README.")).toHaveClass("nc-q");
   });
 
+  it("names the merge by the PR its review link points at, not an earlier PR in the prompt", async () => {
+    await mount(
+      boardState({
+        cards: [card({ options: ["merge"], text: 'Reply "merge" to merge #81 once [PR #60](https://github.com/acme/widgets/pull/60) has landed, here: https://github.com/acme/widgets/pull/81' })],
+      }),
+    );
+    const c = screen.getByRole("article");
+    expect(within(c).getByText("Merge PR #81")).toHaveClass("nc-kind");
+    expect(within(c).queryByText("Merge PR #60")).not.toBeInTheDocument();
+  });
+
+  it("keeps a merge prompt whose number is neither the ticket nor the PR", async () => {
+    await mount(
+      boardState({
+        cards: [card({ options: ["merge"], text: 'Reply "merge" to merge #44 after the release, here: https://github.com/acme/widgets/pull/81' })],
+      }),
+    );
+    const c = screen.getByRole("article");
+    expect(within(c).getByText("Merge PR #81")).toHaveClass("nc-kind");
+    expect(c.textContent).toContain("#44");
+  });
+
   it("keeps a question's ask without the reply the button already says", async () => {
     const tree = [{ thread: "thread-1", label: "widgets#2", title: "widgets#2: Release builds" }];
     await mount(
@@ -725,6 +747,7 @@ describe("Needs you pane", () => {
     expect(css).not.toMatch(/\.nc \{[^}]*ochre/);
     const tight = [...css.matchAll(/@container pane \(([^)]+)\) \{([\s\S]*?)\n\}/g)].find((m) => m[1] === "max-width: 300px");
     expect(tight?.[2]).toMatch(/\.nc-opts \.nc-btn \{[^}]*flex: 1 1 100%/);
+    expect(css).toMatch(/\.nc-menu \{[^}]*max-width: calc\(100cqi - 32px\)/);
   });
 
   it("names the more button and every answer with the ticket", async () => {

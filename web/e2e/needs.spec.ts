@@ -53,6 +53,34 @@ test("holds a reply for five seconds, undoes it, then sends it", async ({ page }
   await expect(card(page, "c1").getByRole("button", { name: "merge, reply to c1 widgets#11" })).toBeVisible();
 });
 
+test("keeps the title still through Undo and tabs answers, more, then Full ask", async ({ page, isMobile }) => {
+  test.skip(isMobile, "uses a desktop viewport");
+  await page.setViewportSize({ width: 2000, height: 1250 });
+  const cards = gateCards(1);
+  cards[0] = {
+    ...cards[0]!,
+    text: `Reply "merge" to merge PR #80 once ${"the canary has run in every region and the dashboards stay green ".repeat(12)}here: https://github.com/acme/widgets/pull/80`,
+  };
+  await serveCards(page, cards);
+  const c0 = card(page, "c0");
+  const answer = c0.getByRole("button", { name: "merge, reply to c0 widgets#10" });
+  const full = c0.getByRole("button", { name: "Full ask for c0 widgets#10" });
+  await expect(full).toBeVisible();
+  await answer.focus();
+  await page.keyboard.press("Tab");
+  await expect(c0.getByRole("button", { name: "hold, reply to c0 widgets#10" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(c0.getByRole("button", { name: "More for c0 widgets#10" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(full).toBeFocused();
+
+  const before = await c0.locator(".nc-title").boundingBox();
+  await answer.click();
+  await expect(c0.getByRole("button", { name: /^Undo reply/ })).toBeVisible();
+  const during = await c0.locator(".nc-title").boundingBox();
+  expect(during?.y).toBe(before?.y);
+});
+
 test("opens the full message for a card", async ({ page }) => {
   await page.route(/\/api\/msg\/m0$/, (route) => route.fulfill({ status: 200, json: { body: "The whole ask, word for word.", from: "worker-0" } }));
   await page.route(/\/api\/cards\/c0\/context$/, (route) => route.fulfill({ status: 200, json: { thread: "worker-0", message: "Last thing the thread said." } }));
