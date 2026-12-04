@@ -7,7 +7,7 @@ import { useBoardFilter } from "../filter/FilterProvider";
 import type { PaneSummary } from "../layout/registry";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend } from "../store/store";
-import { age, bottleneckOf, cardWord, FlowIndex, isFail, parseAsk, plain, safeUrl, sortCards, ticketOf, ticketTitle, toneOf, untok, type Ask, type Tone } from "./needs";
+import { age, bottleneckOf, cardWord, FlowIndex, isFail, isMergeGate, parseAsk, plain, safeUrl, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, toneOf, untok, type Ask, type Tone } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { actionText, askCovered, gateBody, gateParts, linkName, mdBlocks, mdTooBig, optWhy, splitLabel } from "./markdown";
 import { Lines, Markdown } from "./Markdown";
@@ -35,14 +35,29 @@ function KindPill({ card, tone }: { card: PlacedCard; tone: Tone }) {
   );
 }
 
-export function ThreadLink({ href, label, children }: { href: string; label: string; children: string }) {
+export function ThreadLink({
+  href,
+  label,
+  children,
+  role,
+  tabIndex,
+  onPicked,
+}: {
+  href: string;
+  label: string;
+  children: string;
+  role?: "menuitem";
+  tabIndex?: number;
+  onPicked?: () => void;
+}) {
   const store = useBoardStore();
   const click = (e: MouseEvent<HTMLAnchorElement>) => {
+    onPicked?.();
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     if (store.openThread(href)) e.preventDefault();
   };
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} onClick={click}>
+    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} role={role} tabIndex={tabIndex} onClick={click}>
       {children}
     </a>
   );
@@ -71,7 +86,124 @@ function UndoBar({ until, ms }: { until: number; ms: number }) {
   );
 }
 
-interface CardProps {
+type MenuItem = { key: string; label: string; aria?: string; href?: string; disabled?: boolean; onSelect?: (from: HTMLElement) => void };
+
+function MoreMenu({ name, items }: { name: string; items: MenuItem[] }) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const mid = useId();
+
+  const entries = () => [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+  const close = (back: boolean) => {
+    setOpen(false);
+    if (back) btn.current?.focus();
+  };
+
+  useLayoutEffect(() => {
+    if (open) entries()[0]?.focus();
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (!menu.current?.contains(t) && !btn.current?.contains(t)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [open]);
+
+  const keys = (e: KeyboardEvent<HTMLDivElement>) => {
+    const all = entries();
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    const go = (i: number) => {
+      e.preventDefault();
+      all[(i + all.length) % all.length]?.focus();
+    };
+    if (e.key === "ArrowDown") go(at + 1);
+    else if (e.key === "ArrowUp") go(at - 1);
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(all.length - 1);
+    else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+    } else if (e.key === "Tab") setOpen(false);
+  };
+
+  const pick = (item: MenuItem) => {
+    if (item.disabled) return;
+    const from = btn.current;
+    setOpen(false);
+    if (from) item.onSelect?.(from);
+  };
+
+  return (
+    <span className="nc-more">
+      <button
+        ref={btn}
+        type="button"
+        className="nc-btn nc-quiet nc-dots"
+        aria-label={`More for ${name}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? mid : undefined}
+        title="More"
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" && !open) {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
+      >
+        <span aria-hidden="true">⋯</span>
+      </button>
+      {open ? (
+        <div ref={menu} id={mid} role="menu" aria-label={`More for ${name}`} className="nc-menu" onKeyDown={keys}>
+          {items.map((it) =>
+            it.href ? (
+              <ThreadLink key={it.key} href={it.href} label={it.aria ?? it.label} role="menuitem" tabIndex={-1} onPicked={() => close(false)}>
+                {it.label}
+              </ThreadLink>
+            ) : (
+              <button
+                key={it.key}
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                aria-label={it.aria}
+                aria-disabled={it.disabled ? "true" : undefined}
+                onClick={() => pick(it)}
+              >
+                {it.label}
+              </button>
+            ),
+          )}
+        </div>
+      ) : null}
+    </span>
+  );
+}
+
+function useClamped<T extends HTMLElement>(text: string) {
+  const el = useRef<T>(null);
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const node = el.current;
+    if (!node) return;
+    const check = () => setCut(node.scrollHeight > node.clientHeight + 1);
+    check();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(check);
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, [text]);
+  return [el, cut] as const;
+}
+
+interface TileProps {
   card: PlacedCard;
   ask: Ask;
   send: CardSend | null;
@@ -84,9 +216,8 @@ interface CardProps {
   openFull: (card: PlacedCard, from: HTMLElement) => void;
 }
 
-function NeedCard({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull }: CardProps) {
+function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull }: TileProps) {
   const store = useBoardStore();
-  const qid = useId();
   const key = cardKey(card);
   const [draft, setDraftText] = useState(() => store.draft(key));
   const [replying, setReplying] = useState(() => draft !== "");
@@ -99,7 +230,6 @@ function NeedCard({ card, ask, send, title, bottleneck, offline, undoSecs, now, 
   };
   const phase = useRef(send?.phase ?? null);
   const undoBtn = useRef<HTMLButtonElement>(null);
-  const replyBtn = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const refocus = useRef<"undo" | "act" | "reply" | null>(null);
   const tone = toneOf(card);
@@ -110,6 +240,14 @@ function NeedCard({ card, ask, send, title, bottleneck, offline, undoSecs, now, 
   const answerable = !!(card.ticket || card.flow);
   const options = answerable ? card.options : [];
   const primary = options.length === 0 && card.kind !== "report" && !!card.ticket;
+  const tkey = tileKey(card.label);
+  const named = splitLabel(card.label);
+  const heading = title || named?.title || "";
+  const short = tileAsk(card, ask.ask || "");
+  const lead = heading || short || ask.detail || card.id;
+  const rest = heading ? short || (isMergeGate(card) ? "" : ask.detail) : "";
+  const more = !!ask.detail && rest !== ask.detail;
+  const [askEl, cut] = useClamped<HTMLParagraphElement>(rest);
 
   const setDraft = (value: string) => {
     setDraftText(value);
@@ -129,14 +267,14 @@ function NeedCard({ card, ask, send, title, bottleneck, offline, undoSecs, now, 
     refocus.current = null;
     if (want === "undo") undoBtn.current?.focus();
     else if (want === "reply") input.current?.focus();
-    else root.current?.querySelector<HTMLElement>(".nc-act button")?.focus();
+    else root.current?.querySelector<HTMLElement>(".nc-foot button")?.focus();
   });
 
   const start = (kind: "answer" | "dismiss", text: string) => {
     if (blocked) return;
     const pending = kind === "answer" ? store.answerCard(card, text) : store.dismissCard(card);
     if (!pending) return;
-    if (root.current?.contains(document.activeElement)) refocus.current = "undo";
+    if (root.current?.contains(document.activeElement) || document.activeElement === document.body) refocus.current = "undo";
     const secs = `${undoSecs} ${undoSecs === 1 ? "second" : "seconds"}`;
     announce(`${kind === "dismiss" ? `Dismissing ${card.id}` : `Sending ${quote(text)} to ${who}`} in ${secs}. Undo to cancel.`);
   };
@@ -168,24 +306,8 @@ function NeedCard({ card, ask, send, title, bottleneck, offline, undoSecs, now, 
     e.preventDefault();
     e.stopPropagation();
     setReplying(false);
-    replyBtn.current?.focus();
+    root.current?.querySelector<HTMLElement>(".nc-foot button")?.focus();
   };
-
-  const replyButton = (
-    <button
-      ref={replyBtn}
-      type="button"
-      className={primary ? "nc-btn nc-cta" : "nc-btn nc-quiet nc-ic"}
-      aria-label={primary ? `Reply with decision to ${name}` : `Reply in your own words to ${name}`}
-      aria-disabled={card.ticket ? undefined : "true"}
-      aria-expanded={replying}
-      title={card.ticket ? (primary ? undefined : "Reply in your own words") : "This card has no ticket to answer"}
-      onClick={openReply}
-    >
-      {primary ? null : <Icon name="reply" small />}
-      <span className="nc-btn-text">{primary ? "Reply with decision" : "Reply"}</span>
-    </button>
-  );
 
   const link = safeUrl(card.link);
   const review = ask.link && safeUrl(ask.link.href) ? ask.link : null;
@@ -196,28 +318,64 @@ function NeedCard({ card, ask, send, title, bottleneck, offline, undoSecs, now, 
       ? `${sent ? "Dismissed" : "Dismissing"} ${card.id}`
       : `${sent ? "Sent" : "Sending"} ${quote(send.text)} to ${who}`;
 
+  const items: MenuItem[] = [
+    { key: "full", label: "Full message", aria: `Full message for ${name}`, onSelect: (from) => openFull(card, from) },
+    ...(review ? [{ key: "review", label: review.text, aria: `${review.text} for ${name}`, href: review.href }] : []),
+    ...(link ? [{ key: "thread", label: card.worker ? `Open ${card.worker.label}` : "Open the thread", aria: `Open thread ${card.worker?.label ?? card.label ?? ""} for ${card.id}`, href: link }] : []),
+    ...(card.ticket ? [{ key: "reply", label: "Reply in your own words", aria: `Reply in your own words to ${name}`, onSelect: openReply }] : []),
+    { key: "dismiss", label: "Dismiss", aria: `Dismiss ${name}`, disabled: blocked, onSelect: () => start("dismiss", "") },
+  ];
+
+  const ageText = age(card.at, now) || card.atLocal;
+  const label = `${card.label ?? "No ticket"}, ${lead}`;
+
   return (
-    <article ref={root} tabIndex={-1} className={`nc k-${tone}`} data-card={card.id} data-kind={card.kind} data-inspected={isInspected(inspected, target) ? "true" : undefined} aria-labelledby={qid}>
-      <p className="nc-q nc-open" id={qid} title={plain(card.text)} onClick={openDetails}>
-        <KindPill card={card} tone={tone} />
-        <span className="nc-ask">{ask.ask || card.id}</span>
-      </p>
-      <p className="nc-ctx nc-open" onClick={openDetails}>
-        <span className="badge">{card.label ?? "no ticket"}</span>
-        {title ? (
-          <span className="nc-ttl" title={title}>
-            {title}
-          </span>
-        ) : null}
-        <span className="nc-age num" title={card.atLocal || undefined}>
-          {age(card.at, now) || card.atLocal}
+    <article
+      ref={root}
+      tabIndex={-1}
+      className={`nc k-${tone}`}
+      data-card={card.id}
+      data-kind={card.kind}
+      data-inspected={isInspected(inspected, target) ? "true" : undefined}
+      aria-label={label}
+    >
+      <p className="nc-top nc-open" onClick={openDetails}>
+        {tkey ? (
+          <>
+            <span className="nc-num num">{tkey.num}</span>
+            {tkey.repo ? <span className="nc-repo">{tkey.repo}</span> : null}
+          </>
+        ) : (
+          <span className="nc-repo nc-nokey">{card.label ?? "No ticket"}</span>
+        )}
+        <span className={`nc-kind is-${tone}`}>
+          {tone === "fail" ? <Icon name="blocker" small /> : null}
+          {tileKind(card)}
         </span>
       </p>
-      {ask.detail ? (
-        <p className="nc-detail" title={ask.detail}>
-          {ask.detail}
-        </p>
-      ) : null}
+      <p className="nc-title nc-open" title={heading ? lead : plain(card.text)} onClick={openDetails}>
+        {lead}
+      </p>
+      <div className="nc-body">
+        {rest ? (
+          <p ref={askEl} className="nc-q nc-open" title={plain(card.text)} onClick={openDetails}>
+            {rest}
+          </p>
+        ) : null}
+        {cut || more ? (
+          <button type="button" className="nc-full" aria-label={`Full ask for ${name}`} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)}>
+            Full ask
+          </button>
+        ) : null}
+        {bottleneck ? (
+          <p className="nc-bn">
+            <span className="nc-btag">Top bottleneck:</span>
+            <span className="nc-bchain" title={bottleneck}>
+              {bottleneck}
+            </span>
+          </p>
+        ) : null}
+      </div>
       {waiting && send ? (
         <div className="nc-sending" data-phase={send.phase}>
           <span className="nc-what">{sent ? `${what}. Waiting for the ticket.` : what}</span>
@@ -237,7 +395,7 @@ function NeedCard({ card, ask, send, title, bottleneck, offline, undoSecs, now, 
           ) : null}
         </div>
       ) : (
-        <div className="nc-act">
+        <div className="nc-foot">
           {options.length || primary ? (
             <span className="nc-opts">
               {options.map((o, i) => (
@@ -254,53 +412,21 @@ function NeedCard({ card, ask, send, title, bottleneck, offline, undoSecs, now, 
                   {o}
                 </button>
               ))}
-              {primary ? replyButton : null}
-            </span>
-          ) : null}
-          {review ? (
-            <span className="nc-rev">
-              <ThreadLink href={review.href} label={`${review.text} for ${name}`}>
-                {review.text}
-              </ThreadLink>
+              {primary ? (
+                <button type="button" className="nc-btn nc-answer" aria-label={`Reply with decision to ${name}`} aria-expanded={replying} onClick={openReply}>
+                  Reply with decision
+                </button>
+              ) : null}
             </span>
           ) : null}
           <span className="nc-tail">
-            {primary ? null : replyButton}
-            <button
-              type="button"
-              className="nc-btn nc-quiet nc-ic"
-              aria-label={`Dismiss ${name}`}
-              aria-disabled={blocked ? "true" : undefined}
-              title="Dismiss"
-              onClick={() => start("dismiss", "")}
-            >
-              <Icon name="dismiss" small />
-              <span className="nc-btn-text">Dismiss</span>
-            </button>
-            {card.handle ? (
-              <button
-                type="button"
-                className="nc-btn nc-quiet nc-ic"
-                aria-label={`Full ask and context for ${name}`}
-                aria-haspopup="dialog"
-                title="Full message"
-                onClick={(e) => openFull(card, e.currentTarget)}
-              >
-                <Icon name="message" small />
-                <span className="nc-btn-text">Full message</span>
-              </button>
-            ) : null}
+            <span className="nc-age num" title={card.atLocal || undefined}>
+              {ageText}
+            </span>
+            <MoreMenu name={name} items={items} />
           </span>
         </div>
       )}
-      {bottleneck ? (
-        <p className="nc-bn">
-          <span className="nc-btag">Top bottleneck:</span>
-          <span className="nc-bchain" title={bottleneck}>
-            {bottleneck}
-          </span>
-        </p>
-      ) : null}
       {replying && !waiting ? (
         <form className="nc-reply" onSubmit={submit}>
           <input
@@ -308,8 +434,7 @@ function NeedCard({ card, ask, send, title, bottleneck, offline, undoSecs, now, 
             type="text"
             autoComplete="off"
             aria-label={`Reply to ${name}`}
-            placeholder={card.ticket ? "Reply in your own words" : "This card has no ticket to answer"}
-            disabled={!card.ticket}
+            placeholder="Reply in your own words"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={escape}
@@ -318,13 +443,6 @@ function NeedCard({ card, ask, send, title, bottleneck, offline, undoSecs, now, 
             Send
           </button>
         </form>
-      ) : null}
-      {link ? (
-        <p className="nc-th">
-          <ThreadLink href={link} label={`Open thread ${card.worker?.label ?? card.label ?? ""} for ${card.id}`}>
-            {card.worker ? `Open ${card.worker.label}` : "Open the thread"}
-          </ThreadLink>
-        </p>
       ) : null}
       {send?.phase === "failed" ? (
         <p className="nc-err" role="alert">
@@ -659,14 +777,14 @@ export function NeedsYou() {
   return (
     <div ref={pane} className="nc-pane" onFocus={trackFocus}>
       {live}
-      <div className="nc-list" role="list" aria-label="Needs you">
+      <ul className="nc-list" aria-label="Needs you">
         {sorted.map((card) => {
           const key = cardKey(card);
           const inst = cardInstance(card);
           const send = sends.find((s) => s.id === card.id && s.inst === inst) ?? null;
           return (
-            <div role="listitem" key={key} className="nc-item" data-key={key}>
-              <NeedCard
+            <li key={key} className="nc-item" data-key={key}>
+              <NeedsTile
                 card={card}
                 ask={asks.get(key) ?? parseAsk(card)}
                 send={send}
@@ -678,10 +796,10 @@ export function NeedsYou() {
                 announce={announce}
                 openFull={openFull}
               />
-            </div>
+            </li>
           );
         })}
-      </div>
+      </ul>
       {fullCard ? (
         <FullMessage
           card={fullCard}

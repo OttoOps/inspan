@@ -389,3 +389,57 @@ export function answeredText(head: string, label: string): string {
   const t = parseAsk({ text: head, label }).ask.replace(new RegExp(`^Reply (?:${QUOTED}) to `, "u"), "");
   return /^[A-Z][a-z]/.test(t) ? (t[0] ?? "").toLowerCase() + t.slice(1) : t;
 }
+
+const TILE_FAIL_WORD: Readonly<Record<string, string>> = { blocker: "Blocker", error: "Error", escalate: "Escalated" };
+
+export function mergePr(card: Pick<PlacedCard, "kind" | "text">): number | null {
+  if (!isMergeGate(card)) return null;
+  const said = plain(card.text);
+  const url = prRefs(said)[0];
+  if (url) return url[1];
+  const m = /\bmerge (?:PR )?#(\d+)\b/i.exec(said) ?? /#(\d+)\b/.exec(said);
+  return m ? Number(m[1]) : null;
+}
+
+export function tileKind(card: Pick<PlacedCard, "kind" | "text" | "flow" | "options">): string {
+  const fail = TILE_FAIL_WORD[card.kind];
+  if (fail) return fail;
+  if (card.kind === "report") return "Report";
+  const pr = mergePr(card);
+  if (pr !== null) return `Merge PR #${pr}`;
+  if (isMergeGate(card)) return "Merge";
+  if (card.flow) return "Launch";
+  if (card.kind === "gate") return "Question";
+  return cap(card.kind);
+}
+
+export interface TileKey {
+  num: string;
+  repo: string;
+}
+
+export function tileKey(label: string | null | undefined): TileKey | null {
+  const m = /^(.*?)#(\d+)(?::\s.*)?$/s.exec((label ?? "").trim());
+  if (!m) return null;
+  const repo = (m[1] ?? "").trim();
+  return { num: `#${m[2]}`, repo: repo.slice(repo.lastIndexOf("/") + 1) };
+}
+
+export function tileAsk(card: Pick<PlacedCard, "kind" | "text" | "options">, ask: string): string {
+  const whole = ask.trim();
+  let s = whole;
+  const opts = card.options.map((o) => o.toLowerCase());
+  const said = (q: string) => opts.includes(q.slice(1, -1).toLowerCase());
+  if (isMergeGate(card)) {
+    const m = new RegExp(`^Reply (${QUOTED}) to merge (?:PR )?#\\d+(?: at (?:head )?[0-9a-f]{7,40})?[.,;:]?\\s*`, "iu").exec(s);
+    if (m && said(m[1] ?? "")) s = s.slice(m[0].length);
+    const note = /^\((.+)\)\.?$/s.exec(s);
+    if (note) s = note[1] ?? "";
+  }
+  const after = new RegExp(`^Reply (${QUOTED}) after you `, "u").exec(s);
+  if (after && said(after[1] ?? "")) s = s.slice(after[0].length);
+  s = s.trim();
+  if (!s || s === whole) return s;
+  s = cap(s);
+  return /[.?!…:]$/.test(s) ? s : s + ".";
+}
