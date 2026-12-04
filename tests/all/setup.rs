@@ -253,16 +253,36 @@ fn detect_offers_a_namespaced_and_a_bare_sol_loop() {
             ("sol-loop".into(), bare_path.to_string_lossy().into_owned()),
         ])
     );
-    assert!(review.get("suggest").is_none());
+    assert!(review["suggest"].as_str().unwrap().starts_with("review-loop"), "{review}");
 }
 
 #[test]
-fn detect_suggests_tstacks_sol_loop_when_none_is_installed() {
+fn detect_suggests_the_bundled_review_loop_when_none_is_installed() {
     let s = SetupEnv::new();
     let review = s.detect(&[])["slots"]["review"].clone();
     assert_eq!(review["found"], json!({}));
-    assert_eq!(review["missing"], json!(["sol-loop", "review-loop"]));
-    assert!(review["suggest"].as_str().unwrap().contains("https://github.com/t3dotgg/tstack"));
+    assert_eq!(review["missing"], json!(["review-loop", "sol-loop"]));
+    let suggest = review["suggest"].as_str().unwrap();
+    assert!(suggest.contains("review-loop") && suggest.contains("inspan skills install"), "{suggest}");
+}
+
+#[test]
+fn detect_suggests_the_bundled_review_loop_when_only_a_plugin_copy_is_installed() {
+    let s = SetupEnv::new();
+    let (root, _) = s.plugin_skill("cbrip", "review-loop");
+    s.install_plugins(&[("cbrip", &root)]);
+    let review = s.detect(&[])["slots"]["review"].clone();
+    assert_eq!(review["found"]["review-loop"][0]["name"], "cbrip:review-loop");
+    assert!(review["suggest"].as_str().unwrap().contains("inspan skills install"), "{review}");
+}
+
+#[test]
+fn detect_offers_the_installed_review_loop_and_suggests_nothing() {
+    let s = SetupEnv::new();
+    let path = s.skill(&s.home.join(".agents/skills"), "review-loop", false);
+    let review = s.detect(&[])["slots"]["review"].clone();
+    assert_eq!(review["found"]["review-loop"][0]["path"], path.to_string_lossy().as_ref());
+    assert!(review.get("suggest").is_none(), "{review}");
 }
 
 #[test]
@@ -373,7 +393,7 @@ async fn detect_lists_enabled_providers_and_their_models_and_summary() {
     assert_eq!(d["config"]["exists"], false);
     assert_eq!(d["config"]["path"], want_config);
     assert!(d["summary"].as_array().unwrap().contains(&json!(
-        "review: none (no reviewer installed; suggest sol-loop from https://github.com/t3dotgg/tstack) [default]"
+        "review: none (no reviewer installed; suggest review-loop, which ships with inspan: run `inspan skills install`) [default]"
     )));
 }
 

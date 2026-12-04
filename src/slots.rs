@@ -36,11 +36,11 @@ pub const REVIEWER_ROLE: &str = "reviewer";
 pub const PROFILE_KEYS: &[&str] = &["models", "review", "passes"];
 const REVIEW_KEYS: &[&str] = &["skill", "args"];
 const REVIEWER_DEFAULT_NOTE: &str = "the review skill's own default";
-const DEFAULT_REVIEW: &str = "sol-loop";
+const DEFAULT_REVIEW: &str = "review-loop";
 pub const DEFAULT_PROVIDER: &str = "claudeAgent";
 pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
 pub const DEFAULT_EFFORT: &str = "high";
-const REVIEW_SUGGESTION: &str = "sol-loop from https://github.com/t3dotgg/tstack";
+pub const REVIEW_SUGGESTION: &str = "review-loop, which ships with inspan: run `inspan skills install`";
 const POOL_NOTE: &str = "inspan picks the instance at launch with wf.pick";
 
 fn re(pattern: &str) -> Regex {
@@ -2474,7 +2474,7 @@ impl Resolved {
         let resolver = Resolver::from_disk(s.skills.clone(), &s.listed);
         let review = if !eff.review_set {
             let hit = resolver.resolve(DEFAULT_REVIEW);
-            if hit["status"] == "missing" {
+            if hit["status"] == "missing" || hit["name"] != DEFAULT_REVIEW {
                 json!({"slot": "review", "source": "default", "skill": null, "args": null,
                        "note": format!("no reviewer installed; suggest {REVIEW_SUGGESTION}")})
             } else {

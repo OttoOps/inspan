@@ -7,19 +7,18 @@ use serde_json::{Map, Value, json};
 
 use crate::platform;
 use crate::skills::{self, Bundle};
-use crate::slots::{self, CONFIG_VERSION, Enabled, Folders, MODEL_ROLES, Resolver, SLOTS};
+use crate::slots::{self, CONFIG_VERSION, Enabled, Folders, MODEL_ROLES, REVIEW_SUGGESTION, Resolver, SLOTS};
 use crate::steps::{
     self, ANTIGRAVITY_STEP, AntigravityState, CODEX_STEP, Env, HEADER_STEP, Kind, RETIRE_T3WF_STEP, RULE_STEP,
     RegState, RetireState, RuleState,
 };
 
 pub const DEFAULT_PORT: u16 = 47731;
-pub const REVIEW_SOURCE: &str = "https://github.com/t3dotgg/tstack";
 pub const RECORD_KEYS: &[&str] = &["writtenBy", "steps"];
 
 const EFFORT_OPTIONS: &[&str] = &["effort", "reasoningEffort", "thinking_level", "thought_level"];
 const SUGGESTED: &[(&str, &[&str])] = &[
-    ("review", &["sol-loop", "review-loop"]),
+    ("review", &["review-loop", "sol-loop"]),
     ("passes", &["unslop", "pr"]),
     ("credentials", &["aws-sso-login"]),
     ("delivery", &["deploy"]),
@@ -313,8 +312,10 @@ pub fn candidates(resolver: &Resolver, eff: &Value, listed: &[String]) -> Value 
         if !others.is_empty() {
             entry["installedInstead"] = Value::Object(others);
         }
-        if *slot == "review" && !entry["found"].as_object().is_some_and(|f| f.contains_key("sol-loop")) {
-            entry["suggest"] = json!(format!("sol-loop from {REVIEW_SOURCE}"));
+        let bundled =
+            entry["found"]["review-loop"].as_array().is_some_and(|c| c.iter().any(|s| s["name"] == "review-loop"));
+        if *slot == "review" && !bundled {
+            entry["suggest"] = json!(REVIEW_SUGGESTION);
         }
         out.insert((*slot).to_string(), entry);
     }

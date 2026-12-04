@@ -24,9 +24,10 @@ reviewer skill they pick runs on one of them by its own default.
 **Offer** every full `name` under `slots.review.found`, then "none", then
 "another skill" (the user names it).
 
-**Nothing found.** Suggest `slots.review.suggest`: tstack's `sol-loop`. The
-user can record `sol-loop` now and install it later (the roles skip it until
-then), or choose none.
+**Nothing found.** Suggest `slots.review.suggest`: the `review-loop` that
+ships with inspan, which `inspan skills install` puts in place. The user can
+leave the slot unset to get it, record another skill now and install it later
+(the roles skip it until then), or choose none.
 
 **Arguments.** When the chosen skill takes arguments of its own, such as a
 round budget or a focus, ask for any the user wants on every run. They are
