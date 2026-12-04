@@ -28,6 +28,12 @@ describe("mdBlocks inline work", () => {
     expect(performance.now() - t0).toBeLessThan(1500);
   });
 
+  it("reads a bare URL scheme as text around it", () => {
+    expect(mdBlocks("The URL scheme is https://\nUse https:// then the host").map((b) => (b.t === "p" ? b.lines.map(mdPlain) : null))).toEqual([
+      ["The URL scheme is https://", "Use https:// then the host"],
+    ]);
+  });
+
   it("keeps a balanced closing parenthesis in a bare URL", () => {
     const [b] = mdBlocks("see https://en.wikipedia.org/wiki/Foo_(bar)).");
     const link = b && b.t === "p" ? b.lines[0]?.find((n) => n.t === "a") : undefined;

@@ -3115,7 +3115,7 @@ const MD_CODE = /`([^`\n]{1,500})`/y;
 const MD_BOLD = /\*\*(?=\S)(.{0,1000}?\S)\*\*/y;
 const MD_LINK = /\[([^\]\n]{0,500})\]\(\s{0,8}<?((?:[^\s<>()]|\([^\s<>()]{0,500}\)){0,2000})>?\s{0,8}\)/y;
 const MD_LINK_CUT = /\[([^\]\n]{0,500})(\](?:\((?:[^()\n]|\([^()\n]{0,500}\)){0,2000}(?:\([^()\n]{0,500})?|\.\.\.))?$/y;
-const MD_URL = /https?:\/\/[^\s<>]{1,4096}/y;
+const MD_URL = /https?:\/\/[^\s<>]{0,4096}/y;
 function mdUrl(raw) {
   let open = 0, close = 0;
   for (const ch of raw) { if (ch === "(") open += 1; else if (ch === ")") close += 1; }
