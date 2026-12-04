@@ -12,6 +12,7 @@ description: The T3 workflow for T3 Code, and the router to its skills - the lin
 | several issues worked in parallel | the `inspan-overseer` skill |
 | one issue, or issues one after another | the `inspan-ticket` skill |
 | a launch brief for one PR's worker | the `inspan-worker` skill |
+| a review of a change by an independent reviewer model, in a loop | the `review-loop` skill |
 | inspan, or installing it | [codemode.md, Installing inspan](codemode.md#installing-inspan) |
 | a thread filed a GitHub issue | [Filed issues](#filed-issues) |
 | how links, messages and gates work | the rest of this file |

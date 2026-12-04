@@ -1,0 +1,39 @@
+[
+  {
+    "query": "run a review loop on this branch before I open the PR",
+    "should_trigger": true,
+    "form": "plain"
+  },
+  {
+    "query": "loop with Opus on xhigh as the reviewer until it stops finding real bugs",
+    "should_trigger": true,
+    "form": "plain"
+  },
+  {
+    "query": "have an independent model review this change and fix what it finds, a few rounds max",
+    "should_trigger": true,
+    "form": "plain"
+  },
+  {
+    "query": "review loop the auth changes, focus on permission checks",
+    "should_trigger": true,
+    "form": "plain",
+    "env": "plain"
+  },
+  {
+    "query": "change the reviewer the workers run before they open a PR",
+    "should_trigger": false
+  },
+  {
+    "query": "review PR 81 and leave comments on GitHub",
+    "should_trigger": false
+  },
+  {
+    "query": "work on issue 42",
+    "should_trigger": false
+  },
+  {
+    "query": "check whether this branch follows the repo's coding standards and the issue's spec",
+    "should_trigger": false
+  }
+]
