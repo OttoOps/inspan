@@ -61,9 +61,14 @@ jobs:
             echo "::warning::Run $RUN_ID graded $BRANCH, but #$pr is graded from $want, so the results are not posted there."
             exit 0
           fi
-          ahead() { [[ $(gh api "repos/$REPO/compare/$1...$2" --jq .status 2>/dev/null || true) == ahead ]]; }
-          if [[ $head != "$pr_head" ]] && ! ahead "$head" "$pr_head"; then
+          compare() { gh api "repos/$REPO/compare/$1...$2" --jq "$3"; }
+          if [[ $head != "$pr_head" && $(compare "$head" "$pr_head" .status) != ahead ]]; then
             echo "::warning::$head is not in #$pr's history, so the results are not posted there."
+            exit 0
+          fi
+          base=$(jq -r .base.sha <<<"$info")
+          if [[ $(compare "$base" "$head" .merge_base_commit.sha) != $(jq -r '.base // empty' "$in/meta.json") ]]; then
+            echo "::warning::#$pr's base changed while run $RUN_ID graded it, so the results are not posted. Push again or relabel to grade the new range."
             exit 0
           fi
           existing=$(gh api --paginate "repos/$REPO/issues/$pr/comments" \
@@ -73,7 +78,7 @@ jobs:
           [[ -z $existing ]] || jq -r .body <<<"$existing" >"$RUNNER_TEMP/existing.md"
           behind=()
           shown=$(python3 .github/scripts/mutants_pr.py shown-head "$RUNNER_TEMP/existing.md")
-          if [[ -n $shown && $shown != "$head" ]] && ahead "$head" "$shown"; then
+          if [[ -n $shown && $shown != "$head" && $(compare "$head" "$shown" .status) == ahead ]]; then
             behind=(--behind)
           fi
           action=$(python3 .github/scripts/mutants_pr.py comment --meta "$in/meta.json" --missed "$in/missed.txt" \

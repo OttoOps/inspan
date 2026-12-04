@@ -89,6 +89,23 @@ class TestAddedLines(unittest.TestCase):
         diff = "diff --git a/src/x.rs b/src/x.rs\n--- a/src/x.rs\n+++ b/src/x.rs\n@@ -1,0 +1,2 @@\n+// a\u2028+++ b/other\n+fn x() {}\n"
         self.assertEqual(mp.added_lines(diff), {"src/x.rs": {1, 2}})
 
+    def test_cli_keeps_a_carriage_return_inside_its_line(self) -> None:
+        diff = "diff --git a/src/x.rs b/src/x.rs\n--- a/src/x.rs\n+++ b/src/x.rs\n@@ -1,0 +1,2 @@\n+// a\r b\n+fn x() {}\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pr.diff").write_bytes(diff.encode())
+            (root / "meta.json").write_text(json.dumps(META))
+            (root / "missed.txt").write_text("src/x.rs:2:1: replace x with y\n")
+            args = [
+                "comment", "--meta", str(root / "meta.json"), "--missed", str(root / "missed.txt"),
+                "--diff", str(root / "pr.diff"), "--existing", str(root / "none.md"), "--repo", "OttoOps/inspan",
+                "--run-id", "1", "--run-url", "https://example.test/1", "--created", "2026-12-04T05:00:00Z",
+                "--out", str(root / "body.md"),
+            ]
+            with contextlib.redirect_stdout(io.StringIO()):
+                mp.main(args)
+            self.assertIn("**1 mutant survived in lines this PR adds:**", (root / "body.md").read_text())
+
     def test_body_lines_that_look_like_headers_stay_body_lines(self) -> None:
         self.assertIn(41, mp.added_lines(DIFF)["src/wf.rs"])
 
