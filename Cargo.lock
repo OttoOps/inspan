@@ -999,7 +999,7 @@ dependencies = [
 
 [[package]]
 name = "inspan"
-version = "0.40.2"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "arbitrary",
