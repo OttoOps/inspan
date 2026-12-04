@@ -97,7 +97,11 @@
   min-width: 0; min-height: 44px;
   font: 600 13px/18px var(--sans);
 }
-.nc-what { grid-area: what; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nc-what {
+  grid-area: what; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+}
+.nc-what[data-open] { white-space: normal; overflow-wrap: anywhere; }
 .nc-btn.nc-undo { grid-area: undo; border-color: var(--accent); color: var(--accent); font-weight: 700; }
 .nc-undo-bar { display: contents; }
 .nc-undo-track { grid-area: track; height: 4px; border-radius: 2px; background: var(--track-line); overflow: hidden; }
