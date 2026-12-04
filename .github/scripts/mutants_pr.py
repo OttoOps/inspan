@@ -9,6 +9,7 @@ from pathlib import Path
 
 MARKER = "<!-- mutants-diff:pr-comment "
 LISTED = 100
+BUDGET = 60_000
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 MUTANT = re.compile(r"^(?P<file>[^:]+):(?P<line>\d+):(?P<col>\d+): (?P<what>.+)$")
 
@@ -25,7 +26,7 @@ def added_lines(diff: str) -> dict[str, set[int]]:
     path: str | None = None
     old_left = new_left = 0
     line = 0
-    for text in diff.splitlines():
+    for text in diff.split("\n"):
         if old_left > 0 or new_left > 0:
             if text.startswith("+"):
                 if path is not None:
@@ -53,7 +54,7 @@ def added_lines(diff: str) -> dict[str, set[int]]:
 
 def parse_mutants(text: str) -> list[Mutant]:
     mutants = []
-    for raw in text.splitlines():
+    for raw in text.split("\n"):
         if m := MUTANT.match(raw.strip()):
             mutants.append(Mutant(m["file"], int(m["line"]), m["what"]))
     return mutants
@@ -66,7 +67,7 @@ def split_added(mutants: list[Mutant], added: dict[str, set[int]]) -> tuple[list
 
 
 def marker_state(body: str) -> dict:
-    for raw in body.splitlines():
+    for raw in body.split("\n"):
         if raw.startswith(MARKER) and raw.endswith(" -->"):
             try:
                 state = json.loads(raw[len(MARKER) : -len(" -->")])
@@ -76,9 +77,15 @@ def marker_state(body: str) -> dict:
     return {}
 
 
-def superseded(existing: str, created: str) -> bool:
-    previous = str(marker_state(existing).get("created", ""))
-    return previous > created
+def superseded(existing: str, created: str, run_id: int, head: str, pr_head: str, behind: bool) -> bool:
+    state = marker_state(existing)
+    if not state:
+        return False
+    shown = str(state.get("head", ""))
+    newer = (str(state.get("created", "")), int(state.get("run", 0) or 0)) > (created, run_id)
+    if head == pr_head:
+        return shown == pr_head and newer
+    return shown == pr_head or behind or newer
 
 
 def code(text: str) -> str:
@@ -122,10 +129,17 @@ def render(
         inside, outside = split_added(missed, added)
         if inside:
             lines += [f"**{plural(len(inside), 'mutant', 'mutants')} survived in lines this PR adds:**", ""]
+            used = sum(len(line) + 1 for line in lines)
+            shown = 0
             for m in inside[:LISTED]:
-                lines.append(f"- [`{m.file}:{m.line}`](https://github.com/{repo}/blob/{head}/{m.file}#L{m.line}): {code(m.what)}")
-            if len(inside) > LISTED:
-                lines.append(f"- and {len(inside) - LISTED} more, listed in the run summary.")
+                entry = f"- [`{m.file}:{m.line}`](https://github.com/{repo}/blob/{head}/{m.file}#L{m.line}): {code(m.what)}"
+                if used + len(entry) + 1 > BUDGET:
+                    break
+                lines.append(entry)
+                used += len(entry) + 1
+                shown += 1
+            if shown < len(inside):
+                lines.append(f"- and {len(inside) - shown} more, listed in the run summary.")
             lines.append("")
         elif not lost:
             lines += ["No mutant survived in the lines this PR adds.", ""]
@@ -151,6 +165,8 @@ def render(
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
+    h = sub.add_parser("shown-head")
+    h.add_argument("existing", type=Path)
     c = sub.add_parser("comment")
     c.add_argument("--meta", type=Path, required=True)
     c.add_argument("--missed", type=Path, required=True)
@@ -161,14 +177,18 @@ def main(argv: list[str]) -> int:
     c.add_argument("--run-url", required=True)
     c.add_argument("--created", required=True)
     c.add_argument("--pr-head", default="")
+    c.add_argument("--behind", action="store_true")
     c.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
 
-    existing = args.existing.read_text() if args.existing.is_file() else ""
-    if superseded(existing, args.created):
-        print("superseded")
+    if args.cmd == "shown-head":
+        print(marker_state(args.existing.read_text() if args.existing.is_file() else "").get("head", ""))
         return 0
     meta = json.loads(args.meta.read_text())
+    existing = args.existing.read_text() if args.existing.is_file() else ""
+    if superseded(existing, args.created, args.run_id, str(meta["head"]), args.pr_head, args.behind):
+        print("superseded")
+        return 0
     missed = parse_mutants(args.missed.read_text()) if args.missed.is_file() else []
     added = added_lines(args.diff.read_text()) if args.diff.is_file() else {}
     args.out.write_text(
