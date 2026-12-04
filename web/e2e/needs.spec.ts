@@ -57,13 +57,15 @@ test("opens the full message for a card", async ({ page }) => {
   await page.route(/\/api\/msg\/m0$/, (route) => route.fulfill({ status: 200, json: { body: "The whole ask, word for word.", from: "worker-0" } }));
   await page.route(/\/api\/cards\/c0\/context$/, (route) => route.fulfill({ status: 200, json: { thread: "worker-0", message: "Last thing the thread said." } }));
   await serveCards(page, gateCards(1));
-  await card(page, "c0").getByRole("button", { name: "Full ask and context for c0 widgets#10" }).click();
+  const more = card(page, "c0").getByRole("button", { name: "More for c0 widgets#10" });
+  await more.click();
+  await page.getByRole("menuitem", { name: "Full message for c0 widgets#10" }).click();
   const dialog = page.getByRole("dialog", { name: "widgets#10" });
   await expect(dialog.getByText("The whole ask, word for word.")).toBeVisible();
   await expect(dialog.getByText("Last thing the thread said.")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
-  await expect(card(page, "c0").getByRole("button", { name: "Full ask and context for c0 widgets#10" })).toBeFocused();
+  await expect(more).toBeFocused();
 });
 
 async function slot(page: Page, width: number) {
@@ -75,28 +77,29 @@ async function slot(page: Page, width: number) {
 test.describe("container reflow", () => {
   test.skip(({ isMobile }) => isMobile, "resizes a desktop viewport");
 
-  test("lays a card out for wide, narrow and phone slots in dark and light", async ({ page }) => {
-    await page.setViewportSize({ width: 1400, height: 900 });
-    await serveCards(page, gateCards(2, 1));
-    const c0 = card(page, "c0");
-    const dismiss = c0.getByRole("button", { name: "Dismiss c0 widgets#10" });
-    const text = dismiss.locator(".nc-btn-text");
-    await expect(text).toBeVisible();
-    const q = await c0.locator(".nc-q").boundingBox();
-    const act = await c0.locator(".nc-act").boundingBox();
-    expect(q && act && act.x > q.x + q.width - 1).toBe(true);
-    expect(q && act && act.y < q.y + q.height).toBe(true);
+  test("lays tiles out in rows for wide, narrow and phone slots in dark and light", async ({ page }) => {
+    await page.setViewportSize({ width: 2000, height: 1250 });
+    await serveCards(page, gateCards(4, 1));
+    const tiles = page.locator('[data-pane="needs"] article.nc');
+    await expect(tiles).toHaveCount(4);
+    const boxes = await tiles.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ y: r.top, h: r.height })));
+    expect(new Set(boxes.map((b) => Math.round(b.y))).size).toBe(1);
+    expect(new Set(boxes.map((b) => Math.round(b.h))).size).toBe(1);
 
+    const c0 = card(page, "c0");
+    const num = await c0.locator(".nc-num").evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    const title = await c0.locator(".nc-title").evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(num).toBeGreaterThan(title);
     const dark = await c0.evaluate((el) => getComputedStyle(el).backgroundColor);
     await page.getByRole("button", { name: "Theme: dark" }).click();
     await expect.poll(() => c0.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(dark);
 
     await page.setViewportSize({ width: 420, height: 844 });
-    await expect(dismiss).toBeVisible();
-    await expect.poll(() => text.evaluate((el) => el.getBoundingClientRect().width)).toBeLessThanOrEqual(1);
-    const narrowQ = await c0.locator(".nc-q").boundingBox();
-    const narrowAct = await c0.locator(".nc-act").boundingBox();
-    expect(narrowQ && narrowAct && narrowAct.y >= narrowQ.y + narrowQ.height).toBe(true);
+    await expect(c0.locator(".nc-title")).toBeVisible();
+    const narrowTitle = await c0.locator(".nc-title").boundingBox();
+    const foot = await c0.locator(".nc-foot").boundingBox();
+    expect(narrowTitle && foot && foot.y >= narrowTitle.y + narrowTitle.height).toBe(true);
+    await expect(c0.getByRole("button", { name: "More for c0 widgets#10" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 
@@ -110,23 +113,22 @@ test.describe("container reflow", () => {
     };
     await serveCards(page, cards);
     const c0 = card(page, "c0");
-    const review = c0.getByRole("link", { name: "Review PR #80 for c0 widgets#10" });
-    const label = c0.getByRole("button", { name: "Dismiss c0 widgets#10" }).locator(".nc-btn-text");
-    await expect(label).toBeVisible();
-
-    await c0.getByRole("button", { name: "Reply in your own words to c0 widgets#10" }).click();
+    const more = c0.getByRole("button", { name: "More for c0 widgets#10" });
+    await more.click();
+    await expect(page.getByRole("menuitem", { name: "Review PR #80 for c0 widgets#10" })).toBeVisible();
+    await page.getByRole("menuitem", { name: "Reply in your own words to c0 widgets#10" }).click();
     await c0.getByRole("textbox").fill("Hold the deploy until the canary has run in both regions for a full day. ".repeat(5));
     await c0.getByRole("button", { name: "Send reply to c0 widgets#10" }).click();
     await expect(c0.getByRole("button", { name: /^Undo reply/ })).toBeVisible();
-    const ask = await c0.locator(".nc-q").boundingBox();
+    const ask = await c0.locator(".nc-title").boundingBox();
     expect(ask && ask.width > 300).toBe(true);
     await c0.getByRole("button", { name: /^Undo reply/ }).click();
 
     for (const width of [440, 260]) {
       await slot(page, width);
-      await expect.poll(() => label.evaluate((el) => el.getBoundingClientRect().width)).toBeLessThanOrEqual(1);
-      await expect(review).toBeVisible();
-      await expect(c0.locator(".nc-kw")).toBeVisible();
+      await expect(more).toBeVisible();
+      await expect(c0.locator(".nc-kind")).toBeVisible();
+      await expect(c0.locator(".nc-num")).toBeVisible();
       for (const name of ["East", "West"]) {
         const option = c0.getByRole("button", { name: new RegExp(`running in the ${name}, reply to c0`) });
         const fits = await option.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1);
