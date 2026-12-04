@@ -6,7 +6,7 @@ and enabled.
 
 | Slot | Holds | Default |
 |---|---|---|
-| `review` | the independent review a worker runs before it opens a PR: a skill, or `{ skill, args }` | a found `sol-loop`, else none |
+| `review` | the independent review a worker runs before it opens a PR: a skill, or `{ skill, args }` | the bundled `review-loop` (installed under that bare name), else none |
 | `passes` | cleanup and templating skills a worker runs, in order | none |
 | `credentials` | renewals: a failure pattern and the skill that renews it | none |
 | `delivery` | ordered delivery stages (`steps` and `closeAfter`; legacy `merge` and `tag-deploy` normalize to `steps`) | `[merge]` |

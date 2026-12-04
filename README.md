@@ -76,7 +76,7 @@ inspan skills install
 ```
 
 Each Inspan binary carries the skills of its own release. `inspan skills install`
-writes all five to `~/.agents/skills`, where Codex reads them, and links each
+writes all six to `~/.agents/skills`, where Codex reads them, and links each
 into Claude Code's `~/.claude/skills` and Antigravity's
 `~/.gemini/config/skills` when those agents are installed. It also applies
 the setup steps that need no answers, such as the filed-issue rule. Rerunning
@@ -97,13 +97,13 @@ overwrites them. Run that command yourself if you answered no.
 Ask your agent to "set up the Inspan workflow", or run `/inspan-setup`. It
 finds what you have installed, asks about one slot at a time, and writes the
 config. Run it again whenever you want to change a slot. A slot that no
-config sets keeps its default: review by a `sol-loop` skill if one is
-installed, no passes, delivery by merge.
+config sets keeps its default: review by the bundled `review-loop` skill, no
+passes, delivery by merge.
 
 ### Which skills need which
 
 Some skills call others, and a few read their neighbors' files by relative
-path, so Inspan installs all five together in one folder:
+path, so Inspan installs all six together in one folder:
 
 - Every skill needs `inspan-workflow`, which documents the `wf.*` link protocol
   and slot lookups, and a running `inspan` service (via `mcp__inspan__execute`
@@ -112,11 +112,16 @@ path, so Inspan installs all five together in one folder:
 - `inspan-ticket` launches `inspan-worker` threads and reads `inspan-worker`'s procedure.
   For tag-deploy delivery it runs the deploy skill you name in setup.
 - `inspan-setup` runs `inspan setup` and uses `inspan-workflow`'s docs.
-- `inspan-worker` uses the skills you put in its slots: a reviewer such as
-  `sol-loop` from [t3dotgg/tstack](https://github.com/t3dotgg/tstack), passes
-  such as `pr` from [mattpocock/skills](https://github.com/mattpocock/skills),
-  and a credential renewal skill. Each is optional, and the worker skips a
-  slot with no skill.
+- `inspan-worker` uses the skills you put in its slots: a reviewer, which is
+  the bundled `review-loop` unless you pick another such as `sol-loop` from
+  [t3dotgg/tstack](https://github.com/t3dotgg/tstack), passes such as `pr`
+  from [mattpocock/skills](https://github.com/mattpocock/skills), and a
+  credential renewal skill. Each is optional, and the worker skips a slot with
+  no skill.
+- `review-loop` reviews a change with an independent reviewer model in a
+  loop. It takes the reviewer from the worker's arguments or the
+  `review` slot, else GPT-6.2 Sol at `high` effort, and runs on its own too
+  when you ask for a "review loop".
 
 ## Open the board from another device
 

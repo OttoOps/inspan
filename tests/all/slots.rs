@@ -1601,3 +1601,57 @@ async fn init_stores_a_profile_on_the_link_and_refuses_one_without_a_link() {
     assert_eq!(again["profile"], "other");
     assert_eq!(s.h.app.store.link_get(ME).unwrap().unwrap().profile.as_deref(), Some("other"));
 }
+
+fn install_bundle(home: &Path) -> PathBuf {
+    use inspan::skills::{Bundle, Mode, Options, Paths, sync};
+    let paths = Paths::under(home, None);
+    sync(&paths, &Bundle::embedded(), Options { mode: Mode::Install, force: false, take_over: false }).unwrap();
+    paths.dir.join("review-loop").join("SKILL.md")
+}
+
+#[tokio::test]
+async fn an_unset_review_resolves_to_the_bundled_review_loop() {
+    let s = S::new("claudeAgent");
+    let claude = s.home.join(".claude");
+    install_plugin(&claude, "cbrip", "review-loop");
+    let bundled = install_bundle(&s.home);
+    let r = s.call("async () => wf.slot(\"review\")", own(&claude)).await;
+    assert_eq!(r["source"], "default");
+    assert_eq!((r["skill"]["name"].as_str(), r["skill"]["status"].as_str()), (Some("review-loop"), Some("ok")));
+    assert_eq!(r["skill"]["path"].as_str(), bundled.to_str());
+    assert_eq!((r["args"].clone(), r["model"].clone()), (json!(null), json!(null)));
+}
+
+#[tokio::test]
+async fn an_unset_review_without_the_bundle_suggests_it_even_beside_a_plugin_copy() {
+    let s = S::new("claudeAgent");
+    install_plugin(&s.home.join(".claude"), "cbrip", "review-loop");
+    let r = s.call("async () => wf.slot(\"review\")", own(&s.home.join(".claude"))).await;
+    assert_eq!((r["source"].as_str(), r["skill"].clone()), (Some("default"), json!(null)));
+    let note = r["note"].as_str().unwrap();
+    assert!(note.contains("review-loop") && note.contains("inspan skills install"), "{note}");
+}
+
+#[tokio::test]
+async fn a_configured_review_resolves_unchanged_beside_the_bundled_one() {
+    let s = S::new("claudeAgent");
+    let claude = s.home.join(".claude");
+    install_plugin(&claude, "cbrip", "review-loop");
+    let sol = skill(&claude.join("skills"), "sol-loop", false);
+    let mine = skill(&claude.join("skills"), "my-review", false);
+    install_bundle(&s.home);
+    let plugin = claude.join("plugins/cache/acme/cbrip/1.0.0/skills/review-loop/SKILL.md");
+    for (set, name, path) in [
+        ("cbrip:review-loop", "cbrip:review-loop", &plugin),
+        ("sol-loop", "sol-loop", &sol),
+        ("my-review", "my-review", &mine),
+    ] {
+        s.config(json!({"review": set}));
+        let r = s.call("async () => wf.slot(\"review\")", own(&claude)).await;
+        assert_eq!(r["source"], "user", "{set}");
+        assert_eq!((r["skill"]["name"].as_str(), r["skill"]["path"].as_str()), (Some(name), path.to_str()), "{set}");
+    }
+    s.config(json!({"review": null}));
+    let r = s.call("async () => wf.slot(\"review\")", own(&claude)).await;
+    assert_eq!((r["skill"].clone(), r["note"].as_str()), (json!(null), Some("none configured")));
+}

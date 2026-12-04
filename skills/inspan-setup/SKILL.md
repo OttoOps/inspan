@@ -30,7 +30,7 @@ one. The JSON it prints is the interview's only source of facts:
   its full `name`, `path` and `invoke` (`skill`, or `inline` for a slash-only
   skill). `missing`: names searched and not found; `installedInstead` lists
   what is installed under the same bare name. `slots.review.suggest` appears
-  when no `sol-loop` is installed.
+  when the bundled `review-loop` is not installed.
 - `providers.enabled`: each T3 provider and its models with their effort
   values; `providers.error` when T3 did not answer.
 - `inspan`: the binary, and whether the service runs and reaches T3.

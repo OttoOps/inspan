@@ -375,10 +375,13 @@ instance and rebuilt when one of their input files changes.
 
 ## The workflow skills
 
-Agent skills drive the thread-workflow layer. This repo carries five under
-`skills/`: `inspan-workflow`, `inspan-setup`, `inspan-overseer`, `inspan-ticket` and
-`inspan-worker`. `inspan-workflow` holds the link protocol and routes to the other
-four. The installers are the only way to get them. They put them in place
+Agent skills drive the thread-workflow layer. This repo carries six under
+`skills/`: `inspan-workflow`, `inspan-setup`, `inspan-overseer`, `inspan-ticket`,
+`inspan-worker` and `review-loop`. `inspan-workflow` holds the link protocol and
+routes to the other five. `review-loop` is the default reviewer in the
+[`review` slot](config.md#the-workflow-config): it reviews a change with an
+independent reviewer model in a loop, on the model and arguments the slot
+names, else GPT-6.2 Sol at `high` effort. The installers are the only way to get them. They put them in place
 when you answer yes to the workflow question, and `inspan update` keeps them
 current. On a machine where Inspan is already installed, `inspan skills install`
 adds them.
