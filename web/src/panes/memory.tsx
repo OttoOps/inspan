@@ -26,11 +26,19 @@ export function PaneMemoryProvider({ children }: { children: ReactNode }) {
   return <MemoryContext.Provider value={memory}>{children}</MemoryContext.Provider>;
 }
 
-export function usePaneMemory<T>(key: string, initial: T): [T, (value: T) => void] {
+export type PaneMemorySet<T> = (next: T | ((current: T) => T)) => void;
+
+export function usePaneMemory<T>(key: string, initial: T): [T, PaneMemorySet<T>] {
   const memory = useContext(MemoryContext);
   const [local, setLocal] = useState(initial);
   const subscribe = memory ? memory.subscribe : () => () => {};
   const value = useSyncExternalStore(subscribe, () => (memory ? memory.get(key, initial) : local));
-  const set = useCallback((next: T) => (memory ? memory.set(key, next) : setLocal(next)), [memory, key]);
+  const set = useCallback<PaneMemorySet<T>>(
+    (next) => {
+      if (!memory) return setLocal(next);
+      memory.set(key, next instanceof Function ? next(memory.get(key, initial)) : next);
+    },
+    [memory, key, initial],
+  );
   return [value, set];
 }

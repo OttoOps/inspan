@@ -19,6 +19,7 @@
 .s-fail, .s-alert { color: var(--fail); }
 .s-run, .s-ready { color: var(--fg); }
 .s-wait, .s-idle, .s-pr-closed { color: var(--fg-2); font-weight: 500; }
-.s-launch, .s-pr-review { color: var(--review); }
+.s-pr-open, .s-external { color: var(--fg-2); }
+.s-launch, .s-pr-review, .s-pr-queued { color: var(--review); }
 .s-pause { color: var(--pause); }
 .s-done, .s-adv, .s-pr-merged, .s-pr-green { color: var(--done); }

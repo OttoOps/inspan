@@ -25,8 +25,16 @@ export interface Step {
   of?: number;
 }
 
+export interface LastMessage {
+  kind?: string | null;
+  head?: string | null;
+  dismissed?: boolean;
+}
+
 export interface TreeWorker {
   thread?: string | null;
+  link?: string | null;
+  joined?: boolean;
   label?: string;
   status?: string;
   gate?: string | null;
@@ -55,6 +63,9 @@ export interface Ticket extends TreeWorker {
   activeSlots?: number;
   lastProgressAt?: string | null;
   tracker?: string | null;
+  launch?: string | null;
+  launchId?: string | null;
+  last?: LastMessage | null;
 }
 
 export type OwnState = "fail" | "run" | "launch" | "wait" | "pause" | "done" | "idle";

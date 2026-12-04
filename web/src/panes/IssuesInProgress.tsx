@@ -1,0 +1,697 @@
+import { Fragment, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent } from "react";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import { useRevealPane } from "../layout/nav";
+import type { PaneSummary } from "../layout/registry";
+import { useBoardStore } from "../store/react";
+import type { TicketAction } from "../store/store";
+import { safeStorage } from "../theme/prefs";
+import { AGE_TICK_MS, useNow } from "./hooks";
+import { isInspected, useInspector, type InspectTarget } from "./inspect";
+import {
+  canClose,
+  canPause,
+  groupKeys,
+  issueLayout,
+  joinTag,
+  lastAt,
+  markOf,
+  needsLink,
+  noteOf,
+  pendingActs,
+  prChip,
+  stateWord,
+  ticketPill,
+  ticketPr,
+  TIX_BY,
+  TIX_BY_WORD,
+  tixTally,
+  workerName,
+  workersOf,
+  WORDS,
+  type IssueGroup,
+  type IssueLayout,
+  type IssueRow,
+  type PrChip,
+  type RowDeco,
+  type TixBy,
+} from "./issues";
+import { Mark } from "./Mark";
+import { usePaneMemory } from "./memory";
+import { age, safeUrl, shortRef } from "./needs";
+import { ThreadLink } from "./NeedsYou";
+import { routeOf } from "./prs";
+import { minsText, ticketState, titleOf, workerState, type Ticket, type TreeWorker } from "./tickets";
+import { useDispatch, type DispatchView } from "./useDispatch";
+import "./issues.css";
+
+const BY_KEY = "t3board.tixBy";
+const BY_WORD: Record<TixBy, string> = { initiative: "Initiative", state: "State", repo: "Repo" };
+const SHORT_DOCK = 260;
+const JUMP_FRAMES = 30;
+
+interface Hold {
+  open: boolean;
+  att: boolean;
+  cards: readonly string[];
+}
+
+const NO_FOLDS: ReadonlyMap<string, Hold> = new Map();
+const NO_QUIET: ReadonlyMap<string, boolean> = new Map();
+const NO_WORKERS: ReadonlySet<string> = new Set();
+
+function storedBy(): TixBy {
+  try {
+    const v = safeStorage()?.getItem(BY_KEY);
+    return TIX_BY.find((b) => b === v) ?? "initiative";
+  } catch {
+    return "initiative";
+  }
+}
+
+function storeBy(by: TixBy): void {
+  try {
+    safeStorage()?.setItem(BY_KEY, by);
+  } catch {
+    return;
+  }
+}
+
+const INITIAL_BY = storedBy();
+
+const shownEl = (el: Element | null): el is HTMLElement => el instanceof HTMLElement && el.isConnected && !el.closest("[hidden]");
+
+interface Spot {
+  key: string | null;
+  group: string | null;
+}
+
+type Act = (key: string, action: TicketAction, label: string) => void;
+
+interface RowCtx {
+  now: number;
+  busy: ReadonlySet<string>;
+  act: Act;
+  jump: (card: PlacedCard) => void;
+  wopen: ReadonlySet<string>;
+  flipWorkers: (key: string) => void;
+  external: ReadonlySet<string>;
+}
+
+function useLayoutView(view: DispatchView | null, by: TixBy): IssueLayout | null {
+  return useMemo(() => (view ? issueLayout(view.d, by, { fx: view.fx, cards: view.board.cards, tree: view.board.tree }) : null), [view, by]);
+}
+
+function actionKey(a: TicketAction): string {
+  return "label" in a ? `${a.kind}:${a.label}` : `${a.kind}:${a.thread}`;
+}
+
+function ActBtn({ action, label, aria, ctx }: { action: TicketAction; label: string; aria: string; ctx: RowCtx }) {
+  const key = actionKey(action);
+  const busy = ctx.busy.has(key);
+  return (
+    <button
+      type="button"
+      className="ix-act"
+      data-act={action.kind}
+      aria-label={aria}
+      aria-disabled={busy || undefined}
+      onClick={() => {
+        if (!busy) ctx.act(key, action, aria);
+      }}
+    >
+      {label}
+    </button>
+  );
+}
+
+function PauseBtn({ x, label, ctx }: { x: TreeWorker; label: string; ctx: RowCtx }) {
+  if (!x.thread || !canPause(x)) return null;
+  const paused = !!x.paused;
+  return (
+    <ActBtn
+      action={{ kind: paused ? "resume" : "pause", thread: x.thread }}
+      label={paused ? "Resume" : "Pause"}
+      aria={`${paused ? "Resume" : "Pause"} ${label}`}
+      ctx={ctx}
+    />
+  );
+}
+
+function PrLink({ chip, owner, withState, onInspect }: { chip: PrChip; owner: string; withState: boolean; onInspect: ((from: HTMLElement) => void) | null }) {
+  const name = `PR #${chip.pr.number} ${chip.said}`;
+  const click = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (!onInspect || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    onInspect(e.currentTarget);
+  };
+  return (
+    <a
+      className="ix-pr"
+      href={chip.pr.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`${name} for ${owner}`}
+      title={withState ? undefined : name}
+      onClick={click}
+    >
+      <Mark state={chip.mark} word={`#${chip.pr.number}${withState ? ` ${chip.word}` : ""}`} pill />
+    </a>
+  );
+}
+
+function Worker({
+  w,
+  t,
+  cards,
+  inspect,
+  ctx,
+}: {
+  w: TreeWorker;
+  t: Ticket;
+  cards: readonly PlacedCard[];
+  inspect: ((worker: string, from: HTMLElement) => void) | null;
+  ctx: RowCtx;
+}) {
+  const st = workerState(w, cards);
+  const tpr = prChip(t.pr);
+  const chip = prChip(w.pr);
+  const same = !!(chip && tpr && chip.pr.url === tpr.pr.url);
+  const name = workerName(w, t);
+  const link = safeUrl(w.link);
+  const id = w.thread ?? w.label ?? null;
+  const open = inspect && id ? (from: HTMLElement) => inspect(id, from) : null;
+  const click = (e: MouseEvent<HTMLSpanElement>) => {
+    const el = e.target as HTMLElement;
+    if (!open || e.defaultPrevented || e.button !== 0 || el.closest("a, button")) return;
+    e.stopPropagation();
+    open(e.currentTarget);
+  };
+  return (
+    <span className="ix-w" data-worker={id ?? undefined} title={`${w.label ?? ""}, ${WORDS[st]}${chip ? `, PR #${chip.pr.number} ${chip.word}` : ""}`} onClick={click}>
+      {open ? (
+        <button type="button" className="ix-wi" aria-label={`Inspect worker ${w.label ?? name}, ${WORDS[st]}`} onClick={(e) => open(e.currentTarget)}>
+          <Mark state={st} word={WORDS[st]} />
+        </button>
+      ) : (
+        <Mark state={st} word={WORDS[st]} />
+      )}
+      {link ? (
+        <ThreadLink href={link} label={`Open worker thread ${w.label ?? name}, ${WORDS[st]}`}>
+          {name}
+        </ThreadLink>
+      ) : (
+        <span className="ix-wn">{name}</span>
+      )}
+      {chip && !same ? <PrLink chip={chip} owner={w.label ?? name} withState={false} onInspect={open} /> : null}
+      {w.paused && canPause(w) ? <Mark state="pause" word="paused" pill /> : null}
+      <PauseBtn x={w} label={w.label ?? name} ctx={ctx} />
+    </span>
+  );
+}
+
+function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidden: boolean; ctx: RowCtx }) {
+  const { current, inspect } = useInspector();
+  const { t, cards } = r;
+  const st = ticketState(t, cards);
+  const target: InspectTarget | null = t.thread ? { kind: "ticket", key: t.thread, worker: null } : null;
+  const title = titleOf(t);
+  const tag = joinTag(t);
+  const chip = ticketPr(t, cards);
+  const carded = cards.length > 0;
+  const [pmark, pword] = d?.inherit ?? ticketPill(t, cards, st);
+  const route = carded ? null : routeOf(t);
+  const pa = pendingActs(t);
+  const at = lastAt(t, cards);
+  const wv = workersOf(t, cards, ctx.wopen.has(r.key));
+  const wopen = ctx.wopen.has(r.key) && (wv.extra > 0 || wv.done.length > 0);
+  const label = t.label;
+  const word = stateWord(t, st);
+  const open = (from: HTMLElement, worker: string | null = null) => {
+    if (target) inspect({ ...target, worker }, from);
+  };
+  const click = (e: MouseEvent<HTMLDivElement>) => {
+    const el = e.target as HTMLElement;
+    if (e.defaultPrevented || e.button !== 0 || el.closest("a, button")) return;
+    const btn = e.currentTarget.querySelector<HTMLElement>(".ix-t");
+    if (btn instanceof HTMLButtonElement) open(btn);
+  };
+  const tlink = safeUrl(t.link);
+  const note = d?.run ?? noteOf(t);
+  const nl = carded ? needsLink(cards) : null;
+  const first = cards[0];
+  return (
+    <div
+      role="listitem"
+      className="ix-row"
+      data-key={r.key}
+      data-thread={t.thread ?? undefined}
+      data-state={st}
+      data-init={d?.gid}
+      data-watcher={d?.watcher ? "" : undefined}
+      data-rel={d?.rel ?? undefined}
+      data-receded={d?.receded ? "" : undefined}
+      data-step={route ? "" : undefined}
+      data-inspected={target && isInspected(current, target) ? "true" : undefined}
+      aria-label={`${label}, ${d?.inherit ? `epic watcher, ${d.inherit[1].toLowerCase()}` : word}`}
+      hidden={hidden}
+      onClick={click}
+    >
+      <span className="ix-mk" data-lent={d?.inherit ? "" : undefined} title={word}>
+        <Mark state={markOf(st, cards)} word={word} />
+      </span>
+      <div className="ix-1">
+        <span className="ix-l">
+          {tlink ? (
+            <ThreadLink href={tlink} label={`Open thread ${label}`}>
+              {label}
+            </ThreadLink>
+          ) : (
+            label
+          )}
+        </span>
+        {title ? (
+          target ? (
+            <button type="button" className="ix-t" aria-label={`Inspect ${label}: ${title}`} onClick={(e) => open(e.currentTarget)}>
+              {title}
+            </button>
+          ) : (
+            <span className="ix-t">{title}</span>
+          )
+        ) : target ? (
+          <button type="button" className="ix-t ix-t-bare" aria-label={`Inspect ${label}`} onClick={(e) => open(e.currentTarget)}>
+            Inspect
+          </button>
+        ) : null}
+        {tag ? (
+          <span className="ix-tag" data-stuck={t.status === "stuck" ? "" : undefined}>
+            {tag}
+          </span>
+        ) : null}
+        {chip ? <PrLink chip={chip} owner={label} withState onInspect={target ? (from) => open(from) : null} /> : null}
+      </div>
+      <div className="ix-side">
+        {route ? (
+          <span className="ix-step num" title={`Step ${route.step} of ${route.of} · ${route.merged} merged`}>
+            Step {route.step}/{route.of}
+          </span>
+        ) : null}
+        {!carded ? <Mark state={pmark} word={pword} pill /> : null}
+        {!carded && d?.holds ? (
+          <span className="ix-holds num" title={`${label} holds ${d.holds[0]} issues directly and ${d.holds[1]} in all`}>
+            Holds {d.holds[0]}/{d.holds[1]}
+          </span>
+        ) : null}
+        {t.thread && ctx.external.has(t.thread) ? (
+          <span title="Blocked from outside: labelled blocked: external, or every open blocker is outside the covered repos">
+            <Mark state="external" word="external" pill />
+          </span>
+        ) : null}
+        <PauseBtn x={t} label={label} ctx={ctx} />
+        {t.thread && canClose(t) ? <ActBtn action={{ kind: "close", thread: t.thread }} label="Close" aria={`Close ${label}`} ctx={ctx} /> : null}
+        {pa.retry && t.launchId ? (
+          <ActBtn action={{ kind: "retry", label, launchId: t.launchId }} label="Retry" aria={`Retry the launch of ${label}`} ctx={ctx} />
+        ) : null}
+        {pa.drop && t.launchId ? (
+          <ActBtn action={{ kind: "drop", label, launchId: t.launchId }} label="Drop" aria={`Drop the launch of ${label}`} ctx={ctx} />
+        ) : null}
+      </div>
+      <span className="ix-age num" title={at.iso ?? at.local ?? undefined}>
+        {at.iso ? age(at.iso, ctx.now) : (at.local ?? "")}
+      </span>
+      <div className="ix-2" data-wopen={wopen ? "" : undefined}>
+        {d?.chip ? (
+          <span className="ix-chip" title={d.chipTip ?? undefined}>
+            {d.chip}
+          </span>
+        ) : null}
+        {d?.watch ? <span className="ix-chip ix-watch">{d.watch}</span> : null}
+        {nl && first ? (
+          <button type="button" className="ix-needs" data-tone={nl.tone} aria-label={`${nl.text}: go to the card for ${label}`} onClick={() => ctx.jump(first)}>
+            {nl.text}
+          </button>
+        ) : (
+          <span className="ix-note" data-run={d?.run ? "" : undefined} title={note}>
+            {note}
+          </span>
+        )}
+        {wv.all.length ? (
+          <span className="ix-ws">
+            {wv.shown.map((w) => (
+              <Worker key={w.thread ?? w.label} w={w} t={t} cards={cards} inspect={target ? (worker, from) => open(from, worker) : null} ctx={ctx} />
+            ))}
+            {(wopen ? wv.extra || wv.done.length : wv.extra) ? (
+              <button
+                type="button"
+                className="ix-more"
+                aria-expanded={wopen}
+                aria-label={wopen ? `Show fewer workers for ${label}` : `Show all ${wv.all.length} workers for ${label}`}
+                title={wv.all.map((w) => `${w.label ?? ""} ${WORDS[workerState(w, cards)]}`).join(", ")}
+                onClick={() => ctx.flipWorkers(r.key)}
+              >
+                {wopen ? "Less" : `+${wv.extra} ${wv.extra === 1 ? "worker" : "workers"}`}
+              </button>
+            ) : null}
+            {wv.done.length && !wopen ? (
+              <button
+                type="button"
+                className="ix-more ix-wdone"
+                aria-expanded={false}
+                aria-label={`Show the ${wv.done.length} finished workers for ${label}`}
+                title={`${wv.done.map((w) => w.label ?? "").join(", ")} done`}
+                onClick={() => ctx.flipWorkers(r.key)}
+              >
+                <Mark state="done" word={`${wv.done.length} done`} />
+              </button>
+            ) : null}
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function Group({
+  g,
+  by,
+  open,
+  quietOpen,
+  deco,
+  ctx,
+  onToggle,
+  onQuiet,
+}: {
+  g: IssueGroup;
+  by: TixBy;
+  open: boolean;
+  quietOpen: boolean;
+  deco: ReadonlyMap<string, RowDeco>;
+  ctx: RowCtx;
+  onToggle: () => void;
+  onQuiet: () => void;
+}) {
+  const id = useId();
+  const tally = tixTally(g, by);
+  const keys = open ? "" : groupKeys(g, ctx.now);
+  const stall = g.stall !== null ? minsText(g.stall) : "";
+  const q = g.quiet;
+  const one = q.length === 1 ? q[0] : undefined;
+  const oneTitle = one ? titleOf(one.t) : "";
+  const qlabels = q.map((r) => r.t.label).join(", ");
+  return (
+    <div role="listitem" className="ix-group" data-group={g.id} data-kind={g.kind} data-attention={g.attention ? "" : undefined}>
+      <button
+        type="button"
+        className="ix-hd"
+        aria-expanded={open}
+        aria-controls={id}
+        aria-label={`${g.name}, ${tally}${stall ? `, stalled ${stall}` : ""}${open ? "" : `, collapsed ${keys}`}`}
+        onClick={onToggle}
+      >
+        <span className="ix-chev" aria-hidden="true">
+          ▸
+        </span>
+        <span className="ix-hd-l">
+          <span className="ix-hd-t">{g.name}</span>
+          {g.sub ? <span className="ix-hd-sub">{g.sub}</span> : null}
+          {keys ? <span className="ix-hd-keys">{keys}</span> : null}
+        </span>
+        <span className="ix-hd-r num">
+          {tally}
+          {stall ? <span className="ix-stall"> · Stalled {stall}</span> : null}
+        </span>
+      </button>
+      <div role="list" id={id} aria-label={`${g.name} tickets`} hidden={!open}>
+        {g.items.map((x) => {
+          if (x.sub) {
+            return (
+              <div key={`s:${x.sub.key}`} className="ix-sub" aria-hidden="true">
+                └─ Sub-epic <b>{shortRef(x.sub.ref)}</b>
+                {(x.sub.title ? ` ${x.sub.title}` : "") + (x.sub.parent ? ` (of ${shortRef(x.sub.parent)})` : "")}
+              </div>
+            );
+          }
+          const r = x.r;
+          const fold =
+            r === q[0] ? (
+              <div role="listitem" className="ix-quiet">
+                <button
+                  type="button"
+                  aria-expanded={quietOpen}
+                  aria-label={`${quietOpen ? "Fold" : "Show"} ${q.length} idle ${q.length === 1 ? "ticket" : "tickets"}: ${qlabels}`}
+                  onClick={onQuiet}
+                >
+                  <span className="ix-chev" aria-hidden="true">
+                    ▸
+                  </span>
+                  <span className="ix-qt">
+                    {q.length} idle · <span className="ix-mono">{qlabels}</span>
+                    {oneTitle ? `: ${oneTitle}` : ""}
+                  </span>
+                  <span className="ix-qact">{quietOpen ? "Fold" : "Show"}</span>
+                </button>
+              </div>
+            ) : null;
+          return (
+            <Fragment key={r.key}>
+              {fold}
+              <Row r={r} d={deco.get(r.key)} hidden={r.quiet && !quietOpen} ctx={ctx} />
+            </Fragment>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function IssuesInProgress() {
+  const now = useNow(AGE_TICK_MS);
+  const view = useDispatch(now);
+  const store = useBoardStore();
+  const reveal = useRevealPane();
+  const [by, setByMem] = usePaneMemory<TixBy>("issues:by", INITIAL_BY);
+  const [folds, setFolds] = usePaneMemory("issues:folds", NO_FOLDS);
+  const [quiet, setQuiet] = usePaneMemory("issues:quiet", NO_QUIET);
+  const [wopen, setWopen] = usePaneMemory("issues:workers", NO_WORKERS);
+  const [said, setSaid] = useState("");
+  const [err, setErr] = usePaneMemory<string | null>("issues:error", null);
+  const [busy, setBusy] = usePaneMemory("issues:busy", NO_WORKERS);
+  const [short, setShort] = useState(false);
+  const pane = useRef<HTMLDivElement>(null);
+  const spot = useRef<Spot | null>(null);
+  const L = useLayoutView(view, by);
+  const loaded = L !== null;
+
+  const external = useMemo(() => {
+    const out = new Set<string>();
+    for (const n of view?.fx.nodes.values() ?? []) if (n.external && n.ticket?.thread) out.add(n.ticket.thread);
+    return out;
+  }, [view?.fx]);
+
+  const act = useCallback<Act>(
+    (key, action, aria) => {
+      setBusy((b) => new Set(b).add(key));
+      setErr(null);
+      store
+        .ticketAction(action)
+        .then((r) => {
+          if (action.kind !== "retry" && action.kind !== "drop") return;
+          if (r?.launch && r.launch.ok === false) {
+            throw new Error(`Dropped ${action.label}, but launching it again failed: ${r.launch.error || "no reason given"}`);
+          }
+          setSaid(action.kind === "retry" ? `Launching ${action.label} again.` : `Dropped ${action.label}'s launch. Its slot is free.`);
+        })
+        .catch((e: unknown) => {
+          const msg = e instanceof Error ? e.message : String(e);
+          setErr(msg || `${aria} failed.`);
+        })
+        .finally(() =>
+          setBusy((b) => {
+            const next = new Set(b);
+            next.delete(key);
+            return next;
+          }),
+        );
+    },
+    [store, setBusy, setErr],
+  );
+
+  const jump = useCallback(
+    (card: PlacedCard) => {
+      reveal("needs");
+      let left = JUMP_FRAMES;
+      const seek = () => {
+        const el = [...document.querySelectorAll<HTMLElement>(`[data-pane="needs"] [data-card]`)].find((x) => x.dataset.card === card.id);
+        if (el && shownEl(el)) {
+          el.scrollIntoView?.({ block: "nearest" });
+          el.focus({ preventScroll: true });
+        } else if (left-- > 0) requestAnimationFrame(seek);
+        else setSaid(`${card.id} is no longer waiting in Needs you.`);
+      };
+      requestAnimationFrame(seek);
+    },
+    [reveal],
+  );
+
+  const flipWorkers = useCallback(
+    (key: string) => {
+      const next = new Set(wopen);
+      if (!next.delete(key)) next.add(key);
+      setWopen(next);
+    },
+    [wopen, setWopen],
+  );
+
+  useLayoutEffect(() => {
+    const body = pane.current?.parentElement;
+    if (!body) return;
+    const measure = () => setShort(body.clientHeight < SHORT_DOCK);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(body);
+    return () => ro.disconnect();
+  }, [loaded]);
+
+  useLayoutEffect(() => {
+    const was = spot.current;
+    const root = pane.current;
+    const a = document.activeElement;
+    if (!was || !root || (a && a !== document.body && !(root.contains(a) && !shownEl(a)))) return;
+    const row = was.key ? [...root.querySelectorAll<HTMLElement>(".ix-row")].find((r) => r.dataset.key === was.key && shownEl(r)) : undefined;
+    const group = was.group ? [...root.querySelectorAll<HTMLElement>("[data-group]")].find((g) => g.dataset.group === was.group) : undefined;
+    const pick = (sel: string) => {
+      const el = root.querySelector(sel);
+      return shownEl(el) ? el : null;
+    };
+    const next =
+      row?.querySelector<HTMLElement>(".ix-t, a") ?? group?.querySelector<HTMLElement>(".ix-hd") ?? pick(".ix-hd") ?? pick(".ix-seg-btn[aria-pressed='true']");
+    if (next && next !== a) next.focus();
+  });
+
+  if (!L) return <p className="pane-note">Loading the board.</p>;
+
+  const holdOf = (g: IssueGroup) => {
+    const o = folds.get(`${by}:${g.id}`);
+    return o && o.cards.every((k) => L.live.has(k)) ? o : null;
+  };
+  const isOpen = (g: IssueGroup) => {
+    const o = holdOf(g);
+    return o && o.att === g.attention ? o.open : by !== "initiative" || g.attention;
+  };
+  const quietOpen = (g: IssueGroup) => quiet.get(g.id) === true;
+  const allOpen = L.groups.every((g) => isOpen(g) && (!g.quiet.length || quietOpen(g)));
+  const hold = (g: IssueGroup, open: boolean): Hold => ({ open, att: g.attention, cards: g.cards });
+
+  const toggle = (g: IssueGroup) => {
+    const was = isOpen(g);
+    setFolds(new Map(folds).set(`${by}:${g.id}`, hold(g, !was)));
+    setSaid(`${g.name} ${was ? "collapsed" : "expanded"}.`);
+  };
+  const toggleQuiet = (g: IssueGroup) => {
+    const was = quietOpen(g);
+    setQuiet(new Map(quiet).set(g.id, !was));
+    setSaid(was ? "Idle tickets folded." : "Idle tickets shown.");
+  };
+  const foldAll = () => {
+    const pre = `${by}:`;
+    const next = new Map([...folds].filter(([k]) => !k.startsWith(pre)));
+    const q = new Map<string, boolean>();
+    for (const g of L.groups) {
+      if (!allOpen) {
+        next.set(pre + g.id, hold(g, true));
+        if (g.quiet.length) q.set(g.id, true);
+      } else if (by !== "initiative") next.set(pre + g.id, hold(g, g.attention));
+    }
+    setFolds(next);
+    setQuiet(q);
+    setSaid(allOpen ? "Healthy groups folded in Issues in progress." : "Every group expanded in Issues in progress.");
+  };
+  const setBy = (b: TixBy) => {
+    if (b === by) return;
+    setByMem(b);
+    storeBy(b);
+    setSaid(`Issues in progress grouped by ${TIX_BY_WORD[b]}.`);
+  };
+
+  const track = (e: FocusEvent<HTMLDivElement>) => {
+    const t = e.target as HTMLElement;
+    spot.current = {
+      key: t.closest<HTMLElement>(".ix-row")?.dataset.key ?? null,
+      group: t.closest<HTMLElement>("[data-group]")?.dataset.group ?? null,
+    };
+  };
+  const untrack = (e: FocusEvent<HTMLDivElement>) => {
+    const to = e.relatedTarget as Node | null;
+    if (to ? !e.currentTarget.contains(to) : shownEl(e.target)) spot.current = null;
+  };
+
+  const ctx: RowCtx = { now, busy, act, jump, wopen, flipWorkers, external };
+
+  return (
+    <div ref={pane} className="ix-pane" data-by={by} data-short={short ? "" : undefined} onFocus={track} onBlur={untrack}>
+      <p className="sr" role="status" aria-live="polite">
+        {said}
+      </p>
+      <div className="ix-ctl">
+        <div className="ix-seg" role="group" aria-label="Group issues by">
+          {TIX_BY.map((b) => (
+            <button key={b} type="button" className="ix-seg-btn" aria-pressed={by === b} onClick={() => setBy(b)}>
+              {BY_WORD[b]}
+            </button>
+          ))}
+        </div>
+        {L.groups.length ? (
+          <button
+            type="button"
+            className="ix-fold"
+            aria-label={allOpen ? "Fold healthy groups in Issues in progress" : "Expand every group in Issues in progress"}
+            onClick={foldAll}
+          >
+            {allOpen ? "Fold healthy" : "Expand all"}
+          </button>
+        ) : null}
+      </div>
+      {err ? (
+        <p className="ix-err" role="alert">
+          <span className="ix-err-text">{err}</span>
+          <button type="button" className="ix-act" onClick={() => setErr(null)}>
+            Close
+          </button>
+        </p>
+      ) : null}
+      {L.groups.length ? (
+        <div className="ix-list" role="list" aria-label="Issues in progress">
+          {L.groups.map((g) => (
+            <Group
+              key={g.id}
+              g={g}
+              by={by}
+              open={isOpen(g)}
+              quietOpen={quietOpen(g)}
+              deco={L.deco}
+              ctx={ctx}
+              onToggle={() => toggle(g)}
+              onQuiet={() => toggleQuiet(g)}
+            />
+          ))}
+        </div>
+      ) : (
+        <p className="pane-note ix-empty">No open tickets. Launch an issue to start one.</p>
+      )}
+    </div>
+  );
+}
+
+export function useIssuesSummary(): PaneSummary {
+  const now = useNow(AGE_TICK_MS);
+  const view = useDispatch(now);
+  return useMemo(() => {
+    if (!view) return { count: null, text: "Loading", urgency: null };
+    const rows = view.d.groups.flatMap((g) => g.rows);
+    const n = rows.length;
+    if (!n) return { count: 0, text: "None open", urgency: null };
+    const needing = rows.filter((r) => r.cards.length).length;
+    const blocked = rows.some((r) => r.st === "blocked" || r.st === "fail");
+    const text = `${n} open${needing ? ` · ${needing} ${needing === 1 ? "needs you" : "need you"}` : ""}`;
+    return { count: n, text, urgency: blocked ? "blocker" : needing ? "gate" : null };
+  }, [view]);
+}

@@ -4,12 +4,14 @@ import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { BoardApi } from "../api/board";
 import { ApiError } from "../api/errors";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { Bucket, LayoutClient } from "../api/layouts";
 import { DISPATCH_PANES } from "../panes";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { boardLayouts, boardState, card, flowView, usageStats } from "../test/fixtures";
+import { ticket } from "../test/tickets";
 import { BUILTIN_ARRANGEMENTS } from "./presets";
 import type { PrefStorage } from "../theme/prefs";
 import { CACHE_PREFIX } from "./document";
@@ -66,7 +68,7 @@ function renderWorkbench({ sidebar = false, bucket = "desktop", editing = false,
     </BoardStoreProvider>
   );
   const view = render(tree(bucket));
-  const emit = (cards = [card()]) => act(async () => sources.last().emit("state", boardState({ cards })));
+  const emit = (cards = [card()], tree: JsonValue[] = []) => act(async () => sources.last().emit("state", boardState({ cards, tree })));
   const setBucket = (b: Bucket) => view.rerender(tree(b));
   return { ...view, emit, layouts, setBucket };
 }
@@ -84,7 +86,7 @@ describe("Workbench", () => {
     const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
     expect(titles).toEqual(["Needs you", "Initiatives", "Issues in progress", "PRs in progress"]);
     expect(within(pane("needs")).getByText("Merge PR #81 at d4db97c? Checks are green.")).toBeInTheDocument();
-    expect(within(pane("issues")).getByText(/not on \/v2 yet/)).toBeInTheDocument();
+    expect(within(pane("issues")).getByText("No open tickets. Launch an issue to start one.")).toBeInTheDocument();
     expect(within(pane("initiatives")).getByText("No active initiatives")).toBeInTheDocument();
     const headers = document.querySelectorAll<HTMLElement>(".dv-tabs-and-actions-container");
     expect(headers.length).toBe(4);
@@ -145,6 +147,17 @@ describe("Workbench", () => {
     await user.click(screen.getByRole("button", { name: "Expand PRs in progress" }));
     expect(pane("prs")).not.toHaveAttribute("data-folded");
     expect(pane("issues")).toHaveAttribute("data-folded", "width");
+  });
+
+  it("expands a collapsed Needs you and focuses the card a ticket row jumps to", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderWorkbench();
+    await emit([card()], [ticket(12, { thread: "thread-1" })]);
+    await user.click(screen.getByRole("button", { name: "Collapse Needs you" }));
+    expect(pane("needs")).toHaveAttribute("data-folded");
+    await user.click(within(pane("issues")).getByRole("button", { name: "Merge gate · in Needs you: go to the card for widgets#12" }));
+    await waitFor(() => expect(document.querySelector('[data-card="c1"]')).toHaveFocus());
+    expect(pane("needs")).not.toHaveAttribute("data-folded");
   });
 
   it("keeps the last open pane of the workbench from collapsing", async () => {
@@ -566,6 +579,16 @@ describe("phone tab bar", () => {
     await user.keyboard("{Home}");
     expect(screen.getByRole("tab", { name: /Needs you/ })).toHaveFocus();
     expect(layouts.saveBucket).not.toHaveBeenCalled();
+  });
+
+  it("switches to the Needs you tab when a ticket row jumps to its card", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderWorkbench({ bucket: "phone" });
+    await emit([card()], [ticket(12, { thread: "thread-1" })]);
+    await user.click(screen.getByRole("tab", { name: /Issues in progress/ }));
+    await user.click(screen.getByRole("button", { name: "Merge gate · in Needs you: go to the card for widgets#12" }));
+    expect(screen.getByRole("tabpanel")).toHaveAttribute("data-pane", "needs");
+    await waitFor(() => expect(document.querySelector('[data-card="c1"]')).toHaveFocus());
   });
 });
 

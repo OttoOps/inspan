@@ -65,7 +65,7 @@ const cap = (s: string) => (s ? (s[0] ?? "").toUpperCase() + s.slice(1) : s);
 const TOK_ANY = /\[\[[a-z]+:[^[\]\n]+\]\]|\[\[[a-z]*(?::[^[\]\n]*?)?\]?(?:\.\.\.|…)(?=[*_`~]*$)/g;
 const QUOTED = String.raw`"[^"]*"|“[^”]*”|(?<![\p{L}\p{N}])'(?:[^']|'(?=[\p{L}\p{N}]))*'(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])‘(?:[^’]|’(?=[\p{L}\p{N}]))*’(?![\p{L}\p{N}])`;
 
-function tidy(raw: string): string {
+export function tidy(raw: string): string {
   const toks: string[] = [];
   let t = unmark(raw.replace(TOK_ANY, (x) => "" + (toks.push(x) - 1) + "")).replace(/\s*Publishing:.*$/s, "");
   t = t.replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/(\d+)[^\s,;)]*/g, "#$1");
@@ -383,4 +383,9 @@ export function bottleneckOf(cards: readonly PlacedCard[], fx: FlowIndex, tree: 
     ` · ${total} total` +
     (adds.length ? ` (adds ${adds.join(", ")})` : "");
   return { cardId: host.id, text };
+}
+
+export function answeredText(head: string, label: string): string {
+  const t = parseAsk({ text: head, label }).ask.replace(new RegExp(`^Reply (?:${QUOTED}) to `, "u"), "");
+  return /^[A-Z][a-z]/.test(t) ? (t[0] ?? "").toLowerCase() + t.slice(1) : t;
 }
