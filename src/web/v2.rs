@@ -13,6 +13,7 @@ const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; conn
 img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const INDEX: &str = "index.html";
 const CSRF_PLACEHOLDER: &str = r#"<meta name="inspan-csrf" content="{{CSRF}}">"#;
+const VERSION_PLACEHOLDER: &str = r#"<meta name="inspan-version" content="{{VERSION}}">"#;
 const IMMUTABLE: &str = "private, max-age=31536000, immutable";
 const NOT_BUILT: &str = r#"<!doctype html>
 <html lang="en">
@@ -72,12 +73,16 @@ pub(super) async fn index(State(web): State<Web>) -> Response {
             tracing::warn!("github reconcile on /v2 load failed: {e:#}");
         }
     });
-    let filled = html.replacen(
-        CSRF_PLACEHOLDER,
-        &format!(r#"<meta name="inspan-csrf" content="{}">"#, super::escape_html(&web.app.csrf)),
-        1,
-    );
-    respond(StatusCode::OK, "text/html; charset=utf-8", "no-store", filled)
+    respond(StatusCode::OK, "text/html; charset=utf-8", "no-store", fill(html, &web.app.csrf))
+}
+
+fn fill(html: &str, csrf: &str) -> String {
+    html.replacen(CSRF_PLACEHOLDER, &format!(r#"<meta name="inspan-csrf" content="{}">"#, super::escape_html(csrf)), 1)
+        .replacen(
+            VERSION_PLACEHOLDER,
+            &format!(r#"<meta name="inspan-version" content="{}">"#, super::escape_html(env!("CARGO_PKG_VERSION"))),
+            1,
+        )
 }
 
 pub(super) async fn asset(Path(path): Path<String>) -> Response {
@@ -100,10 +105,22 @@ mod tests {
     }
 
     #[test]
+    fn the_index_carries_the_token_and_the_served_version() {
+        let html = format!("<head>{CSRF_PLACEHOLDER}{VERSION_PLACEHOLDER}</head>");
+        let out = fill(&html, "t<k");
+        assert!(out.contains(r#"<meta name="inspan-csrf" content="t&lt;k">"#), "{out}");
+        assert!(
+            out.contains(&format!(r#"<meta name="inspan-version" content="{}">"#, env!("CARGO_PKG_VERSION"))),
+            "{out}"
+        );
+    }
+
+    #[test]
     fn an_embedded_build_carries_the_csrf_placeholder() {
         if EMBEDDED {
             let html = std::str::from_utf8(file(INDEX).expect("index.html is embedded")).unwrap();
             assert!(html.contains(CSRF_PLACEHOLDER), "{html}");
+            assert!(html.contains(VERSION_PLACEHOLDER), "{html}");
         } else {
             assert!(embedded::FILES.is_empty());
         }

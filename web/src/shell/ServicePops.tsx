@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { readPageVersion } from "../api/version";
 import { Icon } from "../layout/icons";
 import { useBoard } from "../store/react";
 import type { PrefStorage } from "../theme/prefs";
@@ -31,7 +32,7 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
   const service = useBoard((s) => s.board?.service);
   const auth = useBoard((s) => s.auth);
   const running = typeof service?.version === "string" && service.version ? service.version : null;
-  const [page, setPage] = useState<string | null>(null);
+  const [page, setPage] = useState<string | null>(() => readPageVersion());
   const [hidden, setHidden] = useState(() => readHidden(storage));
   const [open, setOpen] = useState(false);
   const [said, say] = useState("");
