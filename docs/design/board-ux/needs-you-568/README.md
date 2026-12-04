@@ -47,6 +47,9 @@ reads the card and presses the reply right on the board.
 **Which mockup?** Shown both stills below at 2000 px dark, he picked
 "B: tiles".
 
+**Do this `G1` and this brief go in as they are?** Shown the new `G1` and
+this brief with mockup B, he answered "approve".
+
 ## What goes wrong today
 
 Every point comes from his answers, checked against the
