@@ -40,8 +40,10 @@ Three constraints shape the design:
 ### Starting a run
 
 The `codex-review gate` workflow already runs a job on every pull request
-event, labels included, and checks out no code. Its job gains a first step,
-marked `continue-on-error` so it can never change the `codex-review` status.
+event, labels included, and checks out no code. Its job gains a last step
+that runs with `always()`, so a failed status step or a cancel does not skip
+it, marked `continue-on-error` with a 2-minute timeout so it can never change
+the `codex-review` status.
 On `labeled` with `mutants`, or on `synchronize` and `reopened` while the
 pull request carries `mutants`, it dispatches `mutants-diff.yml` on the
 pull request's branch with `base`, `head` and `pr`. `opened` is left out
@@ -49,10 +51,18 @@ because a pull request created with labels also fires `labeled`.
 
 The step dispatches only when the head branch is in this repository. Its
 author can already push workflows here, so the dispatched run grants nothing
-new. A fork's pull request gets a notice in the job log and no run. A
-maintainer who has read the fork's commits pushes them to a branch here and
-dispatches with `-f pr=<number>`. A fork's code never runs before a
-maintainer has read it.
+new: a branch's own push-triggered workflows already run what it says. A
+fork's pull request gets a notice in the job log and no run. A maintainer
+who has read the fork's commits, and found nothing under `.github/`, pushes
+them to `mutants/pr-<number>` and dispatches with `-f pr=<number>`. A fork's
+code never runs before a maintainer has read it.
+
+Dispatching `main`'s workflow with the pull request's commit as data would
+grade a branch cut before this change and keep the workflow definition out
+of the pull request's hands. It was rejected because the grading jobs would
+then run the pull request's code in `main`'s Actions cache scope, where it
+could poison caches that `main`'s own runs restore. A branch cut before the
+label existed has to take `main` in first.
 
 The alternatives each failed a constraint. A `pull_request` trigger on
 `labeled` and `synchronize` adds a skipped check to every pull request. A
@@ -63,7 +73,8 @@ cannot be tried before merge.
 
 `mutants-diff.yml` runs only on `workflow_dispatch`. It grades what `head`
 adds since its merge base with `base`, so a pull request whose base moved on
-is graded on its own lines. The plan job lists the mutants and sizes shards
+is graded on its own lines. With `pr`, `base` is the pull request's base, so
+a hand dispatch cannot post results for a narrower or wider range. The plan job lists the mutants and sizes shards
 with `mutants_nightly.py shards`, from ADR 0033's 205 s a mutant, at most 20
 at once, with the nightly's 80-minute scope inside a 90-minute job. When a
 scheduled `mutants-nightly.yml` run is in progress, it skips with the same
@@ -82,15 +93,23 @@ pushes in between, so a run of quick pushes grades the first and the last.
 `pull-requests: write`. It checks out `main`, downloads the finished run's
 `mutants-diff-comment` artifact (graded commits, counts, lost shards,
 `missed.txt` and the diff), and builds the comment with
-`.github/scripts/mutants_pr.py`. It never runs the pull request's code. It
-posts only when the graded commit is one of the pull request's own commits.
+`.github/scripts/mutants_pr.py`. It never runs the pull request's code. The
+artifact names the pull request, so the run is bound to it before anything
+posts: the run's branch, from the trusted `workflow_run` payload, must be the
+pull request's head branch, or `mutants/pr-<number>` for a fork, and the
+graded commit must be the pull request's head or behind it, by the compare
+API.
 
 The comment starts with a hidden marker that holds the run's creation time,
 run id and graded head. The workflow finds the comment by that marker among
-`github-actions[bot]`'s comments, and edits it in place. A run created before
-the one already in the comment is skipped, so a late rerun of an older run
-cannot move the comment back. Comment jobs for one branch share a
-concurrency group, so two never create a comment at once.
+`github-actions[bot]`'s comments, and edits it in place. Results for the
+pull request's current head replace anything else, unless the comment
+already holds a later run of that head. Results for an earlier commit never
+replace the current head's, nor those of a commit they are behind, and
+otherwise go by run creation time and id. Since each pull request is graded
+from one branch, comment jobs grouped by branch never create two comments at
+once. The list stops at 100 survivors or 60,000 characters, under GitHub's
+65,536-character limit.
 
 A survivor is in a line the pull request adds when the line cargo-mutants
 reports for it is a `+` line of the diff. `--in-diff` also grades mutants
@@ -119,8 +138,10 @@ A run that finds no earlier list files nothing and records its survivors as
 the starting list. On a first full sweep every survivor would be new, and an
 issue listing hundreds of them is the kind of output #494 says nobody reads.
 
-The issue is separate from the failure issue, with its own title, and shares
-`.github/scripts/mutants-issue.sh` and its concurrency group. A `drill`
+The issue is separate from the failure issue, with its own title and
+concurrency group, and shares `.github/scripts/mutants-issue.sh`. A failed
+lookup of the earlier list fails the job instead of passing for a first run,
+so a transient API error cannot reset the list. A `drill`
 input, a regex for `cargo mutants --re`, grades a few mutants, posts no
 `mutants/full`, and files the issue off `main`, so the path can be tested on
 a branch with its own list.
@@ -135,8 +156,14 @@ a branch with its own list.
   If that workflow stops running on `labeled` or `synchronize`, the label
   stops starting runs.
 - Bad: `codex-review gate` cancels its in-progress run on each new event for
-  the same pull request, so a Codex comment landing in the same seconds as a
-  push can cancel the dispatch step. The next push or a relabel starts it.
+  the same pull request. The dispatch step's `always()` still runs it after a
+  cancel mid-job, but a run cancelled while queued never starts it. The next
+  push or a relabel starts grading.
+- Bad: a branch cut before this change cannot take the label until it takes
+  `main`.
+- Bad: survivors are named without their position, so a second copy of a
+  known mutation in the same function, graded by a run that does not grade
+  the first, is not reported as new.
 - Bad: `mutants-diff-comment.yml` runs only from `main`, so it could not be
   exercised before merge.
 - Bad: the budget check is taken when a run starts. Two labelled pull

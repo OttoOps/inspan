@@ -276,7 +276,9 @@ whole branch. Both commits must be in this repository. When `head` is not the
 tip of `<branch>`, the job checks `head` out and copies `.cargo/mutants.toml`
 and `.cargo/config.toml` from `<branch>` over it, so an older commit is graded
 with the current grading setup. Add `-f pr=<number>` to post the results on
-that pull request, as the label does.
+that pull request, as the label does. With `pr`, the run ignores `base` and
+diffs from the pull request's base, so the comment covers the whole pull
+request.
 
 A plan job diffs the two commits and stops when none of the changed files is
 in `.cargo/mutants.toml`'s `examine_globs`. It also stops when a scheduled
@@ -308,25 +310,34 @@ Add the `mutants` label to a pull request to grade it. Adding the label starts
 a `mutants-diff.yml` run on the pull request's branch, and while the label
 stays on, each push starts another. A pull request without the label starts no
 mutants job and shows no mutants check. To grade the same commit again, remove
-the label and add it back.
+the label and add it back. The run uses the `mutants-diff.yml` on the pull
+request's branch, so a branch cut before the label existed needs `main`
+merged or rebased in first; until then the dispatch fails with a warning in
+the `codex-review gate` job's log.
 
 The `codex-review gate` workflow starts these runs: it already runs on every
 pull request event, so a step in it can dispatch the grading without adding a
 check to unlabelled pull requests. That step dispatches only for a branch in
 this repository. A pull request from a fork is not graded by the label,
 because grading runs the pull request's code. To grade one, read its commits,
-push them to a branch here, and dispatch with `-f pr=<number>`:
+push them to a branch here named `mutants/pr-<number>`, and dispatch with
+`-f pr=<number>`. The dispatch runs that branch's own workflow files, so
+first check that the fork changes nothing under `.github/`:
 
 ```bash
 git fetch origin pull/<number>/head
+git diff --stat origin/main...FETCH_HEAD -- .github
 git push origin FETCH_HEAD:refs/heads/mutants/pr-<number>
-gh workflow run mutants-diff.yml --ref mutants/pr-<number> -f base=main -f pr=<number>
+gh workflow run mutants-diff.yml --ref mutants/pr-<number> -f pr=<number>
 ```
 
 When a run finishes, `.github/workflows/mutants-diff-comment.yml` posts one
 comment on the pull request, or updates the one it posted before. It runs
 from `main` on `workflow_run`, reads only the run's results, and never runs
-the pull request's code. The comment gives:
+the pull request's code. It posts only when the run graded the pull
+request's own branch, or `mutants/pr-<number>` for a fork, and the graded
+commit is the pull request's head or an earlier commit in its history. The
+comment gives:
 
 - the graded commits, a link to the run, and the caught, missed, timeout and
   unviable counts;
@@ -340,7 +351,9 @@ the pull request's code. The comment gives:
 - whether the pull request has moved on to a newer head than the one graded.
 
 A run for an older push never overwrites the results of a newer one, so the
-comment only moves forward. Timed-out mutants are counted, not listed. When a
+comment only moves forward: results for the pull request's current head
+replace anything else, and results for an earlier commit never replace
+those for the current head or for a later commit. Timed-out mutants are counted, not listed. When a
 run grades nothing, such as when no file in `examine_globs` changed, the
 comment says why.
 
@@ -440,7 +453,8 @@ file it.
 `file new survivors` job compares the run's missed mutants with the
 survivors that earlier runs reported. It names a survivor by its file and
 mutation, without the line and column, so a survivor that only moved is not
-new. When some are new, it opens an issue titled "mutants-nightly: new
+new. The cost is that a second copy of a known mutation in the same function,
+graded by a run that does not grade the first, is not reported as new. When some are new, it opens an issue titled "mutants-nightly: new
 survivors", or comments on the open one, with the new survivors, the run and
 the run it compared against. Close the issue once they are handled; the next
 new survivor opens a new one. This issue is separate from the failure issue
