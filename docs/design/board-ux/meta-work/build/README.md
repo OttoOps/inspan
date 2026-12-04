@@ -35,6 +35,26 @@ stops the clock at the fixture's `2026-11-25T18:00:00Z`.
 Requirements: the repository's Rust toolchain, `jq`, `python3`,
 `playwright-cli`, ImageMagick's `convert` and `ss`.
 
+## Scoring a G1 reader
+
+Rubric `G1` gives each model reader one still and
+[`g1-prompt.txt`](g1-prompt.txt), with `IMAGE` set to the reader's own copy
+of the still. Save the reader's JSON answer and score it:
+
+```sh
+python3 docs/design/board-ux/meta-work/build/tix_gates.py score-g1 <truth.json> <answer.json> [layout]
+```
+
+`<truth.json>` is a list of `{"ticket": "<repo>#<n>", "replies": [...]}`,
+with `replies` set to `null` for a card that offers no answers, or a file
+that holds one such list per layout, scored with the layout named.
+`run.sh` writes `<out-dir>/g1-truth.json` for the Phase 2 fixture, one list
+per layout. A fresh `G1` still from
+[`../calibration/g1_variant.py`](../calibration/g1_variant.py) is scored
+against that tool's `truth.json`, whose `options` stand in for `replies`.
+The score prints the missed, extra and
+unsure tickets and any wrong reply, and exits 1 unless the answer is exact.
+
 ## What it checks
 
 `tix_capture.js` loads Dispatch and Workspace at 1440x900 in light and dark,
@@ -96,6 +116,7 @@ with Escape. `tix_gates.py` reads its `report.json` and writes
 | `needs` | `cardRead` | At 1440x900 light and dark and 1280x800, each card's row names one ticket key, its own; any other number is written `PR #n` or `issue #n`, with no `PR n/m` or `(PR n of m)` split marker, so `ledger#40` reads `Reply "merge" to merge PR #44 ready at head 9f03c5a`, its PR a ref chip that carries its state, beside `Review PR #44`. The card's reply (its first option, or `Reply with decision`) is its first action and sits on the prompt's row, left of the prompt, and the prompt keeps to one line. |
 | `needs` | `context` | The `atlas#9` card asks for a reply "per the checklist", and the checklist is not on the board. A tap on its prompt at 1440x900 light and dark and at 390x844, and Enter on its full-ask button, open a modal over Dispatch without leaving it: focus on the dialog's title `atlas#9`, the card's whole prompt, and the checklist from both the gate's full message and the asking thread's last message, wholly in view with nothing scrolling sideways. Escape closes it and returns focus to the card or the button. |
 | `needs` | `cardsInView` | All 4 cards sit wholly inside their scroll box and the viewport at 1440x900 light and dark, 1280x800 and 390x844, with nothing scrolling sideways. |
+| `needs` | `G1` | The floor rubric `G1`'s model readers stand on: at 1440x900 dark the cards name `widgets#103`, `atlas#9`, `ledger#40` and `ledger#45` in that order, each by its full repository-qualified key, each shows its reply (its answers, or `Reply with decision`), and each sits wholly in view. The cards' keys and answers go to `g1-truth.json`, the ground truth `score-g1` reads. |
 | `init` | `M1` | At 1440x900 light and dark and 1280x800, `#p-init` sits between Needs you and the lists, and all 6 rows are wholly in view: `Sync engine v2`, `Ledger v2`, `Offline mode`, `Billing` and `Milestone v2.3` in the body and `Standalone` in the footer, under the 6 column headers and a visually hidden `Inspect` header over the `›` buttons. Health reads `Blocked on you`, `Needs you`, `Stalled 6h`, `Advancing`, `Advancing`, `Needs you`, each with its glyph. `Sync engine v2` reads `2/12 done · 3 running · 1 blocked · 6 waiting` and `4 +w`, and the `widgets#100` epic watcher row's run line reads the same split, `2/12 done · 3 running · 1 blocked · 6 waiting`, uncut. `Ledger v2` reads `Step 2/3 · 1 merged · 1 needs you · 1 to go · 1 ready`: its unstarted third PR is `1 to go`, and `1 ready` is the queued `ledger#73` on its track. `Milestone v2.3` ends with its whole due date, `due 2026-12-05`. The Slots column sums to the 11 execution slots in use, and at 1440x900 no Health, Progress, Open tickets, Slots or Attention cell is cut off. Collapse folds the table and Expand opens it again. |
 | `init` | `M3` | At 1440x900 light and dark and 1280x800, the Slots column gives the split of execution slots: under a `Slots` header the rows read `4 +w`, `1`, `1`, `2`, `1` and `2`, summing to 11, with the paused `gizmo#22` and the watcher holding none, each cell wholly in view. The header carries no slot bar or other graphic, and never repeats `11/13` as text. |
 | `init` | `M4` | `Offline mode` is in view with `Stalled 6h`, `1 idle` and `1 paused`, and its attention reads `Silent 6h (gizmo#21/#22) · no card` while no Needs you card belongs to it. |
