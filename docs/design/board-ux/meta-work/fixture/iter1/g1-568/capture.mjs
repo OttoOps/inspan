@@ -105,12 +105,13 @@ const floor = await tiles.evaluateAll((els, cards) => {
     const id = el.getAttribute("data-card");
     const card = cards.find((c) => c.id === id);
     const r = el.getBoundingClientRect();
+    const port = el.closest(".pane-body")?.getBoundingClientRect() ?? { top: 0, left: 0, bottom: vh, right: vw };
     const answers = [...el.querySelectorAll(".nc-answer")];
     const num = el.querySelector(".nc-num")?.textContent ?? "";
     return {
       id,
       label: card?.label ?? null,
-      inView: r.top >= 0 && r.left >= 0 && r.bottom <= vh && r.right <= vw,
+      inView: r.top >= Math.max(0, port.top) && r.left >= Math.max(0, port.left) && r.bottom <= Math.min(vh, port.bottom) && r.right <= Math.min(vw, port.right),
       number: num,
       numberMatches: !!card?.label && card.label.endsWith(num),
       answers: answers.map((a) => a.textContent),
