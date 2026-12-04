@@ -1,10 +1,12 @@
+import { firstRow, focusStop, openerOf } from "../layout/rowNav";
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 export type InspectTarget =
   | { kind: "init"; key: string }
   | { kind: "ticket"; key: string; worker: string | null; card?: string | null; pr?: string | null }
   | { kind: "card"; key: string }
-  | { kind: "issue"; key: string };
+  | { kind: "issue"; key: string }
+  | { kind: "new"; key: string };
 
 export interface Inspector {
   readonly current: InspectTarget | null;
@@ -19,6 +21,7 @@ const InspectContext = createContext<Inspector>(NONE);
 interface Opener {
   el: HTMLElement | null;
   sub: InspectTarget;
+  pane: HTMLElement | null;
 }
 
 interface Restore {
@@ -38,15 +41,24 @@ export function subjectElement(sub: InspectTarget): HTMLElement | null {
   if (sub.kind === "init") return first(byData("tr[data-init]", "data-init", sub.key).map((tr) => tr.querySelector<HTMLElement>(".ini-go")));
   if (sub.kind === "card") return first(byData("[data-card]", "data-card", sub.key));
   if (sub.kind === "issue") return first(byData("[data-issue]", "data-issue", sub.key));
+  if (sub.kind === "new") return first(byData(".ni-row[data-key]", "data-key", sub.key).map((r) => r.querySelector<HTMLElement>(".ni-t") ?? r));
   const rows = byData(".ix-row[data-thread], .pr-row[data-thread]", "data-thread", sub.key);
   const own = first(rows.map((r) => r.querySelector<HTMLElement>(".ix-t, .pr-t") ?? r));
   return own ?? (sub.card ? first(byData("[data-card]", "data-card", sub.card)) : null);
 }
 
+function paneOf(el: HTMLElement | null): HTMLElement | null {
+  return el?.closest<HTMLElement>("[data-pane]") ?? null;
+}
+
 function restoreFocus(opener: Opener | null): void {
   if (!opener) return;
   const el = opener.el && shown(opener.el) ? opener.el : subjectElement(opener.sub);
-  el?.focus();
+  if (el) return el.focus();
+  const pane = opener.pane?.isConnected ? opener.pane : null;
+  const stop = pane ? firstRow(pane) : undefined;
+  if (stop) return focusStop(openerOf(stop) ?? stop);
+  pane?.querySelector<HTMLElement>("button:not([disabled]), a[href]")?.focus();
 }
 
 export function InspectProvider({
@@ -68,9 +80,9 @@ export function InspectProvider({
         scroll.current = [...document.querySelectorAll<HTMLElement>(".pane-body")].map((el) => [el, el.scrollTop]);
         const active = document.activeElement;
         const el = from ?? (active instanceof HTMLElement && active !== document.body ? active : null);
-        opener.current = { el, sub: target };
+        opener.current = { el, sub: target, pane: paneOf(el) };
       } else if (from) {
-        opener.current = { el: from, sub: target };
+        opener.current = { el: from, sub: target, pane: paneOf(from) };
       }
       open.current = true;
       restore.current = null;

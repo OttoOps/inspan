@@ -255,3 +255,4 @@ button.insp-rc-sum:hover { text-decoration: underline; text-underline-offset: 2p
   .insp-rc-tog { width: 38px; border-radius: 16px 0 0 16px; }
   .insp-rc-pr { padding: 0 12px 0 8px; border-radius: 0 16px 16px 0; }
 }
+.insp-cover .insp-w { grid-template-columns: auto minmax(0, 1fr); }

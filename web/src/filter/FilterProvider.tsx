@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { cardInstance } from "../api/board";
+import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import { newDesc } from "../panes/newIssues";
 import type { PrRow } from "../panes/prs";
 import type { Ticket, TicketGroup } from "../panes/tickets";
 import { modalOpen, typingInto } from "../shell/keys";
@@ -60,13 +62,14 @@ export interface BoardFilter {
   ticket(t: Ticket): boolean;
   pr(r: PrRow): boolean;
   group(g: TicketGroup): boolean;
+  newIssue(i: NewIssueView): boolean;
   count(n: number, total: number): number | string;
 }
 
 const yes = () => true;
 
 function everything(on: boolean, filter: Filter): BoardFilter {
-  return { on, filter, sig: "", card: yes, ticket: yes, pr: yes, group: yes, count: (n, total) => shownCount(n, total, on) };
+  return { on, filter, sig: "", card: yes, ticket: yes, pr: yes, group: yes, newIssue: yes, count: (n, total) => shownCount(n, total, on) };
 }
 
 export function useBoardFilter(): BoardFilter {
@@ -88,6 +91,7 @@ export function useBoardFilter(): BoardFilter {
       ticket: (t) => matches(ticketDesc(t, ctx), filter, ctx.known),
       pr: (r) => matches(prDesc(r, ctx), filter, ctx.known),
       group: (g) => groupMatches(g, filter, ctx),
+      newIssue: (i) => matches(newDesc(i), filter, ctx.known),
       count: (n, total) => shownCount(n, total, true),
     };
   }, [filter, board, flow, sends]);

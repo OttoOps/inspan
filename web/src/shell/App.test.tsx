@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BoardApi } from "../api/board";
@@ -6,7 +6,7 @@ import { ApiError } from "../api/errors";
 import type { LayoutClient } from "../api/layouts";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
-import { boardLayouts, boardState, card } from "../test/fixtures";
+import { boardLayouts, boardState, card, newIssue } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
 import type { PrefStorage, Prefs } from "../theme/prefs";
 import { App } from "./App";
@@ -196,5 +196,188 @@ describe("App shell", () => {
     expect(needs).not.toHaveAttribute("aria-current");
     expect(document.querySelector('[data-pane="needs"]')).not.toHaveAttribute("data-maximized");
     expect(document.querySelector('[data-pane="prs"]')).toBeInTheDocument();
+  });
+});
+
+describe("Board views", () => {
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  const withIssues = () => boardState({ cards: [card()], newIssues: [newIssue("n1"), newIssue("n2", "acme/gizmo", 7)] });
+
+  it("switches between Dispatch and New issues from the tabs and remembers it", async () => {
+    const user = userEvent.setup();
+    const storage = memoryStorage();
+    const { sources } = renderApp(undefined, { storage });
+    await act(async () => sources.last().emit("state", withIssues()));
+    const tabs = screen.getByRole("tablist", { name: "Board views" });
+    const dispatch = within(tabs).getByRole("tab", { name: "Dispatch, 1 waiting on you" });
+    expect(dispatch).toHaveAttribute("aria-selected", "true");
+    const issues = within(tabs).getByRole("tab", { name: "New issues, 2 new" });
+    await user.click(issues);
+    expect(issues).toHaveAttribute("aria-selected", "true");
+    expect(dispatch).toHaveAttribute("tabindex", "-1");
+    expect(document.querySelector('[data-pane="newIssues"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-pane="needs"]')).toBeNull();
+    expect(document.querySelector("main")).toHaveAttribute("id", "view-issues");
+    expect(window.location.hash).toBe("#issues");
+    expect(storage.data.get("t3board.view")).toBe("issues");
+    expect(screen.queryByRole("button", { name: "Edit layout" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Skip to New issues" })).toBeInTheDocument();
+    const list = () => screen.getByRole("list", { name: "New issues" });
+    list().scrollTop = 120;
+    fireEvent.scroll(list());
+    await user.click(dispatch);
+    expect(dispatch).toHaveAttribute("aria-selected", "true");
+    expect(document.querySelector('[data-pane="needs"]')).toBeInTheDocument();
+    await user.click(issues);
+    expect(list().scrollTop).toBe(120);
+  });
+
+  it("goes to a view with its digit, g keys and the hash", async () => {
+    const user = userEvent.setup();
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", withIssues()));
+    const selected = () => screen.getByRole("tablist", { name: "Board views" }).querySelector('[aria-selected="true"]');
+    await user.keyboard("2");
+    expect(selected()).toHaveTextContent("New issues");
+    await user.keyboard("1");
+    expect(selected()).toHaveTextContent("Dispatch");
+    await user.keyboard("gn");
+    expect(selected()).toHaveTextContent("New issues");
+    await user.keyboard("gd");
+    expect(selected()).toHaveTextContent("Dispatch");
+    await act(async () => {
+      window.history.replaceState(null, "", "#issues");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(selected()).toHaveTextContent("New issues");
+    setShortcutsOn(false);
+    await user.keyboard("1");
+    expect(selected()).toHaveTextContent("New issues");
+  });
+
+  it("moves between view tabs with the arrow keys, Home and End", async () => {
+    const user = userEvent.setup();
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", withIssues()));
+    const tabs = screen.getByRole("tablist", { name: "Board views" });
+    const dispatch = within(tabs).getByRole("tab", { name: /^Dispatch/ });
+    const issues = within(tabs).getByRole("tab", { name: /^New issues/ });
+    dispatch.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(issues).toHaveAttribute("aria-selected", "true");
+    expect(document.activeElement).toBe(issues);
+    await user.keyboard("{ArrowRight}");
+    expect(dispatch).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{End}");
+    expect(document.activeElement).toBe(issues);
+    await user.keyboard("{Home}");
+    expect(document.activeElement).toBe(dispatch);
+    await user.keyboard("{ArrowLeft}");
+    expect(issues).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("steps from the focused view tab, not the selected one", async () => {
+    const user = userEvent.setup();
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", withIssues()));
+    const tabs = screen.getByRole("tablist", { name: "Board views" });
+    const dispatch = within(tabs).getByRole("tab", { name: /^Dispatch/ });
+    const issues = within(tabs).getByRole("tab", { name: /^New issues/ });
+    expect(dispatch).toHaveAttribute("aria-selected", "true");
+    issues.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(dispatch).toHaveAttribute("aria-selected", "true");
+    expect(document.activeElement).toBe(dispatch);
+    issues.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(dispatch).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("labels the view panel by its tab", async () => {
+    const user = userEvent.setup();
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", withIssues()));
+    expect(screen.getByRole("tabpanel", { name: /^Dispatch/ })).toHaveAttribute("id", "view-dispatch");
+    await user.keyboard("2");
+    const panel = screen.getByRole("tabpanel", { name: "New issues, 2 new" });
+    expect(panel).toHaveAttribute("id", "view-issues");
+    expect(screen.getByRole("tab", { name: "New issues, 2 new" })).toHaveAttribute("aria-controls", "view-issues");
+  });
+
+  it("counts the dismissed list against a search while it shows", async () => {
+    const user = userEvent.setup();
+    const { sources } = renderApp();
+    const dismissedIssues = [newIssue("n3", "acme/ledger", 3, { dismissed: true }), newIssue("n4", "acme/widgets", 4, { dismissed: true })];
+    await act(async () => sources.last().emit("state", { ...withIssues(), dismissedIssues }));
+    await user.keyboard("2");
+    await user.click(screen.getByRole("button", { name: "Show 2 dismissed issues" }));
+    const pane = document.querySelector<HTMLElement>('[data-pane="newIssues"]')!;
+    expect(pane.querySelector(".pane-bar")).toHaveTextContent("2 dismissed");
+    await user.type(screen.getByRole("searchbox", { name: "Search the board" }), "ledger");
+    await act(async () => new Promise((r) => setTimeout(r, 250)));
+    expect(pane.querySelector(".pane-bar")).toHaveTextContent("1/2");
+    expect(pane.querySelector(".pane-bar")).toHaveTextContent("1 dismissed");
+  });
+
+  it("keeps the tab counts on the whole board while a search filters it", async () => {
+    const user = userEvent.setup();
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", withIssues()));
+    await user.type(screen.getByRole("searchbox", { name: "Search the board" }), "gizmo");
+    await act(async () => new Promise((r) => setTimeout(r, 250)));
+    const tabs = screen.getByRole("tablist", { name: "Board views" });
+    expect(within(tabs).getByRole("tab", { name: "New issues, 2 new" })).toBeInTheDocument();
+    expect(within(tabs).getByRole("tab", { name: "Dispatch, 1 waiting on you" })).toBeInTheDocument();
+  });
+
+  it("lands keyboard focus in the view a key switched to", async () => {
+    const user = userEvent.setup();
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", withIssues()));
+    await user.keyboard("gn");
+    await act(async () => new Promise((r) => requestAnimationFrame(() => r())));
+    expect(document.activeElement).toBe(document.querySelector('[data-pane="newIssues"] .ni-row .ni-t'));
+  });
+
+  it("lets a new g prefix outlive the timer of an earlier one", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
+    try {
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+      const { sources } = renderApp();
+      await act(async () => sources.last().emit("state", withIssues()));
+      const selected = () => screen.getByRole("tablist", { name: "Board views" }).querySelector('[aria-selected="true"]');
+      await user.keyboard("g");
+      act(() => vi.advanceTimersByTime(1000));
+      await user.keyboard("dg");
+      act(() => vi.advanceTimersByTime(1000));
+      await user.keyboard("n");
+      expect(selected()).toHaveTextContent("New issues");
+      await user.keyboard("g");
+      act(() => vi.advanceTimersByTime(1600));
+      await user.keyboard("d");
+      expect(selected()).toHaveTextContent("New issues");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens on the view the hash or storage names", async () => {
+    window.history.replaceState(null, "", "#issues");
+    const { sources } = renderApp(undefined, { storage: memoryStorage({ "t3board.view": "dispatch" }) });
+    await act(async () => sources.last().emit("state", withIssues()));
+    expect(screen.getByRole("tablist", { name: "Board views" }).querySelector('[aria-selected="true"]')).toHaveTextContent("New issues");
+  });
+
+  it("comes back to Dispatch to reveal a card from New issues", async () => {
+    const user = userEvent.setup();
+    const { sources } = renderApp(undefined, { storage: memoryStorage({ "t3board.view": "issues" }) });
+    await act(async () => sources.last().emit("state", withIssues()));
+    expect(screen.getByRole("tablist", { name: "Board views" }).querySelector('[aria-selected="true"]')).toHaveTextContent("New issues");
+    await user.click(screen.getByRole("link", { name: "Skip to New issues" }));
+    await user.keyboard("1");
+    expect(document.querySelector('[data-pane="needs"]')).toBeInTheDocument();
   });
 });

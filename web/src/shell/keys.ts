@@ -5,10 +5,10 @@ export function typingInto(target: EventTarget | null): boolean {
   return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
 }
 
-export function modalOpen(doc: Document = document): boolean {
-  return doc.querySelector('[aria-modal="true"]:not([hidden]), dialog[open]') !== null;
+export function modalOpen(doc: Document = document, except?: string): boolean {
+  return [...doc.querySelectorAll('[aria-modal="true"]:not([hidden]), dialog[open]')].some((el) => !except || !el.matches(except));
 }
 
-export function singleKey(e: KeyboardEvent): boolean {
-  return shortcutsOn() && !e.defaultPrevented && !e.altKey && !e.ctrlKey && !e.metaKey && !typingInto(e.target) && !modalOpen();
+export function singleKey(e: KeyboardEvent, except?: string): boolean {
+  return shortcutsOn() && !e.defaultPrevented && !e.altKey && !e.ctrlKey && !e.metaKey && !typingInto(e.target) && !modalOpen(document, except);
 }

@@ -1,11 +1,13 @@
 import type { BoardState } from "../api/generated/BoardState";
 import type { GraphEdge } from "../api/generated/GraphEdge";
 import type { GraphNode } from "../api/generated/GraphNode";
+import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { initRows, type InitRow } from "../panes/initiatives";
 import type { InspectTarget } from "../panes/inspect";
 import { issueLayout, markOf, prChip, stateWord, ticketPill, WORDS, type IssueGroup, type PrChip, type RowDeco } from "../panes/issues";
 import type { MarkState } from "../panes/Mark";
+import { findNew } from "../panes/newIssues";
 import { FAIL_KINDS, knownCardWord, parseAsk, refKey, safeUrl, shortRef, type Ask, type FlowIndex } from "../panes/needs";
 import { livePr, prExec, prRows, prState, type LivePr, type PrRow } from "../panes/prs";
 import {
@@ -40,7 +42,8 @@ export type Hit =
   | { kind: "init"; g: TicketGroup }
   | { kind: "ticket"; t: Ticket; settled: boolean }
   | { kind: "card"; c: PlacedCard }
-  | { kind: "issue"; n: GraphNode };
+  | { kind: "issue"; n: GraphNode }
+  | { kind: "new"; i: NewIssueView };
 
 export function ctxOf(board: BoardState, fx: FlowIndex, d: Dispatch, now: number): Ctx {
   return { board, fx, d, settled: ticketsOf(board.settled.tickets), now };
@@ -71,6 +74,10 @@ export function find(t: InspectTarget, c: Ctx): Hit | null {
     const n = graphNode(c, t.key);
     return n ? { kind: "issue", n } : null;
   }
+  if (t.kind === "new") {
+    const i = findNew(c.board, t.key);
+    return i ? { kind: "new", i } : null;
+  }
   if (t.kind === "ticket") {
     const live = c.d.tickets.find((x) => x.thread === t.key);
     if (live) return { kind: "ticket", t: live, settled: false };
@@ -90,6 +97,7 @@ export function graphTarget(n: GraphNode, c: Ctx): InspectTarget {
 export function goneSaid(t: InspectTarget): string {
   if (t.kind === "init") return "This initiative has no open tickets now.";
   if (t.kind === "issue") return "This issue is no longer in the graph.";
+  if (t.kind === "new") return "This issue is no longer in New issues.";
   if (t.kind === "card") return `Card ${t.key} was resolved.`;
   return "This ticket is no longer on the board.";
 }
@@ -509,6 +517,7 @@ export const zoomName = (g: TicketGroup) => (g.kind === AD_HOC ? "Standalone" : 
 
 export function hitGroup(h: Hit, c: Ctx): TicketGroup | null {
   if (h.kind === "init") return h.g;
+  if (h.kind === "new") return null;
   const th = h.kind === "ticket" ? h.t.thread : h.kind === "card" ? h.c.ticket : (h.n.ticket?.thread ?? null);
   const g = th ? c.d.groups.find((x) => x.rows.some((r) => r.t.thread === th)) : undefined;
   if (g) return g;
@@ -520,6 +529,7 @@ export function hitLabel(h: Hit): string {
   if (h.kind === "ticket") return shortRef(h.t.issue || h.t.label);
   if (h.kind === "card") return h.c.label || `Card ${h.c.id}`;
   if (h.kind === "issue") return h.n.label || h.n.id;
+  if (h.kind === "new") return h.i.label;
   return "";
 }
 
@@ -619,6 +629,7 @@ export function externalThreads(c: Ctx): Set<string> {
 export function headOf(h: Hit, c: Ctx): string {
   if (h.kind === "init") return initRowOf(h.g, c)?.name ?? zoomName(h.g);
   if (h.kind === "issue") return h.n.title || h.n.label || h.n.id;
+  if (h.kind === "new") return h.i.title || h.i.label;
   if (h.kind === "card") return cardView(h.c).ask.ask || h.c.label || `Card ${h.c.id}`;
   return titleOf(h.t) || h.t.label;
 }

@@ -266,7 +266,7 @@ test.describe("phone", () => {
     await page.getByRole("button", { name: "Expand every group in Issues in progress" }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await r.getByRole("button", { name: /go to the card for widgets#13/ }).click();
-    await expect(page.getByRole("tabpanel")).toHaveAttribute("data-pane", "needs");
+    await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", "needs");
     await expect(page.locator('[data-card="c1"]')).toBeFocused();
   });
 });

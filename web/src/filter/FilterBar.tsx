@@ -337,6 +337,7 @@ export function useBoardMiss(): BoardMiss | null {
     if (!q || !view) return null;
     const { board, d } = view;
     if (board.cards.some(f.card) || d.open.some(f.ticket) || d.groups.some(f.group) || prRows(d.tickets, board.cards, loosePrs(board.loosePrs)).some(f.pr)) return null;
+    if (board.newIssues.some(f.newIssue) || board.dismissedIssues.some(f.newIssue)) return null;
     return { q, lookup: lookupOf(q, reposOf(knownPlaces(board))) };
   }, [filter.q, f, view]);
 }

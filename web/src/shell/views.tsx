@@ -1,0 +1,168 @@
+import type { KeyboardEvent } from "react";
+import type { BoardState } from "../api/generated/BoardState";
+import { Icon, type IconName } from "../layout/icons";
+import { SummaryView } from "../layout/PaneFrame";
+import { useBoard } from "../store/react";
+import type { PaneSpec } from "../layout/registry";
+import { DISPATCH_PANES, NEW_ISSUES_PANE } from "../panes";
+import type { PrefStorage } from "../theme/prefs";
+
+export type ViewId = "dispatch" | "issues";
+
+export interface ViewSpec {
+  id: ViewId;
+  title: string;
+  icon: IconName;
+  digit: string;
+  go: string;
+  panes: readonly PaneSpec[];
+  solo: PaneSpec | null;
+  count: (b: BoardState) => number;
+  countWord: string;
+  hot: boolean;
+}
+
+export const VIEWS: readonly ViewSpec[] = [
+  { id: "dispatch", title: "Dispatch", icon: "overview", digit: "1", go: "d", panes: DISPATCH_PANES, solo: null, count: (b) => b.cards.length, countWord: "waiting on you", hot: true },
+  {
+    id: "issues",
+    title: "New issues",
+    icon: "newIssues",
+    digit: "2",
+    go: "n",
+    panes: [NEW_ISSUES_PANE],
+    solo: NEW_ISSUES_PANE,
+    count: (b) => b.newIssues.length,
+    countWord: "new",
+    hot: false,
+  },
+];
+
+export const VIEW_KEY = "t3board.view";
+
+export function viewSpec(id: ViewId): ViewSpec {
+  return VIEWS.find((v) => v.id === id) ?? (VIEWS[0] as ViewSpec);
+}
+
+export function viewOfPane(pane: string): ViewId | null {
+  return VIEWS.find((v) => v.panes.some((p) => p.id === pane))?.id ?? null;
+}
+
+function known(v: string | null | undefined): ViewId | null {
+  return VIEWS.find((x) => x.id === v)?.id ?? null;
+}
+
+export function viewFromHash(hash: string): ViewId | null {
+  return known(hash.replace(/^#/, "").split("-")[0]);
+}
+
+export function initialView(storage: PrefStorage | null): ViewId {
+  let hash = "";
+  try {
+    hash = window.location.hash;
+  } catch {
+    hash = "";
+  }
+  const fromHash = viewFromHash(hash);
+  if (fromHash) return fromHash;
+  try {
+    return known(storage?.getItem(VIEW_KEY)) ?? "dispatch";
+  } catch {
+    return "dispatch";
+  }
+}
+
+function remember(id: ViewId, storage: PrefStorage | null): void {
+  try {
+    storage?.setItem(VIEW_KEY, id);
+  } catch {
+    return;
+  }
+}
+
+export function saveView(id: ViewId, storage: PrefStorage | null): void {
+  remember(id, storage);
+  try {
+    const tag = `#${id}`;
+    if (window.location.hash !== tag) window.history.replaceState(window.history.state, "", tag);
+  } catch {
+    return;
+  }
+}
+
+function ViewTab({ v, selected, onPick }: { v: ViewSpec; selected: boolean; onPick: () => void }) {
+  const n = useBoard((s) => (s.board ? v.count(s.board) : 0));
+  return (
+    <button
+      type="button"
+      role="tab"
+      className="vtab"
+      id={`vtab-${v.id}`}
+      data-view={v.id}
+      aria-selected={selected}
+      aria-controls={`view-${v.id}`}
+      tabIndex={selected ? 0 : -1}
+      aria-keyshortcuts={v.digit}
+      aria-label={n ? `${v.title}, ${n} ${v.countWord}` : v.title}
+      title={`${v.title} (${v.digit})`}
+      onClick={onPick}
+    >
+      <Icon name={v.icon} />
+      <span className="vtab-t">{v.title}</span>
+      {n ? (
+        <span className="vtab-n num" data-hot={v.hot ? "" : undefined}>
+          {n}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
+const TAB_STEP: Readonly<Record<string, (i: number, n: number) => number>> = {
+  ArrowRight: (i, n) => (i + 1) % n,
+  ArrowLeft: (i, n) => (i - 1 + n) % n,
+  Home: () => 0,
+  End: (_i, n) => n - 1,
+};
+
+export function ViewTabs({ view, onPick }: { view: ViewId; onPick: (id: ViewId) => void }) {
+  const key = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = TAB_STEP[e.key];
+    if (!step || e.ctrlKey || e.metaKey || e.altKey) return;
+    const from = (e.target as HTMLElement).closest<HTMLElement>("[role=tab]")?.dataset.view ?? view;
+    const i = VIEWS.findIndex((v) => v.id === from);
+    const to = VIEWS[step(i, VIEWS.length)];
+    if (!to) return;
+    e.preventDefault();
+    onPick(to.id);
+    e.currentTarget.querySelector<HTMLElement>(`#vtab-${to.id}`)?.focus();
+  };
+  return (
+    <div className="views" role="tablist" aria-label="Board views" onKeyDown={key}>
+      {VIEWS.map((v) => (
+        <ViewTab key={v.id} v={v} selected={v.id === view} onPick={() => onPick(v.id)} />
+      ))}
+    </div>
+  );
+}
+
+export function SoloPane({ spec }: { spec: PaneSpec }) {
+  const summary = spec.useSummary();
+  const { Body } = spec;
+  return (
+    <div className="solo">
+      <section className="pane solo-pane" data-pane={spec.id} aria-labelledby={`pane-${spec.id}-title`}>
+        <header className="pane-bar">
+          <h2 className="pane-title" id={`pane-${spec.id}-title`}>
+            <Icon name={spec.icon} />
+            <span className="pane-title-text">{spec.title}</span>
+          </h2>
+          <SummaryView summary={summary} />
+        </header>
+        <div className="pane-body" id={`pane-${spec.id}-body`}>
+          <Body />
+        </div>
+      </section>
+    </div>
+  );
+}

@@ -97,7 +97,7 @@ export function flowWith(initiatives: InitiativeRollup[], nodes: GraphNode[], ov
   return flowView({ initiatives, graph: { nodes, edges: [], warnings: [] }, syncedAt: minsAgo(5), ...overrides });
 }
 
-export async function mountPane(ui: ReactNode, state: BoardState, opts: { flow?: FlowView } = {}) {
+export async function mountPane(ui: ReactNode, state: BoardState, opts: { flow?: FlowView; api?: Partial<BoardApi> } = {}) {
   const sources = fakeEventSources();
   const api: BoardApi = {
     state: vi.fn(() => new Promise<never>(() => {})),
@@ -112,8 +112,10 @@ export async function mountPane(ui: ReactNode, state: BoardState, opts: { flow?:
     closeTicket: vi.fn(async () => ({ ok: true })),
     settleTicket: vi.fn(async () => ({ ok: true })),
     pendingLaunch: vi.fn(async () => ({})),
+    newIssue: vi.fn(async () => ({})),
     putContext: vi.fn(async (id: string, body: ContextBody) => ({ context: { id, name: body.name ?? id, spec: body.spec ?? {}, createdAt: "", updatedAt: "" }, rev: 2 })),
     deleteContext: vi.fn(async (id: string) => ({ deleted: id, rev: 2 })),
+    ...opts.api,
   };
   const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
   const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });

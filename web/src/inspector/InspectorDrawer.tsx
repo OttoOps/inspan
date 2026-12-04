@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { IssueStep } from "../api/board";
 import type { GraphNode } from "../api/generated/GraphNode";
+import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useNeedsYouCount } from "../filter/useNeedsYouCount";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
 import { sameTarget, useInspector, type InspectTarget } from "../panes/inspect";
 import { markOf, pendingActs, stateWord, WORDS } from "../panes/issues";
 import { Mark, type MarkState } from "../panes/Mark";
+import { Markdown } from "../panes/Markdown";
+import { mdBlocks } from "../panes/markdown";
+import { actKey, coverOf, coversOf, DONE_WORD, newLabels } from "../panes/newIssues";
+import { CoverBadge } from "../panes/NewIssues";
 import { age, safeUrl, shortRef, untok } from "../panes/needs";
 import { livePr, prKey, prTitle, shortLabel } from "../panes/prs";
 import { ticketState, titleOf, workerState, type Ticket } from "../panes/tickets";
 import { useDispatch } from "../panes/useDispatch";
-import { useBoardStore } from "../store/react";
+import { useBoard, useBoardStore } from "../store/react";
 import type { TicketAction } from "../store/store";
 import {
   backlogOf,
@@ -98,6 +104,8 @@ interface Env {
   busy: ReadonlySet<string>;
   go(target: InspectTarget): void;
   act(action: TicketAction, said: string): void;
+  issue(i: NewIssueView, step: IssueStep, said: string): void;
+  issueBusy: readonly string[];
   goCard(id: string): void;
   msg(handle: string): Msg | undefined;
 }
@@ -527,6 +535,60 @@ function IssueBody({ n, env }: { n: GraphNode; env: Env }) {
   );
 }
 
+function NewBody({ i, env }: { i: NewIssueView; env: Env }) {
+  const L = newLabels(i);
+  const covers = coversOf(i);
+  const gh = safeUrl(i.url);
+  const th = safeUrl(i.threadLink);
+  const who = i.threadTitle || "an unknown thread";
+  return (
+    <>
+      <Pills mark="idle" word={i.dismissed ? "dismissed" : "new issue"} pr={null} owner={i.label} paused={false} ext={false} place={{ repo: i.repo, project: "" }} node={null} env={env} />
+      <div className="insp-acts" role="group" aria-label="Actions">
+        {gh ? (
+          <ExtLink className="insp-btn" href={gh} label={`Open issue ${i.label} on GitHub`}>
+            Open issue on GitHub
+          </ExtLink>
+        ) : null}
+        {th ? (
+          <T3Link className="insp-btn" href={th} label={`Open the thread that filed ${i.label}`}>
+            Open filing thread
+          </T3Link>
+        ) : null}
+        {i.dismissed ? null : (
+          <Btn label={L.launchSaid} busy={env.issueBusy.includes(actKey(i.id, "launch"))} onClick={() => env.issue(i, "launch", L.launchSaid)}>
+            {env.issueBusy.includes(actKey(i.id, "launch")) ? "Launching..." : L.launch}
+          </Btn>
+        )}
+        <Btn label={L.flipSaid} busy={env.issueBusy.includes(actKey(i.id, L.flipStep))} onClick={() => env.issue(i, L.flipStep, L.flipSaid)}>
+          {L.flip}
+        </Btn>
+      </div>
+      {covers.length ? (
+        <Sec uid={env.uid} name="cover" title="Already covered" n={covers.length}>
+          <ul className="insp-list insp-cover">
+            {covers.map((c) => (
+              <li key={`${c.kind}:${c.thread}`} className="insp-w">
+                <CoverBadge c={c} label={i.label} />
+                <span className="insp-meta">{coverOf(c)?.said}</span>
+              </li>
+            ))}
+          </ul>
+        </Sec>
+      ) : null}
+      <Sec uid={env.uid} name="note" title={i.note ? "Note from the filing thread" : "Filed"}>
+        {i.note ? <Markdown blocks={mdBlocks(i.note)} className="md insp-text" /> : null}
+        <Meta
+          parts={[
+            i.dismissed ? "Dismissed" : `Filed by ${who}`,
+            <Age key="a" iso={i.dismissed ? i.dismissedAt : i.at} local={i.dismissed ? i.dismissedAtLocal : i.atLocal} now={env.ctx.now} />,
+          ]}
+        />
+      </Sec>
+    </>
+  );
+}
+
 function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
   const { ctx } = env;
   const g = hit.g;
@@ -692,7 +754,7 @@ function Crumb({ hit, env, onClose }: { hit: Hit; env: Env; onClose: () => void 
       <ol>
         <li>
           <Btn className="insp-link" onClick={onClose}>
-            Initiatives
+            {hit.kind === "new" ? "New issues" : "Initiatives"}
           </Btn>
         </li>
         {g ? (
@@ -719,6 +781,7 @@ function headParts(hit: Hit, sub: InspectTarget, ctx: Ctx): { id: string; tag: s
   }
   if (hit.kind === "card") return { id: hit.c.label || `Card ${hit.c.id}`, tag: "", ids: null };
   if (hit.kind === "issue") return { id: hit.n.label || hit.n.id, tag: "", ids: null };
+  if (hit.kind === "new") return { id: hit.i.label, tag: "", ids: null };
   const t = hit.t;
   const worker = sub.kind === "ticket" ? sub.worker : null;
   const fw = worker ? (((t.workers ?? []) as Worker[]).find((w) => workerKey(w) === worker) ?? null) : null;
@@ -872,6 +935,23 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
     [store],
   );
 
+  const issueBusy = useBoard((s) => s.issueBusy);
+  const issue = useCallback(
+    (i: NewIssueView, step: IssueStep, label: string) => {
+      const mine = liveKey.current;
+      setErr(null);
+      store.issueAction({ kind: step, id: i.id }).then(
+        () => setSaid(`${DONE_WORD[step]} ${i.label}.`),
+        (e: unknown) => {
+          const text = `${label}: ${errText(e) || "failed"}`;
+          if (liveKey.current === mine) setErr(text);
+          setSaid(text);
+        },
+      );
+    },
+    [store],
+  );
+
   const goCard = useCallback(
     (id: string | null) => {
       close(false);
@@ -901,7 +981,7 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
 
   if (!current || !sub || !shownHit || !shownCtx) return region;
 
-  const env: Env = { uid, ctx: shownCtx, dis, busy, go, act, goCard, msg: (h) => msgs.current.get(h) };
+  const env: Env = { uid, ctx: shownCtx, dis, busy, go, act, issue, issueBusy, goCard, msg: (h) => msgs.current.get(h) };
   const head = headParts(shownHit, sub, shownCtx);
   const heading = headOf(shownHit, shownCtx);
 
@@ -972,6 +1052,8 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
               <CardBody c={shownHit.c} env={env} />
             ) : shownHit.kind === "issue" ? (
               <IssueBody n={shownHit.n} env={env} />
+            ) : shownHit.kind === "new" ? (
+              <NewBody i={shownHit.i} env={env} />
             ) : null}
           </div>
           {err ? (

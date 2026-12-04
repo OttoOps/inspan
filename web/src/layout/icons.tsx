@@ -27,6 +27,7 @@ const PATHS = {
   editLayout: "M2.5 2.5h11v11h-11Z M2.5 6.5h11 M7 6.5v7",
   fullBoard: "M9 2.5h4.5V7 M13.5 2.5 7.5 8.5 M12 9.5v4H2.5V4h4",
   chevron: "M4 6l4 4 4-4",
+  newIssues: "M2.5 9.5 4.3 3h7.4l1.8 6.5v4h-11Z M2.5 9.5h3.2l1 1.5h2.6l1-1.5h3.2",
 } as const;
 
 export type IconName = keyof typeof PATHS;

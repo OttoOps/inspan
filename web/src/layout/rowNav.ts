@@ -6,15 +6,18 @@ export const ROW_STOPS = [
   ".ix-quiet > button",
   ".pr-row[data-key]",
   ".pr-hd",
+  ".ni-hd",
+  ".ni-row[data-key]:not([data-gone])",
 ].join(", ");
 
 export const ROW_OPENERS: ReadonlyArray<readonly [string, string]> = [
   [".ix-row", ".ix-t"],
   [".pr-row", ".pr-t"],
   ["tr[data-init]", ".ini-go"],
+  [".ni-row", ".ni-t"],
 ];
 
-const PANE_ORDER = ["needs", "initiatives", "issues", "prs"];
+const PANE_ORDER = ["needs", "initiatives", "issues", "prs", "newIssues"];
 
 function shown(el: Element): boolean {
   return el.closest("[hidden]") === null && el.getAttribute("aria-hidden") !== "true";
@@ -35,6 +38,13 @@ export function paneBodies(root: ParentNode): HTMLElement[] {
 
 export function stopsIn(body: ParentNode): HTMLElement[] {
   return [...body.querySelectorAll<HTMLElement>(ROW_STOPS)].filter(shown);
+}
+
+const HEADS = ".ix-hd, .pr-hd, .ni-hd";
+
+export function firstRow(body: ParentNode): HTMLElement | undefined {
+  const all = stopsIn(body);
+  return all.find((s) => !s.matches(HEADS)) ?? all[0];
 }
 
 export function stopOf(el: Element | null): HTMLElement | null {

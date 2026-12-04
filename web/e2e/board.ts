@@ -161,6 +161,30 @@ export async function holdStream(page: Page, state: unknown): Promise<void> {
   }, JSON.stringify(state));
 }
 
+export async function liveStream(page: Page, state: unknown): Promise<(next: unknown) => Promise<void>> {
+  await page.addInitScript((data: string) => {
+    class LiveEventSource extends EventTarget {
+      onerror: ((event: Event) => void) | null = null;
+      readyState = 1;
+      constructor(readonly url: string) {
+        super();
+        const w = window as unknown as { __streams?: LiveEventSource[] };
+        (w.__streams ??= []).push(this);
+        setTimeout(() => this.dispatchEvent(new MessageEvent("state", { data })), 0);
+      }
+      close(): void {
+        this.readyState = 2;
+      }
+    }
+    Object.assign(window, { EventSource: LiveEventSource });
+  }, JSON.stringify(state));
+  return (next) =>
+    page.evaluate((data: string) => {
+      const streams = (window as unknown as { __streams?: EventTarget[] }).__streams ?? [];
+      streams[streams.length - 1]?.dispatchEvent(new MessageEvent("state", { data }));
+    }, JSON.stringify(next));
+}
+
 export const pane = (page: Page, id: string) => page.locator(`[data-pane="${id}"]`);
 
 export async function slot(page: Page, id: string, width: number) {

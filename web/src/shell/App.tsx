@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { cardKey } from "../api/board";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
 import { InspectorDrawer } from "../inspector";
 import { PaneNavContext, PaneNavHost, PaneNavHostContext } from "../layout/nav";
-import { focusStop, stopsIn } from "../layout/rowNav";
+import { firstRow, focusStop, openerOf as rowOpener, stopsIn } from "../layout/rowNav";
 import { useRowNav } from "../layout/useRowNav";
 import { BUILTIN_ARRANGEMENTS } from "../layout/presets";
 import { Workbench } from "../layout/Workbench";
-import { DISPATCH_PANES } from "../panes";
 import { InspectProvider, useInspector } from "../panes/inspect";
 import { PaneMemoryProvider } from "../panes/memory";
 import { useBoard, useBoardStore } from "../store/react";
@@ -20,6 +19,7 @@ import { Telemetry } from "./Telemetry";
 import { NEXT_THEME, TopBar } from "./TopBar";
 import { useViewportBucket } from "./useBucket";
 import { usePrefs } from "./usePrefs";
+import { initialView, saveView, SoloPane, viewFromHash, viewOfPane, VIEWS, viewSpec, ViewTabs, type ViewId } from "./views";
 
 export interface AppProps {
   initialPrefs: Prefs;
@@ -29,12 +29,38 @@ export interface AppProps {
 export function App({ initialPrefs, storage }: AppProps) {
   useEffect(() => loadShortcuts(storage), [storage]);
   const [nav] = useState(() => new PaneNavHost());
+  const [view, setViewState] = useState<ViewId>(() => initialView(storage));
+  const setView = useCallback(
+    (id: ViewId) => {
+      setViewState(id);
+      saveView(id, storage);
+    },
+    [storage],
+  );
+  const reveal = useCallback(
+    (id: string) => {
+      const owner = viewOfPane(id);
+      if (owner) setView(owner);
+      nav.reveal(id);
+    },
+    [nav, setView],
+  );
+  useEffect(() => {
+    const onHash = () => {
+      const id = viewFromHash(window.location.hash);
+      if (id) setView(id);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [setView]);
   return (
     <PaneNavHostContext.Provider value={nav}>
-      <PaneNavContext.Provider value={nav.reveal}>
+      <PaneNavContext.Provider value={reveal}>
         <InspectProvider>
           <FilterProvider>
-            <Shell initialPrefs={initialPrefs} storage={storage} nav={nav} />
+            <PaneMemoryProvider>
+              <Shell initialPrefs={initialPrefs} storage={storage} reveal={reveal} view={view} setView={setView} />
+            </PaneMemoryProvider>
           </FilterProvider>
         </InspectProvider>
       </PaneNavContext.Provider>
@@ -43,13 +69,23 @@ export function App({ initialPrefs, storage }: AppProps) {
 }
 
 const FIND_FRAMES = 20;
+const G_MS = 1500;
 
-const SKIPS: ReadonlyArray<readonly [string, string]> = [
-  ["needs", "Needs you"],
-  ["issues", "Issues in progress"],
-  ["prs", "PRs in progress"],
-  ["initiatives", "Initiatives"],
-];
+const SKIPS: Readonly<Record<ViewId, ReadonlyArray<readonly [string, string]>>> = {
+  dispatch: [
+    ["needs", "Needs you"],
+    ["issues", "Issues in progress"],
+    ["prs", "PRs in progress"],
+    ["initiatives", "Initiatives"],
+  ],
+  issues: [["newIssues", "New issues"]],
+};
+
+interface ShellProps extends AppProps {
+  reveal: (id: string) => void;
+  view: ViewId;
+  setView: (id: ViewId) => void;
+}
 
 function paneEl(id: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-pane="${id}"]`);
@@ -76,17 +112,18 @@ function whenPane(id: string, then: (pane: HTMLElement) => boolean, miss: () => 
   });
 }
 
-function Shell({ initialPrefs, storage, nav }: AppProps & { nav: PaneNavHost }) {
+function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
   const [prefs, setPrefs] = usePrefs(initialPrefs, storage);
   const auth = useBoard((s) => s.auth);
   const bucket = useViewportBucket();
   const inspector = useInspector();
   const [editingWanted, setEditing] = useState(false);
   const [keysOpen, setKeysOpen] = useState(false);
-  const canEdit = bucket !== "phone" && !auth;
+  const canEdit = bucket !== "phone" && !auth && view === "dispatch";
   const editing = editingWanted && canEdit;
   const sidebar = prefs.skin === "workspace" && !auth && bucket !== "phone";
   const closeInspector = inspector.close;
+  const [said, setSaid] = useState("");
 
   useEffect(() => {
     if (!canEdit) setEditing(false);
@@ -96,9 +133,58 @@ function Shell({ initialPrefs, storage, nav }: AppProps & { nav: PaneNavHost }) 
     if (auth) closeInspector();
   }, [auth, closeInspector]);
 
+  const landFocus = useRef(false);
+  const goView = useCallback(
+    (id: ViewId, focus = false) => {
+      if (id === view) return closeInspector(true);
+      closeInspector(false);
+      landFocus.current = focus;
+      setView(id);
+      setSaid(`${viewSpec(id).title}.`);
+    },
+    [view, closeInspector, setView],
+  );
+  useEffect(() => {
+    if (!landFocus.current) return;
+    landFocus.current = false;
+    const frame = requestAnimationFrame(() => {
+      const main = document.getElementById(`view-${view}`);
+      if (!main) return;
+      const stop = firstRow(main);
+      if (stop) return focusStop(rowOpener(stop) ?? stop);
+      const body = main.querySelector<HTMLElement>(".pane-body");
+      if (body) focusStop(body);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [view]);
+
+  const gWait = useRef(0);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!singleKey(e)) return;
+      const plain = singleKey(e);
+      if (!plain && !singleKey(e, ".insp")) return;
+      if (gWait.current) {
+        const to = VIEWS.find((v) => v.go === e.key);
+        window.clearTimeout(gWait.current);
+        gWait.current = 0;
+        if (to) {
+          e.preventDefault();
+          goView(to.id, true);
+        }
+        return;
+      }
+      if (e.key === "g") {
+        window.clearTimeout(gWait.current);
+        gWait.current = window.setTimeout(() => (gWait.current = 0), G_MS);
+        return;
+      }
+      if (!plain) return;
+      const digit = VIEWS.find((v) => v.digit === e.key);
+      if (digit && !(e.target instanceof Element && e.target.closest("article.nc"))) {
+        e.preventDefault();
+        goView(digit.id, true);
+        return;
+      }
       if (e.key === "t") setPrefs({ theme: NEXT_THEME[prefs.theme] });
       else if (e.key === "d") setPrefs({ density: prefs.density === "compact" ? "comfortable" : "compact" });
       else if (e.key === "?") setKeysOpen(true);
@@ -107,15 +193,15 @@ function Shell({ initialPrefs, storage, nav }: AppProps & { nav: PaneNavHost }) 
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [prefs.theme, prefs.density, setPrefs]);
+  }, [prefs.theme, prefs.density, setPrefs, goView]);
+  useEffect(() => () => window.clearTimeout(gWait.current), []);
 
   const store = useBoardStore();
-  const [said, setSaid] = useState("");
   const goToCard = useCallback(
     (id: string | null) => {
       const now = id ? (store.getState().board?.cards ?? []).find((c) => c.id === id) : undefined;
       const key = now ? cardKey(now) : null;
-      nav.reveal("needs");
+      reveal("needs");
       setSaid("");
       whenPane(
         "needs",
@@ -139,11 +225,11 @@ function Shell({ initialPrefs, storage, nav }: AppProps & { nav: PaneNavHost }) 
         },
       );
     },
-    [nav, store],
+    [reveal, store],
   );
   const skipTo = useCallback(
     (id: string) => {
-      nav.reveal(id);
+      reveal(id);
       whenPane(
         id,
         (pane) => {
@@ -153,7 +239,7 @@ function Shell({ initialPrefs, storage, nav }: AppProps & { nav: PaneNavHost }) 
         () => {},
       );
     },
-    [nav],
+    [reveal],
   );
   const onNeedsJump = useCallback(() => {
     closeInspector(false);
@@ -162,11 +248,14 @@ function Shell({ initialPrefs, storage, nav }: AppProps & { nav: PaneNavHost }) 
   const inspect = inspector.inspect;
   useRowNav(useCallback((id: string, from: HTMLElement) => inspect({ kind: "card", key: id }, from), [inspect]));
 
+  const spec = viewSpec(view);
+  const solo = spec.solo;
+
   return (
-    <div className="app" data-sidebar={sidebar ? "" : undefined}>
+    <div className="app" data-sidebar={sidebar && !solo ? "" : undefined} data-view={view}>
       {auth ? null : (
         <nav className="skips" aria-label="Skip links">
-          {SKIPS.map(([id, name]) => (
+          {SKIPS[view].map(([id, name]) => (
             <a
               key={id}
               className="skip"
@@ -192,25 +281,32 @@ function Shell({ initialPrefs, storage, nav }: AppProps & { nav: PaneNavHost }) 
         onEditingChange={setEditing}
         storage={storage}
         onShortcuts={() => setKeysOpen(true)}
-      />
+      >
+        {auth ? null : <ViewTabs view={view} onPick={goView} />}
+      </TopBar>
       <Telemetry onNeedsJump={onNeedsJump}>{auth ? null : <FilterBar />}</Telemetry>
-      <main className="main">
+      <main
+        className="main"
+        id={auth ? undefined : `view-${view}`}
+        role={auth ? undefined : "tabpanel"}
+        aria-labelledby={auth ? undefined : `vtab-${view}`}
+      >
         {auth ? (
           <p className="notice" role="alert">
             {auth.message}
           </p>
+        ) : solo ? (
+          <SoloPane spec={solo} />
         ) : (
-          <PaneMemoryProvider>
-            <Workbench
-              panes={DISPATCH_PANES}
-              presets={BUILTIN_ARRANGEMENTS}
-              sidebar={prefs.skin === "workspace"}
-              bucket={bucket}
-              editing={editing}
-              onEditingChange={setEditing}
-              storage={storage}
-            />
-          </PaneMemoryProvider>
+          <Workbench
+            panes={spec.panes}
+            presets={BUILTIN_ARRANGEMENTS}
+            sidebar={prefs.skin === "workspace"}
+            bucket={bucket}
+            editing={editing}
+            onEditingChange={setEditing}
+            storage={storage}
+          />
         )}
       </main>
       {auth ? null : <InspectorDrawer onGoToCard={goToCard} />}
