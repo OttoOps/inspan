@@ -96,6 +96,7 @@ export function isStale(state: BoardStoreState): boolean {
 export type TicketAction =
   | { kind: "pause" | "resume"; thread: string }
   | { kind: "close"; thread: string }
+  | { kind: "settle" | "restore"; thread: string }
   | { kind: "retry" | "drop"; label: string; launchId: string };
 
 export interface BoardStoreOptions {
@@ -525,6 +526,10 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
             return options.api.pendingLaunch(a.label, a.kind, a.launchId);
           case "close":
             await options.api.closeTicket(a.thread);
+            return null;
+          case "settle":
+          case "restore":
+            await options.api.settleTicket(a.thread, a.kind === "settle");
             return null;
           default:
             await options.api.pauseLink(a.thread, a.kind === "pause");

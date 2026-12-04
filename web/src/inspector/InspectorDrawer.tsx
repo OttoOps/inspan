@@ -391,6 +391,8 @@ function TicketBody({ t, settled, sub, env }: { t: Ticket; settled: boolean; sub
         ) : null}
         {!settled && !t.done && t.thread && t.joined !== false ? <PauseBtn thread={t.thread} paused={!!t.paused} label={t.label} env={env} /> : null}
         {!settled ? <LaunchBtns t={t} label={t.label} env={env} /> : null}
+        {!settled && t.done && t.thread ? <ActBtn action={{ kind: "settle", thread: t.thread }} text="Settle" label={`Settle ${t.label}`} env={env} /> : null}
+        {settled && t.thread ? <ActBtn action={{ kind: "restore", thread: t.thread }} text="Restore" label={`Restore ${t.label}`} env={env} /> : null}
       </div>
       {cards.length ? (
         <Sec uid={env.uid} name="needs" title="Needs you" n={cards.length}>
@@ -535,7 +537,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
   const tix = zoomTickets(g, ctx);
   const prs = zoomPrs(g, ctx);
   const blog = backlogOf(g, ctx);
-  const ticket = (r: { t: Ticket }, worker: string | null = null): InspectTarget => ({ kind: "ticket", key: r.t.thread ?? "", worker });
+  const ticket = (r: { t: Ticket }, worker: string | null = null, pr: string | null = null): InspectTarget => ({ kind: "ticket", key: r.t.thread ?? "", worker, ...(pr ? { pr } : {}) });
   return (
     <>
       <p className="insp-zhead">
@@ -632,7 +634,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
                 <li key={r.key}>
                   <span className="insp-zpr">
                     {r.pr ? <ExtLink href={r.pr.url}>{`PR #${r.pr.number}`}</ExtLink> : null}
-                    <Btn className="insp-zgo" onClick={() => env.go(ticket(r, r.w ? (r.w.thread ?? r.w.label ?? null) : null))}>
+                    <Btn className="insp-zgo" onClick={() => env.go(ticket(r, r.w ? (r.w.thread ?? r.w.label ?? null) : null, r.pr?.url ?? null))}>
                       <span className="insp-zt">{prTitle(r)}</span>
                     </Btn>
                   </span>

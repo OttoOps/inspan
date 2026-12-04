@@ -50,6 +50,7 @@ export interface BoardApi {
   openLink(link: string): Promise<{ opened?: boolean }>;
   pauseLink(thread: string, paused: boolean): Promise<unknown>;
   closeTicket(thread: string): Promise<unknown>;
+  settleTicket(thread: string, settled: boolean): Promise<unknown>;
   pendingLaunch(label: string, step: LaunchStep, launchId: string): Promise<LaunchReply>;
   putContext(id: string, body: ContextBody): Promise<ContextSaved>;
   deleteContext(id: string): Promise<ContextDeleted>;
@@ -71,6 +72,7 @@ export function createBoardApi(http: HttpClient): BoardApi {
     openLink: (link) => http.request("POST", "/api/open", { body: { link }, signal: AbortSignal.timeout(OPEN_TIMEOUT_MS) }),
     pauseLink: (thread, paused) => http.request("POST", `/api/links/${encodeURIComponent(thread)}/${paused ? "pause" : "resume"}`, { body: {} }),
     closeTicket: (thread) => http.request("POST", `/api/tickets/${encodeURIComponent(thread)}/close`, { body: {} }),
+    settleTicket: (thread, settled) => http.request("POST", `/api/tickets/${encodeURIComponent(thread)}/${settled ? "settle" : "restore"}`, { body: {} }),
     pendingLaunch: (label, step, launchId) =>
       http.request("POST", `/api/pending/${encodeURIComponent(label)}/${step}`, { body: { launchId } }),
     putContext: (id, body) => http.request<ContextSaved>("PUT", contextPath(id), { body }),
