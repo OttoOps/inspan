@@ -1,12 +1,14 @@
 """Write fresh G1 fixture variants for the owner's timed look (#525).
 
 Usage:
-    python3 g1_variant.py <live-state.json> <out-dir> --first dispatch|workspace [--seed N]
+    python3 g1_variant.py <live-state.json> <out-dir> --first dispatch|workspace [--seed N] [--avoid DIR ...]
 
 Each layout gets its own variant of the #67 live state: every issue and pull
 request number is replaced by a fresh one, free-text replies are replaced by
 phrases from a pool, and the decision cards are shuffled. The two layouts
 share no number or reply, so the first look cannot answer the second.
+Each --avoid directory holds earlier rounds: every issue or pull request
+number and pool reply in its JSON and Markdown files is left out of the draw.
 
 Creates:
     <out-dir>/dispatch/state.json
@@ -104,6 +106,14 @@ def visible_for(state: dict[str, Any]) -> list[str]:
     return sorted(x for x in labels if x)
 
 
+def avoided(dirs: list[Path]) -> tuple[set[int], set[str]]:
+    text = "\n".join(
+        f.read_text(encoding="utf-8", errors="ignore")
+        for d in dirs for f in sorted(d.rglob("*")) if f.suffix in (".json", ".md")
+    )
+    return numbers_in(text), {p for p in REPLY_POOL if p in text}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("state", type=Path)
@@ -111,15 +121,17 @@ def main() -> None:
     parser.add_argument("--first", choices=LAYOUTS, required=True,
                         help="Layout the owner looks at first; alternate it from the previous round")
     parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--avoid", type=Path, action="append", default=[],
+                        help="Directory of earlier rounds whose numbers and replies the draw leaves out")
     args = parser.parse_args()
 
     seed = args.seed if args.seed is not None else random.SystemRandom().randrange(1 << 30)
     rng = random.Random(seed)
     base = json.loads(args.state.read_text(encoding="utf-8"))
     original_numbers = numbers_in(json.dumps(base))
-    taken_numbers: set[int] = set()
-    taken_replies: set[str] = set()
-    truth: dict[str, Any] = {"seed": seed, "first": args.first, "source": args.state.name, "layouts": {}}
+    taken_numbers, taken_replies = avoided(args.avoid)
+    truth: dict[str, Any] = {"seed": seed, "first": args.first, "source": args.state.name,
+                             "avoid": [d.as_posix() for d in args.avoid], "layouts": {}}
     for layout in LAYOUTS:
         variant, mapping, replies = make_variant(json.loads(json.dumps(base)), rng, taken_numbers, taken_replies)
         taken_numbers |= set(mapping.values()) | original_numbers
