@@ -915,6 +915,10 @@ fn gh_arguments_name_the_owner() {
     assert!(host_elsewhere(&args(&["api", "--hostname"])));
     use inspan::agent_github::own_login_command;
     assert!(own_login_command(&args(&["auth", "token", "-h", "sample.ghe.com"])));
+    assert!(own_login_command(&args(&["pv", "https://github.com/acme/x/pull/3"])));
+    assert!(own_login_command(&args(&["co", "12"])));
+    assert!(!own_login_command(&args(&["pr", "checkout", "12"])));
+    assert!(!own_login_command(&args(&["--version"])));
     assert!(own_login_command(&args(&["auth", "status", "-t", "--hostname", "sample.ghe.com"])));
     assert!(own_login_command(&args(&["config", "get", "-h", "sample.ghe.com", "git_protocol"])));
     assert!(!own_login_command(&args(&["pr", "list"])));
@@ -1430,6 +1434,12 @@ async fn the_gh_link_checks_the_repository_gh_will_use() {
     assert_eq!(out, format!("token={} args=pr list\n", Fake::token(1)));
     git(&["remote", "remove", "zeta"]);
     git(&["config", "remote.origin.gh-resolved", "base"]);
+    git(&["config", "remote.upstream.gh-resolved", "acme/gadgets"]);
+    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert_eq!(out, format!("token={} args=pr list\n", Fake::token(1)), "gh skips a mark on a remote with no URL");
+    git(&["config", "--remove-section", "remote.upstream"]);
+    let (_, out, _) = gh.run(&cli, &["pv", "https://github.com/acme/gadgets/pull/3"], &env).await;
+    assert_eq!(out, "token=none args=pv https://github.com/acme/gadgets/pull/3\n", "an alias keeps the user login");
     let (_, out, _) =
         gh.run(&cli, &["api", "repos/acme/gadgets"], &[(THREAD, "thread-1"), ("GH_REPO", "acme/widgets")]).await;
     assert_eq!(out, "token=none args=api repos/acme/gadgets\n", "gh api's endpoint beats GH_REPO");
