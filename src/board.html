@@ -892,7 +892,12 @@ dialog.cc-dlg::backdrop { background: rgb(6 9 14 / 0.55); }
 .cc-md > * { margin: 0; }
 .cc-md .md-h { margin-top: 8px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
 .cc-md .md-h:first-child { margin-top: 0; }
-.cc-md ul, .cc-md ol { display: grid; gap: 4px; padding-left: 20px; }
+.cc-md ul, .cc-md ol { padding-left: 20px; }
+.cc-md li + li { margin-top: 4px; }
+.cc-md ul { list-style: disc; }
+.cc-md ol { list-style: decimal; }
+.cc-md .md-sub { list-style: circle; }
+.cc-md li { display: list-item; }
 .cc-md .md-sub { margin-top: 4px; }
 .cc-md li.md-task { list-style: none; margin-left: -20px; display: grid; grid-template-columns: 20px minmax(0, 1fr); }
 .md-tick { font-weight: 700; color: var(--fg-3); }
@@ -912,6 +917,8 @@ dialog.cc-dlg::backdrop { background: rgb(6 9 14 / 0.55); }
 .cc-quote { padding: 10px 12px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2); }
 .cc-body .meta { margin: 0; }
 @media (max-width: 560px) {
+  .cc-top { flex-wrap: wrap; }
+  .cc-top h2 { order: 5; flex: 1 1 100%; white-space: normal; }
   .cc-opt, .cc-md .md-kv { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .cc-md .md-kv dd { margin-bottom: 6px; }
 }
