@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.0](https://github.com/OttoOps/inspan/compare/v0.37.1...v0.38.0) - 2026-12-04
+
+### Added
+
+- *(web)* port the Issues in progress pane
+- *(web)* let a pane reveal another pane
+- *(web)* add ticket actions to the board store
+- *(web)* poll the flow snapshot every minute
+- *(web)* port the Initiatives and PRs panes
+- *(web)* port the Needs you pane
+
+### Other
+
+- *(web)* add Issues in progress e2e
+- *(web)* cover Issues in progress grouping
+- record mutant grading measurements
+- *(mutants)* grade with the full test suite
+- *(mutants)* grade a chosen diff in shards
+- *(web)* add Initiatives and PRs reflow e2e
+- *(web)* cover Initiatives and PR grouping
+- *(web)* cover Needs you replies and reflow
+
 ## [0.37.1](https://github.com/OttoOps/inspan/compare/v0.37.0...v0.37.1) - 2026-12-03
 
 ### Other
