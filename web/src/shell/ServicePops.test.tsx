@@ -80,6 +80,20 @@ describe("Update button", () => {
     await emit({ version: "0.36.0", update: null });
     expect(screen.getByRole("button", { name: "Reload for 0.36.0" })).not.toHaveAttribute("aria-expanded");
   });
+
+  it("takes the page version from the served page, even when the first state is already newer", async () => {
+    const meta = document.createElement("meta");
+    meta.name = "inspan-version";
+    meta.content = "0.35.0";
+    document.head.append(meta);
+    try {
+      const { emit } = renderPops();
+      await emit({ version: "0.36.0", update: null });
+      expect(screen.getByRole("button", { name: "Reload for 0.36.0" })).toBeInTheDocument();
+    } finally {
+      meta.remove();
+    }
+  });
 });
 
 describe("Skills drift button", () => {
