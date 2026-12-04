@@ -282,8 +282,8 @@ async fn a_queued_run_starts_when_a_slot_frees() {
     );
     assert_eq!(result(&slow), json!(600));
     assert_eq!(result(&queued), json!("next"));
-    assert_eq!(health, json!({"running": 1, "queued": 1, "max": 1}));
-    assert_eq!(h.app.health()["runs"], json!({"running": 0, "queued": 0, "max": 1}));
+    assert_eq!(health, json!({"running": 1, "queued": 1, "max": 1, "calls": 0, "draining": false}));
+    assert_eq!(h.app.health()["runs"], json!({"running": 0, "queued": 0, "max": 1, "calls": 0, "draining": false}));
 }
 
 #[test]
