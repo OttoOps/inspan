@@ -13691,7 +13691,7 @@ return {{ full: feed("Pushed " + HEAD + "."), prefix: feed("Pushed abc1234def5."
 }
 
 #[tokio::test]
-async fn a_ref_glued_to_text_across_markdown_marks_stays_plain_in_the_raw_message() {
+async fn a_ref_glued_to_text_across_markdown_marks_stays_plain_in_the_full_message() {
     let (html, st) = ref_page(&[]).await;
     let r = run_page_async(
         &html,
@@ -13714,7 +13714,7 @@ return {{ refs: refs(pre), text: pre.textContent }};
         ),
     );
     assert_eq!(r["refs"], json!([["ticket", "inspan#2"]]), "{r}");
-    assert!(r["text"].as_str().unwrap().starts_with("**inspan#2**x, x**inspan#2**, `"), "{r}");
+    assert_eq!(r["text"], "inspan#2x, xinspan#2, inspan#2-y, inspan#2-backup and inspan#2 alone.", "{r}");
 }
 
 #[tokio::test]

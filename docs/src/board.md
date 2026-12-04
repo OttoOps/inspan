@@ -836,6 +836,30 @@ returns a `warning`: the user can still type an answer, but the sender should
 send it again with `options`, or quote each answer after `reply` on its action
 line.
 
+### The full message
+
+A card's **Full message** button opens its whole message in a dialog, laid
+out for a quick read:
+
+- **Your call** leads, framed in the card's color. It shows the question,
+  then one row per answer: the answer's button and what that answer does.
+  A button there sends the same reply as the card's, through the card's undo
+  window. The question is the body's `**Decide:**` line when it has one.
+  Otherwise it is the card's ask, which the rows replace when every answer
+  has a consequence.
+- An answer's consequence is a body bullet that starts with the quoted
+  answer, as in `- "merge": ships #81 now`. Without one, the board takes the
+  words after that answer on the action line.
+- **Details** shows the rest of the body as markdown: `###` headings, lists
+  nested one level, `- [x]` and `- [ ]` items as done and to-do, lists of
+  `- **Label:** value` bullets as a two-column grid, inline code, and pipe
+  tables with numbers aligned right. The action line, the `**Decide:**` line
+  and the answer bullets leave the details, since **Your call** shows them.
+- The title is the ticket's name, with its `owner#N` reference beside it.
+
+The `inspan-workflow` skill's `gate-bodies.md` gives the body shape that
+fills each part.
+
 ### Delivery gates and chains
 
 The board keeps no delivery wording of its own. `inspan-ticket` reads ordered

@@ -5093,7 +5093,7 @@ function gateBody(text) {
 }
 
 const optKey = (t) => String(t || "").trim().replace(/:$/, "").trim().replace(/^["“'‘]|["”'’]$/g, "").trim().toLowerCase();
-const OPT_SEP = /^\s*[:\-–—]\s*/;
+const OPT_SEP = /^\s*[:\-\u2013\u2014]\s*/;
 
 function optItem(it, want) {
   const l = it[0] || [];
@@ -5160,7 +5160,7 @@ function optWhy(c) {
     const seg = s.slice(x.end, k + 1 < at.length ? at[k + 1].start : s.length)
       .replace(/,?\s*(?:\b(?:or|and)\b)?\s*(?:\b(?:reply|answer|say)\b)?\s*$/i, "")
       .replace(/,? (?:or review it first|or reply with changes)$/i, "")
-      .replace(/^\s*[,:;\-–—]?\s*/, "").replace(/^(?:to|and|so)\s+/i, "").trim();
+      .replace(/^\s*[,:;\-\u2013\u2014]?\s*/, "").replace(/^(?:to|and|so)\s+/i, "").trim();
     if (seg) why[x.i] = cap(seg);
   });
   return why;

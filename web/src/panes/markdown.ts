@@ -148,7 +148,7 @@ const optKey = (t: string) =>
     .replace(/^["“'‘]|["”'’]$/g, "")
     .trim()
     .toLowerCase();
-const OPT_SEP = /^\s*[:\-–—]\s*/;
+const OPT_SEP = /^\s*[:\-\u2013\u2014]\s*/;
 
 function optItem(it: Line[], want: Map<string, number>): { i: number; lines: Line[] } | null {
   const l = it[0] ?? [];
@@ -233,7 +233,7 @@ export function optWhy(text: string, options: readonly string[]): (string | null
       .slice(x.end, at[n + 1]?.start ?? s.length)
       .replace(/,?\s*(?:\b(?:or|and)\b)?\s*(?:\b(?:reply|answer|say)\b)?\s*$/i, "")
       .replace(/,? (?:or review it first|or reply with changes)$/i, "")
-      .replace(/^\s*[,:;\-–—]?\s*/, "")
+      .replace(/^\s*[,:;\-\u2013\u2014]?\s*/, "")
       .replace(/^(?:to|and|so)\s+/i, "")
       .trim();
     if (seg) why[x.k] = cap(seg);
