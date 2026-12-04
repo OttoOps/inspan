@@ -218,7 +218,13 @@
   "owner": {
     "layout": "workspace",
     "bar_s": 17.4,
-    "words": null,
-    "time_s": null
+    "words": "seven zero two I would press keys ready and yes on the board six seven zero I would press merge yes it was on the board 197 I'd press merge 614 I would press merge I think that's everything",
+    "time_s": 28.8,
+    "tickets": "all four named, no other",
+    "replies": "all four right",
+    "sure": "named each without hedging; closed with \"I think that's everything\"",
+    "could_act": "yes for #702 and #670; not said for #197 and #614",
+    "pass": false,
+    "why": "28.8 s is over the 17.4 s bar, and he did not say he could act from the board on #197 and #614"
   }
 }
