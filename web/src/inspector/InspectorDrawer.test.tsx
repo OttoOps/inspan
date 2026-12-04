@@ -187,6 +187,41 @@ describe("Inspector drawer", () => {
     expect(go).toHaveFocus();
   });
 
+  it("opens the PR picked from Active PRs when a worker has several", async () => {
+    const { tree: base, flow } = epic();
+    const w = worker("w-12", { status: "running", label: "widgets#12 PR 1/2 build", pr: pr(81), otherPrs: [pr(82)] });
+    const tree = [ticket(12, { status: "running", workers: [w] }), ...base.slice(1)];
+    const { user } = await mount({ flow: true, tree }, { flow });
+    await user.click(screen.getByRole("button", { name: "Inspect Initiative run-1" }));
+    const prs = within(drawer()).getByRole("region", { name: /Active PRs/ });
+    const row = within(prs).getByRole("link", { name: "PR #82" }).closest("li") as HTMLElement;
+    await user.click(within(row).getAllByRole("button")[0] as HTMLElement);
+    expect(within(drawer()).getByRole("link", { name: "Open PR #82 for widgets#12 on GitHub" })).toBeInTheDocument();
+  });
+
+  it("settles a finished ticket and restores a settled one", async () => {
+    const { user, api } = await mount(
+      { tree: [ticket(12, { done: true })], settled: { tickets: [ticket(13)], asks: [] } },
+      {
+        openers: [
+          [{ kind: "ticket", key: "th-12", worker: null }, "done"],
+          [{ kind: "ticket", key: "th-13", worker: null }, "settled"],
+        ],
+      },
+    );
+    await user.click(screen.getByRole("button", { name: "done" }));
+    expect(within(drawer()).queryByRole("button", { name: "Restore widgets#12" })).toBeNull();
+    await user.click(within(drawer()).getByRole("button", { name: "Settle widgets#12" }));
+    await settle();
+    expect(api.settleTicket).toHaveBeenCalledWith("th-12", true);
+    await user.click(within(drawer()).getByRole("button", { name: "Close details" }));
+    await user.click(screen.getByRole("button", { name: "settled" }));
+    expect(within(drawer()).queryByRole("button", { name: "Settle widgets#13" })).toBeNull();
+    await user.click(within(drawer()).getByRole("button", { name: "Restore widgets#13" }));
+    await settle();
+    expect(api.settleTicket).toHaveBeenLastCalledWith("th-13", false);
+  });
+
   it("moves to a dependency chip's issue and Escape still returns to the first opener", async () => {
     const { tree, flow } = epic();
     const { user } = await mount({ flow: true, tree }, { flow });
