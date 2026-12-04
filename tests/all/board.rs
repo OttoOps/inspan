@@ -4476,6 +4476,20 @@ async fn a_gate_dialog_keeps_an_overlong_action_line_in_its_details() {
 }
 
 #[tokio::test]
+async fn a_gate_dialog_renders_a_bare_url_scheme() {
+    let (html, st) = two_gate_page().await;
+    let r = drawer_scenario(
+        &html,
+        &st,
+        &gate_ctx_scenario(
+            "The URL scheme is https://\nUse https:// then the host",
+            "return { msg: ctx.msg.textContent };",
+        ),
+    );
+    assert_eq!(r["msg"], "The URL scheme is https://Use https:// then the host", "{r}");
+}
+
+#[tokio::test]
 async fn a_gate_dialog_ends_a_table_at_a_list_item() {
     let (html, st) = two_gate_page().await;
     let body = "| a |\n| - |\n| 1 | 2 |\n- Do not run `deploy | sh` before taking a backup";
