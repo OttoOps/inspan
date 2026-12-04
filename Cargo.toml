@@ -1,6 +1,6 @@
 [package]
 name = "inspan"
-version = "0.37.1"
+version = "0.38.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Code Mode MCP server and workflow layer for coding-agent harnesses such as T3 Code: search + execute over their tools and other MCP servers, with memory"
