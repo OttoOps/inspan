@@ -645,6 +645,7 @@ pub struct NewIssue {
 pub enum LooseSource {
     Report,
     T3,
+    Closes,
 }
 
 const LOOSE_OPEN_COUNT: &str = "SELECT COUNT(*) FROM loose_prs WHERE json_extract(data, '$.endedAt') IS NULL
@@ -1584,8 +1585,9 @@ impl Store {
     }
 
     /// Save a loose pull request in one transaction with the checks that admit it, so separate
-    /// processes cannot pass the caps together: another thread's open row is never replaced, an
-    /// existing row is left alone unless `replace`, and a new or ended row needs room under both caps.
+    /// processes cannot pass the caps together: another thread's open row is never replaced unless
+    /// GitHub's closing references put it there, an existing row is left alone unless `replace`,
+    /// and a new or ended row needs room under both caps.
     pub fn loose_pr_admit(&self, p: &LoosePr, replace: bool, per_thread: usize, total: usize) -> Result<LooseAdmit> {
         let data = serde_json::to_string(p)?;
         let repo = p.repo.to_ascii_lowercase();
@@ -1602,7 +1604,12 @@ impl Store {
         };
         let admit = match &old {
             Some(_) if !replace => LooseAdmit::Kept,
-            Some(o) if o.ended_at.is_none() && o.thread != p.thread => LooseAdmit::Taken,
+            Some(o) if o.ended_at.is_none() && o.thread != p.thread && o.source != LooseSource::Closes => {
+                LooseAdmit::Taken
+            }
+            Some(o) if o.ended_at.is_none() && o.thread != p.thread && open(Some(&p.thread))? >= per_thread => {
+                LooseAdmit::ThreadFull
+            }
             Some(o) if o.ended_at.is_none() => LooseAdmit::Saved,
             _ if open(None)? >= total => LooseAdmit::BoardFull,
             _ if open(Some(&p.thread))? >= per_thread => LooseAdmit::ThreadFull,
@@ -1673,11 +1680,16 @@ impl Store {
         Ok(())
     }
 
-    /// The forge reads an ended pull request open again: track and show it as before.
-    pub fn loose_pr_reopen(&self, repo: &str, pr: u64) -> Result<bool> {
+    /// The forge reads an ended pull request open again: track and show it as before, while both
+    /// caps still have room for it.
+    pub fn loose_pr_reopen(&self, repo: &str, pr: u64, per_thread: usize, total: usize) -> Result<bool> {
         let sql = "UPDATE loose_prs SET data = json_remove(data, '$.endedAt', '$.recheck')
-                   WHERE repo = ?1 AND pr = ?2 AND json_extract(data, '$.endedAt') IS NOT NULL";
-        Ok(self.with(|c| c.execute(sql, params![repo.to_ascii_lowercase(), pr as i64]))? > 0)
+                   WHERE repo = ?1 AND pr = ?2 AND json_extract(data, '$.endedAt') IS NOT NULL
+                   AND (SELECT COUNT(*) FROM loose_prs o WHERE json_extract(o.data, '$.endedAt') IS NULL) < ?4
+                   AND (SELECT COUNT(*) FROM loose_prs o WHERE json_extract(o.data, '$.endedAt') IS NULL
+                        AND json_extract(o.data, '$.thread') = json_extract(loose_prs.data, '$.thread')) < ?3";
+        let args = params![repo.to_ascii_lowercase(), pr as i64, per_thread as i64, total as i64];
+        Ok(self.with(|c| c.execute(sql, args))? > 0)
     }
 
     pub fn pr_event_seen(&self, repo: &str, pr: u64, event: &str, ticket: &str) -> Result<bool> {
@@ -3359,11 +3371,40 @@ mod tests {
         store.loose_pr_rechecked("acme/widgets", 7, "2026-01-02T02:00:00Z", "2026-01-02T02:05:00Z").unwrap();
         let row = store.loose_pr_get("acme/widgets", 7).unwrap().unwrap();
         assert_eq!((row.recheck, row.checked_at.as_deref()), (false, Some("2026-01-02T02:05:00Z")));
-        assert!(store.loose_pr_reopen("acme/widgets", 7).unwrap());
+        assert!(store.loose_pr_reopen("acme/widgets", 7, 10, 200).unwrap());
         assert_eq!(store.loose_pr_get("acme/widgets", 7).unwrap().unwrap().ended_at, None);
         assert!(store.loose_pr_end("acme/widgets", 7, "2026-01-04T00:00:00Z", read).unwrap());
         assert!(store.loose_pr_prune("acme/widgets", 7, "2026-01-04T00:00:00Z").unwrap());
         assert!(store.loose_prs().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_reopened_loose_pr_needs_room_under_both_caps() {
+        let store = Store::open_memory().unwrap();
+        let row = |n: u64, thread: &str| LoosePr {
+            repo: "acme/widgets".into(),
+            number: n,
+            url: format!("https://github.com/acme/widgets/pull/{n}"),
+            thread: thread.into(),
+            issue: "https://github.com/acme/widgets/issues/6".into(),
+            issue_ref: "acme/widgets#6".into(),
+            issue_title: None,
+            source: LooseSource::Closes,
+            head: None,
+            head_at: None,
+            at: "2026-01-01T00:00:00Z".into(),
+            ended_at: None,
+            recheck: false,
+            checked_at: None,
+        };
+        assert_eq!(store.loose_pr_admit(&row(1, "t"), false, 2, 3).unwrap(), LooseAdmit::Saved);
+        assert!(store.loose_pr_end("acme/widgets", 1, "2026-01-02T00:00:00Z", "2026-01-01T00:00:01Z").unwrap());
+        assert_eq!(store.loose_pr_admit(&row(2, "t"), false, 2, 3).unwrap(), LooseAdmit::Saved);
+        assert_eq!(store.loose_pr_admit(&row(3, "t"), false, 2, 3).unwrap(), LooseAdmit::Saved);
+
+        assert!(!store.loose_pr_reopen("acme/widgets", 1, 2, 3).unwrap(), "the thread is full");
+        assert!(!store.loose_pr_reopen("acme/widgets", 1, 3, 2).unwrap(), "the board is full");
+        assert!(store.loose_pr_reopen("acme/widgets", 1, 3, 3).unwrap());
     }
 
     #[test]

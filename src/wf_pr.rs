@@ -706,7 +706,7 @@ impl Wf {
             bail!("wf.pr: this thread joined an inspan link while reporting; call wf.pr again");
         }
         let stored = self.store.loose_pr_get(&e.repo, e.number)?;
-        if stored.as_ref().is_some_and(|k| k.thread != me && k.ended_at.is_none()) {
+        if stored.as_ref().is_some_and(|k| k.thread != me && k.ended_at.is_none() && k.source != LooseSource::Closes) {
             bail!("wf.pr: {} is on the board for another thread's report; tell the user about the PR directly", e.url);
         }
         let kept = stored.filter(|k| k.thread == me);

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::board::parse_github_issue_only;
 use crate::codehost::{
-    Branch, Change, ChangeRef, ChangeReply, ChangeRequest, CodeHost, Detail, Forge, Landed, Landing,
+    Branch, Change, ChangeRef, ChangeReply, ChangeRequest, ClosingPr, CodeHost, Detail, Forge, Landed, Landing,
     REQUESTED_CHANGES_CAP, Read, RequestedChange, RequestedChanges, Rollup, State, Viewed,
 };
 use crate::github::{GitHub, errors};
@@ -37,6 +37,8 @@ reviewThreads(first: 100) { nodes { id isResolved isOutdated path line originalL
 opening: comments(first: 1) { totalCount nodes { url body author { login } } } \
 latest: comments(last: 1) { nodes { body author { login } } } } } \
 latestOpinionatedReviews(first: 100) { nodes { id state url body author { __typename login } } } } } }";
+const CLOSING_PRS: &str = "closedByPullRequestsReferences(first: 10, includeClosedPrs: false) { \
+nodes { number url state repository { nameWithOwner } } }";
 const DELETE_REF: &str = "mutation($ref: ID!) { deleteRef(input: { refId: $ref }) { clientMutationId } }";
 
 pub struct GithubHost(Arc<dyn GitHub>);
@@ -286,6 +288,58 @@ fn batch_read(resp: &Value, i: usize) -> Read {
     }
 }
 
+fn closing_query(chunk: &[&ChangeRef]) -> (String, Value) {
+    let mut repos: Vec<(String, Vec<usize>)> = Vec::new();
+    for (k, r) in chunk.iter().enumerate() {
+        match repos.iter_mut().find(|(key, _)| *key == r.key()) {
+            Some((_, ks)) => ks.push(k),
+            None => repos.push((r.key(), vec![k])),
+        }
+    }
+    let mut params = Vec::new();
+    let mut fields = Vec::new();
+    let mut vars = serde_json::Map::new();
+    for (j, (_, ks)) in repos.iter().enumerate() {
+        let (owner, name) = owner_name(chunk[ks[0]]);
+        params.push(format!("$o{j}: String!, $r{j}: String!"));
+        vars.insert(format!("o{j}"), json!(owner));
+        vars.insert(format!("r{j}"), json!(name));
+        let issues: Vec<String> = ks
+            .iter()
+            .map(|k| {
+                params.push(format!("$n{k}: Int!"));
+                vars.insert(format!("n{k}"), json!(chunk[*k].number));
+                format!("i{k}: issue(number: $n{k}) {{ {CLOSING_PRS} }}")
+            })
+            .collect();
+        fields.push(format!("r{j}: repository(owner: $o{j}, name: $r{j}) {{ {} }}", issues.join(" ")));
+    }
+    let query = format!("query ClosingPrs({}) {{ {} }}", params.join(", "), fields.join(" "));
+    (query, Value::Object(vars))
+}
+
+fn closing_found(resp: &Value, chunk: &[&ChangeRef]) -> Vec<ClosingPr> {
+    let mut out = Vec::new();
+    for repo in resp["data"].as_object().into_iter().flat_map(|d| d.values()) {
+        for (alias, issue) in repo.as_object().into_iter().flatten() {
+            let Some(at) = alias.strip_prefix('i').and_then(|k| k.parse::<usize>().ok()) else { continue };
+            let Some(asked) = chunk.get(at) else { continue };
+            for pr in issue["closedByPullRequestsReferences"]["nodes"].as_array().into_iter().flatten() {
+                let (Some(name), Some(number), Some(url)) =
+                    (pr["repository"]["nameWithOwner"].as_str(), pr["number"].as_u64(), pr["url"].as_str())
+                else {
+                    continue;
+                };
+                if pr["state"] == "OPEN" {
+                    let pr = ChangeRef::github(&name.to_ascii_lowercase(), number);
+                    out.push(ClosingPr { issue: (*asked).clone(), pr, url: url.to_string() });
+                }
+            }
+        }
+    }
+    out
+}
+
 impl GithubHost {
     async fn read_github(&self, refs: &[&ChangeRef]) -> Result<Vec<Read>> {
         let mut out = Vec::with_capacity(refs.len());
@@ -432,6 +486,43 @@ impl CodeHost for GithubHost {
             Ok(pr.is_object().then(|| requested_changes(pr)))
         })
     }
+
+    fn closing_prs<'a>(&'a self, issues: &'a [ChangeRef]) -> BoxFut<'a, Result<Vec<ClosingPr>>> {
+        Box::pin(async move {
+            let fits = |r: &&ChangeRef| r.number > 0 && r.number <= i32::MAX as u64;
+            let ours: Vec<&ChangeRef> = issues.iter().filter(|r| r.forge == Forge::Github).filter(fits).collect();
+            let mut out = Vec::new();
+            let mut failed = Vec::new();
+            let batches = ours.chunks(BATCH).len();
+            for chunk in ours.chunks(BATCH) {
+                let (query, vars) = closing_query(chunk);
+                let resp = match self.0.graphql(&query, vars).await {
+                    Ok(resp) if resp["data"].is_object() => resp,
+                    Ok(resp) => {
+                        failed.push(errors(&resp).unwrap_or_else(|| "no data".into()));
+                        continue;
+                    }
+                    Err(e) => {
+                        failed.push(format!("{e:#}"));
+                        continue;
+                    }
+                };
+                let other = resp["errors"].as_array().into_iter().flatten().filter(|e| e["type"] != "NOT_FOUND");
+                let why: Vec<&str> = other.filter_map(|e| e["message"].as_str()).collect();
+                if !why.is_empty() {
+                    tracing::warn!("GitHub closing pull requests query read in part: {}", why.join("; "));
+                }
+                out.extend(closing_found(&resp, chunk));
+            }
+            if batches > 0 && failed.len() == batches {
+                bail!("GitHub closing pull requests query failed: {}", failed.join("; "));
+            }
+            if !failed.is_empty() {
+                tracing::warn!("GitHub closing pull requests query failed for a batch: {}", failed.join("; "));
+            }
+            Ok(out)
+        })
+    }
 }
 
 pub fn github_host(github: Arc<dyn GitHub>) -> Arc<dyn CodeHost> {
@@ -503,6 +594,79 @@ mod tests {
         assert_eq!(gh.operations(), ["reconcile"]);
         assert!(host.view(&lab).await.is_err());
         assert_eq!(host.url(&refs[0]), "https://github.com/acme/widgets/pull/7");
+    }
+
+    #[tokio::test]
+    async fn closing_reads_group_issues_by_repository_and_batch_past_a_hundred() {
+        let gh = Arc::new(FakeGitHub::default());
+        gh.set_pr("acme/widgets", 7, github_pr(&"a".repeat(40), "CLEAN", false));
+        let mut merged = github_pr(&"b".repeat(40), "CLEAN", false);
+        merged["state"] = json!("MERGED");
+        gh.set_pr("acme/widgets", 8, merged);
+        gh.set_closing("acme/widgets", 1, &[("acme/widgets", 7), ("acme/widgets", 8)]);
+        gh.set_closing("acme/gadgets", 2, &[("acme/widgets", 7)]);
+        gh.set_closing("acme/gadgets", 150, &[("acme/gadgets", 9)]);
+        let host = GithubHost::new(gh.clone());
+        let mut issues = vec![ChangeRef::github("acme/widgets", 1), ChangeRef::github("acme/gadgets", 2)];
+        issues
+            .extend((3..=150).map(|n| ChangeRef::github(if n % 2 == 0 { "acme/gadgets" } else { "acme/widgets" }, n)));
+
+        let found = host.closing_prs(&issues).await.unwrap();
+
+        assert_eq!(gh.operations(), ["closingPrs", "closingPrs"]);
+        let first = &gh.calls()[0];
+        assert_eq!(first["query"].as_str().unwrap().matches(": repository(").count(), 2);
+        assert_eq!(first["query"].as_str().unwrap().matches(": issue(").count(), BATCH);
+        let pairs: Vec<(String, u64, String)> =
+            found.iter().map(|c| (c.issue.key(), c.issue.number, format!("{}#{}", c.pr.key(), c.pr.number))).collect();
+        assert_eq!(
+            pairs,
+            [
+                ("acme/widgets".into(), 1, "acme/widgets#7".into()),
+                ("acme/gadgets".into(), 2, "acme/widgets#7".into()),
+                ("acme/gadgets".into(), 150, "acme/gadgets#9".into()),
+            ]
+        );
+        assert_eq!(found[0].url, "https://github.com/acme/widgets/pull/7");
+    }
+
+    #[tokio::test]
+    async fn an_issue_number_graphql_cannot_hold_stays_out_of_the_closing_query() {
+        let gh = Arc::new(FakeGitHub::default());
+        gh.set_closing("acme/widgets", 1, &[("acme/widgets", 7)]);
+        let issues = [ChangeRef::github("acme/widgets", 3_000_000_000), ChangeRef::github("acme/widgets", 1)];
+
+        let found = GithubHost::new(gh.clone()).closing_prs(&issues).await.unwrap();
+
+        assert_eq!(found.iter().map(|c| c.pr.number).collect::<Vec<_>>(), [7]);
+        assert_eq!(gh.calls()[0]["variables"], json!({"o0": "acme", "r0": "widgets", "n0": 1}));
+    }
+
+    struct SecondFails(Arc<FakeGitHub>, std::sync::atomic::AtomicUsize);
+
+    impl crate::github::GitHub for SecondFails {
+        fn graphql<'a>(&'a self, query: &'a str, variables: Value) -> BoxFut<'a, Result<Value>> {
+            Box::pin(async move {
+                if self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 1 {
+                    bail!("gh api graphql failed: timed out");
+                }
+                self.0.graphql(query, variables).await
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_closing_batch_keeps_the_batches_that_read() {
+        let gh = Arc::new(FakeGitHub::default());
+        gh.set_closing("acme/widgets", 1, &[("acme/widgets", 7)]);
+        let issues: Vec<ChangeRef> = (1..=101).map(|n| ChangeRef::github("acme/widgets", n)).collect();
+
+        let found = GithubHost::new(Arc::new(SecondFails(gh.clone(), 0.into()))).closing_prs(&issues).await.unwrap();
+        assert_eq!(found.iter().map(|c| c.pr.number).collect::<Vec<_>>(), [7]);
+
+        let one = &issues[100..];
+        let failing = SecondFails(gh, 1.into());
+        assert!(GithubHost::new(Arc::new(failing)).closing_prs(one).await.is_err(), "every batch failed");
     }
 
     fn thread(id: &str, author: &str, body: &str, resolved: bool, outdated: bool, replies: &[(&str, &str)]) -> Value {

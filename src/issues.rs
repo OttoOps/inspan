@@ -948,7 +948,7 @@ impl Wf {
             .map(|p| json!({"label": p.label, "thread": p.thread, "link": p.link, "done": false})))
     }
 
-    fn ticket_keys(&self) -> Result<HashSet<String>> {
+    pub(crate) fn ticket_keys(&self) -> Result<HashSet<String>> {
         let mut out: HashSet<String> = self
             .store
             .children(BOARD, false)?

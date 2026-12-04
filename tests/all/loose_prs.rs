@@ -403,3 +403,332 @@ async fn a_launched_report_still_names_the_thread_behind_its_pr() {
     let pr = &loose(&h)[0];
     assert_eq!(pr["threadLink"], format!("https://t3/{SOLO}"), "{pr}");
 }
+
+fn closing_reads(h: &H) -> usize {
+    h.github.operations().iter().filter(|o| *o == "closingPrs").count()
+}
+
+#[tokio::test]
+async fn a_pr_that_closes_a_reported_issue_shows_with_no_t3_link() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    h.github.set_closing(REPO, 41, &[(REPO, 7)]);
+
+    board_pass(&h, 1).await;
+
+    let prs = loose(&h);
+    assert_eq!(prs.len(), 1, "{prs:?}");
+    let pr = &prs[0];
+    assert_eq!(pr["url"], URL);
+    assert_eq!(pr["thread"], SOLO);
+    assert_eq!(pr["issue"], ISSUE);
+    assert_eq!(pr["issueRef"], "Acme/widgets#41");
+    assert_eq!(pr["source"], "closes");
+    assert_eq!(pr["readiness"]["mergeStateStatus"], "DIRTY");
+    assert_eq!(pr["verdict"], "conflict");
+
+    h.github.update_pr(
+        REPO,
+        7,
+        json!({"state": "MERGED", "mergeCommit": {"oid": MERGED}, "mergedAt": at(4), "closedAt": at(4)}),
+    );
+    board_pass(&h, 10).await;
+    assert!(loose(&h).is_empty(), "{:?}", loose(&h));
+}
+
+#[tokio::test]
+async fn a_pr_that_closes_a_tickets_issue_shows_under_the_ticket() {
+    let h = H::new();
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.github.set_pr(REPO, 8, github_pr(HEAD, "CLEAN", false));
+    h.github.set_closing(REPO, 50, &[(REPO, 8)]);
+
+    board_pass(&h, 1).await;
+
+    let prs = loose(&h);
+    assert_eq!(prs.len(), 1, "{prs:?}");
+    assert_eq!(prs[0]["number"], 8);
+    assert_eq!(prs[0]["thread"], TICKET);
+    assert_eq!(prs[0]["issue"], "https://github.com/acme/widgets/issues/50");
+    assert_eq!(prs[0]["issueRef"], "acme/widgets#50");
+    assert_eq!(prs[0]["source"], "closes");
+    assert_eq!(prs[0]["readiness"]["mergeStateStatus"], "CLEAN");
+}
+
+#[tokio::test]
+async fn a_closing_pr_a_worker_already_shows_stays_off_the_loose_list() {
+    let h = H::new();
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#50 PR 1/1", "role": "worker"})).await;
+    h.fake.set_prs(WORKER, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.github.set_closing(REPO, 50, &[(REPO, 7)]);
+    h.tick(1).await;
+
+    board_pass(&h, 1).await;
+
+    assert_eq!(closing_reads(&h), 2, "one read for each of the two reconciles");
+    assert!(loose(&h).is_empty(), "{:?}", loose(&h));
+}
+
+#[tokio::test]
+async fn no_closing_read_runs_when_the_board_knows_no_issue() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.app.wf.dismiss_new_issue("n1").await.unwrap();
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "PROJ-9", "role": "ticket", "issue": "PROJ-9"})).await;
+
+    board_pass(&h, 1).await;
+
+    assert_eq!(closing_reads(&h), 0, "{:?}", h.github.operations());
+}
+
+#[tokio::test]
+async fn closing_reads_batch_every_known_issue_into_one_query() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    report(&h, SOLO, "https://github.com/acme/gadgets/issues/3").await;
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.github.set_pr("acme/gadgets", 9, github_pr(HEAD, "CLEAN", false));
+    h.github.set_closing("acme/gadgets", 3, &[("acme/gadgets", 9)]);
+
+    board_pass(&h, 1).await;
+
+    assert_eq!(closing_reads(&h), 2, "one read for each of the two reconciles: {:?}", h.github.operations());
+    let prs = loose(&h);
+    assert_eq!(prs.len(), 1, "{prs:?}");
+    assert_eq!(prs[0]["url"], "https://github.com/acme/gadgets/pull/9");
+    assert_eq!(prs[0]["issueRef"], "acme/gadgets#3");
+}
+
+#[tokio::test]
+async fn an_issue_hidden_by_a_closed_ticket_feeds_no_closing_read() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    let ticket = json!({"parent": BOARD, "label": "widgets#41", "role": "ticket", "issue": "acme/widgets#41"});
+    h.wf(TICKET, "join", ticket).await;
+    h.wf(TICKET, "send", json!({"kind": "closed", "body": "done"})).await;
+
+    board_pass(&h, 1).await;
+
+    assert_eq!(closing_reads(&h), 0, "{:?}", h.github.operations());
+}
+
+#[tokio::test]
+async fn a_closing_pr_a_finished_worker_still_shows_stays_off_the_loose_list() {
+    let h = H::new();
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#50 PR 1/1", "role": "worker"})).await;
+    h.fake.set_prs(WORKER, vec![pull_request(REPO, 7, "open")]);
+    h.tick(1).await;
+    h.wf(WORKER, "send", json!({"kind": "handoff", "body": "done"})).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.github.set_closing(REPO, 50, &[(REPO, 7)]);
+
+    board_pass(&h, 2).await;
+
+    assert!(h.app.store.link_get(WORKER).unwrap().unwrap().closed);
+    assert!(loose(&h).is_empty(), "{:?}", loose(&h));
+}
+
+#[tokio::test]
+async fn a_thread_reporting_a_pr_github_gave_another_reporter_takes_it_over() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    report(&h, "mcp:other", "https://github.com/acme/widgets/issues/42").await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.github.set_closing(REPO, 41, &[(REPO, 7)]);
+    board_pass(&h, 1).await;
+    assert_eq!(loose(&h)[0]["thread"], SOLO);
+
+    let r = h.wf("mcp:other", "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
+
+    assert_eq!(r["status"], "loose", "{r}");
+    let row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+    assert_eq!((row.thread.as_str(), row.issue_ref.as_str()), ("mcp:other", "acme/widgets#42"));
+    let err = h.wf_err(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
+    assert!(err.contains("another thread's report"), "{err}");
+}
+
+#[tokio::test]
+async fn closing_reads_take_a_hundred_issues_a_pass_in_turn() {
+    let h = H::new();
+    for n in 1..=150 {
+        h.app
+            .store
+            .new_issue_add(
+                &format!("acme/widgets#{n}"),
+                &inspan::store::NewIssue {
+                    url: format!("https://github.com/acme/widgets/issues/{n}"),
+                    repo: REPO.into(),
+                    number: n,
+                    label: format!("widgets#{n}"),
+                    title: None,
+                    note: None,
+                    thread: SOLO.into(),
+                    thread_link: None,
+                    thread_title: None,
+                    at: at(0),
+                    dismissed_at: None,
+                    restored_at: None,
+                },
+            )
+            .unwrap();
+    }
+
+    board_pass(&h, 1).await;
+
+    let read: Vec<Vec<u64>> = h
+        .github
+        .calls()
+        .iter()
+        .filter(|c| c["operation"] == "closingPrs")
+        .map(|c| {
+            let vars = c["variables"].as_object().unwrap();
+            let mut ns: Vec<u64> =
+                vars.iter().filter(|(k, _)| k.starts_with('n')).filter_map(|(_, v)| v.as_u64()).collect();
+            ns.sort();
+            ns
+        })
+        .collect();
+    assert_eq!(read.iter().map(Vec::len).collect::<Vec<_>>(), [100, 50], "one read for each of the two reconciles");
+    let mut both: Vec<u64> = read.concat();
+    both.sort();
+    both.dedup();
+    assert_eq!(both.len(), 150, "the second pass reads the issues the first left out");
+}
+
+#[tokio::test]
+async fn a_closing_pr_only_a_reported_link_names_still_shows() {
+    let h = H::new();
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#50 PR 1/1", "role": "worker"})).await;
+    let mut ln = h.app.store.link_get(WORKER).unwrap().unwrap();
+    ln.pr = Some(inspan::store::LinkPr {
+        repo: REPO.into(),
+        number: 7,
+        head: HEAD.into(),
+        waiting: false,
+        no_ci: false,
+        followups: vec![],
+    });
+    h.app.store.link_save(&ln).unwrap();
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.github.set_closing(REPO, 50, &[(REPO, 7)]);
+    h.tick(1).await;
+
+    board_pass(&h, 1).await;
+
+    let prs = loose(&h);
+    assert_eq!(prs.iter().map(|p| p["number"].clone()).collect::<Vec<_>>(), [json!(7)], "{prs:?}");
+}
+
+#[tokio::test]
+async fn closing_reads_take_one_owner_a_pass() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    report(&h, SOLO, "https://github.com/globex/gears/issues/3").await;
+
+    board_pass(&h, 1).await;
+
+    let owners: Vec<String> = h
+        .github
+        .calls()
+        .iter()
+        .filter(|c| c["operation"] == "closingPrs")
+        .map(|c| c["variables"]["o0"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(owners, ["acme", "globex"]);
+    assert!(h.github.calls().iter().all(|c| c["variables"].get("o1").is_none()));
+}
+
+#[tokio::test]
+async fn a_closing_pr_a_worker_off_the_board_has_still_shows() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.wf("mcp:overseer", "init", json!({"role": "overseer", "root": true})).await;
+    h.wf(WORKER, "join", json!({"parent": "mcp:overseer", "label": "side", "role": "worker"})).await;
+    h.fake.set_prs(WORKER, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.github.set_closing(REPO, 41, &[(REPO, 7)]);
+    h.tick(1).await;
+
+    board_pass(&h, 1).await;
+
+    let prs = loose(&h);
+    assert_eq!(prs.iter().map(|p| p["number"].clone()).collect::<Vec<_>>(), [json!(7)], "{prs:?}");
+}
+
+#[tokio::test]
+async fn a_closing_pr_for_a_launch_still_joining_the_board_shows() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    assert!(h.app.store.new_issue_launch("acme/widgets#41").unwrap());
+    let pending = inspan::store::Pending {
+        parent: BOARD.into(),
+        label: "widgets#41".into(),
+        role: "ticket".into(),
+        params: h.app.wf.config().link_params("overseer", "ticket").unwrap(),
+        at: at(0),
+        reported: false,
+        thread: None,
+        link: None,
+        project: None,
+        identity: inspan::store::Identity { issue: Some(ISSUE.into()), ..Default::default() },
+        brief: None,
+        nudged: None,
+        unlinked: false,
+        launch: Default::default(),
+        launch_id: None,
+        profile: None,
+    };
+    h.app.store.pending_put(&pending).unwrap();
+    assert!(h.app.store.new_issues().unwrap().is_empty());
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.github.set_closing(REPO, 41, &[(REPO, 7)]);
+
+    board_pass(&h, 1).await;
+
+    assert_eq!(h.app.store.pending_all().unwrap().len(), 1, "the launch is still joining");
+    let prs = loose(&h);
+    assert_eq!(prs.len(), 1, "{prs:?}");
+    assert_eq!((prs[0]["number"].clone(), prs[0]["thread"].clone()), (json!(7), json!(SOLO)));
+}
+
+#[tokio::test]
+async fn a_closing_pr_for_a_ticket_named_only_by_label_shows_under_it() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket"})).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.github.set_closing(REPO, 41, &[(REPO, 7)]);
+
+    board_pass(&h, 1).await;
+
+    let prs = loose(&h);
+    assert_eq!(prs.len(), 1, "{prs:?}");
+    assert_eq!((prs[0]["thread"].clone(), prs[0]["issueRef"].clone()), (json!(TICKET), json!("Acme/widgets#41")));
+}
+
+#[tokio::test]
+async fn a_found_pr_moves_to_the_ticket_its_issue_becomes() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.github.set_closing(REPO, 41, &[(REPO, 7)]);
+    board_pass(&h, 1).await;
+    assert_eq!(loose(&h)[0]["thread"], SOLO);
+
+    let ticket = json!({"parent": BOARD, "label": "widgets#41", "role": "ticket", "issue": "acme/widgets#41"});
+    h.wf(TICKET, "join", ticket).await;
+    board_pass(&h, 2).await;
+
+    let row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+    assert_eq!((row.thread.as_str(), row.ended_at.as_deref()), (TICKET, None));
+}

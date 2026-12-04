@@ -3,7 +3,8 @@ use std::sync::atomic::Ordering;
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use crate::board::{compact_pr, parse_github_issue_only, pr_list, pr_open, with_verdict};
+use crate::board::{BOARD, compact_pr, parse_github_issue_only, pr_list, pr_open, with_verdict};
+use crate::codehost::ChangeRef;
 use crate::issues::issue_key;
 use crate::reconcile::change_refs;
 use crate::store::{LooseAdmit, LoosePr, LooseSource, NewIssue};
@@ -13,9 +14,10 @@ use crate::wf_pr::same_head;
 const LOOSE_READS_PER_TICK: usize = 8;
 const ENDED_KEPT_MINS: f64 = 24.0 * 60.0;
 const RECHECK_ENDED_MINS: f64 = 60.0;
-const LOOSE_PER_THREAD: usize = 10;
-const LOOSE_TOTAL: usize = 200;
+pub(crate) const LOOSE_PER_THREAD: usize = 10;
+pub(crate) const LOOSE_TOTAL: usize = 200;
 pub(crate) const REPORTED_HEAD_KEPT_MINS: f64 = 30.0;
+const CLOSING_ISSUES_PER_PASS: usize = 100;
 
 fn issue_ref(i: &NewIssue) -> String {
     format!("{}#{}", i.repo, i.number)
@@ -154,6 +156,148 @@ impl Wf {
             self.changed();
         }
         Ok(())
+    }
+
+    /// The issue a board ticket, or a launch still joining the board, works, shown under `thread`.
+    fn ticket_issue(&self, issue: &str, label: &str, thread: &str, link: Option<&str>, at: &str) -> Option<NewIssue> {
+        let gh = parse_github_issue_only(issue)?;
+        let (owner, name, number) = gh.github_parts()?;
+        let repo = format!("{owner}/{name}");
+        Some(NewIssue {
+            url: gh.url().map_or_else(|| format!("https://github.com/{repo}/issues/{number}"), String::from),
+            title: self.issue_title(&format!("{repo}#{number}")),
+            repo,
+            number,
+            label: label.to_string(),
+            note: None,
+            thread: thread.to_string(),
+            thread_link: link.map(String::from),
+            thread_title: None,
+            at: at.to_string(),
+            dismissed_at: None,
+            restored_at: None,
+        })
+    }
+
+    /// The GitHub issues the board knows, each with the thread a pull request closing it is shown
+    /// under: an open ticket's issue, or a board launch's while it joins, goes to that ticket, and
+    /// an issue New issues shows to the thread that reported it. A report an open ticket with no
+    /// issue of its own covers by label goes to that ticket.
+    fn known_issues(&self) -> Result<Vec<(ChangeRef, String, NewIssue)>> {
+        let mut out: Vec<(ChangeRef, String, NewIssue)> = Vec::new();
+        let mut put = |thread: String, issue: NewIssue| {
+            let r = ChangeRef::github(&issue.repo.to_ascii_lowercase(), issue.number);
+            match out.iter_mut().find(|(k, ..)| *k == r) {
+                Some(slot) => *slot = (r, thread, issue),
+                None => out.push((r, thread, issue)),
+            }
+        };
+        let tickets = self.ticket_keys()?;
+        let open = self.store.children(BOARD, true)?;
+        for (_, i) in self.store.new_issues()?.into_iter().filter(|(_, i)| i.dismissed_at.is_none()) {
+            if tickets.contains(&issue_ref(&i).to_ascii_lowercase()) {
+                continue;
+            }
+            if tickets.contains(&i.label.to_ascii_lowercase()) {
+                let unnamed =
+                    open.iter().find(|t| t.identity.issue.is_none() && t.label.eq_ignore_ascii_case(&i.label));
+                if let Some(t) = unnamed {
+                    put(t.child.clone(), i);
+                }
+                continue;
+            }
+            put(i.thread.clone(), i);
+        }
+        let launched = self.store.launched_reports()?;
+        for p in self.store.pending_all()?.into_iter().filter(|p| p.parent == BOARD) {
+            let Some(raw) = p.identity.issue.as_deref() else { continue };
+            let Some(mut issue) = self.ticket_issue(raw, &p.label, "", p.link.as_deref(), &p.at) else { continue };
+            let report = launched.iter().find(|i| {
+                i.dismissed_at.is_none() && i.number == issue.number && i.repo.eq_ignore_ascii_case(&issue.repo)
+            });
+            if let Some(r) = report {
+                issue = r.clone();
+            }
+            let Some(thread) = p.thread.clone().or_else(|| report.map(|r| r.thread.clone())) else { continue };
+            put(thread, issue);
+        }
+        for t in open {
+            let Some(raw) = t.identity.issue.as_deref() else { continue };
+            let Some(issue) = self.ticket_issue(raw, &t.label, &t.child, t.link.as_deref(), &t.opened) else {
+                continue;
+            };
+            put(t.child, issue);
+        }
+        Ok(out)
+    }
+
+    /// Every pull request the board's tree shows for an open ticket or any of its workers: the
+    /// ones T3 lists for the thread, which is what PRs in progress draws.
+    fn linked_prs(&self) -> Result<Vec<(String, u64)>> {
+        let forges = self.config().forges.clone();
+        let mut out: Vec<(String, u64)> = Vec::new();
+        let mut links = Vec::new();
+        for t in self.store.children(BOARD, true)? {
+            links.extend(self.store.children(&t.child, false)?);
+            links.push(t);
+        }
+        for ln in links {
+            let Some(live) = self.live_of(&ln.child) else { continue };
+            let prs = live["prs"].as_array().into_iter().flatten();
+            let urls = prs.chain([&live["pr"]["url"]]).filter_map(Value::as_str);
+            out.extend(urls.flat_map(|u| change_refs(u, &forges)).map(|r| (r.key(), r.number)));
+        }
+        Ok(out)
+    }
+
+    /// Take onto the board the open pull requests that say they close an issue the board knows,
+    /// when the board does not already show them. Reads nothing when the board knows no issue, and
+    /// one owner's issues a pass, at most 100, in turn, so one query keeps that owner's credentials.
+    pub(crate) async fn learn_closing_prs(&self) -> Result<bool> {
+        let known = self.known_issues()?;
+        if known.is_empty() {
+            return Ok(false);
+        }
+        let mut owners: Vec<(String, Vec<ChangeRef>)> = Vec::new();
+        for (r, ..) in &known {
+            let owner = r.repo.split('/').next().unwrap_or_default().to_string();
+            match owners.iter_mut().find(|(o, _)| *o == owner) {
+                Some((_, rs)) => rs.push(r.clone()),
+                None => owners.push((owner, vec![r.clone()])),
+            }
+        }
+        let slices: Vec<&[ChangeRef]> = owners.iter().flat_map(|(_, rs)| rs.chunks(CLOSING_ISSUES_PER_PASS)).collect();
+        let refs = slices[self.closing_cursor.fetch_add(1, Ordering::Relaxed) % slices.len()];
+        let found = self.host.closing_prs(refs).await?;
+        let _g = self.lock.lock().await;
+        let known = self.known_issues()?;
+        let linked = self.linked_prs()?;
+        let mut added = false;
+        for c in found {
+            let (repo, number) = (c.pr.key(), c.pr.number);
+            if linked.contains(&(repo.clone(), number)) {
+                continue;
+            }
+            let Some((_, thread, issue)) = known.iter().find(|(r, ..)| *r == c.issue) else { continue };
+            let mut row = self.loose_row(thread, issue, &c.url, &repo, number);
+            row.source = LooseSource::Closes;
+            let moved = self
+                .store
+                .loose_pr_get(&repo, number)?
+                .filter(|o| o.ended_at.is_none() && o.source == LooseSource::Closes && o.thread != *thread);
+            if let Some(o) = &moved {
+                row.at = o.at.clone();
+            }
+            let admit = self.store.loose_pr_admit(&row, moved.is_some(), LOOSE_PER_THREAD, LOOSE_TOTAL)?;
+            added |= admit == LooseAdmit::Saved;
+            let Some(l) = self.store.loose_pr_get(&repo, number)? else { continue };
+            let stale =
+                |at: Option<&str>| at.is_none_or(|a| self.mins(Some(a)).is_some_and(|m| m > RECHECK_ENDED_MINS));
+            if let Some(e) = l.ended_at.as_deref().filter(|e| stale(Some(e)) && stale(l.checked_at.as_deref())) {
+                self.store.loose_pr_recheck(&repo, number, e, &self.now())?;
+            }
+        }
+        Ok(added)
     }
 
     pub(crate) fn loose_prs_view(&self) -> Result<Vec<Value>> {
