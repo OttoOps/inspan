@@ -218,23 +218,18 @@ export function prDesc(r: PrRow, ctx: FilterCtx): Desc {
 const GH_URL = /^https?:\/\/(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d+)\/?(?:[?#].*)?$/;
 
 export function termsOf(q: string): string[] {
-  return q
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((w) => {
-      const m = GH_URL.exec(w);
-      return m ? `${m[1]}#${m[2]}` : w;
-    });
+  return q.toLowerCase().split(/\s+/).filter(Boolean);
 }
 
 export function textHit(text: readonly unknown[], terms: readonly string[]): boolean {
   if (!terms.length) return true;
-  const hay = text
-    .filter((x) => typeof x === "string" || typeof x === "number")
-    .join("\n")
-    .toLowerCase();
-  return terms.every((w) => hay.includes(w));
+  const items = text.filter((x) => typeof x === "string" || typeof x === "number").map((x) => String(x).toLowerCase());
+  const hay = items.join("\n");
+  return terms.every((w) => {
+    if (hay.includes(w)) return true;
+    const m = GH_URL.exec(w);
+    return !!m && items.includes(`${m[1]}#${m[2]}`);
+  });
 }
 
 export function matches(d: Desc, f: Filter, known: Known): boolean {

@@ -652,6 +652,7 @@ export function NeedsYou() {
             <span className="all-clear-text">All clear. Nothing is waiting on you.</span>
           </p>
         )}
+        {!all.length && filter.on ? <p className="pane-note nc-none">No cards match the filter.</p> : null}
       </div>
     );
   }

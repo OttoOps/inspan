@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { FilterBar } from "../filter/FilterBar";
-import { FilterProvider, useBoardFilter } from "../filter/FilterProvider";
+import { FilterProvider } from "../filter/FilterProvider";
 import { InspectorDrawer } from "../inspector";
 import { PaneNavContext, PaneNavHost, PaneNavHostContext } from "../layout/nav";
 import { focusStop, stopsIn } from "../layout/rowNav";
@@ -10,7 +10,7 @@ import { Workbench } from "../layout/Workbench";
 import { DISPATCH_PANES } from "../panes";
 import { InspectProvider, useInspector } from "../panes/inspect";
 import { PaneMemoryProvider } from "../panes/memory";
-import { useBoard } from "../store/react";
+import { useBoard, useBoardStore } from "../store/react";
 import type { PrefStorage, Prefs } from "../theme/prefs";
 import { singleKey } from "./keys";
 import { loadShortcuts } from "./shortcuts";
@@ -54,12 +54,16 @@ function paneEl(id: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-pane="${id}"]`);
 }
 
-function focusPane(el: HTMLElement): void {
+function focusBody(el: HTMLElement): void {
   const target = el.querySelector<HTMLElement>(".pane-body") ?? el;
-  const first = stopsIn(target)[0];
-  if (first) return focusStop(first);
   target.tabIndex = -1;
   target.focus();
+}
+
+function focusPane(el: HTMLElement): void {
+  const first = stopsIn(el.querySelector<HTMLElement>(".pane-body") ?? el)[0];
+  if (first) focusStop(first);
+  else focusBody(el);
 }
 
 function whenPane(id: string, then: (pane: HTMLElement) => boolean, miss: () => void, frames = FIND_FRAMES): void {
@@ -104,7 +108,7 @@ function Shell({ initialPrefs, storage, nav }: AppProps & { nav: PaneNavHost }) 
     return () => document.removeEventListener("keydown", onKey);
   }, [prefs.theme, prefs.density, setPrefs]);
 
-  const filtered = useBoardFilter().on;
+  const store = useBoardStore();
   const [said, setSaid] = useState("");
   const goToCard = useCallback(
     (id: string | null) => {
@@ -125,12 +129,13 @@ function Shell({ initialPrefs, storage, nav }: AppProps & { nav: PaneNavHost }) 
         },
         () => {
           const pane = paneEl("needs");
-          if (pane) focusPane(pane);
-          if (id) setSaid(filtered ? `${id} is hidden by the filter.` : `${id} is no longer waiting.`);
+          if (pane) focusBody(pane);
+          const held = !!id && (store.getState().board?.cards ?? []).some((c) => c.id === id);
+          if (id) setSaid(held ? `${id} is hidden by the filter.` : `${id} is no longer waiting.`);
         },
       );
     },
-    [nav, filtered],
+    [nav, store],
   );
   const skipTo = useCallback(
     (id: string) => {
