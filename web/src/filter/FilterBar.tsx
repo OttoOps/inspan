@@ -1,0 +1,468 @@
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import type { BoardContext } from "../api/generated/BoardContext";
+import { useRevealPane } from "../layout/nav";
+import { isFail } from "../panes/needs";
+import { prRows } from "../panes/prs";
+import { useDispatch } from "../panes/useDispatch";
+import { modalOpen, singleKey } from "../shell/keys";
+import { useBoard } from "../store/react";
+import { describeSpec } from "./contexts";
+import { editedOf, type FilterController } from "./controller";
+import { useBoardFilter, useFilterController, useFilterState, useHiddenCards } from "./FilterProvider";
+import { lookupOf, reposOf, type Lookup } from "./lookup";
+import { CARD_KINDS, filtering, knownPlaces, PHASES, placeHit, projectValues, type FacetKey, type Known, type ProjectValue } from "./match";
+import "./filter.css";
+
+const FACETS: readonly { key: FacetKey; name: string }[] = [
+  { key: "projects", name: "Project" },
+  { key: "statuses", name: "Status" },
+  { key: "kinds", name: "Card kind" },
+];
+
+type Popover = FacetKey | "ctx" | null;
+
+function valuesOf(key: FacetKey, known: Known, picked: ReadonlySet<string>): ProjectValue[] {
+  if (key === "projects") return projectValues(known, picked);
+  const pairs = key === "statuses" ? PHASES : CARD_KINDS.map((k) => [k, k] as const);
+  return pairs.map(([value, label]) => ({ value, label, title: null, place: null }));
+}
+
+const isPicked = (set: ReadonlySet<string>, v: ProjectValue) => set.has(v.value) || (!!v.place && [...set].some((x) => placeHit(v.place, x)));
+
+function closeOnEscape(close: () => void) {
+  return (e: ReactKeyboardEvent<HTMLElement>) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+  };
+}
+
+interface FacetProps {
+  ctl: FilterController;
+  fkey: FacetKey;
+  name: string;
+  known: Known;
+  open: boolean;
+  setOpen: (p: Popover, focusButton?: boolean) => void;
+}
+
+function Facet({ ctl, fkey, name, known, open, setOpen }: FacetProps) {
+  const set = useFilterState().filter[fkey];
+  const [find, setFind] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const popId = useId();
+  const values = useMemo(() => valuesOf(fkey, known, set), [fkey, known, set]);
+  const q = find.trim().toLowerCase();
+  const listed = q ? values.filter((v) => v.label.toLowerCase().includes(q) || (v.title ?? "").toLowerCase().includes(q)) : values;
+  const one = set.size === 1 ? (values.find((v) => isPicked(set, v))?.label ?? [...set][0]) : null;
+  const what = name.toLowerCase();
+
+  useEffect(() => {
+    if (!open) return;
+    setFind("");
+    input.current?.focus();
+  }, [open]);
+
+  const pickFirst = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+    e.preventDefault();
+    const first = listed[0];
+    if (first) ctl.toggle(fkey, first.value, !isPicked(set, first), first.place);
+  };
+
+  return (
+    <span className="fb-facet" data-facet={fkey}>
+      <button
+        type="button"
+        className="fb-btn"
+        data-on={set.size ? "" : undefined}
+        aria-haspopup="true"
+        aria-expanded={open}
+        aria-controls={popId}
+        aria-label={`${name} filter${set.size ? `, ${set.size} selected` : ""}`}
+        onClick={() => setOpen(open ? null : fkey, open)}
+      >
+        {name}
+        {set.size ? `: ${one ?? set.size}` : ""}
+      </button>
+      <div className="fb-pop" id={popId} role="group" aria-label={`${name} filter`} hidden={!open} onKeyDown={closeOnEscape(() => setOpen(null, true))}>
+        <input
+          ref={input}
+          type="text"
+          className="fb-find"
+          autoComplete="off"
+          placeholder={`Find a ${what}`}
+          aria-label={`Find a ${what}`}
+          value={find}
+          onChange={(e) => setFind(e.target.value)}
+          onKeyDown={pickFirst}
+        />
+        <div className="fb-opts">
+          {listed.map((v) => (
+            <label key={v.value} className="fb-opt" title={v.title ?? undefined}>
+              <input type="checkbox" checked={isPicked(set, v)} onChange={(e) => ctl.toggle(fkey, v.value, e.target.checked, v.place)} />
+              <span>{v.label}</span>
+            </label>
+          ))}
+        </div>
+        <div className="fb-row">
+          {listed.length ? <span /> : <span className="fb-meta">No match</span>}
+          {set.size ? (
+            <button type="button" className="fb-btn fb-quiet" onClick={() => ctl.clearFacet(fkey)}>
+              Clear
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </span>
+  );
+}
+
+type Form = "new" | "rename" | null;
+
+interface ContextMenuProps {
+  ctl: FilterController;
+  known: Known;
+  open: boolean;
+  setOpen: (p: Popover, focusButton?: boolean) => void;
+}
+
+function ContextMenu({ ctl, known, open, setOpen }: ContextMenuProps) {
+  const s = useFilterState();
+  const c = s.active;
+  const on = filtering(s.filter);
+  const edited = editedOf(s);
+  const [form, setForm] = useState<Form>(null);
+  const [name, setName] = useState("");
+  const [armed, setArmed] = useState(false);
+  const [err, setErr] = useState("");
+  const pop = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const forms = useRef(0);
+  const popId = useId();
+  const nameId = useId();
+
+  const focusPicked = () => pop.current?.querySelector<HTMLElement>('.fb-ctxopt[aria-pressed="true"], .fb-ctxopt')?.focus();
+
+  useEffect(() => {
+    if (!open) return;
+    setForm(null);
+    setArmed(false);
+    setErr("");
+    focusPicked();
+  }, [open]);
+
+  useEffect(() => {
+    if (form) field.current?.focus();
+  }, [form]);
+
+  const fail = (msg: string) => {
+    setErr(msg);
+    ctl.announce(msg);
+  };
+
+  const openForm = (mode: Exclude<Form, null>) => {
+    forms.current += 1;
+    setForm(mode);
+    setArmed(false);
+    setErr("");
+    setName(mode === "rename" && c ? c.name : "");
+  };
+
+  const closeForm = () => {
+    setForm(null);
+    setErr("");
+    requestAnimationFrame(focusPicked);
+  };
+
+  const submit = async () => {
+    if (!form || s.busy) return;
+    const mine = forms.current;
+    const mode = form;
+    const out = mode === "rename" ? await ctl.rename(name) : await ctl.saveNew(name);
+    const same = forms.current === mine;
+    if (out === null) {
+      if (same) setOpen(null, true);
+    } else if (same) fail(out);
+    else ctl.announce(out);
+  };
+
+  const saveTo = async () => {
+    const out = await ctl.saveTo();
+    if (out === null) setOpen(null, true);
+    else fail(out);
+  };
+
+  const remove = async () => {
+    if (!armed) {
+      setArmed(true);
+      return;
+    }
+    const out = await ctl.remove();
+    if (out === null) setOpen(null, true);
+    else {
+      setArmed(false);
+      fail(out);
+    }
+  };
+
+  const pick = (id: string) => {
+    ctl.pick(id);
+    setOpen(null, true);
+  };
+
+  const escape = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (form) closeForm();
+    else setOpen(null, true);
+  };
+
+  const items: { id: string; name: string; ctx: BoardContext | null }[] = [{ id: "", name: "All", ctx: null }, ...s.contexts.map((x) => ({ id: x.id, name: x.name, ctx: x }))];
+  const label = c ? c.name + (edited ? " (edited)" : "") : on ? "Unsaved filter" : "All";
+
+  return (
+    <span className="fb-facet fb-ctx">
+      <button
+        type="button"
+        className="fb-btn"
+        data-on={c ? "" : undefined}
+        aria-haspopup="true"
+        aria-expanded={open}
+        aria-controls={popId}
+        title={c ? describeSpec(c.spec, known) : undefined}
+        onClick={() => setOpen(open ? null : "ctx", open)}
+      >
+        Context: {label}
+      </button>
+      <div ref={pop} className="fb-pop" id={popId} role="group" aria-label="Contexts" hidden={!open} onKeyDown={escape}>
+        <div className="fb-ctxopts">
+          {items.map((it) => (
+            <button
+              key={it.id || "all"}
+              type="button"
+              className="fb-btn fb-ctxopt"
+              aria-pressed={c ? it.id === c.id : !it.id && !on}
+              title={it.ctx ? describeSpec(it.ctx.spec, known) : "Clear every filter"}
+              onClick={() => pick(it.id)}
+            >
+              <span>{it.name}</span>
+            </button>
+          ))}
+        </div>
+        {form ? (
+          <div className="fb-ctxform">
+            <label className="fb-meta" htmlFor={nameId}>
+              {form === "rename" && c ? `New name for ${c.name}` : "Name for this filter"}
+            </label>
+            <input
+              ref={field}
+              id={nameId}
+              type="text"
+              className="fb-find"
+              autoComplete="off"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                void submit();
+              }}
+            />
+            <div className="fb-row">
+              <button type="button" className="fb-btn fb-go" aria-disabled={s.busy || undefined} onClick={() => void submit()}>
+                Save
+              </button>
+              <button type="button" className="fb-btn fb-quiet" onClick={closeForm}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="fb-ctxacts">
+            {on ? (
+              <button type="button" className="fb-btn fb-quiet" onClick={() => openForm("new")}>
+                Save filter as a new context
+              </button>
+            ) : null}
+            {c && edited ? (
+              <button type="button" className="fb-btn fb-quiet" aria-disabled={s.busy || undefined} onClick={() => void saveTo()}>
+                Save filter to {c.name}
+              </button>
+            ) : null}
+            {c ? (
+              <button type="button" className="fb-btn fb-quiet" onClick={() => openForm("rename")}>
+                Rename {c.name}
+              </button>
+            ) : null}
+            {c ? (
+              <button
+                type="button"
+                className="fb-btn fb-quiet"
+                data-armed={armed ? "" : undefined}
+                aria-disabled={s.busy || undefined}
+                onClick={() => void remove()}
+              >
+                {armed ? `Click again to delete ${c.name}` : `Delete ${c.name}`}
+              </button>
+            ) : null}
+          </div>
+        )}
+        {err ? (
+          <p className="fb-meta fb-err" role="alert">
+            {err}
+          </p>
+        ) : null}
+      </div>
+    </span>
+  );
+}
+
+export interface BoardMiss {
+  q: string;
+  lookup: Lookup | null;
+}
+
+export function useBoardMiss(): BoardMiss | null {
+  const { filter } = useFilterState();
+  const f = useBoardFilter();
+  const view = useDispatch(0);
+  return useMemo(() => {
+    const q = filter.q.trim();
+    if (!q || !view) return null;
+    const { board, d } = view;
+    if (board.cards.some(f.card) || d.open.some(f.ticket) || d.groups.some(f.group) || prRows(d.tickets, board.cards).some(f.pr)) return null;
+    return { q, lookup: lookupOf(q, reposOf(knownPlaces(board))) };
+  }, [filter.q, f, view]);
+}
+
+function SearchIcon() {
+  return (
+    <svg className="fb-search-ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="M10.5 10.5 14 14" />
+    </svg>
+  );
+}
+
+export function FilterBar() {
+  const ctl = useFilterController();
+  const s = useFilterState();
+  const board = useBoard((x) => x.board);
+  const known = useMemo(() => knownPlaces(board), [board]);
+  const hidden = useHiddenCards();
+  const miss = useBoardMiss();
+  const reveal = useRevealPane();
+  const [open, setOpenState] = useState<Popover>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const on = filtering(s.filter);
+
+  const setOpen = (next: Popover, focusButton = false) => {
+    const was = open;
+    setOpenState(next);
+    if (!focusButton || !was) return;
+    const sel = was === "ctx" ? ".fb-ctx > .fb-btn" : `[data-facet="${was}"] > .fb-btn`;
+    requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(sel)?.focus());
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpenState(null);
+    };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [open]);
+
+  useEffect(() => {
+    const slash = (e: KeyboardEvent) => {
+      if (e.key !== "/" || !singleKey(e)) return;
+      e.preventDefault();
+      search.current?.focus();
+    };
+    window.addEventListener("keydown", slash);
+    return () => window.removeEventListener("keydown", slash);
+  }, []);
+
+  if (!ctl) return null;
+
+  const showAll = () => {
+    ctl.pick("", true);
+    ctl.announce("Filter cleared. Showing every decision.");
+    reveal("needs");
+  };
+
+  const clearAll = () => {
+    ctl.pick("", true);
+    ctl.announce("Every filter cleared.");
+    search.current?.focus();
+  };
+
+  const escapeSearch = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Escape" || modalOpen() || !(s.draft || s.filter.q)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    ctl.clearSearch();
+  };
+
+  const urgent = hidden.some(isFail);
+  const n = hidden.length;
+
+  return (
+    <div ref={root} className="fbar" role="search" aria-label="Filter the board">
+      <ContextMenu ctl={ctl} known={known} open={open === "ctx"} setOpen={setOpen} />
+      <span className="fb-facets">
+        {FACETS.map((f) => (
+          <Facet key={f.key} ctl={ctl} fkey={f.key} name={f.name} known={known} open={open === f.key} setOpen={setOpen} />
+        ))}
+      </span>
+      {on ? (
+        <button type="button" className="fb-btn fb-quiet fb-clear" onClick={clearAll}>
+          Clear filters
+        </button>
+      ) : null}
+      {n ? (
+        <button
+          type="button"
+          className="fb-new"
+          data-urgent={urgent ? "" : undefined}
+          aria-label={`${n} ${n > 1 ? "new decisions" : "new decision"} hidden by the filter. Clear the filter to show them`}
+          onClick={showAll}
+        >
+          {n} hidden
+        </button>
+      ) : null}
+      <span className="fb-search">
+        <SearchIcon />
+        <input
+          ref={search}
+          type="search"
+          className="fb-q"
+          placeholder="Search tickets, cards and activity (/)"
+          aria-label="Search the board"
+          aria-keyshortcuts="/"
+          autoComplete="off"
+          value={s.draft}
+          onChange={(e) => ctl.type(e.target.value)}
+          onKeyDown={escapeSearch}
+        />
+      </span>
+      {miss ? (
+        <p className="fb-miss" role="status">
+          <span>Nothing on the board matches {miss.lookup ? miss.lookup.label : `“${miss.q}”`}.</span>
+          {miss.lookup?.url ? (
+            <a href={miss.lookup.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${miss.lookup.label} on GitHub`}>
+              Open on GitHub
+            </a>
+          ) : null}
+        </p>
+      ) : null}
+      <p className="sr" role="status" aria-live="polite">
+        {s.note?.text ?? ""}
+      </p>
+    </div>
+  );
+}

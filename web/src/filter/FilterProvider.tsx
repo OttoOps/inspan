@@ -1,0 +1,101 @@
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { cardInstance } from "../api/board";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { PrRow } from "../panes/prs";
+import type { Ticket, TicketGroup } from "../panes/tickets";
+import { modalOpen, typingInto } from "../shell/keys";
+import { useBoard, useBoardStore } from "../store/react";
+import { browserStorage, normSpec, specOf, type CtxStorage } from "./contexts";
+import { cardSeen, FilterController, type FilterSnapshot } from "./controller";
+import { cardDesc, extOf, filterCtx, filtering, groupMatches, matches, NO_FILTER, prDesc, shownCount, ticketDesc, type Filter } from "./match";
+
+const FilterContext = createContext<FilterController | null>(null);
+
+const IDLE: FilterSnapshot = { filter: NO_FILTER, draft: "", contexts: [], activeId: "", active: null, busy: false, base: null, note: null };
+const none = () => () => {};
+const idle = () => IDLE;
+
+export interface FilterProviderProps {
+  children: ReactNode;
+  storage?: CtxStorage | null;
+  delayMs?: number;
+}
+
+export function FilterProvider({ children, storage, delayMs }: FilterProviderProps) {
+  const store = useBoardStore();
+  const [ctl] = useState(() => new FilterController({ api: store, storage: storage === undefined ? browserStorage() : storage, delayMs }));
+  const board = useBoard((s) => s.board);
+
+  useLayoutEffect(() => ctl.attach(board), [ctl, board]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || typingInto(e.target) || modalOpen()) return;
+      if (ctl.clearSearch()) e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      ctl.dispose();
+    };
+  }, [ctl]);
+
+  return <FilterContext.Provider value={ctl}>{children}</FilterContext.Provider>;
+}
+
+export function useFilterController(): FilterController | null {
+  return useContext(FilterContext);
+}
+
+export function useFilterState(): FilterSnapshot {
+  const ctl = useContext(FilterContext);
+  return useSyncExternalStore(ctl ? ctl.subscribe : none, ctl ? ctl.getSnapshot : idle);
+}
+
+export interface BoardFilter {
+  readonly on: boolean;
+  readonly filter: Filter;
+  readonly sig: string;
+  card(c: PlacedCard): boolean;
+  ticket(t: Ticket): boolean;
+  pr(r: PrRow): boolean;
+  group(g: TicketGroup): boolean;
+  count(n: number, total: number): number | string;
+}
+
+const yes = () => true;
+
+function everything(on: boolean, filter: Filter): BoardFilter {
+  return { on, filter, sig: "", card: yes, ticket: yes, pr: yes, group: yes, count: (n, total) => shownCount(n, total, on) };
+}
+
+export function useBoardFilter(): BoardFilter {
+  const { filter } = useFilterState();
+  const board = useBoard((s) => s.board);
+  const flow = useBoard((s) => s.flow.data);
+  const sends = useBoard((s) => s.sends);
+  return useMemo(() => {
+    const on = filtering(filter);
+    if (!on || !board) return everything(on, filter);
+    const ctx = filterCtx(board, extOf(board.flow ? flow : null));
+    const moving = new Set(sends.filter((s) => s.phase !== "failed").map((s) => `${s.id}\u0000${s.inst}`));
+    const spec = normSpec(specOf(filter));
+    return {
+      on,
+      filter,
+      sig: JSON.stringify({ ...spec, q: spec.q.toLowerCase() }),
+      card: (c) => moving.has(`${c.id}\u0000${cardInstance(c)}`) || matches(cardDesc(c, ctx), filter, ctx.known),
+      ticket: (t) => matches(ticketDesc(t, ctx), filter, ctx.known),
+      pr: (r) => matches(prDesc(r, ctx), filter, ctx.known),
+      group: (g) => groupMatches(g, filter, ctx),
+      count: (n, total) => shownCount(n, total, true),
+    };
+  }, [filter, board, flow, sends]);
+}
+
+export function useHiddenCards(): PlacedCard[] {
+  const { base } = useFilterState();
+  const cards = useBoard((s) => s.board?.cards);
+  const f = useBoardFilter();
+  return useMemo(() => (f.on && cards ? cards.filter((c) => !f.card(c) && !base?.has(cardSeen(c))) : []), [f, cards, base]);
+}

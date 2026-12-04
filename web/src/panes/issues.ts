@@ -186,7 +186,7 @@ function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string
 export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLayout {
   const { fx } = ctx;
   const cardRank = new Map(sortCards(ctx.cards, fx, ctx.tree).map((c, i) => [c.id, i]));
-  const up = new Map(d.open.filter((t) => t.issue && t.parentIssue).map((t) => [refKey(t.issue), t.parentIssue as string]));
+  const up = new Map(d.every.filter((t) => t.issue && t.parentIssue).map((t) => [refKey(t.issue), t.parentIssue as string]));
   const chainRoot = (start: string) => {
     let p = start;
     const seen = new Set<string>();

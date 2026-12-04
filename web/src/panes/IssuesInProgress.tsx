@@ -41,7 +41,7 @@ import { age, safeUrl, shortRef } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { routeOf } from "./prs";
 import { minsText, ticketState, titleOf, workerState, type Ticket, type TreeWorker } from "./tickets";
-import { useDispatch, type DispatchView } from "./useDispatch";
+import { useShownDispatch, type ShownDispatch } from "./useDispatch";
 import "./issues.css";
 
 const BY_KEY = "t3board.tixBy";
@@ -97,8 +97,8 @@ interface RowCtx {
   external: ReadonlySet<string>;
 }
 
-function useLayoutView(view: DispatchView | null, by: TixBy): IssueLayout | null {
-  return useMemo(() => (view ? issueLayout(view.d, by, { fx: view.fx, cards: view.board.cards, tree: view.board.tree }) : null), [view, by]);
+function useLayoutView(view: ShownDispatch | null, by: TixBy): IssueLayout | null {
+  return useMemo(() => (view ? issueLayout(view.shown, by, { fx: view.fx, cards: view.board.cards, tree: view.board.tree }) : null), [view, by]);
 }
 
 function actionKey(a: TicketAction): string {
@@ -465,7 +465,7 @@ function Group({
 
 export function IssuesInProgress() {
   const now = useNow(AGE_TICK_MS);
-  const view = useDispatch(now);
+  const view = useShownDispatch(now);
   const store = useBoardStore();
   const reveal = useRevealPane();
   const [by, setByMem] = usePaneMemory<TixBy>("issues:by", INITIAL_BY);
@@ -625,6 +625,7 @@ export function IssuesInProgress() {
   };
 
   const ctx: RowCtx = { now, busy, act, jump, wopen, flipWorkers, external };
+  const unmatched = !!view?.filter.on && !!view.d.open.length;
 
   return (
     <div ref={pane} className="ix-pane" data-by={by} data-short={short ? "" : undefined} onFocus={track} onBlur={untrack}>
@@ -675,7 +676,7 @@ export function IssuesInProgress() {
           ))}
         </div>
       ) : (
-        <p className="pane-note ix-empty">No open tickets. Launch an issue to start one.</p>
+        <p className="pane-note ix-empty">{unmatched ? "No open tickets match the filter." : "No open tickets. Launch an issue to start one."}</p>
       )}
     </div>
   );
@@ -683,15 +684,17 @@ export function IssuesInProgress() {
 
 export function useIssuesSummary(): PaneSummary {
   const now = useNow(AGE_TICK_MS);
-  const view = useDispatch(now);
+  const view = useShownDispatch(now);
   return useMemo(() => {
     if (!view) return { count: null, text: "Loading", urgency: null };
-    const rows = view.d.groups.flatMap((g) => g.rows);
+    const rows = view.shown.groups.flatMap((g) => g.rows);
     const n = rows.length;
-    if (!n) return { count: 0, text: "None open", urgency: null };
+    const total = view.d.open.length;
+    const count = view.filter.count(n, total);
+    if (!n) return { count, text: total ? "None match" : "None open", urgency: null };
     const needing = rows.filter((r) => r.cards.length).length;
     const blocked = rows.some((r) => r.st === "blocked" || r.st === "fail");
     const text = `${n} open${needing ? ` · ${needing} ${needing === 1 ? "needs you" : "need you"}` : ""}`;
-    return { count: n, text, urgency: blocked ? "blocker" : needing ? "gate" : null };
+    return { count, text, urgency: blocked ? "blocker" : needing ? "gate" : null };
   }, [view]);
 }
