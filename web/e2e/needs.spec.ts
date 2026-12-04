@@ -79,6 +79,13 @@ test("keeps the title still through Undo and tabs answers, more, then Full ask",
   await expect(c0.getByRole("button", { name: /^Undo reply/ })).toBeVisible();
   const during = await c0.locator(".nc-title").boundingBox();
   expect(during?.y).toBe(before?.y);
+  await c0.getByRole("button", { name: /^Undo reply/ }).click();
+
+  await slot(page, 260);
+  const narrow = await c0.locator(".nc-title").boundingBox();
+  await answer.click();
+  await expect(c0.getByRole("button", { name: /^Undo reply/ })).toBeVisible();
+  expect((await c0.locator(".nc-title").boundingBox())?.y).toBe(narrow?.y);
 });
 
 test("opens the full message for a card", async ({ page }) => {

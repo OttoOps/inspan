@@ -272,11 +272,6 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   });
 
   useLayoutEffect(() => {
-    const act = root.current?.querySelector<HTMLElement>(".nc-act");
-    if (act) actHeight.current = act.offsetHeight;
-  });
-
-  useLayoutEffect(() => {
     const want = refocus.current;
     if (!want) return;
     refocus.current = null;
@@ -287,6 +282,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
 
   const start = (kind: "answer" | "dismiss", text: string) => {
     if (blocked) return;
+    actHeight.current = root.current?.querySelector<HTMLElement>(".nc-act")?.offsetHeight ?? 0;
     const pending = kind === "answer" ? store.answerCard(card, text) : store.dismissCard(card);
     if (!pending) return;
     if (root.current?.contains(document.activeElement) || document.activeElement === document.body) refocus.current = "undo";
@@ -370,7 +366,9 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       </p>
       {waiting && send ? (
         <div className="nc-sending" data-phase={send.phase} style={actHeight.current ? { minHeight: actHeight.current } : undefined}>
-          <span className="nc-what">{sent ? `${what}. Waiting for the ticket.` : what}</span>
+          <span className="nc-what" title={sent ? `${what}. Waiting for the ticket.` : what}>
+            {sent ? `${what}. Waiting for the ticket.` : what}
+          </span>
           {send.phase === "waiting" ? (
             <>
               <button
