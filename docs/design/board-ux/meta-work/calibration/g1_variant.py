@@ -11,7 +11,9 @@ share no number or reply, so the first look cannot answer the second.
 Creates:
     <out-dir>/dispatch/state.json
     <out-dir>/workspace/state.json
-    <out-dir>/truth.json    ground truth per layout, the seed and the first layout
+    <out-dir>/truth.json    ground truth per layout (each ask's ticket, replies and
+                            target, and every ticket label the still shows),
+                            the seed and the first layout
 """
 
 from __future__ import annotations
@@ -81,11 +83,25 @@ def make_variant(
     return variant, mapping, replies
 
 
+TARGET_RE = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/(pull|issues)/(\d+)")
+
+
+def target_for(card: dict[str, Any]) -> str | None:
+    m = TARGET_RE.search(card.get("text") or "")
+    return f"{m[1]} {'PR' if m[2] == 'pull' else 'issue'} #{m[3]}" if m else None
+
+
 def truth_for(state: dict[str, Any]) -> list[dict[str, Any]]:
     return [
-        {"ticket": c["label"], "reply": (c.get("options") or [""])[0], "options": c.get("options") or []}
+        {"ticket": c["label"], "reply": (c.get("options") or [""])[0], "options": c.get("options") or [], "target": target_for(c)}
         for c in state.get("cards", [])
     ]
+
+
+def visible_for(state: dict[str, Any]) -> list[str]:
+    labels = {c.get("label") for c in state.get("cards", [])}
+    labels |= {t.get("label") for t in state.get("tree", [])}
+    return sorted(x for x in labels if x)
 
 
 def main() -> None:
@@ -111,7 +127,7 @@ def main() -> None:
         dest = args.out_dir / layout
         dest.mkdir(parents=True, exist_ok=True)
         (dest / "state.json").write_text(json.dumps(variant, indent=1) + "\n", encoding="utf-8")
-        truth["layouts"][layout] = {"waiting": truth_for(variant)}
+        truth["layouts"][layout] = {"waiting": truth_for(variant), "visible": visible_for(variant)}
     (args.out_dir / "truth.json").write_text(json.dumps(truth, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote G1 variants for {', '.join(LAYOUTS)} in {args.out_dir} (seed {seed}, first {args.first})")
 

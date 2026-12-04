@@ -48,12 +48,17 @@ python3 docs/design/board-ux/meta-work/build/tix_gates.py score-g1 <truth.json> 
 `<truth.json>` is a list of `{"ticket": "<repo>#<n>", "replies": [...]}`,
 with `replies` set to `null` for a card that offers no answers, and a
 `target` such as `"PR #63"` on each of two asks that share a ticket (the
-scorer refuses a truth file that leaves one out), or a file
+scorer refuses a truth file that leaves one out). A reader's target matches
+by its number, and by its kind (PR or issue) and repository wherever both
+sides give them, or a file
 that holds one such list per layout, scored with the layout named.
 `run.sh` writes `<out-dir>/g1-truth.json` for the Phase 2 fixture, one list
 per layout. A fresh `G1` still from
 [`../calibration/g1_variant.py`](../calibration/g1_variant.py) is scored
 against that tool's `truth.json`, whose `options` stand in for `replies`.
+That file also lists every ticket label its still shows under `visible`,
+so a bare number counts only when it names one ticket on the still, not
+only one ticket that waits.
 An answer must hold a `waiting` list of
 `{"ticket", "target", "reply"}` strings, `target` optional, and an `unsure` list; any other shape scores
 as invalid. The score pairs answers with asks so that the most match, in
