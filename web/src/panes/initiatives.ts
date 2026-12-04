@@ -25,9 +25,10 @@ export interface Counts {
   paused: number;
   waiting: number;
   ready: number;
+  skipped: number;
 }
 
-export type Seg = "g-done" | "g-run" | "g-blk" | "g-need" | "g-stall" | "g-wait";
+export type Seg = "g-done" | "g-run" | "g-blk" | "g-need" | "g-stall" | "g-wait" | "g-skip";
 
 export interface Progress {
   lead: string;
@@ -103,9 +104,10 @@ export function countsOf(g: TicketGroup, tag: string | null): Counts {
       paused: p.paused || 0,
       waiting: p.waiting || 0,
       ready: p.ready || 0,
+      skipped: p.skipped || 0,
     };
   }
-  const c: Counts = { done: 0, total: null, running: 0, blocked: 0, needs: 0, idle: 0, paused: 0, waiting: 0, ready: 0 };
+  const c: Counts = { done: 0, total: null, running: 0, blocked: 0, needs: 0, idle: 0, paused: 0, waiting: 0, ready: 0, skipped: 0 };
   const key: Record<string, keyof Omit<Counts, "total">> = {
     run: "running",
     launch: "running",
@@ -135,6 +137,7 @@ export function progressOf(g: TicketGroup, c: Counts): Progress {
     [route && c.total === null ? Math.max(0, route.of - route.step) : 0, "to go"],
     [c.waiting, "waiting"],
     [c.ready, "ready"],
+    [c.skipped, "skipped"],
   ];
   const rest = parts.filter(([n]) => n > 0).map(([n, w]) => `${n} ${w}`);
   const due = g.kind === "milestone" && g.init?.dueOn ? g.init.dueOn.slice(0, 10) : "";
@@ -146,6 +149,7 @@ export function progressOf(g: TicketGroup, c: Counts): Progress {
     ["g-need", c.needs],
     ["g-stall", c.idle + c.paused],
     ["g-wait", c.waiting + c.ready],
+    ["g-skip", c.skipped],
   ];
   return { lead, rest: rest.join(" · "), segs: segs.filter(([, n]) => n > 0), sum: segs.reduce((a, [, n]) => a + n, 0) };
 }

@@ -198,6 +198,7 @@ button.insp-rc-sum:hover { text-decoration: underline; text-underline-offset: 2p
 .insp-bar .g-need { background: var(--ochre); }
 .insp-bar .g-stall { background: var(--violet); }
 .insp-bar .g-wait { background: var(--border-strong); }
+.insp-bar .g-skip { background: var(--fg-3); }
 
 .insp-chains { display: grid; gap: 8px; }
 .insp-chain { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--fail); border-radius: var(--r-md); font-size: 13px; line-height: 18px; }
