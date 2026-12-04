@@ -1,0 +1,76 @@
+name: mutants-diff-comment
+
+on:
+  workflow_run:
+    workflows: [mutants-diff]
+    types: [completed]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  comment:
+    name: comment the survivors
+    if: github.event.workflow_run.event == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: mutants-diff-comment-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Post or update the pull request's mutants comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          CREATED: ${{ github.event.workflow_run.created_at }}
+        run: |
+          if ! gh run download "$RUN_ID" -R "$REPO" -n mutants-diff-comment -D "$RUNNER_TEMP/in"; then
+            echo "Run $RUN_ID left no mutants-diff-comment artifact, so there is nothing to post."
+            exit 0
+          fi
+          in=$RUNNER_TEMP/in
+          pr=$(jq -r '.pr // empty' "$in/meta.json")
+          head=$(jq -r '.head // empty' "$in/meta.json")
+          [[ $pr =~ ^[1-9][0-9]*$ ]] || { echo "::error::meta.json names no pull request: '$pr'"; exit 1; }
+          [[ $head =~ ^[0-9a-f]{40}$ ]] || { echo "::error::meta.json names no graded commit: '$head'"; exit 1; }
+          info=$(gh api "repos/$REPO/pulls/$pr")
+          if [[ $(jq -r .state <<<"$info") != open ]]; then
+            echo "#$pr is not open, so the results are not posted."
+            exit 0
+          fi
+          if ! gh api --paginate "repos/$REPO/pulls/$pr/commits" --jq '.[].sha' | grep -qx "$head"; then
+            echo "::warning::$head is not a commit of #$pr, so the results are not posted there."
+            exit 0
+          fi
+          existing=$(gh api --paginate "repos/$REPO/issues/$pr/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- mutants-diff:pr-comment "))) | {id, body}' \
+            | jq -cs '.[0] // empty')
+          : >"$RUNNER_TEMP/existing.md"
+          [[ -z $existing ]] || jq -r .body <<<"$existing" >"$RUNNER_TEMP/existing.md"
+          action=$(python3 .github/scripts/mutants_pr.py comment --meta "$in/meta.json" --missed "$in/missed.txt" \
+            --diff "$in/pr.diff" --existing "$RUNNER_TEMP/existing.md" --repo "$REPO" --run-id "$RUN_ID" \
+            --run-url "$RUN_URL" --created "$CREATED" --pr-head "$(jq -r .head.sha <<<"$info")" --out "$RUNNER_TEMP/body.md")
+          if [[ $action == superseded ]]; then
+            echo "#$pr's mutants comment already holds a newer run's results."
+            exit 0
+          fi
+          payload=$(jq -n --rawfile body "$RUNNER_TEMP/body.md" '{body: $body}')
+          if [[ -n $existing ]]; then
+            id=$(jq -r .id <<<"$existing")
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" --input - <<<"$payload" --jq .html_url
+          else
+            gh api -X POST "repos/$REPO/issues/$pr/comments" --input - <<<"$payload" --jq .html_url
+          fi
+          cat "$RUNNER_TEMP/body.md" >>"$GITHUB_STEP_SUMMARY"

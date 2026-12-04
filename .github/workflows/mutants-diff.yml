@@ -4,17 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       base:
-        description: Commit to diff from (default the parent of head)
+        description: Grade what head adds since its merge base with this commit (default the parent of head)
         required: false
         default: ""
       head:
         description: Commit to grade (default the dispatched commit)
         required: false
         default: ""
-      shards:
-        description: Shards to split the mutants across (1-20)
+      pr:
+        description: Pull request whose mutants comment the results update (default none)
         required: false
-        default: "1"
+        default: ""
 
 permissions:
   contents: read
@@ -34,11 +34,16 @@ jobs:
   plan:
     name: plan
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      run: ${{ steps.scope.outputs.run }}
+      run: ${{ steps.count.outputs.run || steps.scope.outputs.run }}
+      reason: ${{ steps.count.outputs.reason || steps.scope.outputs.reason }}
       head: ${{ steps.scope.outputs.head }}
-      shards: ${{ steps.scope.outputs.shards }}
-      count: ${{ steps.scope.outputs.count }}
+      base: ${{ steps.scope.outputs.base }}
+      shards: ${{ steps.count.outputs.shards }}
+      count: ${{ steps.count.outputs.count }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -47,46 +52,93 @@ jobs:
       - name: Diff the graded commits
         id: scope
         env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
           BASE: ${{ inputs.base }}
           HEAD_SHA: ${{ inputs.head }}
-          SHARDS: ${{ inputs.shards }}
+          PR: ${{ inputs.pr }}
         run: |
-          [[ $SHARDS =~ ^([1-9]|1[0-9]|20)$ ]] || { echo "shards must be 1-20, got '$SHARDS'"; exit 1; }
+          [[ -z $PR || $PR =~ ^[1-9][0-9]*$ ]] || { echo "pr must be a pull request number, got '$PR'"; exit 1; }
           head=$(git rev-parse --verify "${HEAD_SHA:-HEAD}^{commit}")
-          base=$(git rev-parse --verify "${BASE:-$head^1}^{commit}")
+          from=$(git rev-parse --verify "${BASE:-$head^1}^{commit}")
+          base=$(git merge-base "$from" "$head") || { echo "$from and $head share no history"; exit 1; }
           echo "Grading $base..$head"
-          mkdir -p plan
-          git diff --no-ext-diff --no-color --src-prefix=a/ --dst-prefix=b/ "$base" "$head" >plan/pr.diff
-          files=$(git diff --name-only --no-renames "$base" "$head" | python3 .github/scripts/mutants-scope.py .cargo/mutants.toml)
           {
             echo "head=$head"
-            echo "shards=$(python3 -c 'import json,sys; print(json.dumps(list(range(int(sys.argv[1])))))' "$SHARDS")"
-            echo "count=$SHARDS"
+            echo "base=$base"
           } >>"$GITHUB_OUTPUT"
-          if [ -z "$files" ]; then
-            echo "run=false" >>"$GITHUB_OUTPUT"
+          skip() {
+            {
+              echo "run=false"
+              echo "reason=$1"
+            } >>"$GITHUB_OUTPUT"
             {
               echo "## Diff mutation grading"
               echo
-              echo "No file in \`.cargo/mutants.toml\` changed in \`$base..$head\`, so no mutants ran."
+              echo "$1"
             } >>"$GITHUB_STEP_SUMMARY"
             exit 0
-          fi
+          }
+          active=$(gh run list -R "$REPO" -w mutants-nightly.yml -s in_progress -L 20 --json event --jq '[.[].event] | join(" ")')
+          busy=$(python3 .github/scripts/mutants_nightly.py run-type workflow_dispatch "" diff "" "$active")
+          [[ $(sed -n 's/^run=//p' <<<"$busy") == true ]] || skip "$(sed -n 's/^reason=//p' <<<"$busy")"
+          mkdir -p plan
+          git diff --no-ext-diff --no-color --src-prefix=a/ --dst-prefix=b/ "$base" "$head" >plan/pr.diff
+          files=$(git diff --name-only --no-renames "$base" "$head" | python3 .github/scripts/mutants-scope.py .cargo/mutants.toml)
+          [[ -n $files ]] || skip "No file in \`.cargo/mutants.toml\`'s \`examine_globs\` changed in \`${base:0:7}..${head:0:7}\`, so no mutants ran."
           printf '%s\n' "$files"
+          cp .github/scripts/mutants_nightly.py "$RUNNER_TEMP/"
           echo "run=true" >>"$GITHUB_OUTPUT"
+      - name: Check out the graded commit with this branch's grading setup
+        if: steps.scope.outputs.run == 'true'
+        env:
+          HEAD_SHA: ${{ steps.scope.outputs.head }}
+        run: |
+          if [[ $HEAD_SHA != "$(git rev-parse HEAD)" ]]; then
+            mkdir -p "$RUNNER_TEMP/grading"
+            cp .cargo/mutants.toml .cargo/config.toml "$RUNNER_TEMP/grading/"
+            git checkout --quiet --detach "$HEAD_SHA"
+            cp "$RUNNER_TEMP/grading/mutants.toml" "$RUNNER_TEMP/grading/config.toml" .cargo/
+          fi
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable as of 2026-10-16
+        if: steps.scope.outputs.run == 'true'
+        with:
+          toolchain: stable
+      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
+        if: steps.scope.outputs.run == 'true'
+        with:
+          tool: cargo-mutants@27.1.0
+      - name: Count the mutants and size the shards
+        id: count
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          cargo mutants --list --json --in-diff plan/pr.diff >plan/mutants.json
+          count=$(jq -s 'add // [] | length' plan/mutants.json)
+          if ((count == 0)); then
+            {
+              echo "run=false"
+              echo "reason=The changed lines hold no mutants."
+            } >>"$GITHUB_OUTPUT"
+            echo "The changed lines hold no mutants, so none ran." >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          sizing=$(python3 "$RUNNER_TEMP/mutants_nightly.py" shards "$count")
+          echo "$sizing" >>"$GITHUB_OUTPUT"
+          echo "run=true" >>"$GITHUB_OUTPUT"
+          echo "Planned $count mutants across $(sed -n 's/^count=//p' <<<"$sizing") shards, 20 at a time." | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: steps.scope.outputs.run == 'true'
         with:
           name: mutants-diff-plan
           path: plan/
-          retention-days: 1
+          retention-days: 7
 
   mutants:
     name: mutants (${{ matrix.shard }}/${{ needs.plan.outputs.count }})
     needs: plan
     if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       max-parallel: 20
@@ -121,24 +173,33 @@ jobs:
         with:
           key: chaos-mutants-diff
           save-if: ${{ matrix.shard == 0 }}
-      - name: Grade the mutants in the diff
-        id: grade
-        timeout-minutes: 110
+      - name: Grade, capped at 10G and 80 minutes
+        timeout-minutes: 84
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ needs.plan.outputs.count }}
+          LIMIT: 4800
         run: |
+          out="mutants-$SHARD/mutants.out"
           set +e
-          sudo systemd-run --scope --quiet --unit="mutants-$SHARD" -p MemoryMax=10G -p MemorySwapMax=0 -p OOMPolicy=continue -p RuntimeMaxSec=105min -- \
+          sudo systemd-run --scope --quiet --unit="mutants-$SHARD" -p MemoryMax=10G -p MemorySwapMax=0 -p OOMPolicy=continue -p "RuntimeMaxSec=$LIMIT" -- \
             sudo -u "$USER" env -u CARGO_INCREMENTAL "PATH=$PATH" "CARGO_TERM_COLOR=$CARGO_TERM_COLOR" \
-            cargo mutants --in-place --in-diff "$RUNNER_TEMP/plan/pr.diff" --shard "$SHARD/$SHARDS" --output "mutants-$SHARD"
+            cargo mutants --in-place --in-diff "$RUNNER_TEMP/plan/pr.diff" --shard "$SHARD/$SHARDS" --sharding round-robin --output "mutants-$SHARD"
           code=$?
-          sudo systemctl stop "mutants-$SHARD.scope" 2>/dev/null || true
+          result=$(systemctl show "mutants-$SHARD.scope" -p Result --value 2>/dev/null)
+          sudo systemctl stop "mutants-$SHARD.scope" 2>/dev/null
+          sudo systemctl reset-failed "mutants-$SHARD.scope" 2>/dev/null
           set -e
-          echo "cargo-mutants exited $code"
+          echo "cargo-mutants exited $code; scope result: ${result:-none}"
           case $code in
-            0|2|3) mkdir -p "mutants-$SHARD/mutants.out" && touch "mutants-$SHARD/mutants.out/complete" ;;
-            *) exit "$code" ;;
+            0|2|3) mkdir -p "$out" && touch "$out/complete-$SHARD" ;;
+            *)
+              if [[ $result == timeout ]]; then
+                echo "::warning::Shard $SHARD ran out of its $((LIMIT / 60)) minutes; the report counts the mutants it graded."
+              else
+                exit "$code"
+              fi
+              ;;
           esac
       - uses: actions/upload-artifact@v7
         if: always()
@@ -151,33 +212,72 @@ jobs:
   report:
     name: mutants report
     needs: [plan, mutants]
-    if: ${{ !cancelled() && needs.plan.outputs.run == 'true' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.run == 'true' || inputs.pr != '') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v8
+        if: needs.plan.outputs.run == 'true'
+        continue-on-error: true
         with:
           pattern: mutants-diff-shard-*
           path: shards
+      - uses: actions/download-artifact@v8
+        if: needs.plan.outputs.run == 'true'
+        with:
+          name: mutants-diff-plan
+          path: plan
       - name: Job summary
         env:
+          RUN: ${{ needs.plan.outputs.run }}
+          REASON: ${{ needs.plan.outputs.reason }}
           SHARDS: ${{ needs.plan.outputs.count }}
+          HEAD_SHA: ${{ needs.plan.outputs.head }}
+          BASE: ${{ needs.plan.outputs.base }}
+          PR: ${{ inputs.pr }}
         run: |
-          mkdir -p shards
-          finished=$(find shards -name complete | wc -l)
-          partial=$((finished < SHARDS))
-          .github/scripts/mutants-summary.sh shards mutants-diff-summary diff "$partial"
-          {
-            if ((partial)); then
-              echo "**$((SHARDS - finished)) of $SHARDS shards did not finish**, so the counts above are partial."
+          out=mutants-diff-summary
+          mkdir -p shards plan "$out"
+          lost=""
+          if [[ $RUN == true ]]; then
+            lost=$(python3 .github/scripts/mutants_nightly.py missing shards "$SHARDS")
+            .github/scripts/mutants-summary.sh shards "$out" diff "$([[ -n $lost ]] && echo 1 || echo 0)"
+            {
+              echo "Graded the lines changed in \`$BASE..$HEAD_SHA\`."
               echo
-            fi
-            python3 .github/scripts/mutants-timing.py shards
-          } >>mutants-diff-summary/summary.md
-          cat mutants-diff-summary/summary.md >>"$GITHUB_STEP_SUMMARY"
+              if [[ -n $lost ]]; then
+                read -ra missing <<<"$lost"
+                echo "**${#missing[@]} of $SHARDS shards did not finish** (shards ${lost// /, }), so the counts above are partial."
+                echo
+              fi
+              python3 .github/scripts/mutants-timing.py shards
+            } >>"$out/summary.md"
+            cat "$out/summary.md" >>"$GITHUB_STEP_SUMMARY"
+          else
+            touch "$out/missed.txt"
+          fi
+          [[ -n $PR ]] || exit 0
+          mkdir -p comment
+          cp "$out/missed.txt" comment/
+          [[ ! -f plan/pr.diff ]] || cp plan/pr.diff comment/
+          count() {
+            local n=0
+            [[ ! -s $out/$1.txt ]] || n=$(grep -c . "$out/$1.txt" || true)
+            echo "${n:-0}"
+          }
+          jq -n --argjson pr "$PR" --arg head "$HEAD_SHA" --arg base "$BASE" --arg reason "$REASON" \
+            --arg run "$RUN" --arg lost "$lost" --argjson shards "${SHARDS:-0}" \
+            --argjson caught "$(count caught)" --argjson missed "$(count missed)" \
+            --argjson timeout "$(count timeout)" --argjson unviable "$(count unviable)" \
+            '{pr: $pr, head: $head, base: $base, shards: $shards,
+              lost: ($lost | split(" ") | map(select(. != "") | tonumber)),
+              skipped: (if $run == "true" then null else $reason end),
+              caught: $caught, missed: $missed, timeout: $timeout, unviable: $unviable}' >comment/meta.json
+          cat comment/meta.json
       - uses: actions/upload-artifact@v7
+        if: needs.plan.outputs.run == 'true'
         with:
           name: mutants-diff
           path: |
@@ -185,3 +285,9 @@ jobs:
             shards/**/outcomes.json
           if-no-files-found: ignore
           retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: inputs.pr != ''
+        with:
+          name: mutants-diff-comment
+          path: comment/
+          retention-days: 7
