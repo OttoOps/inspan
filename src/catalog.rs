@@ -490,7 +490,7 @@ pub fn builtins() -> Vec<Entry> {
         builtin(
             "wf.flow.runs",
             "wf",
-            "The flow runs with their progress: every active or paused run and the 10 most recent finished ones, oldest first. Each member's status is running (has a ticket), ready (queued for a run slot), waiting (on a blocker), skipped (external, in a dependency cycle, or skipped on a launch card) or done (no ticket, and no longer open in the flow). A run turns done once every member is done or skipped; an epic run also waits until every sub-issue that already had a ticket when it started is closed on GitHub. Reads the flow from GitHub; wf.flow() and GET /api/flow return the same list in runs.",
+            "The flow runs with their progress: every active or paused run and the 10 most recent finished ones, oldest first. Each member's status is running (has a ticket), ready (queued for a run slot), waiting (on a blocker), skipped (external, or skipped on a launch card) or done (no ticket, and no longer open in the flow). A run turns done once every member is done or skipped; an epic run also waits until every sub-issue that already had a ticket when it started is closed on GitHub. Reads the flow from GitHub; wf.flow() and GET /api/flow return the same list in runs.",
             &format!(
                 "wf.flow.runs(): Promise<{{ id: string; target: {RUN_TARGET}; slots: number; state: {RUN_STATE}; startedAt: string; updatedAt: string; progress: {{ total: number; running: number; ready: number; waiting: number; skipped: number; done: number }}; members: {RUN_ENTRY}[]; nested?: {RUN_ISSUE}[] }}[]>;"
             ),

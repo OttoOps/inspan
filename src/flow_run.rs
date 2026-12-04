@@ -99,6 +99,8 @@ pub struct FlowRun {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub told: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warned: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub running: Vec<String>,
     pub slots: usize,
     pub state: RunState,
@@ -134,6 +136,7 @@ impl FlowRun {
         if let Some(o) = v.as_object_mut() {
             o.remove("within");
             o.remove("told");
+            o.remove("warned");
             o.remove("running");
         }
         v["id"] = json!(self.id());
@@ -292,11 +295,15 @@ fn key_settled(k: &str, entries: &[RunEntry], closed: &HashSet<String>, read_ok:
     }
 }
 
-fn skipped_labels<'a>(entries: impl IntoIterator<Item = &'a RunEntry>) -> Vec<&'a str> {
-    entries.into_iter().filter(|e| e.status == RUN_SKIPPED).map(|e| e.issue.label.as_str()).collect()
+fn skipped_keys<'a>(entries: impl IntoIterator<Item = &'a RunEntry>) -> Vec<String> {
+    entries
+        .into_iter()
+        .filter(|e| e.status == RUN_SKIPPED)
+        .map(|e| format!("{}#{}", e.issue.repo, e.issue.number))
+        .collect()
 }
 
-fn skipped_clause(skipped: &[&str]) -> String {
+fn skipped_clause(skipped: &[String]) -> String {
     match skipped {
         [] => String::new(),
         [one] => format!(
@@ -333,7 +340,10 @@ pub(crate) fn confirm_keys(runs: &[FlowRun]) -> Vec<String> {
 }
 
 pub(crate) fn unheld_keys(runs: &[FlowRun]) -> HashSet<String> {
-    runs.iter().filter(|r| r.holds() && r.epic().is_some()).flat_map(|r| r.members.iter().map(RunIssue::key)).collect()
+    runs.iter()
+        .filter(|r| (r.holds() || r.state == RunState::Done) && r.epic().is_some())
+        .flat_map(|r| r.members.iter().map(RunIssue::key))
+        .collect()
 }
 
 fn started_body(run: &FlowRun) -> String {
@@ -673,6 +683,7 @@ impl Wf {
                     let canon = |k: &String| canon_key(&aliases, k);
                     run.within = run.within.iter().map(|(k, v)| (canon(k), v.iter().map(canon).collect())).collect();
                     run.told = run.told.iter().map(canon).collect();
+                    run.warned = run.warned.iter().map(canon).collect();
                     run.running = run.running.iter().map(canon).collect();
                     out.push(run);
                 }
@@ -750,7 +761,7 @@ impl Wf {
         run.state = RunState::Done;
         run.updated_at = self.now();
         self.save_run(&run)?;
-        let skipped = skipped_labels(entries);
+        let skipped = skipped_keys(entries);
         let left = match skipped.as_slice() {
             [] => String::new(),
             s => format!("; skipped and still open: {}", s.join(", ")),
@@ -777,13 +788,16 @@ impl Wf {
         read_ok: impl Fn(&str) -> bool,
     ) -> Result<()> {
         let Some(epic) = run.epic() else { return Ok(()) };
-        let done = |k: &String| key_settled(k, entries, closed, &read_ok);
+        let under =
+            |n: &RunIssue, f: &dyn Fn(&String) -> bool| run.within.get(&n.key()).is_some_and(|ks| ks.iter().all(f));
+        let done = |k: &String| key_done(k, entries, closed, &read_ok);
+        let settled = |k: &String| key_settled(k, entries, closed, &read_ok);
         let mut ready: Vec<(&RunIssue, usize)> = run
             .nested
             .iter()
             .enumerate()
             .filter(|(_, n)| !run.told.contains(&n.key()))
-            .filter(|(_, n)| run.within.get(&n.key()).is_some_and(|ks| ks.iter().all(done)))
+            .filter(|(_, n)| under(n, &done) || (!run.warned.contains(&n.key()) && under(n, &settled)))
             .map(|(i, n)| (n, i))
             .collect();
         if ready.is_empty() {
@@ -794,8 +808,8 @@ impl Wf {
             return Ok(());
         }
         let labels: Vec<&str> = ready.iter().map(|(n, _)| n.label.as_str()).collect();
-        let under: HashSet<&String> = ready.iter().filter_map(|(n, _)| run.within.get(&n.key())).flatten().collect();
-        let skipped = skipped_labels(entries.iter().filter(|e| under.contains(&e.issue.key())));
+        let below: HashSet<&String> = ready.iter().filter_map(|(n, _)| run.within.get(&n.key())).flatten().collect();
+        let skipped = skipped_keys(entries.iter().filter(|e| below.contains(&e.issue.key())));
         let state = if skipped.is_empty() { "done" } else { "done or skipped" };
         let mut body = match labels.as_slice() {
             [one] => format!(
@@ -814,7 +828,13 @@ impl Wf {
         body.push_str(&skipped_clause(&skipped));
         self.tell_epic_watchers(epic, &body, None).await?;
         let mut saved = run.clone();
-        saved.told.extend(ready.iter().map(|(n, _)| n.key()));
+        for (n, _) in &ready {
+            if under(n, &done) {
+                saved.told.push(n.key());
+            } else {
+                saved.warned.push(n.key());
+            }
+        }
         saved.updated_at = self.now();
         self.save_run(&saved)
     }
@@ -1132,6 +1152,7 @@ impl Wf {
             nested,
             within,
             told: Vec::new(),
+            warned: Vec::new(),
             running,
             slots: preview.slots,
             state: RunState::Paused,
