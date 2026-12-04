@@ -54,7 +54,21 @@ export function mdPlain(inl: Line): string {
 
 export const TABLE_MAX_COLS = 24;
 export const TABLE_MAX_ROWS = 200;
-const SEP = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+const isSep = (line: string) => {
+  const t = line.trim();
+  if (!t.includes("-") || t.length > 4000) return false;
+  const inner = t.slice(t.startsWith("|") ? 1 : 0, t.endsWith("|") && t.length > 1 ? -1 : undefined);
+  return inner.split("|").every((c) => /^:?-+:?$/.test(c.trim()));
+};
+const headOf = (line: string): { level: number; text: string } | null => {
+  const m = /^ {0,3}(#{1,6})[ \t]/.exec(line);
+  if (!m) return null;
+  let t = line.slice(m[0].length).trim();
+  let j = t.length;
+  while (j > 0 && t[j - 1] === "#") j -= 1;
+  if (j < t.length && (j === 0 || t[j - 1] === " " || t[j - 1] === "\t")) t = t.slice(0, j).trimEnd();
+  return { level: (m[1] ?? "").length, text: t };
+};
 const cells = (line: string) =>
   line
     .trim()
@@ -64,14 +78,14 @@ const cells = (line: string) =>
     .map((x) => x.trim().replace(/\\\|/g, "|"));
 
 export function mdBlocks(src: string): Block[] {
-  const lines = src.replace(/\r\n?/g, "\n").replace(/\s+$/, "").split("\n");
+  const lines = src.replace(/\r\n?/g, "\n").trimEnd().split("\n");
   const blocks: Block[] = [];
   let cur: Block | null = null;
   let top: { t: "ul" | "ol"; ind: number; start: number; n: number } | null = null;
   let skip = -1;
   lines.forEach((raw, n) => {
     if (n === skip) return;
-    const line = raw.replace(/\s+$/, "");
+    const line = raw.trimEnd();
     let m: RegExpExecArray | null;
     if (!line.trim()) {
       cur = null;
@@ -82,15 +96,16 @@ export function mdBlocks(src: string): Block[] {
       return;
     }
     const next = lines[n + 1];
-    if (line.includes("|") && next !== undefined && SEP.test(next) && next.includes("-") && cells(line).length <= TABLE_MAX_COLS) {
+    if (line.includes("|") && next !== undefined && isSep(next) && cells(line).length <= TABLE_MAX_COLS) {
       const align = cells(next).map((x) => (/^:-+:$/.test(x) ? "center" : /-:$/.test(x) ? "right" : /^:-/.test(x) ? "left" : ""));
       blocks.push((cur = { t: "table", head: cells(line).map((c) => mdInline(c)), align, rows: [] }));
       top = null;
       skip = n + 1;
       return;
     }
-    if ((m = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?$/.exec(line))) {
-      blocks.push({ t: "h", level: (m[1] ?? "").length, lines: [mdInline(m[2] ?? "")] });
+    const hd = headOf(line);
+    if (hd) {
+      blocks.push({ t: "h", level: hd.level, lines: [mdInline(hd.text)] });
       cur = top = null;
       return;
     }

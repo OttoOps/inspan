@@ -4388,7 +4388,10 @@ async fn a_gate_dialog_keeps_notes_nested_under_an_answer_bullet() {
 #[tokio::test]
 async fn a_gate_dialog_parses_long_hostile_lines_without_stalling() {
     let (html, st) = two_gate_page().await;
-    let body = ["[".repeat(20_000), "**a ".repeat(5_000)].join("\n\n");
+    let sp = " ".repeat(20_000);
+    let body =
+        ["[".repeat(20_000), "**a ".repeat(5_000), format!("# a{sp}#x"), format!("x{sp}x"), format!("| h |\n|-{sp}x")]
+            .join("\n\n");
     let r = drawer_scenario(
         &html,
         &st,

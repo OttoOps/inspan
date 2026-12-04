@@ -3155,11 +3155,25 @@ function mdInline(s, tail, inLabel, end) {
 }
 
 const MD_MAX_COLS = 24, MD_MAX_ROWS = 200;
-const MD_SEP = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+function mdSep(line) {
+  const t = line.trim();
+  if (!t.includes("-") || t.length > 4000) return false;
+  const inner = t.slice(t.startsWith("|") ? 1 : 0, t.endsWith("|") && t.length > 1 ? -1 : undefined);
+  return inner.split("|").every((c) => /^:?-+:?$/.test(c.trim()));
+}
+function mdHead(line) {
+  const m = /^ {0,3}(#{1,6})[ \t]/.exec(line);
+  if (!m) return null;
+  let t = line.slice(m[0].length).trim();
+  let j = t.length;
+  while (j > 0 && t[j - 1] === "#") j -= 1;
+  if (j < t.length && (j === 0 || t[j - 1] === " " || t[j - 1] === "\t")) t = t.slice(0, j).trimEnd();
+  return { level: m[1].length, text: t };
+}
 const mdCells = (line) => line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/).map((x) => x.trim().replace(/\\\|/g, "|"));
 
 function mdBlocks(src, cut) {
-  const lines = String(src || "").replace(/\r\n?/g, "\n").replace(/\s+$/, "").split("\n");
+  const lines = String(src || "").replace(/\r\n?/g, "\n").trimEnd().split("\n");
   const blocks = [];
   cut = !!cut && /\.\.\.$/.test(lines[lines.length - 1]);
   let cur = null, top = null, skip = -1;
@@ -3167,12 +3181,12 @@ function mdBlocks(src, cut) {
     if (n === skip) return;
     const end = n === lines.length - 1;
     const tail = cut && end;
-    const line = raw.replace(/\s+$/, "");
+    const line = raw.trimEnd();
     const inl = (t) => mdInline(t, tail, false, end);
     let m;
     if (!line.trim()) { cur = null; return; }
     if (cur && cur.t === "table" && line.includes("|") && cur.rows.length < MD_MAX_ROWS) { cur.rows.push(mdCells(line).map(inl)); return; }
-    if (line.includes("|") && n + 1 < lines.length && MD_SEP.test(lines[n + 1]) && MD_SEP.exec(lines[n + 1])[0].includes("-") && mdCells(line).length <= MD_MAX_COLS) {
+    if (line.includes("|") && n + 1 < lines.length && mdSep(lines[n + 1]) && mdCells(line).length <= MD_MAX_COLS) {
       const head = mdCells(line);
       const align = mdCells(lines[n + 1]).map((x) => /^:-+:$/.test(x) ? "center" : /-:$/.test(x) ? "right" : /^:-/.test(x) ? "left" : "");
       blocks.push((cur = { t: "table", head: head.map(inl), align, rows: [] }));
@@ -3180,8 +3194,8 @@ function mdBlocks(src, cut) {
       skip = n + 1;
       return;
     }
-    if ((m = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?$/.exec(line))) {
-      blocks.push({ t: "h", level: m[1].length, lines: [inl(m[2])] });
+    if ((m = mdHead(line))) {
+      blocks.push({ t: "h", level: m.level, lines: [inl(m.text)] });
       cur = top = null;
       return;
     }
