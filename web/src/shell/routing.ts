@@ -1,0 +1,128 @@
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { hm } from "./time";
+
+export type MemberStatus = "ready" | "reserve" | "limited" | "disabled" | "unknown";
+
+export interface RouteMember {
+  instanceId: string;
+  status: MemberStatus | string;
+  share: number | null;
+  reason: string;
+  running: number | null;
+  limitedUntil: string | null;
+  limitedUntilLocal: string | null;
+  limitReason: string | null;
+  model: string | null;
+  effort: string | null;
+}
+
+export interface Routing {
+  mode: string;
+  pool: string | null;
+  strategy: string | null;
+  shareBasis: string;
+  picks: number;
+  window: string;
+  error: string | null;
+  runningError: string | null;
+  members: RouteMember[];
+}
+
+type Obj = { [key: string]: JsonValue | undefined };
+
+function obj(v: JsonValue | undefined): Obj | null {
+  return v !== null && typeof v === "object" && !Array.isArray(v) ? v : null;
+}
+
+const str = (v: JsonValue | undefined): string | null => (typeof v === "string" && v ? v : null);
+const num = (v: JsonValue | undefined): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+function memberOf(v: JsonValue): RouteMember | null {
+  const m = obj(v);
+  const instanceId = str(m?.instanceId);
+  if (!m || !instanceId) return null;
+  return {
+    instanceId,
+    status: str(m.status) ?? "unknown",
+    share: num(m.share),
+    reason: str(m.reason) ?? "",
+    running: num(m.running),
+    limitedUntil: str(m.limitedUntil),
+    limitedUntilLocal: str(m.limitedUntilLocal),
+    limitReason: str(m.limitReason),
+    model: str(m.model),
+    effort: str(m.effort),
+  };
+}
+
+export function routingOf(v: JsonValue | undefined): Routing | null {
+  const r = obj(v);
+  if (!r) return null;
+  const mode = str(r.mode) ?? "pool";
+  const members = (Array.isArray(r.members) ? r.members : []).flatMap((m) => memberOf(m) ?? []);
+  if (mode === "pool") members.sort((a, b) => (b.share ?? 0) - (a.share ?? 0));
+  return {
+    mode,
+    pool: str(r.pool),
+    strategy: str(r.strategy),
+    shareBasis: str(r.shareBasis) ?? "picks",
+    picks: num(r.picks) ?? 0,
+    window: str(r.window) ?? "24h",
+    error: str(r.error),
+    runningError: str(r.runningError),
+    members,
+  };
+}
+
+export const STATUS_WORD: Readonly<Record<string, string>> = {
+  ready: "ready",
+  reserve: "at reserve",
+  limited: "limited",
+  disabled: "disabled",
+  unknown: "unknown",
+};
+
+export const statusWord = (s: string) => STATUS_WORD[s] ?? s;
+
+export function routePct(m: RouteMember): string {
+  return m.share === null ? "" : `${Math.round(m.share * 100)}%`;
+}
+
+export function routeReset(m: RouteMember): string {
+  return m.status === "limited" && (m.limitedUntil || m.limitedUntilLocal) ? `until ${hm(m.limitedUntil, m.limitedUntilLocal)}` : "";
+}
+
+export function routeLabel(r: Routing, m: RouteMember, short = false): string {
+  if (r.mode !== "pool") return `${[m.instanceId, ...(short ? [] : [m.model, m.effort])].filter(Boolean).join(" · ")} (no pool)`;
+  return [m.instanceId, routePct(m), routeReset(m)].filter(Boolean).join(" ");
+}
+
+export function routeSummary(r: Routing): string {
+  if (!r.members.length) return `Launch routing unknown${r.error ? `: ${r.error}` : ""}`;
+  return `Launch routing: ${r.members.map((m) => `${routeLabel(r, m)}, ${statusWord(m.status)}`).join("; ")}`;
+}
+
+export function routeHead(r: Routing): string {
+  if (r.mode === "pool") {
+    const basis =
+      r.shareBasis === "picks"
+        ? `share of the ${r.picks} ${r.picks === 1 ? "pick" : "picks"} in the last ${r.window}`
+        : `no picks in the last ${r.window}, so share is the configured weight`;
+    return `Pool ${r.pool ?? "unnamed"}, strategy ${r.strategy ?? "unknown"}; ${basis}.`;
+  }
+  const m = r.members[0];
+  if (!m) return "No pool.";
+  return `No pool: launches run on ${m.instanceId}${m.model ? `, ${m.model}` : ""}${m.effort ? `, effort ${m.effort}` : ""}.`;
+}
+
+export function memberFacts(r: Routing, m: RouteMember): { line: string; why: string } {
+  const bits = [m.instanceId, statusWord(m.status)];
+  if (r.mode === "pool") bits.push(routePct(m));
+  if (m.running !== null) bits.push(`${m.running} running`);
+  const why: string[] = [];
+  if (m.reason) why.push(/^limited until /.test(m.reason) && Date.parse(m.limitedUntil ?? "") ? `limited until ${hm(m.limitedUntil, m.limitedUntilLocal)}` : m.reason);
+  if (m.status === "limited" && (m.limitedUntil || m.limitedUntilLocal)) {
+    why.push(`Limit resets ${hm(m.limitedUntil, m.limitedUntilLocal)}${m.limitReason ? ` (${m.limitReason})` : ""}`);
+  }
+  return { line: bits.filter(Boolean).join(" · "), why: why.join(". ") };
+}

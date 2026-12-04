@@ -10,7 +10,7 @@ test("renders the shell from the event stream with no external requests", async 
   await serveBoard(page, boardState());
   await page.goto("./");
   await expect(page.getByText("All clear. Nothing is waiting on you.")).toBeVisible();
-  await expect(page.getByText("0 / 2 slots")).toBeVisible();
+  await expect(page.getByRole("link", { name: /execution slots used/ })).toContainText("0/4 active");
   if (isMobile) await expect(page.getByRole("tab", { name: /PRs in progress/ })).toBeVisible();
   else await expect(page.getByRole("heading", { name: "PRs in progress" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

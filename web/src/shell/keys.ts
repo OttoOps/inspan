@@ -1,3 +1,5 @@
+import { shortcutsOn } from "./shortcuts";
+
 export function typingInto(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
@@ -8,5 +10,5 @@ export function modalOpen(doc: Document = document): boolean {
 }
 
 export function singleKey(e: KeyboardEvent): boolean {
-  return !e.defaultPrevented && !e.altKey && !e.ctrlKey && !e.metaKey && !typingInto(e.target) && !modalOpen();
+  return shortcutsOn() && !e.defaultPrevented && !e.altKey && !e.ctrlKey && !e.metaKey && !typingInto(e.target) && !modalOpen();
 }

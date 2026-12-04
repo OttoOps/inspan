@@ -1,18 +1,40 @@
+import { useState, type MouseEvent } from "react";
+import { BrandMark } from "../shell/Brand";
 import { useWorkbench } from "./context";
 import { Icon } from "./icons";
+import { useRevealPane } from "./nav";
 import type { PaneSpec } from "./registry";
 
-function SideItem({ spec, rail }: { spec: PaneSpec; rail: boolean }) {
-  const controller = useWorkbench();
+const NOUN: Readonly<Record<string, readonly [string, string]>> = {
+  needs: ["waiting", "waiting"],
+  initiatives: ["active", "active"],
+  issues: ["open", "open"],
+  prs: ["pull request", "pull requests"],
+};
+
+function spoken(count: number | string): string {
+  return typeof count === "number" ? String(count) : count.replace(/^(\d+)\s*\/\s*(\d+)$/, "$1 of $2");
+}
+
+export function sideLabel(spec: PaneSpec, count: number | string | null): string {
+  if (count === null || count === 0 || count === "") return spec.title;
+  const [one, many] = NOUN[spec.id] ?? ["", ""];
+  const noun = count === 1 ? one : many;
+  return `${spec.title}, ${spoken(count)}${noun ? ` ${noun}` : ""}`;
+}
+
+function SideItem({ spec, rail, current, onGo }: { spec: PaneSpec; rail: boolean; current: boolean; onGo: () => void }) {
   const summary = spec.useSummary();
+  const label = sideLabel(spec, summary.count);
   return (
     <li>
       <button
         type="button"
         className="side-item"
-        title={rail ? spec.title : undefined}
-        aria-label={rail ? spec.title : undefined}
-        onClick={() => controller.reveal(spec.id)}
+        title={rail ? label : undefined}
+        aria-label={label}
+        aria-current={current ? "page" : undefined}
+        onClick={onGo}
       >
         <Icon name={spec.icon} />
         <span className="side-label">{spec.title}</span>
@@ -26,24 +48,73 @@ function SideItem({ spec, rail }: { spec: PaneSpec; rail: boolean }) {
   );
 }
 
+function topPane(nav: HTMLElement | null): HTMLElement | null {
+  const panes = Array.from(nav?.closest(".bench")?.querySelectorAll<HTMLElement>(".bench-dock [data-pane]") ?? [], (el) => ({
+    el,
+    r: el.getBoundingClientRect(),
+  }));
+  panes.sort((a, b) => a.r.top - b.r.top || a.r.left - b.r.left);
+  return panes[0]?.el ?? null;
+}
+
 export function Sidebar({ panes, rail, onToggle }: { panes: readonly PaneSpec[]; rail: boolean; onToggle: () => void }) {
+  const controller = useWorkbench();
+  const reveal = useRevealPane();
+  const [current, setCurrent] = useState<string | null>(null);
+
+  const overview = (e: MouseEvent<HTMLButtonElement>) => {
+    setCurrent(null);
+    controller.restore();
+    const nav = e.currentTarget.closest<HTMLElement>(".sidebar");
+    requestAnimationFrame(() => topPane(nav)?.scrollIntoView?.({ block: "nearest" }));
+  };
+
   return (
     <nav className="sidebar" aria-label="Workspace" data-rail={rail ? "" : undefined}>
-      <button
-        type="button"
-        className="side-item side-toggle"
-        aria-expanded={!rail}
-        aria-label={rail ? "Expand sidebar" : "Collapse sidebar"}
-        aria-keyshortcuts="["
-        title={rail ? "Expand sidebar ([)" : "Collapse sidebar ([)"}
-        onClick={onToggle}
-      >
-        <Icon name="rail" />
-        <span className="side-label">Workspace</span>
-      </button>
+      <div className="side-head">
+        {rail ? null : (
+          <span className="side-brand">
+            <BrandMark />
+            <span className="side-label">Inspan</span>
+          </span>
+        )}
+        <button
+          type="button"
+          className="side-item side-toggle"
+          aria-expanded={!rail}
+          aria-label={rail ? "Expand sidebar" : "Collapse sidebar"}
+          aria-keyshortcuts="["
+          title={rail ? "Expand sidebar ([)" : "Collapse sidebar ([)"}
+          onClick={onToggle}
+        >
+          <Icon name="rail" />
+        </button>
+      </div>
       <ul className="side-list">
+        <li>
+          <button
+            type="button"
+            className="side-item"
+            title={rail ? "Overview" : undefined}
+            aria-label="Overview"
+            aria-current={current === null ? "page" : undefined}
+            onClick={overview}
+          >
+            <Icon name="overview" />
+            <span className="side-label">Overview</span>
+          </button>
+        </li>
         {panes.map((spec) => (
-          <SideItem key={spec.id} spec={spec} rail={rail} />
+          <SideItem
+            key={spec.id}
+            spec={spec}
+            rail={rail}
+            current={current === spec.id}
+            onGo={() => {
+              setCurrent(spec.id);
+              reveal(spec.id);
+            }}
+          />
         ))}
       </ul>
     </nav>

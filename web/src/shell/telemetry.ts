@@ -1,0 +1,137 @@
+import type { BlockedIssue } from "../api/generated/BlockedIssue";
+import type { BoardState } from "../api/generated/BoardState";
+import type { FlowView } from "../api/generated/FlowView";
+import { age } from "../panes/needs";
+import type { Connection } from "../store/store";
+import { hmAt, stamp, viewerZone } from "./time";
+
+export type Tone = "ok" | "warn" | "bad" | "info" | "idle";
+
+export interface ConnectionView {
+  tone: Tone;
+  short: string;
+  facts: string;
+  title: string;
+}
+
+interface Watcher {
+  alive?: boolean;
+  lastPass?: string | null;
+  lastPassAt?: string | null;
+}
+
+interface ServiceLike {
+  t3?: { connected?: boolean; lastError?: string | null };
+  watcher?: Watcher;
+  tokenExpiresAt?: string | null;
+  tokenExpiresIso?: string | null;
+}
+
+export function connectionView(connection: Connection, board: BoardState | null, boardAt: number | null, now: number): ConnectionView {
+  if (connection === "auth") return { tone: "bad", short: "Signed out", facts: "Signed out", title: "Signed out" };
+  if (connection === "connecting" || (connection === "offline" && !board)) {
+    const short = connection === "offline" ? "Offline, reconnecting" : "Connecting";
+    return { tone: connection === "offline" ? "bad" : "info", short, facts: short, title: short };
+  }
+  if (connection === "offline") {
+    const when = boardAt ? hmAt(boardAt) : "";
+    const facts = `Disconnected. Reconnecting${when ? `; showing data from ${when}` : ""}.`;
+    return { tone: "bad", short: "Offline, reconnecting", facts, title: facts };
+  }
+  const svc = (board?.service ?? {}) as ServiceLike;
+  const parts: string[] = [];
+  let tone: Tone = "ok";
+  if (svc.t3?.connected === false) {
+    tone = "bad";
+    parts.push(`T3 not connected${svc.t3.lastError ? `: ${svc.t3.lastError}` : ""}`);
+  } else if (svc.t3) {
+    parts.push("T3 connected");
+  }
+  const w = svc.watcher;
+  const passAt = w?.lastPassAt ?? "";
+  const dated = Number.isFinite(Date.parse(passAt));
+  const pass = dated ? age(passAt, now) : (w?.lastPass ?? "");
+  const ago = dated ? (pass === "now" ? "just now" : pass ? `${pass} ago` : "") : pass;
+  if (w && w.alive === false) {
+    if (tone === "ok") tone = "warn";
+    parts.push(`checks stopped${ago ? ` ${ago}` : ""}`);
+  } else if (ago) {
+    parts.push(`checked ${ago}`);
+  }
+  const short = tone === "ok" ? "Live" : tone === "warn" ? "Checks stopped" : "T3 not connected";
+  const tips = [parts.join(" · ")];
+  if (dated) tips.push(`Last check ${stamp(passAt) ?? w?.lastPass ?? passAt}`);
+  else if (w?.lastPass) tips.push(`Last check ${w.lastPass}`);
+  if (svc.tokenExpiresIso || svc.tokenExpiresAt) tips.push(`T3 token expires ${stamp(svc.tokenExpiresIso) ?? svc.tokenExpiresAt ?? ""}`);
+  const zone = viewerZone(now);
+  if (zone) tips.push(`Times are ${zone}`);
+  return { tone, short, facts: parts.join(" · ") || short, title: tips.filter(Boolean).join(". ") };
+}
+
+export interface SlotsView {
+  active: { used: number; cap: number; free: number };
+  open: { used: number; cap: number; free: number };
+  running: number;
+  full: ("execution" | "ticket")[];
+  label: string;
+}
+
+export function slotsOf(board: BoardState): SlotsView {
+  const c = board.capacity;
+  const active = { used: c.activeWorkUsed, cap: c.activeWorkCap, free: c.activeWorkFree };
+  const open = { used: c.slotsUsed, cap: c.slotsCap, free: c.slotsFree };
+  const running = c.activeRunningWorkers;
+  const full = [active.used >= active.cap ? ("execution" as const) : null, open.used >= open.cap ? ("ticket" as const) : null].filter(
+    (x): x is "execution" | "ticket" => x !== null,
+  );
+  const workers = `${running} ${running === 1 ? "worker" : "workers"} running`;
+  const max = board.flowMaxTickets;
+  const label =
+    `${active.used} of ${active.cap} execution slots used, ${active.free} free, ` +
+    `${open.used} of ${open.cap} open ticket slots used, ${open.free} free, ${workers}` +
+    (max ? `, flow limit ${max}` : "") +
+    (full.length ? `, at the ${full.join(" and ")} ${full.length > 1 ? "caps" : "cap"}` : "");
+  return { active, open, running, full, label };
+}
+
+export interface WaitingView {
+  person: number;
+  dep: number | null;
+  slot: number | null;
+}
+
+function holdsOnWork(b: BlockedIssue): boolean {
+  return b.external || b.moreBlockers || [b.blockers, b.unresolved, b.prStack, b.fileConflicts].some((x) => (x?.length ?? 0) > 0);
+}
+
+export function waitingOf(board: BoardState, flow: FlowView | null): WaitingView {
+  const c = board.capacity;
+  const offers = c.waitingPersonLaunchOffers;
+  const person = c.waitingPersonOpenTickets + offers;
+  const v = board.flow && flow?.enabled ? flow : null;
+  if (!v) return { person, dep: null, slot: null };
+  const w = v.waitingByCause;
+  return {
+    person,
+    dep: w ? w.dependency : (v.blocked ?? []).filter(holdsOnWork).length,
+    slot: w ? w.slot : Math.max(0, (v.queue ?? []).length - offers),
+  };
+}
+
+const WAIT_WORD = { person: "person", dep: "dep", slot: "slot" } as const;
+const WAIT_SPOKEN = { person: "a person", dep: "a dependency", slot: "a free slot" } as const;
+
+export interface WaitPart {
+  key: keyof typeof WAIT_WORD;
+  n: number;
+  word: string;
+}
+
+export function waitParts(w: WaitingView): { parts: WaitPart[]; label: string } | null {
+  const parts = (["person", "dep", "slot"] as const).flatMap((key): WaitPart[] => {
+    const n = w[key];
+    return n === null ? [] : [{ key, n, word: WAIT_WORD[key] }];
+  });
+  if (!parts.some((p) => p.n > 0)) return null;
+  return { parts, label: `Waiting: ${parts.map((p) => `${p.n} on ${WAIT_SPOKEN[p.key]}`).join(", ")}` };
+}

@@ -1,0 +1,248 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { boardState, contrast, gateCards, serveBoard, watchCsp } from "./board";
+
+const SERVICE = {
+  version: "0.35.0",
+  t3: { connected: true, lastError: null },
+  tokenExpiresAt: null,
+  tokenExpiresIso: null,
+  watcher: { alive: true, lastPass: "10:00", lastPassAt: null },
+  openLinks: "tab",
+  undoSecs: 5,
+  update: { current: "0.35.0", latest: "0.36.0", available: true, notes: "https://example.test/releases/tag/v0.36.0", command: "inspan update" },
+  skills: { present: true, release: "0.35.0", installed: "0.34.0", fix: "inspan skills update", fixes: ["inspan skills update"], missingSteps: [] },
+  modelsRev: 0,
+  modelsSession: "s",
+};
+
+const ROUTING = {
+  mode: "pool",
+  pool: "claude",
+  strategy: "weighted",
+  shareBasis: "picks",
+  picks: 12,
+  window: "24h",
+  error: null,
+  runningError: null,
+  members: [
+    { instanceId: "claude-b", status: "ready", share: 0.5, reason: "", running: 2 },
+    { instanceId: "claude-a", status: "limited", share: 0.25, reason: "limited until 21:00", running: 0, limitedUntilLocal: "21:00 UTC", limitReason: "5h window" },
+    { instanceId: "claude-c", status: "reserve", share: 0.15, reason: "held at its reserve", running: 1 },
+    { instanceId: "claude-d", status: "disabled", share: 0.1, reason: "disabled in the pool", running: 0 },
+  ],
+};
+
+function state() {
+  return {
+    ...boardState(gateCards(6, 1)),
+    service: SERVICE,
+    routing: ROUTING,
+    capacity: {
+      slotsUsed: 2,
+      slotsCap: 2,
+      slotsFree: 0,
+      activeWorkUsed: 3,
+      activeWorkCap: 4,
+      activeWorkFree: 1,
+      activeRunningWorkers: 3,
+      waitingPersonOpenTickets: 2,
+      waitingPersonLaunchOffers: 0,
+    },
+  };
+}
+
+let violations: (() => Promise<string[]>) | null = null;
+
+async function open(page: Page, prefs: { theme?: string; layout?: string } = {}) {
+  violations = await watchCsp(page);
+  await page.addInitScript((p: { theme?: string; layout?: string }) => {
+    if (p.theme) localStorage.setItem("t3board.theme", p.theme);
+    if (p.layout) localStorage.setItem("t3board.layout", p.layout);
+  }, prefs);
+  await serveBoard(page, state());
+  await page.goto("./");
+  await expect(page.getByRole("button", { name: /^Launch routing/ })).toBeVisible();
+}
+
+test.afterEach(async () => {
+  if (!violations) return;
+  const seen = await violations();
+  violations = null;
+  expect(seen).toEqual([]);
+});
+
+async function box(l: Locator) {
+  const b = await l.boundingBox();
+  if (!b) throw new Error("not laid out");
+  return b;
+}
+
+async function fitsTopBar(page: Page) {
+  const top = page.locator("header.top");
+  const bar = await box(top);
+  const width = page.viewportSize()?.width ?? 0;
+  expect(await top.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  const controls = top.locator("button:visible, a:visible");
+  const n = await controls.count();
+  expect(n).toBeGreaterThan(3);
+  for (let i = 0; i < n; i++) {
+    const c = controls.nth(i);
+    const b = await box(c);
+    expect(b.x).toBeGreaterThanOrEqual(0);
+    expect(b.x + b.width).toBeLessThanOrEqual(width + 0.5);
+    expect(b.y).toBeGreaterThanOrEqual(bar.y - 0.5);
+    expect(b.y + b.height).toBeLessThanOrEqual(bar.y + bar.height + 0.5);
+    expect(await c.evaluate((el) => (el.getAttribute("aria-label") ?? el.textContent ?? "").trim().length > 0)).toBe(true);
+  }
+}
+
+async function onTop(page: Page, pop: Locator) {
+  const b = await box(pop);
+  const width = page.viewportSize()?.width ?? 0;
+  const height = page.viewportSize()?.height ?? 0;
+  expect(b.x).toBeGreaterThanOrEqual(0);
+  expect(b.x + b.width).toBeLessThanOrEqual(width + 0.5);
+  expect(b.y + b.height).toBeLessThanOrEqual(height + 0.5);
+  const points = [
+    [b.x + 4, b.y + 4],
+    [b.x + b.width - 4, b.y + 4],
+    [b.x + b.width / 2, b.y + b.height / 2],
+    [b.x + 4, b.y + b.height - 4],
+    [b.x + b.width - 4, b.y + b.height - 4],
+  ];
+  for (const [x, y] of points) {
+    expect(await pop.evaluate((el, [px, py]) => el.contains(document.elementFromPoint(px!, py!)), [x, y])).toBe(true);
+  }
+}
+
+test("the top bar keeps every control on screen with a name", async ({ page }) => {
+  await open(page);
+  await expect(page.getByRole("button", { name: "Update to 0.36.0" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Skills out of date/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Full board", exact: true })).toBeVisible();
+  await fitsTopBar(page);
+  await page.getByRole("button", { name: /^Layout: Dispatch/ }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-layout", "workspace");
+  await fitsTopBar(page);
+});
+
+test("the top bar fits at 1024 and 700 px wide", async ({ page, isMobile }) => {
+  test.skip(isMobile, "desktop widths");
+  await open(page);
+  for (const width of [1024, 700]) {
+    await page.setViewportSize({ width, height: 800 });
+    await fitsTopBar(page);
+  }
+});
+
+test("the routing popover lists every member over the panes", async ({ page, isMobile }) => {
+  await open(page);
+  const btn = page.getByRole("button", { name: /^Launch routing/ });
+  await expect(btn).toContainText("claude-b 50%");
+  if (isMobile) await btn.tap();
+  else await btn.hover();
+  const pop = page.getByRole("group", { name: "Launch routing" });
+  await expect(pop).toBeVisible();
+  for (const id of ["claude-a", "claude-b", "claude-c", "claude-d"]) await expect(pop).toContainText(id);
+  await expect(pop).toContainText("Limit resets 21:00 (5h window)");
+  await onTop(page, pop);
+  if (isMobile) {
+    await page.locator('[data-pane]:visible').first().tap({ position: { x: 20, y: 300 } });
+  } else {
+    await page.mouse.move(5, 700);
+    await expect(pop).toBeHidden();
+    await btn.focus();
+    await expect(pop).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
+  await expect(pop).toBeHidden();
+});
+
+test("the routing popover stays on screen at 860 px", async ({ page, isMobile }) => {
+  test.skip(isMobile, "desktop width");
+  await page.setViewportSize({ width: 860, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: /^Launch routing/ }).click();
+  await onTop(page, page.getByRole("group", { name: "Launch routing" }));
+});
+
+test("the update and skills popovers sit over the strip and panes", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Update to 0.36.0" }).click();
+  const upd = page.getByRole("group", { name: "inspan update" });
+  await expect(upd).toBeVisible();
+  await onTop(page, upd);
+  await page.keyboard.press("Escape");
+  await expect(upd).toBeHidden();
+  await page.getByRole("button", { name: /^Skills out of date/ }).click();
+  const drift = page.getByRole("group", { name: "Inspan workflow skills" });
+  await onTop(page, drift);
+});
+
+test("the slot link reads both budgets and rings at a full cap", async ({ page, isMobile }) => {
+  await open(page);
+  const slots = page.getByRole("link", { name: /execution slots used/ });
+  await expect(slots).toHaveAttribute("aria-label", /at the ticket cap/);
+  await expect(slots.locator(".dot")).toHaveAttribute("data-tone", "warn");
+  await expect(slots).toHaveText(isMobile ? "3/4 active · 2/2 open · 3 running" : "3/4 active (1 free) · 2/2 open · 3 workers running", { useInnerText: true });
+});
+
+const THEMES = ["dark", "light"] as const;
+
+for (const theme of THEMES) {
+  test(`chrome text meets AA in ${theme}`, async ({ page, isMobile }) => {
+    await open(page, { theme });
+    const texts = [
+      page.locator(".conn-short"),
+      page.locator(".t-slots .num"),
+      page.locator(".route-label"),
+      page.locator(".t-wait b").first(),
+      page.locator(".stale"),
+    ];
+    if (!isMobile) texts.push(page.locator(".top h1"), page.locator(".top .hl").first(), page.locator(".drift-btn .hl"), page.locator(".full-board .hl"));
+    for (const t of texts) if (await t.isVisible()) expect(await contrast(t), await t.evaluate((el) => el.className)).toBeGreaterThanOrEqual(4.5);
+    const btn = page.getByRole("button", { name: /^Launch routing/ });
+    if (isMobile) await btn.tap();
+    else await btn.click();
+    const pop = page.getByRole("group", { name: "Launch routing" });
+    for (const t of [pop.locator("p").first(), pop.locator(".rrow > span:not(.rdot)").first(), pop.locator(".why").first(), pop.locator(".pop-link")]) {
+      expect(await contrast(t)).toBeGreaterThanOrEqual(4.5);
+    }
+    await page.getByRole("button", { name: "Update to 0.36.0" }).click();
+    const upd = page.getByRole("group", { name: "inspan update" });
+    for (const t of [upd.locator("p"), upd.locator("code"), upd.getByRole("link", { name: "Release notes" }), upd.getByRole("button", { name: "Hide until the next release" })]) {
+      expect(await contrast(t)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  test(`the shortcuts dialog meets AA in ${theme}`, async ({ page, isMobile }) => {
+    test.skip(isMobile, "the shortcuts button hides on a phone");
+    await open(page, { theme });
+    await page.getByRole("button", { name: "Keyboard shortcuts" }).click();
+    const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+    await expect(dialog).toBeVisible();
+    for (const t of [dialog.locator("h2"), dialog.locator("dt").first(), dialog.locator("dd").first(), dialog.locator(".keys-note"), dialog.locator(".keys-switch")]) {
+      expect(await contrast(t)).toBeGreaterThanOrEqual(4.5);
+    }
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  });
+
+  test(`the Workspace sidebar and chrome meet AA in ${theme}`, async ({ page, isMobile }) => {
+    test.skip(isMobile, "the sidebar shows above 720 px");
+    await open(page, { theme, layout: "workspace" });
+    const nav = page.getByRole("navigation", { name: "Workspace" });
+    await expect(nav.getByRole("button", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+    expect((await box(page.locator(".top .brand"))).width).toBeLessThanOrEqual(1);
+    for (const t of [nav.locator(".side-brand .side-label"), nav.locator(".side-label").nth(1), nav.locator(".side-label").nth(2), nav.locator(".side-count").first()]) {
+      expect(await contrast(t)).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const t of [page.locator(".conn-short"), page.locator(".conn-facts"), page.locator(".t-slots .num"), page.locator(".route-label"), page.locator(".top .hl").first(), page.locator(".drift-btn .hl")]) {
+      expect(await contrast(t)).toBeGreaterThanOrEqual(4.5);
+    }
+    await nav.getByRole("button", { name: /^Needs you, 6 waiting/ }).click();
+    await expect(nav.getByRole("button", { name: /^Needs you/ })).toHaveAttribute("aria-current", "page");
+    expect(await contrast(nav.locator('[aria-current="page"] .side-label'))).toBeGreaterThanOrEqual(4.5);
+  });
+}

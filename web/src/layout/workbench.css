@@ -172,7 +172,10 @@
   cursor: pointer;
 }
 .side-item:hover { background: var(--surface-hover); color: var(--fg); }
-.side-toggle { color: var(--fg-3); margin-bottom: var(--sp-xs); }
+.side-item[aria-current="page"] { background: var(--surface-hover); color: var(--fg); box-shadow: inset 2px 0 0 var(--go); }
+.side-head { display: flex; align-items: center; gap: var(--sp-xs); margin-bottom: var(--sp-sm); min-width: 0; }
+.side-brand { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 0 6px; color: var(--fg); font: 800 16px/22px var(--sans); letter-spacing: -0.02em; }
+.side-toggle { flex: none; width: 34px; padding: 0; justify-content: center; color: var(--fg-3); }
 .side-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .side-count {
   font: 700 11px/1.4 var(--mono);
@@ -184,6 +187,7 @@
 .sidebar[data-rail] .side-item { justify-content: center; padding: 0; position: relative; }
 .sidebar[data-rail] .side-label { display: none; }
 .sidebar[data-rail] .side-count { position: absolute; top: 1px; right: 1px; padding: 0 4px; font-size: 10px; }
+.sidebar[data-rail] .side-toggle { width: 100%; }
 
 .edit-bar {
   display: grid; gap: var(--sp-sm);

@@ -1,0 +1,138 @@
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type RefObject } from "react";
+import { Icon } from "../layout/icons";
+import { useOutside } from "./popover";
+import { memberFacts, routeHead, routeLabel, routeSummary, type Routing } from "./routing";
+
+export const QUEUE_HREF = "/#queue";
+
+const EDGE = 12;
+
+function useKeepInView(pop: RefObject<HTMLDivElement | null>): void {
+  useLayoutEffect(() => {
+    const el = pop.current;
+    if (!el) return;
+    const fit = () => {
+      el.style.setProperty("--shift", "0px");
+      const over = el.getBoundingClientRect().right - (document.documentElement.clientWidth - EDGE);
+      if (over > 0) el.style.setProperty("--shift", `${Math.ceil(over)}px`);
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [pop]);
+}
+
+export function RoutePopover({ routing, id }: { routing: Routing; id: string }) {
+  const pop = useRef<HTMLDivElement>(null);
+  useKeepInView(pop);
+  return (
+    <div className="pop route-pop" id={id} ref={pop} role="group" aria-label="Launch routing">
+      <p>{routeHead(routing)}</p>
+      {routing.members.map((m) => {
+        const { line, why } = memberFacts(routing, m);
+        return (
+          <div className="rrow" key={m.instanceId}>
+            <span className="rdot" data-status={m.status} aria-hidden="true" />
+            <span>{line}</span>
+            {why ? <span className="why">{why}</span> : null}
+          </div>
+        );
+      })}
+      {routing.error ? <p className="why">{routing.error}</p> : null}
+      {routing.runningError ? <p className="why">Running threads unknown: {routing.runningError}</p> : null}
+      <a className="pop-link" href={QUEUE_HREF}>
+        Routing panel in Queue &amp; Graph on the full board
+      </a>
+    </div>
+  );
+}
+
+export function RouteIndicator({ routing }: { routing: Routing }) {
+  const [open, setOpen] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const wrap = useRef<HTMLSpanElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const quiet = useRef(false);
+  const id = useId();
+  const top = routing.members[0];
+
+  const close = useCallback((focus: boolean) => {
+    setPinned(false);
+    setOpen(false);
+    if (focus && btn.current && document.activeElement !== btn.current) {
+      quiet.current = true;
+      btn.current.focus();
+      quiet.current = false;
+    }
+  }, []);
+
+  useOutside(open, wrap, () => close(false));
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      close(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, close]);
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || !open) return;
+    e.preventDefault();
+    e.stopPropagation();
+    close(true);
+  };
+
+  const onBlur = (e: FocusEvent) => {
+    if (pinned || (e.relatedTarget instanceof Node && wrap.current?.contains(e.relatedTarget))) return;
+    setOpen(false);
+  };
+
+  const toggle = () => {
+    const next = !pinned;
+    setPinned(next);
+    setOpen(next);
+  };
+
+  return (
+    <span
+      className="route"
+      ref={wrap}
+      data-open={open ? "" : undefined}
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => {
+        if (!pinned) setOpen(false);
+      }}
+      onKeyDown={onKeyDown}
+      onBlur={onBlur}
+    >
+      <button
+        ref={btn}
+        type="button"
+        className="t-btn route-btn"
+        aria-label={routeSummary(routing)}
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        data-pinned={pinned ? "" : undefined}
+        onFocus={() => {
+          if (!quiet.current) setOpen(true);
+        }}
+        onClick={toggle}
+      >
+        {top ? (
+          <span className="rm">
+            <span className="rdot" data-status={top.status} aria-hidden="true" />
+            <span className="route-label">{routeLabel(routing, top, true)}</span>
+          </span>
+        ) : (
+          <span className="route-label">routing unknown</span>
+        )}
+        <Icon name="chevron" small />
+      </button>
+      {open ? <RoutePopover routing={routing} id={id} /> : null}
+    </span>
+  );
+}
