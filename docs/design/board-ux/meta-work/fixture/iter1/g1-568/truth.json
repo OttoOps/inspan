@@ -1,0 +1,99 @@
+{
+  "seed": 285167126,
+  "first": "workspace",
+  "source": "state.json",
+  "layouts": {
+    "dispatch": {
+      "waiting": [
+        {
+          "ticket": "t3-codemode#972",
+          "reply": "merge",
+          "options": [
+            "merge"
+          ],
+          "target": "OttoOps/t3-codemode PR #941"
+        },
+        {
+          "ticket": "t3-codemode#802",
+          "reply": "merge",
+          "options": [
+            "merge"
+          ],
+          "target": "OttoOps/t3-codemode PR #745"
+        },
+        {
+          "ticket": "t3-codemode#687",
+          "reply": "merge",
+          "options": [
+            "merge"
+          ],
+          "target": "OttoOps/t3-codemode PR #911"
+        },
+        {
+          "ticket": "t3-codemode#770",
+          "reply": "signing ready",
+          "options": [
+            "signing ready"
+          ],
+          "target": "OttoOps/t3-codemode issue #206"
+        }
+      ],
+      "visible": [
+        "t3-codemode#510",
+        "t3-codemode#528",
+        "t3-codemode#687",
+        "t3-codemode#770",
+        "t3-codemode#802",
+        "t3-codemode#972",
+        "web#497",
+        "web#912"
+      ]
+    },
+    "workspace": {
+      "waiting": [
+        {
+          "ticket": "t3-codemode#614",
+          "reply": "merge",
+          "options": [
+            "merge"
+          ],
+          "target": "OttoOps/t3-codemode PR #469"
+        },
+        {
+          "ticket": "t3-codemode#670",
+          "reply": "merge",
+          "options": [
+            "merge"
+          ],
+          "target": "OttoOps/t3-codemode PR #688"
+        },
+        {
+          "ticket": "t3-codemode#197",
+          "reply": "merge",
+          "options": [
+            "merge"
+          ],
+          "target": "OttoOps/t3-codemode PR #826"
+        },
+        {
+          "ticket": "t3-codemode#702",
+          "reply": "keys ready",
+          "options": [
+            "keys ready"
+          ],
+          "target": "OttoOps/t3-codemode issue #868"
+        }
+      ],
+      "visible": [
+        "t3-codemode#197",
+        "t3-codemode#607",
+        "t3-codemode#614",
+        "t3-codemode#670",
+        "t3-codemode#702",
+        "t3-codemode#939",
+        "web#239",
+        "web#736"
+      ]
+    }
+  }
+}

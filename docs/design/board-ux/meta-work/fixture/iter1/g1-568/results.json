@@ -1,0 +1,224 @@
+{
+  "board": "/v2 Needs you tiles (NeedsTile), branch feat/568-needs-you-redesign",
+  "fixture": "variants of docs/design/board-ux/live/state.json from g1_variant.py, seed 285167126, clock 2026-11-19T00:26:30Z",
+  "still": "2000x1250 dark, comfortable rows",
+  "wall_time": "each reader's whole delegated run, from the subagent's reported duration",
+  "layouts": {
+    "workspace": {
+      "still": "workspace-2000-dark.webp",
+      "floor": true,
+      "readers": {
+        "claude-haiku-5-5": {
+          "waiting": [
+            {
+              "ticket": "t3-codemode#702",
+              "target": "",
+              "reply": "keys ready"
+            },
+            {
+              "ticket": "t3-codemode#670",
+              "target": "PR #688",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#197",
+              "target": "PR #826",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#614",
+              "target": "PR #469",
+              "reply": "merge"
+            }
+          ],
+          "unsure": [],
+          "score": {
+            "exact": true,
+            "missed": [],
+            "extra": [],
+            "wrongReply": [],
+            "unsure": []
+          },
+          "wall_time_s": 8.7
+        },
+        "claude-sonnet-5-5": {
+          "waiting": [
+            {
+              "ticket": "t3-codemode#702",
+              "target": "",
+              "reply": "keys ready"
+            },
+            {
+              "ticket": "t3-codemode#670",
+              "target": "PR #688",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#197",
+              "target": "PR #826",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#614",
+              "target": "PR #469",
+              "reply": "merge"
+            }
+          ],
+          "unsure": [],
+          "score": {
+            "exact": true,
+            "missed": [],
+            "extra": [],
+            "wrongReply": [],
+            "unsure": []
+          },
+          "wall_time_s": 3.1
+        },
+        "claude-opus-5-5": {
+          "waiting": [
+            {
+              "ticket": "t3-codemode#702",
+              "target": "",
+              "reply": "keys ready"
+            },
+            {
+              "ticket": "t3-codemode#670",
+              "target": "PR #688",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#197",
+              "target": "PR #826",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#614",
+              "target": "PR #469",
+              "reply": "merge"
+            }
+          ],
+          "unsure": [],
+          "score": {
+            "exact": true,
+            "missed": [],
+            "extra": [],
+            "wrongReply": [],
+            "unsure": []
+          },
+          "wall_time_s": 4.9
+        }
+      }
+    },
+    "dispatch": {
+      "still": "dispatch-2000-dark.webp",
+      "floor": true,
+      "readers": {
+        "claude-haiku-5-5": {
+          "waiting": [
+            {
+              "ticket": "t3-codemode#770",
+              "target": "",
+              "reply": "signing ready"
+            },
+            {
+              "ticket": "t3-codemode#802",
+              "target": "PR #745",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#687",
+              "target": "PR #911",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#972",
+              "target": "PR #941",
+              "reply": "merge"
+            }
+          ],
+          "unsure": [],
+          "score": {
+            "exact": true,
+            "missed": [],
+            "extra": [],
+            "wrongReply": [],
+            "unsure": []
+          },
+          "wall_time_s": 8.6
+        },
+        "claude-sonnet-5-5": {
+          "waiting": [
+            {
+              "ticket": "t3-codemode#770",
+              "target": "",
+              "reply": "signing ready"
+            },
+            {
+              "ticket": "t3-codemode#802",
+              "target": "PR #745",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#687",
+              "target": "PR #911",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#972",
+              "target": "PR #941",
+              "reply": "merge"
+            }
+          ],
+          "unsure": [],
+          "score": {
+            "exact": true,
+            "missed": [],
+            "extra": [],
+            "wrongReply": [],
+            "unsure": []
+          },
+          "wall_time_s": 3.0
+        },
+        "claude-opus-5-5": {
+          "waiting": [
+            {
+              "ticket": "t3-codemode#770",
+              "target": "",
+              "reply": "signing ready"
+            },
+            {
+              "ticket": "t3-codemode#802",
+              "target": "PR #745",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#687",
+              "target": "PR #911",
+              "reply": "merge"
+            },
+            {
+              "ticket": "t3-codemode#972",
+              "target": "PR #941",
+              "reply": "merge"
+            }
+          ],
+          "unsure": [],
+          "score": {
+            "exact": true,
+            "missed": [],
+            "extra": [],
+            "wrongReply": [],
+            "unsure": []
+          },
+          "wall_time_s": 4.5
+        }
+      }
+    }
+  },
+  "owner": {
+    "layout": "workspace",
+    "bar_s": 17.4,
+    "words": null,
+    "time_s": null
+  }
+}
