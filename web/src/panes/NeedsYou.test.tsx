@@ -452,6 +452,38 @@ describe("Needs you pane", () => {
     ]);
   });
 
+  it("takes the answers and link from the loaded message when the card's text was cut short", async () => {
+    const short = card({ text: 'reply "open the PR" to open it', options: ["open the PR", "review again"], label: "widgets#12: mutation grading that finishes" });
+    const { user } = await mount(boardState({ cards: [short] }), { api: { message: vi.fn(async () => ({ body: gateLine, from: "worker-1" })) } });
+    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));
+    await tick(0);
+    const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
+    expect(within(call).getAllByRole("button").map((b) => b.nextElementSibling?.textContent)).toEqual([
+      "Open it with the last review fix unverified by the reviewer",
+      "For one more gpt-6.2-sol round",
+    ]);
+    expect(within(call).getByRole("link", { name: "↗ Diff main…ci/12-grading" })).toBeInTheDocument();
+  });
+
+  it("keeps the notes nested under an answer bullet with that answer", async () => {
+    const body = [gateLine, '- "open the PR": ships now', "  - Warning: bypasses the pending security review", '- "review again": one more round'].join("\n");
+    const { user } = await mount(boardState({ cards: [gateCard()] }), { api: { message: vi.fn(async () => ({ body, from: "worker-1" })) } });
+    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));
+    await tick(0);
+    const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
+    expect(within(call).getByText("Warning: bypasses the pending security review")).toBeInTheDocument();
+  });
+
+  it("keeps the ask when the action line says more than its answers", async () => {
+    const line = '**ACTION NEEDED:** Only after taking a production backup, reply "deploy" to deploy the release, or "hold" to leave production unchanged';
+    const c = card({ text: line, options: ["deploy", "hold"], label: "widgets#12: release" });
+    const { user } = await mount(boardState({ cards: [c] }), { api: { message: vi.fn(async () => ({ body: line, from: "worker-1" })) } });
+    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: release" }));
+    await tick(0);
+    const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
+    expect(within(call).getByText(/production backup/)).toBeInTheDocument();
+  });
+
   it("answers from the full message through the card's undo window", async () => {
     const { api, user } = await mount(boardState({ cards: [gateCard()] }));
     await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));

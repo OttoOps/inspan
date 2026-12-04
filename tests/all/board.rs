@@ -4200,13 +4200,23 @@ return { byTap, keysHeld, closed, byKey, esc, ticketLine, loads };
 const GATE_LINE: &str = "reply \"open the PR\" to open it with the last review fix unverified by the reviewer, or \"review again\" for one more gpt-6.2-sol round, here: https://github.com/acme/widgets/compare/main...ci/41-grading";
 
 fn gate_ctx_scenario(body: &str, then: &str) -> String {
+    gate_ctx_custom(
+        GATE_LINE,
+        &["open the PR", "review again"],
+        &format!("**ACTION NEEDED:** {GATE_LINE}\n{body}"),
+        then,
+    )
+}
+
+fn gate_ctx_custom(line: &str, options: &[&str], body: &str, then: &str) -> String {
     format!(
         r##"
 const line = {line};
+const options = {options};
 const body = {body};
 fetchReply = async (url) => ({{ ok: true, status: 200, json: async () => url.startsWith("/api/msg/") ? {{ body }}
   : url.endsWith("/context") ? {{ id: "a1", thread: "mcp:ticket", message: body }} : {{}} }});
-emitState({{ ...base, cards: base.cards.map((c, i) => i ? c : {{ ...c, text: "**ACTION NEEDED:** " + line, options: ["open the PR", "review again"], label: "widgets#41: mutation grading that finishes" }}) }});
+emitState({{ ...base, cards: base.cards.map((c, i) => i ? c : {{ ...c, text: "**ACTION NEEDED:** " + line, options, label: "widgets#41: mutation grading that finishes" }}) }});
 const c = card(base.cards[0].id);
 c.querySelector('[data-part="fullbtn"]').dispatch("click");
 await flush();
@@ -4223,8 +4233,9 @@ const ctx = {{
 }};
 {then}
 "##,
-        line = serde_json::to_string(GATE_LINE).unwrap(),
-        body = serde_json::to_string(&format!("**ACTION NEEDED:** {GATE_LINE}\n{body}")).unwrap(),
+        line = serde_json::to_string(line).unwrap(),
+        options = serde_json::to_string(options).unwrap(),
+        body = serde_json::to_string(body).unwrap(),
     )
 }
 
@@ -4333,6 +4344,77 @@ async fn a_prose_gate_still_gets_one_row_per_answer_from_its_action_line() {
     );
     assert_eq!(r["msg"], body, "{r}");
     assert_eq!(r["ps"], 1, "{r}");
+}
+
+#[tokio::test]
+async fn a_gate_dialog_reads_its_answers_from_the_loaded_message_when_the_card_was_cut_short() {
+    let (html, st) = two_gate_page().await;
+    let body = format!("**ACTION NEEDED:** {GATE_LINE}");
+    let r = drawer_scenario(
+        &html,
+        &st,
+        &gate_ctx_custom(
+            "reply \"open the PR\" to open it",
+            &["open the PR", "review again"],
+            &body,
+            "return { ...ctx, msg: null };",
+        ),
+    );
+    assert_eq!(
+        r["opts"],
+        json!([
+            ["open the PR", "Open it with the last review fix unverified by the reviewer"],
+            ["review again", "For one more gpt-6.2-sol round"]
+        ]),
+        "{r}"
+    );
+    assert!(r["here"].as_str().unwrap_or("").contains("Diff main"), "{r}");
+}
+
+#[tokio::test]
+async fn a_gate_dialog_keeps_notes_nested_under_an_answer_bullet() {
+    let (html, st) = two_gate_page().await;
+    let body = format!(
+        "**ACTION NEEDED:** {GATE_LINE}\n- \"open the PR\": ships now\n  - Warning: bypasses the pending security review\n- \"review again\": one more round"
+    );
+    let r = drawer_scenario(
+        &html,
+        &st,
+        &gate_ctx_custom(GATE_LINE, &["open the PR", "review again"], &body, "return { ...ctx, msg: null };"),
+    );
+    assert_eq!(r["opts"][0][1], "ships nowWarning: bypasses the pending security review", "{r}");
+}
+
+#[tokio::test]
+async fn a_gate_dialog_leaves_an_oversized_table_as_text() {
+    let (html, st) = two_gate_page().await;
+    let wide = (0..30).map(|i| format!("c{i}")).collect::<Vec<_>>().join(" | ");
+    let sep = vec!["-"; 30].join(" | ");
+    let rows = (0..205).map(|i| format!("| {i} |")).collect::<Vec<_>>().join("\n");
+    let body = format!("{wide}\n{sep}\nx\n\n| n |\n| - |\n{rows}");
+    let r = drawer_scenario(
+        &html,
+        &st,
+        &gate_ctx_scenario(
+            &body,
+            "return { tables: ctx.msg.querySelectorAll(\"table\").length, rows: ctx.msg.querySelectorAll(\"tbody tr\").length };",
+        ),
+    );
+    assert_eq!(r["tables"], 1, "{r}");
+    assert_eq!(r["rows"], 200, "{r}");
+}
+
+#[tokio::test]
+async fn a_gate_dialog_keeps_the_ask_when_the_action_line_says_more_than_its_answers() {
+    let (html, st) = two_gate_page().await;
+    let line = "Only after taking a production backup, reply \"deploy\" to deploy the release, or \"hold\" to leave production unchanged";
+    let body = format!("**ACTION NEEDED:** {line}");
+    let r = drawer_scenario(
+        &html,
+        &st,
+        &gate_ctx_custom(line, &["deploy", "hold"], &body, "return { ...ctx, msg: null };"),
+    );
+    assert!(r["ask"].as_str().unwrap_or("").contains("production backup"), "{r}");
 }
 
 #[tokio::test]

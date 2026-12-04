@@ -3138,6 +3138,7 @@ function mdInline(s, tail, inLabel, end) {
   return out;
 }
 
+const MD_MAX_COLS = 24, MD_MAX_ROWS = 200;
 const MD_SEP = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
 const mdCells = (line) => line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/).map((x) => x.trim().replace(/\\\|/g, "|"));
 
@@ -3154,8 +3155,8 @@ function mdBlocks(src, cut) {
     const inl = (t) => mdInline(t, tail, false, end);
     let m;
     if (!line.trim()) { cur = null; return; }
-    if (cur && cur.t === "table" && line.includes("|")) { cur.rows.push(mdCells(line).map(inl)); return; }
-    if (line.includes("|") && n + 1 < lines.length && MD_SEP.test(lines[n + 1]) && MD_SEP.exec(lines[n + 1])[0].includes("-")) {
+    if (cur && cur.t === "table" && line.includes("|") && cur.rows.length < MD_MAX_ROWS) { cur.rows.push(mdCells(line).map(inl)); return; }
+    if (line.includes("|") && n + 1 < lines.length && MD_SEP.test(lines[n + 1]) && MD_SEP.exec(lines[n + 1])[0].includes("-") && mdCells(line).length <= MD_MAX_COLS) {
       const head = mdCells(line);
       const align = mdCells(lines[n + 1]).map((x) => /^:-+:$/.test(x) ? "center" : /-:$/.test(x) ? "right" : /^:-/.test(x) ? "left" : "");
       blocks.push((cur = { t: "table", head: head.map(inl), align, rows: [] }));
@@ -5119,12 +5120,17 @@ function gateParts(c, body) {
   const opts = answerable(c) ? c.options || [] : [];
   const want = new Map(opts.map((o, i) => [optKey(o), i]));
   const why = opts.map(() => null);
+  const subs = opts.map(() => []);
   let ask = null;
   const blocks = [];
-  let dropped = false;
+  let owner = -1;
+  const push = (b) => {
+    const prev = blocks[blocks.length - 1];
+    blocks.push(b.items && b.cont && !(prev && prev.t === b.t) ? { ...b, cont: false } : b);
+  };
   for (const b of mdBlocks(body)) {
-    if (b.depth && dropped) continue;
-    dropped = false;
+    if (b.depth && owner >= 0) { subs[owner].push({ ...b, depth: 0 }); continue; }
+    owner = -1;
     const l = b.t === "p" ? b.lines[0] || [] : [];
     if (!ask && l[0] && l[0].t === "b" && /^decide:?$/i.test(mdPlain(l[0].kids).trim())) {
       const r = l[1];
@@ -5132,18 +5138,35 @@ function gateParts(c, body) {
       continue;
     }
     if (b.items && !b.depth && want.size) {
-      const items = b.items.filter((it) => {
+      const items = b.items.filter((it, n) => {
         const hit = optItem(it, want);
         if (!hit || why[hit.i]) return true;
         why[hit.i] = hit.lines;
+        if (n === b.items.length - 1) owner = hit.i;
         return false;
       });
-      if (!items.length) { dropped = true; continue; }
-      if (items.length < b.items.length) { blocks.push({ ...b, items }); continue; }
+      if (!items.length) continue;
+      if (items.length < b.items.length) { push({ ...b, items }); continue; }
     }
-    blocks.push(b);
+    push(b);
   }
-  return { ask, why, blocks };
+  return { ask, why, subs, blocks };
+}
+
+function actText(body) {
+  for (const l of String(body || "").replace(/\r\n?/g, "\n").split("\n")) {
+    const i = l.indexOf(ACT_MARK);
+    if (i >= 0) return l.slice(i + ACT_MARK.length).trim() || null;
+  }
+  return null;
+}
+
+function askCovered(c) {
+  let s = unmark(actionOf(c.text).line).replace(/\s+/g, " ");
+  const hi = unquoted(s).search(HERE_AT);
+  if (hi >= 0) s = s.slice(0, hi);
+  const first = s.search(/"[^"]*"|“[^”]*”/u);
+  return first >= 0 && /^[\s,:;.]*(?:(?:please|either|just|reply|answer|say|with|one of)\b[\s,:;.]*)*$/i.test(s.slice(0, first));
 }
 
 function optWhy(c) {
@@ -5185,7 +5208,6 @@ function paintCardCtx() {
   if (card && card._card) cardCtx.c = card._card;
   const c = cardCtx.c;
   if (!card || !c) return;
-  const p = parseAsk(c, true);
   const ix = refIndex(c.at, c.text);
   const named = /^(\S+#\d+):\s+(.+)$/s.exec(c.label || "");
   setText($("cc-h"), named ? cap(named[2].trim()) : c.label || "Card " + c.id);
@@ -5200,11 +5222,14 @@ function paintCardCtx() {
   setText($("cc-ask-h"), tone === "report" ? "Reported" : "Your call");
   const f = card._full;
   const ok = !!(c.handle && f && f.ok);
-  const parts = ok ? gateParts(c, gateBody(f.text)) : { ask: null, why: [], blocks: [] };
+  const parts = ok ? gateParts(c, gateBody(f.text)) : { ask: null, why: [], subs: [], blocks: [] };
+  const act = ok ? actText(f.text) : null;
+  const cc = act ? { ...c, text: act } : c;
+  const p = parseAsk(cc, true);
   const opts = answerable(c) ? c.options || [] : [];
-  const said = optWhy(c);
+  const said = optWhy(cc);
   const why = opts.map((_, i) => parts.why[i] ? { md: parts.why[i] } : said[i] ? { text: said[i] } : null);
-  const rows = opts.length >= 2 && why.every(Boolean);
+  const rows = opts.length >= 2 && why.every(Boolean) && askCovered(cc);
   const ask = $("cc-ask");
   const asked = parts.ask && parts.ask.map((l) => ix ? refInline(l, ix) : l);
   if (asked) refPaint(ask, "\u0000decide" + JSON.stringify(parts.ask) + refSig([{ t: "p", lines: asked }]), () => mdLines(asked));
@@ -5213,10 +5238,13 @@ function paintCardCtx() {
   const box = $("cc-opts");
   box.hidden = !opts.length;
   const whyMd = why.map((w) => w && w.md ? w.md.map((l) => ix ? refInline(l, ix) : l) : null);
-  refPaint(box, "\u0000opts" + JSON.stringify([opts, why, inst(c)]) + refSig([{ t: "p", lines: whyMd.flat().filter(Boolean) }]), () => opts.map((o, i) => {
+  const subs = opts.map((_, i) => parts.subs[i] && parts.subs[i].length ? (ix ? refBlocks(parts.subs[i], ix) : parts.subs[i]) : null);
+  refPaint(box, "\u0000opts" + JSON.stringify([opts, why, parts.subs, inst(c)]) + refSig([{ t: "p", lines: whyMd.flat().filter(Boolean) }, ...subs.flat().filter(Boolean)]), () => opts.map((o, i) => {
     const w = why[i];
-    const note = !w ? null : w.md ? h("span", { class: "cc-why" }, mdLines(whyMd[i])) : h("span", { class: "cc-why" });
-    if (note && w.text) refText(note, w.text, ix);
+    const sub = subs[i] ? h("div", { class: "cc-md" }, mdEls(subs[i], { kv: true })) : null;
+    const lead = w && w.text ? h("span", {}) : null;
+    if (lead) refText(lead, w.text, ix);
+    const note = !w && !sub ? null : h("div", { class: "cc-why" }, w && w.md ? mdLines(whyMd[i]) : lead, sub);
     return h("div", { class: "cc-opt" },
       h("button", { class: "btn answer", type: "button", "data-copt": String(i + 1), "aria-label": o + ", reply to " + cardLabel(c), onclick: () => ctxAnswer(i + 1) }, o),
       note);

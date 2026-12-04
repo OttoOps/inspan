@@ -52,6 +52,8 @@ export function mdPlain(inl: Line): string {
   return inl.map((n) => (n.t === "text" || n.t === "code" ? n.s : n.t === "b" ? mdPlain(n.kids) : n.bare || !n.kids.length ? n.href : mdPlain(n.kids))).join("");
 }
 
+export const TABLE_MAX_COLS = 24;
+export const TABLE_MAX_ROWS = 200;
 const SEP = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
 const cells = (line: string) =>
   line
@@ -75,12 +77,12 @@ export function mdBlocks(src: string): Block[] {
       cur = null;
       return;
     }
-    if (cur?.t === "table" && line.includes("|")) {
+    if (cur?.t === "table" && line.includes("|") && cur.rows.length < TABLE_MAX_ROWS) {
       cur.rows.push(cells(line).map((c) => mdInline(c)));
       return;
     }
     const next = lines[n + 1];
-    if (line.includes("|") && next !== undefined && SEP.test(next) && next.includes("-")) {
+    if (line.includes("|") && next !== undefined && SEP.test(next) && next.includes("-") && cells(line).length <= TABLE_MAX_COLS) {
       const align = cells(next).map((x) => (/^:-+:$/.test(x) ? "center" : /-:$/.test(x) ? "right" : /^:-/.test(x) ? "left" : ""));
       blocks.push((cur = { t: "table", head: cells(line).map((c) => mdInline(c)), align, rows: [] }));
       top = null;
@@ -173,19 +175,28 @@ function optItem(it: Line[], want: Map<string, number>): { i: number; lines: Lin
 export interface GateParts {
   ask: Line[] | null;
   why: (Line[] | null)[];
+  subs: Block[][];
   blocks: Block[];
 }
 
 export function gateParts(options: readonly string[], body: string): GateParts {
   const want = new Map(options.map((o, i) => [optKey(o), i]));
   const why: (Line[] | null)[] = options.map(() => null);
+  const subs: Block[][] = options.map(() => []);
   let ask: Line[] | null = null;
   const blocks: Block[] = [];
-  let dropped = false;
+  let owner = -1;
+  const push = (b: Block) => {
+    const prev = blocks[blocks.length - 1];
+    blocks.push((b.t === "ul" || b.t === "ol") && b.cont && !(prev && prev.t === b.t) ? { ...b, cont: false } : b);
+  };
   for (const b of mdBlocks(body)) {
     const list = b.t === "ul" || b.t === "ol" ? b : null;
-    if (list?.depth && dropped) continue;
-    dropped = false;
+    if (list?.depth && owner >= 0) {
+      subs[owner]?.push({ ...list, depth: 0 });
+      continue;
+    }
+    owner = -1;
     const l = b.t === "p" ? (b.lines[0] ?? []) : [];
     const f = l[0];
     if (!ask && b.t === "p" && f?.t === "b" && /^decide:?$/i.test(mdPlain(f.kids).trim())) {
@@ -194,24 +205,39 @@ export function gateParts(options: readonly string[], body: string): GateParts {
       continue;
     }
     if (list && !list.depth && want.size) {
-      const items = list.items.filter((it) => {
+      const items = list.items.filter((it, n) => {
         const hit = optItem(it, want);
         if (!hit || why[hit.i]) return true;
         why[hit.i] = hit.lines;
+        if (n === list.items.length - 1) owner = hit.i;
         return false;
       });
-      if (!items.length) {
-        dropped = true;
-        continue;
-      }
+      if (!items.length) continue;
       if (items.length < list.items.length) {
-        blocks.push({ ...list, items });
+        push({ ...list, items });
         continue;
       }
     }
-    blocks.push(b);
+    push(b);
   }
-  return { ask, why, blocks };
+  return { ask, why, subs, blocks };
+}
+
+export function actionText(body: string): string | null {
+  for (const l of body.replace(/\r\n?/g, "\n").split("\n")) {
+    const i = l.indexOf(MARK);
+    if (i >= 0) return l.slice(i + MARK.length).trim() || null;
+  }
+  return null;
+}
+
+export function askCovered(text: string, options: readonly string[]): boolean {
+  let s = text.replace(/\*\*ACTION NEEDED:\*\*\s*/g, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ");
+  const hi = unquoted(s).search(HERE_AT);
+  if (hi >= 0) s = s.slice(0, hi);
+  const first = s.search(new RegExp(QUOTED, "u"));
+  if (first < 0 || !options.length) return false;
+  return /^[\s,:;.]*(?:(?:please|either|just|reply|answer|say|with|one of)\b[\s,:;.]*)*$/i.test(s.slice(0, first));
 }
 
 export function optWhy(text: string, options: readonly string[]): (string | null)[] {
