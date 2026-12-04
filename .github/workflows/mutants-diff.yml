@@ -45,6 +45,7 @@ jobs:
       base: ${{ steps.scope.outputs.base }}
       shards: ${{ steps.count.outputs.shards }}
       count: ${{ steps.count.outputs.count }}
+      width: ${{ steps.scope.outputs.width }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,6 +59,7 @@ jobs:
           BASE: ${{ inputs.base }}
           HEAD_SHA: ${{ inputs.head }}
           PR: ${{ inputs.pr }}
+          RUN_ID: ${{ github.run_id }}
         run: |
           [[ -z $PR || $PR =~ ^[1-9][0-9]*$ ]] || { echo "pr must be a pull request number, got '$PR'"; exit 1; }
           head=$(git rev-parse --verify "${HEAD_SHA:-HEAD}^{commit}")
@@ -84,9 +86,15 @@ jobs:
             } >>"$GITHUB_STEP_SUMMARY"
             exit 0
           }
-          active=$(gh run list -R "$REPO" -w mutants-nightly.yml -s in_progress -L 20 --json event --jq '[.[].event] | join(" ")')
-          busy=$(python3 .github/scripts/mutants_nightly.py run-type workflow_dispatch "" diff "" "$active")
-          [[ $(sed -n 's/^run=//p' <<<"$busy") == true ]] || skip "$(sed -n 's/^reason=//p' <<<"$busy")"
+          nightly=$(gh run list -R "$REPO" -w mutants-nightly.yml -s in_progress -L 20 --json event,displayTitle)
+          prs=$(gh run list -R "$REPO" -w mutants-diff.yml -s in_progress -L 20 --json databaseId \
+            --jq "[.[] | select(.databaseId != $RUN_ID)] | length")
+          slots=$(python3 .github/scripts/mutants_nightly.py pr-width "$nightly" "$prs")
+          val() { sed -n "s/^$1=//p" <<<"$slots"; }
+          [[ $(val run) == true ]] || skip "$(val reason)"
+          note=$(val note)
+          [[ -z $note ]] || echo "$note" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "width=$(val width)" >>"$GITHUB_OUTPUT"
           mkdir -p plan
           git diff --no-ext-diff --no-color --src-prefix=a/ --dst-prefix=b/ "$base" "$head" >plan/pr.diff
           files=$(git diff --name-only --no-renames "$base" "$head" | python3 .github/scripts/mutants-scope.py .cargo/mutants.toml)
@@ -116,6 +124,8 @@ jobs:
       - name: Count the mutants and size the shards
         id: count
         if: steps.scope.outputs.run == 'true'
+        env:
+          WIDTH: ${{ steps.scope.outputs.width }}
         run: |
           cargo mutants --list --json --in-diff plan/pr.diff >plan/mutants.json
           count=$(jq -s 'add // [] | length' plan/mutants.json)
@@ -130,7 +140,7 @@ jobs:
           sizing=$(python3 "$RUNNER_TEMP/mutants_nightly.py" shards "$count")
           echo "$sizing" >>"$GITHUB_OUTPUT"
           echo "run=true" >>"$GITHUB_OUTPUT"
-          echo "Planned $count mutants across $(sed -n 's/^count=//p' <<<"$sizing") shards, 20 at a time." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Planned $count mutants across $(sed -n 's/^count=//p' <<<"$sizing") shards, $WIDTH at a time." | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: steps.scope.outputs.run == 'true'
         with:
@@ -146,7 +156,7 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 20
+      max-parallel: ${{ fromJSON(needs.plan.outputs.width) }}
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
