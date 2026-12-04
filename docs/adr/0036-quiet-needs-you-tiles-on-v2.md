@@ -57,6 +57,9 @@ number, took 20 s against an 18.0 s bar; with the ink fill his third look
 passed in 15.8 s against 16.6 s. A blocker tile stays flat;
 its kind line reads `Blocker` in `vermilion-text` with the warning triangle.
 Amber marks only the pane's count badge.
+The tab order follows the tile's visual order: the answers, `⋯`, then
+`Full ask`, in place of the brief's `Full ask`, answers, `⋯`, which assumed
+the reply at the foot.
 
 The Ochre Interrupt and Full-Border Framing rules in `DESIGN.md` keep
 applying everywhere else, and name these tiles as their exception.

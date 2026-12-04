@@ -55,6 +55,15 @@ Every still also passed the floor on `/v2`: each tile wholly in view, its
 number matching its ticket, its answers matching the card's, and every
 answer enabled (`<layout>-floor.json`).
 
+The review before merge found that the floor counted a tile clipped by the
+pane's own scroll box as in view, and asked for small fixes that change the
+tiles' look a little: the repository and age text moved from `ink-muted` to
+`ink-secondary` for contrast, and the Undo strip now fits the reply row.
+`capture.mjs` now measures each tile against the pane too, and the round 3
+states pass that floor on the fixed build
+(`round3/<layout>-floor-recheck.json`). The stills stay as the owner and the
+readers saw them.
+
 ## Round 3, unlooked
 
 [`round3-unlooked/`](round3-unlooked/results.json) was drawn on the round 2
