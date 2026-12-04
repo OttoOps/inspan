@@ -4168,9 +4168,9 @@ return { byTap, keysHeld, closed, byKey, esc, ticketLine, loads };
     assert_eq!(tap["kw"], "Choice gate", "{r}");
     assert_eq!(tap["same"], true, "the dialog shows the card's prompt whole: {r}");
     assert!(tap["ask"].as_str().unwrap().contains("per the checklist"), "{r}");
-    assert!(
-        tap["msg"].as_str().unwrap().contains("- [ ] store the identity"),
-        "the gate's full body carries the checklist: {r}"
+    assert_eq!(
+        tap["msg"], "Windows signing checklist:\u{2610}To do: pick Azure Artifact Signing, an OV cert or SignPath\u{2610}To do: store the identity",
+        "the gate's body carries the checklist as to-do items, without the action line the ask already shows: {r}"
     );
     assert!(tap["thread"].as_str().unwrap().starts_with("Before you reply, the checklist."), "{r}");
     assert_eq!(tap["note"], Value::Null, "{r}");
@@ -4194,6 +4194,126 @@ return { byTap, keysHeld, closed, byKey, esc, ticketLine, loads };
         json!(["/api/msg/m", "/api/cards/a1/context", "/api/cards/a1/context"]),
         "the full message loads once per decision, the thread's message on each open: {r}"
     );
+}
+
+const GATE_LINE: &str = "reply \"open the PR\" to open it with the last review fix unverified by the reviewer, or \"review again\" for one more gpt-6.2-sol round, here: https://github.com/acme/widgets/compare/main...ci/41-grading";
+
+fn gate_ctx_scenario(body: &str, then: &str) -> String {
+    format!(
+        r##"
+const line = {line};
+const body = {body};
+fetchReply = async (url) => ({{ ok: true, status: 200, json: async () => url.startsWith("/api/msg/") ? {{ body }}
+  : url.endsWith("/context") ? {{ id: "a1", thread: "mcp:ticket", message: body }} : {{}} }});
+emitState({{ ...base, cards: base.cards.map((c, i) => i ? c : {{ ...c, text: "**ACTION NEEDED:** " + line, options: ["open the PR", "review again"], label: "widgets#41: mutation grading that finishes" }}) }});
+const c = card(base.cards[0].id);
+c.querySelector('[data-part="fullbtn"]').dispatch("click");
+await flush();
+const byId = (name) => document.getElementById(name);
+const txt = (el) => el.textContent;
+const all = (root, sel) => root.querySelectorAll(sel).map(txt);
+const ctx = {{
+  ref: byId("cc-ref").hidden ? null : byId("cc-ref").textContent,
+  title: byId("cc-h").textContent,
+  ask: byId("cc-ask").hidden ? null : byId("cc-ask").textContent,
+  opts: byId("cc-opts").querySelectorAll(".cc-opt").map((o) => [o.querySelector("button").textContent, o.querySelector(".cc-why") ? o.querySelector(".cc-why").textContent : null]),
+  here: byId("cc-here").textContent,
+  msg: byId("cc-msg"),
+}};
+{then}
+"##,
+        line = serde_json::to_string(GATE_LINE).unwrap(),
+        body = serde_json::to_string(&format!("**ACTION NEEDED:** {GATE_LINE}\n{body}")).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn a_gate_message_reads_as_the_decision_then_its_structured_details() {
+    let (html, st) = two_gate_page().await;
+    let body = "**Decide:** Open the PR now, or run one more review round?
+- \"open the PR\": the S3 fix ships without a reviewer re-check
+- \"review again\": one more gpt-6.2-sol round on the S3 fix
+
+### At a glance
+- **Review:** 5 rounds, budget spent
+- **Findings:** 4 resolved, 1 open
+
+### Open (1)
+- **S3** upload races leftover writers
+  - **Reviewer:** nextest keeps appending after an OOM kill
+  - **Fix:** stop the `mutants-$SHARD` scope
+
+### Resolved (2)
+- \u{2713} S1 completion marker
+- [x] S2 fork docs
+
+### Evidence
+| Graded | Caught | Missed |
+| --- | --- | --- |
+| widgets#40 diff | 24 | 3 |
+| widgets#39 acceptance | 68 | 12 |";
+    let r = drawer_scenario(
+        &html,
+        &st,
+        &gate_ctx_scenario(
+            body,
+            r##"
+const m = ctx.msg;
+const out = { ...ctx, msg: m.textContent,
+  heads: all(m, "h4"), keys: all(m, ".md-kv dt"), nested: m.querySelectorAll("li .md-kv").length,
+  ticks: m.querySelectorAll("li.md-task").map((li) => li.className), cols: m.querySelectorAll("td").map((td) => td.className || ""),
+  code: all(m, "code") };
+byId("cc-opts").querySelectorAll("button")[1].dispatch("click");
+out.closed = !byId("cc-dlg").open;
+advance(5000);
+out.sent = answers().map((f) => JSON.parse(f.body).text || JSON.parse(f.body).answer || f.body);
+return out;
+"##,
+        ),
+    );
+    assert_eq!(r["ref"], "widgets#41", "{r}");
+    assert_eq!(r["title"], "Mutation grading that finishes", "the human title leads, the ref sits beside it: {r}");
+    assert_eq!(r["ask"], "Open the PR now, or run one more review round?", "the Decide line is the question: {r}");
+    assert_eq!(
+        r["opts"],
+        json!([
+            ["open the PR", "the S3 fix ships without a reviewer re-check"],
+            ["review again", "one more gpt-6.2-sol round on the S3 fix"]
+        ]),
+        "each answer carries what it does: {r}"
+    );
+    assert_eq!(r["here"], "\u{2197} Diff main\u{2026}ci/41-grading", "{r}");
+    let msg = r["msg"].as_str().unwrap();
+    for gone in ["ACTION NEEDED", "Decide", "ships without", "**", "|"] {
+        assert!(!msg.contains(gone), "the details drop {gone:?}: {r}");
+    }
+    assert_eq!(r["heads"], json!(["At a glance", "Open (1)", "Resolved (2)", "Evidence"]), "{r}");
+    assert_eq!(r["keys"], json!(["Review", "Findings", "Reviewer", "Fix"]), "labelled lists read as key and value: {r}");
+    assert_eq!(r["nested"], 1, "an indented list nests under its item: {r}");
+    assert_eq!(r["ticks"], json!(["md-task t-done", "md-task t-done"]), "{r}");
+    assert_eq!(r["cols"], json!(["", "a-right num", "a-right num", "", "a-right num", "a-right num"]), "numbers align right: {r}");
+    assert_eq!(r["code"], json!(["mutants-$SHARD"]), "{r}");
+    assert_eq!(r["closed"], true, "an answer in the dialog closes it: {r}");
+    assert_eq!(r["sent"].as_array().unwrap().len(), 1, "it goes through the card's undo window: {r}");
+    assert!(r["sent"][0].as_str().unwrap_or_default().contains("review again") || r["sent"][0] == "review again", "{r}");
+}
+
+#[tokio::test]
+async fn a_prose_gate_still_gets_one_row_per_answer_from_its_action_line() {
+    let (html, st) = two_gate_page().await;
+    let body = "Review loop ran 5 rounds. Open: S3, a race between an aborted shard's upload and leftover writers.";
+    let r = drawer_scenario(&html, &st, &gate_ctx_scenario(body, "return { ...ctx, msg: ctx.msg.textContent, ps: ctx.msg.querySelectorAll(\"p\").length };"));
+    assert_eq!(r["ask"], Value::Null, "the rows stand in for the long reply sentence: {r}");
+    assert_eq!(
+        r["opts"],
+        json!([
+            ["open the PR", "Open it with the last review fix unverified by the reviewer"],
+            ["review again", "For one more gpt-6.2-sol round"]
+        ]),
+        "{r}"
+    );
+    assert_eq!(r["msg"], body, "{r}");
+    assert_eq!(r["ps"], 1, "{r}");
 }
 
 #[tokio::test]
