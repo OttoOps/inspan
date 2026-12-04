@@ -110,6 +110,7 @@ describe("filter matching", () => {
     expect(textHit(["see https://github.com/acme/widgets/pull/82 first"], termsOf("https://github.com/acme/widgets/pull/8"))).toBe(false);
     expect(textHit(["see https://github.com/acme/widgets/issues/8#top"], termsOf("https://github.com/acme/widgets/pull/8"))).toBe(true);
     expect(textHit(["see https://github.com/acme/widgets/pull/8abc"], termsOf("https://github.com/acme/widgets/pull/8"))).toBe(false);
+    expect(textHit(["see https://github.com/acme/widgets/pull/8%30"], termsOf("https://github.com/acme/widgets/pull/8"))).toBe(false);
   });
 
   it("matches an initiative by its name or through its tickets", () => {

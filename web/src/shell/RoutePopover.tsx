@@ -23,11 +23,15 @@ function useKeepInView(pop: RefObject<HTMLDivElement | null>): void {
     refit.current = fit;
     fit();
     window.addEventListener("resize", fit);
+    const host = el.closest(".tele") ?? document.body;
     const strip = new ResizeObserver(fit);
-    strip.observe(el.closest(".tele") ?? document.body);
+    strip.observe(host);
+    const moved = new MutationObserver(fit);
+    moved.observe(host, { childList: true, subtree: true, characterData: true });
     return () => {
       window.removeEventListener("resize", fit);
       strip.disconnect();
+      moved.disconnect();
     };
   }, [pop]);
 }
