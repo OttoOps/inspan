@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import sys
 import tempfile
@@ -216,6 +218,65 @@ class TestAlert(unittest.TestCase):
         self.assertEqual(len(reasons), 1)
         self.assertIn("shards 3, 7 on this run", reasons[0])
         self.assertIn("shards 4 on the previous run (https://example.test/run)", reasons[0])
+
+
+class TestSurvivors(unittest.TestCase):
+    MISSED = [
+        "src/wf.rs:10:5: replace == with != in Wf::bind",
+        "src/wf.rs:20:9: delete ! in Wf::close",
+    ]
+
+    def test_key_drops_the_line_and_column(self) -> None:
+        self.assertEqual(mn.survivor_key("src/wf.rs:10:5: replace == with != in Wf::bind"), "src/wf.rs: replace == with != in Wf::bind")
+
+    def test_no_previous_report_reports_nothing_new(self) -> None:
+        self.assertEqual(mn.new_survivors(None, self.MISSED), [])
+
+    def test_a_moved_survivor_is_not_new(self) -> None:
+        known = ["src/wf.rs: replace == with != in Wf::bind"]
+        missed = ["src/wf.rs:14:5: replace == with != in Wf::bind", "src/wf.rs:20:9: delete ! in Wf::close"]
+        self.assertEqual(mn.new_survivors(known, missed), ["src/wf.rs:20:9: delete ! in Wf::close"])
+
+    def test_a_second_copy_of_a_known_survivor_is_new(self) -> None:
+        known = ["src/wf.rs: delete ! in Wf::close"]
+        missed = ["src/wf.rs:20:9: delete ! in Wf::close", "src/wf.rs:30:9: delete ! in Wf::close"]
+        self.assertEqual(mn.new_survivors(known, missed), ["src/wf.rs:30:9: delete ! in Wf::close"])
+
+    def test_a_complete_full_run_replaces_the_known_list(self) -> None:
+        known = ["src/board.rs: delete ! in gone"]
+        self.assertEqual(
+            mn.next_known(known, self.MISSED, reset=True),
+            ["src/wf.rs: delete ! in Wf::close", "src/wf.rs: replace == with != in Wf::bind"],
+        )
+
+    def test_other_runs_add_to_the_known_list(self) -> None:
+        known = ["src/board.rs: delete ! in kept", "src/wf.rs: delete ! in Wf::close"]
+        self.assertEqual(
+            mn.next_known(known, self.MISSED, reset=False),
+            ["src/board.rs: delete ! in kept", "src/wf.rs: delete ! in Wf::close", "src/wf.rs: replace == with != in Wf::bind"],
+        )
+
+    def test_cli_writes_the_known_list_and_prints_the_new_survivors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "missed.txt").write_text("\n".join(self.MISSED) + "\n")
+            (root / "known.txt").write_text("src/wf.rs: replace == with != in Wf::bind\n")
+            out = root / "next.txt"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                mn.main(["survivors", str(root / "missed.txt"), str(root / "known.txt"), "0", str(out)])
+            self.assertEqual(buf.getvalue(), "src/wf.rs:20:9: delete ! in Wf::close\n")
+            self.assertEqual(out.read_text().splitlines(), sorted(mn.survivor_key(m) for m in self.MISSED))
+
+    def test_cli_baseline_without_a_known_list(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "missed.txt").write_text("\n".join(self.MISSED) + "\n")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                mn.main(["survivors", str(root / "missed.txt"), "", "0", str(root / "next.txt")])
+            self.assertEqual(buf.getvalue(), "")
+            self.assertEqual(len((root / "next.txt").read_text().splitlines()), 2)
 
 
 if __name__ == "__main__":
