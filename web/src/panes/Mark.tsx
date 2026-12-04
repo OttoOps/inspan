@@ -11,14 +11,26 @@ export type MarkState =
   | "idle"
   | "done"
   | "adv"
+  | "pr-open"
+  | "pr-queued"
   | "pr-closed"
   | "pr-merged"
   | "pr-green"
   | "pr-review"
-  | "alert";
+  | "alert"
+  | "external";
 
 const S = { fill: "none", stroke: "currentColor" } as const;
 const round = { strokeLinecap: "round", strokeLinejoin: "round" } as const;
+
+const PR_BRANCH = (
+  <g fill="none" stroke="currentColor" strokeWidth="1.4">
+    <circle cx="3" cy="2.5" r="1.4" />
+    <circle cx="3" cy="9.5" r="1.4" />
+    <circle cx="9" cy="9.5" r="1.4" />
+    <path d="M3 4v4M9 8V5.2c0-.9-.6-1.5-1.5-1.5H5.6" />
+  </g>
+);
 
 const SHAPES: Record<MarkState, ReactNode> = {
   need: <path d="M6 .8 11.2 6 6 11.2.8 6z" fill="currentColor" />,
@@ -40,14 +52,9 @@ const SHAPES: Record<MarkState, ReactNode> = {
   idle: <circle cx="6" cy="6" r="4.4" {...S} strokeWidth="1.4" />,
   done: <path d="M1.5 6.5l3 3 6-7" {...S} strokeWidth="2" {...round} />,
   adv: <circle cx="6" cy="6" r="4.2" fill="currentColor" />,
-  "pr-closed": (
-    <g {...S} strokeWidth="1.4">
-      <circle cx="3" cy="2.5" r="1.4" />
-      <circle cx="3" cy="9.5" r="1.4" />
-      <circle cx="9" cy="9.5" r="1.4" />
-      <path d="M3 4v4M9 8V5.2c0-.9-.6-1.5-1.5-1.5H5.6" />
-    </g>
-  ),
+  "pr-open": PR_BRANCH,
+  "pr-queued": PR_BRANCH,
+  "pr-closed": PR_BRANCH,
   "pr-merged": (
     <g {...S} strokeWidth="1.4">
       <circle cx="3" cy="2.5" r="1.4" />
@@ -72,6 +79,12 @@ const SHAPES: Record<MarkState, ReactNode> = {
     <g {...S}>
       <path d="M6 1.4 11 10.4H1z" strokeWidth="1.4" strokeLinejoin="round" />
       <path d="M6 4.6v2.6M6 8.7v.1" strokeWidth="1.5" strokeLinecap="round" />
+    </g>
+  ),
+  external: (
+    <g {...S} strokeWidth="1.4" {...round}>
+      <path d="M6.8 1.6h3.6v3.6M10.4 1.6 5.6 6.4" />
+      <path d="M8.8 7.4v3H1.6V3.2h3" />
     </g>
   ),
 };

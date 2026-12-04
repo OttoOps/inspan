@@ -6,7 +6,7 @@ import { AD_HOC, ownState, tixKey, titleOf, workerState, type Dispatch, type Tic
 type PrMark = MarkState;
 export type StationKind = "gate" | "blocked" | "ready" | "review" | "running" | "paused" | "remaining" | "merged" | "done";
 
-const PR_KIND: Record<string, [StationKind, PrMark, string]> = {
+export const PR_KIND: Readonly<Record<string, [StationKind, PrMark, string]>> = {
   merged: ["merged", "pr-merged", "merged"],
   closed: ["remaining", "pr-closed", "closed"],
   queued: ["ready", "pr-green", "queued"],
@@ -37,12 +37,12 @@ export function livePr(pr: TreePr | null | undefined): LivePr | null {
   return pr && safeUrl(pr.url) && pr.number ? (pr as LivePr) : null;
 }
 
-function prState(pr: TreePr): string {
+export function prState(pr: TreePr): string {
   const s = (pr.state || "open").toLowerCase();
   return PR_STATES.has(s) ? s : "open";
 }
 
-function prExec(pr: TreePr): "pr-green" | "pr-review" | "alert" | null {
+export function prExec(pr: TreePr): "pr-green" | "pr-review" | "alert" | null {
   if (!safeUrl(pr.url)) return null;
   const st = prState(pr);
   if (st === "queued") return "pr-green";
@@ -66,7 +66,7 @@ export function prVerdict(pr: TreePr): string {
   return exec === "pr-green" ? "ready" : exec === "alert" ? "failing" : "review";
 }
 
-function prRepo(pr: TreePr): string {
+export function prRepo(pr: TreePr): string {
   const ref = prRefs(pr.url ?? "")[0];
   return (pr.repository || (ref ? ref[0] : "")).toLowerCase();
 }
@@ -180,7 +180,7 @@ export function prTitle(r: PrRow): string {
   return (w && (w.humanTitle || w.issueTitle)) || titleOf(r.t) || (w ? shortLabel(w, r.t) : r.t.label);
 }
 
-function shortLabel(w: TreeWorker, t: Ticket): string {
+export function shortLabel(w: TreeWorker, t: Ticket): string {
   const l = w.label ?? "";
   if (t.label && l.startsWith(`${t.label} `)) return l.slice(t.label.length + 1);
   const n = /#(\d+)$/.exec(t.label);

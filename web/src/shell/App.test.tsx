@@ -39,7 +39,7 @@ function renderApp(state: BoardApi["state"] = () => new Promise<never>(() => {})
 describe("App shell", () => {
   it("shows a loading line until the first snapshot arrives", () => {
     renderApp();
-    expect(screen.getAllByText("Loading the board.")).toHaveLength(3);
+    expect(screen.getAllByText("Loading the board.")).toHaveLength(4);
     expect(screen.getByText("Connecting")).toBeInTheDocument();
   });
 

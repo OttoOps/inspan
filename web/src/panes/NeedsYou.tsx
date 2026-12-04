@@ -31,7 +31,7 @@ function KindPill({ card, tone }: { card: PlacedCard; tone: Tone }) {
   );
 }
 
-function ThreadLink({ href, label, children }: { href: string; label: string; children: string }) {
+export function ThreadLink({ href, label, children }: { href: string; label: string; children: string }) {
   const store = useBoardStore();
   const click = (e: MouseEvent<HTMLAnchorElement>) => {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;

@@ -1,0 +1,428 @@
+import { cardKey } from "../api/board";
+import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { countsOf, progressOf, trackerOf } from "./initiatives";
+import type { MarkState } from "./Mark";
+import { answeredText, FAIL_KINDS, knownCardWord, parseAsk, prRefs, refKey, rootTail, shortRef, sortCards, tidy, untok, type FlowIndex } from "./needs";
+import { livePr, prExec, prRepo, prState, prVerdict, PR_KIND, type LivePr } from "./prs";
+import { AD_HOC, minsText, ownState, sinceMins, workerState, type Dispatch, type RowState, type Ticket, type TicketRow, type TicketState, type TreePr, type TreeWorker } from "./tickets";
+
+export type TixBy = "initiative" | "state" | "repo";
+export const TIX_BY: readonly TixBy[] = ["initiative", "state", "repo"];
+export const TIX_BY_WORD: Readonly<Record<TixBy, string>> = { initiative: "initiative", state: "state", repo: "repository" };
+
+type OpenState = Exclude<RowState, "done">;
+const TIX_RANK: Readonly<Record<OpenState, number>> = { blocked: 0, need: 1, fail: 2, run: 3, launch: 4, wait: 5, pause: 6, idle: 7 };
+const TIX_STATE: Readonly<Record<OpenState, string>> = {
+  blocked: "Blocked",
+  need: "Needs you",
+  fail: "Failed",
+  run: "Running",
+  launch: "Launching",
+  wait: "Waiting",
+  pause: "Paused",
+  idle: "Idle",
+};
+const TIX_TALLY: Readonly<Record<OpenState, string>> = {
+  blocked: "blocked",
+  need: "needs you",
+  fail: "failed",
+  run: "running",
+  launch: "launching",
+  wait: "waiting",
+  pause: "paused",
+  idle: "idle",
+};
+export const WORDS: Readonly<Record<TicketState, string>> = {
+  need: "needs you",
+  fail: "failed",
+  run: "running",
+  launch: "launching",
+  wait: "waiting",
+  idle: "idle",
+  pause: "paused",
+  done: "done",
+};
+
+const rankOf = (st: RowState) => TIX_RANK[st as OpenState] ?? TIX_RANK.idle;
+
+export interface IssueRow extends TicketRow {
+  cr: number;
+  rel: "child" | "nested" | null;
+  chip: string | null;
+  quiet: boolean;
+}
+
+export interface SubEpic {
+  key: string;
+  ref: string;
+  title: string;
+  parent: string;
+}
+
+export type IssueItem = { r: IssueRow; sub?: undefined } | { sub: SubEpic; r?: undefined };
+
+export interface RowDeco {
+  gid: string;
+  watcher: boolean;
+  rel: "child" | "nested" | null;
+  receded: boolean;
+  chip: string | null;
+  chipTip: string | null;
+  watch: string | null;
+  run: string | null;
+  inherit: [MarkState, string] | null;
+  holds: [number, number] | null;
+}
+
+export interface IssueGroup {
+  id: string;
+  name: string;
+  kind: string;
+  sub: string;
+  init: InitiativeRollup | null;
+  rows: IssueRow[];
+  attention: boolean;
+  stall: number | null;
+  items: IssueItem[];
+  quiet: IssueRow[];
+  cards: string[];
+}
+
+export interface IssueLayout {
+  by: TixBy;
+  groups: IssueGroup[];
+  deco: Map<string, RowDeco>;
+  live: Set<string>;
+}
+
+export interface LayoutContext {
+  fx: FlowIndex;
+  cards: readonly PlacedCard[];
+  tree: readonly JsonValue[];
+}
+
+const holdsOf = (r: TicketRow) => r.n?.transitiveUnlocksCount ?? 0;
+const failing = (r: TicketRow) => r.st === "blocked" || r.st === "fail";
+
+function inherited(rows: readonly IssueRow[]): [MarkState, string] {
+  const has = (k: RowState) => rows.some((r) => r.st === k && (!r.watcher || k === "fail"));
+  if (has("blocked")) return ["fail", "Blocked on you"];
+  if (has("fail")) return ["fail", "Failed"];
+  if (has("need")) return ["need", "Needs you"];
+  if (has("run") || has("wait")) return ["run", "Running"];
+  if (has("launch")) return ["launch", "Launching"];
+  if (has("pause")) return ["pause", "Paused"];
+  return ["idle", "Idle"];
+}
+
+function runLine(g: IssueGroup): string {
+  const p = progressOf(g, countsOf(g, trackerOf(g)));
+  return p.lead + (p.rest ? ` · ${p.rest}` : "");
+}
+
+function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string>, chainRoot: (p: string) => string): IssueItem[] {
+  const cmp = (a: IssueRow, b: IssueRow) =>
+    rankOf(a.st) - rankOf(b.st) || (a.st === "blocked" ? holdsOf(b) - holdsOf(a) : 0) || a.cr - b.cr || a.i - b.i;
+  const sorted = [...g.rows].sort(cmp);
+  if (by !== "initiative") return sorted.map((r) => ({ r }));
+  const lead = sorted.filter((r) => r.watcher);
+  const epics = new Set(lead.map((r) => refKey(r.t.issue)));
+  if (g.init?.epicId) epics.add(refKey(g.init.epicId));
+  if (!g.init && g.id.startsWith("epic:")) epics.add(refKey(g.id.slice(5)));
+  const nested = g.init?.nestedEpics ?? [];
+  const rootOf = (p: string): string | null => {
+    const n = fx.nodes.get(refKey(p));
+    if (n?.rootEpic) return n.rootEpic;
+    const e = nested.find((x) => refKey(x.id) === refKey(p));
+    if (e) return e.parentId;
+    const r = chainRoot(p);
+    return refKey(r) === refKey(p) ? null : r;
+  };
+  const direct: IssueRow[] = [];
+  const subs = new Map<string, SubEpic & { rows: IssueRow[] }>();
+  for (const r of sorted) {
+    if (r.watcher) continue;
+    const p = r.t.parentIssue;
+    if (p && epics.has(refKey(p))) {
+      r.rel = "child";
+      r.chip = `of ${shortRef(p)}`;
+      direct.push(r);
+      continue;
+    }
+    const root = p ? rootOf(p) : null;
+    if (p && root && epics.has(refKey(root))) {
+      r.rel = "nested";
+      r.chip = `of ${shortRef(p)} → ${rootTail(p, root)}`;
+      let s = subs.get(refKey(p));
+      if (!s) {
+        const e = nested.find((x) => refKey(x.id) === refKey(p));
+        const n = fx.nodes.get(refKey(p));
+        s = { key: `${g.id}:${refKey(p)}`, ref: p, title: e?.title || n?.title || "", parent: e?.parentId || n?.parent || up.get(refKey(p)) || root, rows: [] };
+        subs.set(refKey(p), s);
+      }
+      s.rows.push(r);
+      continue;
+    }
+    direct.push(r);
+  }
+  if (g.kind === AD_HOC) for (const r of direct) r.quiet = r.st === "idle" && !r.cards.length;
+  const out: IssueItem[] = lead.map((r) => ({ r }));
+  const placed = new Set<string>();
+  for (const r of sorted) {
+    if (r.watcher || r.quiet) continue;
+    const s = r.rel === "nested" ? subs.get(refKey(r.t.parentIssue)) : undefined;
+    if (!s) out.push({ r });
+    else if (!placed.has(s.key)) {
+      placed.add(s.key);
+      const { rows, ...sub } = s;
+      out.push({ sub }, ...rows.map((x) => ({ r: x })));
+    }
+  }
+  return [...out, ...direct.filter((r) => r.quiet).map((r) => ({ r }))];
+}
+
+export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLayout {
+  const { fx } = ctx;
+  const cardRank = new Map(sortCards(ctx.cards, fx, ctx.tree).map((c, i) => [c.id, i]));
+  const up = new Map(d.open.filter((t) => t.issue && t.parentIssue).map((t) => [refKey(t.issue), t.parentIssue as string]));
+  const chainRoot = (start: string) => {
+    let p = start;
+    const seen = new Set<string>();
+    while (up.has(refKey(p)) && !seen.has(refKey(p))) {
+      seen.add(refKey(p));
+      p = up.get(refKey(p)) ?? p;
+    }
+    return p;
+  };
+  const rowOf = (r: TicketRow): IssueRow => ({
+    ...r,
+    cr: r.cards.length ? Math.min(...r.cards.map((c) => cardRank.get(c.id) ?? 0)) : 0,
+    rel: null,
+    chip: null,
+    quiet: false,
+  });
+  const base = (g: Omit<IssueGroup, "attention" | "stall" | "items" | "quiet" | "cards">): IssueGroup => ({
+    ...g,
+    attention: g.rows.some((r) => failing(r) || r.st === "need"),
+    stall: null,
+    items: [],
+    quiet: [],
+    cards: g.rows.flatMap((r) => r.cards.map(cardKey)),
+  });
+  let groups: IssueGroup[];
+  if (by === "initiative") {
+    groups = d.groups.map((g) => ({ ...base({ id: g.id, name: g.name, kind: g.kind, sub: g.sub, init: g.init, rows: g.rows.map(rowOf) }), stall: g.stall }));
+  } else {
+    const byId = new Map<string, IssueRow[]>();
+    for (const r of d.groups.flatMap((g) => g.rows).sort((a, b) => a.i - b.i)) {
+      const id = by === "state" ? r.st : r.t.repo || r.t.project?.title || "";
+      byId.set(id, [...(byId.get(id) ?? []), rowOf(r)]);
+    }
+    groups = [...byId].map(([id, rows]) =>
+      base({ id, name: by === "state" ? (TIX_STATE[id as OpenState] ?? id) : id || "No repository", kind: by, sub: "", init: null, rows }),
+    );
+    groups.sort(by === "state" ? (a, b) => rankOf(a.id as RowState) - rankOf(b.id as RowState) : (a, b) => Number(!a.id) - Number(!b.id) || a.name.localeCompare(b.name));
+  }
+  const deco = new Map<string, RowDeco>();
+  for (const g of groups) {
+    g.items = arrange(g, by, fx, up, chainRoot);
+    g.quiet = g.items.flatMap((x) => (x.r?.quiet ? [x.r] : []));
+    const lead = g.items.find((x) => x.r?.watcher)?.r;
+    for (const x of g.items) {
+      const r = x.r;
+      if (!r) continue;
+      const parent = r.t.parentIssue;
+      deco.set(r.key, {
+        gid: g.id,
+        watcher: r.watcher && by === "initiative",
+        rel: r.rel,
+        receded: by === "initiative" && g.kind === AD_HOC,
+        chip: r.chip || (parent ? `of ${shortRef(parent)}` : null),
+        chipTip: parent ? `Sub-issue of ${parent}` : null,
+        watch: r.watcher ? `epic watcher${g.init?.runId ? ` · ${g.init.runId}` : ""}` : null,
+        run: r.watcher && by === "initiative" && g.init?.runId ? runLine(g) : null,
+        inherit: r === lead && !r.cards.length && by === "initiative" ? inherited(g.rows) : null,
+        holds: failing(r) && holdsOf(r) > 0 ? [r.n?.directUnlocksCount ?? 0, holdsOf(r)] : null,
+      });
+    }
+  }
+  return { by, groups, deco, live: new Set(ctx.cards.map(cardKey)) };
+}
+
+export function tixTally(g: IssueGroup, by: TixBy): string {
+  const n = g.rows.length;
+  const out = [`${n} ${n === 1 ? "ticket" : "tickets"}`];
+  const c = new Map<OpenState, number>();
+  for (const r of g.rows) if (!(r.watcher && by === "initiative")) c.set(r.st as OpenState, (c.get(r.st as OpenState) ?? 0) + 1);
+  if (by !== "state") for (const k of Object.keys(TIX_RANK) as OpenState[]) if (c.get(k)) out.push(`${c.get(k)} ${TIX_TALLY[k]}`);
+  const p = g.init?.progress;
+  if (p && typeof p.total === "number") out.push(`${p.done}/${p.total} done`);
+  return out.join(" · ");
+}
+
+export function groupKeys(g: IssueGroup, now: number): string {
+  return `(${g.rows
+    .map((r) => {
+      const m = g.stall !== null && (r.st === "idle" || r.st === "pause") ? sinceMins(r.t, now) : null;
+      return r.t.label + (m !== null ? ` ${TIX_STATE[r.st as OpenState]} ${minsText(m)}` : "");
+    })
+    .join(", ")})`;
+}
+
+export function markOf(st: TicketState, cards: readonly PlacedCard[]): MarkState {
+  return st === "need" && cards.some((c) => FAIL_KINDS.has(c.kind)) ? "fail" : st;
+}
+
+export function stateWord(t: Ticket, st: TicketState): string {
+  return st === "fail" && t.status === "stuck" ? "stuck" : WORDS[st];
+}
+
+export function ticketPill(t: Ticket, cards: readonly PlacedCard[], st: TicketState): [MarkState, string] {
+  if (st === "need") return cards.some((c) => FAIL_KINDS.has(c.kind)) ? ["fail", "Blocked"] : ["need", "Needs you"];
+  if (st === "pause" || t.paused) return ["pause", "Paused"];
+  if (st === "fail") return ["fail", t.status === "stuck" ? "Stuck" : "Failed"];
+  if (st === "run") return ["run", "Running"];
+  if (st === "launch") return ["launch", "Launching"];
+  const live = [t, ...(t.workers ?? []).filter((w) => !w.done)].flatMap((x) => {
+    const pr = livePr(x.pr);
+    return pr ? [prVerdict(pr)] : [];
+  });
+  const kind = (v: string) => PR_KIND[v]?.[0];
+  if (live.some((v) => v === "ready" || v === "queued")) return ["pr-green", "Ready"];
+  if (live.some((v) => kind(v) === "blocked")) return ["alert", "Attention"];
+  if (live.some((v) => kind(v) === "review")) return ["pr-review", "In review"];
+  if (st === "wait") return ["wait", "Waiting"];
+  return ["idle", "Idle"];
+}
+
+export function launchNote(t: Ticket): string {
+  const stuck = t.status === "stuck";
+  if (!t.thread) return stuck ? "Launch did not start" : "Preparing launch…";
+  return stuck ? "Launched, but the thread never joined" : "Launched, waiting for the thread to join";
+}
+
+export function joinTag(t: Ticket): string | null {
+  if (t.joined !== false) return null;
+  return t.status === "stuck" ? (t.thread ? "never joined" : "did not start") : "not joined yet";
+}
+
+export function noteOf(t: Ticket): string {
+  const last = t.last;
+  if (!last) return t.joined === false ? launchNote(t) : "No messages yet";
+  if (last.kind === "gate") return `${last.dismissed ? "Dismissed: " : "Answered: "}${untok(answeredText(last.head ?? "", t.label))}`;
+  return untok(tidy(last.head ?? ""));
+}
+
+export function pendingActs(t: Ticket): { retry: boolean; drop: boolean } {
+  if (t.joined !== false || t.done || !t.launchId) return { retry: false, drop: false };
+  const stuck = t.launch === "stuck";
+  return { retry: stuck && !!t.issue, drop: stuck || t.launch === "joining" };
+}
+
+export function canPause(x: TreeWorker): boolean {
+  return !!x.thread && x.joined !== false && !x.done;
+}
+
+export function canClose(t: Ticket): boolean {
+  const own = ownState(t.status);
+  return !!t.thread && t.joined !== false && !t.done && (own === "idle" || own === "pause" || own === "fail");
+}
+
+export function needsLink(cards: readonly PlacedCard[]): { text: string; tone: "fail" | "report" | "gate" } {
+  const c = cards[0];
+  const where = cards.length > 1 ? `${cards.length} cards in Needs you` : "in Needs you";
+  const word = c ? knownCardWord(c) : null;
+  return {
+    text: word ? `${word} · ${where}` : cards.length > 1 ? where : `Reply ${where}`,
+    tone: c && FAIL_KINDS.has(c.kind) ? "fail" : c?.kind === "report" ? "report" : "gate",
+  };
+}
+
+export function namesPr(c: PlacedCard, pr: LivePr): boolean {
+  const repo = prRepo(pr);
+  const same = prRefs(c.text).filter(([, n]) => n === pr.number);
+  if (same.length) return same.some(([r]) => !repo || r === repo);
+  const p = parseAsk(c);
+  return new RegExp(`\\bPR #${pr.number}\\b`).test([p.ask, p.detail, p.link ? p.link.text : ""].join(" "));
+}
+
+export interface PrChip {
+  pr: LivePr;
+  mark: MarkState;
+  word: string;
+  said: string;
+}
+
+const PR_SAID: Readonly<Record<string, string>> = { "pr-green": "ready to merge", alert: "approved with failing checks" };
+
+function prWord(pr: TreePr, exec: ReturnType<typeof prExec>): string {
+  const st = prState(pr);
+  const r = pr.readiness;
+  if (st === "queued" || !exec || !r) return st;
+  if (exec === "pr-green") return "ready";
+  if (exec === "alert") return "failing";
+  if (r.isDraft) return "draft";
+  if (r.reviewDecision === "CHANGES_REQUESTED") return "changes";
+  if (r.checks === "failing") return "CI failing";
+  if (r.checks === "pending") return "CI";
+  if (r.mergeStateStatus === "DIRTY") return "conflict";
+  if (r.mergeStateStatus === "BEHIND") return "behind";
+  return "review";
+}
+
+export function prChip(raw: TreePr | null | undefined): PrChip | null {
+  const pr = livePr(raw);
+  if (!pr) return null;
+  const exec = prExec(pr);
+  const word = prWord(pr, exec);
+  return { pr, mark: exec ?? (`pr-${prState(pr)}` as MarkState), word, said: PR_SAID[exec ?? ""] ?? word };
+}
+
+export function ticketPr(t: Ticket, cards: readonly PlacedCard[]): PrChip | null {
+  const chip = prChip(t.pr);
+  return chip && cards.some((c) => namesPr(c, chip.pr)) ? null : chip;
+}
+
+export const WORKERS_SHOWN = 1;
+
+export interface WorkerView {
+  all: TreeWorker[];
+  shown: TreeWorker[];
+  extra: number;
+  done: TreeWorker[];
+}
+
+export function workersOf(t: Ticket, cards: readonly PlacedCard[], open: boolean): WorkerView {
+  const all = cards.length ? [] : (t.workers ?? []);
+  const live = all.filter((w) => !w.done);
+  const done = all.filter((w) => w.done);
+  const extra = Math.max(0, live.length - WORKERS_SHOWN);
+  const order = ["need", "fail", "run", "launch", "wait", "idle", "pause", "done"];
+  const rank = (w: TreeWorker) => order.indexOf(workerState(w, cards));
+  const tpr = t.pr?.url;
+  const prRank = (w: TreeWorker) => {
+    if (w.pr && tpr && w.pr.url === tpr) return Number.MAX_SAFE_INTEGER;
+    const i = w.pr ? ["alert", "pr-green", "pr-review"].indexOf(prExec(w.pr) ?? "") : -1;
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+  };
+  const shown = open && (extra || done.length) ? all : [...live].sort((a, b) => rank(a) - rank(b) || prRank(a) - prRank(b)).slice(0, WORKERS_SHOWN);
+  return { all, shown, extra, done };
+}
+
+export function workerName(w: TreeWorker, t: Ticket): string {
+  const l = w.label ?? "";
+  if (t.label && l.startsWith(`${t.label} `)) return l.slice(t.label.length + 1);
+  const n = /#(\d+)$/.exec(t.label);
+  return n && l.startsWith(`#${n[1]} `) ? l.slice((n[1] ?? "").length + 2) : l;
+}
+
+export function lastAt(t: Ticket, cards: readonly PlacedCard[]): { iso: string | null; local: string | null } {
+  const c = cards[0];
+  if (c) return { iso: c.at, local: c.atLocal };
+  const all = [t, ...(t.workers ?? [])].filter((x) => Date.parse(x.upAt ?? ""));
+  if (!all.length) return { iso: null, local: t.lastUp ?? null };
+  const top = all.reduce((a, b) => (Date.parse(b.upAt ?? "") > Date.parse(a.upAt ?? "") ? b : a));
+  return { iso: top.upAt ?? null, local: top.lastUp ?? null };
+}
