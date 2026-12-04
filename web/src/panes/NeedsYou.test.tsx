@@ -186,6 +186,13 @@ describe("Needs you pane", () => {
     }
   });
 
+  it("reads a here link inside bold prose", async () => {
+    await mount(
+      boardState({ cards: [card({ options: ["merge"], text: 'Reply "merge" after [PR #60](https://github.com/acme/widgets/pull/60) lands, **review here: [PR #81](https://github.com/acme/widgets/pull/81)**' })] }),
+    );
+    expect(within(screen.getByRole("article")).getByText("Merge PR #81")).toHaveClass("nc-kind");
+  });
+
   it("keeps a merge prompt whose number is neither the ticket nor the PR", async () => {
     await mount(
       boardState({
@@ -419,6 +426,16 @@ describe("Needs you pane", () => {
     expect(status).toHaveFocus();
     await act(async () => refuse(new ApiError("http", "the ticket is closed", 409)));
     expect(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" })).toHaveFocus();
+  });
+
+  it("leaves focus where the user put it when Undo ends after they clicked away", async () => {
+    const { user } = await mount(boardState({ cards: [card()] }), { api: { answerCard: vi.fn(() => new Promise(() => {})) } });
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    expect(screen.getByRole("button", { name: /^Undo reply/ })).toHaveFocus();
+    await act(async () => (document.activeElement as HTMLElement).blur());
+    await tick(5000);
+    expect(screen.getByText("Sending \u201cmerge\u201d to widgets#12")).toBeInTheDocument();
+    expect(screen.getByRole("article")).not.toHaveFocus();
   });
 
   it("moves focus to the next card when the focused card resolves", async () => {
