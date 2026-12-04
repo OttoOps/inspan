@@ -3,7 +3,7 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
-import { mdInline } from "./markdown";
+import { type Inline, mdInline } from "./markdown";
 
 export const FAIL_KINDS: ReadonlySet<string> = new Set(["blocker", "error", "escalate"]);
 const KIND_RANK: Readonly<Record<string, number>> = { blocker: 0, error: 0, escalate: 0, gate: 1, report: 2 };
@@ -100,7 +100,8 @@ function unquoted(t: string): string {
 }
 
 function hereUrl(text: string): string | null {
-  const toks = mdInline(unquoted(actionOf(text).line).replace(/\n/g, " "));
+  const flat = (line: Inline[]): Inline[] => line.flatMap((t) => (t.t === "b" ? flat(t.kids) : [t]));
+  const toks = flat(mdInline(unquoted(actionOf(text).line).replace(/\n/g, " ")));
   for (let i = 0; i + 1 < toks.length; i++) {
     const t = toks[i];
     const next = toks[i + 1];

@@ -240,6 +240,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const undoBtn = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const refocus = useRef<"undo" | "act" | "reply" | null>(null);
+  const owns = useRef(false);
   const tone = toneOf(card);
   const who = card.label ?? card.id;
   const name = cardName(card);
@@ -269,10 +270,11 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     const was = phase.current;
     phase.current = send?.phase ?? null;
     const lost = !document.activeElement || document.activeElement === document.body;
-    if ((was === "waiting" || was === "sending") && send?.phase !== was && lost && !refocus.current) {
+    if ((was === "waiting" || was === "sending") && send?.phase !== was && owns.current && lost && !refocus.current) {
       const reply = send?.phase === "failed" ? root.current?.querySelector<HTMLElement>(".nc-act button") : null;
       (reply ?? root.current)?.focus();
     }
+    if (!send || send.phase === "failed") owns.current = false;
   });
 
   useLayoutEffect(() => {
@@ -370,7 +372,15 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         </span>
       </p>
       {waiting && send ? (
-        <div className="nc-sending" data-phase={send.phase} style={actHeight.current ? { minHeight: actHeight.current } : undefined}>
+        <div
+          className="nc-sending"
+          data-phase={send.phase}
+          style={actHeight.current ? { minHeight: actHeight.current } : undefined}
+          onFocus={() => (owns.current = true)}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) owns.current = false;
+          }}
+        >
           <button type="button" className="nc-what" aria-expanded={whole} data-open={whole ? "true" : undefined} onClick={() => setWhole((v) => !v)}>
             {sent ? `${what}. Waiting for the ticket.` : what}
           </button>
