@@ -381,7 +381,7 @@ jobs:
     if: ${{ !cancelled() && needs.report.result == 'success' && (github.ref == 'refs/heads/main' || inputs.drill) }}
     runs-on: ubuntu-latest
     concurrency:
-      group: mutants-nightly-issue
+      group: mutants-nightly-survivors
       cancel-in-progress: false
     permissions:
       contents: read
@@ -411,12 +411,15 @@ jobs:
         run: |
           mkdir -p state
           prev_url=""
-          for run in $(gh run list -R "$REPO" -w mutants-nightly.yml -b "$BRANCH" -L 50 --json databaseId,number \
-            --jq ".[] | select(.number < $RUN_NUMBER) | .databaseId"); do
-            if gh run download "$run" -R "$REPO" -n mutants-nightly-survivors -D prev 2>/dev/null; then
-              prev_url="${RUN_URL%/*}/$run"
-              break
-            fi
+          runs=$(gh run list -R "$REPO" -w mutants-nightly.yml -b "$BRANCH" -L 50 --json databaseId,number \
+            --jq ".[] | select(.number < $RUN_NUMBER) | .databaseId")
+          for run in $runs; do
+            kept=$(gh api "repos/$REPO/actions/runs/$run/artifacts" \
+              --jq '[.artifacts[] | select(.name == "mutants-nightly-survivors" and (.expired | not))] | length')
+            ((kept > 0)) || continue
+            gh run download "$run" -R "$REPO" -n mutants-nightly-survivors -D prev
+            prev_url="${RUN_URL%/*}/$run"
+            break
           done
           reset=0
           [[ $MODE == full && -z $LOST && -z $DRILL ]] && reset=1
