@@ -17,7 +17,7 @@ pub fn invoked_as_gh() -> bool {
     std::env::args_os().next().is_some_and(|a| Path::new(&a).file_stem().is_some_and(|s| s.eq_ignore_ascii_case(GH)))
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Repo { owner: String, name: Option<String> },
     Elsewhere,
@@ -254,8 +254,50 @@ pub fn host_elsewhere(args: &[String]) -> bool {
     })
 }
 
+const GH_COMMANDS: &[&str] = &[
+    "accessibility",
+    "agent-task",
+    "alias",
+    "api",
+    "attestation",
+    "auth",
+    "browse",
+    "cache",
+    "codespace",
+    "completion",
+    "config",
+    "copilot",
+    "extension",
+    "gist",
+    "gpg-key",
+    "help",
+    "issue",
+    "label",
+    "licenses",
+    "org",
+    "pr",
+    "preview",
+    "project",
+    "reference",
+    "release",
+    "repo",
+    "ruleset",
+    "run",
+    "search",
+    "secret",
+    "ssh-key",
+    "status",
+    "variable",
+    "version",
+    "workflow",
+];
+
 pub fn own_login_command(args: &[String]) -> bool {
-    matches!(positionals(args).first(), Some(&"auth" | &"config"))
+    match positionals(args).first() {
+        Some(&"auth" | &"config") => true,
+        Some(command) => !GH_COMMANDS.contains(command),
+        None => false,
+    }
 }
 
 pub fn args_owner(args: &[String], gh_repo: Option<&str>) -> Target {
@@ -359,35 +401,35 @@ fn remote_rank(name: &str) -> u8 {
 }
 
 pub fn cwd_owner() -> Target {
-    let lines = git_out(&["config", "--get-regexp", r"^remote\..*\.gh-resolved$"]).unwrap_or_default();
-    let mut marked: Vec<(String, String)> = lines
+    let listed = git_out(&["remote", "-v"]).unwrap_or_default();
+    let mut remotes: Vec<(String, Target)> = listed
         .lines()
         .filter_map(|l| {
-            let (key, value) = l.split_once(char::is_whitespace)?;
-            let remote = key.strip_prefix("remote.")?.strip_suffix(".gh-resolved")?;
-            Some((remote.to_string(), value.trim().to_string()))
+            let (name, rest) = l.split_once('\t')?;
+            let url = rest.strip_suffix(" (fetch)")?;
+            Some((name.to_string(), repo_spec_owner(url)))
         })
         .collect();
-    marked.sort_by(|(a, _), (b, _)| remote_rank(a).cmp(&remote_rank(b)).then_with(|| a.cmp(b)));
-    if let Some((_, value)) = marked.first().filter(|(_, v)| v != "base") {
-        return match repo_spec_owner(value) {
+    if remotes.is_empty() {
+        return Target::Unknown;
+    }
+    remotes.retain(|(_, t)| matches!(t, Target::Repo { .. }));
+    remotes.sort_by(|(a, _), (b, _)| remote_rank(a).cmp(&remote_rank(b)).then_with(|| a.cmp(b)));
+    let marks = git_out(&["config", "--get-regexp", r"^remote\..*\.gh-resolved$"]).unwrap_or_default();
+    let mark = |remote: &str| {
+        marks.lines().find_map(|l| {
+            let (key, value) = l.split_once(char::is_whitespace)?;
+            (key.strip_prefix("remote.")?.strip_suffix(".gh-resolved")? == remote).then(|| value.trim().to_string())
+        })
+    };
+    let chosen = remotes.iter().find_map(|(name, t)| mark(name).map(|value| (t, value)));
+    match chosen {
+        Some((_, value)) if value != "base" => match repo_spec_owner(&value) {
             Target::Unknown => Target::Elsewhere,
             t => t,
-        };
-    }
-    let resolved = marked.into_iter().next().map(|(remote, _)| remote);
-    let remote = resolved.or_else(|| {
-        let names = git_out(&["remote"])?;
-        let mut names: Vec<&str> = names.lines().map(str::trim).filter(|n| !n.is_empty()).collect();
-        names.sort_by_key(|n| remote_rank(n));
-        names.first().map(|n| n.to_string())
-    });
-    let Some(remote) = remote else {
-        return Target::Unknown;
-    };
-    match git_out(&["remote", "get-url", &remote]) {
-        Some(url) => repo_spec_owner(&url),
-        None => Target::Unknown,
+        },
+        Some((t, _)) => t.clone(),
+        None => remotes.into_iter().next().map_or(Target::Elsewhere, |(_, t)| t),
     }
 }
 
