@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.40.0](https://github.com/OttoOps/inspan/compare/v0.39.0...v0.40.0) - 2026-12-04
+
+### Added
+
+- *(web)* add j/k row navigation
+- *(web)* add the Detail Inspector drawer
+- *(web)* add facet filters, contexts and search
+- *(web)* port the board top bar and telemetry
+- *(web)* add context routes to the board API
+
+### Fixed
+
+- *(board)* show unlinked-thread PRs in panes
+- *(board)* track PRs from unlinked threads
+- keep the board up while runs drain on stop
+- *(web)* take the page version from /v2 HTML
+- *(web)* add Settle and Restore, keep picked PR
+- *(web)* refit routing and bound URL numbers
+- *(web)* find the card row by its instance key
+- *(web)* pin the picked change and card instance
+- *(web)* address second chrome review round
+- *(web)* address chrome and inspector review
+
+### Other
+
+- *(mutants)* dispatch only on trusted branches
+- *(mutants)* add mutants-nightly, dispatch only
+- *(chaos)* drop the paused mutants jobs
+- *(web)* reflow the inspector by container width
+- *(web)* share single-key shortcut guards
+
 ## [0.39.0](https://github.com/OttoOps/inspan/compare/v0.38.0...v0.39.0) - 2026-12-04
 
 ### Added
