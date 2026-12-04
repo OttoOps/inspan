@@ -48,20 +48,23 @@ fn host_kind(authority: &str, ssh: bool) -> Host {
     }
 }
 
-fn spec_path(spec: &str) -> String {
-    spec.strip_prefix("https://")
-        .or_else(|| spec.strip_prefix("http://"))
-        .or_else(|| spec.strip_prefix("ssh://"))
-        .or_else(|| spec.strip_prefix("git://"))
-        .map(|r| r.rsplit_once('@').map_or(r, |(_, h)| h).to_string())
-        .or_else(|| spec.strip_prefix("git@").map(|r| r.replacen(':', "/", 1)))
-        .unwrap_or_else(|| spec.to_string())
+fn spec_path(spec: &str) -> (String, bool) {
+    if let Some((scheme, rest)) = spec.split_once("://") {
+        let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+        return (format!("{host}/{path}"), scheme.eq_ignore_ascii_case("ssh"));
+    }
+    match spec.split_once(':') {
+        Some((authority, path)) if !authority.contains('/') => {
+            let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+            (format!("{host}/{path}"), true)
+        }
+        _ => (spec.to_string(), false),
+    }
 }
 
 fn spec_host(spec: &str) -> Option<Host> {
-    let spec = spec.trim();
-    let ssh = spec.starts_with("ssh://") || spec.starts_with("git@");
-    let rest = spec_path(spec);
+    let (rest, ssh) = spec_path(spec.trim());
     let parts: Vec<&str> = rest.trim_end_matches('/').split('/').filter(|p| !p.is_empty()).collect();
     match parts.as_slice() {
         [_, _] => Some(Host::GitHub),
@@ -72,7 +75,7 @@ fn spec_host(spec: &str) -> Option<Host> {
 
 pub fn repo_spec_owner(spec: &str) -> Target {
     let spec = spec.trim();
-    let rest = spec_path(spec);
+    let (rest, _) = spec_path(spec);
     let parts: Vec<&str> = rest.trim_end_matches('/').split('/').filter(|p| !p.is_empty()).collect();
     let (owner, name) = match parts.as_slice() {
         [owner, name] | [_, owner, name, ..] => (*owner, *name),
@@ -287,42 +290,55 @@ pub fn host_elsewhere(args: &[String]) -> bool {
     })
 }
 
-const GH_COMMANDS: &[&str] = &[
-    "accessibility",
-    "agent-task",
-    "alias",
-    "api",
-    "attestation",
-    "auth",
-    "browse",
-    "cache",
-    "codespace",
-    "completion",
-    "config",
-    "discussion",
-    "gist",
-    "gpg-key",
-    "help",
-    "issue",
-    "label",
-    "licenses",
-    "org",
-    "pr",
-    "preview",
-    "project",
-    "reference",
-    "release",
-    "repo",
-    "ruleset",
-    "run",
-    "search",
-    "secret",
-    "skill",
-    "ssh-key",
-    "status",
-    "variable",
-    "version",
-    "workflow",
+const ROUTED_COMMANDS: &[&str] =
+    &["api", "cache", "discussion", "issue", "label", "pr", "release", "repo", "run", "workflow"];
+
+const ROUTED_REPO_COMMANDS: &[&str] = &[
+    "archive",
+    "autolink",
+    "clone",
+    "delete",
+    "deploy-key",
+    "edit",
+    "rename",
+    "set-default",
+    "sync",
+    "unarchive",
+    "view",
+];
+
+const BOOL_FLAGS: &[&str] = &[
+    "--admin",
+    "--approve",
+    "--auto",
+    "--clobber",
+    "--comments",
+    "--confirm",
+    "--delete-branch",
+    "--disable-auto",
+    "--draft",
+    "--dry-run",
+    "--exit-status",
+    "--fill",
+    "--fill-first",
+    "--fill-verbose",
+    "--force",
+    "--generate-notes",
+    "--include",
+    "--latest",
+    "--merge",
+    "--no-maintainer-edit",
+    "--paginate",
+    "--prerelease",
+    "--rebase",
+    "--request-changes",
+    "--silent",
+    "--slurp",
+    "--squash",
+    "--verbose",
+    "--watch",
+    "--web",
+    "--yes",
 ];
 
 pub fn alias_keys(config: &str) -> Vec<String> {
@@ -374,13 +390,38 @@ fn gh_aliases() -> Vec<String> {
 
 pub fn own_login_command(args: &[String]) -> bool {
     match positionals(args).first() {
-        Some(&"auth" | &"config") => true,
-        Some(command) => !GH_COMMANDS.contains(command),
+        Some(&"repo") => positionals(args).get(1).is_some_and(|c| !ROUTED_REPO_COMMANDS.contains(c)),
+        Some(command) => !ROUTED_COMMANDS.contains(command),
         None => false,
     }
 }
 
+fn unsized_flag(arg: &str) -> bool {
+    arg.starts_with("--")
+        && arg.len() > 2
+        && !arg.contains('=')
+        && !VALUE_FLAGS.contains(&arg)
+        && !BOOL_FLAGS.contains(&arg)
+        || arg.len() == 2 && arg.starts_with('-') && arg != "--" && !VALUE_FLAGS.contains(&arg)
+}
+
+fn selects_repo(arg: &str, repo_command: bool) -> bool {
+    arg.starts_with("-R")
+        || arg.starts_with("--repo")
+        || url_repo(arg, &["pull", "issues"]).is_some()
+        || repo_command && !matches!(repo_spec_owner(arg), Target::Unknown)
+}
+
+fn unsized_selector(args: &[String]) -> bool {
+    let repo_command = positionals(args).first() == Some(&"repo");
+    let before_dash: Vec<&str> = args.iter().map(String::as_str).take_while(|a| *a != "--").collect();
+    before_dash.windows(2).any(|w| unsized_flag(w[0]) && selects_repo(w[1], repo_command))
+}
+
 pub fn args_owner(args: &[String], gh_repo: Option<&str>) -> Target {
+    if unsized_selector(args) {
+        return Target::Elsewhere;
+    }
     match repo_argument(args) {
         Target::Unknown => {}
         t => return t,
@@ -450,7 +491,8 @@ fn url_repo(arg: &str, kinds: &[&str]) -> Option<Target> {
     let lower = arg.to_ascii_lowercase();
     let after = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"))?;
     let host_end = after.find('/')?;
-    let host = host_kind(&after[..host_end], false);
+    let authority = &after[..host_end];
+    let host = host_kind(authority.rsplit_once('@').map_or(authority, |(_, h)| h), false);
     if host == Host::Other {
         return None;
     }
@@ -494,7 +536,9 @@ pub fn cwd_owner() -> Target {
     if remotes.is_empty() {
         return Target::Unknown;
     }
-    if remotes.iter().any(|(_, url)| spec_host(url) == Some(Host::Lookalike)) {
+    if remotes.iter().any(|(_, url)| {
+        matches!(spec_host(url), Some(Host::Lookalike) | None) || repo_spec_owner(url) == Target::Unknown
+    }) {
         return Target::Elsewhere;
     }
     let mut remotes: Vec<(String, Target)> =
@@ -503,7 +547,7 @@ pub fn cwd_owner() -> Target {
     remotes.sort_by(|(a, _), (b, _)| remote_rank(a).cmp(&remote_rank(b)).then_with(|| a.cmp(b)));
     let marks = git_out(&["config", "--get-regexp", r"^remote\..*\.gh-resolved$"]).unwrap_or_default();
     let mark = |remote: &str| {
-        marks.lines().find_map(|l| {
+        marks.lines().rev().find_map(|l| {
             let (key, value) = l.split_once(char::is_whitespace)?;
             (key.strip_prefix("remote.")?.strip_suffix(".gh-resolved")? == remote).then(|| value.trim().to_string())
         })
