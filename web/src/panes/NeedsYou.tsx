@@ -269,7 +269,10 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     const was = phase.current;
     phase.current = send?.phase ?? null;
     const lost = !document.activeElement || document.activeElement === document.body;
-    if (was === "waiting" && send?.phase !== "waiting" && lost && !refocus.current) root.current?.focus();
+    if ((was === "waiting" || was === "sending") && send?.phase !== was && lost && !refocus.current) {
+      const reply = send?.phase === "failed" ? root.current?.querySelector<HTMLElement>(".nc-act button") : null;
+      (reply ?? root.current)?.focus();
+    }
   });
 
   useLayoutEffect(() => {
