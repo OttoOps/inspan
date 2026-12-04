@@ -411,7 +411,7 @@ function FullMessage({ card, ask, blocked, onClose, onAnswer }: { card: PlacedCa
   const full = ok && act !== untok(card.text) ? parseAsk({ text: act, label: card.label }) : ask;
   const said = optWhy(act, options);
   const why = options.map((_, i) => parts.why[i] ?? said[i] ?? null);
-  const rows = options.length >= 2 && why.every((w) => w !== null) && askCovered(act, options);
+  const rows = options.length >= 2 && options.every((_, i) => !parts.why[i] && !parts.subs[i]?.length && said[i]) && askCovered(act, options);
   const here = full.link && safeUrl(full.link.href) ? full.link : null;
 
   return (
@@ -489,9 +489,9 @@ function FullMessage({ card, ask, blocked, onClose, onAnswer }: { card: PlacedCa
           {!ok && full.detail ? <p className="nc-dlg-meta">{full.detail}</p> : null}
           {here ? (
             <p className="nc-dlg-here">
-              <a href={here.href} target="_blank" rel="noopener noreferrer">
-                ↗ {linkName(here.href, here.text)}
-              </a>
+              <ThreadLink href={here.href} label={linkName(here.href, here.text)}>
+                {"↗ " + linkName(here.href, here.text)}
+              </ThreadLink>
             </p>
           ) : null}
         </section>

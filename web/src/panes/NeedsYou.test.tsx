@@ -427,7 +427,7 @@ describe("Needs you pane", () => {
       ["open the PR", "the S3 fix ships without a reviewer re-check"],
       ["review again", "one more gpt-6.2-sol round on the S3 fix"],
     ]);
-    expect(within(call).getByRole("link", { name: "↗ Diff main…ci/12-grading" })).toHaveAttribute("href", "https://github.com/acme/widgets/compare/main...ci/12-grading");
+    expect(within(call).getByRole("link", { name: "Diff main…ci/12-grading" })).toHaveAttribute("href", "https://github.com/acme/widgets/compare/main...ci/12-grading");
     const details = within(dialog).getByRole("heading", { name: "Details" }).parentElement as HTMLElement;
     expect(details).not.toHaveTextContent("ACTION NEEDED");
     expect(details).not.toHaveTextContent("Decide");
@@ -462,7 +462,7 @@ describe("Needs you pane", () => {
       "Open it with the last review fix unverified by the reviewer",
       "For one more gpt-6.2-sol round",
     ]);
-    expect(within(call).getByRole("link", { name: "↗ Diff main…ci/12-grading" })).toBeInTheDocument();
+    expect(within(call).getByRole("link", { name: "Diff main…ci/12-grading" })).toBeInTheDocument();
   });
 
   it("keeps the notes nested under an answer bullet with that answer", async () => {
@@ -518,6 +518,39 @@ describe("Needs you pane", () => {
     const dialog = screen.getByRole("dialog");
     expect(dialog.querySelectorAll("li")).toHaveLength(0);
     expect(dialog.querySelector("pre.nc-raw")?.textContent).toBe(body);
+  });
+
+  it("ignores empty answer bullets and keeps the action line's consequences", async () => {
+    const body = [gateLine, '- "open the PR":', '- "review again":'].join("\n");
+    const { user } = await mount(boardState({ cards: [gateCard()] }), { api: { message: vi.fn(async () => ({ body, from: "worker-1" })) } });
+    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));
+    await tick(0);
+    const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
+    expect(within(call).getAllByRole("button").map((b) => b.nextElementSibling?.textContent)).toEqual([
+      "Open it with the last review fix unverified by the reviewer",
+      "For one more gpt-6.2-sol round",
+    ]);
+  });
+
+  it("keeps the ask when answer bullets replace the action line's own words", async () => {
+    const line = '**ACTION NEEDED:** reply "deploy" or "hold"; take a production backup first';
+    const body = [line, '- "deploy": ships the release', '- "hold": leaves production unchanged'].join("\n");
+    const c = card({ text: line, options: ["deploy", "hold"], label: "widgets#12: release" });
+    const { user } = await mount(boardState({ cards: [c] }), { api: { message: vi.fn(async () => ({ body, from: "worker-1" })) } });
+    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: release" }));
+    await tick(0);
+    const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
+    expect(within(call).getByText(/production backup/)).toBeInTheDocument();
+  });
+
+  it("opens thread links in the full message on the desktop", async () => {
+    const service = { ...boardState().service, openLinks: "desktop" as const };
+    const body = gateLine + "\nSee https://app.t3.codes/threads/p/w for the run.";
+    const { api, user } = await mount(boardState({ service, cards: [gateCard()] }), { api: { message: vi.fn(async () => ({ body, from: "worker-1" })) } });
+    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));
+    await tick(0);
+    await user.click(within(screen.getByRole("dialog")).getByRole("link", { name: "https://app.t3.codes/threads/p/w" }));
+    expect(api.openLink).toHaveBeenCalledWith("https://app.t3.codes/threads/p/w");
   });
 
   it("answers from the full message through the card's undo window", async () => {
