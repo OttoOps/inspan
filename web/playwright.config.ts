@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const port = 4174;
+const port = Number(process.env.E2E_PORT ?? 4174);
+const outDir = process.env.E2E_OUT ?? "dist";
 
 export default defineConfig({
   testDir: "e2e",
@@ -16,7 +17,7 @@ export default defineConfig({
     { name: "phone", use: { ...devices["Pixel 7"], viewport: { width: 390, height: 844 } } },
   ],
   webServer: {
-    command: `npm run build && npx vite preview --strictPort --port ${port} --host 127.0.0.1`,
+    command: `npx vite build --outDir ${outDir} && npx vite preview --outDir ${outDir} --strictPort --port ${port} --host 127.0.0.1`,
     url: `http://127.0.0.1:${port}/v2/`,
     reuseExistingServer: !process.env.CI,
   },
