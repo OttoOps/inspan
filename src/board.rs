@@ -954,6 +954,7 @@ fn epic_ticket_brief(
     format!("Work {url} with the inspan-ticket skill.\n\n{note}\n\n{}", board_link(label, id, profile, launch_id))
 }
 
+const LOOSE_PASS: Duration = Duration::from_secs(20);
 pub(crate) const EPIC_PREVIEW: Duration = Duration::from_secs(6);
 
 #[derive(Clone)]
@@ -1139,7 +1140,7 @@ fn kept(mut items: Vec<Value>, filter: Option<&ProjectFilter>) -> Vec<Value> {
     items
 }
 
-fn compact_pr(p: &Value) -> Value {
+pub(crate) fn compact_pr(p: &Value) -> Value {
     if !p["url"].is_string() {
         return Value::Null;
     }
@@ -1149,7 +1150,7 @@ fn compact_pr(p: &Value) -> Value {
     })
 }
 
-fn pr_open(p: &Value) -> bool {
+pub(crate) fn pr_open(p: &Value) -> bool {
     !matches!(p["state"].as_str().map(str::to_ascii_lowercase).as_deref(), Some("merged" | "closed"))
 }
 
@@ -1314,6 +1315,7 @@ pub struct BoardState {
     pub contexts: Vec<BoardContext>,
     pub new_issues: Vec<Value>,
     pub dismissed_issues: Vec<Value>,
+    pub loose_prs: Vec<Value>,
     pub flow: bool,
     pub flow_triage: Value,
     pub counts: StateCounts,
@@ -3247,7 +3249,7 @@ impl Wf {
             _ => {}
         }
         if let Some(key) = &after.new_issue
-            && let Err(e) = self.store.new_issue_remove(key)
+            && let Err(e) = self.store.new_issue_launch(key)
         {
             steps.left.new_issue = Some(key.clone());
             tracing::warn!("{label} launched, but taking it off the new issues failed: {e:#}");
@@ -3829,7 +3831,7 @@ impl Wf {
             tracing::warn!("{label} launched, but offering its run preview failed: {e:#}");
         }
         if let Some(key) = &after.new_issue
-            && let Err(e) = self.store.new_issue_remove(key)
+            && let Err(e) = self.store.new_issue_launch(key)
         {
             left.new_issue = Some(key.clone());
             tracing::warn!("{label} launched, but taking it off the new issues failed: {e:#}");
@@ -4502,6 +4504,11 @@ impl Wf {
                 }
             }
         }
+        match tokio::time::timeout(LOOSE_PASS, self.learn_loose_prs()).await {
+            Ok(Err(e)) => tracing::debug!("board loose PRs not refreshed: {e:#}"),
+            Err(_) => tracing::debug!("board loose PRs: T3 reads outran {LOOSE_PASS:?}, finishing next pass"),
+            Ok(Ok(())) => {}
+        }
         self.check_asks(None).await?;
         match self.reconcile_if_due().await {
             Ok(a) if !a.is_empty() => tracing::info!(actions = ?a, "github reconcile"),
@@ -4986,6 +4993,7 @@ impl Wf {
             contexts,
             new_issues,
             dismissed_issues,
+            loose_prs: self.loose_prs_view()?,
             flow: flow_queue.is_some(),
             flow_triage: self.flow_triage_view()?,
             flow_max_tickets: flow_queue.and_then(|f| f.max_tickets),

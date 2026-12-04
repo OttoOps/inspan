@@ -78,3 +78,5 @@ is installed, still write the `## Flow` block and skip the inspan call.
   to `$T3CODE_THREAD_ID`.
 - Reporting is separate from offering work; you can still offer to start the
   issue afterwards.
+- A thread with no inspan link that opens a PR for an issue it reported
+  reports the PR too, with `wf.pr({ event: "opened", repo: "OWNER/REPO", pr: N, head: "<sha>" })`, so the board shows it in PRs in progress.

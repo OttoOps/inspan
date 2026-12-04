@@ -1,0 +1,391 @@
+use crate::common::*;
+use inspan::board::BOARD;
+use inspan::fake::{check_run, github_pr, pull_request, thread as thread_json};
+use serde_json::{Value, json};
+
+const SOLO: &str = "mcp:solo";
+const REPO: &str = "acme/widgets";
+const URL: &str = "https://github.com/acme/widgets/pull/7";
+const ISSUE: &str = "https://github.com/Acme/widgets/issues/41";
+const HEAD: &str = "1111111111111111111111111111111111111111";
+const MERGED: &str = "3333333333333333333333333333333333333333";
+
+async fn report_issue(h: &H, thread: &str) {
+    report(h, thread, ISSUE).await;
+}
+
+async fn report(h: &H, thread: &str, issue: &str) {
+    if h.fake.thread(thread).is_none() {
+        h.fake.put(thread_json(thread, "idle", T0));
+    }
+    let code = format!("async () => wf.issue({{ url: '{issue}', title: 'Fix the grader' }})");
+    assert_eq!(result(&h.exec_as(thread, &code).await)["added"], true);
+}
+
+fn loose(h: &H) -> Vec<Value> {
+    h.app.wf.snapshot().unwrap()["loosePrs"].as_array().unwrap().clone()
+}
+
+async fn board_pass(h: &H, minutes: i64) {
+    h.clock.set(&at(minutes));
+    h.app.wf.board_tick().await.unwrap();
+    h.app.wf.reconcile().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_pr_t3_links_to_an_issue_reporting_thread_shows_with_its_conflict() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+
+    board_pass(&h, 1).await;
+
+    let prs = loose(&h);
+    assert_eq!(prs.len(), 1, "{prs:?}");
+    let pr = &prs[0];
+    assert_eq!(pr["url"], URL);
+    assert_eq!(pr["number"], 7);
+    assert_eq!(pr["thread"], SOLO);
+    assert_eq!(pr["threadLink"], format!("https://t3/{SOLO}"));
+    assert_eq!(pr["issue"], ISSUE);
+    assert_eq!(pr["issueRef"], "Acme/widgets#41");
+    assert_eq!(pr["issueTitle"], "Fix the grader");
+    assert_eq!(pr["source"], "t3");
+    assert_eq!(pr["readiness"]["mergeStateStatus"], "DIRTY");
+    assert_eq!(pr["verdict"], "conflict");
+    assert_eq!(pr["head"], HEAD);
+}
+
+#[tokio::test]
+async fn wf_pr_opened_from_an_unlinked_issue_thread_shows_its_failing_checks() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "UNSTABLE", false));
+    h.github.set_checks(REPO, 7, json!([check_run("test", "FAILURE")]));
+
+    let r = h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
+
+    assert_eq!(r["status"], "loose", "{r}");
+    assert_eq!(r["issue"], ISSUE);
+    assert!(h.app.store.link_get(SOLO).unwrap().is_none(), "the report path must not make a link");
+    board_pass(&h, 1).await;
+    let prs = loose(&h);
+    assert_eq!(prs.len(), 1, "{prs:?}");
+    assert_eq!(prs[0]["source"], "report");
+    assert_eq!(prs[0]["readiness"]["checks"], "failing");
+    assert_eq!(prs[0]["verdict"], "checksFailing");
+}
+
+#[tokio::test]
+async fn wf_pr_from_an_unlinked_thread_with_no_reported_issue_is_refused() {
+    let h = H::new();
+    let err = h.wf_err(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
+    assert!(err.contains("no open parent link and reported no open board issue"), "{err}");
+    report_issue(&h, SOLO).await;
+    let err = h.wf_err(SOLO, "pr", json!({"event": "ready", "repo": REPO, "pr": 7, "head": HEAD})).await;
+    assert!(err.contains("ready needs an inspan link"), "{err}");
+    assert!(loose(&h).is_empty());
+}
+
+#[tokio::test]
+async fn a_merged_loose_pr_leaves_the_board() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
+    board_pass(&h, 1).await;
+    assert_eq!(loose(&h)[0]["verdict"], "ready");
+
+    h.github.update_pr(
+        REPO,
+        7,
+        json!({"state": "MERGED", "mergeCommit": {"oid": MERGED}, "mergedAt": at(4), "closedAt": at(4)}),
+    );
+    board_pass(&h, 10).await;
+    assert!(loose(&h).is_empty(), "{:?}", loose(&h));
+
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    board_pass(&h, 20).await;
+    assert!(loose(&h).is_empty(), "a T3 link that still reads open must not bring it back: {:?}", loose(&h));
+
+    board_pass(&h, 90).await;
+    assert!(loose(&h).is_empty(), "a recheck that finds it still merged keeps it off: {:?}", loose(&h));
+
+    h.github.update_pr(REPO, 7, json!({"state": "OPEN", "mergeCommit": null, "mergedAt": null, "closedAt": null}));
+    board_pass(&h, 160).await;
+    assert_eq!(loose(&h).len(), 1, "a reopened PR comes back once the forge reads it open");
+
+    h.github.update_pr(REPO, 7, json!({"state": "CLOSED", "closedAt": at(170)}));
+    board_pass(&h, 175).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "closed")]);
+    h.clock.advance_minutes(24 * 60 + 1);
+    h.app.wf.board_tick().await.unwrap();
+    assert!(h.app.store.loose_prs().unwrap().is_empty(), "the ended marker goes after a day");
+}
+
+#[tokio::test]
+async fn a_new_pr_shows_only_once_the_forge_reads_it_open() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
+    assert!(loose(&h).is_empty(), "{:?}", loose(&h));
+    board_pass(&h, 1).await;
+    assert_eq!(loose(&h).len(), 1);
+}
+
+#[tokio::test]
+async fn a_linked_workers_prs_never_turn_loose() {
+    let h = H::new();
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket"})).await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#41 PR 1/1", "role": "worker"})).await;
+    report(&h, WORKER, "https://github.com/Acme/widgets/issues/42").await;
+    h.fake.set_prs(WORKER, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+
+    board_pass(&h, 1).await;
+
+    assert!(loose(&h).is_empty(), "{:?}", loose(&h));
+}
+
+#[tokio::test]
+async fn a_dismissed_issue_stops_feeding_its_threads_prs() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.app.wf.dismiss_new_issue("n1").await.unwrap();
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+
+    board_pass(&h, 1).await;
+
+    assert!(loose(&h).is_empty(), "{:?}", loose(&h));
+}
+
+#[tokio::test]
+async fn a_pr_goes_to_the_reported_issue_in_its_own_repo_or_the_one_named() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    report(&h, SOLO, "https://github.com/Acme/gadgets/issues/42").await;
+    report(&h, SOLO, "https://github.com/Acme/widgets/issues/43").await;
+
+    let r = h.wf(SOLO, "pr", json!({"event": "opened", "repo": "acme/gadgets", "pr": 5, "head": HEAD})).await;
+    assert_eq!(r["issue"], "https://github.com/Acme/gadgets/issues/42", "{r}");
+    let r = h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
+    assert_eq!(r["issue"], "https://github.com/Acme/widgets/issues/43", "newest in the same repo: {r}");
+    let named = json!({"event": "opened", "repo": REPO, "pr": 8, "head": HEAD, "issue": "Acme/widgets#41"});
+    assert_eq!(h.wf(SOLO, "pr", named).await["issue"], ISSUE);
+    let err = h
+        .wf_err(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 9, "head": HEAD, "issue": "acme/widgets#99"}))
+        .await;
+    assert!(err.contains("is not an open board issue this thread reported"), "{err}");
+    let err = h.wf_err(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 4294967296u64, "head": HEAD})).await;
+    assert!(err.contains("is not a pull request number"), "{err}");
+}
+
+#[tokio::test]
+async fn an_update_moves_off_a_dismissed_issue_and_hides_the_old_heads_readiness() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
+    board_pass(&h, 1).await;
+    assert_eq!(loose(&h)[0]["verdict"], "ready");
+
+    report(&h, SOLO, "https://github.com/Acme/widgets/issues/43").await;
+    h.app.wf.dismiss_new_issue("n1").await.unwrap();
+    h.clock.set(&at(2));
+    let r = h.wf(SOLO, "pr", json!({"event": "updated", "repo": REPO, "pr": 7, "head": MERGED})).await;
+
+    assert_eq!(r["issue"], "https://github.com/Acme/widgets/issues/43", "{r}");
+    let pr = &loose(&h)[0];
+    assert_eq!(pr["head"], MERGED, "{pr}");
+    assert_eq!(pr["verdict"], "open", "the old head's readiness must not show: {pr}");
+    assert!(pr.get("readiness").is_none(), "{pr}");
+
+    h.github.set_pr(REPO, 7, github_pr(MERGED, "DIRTY", false));
+    board_pass(&h, 3).await;
+    let pr = &loose(&h)[0];
+    assert_eq!((&pr["head"], &pr["verdict"]), (&json!(MERGED), &json!("conflict")), "{pr}");
+}
+
+#[tokio::test]
+async fn a_pr_t3_links_only_as_linked_pull_request_still_shows() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.fake.update(SOLO, json!({"linkedPullRequest": pull_request(REPO, 7, "open")}));
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+
+    board_pass(&h, 1).await;
+
+    assert_eq!(loose(&h).iter().map(|p| p["url"].clone()).collect::<Vec<_>>(), [json!(URL)]);
+}
+
+#[tokio::test]
+async fn a_loose_pr_keeps_its_issue_after_the_issue_leaves_new_issues() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
+    report(&h, SOLO, "https://github.com/Acme/widgets/issues/43").await;
+
+    assert!(h.app.store.new_issue_launch("acme/widgets#41").unwrap());
+    let r = h.wf(SOLO, "pr", json!({"event": "updated", "repo": REPO, "pr": 7, "head": HEAD})).await;
+    assert_eq!(r["issue"], ISSUE, "an update keeps a launched issue: {r}");
+    board_pass(&h, 1).await;
+
+    let pr = &loose(&h)[0];
+    assert_eq!((&pr["issueRef"], &pr["issueTitle"]), (&json!("Acme/widgets#41"), &json!("Fix the grader")), "{pr}");
+}
+
+#[tokio::test]
+async fn a_close_read_before_a_fresh_report_does_not_end_the_row() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
+    board_pass(&h, 1).await;
+    h.github.update_pr(REPO, 7, json!({"state": "CLOSED", "closedAt": at(4)}));
+
+    h.clock.set(&at(5));
+    h.wf(SOLO, "pr", json!({"event": "updated", "repo": REPO, "pr": 7, "head": MERGED})).await;
+    h.app.wf.reconcile().await.unwrap();
+    let row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+    assert_eq!(row.ended_at, None, "a read that did not start after the report leaves it: {row:?}");
+
+    h.clock.set(&at(6));
+    h.app.wf.reconcile().await.unwrap();
+    assert!(h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap().ended_at.is_some());
+}
+
+#[tokio::test]
+async fn a_github_outage_spends_github_rechecks_and_keeps_gitlab_ones_it_never_tried() {
+    let h = H::new();
+    let ended = |repo: &str, number: u64, url: &str| inspan::store::LoosePr {
+        repo: repo.into(),
+        number,
+        url: url.into(),
+        thread: SOLO.into(),
+        issue: ISSUE.into(),
+        issue_ref: "Acme/widgets#41".into(),
+        issue_title: None,
+        source: inspan::store::LooseSource::T3,
+        head: None,
+        head_at: None,
+        at: T0.into(),
+        ended_at: Some(T0.into()),
+        recheck: true,
+        checked_at: Some(at(70)),
+    };
+    let lab = "gitlab.example/acme/widgets";
+    h.app.store.loose_pr_save(&ended(REPO, 7, URL)).unwrap();
+    h.app.store.loose_pr_save(&ended(lab, 3, "https://gitlab.example/acme/widgets/-/merge_requests/3")).unwrap();
+    h.github.unreachable();
+
+    h.clock.set(&at(75));
+    assert!(h.app.wf.reconcile().await.is_err());
+
+    let hub = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+    assert_eq!(
+        (hub.recheck, hub.checked_at),
+        (false, Some(at(75))),
+        "the attempted GitHub recheck starts its cooldown"
+    );
+    assert!(h.app.store.loose_pr_get(lab, 3).unwrap().unwrap().recheck, "GitLab was never read");
+}
+
+#[tokio::test]
+async fn a_thread_that_reported_an_issue_since_launched_still_gets_its_t3_pr_on_the_board() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    assert!(h.app.store.new_issue_launch("acme/widgets#41").unwrap());
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 6, "closed")]);
+    h.fake.update(SOLO, json!({"linkedPullRequest": pull_request(REPO, 7, "open")}));
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+
+    board_pass(&h, 1).await;
+
+    let prs = loose(&h);
+    assert_eq!(prs.iter().map(|p| p["url"].clone()).collect::<Vec<_>>(), [json!(URL)], "{prs:?}");
+    assert_eq!(prs[0]["issueRef"], "Acme/widgets#41");
+}
+
+#[tokio::test]
+async fn a_thread_cannot_report_more_than_ten_loose_prs() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    for n in 1..=10 {
+        h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": n, "head": HEAD})).await;
+    }
+    let err = h.wf_err(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 11, "head": HEAD})).await;
+    assert!(err.contains("already has 10 pull requests on the board"), "{err}");
+    h.wf(SOLO, "pr", json!({"event": "updated", "repo": REPO, "pr": 10, "head": MERGED})).await;
+}
+
+#[tokio::test]
+async fn another_unlinked_thread_cannot_take_over_a_loose_pr() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    report(&h, "mcp:other", "https://github.com/Acme/widgets/issues/43").await;
+    h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
+
+    let err = h.wf_err("mcp:other", "pr", json!({"event": "updated", "repo": REPO, "pr": 7, "head": MERGED})).await;
+
+    assert!(err.contains("is on the board for another thread's report"), "{err}");
+    let row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+    assert_eq!((row.thread.as_str(), row.head.as_deref()), (SOLO, Some(HEAD)));
+}
+
+#[tokio::test]
+async fn a_reported_head_stays_until_the_forge_shows_it_or_half_an_hour_passes() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
+    board_pass(&h, 1).await;
+    h.clock.set(&at(2));
+    h.wf(SOLO, "pr", json!({"event": "updated", "repo": REPO, "pr": 7, "head": MERGED})).await;
+
+    board_pass(&h, 3).await;
+    let lagging = loose(&h)[0].clone();
+    board_pass(&h, 40).await;
+    let gave_up = loose(&h)[0].clone();
+
+    assert_eq!((&lagging["head"], &lagging["verdict"]), (&json!(MERGED), &json!("open")), "{lagging}");
+    assert_eq!((&gave_up["head"], &gave_up["verdict"]), (&json!(HEAD), &json!("ready")), "{gave_up}");
+}
+
+#[tokio::test]
+async fn with_reconcile_off_a_loose_pr_shows_without_readiness_until_t3_lists_it_merged() {
+    let config = inspan::config::Config::from_value(json!({"board": {"reconcileIdleMinutes": 0}})).unwrap();
+    let h = H::build(Vec::new(), config);
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 8, "head": HEAD})).await;
+
+    h.clock.set(&at(1));
+    h.app.wf.board_tick().await.unwrap();
+    let shown = loose(&h);
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "merged")]);
+    h.clock.set(&at(2));
+    h.app.wf.board_tick().await.unwrap();
+
+    let summary = |prs: &[Value]| prs.iter().map(|p| (p["number"].clone(), p["verdict"].clone())).collect::<Vec<_>>();
+    assert_eq!(summary(&shown), [(json!(8), json!("open")), (json!(7), json!("open"))], "{shown:?}");
+    assert!(shown.iter().all(|p| p.get("readiness").is_none()), "{shown:?}");
+    assert_eq!(summary(&loose(&h)), [(json!(8), json!("open"))]);
+}
+
+#[tokio::test]
+async fn a_launched_report_still_names_the_thread_behind_its_pr() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
+    assert!(h.app.store.new_issue_launch("acme/widgets#41").unwrap());
+
+    h.clock.set(&at(1));
+    h.app.wf.reconcile().await.unwrap();
+
+    let pr = &loose(&h)[0];
+    assert_eq!(pr["threadLink"], format!("https://t3/{SOLO}"), "{pr}");
+}

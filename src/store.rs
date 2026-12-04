@@ -62,6 +62,9 @@ CREATE TABLE IF NOT EXISTS new_issues (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pr_seen (
   repo TEXT NOT NULL, pr INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (repo, pr));
+CREATE TABLE IF NOT EXISTS loose_prs (
+  repo TEXT NOT NULL, pr INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (repo, pr));
+CREATE TABLE IF NOT EXISTS launched_reports (key TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS instance_folders (
   instance TEXT PRIMARY KEY, driver TEXT NOT NULL, folder TEXT NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS slot_resolutions (
@@ -634,6 +637,50 @@ pub struct NewIssue {
     pub dismissed_at: Option<String>,
     #[serde(default)]
     pub restored_at: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum LooseSource {
+    Report,
+    T3,
+}
+
+const LOOSE_OPEN_COUNT: &str = "SELECT COUNT(*) FROM loose_prs WHERE json_extract(data, '$.endedAt') IS NULL
+                                AND (?1 IS NULL OR json_extract(data, '$.thread') = ?1)";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LooseAdmit {
+    Saved,
+    Kept,
+    Taken,
+    ThreadFull,
+    BoardFull,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LoosePr {
+    pub repo: String,
+    pub number: u64,
+    pub url: String,
+    pub thread: String,
+    pub issue: String,
+    pub issue_ref: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_title: Option<String>,
+    pub source: LooseSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_at: Option<String>,
+    pub at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recheck: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1524,6 +1571,113 @@ impl Store {
     pub fn pr_seen_remove(&self, repo: &str, pr: u64) -> Result<()> {
         self.with(|c| c.execute("DELETE FROM pr_seen WHERE repo = ?1 AND pr = ?2", params![repo, pr as i64]))?;
         Ok(())
+    }
+
+    /// Record a pull request from a thread with no inspan link; a row already there wins, so a
+    /// T3 sighting never overwrites what the thread reported itself.
+    pub fn loose_pr_save(&self, p: &LoosePr) -> Result<()> {
+        let data = serde_json::to_string(p)?;
+        let sql = "INSERT INTO loose_prs (repo, pr, data) VALUES (?1, ?2, ?3)
+                   ON CONFLICT (repo, pr) DO UPDATE SET data = excluded.data";
+        self.with(|c| c.execute(sql, params![p.repo.to_ascii_lowercase(), p.number as i64, data]))?;
+        Ok(())
+    }
+
+    /// Save a loose pull request in one transaction with the checks that admit it, so separate
+    /// processes cannot pass the caps together: another thread's open row is never replaced, an
+    /// existing row is left alone unless `replace`, and a new or ended row needs room under both caps.
+    pub fn loose_pr_admit(&self, p: &LoosePr, replace: bool, per_thread: usize, total: usize) -> Result<LooseAdmit> {
+        let data = serde_json::to_string(p)?;
+        let repo = p.repo.to_ascii_lowercase();
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let old: Option<String> = tx
+            .query_row("SELECT data FROM loose_prs WHERE repo = ?1 AND pr = ?2", params![repo, p.number as i64], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let old: Option<LoosePr> = old.map(|s| serde_json::from_str(&s)).transpose()?;
+        let open = |thread: Option<&str>| -> rusqlite::Result<usize> {
+            tx.query_row(LOOSE_OPEN_COUNT, [thread], |r| r.get::<_, i64>(0)).map(|n| n.max(0) as usize)
+        };
+        let admit = match &old {
+            Some(_) if !replace => LooseAdmit::Kept,
+            Some(o) if o.ended_at.is_none() && o.thread != p.thread => LooseAdmit::Taken,
+            Some(o) if o.ended_at.is_none() => LooseAdmit::Saved,
+            _ if open(None)? >= total => LooseAdmit::BoardFull,
+            _ if open(Some(&p.thread))? >= per_thread => LooseAdmit::ThreadFull,
+            _ => LooseAdmit::Saved,
+        };
+        if admit == LooseAdmit::Saved {
+            tx.execute(
+                "INSERT INTO loose_prs (repo, pr, data) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (repo, pr) DO UPDATE SET data = excluded.data",
+                params![repo, p.number as i64, data],
+            )?;
+        }
+        self.commit(tx)?;
+        Ok(admit)
+    }
+
+    pub fn loose_pr_get(&self, repo: &str, pr: u64) -> Result<Option<LoosePr>> {
+        let raw: Option<String> = self.with(|c| {
+            c.query_row(
+                "SELECT data FROM loose_prs WHERE repo = ?1 AND pr = ?2",
+                params![repo.to_ascii_lowercase(), pr as i64],
+                |r| r.get(0),
+            )
+            .optional()
+        })?;
+        raw.map(|s| Ok(serde_json::from_str(&s)?)).transpose()
+    }
+
+    pub fn loose_prs(&self) -> Result<Vec<LoosePr>> {
+        let raws: Vec<String> = self.with(|c| {
+            let mut st = c.prepare("SELECT data FROM loose_prs ORDER BY rowid")?;
+            st.query_map([], |r| r.get(0))?.collect()
+        })?;
+        raws.iter().map(|s| Ok(serde_json::from_str(s)?)).collect()
+    }
+
+    /// Mark a loose pull request merged or closed, from a forge read that started at `read_at`. A
+    /// row created or reported since then is newer than the read and stays. The row stays as a
+    /// marker, so a T3 sighting that still lists it open does not bring it back.
+    pub fn loose_pr_end(&self, repo: &str, pr: u64, at: &str, read_at: &str) -> Result<bool> {
+        let sql = "UPDATE loose_prs SET data = json_set(data, '$.endedAt', ?3)
+                   WHERE repo = ?1 AND pr = ?2 AND json_extract(data, '$.endedAt') IS NULL
+                   AND json_extract(data, '$.at') < ?4 AND COALESCE(json_extract(data, '$.headAt'), '') < ?4";
+        Ok(self.with(|c| c.execute(sql, params![repo.to_ascii_lowercase(), pr as i64, at, read_at]))? > 0)
+    }
+
+    /// Remove an ended marker, only while it still carries the end time the caller read.
+    pub fn loose_pr_prune(&self, repo: &str, pr: u64, ended_at: &str) -> Result<bool> {
+        let sql = "DELETE FROM loose_prs WHERE repo = ?1 AND pr = ?2 AND json_extract(data, '$.endedAt') = ?3";
+        Ok(self.with(|c| c.execute(sql, params![repo.to_ascii_lowercase(), pr as i64, ended_at]))? > 0)
+    }
+
+    /// Ask the next reconcile to read an ended pull request once more, only while it still carries
+    /// the end time the caller read.
+    pub fn loose_pr_recheck(&self, repo: &str, pr: u64, ended_at: &str, now: &str) -> Result<bool> {
+        let sql = "UPDATE loose_prs SET data = json_set(data, '$.recheck', json('true'), '$.checkedAt', ?4)
+                   WHERE repo = ?1 AND pr = ?2 AND json_extract(data, '$.endedAt') = ?3";
+        Ok(self.with(|c| c.execute(sql, params![repo.to_ascii_lowercase(), pr as i64, ended_at, now]))? > 0)
+    }
+
+    /// A forge read of an ended pull request's recheck came back, whatever it said: the hourly
+    /// cooldown starts at that read. Only the request asked at `asked` is answered; a newer one stays.
+    pub fn loose_pr_rechecked(&self, repo: &str, pr: u64, asked: &str, at: &str) -> Result<()> {
+        let sql = "UPDATE loose_prs SET data = json_set(json_remove(data, '$.recheck'), '$.checkedAt', ?4)
+                   WHERE repo = ?1 AND pr = ?2 AND json_extract(data, '$.recheck') = 1
+                   AND json_extract(data, '$.checkedAt') = ?3";
+        self.with(|c| c.execute(sql, params![repo.to_ascii_lowercase(), pr as i64, asked, at]))?;
+        Ok(())
+    }
+
+    /// The forge reads an ended pull request open again: track and show it as before.
+    pub fn loose_pr_reopen(&self, repo: &str, pr: u64) -> Result<bool> {
+        let sql = "UPDATE loose_prs SET data = json_remove(data, '$.endedAt', '$.recheck')
+                   WHERE repo = ?1 AND pr = ?2 AND json_extract(data, '$.endedAt') IS NOT NULL";
+        Ok(self.with(|c| c.execute(sql, params![repo.to_ascii_lowercase(), pr as i64]))? > 0)
     }
 
     pub fn pr_event_seen(&self, repo: &str, pr: u64, event: &str, ticket: &str) -> Result<bool> {
@@ -2665,6 +2819,28 @@ impl Store {
         Ok(self.with(|c| c.execute("DELETE FROM new_issues WHERE key = ?1", [key]))? > 0)
     }
 
+    /// Take a launched issue off the new issues, keeping which thread reported it so that thread's
+    /// pull request for it still reaches the board.
+    pub fn new_issue_launch(&self, key: &str) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO launched_reports (key, data) SELECT key, data FROM new_issues WHERE key = ?1",
+            [key],
+        )?;
+        let n = tx.execute("DELETE FROM new_issues WHERE key = ?1", [key])?;
+        self.commit(tx)?;
+        Ok(n > 0)
+    }
+
+    pub fn launched_reports(&self) -> Result<Vec<NewIssue>> {
+        let raws: Vec<String> = self.with(|c| {
+            let mut st = c.prepare("SELECT data FROM launched_reports ORDER BY rowid")?;
+            st.query_map([], |r| r.get(0))?.collect()
+        })?;
+        raws.iter().map(|s| Ok(serde_json::from_str(s)?)).collect()
+    }
+
     pub fn pairing_token_insert(
         &self,
         token_hash: &str,
@@ -3073,6 +3249,89 @@ mod tests {
         let reopened = Store::open(dir.path()).unwrap();
         assert!(reopened.pr_events_all().unwrap().is_empty());
         assert!(reopened.outbox_all().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_loose_pr_is_admitted_only_with_room_and_never_over_another_threads() {
+        let store = Store::open_memory().unwrap();
+        let loose = |thread: &str, number: u64| LoosePr {
+            repo: "acme/widgets".into(),
+            number,
+            url: format!("https://github.com/acme/widgets/pull/{number}"),
+            thread: thread.into(),
+            issue: "https://github.com/acme/widgets/issues/6".into(),
+            issue_ref: "acme/widgets#6".into(),
+            issue_title: None,
+            source: LooseSource::Report,
+            head: None,
+            head_at: None,
+            at: "2026-01-01T00:00:00Z".into(),
+            ended_at: None,
+            recheck: false,
+            checked_at: None,
+        };
+        assert_eq!(store.loose_pr_admit(&loose("a", 1), true, 1, 2).unwrap(), LooseAdmit::Saved);
+        assert_eq!(
+            store.loose_pr_admit(&loose("a", 1), true, 1, 2).unwrap(),
+            LooseAdmit::Saved,
+            "an update needs no room"
+        );
+        assert_eq!(store.loose_pr_admit(&loose("a", 2), true, 1, 2).unwrap(), LooseAdmit::ThreadFull);
+        assert_eq!(store.loose_pr_admit(&loose("b", 1), true, 1, 2).unwrap(), LooseAdmit::Taken);
+        assert_eq!(store.loose_pr_admit(&loose("b", 2), true, 1, 2).unwrap(), LooseAdmit::Saved);
+        assert_eq!(store.loose_pr_admit(&loose("c", 3), true, 1, 2).unwrap(), LooseAdmit::BoardFull);
+        assert_eq!(store.loose_pr_get("acme/widgets", 1).unwrap().unwrap().thread, "a");
+        assert!(store.loose_pr_get("acme/widgets", 3).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_reported_loose_pr_outranks_a_later_t3_sighting() {
+        let store = Store::open_memory().unwrap();
+        let loose = |source, head: Option<&str>| LoosePr {
+            repo: "Acme/Widgets".into(),
+            number: 7,
+            url: "https://github.com/Acme/Widgets/pull/7".into(),
+            thread: "t".into(),
+            issue: "https://github.com/Acme/Widgets/issues/6".into(),
+            issue_ref: "Acme/Widgets#6".into(),
+            issue_title: None,
+            source,
+            head: head.map(String::from),
+            head_at: None,
+            at: "2026-01-01T00:00:00Z".into(),
+            ended_at: None,
+            recheck: false,
+            checked_at: None,
+        };
+        let add = |p: &LoosePr| store.loose_pr_admit(p, false, 10, 200).unwrap();
+        assert_eq!(add(&loose(LooseSource::Report, Some("abc1234"))), LooseAdmit::Saved);
+        assert_eq!(add(&loose(LooseSource::T3, None)), LooseAdmit::Kept);
+        let got = store.loose_pr_get("acme/widgets", 7).unwrap().unwrap();
+        assert_eq!((got.source, got.head.as_deref()), (LooseSource::Report, Some("abc1234")));
+        let read = "2026-01-01T00:00:00Z";
+        assert!(
+            !store.loose_pr_end("acme/widgets", 7, "2026-01-02T00:00:00Z", read).unwrap(),
+            "a read no later than the row"
+        );
+        let read = "2026-01-01T00:00:01Z";
+        assert!(store.loose_pr_end("acme/widgets", 7, "2026-01-02T00:00:00Z", read).unwrap());
+        assert!(!store.loose_pr_end("acme/widgets", 7, "2026-01-03T00:00:00Z", read).unwrap());
+        assert_eq!(add(&loose(LooseSource::T3, None)), LooseAdmit::Kept, "an ended row blocks a T3 re-add");
+        let ended = store.loose_pr_get("acme/widgets", 7).unwrap().unwrap().ended_at;
+        assert_eq!(ended.as_deref(), Some("2026-01-02T00:00:00Z"));
+        assert!(!store.loose_pr_prune("acme/widgets", 7, "2026-01-03T00:00:00Z").unwrap(), "a newer end stays");
+        assert!(store.loose_pr_recheck("acme/widgets", 7, "2026-01-02T00:00:00Z", "2026-01-02T02:00:00Z").unwrap());
+        assert!(store.loose_pr_get("acme/widgets", 7).unwrap().unwrap().recheck);
+        store.loose_pr_rechecked("acme/widgets", 7, "2026-01-02T01:00:00Z", "2026-01-02T02:05:00Z").unwrap();
+        assert!(store.loose_pr_get("acme/widgets", 7).unwrap().unwrap().recheck, "a newer request stays");
+        store.loose_pr_rechecked("acme/widgets", 7, "2026-01-02T02:00:00Z", "2026-01-02T02:05:00Z").unwrap();
+        let row = store.loose_pr_get("acme/widgets", 7).unwrap().unwrap();
+        assert_eq!((row.recheck, row.checked_at.as_deref()), (false, Some("2026-01-02T02:05:00Z")));
+        assert!(store.loose_pr_reopen("acme/widgets", 7).unwrap());
+        assert_eq!(store.loose_pr_get("acme/widgets", 7).unwrap().unwrap().ended_at, None);
+        assert!(store.loose_pr_end("acme/widgets", 7, "2026-01-04T00:00:00Z", read).unwrap());
+        assert!(store.loose_pr_prune("acme/widgets", 7, "2026-01-04T00:00:00Z").unwrap());
+        assert!(store.loose_prs().unwrap().is_empty());
     }
 
     #[test]
