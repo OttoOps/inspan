@@ -168,6 +168,24 @@ describe("Needs you pane", () => {
     expect(screen.getByRole("menuitem", { name: "Review PR #81 for c1 widgets#12" })).toBeInTheDocument();
   });
 
+  it("ignores here: inside code and keeps a backticked link right after here:", async () => {
+    const { user } = await mount(
+      boardState({
+        cards: [
+          card({ id: "c1", options: ["merge"], text: 'Reply "merge" to merge PR #81; paste here: `look here: [PR #60](https://github.com/acme/widgets/pull/60)`, review here: [PR #81](https://github.com/acme/widgets/pull/81)' }),
+          card({ id: "c2", token: "t2", options: ["merge"], text: 'Reply "merge" to merge PR #81, see https://github.com/acme/widgets/pull/60, review here: `https://github.com/acme/widgets/pull/81`' }),
+        ],
+      }),
+    );
+    for (const id of ["c1", "c2"]) {
+      const c = document.querySelector<HTMLElement>(`article[data-card="${id}"]`)!;
+      expect(within(c).getByText("Merge PR #81")).toHaveClass("nc-kind");
+      await user.click(within(c).getByRole("button", { name: `More for ${id} widgets#12` }));
+      expect(screen.getByRole("menuitem", { name: `Review PR #81 for ${id} widgets#12` })).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+    }
+  });
+
   it("keeps a merge prompt whose number is neither the ticket nor the PR", async () => {
     await mount(
       boardState({
@@ -386,6 +404,21 @@ describe("Needs you pane", () => {
     await act(async () => finish({ ok: true }));
     expect(screen.getByText("Sent \u201cmerge\u201d to widgets#12. Waiting for the ticket.")).toBeInTheDocument();
     expect(screen.getByText("c1 answered: merge")).toBeVisible();
+  });
+
+  it("returns focus to the reply when a send fails under the focused status", async () => {
+    let refuse: (e: unknown) => void = () => {};
+    const { user } = await mount(boardState({ cards: [card()] }), {
+      api: { answerCard: vi.fn<BoardApi["answerCard"]>(() => new Promise((_, reject) => (refuse = reject))) },
+    });
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await tick(5000);
+    const status = screen.getByRole("button", { name: "Sending \u201cmerge\u201d to widgets#12" });
+    await user.click(status);
+    expect(status).toHaveAttribute("aria-expanded", "true");
+    expect(status).toHaveFocus();
+    await act(async () => refuse(new ApiError("http", "the ticket is closed", 409)));
+    expect(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" })).toHaveFocus();
   });
 
   it("moves focus to the next card when the focused card resolves", async () => {

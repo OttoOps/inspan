@@ -3,6 +3,7 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { mdInline } from "./markdown";
 
 export const FAIL_KINDS: ReadonlySet<string> = new Set(["blocker", "error", "escalate"]);
 const KIND_RANK: Readonly<Record<string, number>> = { blocker: 0, error: 0, escalate: 0, gate: 1, report: 2 };
@@ -99,10 +100,15 @@ function unquoted(t: string): string {
 }
 
 function hereUrl(text: string): string | null {
-  const prose = unquoted(actionOf(text).line).replace(/`[^`]*`/g, (q: string, at: number, all: string) =>
-    /\bhere:\s*$/.test(all.slice(0, at)) ? q : " ".repeat(q.length),
-  );
-  return / here:\s*(?:`|\[[^\]]*\]\(\s*<?)?(https?:\/\/[^\s`)<>]+)/.exec(prose)?.[1] ?? null;
+  const toks = mdInline(unquoted(actionOf(text).line).replace(/\n/g, " "));
+  for (let i = 0; i + 1 < toks.length; i++) {
+    const t = toks[i];
+    const next = toks[i + 1];
+    if (t?.t !== "text" || !/\bhere:\s*$/.test(t.s)) continue;
+    if (next?.t === "a" && /^https?:\/\//.test(next.href)) return next.href;
+    if (next?.t === "code" && /^https?:\/\/\S+$/.test(next.s.trim())) return next.s.trim();
+  }
+  return null;
 }
 
 function outside(t: string, re: RegExp, to: string): string {
