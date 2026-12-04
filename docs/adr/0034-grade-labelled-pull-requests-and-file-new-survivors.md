@@ -17,7 +17,7 @@ pull request grading runs only on demand or when a pull request has the
 
 Three constraints shape the design:
 
-- An unlabelled pull request starts no mutants job, not even a skipped one.
+- An unlabelled pull request starts no mutants job, and that includes a skipped one.
   GitHub records a check run for every job a `pull_request` or
   `pull_request_target` workflow skips with `if:`, and the pull request lists
   it as "skipped". No workflow-level filter on labels exists.
@@ -172,7 +172,7 @@ a branch with its own list.
   exercised before merge.
 - Bad: the budget check is taken when a run starts. Two labelled pull
   requests graded at once use 40 jobs, and a scheduled run that starts
-  during them narrows by 20, not 40.
+  during them narrows by only 20.
 - Bad: if two runs on `main` overlap, both compare against the same earlier
   list, and the later one can repeat survivors the other filed.
 
