@@ -1,0 +1,338 @@
+import { act, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BoardState } from "../api/generated/BoardState";
+import type { FlowView } from "../api/generated/FlowView";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { Initiatives } from "../panes/Initiatives";
+import { IssuesInProgress } from "../panes/IssuesInProgress";
+import { isInspected, useInspector, type InspectTarget } from "../panes/inspect";
+import { modalOpen } from "../shell/keys";
+import { boardState, card } from "../test/fixtures";
+import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
+import { InspectorDrawer } from "./InspectorDrawer";
+
+function Opener({ target, name }: { target: InspectTarget; name: string }) {
+  const { inspect, current } = useInspector();
+  return (
+    <button type="button" data-inspected={isInspected(current, target) ? "true" : undefined} onClick={(e) => inspect(target, e.currentTarget)}>
+      {name}
+    </button>
+  );
+}
+
+const goToCard = vi.fn<(id: string | null) => void>();
+
+function scrollable(el: HTMLElement, start: number) {
+  let top = start;
+  Object.defineProperty(el, "scrollTop", {
+    configurable: true,
+    get: () => top,
+    set: (v: number) => {
+      top = v;
+    },
+  });
+}
+
+async function mount(state: Partial<BoardState>, opts: { flow?: FlowView; openers?: [InspectTarget, string][] } = {}) {
+  return mountPane(
+    <>
+      <div className="pane-body" data-testid="issues-body">
+        <IssuesInProgress />
+      </div>
+      <div className="pane-body">
+        <Initiatives />
+      </div>
+      {(opts.openers ?? []).map(([t, name]) => (
+        <Opener key={name} target={t} name={name} />
+      ))}
+      <InspectorDrawer onGoToCard={goToCard} />
+    </>,
+    boardState(state),
+    { flow: opts.flow },
+  );
+}
+
+const drawer = () => screen.getByRole("dialog");
+const announced = () => [...document.querySelectorAll<HTMLElement>('p.sr[role="status"]')].map((p) => p.textContent).join(" | ");
+const settle = () => act(() => vi.advanceTimersByTimeAsync(0));
+
+async function rowButton(user: Awaited<ReturnType<typeof mount>>["user"]) {
+  const head = document.querySelector<HTMLButtonElement>('[data-group="run-1"] .ix-hd');
+  if (head?.getAttribute("aria-expanded") === "false") await user.click(head);
+  return screen.getByRole("button", { name: "Inspect widgets#12: Ticket 12" });
+}
+
+function epic() {
+  const tree = [
+    ticket(12, {
+      status: "running",
+      link: "https://app.t3.codes/threads/p/th-12",
+      workers: [worker("w-12", { status: "running", label: "widgets#12 PR 1/2 build", pr: pr(81) })],
+    }),
+    ticket(13, { status: "idle", lastProgressAt: minsAgo(50) }),
+  ];
+  const nodes = [
+    node(12, "run-1", { blockedBy: ["acme/widgets#7"], unlocks: ["acme/widgets#13"], priority: "high", milestone: { title: "M1", dueOn: "2026-12-20" }, track: "core", trackBy: "label" }),
+    node(13, "run-1", { blockedBy: ["acme/widgets#12"], unlocks: ["acme/widgets#14"] }),
+    node(14, "run-1", { ticket: null, blockedBy: ["acme/widgets#13"] }),
+    node(7, "run-1", { ticket: null, unlocks: ["acme/widgets#12"], flowList: "queue", ready: true }),
+    node(8, "run-1", { ticket: null, state: "closed" }),
+  ];
+  return { tree, flow: flowWith([rollup("run-1")], nodes) };
+}
+
+describe("Inspector drawer", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+    vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
+    goToCard.mockReset();
+    localStorage.clear();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("renders nothing modal while closed", async () => {
+    await mount({ tree: [ticket(12)] });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(modalOpen()).toBe(false);
+  });
+
+  it("opens a ticket from its row, follows it, and Escape closes it back onto the row with the scroll restored", async () => {
+    const { tree, flow } = epic();
+    const { user } = await mount({ flow: true, tree }, { flow });
+    const body = screen.getByTestId("issues-body");
+    scrollable(body, 120);
+    const opener = await rowButton(user);
+    await user.click(opener);
+    const d = drawer();
+    expect(d).toHaveAttribute("aria-modal", "true");
+    expect(modalOpen()).toBe(true);
+    const h = within(d).getByRole("heading", { level: 2 });
+    expect(h).toHaveTextContent("Ticket 12");
+    expect(d).toHaveAttribute("aria-labelledby", h.id);
+    expect(h).toHaveFocus();
+    expect(announced()).toContain("Details opened: Ticket 12.");
+    expect(within(d).getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("InitiativesInitiative run-1widgets#12");
+    expect(d.querySelector(".insp-pills .mark")).toHaveTextContent("running");
+    expect(within(d).getByText("priority: high")).toBeInTheDocument();
+    expect(within(d).getByText("M1")).toHaveAttribute("title", "Milestone M1, due 2026-12-20");
+    expect(within(d).getByText("acme/widgets")).toBeInTheDocument();
+    expect(within(d).getByText("PR 1/2")).toBeInTheDocument();
+    expect(within(d).getByRole("link", { name: "Open issue widgets#12 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/12");
+    expect(within(d).getByRole("link", { name: "Open PR #81 for widgets#12 on GitHub" })).toBeInTheDocument();
+    expect(within(d).getByRole("link", { name: "Open the T3 thread for widgets#12" })).toBeInTheDocument();
+    expect(within(d).getByRole("button", { name: "Pause widgets#12" })).toBeInTheDocument();
+    const workers = within(d).getByRole("region", { name: /Workers/ });
+    expect(within(workers).getByText("PR 1/2 build")).toBeInTheDocument();
+    const deps = within(d).getByRole("region", { name: "Dependencies" });
+    expect(within(deps).getByText("Lane core, from its track label.")).toBeInTheDocument();
+    expect(within(deps).getByRole("group", { name: "Blocked by, 1 issue" })).toHaveTextContent("widgets#7ready");
+    const down = within(d).getByRole("region", { name: /Downstream impact/ });
+    expect(down).toHaveTextContent("1 direct · 2 transitive");
+    expect(within(down).getAllByRole("row").map((r) => r.textContent)).toEqual(["IssueHeld as", "widgets#13Direct unlock", "widgets#14Transitive via widgets#13"]);
+    expect(document.querySelector('.ix-row[data-thread="th-12"]')).toHaveAttribute("data-inspected", "true");
+
+    body.scrollTop = 0;
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(opener).toHaveFocus();
+    expect(body.scrollTop).toBe(120);
+    expect(announced()).toContain("Details closed.");
+    expect(document.querySelector('.ix-row[data-thread="th-12"]')).not.toHaveAttribute("data-inspected");
+  });
+
+  it("stops Escape at the dialog so document handlers never see it", async () => {
+    const { tree, flow } = epic();
+    const { user } = await mount({ flow: true, tree }, { flow });
+    const seen = vi.fn();
+    document.addEventListener("keydown", seen);
+    await user.click(await rowButton(user));
+    await user.keyboard("{Escape}");
+    document.removeEventListener("keydown", seen);
+    expect(seen).not.toHaveBeenCalled();
+  });
+
+  it("zooms from an initiative to an item and back through the breadcrumb", async () => {
+    const { tree, flow } = epic();
+    const { user } = await mount({ flow: true, tree }, { flow });
+    const go = screen.getByRole("button", { name: "Inspect Initiative run-1" });
+    await user.click(go);
+    const d = drawer();
+    expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Initiative run-1");
+    expect(announced()).toContain("Initiative opened: Initiative run-1.");
+    expect(within(d).getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("InitiativesInitiative run-1");
+    expect(within(d).getByText("2 slots")).toBeInTheDocument();
+    expect(within(d).getByRole("region", { name: "Run progress" })).toHaveTextContent("2/5 done");
+    const tix = within(d).getByRole("region", { name: /Open tickets/ });
+    expect(within(tix).getAllByRole("button").map((b) => b.textContent)).toEqual(["widgets#12Ticket 12", "widgets#13Ticket 13"]);
+    const prs = within(d).getByRole("region", { name: /Active PRs/ });
+    expect(within(prs).getByRole("link", { name: "PR #81" })).toBeInTheDocument();
+    const blog = within(d).getByRole("region", { name: "Backlog and done" });
+    expect(blog).toHaveTextContent("Waiting on dependencies (1): widgets#14");
+    expect(blog).toHaveTextContent("Ready (1): widgets#7");
+    expect(blog).toHaveTextContent("Done (1): widgets#8");
+    expect(document.querySelector('tr[data-init="run-1"]')).toHaveAttribute("data-inspected", "true");
+
+    await user.click(within(tix).getByRole("button", { name: /widgets#13/ }));
+    expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 13");
+    const crumb = within(drawer()).getByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumb).getByText("widgets#13")).toHaveAttribute("aria-current", "page");
+    await user.click(within(crumb).getByRole("button", { name: "Initiative run-1" }));
+    expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Initiative run-1");
+
+    await user.click(within(drawer()).getByRole("button", { name: "Initiatives" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(go).toHaveFocus();
+  });
+
+  it("moves to a dependency chip's issue and Escape still returns to the first opener", async () => {
+    const { tree, flow } = epic();
+    const { user } = await mount({ flow: true, tree }, { flow });
+    const opener = await rowButton(user);
+    await user.click(opener);
+    await user.click(within(drawer()).getByRole("button", { name: "Inspect widgets#7: Issue 7, ready" }));
+    const d = drawer();
+    expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Issue 7");
+    expect(within(d).getByRole("heading", { level: 2 })).toHaveFocus();
+    expect(within(d).getByRole("region", { name: "Flow" })).toHaveTextContent("In the ready queue: opted in, no open blocker and no ticket yet.");
+    expect(within(d).getByRole("group", { name: "Unlocks, 1 issue" })).toHaveTextContent("widgets#12running");
+    expect(within(d).getByRole("region", { name: /Downstream impact/ })).toHaveTextContent("1 direct · 3 transitive");
+    expect(within(d).queryByRole("button", { name: /Pause/ })).toBeNull();
+    expect(within(d).getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("InitiativesInitiative run-1widgets#7");
+
+    await user.click(within(d).getByRole("button", { name: "Inspect widgets#12: Issue 12, running" }));
+    expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 12");
+    await user.keyboard("{Escape}");
+    expect(opener).toHaveFocus();
+  });
+
+  it("resolves a card to its ticket and shades that card", async () => {
+    const tree = [ticket(12, { status: "idle" })];
+    const c = card({ id: "c1", ticket: "th-12", label: "widgets#12", text: "Merge #81 at d4db97c?" });
+    const { user } = await mount({ tree, cards: [c] }, { openers: [[{ kind: "card", key: "c1" }, "card c1"]] });
+    await user.click(screen.getByRole("button", { name: "card c1" }));
+    const d = drawer();
+    expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 12");
+    const needs = within(d).getByRole("region", { name: /Needs you/ });
+    expect(needs.querySelector("[data-inspected]")).toHaveTextContent("Merge gate");
+    expect(screen.getByRole("button", { name: "card c1" })).toHaveAttribute("data-inspected", "true");
+    await user.click(within(needs).getByRole("button", { name: "Go to card c1 widgets#12 in Needs you" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(goToCard).toHaveBeenCalledWith("c1");
+  });
+
+  it("shows a card whose ticket is not on the board at the card level", async () => {
+    const c = card({ id: "c5", ticket: "elsewhere", label: "gizmo#5", text: "Review https://github.com/acme/gizmo/pull/9 please" });
+    const { user } = await mount({ cards: [c] }, { openers: [[{ kind: "card", key: "c5" }, "card c5"]] });
+    await user.click(screen.getByRole("button", { name: "card c5" }));
+    const d = drawer();
+    expect(within(d).getByRole("region", { name: "Message" })).toHaveTextContent("Review https://github.com/acme/gizmo/pull/9 please");
+    expect(within(d).getByRole("link", { name: "Review PR #9 for card c5 gizmo#5" })).toHaveTextContent("Review PR #9 on GitHub");
+    await user.click(within(d).getByRole("button", { name: "Go to Needs you, 1 card" }));
+    expect(goToCard).toHaveBeenCalledWith(null);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps the last details and disables its buttons when the ticket leaves the board", async () => {
+    const { tree, flow } = epic();
+    const { user, emit } = await mount({ flow: true, tree }, { flow });
+    await user.click(await rowButton(user));
+    await emit(boardState({ flow: true, tree: [tree[1] as JsonValue], rev: 2 }));
+    const d = drawer();
+    expect(within(d).getByText("This ticket is no longer on the board. Its last known state is below.")).toBeInTheDocument();
+    expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 12");
+    expect(within(d).getByRole("button", { name: "Pause widgets#12" })).toHaveAttribute("aria-disabled", "true");
+    expect(within(d).getByRole("button", { name: "Close details" })).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("does not open on an item already gone and says so", async () => {
+    const { user } = await mount({ tree: [ticket(12)] }, { openers: [[{ kind: "ticket", key: "th-99", worker: null }, "gone"]] });
+    await user.click(screen.getByRole("button", { name: "gone" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(announced()).toContain("This ticket is no longer on the board.");
+  });
+
+  it("pauses the ticket and shows a failed action in the error strip", async () => {
+    const { tree, flow } = epic();
+    const { user, api } = await mount({ flow: true, tree }, { flow });
+    await user.click(await rowButton(user));
+    await user.click(within(drawer()).getByRole("button", { name: "Pause widgets#12" }));
+    await settle();
+    expect(api.pauseLink).toHaveBeenCalledWith("th-12", true);
+    vi.mocked(api.pauseLink).mockRejectedValueOnce(new Error("link is gone"));
+    await user.click(within(drawer()).getByRole("button", { name: "Pause widgets#12 PR 1/2 build" }));
+    await settle();
+    expect(api.pauseLink).toHaveBeenLastCalledWith("w-12", true);
+    const strip = within(drawer()).getByRole("alert");
+    expect(strip).toHaveTextContent("Pause widgets#12 PR 1/2 build: link is gone");
+    await user.click(within(strip).getByRole("button", { name: "Close" }));
+    expect(within(drawer()).queryByRole("alert")).toBeNull();
+  });
+
+  it("loads the whole latest message when the board holds only its start", async () => {
+    const tree = [ticket(12, { last: { kind: "handoff", head: "The start of a long handoff...", handle: "h-1", iso: minsAgo(3), at: "10:27" } as never })];
+    const { user, api } = await mount({ tree }, { openers: [[{ kind: "ticket", key: "th-12", worker: null }, "open"]] });
+    let done: (v: { body: string }) => void = () => {};
+    vi.mocked(api.message).mockImplementationOnce(() => new Promise((r) => (done = r)));
+    await user.click(screen.getByRole("button", { name: "open" }));
+    const latest = within(drawer()).getByRole("region", { name: "Handoff" });
+    expect(latest).toHaveTextContent("The start of a long handoff...");
+    expect(latest).toHaveTextContent("3m · Loading the full message.");
+    await act(async () => done({ body: "The start of a long handoff, and the rest of it." }));
+    expect(api.message).toHaveBeenCalledWith("h-1");
+    expect(latest).toHaveTextContent("The start of a long handoff, and the rest of it.");
+    expect(latest).not.toHaveTextContent("Loading");
+  });
+
+  it("splits the PR pill on requested changes and discloses each item", async () => {
+    const readiness = {
+      reviewDecision: "CHANGES_REQUESTED",
+      requestedChanges: {
+        total: 23,
+        items: [
+          { id: 1, summary: "Rename the helper", path: "src/a.rs", line: 4, author: "rev", excerpt: "This name hides the intent.", reply: { author: "me", body: "Done" } },
+          { id: 2, summary: "Add a test", outdated: true },
+        ],
+      },
+    };
+    const tree = [ticket(12, { pr: pr(81, { verdict: null, readiness: readiness as never }) })];
+    const { user } = await mount({ tree }, { openers: [[{ kind: "ticket", key: "th-12", worker: null }, "open"]] });
+    await user.click(screen.getByRole("button", { name: "open" }));
+    const d = drawer();
+    const tog = within(d).getByRole("button", { name: "Show 23 requested changes on PR #81" });
+    expect(tog).toHaveAttribute("aria-expanded", "false");
+    expect(within(d).getByRole("link", { name: "Open PR #81 on GitHub, changes requested for widgets#12" })).toHaveTextContent("#81 changes · 23");
+    await user.click(tog);
+    expect(tog).toHaveAttribute("aria-expanded", "true");
+    const panel = document.getElementById(tog.getAttribute("aria-controls") ?? "")!;
+    expect(panel).toHaveTextContent("23 requested changesshowing 2 of 23");
+    expect(panel).toHaveTextContent("21 more threads not shown");
+    expect(within(panel).getByRole("link", { name: "Open review thread src/a.rs:4 on GitHub" })).toBeInTheDocument();
+    expect(panel).toHaveTextContent("outdated · unresolved");
+    const sum = within(panel).getByRole("button", { name: "Rename the helper" });
+    const peek = document.getElementById(sum.getAttribute("aria-controls") ?? "")!;
+    expect(peek).not.toBeVisible();
+    await user.click(sum);
+    expect(peek).toBeVisible();
+    expect(peek).toHaveTextContent("This name hides the intent.me: Done");
+  });
+
+  it("keeps Tab inside the dialog and closes on a scrim click", async () => {
+    const { tree, flow } = epic();
+    const { user } = await mount({ flow: true, tree }, { flow });
+    const opener = await rowButton(user);
+    await user.click(opener);
+    const d = drawer();
+    const focusables = [...d.querySelectorAll<HTMLElement>("a[href], button")];
+    focusables[focusables.length - 1]!.focus();
+    await user.tab();
+    expect(focusables[0]).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(focusables[focusables.length - 1]).toHaveFocus();
+    await user.click(document.querySelector<HTMLElement>(".insp-scrim")!);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(opener).toHaveFocus();
+  });
+});

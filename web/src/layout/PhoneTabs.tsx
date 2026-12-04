@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type KeyboardEvent } from "react";
 import { Icon } from "./icons";
-import { PaneNavContext } from "./nav";
+import { PaneNavContext, useRegisterReveal } from "./nav";
 import type { PaneSpec } from "./registry";
 
 function PhoneTab({
@@ -66,6 +66,7 @@ export function PhoneTabs({ panes }: { panes: readonly PaneSpec[] }) {
     },
     [panes],
   );
+  useRegisterReveal(reveal);
 
   return (
     <PaneNavContext.Provider value={reveal}>

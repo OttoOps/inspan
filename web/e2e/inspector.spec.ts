@@ -1,0 +1,306 @@
+import { expect, test, type Page } from "@playwright/test";
+import { boardState, contrast, holdStream, pane, serveBoard, watchCsp } from "./board";
+
+let violations: (() => Promise<string[]>) | null = null;
+
+test.beforeEach(async ({ page }) => {
+  violations = await watchCsp(page);
+});
+
+test.afterEach(async ({}, testInfo) => {
+  if (!violations || testInfo.status === "skipped") return;
+  const seen = await violations();
+  violations = null;
+  expect(seen).toEqual([]);
+});
+
+const ago = (m: number) => new Date(Date.now() - m * 60000).toISOString();
+
+function ticket(n: number, extra: Record<string, unknown> = {}) {
+  return {
+    thread: `th-${n}`,
+    label: `widgets#${n}`,
+    issue: `acme/widgets#${n}`,
+    repo: "acme/widgets",
+    title: `Widgets ticket ${n} with a title long enough to wrap on a phone`,
+    status: "idle",
+    done: false,
+    workers: [],
+    upAt: ago(12),
+    lastProgressAt: ago(12),
+    activeSlots: 1,
+    ...extra,
+  };
+}
+
+function node(n: number, extra: Record<string, unknown> = {}) {
+  return {
+    id: `acme/widgets#${n}`,
+    repo: "acme/widgets",
+    number: n,
+    label: `widgets#${n}`,
+    url: `https://github.com/acme/widgets/issues/${n}`,
+    title: `Issue ${n}`,
+    state: "open",
+    tracked: true,
+    labels: [],
+    priority: null,
+    milestone: null,
+    track: "core",
+    trackBy: "label",
+    parent: null,
+    subIssues: [],
+    moreSubIssues: false,
+    blockedBy: [],
+    moreBlockers: false,
+    unlocks: [],
+    flowList: null,
+    ready: false,
+    external: false,
+    ticket: { thread: `th-${n}`, link: null, status: "running" },
+    warnings: [],
+    initiativeId: "run-1",
+    ...extra,
+  };
+}
+
+function fixture() {
+  const readiness = {
+    reviewDecision: "CHANGES_REQUESTED",
+    mergeStateStatus: "CLEAN",
+    checks: "passing",
+    requestedChanges: { total: 2, items: [{ id: 1, summary: "Rename the helper", path: "src/a.rs", line: 4, author: "rev", excerpt: "This name hides the intent." }] },
+  };
+  const tree = [
+    ticket(12, {
+      status: "running",
+      last: { kind: "handoff", head: "The start of a long handoff...", handle: "h-1", iso: ago(3), at: "10:27" },
+      pr: { url: "https://github.com/acme/widgets/pull/81", number: 81, state: "open", readiness },
+      workers: [
+        {
+          thread: "w-12",
+          label: "widgets#12 PR 1/2 build the drawer",
+          link: "https://app.t3.codes/threads/p/w-12",
+          status: "running",
+          done: false,
+          upAt: ago(4),
+        },
+      ],
+    }),
+    ticket(13, { status: "idle" }),
+  ];
+  const cards = [
+    {
+      repo: "acme/widgets",
+      project: null,
+      id: "c1",
+      kind: "gate",
+      label: "widgets#13",
+      ticket: "th-13",
+      link: null,
+      text: "Merge https://github.com/acme/widgets/pull/82 at d4db97c?",
+      handle: "m1",
+      options: ["merge", "hold"],
+      at: ago(5),
+      atLocal: "03:25",
+      token: "tok-1",
+    },
+  ];
+  const state = { ...boardState(cards), tree, flow: true, counts: { cards: 1, tickets: 2, running: 1, settled: 0, newIssues: 0 } };
+  const flow = {
+    enabled: true,
+    launch: null,
+    maxTickets: 2,
+    maxTicketsTotal: 4,
+    free: 1,
+    running: [],
+    queue: [],
+    blocked: [],
+    skipped: [],
+    syncedAt: ago(1),
+    initiatives: [
+      {
+        id: "run-1",
+        name: "Drawer port",
+        kind: "epic_run",
+        repo: "acme/widgets",
+        runId: "run-1",
+        epicId: "acme/widgets#100",
+        progress: { done: 1, total: 4, running: 1, blocked: 0, needsYou: 1, idle: 0, paused: 0, waiting: 0, ready: 1 },
+        slots: { used: 2, activeWork: 2, activeWorkers: 1, includesWatcher: false },
+        health: { state: "advancing", reason: "" },
+      },
+    ],
+    graph: {
+      nodes: [
+        node(12, { blockedBy: ["acme/widgets#7"], unlocks: ["acme/widgets#13"], priority: "high", milestone: { title: "M1", dueOn: "2026-12-20" } }),
+        node(13, { blockedBy: ["acme/widgets#12"] }),
+        node(7, { ticket: null, unlocks: ["acme/widgets#12"], flowList: "queue", ready: true }),
+      ],
+      edges: [{ from: "acme/widgets#12", to: "acme/widgets#13", kind: "fileConflict", source: "code", files: ["src/a.rs", "src/b.rs"] }],
+      warnings: [],
+    },
+  };
+  return { state, flow };
+}
+
+async function open(page: Page) {
+  const { state, flow } = fixture();
+  await serveBoard(page, state);
+  await page.route(/\/api\/flow/, (route) => route.fulfill({ status: 200, json: flow }));
+  await page.route(/\/api\/msg\//, (route) => route.fulfill({ status: 200, json: { body: "The start of a long handoff, and the rest of it." } }));
+  await holdStream(page, state);
+  await page.goto("./");
+}
+
+const drawer = (page: Page) => page.getByRole("dialog");
+
+async function inspectRow(page: Page) {
+  const tab = page.getByRole("tab", { name: /Issues in progress/ });
+  if (await tab.count()) await tab.click();
+  const ix = pane(page, "issues");
+  const btn = ix.getByRole("button", { name: /^Inspect widgets#12/ });
+  if (!(await btn.isVisible())) await ix.locator('[data-group="run-1"] > .ix-hd').click();
+  await btn.click();
+  return btn;
+}
+
+test.describe("desktop", () => {
+  test.skip(({ isMobile }) => isMobile, "desktop viewport");
+
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 1000 });
+  });
+
+  test("slides in at 540 px, follows chips and Escape returns to the row", async ({ page }) => {
+    await open(page);
+    const opener = await inspectRow(page);
+    const d = drawer(page);
+    await expect(d).toBeVisible();
+    await expect(d).toHaveAttribute("aria-modal", "true");
+    await expect(d.getByRole("heading", { level: 2 })).toBeFocused();
+    await expect.poll(async () => (await d.boundingBox())?.width).toBe(540);
+    await expect.poll(async () => d.evaluate((el) => el.getBoundingClientRect().right)).toBe(1400);
+    await expect(d.getByRole("navigation", { name: "Breadcrumb" })).toContainText("Drawer port");
+    await expect(d.getByRole("region", { name: "Handoff" })).toContainText("and the rest of it.");
+    await expect(d.getByRole("group", { name: "File conflicts, 1 issue" })).toContainText("src/a.rs, src/b.rs");
+    await d.getByRole("button", { name: "Inspect widgets#7: Issue 7, ready" }).click();
+    await expect(d.getByRole("heading", { level: 2 })).toHaveText("Issue 7");
+    await expect(d.getByRole("region", { name: "Flow" })).toContainText("In the ready queue");
+    await page.keyboard.press("Escape");
+    await expect(d).toHaveCount(0);
+    await expect(opener).toBeFocused();
+  });
+
+  test("zooms between the initiative and an item and closes from the scrim", async ({ page }) => {
+    await open(page);
+    const go = pane(page, "initiatives").getByRole("button", { name: "Inspect Drawer port" });
+    await go.click();
+    const d = drawer(page);
+    await expect(d.getByRole("heading", { level: 2 })).toHaveText("Drawer port");
+    await d.getByRole("region", { name: /Open tickets/ }).getByRole("button", { name: /widgets#12/ }).click();
+    await expect(d.getByRole("heading", { level: 2 })).toContainText("Widgets ticket 12");
+    await d.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Drawer port" }).click();
+    await expect(d.getByRole("heading", { level: 2 })).toHaveText("Drawer port");
+    await page.mouse.click(100, 500);
+    await expect(d).toHaveCount(0);
+    await expect(go).toBeFocused();
+  });
+
+  test("pauses through the board API and opens the requested changes", async ({ page }) => {
+    await open(page);
+    const posts: string[] = [];
+    await page.route(/\/api\/links\//, (route) => {
+      posts.push(new URL(route.request().url()).pathname);
+      return route.fulfill({ status: 200, json: { ok: true } });
+    });
+    await inspectRow(page);
+    const d = drawer(page);
+    await d.getByRole("button", { name: "Pause widgets#12", exact: true }).click();
+    await expect.poll(() => posts).toEqual(["/api/links/th-12/pause"]);
+    await d.getByRole("button", { name: "Show 2 requested changes on PR #81" }).click();
+    await expect(d.getByRole("button", { name: "Hide 2 requested changes on PR #81" })).toHaveAttribute("aria-expanded", "true");
+    await d.getByRole("button", { name: "Rename the helper" }).click();
+    await expect(d.getByText("This name hides the intent.")).toBeVisible();
+  });
+
+  test("keeps Tab inside the drawer", async ({ page }) => {
+    await open(page);
+    await inspectRow(page);
+    const d = drawer(page);
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press("Tab");
+      expect(await d.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    }
+  });
+
+  test("does not animate under reduced motion", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await open(page);
+    await inspectRow(page);
+    expect(await drawer(page).evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
+  });
+});
+
+test.describe("phone", () => {
+  test.skip(({ isMobile }) => !isMobile, "the phone tab bar runs at 390 px");
+
+  test("fills the width without sideways scroll and closes back onto the row", async ({ page }) => {
+    await open(page);
+    const opener = await inspectRow(page);
+    const d = drawer(page);
+    await expect(d).toBeVisible();
+    await expect.poll(async () => (await d.boundingBox())?.width).toBe(390);
+    expect(await d.locator(".insp-body").evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const pause = d.getByRole("button", { name: "Pause widgets#12", exact: true });
+    expect((await pause.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await d.getByRole("button", { name: "Close details" }).click();
+    await expect(d).toHaveCount(0);
+    await expect(opener).toBeFocused();
+  });
+});
+
+test("keeps drawer text at AA contrast in both themes and layouts on every viewport", async ({ page }) => {
+  await open(page);
+  await inspectRow(page);
+  const d = drawer(page);
+  await d.getByRole("button", { name: "Show 2 requested changes on PR #81" }).click();
+  const targets = {
+    crumb: d.locator(".insp-crumb .insp-link").first(),
+    here: d.locator(".insp-crumb [aria-current]"),
+    need: d.locator(".insp-need"),
+    close: d.getByRole("button", { name: "Close details" }),
+    id: d.locator(".insp-id > .insp-chip"),
+    tag: d.locator(".insp-id > .insp-tag"),
+    idl: d.locator(".insp-idl .insp-chip").first(),
+    title: d.getByRole("heading", { level: 2 }),
+    pill: d.locator(".insp-pills .mark-w").first(),
+    split: d.locator(".insp-rc-w"),
+    chip: d.locator(".insp-pills > .insp-chip").first(),
+    act: d.locator(".insp-acts .insp-btn").first(),
+    sec: d.locator(".insp-sec h3").first(),
+    text: d.locator(".insp-text"),
+    meta: d.locator(".insp-meta").first(),
+    rcn: d.locator(".insp-rc-n"),
+    loc: d.locator(".insp-rc-loc"),
+    lane: d.locator(".insp-lane"),
+    dep: d.locator(".insp-dep > span").first(),
+    depchip: d.locator(".insp-depbtn .insp-chip").first(),
+    worker: d.locator(".insp-wn a"),
+    detail: d.locator(".insp-detail"),
+    down: d.locator(".insp-down td").last(),
+  };
+  for (const skin of ["dispatch", "workspace"]) {
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate(
+        ([l, t]) => {
+          document.documentElement.dataset.layout = l;
+          document.documentElement.dataset.theme = t;
+        },
+        [skin, theme],
+      );
+      for (const [name, l] of Object.entries(targets)) expect(await contrast(l), `${skin} ${theme} ${name}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+});

@@ -14,7 +14,7 @@ import type { PrefStorage } from "../theme/prefs";
 import { WorkbenchContext } from "./context";
 import { WorkbenchController } from "./controller";
 import { EditBar } from "./EditBar";
-import { PaneNavContext } from "./nav";
+import { PaneNavContext, useRegisterReveal } from "./nav";
 import { PaneFrame } from "./PaneFrame";
 import { PhoneTabs } from "./PhoneTabs";
 import type { BuiltinPreset } from "./presets";
@@ -120,6 +120,7 @@ function DockBench({ panes, presets, sidebar, bucket, editing, onEditingChange, 
     },
     [controller],
   );
+  useRegisterReveal(revealPane);
 
   useEffect(() => () => controller.dispose(), [controller]);
 
