@@ -80,15 +80,12 @@ impl UsageSource for T3Usage {
     fn usage<'a>(&'a self, instances: &'a [String]) -> BoxFut<'a, Result<BTreeMap<String, Usage>>> {
         Box::pin(async move {
             let known = self.instances()?;
-            let mut out = BTreeMap::new();
-            for id in instances {
+            let reads = instances.iter().filter_map(|id| {
                 let instance = resolve(&known, id);
-                let Some(source) = self.drivers.get(&instance.driver) else { continue };
-                if let Some(u) = source.usage(&instance).await {
-                    out.insert(id.clone(), u);
-                }
-            }
-            Ok(out)
+                let source = self.drivers.get(&instance.driver)?.clone();
+                Some(async move { source.usage(&instance).await.map(|u| (id.clone(), u)) })
+            });
+            Ok(futures_util::future::join_all(reads).await.into_iter().flatten().collect())
         })
     }
 
@@ -97,5 +94,32 @@ impl UsageSource for T3Usage {
             tracing::warn!("could not read T3's instance settings: {e:#}");
             Value::Null
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Meeting(tokio::sync::Barrier);
+
+    impl DriverUsage for Meeting {
+        fn usage<'a>(&'a self, _: &'a Instance) -> BoxFut<'a, Option<Usage>> {
+            Box::pin(async move {
+                self.0.wait().await;
+                Some(Usage { left: 50.0, resets_at: None })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn instances_are_read_at_the_same_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let both = Arc::new(Meeting(tokio::sync::Barrier::new(2)));
+        let source = T3Usage::new(dir.path().join("settings.json")).with("a", both.clone()).with("b", both);
+        let ids = ["a".to_string(), "b".to_string(), "unknown".to_string()];
+        let read = tokio::time::timeout(std::time::Duration::from_secs(1), source.usage(&ids)).await;
+        let read = read.expect("the second read waited for the first").unwrap();
+        assert_eq!(read.keys().collect::<Vec<_>>(), ["a", "b"]);
     }
 }
