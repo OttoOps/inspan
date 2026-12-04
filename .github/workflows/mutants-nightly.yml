@@ -1,0 +1,360 @@
+name: mutants-nightly
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: full grades every mutant; diff grades the lines changed since the newest commit with mutants/full
+        type: choice
+        default: full
+        options:
+          - full
+          - diff
+      force:
+        description: Grade even when this commit already has a mutants/full status
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'schedule' && 'mutants-nightly-scheduled' || 'mutants-nightly-dispatch' }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  gate:
+    name: already graded?
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      statuses: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+      mode: ${{ steps.check.outputs.mode }}
+      width: ${{ steps.check.outputs.width }}
+      base: ${{ steps.check.outputs.base }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          MODE: ${{ inputs.mode }}
+          FORCE: ${{ inputs.force }}
+          SWITCH: ${{ vars.MUTANTS_NIGHTLY }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          active=$(gh run list -R "$REPO" -w mutants-nightly.yml -s in_progress -L 20 --json databaseId,event \
+            --jq "[.[] | select(.databaseId != $RUN_ID) | .event] | join(\" \")")
+          plan=$(python3 .github/scripts/mutants_nightly.py run-type "$EVENT" "$SCHEDULE" "$MODE" "$SWITCH" "$active")
+          echo "$plan"
+          val() { sed -n "s/^$1=//p" <<<"$plan"; }
+          run=$(val run) mode=$(val mode) width=$(val width)
+          skip() {
+            echo "run=false" >>"$GITHUB_OUTPUT"
+            echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          [[ $run == true ]] || skip "$(val reason)"
+          echo "mode=$mode" >>"$GITHUB_OUTPUT"
+          echo "width=$width" >>"$GITHUB_OUTPUT"
+          if [[ $FORCE != true ]]; then
+            graded=$(gh api "repos/$REPO/commits/$SHA/statuses" --paginate \
+              --jq '.[] | select(.context == "mutants/full" and .state == "success") | "success \(.description // "")"' | sed -n 1p)
+            [[ -z $graded ]] || skip "$SHA already has mutants/full: $graded"
+          fi
+          if [[ $mode == diff ]]; then
+            base=$(git rev-list --first-parent HEAD | python3 .github/scripts/mutants_nightly.py graded "$REPO")
+            [[ -n $base ]] || skip "No commit in $SHA's first-parent history has mutants/full yet, so a diff run has nothing to diff from. Dispatch a full run to grade one."
+            echo "base=$base" >>"$GITHUB_OUTPUT"
+            echo "Diffing from $base, the newest commit in $SHA's first-parent history with mutants/full."
+          fi
+          echo "run=true" >>"$GITHUB_OUTPUT"
+
+  plan:
+    name: plan
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.count.outputs.run }}
+      count: ${{ steps.count.outputs.count }}
+      shards: ${{ steps.count.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable as of 2026-10-16
+        with:
+          toolchain: stable
+      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
+        with:
+          tool: cargo-mutants@27.1.0
+      - name: Count the mutants and size the shards
+        id: count
+        env:
+          MODE: ${{ needs.gate.outputs.mode }}
+          BASE: ${{ needs.gate.outputs.base }}
+          WIDTH: ${{ needs.gate.outputs.width }}
+        run: |
+          mkdir -p plan
+          args=()
+          if [[ $MODE == diff ]]; then
+            git diff --no-ext-diff --no-color --src-prefix=a/ --dst-prefix=b/ "$BASE" HEAD >plan/pr.diff
+            files=$(git diff --name-only --no-renames "$BASE" HEAD | python3 .github/scripts/mutants-scope.py .cargo/mutants.toml)
+            if [[ -z $files ]]; then
+              echo "run=false" >>"$GITHUB_OUTPUT"
+              echo "No file in \`.cargo/mutants.toml\`'s \`examine_globs\` changed in \`$BASE..$GITHUB_SHA\`, so no mutants ran." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            printf '%s\n' "$files"
+            args=(--in-diff plan/pr.diff)
+          fi
+          cargo mutants --list --json "${args[@]}" >plan/mutants.json
+          count=$(jq -s 'add // [] | length' plan/mutants.json)
+          sizing=$(python3 .github/scripts/mutants_nightly.py shards "$count" "$GITHUB_RUN_NUMBER")
+          echo "$sizing" >>"$GITHUB_OUTPUT"
+          shards=$(sed -n 's/^count=//p' <<<"$sizing")
+          if ((count == 0)); then
+            echo "run=false" >>"$GITHUB_OUTPUT"
+            echo "The $MODE run holds no mutants, so none ran." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "run=true" >>"$GITHUB_OUTPUT"
+          echo "Planned $count mutants across $shards shards, $WIDTH at a time." | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: steps.count.outputs.run == 'true'
+        with:
+          name: mutants-nightly-plan
+          path: plan/
+          retention-days: 7
+
+  mutants:
+    name: mutants (${{ matrix.shard }}/${{ needs.plan.outputs.count }})
+    needs: [gate, plan]
+    if: needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.gate.outputs.width) }}
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: mutants-nightly-plan
+          path: ${{ runner.temp }}/plan
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable as of 2026-10-16
+        with:
+          toolchain: stable
+      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
+        with:
+          tool: cargo-mutants@27.1.0,cargo-nextest@0.9.151
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: mutants-nightly
+          save-if: ${{ matrix.shard == 0 }}
+      - name: Grade, capped at 10G and 80 minutes
+        timeout-minutes: 84
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ needs.plan.outputs.count }}
+          MODE: ${{ needs.gate.outputs.mode }}
+          LIMIT: 4800
+        run: |
+          args=()
+          [[ $MODE == diff ]] && args=(--in-diff "$RUNNER_TEMP/plan/pr.diff")
+          out="mutants-$SHARD/mutants.out"
+          stop="$RUNNER_TEMP/stop-saver"
+          (while sleep 10 && [[ ! -e $stop ]]; do python3 .github/scripts/mutants_nightly.py checkpoint "$out"; done) &
+          saver=$!
+          set +e
+          sudo systemd-run --scope --quiet --unit="mutants-$SHARD" -p MemoryMax=10G -p MemorySwapMax=0 -p OOMPolicy=continue -p "RuntimeMaxSec=$LIMIT" -- \
+            sudo -u "$USER" env -u CARGO_INCREMENTAL "PATH=$PATH" "CARGO_TERM_COLOR=$CARGO_TERM_COLOR" \
+            cargo mutants --in-place "${args[@]}" --shard "$SHARD/$SHARDS" --sharding round-robin --output "mutants-$SHARD"
+          code=$?
+          result=$(systemctl show "mutants-$SHARD.scope" -p Result --value 2>/dev/null)
+          sudo systemctl stop "mutants-$SHARD.scope" 2>/dev/null
+          sudo systemctl reset-failed "mutants-$SHARD.scope" 2>/dev/null
+          touch "$stop"
+          wait "$saver"
+          set -e
+          echo "cargo-mutants exited $code; scope result: ${result:-none}"
+          if [[ -n $(python3 .github/scripts/mutants_nightly.py restore "$out") ]]; then
+            echo "::warning::Shard $SHARD's outcomes.json was cut short; restored the last readable copy."
+          fi
+          case $code in
+            0|2|3) mkdir -p "$out" && touch "$out/complete-$SHARD" ;;
+            *)
+              if [[ $result == timeout ]]; then
+                echo "::warning::Shard $SHARD ran out of its $((LIMIT / 60)) minutes; the report counts the mutants it graded."
+              else
+                exit "$code"
+              fi
+              ;;
+          esac
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mutants-nightly-shard-${{ matrix.shard }}
+          path: mutants-${{ matrix.shard }}/mutants.out/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  report:
+    name: mutants report
+    needs: [gate, plan, mutants]
+    if: ${{ !cancelled() && needs.plan.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
+    outputs:
+      lost: ${{ steps.merge.outputs.lost }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        id: download
+        continue-on-error: true
+        with:
+          pattern: mutants-nightly-shard-*
+          path: shards
+      - name: Merge the shards
+        id: merge
+        env:
+          SHARDS: ${{ needs.plan.outputs.count }}
+          MODE: ${{ needs.gate.outputs.mode }}
+          BASE: ${{ needs.gate.outputs.base }}
+        run: |
+          mkdir -p shards state
+          out=mutants-nightly-summary
+          lost=$(python3 .github/scripts/mutants_nightly.py missing shards "$SHARDS")
+          partial=0
+          [[ -z $lost ]] || partial=1
+          .github/scripts/mutants-summary.sh shards "$out" "nightly-$MODE" "$partial"
+          merged=$(python3 .github/scripts/mutants_nightly.py merge shards "$out/outcomes.json")
+          count() { grep -c . "$out/$1.txt" || true; }
+          caught=$(count caught) missed=$(count missed) timeout=$(count timeout) unviable=$(count unviable)
+          graded=$((caught + missed + timeout + unviable))
+          timed=$(sed -n 's/^graded=//p' <<<"$merged")
+          {
+            if [[ $MODE == diff ]]; then
+              echo "Graded the lines changed in \`$BASE..$GITHUB_SHA\`."
+              echo
+            fi
+            if ((partial)); then
+              read -ra missing <<<"$lost"
+              echo "**${#missing[@]} of $SHARDS shards did not finish** (shards ${lost// /, }), so the counts above are partial."
+              echo
+            fi
+            if ((timed < graded)); then
+              echo "$((graded - timed)) graded mutants are missing from the merged \`outcomes.json\`, so the times below leave them out."
+              echo
+            fi
+            python3 .github/scripts/mutants-timing.py shards
+          } >>"$out/summary.md"
+          cat "$out/summary.md" >>"$GITHUB_STEP_SUMMARY"
+          echo "$lost" >state/lost
+          {
+            echo "lost=$lost"
+            echo "summary=caught $caught, missed $missed, timeout $timeout, unviable $unviable of $graded"
+          } >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mutants-nightly
+          path: |
+            mutants-nightly-summary/
+            shards/**/outcomes.json
+          if-no-files-found: ignore
+          retention-days: 30
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mutants-nightly-state
+          path: state/
+          retention-days: 14
+      - name: Post mutants/full
+        if: needs.gate.outputs.mode == 'full' && needs.mutants.result == 'success' && steps.download.outcome == 'success' && steps.merge.outputs.lost == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          SUMMARY: ${{ steps.merge.outputs.summary }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api -X POST "repos/$REPO/statuses/$SHA" -f state=success -f context=mutants/full \
+            -f description="${SUMMARY:0:130} (actions)" -f target_url="$URL" --silent
+          echo "Posted mutants/full on $SHA." >>"$GITHUB_STEP_SUMMARY"
+      - name: Fail on a shard download error
+        if: steps.download.outcome != 'success'
+        run: |
+          echo "**A shard artifact failed to download**, so this run posts no \`mutants/full\` and its counts may be partial." >>"$GITHUB_STEP_SUMMARY"
+          exit 1
+
+  alert:
+    name: file the failure
+    needs: [gate, plan, mutants, report]
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: mutants-nightly-issue
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: File or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NEEDS: ${{ toJSON(needs) }}
+          LOST: ${{ needs.report.outputs.lost }}
+          MODE: ${{ needs.gate.outputs.mode }}
+          SHA: ${{ github.sha }}
+        run: |
+          prev_lost="" prev_url=""
+          if [[ -n $LOST ]]; then
+            prev=$(gh run list -R "$REPO" -w mutants-nightly.yml -e schedule -L 100 --json databaseId,number,status,url \
+              --jq "[.[] | select(.number < $RUN_NUMBER)] | max_by(.number) // empty | select(.status == \"completed\") | \"\(.databaseId) \(.url)\"" || true)
+            if [[ -n $prev ]]; then
+              read -r prev_id prev_url <<<"$prev"
+              if gh run download "$prev_id" -R "$REPO" -n mutants-nightly-state -D prev 2>/dev/null; then
+                prev_lost=$(cat prev/lost)
+              fi
+            fi
+          fi
+          reasons=$(python3 .github/scripts/mutants_nightly.py alert "$NEEDS" "$LOST" "$prev_lost" "$prev_url")
+          if [[ -z $reasons ]]; then
+            echo "Nothing to report."
+            exit 0
+          fi
+          key="- Run: $RUN_URL, attempt $GITHUB_RUN_ATTEMPT"
+          entry=$(printf -- '%s (%s run of %s)\n%s\n' "$key" "${MODE:-unplanned}" "$SHA" "$reasons")
+          .github/scripts/mutants-issue.sh "$entry" "$key"

@@ -1,0 +1,196 @@
+from __future__ import annotations
+
+import json
+import math
+import subprocess
+import sys
+from collections.abc import Callable, Iterable
+from pathlib import Path
+
+FIXED_SECONDS = 680
+SECONDS_PER_MUTANT = 205
+SHARD_SECONDS = 45 * 60
+PER_SHARD = (SHARD_SECONDS - FIXED_SECONDS) // SECONDS_PER_MUTANT
+MAX_SHARDS = 256
+WIDTH = {"full": 55, "diff": 40, "dispatch": 20}
+GRADED_CONTEXT = "mutants/full"
+GRADED_BATCH = 100
+SWITCH_OFF = "MUTANTS_NIGHTLY=off skipped this scheduled run."
+SCHEDULED_BUSY = (
+    "A scheduled mutants-nightly run is in progress, so this dispatch skipped to keep "
+    "five of OttoOps' 60 job slots free. Dispatch again once it finishes."
+)
+
+
+class PlanError(Exception):
+    pass
+
+
+def run_type(event: str, schedule: str, mode: str, switch: str, active: str = "") -> dict[str, str]:
+    others = active.split()
+    if event == "schedule":
+        if switch.strip().lower() == "off":
+            return {"run": "false", "reason": SWITCH_OFF}
+        fields = schedule.split()
+        if len(fields) != 5:
+            raise PlanError(f"cannot read the cron {schedule!r}")
+        kind = "diff" if fields[4] == "*" else "full"
+        width = WIDTH[kind] - WIDTH["dispatch"] * ("workflow_dispatch" in others)
+        return {"run": "true", "mode": kind, "width": str(width)}
+    if event == "workflow_dispatch":
+        if mode not in ("full", "diff"):
+            raise PlanError(f"mode must be full or diff, got {mode!r}")
+        if "schedule" in others:
+            return {"run": "false", "reason": SCHEDULED_BUSY}
+        return {"run": "true", "mode": mode, "width": str(WIDTH["dispatch"])}
+    raise PlanError(f"mutants-nightly does not run on {event!r}")
+
+
+def shards(count: int, run_number: int = 0) -> dict[str, str]:
+    n = min(min(math.ceil(count / PER_SHARD), MAX_SHARDS - 2) + run_number % 3, count)
+    return {"count": str(n), "shards": json.dumps(list(range(n)))}
+
+
+def graded_query(shas: list[str]) -> str:
+    fields = "".join(
+        f'c{i}: object(oid: "{sha}") {{ ... on Commit {{ status {{ context(name: "{GRADED_CONTEXT}") {{ state }} }} }} }} '
+        for i, sha in enumerate(shas)
+    )
+    return f"query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ {fields}}} }}"
+
+
+def gh_graphql(repo: str, query: str) -> dict:
+    owner, name = repo.split("/", 1)
+    out = subprocess.run(
+        ["gh", "api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={name}"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return json.loads(out)["data"]["repository"]
+
+
+def newest_graded(
+    shas: Iterable[str], fetch: Callable[[str], dict]
+) -> str | None:
+    shas = [s for s in shas if s]
+    for start in range(0, len(shas), GRADED_BATCH):
+        batch = shas[start : start + GRADED_BATCH]
+        repo = fetch(graded_query(batch))
+        for i, sha in enumerate(batch):
+            commit = repo.get(f"c{i}") or {}
+            context = (commit.get("status") or {}).get("context") or {}
+            if context.get("state") == "SUCCESS":
+                return sha
+    return None
+
+
+def missing(root: Path, count: int) -> list[int]:
+    done = {p.name.removeprefix("complete-") for p in root.rglob("complete-*") if p.is_file()}
+    return [k for k in range(count) if str(k) not in done]
+
+
+def readable(path: Path) -> bool:
+    try:
+        json.loads(path.read_text())
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return True
+
+
+def checkpoint(out_dir: Path) -> None:
+    tmp = out_dir / "outcomes.checkpoint.tmp"
+    try:
+        tmp.write_bytes((out_dir / "outcomes.json").read_bytes())
+    except OSError:
+        return
+    if readable(tmp):
+        tmp.replace(out_dir / "outcomes.checkpoint.json")
+    else:
+        tmp.unlink()
+
+
+def restore(out_dir: Path) -> bool:
+    saved = out_dir / "outcomes.checkpoint.json"
+    if readable(out_dir / "outcomes.json") or not saved.is_file():
+        saved.unlink(missing_ok=True)
+        return False
+    saved.replace(out_dir / "outcomes.json")
+    return True
+
+
+def merge_outcomes(root: Path, out: Path) -> dict[str, int]:
+    merged: dict = {"outcomes": []}
+    totals = {"total_mutants": 0, "caught": 0, "missed": 0, "timeout": 0, "unviable": 0}
+    for path in sorted(root.rglob("outcomes.json")):
+        try:
+            data = json.loads(path.read_text())
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        merged["outcomes"].extend(data.get("outcomes", []))
+        for key in totals:
+            totals[key] += int(data.get(key, 0))
+    merged.update(totals)
+    out.write_text(json.dumps(merged, indent=1) + "\n")
+    graded = sum(1 for o in merged["outcomes"] if isinstance(o, dict) and o.get("scenario") != "Baseline")
+    return {**totals, "graded": graded}
+
+
+def alert_reasons(results: dict[str, dict], lost: str, prev_lost: str, prev_url: str) -> list[str]:
+    reasons = []
+    failed = sorted(job for job, r in results.items() if r.get("result") == "failure")
+    cancelled = sorted(job for job, r in results.items() if r.get("result") == "cancelled")
+    if failed:
+        reasons.append("Jobs failed: " + ", ".join(f"`{j}`" for j in failed) + ".")
+    if cancelled:
+        reasons.append("Jobs were cancelled: " + ", ".join(f"`{j}`" for j in cancelled) + ".")
+    if lost.split() and prev_lost.split():
+        reasons.append(
+            f"Shards did not finish on two runs in a row: shards {', '.join(lost.split())} on this run, "
+            f"and shards {', '.join(prev_lost.split())} on the previous run ({prev_url})."
+        )
+    return reasons
+
+
+def emit(values: dict[str, str]) -> None:
+    for key, value in values.items():
+        print(f"{key}={value}")
+
+
+def main(argv: list[str]) -> int:
+    cmd, args = argv[0], argv[1:]
+    if cmd == "run-type":
+        event, schedule, mode, switch, active = (args + [""] * 5)[:5]
+        emit(run_type(event, schedule, mode, switch, active))
+    elif cmd == "shards":
+        emit(shards(int(args[0]), int(args[1]) if len(args) > 1 else 0))
+    elif cmd == "graded":
+        repo = args[0]
+        found = newest_graded(sys.stdin.read().split(), lambda q: gh_graphql(repo, q))
+        print(found or "")
+    elif cmd == "missing":
+        print(" ".join(str(k) for k in missing(Path(args[0]), int(args[1]))))
+    elif cmd == "checkpoint":
+        checkpoint(Path(args[0]))
+    elif cmd == "restore":
+        print("restored" if restore(Path(args[0])) else "")
+    elif cmd == "merge":
+        emit({k: str(v) for k, v in merge_outcomes(Path(args[0]), Path(args[1])).items()})
+    elif cmd == "alert":
+        results = json.loads(args[0])
+        lost, prev_lost, prev_url = (args[1:] + ["", "", ""])[:3]
+        for reason in alert_reasons(results, lost, prev_lost, prev_url):
+            print(f"- {reason}")
+    else:
+        raise PlanError(f"unknown command {cmd!r}")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except PlanError as err:
+        print(f"::error::{err}", file=sys.stderr)
+        sys.exit(1)
