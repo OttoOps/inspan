@@ -336,8 +336,10 @@ comment on the pull request, or updates the one it posted before. It runs
 from `main` on `workflow_run`, reads only the run's results, and never runs
 the pull request's code. It posts only when the run graded the pull
 request's own branch, or `mutants/pr-<number>` for a fork, and the graded
-commit is the pull request's head or an earlier commit in its history. The
-comment gives:
+commit is the pull request's head or an earlier commit in its history. When
+the pull request's base changed while the run graded it, the results are not
+posted, and the next push or a relabel grades the new range. The comment
+gives:
 
 - the graded commits, a link to the run, and the caught, missed, timeout and
   unviable counts;

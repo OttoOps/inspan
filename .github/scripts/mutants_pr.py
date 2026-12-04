@@ -190,7 +190,7 @@ def main(argv: list[str]) -> int:
         print("superseded")
         return 0
     missed = parse_mutants(args.missed.read_text()) if args.missed.is_file() else []
-    added = added_lines(args.diff.read_text()) if args.diff.is_file() else {}
+    added = added_lines(args.diff.read_bytes().decode("utf-8", "replace")) if args.diff.is_file() else {}
     args.out.write_text(
         render(
             meta,
