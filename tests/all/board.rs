@@ -4397,6 +4397,7 @@ async fn a_gate_dialog_parses_long_hostile_lines_without_stalling() {
         format!("x{sp}x"),
         format!("| h |\n|-{sp}x"),
         format!("| n |\n| - |\n| {digits}x |"),
+        format!("https://example.com/{}", ")".repeat(20_000)),
     ]
     .join("\n\n");
     let r = drawer_scenario(
@@ -4450,6 +4451,28 @@ async fn a_gate_dialog_keeps_the_ask_when_an_answer_is_quoted_twice() {
     );
     assert_eq!(r["opts"], json!([["merge", null], ["review again", null]]), "{r}");
     assert!(r["ask"].as_str().unwrap_or("").contains("skip the"), "{r}");
+}
+
+#[tokio::test]
+async fn a_gate_dialog_keeps_an_overlong_action_line_in_its_details() {
+    let (html, st) = two_gate_page().await;
+    let quotes = "\u{201c}".repeat(20_000);
+    let body = format!("**ACTION NEEDED:** reply \"open the PR\" {quotes}");
+    let r = drawer_scenario(
+        &html,
+        &st,
+        &format!(
+            "const t0 = Date.now();\n{}",
+            gate_ctx_custom(
+                GATE_LINE,
+                &["open the PR", "review again"],
+                &body,
+                "return { ms: Date.now() - t0, kept: ctx.msg.textContent.includes(\"\u{201c}\u{201c}\u{201c}\"), ask: ctx.ask };",
+            )
+        ),
+    );
+    assert!(r["ms"].as_u64().unwrap_or(u64::MAX) < 5_000, "{r}");
+    assert_eq!(r["kept"], true, "{r}");
 }
 
 #[tokio::test]

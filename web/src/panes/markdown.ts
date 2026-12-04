@@ -7,6 +7,24 @@ export type Block =
   | { t: "table"; head: Line[]; align: string[]; rows: Line[][] }
   | ListBlock;
 
+function urlAt(rest: string): string {
+  const raw = /^[^\s<>]{1,4096}/.exec(rest)?.[0] ?? "";
+  let open = 0;
+  let close = 0;
+  for (const ch of raw) {
+    if (ch === "(") open += 1;
+    else if (ch === ")") close += 1;
+  }
+  let end = raw.length;
+  while (end > 0) {
+    const ch = raw[end - 1] ?? "";
+    if (!".,;:!?'\"*)]".includes(ch) || (ch === ")" && open >= close)) break;
+    if (ch === ")") close -= 1;
+    end -= 1;
+  }
+  return raw.slice(0, end);
+}
+
 export function mdInline(s: string, inLabel = false): Line {
   const out: Line = [];
   let buf = "";
@@ -35,8 +53,7 @@ export function mdInline(s: string, inLabel = false): Line {
       continue;
     }
     if (!inLabel && /^https?:\/\//.test(rest) && !/[\w/]/.test(s.charAt(i - 1))) {
-      let u = /^[^\s<>]+/.exec(rest)?.[0] ?? "";
-      while (/[.,;:!?'"*)\]]$/.test(u) && !(u.endsWith(")") && (u.match(/\(/g) ?? []).length >= (u.match(/\)/g) ?? []).length)) u = u.slice(0, -1);
+      const u = urlAt(rest);
       push({ t: "a", href: u, kids: [], bare: true });
       i += u.length;
       continue;
@@ -142,6 +159,7 @@ export function mdBlocks(src: string): Block[] {
 }
 
 const MARK = "**ACTION NEEDED:**";
+export const ACT_MAX = 2000;
 const QUOTED = String.raw`"[^"]*"|“[^”]*”`;
 const HERE_AT = /,? here:\s*`?https?:\/\//;
 const unquoted = (t: string) => t.replace(new RegExp("`[^`]*`|" + QUOTED, "gu"), (q) => (q[0] === "`" ? q : " ".repeat(q.length)));
@@ -152,6 +170,7 @@ export function gateBody(text: string): string {
   const i = lines.findIndex((l) => l.includes(MARK));
   if (i < 0) return lines.join("\n");
   const l = lines[i] ?? "";
+  if (l.length > ACT_MAX) return lines.join("\n");
   const at = l.indexOf(MARK);
   const act = l.slice(at);
   const hi = unquoted(act).search(HERE_AT);
@@ -246,12 +265,13 @@ export function gateParts(options: readonly string[], body: string): GateParts {
 export function actionText(body: string): string | null {
   for (const l of body.replace(/\r\n?/g, "\n").split("\n")) {
     const i = l.indexOf(MARK);
-    if (i >= 0) return l.slice(i + MARK.length).trim() || null;
+    if (i >= 0) return l.length > ACT_MAX ? null : l.slice(i + MARK.length).trim() || null;
   }
   return null;
 }
 
 export function askCovered(text: string, options: readonly string[]): boolean {
+  if (text.length > ACT_MAX) return false;
   let s = text.replace(/\*\*ACTION NEEDED:\*\*\s*/g, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ");
   const hi = unquoted(s).search(HERE_AT);
   if (hi >= 0) s = s.slice(0, hi);
@@ -261,6 +281,7 @@ export function askCovered(text: string, options: readonly string[]): boolean {
 }
 
 export function optWhy(text: string, options: readonly string[]): (string | null)[] {
+  if (text.length > ACT_MAX) return options.map(() => null);
   const i = text.indexOf(MARK);
   let s = (i < 0 ? text : text.slice(i)).replace(/\*\*ACTION NEEDED:\*\*\s*/g, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ");
   const hi = unquoted(s).search(HERE_AT);

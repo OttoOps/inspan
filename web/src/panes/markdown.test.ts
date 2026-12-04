@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mdBlocks, mdPlain, TABLE_MAX_COLS, TABLE_MAX_ROWS } from "./markdown";
+import { actionText, askCovered, mdBlocks, mdPlain, optWhy, TABLE_MAX_COLS, TABLE_MAX_ROWS } from "./markdown";
 
 describe("mdBlocks inline work", () => {
   it("parses long hostile lines in linear time", () => {
@@ -16,6 +16,22 @@ describe("mdBlocks inline work", () => {
     const t0 = performance.now();
     for (const src of ["| h |\n" + sp + "x", "| h |\n|-" + sp + "x", "# a" + sp + "#x", "x" + sp + "x", sp + "x", "- a\n" + sp + "x"]) mdBlocks(src);
     expect(performance.now() - t0).toBeLessThan(1500);
+  });
+
+  it("trims a URL's trailing parentheses and long action lines in linear time", () => {
+    const t0 = performance.now();
+    mdBlocks("https://example.com/" + ")".repeat(80_000));
+    const act = 'reply "a" ' + "“".repeat(80_000);
+    expect(optWhy(act, ["a", "b"])).toEqual([null, null]);
+    expect(askCovered(act, ["a", "b"])).toBe(false);
+    expect(actionText("**ACTION NEEDED:** " + act)).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(1500);
+  });
+
+  it("keeps a balanced closing parenthesis in a bare URL", () => {
+    const [b] = mdBlocks("see https://en.wikipedia.org/wiki/Foo_(bar)).");
+    const link = b && b.t === "p" ? b.lines[0]?.find((n) => n.t === "a") : undefined;
+    expect(link && link.t === "a" ? link.href : null).toBe("https://en.wikipedia.org/wiki/Foo_(bar)");
   });
 
   it("still reads headings with closing hashes and aligned separators", () => {
