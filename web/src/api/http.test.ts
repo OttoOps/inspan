@@ -140,4 +140,18 @@ describe("createBoardApi", () => {
     await api.usageStats("7d");
     expect(f.calls.map((x) => x.url)).toEqual(["/api/state", "/api/flow", "/api/usage-stats?window=7d"]);
   });
+
+  it("saves and deletes a context with the CSRF header", async () => {
+    const f = fakeFetch(() => ({ status: 200, body: { rev: 3 } }));
+    const api = createBoardApi(createHttpClient({ csrf: "tok", loopback: true, fetch: f.fetch }));
+    await api.putContext("c 1", { name: "Mine", spec: { projects: ["acme/widgets"], statuses: [], kinds: [], q: "pane" } });
+    await api.deleteContext("c 1");
+    expect(f.calls.map((x) => [x.init.method, x.url])).toEqual([
+      ["PUT", "/api/contexts/c%201"],
+      ["DELETE", "/api/contexts/c%201"],
+    ]);
+    expect(JSON.parse(String(f.calls[0]?.init.body))).toEqual({ name: "Mine", spec: { projects: ["acme/widgets"], statuses: [], kinds: [], q: "pane" } });
+    expect(f.calls[1]?.init.body).toBeUndefined();
+    expect(f.calls.every((x) => headersOf(x)[CSRF_HEADER] === "tok")).toBe(true);
+  });
 });

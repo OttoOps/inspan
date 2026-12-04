@@ -1,4 +1,7 @@
 import type { BoardState } from "./generated/BoardState";
+import type { ContextBody } from "./generated/ContextBody";
+import type { ContextDeleted } from "./generated/ContextDeleted";
+import type { ContextSaved } from "./generated/ContextSaved";
 import type { FlowView } from "./generated/FlowView";
 import type { PlacedCard } from "./generated/PlacedCard";
 import type { UsageStats } from "./generated/UsageStats";
@@ -48,10 +51,13 @@ export interface BoardApi {
   pauseLink(thread: string, paused: boolean): Promise<unknown>;
   closeTicket(thread: string): Promise<unknown>;
   pendingLaunch(label: string, step: LaunchStep, launchId: string): Promise<LaunchReply>;
+  putContext(id: string, body: ContextBody): Promise<ContextSaved>;
+  deleteContext(id: string): Promise<ContextDeleted>;
 }
 
 export function createBoardApi(http: HttpClient): BoardApi {
   const cardPath = (id: string, action: "answer" | "dismiss") => `/api/cards/${encodeURIComponent(id)}/${action}`;
+  const contextPath = (id: string) => `/api/contexts/${encodeURIComponent(id)}`;
   return {
     state: (options) => http.get<BoardState>("/api/state", options),
     flow: (options) => http.get<FlowView>("/api/flow", options),
@@ -67,5 +73,7 @@ export function createBoardApi(http: HttpClient): BoardApi {
     closeTicket: (thread) => http.request("POST", `/api/tickets/${encodeURIComponent(thread)}/close`, { body: {} }),
     pendingLaunch: (label, step, launchId) =>
       http.request("POST", `/api/pending/${encodeURIComponent(label)}/${step}`, { body: { launchId } }),
+    putContext: (id, body) => http.request<ContextSaved>("PUT", contextPath(id), { body }),
+    deleteContext: (id) => http.request<ContextDeleted>("DELETE", contextPath(id)),
   };
 }

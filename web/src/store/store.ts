@@ -2,6 +2,9 @@ import { cardInstance, cardKey, type BoardApi, type CardContext, type CardMessag
 import { ApiError, isApiError } from "../api/errors";
 import type { BoardLayouts } from "../api/generated/BoardLayouts";
 import type { BoardState } from "../api/generated/BoardState";
+import type { ContextBody } from "../api/generated/ContextBody";
+import type { ContextDeleted } from "../api/generated/ContextDeleted";
+import type { ContextSaved } from "../api/generated/ContextSaved";
 import type { FlowView } from "../api/generated/FlowView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { UsageStats } from "../api/generated/UsageStats";
@@ -125,6 +128,8 @@ export interface BoardStore {
   readMessage(handle: string): Promise<CardMessage>;
   readCardContext(id: string): Promise<CardContext | null>;
   ticketAction(action: TicketAction): Promise<LaunchReply | null>;
+  putContext(id: string, body: ContextBody): Promise<ContextSaved>;
+  deleteContext(id: string): Promise<ContextDeleted>;
   readonly layoutClient: LayoutClient;
 }
 
@@ -510,6 +515,8 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       return true;
     },
     readMessage: (handle) => read(() => options.api.message(handle)),
+    putContext: (id, body) => read(() => options.api.putContext(id, body)),
+    deleteContext: (id) => read(() => options.api.deleteContext(id)),
     ticketAction: (a) =>
       read(async (): Promise<LaunchReply | null> => {
         switch (a.kind) {
