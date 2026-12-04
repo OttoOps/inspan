@@ -4169,7 +4169,8 @@ return { byTap, keysHeld, closed, byKey, esc, ticketLine, loads };
     assert_eq!(tap["same"], true, "the dialog shows the card's prompt whole: {r}");
     assert!(tap["ask"].as_str().unwrap().contains("per the checklist"), "{r}");
     assert_eq!(
-        tap["msg"], "Windows signing checklist:\u{2610}To do: pick Azure Artifact Signing, an OV cert or SignPath\u{2610}To do: store the identity",
+        tap["msg"],
+        "Windows signing checklist:\u{2610}To do: pick Azure Artifact Signing, an OV cert or SignPath\u{2610}To do: store the identity",
         "the gate's body carries the checklist as to-do items, without the action line the ask already shows: {r}"
     );
     assert!(tap["thread"].as_str().unwrap().starts_with("Before you reply, the checklist."), "{r}");
@@ -4288,21 +4289,39 @@ return out;
         assert!(!msg.contains(gone), "the details drop {gone:?}: {r}");
     }
     assert_eq!(r["heads"], json!(["At a glance", "Open (1)", "Resolved (2)", "Evidence"]), "{r}");
-    assert_eq!(r["keys"], json!(["Review", "Findings", "Reviewer", "Fix"]), "labelled lists read as key and value: {r}");
+    assert_eq!(
+        r["keys"],
+        json!(["Review", "Findings", "Reviewer", "Fix"]),
+        "labelled lists read as key and value: {r}"
+    );
     assert_eq!(r["nested"], 1, "an indented list nests under its item: {r}");
     assert_eq!(r["ticks"], json!(["md-task t-done", "md-task t-done"]), "{r}");
-    assert_eq!(r["cols"], json!(["", "a-right num", "a-right num", "", "a-right num", "a-right num"]), "numbers align right: {r}");
+    assert_eq!(
+        r["cols"],
+        json!(["", "a-right num", "a-right num", "", "a-right num", "a-right num"]),
+        "numbers align right: {r}"
+    );
     assert_eq!(r["code"], json!(["mutants-$SHARD"]), "{r}");
     assert_eq!(r["closed"], true, "an answer in the dialog closes it: {r}");
     assert_eq!(r["sent"].as_array().unwrap().len(), 1, "it goes through the card's undo window: {r}");
-    assert!(r["sent"][0].as_str().unwrap_or_default().contains("review again") || r["sent"][0] == "review again", "{r}");
+    assert!(
+        r["sent"][0].as_str().unwrap_or_default().contains("review again") || r["sent"][0] == "review again",
+        "{r}"
+    );
 }
 
 #[tokio::test]
 async fn a_prose_gate_still_gets_one_row_per_answer_from_its_action_line() {
     let (html, st) = two_gate_page().await;
     let body = "Review loop ran 5 rounds. Open: S3, a race between an aborted shard's upload and leftover writers.";
-    let r = drawer_scenario(&html, &st, &gate_ctx_scenario(body, "return { ...ctx, msg: ctx.msg.textContent, ps: ctx.msg.querySelectorAll(\"p\").length };"));
+    let r = drawer_scenario(
+        &html,
+        &st,
+        &gate_ctx_scenario(
+            body,
+            "return { ...ctx, msg: ctx.msg.textContent, ps: ctx.msg.querySelectorAll(\"p\").length };",
+        ),
+    );
     assert_eq!(r["ask"], Value::Null, "the rows stand in for the long reply sentence: {r}");
     assert_eq!(
         r["opts"],
