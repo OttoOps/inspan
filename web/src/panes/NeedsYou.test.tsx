@@ -484,6 +484,32 @@ describe("Needs you pane", () => {
     expect(within(call).getByText(/production backup/)).toBeInTheDocument();
   });
 
+  it("holds the dialog's answers while the board is offline", async () => {
+    const { sources, api, user } = await mount(boardState({ cards: [gateCard()] }));
+    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));
+    await tick(0);
+    await act(async () => sources.last().fail());
+    const dialog = screen.getByRole("dialog");
+    const answer = within(dialog).getByRole("button", { name: "review again, reply to c1 widgets#12: mutation grading that finishes" });
+    expect(answer).toHaveAttribute("aria-disabled", "true");
+    await user.click(answer);
+    await tick(10000);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(within(dialog).getByText("The board is offline. Answers wait until it reconnects.")).toBeInTheDocument();
+    expect(api.answerCard).not.toHaveBeenCalled();
+  });
+
+  it("keeps the ask when an answer is quoted twice on the action line", async () => {
+    const line = '**ACTION NEEDED:** reply "merge" to skip the "review again" step and ship now, or "review again" to run another security review';
+    const c = card({ text: line, options: ["merge", "review again"], label: "widgets#12: release" });
+    const { user } = await mount(boardState({ cards: [c] }), { api: { message: vi.fn(async () => ({ body: line, from: "worker-1" })) } });
+    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: release" }));
+    await tick(0);
+    const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
+    expect(within(call).getByText(/skip the/)).toBeInTheDocument();
+    expect(within(call).getAllByRole("button").map((b) => b.nextElementSibling)).toEqual([null, null]);
+  });
+
   it("answers from the full message through the card's undo window", async () => {
     const { api, user } = await mount(boardState({ cards: [gateCard()] }));
     await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));

@@ -246,6 +246,8 @@ export function optWhy(text: string, options: readonly string[]): (string | null
   const hi = unquoted(s).search(HERE_AT);
   if (hi >= 0) s = s.slice(0, hi);
   const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const why: (string | null)[] = options.map(() => null);
+  if (options.some((o) => (s.match(new RegExp('["“]' + esc(o) + '["”]', "gu")) ?? []).length > 1)) return why;
   const at = options
     .map((o, k) => {
       const m = new RegExp('["“]' + esc(o) + '["”]', "u").exec(s);
@@ -253,7 +255,6 @@ export function optWhy(text: string, options: readonly string[]): (string | null
     })
     .filter((x): x is { k: number; start: number; end: number } => x !== null)
     .sort((a, b) => a.start - b.start);
-  const why: (string | null)[] = options.map(() => null);
   at.forEach((x, n) => {
     const seg = s
       .slice(x.end, at[n + 1]?.start ?? s.length)

@@ -5185,11 +5185,12 @@ function optWhy(c) {
   const hi = unquoted(s).search(HERE_AT);
   if (hi >= 0) s = s.slice(0, hi);
   const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const why = opts.map(() => null);
+  if (opts.some((o) => (s.match(new RegExp("[\"\u201c]" + esc(o) + "[\"\u201d]", "gu")) || []).length > 1)) return why;
   const at = opts.map((o, i) => {
     const m = new RegExp("[\"“]" + esc(o) + "[\"”]", "u").exec(s);
     return m ? { i, start: m.index, end: m.index + m[0].length } : null;
   }).filter(Boolean).sort((a, b) => a.start - b.start);
-  const why = opts.map(() => null);
   at.forEach((x, k) => {
     const seg = s.slice(x.end, k + 1 < at.length ? at[k + 1].start : s.length)
       .replace(/,?\s*(?:\b(?:or|and)\b)?\s*(?:\b(?:reply|answer|say)\b)?\s*$/i, "")
@@ -5208,6 +5209,10 @@ function linkName(href, fallback) {
 
 function ctxAnswer(n) {
   const card = cardCtx.card;
+  if (card && blocked(card)) {
+    announce(!connected ? "The board is offline. Answers wait until it reconnects." : "A reply to this card is already being sent.");
+    return;
+  }
   const b = card ? card.querySelector('[data-opt="' + n + '"]') : null;
   closeCardCtx(!b);
   if (b && b.isConnected) { b.focus(); b.click(); }
@@ -5249,14 +5254,15 @@ function paintCardCtx() {
   box.hidden = !opts.length;
   const whyMd = why.map((w) => w && w.md ? w.md.map((l) => ix ? refInline(l, ix) : l) : null);
   const subs = opts.map((_, i) => parts.subs[i] && parts.subs[i].length ? (ix ? refBlocks(parts.subs[i], ix) : parts.subs[i]) : null);
-  refPaint(box, "\u0000opts" + JSON.stringify([opts, why, parts.subs, inst(c)]) + refSig([{ t: "p", lines: whyMd.flat().filter(Boolean) }, ...subs.flat().filter(Boolean)]), () => opts.map((o, i) => {
+  const held = blocked(card);
+  refPaint(box, "\u0000opts" + JSON.stringify([opts, why, parts.subs, inst(c), held]) + refSig([{ t: "p", lines: whyMd.flat().filter(Boolean) }, ...subs.flat().filter(Boolean)]), () => opts.map((o, i) => {
     const w = why[i];
     const sub = subs[i] ? h("div", { class: "cc-md" }, mdEls(subs[i], { kv: true })) : null;
     const lead = w && w.text ? h("span", {}) : null;
     if (lead) refText(lead, w.text, ix);
     const note = !w && !sub ? null : h("div", { class: "cc-why" }, w && w.md ? mdLines(whyMd[i]) : lead, sub);
     return h("div", { class: "cc-opt" },
-      h("button", { class: "btn answer", type: "button", "data-copt": String(i + 1), "aria-label": o + ", reply to " + cardLabel(c), onclick: () => ctxAnswer(i + 1) }, o),
+      h("button", { class: "btn answer", type: "button", "data-copt": String(i + 1), "aria-label": o + ", reply to " + cardLabel(c), "aria-disabled": held ? "true" : null, onclick: () => ctxAnswer(i + 1) }, o),
       note);
   }));
   $("cc-det").hidden = ok || !p.detail;
