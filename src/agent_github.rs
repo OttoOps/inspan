@@ -272,8 +272,9 @@ pub fn args_owner(args: &[String], gh_repo: Option<&str>) -> Target {
             Some(None) => {}
         }
     }
+    let mut last = None;
     let mut i = 0;
-    while i < args.len() {
+    while i < args.len() && args[i] != "--" {
         let a = &args[i];
         let spec = if a == "-R" || a == "--repo" {
             i += 1;
@@ -281,15 +282,16 @@ pub fn args_owner(args: &[String], gh_repo: Option<&str>) -> Target {
         } else if let Some(v) = a.strip_prefix("--repo=") {
             Some(v)
         } else {
-            a.strip_prefix("-R").filter(|v| !v.is_empty() && !v.starts_with('-'))
+            a.strip_prefix("-R").map(|v| v.strip_prefix('=').unwrap_or(v)).filter(|v| !v.is_empty())
         };
-        if let Some(spec) = spec {
-            match repo_spec_owner(spec) {
-                Target::Unknown => {}
-                t => return t,
-            }
-        }
+        last = spec.or(last);
         i += 1;
+    }
+    if let Some(spec) = last {
+        return match repo_spec_owner(spec) {
+            Target::Unknown => Target::Elsewhere,
+            t => t,
+        };
     }
     if let Some(spec) = gh_repo.filter(|s| !s.trim().is_empty()) {
         match repo_spec_owner(spec) {
@@ -311,7 +313,13 @@ pub fn with_api_name(target: Target, args: &[String]) -> Target {
 }
 
 fn url_repo(arg: &str) -> Option<(String, String)> {
-    let rest = arg.strip_prefix("https://github.com/")?;
+    let lower = arg.to_ascii_lowercase();
+    let after = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"))?;
+    let host_end = after.find('/')?;
+    if !matches!(&after[..host_end], "github.com" | "www.github.com") {
+        return None;
+    }
+    let rest = &arg[arg.len() - after.len() + host_end + 1..];
     let rest = rest.split(['?', '#']).next().unwrap_or_default();
     let parts: Vec<&str> = rest.split('/').collect();
     match parts.as_slice() {
@@ -329,26 +337,37 @@ fn git_out(args: &[&str]) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-pub fn cwd_owner() -> Target {
-    let line = git_out(&["config", "--get-regexp", r"^remote\..*\.gh-resolved$"])
-        .and_then(|l| l.lines().next().map(str::to_string));
-    if let Some(value) = line.as_deref().and_then(|l| l.split_whitespace().nth(1)).filter(|v| *v != "base")
-        && let t @ (Target::Repo { .. } | Target::Elsewhere) = repo_spec_owner(value)
-    {
-        return t;
+fn remote_rank(name: &str) -> u8 {
+    match name.to_ascii_lowercase().as_str() {
+        "upstream" => 0,
+        "github" => 1,
+        "origin" => 2,
+        _ => 3,
     }
-    let resolved = line.and_then(|l| {
-        l.split_whitespace().next()?.strip_prefix("remote.")?.strip_suffix(".gh-resolved").map(str::to_string)
-    });
+}
+
+pub fn cwd_owner() -> Target {
+    let lines = git_out(&["config", "--get-regexp", r"^remote\..*\.gh-resolved$"]).unwrap_or_default();
+    let mut marked: Vec<(String, String)> = lines
+        .lines()
+        .filter_map(|l| {
+            let (key, value) = l.split_once(char::is_whitespace)?;
+            let remote = key.strip_prefix("remote.")?.strip_suffix(".gh-resolved")?;
+            Some((remote.to_string(), value.trim().to_string()))
+        })
+        .collect();
+    marked.sort_by_key(|(remote, _)| remote_rank(remote));
+    if let Some((_, value)) = marked.first().filter(|(_, v)| v != "base") {
+        return match repo_spec_owner(value) {
+            Target::Unknown => Target::Elsewhere,
+            t => t,
+        };
+    }
+    let resolved = marked.into_iter().next().map(|(remote, _)| remote);
     let remote = resolved.or_else(|| {
         let names = git_out(&["remote"])?;
         let mut names: Vec<&str> = names.lines().map(str::trim).filter(|n| !n.is_empty()).collect();
-        names.sort_by_key(|n| match n.to_ascii_lowercase().as_str() {
-            "upstream" => 0,
-            "github" => 1,
-            "origin" => 2,
-            _ => 3,
-        });
+        names.sort_by_key(|n| remote_rank(n));
         names.first().map(|n| n.to_string())
     });
     let Some(remote) = remote else {
