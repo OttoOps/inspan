@@ -330,7 +330,7 @@ function NeedCard({ card, ask, send, title, bottleneck, offline, undoSecs, now, 
 type Loaded = { state: "loading" } | { state: "ok"; text: string; from?: string | null } | { state: "error"; text: string };
 type ThreadContext = { state: "loading" } | { state: "ok"; text: string; thread: string | null } | { state: "error"; text: string } | { state: "remote" };
 
-function FullMessage({ card, ask, onClose, onAnswer }: { card: PlacedCard; ask: Ask; onClose: () => void; onAnswer: (n: number) => void }) {
+function FullMessage({ card, ask, blocked, onClose, onAnswer }: { card: PlacedCard; ask: Ask; blocked: "offline" | "sending" | null; onClose: () => void; onAnswer: (n: number) => void }) {
   const store = useBoardStore();
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -458,7 +458,15 @@ function FullMessage({ card, ask, onClose, onAnswer }: { card: PlacedCard; ask: 
                 const w = why[i];
                 return (
                   <div className="nc-dlg-opt" key={o}>
-                    <button type="button" className="nc-btn nc-answer" aria-label={`${o}, reply to ${cardName(card)}`} onClick={() => onAnswer(i + 1)}>
+                    <button
+                      type="button"
+                      className="nc-btn nc-answer"
+                      aria-label={`${o}, reply to ${cardName(card)}`}
+                      aria-disabled={blocked ? "true" : undefined}
+                      onClick={() => {
+                        if (!blocked) onAnswer(i + 1);
+                      }}
+                    >
                       {o}
                     </button>
                     {w || parts.subs[i]?.length ? (
@@ -471,6 +479,11 @@ function FullMessage({ card, ask, onClose, onAnswer }: { card: PlacedCard; ask: 
                 );
               })}
             </div>
+          ) : null}
+          {options.length && blocked ? (
+            <p className="nc-dlg-meta" role="status">
+              {blocked === "offline" ? "The board is offline. Answers wait until it reconnects." : "A reply to this card is already being sent."}
+            </p>
           ) : null}
           {!ok && full.detail ? <p className="nc-dlg-meta">{full.detail}</p> : null}
           {here ? (
@@ -643,7 +656,15 @@ export function NeedsYou() {
           );
         })}
       </div>
-      {fullCard ? <FullMessage card={fullCard} ask={asks.get(cardKey(fullCard)) ?? parseAsk(fullCard)} onClose={closeFull} onAnswer={answerFull} /> : null}
+      {fullCard ? (
+        <FullMessage
+          card={fullCard}
+          ask={asks.get(cardKey(fullCard)) ?? parseAsk(fullCard)}
+          blocked={offline ? "offline" : sends.some((x) => x.id === fullCard.id && x.inst === cardInstance(fullCard) && x.phase !== "failed") ? "sending" : null}
+          onClose={closeFull}
+          onAnswer={answerFull}
+        />
+      ) : null}
     </div>
   );
 }

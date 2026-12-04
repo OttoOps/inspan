@@ -4402,6 +4402,47 @@ async fn a_gate_dialog_parses_long_hostile_lines_without_stalling() {
 }
 
 #[tokio::test]
+async fn a_gate_dialog_holds_its_answers_while_the_board_is_offline() {
+    let (html, st) = two_gate_page().await;
+    let body = format!("**ACTION NEEDED:** {GATE_LINE}");
+    let r = drawer_scenario(
+        &html,
+        &st,
+        &gate_ctx_custom(
+            GATE_LINE,
+            &["open the PR", "review again"],
+            &body,
+            r#"eventSource.onerror();
+paintCardCtx();
+const b = byId("cc-opts").querySelector("button");
+const held = b.getAttribute("aria-disabled");
+b.dispatch("click");
+advance(10000);
+await flush();
+return { held, open: byId("cc-dlg").open, sent: answers().length, live: byId("live").textContent };"#,
+        ),
+    );
+    assert_eq!(r["held"], "true", "{r}");
+    assert_eq!(r["open"], true, "{r}");
+    assert_eq!(r["sent"], 0, "{r}");
+    assert_eq!(r["live"], "The board is offline. Answers wait until it reconnects.", "{r}");
+}
+
+#[tokio::test]
+async fn a_gate_dialog_keeps_the_ask_when_an_answer_is_quoted_twice() {
+    let (html, st) = two_gate_page().await;
+    let line = "reply \"merge\" to skip the \"review again\" step and ship now, or \"review again\" to run another security review";
+    let body = format!("**ACTION NEEDED:** {line}");
+    let r = drawer_scenario(
+        &html,
+        &st,
+        &gate_ctx_custom(line, &["merge", "review again"], &body, "return { ...ctx, msg: null };"),
+    );
+    assert_eq!(r["opts"], json!([["merge", null], ["review again", null]]), "{r}");
+    assert!(r["ask"].as_str().unwrap_or("").contains("skip the"), "{r}");
+}
+
+#[tokio::test]
 async fn a_gate_dialog_leaves_an_oversized_table_as_text() {
     let (html, st) = two_gate_page().await;
     let wide = (0..30).map(|i| format!("c{i}")).collect::<Vec<_>>().join(" | ");
