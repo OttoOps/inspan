@@ -8,7 +8,7 @@ import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend } from "../store/store";
 import { age, bottleneckOf, cardWord, FlowIndex, isFail, parseAsk, plain, safeUrl, sortCards, ticketOf, ticketTitle, toneOf, untok, type Ask, type Tone } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
-import { actionText, askCovered, gateBody, gateParts, linkName, mdBlocks, optWhy, splitLabel } from "./markdown";
+import { actionText, askCovered, gateBody, gateParts, linkName, mdBlocks, mdTooBig, optWhy, splitLabel } from "./markdown";
 import { Lines, Markdown } from "./Markdown";
 import "./needs.css";
 
@@ -405,7 +405,8 @@ function FullMessage({ card, ask, blocked, onClose, onAnswer }: { card: PlacedCa
   const named = splitLabel(card.label);
   const options = card.ticket || card.flow ? card.options : [];
   const ok = !!card.handle && msg.state === "ok";
-  const parts = ok ? gateParts(options, gateBody(msg.text)) : { ask: null, why: [], subs: [], blocks: [] };
+  const raw = ok && mdTooBig(msg.text);
+  const parts = ok && !raw ? gateParts(options, gateBody(msg.text)) : { ask: null, why: [], subs: [], blocks: [] };
   const act = (ok ? actionText(msg.text) : null) ?? untok(card.text);
   const full = ok && act !== untok(card.text) ? parseAsk({ text: act, label: card.label }) : ask;
   const said = optWhy(act, options);
@@ -494,10 +495,12 @@ function FullMessage({ card, ask, blocked, onClose, onAnswer }: { card: PlacedCa
             </p>
           ) : null}
         </section>
-        {card.handle && !(ok && parts.blocks.length === 0) ? (
+        {card.handle && !(ok && !raw && parts.blocks.length === 0) ? (
           <section>
             <h3>Details</h3>
-            {ok ? (
+            {raw ? (
+              <pre className="nc-raw">{msg.text}</pre>
+            ) : ok ? (
               <Markdown blocks={parts.blocks} kv className="md nc-md" />
             ) : (
               <p className="nc-dlg-meta" data-state={msg.state}>
@@ -508,7 +511,13 @@ function FullMessage({ card, ask, blocked, onClose, onAnswer }: { card: PlacedCa
         ) : null}
         <section>
           <h3>Thread&apos;s last message</h3>
-          {said0 && !same ? <Markdown blocks={mdBlocks(said0)} kv className="md nc-md nc-quote" /> : null}
+          {said0 && !same ? (
+            mdTooBig(said0) ? (
+              <pre className="nc-raw nc-quote">{said0}</pre>
+            ) : (
+              <Markdown blocks={mdBlocks(said0)} kv className="md nc-md nc-quote" />
+            )
+          ) : null}
           {note ? <p className="nc-dlg-meta">{note}</p> : null}
         </section>
       </div>

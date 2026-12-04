@@ -919,6 +919,7 @@ dialog.cc-dlg::backdrop { background: rgb(6 9 14 / 0.55); }
 .cc-md .md-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
 .cc-md .md-table .a-right { text-align: right; }
 .cc-md .md-table .a-center { text-align: center; }
+.cc-md.cc-raw { display: block; max-height: 60vh; overflow: auto; white-space: pre-wrap; font: 13px/1.5 var(--mono); }
 .cc-quote { padding: 10px 12px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2); }
 .cc-body .meta { margin: 0; }
 @media (max-width: 560px) {
@@ -3165,7 +3166,14 @@ function mdInline(s, tail, inLabel, end) {
   return out;
 }
 
-const MD_MAX_COLS = 24, MD_MAX_ROWS = 200;
+const MD_MAX_COLS = 24, MD_MAX_ROWS = 200, MD_MAX_CHARS = 64000, MD_MAX_LINES = 2000;
+function mdTooBig(src) {
+  src = String(src || "");
+  if (src.length > MD_MAX_CHARS) return true;
+  let n = 0;
+  for (let i = src.indexOf("\n"); i >= 0; i = src.indexOf("\n", i + 1)) if (++n >= MD_MAX_LINES) return true;
+  return false;
+}
 function mdSep(line) {
   const t = line.trim();
   if (!t.includes("-") || t.length > 4000) return false;
@@ -5279,7 +5287,8 @@ function paintCardCtx() {
   setText($("cc-ask-h"), tone === "report" ? "Reported" : "Your call");
   const f = card._full;
   const ok = !!(c.handle && f && f.ok);
-  const parts = ok ? gateParts(c, gateBody(f.text)) : { ask: null, why: [], subs: [], blocks: [] };
+  const raw = ok && mdTooBig(f.text);
+  const parts = ok && !raw ? gateParts(c, gateBody(f.text)) : { ask: null, why: [], subs: [], blocks: [] };
   const act = ok ? actText(f.text) : null;
   const cc = act ? { ...c, text: act } : c;
   const p = parseAsk(cc, true);
@@ -5317,8 +5326,9 @@ function paintCardCtx() {
   const msg = $("cc-msg");
   const mix = ok ? refIndex(c.at) : null;
   const blocks = mix ? refBlocks(parts.blocks, mix) : parts.blocks;
-  $("cc-msg-sec").hidden = !c.handle || (ok && !blocks.length);
-  if (!ok) refText(msg, f ? f.text : "Loading...", null);
+  $("cc-msg-sec").hidden = !c.handle || (ok && !raw && !blocks.length);
+  msg.classList.toggle("cc-raw", !!raw);
+  if (!ok || raw) refText(msg, f ? f.text : "Loading...", null);
   else refPaint(msg, "\u0000md" + f.text + JSON.stringify(opts) + refSig(blocks), () => mdEls(blocks, { kv: true }));
   const t = card._thread;
   const last = t && typeof t.message === "string" ? t.message.trim() : "";
@@ -5327,7 +5337,9 @@ function paintCardCtx() {
     : t.error ? "The thread's last message did not load: " + t.error : !last ? "The thread has no message to show." : same ? "The thread's last message is the message above." : "";
   $("cc-th-sec").hidden = false;
   $("cc-th").hidden = !last || same;
-  if (last && !same) {
+  $("cc-th").classList.toggle("cc-raw", !!last && mdTooBig(last));
+  if (last && !same && mdTooBig(last)) refText($("cc-th"), last, null);
+  else if (last && !same) {
     const tix = refIndex(c.at);
     const tb = tix ? refBlocks(mdBlocks(last), tix) : mdBlocks(last);
     refPaint($("cc-th"), "\u0000th" + last + refSig(tb), () => mdEls(tb, { kv: true }));
