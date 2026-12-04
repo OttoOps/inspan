@@ -4,7 +4,7 @@ import type { IconName } from "./icons";
 export type Urgency = "blocker" | "gate" | "clear";
 
 export interface PaneSummary {
-  count: number | null;
+  count: number | string | null;
   text: string;
   urgency: Urgency | null;
 }

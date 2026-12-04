@@ -1,0 +1,51 @@
+import { act, render } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { vi } from "vitest";
+import type { BoardApi } from "../api/board";
+import type { BoardState } from "../api/generated/BoardState";
+import type { ContextBody } from "../api/generated/ContextBody";
+import type { FlowView } from "../api/generated/FlowView";
+import type { LayoutClient } from "../api/layouts";
+import { BoardStoreProvider } from "../store/react";
+import { createBoardStore } from "../store/store";
+import { boardLayouts, boardState, flowView, usageStats } from "../test/fixtures";
+import { fakeEventSources } from "../test/fakeEventSource";
+import type { PrefStorage } from "../theme/prefs";
+
+export function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
+  return {
+    state: vi.fn(() => new Promise<never>(() => {})),
+    flow: vi.fn(async () => flowView()),
+    usageStats: vi.fn(async () => usageStats()),
+    answerCard: vi.fn(),
+    dismissCard: vi.fn(),
+    message: vi.fn(async () => ({ body: "" })),
+    cardContext: vi.fn(async () => ({ message: "" })),
+    openLink: vi.fn(async () => ({ opened: true })),
+    pauseLink: vi.fn(async () => ({ ok: true })),
+    closeTicket: vi.fn(async () => ({ ok: true })),
+    pendingLaunch: vi.fn(async () => ({})),
+    putContext: vi.fn(async (id: string, body: ContextBody) => ({
+      context: { id, name: body.name ?? id, spec: body.spec ?? {}, createdAt: "", updatedAt: "" },
+      rev: 2,
+    })),
+    deleteContext: vi.fn(async (id: string) => ({ deleted: id, rev: 2 })),
+    ...overrides,
+  };
+}
+
+export function memoryStorage(entries: Record<string, string> = {}): PrefStorage & { data: Map<string, string> } {
+  const data = new Map(Object.entries(entries));
+  return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v) };
+}
+
+export function renderWithStore(ui: ReactNode, opts: { flow?: FlowView; api?: Partial<BoardApi> } = {}) {
+  const sources = fakeEventSources();
+  const api = fakeApi({ ...(opts.flow ? { flow: vi.fn(async () => opts.flow as FlowView) } : {}), ...opts.api });
+  const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+  const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
+  store.start();
+  const view = render(<BoardStoreProvider store={store}>{ui}</BoardStoreProvider>);
+  const emit = (overrides: Partial<BoardState> = {}) => act(async () => sources.last().emit("state", boardState(overrides)));
+  return { store, sources, view, emit };
+}

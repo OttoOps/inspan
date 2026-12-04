@@ -1,0 +1,105 @@
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+
+export const UPDATE_HIDDEN_KEY = "t3board.update.hidden";
+
+type Obj = { [key: string]: JsonValue | undefined };
+
+function obj(v: JsonValue | undefined): Obj | null {
+  return v !== null && v !== undefined && typeof v === "object" && !Array.isArray(v) ? v : null;
+}
+
+const str = (v: JsonValue | undefined): string | null => (typeof v === "string" && v ? v : null);
+const strs = (v: JsonValue | undefined): string[] => (Array.isArray(v) ? v.flatMap((x) => str(x) ?? []) : []);
+
+export interface UpdateOffer {
+  current: string;
+  latest: string;
+  command: string;
+  notes: string | null;
+}
+
+export type UpdateView = { kind: "reload"; version: string } | ({ kind: "offer" } & UpdateOffer);
+
+export function updateView(update: JsonValue | undefined, running: string | null, page: string | null, hidden: string): UpdateView | null {
+  if (running && page && running !== page) return { kind: "reload", version: running };
+  const u = obj(update);
+  const latest = str(u?.latest);
+  if (!u || u.available !== true || !latest || latest === hidden) return null;
+  const notes = str(u.notes);
+  return {
+    kind: "offer",
+    current: str(u.current) ?? "",
+    latest,
+    command: str(u.command) ?? "inspan update",
+    notes: notes && /^https?:\/\//.test(notes) ? notes : null,
+  };
+}
+
+export interface Drift {
+  label: string;
+  lines: string[];
+  fixes: string[];
+}
+
+const STEP_NAMES: Readonly<Record<string, string>> = { "rule:filed-issues": "The filed-issue rule" };
+
+export function driftOf(skills: JsonValue | undefined): Drift | null {
+  const k = obj(skills);
+  if (!k || k.present !== true) return null;
+  const error = str(k.error);
+  if (error) return { label: "Skills check failed", lines: [`Inspan could not read its workflow skills: ${error}`], fixes: ["inspan skills status"] };
+  const fixes = strs(k.fixes);
+  if (!fixes.length) return null;
+  const release = str(k.release) ?? "";
+  const installed = str(k.installed);
+  if (k.serviceStale === true) {
+    return {
+      label: "Service needs a restart",
+      lines: [
+        `The Inspan workflow skills are at ${installed ?? ""}, newer than the Inspan ${release} this service runs. Restart the service to load ${installed ?? ""}.`,
+      ],
+      fixes,
+    };
+  }
+  const lines: string[] = [];
+  let label = "";
+  const fix = str(k.fix);
+  const foreign = obj(k.foreign);
+  if (foreign) {
+    label = "Skills not managed";
+    const tool = str(foreign.tool) ?? "another tool";
+    const matches = foreign.matchesRelease === true;
+    const differing = typeof foreign.differingFiles === "number" ? foreign.differingFiles : 0;
+    lines.push(
+      `The Inspan workflow skills were installed by ${tool}${matches ? ` and match Inspan ${release}.` : `, and ${differing} of their files differ from Inspan ${release}.`} Inspan can take them over and keep them on its release.`,
+    );
+  } else if (fix && !installed) {
+    label = "Skills not managed";
+    lines.push(`The workflow skills are not recorded by Inspan, so it cannot keep them on release ${release}.`);
+  } else if (fix && installed !== release) {
+    label = "Skills out of date";
+    lines.push(`The Inspan workflow skills are at ${installed}; Inspan runs ${release}.`);
+  } else if (fix && /--force$/.test(fix)) {
+    label = "Skills edited";
+    lines.push("Some Inspan workflow skill files were edited locally. The update below discards those edits.");
+  } else if (fix) {
+    label = "Skills out of date";
+    lines.push(`Some Inspan workflow skill files are missing or out of date for ${release}.`);
+  }
+  const steps = (Array.isArray(k.missingSteps) ? k.missingSteps : []).flatMap((m): Obj[] => {
+    const o = obj(m);
+    return o ? [o] : [];
+  });
+  for (const m of steps) {
+    if (m.kind !== "auto") continue;
+    const id = str(m.id) ?? "";
+    lines.push(`${STEP_NAMES[id] ?? `Setup step ${id}`} is missing or out of date.`);
+  }
+  const slots = [...new Set(steps.filter((m) => m.kind === "interview").map((m) => str(m.slot) ?? str(m.id) ?? ""))];
+  const problem = str(k.problem);
+  if (problem) lines.push(`The Inspan workflow config is ignored: ${problem}.`);
+  else if (slots.length && k.configState === "absent") lines.push("The Inspan workflow is not set up yet: setup picks its reviewer, passes, delivery and models.");
+  else if (slots.length) lines.push(`Setup has ${slots.length === 1 ? "a new slot" : "new slots"} to pick: ${slots.join(", ")}.`);
+  if (!label) label = problem ? "Workflow config ignored" : "Setup step missing";
+  return { label, lines, fixes };
+}
