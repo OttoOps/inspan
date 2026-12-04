@@ -49,6 +49,11 @@ export function hm(iso: string | null | undefined, local?: string | null): strin
   return z ? `${z.hour}:${z.minute}` : local ? clock(local) : "";
 }
 
+export function ymdhm(iso: string | null | undefined, local?: string | null): string {
+  const z = zoned(Date.parse(iso ?? ""));
+  return z ? `${z.year}-${z.month}-${z.day} ${z.hour}:${z.minute}` : local ? clock(local) : "";
+}
+
 export function hmAt(at: number): string {
   const z = zoned(at);
   return z ? `${z.hour}:${z.minute}` : "";

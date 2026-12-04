@@ -219,7 +219,9 @@ a.hbtn { text-decoration: none; }
   .top:has(.views) > .brand, .top:has(.views) > .tools { min-height: var(--topbar-h); }
   .views { order: 3; flex: 1 1 100%; margin: 0 calc(-1 * var(--sp-lg)); padding: 0 4px; border-top: 1px solid var(--header-border); }
   .vtab { flex: 1 1 0; justify-content: center; min-width: 0; height: 44px; padding: 0 6px; }
+  .vtab-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
+
 @media (max-width: 640px) {
   .solo { padding: var(--sp-sm) 0 0; }
   .solo-pane { border-radius: 0; border-inline: 0; }

@@ -3,6 +3,7 @@ import type { BoardContext } from "../api/generated/BoardContext";
 import { useRevealPane } from "../layout/nav";
 import { isFail } from "../panes/needs";
 import { loosePrs, prRows } from "../panes/prs";
+import { flowRowsOf } from "../panes/queue";
 import { useDispatch } from "../panes/useDispatch";
 import { modalOpen, singleKey } from "../shell/keys";
 import { useBoard } from "../store/react";
@@ -332,14 +333,16 @@ export function useBoardMiss(): BoardMiss | null {
   const { filter } = useFilterState();
   const f = useBoardFilter();
   const view = useDispatch(0);
+  const flow = useBoard((s) => s.flow.data);
   return useMemo(() => {
     const q = filter.q.trim();
     if (!q || !view) return null;
     const { board, d } = view;
     if (board.cards.some(f.card) || d.open.some(f.ticket) || d.groups.some(f.group) || prRows(d.tickets, board.cards, loosePrs(board.loosePrs)).some(f.pr)) return null;
     if (board.newIssues.some(f.newIssue) || board.dismissedIssues.some(f.newIssue)) return null;
+    if (flowRowsOf(board.flow ? flow : null).some((r) => f.flowIssue(r.i, r.phase))) return null;
     return { q, lookup: lookupOf(q, reposOf(knownPlaces(board))) };
-  }, [filter.q, f, view]);
+  }, [filter.q, f, view, flow]);
 }
 
 function SearchIcon() {

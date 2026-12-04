@@ -23,6 +23,8 @@ export interface PaneSpec {
   constraints: PaneConstraints;
   Body: ComponentType;
   useSummary: () => PaneSummary;
+  Tools?: ComponentType;
+  useShown?: () => boolean;
 }
 
 export const PANE_BAR = 40;

@@ -6,7 +6,7 @@ import { ApiError } from "../api/errors";
 import type { LayoutClient } from "../api/layouts";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
-import { boardLayouts, boardState, card, newIssue } from "../test/fixtures";
+import { boardLayouts, boardState, card, flowView, newIssue } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
 import type { PrefStorage, Prefs } from "../theme/prefs";
 import { App } from "./App";
@@ -15,9 +15,9 @@ import { setShortcutsOn, SHORTCUTS_KEY } from "./shortcuts";
 
 const DARK: Prefs = { theme: "dark", density: "comfortable", skin: "dispatch" };
 
-function renderApp(state: BoardApi["state"] = () => new Promise<never>(() => {}), opts: { prefs?: Prefs; storage?: PrefStorage | null } = {}) {
+function renderApp(state: BoardApi["state"] = () => new Promise<never>(() => {}), opts: { prefs?: Prefs; storage?: PrefStorage | null; api?: Partial<BoardApi> } = {}) {
   const sources = fakeEventSources();
-  const api = fakeApi({ state: vi.fn(state) });
+  const api = fakeApi({ state: vi.fn(state), ...opts.api });
   const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
   const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
   store.start();
@@ -246,6 +246,12 @@ describe("Board views", () => {
     expect(selected()).toHaveTextContent("New issues");
     await user.keyboard("gd");
     expect(selected()).toHaveTextContent("Dispatch");
+    (document.activeElement as HTMLElement).blur();
+    await user.keyboard("3");
+    expect(selected()).toHaveTextContent("Queue");
+    await user.keyboard("gd");
+    await user.keyboard("gq");
+    expect(selected()).toHaveTextContent("Queue");
     await act(async () => {
       window.history.replaceState(null, "", "#issues");
       window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -256,6 +262,57 @@ describe("Board views", () => {
     expect(selected()).toHaveTextContent("New issues");
   });
 
+  it("shows the Queue view with its flow queue, runs and routing panes", async () => {
+    const user = userEvent.setup();
+    const flow = flowView({
+      queue: [{ repo: "acme/widgets", number: 3, label: "widgets#3", url: "https://github.com/acme/widgets/issues/3", title: "Ready one", priority: null, milestone: null, createdAt: "", parent: null, unblockedBy: [] }],
+      runs: [{ id: "r1", target: { kind: "lane", lane: "a" }, slots: 1, state: "active", startedAt: "", updatedAt: "", progress: { total: 1, running: 1, blocked: 0, ready: 0, waiting: 0, skipped: 0, done: 0 }, members: [] }],
+    });
+    const { sources } = renderApp(undefined, { api: { flow: vi.fn(async () => flow) } });
+    await act(async () => sources.last().emit("state", boardState({ flow: true, routing: { mode: "pool", pool: "claude", members: [] } })));
+    const queue = screen.getByRole("tab", { name: "Queue, 1 ready to launch" });
+    await user.click(queue);
+    expect(document.querySelector("main")).toHaveAttribute("id", "view-queue");
+    expect(window.location.hash).toBe("#queue");
+    expect([...document.querySelectorAll<HTMLElement>("[data-pane]")].map((p) => p.dataset.pane)).toEqual(["graph", "flow", "runs", "routing"]);
+    expect(screen.getByRole("link", { name: "Open it in Queue and Graph on the full board" })).toHaveAttribute("href", "/#queue");
+    expect(screen.getByRole("list", { name: "Ready queue" })).toHaveTextContent("widgets#3Ready one");
+    expect(screen.getByRole("link", { name: "Skip to Launch routing" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit layout" })).toBeNull();
+  });
+
+  it("lands a Queue skip link on the pane or says it has nothing to show", async () => {
+    const user = userEvent.setup();
+    const { sources } = renderApp(undefined, { storage: memoryStorage({ "t3board.view": "queue" }) });
+    await act(async () => sources.last().emit("state", boardState({ flow: true, routing: { mode: "pool", pool: "claude", members: [] } })));
+    const frames = async (n: number) => {
+      for (let i = 0; i < n; i++) await act(async () => new Promise<void>((r) => requestAnimationFrame(() => r())));
+    };
+    await user.click(screen.getByRole("link", { name: "Skip to Launch routing" }));
+    await frames(2);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Show launch routing" }));
+    await user.click(screen.getByRole("link", { name: "Skip to Flow runs" }));
+    await frames(25);
+    expect(document.activeElement).toBe(document.querySelector("main"));
+    expect(screen.getByText("Flow runs has nothing to show.")).toBeInTheDocument();
+  });
+
+  it("opens launch routing in the Queue view from the routing popover", async () => {
+    const user = userEvent.setup();
+    const { sources } = renderApp();
+    await act(async () =>
+      sources.last().emit("state", boardState({ routing: { mode: "pool", pool: "claude", strategy: "weighted", members: [{ instanceId: "claude-a", status: "ready", share: 1 }] } })),
+    );
+    expect(document.querySelector("main")).toHaveAttribute("id", "view-dispatch");
+    await user.click(screen.getByRole("button", { name: /^Launch routing/ }));
+    await user.click(screen.getByRole("link", { name: "Launch routing panel in Queue" }));
+    expect(document.querySelector("main")).toHaveAttribute("id", "view-queue");
+    expect(screen.queryByRole("group", { name: "Launch routing" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Hide launch routing" })).toHaveAttribute("aria-expanded", "true");
+    await act(async () => {});
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Launch routing" }));
+  });
+
   it("moves between view tabs with the arrow keys, Home and End", async () => {
     const user = userEvent.setup();
     const { sources } = renderApp();
@@ -263,18 +320,21 @@ describe("Board views", () => {
     const tabs = screen.getByRole("tablist", { name: "Board views" });
     const dispatch = within(tabs).getByRole("tab", { name: /^Dispatch/ });
     const issues = within(tabs).getByRole("tab", { name: /^New issues/ });
+    const queue = within(tabs).getByRole("tab", { name: /^Queue/ });
     dispatch.focus();
     await user.keyboard("{ArrowRight}");
     expect(issues).toHaveAttribute("aria-selected", "true");
     expect(document.activeElement).toBe(issues);
     await user.keyboard("{ArrowRight}");
+    expect(queue).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{ArrowRight}");
     expect(dispatch).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{End}");
-    expect(document.activeElement).toBe(issues);
+    expect(document.activeElement).toBe(queue);
     await user.keyboard("{Home}");
     expect(document.activeElement).toBe(dispatch);
     await user.keyboard("{ArrowLeft}");
-    expect(issues).toHaveAttribute("aria-selected", "true");
+    expect(queue).toHaveAttribute("aria-selected", "true");
   });
 
   it("steps from the focused view tab, not the selected one", async () => {
@@ -286,12 +346,12 @@ describe("Board views", () => {
     const issues = within(tabs).getByRole("tab", { name: /^New issues/ });
     expect(dispatch).toHaveAttribute("aria-selected", "true");
     issues.focus();
-    await user.keyboard("{ArrowRight}");
+    await user.keyboard("{ArrowLeft}");
     expect(dispatch).toHaveAttribute("aria-selected", "true");
     expect(document.activeElement).toBe(dispatch);
     issues.focus();
-    await user.keyboard("{ArrowLeft}");
-    expect(dispatch).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{ArrowRight}");
+    expect(within(tabs).getByRole("tab", { name: /^Queue/ })).toHaveAttribute("aria-selected", "true");
   });
 
   it("labels the view panel by its tab", async () => {

@@ -4,10 +4,12 @@ import { Icon, type IconName } from "../layout/icons";
 import { SummaryView } from "../layout/PaneFrame";
 import { useBoard } from "../store/react";
 import type { PaneSpec } from "../layout/registry";
-import { DISPATCH_PANES, NEW_ISSUES_PANE } from "../panes";
+import { DISPATCH_PANES, NEW_ISSUES_PANE, QUEUE_PANES } from "../panes";
+import { readyCount } from "../panes/queue";
+import type { BoardStoreState } from "../store/store";
 import type { PrefStorage } from "../theme/prefs";
 
-export type ViewId = "dispatch" | "issues";
+export type ViewId = "dispatch" | "issues" | "queue";
 
 export interface ViewSpec {
   id: ViewId;
@@ -17,13 +19,14 @@ export interface ViewSpec {
   go: string;
   panes: readonly PaneSpec[];
   solo: PaneSpec | null;
-  count: (b: BoardState) => number;
+  stack: boolean;
+  count: (b: BoardState, s: BoardStoreState) => number;
   countWord: string;
   hot: boolean;
 }
 
 export const VIEWS: readonly ViewSpec[] = [
-  { id: "dispatch", title: "Dispatch", icon: "overview", digit: "1", go: "d", panes: DISPATCH_PANES, solo: null, count: (b) => b.cards.length, countWord: "waiting on you", hot: true },
+  { id: "dispatch", title: "Dispatch", icon: "overview", digit: "1", go: "d", panes: DISPATCH_PANES, solo: null, stack: false, count: (b) => b.cards.length, countWord: "waiting on you", hot: true },
   {
     id: "issues",
     title: "New issues",
@@ -32,8 +35,22 @@ export const VIEWS: readonly ViewSpec[] = [
     go: "n",
     panes: [NEW_ISSUES_PANE],
     solo: NEW_ISSUES_PANE,
+    stack: false,
     count: (b) => b.newIssues.length,
     countWord: "new",
+    hot: false,
+  },
+  {
+    id: "queue",
+    title: "Queue",
+    icon: "queue",
+    digit: "3",
+    go: "q",
+    panes: QUEUE_PANES,
+    solo: null,
+    stack: true,
+    count: (b, s) => (b.flow ? readyCount(s.flow.data) : 0),
+    countWord: "ready to launch",
     hot: false,
   },
 ];
@@ -91,7 +108,7 @@ export function saveView(id: ViewId, storage: PrefStorage | null): void {
 }
 
 function ViewTab({ v, selected, onPick }: { v: ViewSpec; selected: boolean; onPick: () => void }) {
-  const n = useBoard((s) => (s.board ? v.count(s.board) : 0));
+  const n = useBoard((s) => (s.board ? v.count(s.board, s) : 0));
   return (
     <button
       type="button"
@@ -109,6 +126,7 @@ function ViewTab({ v, selected, onPick }: { v: ViewSpec; selected: boolean; onPi
     >
       <Icon name={v.icon} />
       <span className="vtab-t">{v.title}</span>
+
       {n ? (
         <span className="vtab-n num" data-hot={v.hot ? "" : undefined}>
           {n}
@@ -163,6 +181,38 @@ export function SoloPane({ spec }: { spec: PaneSpec }) {
           <Body />
         </div>
       </section>
+    </div>
+  );
+}
+
+function StackPane({ spec }: { spec: PaneSpec }) {
+  const shown = spec.useShown?.() ?? true;
+  const summary = spec.useSummary();
+  if (!shown) return null;
+  const { Body, Tools } = spec;
+  return (
+    <section className="pane stack-pane" data-pane={spec.id} aria-labelledby={`pane-${spec.id}-title`}>
+      <header className="pane-bar">
+        <h2 className="pane-title" id={`pane-${spec.id}-title`}>
+          <Icon name={spec.icon} />
+          <span className="pane-title-text">{spec.title}</span>
+        </h2>
+        <SummaryView summary={summary} />
+        {Tools ? <Tools /> : null}
+      </header>
+      <div className="pane-body" id={`pane-${spec.id}-body`}>
+        <Body />
+      </div>
+    </section>
+  );
+}
+
+export function PaneStack({ panes }: { panes: readonly PaneSpec[] }) {
+  return (
+    <div className="stack">
+      {panes.map((p) => (
+        <StackPane key={p.id} spec={p} />
+      ))}
     </div>
   );
 }

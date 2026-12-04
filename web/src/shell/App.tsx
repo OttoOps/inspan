@@ -19,7 +19,7 @@ import { Telemetry } from "./Telemetry";
 import { NEXT_THEME, TopBar } from "./TopBar";
 import { useViewportBucket } from "./useBucket";
 import { usePrefs } from "./usePrefs";
-import { initialView, saveView, SoloPane, viewFromHash, viewOfPane, VIEWS, viewSpec, ViewTabs, type ViewId } from "./views";
+import { initialView, PaneStack, saveView, SoloPane, viewFromHash, viewOfPane, VIEWS, viewSpec, ViewTabs, type ViewId } from "./views";
 
 export interface AppProps {
   initialPrefs: Prefs;
@@ -79,6 +79,11 @@ const SKIPS: Readonly<Record<ViewId, ReadonlyArray<readonly [string, string]>>> 
     ["initiatives", "Initiatives"],
   ],
   issues: [["newIssues", "New issues"]],
+  queue: [
+    ["flow", "Flow queue"],
+    ["runs", "Flow runs"],
+    ["routing", "Launch routing"],
+  ],
 };
 
 interface ShellProps extends AppProps {
@@ -98,9 +103,20 @@ function focusBody(el: HTMLElement): void {
 }
 
 function focusPane(el: HTMLElement): void {
-  const first = stopsIn(el.querySelector<HTMLElement>(".pane-body") ?? el)[0];
-  if (first) focusStop(first);
+  const body = el.querySelector<HTMLElement>(".pane-body");
+  const first = stopsIn(body ?? el)[0];
+  if (first) return focusStop(first);
+  if (body?.hasChildNodes() ?? true) return focusBody(el);
+  const tool = el.querySelector<HTMLElement>(".pane-bar button, .pane-bar a[href]");
+  if (tool) tool.focus();
   else focusBody(el);
+}
+
+function focusMain(): void {
+  const main = document.querySelector<HTMLElement>("main.main");
+  if (!main) return;
+  main.tabIndex = -1;
+  main.focus();
 }
 
 function whenPane(id: string, then: (pane: HTMLElement) => boolean, miss: () => void, frames = FIND_FRAMES): void {
@@ -228,7 +244,7 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
     [reveal, store],
   );
   const skipTo = useCallback(
-    (id: string) => {
+    (id: string, name: string) => {
       reveal(id);
       whenPane(
         id,
@@ -236,7 +252,10 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
           focusPane(pane);
           return true;
         },
-        () => {},
+        () => {
+          focusMain();
+          setSaid(`${name} has nothing to show.`);
+        },
       );
     },
     [reveal],
@@ -252,7 +271,7 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
   const solo = spec.solo;
 
   return (
-    <div className="app" data-sidebar={sidebar && !solo ? "" : undefined} data-view={view}>
+    <div className="app" data-sidebar={sidebar && !solo && !spec.stack ? "" : undefined} data-view={view}>
       {auth ? null : (
         <nav className="skips" aria-label="Skip links">
           {SKIPS[view].map(([id, name]) => (
@@ -262,7 +281,7 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
               href={`#pane-${id}-body`}
               onClick={(e) => {
                 e.preventDefault();
-                skipTo(id);
+                skipTo(id, name);
               }}
             >
               {`Skip to ${name}`}
@@ -297,6 +316,8 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
           </p>
         ) : solo ? (
           <SoloPane spec={solo} />
+        ) : spec.stack ? (
+          <PaneStack panes={spec.panes} />
         ) : (
           <Workbench
             panes={spec.panes}

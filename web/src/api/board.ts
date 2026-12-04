@@ -5,6 +5,7 @@ import type { ContextSaved } from "./generated/ContextSaved";
 import type { FlowView } from "./generated/FlowView";
 import type { PlacedCard } from "./generated/PlacedCard";
 import type { UsageStats } from "./generated/UsageStats";
+import type { JsonValue } from "./generated/serde_json/JsonValue";
 import type { HttpClient, RequestOptions } from "./http";
 
 export const OPEN_TIMEOUT_MS = 3000;
@@ -47,10 +48,56 @@ export interface IssueReply {
   card?: string | null;
 }
 
+export type RunAct = "pause" | "resume" | "cancel";
+
+export interface RunOptOut {
+  issue: string;
+  status: string;
+  error?: string | null;
+}
+
+export interface RunReply {
+  run?: { id?: string; state?: string } | null;
+  optOut?: RunOptOut[] | null;
+}
+
+export interface TriagePick {
+  changeIds?: string[];
+  all?: boolean;
+  replaceParent?: boolean;
+}
+
+export interface TriageApplyReply {
+  ok?: boolean;
+  applied?: number;
+  alreadySet?: number;
+  failed?: number;
+  triage?: JsonValue;
+  flow?: FlowView | null;
+  refreshError?: string | null;
+}
+
+export interface TriageDismissReply {
+  dismissed?: boolean;
+  triage?: JsonValue;
+}
+
+export interface ModelsView {
+  modelsRev?: number;
+  instanceLabels?: Record<string, string> | null;
+  sharedInstanceNames?: string[] | null;
+  capabilitiesError?: string | null;
+}
+
 export interface BoardApi {
   state(options?: RequestOptions): Promise<BoardState>;
   flow(options?: RequestOptions): Promise<FlowView>;
   usageStats(window?: UsageWindow, options?: RequestOptions): Promise<UsageStats>;
+  models(options?: RequestOptions): Promise<ModelsView>;
+  runAction(id: string, act: RunAct): Promise<RunReply>;
+  startTriage(): Promise<JsonValue>;
+  applyTriage(id: string, pick: TriagePick): Promise<TriageApplyReply>;
+  dismissTriage(id: string, pick: TriagePick): Promise<TriageDismissReply>;
   answerCard(card: PlacedCard, reply: CardReply): Promise<unknown>;
   dismissCard(card: PlacedCard): Promise<unknown>;
   message(handle: string, options?: RequestOptions): Promise<CardMessage>;
@@ -73,6 +120,11 @@ export function createBoardApi(http: HttpClient): BoardApi {
     flow: (options) => http.get<FlowView>("/api/flow", options),
     usageStats: (window = "24h", options) =>
       http.get<UsageStats>(`/api/usage-stats?window=${encodeURIComponent(window)}`, options),
+    models: (options) => http.get<ModelsView>("/api/models", options),
+    runAction: (id, act) => http.request<RunReply>("POST", `/api/flow/runs/${encodeURIComponent(id)}/${act}`, { body: {} }),
+    startTriage: () => http.request<JsonValue>("POST", "/api/flow/triage", { body: {} }),
+    applyTriage: (id, pick) => http.request<TriageApplyReply>("POST", `/api/flow/triage/${encodeURIComponent(id)}/apply`, { body: pick }),
+    dismissTriage: (id, pick) => http.request<TriageDismissReply>("POST", `/api/flow/triage/${encodeURIComponent(id)}/dismiss`, { body: pick }),
     answerCard: (card, reply) =>
       http.request("POST", cardPath(card.id, "answer"), { body: { text: reply.text, at: card.at, token: card.token } }),
     dismissCard: (card) => http.request("POST", cardPath(card.id, "dismiss"), { body: { at: card.at, token: card.token } }),

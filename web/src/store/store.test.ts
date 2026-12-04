@@ -2,16 +2,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cardKey, type BoardApi, type IssueReply } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { ContextBody } from "../api/generated/ContextBody";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import type { FlowView } from "../api/generated/FlowView";
 import type { LayoutClient } from "../api/layouts";
 import { boardLayouts, boardState, card, flowView, newIssue as fixtureIssue, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
-import { BACKOFF_MAX_MS, BACKOFF_START_MS, createBoardStore, EVENTS_PATH, FLOW_POLL_MS, isStale, ISSUE_LAND_MS, LAYOUTS_RETRIES, LAYOUTS_RETRY_MS } from "./store";
+import { run } from "../test/flow";
+import { activeTriage, BACKOFF_MAX_MS, BACKOFF_START_MS, createBoardStore, EVENTS_PATH, FLOW_POLL_MS, isStale, MODELS_RETRY_MS, ISSUE_LAND_MS, LAYOUTS_RETRIES, LAYOUTS_RETRY_MS } from "./store";
 
 function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
   return {
     state: vi.fn(async () => boardState()),
     flow: vi.fn(async () => flowView()),
     usageStats: vi.fn(async () => usageStats()),
+    models: vi.fn(async () => ({ instanceLabels: {} })),
+    runAction: vi.fn(async () => ({})),
+    startTriage: vi.fn(async () => null),
+    applyTriage: vi.fn(async () => ({ ok: true })),
+    dismissTriage: vi.fn(async () => ({ dismissed: true })),
     answerCard: vi.fn(async () => ({ ok: true })),
     dismissCard: vi.fn(async () => ({ ok: true })),
     message: vi.fn(async () => ({ body: "" })),
@@ -162,6 +170,234 @@ describe("board store", () => {
     sources.last().emit("state", boardState({ rev: 2, flow: true }));
     await vi.advanceTimersByTimeAsync(0);
     expect(api.flow).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads instance labels on connect and when the models revision or session moves", async () => {
+    const models = vi.fn(async () => ({ instanceLabels: { "claude-a": "Claude A" } }));
+    const { store, sources } = setup({ api: { models } });
+    store.start();
+    const service = boardState().service;
+    sources.last().emit("state", boardState({ rev: 1 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(models).toHaveBeenCalledTimes(1);
+    expect(store.getState().models.data?.instanceLabels).toEqual({ "claude-a": "Claude A" });
+    sources.last().emit("state", boardState({ rev: 2 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(models).toHaveBeenCalledTimes(1);
+    sources.last().emit("state", boardState({ rev: 3, service: { ...service, modelsRev: 1 } }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(models).toHaveBeenCalledTimes(2);
+    sources.last().emit("state", boardState({ rev: 4, service: { ...service, modelsRev: 1, modelsSession: "s2" } }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(models).toHaveBeenCalledTimes(3);
+    sources.last().emit("state", boardState({ rev: 5, service: { ...service, modelsRev: 1, modelsSession: "s2", t3: { connected: false, lastError: "gone" } } }));
+    await vi.advanceTimersByTimeAsync(0);
+    sources.last().emit("state", boardState({ rev: 6, service: { ...service, modelsRev: 1, modelsSession: "s2", t3: { connected: true, lastError: null } } }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(models).toHaveBeenCalledTimes(5);
+  });
+
+  it("shows a triage reply until the next state event replaces it", async () => {
+    const applyTriage = vi.fn(async () => ({ ok: true, applied: 1, triage: { id: "t1", status: "ready", changes: [] }, flow: flowView({ free: 0 }) }));
+    const dismissTriage = vi.fn(async () => ({ dismissed: true }));
+    const { store, sources, api } = setup({ api: { applyTriage, dismissTriage } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true, flowTriage: { id: "t1", status: "ready", changes: [{ id: "c1" }] } }));
+    await vi.advanceTimersByTimeAsync(0);
+    const reads = vi.mocked(api.flow).mock.calls.length;
+    await store.applyTriage("t1", { changeIds: ["c1"] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(activeTriage(store.getState())).toEqual({ id: "t1", status: "ready", changes: [] });
+    expect(store.getState().flow.data?.free).not.toBe(0);
+    expect(api.flow).toHaveBeenCalledTimes(reads + 1);
+    await store.dismissTriage("t1", { all: true });
+    expect(activeTriage(store.getState())).toBeNull();
+    sources.last().emit("state", boardState({ rev: 2, flow: true, flowTriage: { id: "t2", status: "running" } }));
+    expect(activeTriage(store.getState())).toEqual({ id: "t2", status: "running" });
+  });
+
+  it("ignores triage replies that a newer triage has overtaken", async () => {
+    const startTriage = vi.fn(async () => ({ id: "t1", status: "running" }));
+    const dismissTriage = vi.fn(async () => ({ dismissed: true }));
+    const { store, sources } = setup({ api: { startTriage, dismissTriage } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true, flowTriage: { id: "t2", status: "ready", changes: [] } }));
+    await store.startTriage();
+    expect(activeTriage(store.getState())).toEqual({ id: "t2", status: "ready", changes: [] });
+    await store.dismissTriage("t1", { all: true });
+    expect(activeTriage(store.getState())).toEqual({ id: "t2", status: "ready", changes: [] });
+  });
+
+  it("shows the saved run state when the flow re-read fails", async () => {
+    const runAction = vi.fn(async () => ({ run: { id: "r1", state: "paused" } }));
+    const flow = vi.fn(async () => flowView({ runs: [run("r1", "active")] }));
+    const { store, sources } = setup({ api: { runAction, flow } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().flow.data?.runs?.[0]?.state).toBe("active");
+    flow.mockRejectedValue(new ApiError("http", "down", 503, null));
+    await store.runAction("r1", "pause");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().flow.data?.runs?.[0]?.state).toBe("paused");
+  });
+
+  it("keeps a saved run state over a stale flow read", async () => {
+    const runAction = vi.fn(async () => ({ run: { id: "r1", state: "paused" } }));
+    const flow = vi.fn(async () => flowView({ runs: [run("r1", "active")] }));
+    const { store, sources } = setup({ api: { runAction, flow } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    flow.mockResolvedValue(flowView({ runs: [run("r1", "active")], stale: true }));
+    await store.runAction("r1", "pause");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().flow.data?.runs?.[0]?.state).toBe("paused");
+    flow.mockResolvedValue(flowView({ runs: [run("r1", "active")] }));
+    await store.refreshFlow();
+    expect(store.getState().flow.data?.runs?.[0]?.state).toBe("active");
+  });
+
+  it("ignores a start reply for a triage the stream already showed and cleared", async () => {
+    let reply: (v: JsonValue) => void = () => {};
+    const startTriage = vi.fn(() => new Promise<JsonValue>((r) => (reply = r)));
+    const { store, sources } = setup({ api: { startTriage } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    const started = store.startTriage();
+    sources.last().emit("state", boardState({ rev: 2, flow: true, flowTriage: { id: "t2", status: "running" } }));
+    sources.last().emit("state", boardState({ rev: 3, flow: true, flowTriage: null }));
+    reply({ id: "t2", status: "running" });
+    await started;
+    expect(activeTriage(store.getState())).toBeNull();
+  });
+
+  it("keeps a saved run state when an older fresh read lands after the action", async () => {
+    let late: (v: FlowView) => void = () => {};
+    const runAction = vi.fn(async () => ({ run: { id: "r1", state: "paused" } }));
+    const flow = vi.fn<BoardApi["flow"]>(async () => flowView({ runs: [run("r1", "active")] }));
+    const { store, sources } = setup({ api: { runAction, flow } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    flow.mockImplementationOnce(() => new Promise<FlowView>((r) => (late = r)));
+    const inFlight = store.refreshFlow();
+    flow.mockResolvedValue(flowView({ runs: [run("r1", "active")], stale: true }));
+    await store.runAction("r1", "pause");
+    late(flowView({ runs: [run("r1", "active")] }));
+    await inFlight;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().flow.data?.runs?.[0]?.state).toBe("paused");
+  });
+
+  it("ignores a late start reply after reconnecting to the same service", async () => {
+    let reply: (v: JsonValue) => void = () => {};
+    const startTriage = vi.fn(() => new Promise<JsonValue>((r) => (reply = r)));
+    const { store, sources } = setup({ api: { startTriage } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    const started = store.startTriage();
+    sources.last().emit("state", boardState({ rev: 2, flow: true, flowTriage: { id: "t2", status: "running" } }));
+    sources.last().emit("state", boardState({ rev: 3, flow: true, flowTriage: null }));
+    sources.last().fail();
+    await vi.advanceTimersByTimeAsync(BACKOFF_MAX_MS);
+    sources.last().emit("state", boardState({ rev: 3, flow: true, flowTriage: null }));
+    reply({ id: "t2", status: "running" });
+    await started;
+    expect(activeTriage(store.getState())).toBeNull();
+  });
+
+  it("re-reads the flow for a watcher only when flow-relevant state moves", async () => {
+    const { store, sources, api } = setup();
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: false }));
+    await vi.advanceTimersByTimeAsync(0);
+    store.watchFlow();
+    await vi.advanceTimersByTimeAsync(0);
+    const base = vi.mocked(api.flow).mock.calls.length;
+    sources.last().emit("state", boardState({ rev: 2, flow: false }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.flow).toHaveBeenCalledTimes(base);
+    sources.last().emit("state", boardState({ rev: 3, flow: false, cards: [card({ id: "c9", ticket: "th-9", kind: "gate" })] }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.flow).toHaveBeenCalledTimes(base + 1);
+  });
+
+  it("runs one timed models retry at a time", async () => {
+    let slow: (v: { instanceLabels: Record<string, string> }) => void = () => {};
+    const models = vi.fn<BoardApi["models"]>(async () => {
+      throw new ApiError("network", "offline");
+    });
+    const { store, sources } = setup({ api: { models } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1 }));
+    await vi.advanceTimersByTimeAsync(MODELS_RETRY_MS);
+    models.mockImplementationOnce(() => new Promise((r) => (slow = r)));
+    sources.last().emit("state", boardState({ rev: 2 }));
+    const calls = models.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(MODELS_RETRY_MS);
+    sources.last().emit("state", boardState({ rev: 3 }));
+    expect(models).toHaveBeenCalledTimes(calls);
+    slow({ instanceLabels: { "claude-a": "Claude A" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().models.data?.instanceLabels).toEqual({ "claude-a": "Claude A" });
+  });
+
+  it("polls the flow while a pane watches it with the flow off", async () => {
+    const { store, sources, api } = setup();
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: false }));
+    await vi.advanceTimersByTimeAsync(0);
+    const base = vi.mocked(api.flow).mock.calls.length;
+    await vi.advanceTimersByTimeAsync(FLOW_POLL_MS);
+    expect(api.flow).toHaveBeenCalledTimes(base);
+    const unwatch = store.watchFlow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.flow).toHaveBeenCalledTimes(base + 1);
+    await vi.advanceTimersByTimeAsync(FLOW_POLL_MS);
+    expect(api.flow).toHaveBeenCalledTimes(base + 2);
+    unwatch();
+    await vi.advanceTimersByTimeAsync(FLOW_POLL_MS);
+    expect(api.flow).toHaveBeenCalledTimes(base + 2);
+  });
+
+  it("keeps known instance labels through a capabilities failure and retries a failed read", async () => {
+    const models = vi.fn<BoardApi["models"]>(async () => ({ instanceLabels: { "claude-a": "Claude A" } }));
+    const { store, sources } = setup({ api: { models } });
+    store.start();
+    const service = boardState().service;
+    sources.last().emit("state", boardState({ rev: 1 }));
+    await vi.advanceTimersByTimeAsync(0);
+    models.mockResolvedValue({ instanceLabels: {}, capabilitiesError: "T3 is down" });
+    sources.last().emit("state", boardState({ rev: 2, service: { ...service, t3: { connected: false, lastError: "gone" } } }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().models.data?.instanceLabels).toEqual({ "claude-a": "Claude A" });
+    models.mockRejectedValue(new ApiError("network", "offline"));
+    sources.last().emit("state", boardState({ rev: 3 }));
+    await vi.advanceTimersByTimeAsync(0);
+    const calls = models.mock.calls.length;
+    models.mockResolvedValue({ instanceLabels: { "claude-a": "Claude Max" } });
+    sources.last().emit("state", boardState({ rev: 4 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(models).toHaveBeenCalledTimes(calls);
+    await vi.advanceTimersByTimeAsync(MODELS_RETRY_MS);
+    sources.last().emit("state", boardState({ rev: 5 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(models).toHaveBeenCalledTimes(calls + 1);
+    expect(store.getState().models.data?.instanceLabels).toEqual({ "claude-a": "Claude Max" });
+  });
+
+  it("re-reads the flow after a run action", async () => {
+    const runAction = vi.fn(async () => ({ run: { id: "r1", state: "paused" } }));
+    const { store, sources, api } = setup({ api: { runAction } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    const reads = vi.mocked(api.flow).mock.calls.length;
+    await store.runAction("r1", "pause");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(runAction).toHaveBeenCalledWith("r1", "pause");
+    expect(api.flow).toHaveBeenCalledTimes(reads + 1);
   });
 
   it("polls the flow snapshot every minute while live, visible and flow is on", async () => {

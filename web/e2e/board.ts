@@ -59,6 +59,7 @@ export async function serveBoard(page: Page, state: unknown): Promise<void> {
   );
   await page.route(/\/api\/state/, (route) => route.fulfill({ status: 200, json: state }));
   await page.route(/\/api\/(flow|usage-stats)/, (route) => route.fulfill({ status: 200, json: {} }));
+  await page.route(/\/api\/models$/, (route) => route.fulfill({ status: 200, json: { instanceLabels: {} } }));
   const layouts = new FakeLayouts();
   await page.route(/\/api\/board\/layouts/, (route) => layouts.handle(route));
 }

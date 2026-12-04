@@ -5,6 +5,7 @@ export type MemberStatus = "ready" | "reserve" | "limited" | "disabled" | "unkno
 
 export interface RouteMember {
   instanceId: string;
+  name: string;
   status: MemberStatus | string;
   share: number | null;
   reason: string;
@@ -37,12 +38,20 @@ function obj(v: JsonValue | undefined): Obj | null {
 const str = (v: JsonValue | undefined): string | null => (typeof v === "string" && v ? v : null);
 const num = (v: JsonValue | undefined): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
-function memberOf(v: JsonValue): RouteMember | null {
+export type InstanceLabels = Readonly<Record<string, string>> | null | undefined;
+
+export function instanceName(id: string, labels: InstanceLabels): string {
+  const name = labels?.[id];
+  return typeof name === "string" && name ? name : id;
+}
+
+function memberOf(v: JsonValue, labels: InstanceLabels): RouteMember | null {
   const m = obj(v);
   const instanceId = str(m?.instanceId);
   if (!m || !instanceId) return null;
   return {
     instanceId,
+    name: instanceName(instanceId, labels),
     status: str(m.status) ?? "unknown",
     share: num(m.share),
     reason: str(m.reason) ?? "",
@@ -55,11 +64,11 @@ function memberOf(v: JsonValue): RouteMember | null {
   };
 }
 
-export function routingOf(v: JsonValue | undefined): Routing | null {
+export function routingOf(v: JsonValue | undefined, labels?: InstanceLabels): Routing | null {
   const r = obj(v);
   if (!r) return null;
   const mode = str(r.mode) ?? "pool";
-  const members = (Array.isArray(r.members) ? r.members : []).flatMap((m) => memberOf(m) ?? []);
+  const members = (Array.isArray(r.members) ? r.members : []).flatMap((m) => memberOf(m, labels) ?? []);
   if (mode === "pool") members.sort((a, b) => (b.share ?? 0) - (a.share ?? 0));
   return {
     mode,
@@ -93,8 +102,8 @@ export function routeReset(m: RouteMember): string {
 }
 
 export function routeLabel(r: Routing, m: RouteMember, short = false): string {
-  if (r.mode !== "pool") return `${[m.instanceId, ...(short ? [] : [m.model, m.effort])].filter(Boolean).join(" · ")} (no pool)`;
-  return [m.instanceId, routePct(m), routeReset(m)].filter(Boolean).join(" ");
+  if (r.mode !== "pool") return `${[m.name, ...(short ? [] : [m.model, m.effort])].filter(Boolean).join(" · ")} (no pool)`;
+  return [m.name, routePct(m), routeReset(m)].filter(Boolean).join(" ");
 }
 
 export function routeSummary(r: Routing): string {
@@ -112,11 +121,11 @@ export function routeHead(r: Routing): string {
   }
   const m = r.members[0];
   if (!m) return "No pool.";
-  return `No pool: launches run on ${m.instanceId}${m.model ? `, ${m.model}` : ""}${m.effort ? `, effort ${m.effort}` : ""}.`;
+  return `No pool: launches run on ${m.name}${m.model ? `, ${m.model}` : ""}${m.effort ? `, effort ${m.effort}` : ""}.`;
 }
 
 export function memberFacts(r: Routing, m: RouteMember): { line: string; why: string } {
-  const bits = [m.instanceId, statusWord(m.status)];
+  const bits = [m.name, statusWord(m.status)];
   if (r.mode === "pool") bits.push(routePct(m));
   if (m.running !== null) bits.push(`${m.running} running`);
   const why: string[] = [];

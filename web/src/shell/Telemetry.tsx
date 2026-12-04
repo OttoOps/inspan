@@ -14,7 +14,7 @@ import { connectionView, slotsOf, waitingOf, waitParts } from "./telemetry";
 export function SlotsLink({ board }: { board: BoardState }) {
   const s = slotsOf(board);
   return (
-    <a className="t-btn t-slots" href={QUEUE_HREF} aria-label={`${s.label}. Open Queue and Graph on the full board`} title="Open Queue and Graph on the full board">
+    <a className="t-btn t-slots" href={QUEUE_HREF} aria-label={`${s.label}. Open Queue`} title="Open Queue">
       <span className="dot" data-tone={s.full.length ? "warn" : "info"} aria-hidden="true" />
       <span className="num">
         {s.active.used}/{s.active.cap} active<span className="t-long"> ({s.active.free} free)</span> · {s.open.used}/{s.open.cap} open · {s.running}
@@ -81,7 +81,8 @@ export function Telemetry({ onNeedsJump, children }: TelemetryProps) {
   const now = useNow(AGE_TICK_MS);
   const conn = connectionView(connection, board, boardAt, now);
   const live = board && !auth ? board : null;
-  const routing = useMemo(() => routingOf(live?.routing), [live?.routing]);
+  const labels = useBoard((s) => s.models.data?.instanceLabels);
+  const routing = useMemo(() => routingOf(live?.routing, labels), [live?.routing, labels]);
 
   return (
     <section className="tele" aria-label="Live status and filters">

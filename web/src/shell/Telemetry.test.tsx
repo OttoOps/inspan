@@ -58,9 +58,9 @@ describe("Telemetry strip", () => {
     const { emit } = renderStrip();
     await emit({ flowMaxTickets: 3 });
     expect(slots()).toHaveTextContent("1/4 active (3 free) · 1/2 open · 1 worker running");
-    expect(slots()).toHaveAttribute("href", "/#queue");
+    expect(slots()).toHaveAttribute("href", "#queue");
     expect(slots().getAttribute("aria-label")).toBe(
-      "1 of 4 execution slots used, 3 free, 1 of 2 open ticket slots used, 1 free, 1 worker running, flow limit 3. Open Queue and Graph on the full board",
+      "1 of 4 execution slots used, 3 free, 1 of 2 open ticket slots used, 1 free, 1 worker running, flow limit 3. Open Queue",
     );
     expect(slots().querySelector(".dot")).toHaveAttribute("data-tone", "info");
   });
@@ -176,10 +176,38 @@ describe("Launch routing indicator", () => {
     expect(pop).toHaveTextContent("claude-b · ready · 75% · 2 running");
     expect(pop).toHaveTextContent("claude-a · limited · 25% · 0 running");
     expect(pop).toHaveTextContent("Limit resets 21:00 (5h window)");
-    expect(within(pop as HTMLElement).getByRole("link")).toHaveAttribute("href", "/#queue");
+    expect(within(pop as HTMLElement).getByRole("link")).toHaveAttribute("href", "#queue");
     expect(button()).toHaveAttribute("aria-expanded", "true");
     await user.unhover(button());
     expect(popover()).toBeNull();
+  });
+
+  it("names members by their T3 instance labels once models load", async () => {
+    const user = userEvent.setup();
+    const models = vi.fn(async () => ({ instanceLabels: { "claude-a": "Claude Max (work)", "claude-b": "Claude Pro" } }));
+    const { emit } = renderStrip({ api: { models } });
+    await emit({ routing: routing() });
+    expect(models).toHaveBeenCalled();
+    expect(button()).toHaveTextContent("Claude Pro 75%");
+    expect(button()).toHaveAccessibleName("Launch routing: Claude Pro 75%, ready; Claude Max (work) 25% until 21:00, limited");
+    await user.hover(button());
+    expect(popover()).toHaveTextContent("Claude Max (work) · limited · 25% · 0 running");
+    expect(popover()).not.toHaveTextContent("claude-a");
+  });
+
+  it("reads the labels again when T3 reports a new models revision", async () => {
+    const models = vi
+      .fn()
+      .mockResolvedValueOnce({ instanceLabels: { "claude-b": "Old name" } })
+      .mockResolvedValueOnce({ instanceLabels: { "claude-b": "New name" } });
+    const { emit } = renderStrip({ api: { models } });
+    await emit({ routing: routing() });
+    expect(button()).toHaveTextContent("Old name 75%");
+    await emit({ routing: routing() });
+    expect(models).toHaveBeenCalledTimes(1);
+    await emit({ routing: routing(), service: { ...boardState().service, modelsRev: 2 } });
+    expect(models).toHaveBeenCalledTimes(2);
+    expect(button()).toHaveTextContent("New name 75%");
   });
 
   it("opens on focus, and Escape closes it without leaving the button", async () => {

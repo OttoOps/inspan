@@ -9,7 +9,7 @@ import { modalOpen, typingInto } from "../shell/keys";
 import { useBoard, useBoardStore } from "../store/react";
 import { browserStorage, normSpec, specOf, type CtxStorage } from "./contexts";
 import { cardSeen, FilterController, type FilterSnapshot } from "./controller";
-import { cardDesc, extOf, filterCtx, filtering, groupMatches, matches, NO_FILTER, prDesc, shownCount, ticketDesc, type Filter } from "./match";
+import { cardDesc, extOf, filterCtx, filtering, groupMatches, matches, NO_FILTER, prDesc, shownCount, ticketDesc, type Desc, type Filter } from "./match";
 
 const FilterContext = createContext<FilterController | null>(null);
 
@@ -63,13 +63,24 @@ export interface BoardFilter {
   pr(r: PrRow): boolean;
   group(g: TicketGroup): boolean;
   newIssue(i: NewIssueView): boolean;
+  flowIssue(i: FlowIssueLike, phase: readonly string[]): boolean;
   count(n: number, total: number): number | string;
 }
 
 const yes = () => true;
 
+export interface FlowIssueLike {
+  repo: string;
+  label: string;
+  title: string | null;
+}
+
+export function flowIssueDesc(i: FlowIssueLike, phase: readonly string[]): Desc {
+  return { place: i.repo ? { id: "", repo: i.repo, title: "" } : null, phase: phase.length ? phase : null, text: [i.label, i.title, i.repo] };
+}
+
 function everything(on: boolean, filter: Filter): BoardFilter {
-  return { on, filter, sig: "", card: yes, ticket: yes, pr: yes, group: yes, newIssue: yes, count: (n, total) => shownCount(n, total, on) };
+  return { on, filter, sig: "", card: yes, ticket: yes, pr: yes, group: yes, newIssue: yes, flowIssue: yes, count: (n, total) => shownCount(n, total, on) };
 }
 
 export function useBoardFilter(): BoardFilter {
@@ -92,6 +103,7 @@ export function useBoardFilter(): BoardFilter {
       pr: (r) => matches(prDesc(r, ctx), filter, ctx.known),
       group: (g) => groupMatches(g, filter, ctx),
       newIssue: (i) => matches(newDesc(i), filter, ctx.known),
+      flowIssue: (i, phase) => matches(flowIssueDesc(i, phase), filter, ctx.known),
       count: (n, total) => shownCount(n, total, true),
     };
   }, [filter, board, flow, sends]);
