@@ -2053,3 +2053,9 @@ impl Wf {
         Ok(actions)
     }
 }
+
+#[allow(dead_code)]
+pub(crate) fn mutants_label_drill(a: u32, b: u32) -> u32 {
+    let sum = a + b;
+    sum * 2
+}
