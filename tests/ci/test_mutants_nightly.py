@@ -16,6 +16,12 @@ mn = importlib.util.module_from_spec(spec)
 sys.modules["mutants_nightly"] = mn
 spec.loader.exec_module(mn)
 
+SCHEDULED = {"event": "schedule", "displayTitle": "mutants-nightly, scheduled"}
+
+
+def dispatch(mode: str, width: int) -> dict[str, str]:
+    return {"event": "workflow_dispatch", "displayTitle": f"mutants-nightly {mode}, {width} wide"}
+
 
 class TestRunType(unittest.TestCase):
     def test_weekly_cron_is_a_full_sweep_at_55(self) -> None:
@@ -44,18 +50,137 @@ class TestRunType(unittest.TestCase):
                 {"run": "true", "mode": mode, "width": "20"},
             )
 
-    def test_scheduled_run_narrows_while_a_dispatch_runs(self) -> None:
-        self.assertEqual(mn.run_type("schedule", "17 3 * * 0", "", "", "workflow_dispatch")["width"], "35")
-        self.assertEqual(mn.run_type("schedule", "17 3 * * *", "", "", "workflow_dispatch")["width"], "20")
-        self.assertEqual(mn.run_type("schedule", "17 3 * * 0", "", "", "schedule")["width"], "55")
+    def test_dispatch_picks_20_or_55(self) -> None:
+        for width, want in (("", "20"), ("20", "20"), ("55", "55")):
+            self.assertEqual(
+                mn.run_type("workflow_dispatch", "", "full", "", width),
+                {"run": "true", "mode": "full", "width": want},
+            )
+        for width in ("40", "60", "wide"):
+            with self.assertRaises(mn.PlanError):
+                mn.run_type("workflow_dispatch", "", "full", "", width)
+
+    def test_scheduled_widths_ignore_the_dispatch_input(self) -> None:
+        self.assertEqual(mn.run_type("schedule", "17 3 * * 0", "", "", "20")["width"], "55")
+        self.assertEqual(mn.run_type("schedule", "17 3 * * *", "", "", "55")["width"], "40")
+
+    def test_scheduled_run_narrows_to_what_a_20_wide_dispatch_leaves(self) -> None:
+        self.assertEqual(mn.run_type("schedule", "17 3 * * 0", "", "", "", [dispatch("full", 20)])["width"], "35")
+        self.assertEqual(mn.run_type("schedule", "17 3 * * *", "", "", "", [dispatch("diff", 20)])["width"], "35")
+
+    def test_scheduled_run_skips_while_a_55_wide_dispatch_runs(self) -> None:
+        for cron in ("17 3 * * 0", "17 3 * * *"):
+            plan = mn.run_type("schedule", cron, "", "", "", [dispatch("full", 55)])
+            self.assertEqual(plan["run"], "false")
+            self.assertIn("hold 55 of the 55 job slots", plan["reason"])
+            self.assertIn("55 for a mutants-nightly dispatch", plan["reason"])
+
+    def test_a_skipped_sweep_does_not_promise_the_nightly_covers_it(self) -> None:
+        sweep = mn.run_type("schedule", "17 3 * * 0", "", "", "", [dispatch("full", 55)])
+        nightly = mn.run_type("schedule", "17 3 * * *", "", "", "", [dispatch("full", 55)])
+        self.assertTrue(sweep["reason"].endswith(mn.RETRY["full"]))
+        self.assertTrue(nightly["reason"].endswith(mn.RETRY["diff"]))
+
+    def test_scheduled_run_counts_every_pull_request_run(self) -> None:
+        self.assertEqual(mn.run_type("schedule", "17 3 * * 0", "", "", "", [], 2)["width"], "15")
+        plan = mn.run_type("schedule", "17 3 * * *", "", "", "", [dispatch("full", 20)], 2)
+        self.assertEqual(plan["run"], "false")
+        self.assertIn("20 for a mutants-nightly dispatch, 40 for 2 mutants-diff runs", plan["reason"])
 
     def test_dispatch_skips_while_a_scheduled_run_runs(self) -> None:
-        self.assertEqual(
-            mn.run_type("workflow_dispatch", "", "full", "", "workflow_dispatch schedule"),
-            {"run": "false", "reason": mn.SCHEDULED_BUSY},
-        )
-        self.assertEqual(mn.run_type("workflow_dispatch", "", "full", "", "workflow_dispatch")["run"], "true")
+        for width in ("20", "55"):
+            plan = mn.run_type("workflow_dispatch", "", "full", "", width, [SCHEDULED])
+            self.assertEqual(plan["run"], "false")
+            self.assertTrue(plan["reason"].startswith(mn.SCHEDULED_BUSY))
 
+    def test_55_wide_dispatch_narrows_while_a_pull_request_run_holds_slots(self) -> None:
+        plan = mn.run_type("workflow_dispatch", "", "full", "", "55", [], 1)
+        self.assertEqual(plan["width"], "35")
+        self.assertEqual(
+            plan["note"],
+            "Narrowed from 55 to 35 wide: other mutants runs hold 20 of the 55 job slots "
+            "mutants runs share (20 for a mutants-diff run).",
+        )
+        self.assertEqual(mn.run_type("workflow_dispatch", "", "full", "", "55", [], 2)["width"], "15")
+        self.assertEqual(mn.run_type("workflow_dispatch", "", "full", "", "20", [], 2)["width"], "15")
+        self.assertEqual(mn.run_type("workflow_dispatch", "", "full", "", "55", [], 3)["run"], "false")
+
+    def test_full_width_has_no_note(self) -> None:
+        self.assertNotIn("note", mn.run_type("workflow_dispatch", "", "full", "", "55"))
+        self.assertNotIn("note", mn.run_type("workflow_dispatch", "", "full", "", "20", [], 1))
+
+    def test_never_more_than_55_mutants_jobs_at_once(self) -> None:
+        crons = {"full": "17 3 * * 0", "diff": "17 3 * * *"}
+        for held in ([], [20], [55], [20, 20], [55, 20]):
+            for prs in range(4):
+                nightly = [dispatch("full", w) for w in held]
+                taken = sum(held) + 20 * prs
+                plans = [mn.run_type("schedule", c, "", "", "", nightly, prs) for c in crons.values()]
+                plans += [mn.pr_width(nightly, prs)]
+                if not held:
+                    plans += [mn.run_type("workflow_dispatch", "", "full", "", w, nightly, prs) for w in ("20", "55")]
+                for plan in plans:
+                    width = int(plan.get("width", 0))
+                    self.assertTrue(taken + width <= mn.TOTAL or width == 0, (held, prs, plan))
+
+
+class TestHeldSlots(unittest.TestCase):
+    def test_title_carries_the_dispatch_width(self) -> None:
+        self.assertEqual(mn.title_width("mutants-nightly full, 55 wide"), 55)
+        self.assertEqual(mn.title_width("mutants-nightly diff, drill, 20 wide"), 20)
+
+    def test_a_title_without_a_width_is_an_older_20_wide_dispatch(self) -> None:
+        self.assertEqual(mn.title_width("mutants-nightly"), 20)
+        self.assertEqual(mn.title_width(""), 20)
+
+    def test_counts_dispatches_and_pull_request_runs(self) -> None:
+        scheduled, held = mn.held_slots([SCHEDULED, dispatch("full", 55)], 2)
+        self.assertTrue(scheduled)
+        self.assertEqual(held, [("mutants-nightly dispatch", 55), ("mutants-diff run", 20), ("mutants-diff run", 20)])
+
+
+class TestPrWidth(unittest.TestCase):
+    def test_grades_20_at_a_time_when_the_slots_are_free(self) -> None:
+        self.assertEqual(mn.pr_width([], 0), {"run": "true", "width": "20"})
+        self.assertEqual(mn.pr_width([dispatch("full", 20)], 0), {"run": "true", "width": "20"})
+
+    def test_skips_while_a_55_wide_dispatch_runs(self) -> None:
+        plan = mn.pr_width([dispatch("full", 55)], 0)
+        self.assertEqual(plan["run"], "false")
+        self.assertIn("55 for a mutants-nightly dispatch", plan["reason"])
+        self.assertTrue(plan["reason"].endswith(mn.RETRY["pr"]))
+
+    def test_skips_while_a_scheduled_run_runs(self) -> None:
+        plan = mn.pr_width([SCHEDULED], 0)
+        self.assertEqual(plan, {"run": "false", "reason": f"{mn.SCHEDULED_BUSY} {mn.RETRY['pr']}"})
+
+    def test_narrows_beside_other_pull_request_runs(self) -> None:
+        self.assertEqual(mn.pr_width([dispatch("full", 20)], 1)["width"], "15")
+        self.assertEqual(mn.pr_width([], 2)["width"], "15")
+        self.assertEqual(mn.pr_width([], 3)["run"], "false")
+
+    def test_cli_reads_the_runs_as_json(self) -> None:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            mn.main(["pr-width", json.dumps([dispatch("full", 55)]), "0"])
+        self.assertTrue(buf.getvalue().startswith("run=false\nreason=Other mutants runs hold 55"))
+
+
+class TestRunTypeCli(unittest.TestCase):
+    def test_reads_the_width_and_the_active_runs(self) -> None:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            mn.main(["run-type", "workflow_dispatch", "", "full", "", "55", json.dumps([]), "0"])
+        self.assertEqual(buf.getvalue(), "run=true\nwidth=55\nmode=full\n")
+
+    def test_defaults_to_no_active_runs(self) -> None:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            mn.main(["run-type", "schedule", "17 3 * * 0", "", ""])
+        self.assertEqual(buf.getvalue(), "run=true\nwidth=55\nmode=full\n")
+
+
+class TestRunTypeErrors(unittest.TestCase):
     def test_rejects_unknown_modes_and_events(self) -> None:
         with self.assertRaises(mn.PlanError):
             mn.run_type("workflow_dispatch", "", "weekly", "")

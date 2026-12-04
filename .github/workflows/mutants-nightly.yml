@@ -1,4 +1,5 @@
 name: mutants-nightly
+run-name: ${{ github.event_name == 'schedule' && 'mutants-nightly, scheduled' || format('mutants-nightly {0}{1}, {2} wide', inputs.mode, inputs.drill && ', drill' || '', inputs.width) }}
 
 on:
   workflow_dispatch:
@@ -14,6 +15,13 @@ on:
         description: Grade even when this commit already has a mutants/full status
         type: boolean
         default: false
+      width:
+        description: "Shards graded at once. 55 is for the staged re-enable in #494 and, after it, only on Paul's word (ADR 0036)"
+        type: choice
+        default: "20"
+        options:
+          - "20"
+          - "55"
       drill:
         description: "For testing: grade only the mutants whose names match this regex, post no mutants/full, and file the survivors issue even off main"
         required: false
@@ -58,17 +66,16 @@ jobs:
           SCHEDULE: ${{ github.event.schedule }}
           MODE: ${{ inputs.mode }}
           FORCE: ${{ inputs.force }}
+          WIDTH: ${{ inputs.width }}
           SWITCH: ${{ vars.MUTANTS_NIGHTLY }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
         run: |
-          active=$(gh run list -R "$REPO" -w mutants-nightly.yml -s in_progress -L 20 --json databaseId,event \
-            --jq "[.[] | select(.databaseId != $RUN_ID) | .event] | join(\" \")")
-          if [[ -n $(gh run list -R "$REPO" -w mutants-diff.yml -s in_progress -L 1 --json databaseId --jq '.[].databaseId') ]]; then
-            active+=" workflow_dispatch"
-          fi
-          plan=$(python3 .github/scripts/mutants_nightly.py run-type "$EVENT" "$SCHEDULE" "$MODE" "$SWITCH" "$active")
+          nightly=$(gh run list -R "$REPO" -w mutants-nightly.yml -s in_progress -L 20 --json databaseId,event,displayTitle \
+            --jq "[.[] | select(.databaseId != $RUN_ID)]")
+          prs=$(gh run list -R "$REPO" -w mutants-diff.yml -s in_progress -L 20 --json databaseId --jq length)
+          plan=$(python3 .github/scripts/mutants_nightly.py run-type "$EVENT" "$SCHEDULE" "$MODE" "$SWITCH" "$WIDTH" "$nightly" "$prs")
           echo "$plan"
           val() { sed -n "s/^$1=//p" <<<"$plan"; }
           run=$(val run) mode=$(val mode) width=$(val width)
@@ -91,6 +98,8 @@ jobs:
             echo "base=$base" >>"$GITHUB_OUTPUT"
             echo "Diffing from $base, the newest commit in $SHA's first-parent history with mutants/full."
           fi
+          note=$(val note)
+          echo "This $mode run grades $width shards at a time.${note:+ $note}" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "run=true" >>"$GITHUB_OUTPUT"
 
   plan:

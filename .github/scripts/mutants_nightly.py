@@ -14,22 +14,86 @@ SECONDS_PER_MUTANT = 205
 SHARD_SECONDS = 45 * 60
 PER_SHARD = (SHARD_SECONDS - FIXED_SECONDS) // SECONDS_PER_MUTANT
 MAX_SHARDS = 256
-WIDTH = {"full": 55, "diff": 40, "dispatch": 20}
+WIDTH = {"full": 55, "diff": 40, "pr": 20}
+DISPATCH_WIDTHS = (20, 55)
+TOTAL = 55
 GRADED_CONTEXT = "mutants/full"
 GRADED_BATCH = 100
 SWITCH_OFF = "MUTANTS_NIGHTLY=off skipped this scheduled run."
 SCHEDULED_BUSY = (
-    "A scheduled mutants-nightly run is in progress, so this dispatch skipped to keep "
-    "five of OttoOps' 60 job slots free. Dispatch again once it finishes."
+    "A scheduled mutants-nightly run is in progress, so this run skipped to keep "
+    "five of OttoOps' 60 job slots free."
 )
+RETRY = {
+    "full": "Dispatch a full run once the other mutants runs finish, or the next weekly sweep grades the crate.",
+    "diff": "The next nightly diff run grades these lines too, since it diffs from the same fully graded commit.",
+    "workflow_dispatch": "Dispatch again once the other mutants runs finish.",
+    "pr": "Push again or relabel the pull request once the other mutants runs finish.",
+}
+TITLE_WIDTH = re.compile(r"\b(\d+) wide\b")
 
 
 class PlanError(Exception):
     pass
 
 
-def run_type(event: str, schedule: str, mode: str, switch: str, active: str = "") -> dict[str, str]:
-    others = active.split()
+def dispatch_width(width: str) -> int:
+    if not width.strip():
+        return DISPATCH_WIDTHS[0]
+    if not width.strip().isdigit() or int(width) not in DISPATCH_WIDTHS:
+        raise PlanError(f"width must be one of {', '.join(map(str, DISPATCH_WIDTHS))}, got {width!r}")
+    return int(width)
+
+
+def title_width(title: str) -> int:
+    m = TITLE_WIDTH.search(title or "")
+    return int(m[1]) if m else DISPATCH_WIDTHS[0]
+
+
+def held_slots(nightly: Iterable[dict], prs: int) -> tuple[bool, list[tuple[str, int]]]:
+    nightly = list(nightly)
+    scheduled = any(run.get("event") == "schedule" for run in nightly)
+    held = [
+        ("mutants-nightly dispatch", title_width(run.get("displayTitle", "")))
+        for run in nightly
+        if run.get("event") != "schedule"
+    ]
+    held += [("mutants-diff run", WIDTH["pr"])] * prs
+    return scheduled, held
+
+
+def describe(held: list[tuple[str, int]]) -> str:
+    return ", ".join(
+        f"{width} for a {what}" if n == 1 else f"{width * n} for {n} {what}s"
+        for (what, width), n in Counter(held).items()
+    )
+
+
+def fit(want: int, held: list[tuple[str, int]], retry: str) -> dict[str, str]:
+    taken = sum(width for _, width in held)
+    width = min(want, TOTAL - taken)
+    hold = f"hold {taken} of the {TOTAL} job slots mutants runs share ({describe(held)})"
+    if width <= 0:
+        return {
+            "run": "false",
+            "reason": f"Other mutants runs {hold}, so this run skipped to keep five of OttoOps' 60 free. {retry}",
+        }
+    out = {"run": "true", "width": str(width)}
+    if width < want:
+        out["note"] = f"Narrowed from {want} to {width} wide: other mutants runs {hold}."
+    return out
+
+
+def run_type(
+    event: str,
+    schedule: str,
+    mode: str,
+    switch: str,
+    width: str = "",
+    nightly: Iterable[dict] = (),
+    prs: int = 0,
+) -> dict[str, str]:
+    scheduled, held = held_slots(nightly, prs)
     if event == "schedule":
         if switch.strip().lower() == "off":
             return {"run": "false", "reason": SWITCH_OFF}
@@ -37,15 +101,24 @@ def run_type(event: str, schedule: str, mode: str, switch: str, active: str = ""
         if len(fields) != 5:
             raise PlanError(f"cannot read the cron {schedule!r}")
         kind = "diff" if fields[4] == "*" else "full"
-        width = WIDTH[kind] - WIDTH["dispatch"] * ("workflow_dispatch" in others)
-        return {"run": "true", "mode": kind, "width": str(width)}
+        plan = fit(WIDTH[kind], held, RETRY[kind])
+        return {**plan, "mode": kind} if plan["run"] == "true" else plan
     if event == "workflow_dispatch":
         if mode not in ("full", "diff"):
             raise PlanError(f"mode must be full or diff, got {mode!r}")
-        if "schedule" in others:
-            return {"run": "false", "reason": SCHEDULED_BUSY}
-        return {"run": "true", "mode": mode, "width": str(WIDTH["dispatch"])}
+        want = dispatch_width(width)
+        if scheduled:
+            return {"run": "false", "reason": f"{SCHEDULED_BUSY} {RETRY[event]}"}
+        plan = fit(want, held, RETRY[event])
+        return {**plan, "mode": mode} if plan["run"] == "true" else plan
     raise PlanError(f"mutants-nightly does not run on {event!r}")
+
+
+def pr_width(nightly: Iterable[dict], prs: int) -> dict[str, str]:
+    scheduled, held = held_slots(nightly, prs)
+    if scheduled:
+        return {"run": "false", "reason": f"{SCHEDULED_BUSY} {RETRY['pr']}"}
+    return fit(WIDTH["pr"], held, RETRY["pr"])
 
 
 def shards(count: int, run_number: int = 0) -> dict[str, str]:
@@ -196,8 +269,11 @@ def emit(values: dict[str, str]) -> None:
 def main(argv: list[str]) -> int:
     cmd, args = argv[0], argv[1:]
     if cmd == "run-type":
-        event, schedule, mode, switch, active = (args + [""] * 5)[:5]
-        emit(run_type(event, schedule, mode, switch, active))
+        event, schedule, mode, switch, width, nightly, prs = (args + [""] * 7)[:7]
+        emit(run_type(event, schedule, mode, switch, width, json.loads(nightly or "[]"), int(prs or 0)))
+    elif cmd == "pr-width":
+        nightly, prs = (args + ["", ""])[:2]
+        emit(pr_width(json.loads(nightly or "[]"), int(prs or 0)))
     elif cmd == "shards":
         emit(shards(int(args[0]), int(args[1]) if len(args) > 1 else 0))
     elif cmd == "graded":
