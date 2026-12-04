@@ -149,7 +149,7 @@ async fn quiet(cmd: &str, args: &[&str]) -> Option<std::process::Output> {
 
 async fn gh_like(cmd: &str, args: &[&str], token: Option<&Secret>) -> Option<std::process::Output> {
     let mut command = tokio::process::Command::new(cmd);
-    command.args(args).stdin(Stdio::null()).env("GH_PROMPT_DISABLED", "1");
+    command.args(args).stdin(Stdio::null()).env("GH_PROMPT_DISABLED", "1").env(crate::github_app::OPT_OUT_ENV, "off");
     if let Some(token) = token {
         command.env("GH_TOKEN", token.expose());
     }
@@ -161,8 +161,8 @@ async fn ok(cmd: &str, args: &[&str]) -> bool {
 }
 
 async fn app_token() -> Option<Secret> {
-    let owner = crate::github_app::owner_of_repo(REPO)?;
-    match crate::github_app::own_call_token(owner).await {
+    let (owner, name) = crate::github_app::split_repo(REPO)?;
+    match crate::github_app::own_call_token(owner, &[name]).await {
         Ok(token) => token,
         Err(reason) => {
             println!("{}", crate::github_app::fallback_line(&reason, "gh uses your own GitHub login"));

@@ -324,7 +324,8 @@ impl GithubHost {
         if !tip.eq_ignore_ascii_case(p["headRefOid"].as_str().unwrap_or_default()) {
             return Branch::TipMoved { branch, tip: tip.into() };
         }
-        match crate::github::as_owner(Some(owner), self.0.graphql(DELETE_REF, json!({"ref": id}))).await {
+        let repo = format!("{owner}/{name}");
+        match crate::github::as_repos(&[&repo], self.0.graphql(DELETE_REF, json!({"ref": id}))).await {
             Ok(v) => match errors(&v) {
                 None => Branch::Deleted(branch),
                 Some(why) => Branch::Failed { branch, why },

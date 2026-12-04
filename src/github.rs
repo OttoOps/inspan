@@ -175,16 +175,18 @@ impl GitHub for GhCli {
         headers: &'a [(&'a str, &'a str)],
     ) -> BoxFut<'a, Result<Value>> {
         Box::pin(async move {
-            let owner = call_owner(&variables);
+            let scope = call_scope(&variables);
             let body = serde_json::to_vec(&json!({"query": query, "variables": variables}))?;
             let mut cmd = tokio::process::Command::new("gh");
-            if let Some(owner) = owner {
-                match crate::github_app::own_call_token(&owner).await {
+            cmd.env(crate::github_app::OPT_OUT_ENV, "off");
+            if let Some(scope) = scope {
+                let names: Vec<&str> = scope.names.iter().map(String::as_str).collect();
+                match crate::github_app::own_call_token(&scope.owner, &names).await {
                     Ok(Some(token)) => {
                         cmd.env("GH_TOKEN", token.expose());
                     }
                     Ok(None) => {}
-                    Err(reason) => warn_once(&owner, &reason),
+                    Err(reason) => warn_once(&scope.owner, &reason),
                 }
             }
             cmd.args(["api", "graphql"]);
@@ -215,41 +217,78 @@ impl GitHub for GhCli {
     }
 }
 
-tokio::task_local! {
-    static OWNER: String;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Scope {
+    pub owner: String,
+    pub names: Vec<String>,
 }
 
-pub async fn as_owner<F: std::future::Future>(owner: Option<&str>, f: F) -> F::Output {
-    match owner {
-        Some(owner) => OWNER.scope(owner.to_string(), f).await,
+impl Scope {
+    fn new(owner: &str, names: impl IntoIterator<Item = String>) -> Scope {
+        let mut kept: Vec<String> = Vec::new();
+        for name in names {
+            if !kept.iter().any(|k| k.eq_ignore_ascii_case(&name)) {
+                kept.push(name);
+            }
+        }
+        Scope { owner: owner.to_string(), names: kept }
+    }
+}
+
+tokio::task_local! {
+    static SCOPE: Scope;
+}
+
+pub async fn as_repos<F: std::future::Future>(repos: &[&str], f: F) -> F::Output {
+    match repos_scope(repos) {
+        Some(scope) => SCOPE.scope(scope, f).await,
         None => f.await,
     }
 }
 
-pub fn shared_owner<'a>(a: &'a str, b: &str) -> Option<&'a str> {
-    let (oa, _) = a.split_once('/')?;
-    let (ob, _) = b.split_once('/')?;
-    oa.eq_ignore_ascii_case(ob).then_some(oa)
-}
-
-pub fn repo_owner(repo: &str) -> Option<&str> {
-    repo.split_once('/').map(|(o, _)| o)
-}
-
-pub fn call_owner(variables: &Value) -> Option<String> {
-    request_owner(variables).or_else(|| OWNER.try_with(String::clone).ok())
-}
-
-pub fn request_owner(variables: &Value) -> Option<String> {
-    if let Some(owner) = variables.get("owner").and_then(Value::as_str) {
-        return Some(owner.to_string());
+pub fn repos_scope(repos: &[&str]) -> Option<Scope> {
+    let mut split = repos.iter().map(|r| r.split_once('/').filter(|(o, n)| !o.is_empty() && !n.is_empty()));
+    let (owner, first) = split.next()??;
+    let mut names = vec![first.to_string()];
+    for (o, n) in split.collect::<Option<Vec<_>>>()? {
+        if !o.eq_ignore_ascii_case(owner) {
+            return None;
+        }
+        names.push(n.to_string());
     }
-    let mut owners = variables.as_object()?.iter().filter_map(|(k, v)| {
-        let batched = k.strip_prefix('o').is_some_and(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()));
-        batched.then(|| v.as_str()).flatten()
-    });
-    let first = owners.next()?;
-    owners.all(|o| o.eq_ignore_ascii_case(first)).then(|| first.to_string())
+    Some(Scope::new(owner, names))
+}
+
+pub fn call_scope(variables: &Value) -> Option<Scope> {
+    request_scope(variables).or_else(|| SCOPE.try_with(Scope::clone).ok())
+}
+
+pub fn request_scope(variables: &Value) -> Option<Scope> {
+    if let Some(owner) = variables.get("owner").and_then(Value::as_str) {
+        let names = variables.get("name").and_then(Value::as_str).map(str::to_string);
+        return Some(Scope::new(owner, names));
+    }
+    let vars = variables.as_object()?;
+    let mut owner: Option<&str> = None;
+    let mut names = Vec::new();
+    let mut every_named = true;
+    for (k, v) in vars {
+        let Some(i) = k.strip_prefix('o').filter(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit())) else {
+            continue;
+        };
+        let Some(o) = v.as_str() else { continue };
+        match owner {
+            Some(first) if !first.eq_ignore_ascii_case(o) => return None,
+            Some(_) => {}
+            None => owner = Some(o),
+        }
+        match vars.get(&format!("r{i}")).and_then(Value::as_str) {
+            Some(name) => names.push(name.to_string()),
+            None => every_named = false,
+        }
+    }
+    let names = if every_named { names } else { Vec::new() };
+    owner.map(|o| Scope::new(o, names))
 }
 
 fn warn_once(owner: &str, reason: &str) {
@@ -581,7 +620,7 @@ pub async fn ensure_label(
     repo: &RepoNode,
     spec: &LabelSpec<'_>,
 ) -> std::result::Result<EnsureLabelOutcome, GraphQlError> {
-    as_owner(Some(&repo.owner), ensure_label_as(gh, repo, spec)).await
+    as_repos(&[&repo.name_with_owner], ensure_label_as(gh, repo, spec)).await
 }
 
 async fn ensure_label_as(
@@ -751,7 +790,7 @@ pub async fn create_issue(
     body: &str,
     label_ids: &[String],
 ) -> std::result::Result<CreatedIssue, GraphQlError> {
-    as_owner(Some(&repo.owner), create_issue_as(gh, repo, title, body, label_ids)).await
+    as_repos(&[&repo.name_with_owner], create_issue_as(gh, repo, title, body, label_ids)).await
 }
 
 async fn create_issue_as(
@@ -800,7 +839,7 @@ pub async fn move_issue_status(
     number: u64,
     mv: StatusMove<'_>,
 ) -> std::result::Result<IssueStatusOutcome, GraphQlError> {
-    as_owner(Some(owner), move_issue_status_as(gh, owner, name, number, mv)).await
+    as_repos(&[&format!("{owner}/{name}")], move_issue_status_as(gh, owner, name, number, mv)).await
 }
 
 async fn move_issue_status_as(

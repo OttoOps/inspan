@@ -5,7 +5,7 @@ use std::process::{Command, ExitCode};
 use anyhow::{Context, Result, bail};
 
 use crate::config::{self, Config};
-use crate::github_app::{self, GithubApp, Route, is_owner};
+use crate::github_app::{self, GithubApp, Route, is_owner, is_repo_name};
 
 pub const HELPER_KEY: &str = "credential.https://github.com.helper";
 pub const PATH_KEY: &str = "credential.https://github.com.useHttpPath";
@@ -19,9 +19,16 @@ pub fn invoked_as_gh() -> bool {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Target {
-    Owner(String),
+    Repo { owner: String, name: Option<String> },
     Elsewhere,
     Unknown,
+}
+
+impl Target {
+    pub fn repo(owner: &str, name: Option<&str>) -> Target {
+        let name = name.map(|n| n.strip_suffix(".git").unwrap_or(n)).filter(|n| is_repo_name(n));
+        Target::Repo { owner: owner.to_string(), name: name.map(str::to_string) }
+    }
 }
 
 pub fn repo_spec_owner(spec: &str) -> Target {
@@ -34,18 +41,237 @@ pub fn repo_spec_owner(spec: &str) -> Target {
         .or_else(|| spec.strip_prefix("git@").map(|r| r.replacen(':', "/", 1)))
         .unwrap_or_else(|| spec.to_string());
     let parts: Vec<&str> = rest.trim_end_matches('/').split('/').filter(|p| !p.is_empty()).collect();
-    let (host, owner) = match parts.as_slice() {
-        [owner, _name] => (None, *owner),
-        [host, owner, _name, ..] => (Some(*host), *owner),
+    let (host, owner, name) = match parts.as_slice() {
+        [owner, name] => (None, *owner, *name),
+        [host, owner, name, ..] => (Some(*host), *owner, *name),
         _ => return Target::Unknown,
     };
     if host.is_some_and(|h| !h.eq_ignore_ascii_case("github.com")) {
         return Target::Elsewhere;
     }
-    if is_owner(owner) { Target::Owner(owner.to_string()) } else { Target::Unknown }
+    if is_owner(owner) { Target::repo(owner, Some(name)) } else { Target::Unknown }
+}
+
+const REPO_ARG_COMMANDS: &[&str] =
+    &["archive", "clone", "create", "delete", "edit", "fork", "set-default", "sync", "unarchive", "view"];
+
+const REPO_VALUED_FLAGS: &[&str] = &["--template", "-p", "--source", "-s"];
+
+const VALUE_FLAGS: &[&str] = &[
+    "-R",
+    "--repo",
+    "-b",
+    "--body",
+    "-F",
+    "--body-file",
+    "-t",
+    "--title",
+    "-m",
+    "--message",
+    "-n",
+    "--notes",
+    "--subject",
+    "-d",
+    "--description",
+    "-q",
+    "--jq",
+    "--json",
+    "--template",
+    "--branch",
+    "-h",
+    "--homepage",
+    "-s",
+    "--source",
+    "--remote-name",
+    "--org",
+    "--team",
+    "--gitignore",
+    "-l",
+    "--license",
+    "--visibility",
+    "--fork-name",
+    "-u",
+    "--upstream-remote-name",
+    "-H",
+    "--head",
+    "-B",
+    "--base",
+    "-a",
+    "--assignee",
+    "--label",
+    "--add-label",
+    "--remove-label",
+    "--milestone",
+    "-r",
+    "--reviewer",
+    "-S",
+    "--search",
+    "-f",
+    "--raw-field",
+    "--field",
+    "-X",
+    "--method",
+    "--input",
+    "--hostname",
+    "-p",
+    "--preview",
+    "--cache",
+    "--header",
+    "--default-branch",
+    "--add-topic",
+    "--remove-topic",
+];
+
+pub fn positionals(args: &[String]) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a == "--" {
+            out.extend(args[i + 1..].iter().map(String::as_str));
+            break;
+        }
+        if a.starts_with('-') && a.len() > 1 {
+            if VALUE_FLAGS.contains(&a) {
+                i += 1;
+            }
+        } else {
+            out.push(a);
+        }
+        i += 1;
+    }
+    out
+}
+
+fn repo_argument(args: &[String]) -> Target {
+    let pos = positionals(args);
+    if pos.first() != Some(&"repo") || !pos.get(1).is_some_and(|c| REPO_ARG_COMMANDS.contains(c)) {
+        return Target::Unknown;
+    }
+    for arg in pos[2..].iter().filter(|a| a.contains('/')) {
+        match repo_spec_owner(arg) {
+            Target::Unknown => {}
+            t => return t,
+        }
+    }
+    Target::Unknown
+}
+
+type Segments = (String, Option<String>);
+
+fn repos_path(arg: &str) -> Option<Segments> {
+    let path = arg.trim_start_matches('/').strip_prefix("repos/")?;
+    let mut parts = path.split(['?', '#']).next().unwrap_or_default().split('/');
+    let owner = parts.next().unwrap_or_default().to_string();
+    Some((owner, parts.next().filter(|n| !n.is_empty()).map(str::to_string)))
+}
+
+fn is_api(args: &[String]) -> bool {
+    positionals(args).first() == Some(&"api")
+}
+
+fn api_endpoint(args: &[String]) -> Option<String> {
+    let pos = positionals(args);
+    if pos.first() != Some(&"api") {
+        return None;
+    }
+    pos.get(1).map(|e| e.to_string())
+}
+
+fn api_other_paths(args: &[String]) -> Vec<String> {
+    if !is_api(args) {
+        return Vec::new();
+    }
+    let endpoint = api_endpoint(args);
+    let mut skipped = false;
+    let rest = args.iter().filter(|a| {
+        let first = !skipped && endpoint.as_deref() == Some(a.as_str());
+        skipped |= first;
+        !first
+    });
+    rest.filter(|a| has_placeholder(a) || classify(a) != Some(None)).cloned().collect()
+}
+
+fn has_placeholder(endpoint: &str) -> bool {
+    endpoint.contains("{owner}") || endpoint.contains("{repo}")
+}
+
+fn expand(endpoint: &str, base: &Target) -> Option<String> {
+    if !has_placeholder(endpoint) {
+        return Some(endpoint.to_string());
+    }
+    let Target::Repo { owner, name } = base else { return None };
+    let filled = endpoint.replace("{owner}", owner);
+    if !filled.contains("{repo}") {
+        return Some(filled);
+    }
+    Some(filled.replace("{repo}", name.as_deref()?))
+}
+
+fn literal_repo((owner, name): Segments) -> Target {
+    if !is_owner(&owner) {
+        return Target::Elsewhere;
+    }
+    match name {
+        None => Target::Repo { owner, name: None },
+        Some(n) if is_repo_name(&n) => Target::Repo { owner, name: Some(n) },
+        Some(_) => Target::Elsewhere,
+    }
+}
+
+fn classify(endpoint: &str) -> Option<Option<Segments>> {
+    let lower = endpoint.to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")) else {
+        return Some(repos_path(endpoint));
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if host != "api.github.com" {
+        return None;
+    }
+    let path = &endpoint[endpoint.len() - rest.len() + host.len()..];
+    Some(repos_path(path))
+}
+
+fn resolve_endpoint(endpoint: &str, base: Target) -> Target {
+    let Some(expanded) = expand(endpoint, &base) else {
+        return Target::Elsewhere;
+    };
+    match classify(&expanded) {
+        None => Target::Elsewhere,
+        Some(Some(segments)) => literal_repo(segments),
+        Some(None) => base,
+    }
+}
+
+pub fn host_elsewhere(args: &[String]) -> bool {
+    args.iter().enumerate().any(|(i, a)| {
+        let host = match a.strip_prefix("--hostname=") {
+            Some(h) => Some(h),
+            None if a == "--hostname" => Some(args.get(i + 1).map_or("", String::as_str)),
+            None => None,
+        };
+        host.is_some_and(|h| !h.trim().eq_ignore_ascii_case("github.com"))
+    })
+}
+
+pub fn own_login_command(args: &[String]) -> bool {
+    matches!(positionals(args).first(), Some(&"auth" | &"config"))
 }
 
 pub fn args_owner(args: &[String], gh_repo: Option<&str>) -> Target {
+    match repo_argument(args) {
+        Target::Unknown => {}
+        t => return t,
+    }
+    if let Some(endpoint) = api_endpoint(args)
+        && !has_placeholder(&endpoint)
+    {
+        match classify(&endpoint) {
+            None => return Target::Elsewhere,
+            Some(Some(segments)) => return literal_repo(segments),
+            Some(None) => {}
+        }
+    }
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -71,27 +297,28 @@ pub fn args_owner(args: &[String], gh_repo: Option<&str>) -> Target {
             t => return t,
         }
     }
-    let positional = args.iter().enumerate().filter(|(i, _)| *i == 0 || !args[i - 1].starts_with('-'));
-    if let Some(owner) = positional.map(|(_, a)| a).find_map(|a| url_owner(a)) {
-        return Target::Owner(owner);
-    }
-    if args.first().map(String::as_str) == Some("api")
-        && let Some(path) = args[1..].iter().find_map(|a| a.trim_start_matches('/').strip_prefix("repos/"))
-        && let Some(owner) = path.split('/').next()
-        && is_owner(owner)
-    {
-        return Target::Owner(owner.to_string());
+    if let Some((owner, name)) = positionals(args).into_iter().find_map(url_repo) {
+        return Target::repo(&owner, Some(&name));
     }
     Target::Unknown
 }
 
-fn url_owner(arg: &str) -> Option<String> {
+pub fn with_api_name(target: Target, args: &[String]) -> Target {
+    match api_endpoint(args) {
+        Some(endpoint) => resolve_endpoint(&endpoint, target),
+        None => target,
+    }
+}
+
+fn url_repo(arg: &str) -> Option<(String, String)> {
     let rest = arg.strip_prefix("https://github.com/")?;
     let rest = rest.split(['?', '#']).next().unwrap_or_default();
     let parts: Vec<&str> = rest.split('/').collect();
     match parts.as_slice() {
-        [owner, _name, "pull" | "issues", number, ..] if is_owner(owner) && number.parse::<u64>().is_ok() => {
-            Some(owner.to_string())
+        [owner, name, "pull" | "issues", number, ..]
+            if is_owner(owner) && is_repo_name(name) && number.parse::<u64>().is_ok() =>
+        {
+            Some((owner.to_string(), name.to_string()))
         }
         _ => None,
     }
@@ -103,12 +330,30 @@ fn git_out(args: &[&str]) -> Option<String> {
 }
 
 pub fn cwd_owner() -> Target {
-    let resolved = git_out(&["config", "--get-regexp", r"^remote\..*\.gh-resolved$"])
-        .and_then(|l| l.lines().next().map(str::to_string))
-        .and_then(|l| {
-            l.split_whitespace().next()?.strip_prefix("remote.")?.strip_suffix(".gh-resolved").map(str::to_string)
+    let line = git_out(&["config", "--get-regexp", r"^remote\..*\.gh-resolved$"])
+        .and_then(|l| l.lines().next().map(str::to_string));
+    if let Some(value) = line.as_deref().and_then(|l| l.split_whitespace().nth(1)).filter(|v| *v != "base")
+        && let t @ (Target::Repo { .. } | Target::Elsewhere) = repo_spec_owner(value)
+    {
+        return t;
+    }
+    let resolved = line.and_then(|l| {
+        l.split_whitespace().next()?.strip_prefix("remote.")?.strip_suffix(".gh-resolved").map(str::to_string)
+    });
+    let remote = resolved.or_else(|| {
+        let names = git_out(&["remote"])?;
+        let mut names: Vec<&str> = names.lines().map(str::trim).filter(|n| !n.is_empty()).collect();
+        names.sort_by_key(|n| match n.to_ascii_lowercase().as_str() {
+            "upstream" => 0,
+            "github" => 1,
+            "origin" => 2,
+            _ => 3,
         });
-    let remote = resolved.unwrap_or_else(|| "origin".into());
+        names.first().map(|n| n.to_string())
+    });
+    let Some(remote) = remote else {
+        return Target::Unknown;
+    };
     match git_out(&["remote", "get-url", &remote]) {
         Some(url) => repo_spec_owner(&url),
         None => Target::Unknown,
@@ -120,25 +365,85 @@ pub fn checkout_owner() -> Target {
         return Target::Unknown;
     };
     let mut owners = Vec::new();
-    for name in names.lines().map(str::trim).filter(|n| !n.is_empty()) {
-        for args in [&["remote", "get-url", "--all", name][..], &["remote", "get-url", "--push", "--all", name][..]] {
+    let mut repos = Vec::new();
+    for remote in names.lines().map(str::trim).filter(|n| !n.is_empty()) {
+        for args in [&["remote", "get-url", "--all", remote][..], &["remote", "get-url", "--push", "--all", remote][..]]
+        {
             for url in git_out(args).unwrap_or_default().lines() {
-                if let Target::Owner(o) = repo_spec_owner(url) {
-                    owners.push(o.to_ascii_lowercase());
+                if let Target::Repo { owner, name } = repo_spec_owner(url) {
+                    owners.push(owner.to_ascii_lowercase());
+                    repos.push(name.map(|n| n.to_ascii_lowercase()));
                 }
             }
         }
     }
     owners.sort();
     owners.dedup();
-    match owners.as_slice() {
-        [one] => Target::Owner(one.clone()),
+    repos.sort();
+    repos.dedup();
+    match (owners.as_slice(), repos.as_slice()) {
+        ([one], [Some(name)]) => Target::repo(one, Some(name)),
+        ([one], _) => Target::repo(one, None),
         _ => Target::Unknown,
     }
 }
 
+fn other_repos(args: &[String]) -> Vec<Target> {
+    let pos = positionals(args);
+    let mut out: Vec<Target> =
+        pos.iter().filter_map(|a| url_repo(a)).map(|(o, n)| Target::repo(&o, Some(&n))).collect();
+    if pos.starts_with(&["issue", "transfer"])
+        && let Some(dest) = pos.get(3)
+    {
+        out.push(match repo_spec_owner(dest) {
+            Target::Unknown => Target::Elsewhere,
+            t => t,
+        });
+    }
+    if pos.first() == Some(&"repo") {
+        let before_dash: Vec<&String> = args.iter().take_while(|a| *a != "--").collect();
+        for (i, arg) in before_dash.iter().enumerate() {
+            let known_value = i > 0
+                && VALUE_FLAGS.contains(&before_dash[i - 1].as_str())
+                && !REPO_VALUED_FLAGS.contains(&before_dash[i - 1].as_str());
+            let compact = ["-s", "-p"]
+                .iter()
+                .find_map(|f| arg.strip_prefix(f).filter(|v| !v.is_empty() && !arg.starts_with("--")))
+                .map(|v| v.trim_start_matches('='));
+            let attached =
+                arg.split_once('=').filter(|(f, _)| REPO_VALUED_FLAGS.contains(f)).map(|(_, v)| v).or(compact);
+            let arg = attached.unwrap_or(arg.as_str());
+            if known_value || (attached.is_none() && arg.starts_with('-')) || !arg.contains('/') {
+                continue;
+            }
+            match repo_spec_owner(arg) {
+                Target::Unknown => {}
+                t => out.push(t),
+            }
+        }
+    }
+    out.extend(api_other_paths(args).iter().map(|path| resolve_endpoint(path, Target::Elsewhere)));
+    out
+}
+
 pub fn url_conflict(args: &[String], owner: &str) -> bool {
-    args.iter().filter_map(|a| url_owner(a)).any(|o| !o.eq_ignore_ascii_case(owner))
+    other_repos(args).iter().any(|t| match t {
+        Target::Repo { owner: o, .. } => !o.eq_ignore_ascii_case(owner),
+        _ => true,
+    })
+}
+
+pub fn named_repos(args: &[String], owner: &str, name: Option<&str>) -> Vec<String> {
+    let mut names: Vec<String> = name.into_iter().map(str::to_string).collect();
+    for t in other_repos(args) {
+        if let Target::Repo { owner: o, name: Some(n) } = t
+            && o.eq_ignore_ascii_case(owner)
+            && !names.iter().any(|m| m.eq_ignore_ascii_case(&n))
+        {
+            names.push(n);
+        }
+    }
+    names
 }
 
 #[derive(PartialEq, Eq)]
@@ -233,24 +538,34 @@ pub async fn run_gh() -> ExitCode {
     };
     let mut cmd = Command::new(&real);
     cmd.args(&args);
-    if github_app::agent_session() && !github_app::token_in_env() && host_is_github() {
-        let text: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    let text: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    if github_app::agent_session()
+        && !github_app::token_in_env()
+        && host_is_github()
+        && !host_elsewhere(&text)
+        && !own_login_command(&text)
+    {
         let target = match args_owner(&text, std::env::var("GH_REPO").ok().as_deref()) {
             Target::Unknown => cwd_owner(),
             t => t,
         };
+        let target = with_api_name(target, &text);
         let target = match target {
-            Target::Owner(o) if url_conflict(&text, &o) => Target::Elsewhere,
+            Target::Repo { owner, .. } if url_conflict(&text, &owner) => Target::Elsewhere,
             t => t,
         };
-        if let Target::Owner(owner) = target {
+        if let Target::Repo { owner, name } = target {
+            let names = named_repos(&text, &owner, name.as_deref());
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
             match Config::load(&config::default_path()) {
                 Err(e) => {
                     eprintln!("{}", github_app::fallback_line(&format!("{e:#}"), "gh uses your own GitHub login"))
                 }
                 Ok(cfg) => {
                     let cache = GithubApp::default_cache_path();
-                    match github_app::route(cfg.github_app.as_ref(), cache, &owner, jiff::Timestamp::now()).await {
+                    match github_app::route(cfg.github_app.as_ref(), cache, &owner, &names, jiff::Timestamp::now())
+                        .await
+                    {
                         Route::App(token) => {
                             if let Some(w) = &token.warning {
                                 eprintln!("inspan github-app: warning: {}", github_app::redact(w));

@@ -996,7 +996,8 @@ restarts. Next to it, `update-check.json` holds the latest release the last
 check found and when. `github-app-tokens.json`, mode `0600`, holds the
 [GitHub App](github-app.md) installation tokens and lookups that
 `inspan github-app` cached, including owners found to have no installation
-for 15 minutes. `github-app-tokens.json.lock` keeps two commands from writing
+and which repositories an installation set to selected repositories can reach,
+each for 15 minutes. `github-app-tokens.json.lock` keeps two commands from writing
 it at once.
 
 On Linux and macOS the directory is `0700` and the database `0600`. On Windows

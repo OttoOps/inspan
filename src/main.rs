@@ -1771,10 +1771,10 @@ fn github_app(state: &StateArgs) -> Result<Option<GithubApp>> {
 async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
     match cmd {
         GithubAppCmd::Token { owner, repo, state } => {
-            let owner = match (owner, repo) {
-                (Some(owner), _) => owner,
-                (None, Some(repo)) => match github_app::owner_of_repo(&repo) {
-                    Some(owner) => owner.to_string(),
+            let (owner, name) = match (owner, repo) {
+                (Some(owner), _) => (owner, None),
+                (None, Some(repo)) => match github_app::split_repo(&repo) {
+                    Some((owner, name)) => (owner.to_string(), Some(name.to_string())),
                     None => bail!("--repo {repo:?} is not OWNER/NAME"),
                 },
                 (None, None) => bail!("name --owner or --repo"),
@@ -1782,9 +1782,15 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
             let Some(app) = github_app(&state)? else {
                 bail!("githubApp is not set in {}; see the GitHub App guide", config::default_path().display());
             };
-            let Some(token) = app.token(&owner, jiff::Timestamp::now()).await? else {
+            let now = jiff::Timestamp::now();
+            let Some(token) = app.token(&owner, now).await? else {
                 bail!("the GitHub App has no installation on {owner}");
             };
+            if let Some(name) = name.as_deref()
+                && let Some(name) = app.unreachable(&token, &owner, &[name], true, now).await?
+            {
+                bail!("{}", github_app::unreachable_reason(&owner, &name));
+            }
             if let Some(w) = &token.warning {
                 eprintln!("warning: {w}");
             }
@@ -1798,15 +1804,16 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
                 return Ok(ExitCode::SUCCESS);
             }
             let request = github_app::CredentialRequest::parse(&input);
-            let owner = match (request.is_github(), request.github_owner()) {
-                (_, Some(owner)) => owner.to_string(),
+            let (owner, name) = match (request.is_github(), request.github_owner()) {
+                (_, Some(owner)) => (owner.to_string(), request.github_repo().map(str::to_string)),
                 (true, None) if request.path.is_none() => match agent_github::checkout_owner() {
-                    agent_github::Target::Owner(owner) => owner,
+                    agent_github::Target::Repo { owner, name } => (owner, name),
                     _ => return Ok(ExitCode::SUCCESS),
                 },
                 _ => return Ok(ExitCode::SUCCESS),
             };
             let owner = owner.as_str();
+            let names: Vec<&str> = name.as_deref().into_iter().collect();
             const THEN: &str = "git falls back to its other credential helpers";
             let config = match Config::load(&config::default_path()) {
                 Ok(c) => c,
@@ -1822,7 +1829,13 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
                 return Ok(ExitCode::SUCCESS);
             }
             let cache = GithubApp::cache_path(&state_dir(&state));
-            match github_app::route(config.github_app.as_ref(), cache, owner, jiff::Timestamp::now()).await {
+            match github_app::route(config.github_app.as_ref(), cache, owner, &names, jiff::Timestamp::now()).await {
+                Route::App(token) if request.path.is_none() && !token.all_repos => {
+                    let why = format!(
+                        "git named no repository, and the GitHub App's installation on {owner} covers selected repositories only; set credential.https://github.com.useHttpPath"
+                    );
+                    eprintln!("{}", github_app::fallback_line(&why, THEN));
+                }
                 Route::App(token) => {
                     if let Some(w) = &token.warning {
                         eprintln!("inspan github-app: warning: {}", github_app::redact(w));
