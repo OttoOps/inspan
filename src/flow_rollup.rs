@@ -182,7 +182,6 @@ struct OpenTicket {
     parent_issue: Option<String>,
     repo: Option<String>,
     state: TicketState,
-    live: Option<TicketState>,
     working: bool,
     watcher: bool,
     active: usize,
@@ -285,8 +284,7 @@ fn open_tickets(tree: &[Value], cards: &CardsOn<'_>, by_thread: &HashMap<String,
         .filter(|t| t["done"] == false)
         .map(|t| {
             let thread = s(&t["ticket"]);
-            let live = live_of(t);
-            let state = match (cards.rank(thread.as_deref()).0, live) {
+            let state = match (cards.rank(thread.as_deref()).0, live_of(t)) {
                 (CardRank::Blocker, _) => TicketState::Blocked,
                 (CardRank::Other, _) => TicketState::NeedsYou,
                 (CardRank::None, Some(live)) => live,
@@ -304,7 +302,6 @@ fn open_tickets(tree: &[Value], cards: &CardsOn<'_>, by_thread: &HashMap<String,
                 parent_issue: s(&t["parentIssue"]),
                 repo: s(&t["repo"]).or_else(|| s(&t["project"])),
                 state,
-                live,
                 working: t["workers"].as_array().is_some_and(|w| w.iter().any(|w| w["status"] == "running")),
                 watcher: t["isEpicWatcher"] == true,
                 active: t["activeSlots"].as_u64().map_or(0, |n| n as usize),
@@ -729,8 +726,8 @@ impl Ctx<'_> {
         let blocker = tickets.iter().find(|t| t.state == TicketState::Blocked);
         let needs = tickets.iter().find(|t| t.state == TicketState::NeedsYou);
         let offer = self.cards.offers.iter().find(|(_, k)| self.node_init.get(k).is_some_and(|i| i == id));
-        let live = |s| tickets.iter().filter(|t| t.live == Some(s)).count();
-        let (running, waiting) = (live(TicketState::Running), live(TicketState::Waiting));
+        let count = |s| tickets.iter().filter(|t| t.state == s).count();
+        let (running, waiting) = (count(TicketState::Running), count(TicketState::Waiting));
         let silent = tickets
             .iter()
             .filter_map(|t| t.last)
