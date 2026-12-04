@@ -176,7 +176,10 @@ For example:
   answer over 60 characters. Quoted text elsewhere in a message with an
   action line makes no button. Keep file and branch names out of quotes on
   that line, or they become buttons too.
-- Context, timings, and evidence come after the action lines.
+- Context, timings, and evidence come after the action lines. In a gate or
+  blocker body, write them in the
+  [gate body shape](gate-bodies.md): decision, then state at a glance, then
+  detail.
 - A message that needs nothing from the user carries no marker at all.
 
 A gate sent to the board can set its card's buttons with

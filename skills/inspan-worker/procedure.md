@@ -76,9 +76,10 @@ When the orchestrator's ticket is on the board, inspan puts a `blocker`, or
 any gate other than `merge` and `delivery:<id>`, in front of the user as
 you wrote it. Open each one with an
 action line (`**ACTION NEEDED:** <plain verb phrase>, here: <URL or
-command>`), and pass `options` with the answers that need no judgment, such
-as `["fix it", "ship as is"]` or `["retry"]`. A click on one of them comes
-straight back to you. Every `wf.send` body writes its PRs, commits, issues
+command>`), write the rest in the
+[gate body shape](../inspan-workflow/gate-bodies.md), and pass `options`
+with the answers that need no judgment, such as `["fix it", "ship as is"]`
+or `["retry"]`. A click on one of them comes straight back to you. Every `wf.send` body writes its PRs, commits, issues
 and cards as
 [board references](../inspan-workflow/SKILL.md#board-references).
 
