@@ -281,12 +281,14 @@ diffs from the pull request's base, so the comment covers the whole pull
 request.
 
 A plan job diffs the two commits and stops when none of the changed files is
-in `.cargo/mutants.toml`'s `examine_globs`. It also stops when a scheduled
-`mutants-nightly.yml` run is in progress, as a dispatched nightly run does,
-and its summary says to try again later. Otherwise it lists the mutants in
-the changed lines and splits them into shards of 9, from the same measured
-205 seconds a mutant as the nightly sizing below, and grades at most 20
-shards at a time. Each shard runs `cargo mutants --in-diff` with the
+in `.cargo/mutants.toml`'s `examine_globs`. It also stops, and its summary says
+to try again later, when a scheduled `mutants-nightly.yml` run is in
+progress, as a dispatched nightly run does, or when other mutants runs hold
+all 55 job slots they share (see "Sharing the runners" below). Otherwise it
+lists the mutants in the changed lines and splits them into shards of 9,
+from the same measured 205 seconds a mutant as the nightly sizing below, and
+grades at most 20 shards at a time, fewer when other mutants runs hold
+slots. Each shard runs `cargo mutants --in-diff` with the
 `mutants` profile and the whole `--test all` suite under nextest, inside a
 10 GiB memory cap, and is stopped after 80 minutes of its 90. Runs on one
 branch queue behind each other and never cancel one another.
@@ -391,7 +393,12 @@ gh workflow run mutants-nightly.yml --ref <branch> -f mode=diff
 ```
 
 `mode` defaults to `full`, so the command the cargo-lane shim prints when it
-refuses a local whole-crate run dispatches a full run.
+refuses a local whole-crate run dispatches a full run. `width` sets how many
+shards a dispatched run grades at once, `20` (the default) or `55`. Add
+`-f width=55` only for the staged runs of #494's re-enable, or when Paul
+asks for it (ADR 0036): a 55-wide run holds every job slot mutants runs
+share, so while it runs, labelled pull requests and scheduled runs grade
+nothing.
 
 Dispatch only on a branch you trust. A dispatch runs the workflow file and
 `.github/scripts` from that branch, with the workflow's `statuses: write` and
@@ -420,18 +427,25 @@ minutes still uploads the mutants it graded, and its job passes with a
 warning.
 
 **Sharing the runners.** OttoOps runs at most 60 jobs at once across its
-repositories. A dispatched run grades at most 20 shards at a time, the
-scheduled weekly full sweep 55, and the scheduled nightly diff run 40. A
-scheduled full sweep takes about five waves of shards, close to four hours,
-and a dispatched one about thirteen, about ten hours. Scheduled runs share
-one concurrency group that queues and never cancels, so the weekly and
-nightly runs never overlap. Dispatched runs share a second group, so two
-never run at once. GitHub keeps one pending run per group, so a third
-dispatch, made while one runs and one waits, replaces the waiting one. To
-keep five job slots free, a dispatch made while a scheduled run is in
-progress grades nothing and says to dispatch again later, and a scheduled
-run that starts while a dispatched one or a `mutants-diff.yml` run is in
-progress grades 20 fewer shards at a time.
+repositories. A dispatched run grades at most 20 or 55 shards at a time, as
+its `width` input says, the scheduled weekly full sweep 55, and the
+scheduled nightly diff run 40. A full run takes about five waves of shards
+at 55 wide, close to four hours, and about thirteen at 20 wide, about ten
+hours. Scheduled runs share one concurrency group that queues and never
+cancels, so the weekly and nightly runs never overlap. Dispatched runs share
+a second group, so two never run at once. GitHub keeps one pending run per
+group, so a third dispatch, made while one runs and one waits, replaces the
+waiting one.
+
+To keep five job slots free, all mutants runs together grade at most 55
+shards at once. A dispatched run's name carries the width it asked for, such
+as `mutants-nightly full, 55 wide`, and each run's gate counts the slots the
+other runs in progress hold: a dispatched run its asked width, and each
+`mutants-diff.yml` run 20. A run then grades at most what is left of the 55.
+When that is less than it asked for, its summary says so and names the runs
+holding the rest; when nothing is left, it grades nothing and its summary
+says why. A dispatch made while a scheduled run is in progress also grades
+nothing and says to dispatch again later.
 
 **Kill switch.** Set the repository variable `MUTANTS_NIGHTLY` to `off` to
 skip scheduled runs before any shard starts. The skipped run's summary says
