@@ -120,7 +120,8 @@ function Shell({ initialPrefs, storage, nav }: AppProps & { nav: PaneNavHost }) 
       whenPane(
         "needs",
         (pane) => {
-          const card = key ? pane.querySelector<HTMLElement>(`.nc-item[data-key="${CSS.escape(key)}"] article.nc`) : null;
+          const item = key ? [...pane.querySelectorAll<HTMLElement>(".nc-item")].find((el) => el.dataset.key === key) : undefined;
+          const card = item?.querySelector<HTMLElement>("article.nc") ?? null;
           if (card) {
             focusStop(card);
             return true;
