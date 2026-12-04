@@ -31,12 +31,18 @@ impl Target {
     }
 }
 
+fn is_github_host(authority: &str) -> bool {
+    let host = authority.rsplit_once(':').map_or(authority, |(h, _)| h).to_ascii_lowercase();
+    host == "github.com" || host.ends_with(".github.com")
+}
+
 pub fn repo_spec_owner(spec: &str) -> Target {
     let spec = spec.trim();
     let rest = spec
         .strip_prefix("https://")
         .or_else(|| spec.strip_prefix("http://"))
         .or_else(|| spec.strip_prefix("ssh://"))
+        .or_else(|| spec.strip_prefix("git://"))
         .map(|r| r.rsplit_once('@').map_or(r, |(_, h)| h).to_string())
         .or_else(|| spec.strip_prefix("git@").map(|r| r.replacen(':', "/", 1)))
         .unwrap_or_else(|| spec.to_string());
@@ -46,7 +52,7 @@ pub fn repo_spec_owner(spec: &str) -> Target {
         [host, owner, name, ..] => (Some(*host), *owner, *name),
         _ => return Target::Unknown,
     };
-    if host.is_some_and(|h| !h.eq_ignore_ascii_case("github.com")) {
+    if host.is_some_and(|h| !is_github_host(h)) {
         return Target::Elsewhere;
     }
     if is_owner(owner) { Target::repo(owner, Some(name)) } else { Target::Unknown }
@@ -267,7 +273,7 @@ const GH_COMMANDS: &[&str] = &[
     "completion",
     "config",
     "copilot",
-    "extension",
+    "discussion",
     "gist",
     "gpg-key",
     "help",
@@ -285,12 +291,51 @@ const GH_COMMANDS: &[&str] = &[
     "run",
     "search",
     "secret",
+    "skill",
     "ssh-key",
     "status",
     "variable",
     "version",
     "workflow",
 ];
+
+pub fn alias_keys(config: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut inside = false;
+    for line in config.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !line.starts_with([' ', '\t']) {
+            inside = trimmed == "aliases:";
+            continue;
+        }
+        if inside
+            && !trimmed.starts_with('#')
+            && let Some((key, _)) = trimmed.split_once(':')
+        {
+            keys.push(key.trim().trim_matches(['\'', '"']).to_string());
+        }
+    }
+    keys
+}
+
+pub fn alias_command(args: &[String], aliases: &[String]) -> bool {
+    let pos = positionals(args);
+    aliases.iter().any(|key| {
+        let words: Vec<&str> = key.split_whitespace().collect();
+        !words.is_empty() && pos.len() >= words.len() && pos[..words.len()] == words[..]
+    })
+}
+
+fn gh_aliases() -> Vec<String> {
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let dir = var("GH_CONFIG_DIR")
+        .or_else(|| var("XDG_CONFIG_HOME").map(|d| d.join("gh")))
+        .or_else(|| var("HOME").map(|d| d.join(".config").join("gh")));
+    dir.and_then(|d| std::fs::read_to_string(d.join("config.yml")).ok()).map_or_else(Vec::new, |c| alias_keys(&c))
+}
 
 pub fn own_login_command(args: &[String]) -> bool {
     match positionals(args).first() {
@@ -370,7 +415,7 @@ fn url_repo(arg: &str, kinds: &[&str]) -> Option<(String, String)> {
     let lower = arg.to_ascii_lowercase();
     let after = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"))?;
     let host_end = after.find('/')?;
-    if !matches!(&after[..host_end], "github.com" | "www.github.com") {
+    if !is_github_host(&after[..host_end]) {
         return None;
     }
     let rest = &arg[arg.len() - after.len() + host_end + 1..];
@@ -617,6 +662,7 @@ pub async fn run_gh() -> ExitCode {
         && host_is_github()
         && !host_elsewhere(&text)
         && !own_login_command(&text)
+        && !alias_command(&text, &gh_aliases())
     {
         let target = match args_owner(&text, std::env::var("GH_REPO").ok().as_deref()) {
             Target::Unknown => cwd_owner(),
