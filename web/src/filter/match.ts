@@ -217,6 +217,8 @@ export function prDesc(r: PrRow, ctx: FilterCtx): Desc {
 
 const GH_URL = /^https?:\/\/(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d+)\/?(?:[?#].*)?$/;
 
+const GH_REFS = /https?:\/\/(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d+)(?!\d)/g;
+
 export function termsOf(q: string): string[] {
   return q.toLowerCase().split(/\s+/).filter(Boolean);
 }
@@ -226,9 +228,10 @@ export function textHit(text: readonly unknown[], terms: readonly string[]): boo
   const items = text.filter((x) => typeof x === "string" || typeof x === "number").map((x) => String(x).toLowerCase());
   const hay = items.join("\n");
   return terms.every((w) => {
-    if (hay.includes(w)) return true;
     const m = GH_URL.exec(w);
-    return !!m && items.includes(`${m[1]}#${m[2]}`);
+    if (!m) return hay.includes(w);
+    const ref = `${m[1]}#${m[2]}`;
+    return items.includes(ref) || items.some((x) => [...x.matchAll(GH_REFS)].some((r) => `${r[1]}#${r[2]}` === ref));
   });
 }
 

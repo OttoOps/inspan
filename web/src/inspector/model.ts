@@ -239,13 +239,12 @@ export function pickedPr(t: Ticket, url: string | null | undefined): TreePr | nu
     if (seenPrs.size > SEEN_PRS) seenPrs.delete(seenPrs.keys().next().value ?? "");
     return found;
   }
-  const n = /\/pull\/(\d+)\/?$/.exec(url);
+  const n = /\/(?:pull|merge_requests)\/(\d+)\/?$/.exec(url);
   return seenPrs.get(url) ?? (n ? { url, number: Number(n[1]), state: null } : null);
 }
 
 export function ticketPr(t: Ticket, fw: Worker | null, url?: string | null): TreePr | null {
-  const picked = pickedPr(t, url);
-  if (picked) return picked;
+  if (url) return pickedPr(t, url);
   const live = (t.workers ?? []).filter((w) => !w.done && livePr(w.pr));
   return (fw && livePr(fw.pr) ? fw.pr : null) ?? (livePr(t.pr) ? t.pr : null) ?? live[live.length - 1]?.pr ?? null;
 }

@@ -721,8 +721,8 @@ function headParts(hit: Hit, sub: InspectTarget, ctx: Ctx): { id: string; tag: s
   const worker = sub.kind === "ticket" ? sub.worker : null;
   const fw = worker ? (((t.workers ?? []) as Worker[]).find((w) => workerKey(w) === worker) ?? null) : null;
   const ids = fw ? workerIds(fw) : ticketIds(t);
-  const picked = livePr(pickedPr(t, sub.kind === "ticket" ? sub.pr : null));
-  return { id: t.label, tag: partTag(t, fw), ids: ids && picked ? { ...ids, pr: picked } : ids };
+  const url = sub.kind === "ticket" ? sub.pr : null;
+  return { id: t.label, tag: partTag(t, fw), ids: ids && url ? { ...ids, pr: livePr(pickedPr(t, url)) } : ids };
 }
 
 function openedSaid(hit: Hit, sub: InspectTarget, ctx: Ctx): string {

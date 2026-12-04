@@ -107,6 +107,8 @@ describe("filter matching", () => {
     expect(matches(prDesc(row, ctx), f({ q: "https://github.com/acme/gizmo/pull/605" }), ctx.known)).toBe(false);
     expect(matches(prDesc(row, ctx), f({ q: "https://github.com/acme/widgets/pull/60" }), ctx.known)).toBe(false);
     expect(textHit(["see https://github.com/acme/widgets/pull/82 first"], termsOf("https://github.com/acme/widgets/pull/82"))).toBe(true);
+    expect(textHit(["see https://github.com/acme/widgets/pull/82 first"], termsOf("https://github.com/acme/widgets/pull/8"))).toBe(false);
+    expect(textHit(["see https://github.com/acme/widgets/issues/8#top"], termsOf("https://github.com/acme/widgets/pull/8"))).toBe(true);
   });
 
   it("matches an initiative by its name or through its tickets", () => {

@@ -87,7 +87,8 @@
   display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 10px;
   color: var(--fg-2); font-size: 12.5px; font-weight: 600;
 }
-.fb-miss a { color: var(--accent); overflow-wrap: anywhere; min-width: 0; }
+.fb-miss a, .fb-miss span { overflow-wrap: anywhere; min-width: 0; }
+.fb-miss a { color: var(--accent); }
 
 @media (max-width: 640px) {
   .fbar { flex: 1 1 100%; margin-left: 0; justify-content: flex-start; }
