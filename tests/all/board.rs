@@ -17800,3 +17800,44 @@ return {{ before, nothing, billing, graphOnly, number, hash, url, ref, moved, cl
     assert_eq!(bare["dismissedRoute"], true, "the search keeps the Dismissed issues shortcut: {r}");
     assert_eq!(bare["decFold"], "none match the filter", "a folded Needs you says the search ran: {r}");
 }
+
+#[tokio::test]
+async fn a_pr_from_an_unlinked_thread_shows_in_prs_in_progress_under_standalone() {
+    let (html, st) = two_gate_page().await;
+    let r = page_scenario(
+        &html,
+        &st,
+        r##"
+const loose = { number: 605, url: "https://github.com/acme/widgets/pull/605", state: "open", verdict: "conflict",
+  readiness: { mergeStateStatus: "DIRTY" }, thread: "solo", issue: "https://github.com/acme/widgets/issues/604",
+  issueRef: "acme/widgets#604", issueTitle: "Board misses the PR", at: "2026-11-17T12:00:00Z" };
+const shown = { thread: "t-w", label: "widgets#12", issue: "acme/widgets#12", status: "idle", done: false, workers: [],
+  pr: { number: 606, url: "https://github.com/acme/widgets/pull/606", state: "open", verdict: "ready" } };
+const joined = { ...loose, number: 7, url: "https://github.com/acme/plugin/pull/7", issueRef: "acme/widgets#12" };
+emitState({ ...base, cards: [], tree: [shown], loosePrs: [loose, { ...loose, number: 606, url: "https://www.github.com/acme/widgets/pull/606/" }, joined] });
+const kids = [...document.getElementById("prs").children];
+const rows = kids.filter((e) => e.classList.contains("prow")).map((e) => [e.dataset.key, e.dataset.thread || null,
+  e.querySelector('[data-part="pt"]').textContent, e.querySelector('[data-part="pv"]').textContent, e.querySelector('[data-part="pp"]').textContent]);
+const heads = kids.filter((e) => e.dataset.group).map((e) => [e.dataset.group, e.querySelector('[data-part="gname"]').textContent]);
+const places = [...knownPlaces().keys()];
+const noMatch = (q) => { filter.q = q; emitState({ ...base, cards: [], tree: [], loosePrs: [loose] }); return !document.getElementById("no-match").hidden; };
+const hit = [noMatch("misses"), noMatch("zzzqqq")];
+filter.q = "";
+return { rows, heads, places, hit };
+"##,
+    );
+    assert_eq!(
+        r["rows"],
+        json!([
+            ["pr:https://github.com/acme/widgets/pull/605", null, "Board misses the PR", "Conflict", "widgets#604"],
+            ["pr:https://github.com/acme/plugin/pull/7", "t-w", "widgets#12", "Conflict", "widgets#12"],
+            ["pr:https://github.com/acme/widgets/pull/606", "t-w", "widgets#12", "Ready", "widgets#12"],
+        ]),
+        "{r}"
+    );
+    let places = r["places"].as_array().unwrap();
+    assert!(places.contains(&json!("acme/widgets")), "a standalone PR's repo is a Project choice: {r}");
+    assert!(!places.contains(&json!("acme/plugin")), "a PR shown under a ticket adds no choice: {r}");
+    assert!(r["heads"].as_array().unwrap().iter().any(|h| h == &json!(["ad_hoc", "Standalone"])), "{r}");
+    assert_eq!(r["hit"], json!([false, true]), "a search for a standalone loose PR finds it: {r}");
+}

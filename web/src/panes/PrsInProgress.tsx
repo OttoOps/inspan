@@ -5,7 +5,7 @@ import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { Mark } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { age, safeUrl } from "./needs";
-import { prBadge, prKeys, prParent, prTally, prTitle, prView, PR_FILTERS, type PrFilter, type PrGroup, type PrRow, type PrView } from "./prs";
+import { loosePrs, prBadge, prKeys, prParent, prTally, prTitle, prView, PR_FILTERS, type PrFilter, type PrGroup, type PrRow, type PrView } from "./prs";
 import { titleOf } from "./tickets";
 import { useShownDispatch, type ShownDispatch } from "./useDispatch";
 import "./prs.css";
@@ -28,7 +28,8 @@ const plural = (n: number) => `${n} pull ${n === 1 ? "request" : "requests"}`;
 
 function shownPrs(view: ShownDispatch, mode: PrFilter): PrView {
   const { d, shown, board, filter } = view;
-  return prView(d, board.cards, mode, filter.on ? { keep: filter.pr, order: shown } : {});
+  const loose = loosePrs(board.loosePrs);
+  return prView(d, board.cards, mode, filter.on ? { keep: filter.pr, order: shown, loose } : { loose });
 }
 
 function targetOf(r: PrRow): InspectTarget | null {

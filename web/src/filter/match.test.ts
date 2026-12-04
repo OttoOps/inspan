@@ -184,4 +184,10 @@ describe("GitHub lookups", () => {
     expect(lookupOf("zzzqqq", ["acme/widgets"])).toBeNull();
     expect(reposOf(knownPlaces(board()))).toEqual(["acme/widgets", "acme/gizmo"]);
   });
+
+  it("knows the repository of a standalone pull request from a thread inspan did not launch", () => {
+    const loose = (n: number, repo: string) => ({ ...pr(n, { url: `https://github.com/${repo}/pull/${n}` }), thread: "solo", issueRef: `${repo}#4` });
+    const b = boardState({ tree: [ticket(1, { repo: "acme/widgets" })], loosePrs: [loose(7, "acme/plugin"), loose(8, "acme/widgets")] as never });
+    expect(reposOf(knownPlaces(b))).toEqual(["acme/widgets", "acme/plugin"]);
+  });
 });

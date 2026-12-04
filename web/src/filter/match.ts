@@ -3,7 +3,7 @@ import type { FlowView } from "../api/generated/FlowView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { FAIL_KINDS } from "../panes/needs";
-import { livePr, prExec, prRepo, type LivePr, type PrRow } from "../panes/prs";
+import { livePr, loosePrs, prExec, prRepo, prRows, type LivePr, type PrRow } from "../panes/prs";
 import { ticketsOf, ticketState, type Ticket, type TicketGroup, type TreeWorker } from "../panes/tickets";
 
 export type FacetKey = "projects" | "statuses" | "kinds";
@@ -94,6 +94,7 @@ export function knownPlaces(board: BoardState | null): Known {
     }
   };
   for (const list of [board.tree, board.settled.tickets, board.cards, board.feed] as readonly (readonly unknown[])[]) for (const it of list) add(it);
+  for (const r of prRows(ticketsOf(board.tree), board.cards, loosePrs(board.loosePrs))) if (!r.t.thread) add(r.t);
   return m;
 }
 

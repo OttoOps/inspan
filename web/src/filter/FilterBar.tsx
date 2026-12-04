@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as Reac
 import type { BoardContext } from "../api/generated/BoardContext";
 import { useRevealPane } from "../layout/nav";
 import { isFail } from "../panes/needs";
-import { prRows } from "../panes/prs";
+import { loosePrs, prRows } from "../panes/prs";
 import { useDispatch } from "../panes/useDispatch";
 import { modalOpen, singleKey } from "../shell/keys";
 import { useBoard } from "../store/react";
@@ -336,7 +336,7 @@ export function useBoardMiss(): BoardMiss | null {
     const q = filter.q.trim();
     if (!q || !view) return null;
     const { board, d } = view;
-    if (board.cards.some(f.card) || d.open.some(f.ticket) || d.groups.some(f.group) || prRows(d.tickets, board.cards).some(f.pr)) return null;
+    if (board.cards.some(f.card) || d.open.some(f.ticket) || d.groups.some(f.group) || prRows(d.tickets, board.cards, loosePrs(board.loosePrs)).some(f.pr)) return null;
     return { q, lookup: lookupOf(q, reposOf(knownPlaces(board))) };
   }, [filter.q, f, view]);
 }

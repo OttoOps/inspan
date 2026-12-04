@@ -5,6 +5,7 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardState } from "../api/generated/BoardState";
 import type { FlowView } from "../api/generated/FlowView";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { boardState, card } from "../test/fixtures";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { PrsInProgress, usePrsSummary } from "./PrsInProgress";
@@ -243,5 +244,58 @@ describe("PRs in progress pane", () => {
     expect(blocks.get("max-width: 420px")).toMatch(/\.pr-1 \{[^}]*display: grid/);
     expect(blocks.get("max-width: 420px")).toMatch(/\.pr-seg-btn \{[^}]*flex: 1 1 0/);
     expect(blocks.get("max-width: 260px")).toMatch(/\.pr-age \{ display: none; \}/);
+  });
+  describe("pull requests from threads inspan did not launch", () => {
+    const loose = (n: number, overrides: Record<string, unknown> = {}) =>
+      ({
+        ...pr(n, { verdict: "conflict", readiness: { mergeStateStatus: "DIRTY" } }),
+        thread: "solo",
+        threadLink: "https://t3/solo",
+        threadTitle: "Solo session",
+        issue: "https://github.com/acme/widgets/issues/604",
+        issueRef: "acme/widgets#604",
+        issueTitle: "Board misses the PR",
+        at: minsAgo(3),
+        ...overrides,
+      }) as unknown as JsonValue;
+
+    it("shows one under Standalone with its conflict and no inspector", async () => {
+      await mount({ tree: [], loosePrs: [loose(605)] });
+      expect(groupIds()).toEqual(["ad_hoc"]);
+      expect(head("ad_hoc")).toHaveTextContent("Standalone");
+      const row = group("ad_hoc").querySelector<HTMLElement>(`[data-key="${url(605)}"]`)!;
+      expect(within(row).getByRole("link", { name: "Open PR #605" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/605");
+      expect(within(row).getByText("Board misses the PR")).toBeInTheDocument();
+      expect(within(row).getByText("Conflict")).toBeInTheDocument();
+      expect(within(row).getByText("widgets#604")).toBeInTheDocument();
+      expect(within(row).queryByRole("button")).toBeNull();
+      expect(row).not.toHaveAttribute("data-thread");
+      expect(screen.getByTestId("summary")).toHaveTextContent("1 1 active");
+    });
+
+    it("joins the ticket that works the same issue", async () => {
+      await mount({ tree: [ticket(604)], loosePrs: [loose(605, { verdict: "checksFailing" })] });
+      const row = document.querySelector<HTMLElement>(`[data-key="${url(605)}"]`)!;
+      expect(row.closest("[data-group]")).toHaveAttribute("data-group", "repo:acme/widgets");
+      expect(row).toHaveAttribute("data-thread", "th-604");
+      expect(within(row).getByText("CI failing")).toBeInTheDocument();
+    });
+
+    it("shows a pull request a worker already shows only once", async () => {
+      await mount({ tree: [ticket(12, { pr: pr(605, { verdict: "ready" }) })], loosePrs: [loose(605)] });
+      expect(rowKeys(document.querySelector(".pr-list")!)).toEqual([url(605)]);
+      expect(groupIds()).toEqual(["repo:acme/widgets"]);
+    });
+
+    it("treats a repository spelled in another case as the same pull request", async () => {
+      const shown = pr(605, { url: "https://github.com/Acme/Widgets/pull/605", verdict: "ready" });
+      await mount({ tree: [ticket(12, { pr: shown })], loosePrs: [loose(605)] });
+      expect(rowKeys(document.querySelector(".pr-list")!)).toEqual(["pr:https://github.com/Acme/Widgets/pull/605"]);
+    });
+
+    it("treats www and a trailing slash as the same pull request", async () => {
+      await mount({ tree: [ticket(12, { pr: pr(605, { verdict: "ready" }) })], loosePrs: [loose(605, { url: "https://www.github.com/acme/widgets/pull/605/" })] });
+      expect(rowKeys(document.querySelector(".pr-list")!)).toEqual([url(605)]);
+    });
   });
 });
