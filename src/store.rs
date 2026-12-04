@@ -1573,14 +1573,13 @@ impl Store {
         Ok(())
     }
 
-    /// Record a pull request from a thread with no inspan link; a row already there wins, so a
-    /// T3 sighting never overwrites what the thread reported itself.
-    pub fn loose_pr_save(&self, p: &LoosePr) -> Result<()> {
-        let data = serde_json::to_string(p)?;
-        let sql = "INSERT INTO loose_prs (repo, pr, data) VALUES (?1, ?2, ?3)
-                   ON CONFLICT (repo, pr) DO UPDATE SET data = excluded.data";
-        self.with(|c| c.execute(sql, params![p.repo.to_ascii_lowercase(), p.number as i64, data]))?;
-        Ok(())
+    /// Let the forge's head stand in for a reported one, only while the row still carries the report
+    /// the caller read, so a newer report from another process is never lost.
+    pub fn loose_pr_clear_head(&self, repo: &str, pr: u64, head: &str, head_at: &str) -> Result<bool> {
+        let sql = "UPDATE loose_prs SET data = json_remove(data, '$.head')
+                   WHERE repo = ?1 AND pr = ?2 AND json_extract(data, '$.head') = ?3
+                   AND json_extract(data, '$.headAt') = ?4";
+        Ok(self.with(|c| c.execute(sql, params![repo.to_ascii_lowercase(), pr as i64, head, head_at]))? > 0)
     }
 
     /// Save a loose pull request in one transaction with the checks that admit it, so separate
@@ -3282,6 +3281,38 @@ mod tests {
         assert_eq!(store.loose_pr_admit(&loose("c", 3), true, 1, 2).unwrap(), LooseAdmit::BoardFull);
         assert_eq!(store.loose_pr_get("acme/widgets", 1).unwrap().unwrap().thread, "a");
         assert!(store.loose_pr_get("acme/widgets", 3).unwrap().is_none());
+    }
+
+    #[test]
+    fn clearing_a_reported_head_leaves_a_newer_report_alone() {
+        let store = Store::open_memory().unwrap();
+        let mut row = LoosePr {
+            repo: "acme/widgets".into(),
+            number: 7,
+            url: "https://github.com/acme/widgets/pull/7".into(),
+            thread: "t".into(),
+            issue: "https://github.com/acme/widgets/issues/6".into(),
+            issue_ref: "acme/widgets#6".into(),
+            issue_title: None,
+            source: LooseSource::Report,
+            head: Some("aaa".into()),
+            head_at: Some("2026-01-01T00:00:01Z".into()),
+            at: "2026-01-01T00:00:00Z".into(),
+            ended_at: None,
+            recheck: false,
+            checked_at: None,
+        };
+        store.loose_pr_admit(&row, true, 10, 200).unwrap();
+        row.head = Some("bbb".into());
+        store.loose_pr_admit(&row, true, 10, 200).unwrap();
+
+        assert!(!store.loose_pr_clear_head("acme/widgets", 7, "aaa", "2026-01-01T00:00:01Z").unwrap());
+        assert_eq!(store.loose_pr_get("acme/widgets", 7).unwrap().unwrap().head.as_deref(), Some("bbb"));
+        row.head_at = Some("2026-01-01T00:00:02Z".into());
+        store.loose_pr_admit(&row, true, 10, 200).unwrap();
+        assert!(!store.loose_pr_clear_head("acme/widgets", 7, "bbb", "2026-01-01T00:00:01Z").unwrap());
+        assert!(store.loose_pr_clear_head("acme/widgets", 7, "bbb", "2026-01-01T00:00:02Z").unwrap());
+        assert_eq!(store.loose_pr_get("acme/widgets", 7).unwrap().unwrap().head, None);
     }
 
     #[test]

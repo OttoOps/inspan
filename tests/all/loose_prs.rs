@@ -277,8 +277,11 @@ async fn a_github_outage_spends_github_rechecks_and_keeps_gitlab_ones_it_never_t
         checked_at: Some(at(70)),
     };
     let lab = "gitlab.example/acme/widgets";
-    h.app.store.loose_pr_save(&ended(REPO, 7, URL)).unwrap();
-    h.app.store.loose_pr_save(&ended(lab, 3, "https://gitlab.example/acme/widgets/-/merge_requests/3")).unwrap();
+    h.app.store.loose_pr_admit(&ended(REPO, 7, URL), true, 10, 200).unwrap();
+    h.app
+        .store
+        .loose_pr_admit(&ended(lab, 3, "https://gitlab.example/acme/widgets/-/merge_requests/3"), true, 10, 200)
+        .unwrap();
     h.github.unreachable();
 
     h.clock.set(&at(75));
@@ -360,6 +363,17 @@ async fn with_reconcile_off_a_loose_pr_shows_without_readiness_until_t3_lists_it
     let h = H::build(Vec::new(), config);
     report_issue(&h, SOLO).await;
     h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    let stale = |state: &str, checks: &str| inspan::store::PrSeen {
+        repo: REPO.into(),
+        pr: if state == "OPEN" { 7 } else { 8 },
+        state: state.into(),
+        head: HEAD.into(),
+        checks: Some(checks.into()),
+        merge_state: Some("CLEAN".into()),
+        ..Default::default()
+    };
+    h.app.store.pr_seen_put(&stale("OPEN", "failing")).unwrap();
+    h.app.store.pr_seen_put(&stale("CLOSED", "passing")).unwrap();
     h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 8, "head": HEAD})).await;
 
     h.clock.set(&at(1));
