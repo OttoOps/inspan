@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type RefObject } from "react";
 import { Icon } from "../layout/icons";
+import { useRevealRouting } from "../panes/routingReveal";
 import { useOutside } from "./popover";
 import { memberFacts, routeHead, routeLabel, routeSummary, type Routing } from "./routing";
 
-export const QUEUE_HREF = "/#queue";
+export const QUEUE_HREF = "#queue";
 
 const EDGE = 12;
 
@@ -36,8 +37,9 @@ function useKeepInView(pop: RefObject<HTMLDivElement | null>): void {
   }, [pop]);
 }
 
-export function RoutePopover({ routing, id }: { routing: Routing; id: string }) {
+export function RoutePopover({ routing, id, onGo }: { routing: Routing; id: string; onGo?: () => void }) {
   const pop = useRef<HTMLDivElement>(null);
+  const revealRouting = useRevealRouting();
   useKeepInView(pop);
   return (
     <div className="pop route-pop" id={id} ref={pop} role="group" aria-label="Launch routing">
@@ -54,8 +56,17 @@ export function RoutePopover({ routing, id }: { routing: Routing; id: string }) 
       })}
       {routing.error ? <p className="why">{routing.error}</p> : null}
       {routing.runningError ? <p className="why">Running threads unknown: {routing.runningError}</p> : null}
-      <a className="pop-link" href={QUEUE_HREF}>
-        Routing panel in Queue &amp; Graph on the full board
+      <a
+        className="pop-link"
+        href={QUEUE_HREF}
+        onClick={(e) => {
+          if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          onGo?.();
+          revealRouting();
+        }}
+      >
+        Launch routing panel in Queue
       </a>
     </div>
   );
@@ -146,7 +157,7 @@ export function RouteIndicator({ routing }: { routing: Routing }) {
         )}
         <Icon name="chevron" small />
       </button>
-      {open ? <RoutePopover routing={routing} id={id} /> : null}
+      {open ? <RoutePopover routing={routing} id={id} onGo={() => close(false)} /> : null}
     </span>
   );
 }

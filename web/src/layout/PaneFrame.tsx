@@ -38,7 +38,7 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
   const summary = spec.useSummary();
   const body = useRef<HTMLDivElement>(null);
   const scrollTop = useRef(0);
-  const { Body } = spec;
+  const { Body, Tools } = spec;
   const headingId = `pane-${spec.id}-title`;
   const bodyId = `pane-${spec.id}-body`;
 
@@ -79,6 +79,7 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
           <span className="pane-title-text">{spec.title}</span>
         </h2>
         <SummaryView summary={summary} />
+        {Tools ? <Tools /> : null}
         <div className="pane-actions">
           <button
             type="button"

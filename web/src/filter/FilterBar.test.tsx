@@ -3,9 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/errors";
 import type { BoardContext } from "../api/generated/BoardContext";
 import type { BoardState } from "../api/generated/BoardState";
+import type { FlowView } from "../api/generated/FlowView";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { PaneNavContext } from "../layout/nav";
-import { boardState, card, newIssue } from "../test/fixtures";
+import { boardState, card, flowView, newIssue } from "../test/fixtures";
+import { blocked, issue } from "../test/flow";
 import { mountPane, NOW, pr, ticket, worker } from "../test/tickets";
 import { CTX_KEY, type CtxStorage } from "./contexts";
 import { FilterBar } from "./FilterBar";
@@ -31,7 +33,7 @@ function state(over: Partial<BoardState> = {}) {
   });
 }
 
-async function mount(over: Partial<BoardState> = {}, storage = memory()) {
+async function mount(over: Partial<BoardState> = {}, storage = memory(), flow?: FlowView) {
   const reveal = vi.fn();
   const m = await mountPane(
     <PaneNavContext.Provider value={reveal}>
@@ -42,6 +44,7 @@ async function mount(over: Partial<BoardState> = {}, storage = memory()) {
       </FilterProvider>
     </PaneNavContext.Provider>,
     state(over),
+    { flow },
   );
   return { ...m, reveal, storage };
 }
@@ -212,6 +215,18 @@ describe("FilterBar", () => {
     await user.type(search(), "wombat");
     await settle();
     expect(screen.queryByText(/Nothing on the board matches/)).toBeNull();
+  });
+
+  it("counts an issue in the flow queue as a match", async () => {
+    const flow = flowView({ queue: [issue(41, { title: "Platypus import" })], blocked: [blocked(42, { title: "Echidna sync" })], skipped: [issue(43, { title: "Numbat docs" })] });
+    const { user } = await mount({ tree: [ticket(12)], cards: [], flow: true }, memory(), flow);
+    await settle();
+    for (const word of ["platypus", "echidna", "numbat"]) {
+      await user.clear(search());
+      await user.type(search(), word);
+      await settle();
+      expect(screen.queryByText(/Nothing on the board matches/)).toBeNull();
+    }
   });
 
   describe("contexts", () => {

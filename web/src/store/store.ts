@@ -1,4 +1,19 @@
-import { cardInstance, cardKey, type BoardApi, type CardContext, type CardMessage, type IssueStep, type LaunchReply, type UsageWindow } from "../api/board";
+import {
+  cardInstance,
+  cardKey,
+  type BoardApi,
+  type CardContext,
+  type CardMessage,
+  type IssueStep,
+  type LaunchReply,
+  type ModelsView,
+  type RunAct,
+  type RunReply,
+  type TriageApplyReply,
+  type TriageDismissReply,
+  type TriagePick,
+  type UsageWindow,
+} from "../api/board";
 import { ApiError, isApiError } from "../api/errors";
 import type { BoardLayouts } from "../api/generated/BoardLayouts";
 import type { BoardState } from "../api/generated/BoardState";
@@ -6,8 +21,10 @@ import type { ContextBody } from "../api/generated/ContextBody";
 import type { ContextDeleted } from "../api/generated/ContextDeleted";
 import type { ContextSaved } from "../api/generated/ContextSaved";
 import type { FlowView } from "../api/generated/FlowView";
+import type { RunView } from "../api/generated/RunView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { UsageStats } from "../api/generated/UsageStats";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { LayoutClient } from "../api/layouts";
 import { DEFAULT_UNDO_SECS, UndoQueue, type UndoEntry, type UndoOutcome } from "../api/undo";
 import type { EventSourceFactory, EventSourceLike } from "./eventSource";
@@ -20,6 +37,7 @@ export const ISSUE_LAND_MS = 5000;
 export const LAYOUTS_RETRY_MS = 5000;
 export const LAYOUTS_RETRIES = 4;
 export const FLOW_POLL_MS = 60000;
+export const MODELS_RETRY_MS = 30000;
 const T3_THREAD = /^https:\/\/app\.t3\.codes\/threads\/[A-Za-z0-9._~%-]+\/[A-Za-z0-9._~%-]+$/;
 
 export type Connection = "connecting" | "live" | "offline" | "auth";
@@ -54,7 +72,9 @@ export interface BoardStoreState {
   readonly retryAt: number | null;
   readonly flow: Snapshot<FlowView>;
   readonly usage: Snapshot<UsageStats>;
+  readonly models: Snapshot<ModelsView>;
   readonly layouts: Snapshot<BoardLayouts>;
+  readonly triage: JsonValue | undefined;
   readonly usageWindow: UsageWindow;
   readonly auth: ApiError | null;
   readonly pending: readonly UndoEntry[];
@@ -80,7 +100,9 @@ export function initialState(): BoardStoreState {
     retryAt: null,
     flow: empty(),
     usage: empty(),
+    models: empty(),
     layouts: empty(),
+    triage: undefined,
     usageWindow: "24h",
     auth: null,
     pending: [],
@@ -94,6 +116,31 @@ export function isStale(state: BoardStoreState): boolean {
   if (state.board === null) return false;
   if (state.connection !== "live") return true;
   return state.board.flow && (state.flow.error !== null || state.flow.data?.stale === true);
+}
+
+export function activeTriage(state: BoardStoreState): JsonValue {
+  return state.triage !== undefined ? state.triage : (state.board?.flowTriage ?? null);
+}
+
+function flowSig(b: BoardState): string {
+  const open = b.tree
+    .map((t) => (t && typeof t === "object" && !Array.isArray(t) ? t : null))
+    .filter((t) => t && !t.done)
+    .map((t) => `${String(t!.label ?? "")}\0${String(t!.thread ?? "")}`)
+    .sort();
+  const offers = b.cards.filter((c) => c.flow).map((c) => c.id).sort();
+  const held = [...new Set(b.cards.filter((c) => c.ticket && (c.kind === "blocker" || c.kind === "gate")).map((c) => c.ticket))].sort();
+  return JSON.stringify([b.flow, open, offers, held]);
+}
+
+function triageId(t: JsonValue | undefined): string | null {
+  const id = t !== null && typeof t === "object" && !Array.isArray(t) ? t.id : null;
+  return typeof id === "string" ? id : null;
+}
+
+function triageSeq(t: JsonValue | undefined): number {
+  const n = Number(/^t(\d+)$/.exec(triageId(t) ?? "")?.[1]);
+  return Number.isFinite(n) ? n : -1;
 }
 
 export type TicketAction =
@@ -116,7 +163,7 @@ export interface BoardStoreOptions {
   visible?: () => boolean;
 }
 
-type SnapshotKey = "flow" | "usage" | "layouts";
+type SnapshotKey = "flow" | "usage" | "models" | "layouts";
 
 export interface BoardStore {
   getState(): BoardStoreState;
@@ -126,6 +173,12 @@ export interface BoardStore {
   reconnect(): void;
   refreshFlow(): Promise<void>;
   refreshUsage(window?: UsageWindow): Promise<void>;
+  refreshModels(): Promise<void>;
+  watchFlow(): () => void;
+  runAction(id: string, act: RunAct): Promise<RunReply>;
+  startTriage(): Promise<JsonValue>;
+  applyTriage(id: string, pick: TriagePick): Promise<TriageApplyReply>;
+  dismissTriage(id: string, pick: TriagePick): Promise<TriageDismissReply>;
   refreshLayouts(): Promise<void>;
   answerCard(card: PlacedCard, text: string): Promise<UndoOutcome> | null;
   dismissCard(card: PlacedCard): Promise<UndoOutcome> | null;
@@ -164,7 +217,15 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   let generation = 0;
   let session = 0;
   let startup: AbortController | null = null;
-  const seq: Record<SnapshotKey, number> = { flow: 0, usage: 0, layouts: 0 };
+  const seq: Record<SnapshotKey, number> = { flow: 0, usage: 0, models: 0, layouts: 0 };
+  let modelsSeen = "";
+  let modelsRetryAt: number | null = null;
+  let flowWatchers = 0;
+  let triageTop = -1;
+  let triageSvc: string | null = null;
+  let flowSigSeen = "";
+  let ackSeq = 0;
+  const runAcks = new Map<string, { state: RunView["state"]; n: number }>();
   const flowLoad = { busy: false, again: false };
   let layoutsRetry: ReturnType<typeof setTimeout> | null = null;
   let flowPoll: ReturnType<typeof setInterval> | null = null;
@@ -338,6 +399,18 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     backoff = BACKOFF_START_MS;
     const wasLive = state.connection === "live";
     const revChanged = state.board?.rev !== board.rev;
+    const modelsKey = `${board.service?.modelsSession ?? ""}|${board.service?.modelsRev ?? ""}|${board.service?.t3?.connected === true}`;
+    const modelsMoved = modelsKey !== modelsSeen;
+    modelsSeen = modelsKey;
+    const modelsDue = modelsRetryAt !== null && now() >= modelsRetryAt && board.service?.t3?.connected === true && !state.models.loading;
+    const svc = board.service?.modelsSession ?? "";
+    if (svc !== triageSvc) {
+      triageSvc = svc;
+      triageTop = triageSeq(board.flowTriage);
+    } else triageTop = Math.max(triageTop, triageSeq(board.flowTriage));
+    const sig = flowSig(board);
+    const sigMoved = sig !== flowSigSeen;
+    flowSigSeen = sig;
     dropSuperseded(board);
     const pruned = pruneSettled(board);
     set({
@@ -348,12 +421,14 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       retryAt: null,
       ...(pruned ? { sends: sendsNow() } : {}),
       ...(landing.size ? unbusy(landedIn(board)) : {}),
+      triage: undefined,
     });
+    if (!wasLive || modelsMoved || modelsDue) void refreshModels();
     if (!wasLive) {
       void refreshFlow();
       void refreshUsage();
       if (!state.layouts.loading) void refreshLayouts();
-    } else if (revChanged && board.flow) {
+    } else if (board.flow ? revChanged : flowWatchers > 0 && sigMoved) {
       void refreshFlow();
     }
   }
@@ -402,7 +477,8 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     }
     flowLoad.busy = true;
     try {
-      await load("flow", () => options.api.flow());
+      const from = ackSeq;
+      await load("flow", () => options.api.flow().then((v) => withAcks(v, from)));
     } finally {
       flowLoad.busy = false;
     }
@@ -415,6 +491,24 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   function refreshUsage(window: UsageWindow = state.usageWindow): Promise<void> {
     if (window !== state.usageWindow) set({ usageWindow: window });
     return load("usage", () => options.api.usageStats(window));
+  }
+
+  function withAcks(v: FlowView, from: number): FlowView {
+    if (!v.stale) {
+      for (const [id, a] of runAcks) if (a.n <= from) runAcks.delete(id);
+    }
+    if (!runAcks.size || !v.runs) return v;
+    return { ...v, runs: v.runs.map((r) => (runAcks.has(r.id) ? { ...r, state: runAcks.get(r.id)!.state } : r)) };
+  }
+
+  async function refreshModels(): Promise<void> {
+    modelsRetryAt = null;
+    const kept = state.models.data?.instanceLabels;
+    await load("models", () =>
+      options.api.models().then((m) => (m.capabilitiesError && !Object.keys(m.instanceLabels ?? {}).length && kept ? { ...m, instanceLabels: kept } : m)),
+    );
+    const failed = state.models.error !== null || !!state.models.data?.capabilitiesError;
+    modelsRetryAt = failed ? now() + MODELS_RETRY_MS : null;
   }
 
   function clearLayoutsRetry(): void {
@@ -509,7 +603,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       set({ connection: state.board ? "offline" : "connecting" });
       connect();
       flowPoll ??= setInterval(() => {
-        if (state.connection === "live" && state.board?.flow && visible() && !flowLoad.busy) void refreshFlow();
+        if (state.connection === "live" && (state.board?.flow || flowWatchers > 0) && visible() && !flowLoad.busy) void refreshFlow();
       }, FLOW_POLL_MS);
       if (state.board === null) void firstSnapshot();
       if (state.layouts.data === null) void refreshLayouts();
@@ -537,6 +631,48 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     },
     refreshFlow,
     refreshUsage,
+    refreshModels,
+    watchFlow() {
+      flowWatchers += 1;
+      if (flowWatchers === 1 && state.connection === "live" && !state.board?.flow) void refreshFlow();
+      let on = true;
+      return () => {
+        if (on) flowWatchers -= 1;
+        on = false;
+      };
+    },
+    async runAction(id, act) {
+      const r = await read(() => options.api.runAction(id, act));
+      const saved = r?.run?.state;
+      const flow = state.flow.data;
+      if (saved === "active" || saved === "paused" || saved === "cancelled" || saved === "done") {
+        runAcks.set(id, { state: saved, n: ++ackSeq });
+        if (flow?.runs) set({ flow: { ...state.flow, data: { ...flow, runs: flow.runs.map((x) => (x.id === id ? { ...x, state: saved } : x)) } } });
+      }
+      void refreshFlow();
+      return r;
+    },
+    async startTriage() {
+      const svc = triageSvc;
+      const r = await read(() => options.api.startTriage());
+      const n = triageSeq(r);
+      if (svc === triageSvc && n > triageTop) {
+        triageTop = n;
+        set({ triage: r });
+      }
+      return r;
+    },
+    async applyTriage(id, pick) {
+      const r = await read(() => options.api.applyTriage(id, pick));
+      if (r?.triage !== undefined && triageId(activeTriage(state)) === id) set({ triage: r.triage });
+      void refreshFlow();
+      return r;
+    },
+    async dismissTriage(id, pick) {
+      const r = await read(() => options.api.dismissTriage(id, pick));
+      if (triageId(activeTriage(state)) === id) set({ triage: r?.dismissed ? null : (r?.triage ?? null) });
+      return r;
+    },
     refreshLayouts,
     answerCard: (card, text) => sendLater(card, "answer", text, () => options.api.answerCard(card, { text })),
     dismissCard: (card) => sendLater(card, "dismiss", "", () => options.api.dismissCard(card)),

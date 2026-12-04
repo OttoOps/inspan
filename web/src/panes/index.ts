@@ -1,9 +1,14 @@
 import type { PaneSpec } from "../layout/registry";
+import { FlowQueue, useFlowShown, useFlowSummary } from "./FlowQueue";
+import { FlowRuns, useRunsShown, useRunsSummary } from "./FlowRuns";
+import { GraphPlaceholder, useGraphSummary } from "./GraphPlaceholder";
 import { Initiatives, useInitiativesSummary } from "./Initiatives";
+import { LaunchRouting, RoutingFold, useRoutingShown, useRoutingSummary } from "./LaunchRouting";
 import { IssuesInProgress, useIssuesSummary } from "./IssuesInProgress";
 import { NeedsYou, useNeedsYouSummary } from "./NeedsYou";
 import { NewIssues, useNewIssuesSummary } from "./NewIssues";
 import { PrsInProgress, usePrsSummary } from "./PrsInProgress";
+import { ROUTING_PANE_ID } from "./routingReveal";
 
 export const DISPATCH_PANES: readonly PaneSpec[] = [
   {
@@ -48,3 +53,45 @@ export const NEW_ISSUES_PANE: PaneSpec = {
   Body: NewIssues,
   useSummary: useNewIssuesSummary,
 };
+
+export const GRAPH_PANE: PaneSpec = {
+  id: "graph",
+  title: "Dependency graph",
+  icon: "graph",
+  constraints: { minimumWidth: 240, minimumHeight: 96 },
+  Body: GraphPlaceholder,
+  useSummary: useGraphSummary,
+};
+
+export const FLOW_PANE: PaneSpec = {
+  id: "flow",
+  title: "Flow queue",
+  icon: "queue",
+  constraints: { minimumWidth: 240, minimumHeight: 120 },
+  Body: FlowQueue,
+  useSummary: useFlowSummary,
+  useShown: useFlowShown,
+};
+
+export const RUNS_PANE: PaneSpec = {
+  id: "runs",
+  title: "Flow runs",
+  icon: "runs",
+  constraints: { minimumWidth: 240, minimumHeight: 96 },
+  Body: FlowRuns,
+  useSummary: useRunsSummary,
+  useShown: useRunsShown,
+};
+
+export const ROUTING_PANE: PaneSpec = {
+  id: ROUTING_PANE_ID,
+  title: "Launch routing",
+  icon: "routing",
+  constraints: { minimumWidth: 240, minimumHeight: 96 },
+  Body: LaunchRouting,
+  useSummary: useRoutingSummary,
+  Tools: RoutingFold,
+  useShown: useRoutingShown,
+};
+
+export const QUEUE_PANES: readonly PaneSpec[] = [GRAPH_PANE, FLOW_PANE, RUNS_PANE, ROUTING_PANE];

@@ -8,6 +8,7 @@ export const ROW_STOPS = [
   ".pr-hd",
   ".ni-hd",
   ".ni-row[data-key]:not([data-gone])",
+  ".fq-row[data-key]",
 ].join(", ");
 
 export const ROW_OPENERS: ReadonlyArray<readonly [string, string]> = [
@@ -15,9 +16,10 @@ export const ROW_OPENERS: ReadonlyArray<readonly [string, string]> = [
   [".pr-row", ".pr-t"],
   ["tr[data-init]", ".ini-go"],
   [".ni-row", ".ni-t"],
+  [".fq-row", ".fq-t"],
 ];
 
-const PANE_ORDER = ["needs", "initiatives", "issues", "prs", "newIssues"];
+const PANE_ORDER = ["needs", "initiatives", "issues", "prs", "newIssues", "graph", "flow", "runs", "routing"];
 
 function shown(el: Element): boolean {
   return el.closest("[hidden]") === null && el.getAttribute("aria-hidden") !== "true";
