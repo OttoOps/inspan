@@ -332,6 +332,11 @@ gh workflow run mutants-nightly.yml --ref <branch> -f mode=diff
 `mode` defaults to `full`, so the command the cargo-lane shim prints when it
 refuses a local whole-crate run dispatches a full run.
 
+Dispatch only on a branch you trust. A dispatch runs the workflow file and
+`.github/scripts` from that branch, with the workflow's `statuses: write` and
+`issues: write` tokens, so a branch that changes either can post any commit
+status or file issues.
+
 Either kind skips a commit that already has a successful `mutants/full`
 status. With `-f force=true`, a full run grades that commit again and posts
 the status again. A diff run on that commit diffs it against itself, so it
