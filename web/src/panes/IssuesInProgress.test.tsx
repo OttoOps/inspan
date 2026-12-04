@@ -1,0 +1,347 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { act, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../api/errors";
+import type { BoardState } from "../api/generated/BoardState";
+import type { FlowView } from "../api/generated/FlowView";
+import { boardState, card } from "../test/fixtures";
+import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
+import { IssuesInProgress, useIssuesSummary } from "./IssuesInProgress";
+
+function Summary() {
+  const s = useIssuesSummary();
+  return <p data-testid="summary">{`${s.count ?? "-"} ${s.text} ${s.urgency ?? ""}`}</p>;
+}
+
+function Host() {
+  const [shown, setShown] = useState(true);
+  return (
+    <>
+      <button type="button" onClick={() => setShown((v) => !v)}>
+        Switch tab
+      </button>
+      {shown ? <IssuesInProgress /> : null}
+    </>
+  );
+}
+
+const mount = (state: Partial<BoardState>, flow?: FlowView) =>
+  mountPane(
+    <>
+      <Summary />
+      <Host />
+    </>,
+    boardState(state),
+    { flow },
+  );
+
+const group = (id: string) => document.querySelector<HTMLElement>(`[data-group="${id}"]`)!;
+const head = (id: string) => group(id).querySelector<HTMLButtonElement>(".ix-hd")!;
+const groupIds = () => [...document.querySelectorAll<HTMLElement>(".ix-list > [data-group]")].map((g) => g.dataset.group);
+const rowKeys = (el: ParentNode) => [...el.querySelectorAll<HTMLElement>(".ix-row")].map((r) => r.dataset.key);
+const row = (key: string) => document.querySelector<HTMLElement>(`.ix-row[data-key="${key}"]`)!;
+const EPIC = "epic:acme/widgets#100";
+const settle = () => act(() => vi.advanceTimersByTimeAsync(0));
+const blocker = card({ id: "c9", kind: "blocker", ticket: "th-40", label: "ledger#40", text: "Add the deploy token, here: https://github.com/acme/ledger/issues/40" });
+
+function epicTree() {
+  return [
+    ticket(100, { isEpicWatcher: true, status: "running", title: "Epic 100" }),
+    ticket(12, { parentIssue: "acme/widgets#100", status: "running" }),
+    ticket(50, { parentIssue: "acme/widgets#100", title: "Sub epic 50" }),
+    ticket(13, { parentIssue: "acme/widgets#50" }),
+    ticket(40, { issue: "acme/ledger#40", label: "ledger#40", repo: "acme/ledger", title: "Ledger deploy" }),
+    ticket(1, { repo: null, upAt: minsAgo(400), lastProgressAt: minsAgo(400) }),
+    ticket(2, { repo: null }),
+    ticket(3, { repo: null, status: "running" }),
+  ];
+}
+
+describe("Issues in progress pane", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+    vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
+    localStorage.clear();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("says so when no ticket is open", async () => {
+    await mount({ tree: [] });
+    expect(screen.getByText("No open tickets. Launch an issue to start one.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Expand every group/ })).toBeNull();
+    expect(screen.getByTestId("summary")).toHaveTextContent("0 None open");
+  });
+
+  it("groups by initiative with the attention group first and healthy groups folded", async () => {
+    await mount({ tree: epicTree(), cards: [blocker] });
+    expect(groupIds()).toEqual(["repo:acme/ledger", EPIC, "ad_hoc"]);
+    expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "true");
+    expect(head("repo:acme/ledger")).toHaveTextContent("1 ticket · 1 blocked");
+    expect(head(EPIC)).toHaveAttribute("aria-expanded", "false");
+    expect(head(EPIC)).toHaveTextContent("Epic 100");
+    expect(head(EPIC)).toHaveTextContent("epic widgets#100");
+    expect(head(EPIC)).toHaveTextContent("(widgets#100, widgets#12, widgets#50, widgets#13)");
+    expect(head(EPIC)).toHaveTextContent("4 tickets · 1 running · 2 idle");
+    expect(head("ad_hoc")).toHaveTextContent("Standalone");
+    expect(screen.getByRole("button", { name: "Expand every group in Issues in progress" })).toHaveTextContent("Expand all");
+    expect(screen.getByTestId("summary")).toHaveTextContent("8 8 open · 1 needs you blocker");
+  });
+
+  it("leads an epic group with its watcher and contains sub-issues and nested sub-epics", async () => {
+    const { user } = await mount({ tree: epicTree(), cards: [blocker] });
+    await user.click(head(EPIC));
+    expect(screen.getByRole("status")).toHaveTextContent("Epic 100 expanded.");
+    expect(rowKeys(group(EPIC))).toEqual(["th-100", "th-12", "th-50", "th-13"]);
+    const watcher = row("th-100");
+    expect(watcher).toHaveAttribute("data-watcher");
+    expect(watcher).toHaveAttribute("aria-label", "widgets#100, epic watcher, running");
+    expect(watcher.querySelector(".ix-mk")).toHaveAttribute("data-lent");
+    expect(within(watcher).getByText("epic watcher")).toBeInTheDocument();
+    expect(within(watcher).getByText("Running")).toBeInTheDocument();
+    expect(row("th-12")).toHaveAttribute("data-rel", "child");
+    expect(within(row("th-12")).getByText("of widgets#100")).toBeInTheDocument();
+    expect(row("th-13")).toHaveAttribute("data-rel", "nested");
+    expect(within(row("th-13")).getByText("of widgets#50 → #100")).toBeInTheDocument();
+    const sub = group(EPIC).querySelector<HTMLElement>(".ix-sub")!;
+    expect(sub).toHaveTextContent("└─ Sub-epic widgets#50 (of widgets#100)");
+    expect(sub.nextElementSibling).toBe(row("th-13"));
+  });
+
+  it("folds idle standalone tickets into one line and expands or folds every group", async () => {
+    const { user } = await mount({ tree: epicTree(), cards: [blocker] });
+    await user.click(screen.getByRole("button", { name: "Expand every group in Issues in progress" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Every group expanded in Issues in progress.");
+    for (const id of groupIds()) expect(head(id!)).toHaveAttribute("aria-expanded", "true");
+    const quiet = within(group("ad_hoc")).getByRole("button", { name: "Fold 2 idle tickets: widgets#1, widgets#2" });
+    expect(quiet).toHaveAttribute("aria-expanded", "true");
+    expect(rowKeys(group("ad_hoc"))).toEqual(["th-3", "th-1", "th-2"]);
+    await user.click(quiet);
+    expect(row("th-1")).not.toBeVisible();
+    expect(row("th-3")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Expand every group in Issues in progress" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Expand every group in Issues in progress" }));
+    await user.click(screen.getByRole("button", { name: "Fold healthy groups in Issues in progress" }));
+    expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "true");
+    expect(head(EPIC)).toHaveAttribute("aria-expanded", "false");
+    expect(head("ad_hoc")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("status")).toHaveTextContent("Healthy groups folded in Issues in progress.");
+  });
+
+  it("groups by State and by Repo, remembers the choice, and folds healthy groups there too", async () => {
+    const { user } = await mount({ tree: epicTree(), cards: [blocker] });
+    await user.click(screen.getByRole("button", { name: "State" }));
+    expect(screen.getByRole("button", { name: "State" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("status")).toHaveTextContent("Issues in progress grouped by state.");
+    expect(localStorage.getItem("t3board.tixBy")).toBe("state");
+    expect(groupIds()).toEqual(["blocked", "run", "idle"]);
+    expect(head("run")).toHaveTextContent("Running");
+    expect(head("run")).toHaveTextContent("3 tickets");
+    expect(head("run")).not.toHaveTextContent("running");
+    expect(rowKeys(group("run"))).toEqual(["th-100", "th-12", "th-3"]);
+    expect(group("run").querySelector(".ix-sub")).toBeNull();
+    expect(row("th-100")).not.toHaveAttribute("data-watcher");
+    expect(head("idle")).toHaveAttribute("aria-expanded", "true");
+    await user.click(screen.getByRole("button", { name: "Fold healthy groups in Issues in progress" }));
+    expect(head("blocked")).toHaveAttribute("aria-expanded", "true");
+    expect(head("idle")).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(screen.getByRole("button", { name: "Repo" }));
+    expect(groupIds()).toEqual(["acme/ledger", "acme/widgets", ""]);
+    expect(head("")).toHaveTextContent("No repository");
+    await user.click(screen.getByRole("button", { name: "Switch tab" }));
+    await user.click(screen.getByRole("button", { name: "Switch tab" }));
+    expect(screen.getByRole("button", { name: "Repo" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "State" }));
+    expect(head("idle")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("groups under flow initiatives with the run line and nested epics from the rollup", async () => {
+    const init = rollup("run-1", {
+      name: "Pane port",
+      nestedEpics: [{ id: "acme/widgets#50", title: "Sub epic", parentId: "acme/widgets#100", openChildTickets: ["acme/widgets#13"] }],
+    });
+    const flow = flowWith([init], [node(100, "run-1"), node(12, "run-1"), node(13, "run-1")]);
+    const tree = [
+      ticket(100, { isEpicWatcher: true, status: "idle" }),
+      ticket(12, { parentIssue: "acme/widgets#100", status: "running" }),
+      ticket(13, { parentIssue: "acme/widgets#50" }),
+    ];
+    const { user } = await mount({ flow: true, tree }, flow);
+    await user.click(head("run-1"));
+    expect(head("run-1")).toHaveTextContent("Pane port");
+    expect(head("run-1")).toHaveTextContent("run-1 · epic widgets#100");
+    expect(head("run-1")).toHaveTextContent("3 tickets · 1 running · 1 idle · 2/5 done");
+    expect(within(row("th-100")).getByText("epic watcher · run-1")).toBeInTheDocument();
+    expect(within(row("th-100")).getByText("2/5 done · 1 running · 2 ready")).toHaveAttribute("data-run");
+    expect(group("run-1").querySelector(".ix-sub")).toHaveTextContent("└─ Sub-epic widgets#50 Sub epic (of widgets#100)");
+    expect(within(row("th-13")).getByText("of widgets#50 → #100")).toBeInTheDocument();
+  });
+
+  it("shows a multi-PR ticket's step, a blocked ticket's holds, and the card jump", async () => {
+    const flow = flowWith([], [node(41, null, { directUnlocksCount: 2, transitiveUnlocksCount: 5 })]);
+    const tree = [
+      ticket(12, {
+        status: "running",
+        progress: { step: 2, of: 3, merged: 1 },
+        workers: [worker("w-a", { status: "running" }), worker("w-b"), worker("w-c", { done: true, label: "w-c label" })],
+      }),
+      ticket(41, { status: "failed" }),
+      ticket(40, { issue: "acme/ledger#40", label: "ledger#40", repo: "acme/ledger" }),
+    ];
+    await mount({ flow: true, tree, cards: [blocker] }, flow);
+    expect(within(row("th-12")).getByText("Step 2/3")).toHaveAttribute("title", "Step 2 of 3 · 1 merged");
+    expect(row("th-12")).toHaveAttribute("data-step");
+    expect(within(row("th-41")).getByText("Holds 2/5")).toBeInTheDocument();
+    expect(within(row("th-41")).getByText("Failed")).toBeInTheDocument();
+    const jump = within(row("th-40")).getByRole("button", { name: "Blocked · in Needs you: go to the card for ledger#40" });
+    expect(jump).toHaveAttribute("data-tone", "fail");
+    expect(row("th-40").querySelector(".mark.spill")).toBeNull();
+  });
+
+  it("shows one worker, then every worker on request", async () => {
+    const tree = [
+      ticket(12, {
+        status: "running",
+        workers: [worker("w-b", { label: "widgets#12 PR 2/2" }), worker("w-a", { label: "widgets#12 PR 1/2", status: "running" }), worker("w-c", { done: true, label: "widgets#12 PR 0" })],
+      }),
+    ];
+    const { user } = await mount({ tree });
+    await user.click(head("repo:acme/widgets"));
+    const r = row("th-12");
+    expect([...r.querySelectorAll<HTMLElement>(".ix-w")].map((w) => w.dataset.worker)).toEqual(["w-a"]);
+    expect(within(r).getByText("PR 1/2")).toBeInTheDocument();
+    await user.click(within(r).getByRole("button", { name: "Show all 3 workers for widgets#12" }));
+    expect([...r.querySelectorAll<HTMLElement>(".ix-w")].map((w) => w.dataset.worker)).toEqual(["w-b", "w-a", "w-c"]);
+    await user.click(within(r).getByRole("button", { name: "Show fewer workers for widgets#12" }));
+    expect(r.querySelectorAll(".ix-w")).toHaveLength(1);
+    await user.click(within(r).getByRole("button", { name: "Show the 1 finished workers for widgets#12" }));
+    expect(r.querySelectorAll(".ix-w")).toHaveLength(3);
+  });
+
+  it("pauses, resumes and closes tickets through the API", async () => {
+    const tree = [
+      ticket(12, { status: "running", workers: [worker("w-p", { label: "widgets#12 PR 1/1", status: "paused", paused: true })] }),
+      ticket(7, { status: "paused", paused: true }),
+    ];
+    const { user, api } = await mount({ tree });
+    await user.click(screen.getByRole("button", { name: "Expand every group in Issues in progress" }));
+    expect(within(row("th-12")).queryByRole("button", { name: "Close widgets#12" })).toBeNull();
+    await user.click(within(row("th-12")).getByRole("button", { name: "Pause widgets#12" }));
+    expect(api.pauseLink).toHaveBeenCalledWith("th-12", true);
+    await user.click(within(row("th-12")).getByRole("button", { name: "Resume widgets#12 PR 1/1" }));
+    expect(api.pauseLink).toHaveBeenCalledWith("w-p", false);
+    await user.click(within(row("th-7")).getByRole("button", { name: "Resume widgets#7" }));
+    expect(api.pauseLink).toHaveBeenCalledWith("th-7", false);
+    await user.click(within(row("th-7")).getByRole("button", { name: "Close widgets#7" }));
+    expect(api.closeTicket).toHaveBeenCalledWith("th-7");
+  });
+
+  it("holds an action button while its request runs and shows a failure until closed", async () => {
+    const tree = [ticket(7)];
+    const { user, api } = await mount({ tree });
+    let fail: (e: unknown) => void = () => {};
+    vi.mocked(api.closeTicket).mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    await user.click(head("repo:acme/widgets"));
+    const close = within(row("th-7")).getByRole("button", { name: "Close widgets#7" });
+    await user.click(close);
+    expect(close).toHaveAttribute("aria-disabled", "true");
+    await user.click(screen.getByRole("button", { name: "Switch tab" }));
+    await user.click(screen.getByRole("button", { name: "Switch tab" }));
+    const again = within(row("th-7")).getByRole("button", { name: "Close widgets#7" });
+    expect(again).toHaveAttribute("aria-disabled", "true");
+    await user.click(again);
+    expect(api.closeTicket).toHaveBeenCalledTimes(1);
+    await act(async () => fail(new ApiError("http", "widgets#7 is still running.", 409, null)));
+    expect(screen.getByRole("alert")).toHaveTextContent("widgets#7 is still running.");
+    expect(again).not.toHaveAttribute("aria-disabled");
+    await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("offers Retry and Drop on a pending launch and reports a failed relaunch", async () => {
+    const tree = [
+      ticket(8, { thread: null, joined: false, launch: "stuck", status: "stuck", launchId: "L8" }),
+      ticket(9, { thread: "th-9", joined: false, launch: "joining", status: "launching", launchId: "L9" }),
+    ];
+    const { user, api } = await mount({ tree });
+    expect(screen.getByRole("button", { name: "Fold healthy groups in Issues in progress" })).toBeInTheDocument();
+    const stuck = row("pending:widgets#8");
+    expect(within(stuck).getByText("did not start")).toHaveAttribute("data-stuck");
+    expect(within(stuck).getByText("Launch did not start")).toBeInTheDocument();
+    expect(within(stuck).queryByRole("button", { name: /^Pause/ })).toBeNull();
+    const joining = row("th-9");
+    expect(within(joining).getByText("not joined yet")).toBeInTheDocument();
+    expect(within(joining).queryByRole("button", { name: "Retry the launch of widgets#9" })).toBeNull();
+    expect(within(joining).queryByRole("button", { name: /^(Pause|Close)/ })).toBeNull();
+
+    await user.click(within(stuck).getByRole("button", { name: "Retry the launch of widgets#8" }));
+    expect(api.pendingLaunch).toHaveBeenCalledWith("widgets#8", "retry", "L8");
+    await settle();
+    expect(screen.getByRole("status")).toHaveTextContent("Launching widgets#8 again.");
+    await user.click(within(joining).getByRole("button", { name: "Drop the launch of widgets#9" }));
+    expect(api.pendingLaunch).toHaveBeenCalledWith("widgets#9", "drop", "L9");
+    await settle();
+    expect(screen.getByRole("status")).toHaveTextContent("Dropped widgets#9's launch. Its slot is free.");
+
+    vi.mocked(api.pendingLaunch).mockResolvedValueOnce({ launch: { ok: false, error: "no free slot" } });
+    await user.click(within(stuck).getByRole("button", { name: "Retry the launch of widgets#8" }));
+    await settle();
+    expect(screen.getByRole("alert")).toHaveTextContent("Dropped widgets#8, but launching it again failed: no free slot");
+  });
+
+  it("inspects a ticket from its title, a worker, or its pull request chip", async () => {
+    const tree = [ticket(12, { status: "running", pr: pr(81, { readiness: { checks: "passing", mergeStateStatus: "CLEAN" } }), workers: [worker("w-1", { status: "running" })] })];
+    const { user, inspected } = await mount({ tree });
+    await user.click(head("repo:acme/widgets"));
+    await user.click(screen.getByRole("button", { name: "Inspect widgets#12: Ticket 12" }));
+    expect(row("th-12")).toHaveAttribute("data-inspected", "true");
+    await user.click(within(row("th-12")).getByText("w-1 label"));
+    act(() => within(row("th-12")).getByRole("button", { name: "Inspect worker w-1 label, running" }).focus());
+    await user.keyboard("{Enter}");
+    const chip = within(row("th-12")).getByRole("link", { name: "PR #81 ready to merge for widgets#12" });
+    expect(chip).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
+    expect(chip).toHaveTextContent("#81 ready");
+    await user.click(chip);
+    expect(inspected).toEqual([
+      { kind: "ticket", key: "th-12", worker: null },
+      { kind: "ticket", key: "th-12", worker: "w-1" },
+      { kind: "ticket", key: "th-12", worker: "w-1" },
+      { kind: "ticket", key: "th-12", worker: null },
+    ]);
+  });
+
+  it("hides the ticket's PR chip when a card already names it and shows its last message otherwise", async () => {
+    const gate = card({ ticket: "th-12", text: "Merge https://github.com/acme/widgets/pull/81 at d4db97c?" });
+    const tree = [ticket(12, { pr: pr(81) }), ticket(14, { last: { kind: "report", head: "Built the pane, see https://github.com/acme/widgets/pull/90" } })];
+    await mount({ tree, cards: [gate] });
+    expect(within(row("th-12")).queryByRole("link", { name: /^PR #81/ })).toBeNull();
+    expect(within(row("th-12")).getByRole("button", { name: "Merge gate · in Needs you: go to the card for widgets#12" })).toBeInTheDocument();
+    expect(within(row("th-14")).getByText("Built the pane, see #90")).toBeInTheDocument();
+  });
+
+  it("moves focus to the group header when a live update folds the focused row away", async () => {
+    const gate = card({ ticket: "th-12", text: "Merge https://github.com/acme/widgets/pull/81 at d4db97c?" });
+    const { emit } = await mount({ tree: [ticket(12)], cards: [gate] });
+    expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "true");
+    act(() => screen.getByRole("button", { name: "Inspect widgets#12: Ticket 12" }).focus());
+    await emit(boardState({ rev: 2, tree: [ticket(12)], cards: [] }));
+    expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "false");
+    expect(head("repo:acme/widgets")).toHaveFocus();
+  });
+
+  it("reflows rows by container width", () => {
+    const css = readFileSync(resolve(__dirname, "issues.css"), "utf8");
+    const blocks = new Map([...css.matchAll(/@container pane \(([^)]+)\) \{([\s\S]*?)\n\}/g)].map((m) => [m[1], m[2] ?? ""]));
+    expect(css).toMatch(/\.ix-list \{[^}]*overflow: auto/);
+    expect(blocks.get("max-width: 560px")).toMatch(/\.ix-side \{[^}]*grid-row: 2/);
+    expect(blocks.get("max-width: 360px")).toMatch(/\.ix-mk \{ display: none; \}/);
+    expect(blocks.get("max-width: 360px")).toMatch(/\.ix-seg-btn \{[^}]*flex: 1 1 0/);
+    expect(blocks.get("max-width: 220px")).toMatch(/\.ix-seg \{ flex-direction: column; \}/);
+    expect(blocks.get("max-width: 220px")).toMatch(/\.ix-age \{ display: none; \}/);
+  });
+});
