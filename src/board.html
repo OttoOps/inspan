@@ -869,20 +869,58 @@ dialog.cc-dlg { width: min(640px, calc(100vw - 32px)); max-width: none; max-heig
 dialog.cc-dlg[open] { display: flex; flex-direction: column; }
 dialog.cc-dlg::backdrop { background: rgb(6 9 14 / 0.55); }
 .cc-top { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
-.cc-top h2 { margin: 0; font: 700 15px/20px var(--mono); min-width: 0; overflow-wrap: anywhere; }
+.cc-top h2 { margin: 0; font: 800 17px/22px var(--sans); letter-spacing: -0.015em; min-width: 0; overflow-wrap: anywhere; }
+.cc-ref { flex: none; padding: 2px 6px; border-radius: 3px; background: var(--code-bg); color: var(--fg-2); font: 700 12px/16px var(--mono); }
+.cc-ref[hidden] { display: none; }
 .cc-top h2:focus { outline: none; }
 .cc-top h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .cc-top .btn { margin-left: auto; flex: none; }
-.cc-body { display: grid; gap: 14px; padding: 14px 16px; overflow: auto; min-height: 0; }
-.cc-body section { display: grid; gap: 6px; min-width: 0; }
-.cc-body h3 { margin: 0; font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-2); }
-#cc-ask { margin: 0; font-size: 15px; line-height: 21px; font-weight: 600; overflow-wrap: anywhere; }
+.cc-body { display: grid; gap: 18px; padding: 16px; overflow: auto; min-height: 0; }
+.cc-body section { display: grid; gap: 8px; min-width: 0; }
+.cc-body section[hidden] { display: none; }
+.cc-body h3, .cc-md .md-h { margin: 0; font: 700 11px/16px var(--mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-3); }
+.cc-decide { padding: 14px 16px; border: 1px solid var(--ochre-bd); border-radius: 4px; background: var(--ochre-bg); }
+.cc-decide h3 { color: var(--ochre-text); }
+.cc-decide.k-fail { border-color: var(--red-bd); background: var(--red-bg); }
+.cc-decide.k-fail h3 { color: var(--red-text); }
+.cc-decide.k-report { border-color: var(--border); background: var(--surface-2); }
+.cc-decide.k-report h3 { color: var(--fg-3); }
+#cc-ask { margin: 0; font-size: 15.5px; line-height: 1.35; font-weight: 700; overflow-wrap: anywhere; }
+#cc-ask[hidden], .cc-opts[hidden], .cc-here[hidden] { display: none; }
 #cc-det { margin: 0; overflow-wrap: anywhere; }
-.cc-body pre {
-  white-space: pre-wrap; overflow-wrap: anywhere; font: 400 14px/20px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2);
-}
+.cc-opts { display: grid; gap: 6px; }
+.cc-opt { display: grid; grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); gap: 12px; align-items: center; }
+.cc-opt .btn { height: auto; min-height: 32px; padding: 4px 13px; justify-content: center; white-space: normal; text-align: center; }
+.cc-why { color: var(--fg-2); font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.cc-here { margin: 0; font: 12.5px/1.4 var(--mono); overflow-wrap: anywhere; }
+.cc-md { display: grid; gap: 10px; min-width: 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.cc-md > * { margin: 0; }
+.cc-md .md-h { margin-top: 8px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+.cc-md .md-h:first-child { margin-top: 0; }
+.cc-md ul, .cc-md ol { display: grid; gap: 4px; padding-left: 20px; }
+.cc-md .md-sub { margin-top: 4px; }
+.cc-md li.md-task { list-style: none; margin-left: -20px; display: grid; grid-template-columns: 20px minmax(0, 1fr); }
+.cc-md li.md-task > ul, .cc-md li.md-task > ol, .cc-md li.md-task > dl { grid-column: 2; }
+.md-tick { font-weight: 700; color: var(--fg-3); }
+.t-done > .md-tick { color: var(--emerald); }
+.t-no > .md-tick { color: var(--red); }
+.cc-md .md-kv { display: grid; grid-template-columns: minmax(96px, max-content) minmax(0, 1fr); gap: 4px 14px; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2); }
+.cc-md li > .md-kv { margin-top: 6px; }
+.cc-md .md-kv dt { color: var(--fg-3); font-size: 12.5px; font-weight: 600; line-height: 1.6; }
+.cc-md .md-kv dd { margin: 0; min-width: 0; }
+.cc-md code { padding: 1px 5px; border-radius: 3px; background: var(--code-bg); color: var(--code-fg); font: 12.5px var(--mono); }
+.cc-md .md-tw { overflow-x: auto; }
+.cc-md .md-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.cc-md .md-table th { padding: 6px 8px; border-bottom: 1px solid var(--border-strong); color: var(--fg-3); font: 700 10.5px/1.3 var(--mono); letter-spacing: 0.04em; text-transform: uppercase; text-align: left; }
+.cc-md .md-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.cc-md .md-table .a-right { text-align: right; }
+.cc-md .md-table .a-center { text-align: center; }
+.cc-quote { padding: 10px 12px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2); }
 .cc-body .meta { margin: 0; }
+@media (max-width: 560px) {
+  .cc-opt, .cc-md .md-kv { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .cc-md .md-kv dd { margin-bottom: 6px; }
+}
 .cc-link { margin: 0; padding: 10px 16px; border-top: 1px solid var(--border); }
 .cc-link:empty { display: none; }
 .card .err, .perr { color: var(--fail); font-size: 13px; line-height: 18px; }
@@ -2744,25 +2782,28 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
   </div>
 </dialog>
 <dialog id="run-dlg" class="run-dlg" aria-labelledby="run-h" aria-describedby="run-sub"></dialog>
-<dialog id="cc-dlg" class="cc-dlg" aria-labelledby="cc-h">
+<dialog id="cc-dlg" class="cc-dlg" aria-labelledby="cc-ref cc-h">
   <div class="cc-top">
+    <span class="cc-ref" id="cc-ref" hidden></span>
     <h2 id="cc-h" tabindex="-1"></h2>
     <span id="cc-kw" hidden></span>
     <button class="btn quiet" type="button" id="cc-close">Close</button>
   </div>
   <div class="cc-body">
-    <section aria-labelledby="cc-ask-h">
-      <h3 id="cc-ask-h">Asked</h3>
+    <section class="cc-decide" id="cc-decide" aria-labelledby="cc-ask-h">
+      <h3 id="cc-ask-h">Your call</h3>
       <p id="cc-ask"></p>
+      <div class="cc-opts" id="cc-opts" role="group" aria-labelledby="cc-ask-h" hidden></div>
       <p class="meta" id="cc-det" hidden></p>
+      <p class="cc-here" id="cc-here" hidden></p>
     </section>
     <section id="cc-msg-sec" aria-labelledby="cc-msg-h">
-      <h3 id="cc-msg-h">Full message</h3>
-      <pre id="cc-msg"></pre>
+      <h3 id="cc-msg-h">Details</h3>
+      <div class="cc-md" id="cc-msg"></div>
     </section>
     <section id="cc-th-sec" aria-labelledby="cc-th-h">
       <h3 id="cc-th-h">Thread's last message</h3>
-      <pre id="cc-th" hidden></pre>
+      <div class="cc-md cc-quote" id="cc-th" hidden></div>
       <p class="meta" id="cc-th-note"></p>
     </section>
   </div>
@@ -3097,26 +3138,61 @@ function mdInline(s, tail, inLabel, end) {
   return out;
 }
 
+const MD_SEP = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+const mdCells = (line) => line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/).map((x) => x.trim().replace(/\\\|/g, "|"));
+
 function mdBlocks(src, cut) {
   const lines = String(src || "").replace(/\r\n?/g, "\n").replace(/\s+$/, "").split("\n");
   const blocks = [];
   cut = !!cut && /\.\.\.$/.test(lines[lines.length - 1]);
-  let cur = null;
+  let cur = null, top = null, skip = -1;
   lines.forEach((raw, n) => {
+    if (n === skip) return;
     const end = n === lines.length - 1;
     const tail = cut && end;
     const line = raw.replace(/\s+$/, "");
+    const inl = (t) => mdInline(t, tail, false, end);
     let m;
-    if (!line.trim()) cur = null;
-    else if ((m = /^\s*(\d{1,9})[.)]\s+(.*)$/.exec(line)) || (m = /^\s*([-*+])\s+(.*)$/.exec(line))) {
+    if (!line.trim()) { cur = null; return; }
+    if (cur && cur.t === "table" && line.includes("|")) { cur.rows.push(mdCells(line).map(inl)); return; }
+    if (line.includes("|") && n + 1 < lines.length && MD_SEP.test(lines[n + 1]) && MD_SEP.exec(lines[n + 1])[0].includes("-")) {
+      const head = mdCells(line);
+      const align = mdCells(lines[n + 1]).map((x) => /^:-+:$/.test(x) ? "center" : /-:$/.test(x) ? "right" : /^:-/.test(x) ? "left" : "");
+      blocks.push((cur = { t: "table", head: head.map(inl), align, rows: [] }));
+      top = null;
+      skip = n + 1;
+      return;
+    }
+    if ((m = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?$/.exec(line))) {
+      blocks.push({ t: "h", level: m[1].length, lines: [inl(m[2])] });
+      cur = top = null;
+      return;
+    }
+    const ind = /^\s*/.exec(raw)[0].replace(/\t/g, "    ").length;
+    if ((m = /^\s*(\d{1,9})[.)]\s+(.*)$/.exec(line)) || (m = /^\s*([-*+])\s+(.*)$/.exec(line))) {
       const t = /\d/.test(m[1]) ? "ol" : "ul";
-      if (!cur || cur.t !== t) blocks.push((cur = { t, start: t === "ol" ? Number(m[1]) : 0, items: [] }));
-      cur.items.push([mdInline(m[2], tail, false, end)]);
-    } else if (cur && cur.t !== "p" && /^\s/.test(raw)) cur.items[cur.items.length - 1].push(mdInline(line.trim(), tail, false, end));
-    else if (cur && cur.t === "p") cur.lines.push(mdInline(line, tail, false, end));
-    else blocks.push((cur = { t: "p", lines: [mdInline(line, tail, false, end)] }));
+      if (top && ind >= top.ind + 2) {
+        if (!cur || cur.t !== t || !cur.depth) blocks.push((cur = { t, start: t === "ol" ? Number(m[1]) : 0, items: [], depth: 1 }));
+      } else if (!cur || cur.t !== t || cur.depth) {
+        const cont = !!cur && cur.depth && top && top.t === t;
+        blocks.push((cur = { t, start: t === "ol" ? (cont ? top.start + top.n : Number(m[1])) : 0, items: [], cont }));
+        if (!cont) top = { t, ind, start: cur.start, n: 0 };
+      }
+      if (!cur.depth) top.n += 1;
+      cur.items.push([inl(m[2])]);
+    } else if (cur && cur.items && /^\s/.test(raw)) cur.items[cur.items.length - 1].push(inl(line.trim()));
+    else if (cur && cur.t === "p") cur.lines.push(inl(line));
+    else { blocks.push((cur = { t: "p", lines: [inl(line)] })); top = null; }
   });
   return blocks;
+}
+
+const mdAll = (b) => b.lines || (b.items ? b.items.flat() : [b.head, ...b.rows].flat());
+
+function mdMap(b, f) {
+  if (b.lines) return { ...b, lines: b.lines.map(f) };
+  if (b.items) return { ...b, items: b.items.map((it) => it.map(f)) };
+  return { ...b, head: b.head.map(f), rows: b.rows.map((r) => r.map(f)) };
 }
 
 function mdLinkText(n) {
@@ -3145,8 +3221,9 @@ function mdPlain(inl) {
 const mdMark = (b, k) => b.t === "ol" ? (b.start + k) + ". " : "• ";
 
 function answerPlain(src, cut, ix) {
-  return refBlocks(mdBlocks(src, cut), ix).flatMap((b) => b.t === "p" ? [b.lines.map(mdPlain).join("\n")]
-    : b.items.map((it, k) => mdMark(b, k) + it.map(mdPlain).join("\n"))).join("\n");
+  return refBlocks(mdBlocks(src, cut), ix).flatMap((b) => b.lines ? [b.lines.map(mdPlain).join("\n")]
+    : b.items ? b.items.map((it, k) => (b.depth ? "  " : "") + mdMark(b, k) + it.map(mdPlain).join("\n"))
+    : [b.head, ...b.rows].map((r) => r.map(mdPlain).join(" | "))).join("\n");
 }
 
 function plainAnswer(el, text) {
@@ -3155,6 +3232,83 @@ function plainAnswer(el, text) {
 }
 
 const mdLines = (ls) => ls.flatMap((l, k) => k ? [h("br"), ...mdNodes(l)] : mdNodes(l));
+
+const MD_TASK = /^\s*(\[[ xX]\]|[\u2713\u2714\u2717\u2718\u2610])\s+/;
+const MD_TICK = { done: ["\u2713", "Done: "], todo: ["\u2610", "To do: "], no: ["\u2717", "Not done: "] };
+
+function mdTask(it) {
+  const f = it[0] && it[0][0];
+  const m = f && f.t === "text" ? MD_TASK.exec(f.s) : null;
+  if (!m) return null;
+  const k = /[xX\u2713\u2714]/.test(m[1]) ? "done" : /[\u2717\u2718]/.test(m[1]) ? "no" : "todo";
+  const rest = f.s.slice(m[0].length);
+  return { k, lines: [[...(rest ? [{ t: "text", s: rest }] : []), ...it[0].slice(1)], ...it.slice(1)] };
+}
+
+function mdKv(it) {
+  const l = it[0] || [];
+  const b = l[0];
+  if (!b || b.t !== "b") return null;
+  const key = mdPlain(b.kids).trim();
+  const r = l[1];
+  if (key.endsWith(":") && key.length > 1) return { key: key.slice(0, -1).trim(), lines: [l.slice(1), ...it.slice(1)] };
+  if (r && r.t === "text" && /^\s*:/.test(r.s)) return { key, lines: [[{ t: "text", s: r.s.replace(/^\s*:\s*/, "") }, ...l.slice(2)], ...it.slice(1)] };
+  return null;
+}
+
+function mdTrim(lines) {
+  const out = lines.map((l) => l.slice());
+  const first = out[0] || [];
+  if (first[0] && first[0].t === "text") first[0] = { t: "text", s: first[0].s.replace(/^\s+/, "") };
+  return out.filter((l, k) => k === 0 || l.length);
+}
+
+function mdItem(it) {
+  const task = mdTask(it);
+  if (!task) return h("li", null, mdLines(it));
+  const [glyph, said] = MD_TICK[task.k];
+  return h("li", { class: "md-task t-" + task.k }, h("span", { class: "md-tick", "aria-hidden": "true" }, glyph), h("span", { class: "sr" }, said), mdLines(task.lines));
+}
+
+const MD_NUM = /^[\s\d.,:%+\-\u2013/]*\d[\s\d.,:%+\-\u2013/]*$/;
+
+function mdTable(b) {
+  const num = b.head.map((_, i) => b.rows.length > 0 && b.rows.every((r) => { const t = mdPlain(r[i] || []).trim(); return !t || t === "-" || MD_NUM.test(t); }));
+  const cls = (i) => b.align[i] ? "a-" + b.align[i] : num[i] ? "a-right num" : null;
+  return h("div", { class: "md-tw" }, h("table", { class: "md-table" },
+    h("thead", null, h("tr", null, b.head.map((c, i) => h("th", { scope: "col", class: cls(i) }, mdNodes(c))))),
+    h("tbody", null, b.rows.map((r) => h("tr", null, b.head.map((_, i) => h("td", { class: cls(i) }, mdNodes(r[i] || []))))))));
+}
+
+function mdEls(blocks, opt) {
+  const out = [];
+  let list = null, last = null;
+  for (const b of blocks) {
+    const own = opt && opt.own ? opt.own(b) : null;
+    if (own) { out.push(own); list = last = null; continue; }
+    if (b.items) {
+      const kvs = opt && opt.kv ? b.items.map(mdKv) : [];
+      if (kvs.length && kvs.every(Boolean)) {
+        const at = last;
+        const kids = kvs.flatMap((x) => [h("dt", null, x.key), (last = h("dd", null, mdLines(mdTrim(x.lines))))]);
+        if (b.depth && at) { at.append(h("dl", { class: "md-kv" }, kids)); last = at; continue; }
+        out.push((list = h("dl", { class: "md-kv" }, kids)));
+        continue;
+      }
+      const lis = b.items.map(mdItem);
+      if (b.depth && last) { last.append(h(b.t, { class: "md-sub" }, lis)); continue; }
+      if (b.cont && list && list.tagName === b.t.toUpperCase()) { list.append(...lis); last = lis[lis.length - 1]; continue; }
+      out.push((list = h(b.t, { start: b.t === "ol" && b.start !== 1 ? String(b.start) : null }, lis)));
+      last = lis[lis.length - 1];
+      continue;
+    }
+    list = last = null;
+    if (b.t === "h") out.push(h("h4", { class: "md-h" }, mdLines(b.lines)));
+    else if (b.t === "table") out.push(mdTable(b));
+    else out.push(h("p", null, mdLines(b.lines)));
+  }
+  return out;
+}
 
 function renderAnswer(el, src, cut, ix, lay) {
   src = String(src || "");
@@ -3170,9 +3324,7 @@ function renderAnswer(el, src, cut, ix, lay) {
   const was = el._md;
   refPaint(el, key, () => {
     el._relay = [];
-    const nodes = blocks.map((b) => b.lay ? h("div", { class: "lay", role: "list" }, b.lay.map((x) => layEl(x, el._relay)))
-      : b.t === "p" ? h("p", null, mdLines(b.lines))
-      : h(b.t, { start: b.t === "ol" && b.start !== 1 ? String(b.start) : null }, b.items.map((it) => h("li", null, mdLines(it)))));
+    const nodes = mdEls(blocks, { own: (b) => b.lay ? h("div", { class: "lay", role: "list" }, b.lay.map((x) => layEl(x, el._relay))) : null });
     relay();
     return nodes;
   });
@@ -3183,7 +3335,7 @@ function renderAnswer(el, src, cut, ix, lay) {
 const LAY_SEP = /^\s*(?:[:;,]|[-\u2013\u2014](?=\s))?\s*/;
 
 function layBlock(b, ix) {
-  if (b.t === "p") return b;
+  if (!b.items || b.depth || b.cont) return b;
   const lay = b.items.map((it) => layItem(it, ix));
   return lay.every(Boolean) ? { ...b, lay } : b;
 }
@@ -3555,14 +3707,13 @@ function refInline(inl, ix, lead, tail) {
 
 function refBlocks(blocks, ix) {
   if (!ix) return blocks;
-  return blocks.map((b) => b.t === "p" ? { ...b, lines: b.lines.map((l) => refInline(l, ix)) }
-    : { ...b, items: b.items.map((it) => it.map((l) => refInline(l, ix))) });
+  return blocks.map((b) => mdMap(b, (l) => refInline(l, ix)));
 }
 
 function refSig(blocks) {
   const sigs = [];
   const walk = (inl) => { for (const n of inl) { if (n.t === "ref") sigs.push(n.ref.sig); else if (n.kids) walk(n.kids); } };
-  for (const b of blocks) for (const l of b.t === "p" ? b.lines : b.items.flat()) walk(l);
+  for (const b of blocks) for (const l of mdAll(b)) walk(l);
   return sigs.length ? "\u0000" + sigs.join("\u0000") : "";
 }
 
@@ -4922,6 +5073,109 @@ function loadCardThread(card, c) {
     .catch((e) => done({ error: String((e && e.message) || e) }));
 }
 
+const ACT_MARK = "**ACTION NEEDED:**";
+const HERE_AT = /,? here:\s*`?https?:\/\//;
+
+function gateBody(text) {
+  const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+  const i = lines.findIndex((l) => l.includes(ACT_MARK));
+  if (i < 0) return lines.join("\n");
+  const l = lines[i], at = l.indexOf(ACT_MARK);
+  const act = l.slice(at);
+  const hi = unquoted(act).search(HERE_AT);
+  const rest = hi < 0 ? "" : ((/^,? here:\s*`?https?:\/\/[^\s`]+?`?(?:\s*\.)?(?:\s+(.*))?$/s.exec(act.slice(hi)) || [])[1] || "");
+  const keep = [l.slice(0, at).trim(), rest.trim()].filter(Boolean).join(" ");
+  if (keep) lines[i] = keep;
+  else lines.splice(i, 1);
+  return lines.join("\n").replace(/^\s*\n/, "");
+}
+
+const optKey = (t) => String(t || "").trim().replace(/:$/, "").trim().replace(/^["“'‘]|["”'’]$/g, "").trim().toLowerCase();
+const OPT_SEP = /^\s*[:\-–—]\s*/;
+
+function optItem(it, want) {
+  const l = it[0] || [];
+  const f = l[0];
+  if (!f) return null;
+  let i, first;
+  if (f.t === "b" || f.t === "code") {
+    i = want.get(optKey(f.t === "b" ? mdPlain(f.kids) : f.s));
+    const r = l[1];
+    first = r && r.t === "text" ? [{ t: "text", s: r.s.replace(OPT_SEP, "") }, ...l.slice(2)] : l.slice(1);
+  } else if (f.t === "text") {
+    const m = /^\s*["“]([^"”]+)["”]/.exec(f.s);
+    if (!m || !OPT_SEP.test(f.s.slice(m[0].length))) return null;
+    i = want.get(optKey(m[1]));
+    first = [{ t: "text", s: f.s.slice(m[0].length).replace(OPT_SEP, "") }, ...l.slice(1)];
+  }
+  if (i === undefined) return null;
+  return { i, lines: [first, ...it.slice(1)].filter((x) => mdPlain(x).trim()) };
+}
+
+function gateParts(c, body) {
+  const opts = answerable(c) ? c.options || [] : [];
+  const want = new Map(opts.map((o, i) => [optKey(o), i]));
+  const why = opts.map(() => null);
+  let ask = null;
+  const blocks = [];
+  let dropped = false;
+  for (const b of mdBlocks(body)) {
+    if (b.depth && dropped) continue;
+    dropped = false;
+    const l = b.t === "p" ? b.lines[0] || [] : [];
+    if (!ask && l[0] && l[0].t === "b" && /^decide:?$/i.test(mdPlain(l[0].kids).trim())) {
+      const r = l[1];
+      ask = [r && r.t === "text" ? [{ t: "text", s: r.s.replace(/^\s*:?\s*/, "") }, ...l.slice(2)] : l.slice(1), ...b.lines.slice(1)];
+      continue;
+    }
+    if (b.items && !b.depth && want.size) {
+      const items = b.items.filter((it) => {
+        const hit = optItem(it, want);
+        if (!hit || why[hit.i]) return true;
+        why[hit.i] = hit.lines;
+        return false;
+      });
+      if (!items.length) { dropped = true; continue; }
+      if (items.length < b.items.length) { blocks.push({ ...b, items }); continue; }
+    }
+    blocks.push(b);
+  }
+  return { ask, why, blocks };
+}
+
+function optWhy(c) {
+  const opts = c.options || [];
+  let s = unmark(actionOf(c.text).line).replace(/\s+/g, " ");
+  const hi = unquoted(s).search(HERE_AT);
+  if (hi >= 0) s = s.slice(0, hi);
+  const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const at = opts.map((o, i) => {
+    const m = new RegExp("[\"“]" + esc(o) + "[\"”]", "u").exec(s);
+    return m ? { i, start: m.index, end: m.index + m[0].length } : null;
+  }).filter(Boolean).sort((a, b) => a.start - b.start);
+  const why = opts.map(() => null);
+  at.forEach((x, k) => {
+    const seg = s.slice(x.end, k + 1 < at.length ? at[k + 1].start : s.length)
+      .replace(/,?\s*(?:\b(?:or|and)\b)?\s*(?:\b(?:reply|answer|say)\b)?\s*$/i, "")
+      .replace(/,? (?:or review it first|or reply with changes)$/i, "")
+      .replace(/^\s*[,:;\-–—]?\s*/, "").replace(/^(?:to|and|so)\s+/i, "").trim();
+    if (seg) why[x.i] = cap(seg);
+  });
+  return why;
+}
+
+function linkName(href, fallback) {
+  const m = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/compare\/([^?#\s]+)/.exec(href || "");
+  return m ? "Diff " + decodeURIComponent(m[1]).replace(/\.\.\.?/, "…") : fallback;
+}
+
+function ctxAnswer(n) {
+  const card = cardCtx.card;
+  const b = card ? card.querySelector('[data-opt="' + n + '"]') : null;
+  closeCardCtx(!b);
+  if (b && b.isConnected) { b.focus(); b.click(); }
+}
+
 function paintCardCtx() {
   const card = cardCtx.card;
   if (card && card._card) cardCtx.c = card._card;
@@ -4929,25 +5183,65 @@ function paintCardCtx() {
   if (!card || !c) return;
   const p = parseAsk(c, true);
   const ix = refIndex(c.at, c.text);
-  setText($("cc-h"), c.label || "Card " + c.id);
+  const named = /^(\S+#\d+):\s+(.+)$/s.exec(c.label || "");
+  setText($("cc-h"), named ? cap(named[2].trim()) : c.label || "Card " + c.id);
+  setText($("cc-ref"), named ? named[1] : "");
+  $("cc-ref").hidden = !named;
   const word = cardWord(c);
   const kw = $("cc-kw");
   kw.hidden = !word;
   if (word) setStatusPill(kw, FAIL_KINDS.has(c.kind) ? "fail" : c.kind === "report" ? "report" : "need", word, "kw");
-  refText($("cc-ask"), p.ask, ix);
-  $("cc-det").hidden = !p.detail;
-  refText($("cc-det"), p.detail, ix);
+  const tone = FAIL_KINDS.has(c.kind) ? "fail" : c.kind === "report" ? "report" : "gate";
+  setAttr($("cc-decide"), "class", "cc-decide k-" + tone);
+  setText($("cc-ask-h"), tone === "report" ? "Reported" : "Your call");
   const f = card._full;
-  $("cc-msg-sec").hidden = !c.handle;
-  if (c.handle) refText($("cc-msg"), f ? f.text : "Loading...", f && f.ok ? refIndex(c.at) : null);
+  const ok = !!(c.handle && f && f.ok);
+  const parts = ok ? gateParts(c, gateBody(f.text)) : { ask: null, why: [], blocks: [] };
+  const opts = answerable(c) ? c.options || [] : [];
+  const said = optWhy(c);
+  const why = opts.map((_, i) => parts.why[i] ? { md: parts.why[i] } : said[i] ? { text: said[i] } : null);
+  const rows = opts.length >= 2 && why.every(Boolean);
+  const ask = $("cc-ask");
+  const asked = parts.ask && parts.ask.map((l) => ix ? refInline(l, ix) : l);
+  if (asked) refPaint(ask, "\u0000decide" + JSON.stringify(parts.ask) + refSig([{ t: "p", lines: asked }]), () => mdLines(asked));
+  else refText(ask, p.ask, ix);
+  ask.hidden = !parts.ask && rows;
+  const box = $("cc-opts");
+  box.hidden = !opts.length;
+  const whyMd = why.map((w) => w && w.md ? w.md.map((l) => ix ? refInline(l, ix) : l) : null);
+  refPaint(box, "\u0000opts" + JSON.stringify([opts, why, inst(c)]) + refSig([{ t: "p", lines: whyMd.flat().filter(Boolean) }]), () => opts.map((o, i) => {
+    const w = why[i];
+    const note = !w ? null : w.md ? h("span", { class: "cc-why" }, mdLines(whyMd[i])) : h("span", { class: "cc-why" });
+    if (note && w.text) refText(note, w.text, ix);
+    return h("div", { class: "cc-opt" },
+      h("button", { class: "btn answer", type: "button", "data-copt": String(i + 1), "aria-label": o + ", reply to " + cardLabel(c), onclick: () => ctxAnswer(i + 1) }, o),
+      note);
+  }));
+  $("cc-det").hidden = ok || !p.detail;
+  refText($("cc-det"), ok ? "" : p.detail, ix);
+  const here = $("cc-here");
+  const hl = p.link && safeUrl(p.link.href);
+  here.hidden = !hl;
+  if (hl) setLink(here, hl, "↗ " + linkName(hl, p.link.text), linkName(hl, p.link.text));
+  else if (here.firstChild) here.replaceChildren();
+  const msg = $("cc-msg");
+  const mix = ok ? refIndex(c.at) : null;
+  const blocks = mix ? refBlocks(parts.blocks, mix) : parts.blocks;
+  $("cc-msg-sec").hidden = !c.handle || (ok && !blocks.length);
+  if (!ok) refText(msg, f ? f.text : "Loading...", null);
+  else refPaint(msg, "\u0000md" + f.text + JSON.stringify(opts) + refSig(blocks), () => mdEls(blocks, { kv: true }));
   const t = card._thread;
-  const said = t && typeof t.message === "string" ? t.message.trim() : "";
-  const same = said && f && f.ok && said === String(f.text || "").trim();
-  const note = (!t || t.loading) && !said ? "Loading the thread's last message." : t.remote ? "The thread's last message shows only on this machine's board."
-    : t.error ? "The thread's last message did not load: " + t.error : !said ? "The thread has no message to show." : same ? "The thread's last message is the message above." : "";
+  const last = t && typeof t.message === "string" ? t.message.trim() : "";
+  const same = last && f && f.ok && last === String(f.text || "").trim();
+  const note = (!t || t.loading) && !last ? "Loading the thread's last message." : t.remote ? "The thread's last message shows only on this machine's board."
+    : t.error ? "The thread's last message did not load: " + t.error : !last ? "The thread has no message to show." : same ? "The thread's last message is the message above." : "";
   $("cc-th-sec").hidden = false;
-  $("cc-th").hidden = !said || same;
-  if (said && !same) refText($("cc-th"), said, refIndex(c.at));
+  $("cc-th").hidden = !last || same;
+  if (last && !same) {
+    const tix = refIndex(c.at);
+    const tb = tix ? refBlocks(mdBlocks(last), tix) : mdBlocks(last);
+    refPaint($("cc-th"), "\u0000th" + last + refSig(tb), () => mdEls(tb, { kv: true }));
+  }
   setText($("cc-th-note"), note);
   $("cc-th-note").hidden = !note;
   const link = $("cc-link");
