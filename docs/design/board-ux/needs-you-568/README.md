@@ -106,8 +106,9 @@ Each waiting card is one tile, read from top to bottom:
      line says `Report`.
    - The age is a relative time with the absolute time in its tooltip
      (`G8`).
-   - `⋯` opens a menu with Reply in your own words, Full message, the
-     issue or PR link, and Dismiss.
+   - `⋯` opens a menu with Full message, the issue or PR link, Dismiss,
+     and Reply in your own words on a card with a ticket to reply to, the
+     same check `NeedsYou.tsx` makes today.
 
 Pressing an answer starts the existing Undo window in the foot, in place of
 the buttons, so nothing in the tile moves (`U3`, `U8`).
@@ -121,7 +122,9 @@ the reader tells them apart and each answer goes to its own card.
 - Tiles sit in a grid of `repeat(auto-fit, minmax(min(340px, 100%), 1fr))`:
   four across at 2000 px, three or four at 1440, and one column that shrinks
   to the pane in a narrow dock or at 390 px. In a tile narrower than its
-  answers, the answers wrap to a second line. The existing 260 px dock test
+  answers, the answers wrap to a second line, and each answer button is at
+  most the tile's width, its text wrapping inside it as `needs.css` does
+  today. The existing 260 px dock test
   in `web/e2e/needs.spec.ts` keeps passing. Every
   tile in a row is the same height, so numbers, titles and buttons line up
   across the row.
@@ -167,14 +170,20 @@ before it merges:
 
 1. Make fresh variants of the live state with
    [`g1_variant.py`](../meta-work/calibration/g1_variant.py). On a rerun,
-   take a new seed until no number or free-text reply repeats one from an
-   earlier round's `truth.json`.
+   take a new seed until no number or free-text reply the still shows
+   repeats one from an earlier round's still, and add phrases to the
+   tool's reply pool when it runs short.
 2. Capture the `/v2` board on each variant, at 2000x1250 dark, comfortable
    rows, Workspace and Dispatch. [`live/replay.py`](../live/replay.py)
    serves only the board at `/`, and the snapshot predates fields the React
    board needs, such as `capacity`. So serve the built `/v2` page through
-   the Playwright fixture adapter in `web/e2e/board.ts` (`serveBoard`), fed
-   the variant with those fields filled in the current `/api/state` shape.
+   the Playwright fixture adapter in `web/e2e/board.ts`, `serveBoard` and
+   `holdStream` together as `web/e2e/needs.spec.ts` does, so the event
+   stream stays open and the board stays online. Feed it the variant with
+   those fields filled in the current `/api/state` shape, taking every
+   structured number, such as a PR's `number`, from the variant's
+   renumbered text so no original number shows. Before each capture,
+   check that every reply control is enabled.
 3. Check the floor on `/v2`: every card wholly in view, with its ticket key
    and its answers. The `needs.G1` gate in `build/run.sh` checks the board
    at `/` only.

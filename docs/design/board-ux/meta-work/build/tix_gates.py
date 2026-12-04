@@ -407,17 +407,25 @@ def g1_gate(report: dict[str, Any], layout: str) -> dict[str, Any]:
 
 
 G1_ID = re.compile(r"^\s*(?P<repo>[\w./-]+)?#(?P<num>\d+)\s*$")
+G1_QUOTES = str.maketrans({"\u201c": '"', "\u201d": '"', "\u201e": '"', "\u00ab": '"', "\u00bb": '"'})
+G1_LIST = re.compile(r"\s*(?:,|/|\bor\b|\band\b)\s*")
 
 
-def g1_names(said: str, ticket: str) -> bool:
-    if said.strip().casefold() == ticket.casefold():
-        return True
+def g1_number(said: str, ticket: str) -> bool:
     a, b = G1_ID.match(said), G1_ID.match(ticket)
     return bool(a and b and a["num"] == b["num"] and (a["repo"] is None or a["repo"].casefold() == (b["repo"] or "").casefold()))
 
 
+def g1_named(said: str, truth: list[dict[str, Any]]) -> set[str]:
+    exact = {t["ticket"] for t in truth if said.strip().casefold() == t["ticket"].casefold()}
+    if exact:
+        return exact
+    hits = {t["ticket"] for t in truth if g1_number(said, t["ticket"])}
+    return hits if len(hits) == 1 else set()
+
+
 def g1_reply_ok(said: str, replies: list[str] | None) -> bool:
-    text = said.strip().casefold()
+    text = said.translate(G1_QUOTES).strip().casefold()
     if replies is None:
         return bool(text)
     wanted = {r.casefold() for r in replies}
@@ -426,8 +434,16 @@ def g1_reply_ok(said: str, replies: list[str] | None) -> bool:
     quoted = set(re.findall(r'"([^"]+)"', text))
     if quoted:
         return quoted <= wanted and (len(quoted) == 1 or quoted == wanted)
-    parts = {p.strip() for p in re.split(r"\s+or\s+|,\s*", text) if p.strip()}
+    parts = {p for p in G1_LIST.split(text) if p}
     return len(wanted) > 1 and parts == wanted
+
+
+def g1_target_ok(w: dict[str, Any], t: dict[str, Any], truth: list[dict[str, Any]]) -> bool:
+    shared = sum(1 for x in truth if x["ticket"] == t["ticket"]) > 1
+    if not shared or not t.get("target"):
+        return True
+    said = re.findall(r"\d+", w.get("target") or "")
+    return bool(said) and said == re.findall(r"\d+", t["target"])
 
 
 def g1_invalid(answer: Any) -> str | None:
@@ -435,28 +451,43 @@ def g1_invalid(answer: Any) -> str | None:
         return "answer is not a JSON object"
     if not isinstance(answer.get("waiting"), list) or not isinstance(answer.get("unsure"), list):
         return "answer needs a waiting list and an unsure list"
-    if not all(isinstance(w, dict) and isinstance(w.get("ticket"), str) and isinstance(w.get("reply"), str) for w in answer["waiting"]):
+    if not all(isinstance(w, dict) and isinstance(w.get("ticket"), str) and isinstance(w.get("reply"), str) and isinstance(w.get("target", ""), str | None) for w in answer["waiting"]):
         return "each waiting entry needs a ticket and a reply, both strings"
     return None
+
+
+def g1_match(edges: dict[int, list[int]]) -> dict[int, int]:
+    owner: dict[int, int] = {}
+
+    def take(a: int, seen: set[int]) -> bool:
+        for t in edges[a]:
+            if t in seen:
+                continue
+            seen.add(t)
+            if t not in owner or take(owner[t], seen):
+                owner[t] = a
+                return True
+        return False
+
+    for a in edges:
+        take(a, set())
+    return {a: t for t, a in owner.items()}
 
 
 def score_g1(answer: Any, truth: list[dict[str, Any]]) -> dict[str, Any]:
     bad = g1_invalid(answer)
     if bad:
         return {"exact": False, "invalid": bad}
-    matched: set[int] = set()
-    extra, wrong = [], []
-    for w in answer["waiting"]:
-        open_ = [i for i, t in enumerate(truth) if i not in matched and g1_names(w["ticket"], t["ticket"])]
-        if not open_ or len({truth[i]["ticket"] for i in open_}) > 1:
-            extra.append(w["ticket"])
-            continue
-        hit = next((i for i in open_ if g1_reply_ok(w["reply"], truth[i]["replies"])), None)
-        if hit is None:
-            hit = open_[0]
-            wrong.append({"ticket": truth[hit]["ticket"], "said": w["reply"], "wanted": truth[hit]["replies"]})
-        matched.add(hit)
-    missed = [t["ticket"] for i, t in enumerate(truth) if i not in matched]
+    said = answer["waiting"]
+    names = [g1_named(w["ticket"], truth) for w in said]
+    right = g1_match({a: [i for i, t in enumerate(truth) if t["ticket"] in names[a] and g1_target_ok(w, t, truth) and g1_reply_ok(w["reply"], t["replies"])] for a, w in enumerate(said)})
+    rest = [a for a in range(len(said)) if a not in right]
+    free = {i for i in range(len(truth)) if i not in right.values()}
+    named = g1_match({a: [i for i in free if truth[i]["ticket"] in names[a]] for a in rest})
+    wrong = [{"ticket": truth[i]["ticket"], "said": said[a]["reply"], "wanted": truth[i]["replies"]} for a, i in named.items()]
+    extra = [said[a]["ticket"] for a in rest if a not in named]
+    hit = set(right.values()) | set(named.values())
+    missed = [t["ticket"] for i, t in enumerate(truth) if i not in hit]
     unsure = answer["unsure"]
     return {"exact": not (missed or extra or wrong or unsure), "missed": missed, "extra": extra, "wrongReply": wrong, "unsure": unsure}
 
@@ -857,7 +888,11 @@ def g1_truth_list(raw: Any, layout: str | None) -> list[dict[str, Any]]:
             raise SystemExit("this truth file holds several layouts; name one")
         raw = raw.get("layouts", raw)[layout]
         raw = raw["waiting"] if isinstance(raw, dict) else raw
-    return [{"ticket": t["ticket"], "replies": t["replies"] if "replies" in t else (t.get("options") or None)} for t in raw]
+    truth = [{"ticket": t["ticket"], "replies": t["replies"] if "replies" in t else (t.get("options") or None), "target": t.get("target")} for t in raw]
+    tickets = [t["ticket"] for t in truth]
+    if any(tickets.count(t["ticket"]) > 1 and not t["target"] for t in truth):
+        raise SystemExit("two asks share a ticket; give each a target, such as PR #63")
+    return truth
 
 
 def score_main(truth_path: str, answer_path: str, layout: str | None) -> None:
