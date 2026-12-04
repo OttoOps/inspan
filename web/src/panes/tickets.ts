@@ -97,13 +97,20 @@ export function workerState(w: TreeWorker, cards: readonly PlacedCard[]): Ticket
   return s;
 }
 
+const LIVE = ["run", "launch", "wait"] as const;
+
 export function ticketState(t: Ticket, cards: readonly PlacedCard[]): TicketState {
   if (t.status === "stuck") return "fail";
   if (cards.length) return "need";
   if (t.done) return "done";
   const all = [ownState(t.status), ...(t.workers ?? []).filter((w) => !w.done).map((w) => workerState(w, cards))];
-  for (const k of ["fail", "run", "launch", "wait"] as const) if (all.includes(k)) return k;
+  for (const k of ["fail", ...LIVE] as const) if (all.includes(k)) return k;
   return all[0] === "pause" ? "pause" : "idle";
+}
+
+export function ticketLive(t: Ticket): boolean {
+  const own = [t.status, ...(t.workers ?? []).filter((w) => !w.done).map((w) => w.status)].map(ownState);
+  return own.some((s) => (LIVE as readonly string[]).includes(s));
 }
 
 export function rowState(t: Ticket, cards: readonly PlacedCard[]): RowState {

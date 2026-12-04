@@ -17067,6 +17067,40 @@ return {{ older, off, tracked, empty }};
     );
 }
 
+#[tokio::test]
+async fn initiative_health_counts_a_waiting_or_launching_ticket_as_advancing_without_the_rollup() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{INITS}
+let rev = 1;
+const one = async (extra) => {{
+  const t = T("acme/g#21", {{ issue: "acme/g#21", parentIssue: "acme/g#20", lastProgressAt: ago(300), ...extra }});
+  emitState({{ ...base, flow: false, cards: [], tree: [t], openTickets: 1, stallThresholdMins: 120, rev: ++rev }});
+  await settle();
+  return pane().body.map((r) => [r[1], r[2]]);
+}};
+return {{
+  worker: await one({{ workers: [W("#21 PR 1/1", "waiting")] }}),
+  thread: await one({{ status: "waiting" }}),
+  launching: await one({{ status: "launching" }}),
+  done: await one({{ workers: [W("#21 PR 1/1", "waiting", {{ done: true }})] }}),
+}};
+}}"##
+        ),
+    );
+    let row = |progress: &str| json!([["Advancing", format!("1 open · 1 {progress}")]]);
+    assert_eq!(r["worker"], row("waiting"), "a waiting worker keeps its initiative advancing: {r}");
+    assert_eq!(r["thread"], row("waiting"), "a waiting ticket thread keeps its initiative advancing: {r}");
+    assert_eq!(r["launching"], row("running"), "a launching ticket counts as running, not idle: {r}");
+    assert_eq!(r["done"], json!([["Stalled 5h", "1 open · 1 idle"]]), "a done worker counts for nothing: {r}");
+}
+
 const GZ: &str = r##"
 const gzSum = () => el("gz-sum").children.map((b) => [b.dataset.gnodeGroup, b.children.map((c) => c.textContent)]);
 const gzCols = () => el("gz-cols").children.map((c) => [c.querySelector("h4").textContent, c.querySelectorAll(".xnode").map((b) => b.dataset.id.split("/")[1])]);
