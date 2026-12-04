@@ -154,7 +154,7 @@ function List({ t, start, items, kv, sub }: { t: "ul" | "ol"; start: number; ite
   );
 }
 
-const NUM = /^[\s\d.,:%+\-–/]*\d[\s\d.,:%+\-–/]*$/;
+const isNum = (t: string) => /\d/.test(t) && /^[\s\d.,:%+\-–/]*$/.test(t);
 
 function Table({ b }: { b: Extract<Block, { t: "table" }> }) {
   const num = b.head.map(
@@ -162,7 +162,7 @@ function Table({ b }: { b: Extract<Block, { t: "table" }> }) {
       b.rows.length > 0 &&
       b.rows.every((r) => {
         const t = mdPlain(r[i] ?? []).trim();
-        return !t || t === "-" || NUM.test(t);
+        return !t || t === "-" || isNum(t);
       }),
   );
   const cls = (i: number) => (b.align[i] ? `a-${b.align[i]}` : num[i] ? "a-right num" : undefined);
