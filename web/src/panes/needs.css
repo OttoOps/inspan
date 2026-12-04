@@ -14,7 +14,7 @@
 
 .nc {
   display: flex; flex-direction: column; gap: 6px;
-  height: 100%; min-width: 0;
+  height: 100%; min-width: 0; container-type: inline-size;
   padding: 14px 16px;
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -78,7 +78,7 @@
 .nc-btn.nc-dots { width: 32px; padding: 0; font-size: 16px; }
 .nc-menu {
   position: absolute; top: calc(100% + 4px); right: 0; z-index: 20;
-  display: grid; min-width: min(220px, calc(100cqi - 32px)); max-width: calc(100cqi - 32px); padding: 4px;
+  display: grid; min-width: min(220px, 100cqi); max-width: 100cqi; padding: 4px;
   border: 1px solid var(--border-strong); border-radius: var(--r-md);
   background: var(--surface); box-shadow: var(--shadow-pop);
 }
@@ -97,7 +97,7 @@
   min-width: 0; min-height: 44px;
   font: 600 13px/18px var(--sans);
 }
-.nc-what { grid-area: what; min-width: 0; overflow-wrap: anywhere; }
+.nc-what { grid-area: what; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nc-btn.nc-undo { grid-area: undo; border-color: var(--accent); color: var(--accent); font-weight: 700; }
 .nc-undo-bar { display: contents; }
 .nc-undo-track { grid-area: track; height: 4px; border-radius: 2px; background: var(--track-line); overflow: hidden; }

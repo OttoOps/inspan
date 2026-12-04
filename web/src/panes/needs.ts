@@ -98,6 +98,10 @@ function unquoted(t: string): string {
   return t.replace(new RegExp("`[^`]*`|" + QUOTED, "gu"), (q) => (q[0] === "`" ? q : " ".repeat(q.length)));
 }
 
+function hereUrl(text: string): string | null {
+  return / here:\s*(?:`|\[[^\]]*\]\()?(https?:\/\/[^\s`)]+)/.exec(unquoted(actionOf(text).line))?.[1] ?? null;
+}
+
 function outside(t: string, re: RegExp, to: string): string {
   const m = re.exec(unquoted(t));
   return m ? t.slice(0, m.index) + t.slice(m.index, m.index + m[0].length).replace(re, to) + t.slice(m.index + m[0].length) : t;
@@ -166,11 +170,11 @@ export function parseAsk(card: Pick<PlacedCard, "text" | "label">): Ask {
     .replace(new RegExp(QUOTED, "gu"), (q) => "" + (code.push(back(q)) - 1) + "")
     .replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)]*/g, (_, k: string, n: string) => (k === "pull" ? "PR #" : "issue #") + n);
   const bare = unquoted(line);
-  const at = / here:\s*`?(https?:\/\/[^\s`]+)/.exec(bare);
+  const at = hereUrl(card.text);
   return {
     ask: untok(back(namePrs(tidy(typed), prs, issues))),
     detail: untok(back(detail)),
-    link: linkOf(at?.[1] ?? bare),
+    link: linkOf(at ?? bare),
   };
 }
 
@@ -394,9 +398,9 @@ const TILE_FAIL_WORD: Readonly<Record<string, string>> = { blocker: "Blocker", e
 
 export function mergePr(card: Pick<PlacedCard, "kind" | "text">): number | null {
   if (!isMergeGate(card)) return null;
-  const here = / here:\s*(?:`|\[[^\]]*\]\()?https?:\/\/[^\s/]+\/[^\s]+?\/(?:-\/)?(?:pull|merge_requests)\/(\d+)/.exec(card.text);
-  if (here) return Number(here[1]);
-  const said = plain(card.text);
+  const here = prRefs(hereUrl(card.text) ?? "")[0];
+  if (here) return here[1];
+  const said = unquoted(plain(card.text));
   const url = prRefs(said)[0];
   if (url) return url[1];
   const m = /\bmerge (?:PR )?#(\d+)\b/i.exec(said) ?? /#(\d+)\b/.exec(said);

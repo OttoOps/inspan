@@ -138,6 +138,24 @@ describe("Needs you pane", () => {
     expect(within(c).queryByText("Merge PR #60")).not.toBeInTheDocument();
   });
 
+  it("links the menu to the same PR the kind names, and ignores links inside other replies", async () => {
+    const { user } = await mount(
+      boardState({
+        cards: [
+          card({ id: "c1", options: ["merge"], text: 'Reply "merge" to merge #81 once [PR #60](https://github.com/acme/widgets/pull/60) has landed, here: [PR #81](https://github.com/acme/widgets/pull/81)' }),
+          card({ id: "c2", token: "t2", options: ["merge", "hold here: https://github.com/acme/widgets/pull/60"], text: 'Reply "merge" to merge PR #81, or "hold here: https://github.com/acme/widgets/pull/60" to wait, here: https://github.com/acme/widgets/pull/81' }),
+        ],
+      }),
+    );
+    for (const id of ["c1", "c2"]) {
+      const c = document.querySelector<HTMLElement>(`article[data-card="${id}"]`)!;
+      expect(within(c).getByText("Merge PR #81")).toHaveClass("nc-kind");
+      await user.click(within(c).getByRole("button", { name: `More for ${id} widgets#12` }));
+      expect(screen.getByRole("menuitem", { name: `Review PR #81 for ${id} widgets#12` })).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+    }
+  });
+
   it("keeps a merge prompt whose number is neither the ticket nor the PR", async () => {
     await mount(
       boardState({
@@ -747,7 +765,7 @@ describe("Needs you pane", () => {
     expect(css).not.toMatch(/\.nc \{[^}]*ochre/);
     const tight = [...css.matchAll(/@container pane \(([^)]+)\) \{([\s\S]*?)\n\}/g)].find((m) => m[1] === "max-width: 300px");
     expect(tight?.[2]).toMatch(/\.nc-opts \.nc-btn \{[^}]*flex: 1 1 100%/);
-    expect(css).toMatch(/\.nc-menu \{[^}]*max-width: calc\(100cqi - 32px\)/);
+    expect(css).toMatch(/\.nc-menu \{[^}]*max-width: 100cqi;/);
   });
 
   it("names the more button and every answer with the ticket", async () => {
