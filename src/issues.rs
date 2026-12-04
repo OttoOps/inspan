@@ -658,6 +658,55 @@ fn seq_of(id: &str) -> Result<i64> {
         .ok_or_else(|| anyhow!("no new issue {id:?}; new issue ids look like n3"))
 }
 
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum CoverKind {
+    Merged,
+    Pr,
+    Worker,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct IssueCover {
+    pub kind: CoverKind,
+    pub ticket: String,
+    pub ticket_thread: String,
+    pub worker: String,
+    pub thread: String,
+    pub link: Option<String>,
+    pub status: Option<String>,
+    pub pr: Value,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct NewIssueView {
+    #[serde(flatten)]
+    pub issue: NewIssue,
+    pub id: String,
+    pub at_local: String,
+    pub dismissed: bool,
+    pub dismissed_at_local: Option<String>,
+    pub covered_by: Vec<IssueCover>,
+}
+
+impl NewIssueView {
+    fn new(seq: i64, issue: NewIssue, covered_by: Vec<IssueCover>) -> Self {
+        Self {
+            id: format!("n{seq}"),
+            at_local: local_clock(&issue.at),
+            dismissed: issue.dismissed_at.is_some(),
+            dismissed_at_local: issue.dismissed_at.as_deref().map(local_clock),
+            covered_by,
+            issue,
+        }
+    }
+}
+
 pub fn issue_view(seq: i64, i: &NewIssue) -> Value {
     let mut v = json!(i);
     v["id"] = json!(format!("n{seq}"));
@@ -2652,7 +2701,7 @@ impl Wf {
         }))
     }
 
-    fn worker_coverage(&self) -> Result<Vec<(String, u8, Value)>> {
+    fn worker_coverage(&self) -> Result<Vec<(String, u8, IssueCover)>> {
         let mut out = Vec::new();
         for t in self.store.children(BOARD, false)? {
             for w in self.store.children(&t.child, false)? {
@@ -2660,22 +2709,28 @@ impl Wf {
                 let v = self.node_view(&w);
                 let pr = &v["pr"];
                 let (rank, kind) = if pr["state"] == "merged" {
-                    (0, "merged")
+                    (0, CoverKind::Merged)
                 } else if pr["url"].is_string() && pr["state"] != "closed" {
-                    (1, "pr")
+                    (1, CoverKind::Pr)
                 } else if !w.closed {
-                    (2, "worker")
+                    (2, CoverKind::Worker)
                 } else {
                     continue;
                 };
+                let text = |k: &str| v[k].as_str().map(String::from);
                 out.push((
                     issue,
                     rank,
-                    json!({
-                        "kind": kind, "ticket": t.label, "ticketThread": t.child, "worker": w.label,
-                        "thread": w.child, "link": v["link"], "status": v["status"],
-                        "pr": if rank < 2 { pr.clone() } else { Value::Null },
-                    }),
+                    IssueCover {
+                        kind,
+                        ticket: t.label.clone(),
+                        ticket_thread: t.child.clone(),
+                        worker: w.label.clone(),
+                        thread: w.child.clone(),
+                        link: text("link"),
+                        status: text("status"),
+                        pr: if rank < 2 { pr.clone() } else { Value::Null },
+                    },
                 ));
             }
         }
@@ -2683,7 +2738,7 @@ impl Wf {
         Ok(out)
     }
 
-    pub fn new_issues(&self) -> Result<(Vec<Value>, Vec<Value>)> {
+    pub fn new_issues(&self) -> Result<(Vec<NewIssueView>, Vec<NewIssueView>)> {
         let tickets = self.ticket_keys()?;
         let coverage = self.worker_coverage()?;
         let (mut open, mut dismissed) = (Vec::new(), Vec::new());
@@ -2692,15 +2747,13 @@ impl Wf {
             if tickets.contains(&slug) || tickets.contains(&i.label.to_ascii_lowercase()) {
                 continue;
             }
-            let mut v = issue_view(seq, &i);
-            v["coveredBy"] = json!(
-                coverage
-                    .iter()
-                    .filter(|(issue, ..)| self.same_issue_slug(issue, &slug))
-                    .map(|(.., c)| c)
-                    .collect::<Vec<_>>()
-            );
-            if i.dismissed_at.is_some() { dismissed.push(v) } else { open.push(v) }
+            let covered_by = coverage
+                .iter()
+                .filter(|(issue, ..)| self.same_issue_slug(issue, &slug))
+                .map(|(.., c)| c.clone())
+                .collect();
+            let v = NewIssueView::new(seq, i, covered_by);
+            if v.dismissed { dismissed.push(v) } else { open.push(v) }
         }
         Ok((open, dismissed))
     }

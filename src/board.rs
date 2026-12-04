@@ -20,7 +20,7 @@ use crate::harness::{
     Delivery, HarnessError, Launch, Launched, Message, ModelSelection, Organize, Place, Project, ReadThread, Thread,
     View, to_json,
 };
-use crate::issues::issue_key;
+use crate::issues::{NewIssueView, issue_key};
 use crate::moves::Offer;
 use crate::pools::{HeldPick, Picked};
 use crate::reconcile::{CardPr, card_pr};
@@ -1313,8 +1313,8 @@ pub struct BoardState {
     pub asks: Vec<Value>,
     pub settled: Settled,
     pub contexts: Vec<BoardContext>,
-    pub new_issues: Vec<Value>,
-    pub dismissed_issues: Vec<Value>,
+    pub new_issues: Vec<NewIssueView>,
+    pub dismissed_issues: Vec<NewIssueView>,
     pub loose_prs: Vec<Value>,
     pub flow: bool,
     pub flow_triage: Value,
