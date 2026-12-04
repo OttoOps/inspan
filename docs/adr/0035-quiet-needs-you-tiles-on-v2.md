@@ -49,8 +49,11 @@ Dismiss; then the ticket's title and the part of the ask the title, kind and
 reply do not already say. The reply sits under the number, not at the foot
 of the tile, because the owner's first timed look at the foot layout took
 28.8 s against a 17.4 s bar
-([`g1-568`](../design/board-ux/meta-work/fixture/iter1/g1-568/README.md)). The reply is the tile's one filled control, in `code-slate` with a
-`control-border` frame and `ink-primary` text. A blocker tile stays flat;
+([`g1-568`](../design/board-ux/meta-work/fixture/iter1/g1-568/README.md)).
+The reply is the tile's one filled control, filled in `ink-primary` with
+`panel-elevated` text, the highest contrast on the tile without a hue. It
+was `code-slate` until his second look, with the reply already under the
+number, took 20 s against an 18.0 s bar. A blocker tile stays flat;
 its kind line reads `Blocker` in `vermilion-text` with the warning triangle.
 Amber marks only the pane's count badge.
 
