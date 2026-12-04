@@ -1,0 +1,40 @@
+name: mutants-nightly-cancelled
+
+on:
+  workflow_run:
+    workflows: [mutants-nightly]
+    types: [completed]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  alert:
+    name: file a cancelled run
+    if: github.event.workflow_run.event == 'schedule' && github.event.workflow_run.conclusion == 'cancelled'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: mutants-nightly-issue
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: File the issue unless the run's own alert job did
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          key="- Run: $RUN_URL, attempt $ATTEMPT"
+          entry=$(printf -- '%s (cancelled run of %s)\n- The run was cancelled, and its own alert job filed nothing.\n' "$key" "$SHA")
+          .github/scripts/mutants-issue.sh "$entry" "$key"

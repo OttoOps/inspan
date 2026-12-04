@@ -300,6 +300,106 @@ either a test should, or the line does nothing a test can see. It needs no
 secrets and runs with `contents: read`, so it works the same on pull requests
 from forks.
 
+### Nightly mutation grading
+
+`.github/workflows/mutants-nightly.yml` grades the mutants in
+`.cargo/mutants.toml`'s `examine_globs` with the same setup as the diff
+check: the `mutants` profile, the whole `--test all` suite under nextest, and
+a 10 GiB memory cap on each shard. For now it runs only when dispatched;
+[#494](https://github.com/OttoOps/inspan/issues/494) puts a weekly full sweep
+and a nightly diff run on a schedule. A run is one of two kinds:
+
+- **Full** grades every mutant. When every planned shard finishes, it posts a
+  `mutants/full` commit status on the graded commit with the counts in its
+  description, the same context and meaning as drawbar's `mutants-nightly.yml`.
+- **Diff** grades only the mutants in lines changed since the last fully
+  graded commit, the newest commit in the graded commit's first-parent
+  history with a successful `mutants/full`. On a scheduled run that history
+  is `main`'s. A branch dispatch also finds a branch commit that a dispatched
+  full run graded. It diffs that commit against the graded one and runs
+  `cargo mutants --in-diff`. When no file in `examine_globs` changed, it
+  grades nothing and its summary says so. When no commit in that history has
+  `mutants/full` yet, a diff run has no commit to diff from, so it grades
+  nothing and its summary says to dispatch a full run.
+
+To dispatch one:
+
+```bash
+gh workflow run mutants-nightly.yml --ref <branch> -f mode=full
+gh workflow run mutants-nightly.yml --ref <branch> -f mode=diff
+```
+
+`mode` defaults to `full`, so the command the cargo-lane shim prints when it
+refuses a local whole-crate run dispatches a full run.
+
+Either kind skips a commit that already has a successful `mutants/full`
+status. With `-f force=true`, a full run grades that commit again and posts
+the status again. A diff run on that commit diffs it against itself, so it
+grades nothing, forced or not.
+
+**Sizing.** A plan job lists the mutants with `cargo mutants --list` and
+splits them into shards of 9, so each shard is planned to finish in 45
+minutes: about 11 minutes of setup and the unmutated baseline, then about 205
+seconds a mutant, as measured on the first full run (ADR 0033). GitHub caps
+a matrix at 256 jobs, so the plan uses at most 254 shards, plus 0-2 more by
+run number, so that a regrade of the same commit deals its mutants
+differently. Today's 2,644 mutants fill the matrix, so they plan to 254-256
+shards of 10 or 11, at about 46-49 minutes each.
+Shards take mutants round-robin, so survivors, which cost about 400 seconds
+each and cluster in the source, spread across shards instead of piling into
+one. Each shard job has 90 minutes. cargo-mutants runs in a scope that is
+stopped after 80 minutes, and `.cargo/mutants.toml`'s timeout multipliers
+stop any one mutant at twice the baseline's time. A shard stopped at 80
+minutes still uploads the mutants it graded, and its job passes with a
+warning.
+
+**Sharing the runners.** OttoOps runs at most 60 jobs at once across its
+repositories. A dispatched run grades at most 20 shards at a time, the
+scheduled weekly full sweep 55, and the scheduled nightly diff run 40. A
+scheduled full sweep takes about five waves of shards, close to four hours,
+and a dispatched one about thirteen, about ten hours. Scheduled runs share
+one concurrency group that queues and never cancels, so the weekly and
+nightly runs never overlap. Dispatched runs share a second group, so two
+never run at once. GitHub keeps one pending run per group, so a third
+dispatch, made while one runs and one waits, replaces the waiting one. To
+keep five job slots free, a dispatch made while a scheduled run is in
+progress grades nothing and says to dispatch again later, and a scheduled
+run that starts while a dispatched one is in progress grades 20 fewer
+shards at a time.
+
+**Kill switch.** Set the repository variable `MUTANTS_NIGHTLY` to `off` to
+skip scheduled runs before any shard starts. The skipped run's summary says
+the switch skipped it. Delete the variable to turn them back on. Dispatched
+runs ignore the switch, since whoever dispatches one can cancel it.
+
+```bash
+gh variable set MUTANTS_NIGHTLY --body off
+gh variable delete MUTANTS_NIGHTLY
+```
+
+**Failure issue.** After each scheduled run, the `file the failure` job opens
+an issue titled "mutants-nightly: a scheduled run needs attention", or
+comments on the open one, when a job failed, the run was cancelled, or shards
+did not finish on this scheduled run and the one before it. A run cancelled
+before that job could start, while queued or by a force-cancel, is filed by
+`.github/workflows/mutants-nightly-cancelled.yml` instead. Each entry has
+the run's URL, its kind and commit, and what went wrong. Close the issue once
+the cause is fixed; the next problem opens a new one. Dispatched runs never
+file it.
+
+**Reading the report.** The report job runs even when shards fail. It merges
+every shard that left results and writes the caught, missed, timeout and
+unviable counts per file to the job summary. A diff run lists each missed
+and timed-out mutant under the table, and a full run leaves them to
+`missed.txt` and `timeout.txt` in the `mutants-nightly` artifact. When a
+shard did not finish, the summary names it by index and marks the counts as
+partial, and a full run posts no `mutants/full`. When a shard's artifact
+fails to download, the report job uploads what it has and then fails, so a
+scheduled run files the issue. The seconds per mutant,
+split into build and test, come last. The `mutants-nightly` artifact holds
+the summary, the merged `outcomes.json`, and each shard's own. As with the
+diff check, a survivor is a change no test in the suite notices.
+
 ### Fuzzing
 
 `fuzz/` holds a [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) target,

@@ -3,7 +3,7 @@ set -euo pipefail
 
 shards_dir=$1
 out=$2
-mode=${3:-nightly}
+mode=${3:-nightly-full}
 partial=${4:-0}
 mkdir -p "$out"
 
@@ -14,15 +14,23 @@ done
 count() { grep -c . "$1" || true; }
 
 {
-  if [[ $mode == diff ]]; then
-    echo "## Diff mutation grading"
-    echo
-    echo "cargo-mutants over the changed lines in the files in \`.cargo/mutants.toml\`, graded by the tests \`.cargo/mutants.toml\` selects. Advisory: a missed mutant does not block the merge."
-  else
-    echo "## Mutation grading"
-    echo
-    echo "cargo-mutants over the files in \`.cargo/mutants.toml\`, graded by the tests \`.cargo/mutants.toml\` selects."
-  fi
+  case $mode in
+    diff)
+      echo "## Diff mutation grading"
+      echo
+      echo "cargo-mutants over the changed lines in the files in \`.cargo/mutants.toml\`, graded by the tests \`.cargo/mutants.toml\` selects. Advisory: a missed mutant does not block the merge."
+      ;;
+    nightly-diff)
+      echo "## Mutation grading since the last full sweep"
+      echo
+      echo "cargo-mutants over the lines changed since the newest commit in this commit's first-parent history with \`mutants/full\`, in the files in \`.cargo/mutants.toml\`, graded by the tests \`.cargo/mutants.toml\` selects."
+      ;;
+    *)
+      echo "## Mutation grading"
+      echo
+      echo "cargo-mutants over the files in \`.cargo/mutants.toml\`, graded by the tests \`.cargo/mutants.toml\` selects."
+      ;;
+  esac
   echo
   echo "| file | caught | missed | timeout | unviable |"
   echo "| --- | ---: | ---: | ---: | ---: |"
@@ -36,7 +44,7 @@ count() { grep -c . "$1" || true; }
   done
   echo "| **total** | $(count "$out/caught.txt") | $(count "$out/missed.txt") | $(count "$out/timeout.txt") | $(count "$out/unviable.txt") |"
   echo
-  if [[ $mode == diff ]]; then
+  if [[ $mode == diff || $mode == nightly-diff ]]; then
     if [[ $partial == 0 ]] && ! grep -q . "$out"/{caught,missed,timeout,unviable}.txt; then
       echo "The changed lines hold no mutants."
       echo
@@ -51,6 +59,7 @@ count() { grep -c . "$1" || true; }
       echo
     done
   else
-    echo "Survivors are listed in \`missed.txt\` and \`timeout.txt\` in the \`mutants-survivors\` artifact."
+    echo "Survivors are listed in \`missed.txt\` and \`timeout.txt\` in the \`mutants-nightly\` artifact."
+    echo
   fi
 } >"$out/summary.md"
