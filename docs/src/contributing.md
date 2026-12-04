@@ -230,7 +230,7 @@ invariants, and compares the result with every serial order, at most 120.
 ### Nightly chaos
 
 `.github/workflows/chaos-nightly.yml` runs every night on Linux, and on demand
-from the Actions tab. It has three parts:
+from the Actions tab. It has two parts:
 
 - **Swarm sweep.** 200,000 sequential seeds in a release build, split across
   the runner's cores with each shard's temporary files on `/dev/shm`. The first
@@ -244,16 +244,6 @@ from the Actions tab. It has three parts:
 - **Coverage and reach.** `cargo-llvm-cov` line and region coverage of `src/`
   by the `pr_chaos` tests, with the text summary and the `Reach` table in the
   job summary and an `lcov.info` in the `chaos-coverage` artifact.
-- **Mutation grading.** Paused until
-  [#494](https://github.com/OttoOps/inspan/issues/494): the scheduled run
-  skips it, and a dispatch runs it only when its `mutants` input is checked.
-  `cargo-mutants`, configured in `.cargo/mutants.toml`, mutates `src/reconcile.rs`, `src/wf_pr.rs`, `src/merge.rs`, `src/board.rs`
-  and `src/wf.rs` and grades each mutant with the whole `--test all` suite
-  under nextest, so a survivor is a change no test notices. Eight shards run
-  in parallel, and the `mutants-survivors` artifact collects `missed.txt` and
-  `timeout.txt`. At about 90 seconds a mutant, the eight shards cannot grade
-  every mutant in their 300 minutes, so #494 moves this job to its own
-  sized workflow.
 
 A dispatch can set the seed count, the first seed, and a planted sentinel. A
 sentinel builds with `test-sentinels`, so the sweep fails on purpose and shows
@@ -270,8 +260,8 @@ with `issues: write` granted to that job alone.
 
 ### Diff mutation check
 
-`.github/workflows/mutants-diff.yml` runs the same mutation grading, limited to
-the lines a change makes. It is paused until
+`.github/workflows/mutants-diff.yml` grades the mutants in the lines a change
+makes, with the grading setup in `.cargo/mutants.toml`. It is paused until
 [#494](https://github.com/OttoOps/inspan/issues/494): pull requests no
 longer start it, and it runs only when dispatched. To grade a branch, run:
 
