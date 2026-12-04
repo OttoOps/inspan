@@ -162,7 +162,8 @@ To find the repository for `gh`, the link looks at these, in order:
 6. the current repository's default, as `gh` picks it: the repository `gh
    repo set-default` chose, else the remote named `upstream`, `github` or
    `origin`, in that order, else the first remote by name. Only remotes
-   whose fetch URL names a github.com repository count, and when several
+   whose fetch URL names a github.com repository count, also with a port,
+   a subdomain such as `www.` or a `git://` scheme, and when several
    of them carry a `gh repo set-default` mark, the same order picks one.
 
 In a `gh api` endpoint, `{owner}` and `{repo}` take their values from the
@@ -184,9 +185,12 @@ has `GH_TOKEN` or `GITHUB_TOKEN` set, and every one with `GH_HOST` set to a
 host other than github.com, and every one with a `--hostname` argument
 naming another host, wherever it appears. So do the `gh auth` and `gh config`
 commands, including `gh auth git-credential`, which git runs as a credential
-helper after inspan's own helper has decided, and every command `gh` does not
-ship, such as an alias like the default `co` or an extension, because the link
-cannot see what the alias expands to. A command
+helper after inspan's own helper has decided. Every command `gh` does not
+ship, such as an alias like the default `co` or an extension, runs with your
+own login too, and so do `gh extension` and an alias that extends a command,
+such as `gh issue mine`, because the link does not follow what an alias
+expands to or what an extension does. The link reads aliases from `gh`'s
+`config.yml`. A command
 that names an owner but no repository, such as `gh api repos/OWNER`, uses the
 owner's installation without checking a repository. When a pull request or
 issue URL argument, or a `gh issue transfer` destination, names another

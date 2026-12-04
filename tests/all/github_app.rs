@@ -530,6 +530,8 @@ fn command(program: &Path, config: &Path, home: &Path) -> tokio::process::Comman
         "GITHUB_TOKEN",
         "GH_REPO",
         "GH_HOST",
+        "GH_CONFIG_DIR",
+        "XDG_CONFIG_HOME",
         "INSPAN_STATE_DIR",
         "T3CM_STATE_DIR",
     ] {
@@ -843,6 +845,16 @@ fn gh_arguments_name_the_owner() {
     assert_eq!(repo_spec_owner("https://x-access-token@github.com/acme/w.git"), repo("acme", "w"));
     assert_eq!(repo_spec_owner("ssh://git@github.com/acme/w.git"), repo("acme", "w"));
     assert_eq!(repo_spec_owner("https://gitlab.example.com/acme/w.git"), Target::Elsewhere);
+    for url in [
+        "ssh://git@github.com:22/acme/w.git",
+        "https://github.com:443/acme/w",
+        "https://WWW.GitHub.com/acme/w",
+        "git://github.com/acme/w.git",
+        "ssh://git@ssh.github.com:443/acme/w.git",
+    ] {
+        assert_eq!(repo_spec_owner(url), repo("acme", "w"), "{url}");
+    }
+    assert_eq!(repo_spec_owner("https://github.com.example.com/acme/w"), Target::Elsewhere);
     assert_eq!(args_owner(&args(&["api", "repos/acme"]), None), Target::repo("acme", None));
     assert_eq!(args_owner(&args(&["api", "repos/acme/w?per_page=1"]), None), repo("acme", "w"));
     assert_eq!(repo_spec_owner("acme/w.git"), Target::Repo { owner: "acme".into(), name: Some("w".into()) });
@@ -919,6 +931,14 @@ fn gh_arguments_name_the_owner() {
     assert!(own_login_command(&args(&["co", "12"])));
     assert!(!own_login_command(&args(&["pr", "checkout", "12"])));
     assert!(!own_login_command(&args(&["--version"])));
+    assert!(own_login_command(&args(&["extension", "exec", "dash"])));
+    assert!(!own_login_command(&args(&["discussion", "list"])));
+    let config = "version: 1\naliases:\n    co: pr checkout\n\n    'issue mine': issue list --mention @me\n# note\nhttp_unix_socket:\n    x: y\n";
+    let aliases = inspan::agent_github::alias_keys(config);
+    assert_eq!(aliases, ["co", "issue mine"]);
+    assert!(inspan::agent_github::alias_command(&args(&["issue", "mine", "-L", "5"]), &aliases));
+    assert!(!inspan::agent_github::alias_command(&args(&["issue", "list"]), &aliases));
+    assert!(!inspan::agent_github::alias_command(&args(&["issue"]), &aliases));
     assert!(own_login_command(&args(&["auth", "status", "-t", "--hostname", "sample.ghe.com"])));
     assert!(own_login_command(&args(&["config", "get", "-h", "sample.ghe.com", "git_protocol"])));
     assert!(!own_login_command(&args(&["pr", "list"])));
@@ -1440,6 +1460,19 @@ async fn the_gh_link_checks_the_repository_gh_will_use() {
     git(&["config", "--remove-section", "remote.upstream"]);
     let (_, out, _) = gh.run(&cli, &["pv", "https://github.com/acme/gadgets/pull/3"], &env).await;
     assert_eq!(out, "token=none args=pv https://github.com/acme/gadgets/pull/3\n", "an alias keeps the user login");
+    let gh_config = tempfile::tempdir().unwrap();
+    std::fs::write(gh_config.path().join("config.yml"), "aliases:\n    issue mine: issue list --mention @me\n")
+        .unwrap();
+    let with_config = [(THREAD, "thread-1"), ("GH_CONFIG_DIR", gh_config.path().to_str().unwrap())];
+    let (_, out, _) = gh.run(&cli, &["issue", "mine"], &with_config).await;
+    assert_eq!(out, "token=none args=issue mine\n", "a nested alias keeps the user login");
+    let (_, out, _) = gh.run(&cli, &["issue", "list"], &with_config).await;
+    assert_eq!(out, format!("token={} args=issue list\n", Fake::token(1)));
+    git(&["remote", "add", "upstream", "ssh://git@github.com:22/acme/gadgets.git"]);
+    git(&["config", "remote.upstream.gh-resolved", "base"]);
+    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert_eq!(out, "token=none args=pr list\n", "a remote URL with a port still ranks");
+    git(&["remote", "remove", "upstream"]);
     let (_, out, _) =
         gh.run(&cli, &["api", "repos/acme/gadgets"], &[(THREAD, "thread-1"), ("GH_REPO", "acme/widgets")]).await;
     assert_eq!(out, "token=none args=api repos/acme/gadgets\n", "gh api's endpoint beats GH_REPO");
