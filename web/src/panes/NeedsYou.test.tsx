@@ -728,7 +728,7 @@ describe("Needs you pane", () => {
 
   it("names the more button and every answer with the ticket", async () => {
     await mount(boardState({ cards: [card()] }));
-    for (const b of document.querySelectorAll<HTMLButtonElement>(".nc-foot button")) {
+    for (const b of document.querySelectorAll<HTMLButtonElement>(".nc-act button")) {
       expect(b.getAttribute("aria-label")).toMatch(/c1 widgets#12$/);
     }
   });

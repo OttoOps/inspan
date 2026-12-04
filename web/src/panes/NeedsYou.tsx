@@ -267,7 +267,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     refocus.current = null;
     if (want === "undo") undoBtn.current?.focus();
     else if (want === "reply") input.current?.focus();
-    else root.current?.querySelector<HTMLElement>(".nc-foot button")?.focus();
+    else root.current?.querySelector<HTMLElement>(".nc-act button")?.focus();
   });
 
   const start = (kind: "answer" | "dismiss", text: string) => {
@@ -306,7 +306,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     e.preventDefault();
     e.stopPropagation();
     setReplying(false);
-    root.current?.querySelector<HTMLElement>(".nc-foot button")?.focus();
+    root.current?.querySelector<HTMLElement>(".nc-act button")?.focus();
   };
 
   const link = safeUrl(card.link);
@@ -353,29 +353,6 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           {tileKind(card)}
         </span>
       </p>
-      <p className="nc-title nc-open" title={heading ? lead : plain(card.text)} onClick={openDetails}>
-        {lead}
-      </p>
-      <div className="nc-body">
-        {rest ? (
-          <p ref={askEl} className="nc-q nc-open" title={plain(card.text)} onClick={openDetails}>
-            {rest}
-          </p>
-        ) : null}
-        {cut || more ? (
-          <button type="button" className="nc-full" aria-label={`Full ask for ${name}`} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)}>
-            Full ask
-          </button>
-        ) : null}
-        {bottleneck ? (
-          <p className="nc-bn">
-            <span className="nc-btag">Top bottleneck:</span>
-            <span className="nc-bchain" title={bottleneck}>
-              {bottleneck}
-            </span>
-          </p>
-        ) : null}
-      </div>
       {waiting && send ? (
         <div className="nc-sending" data-phase={send.phase}>
           <span className="nc-what">{sent ? `${what}. Waiting for the ticket.` : what}</span>
@@ -395,7 +372,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           ) : null}
         </div>
       ) : (
-        <div className="nc-foot">
+        <div className="nc-act">
           {options.length || primary ? (
             <span className="nc-opts">
               {options.map((o, i) => (
@@ -449,6 +426,29 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           {send.error}
         </p>
       ) : null}
+      <p className="nc-title nc-open" title={heading ? lead : plain(card.text)} onClick={openDetails}>
+        {lead}
+      </p>
+      <div className="nc-body">
+        {rest ? (
+          <p ref={askEl} className="nc-q nc-open" title={plain(card.text)} onClick={openDetails}>
+            {rest}
+          </p>
+        ) : null}
+        {cut || more ? (
+          <button type="button" className="nc-full" aria-label={`Full ask for ${name}`} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)}>
+            Full ask
+          </button>
+        ) : null}
+        {bottleneck ? (
+          <p className="nc-bn">
+            <span className="nc-btag">Top bottleneck:</span>
+            <span className="nc-bchain" title={bottleneck}>
+              {bottleneck}
+            </span>
+          </p>
+        ) : null}
+      </div>
     </article>
   );
 }

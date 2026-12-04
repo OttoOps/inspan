@@ -43,10 +43,13 @@ noise the two rules required.
 On `/v2`, each Needs you card is a tile on `panel-elevated` with a
 `hairline-border` frame and no tint. It reads top to bottom: the number in
 26 px mono with the repository beside it and the kind of ask in plain words
-at the right, the ticket's title, the part of the ask the title, kind and
-reply do not already say, then the reply, the age and a `⋯` menu holding
-Full message, the PR or issue link, the thread, Reply in your own words and
-Dismiss. The reply is the tile's one filled control, in `code-slate` with a
+at the right; under it the reply, the age and a `⋯` menu holding Full
+message, the PR or issue link, the thread, Reply in your own words and
+Dismiss; then the ticket's title and the part of the ask the title, kind and
+reply do not already say. The reply sits under the number, not at the foot
+of the tile, because the owner's first timed look at the foot layout took
+28.8 s against a 17.4 s bar
+([`g1-568`](../design/board-ux/meta-work/fixture/iter1/g1-568/README.md)). The reply is the tile's one filled control, in `code-slate` with a
 `control-border` frame and `ink-primary` text. A blocker tile stays flat;
 its kind line reads `Blocker` in `vermilion-text` with the warning triangle.
 Amber marks only the pane's count badge.
@@ -56,8 +59,8 @@ applying everywhere else, and name these tiles as their exception.
 
 ### Consequences
 
-- Good: the number, title and reply sit in the same place on every tile,
-  and the eye lands on numbers, then titles, then replies.
+- Good: the number, reply and title sit in the same place on every tile,
+  and each number and its reply read together, in one band across the row.
 - Good: on fresh `G1` stills the three model readers named every ask, its
   target and its reply on both layouts.
 - Bad: the merge answer loses its ochre fill, so a merge reads no louder
