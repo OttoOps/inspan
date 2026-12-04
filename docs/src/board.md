@@ -1775,7 +1775,7 @@ The top level gains:
   `crossGroupEdgesOut`.
   - `progress` counts `done`, `running`, `blocked`, `needsYou`, `idle`,
     `paused`, `waiting`, `ready` and `skipped`. Only a run counts
-    `skipped`: its members the run skipped as external, in a cycle or on a
+    `skipped`: its members the run skipped as external or on a
     launch card, which no longer count as `waiting`. A run counts its members, an epic its
     sub-issue tree, and a track or milestone its open issues. Only runs and
     epics carry `total`, and only while the flow is on, because the graph
