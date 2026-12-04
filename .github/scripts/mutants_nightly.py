@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
@@ -154,6 +156,38 @@ def alert_reasons(results: dict[str, dict], lost: str, prev_lost: str, prev_url:
     return reasons
 
 
+def survivor_key(line: str) -> str:
+    m = re.match(r"^(.+?):\d+:\d+: (.+)$", line.strip())
+    return f"{m[1]}: {m[2]}" if m else line.strip()
+
+
+def new_survivors(known: list[str] | None, missed: list[str]) -> list[str]:
+    if known is None:
+        return []
+    left = Counter(known)
+    new = []
+    for line in missed:
+        key = survivor_key(line)
+        if left[key] > 0:
+            left[key] -= 1
+        else:
+            new.append(line)
+    return new
+
+
+def next_known(known: list[str] | None, missed: list[str], reset: bool) -> list[str]:
+    seen = Counter(survivor_key(line) for line in missed)
+    if not reset and known is not None:
+        seen |= Counter(known)
+    return sorted(seen.elements())
+
+
+def lines(path: str) -> list[str] | None:
+    if not path:
+        return None
+    return [line for line in Path(path).read_text().splitlines() if line.strip()]
+
+
 def emit(values: dict[str, str]) -> None:
     for key, value in values.items():
         print(f"{key}={value}")
@@ -183,6 +217,13 @@ def main(argv: list[str]) -> int:
         lost, prev_lost, prev_url = (args[1:] + ["", "", ""])[:3]
         for reason in alert_reasons(results, lost, prev_lost, prev_url):
             print(f"- {reason}")
+    elif cmd == "survivors":
+        missed_path, known_path, reset, out = args
+        missed = lines(missed_path) or []
+        known = lines(known_path)
+        Path(out).write_text("".join(f"{key}\n" for key in next_known(known, missed, reset == "1")))
+        for line in new_survivors(known, missed):
+            print(line)
     else:
         raise PlanError(f"unknown command {cmd!r}")
     return 0

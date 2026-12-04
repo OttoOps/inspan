@@ -14,6 +14,10 @@ on:
         description: Grade even when this commit already has a mutants/full status
         type: boolean
         default: false
+      drill:
+        description: "For testing: grade only the mutants whose names match this regex, post no mutants/full, and file the survivors issue even off main"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -61,6 +65,9 @@ jobs:
         run: |
           active=$(gh run list -R "$REPO" -w mutants-nightly.yml -s in_progress -L 20 --json databaseId,event \
             --jq "[.[] | select(.databaseId != $RUN_ID) | .event] | join(\" \")")
+          if [[ -n $(gh run list -R "$REPO" -w mutants-diff.yml -s in_progress -L 1 --json databaseId --jq '.[].databaseId') ]]; then
+            active+=" workflow_dispatch"
+          fi
           plan=$(python3 .github/scripts/mutants_nightly.py run-type "$EVENT" "$SCHEDULE" "$MODE" "$SWITCH" "$active")
           echo "$plan"
           val() { sed -n "s/^$1=//p" <<<"$plan"; }
@@ -112,9 +119,14 @@ jobs:
           MODE: ${{ needs.gate.outputs.mode }}
           BASE: ${{ needs.gate.outputs.base }}
           WIDTH: ${{ needs.gate.outputs.width }}
+          DRILL: ${{ inputs.drill }}
         run: |
           mkdir -p plan
           args=()
+          if [[ -n $DRILL ]]; then
+            args=(--re "$DRILL")
+            echo "Drill: grading only the mutants whose names match \`$DRILL\`." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           if [[ $MODE == diff ]]; then
             git diff --no-ext-diff --no-color --src-prefix=a/ --dst-prefix=b/ "$BASE" HEAD >plan/pr.diff
             files=$(git diff --name-only --no-renames "$BASE" HEAD | python3 .github/scripts/mutants-scope.py .cargo/mutants.toml)
@@ -124,7 +136,7 @@ jobs:
               exit 0
             fi
             printf '%s\n' "$files"
-            args=(--in-diff plan/pr.diff)
+            args+=(--in-diff plan/pr.diff)
           fi
           cargo mutants --list --json "${args[@]}" >plan/mutants.json
           count=$(jq -s 'add // [] | length' plan/mutants.json)
@@ -180,10 +192,12 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ needs.plan.outputs.count }}
           MODE: ${{ needs.gate.outputs.mode }}
+          DRILL: ${{ inputs.drill }}
           LIMIT: 4800
         run: |
           args=()
           [[ $MODE == diff ]] && args=(--in-diff "$RUNNER_TEMP/plan/pr.diff")
+          [[ -n $DRILL ]] && args+=(--re "$DRILL")
           out="mutants-$SHARD/mutants.out"
           stop="$RUNNER_TEMP/stop-saver"
           (while sleep 10 && [[ ! -e $stop ]]; do python3 .github/scripts/mutants_nightly.py checkpoint "$out"; done) &
@@ -295,7 +309,7 @@ jobs:
           path: state/
           retention-days: 14
       - name: Post mutants/full
-        if: needs.gate.outputs.mode == 'full' && needs.mutants.result == 'success' && steps.download.outcome == 'success' && steps.merge.outputs.lost == ''
+        if: needs.gate.outputs.mode == 'full' && !inputs.drill && needs.mutants.result == 'success' && steps.download.outcome == 'success' && steps.merge.outputs.lost == ''
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -338,6 +352,8 @@ jobs:
           LOST: ${{ needs.report.outputs.lost }}
           MODE: ${{ needs.gate.outputs.mode }}
           SHA: ${{ github.sha }}
+          TITLE: "mutants-nightly: a scheduled run needs attention"
+          INTRO: "A scheduled `mutants-nightly.yml` run failed or was cancelled, or shards did not finish on two scheduled runs in a row. Each later run that does the same adds a comment here. Close this issue once the cause is fixed."
         run: |
           prev_lost="" prev_url=""
           if [[ -n $LOST ]]; then
@@ -357,4 +373,81 @@ jobs:
           fi
           key="- Run: $RUN_URL, attempt $GITHUB_RUN_ATTEMPT"
           entry=$(printf -- '%s (%s run of %s)\n%s\n' "$key" "${MODE:-unplanned}" "$SHA" "$reasons")
-          .github/scripts/mutants-issue.sh "$entry" "$key"
+          .github/scripts/mutants-issue.sh "$TITLE" "$INTRO" "$entry" "$key"
+
+  survivors:
+    name: file new survivors
+    needs: [gate, report]
+    if: ${{ !cancelled() && needs.report.result == 'success' && (github.ref == 'refs/heads/main' || inputs.drill) }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: mutants-nightly-issue
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: mutants-nightly
+          path: current
+      - name: File or update the survivors issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          MODE: ${{ needs.gate.outputs.mode }}
+          LOST: ${{ needs.report.outputs.lost }}
+          DRILL: ${{ inputs.drill }}
+          SHA: ${{ github.sha }}
+          TITLE: "mutants-nightly: new survivors"
+          INTRO: "Each `mutants-nightly.yml` run on `main` adds the survivors that no earlier report had. A survivor is a mutant that no test in the suite notices: add a test that does, or simplify the line so it does nothing a test could see. Close this issue once they are handled; the next new survivor opens a new one."
+        run: |
+          mkdir -p state
+          prev_url=""
+          for run in $(gh run list -R "$REPO" -w mutants-nightly.yml -b "$BRANCH" -L 50 --json databaseId,number \
+            --jq ".[] | select(.number < $RUN_NUMBER) | .databaseId"); do
+            if gh run download "$run" -R "$REPO" -n mutants-nightly-survivors -D prev 2>/dev/null; then
+              prev_url="${RUN_URL%/*}/$run"
+              break
+            fi
+          done
+          reset=0
+          [[ $MODE == full && -z $LOST && -z $DRILL ]] && reset=1
+          missed=current/mutants-nightly-summary/missed.txt
+          python3 .github/scripts/mutants_nightly.py survivors "$missed" "${prev_url:+prev/known.txt}" "$reset" state/known.txt >new.txt
+          if [[ -z $prev_url ]]; then
+            echo "No earlier run on \`$BRANCH\` left a survivors list, so this run records its $(grep -c . "$missed" || true) survivors as the baseline and files nothing." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          count=$(grep -c . new.txt || true)
+          if ((count == 0)); then
+            echo "No survivor is new since $prev_url." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          key="- Run: $RUN_URL, attempt $GITHUB_RUN_ATTEMPT"
+          noun="$count survivors"
+          ((count > 1)) || noun="1 survivor"
+          entry=$(
+            printf -- '%s (%s run of %s%s)\n' "$key" "$MODE" "$SHA" "${DRILL:+, drill \`$DRILL\`}"
+            printf -- '- %s that %s did not report:\n\n' "$noun" "$prev_url"
+            echo "\`\`\`text"
+            head -n 100 new.txt
+            echo "\`\`\`"
+            if ((count > 100)); then
+              echo
+              echo "And $((count - 100)) more, in \`missed.txt\` in the run's \`mutants-nightly\` artifact."
+            fi
+          )
+          .github/scripts/mutants-issue.sh "$TITLE" "$INTRO" "$entry" "$key"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mutants-nightly-survivors
+          path: state/
+          retention-days: 90

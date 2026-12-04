@@ -34,7 +34,9 @@ jobs:
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           SHA: ${{ github.event.workflow_run.head_sha }}
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          TITLE: "mutants-nightly: a scheduled run needs attention"
+          INTRO: "A scheduled `mutants-nightly.yml` run failed or was cancelled, or shards did not finish on two scheduled runs in a row. Each later run that does the same adds a comment here. Close this issue once the cause is fixed."
         run: |
           key="- Run: $RUN_URL, attempt $ATTEMPT"
           entry=$(printf -- '%s (cancelled run of %s)\n- The run was cancelled, and its own alert job filed nothing.\n' "$key" "$SHA")
-          .github/scripts/mutants-issue.sh "$entry" "$key"
+          .github/scripts/mutants-issue.sh "$TITLE" "$INTRO" "$entry" "$key"
