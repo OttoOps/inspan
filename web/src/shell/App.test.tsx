@@ -53,7 +53,7 @@ describe("App shell", () => {
     );
     expect(screen.getByRole("heading", { name: "Needs you" })).toBeInTheDocument();
     expect(screen.getByText("Merge PR #81 at d4db97c? Checks are green.")).toBeInTheDocument();
-    expect(screen.getByText("Blocked")).toBeInTheDocument();
+    expect(screen.getByText("Blocker")).toBeInTheDocument();
   });
 
   it("flags the board as stale while it is offline", async () => {

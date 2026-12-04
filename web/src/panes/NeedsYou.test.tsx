@@ -76,6 +76,11 @@ async function mount(state: BoardState, opts: { flow?: FlowView; loopback?: bool
   return { api, store, sources, user, emit };
 }
 
+async function pick(user: ReturnType<typeof userEvent.setup>, name: string, item: string | RegExp) {
+  await user.click(screen.getByRole("button", { name: `More for ${name}` }));
+  await user.click(screen.getByRole("menuitem", { name: item }));
+}
+
 const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 describe("Needs you pane", () => {
@@ -94,16 +99,97 @@ describe("Needs you pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("0 All clear clear");
   });
 
-  it("renders a gate card with its kind, ask, ticket, age and options", async () => {
+  it("renders a tile with its number, repo, kind, ask, age and answers", async () => {
     await mount(boardState({ cards: [card()] }));
-    const c = screen.getByRole("article");
-    expect(within(c).getByText("Merge gate")).toBeInTheDocument();
+    const c = screen.getByRole("article", { name: "widgets#12, Merge PR #81 at d4db97c? Checks are green." });
+    expect(within(c).getByText("#12")).toHaveClass("nc-num");
+    expect(within(c).getByText("widgets")).toHaveClass("nc-repo");
+    expect(within(c).getByText("Merge PR #81")).toHaveClass("nc-kind");
     expect(within(c).getByText("Merge PR #81 at d4db97c? Checks are green.")).toBeInTheDocument();
-    expect(within(c).getByText("widgets#12")).toBeInTheDocument();
-    expect(within(c).getByText("30m")).toBeInTheDocument();
+    expect(within(c).getByText("30m")).toHaveAttribute("title", "2026-12-01 03:00");
     expect(within(c).getByRole("button", { name: "merge, reply to c1 widgets#12" })).toBeInTheDocument();
     expect(within(c).getByRole("button", { name: "hold, reply to c1 widgets#12" })).toBeInTheDocument();
+    expect(within(c).queryByText("Merge gate")).not.toBeInTheDocument();
     expect(screen.getByTestId("summary")).toHaveTextContent("1 Waiting gate");
+  });
+
+  it("leads a tile with the ticket's title and drops the merge prompt its kind and button say", async () => {
+    const tree = [{ thread: "thread-1", label: "widgets#12", title: "widgets#12: Publish the setup skill" }];
+    await mount(
+      boardState({
+        tree,
+        cards: [card({ options: ["merge"], text: 'reply "merge" to merge #12 PR 5/6 #63 (skills install guide in the README), or review it first, here: https://github.com/acme/widgets/pull/63' })],
+      }),
+    );
+    const c = screen.getByRole("article", { name: "widgets#12, Publish the setup skill" });
+    expect(within(c).getByText("Merge PR #63")).toBeInTheDocument();
+    expect(within(c).getByText("Publish the setup skill")).toHaveClass("nc-title");
+    expect(within(c).getByText("Skills install guide in the README.")).toHaveClass("nc-q");
+  });
+
+  it("keeps a question's ask without the reply the button already says", async () => {
+    const tree = [{ thread: "thread-1", label: "widgets#2", title: "widgets#2: Release builds" }];
+    await mount(
+      boardState({
+        tree,
+        cards: [card({ label: "widgets#2", options: ["windows ready"], text: 'get a signing identity per the checklist, then reply "windows ready" and I launch the signing PR, here: https://github.com/acme/widgets/issues/51' })],
+      }),
+    );
+    const c = screen.getByRole("article", { name: "widgets#2, Release builds" });
+    expect(within(c).getByText("Question")).toBeInTheDocument();
+    expect(within(c).getByText("Get a signing identity per the checklist, and I launch the signing PR.")).toBeInTheDocument();
+  });
+
+  it("shows no reply on a report with no ticket and labels its kind Report", async () => {
+    await mount(boardState({ cards: [card({ kind: "report", label: null, ticket: null, options: [], text: "Nightly run finished." })] }));
+    const c = screen.getByRole("article", { name: "No ticket, Nightly run finished." });
+    expect(within(c).getByText("Report")).toBeInTheDocument();
+    expect(within(c).queryByRole("button", { name: /reply/i })).not.toBeInTheDocument();
+    await userEvent.setup({ delay: null, advanceTimers: (ms) => vi.advanceTimersByTime(ms) }).click(within(c).getByRole("button", { name: "More for c1" }));
+    expect(screen.queryByRole("menuitem", { name: /Reply in your own words/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Dismiss c1" })).toBeInTheDocument();
+  });
+
+  it("marks a blocker's kind in words and keeps two asks on one ticket apart", async () => {
+    await mount(
+      boardState({
+        cards: [
+          card({ id: "c1", options: ["merge"], text: "Merge #63 at d4db97c?" }),
+          card({ id: "c2", options: ["merge"], text: "Merge #64 at d4db97c?", token: "t2" }),
+          card({ id: "c3", kind: "blocker", text: "Sign in again", token: "t3" }),
+        ],
+      }),
+    );
+    const [first, ...rest] = screen.getAllByRole("article");
+    expect(within(first!).getByText("Blocker")).toHaveClass("is-fail");
+    expect(rest.map((a) => a.querySelector(".nc-kind")?.textContent)).toEqual(["Merge PR #63", "Merge PR #64"]);
+  });
+
+  it("walks the more menu with arrow keys and returns focus on Escape", async () => {
+    const { user } = await mount(boardState({ cards: [card({ link: "https://app.t3.codes/threads/p/t" })] }));
+    const more = screen.getByRole("button", { name: "More for c1 widgets#12" });
+    expect(more).toHaveAttribute("aria-haspopup", "menu");
+    await user.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((i) => i.textContent)).toEqual(["Full message", "Open the thread", "Reply in your own words", "Dismiss"]);
+    expect(items[0]).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(items[1]).toHaveFocus();
+    await user.keyboard("{ArrowUp}{ArrowUp}");
+    expect(items[3]).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(more).toHaveFocus();
+  });
+
+  it("offers Full ask after the ask when the prompt says more than the tile shows", async () => {
+    const tree = [{ thread: "thread-1", label: "widgets#12", title: "widgets#12: Publish" }];
+    const { user } = await mount(boardState({ tree, cards: [card({ text: "Checks ran twice on the old head.\n**ACTION NEEDED:** reply \"merge\" to merge #81 (the docs fix), here: https://github.com/acme/widgets/pull/81" })] }));
+    const full = screen.getByRole("button", { name: "Full ask for c1 widgets#12" });
+    expect(full.previousElementSibling).toHaveTextContent("The docs fix.");
+    await user.click(full);
+    expect(screen.getByRole("dialog", { name: "widgets#12" })).toBeInTheDocument();
   });
 
   it("sorts blockers first and counts them in the summary bar", async () => {
@@ -158,7 +244,7 @@ describe("Needs you pane", () => {
 
   it("sends a custom reply typed in the card", async () => {
     const { api, user } = await mount(boardState({ cards: [card()] }));
-    await user.click(screen.getByRole("button", { name: "Reply in your own words to c1 widgets#12" }));
+    await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
     const input = screen.getByRole("textbox", { name: "Reply to c1 widgets#12" });
     expect(input).toHaveFocus();
     await user.type(input, "merge after the release");
@@ -180,7 +266,7 @@ describe("Needs you pane", () => {
 
   it("dismisses a card after the undo window", async () => {
     const { api, user } = await mount(boardState({ cards: [card()] }));
-    await user.click(screen.getByRole("button", { name: "Dismiss c1 widgets#12" }));
+    await pick(user, "c1 widgets#12", "Dismiss c1 widgets#12");
     expect(screen.getByText("Dismissing c1")).toBeInTheDocument();
     await tick(5000);
     expect(api.dismissCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }));
@@ -221,7 +307,7 @@ describe("Needs you pane", () => {
 
   it("keeps an unsent custom reply when the pane unmounts and comes back", async () => {
     const { user } = await mount(boardState({ cards: [card()] }));
-    await user.click(screen.getByRole("button", { name: "Reply in your own words to c1 widgets#12" }));
+    await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
     await user.type(screen.getByRole("textbox"), "after the release");
     await user.click(screen.getByRole("button", { name: "Switch tab" }));
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
@@ -262,7 +348,7 @@ describe("Needs you pane", () => {
   it("opens thread links on the desktop when the board is set to", async () => {
     const service = { ...boardState().service, openLinks: "desktop" as const };
     const { api, user } = await mount(boardState({ service, cards: [card({ link: "https://app.t3.codes/threads/p/t" })] }));
-    await user.click(screen.getByRole("link", { name: /^Open thread/ }));
+    await pick(user, "c1 widgets#12", /^Open thread/);
     expect(api.openLink).toHaveBeenCalledWith("https://app.t3.codes/threads/p/t");
   });
 
@@ -275,7 +361,7 @@ describe("Needs you pane", () => {
           .mockImplementationOnce(() => new Promise((_, reject) => (refuse = reject))),
       },
     });
-    await user.click(screen.getByRole("button", { name: "Reply in your own words to c1 widgets#12" }));
+    await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
     await user.type(screen.getByRole("textbox"), "ship it Friday");
     await user.click(screen.getByRole("button", { name: "Send reply to c1 widgets#12" }));
     await tick(5000);
@@ -298,7 +384,7 @@ describe("Needs you pane", () => {
     await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
     await tick(5000);
     await emit(boardState({ rev: 2, cards: [card({ token: "tok-2", at: "2026-12-01T10:20:00Z" })] }));
-    await user.click(screen.getByRole("button", { name: "Dismiss c1 widgets#12" }));
+    await pick(user, "c1 widgets#12", "Dismiss c1 widgets#12");
     expect(screen.getByText("Dismissing c1")).toBeInTheDocument();
     await tick(5000);
     expect(api.dismissCard).toHaveBeenCalledWith(expect.objectContaining({ token: "tok-2" }));
@@ -311,7 +397,7 @@ describe("Needs you pane", () => {
         cardContext: vi.fn(async () => ({ thread: "thread-9", message: "Someone else's reply." })),
       },
     });
-    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12" }));
+    await pick(user, "c1 widgets#12", "Full message for c1 widgets#12");
     await tick(0);
     expect(screen.queryByText("Someone else's reply.")).not.toBeInTheDocument();
     expect(screen.getByText("This card has changed since it was shown. Reopen it for the thread's last message.")).toBeInTheDocument();
@@ -324,7 +410,7 @@ describe("Needs you pane", () => {
         cardContext: vi.fn(async () => ({ thread: "thread-9", message: "Someone else's reply." })),
       },
     });
-    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12" }));
+    await pick(user, "c1 widgets#12", "Full message for c1 widgets#12");
     await tick(0);
     expect(screen.queryByText("Someone else's reply.")).not.toBeInTheDocument();
     expect(screen.getByText("The thread's last message is not shown because the full message did not load.")).toBeInTheDocument();
@@ -337,7 +423,7 @@ describe("Needs you pane", () => {
         cardContext: vi.fn(async () => ({ message: "Unvouched text." })),
       },
     });
-    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12" }));
+    await pick(user, "c1 widgets#12", "Full message for c1 widgets#12");
     await tick(0);
     expect(screen.queryByText("Unvouched text.")).not.toBeInTheDocument();
     expect(screen.getByText("Loading the thread's last message.")).toBeInTheDocument();
@@ -345,22 +431,22 @@ describe("Needs you pane", () => {
 
   it("focuses the open reply field when Reply is pressed again", async () => {
     const { user } = await mount(boardState({ cards: [card()] }));
-    const reply = screen.getByRole("button", { name: "Reply in your own words to c1 widgets#12" });
-    await user.click(reply);
-    await user.click(reply);
+    await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
+    screen.getByRole("button", { name: "More for c1 widgets#12" }).focus();
+    await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
     expect(screen.getByRole("textbox")).toHaveFocus();
   });
 
   it("routes a thread URL in the ask through the desktop opener", async () => {
     const service = { ...boardState().service, openLinks: "desktop" as const };
     const { api, user } = await mount(boardState({ service, cards: [card({ text: "Check the worker, here: https://app.t3.codes/threads/p/w" })] }));
-    await user.click(screen.getByRole("link", { name: "Open link for c1 widgets#12" }));
+    await pick(user, "c1 widgets#12", "Open link for c1 widgets#12");
     expect(api.openLink).toHaveBeenCalledWith("https://app.t3.codes/threads/p/w");
   });
 
   it("closes the full message on Escape before anything else hears it", async () => {
     const { user } = await mount(boardState({ cards: [card()] }));
-    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12" }));
+    await pick(user, "c1 widgets#12", "Full message for c1 widgets#12");
     const heard = vi.fn((e: KeyboardEvent) => e.defaultPrevented);
     document.addEventListener("keydown", heard);
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
@@ -381,8 +467,8 @@ describe("Needs you pane", () => {
 
   it("opens the full message with the thread's last message and returns focus on close", async () => {
     const { api, user } = await mount(boardState({ cards: [card({ link: "https://app.t3.codes/threads/p/t" })] }));
-    const open = screen.getByRole("button", { name: "Full ask and context for c1 widgets#12" });
-    await user.click(open);
+    const open = screen.getByRole("button", { name: "More for c1 widgets#12" });
+    await pick(user, "c1 widgets#12", "Full message for c1 widgets#12");
     await tick(0);
     const dialog = screen.getByRole("dialog", { name: "widgets#12" });
     expect(api.message).toHaveBeenCalledWith("m1");
@@ -422,7 +508,7 @@ describe("Needs you pane", () => {
     const { user } = await mount(boardState({ cards: [gateCard()] }), {
       api: { message: vi.fn(async () => ({ body, from: "worker-1" })), cardContext: vi.fn(async () => ({ thread: "worker-1", message: body })) },
     });
-    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));
+    await pick(user, "c1 widgets#12: mutation grading that finishes", "Full message for c1 widgets#12: mutation grading that finishes");
     await tick(0);
     const dialog = screen.getByRole("dialog", { name: "widgets#12 Mutation grading that finishes" });
     const call = within(dialog).getByRole("region", { name: "Your call" });
@@ -447,7 +533,7 @@ describe("Needs you pane", () => {
     const { user } = await mount(boardState({ cards: [gateCard()] }), {
       api: { message: vi.fn(async () => ({ body: gateLine + "\nReview loop ran 5 rounds.", from: "worker-1" })) },
     });
-    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));
+    await pick(user, "c1 widgets#12: mutation grading that finishes", "Full message for c1 widgets#12: mutation grading that finishes");
     await tick(0);
     const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
     expect(within(call).queryByText(/^Reply/)).not.toBeInTheDocument();
@@ -460,7 +546,7 @@ describe("Needs you pane", () => {
   it("takes the answers and link from the loaded message when the card's text was cut short", async () => {
     const short = card({ text: 'reply "open the PR" to open it', options: ["open the PR", "review again"], label: "widgets#12: mutation grading that finishes" });
     const { user } = await mount(boardState({ cards: [short] }), { api: { message: vi.fn(async () => ({ body: gateLine, from: "worker-1" })) } });
-    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));
+    await pick(user, "c1 widgets#12: mutation grading that finishes", "Full message for c1 widgets#12: mutation grading that finishes");
     await tick(0);
     const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
     expect(within(call).getAllByRole("button").map((b) => b.nextElementSibling?.textContent)).toEqual([
@@ -473,7 +559,7 @@ describe("Needs you pane", () => {
   it("keeps the notes nested under an answer bullet with that answer", async () => {
     const body = [gateLine, '- "open the PR": ships now', "  - Warning: bypasses the pending security review", '- "review again": one more round'].join("\n");
     const { user } = await mount(boardState({ cards: [gateCard()] }), { api: { message: vi.fn(async () => ({ body, from: "worker-1" })) } });
-    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));
+    await pick(user, "c1 widgets#12: mutation grading that finishes", "Full message for c1 widgets#12: mutation grading that finishes");
     await tick(0);
     const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
     expect(within(call).getByText("Warning: bypasses the pending security review")).toBeInTheDocument();
@@ -483,7 +569,7 @@ describe("Needs you pane", () => {
     const line = '**ACTION NEEDED:** Only after taking a production backup, reply "deploy" to deploy the release, or "hold" to leave production unchanged';
     const c = card({ text: line, options: ["deploy", "hold"], label: "widgets#12: release" });
     const { user } = await mount(boardState({ cards: [c] }), { api: { message: vi.fn(async () => ({ body: line, from: "worker-1" })) } });
-    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: release" }));
+    await pick(user, "c1 widgets#12: release", "Full message for c1 widgets#12: release");
     await tick(0);
     const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
     expect(within(call).getByText(/production backup/)).toBeInTheDocument();
@@ -491,7 +577,7 @@ describe("Needs you pane", () => {
 
   it("holds the dialog's answers while the board is offline", async () => {
     const { sources, api, user } = await mount(boardState({ cards: [gateCard()] }));
-    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));
+    await pick(user, "c1 widgets#12: mutation grading that finishes", "Full message for c1 widgets#12: mutation grading that finishes");
     await tick(0);
     await act(async () => sources.last().fail());
     const dialog = screen.getByRole("dialog");
@@ -508,7 +594,7 @@ describe("Needs you pane", () => {
     const line = '**ACTION NEEDED:** reply "merge" to skip the "review again" step and ship now, or "review again" to run another security review';
     const c = card({ text: line, options: ["merge", "review again"], label: "widgets#12: release" });
     const { user } = await mount(boardState({ cards: [c] }), { api: { message: vi.fn(async () => ({ body: line, from: "worker-1" })) } });
-    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: release" }));
+    await pick(user, "c1 widgets#12: release", "Full message for c1 widgets#12: release");
     await tick(0);
     const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
     expect(within(call).getByText(/skip the/)).toBeInTheDocument();
@@ -518,7 +604,7 @@ describe("Needs you pane", () => {
   it("shows an oversized message as plain text", async () => {
     const body = gateLine + "\n" + "- x\n".repeat(5000);
     const { user } = await mount(boardState({ cards: [gateCard()] }), { api: { message: vi.fn(async () => ({ body, from: "worker-1" })) } });
-    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));
+    await pick(user, "c1 widgets#12: mutation grading that finishes", "Full message for c1 widgets#12: mutation grading that finishes");
     await tick(0);
     const dialog = screen.getByRole("dialog");
     expect(dialog.querySelectorAll("li")).toHaveLength(0);
@@ -528,7 +614,7 @@ describe("Needs you pane", () => {
   it("ignores empty answer bullets and keeps the action line's consequences", async () => {
     const body = [gateLine, '- "open the PR":', '- "review again":'].join("\n");
     const { user } = await mount(boardState({ cards: [gateCard()] }), { api: { message: vi.fn(async () => ({ body, from: "worker-1" })) } });
-    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));
+    await pick(user, "c1 widgets#12: mutation grading that finishes", "Full message for c1 widgets#12: mutation grading that finishes");
     await tick(0);
     const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
     expect(within(call).getAllByRole("button").map((b) => b.nextElementSibling?.textContent)).toEqual([
@@ -542,7 +628,7 @@ describe("Needs you pane", () => {
     const body = [line, '- "deploy": ships the release', '- "hold": leaves production unchanged'].join("\n");
     const c = card({ text: line, options: ["deploy", "hold"], label: "widgets#12: release" });
     const { user } = await mount(boardState({ cards: [c] }), { api: { message: vi.fn(async () => ({ body, from: "worker-1" })) } });
-    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: release" }));
+    await pick(user, "c1 widgets#12: release", "Full message for c1 widgets#12: release");
     await tick(0);
     const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
     expect(within(call).getByText(/production backup/)).toBeInTheDocument();
@@ -552,7 +638,7 @@ describe("Needs you pane", () => {
     const service = { ...boardState().service, openLinks: "desktop" as const };
     const body = gateLine + "\nSee https://app.t3.codes/threads/p/w for the run.";
     const { api, user } = await mount(boardState({ service, cards: [gateCard()] }), { api: { message: vi.fn(async () => ({ body, from: "worker-1" })) } });
-    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));
+    await pick(user, "c1 widgets#12: mutation grading that finishes", "Full message for c1 widgets#12: mutation grading that finishes");
     await tick(0);
     await user.click(within(screen.getByRole("dialog")).getByRole("link", { name: "https://app.t3.codes/threads/p/w" }));
     expect(api.openLink).toHaveBeenCalledWith("https://app.t3.codes/threads/p/w");
@@ -560,7 +646,7 @@ describe("Needs you pane", () => {
 
   it("answers from the full message through the card's undo window", async () => {
     const { api, user } = await mount(boardState({ cards: [gateCard()] }));
-    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));
+    await pick(user, "c1 widgets#12: mutation grading that finishes", "Full message for c1 widgets#12: mutation grading that finishes");
     await tick(0);
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "review again, reply to c1 widgets#12: mutation grading that finishes" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -571,7 +657,7 @@ describe("Needs you pane", () => {
 
   it("explains that the thread's last message shows only on loopback", async () => {
     const { api, user } = await mount(boardState({ cards: [card()] }), { loopback: false });
-    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12" }));
+    await pick(user, "c1 widgets#12", "Full message for c1 widgets#12");
     await tick(0);
     expect(api.cardContext).not.toHaveBeenCalled();
     expect(screen.getByText("The thread's last message shows only on this machine's board.")).toBeInTheDocument();
@@ -631,23 +717,19 @@ describe("Needs you pane", () => {
     expect(screen.queryByText("Top bottleneck:")).not.toBeInTheDocument();
   });
 
-  it("keeps a container-query reflow for narrow and wide slots", () => {
+  it("lays the tiles in an auto-fit grid that wraps answers inside a narrow tile", () => {
     const css = readFileSync(resolve(__dirname, "needs.css"), "utf8");
-    const blocks = [...css.matchAll(/@container pane \(([^)]+)\) \{([\s\S]*?)\n\}/g)].map((m) => ({ when: m[1], body: m[2] ?? "" }));
-    const narrow = blocks.find((b) => b.when === "max-width: 480px");
-    const tight = blocks.find((b) => b.when === "max-width: 300px");
-    const wide = blocks.find((b) => b.when === "min-width: 760px");
-    expect(narrow?.body).toMatch(/\.nc-tail \.nc-ic \.nc-btn-text \{[^}]*clip-path/);
-    expect(narrow?.body).toMatch(/\.nc-bchain \{[^}]*white-space: normal/);
-    expect(tight?.body).toMatch(/\.nc-opts \.nc-btn \{[^}]*flex: 1 1 100%/);
-    expect(wide?.body).toMatch(/\.nc > \.nc-act, \.nc > \.nc-sending \{[^}]*grid-column: 2/);
+    expect(css).toMatch(/\.nc-list \{[^}]*grid-template-columns: repeat\(auto-fit, minmax\(min\(340px, 100%\), 1fr\)\)/);
+    expect(css).toMatch(/\.nc-btn\.nc-answer \{[^}]*max-width: 100%[^}]*white-space: normal/);
+    expect(css).not.toMatch(/\.nc \{[^}]*ochre/);
+    const tight = [...css.matchAll(/@container pane \(([^)]+)\) \{([\s\S]*?)\n\}/g)].find((m) => m[1] === "max-width: 300px");
+    expect(tight?.[2]).toMatch(/\.nc-opts \.nc-btn \{[^}]*flex: 1 1 100%/);
   });
 
-  it("names every icon-only action so the narrow reflow keeps it reachable", async () => {
+  it("names the more button and every answer with the ticket", async () => {
     await mount(boardState({ cards: [card()] }));
-    for (const b of document.querySelectorAll<HTMLButtonElement>(".nc-tail .nc-ic")) {
-      expect(b.getAttribute("aria-label")).toBeTruthy();
-      expect(b.querySelector(".nc-btn-text")?.textContent).toBeTruthy();
+    for (const b of document.querySelectorAll<HTMLButtonElement>(".nc-foot button")) {
+      expect(b.getAttribute("aria-label")).toMatch(/c1 widgets#12$/);
     }
   });
 });
