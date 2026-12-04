@@ -4386,6 +4386,22 @@ async fn a_gate_dialog_keeps_notes_nested_under_an_answer_bullet() {
 }
 
 #[tokio::test]
+async fn a_gate_dialog_parses_long_hostile_lines_without_stalling() {
+    let (html, st) = two_gate_page().await;
+    let body = ["[".repeat(20_000), "**a ".repeat(5_000)].join("\n\n");
+    let r = drawer_scenario(
+        &html,
+        &st,
+        &format!(
+            "const t0 = Date.now();\n{}",
+            gate_ctx_scenario(&body, "return { ms: Date.now() - t0, len: ctx.msg.textContent.length };")
+        ),
+    );
+    assert!(r["ms"].as_u64().unwrap_or(u64::MAX) < 5_000, "{r}");
+    assert!(r["len"].as_u64().unwrap_or(0) >= 39_999, "{r}");
+}
+
+#[tokio::test]
 async fn a_gate_dialog_leaves_an_oversized_table_as_text() {
     let (html, st) = two_gate_page().await;
     let wide = (0..30).map(|i| format!("c{i}")).collect::<Vec<_>>().join(" | ");

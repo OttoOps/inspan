@@ -3111,35 +3111,45 @@ function setLink(slot, href, text, name) {
   slot.replaceChildren(threadLink(u, text, name));
 }
 
+const MD_CODE = /`([^`\n]{1,500})`/y;
+const MD_BOLD = /\*\*(?=\S)(.{0,1000}?\S)\*\*/y;
+const MD_LINK = /\[([^\]\n]{0,500})\]\(\s{0,8}<?((?:[^\s<>()]|\([^\s<>()]{0,500}\)){0,2000})>?\s{0,8}\)/y;
+const MD_LINK_CUT = /\[([^\]\n]{0,500})(\](?:\((?:[^()\n]|\([^()\n]{0,500}\)){0,2000}(?:\([^()\n]{0,500})?|\.\.\.))?$/y;
+const MD_URL = /https?:\/\/[^\s<>]+/y;
+const mdAt = (re, s, i) => { re.lastIndex = i; return re.exec(s); };
+
 function mdInline(s, tail, inLabel, end) {
   const out = [];
-  let buf = "";
-  const text = (t) => { buf += t; };
-  const push = (n) => { if (buf) out.push({ t: "text", s: buf }); buf = ""; out.push(n); };
+  let buf = "", run = -1;
+  const flush = () => { if (run >= 0) { buf += s.slice(run, i); run = -1; } };
+  const text = (t) => { flush(); buf += t; };
+  const push = (n) => { flush(); if (buf) out.push({ t: "text", s: buf }); buf = ""; out.push(n); };
   let i = 0;
   while (i < s.length) {
-    const rest = s.slice(i);
     let m;
-    if ((m = /^`([^`\n]+)`/.exec(rest))) { const k = tokAt(m[1], 0, end && m[0].length === rest.length); push(k && k.len === m[1].length ? k.n : { t: "code", s: m[1] }); i += m[0].length; continue; }
+    if ((m = mdAt(MD_CODE, s, i))) { const k = tokAt(m[1], 0, end && i + m[0].length === s.length); push(k && k.len === m[1].length ? k.n : { t: "code", s: m[1] }); i += m[0].length; continue; }
     if ((m = tokAt(s, i, tail || end))) { push(m.n); i += m.len; continue; }
-    if ((m = /^\*\*(?=\S)(.*?\S)\*\*/.exec(rest))) { push({ t: "b", kids: mdInline(m[1], false, inLabel, end && m[0].length === rest.length) }); i += m[0].length; continue; }
-    if (!inLabel && (m = /^\[([^\]\n]*)\]\(\s*<?((?:[^\s<>()]|\([^\s<>()]*\))*)>?\s*\)/.exec(rest))) { push({ t: "a", kids: mdInline(m[1], false, true), href: m[2] }); i += m[0].length; continue; }
-    if (tail && (m = /^\[([^\]\n]*)(\](?:\((?:[^()\n]|\([^()\n]*\))*(?:\([^()\n]*)?|\.\.\.))?$/.exec(rest))) {
+    if ((m = mdAt(MD_BOLD, s, i))) { const at = i + m[0].length; push({ t: "b", kids: mdInline(m[1], false, inLabel, end && at === s.length) }); i = at; continue; }
+    if (!inLabel && (m = mdAt(MD_LINK, s, i))) { push({ t: "a", kids: mdInline(m[1], false, true), href: m[2] }); i += m[0].length; continue; }
+    if (tail && (m = mdAt(MD_LINK_CUT, s, i))) {
+      flush();
       for (const n of mdInline(m[1], false, true)) n.t === "text" ? text(n.s) : push(n);
       if (m[2] && m[2].endsWith("...")) text("...");
+      i = s.length;
       break;
     }
-    if (!inLabel && /^https?:\/\//.test(rest) && !/[\w/]$/.test(s.slice(0, i))) {
-      let u = /^[^\s<>]+/.exec(rest)[0];
+    if (!inLabel && (s.startsWith("http://", i) || s.startsWith("https://", i)) && !/[\w/]/.test(s.charAt(i - 1))) {
+      let u = mdAt(MD_URL, s, i)[0];
       while (/[.,;:!?'"*)\]]$/.test(u) && !(u.endsWith(")") && (u.match(/\(/g) || []).length >= (u.match(/\)/g) || []).length)) u = u.slice(0, -1);
-      if (tail && rest.slice(u.length) === "...") { text("..."); break; }
+      if (tail && s.slice(i + u.length) === "...") { text("..."); i = s.length; break; }
       push({ t: "a", href: u, bare: true });
       i += u.length;
       continue;
     }
-    text(rest[0]);
+    if (run < 0) run = i;
     i += 1;
   }
+  flush();
   if (buf) out.push({ t: "text", s: buf });
   return out;
 }

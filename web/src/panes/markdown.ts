@@ -19,22 +19,22 @@ export function mdInline(s: string, inLabel = false): Line {
   while (i < s.length) {
     const rest = s.slice(i);
     let m: RegExpExecArray | null;
-    if ((m = /^`([^`\n]+)`/.exec(rest))) {
+    if ((m = /^`([^`\n]{1,500})`/.exec(rest))) {
       push({ t: "code", s: m[1] ?? "" });
       i += m[0].length;
       continue;
     }
-    if ((m = /^\*\*(?=\S)(.*?\S)\*\*/.exec(rest))) {
+    if ((m = /^\*\*(?=\S)(.{0,1000}?\S)\*\*/.exec(rest))) {
       push({ t: "b", kids: mdInline(m[1] ?? "", inLabel) });
       i += m[0].length;
       continue;
     }
-    if (!inLabel && (m = /^\[([^\]\n]*)\]\(\s*<?((?:[^\s<>()]|\([^\s<>()]*\))*)>?\s*\)/.exec(rest))) {
+    if (!inLabel && (m = /^\[([^\]\n]{0,500})\]\(\s{0,8}<?((?:[^\s<>()]|\([^\s<>()]{0,500}\)){0,2000})>?\s{0,8}\)/.exec(rest))) {
       push({ t: "a", kids: mdInline(m[1] ?? "", true), href: m[2] ?? "", bare: false });
       i += m[0].length;
       continue;
     }
-    if (!inLabel && /^https?:\/\//.test(rest) && !/[\w/]$/.test(s.slice(0, i))) {
+    if (!inLabel && /^https?:\/\//.test(rest) && !/[\w/]/.test(s.charAt(i - 1))) {
       let u = /^[^\s<>]+/.exec(rest)?.[0] ?? "";
       while (/[.,;:!?'"*)\]]$/.test(u) && !(u.endsWith(")") && (u.match(/\(/g) ?? []).length >= (u.match(/\)/g) ?? []).length)) u = u.slice(0, -1);
       push({ t: "a", href: u, kids: [], bare: true });
