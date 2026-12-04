@@ -261,44 +261,88 @@ with `issues: write` granted to that job alone.
 ### Diff mutation check
 
 `.github/workflows/mutants-diff.yml` grades the mutants in the lines a change
-makes, with the grading setup in `.cargo/mutants.toml`. It is paused until
-[#494](https://github.com/OttoOps/inspan/issues/494): pull requests no
-longer start it, and it runs only when dispatched. To grade a branch, run:
+adds, with the grading setup in `.cargo/mutants.toml`. It runs only when
+dispatched, by hand or by the `mutants` label (see "Grading a pull request"
+below). To grade a branch, run:
 
 ```bash
-gh workflow run mutants-diff.yml --ref <branch> -f base=<commit> -f head=<commit> -f shards=<n>
+gh workflow run mutants-diff.yml --ref <branch> -f base=<commit> -f head=<commit>
 ```
 
 `head` defaults to the tip of `<branch>` and `base` to the parent of `head`,
-so a dispatch with no inputs grades the branch's last commit. Both commits must be
-in this repository, so a pull request from a fork is graded after its commits
-are pushed here. To grade a whole
-pull request, pass its merge base as `base`. When `head` is not the tip of
-`<branch>`, the job checks `head` out and copies `.cargo/mutants.toml` and
-`.cargo/config.toml` from `<branch>` over it, so an older commit is graded
-with the current grading setup. `shards`, from 1 to 20 and 1 by default, splits
-the mutants across that many jobs. A mutant takes about 90 seconds and each shard
-spends about 10 minutes on setup and the baseline run, so allow one shard for
-every 20 or so mutants.
+so a dispatch with no inputs grades the branch's last commit. The run grades
+what `head` adds since its merge base with `base`, so `-f base=main` grades a
+whole branch. Both commits must be in this repository. When `head` is not the
+tip of `<branch>`, the job checks `head` out and copies `.cargo/mutants.toml`
+and `.cargo/config.toml` from `<branch>` over it, so an older commit is graded
+with the current grading setup. Add `-f pr=<number>` to post the results on
+that pull request, as the label does.
 
-A plan job diffs `base..head` and stops when none of the changed files is in
-`.cargo/mutants.toml`'s `examine_globs`. Each shard runs
-`cargo mutants --in-diff` with the `mutants` profile and the whole `--test all`
-suite under nextest, inside a 10 GiB memory cap so one mutant cannot exhaust
-the runner. The report job runs even when shards fail, merges what they
-produced, and writes the caught, missed, timeout and unviable counts per file
-to the job summary, followed by each missed and timed-out mutant and the
-seconds per mutant, split into build and test. When a shard did not finish,
-the summary says how many and marks the counts as partial. The `mutants-diff` artifact holds the
-summary and each shard's `outcomes.json`.
+A plan job diffs the two commits and stops when none of the changed files is
+in `.cargo/mutants.toml`'s `examine_globs`. It also stops when a scheduled
+`mutants-nightly.yml` run is in progress, as a dispatched nightly run does,
+and its summary says to try again later. Otherwise it lists the mutants in
+the changed lines and splits them into shards of 9, from the same measured
+205 seconds a mutant as the nightly sizing below, and grades at most 20
+shards at a time. Each shard runs `cargo mutants --in-diff` with the
+`mutants` profile and the whole `--test all` suite under nextest, inside a
+10 GiB memory cap, and is stopped after 80 minutes of its 90. Runs on one
+branch queue behind each other and never cancel one another.
 
-The check is advisory. It runs in its own workflow, outside the required
-`check` job in `ci.yml`, and it passes when mutants survive. A shard fails only
-when cargo-mutants itself fails, such as when the unmutated tree does not build
-or its tests fail. A survivor means no test in the suite notices that change:
-either a test should, or the line does nothing a test can see. It needs no
-secrets and runs with `contents: read`, so it works the same on pull requests
-from forks.
+The report job runs even when shards fail, merges what they produced, and
+writes the caught, missed, timeout and unviable counts per file to the job
+summary, followed by each missed and timed-out mutant and the seconds per
+mutant, split into build and test. When a shard did not finish, the summary
+names it and marks the counts as partial. The `mutants-diff` artifact holds
+the summary and each shard's `outcomes.json`.
+
+The check is advisory. It is never a required check, and it passes when
+mutants survive. A shard fails only when cargo-mutants itself fails, such as
+when the unmutated tree does not build or its tests fail. A survivor means no
+test in the suite notices that change: either a test should, or the line does
+nothing a test can see.
+
+### Grading a pull request
+
+Add the `mutants` label to a pull request to grade it. Adding the label starts
+a `mutants-diff.yml` run on the pull request's branch, and while the label
+stays on, each push starts another. A pull request without the label starts no
+mutants job and shows no mutants check. To grade the same commit again, remove
+the label and add it back.
+
+The `codex-review gate` workflow starts these runs: it already runs on every
+pull request event, so a step in it can dispatch the grading without adding a
+check to unlabelled pull requests. That step dispatches only for a branch in
+this repository. A pull request from a fork is not graded by the label,
+because grading runs the pull request's code. To grade one, read its commits,
+push them to a branch here, and dispatch with `-f pr=<number>`:
+
+```bash
+git fetch origin pull/<number>/head
+git push origin FETCH_HEAD:refs/heads/mutants/pr-<number>
+gh workflow run mutants-diff.yml --ref mutants/pr-<number> -f base=main -f pr=<number>
+```
+
+When a run finishes, `.github/workflows/mutants-diff-comment.yml` posts one
+comment on the pull request, or updates the one it posted before. It runs
+from `main` on `workflow_run`, reads only the run's results, and never runs
+the pull request's code. The comment gives:
+
+- the graded commits, a link to the run, and the caught, missed, timeout and
+  unviable counts;
+- each missed mutant in a line the pull request adds, with its file, line and
+  mutation, linked to the line;
+- how many other survivors sit on lines the pull request did not add. These
+  are mostly a whole-function mutant, such as `replace f -> bool with true`,
+  in a function whose body the pull request changed. The run summary lists
+  them;
+- whether shards did not finish, which makes the counts partial;
+- whether the pull request has moved on to a newer head than the one graded.
+
+A run for an older push never overwrites the results of a newer one, so the
+comment only moves forward. Timed-out mutants are counted, not listed. When a
+run grades nothing, such as when no file in `examine_globs` changed, the
+comment says why.
 
 ### Nightly mutation grading
 
@@ -369,8 +413,8 @@ never run at once. GitHub keeps one pending run per group, so a third
 dispatch, made while one runs and one waits, replaces the waiting one. To
 keep five job slots free, a dispatch made while a scheduled run is in
 progress grades nothing and says to dispatch again later, and a scheduled
-run that starts while a dispatched one is in progress grades 20 fewer
-shards at a time.
+run that starts while a dispatched one or a `mutants-diff.yml` run is in
+progress grades 20 fewer shards at a time.
 
 **Kill switch.** Set the repository variable `MUTANTS_NIGHTLY` to `off` to
 skip scheduled runs before any shard starts. The skipped run's summary says
@@ -391,6 +435,36 @@ before that job could start, while queued or by a force-cancel, is filed by
 the run's URL, its kind and commit, and what went wrong. Close the issue once
 the cause is fixed; the next problem opens a new one. Dispatched runs never
 file it.
+
+**Survivors issue.** After each run on `main` whose report job finishes, the
+`file new survivors` job compares the run's missed mutants with the
+survivors that earlier runs reported. It names a survivor by its file and
+mutation, without the line and column, so a survivor that only moved is not
+new. When some are new, it opens an issue titled "mutants-nightly: new
+survivors", or comments on the open one, with the new survivors, the run and
+the run it compared against. Close the issue once they are handled; the next
+new survivor opens a new one. This issue is separate from the failure issue
+above, and a dispatched run on `main` files it as a scheduled one does.
+
+The list of known survivors travels from run to run as the
+`mutants-nightly-survivors` artifact, which each run reads from the newest
+earlier run on the same branch that left one. A full run that finishes every
+shard replaces the list with its own survivors, so a survivor that a test
+later catches and that comes back counts as new again. A diff run, or a full
+run with lost shards, adds its survivors to the list. A run that finds no
+earlier list files nothing: it records its survivors as the starting list,
+because every survivor of a first full run would be new, and an issue listing
+hundreds of them would not be read. Its summary says so.
+
+To test the issue without touching `main`'s list, dispatch on a branch with
+`-f drill=<regex>`. A drill grades only the mutants whose names match the
+regex, posts no `mutants/full`, and files the survivors issue even though the
+branch is not `main`. Its list of known survivors is the branch's own. A run
+on any other branch without a drill files nothing.
+
+```bash
+gh workflow run mutants-nightly.yml --ref <branch> -f drill='in headings$'
+```
 
 **Reading the report.** The report job runs even when shards fail. It merges
 every shard that left results and writes the caught, missed, timeout and
