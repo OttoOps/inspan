@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRe
 
 export type InspectTarget =
   | { kind: "init"; key: string }
-  | { kind: "ticket"; key: string; worker: string | null; card?: string | null }
+  | { kind: "ticket"; key: string; worker: string | null; card?: string | null; pr?: string | null }
   | { kind: "card"; key: string }
   | { kind: "issue"; key: string };
 
@@ -107,7 +107,7 @@ export function useInspector(): Inspector {
 
 export function sameTarget(a: InspectTarget | null, b: InspectTarget | null): boolean {
   if (!a || !b || a.kind !== b.kind || a.key !== b.key) return false;
-  if (a.kind === "ticket" && b.kind === "ticket") return (a.worker ?? null) === (b.worker ?? null) && (a.card ?? null) === (b.card ?? null);
+  if (a.kind === "ticket" && b.kind === "ticket") return (a.worker ?? null) === (b.worker ?? null) && (a.card ?? null) === (b.card ?? null) && (a.pr ?? null) === (b.pr ?? null);
   return true;
 }
 
@@ -116,5 +116,6 @@ export function isInspected(current: InspectTarget | null, target: InspectTarget
   if (target.kind === "card" && current.kind === "ticket" && current.card === target.key) return true;
   if (current.kind !== target.kind || current.key !== target.key) return false;
   if (current.kind !== "ticket" || target.kind !== "ticket") return true;
+  if (current.pr && target.pr && current.pr !== target.pr) return false;
   return !current.worker || current.worker === target.worker;
 }

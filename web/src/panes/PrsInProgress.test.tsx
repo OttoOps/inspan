@@ -191,7 +191,7 @@ describe("PRs in progress pane", () => {
   it("inspects a pull request's ticket and worker from its title", async () => {
     const { user, inspected } = await mount({ tree: tree() });
     await user.click(screen.getByRole("button", { name: "Inspect PR #81: Port the pane" }));
-    expect(inspected).toEqual([{ kind: "ticket", key: "th-12", worker: "w-12b" }]);
+    expect(inspected).toEqual([{ kind: "ticket", key: "th-12", worker: "w-12b", pr: "https://github.com/acme/widgets/pull/81" }]);
     expect(group("repo:acme/widgets").querySelector(`[data-key="${url(81)}"]`)).toHaveAttribute("data-inspected", "true");
     expect(group("repo:acme/widgets").querySelector('[data-key="w:w-12c"]')).not.toHaveAttribute("data-inspected");
   });

@@ -126,11 +126,28 @@ test("saves, restores and deletes a context", async ({ page }) => {
   await expect(pane(page, "needs").locator("article.nc")).toHaveCount(2);
 });
 
-for (const theme of ["dark", "light"] as const) {
-  test(`filter bar text keeps AA contrast in ${theme}`, async ({ page }) => {
+for (const [theme, layout] of [["dark", "dispatch"], ["light", "dispatch"], ["dark", "workspace"], ["light", "workspace"]] as const) {
+  test(`filter bar text keeps AA contrast in ${theme} ${layout}`, async ({ page }) => {
     await serveFiltered(page, filterBoard());
     await open(page);
-    await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
+    await page.evaluate(
+      ([t, l]) => {
+        document.documentElement.setAttribute("data-theme", t);
+        document.documentElement.setAttribute("data-layout", l);
+      },
+      [theme, layout] as const,
+    );
+    await page.locator(".fb-search").evaluate((box) => {
+      const q = box.querySelector("input");
+      const probe = document.createElement("span");
+      probe.className = "placeholder-probe";
+      probe.textContent = q?.placeholder ?? "";
+      probe.style.color = q ? getComputedStyle(q, "::placeholder").color : "";
+      q?.parentElement?.insertBefore(probe, q);
+      if (q) probe.style.background = getComputedStyle(q).backgroundColor;
+    });
+    expect(await contrast(page.locator(".placeholder-probe"))).toBeGreaterThanOrEqual(4.5);
+    await page.locator(".placeholder-probe").evaluate((el) => el.remove());
     await search(page).fill("zzzqqq");
     const miss = page.locator(".fb-miss span");
     await expect(miss).toBeVisible();
@@ -173,4 +190,25 @@ test("the search and its results survive maximize, restore, collapse and expand"
   await issues.getByRole("button", { name: "Expand Issues in progress" }).click();
   await expect(issues.locator(".ix-row")).toHaveCount(1);
   await expect(search(page)).toHaveValue("gizmo");
+});
+
+test("a long context name and project label stay inside a phone-width bar", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await serveFiltered(page, filterBoard());
+  await open(page);
+  await search(page).fill("gizmo");
+  const btn = page.getByRole("button", { name: /^Context:/ });
+  await btn.click();
+  const menu = page.getByRole("group", { name: "Contexts" });
+  await menu.getByRole("button", { name: "Save filter as a new context" }).click();
+  const name = "W".repeat(60);
+  await menu.getByRole("textbox", { name: "Name for this filter" }).fill(name);
+  await page.keyboard.press("Enter");
+  await expect(btn).toHaveAccessibleName(`Context: ${name}`);
+  await search(page).fill("gizmo crash");
+  await btn.click();
+  await expect(menu.getByRole("button", { name: `Save filter to ${name}` })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  const box = await btn.boundingBox();
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
 });

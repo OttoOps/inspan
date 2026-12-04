@@ -83,8 +83,10 @@ function Facet({ ctl, fkey, name, known, open, setOpen }: FacetProps) {
         aria-label={`${name} filter${set.size ? `, ${set.size} selected` : ""}`}
         onClick={() => setOpen(open ? null : fkey, open)}
       >
-        {name}
-        {set.size ? `: ${one ?? set.size}` : ""}
+        <span className="fb-lbl">
+          {name}
+          {set.size ? `: ${one ?? set.size}` : ""}
+        </span>
       </button>
       <div className="fb-pop" id={popId} role="group" aria-label={`${name} filter`} hidden={!open} onKeyDown={closeOnEscape(() => setOpen(null, true))}>
         <input
@@ -235,7 +237,7 @@ function ContextMenu({ ctl, known, open, setOpen }: ContextMenuProps) {
         title={c ? describeSpec(c.spec, known) : undefined}
         onClick={() => setOpen(open ? null : "ctx", open)}
       >
-        Context: {label}
+        <span className="fb-lbl">Context: {label}</span>
       </button>
       <div ref={pop} className="fb-pop" id={popId} role="group" aria-label="Contexts" hidden={!open} onKeyDown={escape}>
         <div className="fb-ctxopts">
@@ -289,12 +291,12 @@ function ContextMenu({ ctl, known, open, setOpen }: ContextMenuProps) {
             ) : null}
             {c && edited ? (
               <button type="button" className="fb-btn fb-quiet" aria-disabled={s.busy || undefined} onClick={() => void saveTo()}>
-                Save filter to {c.name}
+                <span className="fb-lbl">Save filter to {c.name}</span>
               </button>
             ) : null}
             {c ? (
               <button type="button" className="fb-btn fb-quiet" onClick={() => openForm("rename")}>
-                Rename {c.name}
+                <span className="fb-lbl">Rename {c.name}</span>
               </button>
             ) : null}
             {c ? (
@@ -305,7 +307,7 @@ function ContextMenu({ ctl, known, open, setOpen }: ContextMenuProps) {
                 aria-disabled={s.busy || undefined}
                 onClick={() => void remove()}
               >
-                {armed ? `Click again to delete ${c.name}` : `Delete ${c.name}`}
+                <span className="fb-lbl">{armed ? `Click again to delete ${c.name}` : `Delete ${c.name}`}</span>
               </button>
             ) : null}
           </div>
@@ -458,6 +460,11 @@ export function FilterBar() {
               Open on GitHub
             </a>
           ) : null}
+          {miss.lookup?.choices?.map((c) => (
+            <a key={c.url} href={c.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${c.label} on GitHub`}>
+              {`Open ${c.label}`}
+            </a>
+          ))}
         </p>
       ) : null}
       <p className="sr" role="status" aria-live="polite">

@@ -32,7 +32,7 @@ function shownPrs(view: ShownDispatch, mode: PrFilter): PrView {
 }
 
 function targetOf(r: PrRow): InspectTarget | null {
-  return r.t.thread ? { kind: "ticket", key: r.t.thread, worker: r.w ? (r.w.thread ?? r.w.label ?? null) : null } : null;
+  return r.t.thread ? { kind: "ticket", key: r.t.thread, worker: r.w ? (r.w.thread ?? r.w.label ?? null) : null, pr: r.pr?.url ?? null } : null;
 }
 
 function Row({ r, now }: { r: PrRow; now: number }) {
@@ -206,7 +206,9 @@ export function PrsInProgress() {
     setSaid(mergedOpen ? "Recently merged collapsed." : "Recently merged expanded.");
   };
   const empty =
-    filter.on && v.total
+    filter.on && v.total && mode === "active" && v.recent.length
+      ? `No active pull requests match the filter. ${v.recent.length} recently merged ${v.recent.length === 1 ? "does" : "do"}, below.`
+      : filter.on
       ? "No pull requests match the filter."
       : mode === "merged"
         ? "No merged pull requests on open tickets."

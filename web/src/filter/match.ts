@@ -3,7 +3,7 @@ import type { FlowView } from "../api/generated/FlowView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { FAIL_KINDS } from "../panes/needs";
-import { livePr, prExec, type PrRow } from "../panes/prs";
+import { livePr, prExec, prRepo, type LivePr, type PrRow } from "../panes/prs";
 import { ticketsOf, ticketState, type Ticket, type TicketGroup, type TreeWorker } from "../panes/tickets";
 
 export type FacetKey = "projects" | "statuses" | "kinds";
@@ -179,11 +179,16 @@ function ticketPhase(thread: string | null | undefined, ctx: FilterCtx): string[
 
 const placeText = (t: Ticket) => [t.repo, t.project?.title];
 
+function prRefs(p: LivePr): string[] {
+  const repo = prRepo(p);
+  return repo ? [`#${p.number}`, `${repo}#${p.number}`] : [`#${p.number}`];
+}
+
 export function prNumbers(xs: readonly TreeWorker[]): string[] {
   return xs
     .flatMap((x) => [x.pr, ...(x.otherPrs ?? [])])
     .map(livePr)
-    .flatMap((p) => (p ? [`#${p.number}`] : []));
+    .flatMap((p) => (p ? prRefs(p) : []));
 }
 
 export function ticketDesc(t: Ticket, ctx: FilterCtx, prs: readonly string[] = prNumbers([t, ...(t.workers ?? [])])): Desc {
@@ -207,11 +212,20 @@ export function cardDesc(c: PlacedCard, ctx: FilterCtx): Desc {
 export function prDesc(r: PrRow, ctx: FilterCtx): Desc {
   const d = ticketDesc(r.t, ctx, []);
   const w = r.w;
-  return { ...d, text: [...d.text, w?.label, w?.title, w?.humanTitle, w?.issueTitle, r.pr ? `#${r.pr.number}` : null] };
+  return { ...d, text: [...d.text, w?.label, w?.title, w?.humanTitle, w?.issueTitle, ...(r.pr ? prRefs(r.pr) : [])] };
 }
 
+const GH_URL = /^https?:\/\/(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d+)\/?(?:[?#].*)?$/;
+
 export function termsOf(q: string): string[] {
-  return q.toLowerCase().split(/\s+/).filter(Boolean);
+  return q
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => {
+      const m = GH_URL.exec(w);
+      return m ? `${m[1]}#${m[2]}` : w;
+    });
 }
 
 export function textHit(text: readonly unknown[], terms: readonly string[]): boolean {

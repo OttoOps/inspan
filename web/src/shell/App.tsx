@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { FilterBar } from "../filter/FilterBar";
-import { FilterProvider } from "../filter/FilterProvider";
+import { FilterProvider, useBoardFilter } from "../filter/FilterProvider";
 import { InspectorDrawer } from "../inspector";
 import { PaneNavContext, PaneNavHost, PaneNavHostContext } from "../layout/nav";
+import { focusStop, stopsIn } from "../layout/rowNav";
 import { useRowNav } from "../layout/useRowNav";
 import { BUILTIN_ARRANGEMENTS } from "../layout/presets";
 import { Workbench } from "../layout/Workbench";
@@ -42,17 +43,32 @@ export function App({ initialPrefs, storage }: AppProps) {
 
 const FIND_FRAMES = 20;
 
-function focusCard(id: string | null, frames = FIND_FRAMES): void {
-  const pane = document.querySelector<HTMLElement>('[data-pane="needs"]');
-  const card = id ? pane?.querySelector<HTMLElement>(`article.nc[data-card="${CSS.escape(id)}"]`) : null;
-  const el = card ?? pane?.querySelector<HTMLElement>("article.nc") ?? pane?.querySelector<HTMLElement>(".all-clear");
-  if (el && (!id || card)) {
-    el.focus();
-    el.scrollIntoView?.({ block: "nearest" });
-    return;
-  }
-  if (frames > 0) requestAnimationFrame(() => focusCard(id, frames - 1));
-  else el?.focus();
+const SKIPS: ReadonlyArray<readonly [string, string]> = [
+  ["needs", "Needs you"],
+  ["issues", "Issues in progress"],
+  ["prs", "PRs in progress"],
+  ["initiatives", "Initiatives"],
+];
+
+function paneEl(id: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[data-pane="${id}"]`);
+}
+
+function focusPane(el: HTMLElement): void {
+  const target = el.querySelector<HTMLElement>(".pane-body") ?? el;
+  const first = stopsIn(target)[0];
+  if (first) return focusStop(first);
+  target.tabIndex = -1;
+  target.focus();
+}
+
+function whenPane(id: string, then: (pane: HTMLElement) => boolean, miss: () => void, frames = FIND_FRAMES): void {
+  requestAnimationFrame(() => {
+    const pane = paneEl(id);
+    if (pane && then(pane)) return;
+    if (frames > 0) whenPane(id, then, miss, frames - 1);
+    else miss();
+  });
 }
 
 function Shell({ initialPrefs, storage, nav }: AppProps & { nav: PaneNavHost }) {
@@ -88,10 +104,45 @@ function Shell({ initialPrefs, storage, nav }: AppProps & { nav: PaneNavHost }) 
     return () => document.removeEventListener("keydown", onKey);
   }, [prefs.theme, prefs.density, setPrefs]);
 
+  const filtered = useBoardFilter().on;
+  const [said, setSaid] = useState("");
   const goToCard = useCallback(
     (id: string | null) => {
       nav.reveal("needs");
-      requestAnimationFrame(() => focusCard(id));
+      setSaid("");
+      whenPane(
+        "needs",
+        (pane) => {
+          const card = id ? pane.querySelector<HTMLElement>(`article.nc[data-card="${CSS.escape(id)}"]`) : null;
+          if (card) {
+            focusStop(card);
+            return true;
+          }
+          if (id) return false;
+          const top = pane.querySelector<HTMLElement>("article.nc") ?? pane.querySelector<HTMLElement>(".all-clear");
+          if (top) focusStop(top);
+          return top !== null;
+        },
+        () => {
+          const pane = paneEl("needs");
+          if (pane) focusPane(pane);
+          if (id) setSaid(filtered ? `${id} is hidden by the filter.` : `${id} is no longer waiting.`);
+        },
+      );
+    },
+    [nav, filtered],
+  );
+  const skipTo = useCallback(
+    (id: string) => {
+      nav.reveal(id);
+      whenPane(
+        id,
+        (pane) => {
+          focusPane(pane);
+          return true;
+        },
+        () => {},
+      );
     },
     [nav],
   );
@@ -104,6 +155,26 @@ function Shell({ initialPrefs, storage, nav }: AppProps & { nav: PaneNavHost }) 
 
   return (
     <div className="app" data-sidebar={sidebar ? "" : undefined}>
+      {auth ? null : (
+        <nav className="skips" aria-label="Skip links">
+          {SKIPS.map(([id, name]) => (
+            <a
+              key={id}
+              className="skip"
+              href={`#pane-${id}-body`}
+              onClick={(e) => {
+                e.preventDefault();
+                skipTo(id);
+              }}
+            >
+              {`Skip to ${name}`}
+            </a>
+          ))}
+        </nav>
+      )}
+      <p className="sr" role="status" aria-live="polite">
+        {said}
+      </p>
       <TopBar
         prefs={prefs}
         setPrefs={setPrefs}

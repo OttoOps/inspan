@@ -122,7 +122,7 @@ export function Initiatives() {
         </p>
       ) : null}
       {rows.length === 0 ? (
-        <p className="pane-note ini-empty">{shown.filter.on && shown.all.length ? "No initiatives match the filter." : "No active initiatives"}</p>
+        <p className="pane-note ini-empty">{shown.filter.on ? "No initiatives match the filter." : "No active initiatives"}</p>
       ) : (
         <table className="ini-tab" aria-label="Initiatives">
           <thead>
