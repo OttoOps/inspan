@@ -3,6 +3,7 @@ import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
 import { InspectorDrawer } from "../inspector";
 import { PaneNavContext, PaneNavHost, PaneNavHostContext } from "../layout/nav";
+import { useRowNav } from "../layout/useRowNav";
 import { BUILTIN_ARRANGEMENTS } from "../layout/presets";
 import { Workbench } from "../layout/Workbench";
 import { DISPATCH_PANES } from "../panes";
@@ -98,6 +99,8 @@ function Shell({ initialPrefs, storage, nav }: AppProps & { nav: PaneNavHost }) 
     closeInspector(false);
     goToCard(null);
   }, [closeInspector, goToCard]);
+  const inspect = inspector.inspect;
+  useRowNav(useCallback((id: string, from: HTMLElement) => inspect({ kind: "card", key: id }, from), [inspect]));
 
   return (
     <div className="app" data-sidebar={sidebar ? "" : undefined}>

@@ -11,6 +11,7 @@ import { age, bottleneckOf, cardWord, FlowIndex, isFail, parseAsk, plain, safeUr
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { actionText, askCovered, gateBody, gateParts, linkName, mdBlocks, mdTooBig, optWhy, splitLabel } from "./markdown";
 import { Lines, Markdown } from "./Markdown";
+import { isInspected, useInspector } from "./inspect";
 import "./needs.css";
 
 const UNDO_TICK_MS = 100;
@@ -90,6 +91,12 @@ function NeedCard({ card, ask, send, title, bottleneck, offline, undoSecs, now, 
   const [draft, setDraftText] = useState(() => store.draft(key));
   const [replying, setReplying] = useState(() => draft !== "");
   const root = useRef<HTMLElement>(null);
+  const { current: inspected, inspect } = useInspector();
+  const target = { kind: "card", key: card.id } as const;
+  const openDetails = (e: MouseEvent<HTMLElement>) => {
+    if (e.defaultPrevented || e.button !== 0 || (e.target as HTMLElement).closest("a, button")) return;
+    inspect(target, root.current);
+  };
   const phase = useRef(send?.phase ?? null);
   const undoBtn = useRef<HTMLButtonElement>(null);
   const replyBtn = useRef<HTMLButtonElement>(null);
@@ -190,12 +197,12 @@ function NeedCard({ card, ask, send, title, bottleneck, offline, undoSecs, now, 
       : `${sent ? "Sent" : "Sending"} ${quote(send.text)} to ${who}`;
 
   return (
-    <article ref={root} tabIndex={-1} className={`nc k-${tone}`} data-card={card.id} data-kind={card.kind} aria-labelledby={qid}>
-      <p className="nc-q" id={qid} title={plain(card.text)}>
+    <article ref={root} tabIndex={-1} className={`nc k-${tone}`} data-card={card.id} data-kind={card.kind} data-inspected={isInspected(inspected, target) ? "true" : undefined} aria-labelledby={qid}>
+      <p className="nc-q nc-open" id={qid} title={plain(card.text)} onClick={openDetails}>
         <KindPill card={card} tone={tone} />
         <span className="nc-ask">{ask.ask || card.id}</span>
       </p>
-      <p className="nc-ctx">
+      <p className="nc-ctx nc-open" onClick={openDetails}>
         <span className="badge">{card.label ?? "no ticket"}</span>
         {title ? (
           <span className="nc-ttl" title={title}>

@@ -192,6 +192,34 @@ test.describe("desktop", () => {
     await expect(opener).toBeFocused();
   });
 
+  test("j and k walk the rows, Enter or Space opens one, and Needs you jumps back to the card", async ({ page }) => {
+    await open(page);
+    await page.locator("body").press("j");
+    const card = pane(page, "needs").locator('article.nc[data-card="c1"]');
+    await expect(card).toBeFocused();
+    await page.keyboard.press(" ");
+    const d = drawer(page);
+    await expect(d.getByRole("heading", { level: 2 })).toBeFocused();
+    await expect(card).toHaveAttribute("data-inspected", "true");
+    await d.getByRole("button", { name: /^Go to Needs you, 1 card/ }).click();
+    await expect(d).toHaveCount(0);
+    await expect(card).toBeFocused();
+    const head = pane(page, "issues").locator(".ix-hd").first();
+    await head.focus();
+    await page.keyboard.press("j");
+    const row = pane(page, "issues").locator(".ix-row:focus");
+    await expect(row).toHaveCount(1);
+    await page.keyboard.press("k");
+    await expect(head).toBeFocused();
+    await page.keyboard.press("j");
+    await page.keyboard.press("Enter");
+    await expect(d).toBeVisible();
+    await page.keyboard.press("j");
+    await expect(d.getByRole("heading", { level: 2 })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(d).toHaveCount(0);
+  });
+
   test("zooms between the initiative and an item and closes from the scrim", async ({ page }) => {
     await open(page);
     const go = pane(page, "initiatives").getByRole("button", { name: "Inspect Drawer port" });

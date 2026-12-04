@@ -1,0 +1,69 @@
+export const ROW_STOPS = [
+  "article.nc",
+  "tr[data-init]",
+  ".ix-row[data-key]",
+  ".ix-hd",
+  ".ix-quiet > button",
+  ".pr-row[data-key]",
+  ".pr-hd",
+].join(", ");
+
+export const ROW_OPENERS: ReadonlyArray<readonly [string, string]> = [
+  [".ix-row", ".ix-t"],
+  [".pr-row", ".pr-t"],
+  ["tr[data-init]", ".ini-go"],
+];
+
+const PANE_ORDER = ["needs", "initiatives", "issues", "prs"];
+
+function shown(el: Element): boolean {
+  return el.closest("[hidden]") === null && el.getAttribute("aria-hidden") !== "true";
+}
+
+export function paneBodies(root: ParentNode): HTMLElement[] {
+  const bodies = [...root.querySelectorAll<HTMLElement>("[data-pane] .pane-body")].filter(shown);
+  const rank = (el: HTMLElement) => {
+    const i = PANE_ORDER.indexOf(el.closest<HTMLElement>("[data-pane]")?.dataset.pane ?? "");
+    return i < 0 ? PANE_ORDER.length : i;
+  };
+  return bodies.sort((a, b) => rank(a) - rank(b));
+}
+
+export function stopsIn(body: ParentNode): HTMLElement[] {
+  return [...body.querySelectorAll<HTMLElement>(ROW_STOPS)].filter(shown);
+}
+
+export function stopOf(el: Element | null): HTMLElement | null {
+  return el ? el.closest<HTMLElement>(ROW_STOPS) : null;
+}
+
+function currentBody(root: ParentNode, active: Element | null): HTMLElement | null {
+  const bodies = paneBodies(root);
+  const holder = active ? bodies.find((b) => b.contains(active)) : undefined;
+  if (holder && stopsIn(holder).length) return holder;
+  return bodies.find((b) => stopsIn(b).length > 0) ?? null;
+}
+
+export function focusStop(el: HTMLElement): void {
+  if (el.tabIndex < 0 && !el.hasAttribute("tabindex")) el.tabIndex = -1;
+  el.focus();
+  el.scrollIntoView?.({ block: "nearest" });
+}
+
+export function moveRow(root: ParentNode, active: Element | null, delta: 1 | -1): HTMLElement | null {
+  const body = currentBody(root, active);
+  if (!body) return null;
+  const all = stopsIn(body);
+  const here = active && body.contains(active) ? stopOf(active) : null;
+  const i = here ? all.indexOf(here) : -1;
+  const next = i < 0 ? all[0] : all[Math.max(0, Math.min(all.length - 1, i + delta))];
+  if (next) focusStop(next);
+  return next ?? null;
+}
+
+export function openerOf(row: HTMLElement): HTMLElement | null {
+  for (const [rowSel, openSel] of ROW_OPENERS) {
+    if (row.matches(rowSel)) return row.querySelector<HTMLElement>(openSel);
+  }
+  return null;
+}
