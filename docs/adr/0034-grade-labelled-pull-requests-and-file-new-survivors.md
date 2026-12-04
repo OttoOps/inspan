@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: "superseded by ADR 0035 for where the comment is posted; the rest stands"
 date: 2026-12-04
 ---
 

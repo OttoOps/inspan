@@ -331,10 +331,11 @@ git push origin FETCH_HEAD:refs/heads/mutants/pr-<number>
 gh workflow run mutants-diff.yml --ref mutants/pr-<number> -f pr=<number>
 ```
 
-When a run finishes, `.github/workflows/mutants-diff-comment.yml` posts one
-comment on the pull request, or updates the one it posted before. It runs
-from `main` on `workflow_run`, reads only the run's results, and never runs
-the pull request's code. It posts only when the run graded the pull
+When the report finishes, the run's `comment the survivors` job posts one
+comment on the pull request, or updates the one it posted before. It is the
+only job in the run that can write to the pull request. It checks out
+`main`'s `.github/scripts`, reads only the run's results, and never builds or
+runs the pull request's code. It posts only when the run graded the pull
 request's own branch, or `mutants/pr-<number>` for a fork, and the graded
 commit is the pull request's head or an earlier commit in its history. When
 the pull request's range moved after the run graded it, by a retarget or by
