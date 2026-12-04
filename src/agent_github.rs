@@ -281,6 +281,9 @@ pub fn args_owner(args: &[String], gh_repo: Option<&str>) -> Target {
             args.get(i).map(String::as_str)
         } else if let Some(v) = a.strip_prefix("--repo=") {
             Some(v)
+        } else if VALUE_FLAGS.contains(&a.as_str()) {
+            i += 1;
+            None
         } else {
             a.strip_prefix("-R").map(|v| v.strip_prefix('=').unwrap_or(v)).filter(|v| !v.is_empty())
         };
@@ -299,7 +302,8 @@ pub fn args_owner(args: &[String], gh_repo: Option<&str>) -> Target {
             t => return t,
         }
     }
-    if let Some((owner, name)) = positionals(args).into_iter().find_map(url_repo) {
+    let kinds = url_kinds(args);
+    if let Some((owner, name)) = positionals(args).into_iter().find_map(|a| url_repo(a, kinds)) {
         return Target::repo(&owner, Some(&name));
     }
     Target::Unknown
@@ -312,7 +316,15 @@ pub fn with_api_name(target: Target, args: &[String]) -> Target {
     }
 }
 
-fn url_repo(arg: &str) -> Option<(String, String)> {
+fn url_kinds(args: &[String]) -> &'static [&'static str] {
+    match positionals(args).first() {
+        Some(&"pr") => &["pull"],
+        Some(&"issue") => &["issues", "pull"],
+        _ => &[],
+    }
+}
+
+fn url_repo(arg: &str, kinds: &[&str]) -> Option<(String, String)> {
     let lower = arg.to_ascii_lowercase();
     let after = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"))?;
     let host_end = after.find('/')?;
@@ -323,8 +335,8 @@ fn url_repo(arg: &str) -> Option<(String, String)> {
     let rest = rest.split(['?', '#']).next().unwrap_or_default();
     let parts: Vec<&str> = rest.split('/').collect();
     match parts.as_slice() {
-        [owner, name, "pull" | "issues", number, ..]
-            if is_owner(owner) && is_repo_name(name) && number.parse::<u64>().is_ok() =>
+        [owner, name, kind, number, ..]
+            if kinds.contains(kind) && is_owner(owner) && is_repo_name(name) && number.parse::<u64>().is_ok() =>
         {
             Some((owner.to_string(), name.to_string()))
         }
@@ -356,7 +368,7 @@ pub fn cwd_owner() -> Target {
             Some((remote.to_string(), value.trim().to_string()))
         })
         .collect();
-    marked.sort_by_key(|(remote, _)| remote_rank(remote));
+    marked.sort_by(|(a, _), (b, _)| remote_rank(a).cmp(&remote_rank(b)).then_with(|| a.cmp(b)));
     if let Some((_, value)) = marked.first().filter(|(_, v)| v != "base") {
         return match repo_spec_owner(value) {
             Target::Unknown => Target::Elsewhere,
@@ -410,7 +422,7 @@ pub fn checkout_owner() -> Target {
 fn other_repos(args: &[String]) -> Vec<Target> {
     let pos = positionals(args);
     let mut out: Vec<Target> =
-        pos.iter().filter_map(|a| url_repo(a)).map(|(o, n)| Target::repo(&o, Some(&n))).collect();
+        pos.iter().filter_map(|a| url_repo(a, &["pull", "issues"])).map(|(o, n)| Target::repo(&o, Some(&n))).collect();
     if pos.starts_with(&["issue", "transfer"])
         && let Some(dest) = pos.get(3)
     {

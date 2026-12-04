@@ -153,14 +153,16 @@ To find the repository for `gh`, the link looks at these, in order:
    `edit`, `delete`, `archive`, `unarchive`, `sync`, `create` and
    `set-default`,
 2. a `repos/OWNER/...` endpoint given to `gh api`,
-3. `-R` or `--repo`, the last one when the command repeats it,
+3. `-R` or `--repo`, the last one when the command repeats it, but not
+   the value of another option such as `--search`,
 4. `GH_REPO`,
-5. an argument that is a pull request or issue URL on github.com, but not
+5. a URL argument on github.com that the command reads: a pull request URL
+   for `gh pr`, or an issue or pull request URL for `gh issue`, but not
    the value of a text option such as `--body` or `--title`,
 6. the current repository's default, as `gh` picks it: the repository `gh
    repo set-default` chose, else the remote named `upstream`, `github` or
-   `origin`, in that order, else the first remote. When several remotes
-   carry a `gh repo set-default` mark, the same order picks one.
+   `origin`, in that order, else the first remote by name. When several
+   remotes carry a `gh repo set-default` mark, the same order picks one.
 
 In a `gh api` endpoint, `{owner}` and `{repo}` take their values from the
 rest of the list, the way `gh` fills them in, also inside a longer segment
