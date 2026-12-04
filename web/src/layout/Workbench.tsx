@@ -13,6 +13,7 @@ import type { PrefStorage } from "../theme/prefs";
 import { WorkbenchContext } from "./context";
 import { WorkbenchController } from "./controller";
 import { EditBar } from "./EditBar";
+import { PaneNavContext } from "./nav";
 import { PaneFrame } from "./PaneFrame";
 import { PhoneTabs } from "./PhoneTabs";
 import type { BuiltinPreset } from "./presets";
@@ -103,10 +104,7 @@ function DockBench({ panes, presets, sidebar, bucket, editing, onEditingChange, 
   layoutRef.current = layout;
 
   const components = useMemo(() => {
-    const entries = panes.map((spec): [string, FunctionComponent<IDockviewPanelProps>] => [
-      spec.id,
-      (props) => <PaneFrame spec={spec} panel={props.api} />,
-    ]);
+    const entries = panes.map((spec): [string, FunctionComponent<IDockviewPanelProps>] => [spec.id, (props) => <PaneFrame spec={spec} panel={props.api} />]);
     return Object.fromEntries(entries);
   }, [panes]);
 
@@ -115,6 +113,14 @@ function DockBench({ panes, presets, sidebar, bucket, editing, onEditingChange, 
       controller.attach(event.api);
       layoutRef.current.onReady(event.api);
       setApi(event.api);
+    },
+    [controller],
+  );
+
+  const revealPane = useCallback(
+    (id: string) => {
+      if (!controller.isShown(id)) controller.show(id);
+      controller.reveal(id);
     },
     [controller],
   );
@@ -177,29 +183,31 @@ function DockBench({ panes, presets, sidebar, bucket, editing, onEditingChange, 
 
   return (
     <WorkbenchContext.Provider value={controller}>
-      <div className="bench" data-sidebar={sidebar ? (rail ? "rail" : "open") : undefined} data-editing={editing ? "" : undefined}>
-        {sidebar ? <Sidebar panes={panes} rail={rail} onToggle={toggleRail} /> : null}
-        <div className="bench-main">
-          {editing ? <EditBar panes={panes} layout={layout} onDone={() => onEditingChange(false)} /> : null}
-          {layout.error ? (
-            <p className="layout-problem" role="alert">
-              {layout.error}
-            </p>
-          ) : null}
-          <div className="bench-dock" ref={dock}>
-            <DockviewReact
-              className="workbench"
-              theme={THEME}
-              components={components}
-              defaultTabComponent={Tab}
-              onReady={onReady}
-              disableDnd={!editing}
-              disableFloatingGroups
-              singleTabMode="fullwidth"
-            />
+      <PaneNavContext.Provider value={revealPane}>
+        <div className="bench" data-sidebar={sidebar ? (rail ? "rail" : "open") : undefined} data-editing={editing ? "" : undefined}>
+          {sidebar ? <Sidebar panes={panes} rail={rail} onToggle={toggleRail} /> : null}
+          <div className="bench-main">
+            {editing ? <EditBar panes={panes} layout={layout} onDone={() => onEditingChange(false)} /> : null}
+            {layout.error ? (
+              <p className="layout-problem" role="alert">
+                {layout.error}
+              </p>
+            ) : null}
+            <div className="bench-dock" ref={dock}>
+              <DockviewReact
+                className="workbench"
+                theme={THEME}
+                components={components}
+                defaultTabComponent={Tab}
+                onReady={onReady}
+                disableDnd={!editing}
+                disableFloatingGroups
+                singleTabMode="fullwidth"
+              />
+            </div>
           </div>
         </div>
-      </div>
+      </PaneNavContext.Provider>
     </WorkbenchContext.Provider>
   );
 }

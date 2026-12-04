@@ -1,5 +1,6 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useRef, useState, type KeyboardEvent } from "react";
 import { Icon } from "./icons";
+import { PaneNavContext } from "./nav";
 import type { PaneSpec } from "./registry";
 
 function PhoneTab({
@@ -59,26 +60,35 @@ export function PhoneTabs({ panes }: { panes: readonly PaneSpec[] }) {
     bar.current?.querySelector<HTMLElement>(`#phone-tab-${next.id}`)?.focus();
   };
 
+  const reveal = useCallback(
+    (id: string) => {
+      if (panes.some((p) => p.id === id)) setActive(id);
+    },
+    [panes],
+  );
+
   return (
-    <div className="phone">
-      <div className="phone-bar" role="tablist" aria-label="Board sections" ref={bar}>
-        {panes.map((spec, i) => (
-          <PhoneTab key={spec.id} spec={spec} selected={spec.id === current?.id} onSelect={() => setActive(spec.id)} onKey={(e) => move(e, i)} />
-        ))}
+    <PaneNavContext.Provider value={reveal}>
+      <div className="phone">
+        <div className="phone-bar" role="tablist" aria-label="Board sections" ref={bar}>
+          {panes.map((spec, i) => (
+            <PhoneTab key={spec.id} spec={spec} selected={spec.id === current?.id} onSelect={() => setActive(spec.id)} onKey={(e) => move(e, i)} />
+          ))}
+        </div>
+        {current ? (
+          <section
+            className="pane phone-pane"
+            role="tabpanel"
+            id={`phone-panel-${current.id}`}
+            aria-labelledby={`phone-tab-${current.id}`}
+            data-pane={current.id}
+          >
+            <div className="pane-body">
+              <current.Body />
+            </div>
+          </section>
+        ) : null}
       </div>
-      {current ? (
-        <section
-          className="pane phone-pane"
-          role="tabpanel"
-          id={`phone-panel-${current.id}`}
-          aria-labelledby={`phone-tab-${current.id}`}
-          data-pane={current.id}
-        >
-          <div className="pane-body">
-            <current.Body />
-          </div>
-        </section>
-      ) : null}
-    </div>
+    </PaneNavContext.Provider>
   );
 }
