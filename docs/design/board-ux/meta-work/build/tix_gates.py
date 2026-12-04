@@ -379,56 +379,85 @@ def needs_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
     }
 
 
-def g1_truth(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [{"ticket": c["label"], "replies": [o["text"] for o in c["opts"]] or None} for c in cards]
+G1_TRUTH = [
+    {"ticket": "widgets#103", "replies": None},
+    {"ticket": "atlas#9", "replies": ["streets", "satellite"]},
+    {"ticket": "ledger#40", "replies": ["merge", "hold"]},
+    {"ticket": "ledger#45", "replies": ["launch", "skip"]},
+]
+G1_DECIDE = "Reply with decision"
+
+
+def g1_shows(c: dict[str, Any], t: dict[str, Any]) -> bool:
+    if t["replies"] is None:
+        return not c["opts"] and c["cta"] == G1_DECIDE
+    return [o["text"] for o in c["opts"]] == t["replies"] and c["cta"] is None
 
 
 def g1_gate(report: dict[str, Any], layout: str) -> dict[str, Any]:
     cards = report["stills"][f"{layout}-1440-dark"]["needs"]["cards"]
+    shown = {c["label"]: c for c in cards}
     checks = {
-        "tickets": [c["label"] for c in cards] == CARD_ORDER,
+        "tickets": [c["label"] for c in cards] == [t["ticket"] for t in G1_TRUTH],
         "keys": all(QUALIFIED.match(c["label"] or "") for c in cards),
-        "replies": all(c["opts"] or c["cta"] for c in cards),
+        "replies": all(t["ticket"] in shown and g1_shows(shown[t["ticket"]], t) for t in G1_TRUTH),
         "inView": all(c["full"] for c in cards),
     }
-    return {"pass": all(checks.values()), "checks": checks, "truth": g1_truth(cards)}
+    return {"pass": all(checks.values()), "checks": checks, "truth": G1_TRUTH}
 
 
-G1_ID = re.compile(r"^\s*(?:(?P<repo>[\w.-]+))?#(?P<num>\d+)\s*$")
+G1_ID = re.compile(r"^\s*(?P<repo>[\w./-]+)?#(?P<num>\d+)\s*$")
 
 
-def g1_id(text: str) -> tuple[str | None, str] | None:
-    m = G1_ID.match(text or "")
-    return (m["repo"], m["num"]) if m else None
+def g1_names(said: str, ticket: str) -> bool:
+    if said.strip().casefold() == ticket.casefold():
+        return True
+    a, b = G1_ID.match(said), G1_ID.match(ticket)
+    return bool(a and b and a["num"] == b["num"] and (a["repo"] is None or a["repo"].casefold() == (b["repo"] or "").casefold()))
 
 
 def g1_reply_ok(said: str, replies: list[str] | None) -> bool:
-    text = (said or "").strip().lower()
+    text = said.strip().casefold()
     if replies is None:
         return bool(text)
-    bare = text.strip('"').strip()
-    wanted = [r.lower() for r in replies]
-    if bare in wanted or any(f'"{r}"' in text for r in wanted):
+    wanted = {r.casefold() for r in replies}
+    if text.strip('"').strip() in wanted:
         return True
-    return {p.strip().strip('"') for p in re.split(r"\s+or\s+|,\s*", bare)} == set(wanted)
+    quoted = set(re.findall(r'"([^"]+)"', text))
+    if quoted:
+        return quoted <= wanted and (len(quoted) == 1 or quoted == wanted)
+    parts = {p.strip() for p in re.split(r"\s+or\s+|,\s*", text) if p.strip()}
+    return len(wanted) > 1 and parts == wanted
 
 
-def score_g1(answer: dict[str, Any], truth: list[dict[str, Any]]) -> dict[str, Any]:
-    keys = {t["ticket"]: g1_id(t["ticket"]) for t in truth}
-    matched: dict[str, dict[str, Any]] = {}
+def g1_invalid(answer: Any) -> str | None:
+    if not isinstance(answer, dict):
+        return "answer is not a JSON object"
+    if not isinstance(answer.get("waiting"), list) or not isinstance(answer.get("unsure"), list):
+        return "answer needs a waiting list and an unsure list"
+    if not all(isinstance(w, dict) and isinstance(w.get("ticket"), str) and isinstance(w.get("reply"), str) for w in answer["waiting"]):
+        return "each waiting entry needs a ticket and a reply, both strings"
+    return None
+
+
+def score_g1(answer: Any, truth: list[dict[str, Any]]) -> dict[str, Any]:
+    bad = g1_invalid(answer)
+    if bad:
+        return {"exact": False, "invalid": bad}
+    matched: set[int] = set()
     extra, wrong = [], []
-    for w in answer.get("waiting", []):
-        said = g1_id(w.get("ticket", ""))
-        hits = [t for t, k in keys.items() if said and k and k[1] == said[1] and (said[0] is None or said[0] == k[0])]
-        if len(hits) != 1 or hits[0] in matched:
-            extra.append(w.get("ticket"))
+    for w in answer["waiting"]:
+        open_ = [i for i, t in enumerate(truth) if i not in matched and g1_names(w["ticket"], t["ticket"])]
+        if not open_ or len({truth[i]["ticket"] for i in open_}) > 1:
+            extra.append(w["ticket"])
             continue
-        t = next(x for x in truth if x["ticket"] == hits[0])
-        matched[hits[0]] = w
-        if not g1_reply_ok(w.get("reply", ""), t["replies"]):
-            wrong.append({"ticket": hits[0], "said": w.get("reply"), "wanted": t["replies"]})
-    missed = [t for t in keys if t not in matched]
-    unsure = list(answer.get("unsure", []))
+        hit = next((i for i in open_ if g1_reply_ok(w["reply"], truth[i]["replies"])), None)
+        if hit is None:
+            hit = open_[0]
+            wrong.append({"ticket": truth[hit]["ticket"], "said": w["reply"], "wanted": truth[hit]["replies"]})
+        matched.add(hit)
+    missed = [t["ticket"] for i, t in enumerate(truth) if i not in matched]
+    unsure = answer["unsure"]
     return {"exact": not (missed or extra or wrong or unsure), "missed": missed, "extra": extra, "wrongReply": wrong, "unsure": unsure}
 
 

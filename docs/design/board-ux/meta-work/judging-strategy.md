@@ -622,6 +622,16 @@ applicable) passes in both Dispatch and Workspace. In addition:
 for a round built under the #525 panel; the automated gates keep their own
 reports from `fixture/run.sh` and `build/run.sh`.
 
+The owner's look above is the one the #525 panel rounds ran, and
+`score_calibration.py` keeps scoring those rounds that way. From
+[#568](https://github.com/OttoOps/inspan/issues/568) on, `G1` follows
+[`rubric.md`](../rubric.md#glanceability) instead: one look at the
+Workspace still at 2000x1250, the 15-second rule, and the model readers
+scored by `build/tix_gates.py score-g1`. A round under that rule records
+its look and scores beside its stills, as
+[`needs-you-568/README.md`](../needs-you-568/README.md#how-pr-2-proves-it)
+lays out, and does not go through `score_calibration.py`.
+
 **Condition 2: Layer 1 Comprehension Gain and Zero Critical Misreads.**
 For each layout $L \in \{\text{Dispatch}, \text{Workspace}\}$, against the
 [Layer 1 thresholds in `baseline.md`](baseline.md#2-layer-1-blind-cold-reader-comprehension):

@@ -96,11 +96,14 @@ Each waiting card is one tile, read from top to bottom:
    prompt that the title, the kind and the reply do not already say. A merge
    card's ask drops `Reply "merge" to merge PR #n`, which the kind and the
    button say, and keeps any note after it. A choice card keeps its
-   question. When the prompt is cut, a `Full ask` link opens the existing
-   full-message dialog.
+   question. When the prompt is cut, a `Full ask` button after the clamped
+   text, never inside it, opens the existing full-message dialog.
 4. **The foot**: the reply, the age, and `⋯`.
    - The reply is the card's answers, all in one style, as `G6` and `U8`
-     ask, or `Reply with decision` on a card with none.
+     ask, or `Reply with decision` on an answerable card with none. Who can
+     answer stays as `NeedsYou.tsx` decides today: a report with no ticket
+     to reply to shows no reply control, only the age and `⋯`, and its kind
+     line says `Report`.
    - The age is a relative time with the absolute time in its tooltip
      (`G8`).
    - `⋯` opens a menu with Reply in your own words, Full message, the
@@ -109,10 +112,17 @@ Each waiting card is one tile, read from top to bottom:
 Pressing an answer starts the existing Undo window in the foot, in place of
 the buttons, so nothing in the tile moves (`U3`, `U8`).
 
+Two cards on one ticket, such as two merge gates from two workers, are two
+tiles. Each keeps its own kind line, `Merge PR #63` and `Merge PR #64`, so
+the reader tells them apart and each answer goes to its own card.
+
 ### The pane
 
-- Tiles sit in a grid of `repeat(auto-fit, minmax(340px, 1fr))`: four
-  across at 2000 px, three or four at 1440, one column at 390 px. Every
+- Tiles sit in a grid of `repeat(auto-fit, minmax(min(340px, 100%), 1fr))`:
+  four across at 2000 px, three or four at 1440, and one column that shrinks
+  to the pane in a narrow dock or at 390 px. In a tile narrower than its
+  answers, the answers wrap to a second line. The existing 260 px dock test
+  in `web/e2e/needs.spec.ts` keeps passing. Every
   tile in a row is the same height, so numbers, titles and buttons line up
   across the row.
 - Tiles keep today's order: the most urgent first, blockers above gates,
@@ -145,7 +155,7 @@ the buttons, so nothing in the tile moves (`U3`, `U8`).
 - Every control names its ticket: `merge, reply to t3-codemode#17`. `⋯` is
   a `button` with `aria-haspopup="menu"` and `aria-expanded`; its menu takes
   arrow keys, Escape closes it, and focus goes back to `⋯`.
-- The tab order in a tile is the answers, then `⋯`. The pane's existing
+- The tab order in a tile is `Full ask` when shown, the answers, then `⋯`. The pane's existing
   `j`/`k` row navigation and its skip link reach the tiles.
 - Text keeps `G11` contrast in both themes. The light theme maps the same
   tokens to their daylight values.
@@ -156,15 +166,24 @@ PR 2 runs the new `G1` from [`rubric.md`](../rubric.md#glanceability)
 before it merges:
 
 1. Make fresh variants of the live state with
-   [`g1_variant.py`](../meta-work/calibration/g1_variant.py), and capture
-   the `/v2` board on each, at 2000x1250 dark, comfortable rows, Workspace
-   and Dispatch.
-2. Run the Haiku, Sonnet and Opus readers on each still with
+   [`g1_variant.py`](../meta-work/calibration/g1_variant.py). On a rerun,
+   take a new seed until no number or free-text reply repeats one from an
+   earlier round's `truth.json`.
+2. Capture the `/v2` board on each variant, at 2000x1250 dark, comfortable
+   rows, Workspace and Dispatch. [`live/replay.py`](../live/replay.py)
+   serves only the board at `/`, and the snapshot predates fields the React
+   board needs, such as `capacity`. So serve the built `/v2` page through
+   the Playwright fixture adapter in `web/e2e/board.ts` (`serveBoard`), fed
+   the variant with those fields filled in the current `/api/state` shape.
+3. Check the floor on `/v2`: every card wholly in view, with its ticket key
+   and its answers. The `needs.G1` gate in `build/run.sh` checks the board
+   at `/` only.
+4. Run the Haiku, Sonnet and Opus readers on each still with
    [`g1-prompt.txt`](../meta-work/build/g1-prompt.txt), and score each with
    `tix_gates.py score-g1`.
-3. Ask the owner for his look at the Workspace still, which stays on
+5. Ask the owner for his look at the Workspace still, which stays on
    screen while the clock runs, and record his words and time.
-4. Record all of it under
+6. Record all of it under
    `docs/design/board-ux/meta-work/fixture/iter1/g1-568/`.
 
 When his look fails, PR 2 reworks the tiles on the same branch and asks
