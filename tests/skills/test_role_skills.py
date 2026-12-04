@@ -105,6 +105,13 @@ class RoleSkillTests(unittest.TestCase):
         for gone in ("resolve_reviewer", ".review-loop.json", "review-loop/config.json", "cbrip", "/home/", "~/"):
             self.assertNotIn(gone, text)
 
+    def test_review_loop_sets_and_clears_a_deadline_wake_per_round(self):
+        text = (SKILLS / "review-loop" / "SKILL.md").read_text()
+        wait = text[text.index("- **Bounded wait.**"):text.index("- **Cleanup.**")]
+        self.assertIn('schedule: { type: "once", runAt:', wait)
+        self.assertIn("bindToCurrentThread: true", wait)
+        self.assertIn("delete_scheduled_task", wait)
+
     def test_no_skill_is_slash_only(self):
         for path in SKILLS.glob("*/SKILL.md"):
             self.assertNotIn("disable-model-invocation", frontmatter(path.read_text()), path)

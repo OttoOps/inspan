@@ -176,9 +176,15 @@ is storage, not the next target. Do not use `t3_thread_send`,
 - **Bounded wait.** Use `mode: "wait"` with the largest `timeoutMs` the
   tool allows. Save `taskId` and `childThreadId`. When the wait ends
   without a verdict, follow the result's `next`: completion wakes you.
-  - Cap a round at 30 minutes from its start. Nothing wakes you at the cap,
-    so check it on every wake before the verdict arrives (a nudge, a
-    status line, the user's next message). Past the cap, read the child with
+  - Cap a round at 30 minutes from its start. A thread blocked on a wait
+    or holding a background task is never nudged, so before the first wait
+    set the round's deadline wake: `schedule_task` with
+    `schedule: { type: "once", runAt: <start + 30 minutes, ISO 8601> }`,
+    `bindToCurrentThread: true`, and a prompt naming the round, its
+    `taskId` and `childThreadId`. Save its `scheduledTaskId`. When the
+    call fails, say so in the report and check the cap on every wake
+    instead. Once the round has its verdict or its stop is confirmed,
+    `delete_scheduled_task` the wake. Past the cap, read the child with
     `t3_thread_read` (never `task_status` before completion wakes you):
     when this round's run has finished, read its final message in full,
     following `nextTextOffset` until the text ends.
