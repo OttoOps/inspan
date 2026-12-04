@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Needs you, mockup A</title>
+<style>
+  :root {
+    --bg: #0c1017;
+    --pane: #121822;
+    --row-hover: #1b2434;
+    --line: #233044;
+    --text: #eef2f7;
+    --soft: #a3b3c9;
+    --muted: #8395ae;
+    --accent: #7cc4fa;
+    --answer-bg: #1c2738;
+    --answer-line: #4c6282;
+    --answer-text: #eef2f7;
+    --wait: #e29524;
+    --wait-ink: #170f00;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.45 var(--sans); padding: 28px 32px 40px; }
+  .label { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 18px; }
+
+  .pane { background: var(--pane); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px 8px; }
+  .pane > header { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; }
+  .pane h2 { margin: 0; font-size: 17px; font-weight: 600; }
+  .count { font: 600 13px var(--sans); color: var(--wait-ink); background: var(--wait); border-radius: 999px; padding: 0 8px; line-height: 20px; }
+  .pane .sum { color: var(--muted); font-size: 13px; }
+
+  section.group { margin: 0 0 14px; }
+  section.group h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--soft); text-transform: uppercase; letter-spacing: .07em; display: flex; gap: 8px; align-items: baseline; }
+  section.group h3 .n { color: var(--muted); font-weight: 500; }
+  section.group h3 .repo { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--muted); }
+
+  .rows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+  .row { display: grid; grid-template-columns: 120px minmax(0, 860px) 180px 72px 36px; justify-content: start; align-items: center; column-gap: 20px; padding: 10px 8px; border-bottom: 1px solid var(--line); }
+  .row:hover { background: var(--row-hover); }
+  .key { font: 600 19px/1 var(--mono); color: var(--text); text-align: right; }
+  .key .repo { display: block; font: 400 12px/1.4 var(--sans); color: var(--muted); margin-top: 4px; white-space: nowrap; }
+  .what { min-width: 0; }
+  .title { font-size: 15px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ask { font-size: 13px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+  .ask a { color: var(--accent); text-decoration: none; }
+  .age { color: var(--muted); font-size: 13px; text-align: left; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .act { display: flex; justify-content: flex-start; }
+  .answer { font: 600 14px var(--sans); color: var(--answer-text); background: var(--answer-bg); border: 1px solid var(--answer-line); border-radius: 6px; padding: 6px 14px; white-space: nowrap; cursor: pointer; }
+  .more { font: 600 16px/1 var(--sans); color: var(--muted); background: none; border: 1px solid transparent; border-radius: 6px; width: 30px; height: 30px; cursor: pointer; }
+  .more:hover { border-color: var(--line); color: var(--text); }
+
+  .row.big { padding: 14px 8px; }
+  .row.big .ask { white-space: normal; }
+
+  .rest { margin-top: 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .ghost { border: 1px dashed var(--line); border-radius: 10px; height: 120px; display: grid; place-items: center; color: var(--muted); font-size: 13px; }
+  .ghost.wide { grid-column: 1 / -1; height: 64px; }
+
+  .notes { margin-top: 26px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .note { border-left: 2px solid var(--line); padding: 2px 0 2px 12px; color: var(--soft); font-size: 13px; }
+  .note b { color: var(--text); font-weight: 600; display: block; margin-bottom: 2px; }
+</style>
+</head>
+<body>
+<p class="label">Mockup A · grouped by the reply · Needs you on /v2, dark, ~2000 px</p>
+
+<div class="pane" role="region" aria-labelledby="ny-h">
+  <header>
+    <h2 id="ny-h">Needs you</h2>
+    <span class="count" aria-label="4 waiting on you">4</span>
+    <span class="sum">1 question · 3 merges</span>
+  </header>
+
+  <section class="group" aria-labelledby="g-answer">
+    <h3 id="g-answer">Answer <span class="n">1</span></h3>
+    <ul class="rows">
+      <li class="row big">
+        <div class="key">#2<span class="repo">t3-codemode</span></div>
+        <div class="what">
+          <div class="title">Release builds for Linux, macOS and Windows</div>
+          <div class="ask">Get a Windows signing identity (Azure Artifact Signing, an OV cert, or SignPath) per the checklist, then I launch the Windows build. <a href="#">Full ask</a></div>
+        </div>
+        <div class="act"><button class="answer" aria-label="windows ready, reply to t3-codemode#2">windows ready</button></div>
+        <div class="age">1h 32m</div>
+        <button class="more" aria-label="More for t3-codemode#2: reply in your own words, open issue #51, dismiss">⋯</button>
+      </li>
+    </ul>
+  </section>
+
+  <section class="group" aria-labelledby="g-merge">
+    <h3 id="g-merge">Merge <span class="n">3</span><span class="repo">all t3-codemode</span></h3>
+    <ul class="rows">
+      <li class="row">
+        <div class="key">#17</div>
+        <div class="what">
+          <div class="title">Publish T3 workflow skills with a setup skill</div>
+          <div class="ask">PR #63 · skills install guide in the README</div>
+        </div>
+        <div class="act"><button class="answer" aria-label="merge, reply to t3-codemode#17">merge</button></div>
+        <div class="age">1h 5m</div>
+        <button class="more" aria-label="More for t3-codemode#17">⋯</button>
+      </li>
+      <li class="row">
+        <div class="key">#59</div>
+        <div class="what">
+          <div class="title">Board drops reply buttons for natural gate lines</div>
+          <div class="ask">PR #64</div>
+        </div>
+        <div class="act"><button class="answer" aria-label="merge, reply to t3-codemode#59">merge</button></div>
+        <div class="age">55m</div>
+        <button class="more" aria-label="More for t3-codemode#59">⋯</button>
+      </li>
+      <li class="row">
+        <div class="key">#56</div>
+        <div class="what">
+          <div class="title">Merge via t3cm and reconcile with GitHub</div>
+          <div class="ask">PR #65 · rebase through the merge queue</div>
+        </div>
+        <div class="act"><button class="answer" aria-label="merge, reply to t3-codemode#56">merge</button></div>
+        <div class="age">36m</div>
+        <button class="more" aria-label="More for t3-codemode#56">⋯</button>
+      </li>
+    </ul>
+  </section>
+</div>
+
+<div class="rest" aria-hidden="true">
+  <div class="ghost wide">Initiatives (unchanged, quieter)</div>
+  <div class="ghost">Issues in progress</div>
+  <div class="ghost">PRs in progress</div>
+</div>
+
+<div class="notes">
+  <div class="note"><b>Keys stop looking alike</b>The number leads each row in large mono type. The repo prints once per group, or small under the number when a group mixes repos.</div>
+  <div class="note"><b>One thing per column</b>Number, what the work is, how long it has waited, the reply. Kind moves to the group heading; dismiss, own-words reply and links move behind ⋯.</div>
+  <div class="note"><b>One loud thing</b>No tinted rows or gold chips. Amber marks only the count; the reply is the only filled control in a row.</div>
+</div>
+</body>
+</html>
