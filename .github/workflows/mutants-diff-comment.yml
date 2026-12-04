@@ -74,7 +74,7 @@ jobs:
           fork=$(compare "$pr_base" "$head" .merge_base_commit.sha)
           now=$(compare "$pr_base" "$pr_head" .merge_base_commit.sha)
           if [[ $fork != "$graded_base" || $now != "$graded_base" ]]; then
-            echo "::warning::#$pr's range moved since run $RUN_ID graded it (a retarget, or its base merged in), so the results are not posted. The newer push grades the new range."
+            echo "::warning::#$pr's range moved since run $RUN_ID graded it (a retarget, or its base merged in), so the results are not posted. Push again or relabel to grade the new range."
             exit 0
           fi
           existing=$(gh api --paginate "repos/$REPO/issues/$pr/comments" \
@@ -84,7 +84,7 @@ jobs:
           [[ -z $existing ]] || jq -r .body <<<"$existing" >"$RUNNER_TEMP/existing.md"
           behind=()
           shown=$(python3 .github/scripts/mutants_pr.py shown-head "$RUNNER_TEMP/existing.md")
-          if [[ -n $shown && $shown != "$head" ]]; then
+          if [[ -n $shown && $shown != "$head" && $head != "$pr_head" ]]; then
             rel=$(compare "$head" "$shown" .status)
             [[ $rel != ahead ]] || behind=(--behind)
           fi
@@ -93,6 +93,11 @@ jobs:
             --run-url "$RUN_URL" --created "$CREATED" --pr-head "$pr_head" "${behind[@]}" --out "$RUNNER_TEMP/body.md")
           if [[ $action == superseded ]]; then
             echo "#$pr's mutants comment already holds a newer run's results."
+            exit 0
+          fi
+          again=$(gh api "repos/$REPO/pulls/$pr" --jq '"\(.head.sha) \(.base.sha)"')
+          if [[ $again != "$pr_head $pr_base" ]]; then
+            echo "::warning::#$pr moved while this job read it, so the results are not posted. Push again or relabel to grade it."
             exit 0
           fi
           payload=$(jq -n --rawfile body "$RUNNER_TEMP/body.md" '{body: $body}')
