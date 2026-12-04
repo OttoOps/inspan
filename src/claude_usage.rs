@@ -90,12 +90,12 @@ pub struct ClaudeUsage {
     clock: Arc<dyn Clock>,
     user_home: PathBuf,
     config_dir: ConfigDir,
-    cache: Mutex<BTreeMap<Key, Cached>>,
+    cache: std::sync::Mutex<BTreeMap<Key, Arc<Mutex<Option<Cached>>>>>,
 }
 
 impl ClaudeUsage {
     pub fn new(api: Arc<dyn UsageApi>, clock: Arc<dyn Clock>, user_home: PathBuf) -> ClaudeUsage {
-        ClaudeUsage { api, clock, user_home, config_dir: Box::new(|| Ok(None)), cache: Mutex::new(BTreeMap::new()) }
+        ClaudeUsage { api, clock, user_home, config_dir: Box::new(|| Ok(None)), cache: Default::default() }
     }
 
     pub fn with_config_dir(mut self, f: impl Fn() -> Result<Option<PathBuf>> + Send + Sync + 'static) -> ClaudeUsage {
@@ -205,9 +205,10 @@ impl DriverUsage for ClaudeUsage {
         Box::pin(async move {
             let home = self.home_of(instance);
             let key = home.as_ref().map_or_else(|_| Key::Unknown(instance.id.clone()), |h| Key::Home(h.clone()));
-            let mut cache = self.cache.lock().await;
+            let slot = self.cache.lock().unwrap_or_else(|e| e.into_inner()).entry(key).or_default().clone();
+            let mut cached = slot.lock().await;
             let now = self.clock.now();
-            if let Some(c) = cache.get(&key).filter(|c| c.until > now) {
+            if let Some(c) = cached.as_ref().filter(|c| c.until > now) {
                 return c.usage.clone();
             }
             let read = match home {
@@ -222,7 +223,7 @@ impl DriverUsage for ClaudeUsage {
                     (None, until)
                 }
             };
-            cache.insert(key, Cached { until, usage: usage.clone() });
+            *cached = Some(Cached { until, usage: usage.clone() });
             usage
         })
     }
@@ -310,6 +311,59 @@ mod tests {
             .with_config_dir(|| Err(anyhow!("unreadable")));
         assert_eq!(blind.usage(&instance("claudeAgent", None)).await, None);
         assert!(r.api.calls().is_empty());
+    }
+
+    struct Stalled {
+        inner: Arc<FakeUsageApi>,
+        token: &'static str,
+        waiting: std::sync::atomic::AtomicBool,
+        release: tokio::sync::Notify,
+    }
+
+    impl UsageApi for Stalled {
+        fn get<'a>(&'a self, token: &'a str) -> BoxFut<'a, Result<Reply>> {
+            Box::pin(async move {
+                if token == self.token {
+                    self.waiting.store(true, std::sync::atomic::Ordering::SeqCst);
+                    self.release.notified().await;
+                }
+                self.inner.get(token).await
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_slow_read_of_one_home_does_not_hold_up_another() {
+        let r = rig();
+        let (home_a, home_b) = (r.dir.path().join("a"), r.dir.path().join("b"));
+        creds(&home_a, "tok-a", Some(WEEK));
+        creds(&home_b, "tok-b", Some(WEEK));
+        r.api.windows("tok-a", None, Some((10.0, WEEK)));
+        r.api.windows("tok-b", None, Some((40.0, WEEK)));
+        let api = Arc::new(Stalled {
+            inner: r.api.clone(),
+            token: "tok-a",
+            waiting: Default::default(),
+            release: Default::default(),
+        });
+        let source = Arc::new(ClaudeUsage::new(api.clone(), r.clock.clone(), r.dir.path().into()));
+        let a = instance("a", home_a.to_str());
+        let b = instance("b", home_b.to_str());
+        assert_eq!(source.usage(&b).await.unwrap().left, 60.0);
+        let slow = tokio::spawn({
+            let source = source.clone();
+            async move { source.usage(&a).await }
+        });
+        let reached = async {
+            while !api.waiting.load(std::sync::atomic::Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(1), reached).await.expect("a's read never reached the usage API");
+        let fast = tokio::time::timeout(Duration::from_secs(1), source.usage(&b)).await;
+        assert_eq!(fast.expect("b's cached reading waited on a's read").unwrap().left, 60.0);
+        api.release.notify_one();
+        assert_eq!(slow.await.unwrap().unwrap().left, 90.0);
     }
 
     #[tokio::test]
