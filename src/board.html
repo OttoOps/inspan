@@ -4259,13 +4259,19 @@ function workerState(w, cards) {
   return s;
 }
 
+const LIVE = ["run", "launch", "wait"];
+
 function ticketState(t, cards) {
   if (t.status === "stuck") return "fail";
   if (cards.length) return "need";
   if (t.done) return "done";
   const all = [ownState(t.status), ...(t.workers || []).filter((w) => !w.done).map((w) => workerState(w, cards))];
-  for (const k of ["fail", "run", "launch", "wait"]) if (all.includes(k)) return k;
+  for (const k of ["fail", ...LIVE]) if (all.includes(k)) return k;
   return all[0] === "pause" ? "pause" : "idle";
+}
+
+function ticketLive(t) {
+  return [t.status, ...(t.workers || []).filter((w) => !w.done).map((w) => w.status)].some((s) => LIVE.includes(ownState(s)));
 }
 
 function stateWord(t, st) {
@@ -7551,7 +7557,7 @@ function initHealth(g) {
   const h0 = g.init && g.init.health;
   if (h0 && INIT_HEALTH[h0.state] && h0.state !== "blocked_on_operator") return { state: h0.state, mins: numOf(h0.stalledMins) };
   if (initOffer(g)) return { state: "needs_you" };
-  if (g.rows.some((r) => (r.t.workers || []).some((w) => !w.done && w.status === "running"))) return { state: "advancing" };
+  if (g.rows.some((r) => ticketLive(r.t))) return { state: "advancing" };
   const lim = (state && state.stallThresholdMins) || 120;
   const ms = g.rows.map((r) => sinceMins(r.t)).filter((m) => m !== null);
   const m = ms.length ? Math.min(...ms) : null;
@@ -7582,7 +7588,7 @@ function initCounts(g, tag) {
       idle: p.idle || 0, paused: p.paused || 0, waiting: p.waiting || 0, ready: p.ready || 0 };
   }
   const c = { done: 0, total: null, running: 0, blocked: 0, needs: 0, idle: 0, paused: 0, waiting: 0, ready: 0 };
-  const key = { run: "running", blocked: "blocked", fail: "blocked", need: "needs", idle: "idle", pause: "paused", wait: "waiting" };
+  const key = { run: "running", launch: "running", blocked: "blocked", fail: "blocked", need: "needs", idle: "idle", pause: "paused", wait: "waiting" };
   for (const r of g.rows) if (!r.watcher) c[key[r.st] || "idle"]++;
   return c;
 }

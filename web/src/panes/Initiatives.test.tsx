@@ -90,6 +90,15 @@ describe("Initiatives pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("1 1 active · 1 stalled");
   });
 
+  it.each([
+    ["a waiting worker", { workers: [worker("w-12", { status: "waiting" })] }, "1 open · 1 waiting"],
+    ["a waiting ticket thread", { status: "waiting" }, "1 open · 1 waiting"],
+    ["a launching ticket thread", { status: "launching" }, "1 open · 1 running"],
+  ])("keeps %s advancing past the stall threshold", async (_, live, progress) => {
+    await mount({ tree: [ticket(12, { lastProgressAt: minsAgo(300), ...live })] })();
+    expect(cells("repo:acme/widgets").slice(1, 3)).toEqual(["Advancing", progress]);
+  });
+
   it("puts standalone work in the footer and leaves it out of the active count", async () => {
     const tree = [ticket(5, { repo: null, issue: null, label: "chore", title: "Tidy up" })];
     await mount({ tree })();

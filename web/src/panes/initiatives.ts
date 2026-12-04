@@ -1,7 +1,7 @@
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { knownCardWord, refKey, rootTail, shortRef, type FlowIndex } from "./needs";
 import { routeOf } from "./prs";
-import { activeSlotsOf, AD_HOC, minsText, sinceMins, type Dispatch, type Ticket, type TicketGroup } from "./tickets";
+import { activeSlotsOf, AD_HOC, minsText, sinceMins, ticketLive, type Dispatch, type Ticket, type TicketGroup } from "./tickets";
 
 export type Mark = "fail" | "need" | "pause" | "adv" | "idle";
 
@@ -75,7 +75,7 @@ function healthOf(g: TicketGroup, ctx: InitContext): { state: string; mins: numb
   const h = g.init?.health;
   if (h && HEALTH[h.state] && h.state !== "blocked_on_operator") return { state: h.state, mins: h.stalledMins ?? null };
   if (offerOf(g, ctx)) return { state: "needs_you", mins: null };
-  if (g.rows.some((r) => (r.t.workers ?? []).some((w) => !w.done && w.status === "running"))) return { state: "advancing", mins: null };
+  if (g.rows.some((r) => ticketLive(r.t))) return { state: "advancing", mins: null };
   const lim = ctx.stallThresholdMins || 120;
   const ms = g.rows.map((r) => sinceMins(r.t, ctx.now)).filter((m): m is number => m !== null);
   const m = ms.length ? Math.min(...ms) : null;
@@ -108,6 +108,7 @@ export function countsOf(g: TicketGroup, tag: string | null): Counts {
   const c: Counts = { done: 0, total: null, running: 0, blocked: 0, needs: 0, idle: 0, paused: 0, waiting: 0, ready: 0 };
   const key: Record<string, keyof Omit<Counts, "total">> = {
     run: "running",
+    launch: "running",
     blocked: "blocked",
     fail: "blocked",
     need: "needs",

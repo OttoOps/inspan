@@ -1759,7 +1759,9 @@ The top level gains:
     epics carry `total`, and only while the flow is on, because the graph
     does not read every closed issue on a track or milestone. A ticket with
     an open blocker card is `blocked`, never `running`. A ticket with any
-    other open card is `needsYou`.
+    other open card is `needsYou`. With no card, a ticket whose thread or
+    any unfinished worker is `running` or `launching` counts as `running`,
+    and one that is only `waiting` counts as `waiting`, never `idle`.
   - `slots.used`, `slots.activeWork` and `slots.activeWorkers` sum across
     the rows to `capacity.slotsUsed`, `capacity.activeWorkUsed` and
     `capacity.activeRunningWorkers` in `/api/state`, with two exceptions: a
@@ -1772,7 +1774,8 @@ The top level gains:
     [ticket cap](config.md#the-ticket-cap) does.
   - `health.state` is `blocked_on_operator` with an open blocker card,
     `needs_you` with any other open card or a launch offer for one of its
-    issues, `advancing` with a running worker, `stalled` when every ticket has
+    issues, `advancing` with a ticket that counts as `running` or `waiting`
+    above, `stalled` when every ticket has
     been silent for at least `stallThresholdMins`, and otherwise `idle`. A
     stalled row carries `stalledMins`, the shortest silence among its tickets. `health.reason` says why in a few
     words.
