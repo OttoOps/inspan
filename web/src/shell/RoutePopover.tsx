@@ -8,6 +8,8 @@ export const QUEUE_HREF = "/#queue";
 const EDGE = 12;
 
 function useKeepInView(pop: RefObject<HTMLDivElement | null>): void {
+  const refit = useRef<() => void>(() => {});
+  useLayoutEffect(() => refit.current());
   useLayoutEffect(() => {
     const el = pop.current;
     if (!el) return;
@@ -18,6 +20,7 @@ function useKeepInView(pop: RefObject<HTMLDivElement | null>): void {
       const room = window.innerHeight - el.getBoundingClientRect().top - EDGE;
       el.style.setProperty("--room", `${Math.max(0, Math.floor(room))}px`);
     };
+    refit.current = fit;
     fit();
     window.addEventListener("resize", fit);
     const strip = new ResizeObserver(fit);
