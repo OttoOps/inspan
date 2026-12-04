@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.39.0](https://github.com/OttoOps/inspan/compare/v0.38.0...v0.39.0) - 2026-12-04
+
+### Added
+
+- *(web)* port the scannable gate dialog
+- *(board)* scannable gate full-message dialog
+
+### Fixed
+
+- *(board)* keep shared asks, route thread links
+- *(board)* show huge messages as plain text
+- *(board)* render a bare URL scheme
+- *(board)* linear URL trim, cap action lines
+- *(board)* end tables at list items
+- *(board)* linear-time markdown block parsing
+- *(board)* hold dialog answers offline
+- *(board)* bound inline markdown parsing
+- *(board)* keep every fact in the gate dialog
+- *(board)* show list markers in the gate dialog
+- *(board)* search every pane and say no match
+
+### Other
+
+- format the gate dialog tests
+- *(skills)* add the gate body shape
+
 ## [0.38.0](https://github.com/OttoOps/inspan/compare/v0.37.1...v0.38.0) - 2026-12-04
 
 ### Added
