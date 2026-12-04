@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { cardKey } from "../api/board";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
 import { InspectorDrawer } from "../inspector";
@@ -112,12 +113,14 @@ function Shell({ initialPrefs, storage, nav }: AppProps & { nav: PaneNavHost }) 
   const [said, setSaid] = useState("");
   const goToCard = useCallback(
     (id: string | null) => {
+      const now = id ? (store.getState().board?.cards ?? []).find((c) => c.id === id) : undefined;
+      const key = now ? cardKey(now) : null;
       nav.reveal("needs");
       setSaid("");
       whenPane(
         "needs",
         (pane) => {
-          const card = id ? pane.querySelector<HTMLElement>(`article.nc[data-card="${CSS.escape(id)}"]`) : null;
+          const card = key ? pane.querySelector<HTMLElement>(`.nc-item[data-key="${CSS.escape(key)}"] article.nc`) : null;
           if (card) {
             focusStop(card);
             return true;
@@ -130,7 +133,7 @@ function Shell({ initialPrefs, storage, nav }: AppProps & { nav: PaneNavHost }) 
         () => {
           const pane = paneEl("needs");
           if (pane) focusBody(pane);
-          const held = !!id && (store.getState().board?.cards ?? []).some((c) => c.id === id);
+          const held = !!key && (store.getState().board?.cards ?? []).some((c) => cardKey(c) === key);
           if (id) setSaid(held ? `${id} is hidden by the filter.` : `${id} is no longer waiting.`);
         },
       );

@@ -20,7 +20,12 @@ function useKeepInView(pop: RefObject<HTMLDivElement | null>): void {
     };
     fit();
     window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
+    const strip = new ResizeObserver(fit);
+    strip.observe(el.closest(".tele") ?? document.body);
+    return () => {
+      window.removeEventListener("resize", fit);
+      strip.disconnect();
+    };
   }, [pop]);
 }
 

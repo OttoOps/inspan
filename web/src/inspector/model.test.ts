@@ -17,10 +17,11 @@ describe("ticketPr", () => {
     const later: Ticket = { ...t, otherPrs: [] };
     expect(ticketPr(later, null, pr(82).url)).toMatchObject({ number: 82, state: "open" });
     expect(ticketPr(later, null, "https://github.com/acme/widgets/pull/99")?.number).toBe(99);
+    expect(ticketPr(later, null, "https://gitlab.acme.test/acme/widgets/-/merge_requests/184")?.number).toBe(184);
   });
 
   it("falls back to the ticket's own pull request", () => {
     expect(ticketPr(t, null)?.number).toBe(81);
-    expect(ticketPr(t, null, "https://github.com/acme/widgets/issues/9")?.number).toBe(81);
+    expect(ticketPr(t, null, "https://example.test/not-a-change")).toBeNull();
   });
 });
