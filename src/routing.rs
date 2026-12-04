@@ -9,6 +9,7 @@ use crate::board::BaseSpec;
 use crate::clock::{iso, local_clock, parse_ts, plus_minutes};
 use crate::config::Config;
 use crate::harness::to_json;
+use crate::pools::{instance_reserve, report_direct_reserve};
 use crate::store::{KEEP_PICKS, PickRecord, RunTokenRecord};
 use crate::tokens::RunTokens;
 use crate::wf::Wf;
@@ -433,7 +434,12 @@ impl Wf {
             (None, Some(l)) => ("limited", Some(format!("limited until {}", local_clock(&l.until)))),
             (None, None) => ("ready", None),
         };
-        let member = json!({
+        let usage = match id.as_deref() {
+            Some(i) => self.current_usage_of(&[i.to_string()]).await.remove(i),
+            None => None,
+        };
+        let reserve = id.as_deref().map(|i| instance_reserve(&config.instances, i));
+        let mut member = json!({
             "instanceId": id,
             "driver": driver,
             "model": t["model"],
@@ -451,6 +457,12 @@ impl Wf {
             "picks": 0,
             "share": if id.is_some() { json!(1) } else { Value::Null },
         });
+        if let Some(why) = report_direct_reserve(&mut member, reserve, usage.as_ref())
+            && state == "ready"
+        {
+            member["status"] = json!("reserve");
+            member["reason"] = json!(why);
+        }
         Ok(json!({"mode": "single", "source": t["source"], "pool": null, "strategy": null, "error": error,
                   "warnings": [], "members": [member]}))
     }

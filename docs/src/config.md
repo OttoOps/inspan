@@ -586,7 +586,10 @@ reserve on each member:
 A member's effective reserve is its own `reserve` when it sets one, `0`
 included, else its instance's default, else `0`. Picks, `warnings` and
 `wf.pools()` all use the effective reserve, and `wf.pools()` reports it with
-`reserveInherited`, `true` when the member sets none. At load, an instance
+`reserveInherited`, `true` when the member sets none. A launch that targets
+the instance directly, with no pool, never waits on its reserve, but
+`wf.usageStats()` and the board's `GET /api/models` warn when its usage is
+inside it. At load, an instance
 reserve must be from 0 to 100. Set and clear one with
 `inspan config set instances.claude-prime.reserve 40` and
 `inspan config unset instances.claude-prime.reserve`; `inspan config unset

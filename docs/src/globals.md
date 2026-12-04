@@ -259,7 +259,13 @@ parent and a child, and the service keeps every link and message in its store.
     the latest 20 picks with their reasons, and `former` counts picks of
     instances no longer in the pool.
   - **`mode: "single"`.** `members` holds the one instance, model and effort
-    that launches use, with `share` 1 and no pick history.
+    that launches use, with `share` 1 and no pick history. It also carries
+    `reserve`, the instance's [default reserve](config.md#instance-reserves),
+    and `usageLeft`, `usageResetsAt` and `usageResetsAtLocal` as `wf.pools()`
+    reports them, each `null` when unknown. When the instance is ready, its
+    reserve is above 0 and `usageLeft` is at or below it, `status` is
+    `reserve` and `reason` says so, such as `inside its 10% reserve with 6%
+    left`. This is a warning only: launches still go to that instance.
   - **Tokens.** `tokens` totals the input and output tokens of the runs that
     ended in the window, as `{input, output, runs}`. It also holds
     `byInstance`, and `byProvider`, which groups the totals by driver. Each
