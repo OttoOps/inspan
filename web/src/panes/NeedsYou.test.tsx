@@ -188,9 +188,14 @@ describe("Needs you pane", () => {
 
   it("reads a here link inside bold prose", async () => {
     await mount(
-      boardState({ cards: [card({ options: ["merge"], text: 'Reply "merge" after [PR #60](https://github.com/acme/widgets/pull/60) lands, **review here: [PR #81](https://github.com/acme/widgets/pull/81)**' })] }),
+      boardState({
+        cards: [
+          card({ id: "c1", options: ["merge"], text: 'Reply "merge" after [PR #60](https://github.com/acme/widgets/pull/60) lands, **review here: [PR #81](https://github.com/acme/widgets/pull/81)**' }),
+          card({ id: "c2", token: "t2", options: ["merge"], text: 'Reply "merge" after [PR #60](https://github.com/acme/widgets/pull/60) lands, **review here:** [PR #81](https://github.com/acme/widgets/pull/81)' }),
+        ],
+      }),
     );
-    expect(within(screen.getByRole("article")).getByText("Merge PR #81")).toHaveClass("nc-kind");
+    for (const a of screen.getAllByRole("article")) expect(within(a).getByText("Merge PR #81")).toHaveClass("nc-kind");
   });
 
   it("keeps a merge prompt whose number is neither the ticket nor the PR", async () => {
@@ -435,6 +440,17 @@ describe("Needs you pane", () => {
     await act(async () => (document.activeElement as HTMLElement).blur());
     await tick(5000);
     expect(screen.getByText("Sending \u201cmerge\u201d to widgets#12")).toBeInTheDocument();
+    expect(screen.getByRole("article")).not.toHaveFocus();
+  });
+
+  it("leaves focus alone when the send ends after the user left the tile Undo focused", async () => {
+    let finish: (v: unknown) => void = () => {};
+    const { user } = await mount(boardState({ cards: [card()] }), { api: { answerCard: vi.fn(() => new Promise((r) => (finish = r))) } });
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await tick(5000);
+    expect(screen.getByRole("article")).toHaveFocus();
+    await act(async () => (document.activeElement as HTMLElement).blur());
+    await act(async () => finish({ ok: true }));
     expect(screen.getByRole("article")).not.toHaveFocus();
   });
 
