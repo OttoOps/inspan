@@ -107,6 +107,9 @@ export async function mountPane(ui: ReactNode, state: BoardState, opts: { flow?:
     message: vi.fn(async () => ({ body: "" })),
     cardContext: vi.fn(async () => ({})),
     openLink: vi.fn(async () => ({ opened: true })),
+    pauseLink: vi.fn(async () => ({ ok: true })),
+    closeTicket: vi.fn(async () => ({ ok: true })),
+    pendingLaunch: vi.fn(async () => ({})),
   };
   const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
   const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });

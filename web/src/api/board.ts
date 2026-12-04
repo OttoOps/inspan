@@ -30,6 +30,12 @@ export function cardKey(card: Pick<PlacedCard, "id" | "at" | "ticket" | "handle"
   return `${card.id}\u0000${cardInstance(card)}`;
 }
 
+export type LaunchStep = "retry" | "drop";
+
+export interface LaunchReply {
+  launch?: { ok?: boolean; error?: string | null } | null;
+}
+
 export interface BoardApi {
   state(options?: RequestOptions): Promise<BoardState>;
   flow(options?: RequestOptions): Promise<FlowView>;
@@ -39,6 +45,9 @@ export interface BoardApi {
   message(handle: string, options?: RequestOptions): Promise<CardMessage>;
   cardContext(id: string, options?: RequestOptions): Promise<CardContext>;
   openLink(link: string): Promise<{ opened?: boolean }>;
+  pauseLink(thread: string, paused: boolean): Promise<unknown>;
+  closeTicket(thread: string): Promise<unknown>;
+  pendingLaunch(label: string, step: LaunchStep, launchId: string): Promise<LaunchReply>;
 }
 
 export function createBoardApi(http: HttpClient): BoardApi {
@@ -54,5 +63,9 @@ export function createBoardApi(http: HttpClient): BoardApi {
     message: (handle, options) => http.get<CardMessage>(`/api/msg/${encodeURIComponent(handle)}`, options),
     cardContext: (id, options) => http.get<CardContext>(`/api/cards/${encodeURIComponent(id)}/context`, options),
     openLink: (link) => http.request("POST", "/api/open", { body: { link }, signal: AbortSignal.timeout(OPEN_TIMEOUT_MS) }),
+    pauseLink: (thread, paused) => http.request("POST", `/api/links/${encodeURIComponent(thread)}/${paused ? "pause" : "resume"}`, { body: {} }),
+    closeTicket: (thread) => http.request("POST", `/api/tickets/${encodeURIComponent(thread)}/close`, { body: {} }),
+    pendingLaunch: (label, step, launchId) =>
+      http.request("POST", `/api/pending/${encodeURIComponent(label)}/${step}`, { body: { launchId } }),
   };
 }
