@@ -510,6 +510,16 @@ describe("Needs you pane", () => {
     expect(within(call).getAllByRole("button").map((b) => b.nextElementSibling)).toEqual([null, null]);
   });
 
+  it("shows an oversized message as plain text", async () => {
+    const body = gateLine + "\n" + "- x\n".repeat(5000);
+    const { user } = await mount(boardState({ cards: [gateCard()] }), { api: { message: vi.fn(async () => ({ body, from: "worker-1" })) } });
+    await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));
+    await tick(0);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.querySelectorAll("li")).toHaveLength(0);
+    expect(dialog.querySelector("pre.nc-raw")?.textContent).toBe(body);
+  });
+
   it("answers from the full message through the card's undo window", async () => {
     const { api, user } = await mount(boardState({ cards: [gateCard()] }));
     await user.click(screen.getByRole("button", { name: "Full ask and context for c1 widgets#12: mutation grading that finishes" }));

@@ -4476,6 +4476,23 @@ async fn a_gate_dialog_keeps_an_overlong_action_line_in_its_details() {
 }
 
 #[tokio::test]
+async fn a_gate_dialog_shows_an_oversized_message_as_plain_text() {
+    let (html, st) = two_gate_page().await;
+    let body = "- x\n".repeat(3000);
+    let r = drawer_scenario(
+        &html,
+        &st,
+        &gate_ctx_scenario(
+            &body,
+            "return { li: ctx.msg.querySelectorAll(\"li\").length, raw: ctx.msg.classList.contains(\"cc-raw\"), len: ctx.msg.textContent.length };",
+        ),
+    );
+    assert_eq!(r["li"], 0, "{r}");
+    assert_eq!(r["raw"], true, "{r}");
+    assert!(r["len"].as_u64().unwrap_or(0) > 9_000, "{r}");
+}
+
+#[tokio::test]
 async fn a_gate_dialog_renders_a_bare_url_scheme() {
     let (html, st) = two_gate_page().await;
     let r = drawer_scenario(

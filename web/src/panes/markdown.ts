@@ -69,6 +69,16 @@ export function mdPlain(inl: Line): string {
   return inl.map((n) => (n.t === "text" || n.t === "code" ? n.s : n.t === "b" ? mdPlain(n.kids) : n.bare || !n.kids.length ? n.href : mdPlain(n.kids))).join("");
 }
 
+export const MD_MAX_CHARS = 64_000;
+export const MD_MAX_LINES = 2000;
+
+export function mdTooBig(src: string): boolean {
+  if (src.length > MD_MAX_CHARS) return true;
+  let n = 0;
+  for (let i = src.indexOf("\n"); i >= 0; i = src.indexOf("\n", i + 1)) if (++n >= MD_MAX_LINES) return true;
+  return false;
+}
+
 export const TABLE_MAX_COLS = 24;
 export const TABLE_MAX_ROWS = 200;
 const isSep = (line: string) => {
