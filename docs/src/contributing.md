@@ -356,7 +356,7 @@ gives:
 A run for an older push never overwrites the results of a newer one, so the
 comment only moves forward: results for the pull request's current head
 replace anything else, and results for an earlier commit never replace
-those for the current head or for a later commit. Timed-out mutants are counted, not listed. When a
+those for the current head or for a later commit. The comment counts timed-out mutants and leaves them out of the list. When a
 run grades nothing, such as when no file in `examine_globs` changed, the
 comment says why.
 
