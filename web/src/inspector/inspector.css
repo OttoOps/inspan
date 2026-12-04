@@ -8,6 +8,7 @@
   background: var(--surface); color: var(--fg);
   border-left: 1px solid var(--border-strong); box-shadow: var(--shadow-pop);
   animation: insp-in 200ms ease-out;
+  container: insp / inline-size;
 }
 @keyframes insp-in {
   from { transform: translateX(100%); }
@@ -238,6 +239,8 @@ button.insp-rc-sum:hover { text-decoration: underline; text-underline-offset: 2p
 
 @media (max-width: 599px) {
   .insp { border-left: 0; }
+}
+@container insp (max-width: 599px) {
   .insp-top { padding: 8px 12px; }
   .insp-head { padding: 12px; }
   .insp-body { padding: 12px 12px 24px; }
