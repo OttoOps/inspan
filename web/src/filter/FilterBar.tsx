@@ -223,7 +223,7 @@ function ContextMenu({ ctl, known, open, setOpen }: ContextMenuProps) {
   };
 
   const items: { id: string; name: string; ctx: BoardContext | null }[] = [{ id: "", name: "All", ctx: null }, ...s.contexts.map((x) => ({ id: x.id, name: x.name, ctx: x }))];
-  const label = c ? c.name + (edited ? " (edited)" : "") : on ? "Unsaved filter" : "All";
+  const label = c ? c.name : on ? "Unsaved filter" : "All";
 
   return (
     <span className="fb-facet fb-ctx">
@@ -238,6 +238,7 @@ function ContextMenu({ ctl, known, open, setOpen }: ContextMenuProps) {
         onClick={() => setOpen(open ? null : "ctx", open)}
       >
         <span className="fb-lbl">Context: {label}</span>
+        {c && edited ? <span className="fb-edited">{" (edited)"}</span> : null}
       </button>
       <div ref={pop} className="fb-pop" id={popId} role="group" aria-label="Contexts" hidden={!open} onKeyDown={escape}>
         <div className="fb-ctxopts">

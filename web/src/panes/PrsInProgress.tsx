@@ -206,7 +206,7 @@ export function PrsInProgress() {
     setSaid(mergedOpen ? "Recently merged collapsed." : "Recently merged expanded.");
   };
   const empty =
-    filter.on && v.total && mode === "active" && v.recent.length
+    filter.on && mode === "active" && v.recent.length
       ? `No active pull requests match the filter. ${v.recent.length} recently merged ${v.recent.length === 1 ? "does" : "do"}, below.`
       : filter.on
       ? "No pull requests match the filter."

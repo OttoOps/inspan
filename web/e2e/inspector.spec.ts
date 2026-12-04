@@ -229,6 +229,21 @@ test.describe("desktop", () => {
     await expect(pane(page, "needs").locator('article.nc[data-card="c1"]')).toBeFocused();
   });
 
+  test("Go to card for a card the filter hides says so and focuses no other card", async ({ page }) => {
+    await open(page);
+    await page.getByRole("button", { name: "Card kind filter" }).click();
+    await page.getByRole("group", { name: "Card kind filter" }).getByRole("checkbox", { name: "blocker" }).check();
+    await page.keyboard.press("Escape");
+    const ix = pane(page, "issues");
+    const btn = ix.getByRole("button", { name: /^Inspect widgets#13/ });
+    if (!(await btn.isVisible())) await ix.locator(".ix-hd").first().click();
+    await btn.click();
+    await drawer(page).getByRole("button", { name: /^Go to card .* in Needs you$/ }).click();
+    await expect(drawer(page)).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: "c1 is hidden by the filter." })).toHaveCount(1);
+    await expect(pane(page, "needs").locator(".pane-body")).toBeFocused();
+  });
+
   test("skip links reveal and focus each core pane", async ({ page }) => {
     await open(page);
     await page.keyboard.press("Tab");

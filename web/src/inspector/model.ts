@@ -226,10 +226,21 @@ export function sortedWorkers(t: Ticket, cards: readonly PlacedCard[]): Worker[]
 
 export const workerKey = (w: Worker) => w.thread || w.label || "";
 
+const SEEN_PRS = 200;
+const seenPrs = new Map<string, TreePr>();
+
 export function pickedPr(t: Ticket, url: string | null | undefined): TreePr | null {
   if (!url) return null;
   const all = [t, ...((t.workers ?? []) as Worker[])].flatMap((x) => [x.pr, ...(x.otherPrs ?? [])]);
-  return all.find((p) => !!p && p.url === url) ?? null;
+  const found = all.find((p) => !!p && p.url === url);
+  if (found) {
+    seenPrs.delete(url);
+    seenPrs.set(url, found);
+    if (seenPrs.size > SEEN_PRS) seenPrs.delete(seenPrs.keys().next().value ?? "");
+    return found;
+  }
+  const n = /\/pull\/(\d+)\/?$/.exec(url);
+  return seenPrs.get(url) ?? (n ? { url, number: Number(n[1]), state: null } : null);
 }
 
 export function ticketPr(t: Ticket, fw: Worker | null, url?: string | null): TreePr | null {

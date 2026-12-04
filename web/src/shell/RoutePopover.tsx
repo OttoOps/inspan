@@ -16,7 +16,7 @@ function useKeepInView(pop: RefObject<HTMLDivElement | null>): void {
       const over = el.getBoundingClientRect().right - (document.documentElement.clientWidth - EDGE);
       if (over > 0) el.style.setProperty("--shift", `${Math.ceil(over)}px`);
       const room = window.innerHeight - el.getBoundingClientRect().top - EDGE;
-      el.style.setProperty("--room", `${Math.max(160, Math.floor(room))}px`);
+      el.style.setProperty("--room", `${Math.max(0, Math.floor(room))}px`);
     };
     fit();
     window.addEventListener("resize", fit);

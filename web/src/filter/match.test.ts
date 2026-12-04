@@ -7,23 +7,7 @@ import { boardState, card } from "../test/fixtures";
 import { flowWith, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { describeSpec, filterOf, normSpec, specKey } from "./contexts";
 import { lookupOf, reposOf } from "./lookup";
-import {
-  cardDesc,
-  extOf,
-  filterCtx,
-  filtering,
-  groupMatches,
-  knownPlaces,
-  matches,
-  NO_FILTER,
-  phaseOf,
-  placeMatch,
-  prDesc,
-  projectValues,
-  shownCount,
-  ticketDesc,
-  type Filter,
-} from "./match";
+import { cardDesc, extOf, filterCtx, filtering, groupMatches, knownPlaces, matches, NO_FILTER, phaseOf, placeMatch, prDesc, projectValues, shownCount, ticketDesc, type Filter, termsOf, textHit } from "./match";
 
 const f = (over: Partial<{ projects: string[]; statuses: string[]; kinds: string[]; q: string }> = {}): Filter => filterOf(over);
 const tix = (b: BoardState) => ticketsOf(b.tree);
@@ -121,6 +105,8 @@ describe("filter matching", () => {
     expect(matches(prDesc(row, ctx), f({ q: "gizmo" }), ctx.known)).toBe(false);
     expect(matches(prDesc(row, ctx), f({ q: "https://github.com/acme/widgets/pull/605" }), ctx.known)).toBe(true);
     expect(matches(prDesc(row, ctx), f({ q: "https://github.com/acme/gizmo/pull/605" }), ctx.known)).toBe(false);
+    expect(matches(prDesc(row, ctx), f({ q: "https://github.com/acme/widgets/pull/60" }), ctx.known)).toBe(false);
+    expect(textHit(["see https://github.com/acme/widgets/pull/82 first"], termsOf("https://github.com/acme/widgets/pull/82"))).toBe(true);
   });
 
   it("matches an initiative by its name or through its tickets", () => {
