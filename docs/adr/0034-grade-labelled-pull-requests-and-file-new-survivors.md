@@ -98,8 +98,9 @@ artifact names the pull request, so the run is bound to it before anything
 posts: the run's branch, from the trusted `workflow_run` payload, must be the
 pull request's head branch, or `mutants/pr-<number>` for a fork, and the
 graded commit must be the pull request's head or behind it, by the compare
-API. The merge base of the pull request's current base and the graded commit
-must still be the run's base, so a retarget during grading posts nothing. A
+API. The merge base of the pull request's current base with the graded commit,
+and with the pull request's current head, must both still be the run's base,
+so a retarget or a merge of the base during grading posts nothing. A
 compare call that fails fails the job, so an unknown answer never lets an
 older head through.
 

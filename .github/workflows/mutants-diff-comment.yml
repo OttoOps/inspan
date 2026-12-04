@@ -69,10 +69,12 @@ jobs:
               exit 0
             fi
           fi
-          fork=$(compare "$(jq -r .base.sha <<<"$info")" "$head" .merge_base_commit.sha)
+          pr_base=$(jq -r .base.sha <<<"$info")
           graded_base=$(jq -r '.base // empty' "$in/meta.json")
-          if [[ $fork != "$graded_base" ]]; then
-            echo "::warning::#$pr's base changed while run $RUN_ID graded it, so the results are not posted. Push again or relabel to grade the new range."
+          fork=$(compare "$pr_base" "$head" .merge_base_commit.sha)
+          now=$(compare "$pr_base" "$pr_head" .merge_base_commit.sha)
+          if [[ $fork != "$graded_base" || $now != "$graded_base" ]]; then
+            echo "::warning::#$pr's range moved since run $RUN_ID graded it (a retarget, or its base merged in), so the results are not posted. The newer push grades the new range."
             exit 0
           fi
           existing=$(gh api --paginate "repos/$REPO/issues/$pr/comments" \
