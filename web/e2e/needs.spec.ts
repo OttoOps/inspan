@@ -85,6 +85,9 @@ test.describe("container reflow", () => {
     const boxes = await tiles.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ y: r.top, h: r.height })));
     expect(new Set(boxes.map((b) => Math.round(b.y))).size).toBe(1);
     expect(new Set(boxes.map((b) => Math.round(b.h))).size).toBe(1);
+    const replies = await tiles.locator(".nc-act").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+    expect(replies).toHaveLength(4);
+    expect(new Set(replies).size).toBe(1);
 
     const c0 = card(page, "c0");
     const num = await c0.locator(".nc-num").evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
@@ -96,9 +99,11 @@ test.describe("container reflow", () => {
 
     await page.setViewportSize({ width: 420, height: 844 });
     await expect(c0.locator(".nc-title")).toBeVisible();
+    const narrowNum = await c0.locator(".nc-num").boundingBox();
     const narrowTitle = await c0.locator(".nc-title").boundingBox();
-    const foot = await c0.locator(".nc-foot").boundingBox();
-    expect(narrowTitle && foot && foot.y >= narrowTitle.y + narrowTitle.height).toBe(true);
+    const act = await c0.locator(".nc-act").boundingBox();
+    expect(narrowNum && act && act.y >= narrowNum.y + narrowNum.height).toBe(true);
+    expect(narrowTitle && act && narrowTitle.y >= act.y + act.height).toBe(true);
     await expect(c0.getByRole("button", { name: "More for c0 widgets#10" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
