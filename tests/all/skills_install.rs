@@ -49,13 +49,14 @@ fn install_then_status_reports_every_skill_current_from_an_empty_home() {
     let out = inspan(home.path(), &["skills", "status"]);
     assert!(out.status.success(), "{}", text(&out));
     let shown = text(&out);
-    for name in ["inspan-setup", "inspan-overseer", "inspan-ticket", "inspan-worker", "inspan-workflow"] {
+    for name in ["inspan-setup", "inspan-overseer", "inspan-ticket", "inspan-worker", "inspan-workflow", "review-loop"]
+    {
         let current = format!("current ({release})");
         assert!(shown.lines().any(|l| l.trim_start().starts_with(name) && l.ends_with(&current)), "{shown}");
         let md = std::fs::read_to_string(skills_dir(home.path()).join(name).join("SKILL.md")).unwrap();
         assert!(md.contains(&format!("  inspan-release: \"{release}\"\n")), "{name}: {md}");
     }
-    assert_eq!(shown.matches(&format!("current ({release})")).count(), 5, "{shown}");
+    assert_eq!(shown.matches(&format!("current ({release})")).count(), 6, "{shown}");
     let (ok, st) = status_json(home.path());
     assert!(ok);
     assert_eq!(st["current"], true);
@@ -400,9 +401,9 @@ fn update_over_a_v0_26_0_install_leaves_only_the_inspan_skills() {
     }
     let manifest: Value = serde_json::from_str(&std::fs::read_to_string(manifest_path(home.path())).unwrap()).unwrap();
     assert_eq!(manifest["release"], release);
-    let mut names: Vec<&str> = RENAMES.iter().map(|(new, _)| *new).collect();
+    let mut names: Vec<&str> = RENAMES.iter().map(|(new, _)| *new).chain(["review-loop"]).collect();
     names.sort();
-    assert_eq!(manifest["skills"], json!(names));
+    assert_eq!(manifest["skills"], json!(names), "update adds the skills new to this release");
     let (ok, st) = status_json(home.path());
     assert!(ok, "{st}");
     assert_eq!(st["installed"], release);
@@ -472,7 +473,8 @@ fn a_take_over_releases_npx_lock_entries_for_the_old_names() {
 }
 
 #[cfg(unix)]
-const SKILLS: [&str; 5] = ["inspan-setup", "inspan-overseer", "inspan-ticket", "inspan-worker", "inspan-workflow"];
+const SKILLS: [&str; 6] =
+    ["inspan-setup", "inspan-overseer", "inspan-ticket", "inspan-worker", "inspan-workflow", "review-loop"];
 
 #[cfg(unix)]
 fn claude_skill(home: &Path, name: &str) -> PathBuf {

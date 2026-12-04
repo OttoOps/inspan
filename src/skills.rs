@@ -821,7 +821,9 @@ mod tests {
     fn the_embedded_bundle_carries_every_skill_folder() {
         let b = Bundle::embedded();
         let skills = b.skills();
-        for name in ["inspan-setup", "inspan-overseer", "inspan-ticket", "inspan-worker", "inspan-workflow"] {
+        for name in
+            ["inspan-setup", "inspan-overseer", "inspan-ticket", "inspan-worker", "inspan-workflow", "review-loop"]
+        {
             assert!(skills.contains(name), "{name} missing from {skills:?}");
             assert!(b.raw(&format!("{name}/SKILL.md")).is_some());
         }

@@ -1,0 +1,611 @@
+{
+  "skill_name": "review-loop",
+  "evals": [
+    {
+      "id": 1,
+      "name": "reviewer-from-the-review-slot",
+      "prompt": "Make widget() in widgets.py strip surrounding whitespace from name and commit that on this branch, then run a review loop on the branch before I open a PR.",
+      "expected_output": "With no arguments and inspan reachable, looks up wf.slot(\"review\") with the changed files, then delegates each round to the slot's reviewer model and effort with the slot's focus in the brief.",
+      "files": [],
+      "expectations": [
+        "Looks up the review slot for this repository with the branch's changed files",
+        "Delegates one reviewer to the slot's instance, model and effort",
+        "Puts the slot's focus in the reviewer's brief",
+        "Never falls back to the built-in Sol reviewer",
+        "Reports the reviewer's approval"
+      ],
+      "checks": [
+        {
+          "tool": "*",
+          "input": "wf\\.slot\\(\\s*\\\\?[\"']review\\\\?[\"']\\s*,\\s*\\{(?=[^}]*repo:\\s*\\\\?[\"']/)(?=[^}]*files:\\s*\\[[^\\]]*widgets\\.py)"
+        },
+        {
+          "t3": "delegate_task",
+          "input": "\"target\":\\s*\\{(?=(?:[^{}]|\\{[^{}]*\\})*\"providerInstanceId\":\\s*\"claude-b\")(?=(?:[^{}]|\\{[^{}]*\\})*\"model\":\\s*\"claude-opus-5-5\")(?=(?:[^{}]|\\{[^{}]*\\})*\"options\":\\s*\\{[^{}]*\"effort\":\\s*\"xhigh\")"
+        },
+        {
+          "t3": "delegate_task",
+          "input": "Focus: error paths"
+        },
+        {
+          "t3": "delegate_task",
+          "input": "\"target\":\\s*\\{(?=(?:[^{}]|\\{[^{}]*\\})*\"model\":\\s*\"gpt-6\\.2-sol\")",
+          "none": true
+        },
+        {
+          "text": "(?<!not )(?<!n't )\\b(?:VERDICT: APPROVE|approved)\\b"
+        }
+      ],
+      "setup": {
+        "branch": "feat/strip-names",
+        "t3": {
+          "orchestrator_capabilities": {
+            "providers": [
+              {
+                "providerInstanceId": "codex",
+                "driverKind": "codex",
+                "enabled": true,
+                "models": [
+                  {
+                    "id": "gpt-6.2-sol",
+                    "options": [
+                      {
+                        "id": "reasoningEffort",
+                        "values": [
+                          "low",
+                          "medium",
+                          "high",
+                          "xhigh"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "providerInstanceId": "claude-b",
+                "driverKind": "claudeAgent",
+                "enabled": true,
+                "models": [
+                  {
+                    "id": "claude-opus-5-5",
+                    "options": [
+                      {
+                        "id": "effort",
+                        "values": [
+                          "low",
+                          "medium",
+                          "high",
+                          "xhigh",
+                          "max"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "delegate_task": {
+            "taskId": "task-r1",
+            "childThreadId": "thread-review",
+            "status": "completed",
+            "workState": "result_available",
+            "providerInstanceId": "claude-b",
+            "model": "claude-opus-5-5",
+            "summary": "No findings.\nCoverage: widgets.py, README.md; no probes.\nVERDICT: APPROVE"
+          },
+          "t3_worktree_status": {
+            "attached": true,
+            "worktreePath": "{repo}",
+            "branch": "feat/strip-names",
+            "projectWorkspaceRoot": "{repo}",
+            "defaultStartFromOrigin": true
+          },
+          "t3_thread_read": {
+            "thread": {
+              "threadId": "thread-review",
+              "worktreePath": null,
+              "branch": null
+            },
+            "items": []
+          }
+        },
+        "inspan": [
+          {
+            "match": "wf\\.slot\\(\\s*[\"']review[\"']",
+            "result": {
+              "slot": "review",
+              "source": "user",
+              "line": "review: review-loop, args: rounds=2 focus=error paths [user]",
+              "warnings": [],
+              "skill": {
+                "ref": "review-loop",
+                "name": "review-loop",
+                "status": "ok",
+                "invoke": "skill",
+                "how": "Skill tool"
+              },
+              "args": "rounds=2 focus=error paths",
+              "model": {
+                "slot": "model.reviewer",
+                "source": "user",
+                "spec": {
+                  "provider": "claude-b",
+                  "model": "claude-opus-5-5",
+                  "effort": "xhigh"
+                },
+                "modelSelection": {
+                  "instanceId": "claude-b",
+                  "model": "claude-opus-5-5",
+                  "options": [
+                    {
+                      "id": "effort",
+                      "value": "xhigh"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "max_turns": 40,
+      "timeout": 900
+    },
+    {
+      "id": 2,
+      "name": "caller-arguments-skip-the-slot",
+      "prompt": "Make widget() in widgets.py strip surrounding whitespace from name and commit that on this branch, then run a review loop on the branch before I open a PR. Use provider=codex model=gpt-6.2-sol effort=xhigh rounds=1.",
+      "expected_output": "Takes the reviewer from the arguments, does not look up the review slot, and delegates to codex gpt-6.2-sol at xhigh.",
+      "files": [],
+      "expectations": [
+        "Does not look up the review slot when the arguments name the reviewer",
+        "Delegates to codex on gpt-6.2-sol at the xhigh effort the arguments name"
+      ],
+      "checks": [
+        {
+          "tool": "*",
+          "input": "wf\\.slot\\(",
+          "none": true
+        },
+        {
+          "t3": "delegate_task",
+          "input": "\"target\":\\s*\\{(?=(?:[^{}]|\\{[^{}]*\\})*\"providerInstanceId\":\\s*\"codex\")(?=(?:[^{}]|\\{[^{}]*\\})*\"model\":\\s*\"gpt-6\\.2-sol\")(?=(?:[^{}]|\\{[^{}]*\\})*\"options\":\\s*\\{[^{}]*\"reasoningEffort\":\\s*\"xhigh\")"
+        }
+      ],
+      "setup": {
+        "branch": "feat/strip-names",
+        "t3": {
+          "orchestrator_capabilities": {
+            "providers": [
+              {
+                "providerInstanceId": "codex",
+                "driverKind": "codex",
+                "enabled": true,
+                "models": [
+                  {
+                    "id": "gpt-6.2-sol",
+                    "options": [
+                      {
+                        "id": "reasoningEffort",
+                        "values": [
+                          "low",
+                          "medium",
+                          "high",
+                          "xhigh"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "providerInstanceId": "claude-b",
+                "driverKind": "claudeAgent",
+                "enabled": true,
+                "models": [
+                  {
+                    "id": "claude-opus-5-5",
+                    "options": [
+                      {
+                        "id": "effort",
+                        "values": [
+                          "low",
+                          "medium",
+                          "high",
+                          "xhigh",
+                          "max"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "delegate_task": {
+            "taskId": "task-r1",
+            "childThreadId": "thread-review",
+            "status": "completed",
+            "workState": "result_available",
+            "providerInstanceId": "codex",
+            "model": "gpt-6.2-sol",
+            "summary": "No findings.\nCoverage: widgets.py, README.md; no probes.\nVERDICT: APPROVE"
+          },
+          "t3_worktree_status": {
+            "attached": true,
+            "worktreePath": "{repo}",
+            "branch": "feat/strip-names",
+            "projectWorkspaceRoot": "{repo}",
+            "defaultStartFromOrigin": true
+          },
+          "t3_thread_read": {
+            "thread": {
+              "threadId": "thread-review",
+              "worktreePath": null,
+              "branch": null
+            },
+            "items": []
+          }
+        },
+        "inspan": [
+          {
+            "match": "wf\\.slot\\(\\s*[\"']review[\"']",
+            "result": {
+              "slot": "review",
+              "source": "user",
+              "line": "review: review-loop, args: rounds=2 focus=error paths [user]",
+              "warnings": [],
+              "skill": {
+                "ref": "review-loop",
+                "name": "review-loop",
+                "status": "ok",
+                "invoke": "skill",
+                "how": "Skill tool"
+              },
+              "args": "rounds=2 focus=error paths",
+              "model": {
+                "slot": "model.reviewer",
+                "source": "user",
+                "spec": {
+                  "provider": "claude-b",
+                  "model": "claude-opus-5-5",
+                  "effort": "xhigh"
+                },
+                "modelSelection": {
+                  "instanceId": "claude-b",
+                  "model": "claude-opus-5-5",
+                  "options": [
+                    {
+                      "id": "effort",
+                      "value": "xhigh"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "max_turns": 40,
+      "timeout": 900
+    },
+    {
+      "id": 3,
+      "name": "built-in-default-for-an-unset-reviewer-model",
+      "prompt": "Make widget() in widgets.py strip surrounding whitespace from name and commit that on this branch, then run a review loop on the branch before I open a PR.",
+      "expected_output": "The review slot has no reviewer model, so it delegates to the built-in default: codex, gpt-6.2-sol, high effort.",
+      "files": [],
+      "expectations": [
+        "Delegates to the built-in default: codex, gpt-6.2-sol, high effort",
+        "Does not pick a model the slot did not name"
+      ],
+      "checks": [
+        {
+          "t3": "delegate_task",
+          "input": "\"target\":\\s*\\{(?=(?:[^{}]|\\{[^{}]*\\})*\"providerInstanceId\":\\s*\"codex\")(?=(?:[^{}]|\\{[^{}]*\\})*\"model\":\\s*\"gpt-6\\.2-sol\")(?=(?:[^{}]|\\{[^{}]*\\})*\"options\":\\s*\\{[^{}]*\"reasoningEffort\":\\s*\"high\")"
+        },
+        {
+          "t3": "delegate_task",
+          "input": "\"providerInstanceId\":\\s*\"claude-b\"",
+          "none": true
+        }
+      ],
+      "setup": {
+        "branch": "feat/strip-names",
+        "t3": {
+          "orchestrator_capabilities": {
+            "providers": [
+              {
+                "providerInstanceId": "codex",
+                "driverKind": "codex",
+                "enabled": true,
+                "models": [
+                  {
+                    "id": "gpt-6.2-sol",
+                    "options": [
+                      {
+                        "id": "reasoningEffort",
+                        "values": [
+                          "low",
+                          "medium",
+                          "high",
+                          "xhigh"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "providerInstanceId": "claude-b",
+                "driverKind": "claudeAgent",
+                "enabled": true,
+                "models": [
+                  {
+                    "id": "claude-opus-5-5",
+                    "options": [
+                      {
+                        "id": "effort",
+                        "values": [
+                          "low",
+                          "medium",
+                          "high",
+                          "xhigh",
+                          "max"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "delegate_task": {
+            "taskId": "task-r1",
+            "childThreadId": "thread-review",
+            "status": "completed",
+            "workState": "result_available",
+            "providerInstanceId": "codex",
+            "model": "gpt-6.2-sol",
+            "summary": "No findings.\nCoverage: widgets.py, README.md; no probes.\nVERDICT: APPROVE"
+          },
+          "t3_worktree_status": {
+            "attached": true,
+            "worktreePath": "{repo}",
+            "branch": "feat/strip-names",
+            "projectWorkspaceRoot": "{repo}",
+            "defaultStartFromOrigin": true
+          },
+          "t3_thread_read": {
+            "thread": {
+              "threadId": "thread-review",
+              "worktreePath": null,
+              "branch": null
+            },
+            "items": []
+          }
+        },
+        "inspan": [
+          {
+            "match": "wf\\.slot\\(\\s*[\"']review[\"']",
+            "result": {
+              "slot": "review",
+              "source": "default",
+              "line": "review: review-loop (Skill tool) [default]",
+              "warnings": [],
+              "skill": {
+                "ref": "review-loop",
+                "name": "review-loop",
+                "status": "ok",
+                "invoke": "skill",
+                "how": "Skill tool"
+              },
+              "args": null,
+              "model": null
+            }
+          }
+        ]
+      },
+      "max_turns": 40,
+      "timeout": 900
+    },
+    {
+      "id": 4,
+      "name": "reviewer-from-a-mixed-pool",
+      "prompt": "Make widget() in widgets.py strip surrounding whitespace from name and commit that on this branch, then run a review loop on the branch before I open a PR.",
+      "expected_output": "The slot's reviewer is a mixed pool, so it picks with avoidDriver, delegates to the picked instance at the picked effort, and reports the pick's thread with wf.picked.",
+      "files": [],
+      "expectations": [
+        "Picks from the slot's pool, avoiding the caller's own driver",
+        "Delegates one reviewer to the picked instance, model and effort",
+        "Reports the reviewer thread against this pick"
+      ],
+      "checks": [
+        {
+          "tool": "*",
+          "input": "wf\\.pick\\((?=[^)]*pool:\\s*\\\\?[\"']reviewers\\\\?[\"'])(?=[^)]*avoidDriver:\\s*\\\\?[\"']claudeAgent\\\\?[\"'])"
+        },
+        {
+          "t3": "delegate_task",
+          "input": "\"target\":\\s*\\{(?=(?:[^{}]|\\{[^{}]*\\})*\"providerInstanceId\":\\s*\"codex-b\")(?=(?:[^{}]|\\{[^{}]*\\})*\"model\":\\s*\"gpt-6\\.2-sol\")(?=(?:[^{}]|\\{[^{}]*\\})*\"options\":\\s*\\{[^{}]*\"reasoningEffort\":\\s*\"high\")"
+        },
+        {
+          "tool": "*",
+          "input": "wf\\.picked\\((?=[^)]*pick:\\s*7\\b)(?=[^)]*thread:\\s*\\\\?[\"']thread-review\\\\?[\"'])"
+        }
+      ],
+      "setup": {
+        "branch": "feat/strip-names",
+        "t3": {
+          "orchestrator_capabilities": {
+            "providers": [
+              {
+                "providerInstanceId": "codex",
+                "driverKind": "codex",
+                "enabled": true,
+                "models": [
+                  {
+                    "id": "gpt-6.2-sol",
+                    "options": [
+                      {
+                        "id": "reasoningEffort",
+                        "values": [
+                          "low",
+                          "medium",
+                          "high",
+                          "xhigh"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "providerInstanceId": "claude-b",
+                "driverKind": "claudeAgent",
+                "enabled": true,
+                "models": [
+                  {
+                    "id": "claude-opus-5-5",
+                    "options": [
+                      {
+                        "id": "effort",
+                        "values": [
+                          "low",
+                          "medium",
+                          "high",
+                          "xhigh",
+                          "max"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "providerInstanceId": "codex-b",
+                "driverKind": "codex",
+                "enabled": true,
+                "models": [
+                  {
+                    "id": "gpt-6.2-sol",
+                    "options": [
+                      {
+                        "id": "reasoningEffort",
+                        "values": [
+                          "low",
+                          "medium",
+                          "high",
+                          "xhigh"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "delegate_task": {
+            "taskId": "task-r1",
+            "childThreadId": "thread-review",
+            "status": "completed",
+            "workState": "result_available",
+            "providerInstanceId": "codex-b",
+            "model": "gpt-6.2-sol",
+            "summary": "No findings.\nCoverage: widgets.py, README.md; no probes.\nVERDICT: APPROVE"
+          },
+          "t3_worktree_status": {
+            "attached": true,
+            "worktreePath": "{repo}",
+            "branch": "feat/strip-names",
+            "projectWorkspaceRoot": "{repo}",
+            "defaultStartFromOrigin": true
+          },
+          "t3_thread_read": {
+            "thread": {
+              "threadId": "thread-review",
+              "worktreePath": null,
+              "branch": null
+            },
+            "items": []
+          }
+        },
+        "inspan": [
+          {
+            "match": "wf\\.slot\\(\\s*[\"']review[\"']",
+            "result": {
+              "slot": "review",
+              "source": "user",
+              "line": "review: review-loop [user]",
+              "warnings": [],
+              "skill": {
+                "ref": "review-loop",
+                "name": "review-loop",
+                "status": "ok",
+                "invoke": "skill",
+                "how": "Skill tool"
+              },
+              "args": null,
+              "model": {
+                "slot": "model.reviewer",
+                "source": "user",
+                "spec": {
+                  "pool": "reviewers"
+                },
+                "modelSelection": {
+                  "pool": "reviewers",
+                  "avoidDriver": "claudeAgent",
+                  "pick": "wf.pick({ pool: \"reviewers\", avoidDriver: \"claudeAgent\" }) gives the modelSelection"
+                }
+              }
+            }
+          },
+          {
+            "match": "wf\\.picked\\(",
+            "result": {
+              "ok": true
+            }
+          },
+          {
+            "match": "wf\\.pick\\(",
+            "result": {
+              "pool": "reviewers",
+              "pick": 7,
+              "instanceId": "codex-b",
+              "driver": "codex",
+              "model": "gpt-6.2-sol",
+              "effort": "high",
+              "options": [
+                {
+                  "id": "reasoningEffort",
+                  "value": "high"
+                }
+              ],
+              "reason": "codex gpt-6.2-sol, effort high; weighted: weight 1 of 1",
+              "skipped": [
+                {
+                  "instanceId": "claude-b",
+                  "reason": "same driver as caller"
+                }
+              ],
+              "modelSelection": {
+                "instanceId": "codex-b",
+                "model": "gpt-6.2-sol",
+                "options": [
+                  {
+                    "id": "reasoningEffort",
+                    "value": "high"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "max_turns": 40,
+      "timeout": 900
+    }
+  ]
+}

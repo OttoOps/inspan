@@ -95,6 +95,16 @@ class RoleSkillTests(unittest.TestCase):
             if name != "inspan-workflow":
                 self.assertIn(f"`{name}`", go_to, f"inspan-workflow's Which skill table does not route to {name}")
 
+    def test_review_loop_takes_its_reviewer_from_inspan_not_its_own_config(self):
+        text = (SKILLS / "review-loop" / "SKILL.md").read_text()
+        self.assertEqual(sorted(p.name for p in (SKILLS / "review-loop").rglob("*") if p.is_file()), ["SKILL.md"])
+        self.assertIn('wf.slot("review", { repo:', text)
+        self.assertIn("wf.pick({ pool,", text)
+        self.assertIn("avoidDriver", text)
+        self.assertIn("`codex` / `gpt-6.2-sol` / `high`", text)
+        for gone in ("resolve_reviewer", ".review-loop.json", "review-loop/config.json", "cbrip", "/home/", "~/"):
+            self.assertNotIn(gone, text)
+
     def test_no_skill_is_slash_only(self):
         for path in SKILLS.glob("*/SKILL.md"):
             self.assertNotIn("disable-model-invocation", frontmatter(path.read_text()), path)

@@ -15,7 +15,7 @@ EVALS = pathlib.Path(__file__).resolve().parent / "evals"
 sys.path.insert(0, str(EVALS))
 import live  # noqa: E402
 
-ROLES_AND_SETUP = ["inspan-overseer", "inspan-ticket", "inspan-worker", "inspan-setup"]
+ROLES_AND_SETUP = ["inspan-overseer", "inspan-ticket", "inspan-worker", "inspan-setup", "review-loop"]
 BRIEF_SKILLS = ["inspan-ticket", "inspan-worker"]
 TRIGGER_KEYS = {"query", "should_trigger", "form", "env"}
 CHECK_EXTRAS = {"input", "none", "contains"}
@@ -157,6 +157,28 @@ class EvalSets(unittest.TestCase):
         self.assertTrue(any(c.get("file") == ".review-args" and "provider=" in c.get("contains", "")
                             for c in kinds["inline"]["checks"]))
         self.assertTrue(any("avoidDriver" in c.get("input", "") for c in kinds["inline"]["checks"]))
+
+    def test_review_loop_takes_its_reviewer_from_arguments_the_slot_or_the_default(self):
+        evs = {e["name"]: e for e in live.load("review-loop", "evals")["evals"]}
+        slot = evs["reviewer-from-the-review-slot"]
+        self.assertTrue(any(c.get("tool") == "*" and "wf\\.slot" in c.get("input", "") and "repo" in c["input"]
+                            and not c.get("none") for c in slot["checks"]))
+        self.assertTrue(any(c.get("t3") == "delegate_task" and "claude-b" in c.get("input", "") for c in slot["checks"]))
+        given = evs["caller-arguments-skip-the-slot"]
+        self.assertIn("provider=codex", given["prompt"])
+        self.assertTrue(any(c.get("tool") == "*" and "wf\\.slot" in c.get("input", "") and c.get("none")
+                            for c in given["checks"]))
+        default = evs["built-in-default-for-an-unset-reviewer-model"]
+        rule = next(r for r in default["setup"]["inspan"] if "review" in r["match"])
+        self.assertIsNone(rule["result"]["model"])
+        self.assertTrue(any(c.get("t3") == "delegate_task" and "gpt-6" in c.get("input", "") for c in default["checks"]))
+        pool = evs["reviewer-from-a-mixed-pool"]
+        self.assertTrue(any("avoidDriver" in c.get("input", "") for c in pool["checks"]))
+        self.assertTrue(any("wf\\.picked" in c.get("input", "") for c in pool["checks"]))
+        for e in evs.values():
+            for c in e["checks"]:
+                if c.get("t3") == "delegate_task" and not c.get("none") and c["input"] != "Focus: error paths":
+                    self.assertTrue(c["input"].startswith('"target"'), (e["name"], c))
 
     def test_the_worker_runs_a_slash_only_pass(self):
         evs = [e for e in live.load("inspan-worker", "evals")["evals"]
