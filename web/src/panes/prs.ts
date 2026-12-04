@@ -221,8 +221,11 @@ export interface PrGroup {
   quiet: boolean;
 }
 
-export function prGroups(rows: readonly PrRow[], d: Dispatch): PrGroup[] {
-  const at = new Map(d.groups.map((g, i) => [g.id, i]));
+export function prGroups(rows: readonly PrRow[], d: Dispatch, order: Dispatch = d): PrGroup[] {
+  const at = new Map(order.groups.map((g, i) => [g.id, i]));
+  d.groups.forEach((g, i) => {
+    if (!at.has(g.id)) at.set(g.id, order.groups.length + i);
+  });
   const byId = new Map<string, PrGroup>();
   for (const r of rows) {
     const id = d.groupOf.get(tixKey(r.t)) ?? AD_HOC;
@@ -251,22 +254,33 @@ export interface PrView {
   groups: PrGroup[];
   recent: PrRow[];
   counts: Record<PrFilter, number>;
+  total: number;
   gates: number;
 }
 
-export function prView(d: Dispatch, cards: readonly PlacedCard[], mode: PrFilter): PrView {
-  const all = prRows(d.tickets, cards);
-  const active = all.filter((r) => !r.merged && !r.closed);
-  const merged = all.filter((r) => r.merged).sort((a, b) => b.at - a.at);
+export interface PrViewOptions {
+  keep?: (r: PrRow) => boolean;
+  order?: Dispatch;
+}
+
+const pick = (rows: readonly PrRow[], mode: PrFilter) =>
+  mode === "active" ? rows.filter((r) => !r.merged && !r.closed) : mode === "merged" ? rows.filter((r) => r.merged) : [...rows];
+
+export function prView(d: Dispatch, cards: readonly PlacedCard[], mode: PrFilter, opts: PrViewOptions = {}): PrView {
+  const every = prRows(d.tickets, cards);
+  const all = opts.keep ? every.filter(opts.keep) : every;
+  const active = pick(all, "active");
+  const merged = pick(all, "merged").sort((a, b) => b.at - a.at);
   const shown = mode === "active" ? active : mode === "merged" ? merged : all;
   return {
     all,
     active,
     merged,
     shown,
-    groups: prGroups(shown, d),
+    groups: prGroups(shown, d, opts.order),
     recent: mode === "active" ? merged.slice(0, 5) : [],
     counts: { active: active.length, merged: merged.length, all: all.length },
+    total: pick(every, mode).length,
     gates: active.filter((r) => r.s.word === MERGE_GATE).length,
   };
 }

@@ -56,7 +56,7 @@ export interface Ticket extends TreeWorker {
   issue?: string | null;
   parentIssue?: string | null;
   repo?: string | null;
-  project?: { title?: string | null } | null;
+  project?: { id?: string | null; title?: string | null } | null;
   workers?: TreeWorker[];
   progress?: { step?: number; of?: number; merged?: number } | null;
   isEpicWatcher?: boolean;
@@ -188,6 +188,7 @@ export interface TicketGroup {
 
 export interface Dispatch {
   tickets: Ticket[];
+  every: Ticket[];
   open: Ticket[];
   needs: Map<string, PlacedCard[]>;
   groups: TicketGroup[];
@@ -245,13 +246,14 @@ export function dispatchOf(
   tree: readonly JsonValue[],
   cards: readonly PlacedCard[],
   fx: FlowIndex,
-  opts: { stallThresholdMins: number; now: number },
+  opts: { stallThresholdMins: number; now: number; keep?: (t: Ticket) => boolean },
 ): Dispatch {
   const tickets = ticketsOf(tree);
   const needs = needsOf(cards, fx, tree);
   const cardRank = new Map(sortCards(cards, fx, tree).map((c, i) => [c.id, i]));
   const every = tickets.filter((t) => !t.done);
-  const open = openByRank(tickets, needs, cardRank);
+  const keep = opts.keep;
+  const open = openByRank(keep ? tickets.filter(keep) : tickets, needs, cardRank);
   const parents = new Set(every.map((t) => refKey(t.parentIssue)).filter(Boolean));
   const names = new Map<string, string>();
   for (const t of every) for (const r of [t.issue, t.parentIssue]) if (r && !names.has(refKey(r))) names.set(refKey(r), r);
@@ -307,5 +309,5 @@ export function dispatchOf(
       (tier(a) === 3 ? slots(b) - slots(a) || due(a).localeCompare(due(b)) : 0) ||
       a.name.localeCompare(b.name),
   );
-  return { tickets, open, needs, groups, groupOf };
+  return { tickets, every, open, needs, groups, groupOf };
 }

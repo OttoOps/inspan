@@ -3,6 +3,7 @@ import { cardInstance, cardKey } from "../api/board";
 import { isApiError } from "../api/errors";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { Icon, type IconName } from "../layout/icons";
+import { useBoardFilter } from "../filter/FilterProvider";
 import type { PaneSummary } from "../layout/registry";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend } from "../store/store";
@@ -551,7 +552,9 @@ export function NeedsYou() {
   const tree = board?.tree;
   const flowOn = board?.flow === true;
   const fx = useMemo(() => new FlowIndex(flowOn ? flow : null), [flow, flowOn]);
-  const sorted = useMemo(() => (cards && tree ? sortCards(cards, fx, tree) : []), [cards, tree, fx]);
+  const filter = useBoardFilter();
+  const all = useMemo(() => (cards && tree ? sortCards(cards, fx, tree) : []), [cards, tree, fx]);
+  const sorted = useMemo(() => all.filter(filter.card), [all, filter]);
   const asks = useMemo(() => new Map(sorted.map((c) => [cardKey(c), parseAsk(c)])), [sorted]);
   const bn = useMemo(() => (cards && tree ? bottleneckOf(cards, fx, tree) : null), [cards, tree, fx]);
   const fullCard = full ? (sorted.find((c) => cardKey(c) === full.key) ?? null) : null;
@@ -571,7 +574,7 @@ export function NeedsYou() {
     const active = document.activeElement;
     if (active && active !== document.body) return;
     const items = pane.current?.querySelectorAll<HTMLElement>("article.nc");
-    const next = items?.[Math.min(Math.max(was.at, 0), items.length - 1)] ?? pane.current?.querySelector<HTMLElement>(".all-clear");
+    const next = items?.[Math.min(Math.max(was.at, 0), items.length - 1)] ?? pane.current?.querySelector<HTMLElement>(".all-clear, .nc-none");
     next?.focus();
   });
 
@@ -632,10 +635,16 @@ export function NeedsYou() {
     return (
       <div ref={pane} className="nc-pane">
         {live}
-        <p className="all-clear" role="status" tabIndex={-1}>
-          <Icon name="clear" small />
-          <span className="all-clear-text">All clear. Nothing is waiting on you.</span>
-        </p>
+        {all.length ? (
+          <p className="pane-note nc-none" role="status" tabIndex={-1}>
+            No cards match the filter.
+          </p>
+        ) : (
+          <p className="all-clear" role="status" tabIndex={-1}>
+            <Icon name="clear" small />
+            <span className="all-clear-text">All clear. Nothing is waiting on you.</span>
+          </p>
+        )}
       </div>
     );
   }
@@ -679,12 +688,16 @@ export function NeedsYou() {
 }
 
 export function useNeedsYouSummary(): PaneSummary {
-  const cards = useBoard((s) => s.board?.cards);
+  const all = useBoard((s) => s.board?.cards);
+  const filter = useBoardFilter();
   return useMemo(() => {
-    if (!cards) return { count: null, text: "Loading", urgency: null };
+    if (!all) return { count: null, text: "Loading", urgency: null };
+    const cards = all.filter(filter.card);
+    const count = filter.count(cards.length, all.length);
     const blockers = cards.filter(isFail).length;
-    if (blockers > 0) return { count: cards.length, text: blockers === 1 ? "1 blocker" : `${blockers} blockers`, urgency: "blocker" };
-    if (cards.length > 0) return { count: cards.length, text: "Waiting", urgency: "gate" };
-    return { count: 0, text: "All clear", urgency: "clear" };
-  }, [cards]);
+    if (blockers > 0) return { count, text: blockers === 1 ? "1 blocker" : `${blockers} blockers`, urgency: "blocker" };
+    if (cards.length > 0) return { count, text: "Waiting", urgency: "gate" };
+    if (all.length > 0) return { count, text: "None match", urgency: null };
+    return { count, text: "All clear", urgency: "clear" };
+  }, [all, filter]);
 }

@@ -1,0 +1,99 @@
+.fbar {
+  position: relative;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px;
+  min-width: 0; margin-left: auto; flex: 0 1 auto;
+  font: 600 13px/18px var(--sans);
+}
+.fb-facets { display: flex; flex-wrap: nowrap; gap: 4px; }
+.fb-facet { position: relative; }
+
+.fb-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 30px; padding: 0 8px; min-width: 0;
+  border: 1px solid transparent; border-radius: var(--r-md);
+  background: transparent; color: var(--fg-2);
+  font: 600 13px/18px var(--sans); white-space: nowrap; cursor: pointer;
+}
+.fb-btn:hover { background: var(--surface-hover); color: var(--fg); }
+.fb-btn[aria-expanded="true"] { background: var(--surface-2); color: var(--fg); }
+.fb-btn[data-on] { border-color: var(--accent); color: var(--accent); }
+.fb-btn[aria-disabled="true"] { cursor: progress; }
+.fb-quiet { color: var(--fg-2); }
+.fb-go { border-color: var(--border-strong); background: var(--surface); color: var(--fg); }
+
+.fb-pop {
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 45;
+  display: grid; gap: 4px;
+  width: 260px; max-height: 320px; overflow-y: auto;
+  padding: 8px;
+  background: var(--surface); color: var(--fg);
+  border: 1px solid var(--border); border-radius: 6px;
+  box-shadow: var(--shadow-pop);
+  font-weight: 400;
+}
+.fb-facets .fb-facet:last-child .fb-pop { left: auto; right: 0; }
+.fb-find {
+  height: 30px; padding: 0 8px; min-width: 0;
+  border: 1px solid var(--border-strong); border-radius: var(--r-md);
+  background: var(--surface); color: var(--fg);
+  font-size: 13px;
+}
+.fb-opts { display: grid; }
+.fb-opt { display: flex; align-items: center; gap: 8px; min-height: 28px; min-width: 0; cursor: pointer; font-size: 13px; line-height: 18px; }
+.fb-opt span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-opt input { flex: none; margin: 0; accent-color: var(--accent); }
+.fb-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.fb-meta { color: var(--fg-2); font-size: 12.5px; font-weight: 600; }
+.fb-err { color: var(--fail); white-space: normal; }
+
+.fb-ctxopts, .fb-ctxacts { display: grid; }
+.fb-ctxacts { padding-top: 4px; border-top: 1px solid var(--border); }
+.fb-ctxacts:empty { display: none; }
+.fb-ctxopt, .fb-ctxacts .fb-btn { justify-content: flex-start; width: 100%; }
+.fb-ctxopt { color: var(--fg); }
+.fb-ctxopt[aria-pressed="true"] { color: var(--accent); }
+.fb-ctxopt span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-ctxacts .fb-btn[data-armed] { color: var(--fail); border-color: var(--fail); }
+.fb-ctxform { display: grid; gap: 4px; }
+
+.fb-new {
+  flex: none; height: 24px; padding: 0 8px;
+  border: 1px solid var(--accent); border-radius: 6px;
+  background: var(--accent-soft); color: var(--accent);
+  font: 600 12px/16px var(--sans); white-space: nowrap; cursor: pointer;
+}
+.fb-new[data-urgent] { border-color: var(--fail); background: var(--fail-soft); color: var(--fail); }
+
+.fb-search { position: relative; display: inline-flex; align-items: center; flex: 0 1 260px; min-width: 160px; }
+.fb-search-ico {
+  position: absolute; left: 9px; width: 14px; height: 14px;
+  fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round;
+  color: var(--fg-3); pointer-events: none;
+}
+.fb-q {
+  width: 100%; height: 30px; padding: 0 8px 0 30px;
+  border: 1px solid var(--border-strong); border-radius: var(--r-md);
+  background: var(--surface); color: var(--fg);
+  font: 400 13px/18px var(--sans);
+}
+.fb-q::placeholder { color: var(--fg-3); opacity: 1; }
+
+.fb-miss {
+  flex: 1 1 100%; order: 10;
+  display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 10px;
+  color: var(--fg-2); font-size: 12.5px; font-weight: 600;
+}
+.fb-miss a { color: var(--accent); }
+
+@media (max-width: 640px) {
+  .fbar { flex: 1 1 100%; margin-left: 0; justify-content: flex-start; }
+  .fb-facets { flex-wrap: wrap; }
+  .fb-facet { position: static; }
+  .fb-pop, .fb-facets .fb-facet:last-child .fb-pop { left: 0; right: 0; width: auto; }
+  .fb-btn { height: 38px; }
+  .fb-search { flex: 1 1 100%; }
+  .fb-q { height: 38px; font-size: 16px; }
+  .fb-find { height: 38px; font-size: 16px; }
+  .fb-opt { min-height: 40px; }
+  .fb-miss { justify-content: flex-start; }
+}

@@ -5,9 +5,9 @@ import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { Mark } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { age, safeUrl } from "./needs";
-import { prBadge, prKeys, prParent, prTally, prTitle, prView, PR_FILTERS, type PrFilter, type PrGroup, type PrRow } from "./prs";
+import { prBadge, prKeys, prParent, prTally, prTitle, prView, PR_FILTERS, type PrFilter, type PrGroup, type PrRow, type PrView } from "./prs";
 import { titleOf } from "./tickets";
-import { useDispatch } from "./useDispatch";
+import { useShownDispatch, type ShownDispatch } from "./useDispatch";
 import "./prs.css";
 
 const FILTER_WORD: Record<PrFilter, string> = { active: "Active", merged: "Merged", all: "All" };
@@ -25,6 +25,11 @@ const shownEl = (el: Element | null): el is HTMLElement => el instanceof HTMLEle
 
 const cap = (s: string) => (s ? (s[0] ?? "").toUpperCase() + s.slice(1) : s);
 const plural = (n: number) => `${n} pull ${n === 1 ? "request" : "requests"}`;
+
+function shownPrs(view: ShownDispatch, mode: PrFilter): PrView {
+  const { d, shown, board, filter } = view;
+  return prView(d, board.cards, mode, filter.on ? { keep: filter.pr, order: shown } : {});
+}
 
 function targetOf(r: PrRow): InspectTarget | null {
   return r.t.thread ? { kind: "ticket", key: r.t.thread, worker: r.w ? (r.w.thread ?? r.w.label ?? null) : null } : null;
@@ -128,7 +133,7 @@ function Group({ g, open, onToggle, now }: { g: PrGroup; open: boolean; onToggle
 
 export function PrsInProgress() {
   const now = useNow(AGE_TICK_MS);
-  const view = useDispatch(now);
+  const view = useShownDispatch(now);
   const [mode, setMode] = usePaneMemory<PrFilter>("prs:filter", "active");
   const [folds, setFolds] = usePaneMemory<Folds>("prs:folds", NO_FOLDS);
   const [mergedOpen, setMergedOpen] = usePaneMemory("prs:merged", false);
@@ -136,7 +141,7 @@ export function PrsInProgress() {
   const recentId = useId();
   const pane = useRef<HTMLDivElement>(null);
   const spot = useRef<Spot | null>(null);
-  const v = useMemo(() => (view ? prView(view.d, view.board.cards, mode) : null), [view, mode]);
+  const v = useMemo(() => (view ? shownPrs(view, mode) : null), [view, mode]);
   const [short, setShort] = useState(false);
   const loaded = v !== null;
 
@@ -170,7 +175,9 @@ export function PrsInProgress() {
     if (next && next !== a) next.focus();
   });
 
-  if (!v) return <p className="pane-note">Loading the board.</p>;
+  if (!v || !view) return <p className="pane-note">Loading the board.</p>;
+  const { filter } = view;
+  const foldKey = (g: PrGroup) => `${mode}${filter.on ? `?${filter.sig}` : ""}:${g.id}`;
 
   const track = (e: FocusEvent<HTMLDivElement>) => {
     const t = e.target as HTMLElement;
@@ -186,12 +193,12 @@ export function PrsInProgress() {
   };
 
   const isOpen = (g: PrGroup) => {
-    const o = folds.get(`${mode}:${g.id}`);
-    return o && o.att === g.attention ? o.open : mode !== "active" || !g.quiet;
+    const o = folds.get(foldKey(g));
+    return o && o.att === g.attention ? o.open : mode !== "active" || !g.quiet || filter.on;
   };
   const toggle = (g: PrGroup) => {
     const was = isOpen(g);
-    setFolds(new Map(folds).set(`${mode}:${g.id}`, { open: !was, att: g.attention }));
+    setFolds(new Map(folds).set(foldKey(g), { open: !was, att: g.attention }));
     setSaid(`${g.name} ${was ? "collapsed" : "expanded"}.`);
   };
   const toggleMerged = () => {
@@ -199,7 +206,13 @@ export function PrsInProgress() {
     setSaid(mergedOpen ? "Recently merged collapsed." : "Recently merged expanded.");
   };
   const empty =
-    mode === "merged" ? "No merged pull requests on open tickets." : v.all.length ? "No pull requests in this filter." : "No pull requests in progress.";
+    filter.on && v.total
+      ? "No pull requests match the filter."
+      : mode === "merged"
+        ? "No merged pull requests on open tickets."
+        : v.all.length
+          ? "No pull requests in this filter."
+          : "No pull requests in progress.";
   const mkeys = mergedOpen ? "" : prKeys(v.recent);
   const mcount = v.recent.length && v.merged.length > v.recent.length ? `${v.recent.length} of ${v.merged.length}` : String(v.recent.length);
 
@@ -264,12 +277,12 @@ export function PrsInProgress() {
 
 export function usePrsSummary(): PaneSummary {
   const now = useNow(AGE_TICK_MS);
-  const view = useDispatch(now);
+  const view = useShownDispatch(now);
   const [mode] = usePaneMemory<PrFilter>("prs:filter", "active");
   return useMemo(() => {
     if (!view) return { count: null, text: "Loading", urgency: null };
-    const v = prView(view.d, view.board.cards, mode);
-    const n = v.counts[mode];
+    const v = shownPrs(view, mode);
+    const n = view.filter.count(v.counts[mode], v.total);
     if (v.gates) return { count: n, text: `${v.active.length} active · ${v.gates} ${v.gates === 1 ? "merge gate" : "merge gates"}`, urgency: "gate" };
     return { count: n, text: v.active.length ? `${v.active.length} active` : "None active", urgency: null };
   }, [view, mode]);

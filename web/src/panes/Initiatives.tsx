@@ -1,4 +1,5 @@
 import { useMemo, type MouseEvent } from "react";
+import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
 import type { PaneSummary } from "../layout/registry";
 import { useBoard } from "../store/react";
 import { AGE_TICK_MS, useNow } from "./hooks";
@@ -9,13 +10,27 @@ import { age } from "./needs";
 import { useDispatch } from "./useDispatch";
 import "./initiatives.css";
 
-function useInitRows(now: number): InitRow[] | null {
+interface InitView {
+  rows: InitRow[];
+  all: InitRow[];
+  filter: BoardFilter;
+}
+
+function useInitRows(now: number): InitView | null {
   const view = useDispatch(now);
+  const filter = useBoardFilter();
   return useMemo(() => {
     if (!view) return null;
     const { board, fx, d } = view;
-    return initRows(d, { fx, cards: board.cards, stallThresholdMins: board.stallThresholdMins, now });
-  }, [view, now]);
+    const all = initRows(d, { fx, cards: board.cards, stallThresholdMins: board.stallThresholdMins, now });
+    if (!filter.on) return { rows: all, all, filter };
+    const groups = new Map(d.groups.map((g) => [g.id, g]));
+    const hit = (x: InitRow) => {
+      const g = groups.get(x.id);
+      return !!g && filter.group(g);
+    };
+    return { rows: all.filter(hit), all, filter };
+  }, [view, now, filter]);
 }
 
 function slotsText(x: InitRow): string {
@@ -88,10 +103,11 @@ function Row({ x, inspected, onInspect }: { x: InitRow; inspected: boolean; onIn
 
 export function Initiatives() {
   const now = useNow(AGE_TICK_MS);
-  const rows = useInitRows(now);
+  const shown = useInitRows(now);
   const flow = useBoard((s) => (s.board?.flow === true ? s.flow : null));
   const { current, inspect } = useInspector();
-  if (!rows) return <p className="pane-note">Loading the board.</p>;
+  if (!shown) return <p className="pane-note">Loading the board.</p>;
+  const { rows } = shown;
   const v = flow?.data?.enabled ? flow.data : null;
   const fresh = v && (v.stale || flow?.error) ? `GitHub sync ${v.syncedAt ? `${age(v.syncedAt, now)} ago` : "stale"}` : "";
   const onInspect = (id: string, from: HTMLElement) => inspect({ kind: "init", key: id }, from);
@@ -106,7 +122,7 @@ export function Initiatives() {
         </p>
       ) : null}
       {rows.length === 0 ? (
-        <p className="pane-note ini-empty">No active initiatives</p>
+        <p className="pane-note ini-empty">{shown.filter.on && shown.all.length ? "No initiatives match the filter." : "No active initiatives"}</p>
       ) : (
         <table className="ini-tab" aria-label="Initiatives">
           <thead>
@@ -144,15 +160,17 @@ export function Initiatives() {
 
 export function useInitiativesSummary(): PaneSummary {
   const now = useNow(AGE_TICK_MS);
-  const rows = useInitRows(now);
+  const shown = useInitRows(now);
   return useMemo(() => {
-    if (!rows) return { count: null, text: "Loading", urgency: null };
-    const active = rows.filter((x) => !x.foot);
+    if (!shown) return { count: null, text: "Loading", urgency: null };
+    const active = shown.rows.filter((x) => !x.foot);
+    const total = shown.all.filter((x) => !x.foot).length;
+    const count = shown.filter.count(active.length, total);
     const blocked = active.filter((x) => x.mark === "fail").length;
     const needing = active.filter((x) => x.mark === "fail" || x.mark === "need").length;
-    if (!active.length) return { count: 0, text: "None active", urgency: null };
-    if (needing) return { count: active.length, text: `${needing} ${needing === 1 ? "needs you" : "need you"}`, urgency: blocked ? "blocker" : "gate" };
+    if (!active.length) return { count, text: total ? "None match" : "None active", urgency: null };
+    if (needing) return { count, text: `${needing} ${needing === 1 ? "needs you" : "need you"}`, urgency: blocked ? "blocker" : "gate" };
     const stalled = active.filter((x) => x.mark === "pause").length;
-    return { count: active.length, text: stalled ? `${active.length} active · ${stalled} stalled` : `${active.length} active`, urgency: null };
-  }, [rows]);
+    return { count, text: stalled ? `${active.length} active · ${stalled} stalled` : `${active.length} active`, urgency: null };
+  }, [shown]);
 }

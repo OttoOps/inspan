@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import { FilterBar } from "../filter/FilterBar";
+import { FilterProvider } from "../filter/FilterProvider";
 import { BUILTIN_ARRANGEMENTS } from "../layout/presets";
 import { Workbench } from "../layout/Workbench";
 import { DISPATCH_PANES } from "../panes";
@@ -23,7 +25,9 @@ export function App({ initialPrefs, storage }: AppProps) {
   useEffect(() => loadShortcuts(storage), [storage]);
   return (
     <InspectProvider>
-      <Shell initialPrefs={initialPrefs} storage={storage} />
+      <FilterProvider>
+        <Shell initialPrefs={initialPrefs} storage={storage} />
+      </FilterProvider>
     </InspectProvider>
   );
 }
@@ -74,7 +78,7 @@ function Shell({ initialPrefs, storage }: AppProps) {
         storage={storage}
         onShortcuts={() => setKeysOpen(true)}
       />
-      <Telemetry onNeedsJump={onNeedsJump} />
+      <Telemetry onNeedsJump={onNeedsJump}>{auth ? null : <FilterBar />}</Telemetry>
       <main className="main">
         {auth ? (
           <p className="notice" role="alert">
