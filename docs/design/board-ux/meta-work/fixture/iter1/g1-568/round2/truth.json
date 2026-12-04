@@ -1,0 +1,99 @@
+{
+  "seed": 456245883,
+  "first": "dispatch",
+  "source": "state.json",
+  "layouts": {
+    "dispatch": {
+      "waiting": [
+        {
+          "ticket": "t3-codemode#586",
+          "reply": "merge",
+          "options": [
+            "merge"
+          ],
+          "target": "OttoOps/t3-codemode PR #193"
+        },
+        {
+          "ticket": "t3-codemode#351",
+          "reply": "accounts ready",
+          "options": [
+            "accounts ready"
+          ],
+          "target": "OttoOps/t3-codemode issue #707"
+        },
+        {
+          "ticket": "t3-codemode#488",
+          "reply": "merge",
+          "options": [
+            "merge"
+          ],
+          "target": "OttoOps/t3-codemode PR #601"
+        },
+        {
+          "ticket": "t3-codemode#115",
+          "reply": "merge",
+          "options": [
+            "merge"
+          ],
+          "target": "OttoOps/t3-codemode PR #872"
+        }
+      ],
+      "visible": [
+        "t3-codemode#115",
+        "t3-codemode#351",
+        "t3-codemode#377",
+        "t3-codemode#435",
+        "t3-codemode#488",
+        "t3-codemode#586",
+        "web#509",
+        "web#822"
+      ]
+    },
+    "workspace": {
+      "waiting": [
+        {
+          "ticket": "t3-codemode#909",
+          "reply": "merge",
+          "options": [
+            "merge"
+          ],
+          "target": "OttoOps/t3-codemode PR #952"
+        },
+        {
+          "ticket": "t3-codemode#320",
+          "reply": "access ready",
+          "options": [
+            "access ready"
+          ],
+          "target": "OttoOps/t3-codemode issue #263"
+        },
+        {
+          "ticket": "t3-codemode#417",
+          "reply": "merge",
+          "options": [
+            "merge"
+          ],
+          "target": "OttoOps/t3-codemode PR #341"
+        },
+        {
+          "ticket": "t3-codemode#852",
+          "reply": "merge",
+          "options": [
+            "merge"
+          ],
+          "target": "OttoOps/t3-codemode PR #416"
+        }
+      ],
+      "visible": [
+        "t3-codemode#245",
+        "t3-codemode#320",
+        "t3-codemode#417",
+        "t3-codemode#852",
+        "t3-codemode#896",
+        "t3-codemode#909",
+        "web#543",
+        "web#583"
+      ]
+    }
+  }
+}
