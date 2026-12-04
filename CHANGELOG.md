@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.40.1](https://github.com/OttoOps/inspan/compare/v0.40.0...v0.40.1) - 2026-12-04
+
+### Fixed
+
+- *(mutants)* recheck the PR before writing
+- *(mutants)* skip a comment when the range moved
+- *(mutants)* stop on a failed compare call
+- *(mutants)* check the PR base before commenting
+- *(mutants)* fail survivors on a lookup error
+- *(mutants)* dispatch after the codex status
+- *(mutants)* bind PR comments to branch and head
+- fall back when the App cannot reach the repo
+
+### Other
+
+- *(design)* match G1 targets, labels and lists
+- *(design)* pair G1 answers by best match
+- *(design)* tighten G1 scoring from review
+- *(design)* record the owner's G1 approval
+- *(design)* redefine G1 with the owner
+- *(design)* add the Needs you tile brief
+- *(mutants)* tighten the label and ADR wording
+- *(mutants)* record review decisions
+- *(mutants)* grade PRs by label, file survivors
+- *(mutants)* grade PRs labelled mutants
+- *(mutants)* comment survivors on graded PRs
+- *(mutants)* file new nightly survivors
+
 ## [0.40.0](https://github.com/OttoOps/inspan/compare/v0.39.0...v0.40.0) - 2026-12-04
 
 ### Added
