@@ -46,6 +46,9 @@ function renderWorkbench({ sidebar = false, bucket = "desktop", editing = false,
     message: vi.fn(async () => ({ body: "" })),
     cardContext: vi.fn(async () => ({ message: "" })),
     openLink: vi.fn(async () => ({ opened: true })),
+    pauseLink: vi.fn(async () => ({ ok: true })),
+    closeTicket: vi.fn(async () => ({ ok: true })),
+    pendingLaunch: vi.fn(async () => ({})),
   };
   const layouts: LayoutClient = {
     list: vi.fn(async () => boardLayouts()),

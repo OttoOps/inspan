@@ -16,6 +16,9 @@ function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
     message: vi.fn(async () => ({ body: "" })),
     cardContext: vi.fn(async () => ({ message: "" })),
     openLink: vi.fn(async () => ({ opened: true })),
+    pauseLink: vi.fn(async () => ({ ok: true })),
+    closeTicket: vi.fn(async () => ({ ok: true })),
+    pendingLaunch: vi.fn(async () => ({})),
     ...overrides,
   };
 }

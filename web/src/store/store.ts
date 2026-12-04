@@ -1,4 +1,4 @@
-import { cardInstance, cardKey, type BoardApi, type CardContext, type CardMessage, type UsageWindow } from "../api/board";
+import { cardInstance, cardKey, type BoardApi, type CardContext, type CardMessage, type LaunchReply, type UsageWindow } from "../api/board";
 import { ApiError, isApiError } from "../api/errors";
 import type { BoardLayouts } from "../api/generated/BoardLayouts";
 import type { BoardState } from "../api/generated/BoardState";
@@ -90,6 +90,11 @@ export function isStale(state: BoardStoreState): boolean {
   return state.board.flow && (state.flow.error !== null || state.flow.data?.stale === true);
 }
 
+export type TicketAction =
+  | { kind: "pause" | "resume"; thread: string }
+  | { kind: "close"; thread: string }
+  | { kind: "retry" | "drop"; label: string; launchId: string };
+
 export interface BoardStoreOptions {
   api: BoardApi;
   layouts: LayoutClient;
@@ -119,6 +124,7 @@ export interface BoardStore {
   openThread(href: string): boolean;
   readMessage(handle: string): Promise<CardMessage>;
   readCardContext(id: string): Promise<CardContext | null>;
+  ticketAction(action: TicketAction): Promise<LaunchReply | null>;
   readonly layoutClient: LayoutClient;
 }
 
@@ -504,6 +510,20 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       return true;
     },
     readMessage: (handle) => read(() => options.api.message(handle)),
+    ticketAction: (a) =>
+      read(async (): Promise<LaunchReply | null> => {
+        switch (a.kind) {
+          case "retry":
+          case "drop":
+            return options.api.pendingLaunch(a.label, a.kind, a.launchId);
+          case "close":
+            await options.api.closeTicket(a.thread);
+            return null;
+          default:
+            await options.api.pauseLink(a.thread, a.kind === "pause");
+            return null;
+        }
+      }),
     readCardContext: (id) => (options.loopback ? read(() => options.api.cardContext(id)) : Promise.resolve(null)),
     layoutClient: options.layouts,
   };
