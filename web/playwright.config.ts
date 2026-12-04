@@ -7,6 +7,7 @@ export default defineConfig({
   testDir: "e2e",
   forbidOnly: !!process.env.CI,
   retries: 0,
+  workers: process.env.CI ? undefined : 2,
   reporter: "list",
   use: {
     baseURL: `http://127.0.0.1:${port}/v2/`,
