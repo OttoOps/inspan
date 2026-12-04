@@ -3,10 +3,10 @@
   {
    "id": "c8",
    "kind": "gate",
-   "label": "t3-codemode#286",
+   "label": "t3-codemode#156",
    "ticket": "thread-cd8896e65d18",
    "link": "https://t3.example/threads/thread-91cbcec60561",
-   "text": "reply \"merge\" to merge #232 (rebase through the merge queue), or review it first, here: https://github.com/OttoOps/t3-codemode/pull/232",
+   "text": "reply \"merge\" to merge #907 (rebase through the merge queue), or review it first, here: https://github.com/OttoOps/t3-codemode/pull/907",
    "handle": "m685",
    "options": [
     "merge"
@@ -16,15 +16,30 @@
    "token": "129"
   },
   {
+   "id": "c5",
+   "kind": "gate",
+   "label": "t3-codemode#835",
+   "ticket": "thread-04d98505c36b",
+   "link": "https://t3.example/threads/thread-24a7adb669b5",
+   "text": "reply \"merge\" to merge #835 PR 5/6 #487 (skills install guide in the README), or review it first, here: https://github.com/OttoOps/t3-codemode/pull/487 . Verified: APPROVED and CLEAN at 905fcaa, all checks passed (docs-only, so the matrix and deploy jobs skipped).",
+   "handle": "m668",
+   "options": [
+    "merge"
+   ],
+   "at": "2026-11-18T23:21:32Z",
+   "atLocal": "16:21 MST",
+   "token": "126"
+  },
+  {
    "id": "b6",
    "kind": "gate",
-   "label": "t3-codemode#456",
+   "label": "t3-codemode#242",
    "ticket": "thread-e3a060d6c67e",
    "link": "https://t3.example/threads/thread-515e54d0a8d5",
-   "text": "get a Windows signing identity (Azure Artifact Signing, an OV cert, or SignPath) per the checklist, then reply \"vendor ready\" and I launch the Windows signing PR, here: https://github.com/OttoOps/t3-codemode/issues/251",
+   "text": "get a Windows signing identity (Azure Artifact Signing, an OV cert, or SignPath) per the checklist, then reply \"go ahead\" and I launch the Windows signing PR, here: https://github.com/OttoOps/t3-codemode/issues/319",
    "handle": "m616",
    "options": [
-    "vendor ready"
+    "go ahead"
    ],
    "at": "2026-11-18T22:54:29Z",
    "atLocal": "15:54 MST",
@@ -33,10 +48,10 @@
   {
    "id": "c6",
    "kind": "gate",
-   "label": "t3-codemode#155",
+   "label": "t3-codemode#433",
    "ticket": "thread-b7319108b8ee",
    "link": "https://t3.example/threads/thread-742662e45e6f",
-   "text": "reply \"merge\" to merge #410, or review it first, here: https://github.com/OttoOps/t3-codemode/pull/410",
+   "text": "reply \"merge\" to merge #719, or review it first, here: https://github.com/OttoOps/t3-codemode/pull/719",
    "handle": "m674",
    "options": [
     "merge"
@@ -44,27 +59,12 @@
    "at": "2026-11-18T23:31:05Z",
    "atLocal": "16:31 MST",
    "token": "127"
-  },
-  {
-   "id": "c5",
-   "kind": "gate",
-   "label": "t3-codemode#936",
-   "ticket": "thread-04d98505c36b",
-   "link": "https://t3.example/threads/thread-24a7adb669b5",
-   "text": "reply \"merge\" to merge #936 PR 5/6 #724 (skills install guide in the README), or review it first, here: https://github.com/OttoOps/t3-codemode/pull/724 . Verified: APPROVED and CLEAN at 905fcaa, all checks passed (docs-only, so the matrix and deploy jobs skipped).",
-   "handle": "m668",
-   "options": [
-    "merge"
-   ],
-   "at": "2026-11-18T23:21:32Z",
-   "atLocal": "16:21 MST",
-   "token": "126"
   }
  ],
  "tree": [
   {
    "thread": "thread-e3a060d6c67e",
-   "label": "t3-codemode#456",
+   "label": "t3-codemode#242",
    "status": "idle",
    "t3Status": "completed",
    "gate": "windows-signing",
@@ -76,7 +76,7 @@
    "workers": [
     {
      "thread": "thread-e6ea4db3842e",
-     "label": "#456 PR 1/4",
+     "label": "#242 PR 1/4",
      "status": "done",
      "t3Status": null,
      "gate": null,
@@ -89,7 +89,7 @@
     },
     {
      "thread": "thread-6acc60bfed59",
-     "label": "#456 PR 2/5",
+     "label": "#242 PR 2/5",
      "status": "done",
      "t3Status": null,
      "gate": null,
@@ -102,7 +102,7 @@
     },
     {
      "thread": "thread-45a2dde634b9",
-     "label": "#456 PR 3/5",
+     "label": "#242 PR 3/5",
      "status": "done",
      "t3Status": null,
      "gate": null,
@@ -115,7 +115,7 @@
     },
     {
      "thread": "thread-a36966150854",
-     "label": "#456 PR 4/5",
+     "label": "#242 PR 4/5",
      "status": "done",
      "t3Status": null,
      "gate": null,
@@ -128,7 +128,7 @@
     },
     {
      "thread": "thread-ae0cd36937bd",
-     "label": "#456 PR 5/5",
+     "label": "#242 PR 5/5",
      "status": "done",
      "t3Status": "running",
      "gate": null,
@@ -149,12 +149,12 @@
     "at": "15:54 MST",
     "iso": "2026-11-18T22:54:00Z"
    },
-   "title": "t3-codemode#456: Release builds for Linux, macOS and Windows",
+   "title": "t3-codemode#242: Release builds for Linux, macOS and Windows",
    "upAt": "2026-11-18T22:54:00Z"
   },
   {
    "thread": "thread-04d98505c36b",
-   "label": "t3-codemode#936",
+   "label": "t3-codemode#835",
    "status": "idle",
    "t3Status": "completed",
    "gate": "merge",
@@ -166,7 +166,7 @@
    "workers": [
     {
      "thread": "thread-b6d9dc4ce38c",
-     "label": "#936 PR 1/6",
+     "label": "#835 PR 1/6",
      "status": "done",
      "t3Status": null,
      "gate": null,
@@ -179,7 +179,7 @@
     },
     {
      "thread": "thread-8e2839e81910",
-     "label": "#936 PR 2/6",
+     "label": "#835 PR 2/6",
      "status": "done",
      "t3Status": null,
      "gate": null,
@@ -192,7 +192,7 @@
     },
     {
      "thread": "thread-32095b7dee1d",
-     "label": "#936 PR 3/6",
+     "label": "#835 PR 3/6",
      "status": "done",
      "t3Status": null,
      "gate": null,
@@ -205,7 +205,7 @@
     },
     {
      "thread": "thread-22a9c0ad39ed",
-     "label": "#936 PR 4/6",
+     "label": "#835 PR 4/6",
      "status": "done",
      "t3Status": "running",
      "gate": null,
@@ -218,14 +218,14 @@
     },
     {
      "thread": "thread-d578d769ac28",
-     "label": "#936 PR 5/6",
+     "label": "#835 PR 5/6",
      "status": "idle",
      "t3Status": "completed",
      "gate": "merge",
      "link": "https://t3.example/threads/thread-1838783fd9f2",
      "pr": {
       "number": 63,
-      "url": "https://github.com/OttoOps/t3-codemode/pull/724",
+      "url": "https://github.com/OttoOps/t3-codemode/pull/487",
       "state": "open",
       "repository": "ottoops/t3-codemode"
      },
@@ -240,16 +240,16 @@
    "last": {
     "handle": "m668",
     "kind": "gate",
-    "head": "**ACTION NEEDED:** reply \"merge\" to merge #936 PR 5/6 #724 (skills install guide in the README), or review it first, here: https://github.com/...",
+    "head": "**ACTION NEEDED:** reply \"merge\" to merge #835 PR 5/6 #487 (skills install guide in the README), or review it first, here: https://github.com/...",
     "at": "16:21 MST",
     "iso": "2026-11-18T23:21:00Z"
    },
-   "title": "t3-codemode#936: Publish T3 workflow skills with a setup skill",
+   "title": "t3-codemode#835: Publish T3 workflow skills with a setup skill",
    "upAt": "2026-11-18T23:21:00Z"
   },
   {
    "thread": "thread-eb081b99ac8f",
-   "label": "web#362",
+   "label": "web#139",
    "status": "idle",
    "t3Status": "completed",
    "gate": null,
@@ -261,7 +261,7 @@
    "workers": [
     {
      "thread": "thread-17ec76b4aef7",
-     "label": "#362 PR 1/2",
+     "label": "#139 PR 1/2",
      "status": "done",
      "t3Status": "interrupted",
      "gate": null,
@@ -274,7 +274,7 @@
     },
     {
      "thread": "thread-e0ac4dfdfbe6",
-     "label": "#362 PR 2/2",
+     "label": "#139 PR 2/2",
      "status": "running",
      "t3Status": "running",
      "gate": "transcript-source",
@@ -295,12 +295,12 @@
     "at": "17:24 MST",
     "iso": "2026-11-19T00:24:00Z"
    },
-   "title": "web#362: Build a search index from page sections",
+   "title": "web#139: Build a search index from page sections",
    "upAt": "2026-11-19T00:21:00Z"
   },
   {
    "thread": "thread-ad28a8000b9b",
-   "label": "web#901",
+   "label": "web#271",
    "status": "idle",
    "t3Status": "completed",
    "gate": null,
@@ -312,7 +312,7 @@
    "workers": [
     {
      "thread": "thread-1cfed3189432",
-     "label": "#901 PR 1/2",
+     "label": "#271 PR 1/2",
      "status": "done",
      "t3Status": "completed",
      "gate": null,
@@ -325,7 +325,7 @@
     },
     {
      "thread": "thread-714a6e908ec3",
-     "label": "#901 PR 2/2",
+     "label": "#271 PR 2/2",
      "status": "running",
      "t3Status": "running",
      "gate": null,
@@ -346,12 +346,12 @@
     "at": "17:20 MST",
     "iso": "2026-11-19T00:20:00Z"
    },
-   "title": "web#901: Check pages at build time",
+   "title": "web#271: Check pages at build time",
    "upAt": "2026-11-19T00:20:00Z"
   },
   {
    "thread": "thread-9626382a95f2",
-   "label": "t3-codemode#200",
+   "label": "t3-codemode#801",
    "status": "idle",
    "t3Status": "completed",
    "gate": null,
@@ -363,14 +363,14 @@
    "workers": [
     {
      "thread": "thread-8ee5a42082f5",
-     "label": "#200 PR 1/2",
+     "label": "#801 PR 1/2",
      "status": "running",
      "t3Status": "running",
      "gate": null,
      "link": "https://t3.example/threads/thread-4d95915ddad8",
      "pr": {
       "number": 66,
-      "url": "https://github.com/OttoOps/t3-codemode/pull/388",
+      "url": "https://github.com/OttoOps/t3-codemode/pull/399",
       "state": "open",
       "repository": "ottoops/t3-codemode"
      },
@@ -385,16 +385,16 @@
    "last": {
     "handle": "m698",
     "kind": "note",
-    "head": "PR 1/2 open for review while checks run: https://github.com/OttoOps/t3-codemode/pull/388 (head 00caefa)",
+    "head": "PR 1/2 open for review while checks run: https://github.com/OttoOps/t3-codemode/pull/399 (head 00caefa)",
     "at": "17:16 MST",
     "iso": "2026-11-19T00:16:00Z"
    },
-   "title": "t3-codemode#200: Add filters, live search and saved contexts to board",
+   "title": "t3-codemode#801: Add filters, live search and saved contexts to board",
    "upAt": "2026-11-19T00:16:00Z"
   },
   {
    "thread": "thread-cd8896e65d18",
-   "label": "t3-codemode#286",
+   "label": "t3-codemode#156",
    "status": "idle",
    "t3Status": "completed",
    "gate": "merge",
@@ -406,14 +406,14 @@
    "workers": [
     {
      "thread": "thread-a1d886e2e79c",
-     "label": "#286 PR 1/4",
+     "label": "#156 PR 1/4",
      "status": "idle",
      "t3Status": "completed",
      "gate": "merge",
      "link": "https://t3.example/threads/thread-5975cab1787a",
      "pr": {
       "number": 65,
-      "url": "https://github.com/OttoOps/t3-codemode/pull/232",
+      "url": "https://github.com/OttoOps/t3-codemode/pull/907",
       "state": "open",
       "repository": "ottoops/t3-codemode"
      },
@@ -428,16 +428,16 @@
    "last": {
     "handle": "m685",
     "kind": "gate",
-    "head": "**ACTION NEEDED:** reply \"merge\" to merge #232 (rebase through the merge queue), or review it first, here: https://github.com/OttoOps/t3-code...",
+    "head": "**ACTION NEEDED:** reply \"merge\" to merge #907 (rebase through the merge queue), or review it first, here: https://github.com/OttoOps/t3-code...",
     "at": "16:50 MST",
     "iso": "2026-11-18T23:50:00Z"
    },
-   "title": "t3-codemode#286: Merge via t3cm and reconcile with GitHub",
+   "title": "t3-codemode#156: Merge via t3cm and reconcile with GitHub",
    "upAt": "2026-11-18T23:50:00Z"
   },
   {
    "thread": "thread-b7319108b8ee",
-   "label": "t3-codemode#155",
+   "label": "t3-codemode#433",
    "status": "idle",
    "t3Status": "completed",
    "gate": "merge",
@@ -449,14 +449,14 @@
    "workers": [
     {
      "thread": "thread-43eb3622f8cb",
-     "label": "#155 PR 1/2",
+     "label": "#433 PR 1/2",
      "status": "idle",
      "t3Status": "completed",
      "gate": "merge",
      "link": "https://t3.example/threads/thread-d04df0ed3394",
      "pr": {
       "number": 64,
-      "url": "https://github.com/OttoOps/t3-codemode/pull/410",
+      "url": "https://github.com/OttoOps/t3-codemode/pull/719",
       "state": "open",
       "repository": "ottoops/t3-codemode"
      },
@@ -471,16 +471,16 @@
    "last": {
     "handle": "m674",
     "kind": "gate",
-    "head": "**ACTION NEEDED:** reply \"merge\" to merge #410, or review it first, here: https://github.com/OttoOps/t3-codemode/pull/410",
+    "head": "**ACTION NEEDED:** reply \"merge\" to merge #719, or review it first, here: https://github.com/OttoOps/t3-codemode/pull/719",
     "at": "16:31 MST",
     "iso": "2026-11-18T23:31:00Z"
    },
-   "title": "t3-codemode#155: Board drops reply buttons for natural gate lines",
+   "title": "t3-codemode#433: Board drops reply buttons for natural gate lines",
    "upAt": "2026-11-18T23:31:00Z"
   },
   {
    "thread": "thread-090c1aeff387",
-   "label": "t3-codemode#991",
+   "label": "t3-codemode#213",
    "status": "idle",
    "t3Status": "completed",
    "gate": null,
@@ -492,7 +492,7 @@
    "workers": [
     {
      "thread": "thread-f82bdb41ef4b",
-     "label": "#991 PR 1/2",
+     "label": "#213 PR 1/2",
      "status": "running",
      "t3Status": "running",
      "gate": null,
@@ -509,11 +509,11 @@
    "last": {
     "handle": "m712",
     "kind": "gate",
-    "head": "reply \"approve\" to approve the 2-PR split for #991 (docs critique, then the build), or reply with changes, here: https://github.com/OttoOps/t...",
+    "head": "reply \"approve\" to approve the 2-PR split for #213 (docs critique, then the build), or reply with changes, here: https://github.com/OttoOps/t...",
     "at": "17:23 MST",
     "iso": "2026-11-19T00:23:00Z"
    },
-   "title": "t3-codemode#991: Make the T3 board readable at a glance",
+   "title": "t3-codemode#213: Make the T3 board readable at a glance",
    "upAt": "2026-11-19T00:23:00Z"
   }
  ],
@@ -522,501 +522,501 @@
    "handle": "m716",
    "at": "17:25 MST",
    "iso": "2026-11-19T00:25:22Z",
-   "label": "#901 PR 2/2",
+   "label": "#271 PR 2/2",
    "kind": "note",
    "head": "PR 2/2 built: check-pages in prebuild (3 checks + 8 tests), docs in README/add-page/add-section-guide; npm test 1976 pass, npm run build green. Starting sol-loop.",
-   "ticketLabel": "web#901",
-   "ticketTitle": "web#901: Check pages at build time"
+   "ticketLabel": "web#271",
+   "ticketTitle": "web#271: Check pages at build time"
   },
   {
    "handle": "m709",
    "at": "17:20 MST",
    "iso": "2026-11-19T00:20:23Z",
-   "label": "web#901",
+   "label": "web#271",
    "kind": "note",
    "head": "PR 1/2 handed off and cleaned up; PR 2/2 worker launched on feat/648-page-build-checks",
-   "ticketLabel": "web#901",
-   "ticketTitle": "web#901: Check pages at build time"
+   "ticketLabel": "web#271",
+   "ticketTitle": "web#271: Check pages at build time"
   },
   {
    "handle": "m706",
    "at": "17:19 MST",
    "iso": "2026-11-19T00:19:26Z",
-   "label": "web#362",
+   "label": "web#139",
    "kind": "note",
-   "head": "PR 1/2 delivered (#960 merged 4314bff, docs only); worktree and branches cleaned, issue commented. PR 2/2 worker launched on feat/647-search-index.",
-   "ticketLabel": "web#362",
-   "ticketTitle": "web#362: Build a search index from page sections"
+   "head": "PR 1/2 delivered (#344 merged 4314bff, docs only); worktree and branches cleaned, issue commented. PR 2/2 worker launched on feat/647-search-index.",
+   "ticketLabel": "web#139",
+   "ticketTitle": "web#139: Build a search index from page sections"
   },
   {
    "handle": "m704",
    "at": "17:18 MST",
    "iso": "2026-11-19T00:18:56Z",
-   "label": "web#901",
+   "label": "web#271",
    "kind": "note",
-   "head": "PR 1/2 #748 delivered in deploy/v2.6.66 (pushed by web#746); waiting on the worker's handoff before PR 2/2",
-   "ticketLabel": "web#901",
-   "ticketTitle": "web#901: Check pages at build time"
+   "head": "PR 1/2 #881 delivered in deploy/v2.6.66 (pushed by web#106); waiting on the worker's handoff before PR 2/2",
+   "ticketLabel": "web#271",
+   "ticketTitle": "web#271: Check pages at build time"
   },
   {
    "handle": "m702",
    "at": "17:18 MST",
    "iso": "2026-11-19T00:18:47Z",
-   "label": "web#746",
+   "label": "web#106",
    "kind": "note",
-   "head": "deploy/v2.6.66 Succeeded (carries #748/#622/#863). launch page now shows its banner; release notes stay live. Deploy hold lifted.",
-   "ticketLabel": "web#746",
-   "ticketTitle": "web#746: Launch page banner field"
+   "head": "deploy/v2.6.66 Succeeded (carries #881/#816/#948). launch page now shows its banner; release notes stay live. Deploy hold lifted.",
+   "ticketLabel": "web#106",
+   "ticketTitle": "web#106: Launch page banner field"
   },
   {
    "handle": "m698",
    "at": "17:16 MST",
    "iso": "2026-11-19T00:16:08Z",
-   "label": "t3-codemode#200",
+   "label": "t3-codemode#801",
    "kind": "note",
-   "head": "PR 1/2 open for review while checks run: https://github.com/OttoOps/t3-codemode/pull/388 (head 00caefa)",
-   "ticketLabel": "t3-codemode#200",
-   "ticketTitle": "t3-codemode#200: Add filters, live search and saved contexts to board"
+   "head": "PR 1/2 open for review while checks run: https://github.com/OttoOps/t3-codemode/pull/399 (head 00caefa)",
+   "ticketLabel": "t3-codemode#801",
+   "ticketTitle": "t3-codemode#801: Add filters, live search and saved contexts to board"
   },
   {
    "handle": "m697",
    "at": "17:16 MST",
    "iso": "2026-11-19T00:16:00Z",
-   "label": "#200 PR 1/2",
+   "label": "#801 PR 1/2",
    "kind": "event",
-   "head": "PR 1/2 opened: #388 https://github.com/OttoOps/t3-codemode/pull/388, head 00caefa Publishing: filled .github/PULL_REQUEST_TEMPLATE.md (repo names no PR skill); voice skill ran with voice-check....",
-   "ticketLabel": "t3-codemode#200",
-   "ticketTitle": "t3-codemode#200: Add filters, live search and saved contexts to board"
+   "head": "PR 1/2 opened: #399 https://github.com/OttoOps/t3-codemode/pull/399, head 00caefa Publishing: filled .github/PULL_REQUEST_TEMPLATE.md (repo names no PR skill); voice skill ran with voice-check....",
+   "ticketLabel": "t3-codemode#801",
+   "ticketTitle": "t3-codemode#801: Add filters, live search and saved contexts to board"
   },
   {
    "handle": "m694",
    "at": "17:08 MST",
    "iso": "2026-11-19T00:08:14Z",
-   "label": "web#746",
+   "label": "web#106",
    "kind": "note",
-   "head": "#863 rebase-merged (99cffc899); deploy/v2.6.66 pushed 17:07 MST carrying #748/#622/#863; deploy hold lifted once it succeeds",
-   "ticketLabel": "web#746",
-   "ticketTitle": "web#746: Launch page banner field"
+   "head": "#948 rebase-merged (99cffc899); deploy/v2.6.66 pushed 17:07 MST carrying #881/#816/#948; deploy hold lifted once it succeeds",
+   "ticketLabel": "web#106",
+   "ticketTitle": "web#106: Launch page banner field"
   },
   {
    "handle": "m690",
    "at": "16:59 MST",
    "iso": "2026-11-18T23:59:59Z",
-   "label": "#746 fix cover",
+   "label": "#106 fix cover",
    "kind": "event",
-   "head": "Follow-up PR opened: #863 https://github.com/acme/web/pull/863, head 3e8d9d750 (follow-up of #622). Refs #746 #901. Contents: meta.json \"banner\": \"launch-2026-11\"; body.md lead iframe droppe...",
-   "ticketLabel": "web#746",
-   "ticketTitle": "web#746: Launch page banner field"
+   "head": "Follow-up PR opened: #948 https://github.com/acme/web/pull/948, head 3e8d9d750 (follow-up of #816). Refs #106 #271. Contents: meta.json \"banner\": \"launch-2026-11\"; body.md lead iframe droppe...",
+   "ticketLabel": "web#106",
+   "ticketTitle": "web#106: Launch page banner field"
   },
   {
    "handle": "m688",
    "at": "16:55 MST",
    "iso": "2026-11-18T23:55:43Z",
-   "label": "web#746",
+   "label": "web#106",
    "kind": "note",
-   "head": "HOLD all web deploys: main (with #748 + #622) would null the launch page's banner on boot and blank the live launch page. Fix PR in progress on fix/646-launch-banner-field; web#746 pushes the next deploy/ t...",
-   "ticketLabel": "web#746",
-   "ticketTitle": "web#746: Launch page banner field"
+   "head": "HOLD all web deploys: main (with #881 + #816) would null the launch page's banner on boot and blank the live launch page. Fix PR in progress on fix/646-launch-banner-field; web#106 pushes the next deploy/ t...",
+   "ticketLabel": "web#106",
+   "ticketTitle": "web#106: Launch page banner field"
   },
   {
    "handle": "m686",
    "at": "16:52 MST",
    "iso": "2026-11-18T23:52:36Z",
-   "label": "#746 fix cover",
+   "label": "#106 fix cover",
    "kind": "event",
-   "head": "PR 1/1 updated: #622, head f280174ee (remote confirmed; GitHub PR head still catching up from 390604428). Change: hero is now 1600x1600 square, fill = hero.jpg border mean (252,244,237) ~#fcf4ec, card...",
-   "ticketLabel": "web#746",
-   "ticketTitle": "web#746: Launch page banner field"
+   "head": "PR 1/1 updated: #816, head f280174ee (remote confirmed; GitHub PR head still catching up from 390604428). Change: hero is now 1600x1600 square, fill = hero.jpg border mean (252,244,237) ~#fcf4ec, card...",
+   "ticketLabel": "web#106",
+   "ticketTitle": "web#106: Launch page banner field"
   },
   {
    "handle": "m682",
    "at": "16:47 MST",
    "iso": "2026-11-18T23:47:00Z",
-   "label": "#746 fix cover",
+   "label": "#106 fix cover",
    "kind": "event",
-   "head": "PR 1/1 opened: #622 https://github.com/acme/web/pull/622, head 390604428 Publishing: pr skill template; voice pass (voice-check OK, no hard violations); unslop pass, every rule checked ...",
-   "ticketLabel": "web#746",
-   "ticketTitle": "web#746: Launch page banner field"
+   "head": "PR 1/1 opened: #816 https://github.com/acme/web/pull/816, head 390604428 Publishing: pr skill template; voice pass (voice-check OK, no hard violations); unslop pass, every rule checked ...",
+   "ticketLabel": "web#106",
+   "ticketTitle": "web#106: Launch page banner field"
   },
   {
    "handle": "m681",
    "at": "16:44 MST",
    "iso": "2026-11-18T23:44:49Z",
-   "label": "#746 fix cover",
+   "label": "#106 fix cover",
    "kind": "note",
-   "head": "#746 fix committed (390604428): image set, og.png removed, seeder reconcile proven on staging (cover-updated). npm test 1961/1961, build OK. Featured slot crops the 3:2 banner (object-fit cover, t...",
-   "ticketLabel": "web#746",
-   "ticketTitle": "web#746: Launch page banner field"
+   "head": "#106 fix committed (390604428): image set, og.png removed, seeder reconcile proven on staging (cover-updated). npm test 1961/1961, build OK. Featured slot crops the 3:2 banner (object-fit cover, t...",
+   "ticketLabel": "web#106",
+   "ticketTitle": "web#106: Launch page banner field"
   },
   {
    "handle": "m676",
    "at": "16:38 MST",
    "iso": "2026-11-18T23:38:47Z",
-   "label": "#286 PR 1/4",
+   "label": "#156 PR 1/4",
    "kind": "event",
-   "head": "PR 1/4 updated: #232, head cc9af534e849ca731d2cc42d736d82d3cf93aa1a. CodeRabbit follow-up: a worker that finished while its PR was open (or closed) kept that state on the board. board_tick now re-reads...",
-   "ticketLabel": "t3-codemode#286",
-   "ticketTitle": "t3-codemode#286: Merge via t3cm and reconcile with GitHub"
+   "head": "PR 1/4 updated: #907, head cc9af534e849ca731d2cc42d736d82d3cf93aa1a. CodeRabbit follow-up: a worker that finished while its PR was open (or closed) kept that state on the board. board_tick now re-reads...",
+   "ticketLabel": "t3-codemode#156",
+   "ticketTitle": "t3-codemode#156: Merge via t3cm and reconcile with GitHub"
   },
   {
    "handle": "m675",
    "at": "16:34 MST",
    "iso": "2026-11-18T23:34:45Z",
-   "label": "#286 PR 1/4",
+   "label": "#156 PR 1/4",
    "kind": "event",
-   "head": "PR 1/4 updated: #232, head 6900c903f0b3c9729d6b96ef6e8426011204b555. CodeRabbit minor: a PR that reopened between t3_thread_read and the list call got cached as open under stale counts. Cache reuse is ...",
-   "ticketLabel": "t3-codemode#286",
-   "ticketTitle": "t3-codemode#286: Merge via t3cm and reconcile with GitHub"
+   "head": "PR 1/4 updated: #907, head 6900c903f0b3c9729d6b96ef6e8426011204b555. CodeRabbit minor: a PR that reopened between t3_thread_read and the list call got cached as open under stale counts. Cache reuse is ...",
+   "ticketLabel": "t3-codemode#156",
+   "ticketTitle": "t3-codemode#156: Merge via t3cm and reconcile with GitHub"
   },
   {
    "handle": "m672",
    "at": "16:30 MST",
    "iso": "2026-11-18T23:30:18Z",
-   "label": "#286 PR 1/4",
+   "label": "#156 PR 1/4",
    "kind": "note",
-   "head": "#232: CodeRabbit marked both inline findings addressed in 0d14802; required check passed on 0d14802. Waiting on checks and CodeRabbit review for head d940b1f.",
-   "ticketLabel": "t3-codemode#286",
-   "ticketTitle": "t3-codemode#286: Merge via t3cm and reconcile with GitHub"
+   "head": "#907: CodeRabbit marked both inline findings addressed in 0d14802; required check passed on 0d14802. Waiting on checks and CodeRabbit review for head d940b1f.",
+   "ticketLabel": "t3-codemode#156",
+   "ticketTitle": "t3-codemode#156: Merge via t3cm and reconcile with GitHub"
   },
   {
    "handle": "m671",
    "at": "16:29 MST",
    "iso": "2026-11-18T23:29:58Z",
-   "label": "#286 PR 1/4",
+   "label": "#156 PR 1/4",
    "kind": "event",
-   "head": "PR 1/4 updated: #232, head d940b1f (full sha via gh). CodeRabbit's summary flagged a retained reliability concern (Medium, inferred): a stalled list_thread_pull_requests under the shared wf lock had no...",
-   "ticketLabel": "t3-codemode#286",
-   "ticketTitle": "t3-codemode#286: Merge via t3cm and reconcile with GitHub"
+   "head": "PR 1/4 updated: #907, head d940b1f (full sha via gh). CodeRabbit's summary flagged a retained reliability concern (Medium, inferred): a stalled list_thread_pull_requests under the shared wf lock had no...",
+   "ticketLabel": "t3-codemode#156",
+   "ticketTitle": "t3-codemode#156: Merge via t3cm and reconcile with GitHub"
   },
   {
    "handle": "m670",
    "at": "16:27 MST",
    "iso": "2026-11-18T23:27:35Z",
-   "label": "#286 PR 1/4",
+   "label": "#156 PR 1/4",
    "kind": "event",
-   "head": "PR 1/4 updated: #232, head 0d14802ed4ff8d0c6dbac051b25d4edf3f3ab9cd. Fixed two CodeRabbit minors: list_thread_pull_requests now follows nextCursor (cap 20 pages), and a cached list holding a closed PR ...",
-   "ticketLabel": "t3-codemode#286",
-   "ticketTitle": "t3-codemode#286: Merge via t3cm and reconcile with GitHub"
+   "head": "PR 1/4 updated: #907, head 0d14802ed4ff8d0c6dbac051b25d4edf3f3ab9cd. Fixed two CodeRabbit minors: list_thread_pull_requests now follows nextCursor (cap 20 pages), and a cached list holding a closed PR ...",
+   "ticketLabel": "t3-codemode#156",
+   "ticketTitle": "t3-codemode#156: Merge via t3cm and reconcile with GitHub"
   },
   {
    "handle": "m669",
    "at": "16:23 MST",
    "iso": "2026-11-18T23:23:14Z",
-   "label": "#155 PR 1/2",
+   "label": "#433 PR 1/2",
    "kind": "note",
-   "head": "#410: CodeRabbit approved, no actionable comments. Linux checks green; macOS and Windows still running.",
-   "ticketLabel": "t3-codemode#155",
-   "ticketTitle": "t3-codemode#155: Board drops reply buttons for natural gate lines"
+   "head": "#719: CodeRabbit approved, no actionable comments. Linux checks green; macOS and Windows still running.",
+   "ticketLabel": "t3-codemode#433",
+   "ticketTitle": "t3-codemode#433: Board drops reply buttons for natural gate lines"
   },
   {
    "handle": "m666",
    "at": "16:21 MST",
    "iso": "2026-11-18T23:21:19Z",
-   "label": "#362 PR 1/2",
+   "label": "#139 PR 1/2",
    "kind": "note",
-   "head": "#960 head 886b34cc8: CodeRabbit's re-review generated no actionable comments. Thread r4622151434 still shows unresolved (not resolved by CodeRabbit), and merge state is BLOCKED on the ruleset's review...",
-   "ticketLabel": "web#362",
-   "ticketTitle": "web#362: Build a search index from page sections"
+   "head": "#344 head 886b34cc8: CodeRabbit's re-review generated no actionable comments. Thread r4622151434 still shows unresolved (not resolved by CodeRabbit), and merge state is BLOCKED on the ruleset's review...",
+   "ticketLabel": "web#139",
+   "ticketTitle": "web#139: Build a search index from page sections"
   },
   {
    "handle": "m665",
    "at": "16:20 MST",
    "iso": "2026-11-18T23:20:29Z",
-   "label": "#936 PR 5/6",
+   "label": "#835 PR 5/6",
    "kind": "event",
-   "head": "PR 5/6 updated: #724, head 905fcaa7d21dfe1978040c8cec2f6f56b63f3c17. CodeRabbit requested changes on 997522b (3 minor findings, all valid): README now says the skills need T3 Code (t3_thread_launch), t...",
-   "ticketLabel": "t3-codemode#936",
-   "ticketTitle": "t3-codemode#936: Publish T3 workflow skills with a setup skill"
+   "head": "PR 5/6 updated: #487, head 905fcaa7d21dfe1978040c8cec2f6f56b63f3c17. CodeRabbit requested changes on 997522b (3 minor findings, all valid): README now says the skills need T3 Code (t3_thread_launch), t...",
+   "ticketLabel": "t3-codemode#835",
+   "ticketTitle": "t3-codemode#835: Publish T3 workflow skills with a setup skill"
   },
   {
    "handle": "m662",
    "at": "16:19 MST",
    "iso": "2026-11-18T23:19:08Z",
-   "label": "t3-codemode#286",
+   "label": "t3-codemode#156",
    "kind": "note",
-   "head": "PR 1/4 opened: https://github.com/OttoOps/t3-codemode/pull/232 (head f837a84), checks running",
-   "ticketLabel": "t3-codemode#286",
-   "ticketTitle": "t3-codemode#286: Merge via t3cm and reconcile with GitHub"
+   "head": "PR 1/4 opened: https://github.com/OttoOps/t3-codemode/pull/907 (head f837a84), checks running",
+   "ticketLabel": "t3-codemode#156",
+   "ticketTitle": "t3-codemode#156: Merge via t3cm and reconcile with GitHub"
   },
   {
    "handle": "m661",
    "at": "16:19 MST",
    "iso": "2026-11-18T23:19:01Z",
-   "label": "#286 PR 1/4",
+   "label": "#156 PR 1/4",
    "kind": "event",
-   "head": "PR 1/4 opened: #232 https://github.com/OttoOps/t3-codemode/pull/232, head f837a8436e3f6353a8b34231f9916a3195a41ec3 Publishing: filled .github/PULL_REQUEST_TEMPLATE.md (no format skill named by the repo)...",
-   "ticketLabel": "t3-codemode#286",
-   "ticketTitle": "t3-codemode#286: Merge via t3cm and reconcile with GitHub"
+   "head": "PR 1/4 opened: #907 https://github.com/OttoOps/t3-codemode/pull/907, head f837a8436e3f6353a8b34231f9916a3195a41ec3 Publishing: filled .github/PULL_REQUEST_TEMPLATE.md (no format skill named by the repo)...",
+   "ticketLabel": "t3-codemode#156",
+   "ticketTitle": "t3-codemode#156: Merge via t3cm and reconcile with GitHub"
   },
   {
    "handle": "m658",
    "at": "16:17 MST",
    "iso": "2026-11-18T23:17:45Z",
-   "label": "#155 PR 1/2",
+   "label": "#433 PR 1/2",
    "kind": "event",
-   "head": "PR 1/2 opened: #410 https://github.com/OttoOps/t3-codemode/pull/410, head e718a8e Publishing: pr skill template (Summary/Evidence/Merge Danger) for the PR body; docs/src/board.md \"Reply buttons\" section...",
-   "ticketLabel": "t3-codemode#155",
-   "ticketTitle": "t3-codemode#155: Board drops reply buttons for natural gate lines"
+   "head": "PR 1/2 opened: #719 https://github.com/OttoOps/t3-codemode/pull/719, head e718a8e Publishing: pr skill template (Summary/Evidence/Merge Danger) for the PR body; docs/src/board.md \"Reply buttons\" section...",
+   "ticketLabel": "t3-codemode#433",
+   "ticketTitle": "t3-codemode#433: Board drops reply buttons for natural gate lines"
   },
   {
    "handle": "m655",
    "at": "16:16 MST",
    "iso": "2026-11-18T23:16:10Z",
-   "label": "web#362",
+   "label": "web#139",
    "kind": "note",
-   "head": "#960 head moved to 886b34c (CodeRabbit lastmod edge, now documented as best estimate); merge card c1 is stale, new one follows when checks pass.",
-   "ticketLabel": "web#362",
-   "ticketTitle": "web#362: Build a search index from page sections"
+   "head": "#344 head moved to 886b34c (CodeRabbit lastmod edge, now documented as best estimate); merge card c1 is stale, new one follows when checks pass.",
+   "ticketLabel": "web#139",
+   "ticketTitle": "web#139: Build a search index from page sections"
   },
   {
    "handle": "m654",
    "at": "16:16 MST",
    "iso": "2026-11-18T23:16:07Z",
-   "label": "#362 PR 1/2",
+   "label": "#139 PR 1/2",
    "kind": "event",
-   "head": "PR 1/2 updated: #960, head 886b34cc8 (ready-to-merge for 9df37f4aa is stale). CodeRabbit raised a second lastmod edge (section added to an already-published page keeps the older page date). The basel...",
-   "ticketLabel": "web#362",
-   "ticketTitle": "web#362: Build a search index from page sections"
+   "head": "PR 1/2 updated: #344, head 886b34cc8 (ready-to-merge for 9df37f4aa is stale). CodeRabbit raised a second lastmod edge (section added to an already-published page keeps the older page date). The basel...",
+   "ticketLabel": "web#139",
+   "ticketTitle": "web#139: Build a search index from page sections"
   },
   {
    "handle": "m653",
    "at": "16:15 MST",
    "iso": "2026-11-18T23:15:48Z",
-   "label": "web#746",
+   "label": "web#106",
    "kind": "note",
    "head": "deploy/v2.6.65 Succeeded; prod done-when checks all pass; waiting on worker handoff",
-   "ticketLabel": "web#746",
-   "ticketTitle": "web#746: Launch page banner field"
+   "ticketLabel": "web#106",
+   "ticketTitle": "web#106: Launch page banner field"
   },
   {
    "handle": "m651",
    "at": "16:14 MST",
    "iso": "2026-11-18T23:14:35Z",
-   "label": "#936 PR 5/6",
+   "label": "#835 PR 5/6",
    "kind": "event",
-   "head": "PR 5/6 opened: #724 https://github.com/OttoOps/t3-codemode/pull/724, head 997522b9c216701a2749eb1511c2b7a789231628 Publishing: format = .github/PULL_REQUEST_TEMPLATE.md (no repo-named format skill); REA...",
-   "ticketLabel": "t3-codemode#936",
-   "ticketTitle": "t3-codemode#936: Publish T3 workflow skills with a setup skill"
+   "head": "PR 5/6 opened: #487 https://github.com/OttoOps/t3-codemode/pull/487, head 997522b9c216701a2749eb1511c2b7a789231628 Publishing: format = .github/PULL_REQUEST_TEMPLATE.md (no repo-named format skill); REA...",
+   "ticketLabel": "t3-codemode#835",
+   "ticketTitle": "t3-codemode#835: Publish T3 workflow skills with a setup skill"
   },
   {
    "handle": "m650",
    "at": "16:13 MST",
    "iso": "2026-11-18T23:13:50Z",
-   "label": "#362 PR 1/2",
+   "label": "#139 PR 1/2",
    "kind": "note",
-   "head": "#960: CodeRabbit verified the lastmod change but keeps the finding open over the unpublish-clears-date gap. Declined on the thread (needs a never-cleared column, a schema change outside #362; gap d...",
-   "ticketLabel": "web#362",
-   "ticketTitle": "web#362: Build a search index from page sections"
+   "head": "#344: CodeRabbit verified the lastmod change but keeps the finding open over the unpublish-clears-date gap. Declined on the thread (needs a never-cleared column, a schema change outside #139; gap d...",
+   "ticketLabel": "web#139",
+   "ticketTitle": "web#139: Build a search index from page sections"
   },
   {
    "handle": "m649",
    "at": "16:12 MST",
    "iso": "2026-11-18T23:12:01Z",
-   "label": "#155 PR 1/2",
+   "label": "#433 PR 1/2",
    "kind": "note",
-   "head": "#155 PR 1/2 built and committed (cc6691f): action-line parser, corpus tests, board.md rule; all checks green. Starting sol-loop review.",
-   "ticketLabel": "t3-codemode#155",
-   "ticketTitle": "t3-codemode#155: Board drops reply buttons for natural gate lines"
+   "head": "#433 PR 1/2 built and committed (cc6691f): action-line parser, corpus tests, board.md rule; all checks green. Starting sol-loop review.",
+   "ticketLabel": "t3-codemode#433",
+   "ticketTitle": "t3-codemode#433: Board drops reply buttons for natural gate lines"
   },
   {
    "handle": "m648",
    "at": "16:11 MST",
    "iso": "2026-11-18T23:11:45Z",
-   "label": "#362 PR 1/2",
+   "label": "#139 PR 1/2",
    "kind": "note",
-   "head": "#960 head 9df37f4aa: CodeRabbit started a re-review, merge state BLOCKED while its check runs. Hold the merge until it finishes; I will confirm or resend ready-to-merge.",
-   "ticketLabel": "web#362",
-   "ticketTitle": "web#362: Build a search index from page sections"
+   "head": "#344 head 9df37f4aa: CodeRabbit started a re-review, merge state BLOCKED while its check runs. Hold the merge until it finishes; I will confirm or resend ready-to-merge.",
+   "ticketLabel": "web#139",
+   "ticketTitle": "web#139: Build a search index from page sections"
   },
   {
    "handle": "m647",
    "at": "16:10 MST",
    "iso": "2026-11-18T23:10:55Z",
-   "label": "#286 PR 1/4",
+   "label": "#156 PR 1/4",
    "kind": "note",
-   "head": "#286 PR 1/4 built (f87a18d), checks green; starting sol-loop review",
-   "ticketLabel": "t3-codemode#286",
-   "ticketTitle": "t3-codemode#286: Merge via t3cm and reconcile with GitHub"
+   "head": "#156 PR 1/4 built (f87a18d), checks green; starting sol-loop review",
+   "ticketLabel": "t3-codemode#156",
+   "ticketTitle": "t3-codemode#156: Merge via t3cm and reconcile with GitHub"
   },
   {
    "handle": "m646",
    "at": "16:10 MST",
    "iso": "2026-11-18T23:10:21Z",
-   "label": "#936 PR 5/6",
+   "label": "#835 PR 5/6",
    "kind": "note",
    "head": "PR 5/6 built at e8e332f (README skills install + docs/getting-started, board.md); npx skills and manual routes verified in scratch HOMEs; starting sol-loop",
-   "ticketLabel": "t3-codemode#936",
-   "ticketTitle": "t3-codemode#936: Publish T3 workflow skills with a setup skill"
+   "ticketLabel": "t3-codemode#835",
+   "ticketTitle": "t3-codemode#835: Publish T3 workflow skills with a setup skill"
   },
   {
    "handle": "m641",
    "at": "16:09 MST",
    "iso": "2026-11-18T23:09:08Z",
-   "label": "#901 PR 1/2",
+   "label": "#271 PR 1/2",
    "kind": "event",
-   "head": "PR 1/2 updated: #748, head 0ebaaf1bc2f2dbae81db9a4fafeb21fde94b2916. Fixed CodeRabbit's two backfill findings (one thread): migration 0044 now backfills the leading blocks liftHeroBanner lifts (single/...",
-   "ticketLabel": "web#901",
-   "ticketTitle": "web#901: Check pages at build time"
+   "head": "PR 1/2 updated: #881, head 0ebaaf1bc2f2dbae81db9a4fafeb21fde94b2916. Fixed CodeRabbit's two backfill findings (one thread): migration 0044 now backfills the leading blocks liftHeroBanner lifts (single/...",
+   "ticketLabel": "web#271",
+   "ticketTitle": "web#271: Check pages at build time"
   },
   {
    "handle": "m640",
    "at": "16:08 MST",
    "iso": "2026-11-18T23:08:25Z",
-   "label": "web#362",
+   "label": "web#139",
    "kind": "note",
-   "head": "#960 head moved to 9df37f4 (CodeRabbit follow-up); earlier merge card b9 is stale, new one follows when checks pass.",
-   "ticketLabel": "web#362",
-   "ticketTitle": "web#362: Build a search index from page sections"
+   "head": "#344 head moved to 9df37f4 (CodeRabbit follow-up); earlier merge card b9 is stale, new one follows when checks pass.",
+   "ticketLabel": "web#139",
+   "ticketTitle": "web#139: Build a search index from page sections"
   },
   {
    "handle": "m639",
    "at": "16:08 MST",
    "iso": "2026-11-18T23:08:22Z",
-   "label": "#362 PR 1/2",
+   "label": "#139 PR 1/2",
    "kind": "event",
-   "head": "PR 1/2 updated: #960, head 9df37f4aa. The earlier ready-to-merge (f9c260340) is stale. CodeRabbit follow-up: lastmod is now the earliest known page release (min of pages.publishedAt and the ear...",
-   "ticketLabel": "web#362",
-   "ticketTitle": "web#362: Build a search index from page sections"
+   "head": "PR 1/2 updated: #344, head 9df37f4aa. The earlier ready-to-merge (f9c260340) is stale. CodeRabbit follow-up: lastmod is now the earliest known page release (min of pages.publishedAt and the ear...",
+   "ticketLabel": "web#139",
+   "ticketTitle": "web#139: Build a search index from page sections"
   },
   {
    "handle": "m636",
    "at": "16:05 MST",
    "iso": "2026-11-18T23:05:01Z",
-   "label": "web#746",
+   "label": "web#106",
    "kind": "note",
-   "head": "#373 merged (b8c23b727); deploy/v2.6.65 pushed 16:04 MST, DeployPipeline running; deploy watch every 5 min",
-   "ticketLabel": "web#746",
-   "ticketTitle": "web#746: Launch page banner field"
+   "head": "#458 merged (b8c23b727); deploy/v2.6.65 pushed 16:04 MST, DeployPipeline running; deploy watch every 5 min",
+   "ticketLabel": "web#106",
+   "ticketTitle": "web#106: Launch page banner field"
   },
   {
    "handle": "m635",
    "at": "16:04 MST",
    "iso": "2026-11-18T23:04:29Z",
-   "label": "#362 PR 1/2",
+   "label": "#139 PR 1/2",
    "kind": "event",
-   "head": "PR 1/2 updated: #960, head f9c260340. Fixed CodeRabbit's one finding: Sitemap lastmod now comes from the page's pages.publishedAt (Google: date the page last changed), with the post...",
-   "ticketLabel": "web#362",
-   "ticketTitle": "web#362: Build a search index from page sections"
+   "head": "PR 1/2 updated: #344, head f9c260340. Fixed CodeRabbit's one finding: Sitemap lastmod now comes from the page's pages.publishedAt (Google: date the page last changed), with the post...",
+   "ticketLabel": "web#139",
+   "ticketTitle": "web#139: Build a search index from page sections"
   },
   {
    "handle": "m633",
    "at": "16:02 MST",
    "iso": "2026-11-18T23:02:55Z",
-   "label": "t3-codemode#155",
+   "label": "t3-codemode#433",
    "kind": "note",
-   "head": "split approved and posted to #155; PR 1/2 worker launched (fix/59-gate-line-options)",
-   "ticketLabel": "t3-codemode#155",
-   "ticketTitle": "t3-codemode#155: Board drops reply buttons for natural gate lines"
+   "head": "split approved and posted to #433; PR 1/2 worker launched (fix/59-gate-line-options)",
+   "ticketLabel": "t3-codemode#433",
+   "ticketTitle": "t3-codemode#433: Board drops reply buttons for natural gate lines"
   },
   {
    "handle": "m629",
    "at": "15:59 MST",
    "iso": "2026-11-18T22:59:20Z",
-   "label": "#362 PR 1/2",
+   "label": "#139 PR 1/2",
    "kind": "event",
-   "head": "PR 1/2 opened: #960 https://github.com/acme/web/pull/960, head 28e3901b6 Publishing: pr skill template filled (Summary/Evidence/Merge Danger); voice pass with voice-check.py OK (PR body...",
-   "ticketLabel": "web#362",
-   "ticketTitle": "web#362: Build a search index from page sections"
+   "head": "PR 1/2 opened: #344 https://github.com/acme/web/pull/344, head 28e3901b6 Publishing: pr skill template filled (Summary/Evidence/Merge Danger); voice pass with voice-check.py OK (PR body...",
+   "ticketLabel": "web#139",
+   "ticketTitle": "web#139: Build a search index from page sections"
   },
   {
    "handle": "m625",
    "at": "15:57 MST",
    "iso": "2026-11-18T22:57:49Z",
-   "label": "t3-codemode#286",
+   "label": "t3-codemode#156",
    "kind": "note",
-   "head": "split posted to #286 and issue assigned; PR 1/4 worker launched (fix/56-pr-state-any-state)",
-   "ticketLabel": "t3-codemode#286",
-   "ticketTitle": "t3-codemode#286: Merge via t3cm and reconcile with GitHub"
+   "head": "split posted to #156 and issue assigned; PR 1/4 worker launched (fix/56-pr-state-any-state)",
+   "ticketLabel": "t3-codemode#156",
+   "ticketTitle": "t3-codemode#156: Merge via t3cm and reconcile with GitHub"
   },
   {
    "handle": "m623",
    "at": "15:56 MST",
    "iso": "2026-11-18T22:56:53Z",
-   "label": "t3-codemode#286",
+   "label": "t3-codemode#156",
    "kind": "note",
-   "head": "split approved; posting it to #286 and launching PR 1/4",
-   "ticketLabel": "t3-codemode#286",
-   "ticketTitle": "t3-codemode#286: Merge via t3cm and reconcile with GitHub"
+   "head": "split approved; posting it to #156 and launching PR 1/4",
+   "ticketLabel": "t3-codemode#156",
+   "ticketTitle": "t3-codemode#156: Merge via t3cm and reconcile with GitHub"
   },
   {
    "handle": "m620",
    "at": "15:56 MST",
    "iso": "2026-11-18T22:56:16Z",
-   "label": "#901 PR 1/2",
+   "label": "#271 PR 1/2",
    "kind": "event",
-   "head": "PR 1/2 opened: #748 https://github.com/acme/web/pull/748, head c276689af2d3225676f22b8c6558cfaae2242fc3 Publishing: pr skill template filled; voice pass on the PR description and ADR-00...",
-   "ticketLabel": "web#901",
-   "ticketTitle": "web#901: Check pages at build time"
+   "head": "PR 1/2 opened: #881 https://github.com/acme/web/pull/881, head c276689af2d3225676f22b8c6558cfaae2242fc3 Publishing: pr skill template filled; voice pass on the PR description and ADR-00...",
+   "ticketLabel": "web#271",
+   "ticketTitle": "web#271: Check pages at build time"
   },
   {
    "handle": "m617",
    "at": "15:55 MST",
    "iso": "2026-11-18T22:55:20Z",
-   "label": "#200 PR 1/2",
+   "label": "#801 PR 1/2",
    "kind": "note",
    "head": "PR 1/2 built at e2ef657: filters, search, hidden indicator, repo/project in /api/state; fmt, clippy, tests green (72 board tests). Starting sol-loop review.",
-   "ticketLabel": "t3-codemode#200",
-   "ticketTitle": "t3-codemode#200: Add filters, live search and saved contexts to board"
+   "ticketLabel": "t3-codemode#801",
+   "ticketTitle": "t3-codemode#801: Add filters, live search and saved contexts to board"
   },
   {
    "handle": "m615",
    "at": "15:54 MST",
    "iso": "2026-11-18T22:54:07Z",
-   "label": "t3-codemode#936",
+   "label": "t3-codemode#835",
    "kind": "note",
-   "head": "PR 4 wrapped up: handoff stored, worktree and branch removed, #936 comment posted (issuecomment-6994014793). PR 5/6 worker launched on docs/17-skills-install. The t3api.py token findings are already tr...",
-   "ticketLabel": "t3-codemode#936",
-   "ticketTitle": "t3-codemode#936: Publish T3 workflow skills with a setup skill"
+   "head": "PR 4 wrapped up: handoff stored, worktree and branch removed, #835 comment posted (issuecomment-6994014793). PR 5/6 worker launched on docs/17-skills-install. The t3api.py token findings are already tr...",
+   "ticketLabel": "t3-codemode#835",
+   "ticketTitle": "t3-codemode#835: Publish T3 workflow skills with a setup skill"
   },
   {
    "handle": "m611",
    "at": "15:53 MST",
    "iso": "2026-11-18T22:53:12Z",
-   "label": "t3-codemode#913",
+   "label": "t3-codemode#708",
    "kind": "note",
-   "head": "#913 delivered: both PRs merged (#582, #189), site live at https://ottoops.com/t3-codemode/, worktrees cleaned, closing comment posted. Waiting only on the redaction-leak tracking answer before handoff.",
-   "ticketLabel": "t3-codemode#913",
+   "head": "#708 delivered: both PRs merged (#221, #563), site live at https://ottoops.com/t3-codemode/, worktrees cleaned, closing comment posted. Waiting only on the redaction-leak tracking answer before handoff.",
+   "ticketLabel": "t3-codemode#708",
    "ticketTitle": null
   },
   {
    "handle": "m603",
    "at": "15:51 MST",
    "iso": "2026-11-18T22:51:54Z",
-   "label": "t3-codemode#936",
+   "label": "t3-codemode#835",
    "kind": "note",
-   "head": "#416 merged at d545a9a (12:27 MST). PR 4/6 worker handing off; PR 5/6 next.",
-   "ticketLabel": "t3-codemode#936",
-   "ticketTitle": "t3-codemode#936: Publish T3 workflow skills with a setup skill"
+   "head": "#260 merged at d545a9a (12:27 MST). PR 4/6 worker handing off; PR 5/6 next.",
+   "ticketLabel": "t3-codemode#835",
+   "ticketTitle": "t3-codemode#835: Publish T3 workflow skills with a setup skill"
   },
   {
    "handle": "m594",
    "at": "15:49 MST",
    "iso": "2026-11-18T22:49:20Z",
-   "label": "#901 PR 1/2",
+   "label": "#271 PR 1/2",
    "kind": "note",
    "head": "PR 1/2 built and committed at 4c3bb948d: npm test 1962/1962, npm run build ok, Postgres release/seed/admin suites green locally; starting sol-loop review",
-   "ticketLabel": "web#901",
-   "ticketTitle": "web#901: Check pages at build time"
+   "ticketLabel": "web#271",
+   "ticketTitle": "web#271: Check pages at build time"
   },
   {
    "handle": "m593",
    "at": "15:44 MST",
    "iso": "2026-11-18T22:44:18Z",
-   "label": "#746 PR 1/1",
+   "label": "#106 PR 1/1",
    "kind": "event",
-   "head": "PR 1/1 opened: #373 https://github.com/acme/web/pull/373, head c67d3f6f6 Publishing: pr skill template; voice pass (voice-check.py: no hard violations; short-sentence share 31% comes fr...",
-   "ticketLabel": "web#746",
-   "ticketTitle": "web#746: Launch page banner field"
+   "head": "PR 1/1 opened: #458 https://github.com/acme/web/pull/458, head c67d3f6f6 Publishing: pr skill template; voice pass (voice-check.py: no hard violations; short-sentence share 31% comes fr...",
+   "ticketLabel": "web#106",
+   "ticketTitle": "web#106: Launch page banner field"
   },
   {
    "handle": "m592",
    "at": "15:40 MST",
    "iso": "2026-11-18T22:40:45Z",
-   "label": "#746 PR 1/1",
+   "label": "#106 PR 1/1",
    "kind": "note",
    "head": "Built: banner-only render + test, launch seed + og.png; npm test, test:seed-pages, build pass. Verifying locally next.",
-   "ticketLabel": "web#746",
-   "ticketTitle": "web#746: Launch page banner field"
+   "ticketLabel": "web#106",
+   "ticketTitle": "web#106: Launch page banner field"
   }
  ],
  "asks": [],
@@ -1024,7 +1024,7 @@
   "tickets": [
    {
     "thread": "thread-9f3a55631919",
-    "label": "web#746",
+    "label": "web#106",
     "status": "done",
     "t3Status": "completed",
     "gate": null,
@@ -1034,13 +1034,13 @@
     "closedHow": "handoff",
     "lastUp": "17:19 MST",
     "settledAt": "17:20 MST",
-    "title": "web#746: Launch page banner field",
+    "title": "web#106: Launch page banner field",
     "upAt": "2026-11-19T00:19:00Z",
     "settledIso": "2026-11-19T00:20:00Z"
    },
    {
     "thread": "thread-db395c4b2937",
-    "label": "t3-codemode#913",
+    "label": "t3-codemode#708",
     "status": "done",
     "t3Status": "completed",
     "gate": null,
@@ -1055,7 +1055,7 @@
    },
    {
     "thread": "thread-d7ccde75974e",
-    "label": "t3-codemode#512",
+    "label": "t3-codemode#624",
     "status": "done",
     "t3Status": "completed",
     "gate": null,
@@ -1070,7 +1070,7 @@
    },
    {
     "thread": "thread-0484c4105cd4",
-    "label": "t3-codemode#355",
+    "label": "t3-codemode#233",
     "status": "done",
     "t3Status": "completed",
     "gate": null,
@@ -1085,7 +1085,7 @@
    },
    {
     "thread": "thread-cb9246ea73d4",
-    "label": "t3-codemode#890",
+    "label": "t3-codemode#879",
     "status": "done",
     "t3Status": null,
     "gate": null,
@@ -1100,7 +1100,7 @@
    },
    {
     "thread": "thread-b12a6744ca54",
-    "label": "t3-codemode#133",
+    "label": "t3-codemode#722",
     "status": "done",
     "t3Status": null,
     "gate": null,
@@ -1115,7 +1115,7 @@
    },
    {
     "thread": "thread-9951fe6dda0c",
-    "label": "lint-audit#971",
+    "label": "lint-audit#205",
     "status": "done",
     "t3Status": null,
     "gate": null,
@@ -1130,7 +1130,7 @@
    },
    {
     "thread": "thread-69865e5310f2",
-    "label": "lint-audit#523",
+    "label": "lint-audit#179",
     "status": "done",
     "t3Status": null,
     "gate": null,
@@ -1145,7 +1145,7 @@
    },
    {
     "thread": "thread-cd4a10972dd2",
-    "label": "lint-audit#990",
+    "label": "lint-audit#357",
     "status": "done",
     "t3Status": null,
     "gate": null,
@@ -1160,7 +1160,7 @@
    },
    {
     "thread": "thread-0ab15f6192ec",
-    "label": "lint-audit#913",
+    "label": "lint-audit#708",
     "status": "done",
     "t3Status": null,
     "gate": null,
@@ -1175,7 +1175,7 @@
    },
    {
     "thread": "thread-e66c5f52600a",
-    "label": "lint-audit#686",
+    "label": "lint-audit#837",
     "status": "done",
     "t3Status": null,
     "gate": null,
@@ -1190,7 +1190,7 @@
    },
    {
     "thread": "thread-00c5b472f5c6",
-    "label": "lint-audit#696",
+    "label": "lint-audit#843",
     "status": "done",
     "t3Status": null,
     "gate": null,
@@ -1205,7 +1205,7 @@
    },
    {
     "thread": "thread-9c1517c242d2",
-    "label": "lint-audit#820",
+    "label": "lint-audit#856",
     "status": "done",
     "t3Status": null,
     "gate": null,
@@ -1220,7 +1220,7 @@
    },
    {
     "thread": "thread-231907046f85",
-    "label": "lint-audit#405",
+    "label": "lint-audit#742",
     "status": "done",
     "t3Status": null,
     "gate": null,
@@ -1235,7 +1235,7 @@
    },
    {
     "thread": "thread-79585c7fb2e6",
-    "label": "lint-audit#456",
+    "label": "lint-audit#242",
     "status": "done",
     "t3Status": null,
     "gate": null,
@@ -1250,7 +1250,7 @@
    },
    {
     "thread": "thread-5c3a4b555a0c",
-    "label": "acme-plugins#862",
+    "label": "acme-plugins#744",
     "status": "done",
     "t3Status": null,
     "gate": null,
@@ -1265,7 +1265,7 @@
    },
    {
     "thread": "thread-2d2cb31305ec",
-    "label": "t3-codemode#395",
+    "label": "t3-codemode#486",
     "status": "done",
     "t3Status": null,
     "gate": null,
@@ -1285,7 +1285,7 @@
     "thread": "thread-ced8706851b2",
     "link": "https://t3.example/threads/thread-e6f374f673a4",
     "status": "answered",
-    "answer": "All nine tickets finished (status `handoff`). Each raised merge-approval gates and, for some, a blocker. The \"superseded\" gates were re-asked for the same PR, so the count overstates distinct decisions.\n\n- [lint-audit#456](https://t3.example/threads/thread-029d07c5db9d): 3 merge gates, no blocker\n- [lint-audit#971](https://t3.example/threads/thread-83a88ce9d31b): 4 merge gates, no blocker\n- [lint-audit#913](https://t3.example/threads/thread-e707e7c1eb7f): 3 merge gates, 1 blocker (Swift adapter #606 lost its merge)\n- [lint-audit#523](https://t3.example/threads/thread-64dee7bcb4db): 3 merge gates, no blocker\n- [lint-audit#686](https://t3.example/threads/thread-a4574f2323a3): 3 merge gates, 1 blocker (fourth merge race)\n- [lint-audit#696](https://t3.example/threads/thread-c7eecf99fefb): 3 merge gates, 1 blocker (#890 lost its merge)\n- [lint-audit#405](https://app.t3.codes/thre...",
+    "answer": "All nine tickets finished (status `handoff`). Each raised merge-approval gates and, for some, a blocker. The \"superseded\" gates were re-asked for the same PR, so the count overstates distinct decisions.\n\n- [lint-audit#242](https://t3.example/threads/thread-029d07c5db9d): 3 merge gates, no blocker\n- [lint-audit#205](https://t3.example/threads/thread-83a88ce9d31b): 4 merge gates, no blocker\n- [lint-audit#708](https://t3.example/threads/thread-e707e7c1eb7f): 3 merge gates, 1 blocker (Swift adapter #105 lost its merge)\n- [lint-audit#179](https://t3.example/threads/thread-64dee7bcb4db): 3 merge gates, no blocker\n- [lint-audit#837](https://t3.example/threads/thread-a4574f2323a3): 3 merge gates, 1 blocker (fourth merge race)\n- [lint-audit#843](https://t3.example/threads/thread-c7eecf99fefb): 3 merge gates, 1 blocker (#879 lost its merge)\n- [lint-audit#742](https://app.t3.codes/thre...",
     "at": "2026-11-17T21:22:29Z",
     "answeredAt": "2026-11-17T21:23:11Z",
     "archived": true,
@@ -1299,7 +1299,7 @@
     "thread": "thread-a9b75cc6de89",
     "link": "https://t3.example/threads/thread-1c82208ab8e2",
     "status": "answered",
-    "answer": "None of the tickets is confirmed finished. `wf.board({ parent: \"board\" })` returned no children, so I worked from `wf.feed()`, which covers the lint-audit issues #456 to #820 and may not be the t3-codemode board itself.\nSeven tickets have their last PR merged but no close event yet: #971 (PR 3/3, #416), #523 (#238), #686 (#822), #990 (#639), #405 (#582), #696 (#219), #820 (#216). Each is waiting on its worker handoff.\n#456 and #913 are still running, with PR 2/2 launched after PR 1/2 handed off.\n`wf.cards()` is empty, and the feed records no decision raised by any ticket. The only approvals on record are yours: the split approvals (#523, #686, #696, #820 at 13:58 MST, #971 scope C) and the merge approvals.",
+    "answer": "None of the tickets is confirmed finished. `wf.board({ parent: \"board\" })` returned no children, so I worked from `wf.feed()`, which covers the lint-audit issues #242 to #856 and may not be the t3-codemode board itself.\nSeven tickets have their last PR merged but no close event yet: #205 (PR 3/3, #260), #179 (#768), #837 (#491), #357 (#916), #742 (#221), #843 (#250), #856 (#455). Each is waiting on its worker handoff.\n#242 and #708 are still running, with PR 2/2 launched after PR 1/2 handed off.\n`wf.cards()` is empty, and the feed records no decision raised by any ticket. The only approvals on record are yours: the split approvals (#179, #837, #843, #856 at 13:58 MST, #205 scope C) and the merge approvals.",
     "at": "2026-11-17T21:18:24Z",
     "answeredAt": "2026-11-17T21:18:55Z",
     "archived": true,

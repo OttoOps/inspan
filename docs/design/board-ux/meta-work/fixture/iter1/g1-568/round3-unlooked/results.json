@@ -1,7 +1,8 @@
 {
-  "board": "/v2 Needs you tiles, round 3: the reply under the number, filled in ink-primary; title 14px 600",
-  "fixture": "variants of docs/design/board-ux/live/state.json from g1_variant.py, seed 409701362, clock 2026-11-19T00:26:30Z",
+  "board": "/v2 Needs you tiles, the round 2 design unchanged (reply row under the number line)",
+  "fixture": "variants of docs/design/board-ux/live/state.json from g1_variant.py, seed 438787621, --avoid every earlier round, clock 2026-11-19T00:26:30Z",
   "still": "2000x1250 dark, comfortable rows",
+  "look": "the owner's revised look: inside the clock, each ask's number and button only; after it, one yes or no on acting from the board",
   "wall_time": "each reader's whole delegated run, from the subagent's reported duration",
   "layouts": {
     "workspace": {
@@ -11,23 +12,23 @@
         "claude-haiku-5-5": {
           "waiting": [
             {
-              "ticket": "t3-codemode#252",
+              "ticket": "t3-codemode#242",
               "target": "",
-              "reply": "resume"
+              "reply": "go ahead"
             },
             {
-              "ticket": "t3-codemode#107",
-              "target": "PR #682",
+              "ticket": "t3-codemode#835",
+              "target": "PR #487",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#613",
-              "target": "PR #668",
+              "ticket": "t3-codemode#433",
+              "target": "PR #719",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#711",
-              "target": "PR #223",
+              "ticket": "t3-codemode#156",
+              "target": "PR #907",
               "reply": "merge"
             }
           ],
@@ -39,28 +40,28 @@
             "wrongReply": [],
             "unsure": []
           },
-          "wall_time_s": 6.9
+          "wall_time_s": 6.8
         },
         "claude-sonnet-5-5": {
           "waiting": [
             {
-              "ticket": "t3-codemode#252",
+              "ticket": "t3-codemode#242",
               "target": "",
-              "reply": "resume"
+              "reply": "go ahead"
             },
             {
-              "ticket": "t3-codemode#107",
-              "target": "PR #682",
+              "ticket": "t3-codemode#835",
+              "target": "PR #487",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#613",
-              "target": "PR #668",
+              "ticket": "t3-codemode#433",
+              "target": "PR #719",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#711",
-              "target": "PR #223",
+              "ticket": "t3-codemode#156",
+              "target": "PR #907",
               "reply": "merge"
             }
           ],
@@ -72,28 +73,28 @@
             "wrongReply": [],
             "unsure": []
           },
-          "wall_time_s": 3.4
+          "wall_time_s": 3.3
         },
         "claude-opus-5-5": {
           "waiting": [
             {
-              "ticket": "t3-codemode#252",
+              "ticket": "t3-codemode#242",
               "target": "",
-              "reply": "resume"
+              "reply": "go ahead"
             },
             {
-              "ticket": "t3-codemode#107",
-              "target": "PR #682",
+              "ticket": "t3-codemode#835",
+              "target": "PR #487",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#613",
-              "target": "PR #668",
+              "ticket": "t3-codemode#433",
+              "target": "PR #719",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#711",
-              "target": "PR #223",
+              "ticket": "t3-codemode#156",
+              "target": "PR #907",
               "reply": "merge"
             }
           ],
@@ -105,7 +106,7 @@
             "wrongReply": [],
             "unsure": []
           },
-          "wall_time_s": 5.9
+          "wall_time_s": 6.0
         }
       }
     },
@@ -116,23 +117,23 @@
         "claude-haiku-5-5": {
           "waiting": [
             {
-              "ticket": "t3-codemode#456",
+              "ticket": "t3-codemode#781",
               "target": "",
-              "reply": "vendor ready"
+              "reply": "unblock"
             },
             {
-              "ticket": "t3-codemode#936",
-              "target": "PR #724",
+              "ticket": "t3-codemode#214",
+              "target": "PR #301",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#155",
-              "target": "PR #410",
+              "ticket": "t3-codemode#241",
+              "target": "PR #431",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#286",
-              "target": "PR #232",
+              "ticket": "t3-codemode#882",
+              "target": "PR #318",
               "reply": "merge"
             }
           ],
@@ -144,28 +145,28 @@
             "wrongReply": [],
             "unsure": []
           },
-          "wall_time_s": 8.3
+          "wall_time_s": 9.1
         },
         "claude-sonnet-5-5": {
           "waiting": [
             {
-              "ticket": "t3-codemode#456",
+              "ticket": "t3-codemode#781",
               "target": "",
-              "reply": "vendor ready"
+              "reply": "unblock"
             },
             {
-              "ticket": "t3-codemode#936",
-              "target": "PR #724",
+              "ticket": "t3-codemode#214",
+              "target": "PR #301",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#155",
-              "target": "PR #410",
+              "ticket": "t3-codemode#241",
+              "target": "PR #431",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#286",
-              "target": "PR #232",
+              "ticket": "t3-codemode#882",
+              "target": "PR #318",
               "reply": "merge"
             }
           ],
@@ -177,28 +178,28 @@
             "wrongReply": [],
             "unsure": []
           },
-          "wall_time_s": 3.0
+          "wall_time_s": 3.2
         },
         "claude-opus-5-5": {
           "waiting": [
             {
-              "ticket": "t3-codemode#456",
+              "ticket": "#781",
               "target": "",
-              "reply": "vendor ready"
+              "reply": "unblock"
             },
             {
-              "ticket": "t3-codemode#936",
-              "target": "PR #724",
+              "ticket": "#214",
+              "target": "PR #301",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#155",
-              "target": "PR #410",
+              "ticket": "#241",
+              "target": "PR #431",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#286",
-              "target": "PR #232",
+              "ticket": "#882",
+              "target": "PR #318",
               "reply": "merge"
             }
           ],
@@ -210,17 +211,11 @@
             "wrongReply": [],
             "unsure": []
           },
-          "wall_time_s": 4.7
+          "wall_time_s": 3.5
         }
       }
     }
   },
-  "owner": {
-    "layout": "workspace",
-    "bar_s": 16.6,
-    "words": null,
-    "time_s": null,
-    "pass": null
-  },
-  "withdrawn": "drawn with the reply filled in ink-primary, sent on card c9 and withdrawn before any look when the owner asked for an unchanged design and shorter look instructions; its numbers and replies are avoided by later rounds"
+  "owner": null,
+  "unlooked": "drawn on the round 2 tiles after the owner asked for an unchanged design; sent on card d1 but never looked at, because his third look, on the round 3 still, passed"
 }

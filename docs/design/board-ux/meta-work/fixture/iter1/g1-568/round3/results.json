@@ -1,8 +1,7 @@
 {
-  "board": "/v2 Needs you tiles, the round 2 design unchanged (reply row under the number line)",
-  "fixture": "variants of docs/design/board-ux/live/state.json from g1_variant.py, seed 438787621, --avoid every earlier round, clock 2026-11-19T00:26:30Z",
+  "board": "/v2 Needs you tiles, round 3: the reply under the number, filled in ink-primary; title 14px 600",
+  "fixture": "variants of docs/design/board-ux/live/state.json from g1_variant.py, seed 409701362, clock 2026-11-19T00:26:30Z",
   "still": "2000x1250 dark, comfortable rows",
-  "look": "the owner's revised look: inside the clock, each ask's number and button only; after it, one yes or no on acting from the board",
   "wall_time": "each reader's whole delegated run, from the subagent's reported duration",
   "layouts": {
     "workspace": {
@@ -12,23 +11,23 @@
         "claude-haiku-5-5": {
           "waiting": [
             {
-              "ticket": "t3-codemode#242",
+              "ticket": "t3-codemode#252",
               "target": "",
-              "reply": "go ahead"
+              "reply": "resume"
             },
             {
-              "ticket": "t3-codemode#835",
-              "target": "PR #487",
+              "ticket": "t3-codemode#107",
+              "target": "PR #682",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#433",
-              "target": "PR #719",
+              "ticket": "t3-codemode#613",
+              "target": "PR #668",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#156",
-              "target": "PR #907",
+              "ticket": "t3-codemode#711",
+              "target": "PR #223",
               "reply": "merge"
             }
           ],
@@ -40,28 +39,28 @@
             "wrongReply": [],
             "unsure": []
           },
-          "wall_time_s": 6.8
+          "wall_time_s": 6.9
         },
         "claude-sonnet-5-5": {
           "waiting": [
             {
-              "ticket": "t3-codemode#242",
+              "ticket": "t3-codemode#252",
               "target": "",
-              "reply": "go ahead"
+              "reply": "resume"
             },
             {
-              "ticket": "t3-codemode#835",
-              "target": "PR #487",
+              "ticket": "t3-codemode#107",
+              "target": "PR #682",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#433",
-              "target": "PR #719",
+              "ticket": "t3-codemode#613",
+              "target": "PR #668",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#156",
-              "target": "PR #907",
+              "ticket": "t3-codemode#711",
+              "target": "PR #223",
               "reply": "merge"
             }
           ],
@@ -73,28 +72,28 @@
             "wrongReply": [],
             "unsure": []
           },
-          "wall_time_s": 3.3
+          "wall_time_s": 3.4
         },
         "claude-opus-5-5": {
           "waiting": [
             {
-              "ticket": "t3-codemode#242",
+              "ticket": "t3-codemode#252",
               "target": "",
-              "reply": "go ahead"
+              "reply": "resume"
             },
             {
-              "ticket": "t3-codemode#835",
-              "target": "PR #487",
+              "ticket": "t3-codemode#107",
+              "target": "PR #682",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#433",
-              "target": "PR #719",
+              "ticket": "t3-codemode#613",
+              "target": "PR #668",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#156",
-              "target": "PR #907",
+              "ticket": "t3-codemode#711",
+              "target": "PR #223",
               "reply": "merge"
             }
           ],
@@ -106,7 +105,7 @@
             "wrongReply": [],
             "unsure": []
           },
-          "wall_time_s": 6.0
+          "wall_time_s": 5.9
         }
       }
     },
@@ -117,23 +116,23 @@
         "claude-haiku-5-5": {
           "waiting": [
             {
-              "ticket": "t3-codemode#781",
+              "ticket": "t3-codemode#456",
               "target": "",
-              "reply": "unblock"
+              "reply": "vendor ready"
             },
             {
-              "ticket": "t3-codemode#214",
-              "target": "PR #301",
+              "ticket": "t3-codemode#936",
+              "target": "PR #724",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#241",
-              "target": "PR #431",
+              "ticket": "t3-codemode#155",
+              "target": "PR #410",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#882",
-              "target": "PR #318",
+              "ticket": "t3-codemode#286",
+              "target": "PR #232",
               "reply": "merge"
             }
           ],
@@ -145,28 +144,28 @@
             "wrongReply": [],
             "unsure": []
           },
-          "wall_time_s": 9.1
+          "wall_time_s": 8.3
         },
         "claude-sonnet-5-5": {
           "waiting": [
             {
-              "ticket": "t3-codemode#781",
+              "ticket": "t3-codemode#456",
               "target": "",
-              "reply": "unblock"
+              "reply": "vendor ready"
             },
             {
-              "ticket": "t3-codemode#214",
-              "target": "PR #301",
+              "ticket": "t3-codemode#936",
+              "target": "PR #724",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#241",
-              "target": "PR #431",
+              "ticket": "t3-codemode#155",
+              "target": "PR #410",
               "reply": "merge"
             },
             {
-              "ticket": "t3-codemode#882",
-              "target": "PR #318",
+              "ticket": "t3-codemode#286",
+              "target": "PR #232",
               "reply": "merge"
             }
           ],
@@ -178,28 +177,28 @@
             "wrongReply": [],
             "unsure": []
           },
-          "wall_time_s": 3.2
+          "wall_time_s": 3.0
         },
         "claude-opus-5-5": {
           "waiting": [
             {
-              "ticket": "#781",
+              "ticket": "t3-codemode#456",
               "target": "",
-              "reply": "unblock"
+              "reply": "vendor ready"
             },
             {
-              "ticket": "#214",
-              "target": "PR #301",
+              "ticket": "t3-codemode#936",
+              "target": "PR #724",
               "reply": "merge"
             },
             {
-              "ticket": "#241",
-              "target": "PR #431",
+              "ticket": "t3-codemode#155",
+              "target": "PR #410",
               "reply": "merge"
             },
             {
-              "ticket": "#882",
-              "target": "PR #318",
+              "ticket": "t3-codemode#286",
+              "target": "PR #232",
               "reply": "merge"
             }
           ],
@@ -211,17 +210,21 @@
             "wrongReply": [],
             "unsure": []
           },
-          "wall_time_s": 3.5
+          "wall_time_s": 4.7
         }
       }
     }
   },
   "owner": {
     "layout": "workspace",
-    "bar_s": 18.2,
-    "words": null,
-    "time_s": null,
-    "from_board": null,
-    "pass": null
-  }
+    "bar_s": 16.6,
+    "words": "252 resume one oh seven merge six thirteen merge seven eleven merge fifteen point eight seconds and yes I was able to do everything from the board",
+    "time_s": 15.8,
+    "tickets": "all four named (#252, #107, #613, #711), no other",
+    "replies": "all four right",
+    "sure": "yes, no hedge",
+    "from_board": "yes, for all of them, after the clock",
+    "pass": true
+  },
+  "look": "the owner's revised look: inside the clock, each ask's number and button only; after it, one yes or no on acting from the board"
 }
