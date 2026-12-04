@@ -205,3 +205,6 @@
   .nc > .nc-act { max-width: 60cqi; justify-content: flex-end; }
   .nc-tail { margin-left: 0; }
 }
+
+.nc-open { cursor: pointer; }
+.nc[data-inspected] { background: var(--surface-hover); }
