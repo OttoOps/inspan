@@ -21,6 +21,7 @@ const store = createBoardStore({
   layouts: createLayoutClient(http),
   eventSource: browserEventSource,
   loopback,
+  visible: () => document.visibilityState === "visible",
 });
 
 document.addEventListener("visibilitychange", () => {
