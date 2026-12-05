@@ -9490,11 +9490,38 @@ async fn a_nested_epics_notice_names_a_member_skipped_after_the_run_started() {
 }
 
 #[tokio::test]
+async fn a_nested_epic_warned_of_a_skipped_member_hears_again_after_the_run_finishes() {
+    let h = flowing(4);
+    for n in 10..=14 {
+        issue(&h, REPO, n, &[], n as u32 - 9);
+    }
+    h.github.set_parent(REPO, 11, (REPO, 10));
+    h.github.set_parent(REPO, 14, (REPO, 10));
+    h.github.set_parent(REPO, 12, (REPO, 11));
+    h.github.set_parent(REPO, 13, (REPO, 11));
+    h.github.set_blockers(REPO, 13, &[(REPO, 12)]);
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    relabel(&h, 13, &[FLOW, "blocked: external"]);
+    finish(&h, 12).await;
+    finish(&h, 14).await;
+    assert_eq!(result(&h.exec("async () => wf.flow.runs()").await)[0]["state"], "done");
+
+    h.github.close_issue(REPO, 13);
+    reconcile(&h).await;
+    reconcile(&h).await;
+
+    let notes: Vec<String> = told(&h, "mcp:t10").into_iter().filter(|m| m.contains("nested epic widgets#11")).collect();
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes[1].contains("is done.") && !notes[1].contains("skipped"), "{notes:?}");
+}
+
+#[tokio::test]
 async fn a_skipped_member_of_a_finished_epic_run_queues_once_cleared() {
     let h = flowing(4);
     two_sub_epic(&h);
     ticket(&h, "mcp:t10", "widgets#10").await;
-    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    result(&h.exec("async () => wf.flow.start({ epic: 'https://github.com/acme/widgets/issues/10' })").await);
     relabel(&h, 12, &[FLOW, "blocked: external"]);
     finish(&h, 11).await;
     assert_eq!(result(&h.exec("async () => wf.flow.runs()").await)[0]["state"], "done");

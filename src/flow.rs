@@ -4085,7 +4085,7 @@ impl Wf {
         }
         let open = self.open_tickets_but(except)?;
         if let Some(p) = &i.parent {
-            let unheld = crate::flow_run::unheld_keys(&self.flow_runs()?);
+            let unheld = self.unheld_keys()?;
             let parent = node_key(&p.repo, p.number);
             let has_ticket = open
                 .iter()
@@ -4256,7 +4256,7 @@ impl Wf {
             Build::Write => (true, &none),
             Build::Forced { keys, .. } => (false, keys),
         };
-        let mut unheld = crate::flow_run::unheld_keys(&self.flow_runs()?);
+        let mut unheld = self.unheld_keys()?;
         if let Build::Forced { keys, epic: true } = build {
             unheld.extend(keys.iter().cloned());
         }
@@ -4468,6 +4468,9 @@ impl Wf {
             }
             Box::pin(self.nested_done(run, &plan.entries, &closed_tracked, |r| read_ok.contains(r))).await?;
             run_picks.extend(plan.start.into_iter().map(|i| (i, run.id())));
+        }
+        for run in runs.iter().filter(|r| r.state == RunState::Done && r.warned.iter().any(|n| !r.told.contains(n))) {
+            Box::pin(self.nested_done(run, &[], &closed_tracked, |r| read_ok.contains(r))).await?;
         }
         let room = self.flow_room()?;
         run_picks.truncate(room);
