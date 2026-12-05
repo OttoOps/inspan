@@ -760,7 +760,8 @@ nested epic, so a run never starts on part of an epic. It returns:
 | `wait` | The rest of the run, each with `why` and `on`, the open blockers it waits on. An issue waiting only for a slot has no `on`. |
 | `skipped` | The issues the run leaves out, each with `reason` and `why`. `reason` is `closed`, `external`, `running` (it has a ticket), `cycle`, `skipped` (on a launch card), `inRun` (another open run holds it), `parentTicket`, `uncovered`, `unread`, `outside` (it fails the `flow.optIn.milestone` filter) or `epic`. |
 
-Each entry has `id`, `repo`, `number`, `label`, `url`, `title` and `status`.
+Each entry has `id`, `repo`, `number`, `label`, `url`, `title` and `status`,
+plus `node`, the issue's GitHub node ID, when the flow read one.
 The preview and the launches use the same planning code, so `start` names
 what launches. Advisory `codeDep` edges never hold a run's issue, and a
 `fileConflict` edge holds one only when `flow.serializeFileConflicts` is on.
@@ -770,7 +771,8 @@ what launches. Advisory `codeDep` edges never hold a run's issue, and a
 returns `{ run, preview, optIn, pick }`, where `run` has the run's `id`, such as
 `run-1`, its `members`, `optedIn` (the issues the run labelled itself),
 `slots` and `state`. An epic run's `run` also has `nested`, the nested epics it
-runs through, which stay out of the other picks while the run is open. It
+runs through, which stay out of the other picks while the run is open, and
+`epicNode`, the epic's GitHub node ID. It
 throws when `flow.launch` is `off` or when nothing in the lane or epic can run.
 
 While a run is `active`, every flow pick launches its ready members first,
@@ -843,6 +845,25 @@ that already had a ticket when it started is closed on GitHub, so the finish
 message never reaches the watcher while one of them is still open. Each pick
 reads the state of those sub-issues, and of the skipped ones a nested epic
 waits on, in one GraphQL read.
+
+A run keeps the GitHub node ID of its epic, of each member and of each
+sub-issue it tracks, and finds them by that ID before their slug. A run
+whose repository was renamed keeps its epic, watchers and notices after
+another repository takes the old name, even when Inspan never saw the
+rename, and never launches or counts the issue that took a member's old
+slug. The flow's reads record where each node ID lives, the board looks up
+the ones they miss and checks them all again every 10 minutes, and every
+notice, cancel and finish looks the run's IDs up again first. A launch reads
+the launched issue's own node ID and joins the run whose epic has it at the
+same issue number.
+Each ticket a run tells, each ticket launched on its epic while it is open,
+and each ticket that joins on an issue with the epic's node ID stays its
+watcher whatever its slug becomes. When GitHub cannot place the epic, only those known watchers hear;
+a cancel leaves the label on any member it cannot place, or whose slug now
+names another issue, and reports it as an `error` outcome to retry; and the run does not finish while a member or
+tracked sub-issue waits to be placed, or in a pick whose lookup moved one. `wf.flow.runs()` names the epic and
+members where they live now. A run started before Inspan kept node IDs
+matches by slug only.
 
 When an epic run starts, finishes or is cancelled, Inspan sends a `[inspan reply]`
 to each open board ticket on the epic, its watcher, and the start resolves the

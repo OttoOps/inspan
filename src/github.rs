@@ -293,6 +293,13 @@ pub async fn as_repos<F: std::future::Future>(repos: &[&str], f: F) -> F::Output
     }
 }
 
+pub async fn as_owner<F: std::future::Future>(owner: &str, f: F) -> F::Output {
+    match owner {
+        "" => f.await,
+        owner => SCOPE.scope(Scope::new(owner, Vec::new()), f).await,
+    }
+}
+
 pub fn repos_scope(repos: &[&str]) -> Option<Scope> {
     let mut split = repos.iter().map(|r| r.split_once('/').filter(|(o, n)| !o.is_empty() && !n.is_empty()));
     let (owner, first) = split.next()??;

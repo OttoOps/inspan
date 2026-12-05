@@ -1010,6 +1010,42 @@ fn issue_node_id(repo_lower: &str, number: u64) -> String {
     format!("I_{repo_lower}#{number}")
 }
 
+fn fresh_issue_node_id(st: &GhState, repo_lower: &str, number: u64) -> String {
+    let me = issue_key(repo_lower, number);
+    let taken = |id: &str| st.issues.iter().any(|(k, i)| *k != me && i["id"] == id);
+    let base = issue_node_id(repo_lower, number);
+    (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}~{n}") }).find(|id| !taken(id)).unwrap()
+}
+
+fn stored_issue_node_id(st: &GhState, repo: &str, number: u64) -> String {
+    st.issues
+        .get(&issue_key(repo, number))
+        .and_then(|i| i["id"].as_str().map(String::from))
+        .unwrap_or_else(|| issue_node_id(&repo.to_ascii_lowercase(), number))
+}
+
+fn issue_nodes_query(st: &GhState, variables: &Value) -> Value {
+    let ids: Vec<&str> = variables["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let mut errs = Vec::new();
+    let nodes: Vec<Value> = ids
+        .iter()
+        .enumerate()
+        .map(|(at, id)| match st.issues.values().find(|i| i["id"] == *id) {
+            Some(i) => json!({"id": id, "number": i["number"], "repository": {"nameWithOwner": i["nameWithOwner"]}}),
+            None => {
+                errs.push(json!({"type": "NOT_FOUND", "path": ["nodes", at],
+                                 "message": format!("Could not resolve to a node with the global id of '{id}'")}));
+                Value::Null
+            }
+        })
+        .collect();
+    let mut out = json!({"data": {"nodes": nodes}});
+    if !errs.is_empty() {
+        out["errors"] = json!(errs);
+    }
+    out
+}
+
 fn ensure_repo_label_entry(st: &mut GhState, repo_lower: &str, name: &str, color: &str) -> (String, String) {
     if let Some(existing) =
         st.repo_labels.get(repo_lower).and_then(|list| list.iter().find(|(_, n, _)| n.eq_ignore_ascii_case(name)))
@@ -1298,6 +1334,9 @@ impl FakeGitHub {
         for name in label_names {
             ensure_repo_label_entry(&mut st, &key, &name, "ededed");
         }
+        if !issue["id"].is_string() {
+            issue["id"] = json!(fresh_issue_node_id(&st, &key, number));
+        }
         st.issues.insert(issue_key(repo, number), issue);
     }
 
@@ -1416,8 +1455,9 @@ fn gh_targets(st: &GhState, variables: &Value) -> Vec<String> {
     if let Some(names) = by("id", |p| &p["id"]).or_else(|| by("ref", |p| &p["headRef"]["id"])) {
         return names;
     }
-    if let Some((repo, n)) =
-        ["issueId", "labelableId"].iter().find_map(|k| variables[*k].as_str().and_then(parse_issue_node_id))
+    if let Some((repo, n)) = ["issueId", "labelableId"]
+        .iter()
+        .find_map(|k| variables[*k].as_str().and_then(|id| parse_issue_node_id(st, id)))
     {
         return pr_names(st, &repo, n);
     }
@@ -1541,6 +1581,9 @@ fn operation(query: &str) -> &'static str {
     if query.starts_with("query IssueNode(") {
         return "issueNode";
     }
+    if query.starts_with("query IssueNodes(") {
+        return "issueNodes";
+    }
     if query.starts_with("query RepoLabel(") {
         return "repoLabel";
     }
@@ -1587,8 +1630,9 @@ fn operation(query: &str) -> &'static str {
 fn issue_node(st: &GhState, r: &Value) -> Value {
     let (Some(repo), Some(number)) = (r[0].as_str(), r[1].as_u64()) else { return Value::Null };
     let found = st.issues.get(&issue_key(repo, number));
+    let id = stored_issue_node_id(st, repo, number);
     let repo = found.and_then(|i| i["nameWithOwner"].as_str()).unwrap_or(repo);
-    json!({"number": number, "title": found.map_or(json!(format!("Issue {number}")), |i| i["title"].clone()),
+    json!({"id": id, "number": number, "title": found.map_or(json!(format!("Issue {number}")), |i| i["title"].clone()),
            "url": format!("https://github.com/{repo}/issues/{number}"),
            "state": found.map_or(json!("OPEN"), |i| i["state"].clone()),
            "repository": {"nameWithOwner": repo}})
@@ -1611,7 +1655,7 @@ fn full_issue_node(st: &GhState, i: &Value) -> Value {
     let total = subs.len();
     let subs: Vec<Value> =
         subs.into_iter().take(100).map(|c| issue_node(st, &json!([c["nameWithOwner"], c["number"]]))).collect();
-    json!({"number": number, "title": i["title"], "body": i.get("body").cloned().unwrap_or_else(|| json!("")),
+    json!({"id": stored_issue_node_id(st, name, number), "number": number, "title": i["title"], "body": i.get("body").cloned().unwrap_or_else(|| json!("")),
            "url": format!("https://github.com/{name}/issues/{number}"),
            "createdAt": i["createdAt"], "state": i["state"], "labels": i["labels"], "milestone": i["milestone"],
            "parent": parent, "blockedBy": {"totalCount": blockers.len(), "nodes": blockers},
@@ -1892,7 +1936,10 @@ fn find_repo_by_id(st: &GhState, repo_id: &str) -> Option<(String, String)> {
     Some((key, display))
 }
 
-fn parse_issue_node_id(node_id: &str) -> Option<(String, u64)> {
+fn parse_issue_node_id(st: &GhState, node_id: &str) -> Option<(String, u64)> {
+    if let Some((key, _)) = st.issues.iter().find(|(_, i)| i["id"] == node_id) {
+        return Some(key.clone());
+    }
     let rest = node_id.strip_prefix("I_")?;
     let (repo, num) = rest.rsplit_once('#')?;
     Some((repo.to_ascii_lowercase(), num.parse().ok()?))
@@ -1932,7 +1979,7 @@ fn issue_node_query(st: &mut GhState, variables: &Value) -> Value {
         (Some(pr), Some(pn)) => {
             let p_low = pr.to_ascii_lowercase();
             let p_disp = st.issues.get(&(p_low.clone(), pn)).and_then(|pi| pi["nameWithOwner"].as_str()).unwrap_or(pr);
-            json!({"id": issue_node_id(&p_low, pn), "number": pn, "repository": {"nameWithOwner": p_disp}})
+            json!({"id": stored_issue_node_id(st, &p_low, pn), "number": pn, "repository": {"nameWithOwner": p_disp}})
         }
         _ => Value::Null,
     };
@@ -1945,7 +1992,7 @@ fn issue_node_query(st: &mut GhState, variables: &Value) -> Value {
             let bn = r[1].as_u64()?;
             let b_low = br.to_ascii_lowercase();
             let b_disp = st.issues.get(&(b_low.clone(), bn)).and_then(|bi| bi["nameWithOwner"].as_str()).unwrap_or(br);
-            Some(json!({"id": issue_node_id(&b_low, bn), "number": bn, "repository": {"nameWithOwner": b_disp}}))
+            Some(json!({"id": stored_issue_node_id(st, &b_low, bn), "number": bn, "repository": {"nameWithOwner": b_disp}}))
         })
         .collect();
     let label_names: Vec<String> = i["labels"]["nodes"]
@@ -1967,7 +2014,7 @@ fn issue_node_query(st: &mut GhState, variables: &Value) -> Value {
                 "id": repo_node_id(&lookup),
                 "nameWithOwner": name_with_owner,
                 "issue": {
-                    "id": issue_node_id(&lookup, number),
+                    "id": stored_issue_node_id(st, &lookup, number),
                     "number": number,
                     "url": format!("https://github.com/{name_with_owner}/issues/{number}"),
                     "title": i["title"],
@@ -1999,7 +2046,7 @@ fn issue_status_query(st: &GhState, variables: &Value) -> Value {
             None if state == "CLOSED" => json!("COMPLETED"),
             None => Value::Null,
         };
-        json!({"id": issue_node_id(&lookup, number), "state": state, "stateReason": reason,
+        json!({"id": stored_issue_node_id(st, &lookup, number), "state": state, "stateReason": reason,
             "status": i.get("status").cloned().unwrap_or(Value::Null)})
     });
     let mut out = json!({"data": {"repository": {"planningStatuses": {"nodes": nodes}, "issue": issue}}});
@@ -2010,7 +2057,7 @@ fn issue_status_query(st: &GhState, variables: &Value) -> Value {
 }
 
 fn set_issue_status_mut(st: &mut GhState, variables: &Value) -> Value {
-    let Some((repo, num)) = parse_issue_node_id(variables["issueId"].as_str().unwrap_or_default()) else {
+    let Some((repo, num)) = parse_issue_node_id(st, variables["issueId"].as_str().unwrap_or_default()) else {
         return gh_typed_error("NOT_FOUND", "Could not resolve to a node");
     };
     let status_id = variables["statusId"].as_str().unwrap_or_default();
@@ -2024,7 +2071,7 @@ fn set_issue_status_mut(st: &mut GhState, variables: &Value) -> Value {
     };
     let status = json!({"id": status_id, "name": status_name});
     issue["status"] = status.clone();
-    json!({"data": {"setIssueStatus": {"issue": {"id": issue_node_id(&repo, num), "status": status}}}})
+    json!({"data": {"setIssueStatus": {"issue": {"id": stored_issue_node_id(st, &repo, num), "status": status}}}})
 }
 
 fn repo_label_query(st: &GhState, variables: &Value) -> Value {
@@ -2061,7 +2108,7 @@ fn create_label_mut(st: &mut GhState, variables: &Value) -> Value {
 
 fn add_labels_mut(st: &mut GhState, variables: &Value) -> Value {
     let labelable_id = variables["labelableId"].as_str().unwrap_or_default();
-    let Some((repo, num)) = parse_issue_node_id(labelable_id) else {
+    let Some((repo, num)) = parse_issue_node_id(st, labelable_id) else {
         return gh_typed_error("NOT_FOUND", "Could not resolve to a node");
     };
     if !st.issues.contains_key(&(repo.clone(), num)) {
@@ -2088,7 +2135,7 @@ fn add_labels_mut(st: &mut GhState, variables: &Value) -> Value {
 
 fn remove_labels_mut(st: &mut GhState, variables: &Value) -> Value {
     let labelable_id = variables["labelableId"].as_str().unwrap_or_default();
-    let Some((repo, num)) = parse_issue_node_id(labelable_id) else {
+    let Some((repo, num)) = parse_issue_node_id(st, labelable_id) else {
         return gh_typed_error("NOT_FOUND", "Could not resolve to a node");
     };
     if !st.issues.contains_key(&(repo.clone(), num)) {
@@ -2112,7 +2159,8 @@ fn remove_labels_mut(st: &mut GhState, variables: &Value) -> Value {
 fn add_blocked_by_mut(st: &mut GhState, variables: &Value) -> Value {
     let issue_id = variables["issueId"].as_str().unwrap_or_default();
     let blocker_id = variables["blockingIssueId"].as_str().unwrap_or_default();
-    let (Some((repo, num)), Some((b_repo, b_num))) = (parse_issue_node_id(issue_id), parse_issue_node_id(blocker_id))
+    let (Some((repo, num)), Some((b_repo, b_num))) =
+        (parse_issue_node_id(st, issue_id), parse_issue_node_id(st, blocker_id))
     else {
         return gh_typed_error("NOT_FOUND", "Could not resolve to a node");
     };
@@ -2145,7 +2193,8 @@ fn add_blocked_by_mut(st: &mut GhState, variables: &Value) -> Value {
 fn remove_blocked_by_mut(st: &mut GhState, variables: &Value) -> Value {
     let issue_id = variables["issueId"].as_str().unwrap_or_default();
     let blocker_id = variables["blockingIssueId"].as_str().unwrap_or_default();
-    let (Some((repo, num)), Some((b_repo, b_num))) = (parse_issue_node_id(issue_id), parse_issue_node_id(blocker_id))
+    let (Some((repo, num)), Some((b_repo, b_num))) =
+        (parse_issue_node_id(st, issue_id), parse_issue_node_id(st, blocker_id))
     else {
         return gh_typed_error("NOT_FOUND", "Could not resolve to a node");
     };
@@ -2174,7 +2223,7 @@ fn add_sub_issue_mut(st: &mut GhState, variables: &Value) -> Value {
     let child_id = variables["subIssueId"].as_str().unwrap_or_default();
     let replace = variables["replaceParent"].as_bool().unwrap_or(false);
     let (Some((p_repo, p_num)), Some((c_repo, c_num))) =
-        (parse_issue_node_id(parent_id), parse_issue_node_id(child_id))
+        (parse_issue_node_id(st, parent_id), parse_issue_node_id(st, child_id))
     else {
         return gh_typed_error("NOT_FOUND", "Could not resolve to a node");
     };
@@ -2209,7 +2258,7 @@ fn remove_sub_issue_mut(st: &mut GhState, variables: &Value) -> Value {
     let parent_id = variables["issueId"].as_str().unwrap_or_default();
     let child_id = variables["subIssueId"].as_str().unwrap_or_default();
     let (Some((p_repo, p_num)), Some((c_repo, c_num))) =
-        (parse_issue_node_id(parent_id), parse_issue_node_id(child_id))
+        (parse_issue_node_id(st, parent_id), parse_issue_node_id(st, child_id))
     else {
         return gh_typed_error("NOT_FOUND", "Could not resolve to a node");
     };
@@ -2353,6 +2402,9 @@ impl FakeGitHub {
         }
         if op == "issueNode" {
             return Ok(issue_node_query(&mut st, variables));
+        }
+        if op == "issueNodes" {
+            return Ok(issue_nodes_query(&st, variables));
         }
         if op == "repoLabel" {
             return Ok(repo_label_query(&st, variables));

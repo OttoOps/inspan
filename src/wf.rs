@@ -369,6 +369,9 @@ pub struct Wf {
     pub(crate) known_projects: Mutex<HashMap<String, Value>>,
     pub(crate) repo_aliases: Mutex<HashMap<String, String>>,
     pub(crate) repo_confirmed: Mutex<std::collections::HashSet<String>>,
+    pub(crate) issue_nodes: Mutex<HashMap<String, (String, u64)>>,
+    pub(crate) node_misses: Mutex<std::collections::HashSet<String>>,
+    pub(crate) nodes_checked: Mutex<Option<jiff::Timestamp>>,
     pub(crate) issue_titles: Mutex<HashMap<String, String>>,
     pub(crate) title_misses: Mutex<std::collections::HashSet<String>>,
     pub(crate) loose_cursor: std::sync::atomic::AtomicUsize,
@@ -471,6 +474,9 @@ impl Wf {
             known_projects: Mutex::new(HashMap::new()),
             repo_aliases: Mutex::new(HashMap::new()),
             repo_confirmed: Mutex::new(std::collections::HashSet::new()),
+            issue_nodes: Mutex::new(HashMap::new()),
+            node_misses: Mutex::new(std::collections::HashSet::new()),
+            nodes_checked: Mutex::new(None),
             issue_titles: Mutex::new(HashMap::new()),
             title_misses: Mutex::new(std::collections::HashSet::new()),
             loose_cursor: std::sync::atomic::AtomicUsize::new(0),
@@ -1084,6 +1090,8 @@ impl Wf {
         if let Err(e) = self.epic_offer_on_join(&ln) {
             tracing::warn!("{} joined, but raising its run preview card failed: {e:#}", ln.label);
         }
+        drop(_g);
+        self.note_run_watcher(&ln).await;
         Ok(json!({
             "parent": ln.parent, "label": ln.label, "params": params,
             "message": format!("Joined. The watcher nudges this thread after {} idle minutes with no gate open; \

@@ -3227,7 +3227,7 @@ impl Wf {
         };
         let epic = match issue.github_parts() {
             Some((owner, repo, n)) if issue.tracker == Tracker::Github => {
-                match self.epic_run_holding(&format!("{owner}/{repo}"), n) {
+                match self.epic_run_verified(&format!("{owner}/{repo}"), n).await {
                     Some(run) => Some(EpicLaunch::Running(run)),
                     None => pre.epic.filter(|e| matches!(e, EpicLaunch::Offer(_))),
                 }
@@ -3274,7 +3274,10 @@ impl Wf {
                     tracing::warn!("{label} launched, but offering its run preview failed: {e:#}");
                 }
             },
-            (Some(EpicLaunch::Running(run)), _) => out["epicRun"] = json!({"run": run}),
+            (Some(EpicLaunch::Running(run)), _) => {
+                self.add_run_watchers(&run, std::slice::from_ref(&thread));
+                out["epicRun"] = json!({"run": run});
+            }
             _ => {}
         }
         if let Some(key) = &after.new_issue
@@ -4518,6 +4521,7 @@ impl Wf {
         if let Err(e) = self.resume_launches().await {
             tracing::warn!("resuming unconfirmed launches failed: {e:#}");
         }
+        self.refresh_run_nodes().await;
         self.flow_if_due().await;
         let launched: Vec<String> =
             self.store.pending_all()?.into_iter().filter(|p| p.parent == BOARD).filter_map(|p| p.thread).collect();
