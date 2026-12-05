@@ -436,7 +436,6 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     if (retryTimer !== null) {
       clearTimeout(retryTimer);
       retryTimer = null;
-      if (state.retryAt !== null) set({ retryAt: null });
     }
   }
 
@@ -473,13 +472,14 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   }
 
   async function firstSnapshot(): Promise<void> {
+    const attempt = generation;
     const mine = new AbortController();
     startup = mine;
     try {
       const board = await options.api.state({ signal: mine.signal });
       if (startup === mine && running && state.board === null) set({ board, boardAt: now() });
     } catch (error) {
-      if (startup === mine) handleError(error);
+      if (startup === mine && attempt === generation) handleError(error);
     } finally {
       if (startup === mine) startup = null;
     }
@@ -553,6 +553,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     source.addEventListener("ping", () => heard(source));
     source.onerror = () => drop(source);
     heard(source);
+    if (state.retryAt !== null) set({ retryAt: null });
   }
 
   async function load<K extends SnapshotKey>(key: K, fetcher: () => Promise<NonNullable<BoardStoreState[K]["data"]>>): Promise<boolean> {
