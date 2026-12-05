@@ -4,7 +4,7 @@ use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::board::{BOARD, Card, card_text, parse_github_issue_only};
+use crate::board::{BOARD, Card, EPIC_PREVIEW, card_text, parse_github_issue_only};
 use crate::config::{FlowConfig, Launch};
 use crate::flow::{
     FlowIssue, FlowView, Graph, GraphNode, OPT_IN_EXTERNAL, OPT_IN_RUNNING, OPT_IN_UNCOVERED, OPT_IN_UNREAD, ReadScope,
@@ -423,6 +423,33 @@ fn cancelled_body(run: &FlowRun, epic: &str) -> String {
          on. Ask the user how to go on with the epic's open sub-issues.",
         run.id()
     )
+}
+
+const REDIRECT_HOPS: usize = 4;
+
+pub(crate) enum EpicHolding {
+    Run(String),
+    Free,
+    Unknown,
+}
+
+struct PublishRepoChanges<'a> {
+    wf: &'a Wf,
+    before: (HashMap<String, String>, HashSet<String>),
+}
+
+impl<'a> PublishRepoChanges<'a> {
+    fn new(wf: &'a Wf) -> Self {
+        PublishRepoChanges { wf, before: (wf.repo_identities(), wf.unchecked_github_repos()) }
+    }
+}
+
+impl Drop for PublishRepoChanges<'_> {
+    fn drop(&mut self) {
+        if (self.wf.repo_identities(), self.wf.unchecked_github_repos()) != self.before {
+            self.wf.changed();
+        }
+    }
 }
 
 fn canon_key(aliases: &HashMap<String, String>, k: &str) -> String {
@@ -1288,21 +1315,43 @@ impl Wf {
     async fn verified_notice_renames(&self, run: &FlowRun) -> Result<HashMap<String, String>> {
         let known = self.repo_identities();
         let mine = |k: &String| known.get(k).is_some_and(|r| r.eq_ignore_ascii_case(k));
-        let current = self.notice_renames(run)?;
+        let current = self.cached_notice_renames(run)?;
         let live = run.live_epic(&current).and_then(|e| e.rsplit_once('#').map(|(r, _)| r.to_string()));
         let moved = |k: &String| {
             run.members.iter().chain(&run.nested).any(|i| i.renamed_from().is_some_and(|o| o.eq_ignore_ascii_case(k)))
         };
         let names_epic =
             |k: &String| live.as_deref().is_some_and(|l| canonicalize_repo(&current, k).eq_ignore_ascii_case(l));
-        let evidence: Vec<&String> = current.keys().filter(|k| !mine(k) && (moved(k) || names_epic(k))).collect();
-        let checks =
-            futures_util::future::join_all(evidence.iter().map(|old| self.verify_github_repo_canonical(old))).await;
+        let unchecked = self.unchecked_github_repos();
+        let named = self.watcher_slugs();
+        let short = |u: &String| u.rsplit_once('/').map(|(_, name)| name.to_string());
+        let watched = |u: &&String| {
+            named.iter().any(|s| s.eq_ignore_ascii_case(u) || short(u).is_some_and(|n| n.eq_ignore_ascii_case(s)))
+        };
+        let mut evidence: Vec<&String> = current.keys().filter(|k| moved(k) || (!mine(k) && names_epic(k))).collect();
+        evidence.extend(unchecked.iter().filter(watched));
+        evidence.sort();
+        evidence.dedup();
+        let deadline = tokio::time::Instant::now() + EPIC_PREVIEW;
+        let checks = futures_util::future::join_all(evidence.iter().map(|old| async move {
+            tokio::time::timeout_at(deadline, self.verify_github_repo_canonical(old))
+                .await
+                .unwrap_or_else(|_| Err(anyhow!("GitHub took over {EPIC_PREVIEW:?}")))
+        }))
+        .await;
         let mut unverified = Vec::new();
         for (old, check) in evidence.into_iter().zip(checks) {
-            if let Err(e) = check {
-                tracing::warn!("flow: checking {old} before telling run {}'s watchers failed: {e:#}", run.id());
-                unverified.push(old.clone());
+            match check {
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    self.mark_github_repo_unchecked(old);
+                    unverified.push(old.clone());
+                }
+                Err(e) => {
+                    tracing::warn!("flow: checking {old} before telling run {}'s watchers failed: {e:#}", run.id());
+                    self.mark_github_repo_unchecked(old);
+                    unverified.push(old.clone());
+                }
             }
         }
         let mut renames = self.notice_renames(run)?;
@@ -1310,6 +1359,11 @@ impl Wf {
             renames.insert(old.clone(), old);
         }
         Ok(renames)
+    }
+
+    fn cached_notice_renames(&self, run: &FlowRun) -> Result<HashMap<String, String>> {
+        let held: Vec<FlowRun> = self.flow_runs()?.into_iter().rev().filter(FlowRun::holds).collect();
+        Ok(self.cached_run_renames(std::iter::once(run).chain(&held)))
     }
 
     fn notice_renames(&self, run: &FlowRun) -> Result<HashMap<String, String>> {
@@ -1418,7 +1472,15 @@ impl Wf {
     }
 
     fn epic_canon_key(&self, epic: &str) -> Result<String> {
-        Ok(canon_key(&self.repo_aliases_snapshot(), &epic_key(epic)?))
+        Ok(canon_key(&self.run_aliases(), &epic_key(epic)?))
+    }
+
+    fn run_aliases(&self) -> HashMap<String, String> {
+        let mut aliases = self.repo_aliases_snapshot();
+        for k in self.unchecked_github_repos() {
+            aliases.remove(&k);
+        }
+        aliases
     }
 
     fn run_on_epic(&self, run: &FlowRun, key: &str) -> bool {
@@ -1430,6 +1492,14 @@ impl Wf {
     }
 
     fn run_renames<'a>(&self, runs: impl IntoIterator<Item = &'a FlowRun>) -> HashMap<String, String> {
+        let mut renames = self.cached_run_renames(runs);
+        for k in self.unchecked_github_repos() {
+            renames.insert(k.clone(), k);
+        }
+        renames
+    }
+
+    fn cached_run_renames<'a>(&self, runs: impl IntoIterator<Item = &'a FlowRun>) -> HashMap<String, String> {
         let mut renames = self.repo_identities();
         for i in runs.into_iter().flat_map(|r| r.members.iter().chain(&r.nested)) {
             if let Some(old) = i.renamed_from() {
@@ -1437,6 +1507,154 @@ impl Wf {
             }
         }
         renames
+    }
+
+    fn moved_run_slugs(&self, slugs: &[String]) -> Result<Vec<String>> {
+        let held: Vec<FlowRun> = self.flow_runs()?.into_iter().filter(FlowRun::holds).collect();
+        if held.is_empty() {
+            return Ok(Vec::new());
+        }
+        let unchecked = self.unchecked_github_repos();
+        let maps: Vec<HashMap<String, String>> =
+            [self.cached_run_renames(&held), self.cached_run_renames(held.iter().rev())]
+                .into_iter()
+                .chain(held.iter().map(|r| self.cached_run_renames(std::iter::once(r))))
+                .collect();
+        let mut live: HashSet<String> = HashSet::new();
+        for renames in &maps {
+            let keys =
+                held.iter().flat_map(|r| r.live_epic(renames).into_iter().chain(r.nested.iter().map(RunIssue::key)));
+            live.extend(
+                keys.filter_map(|k| {
+                    k.rsplit_once('#').map(|(r, _)| canonicalize_repo(renames, r).to_ascii_lowercase())
+                }),
+            );
+        }
+        let named = |slug: &String| -> Vec<String> {
+            let k = slug.to_ascii_lowercase();
+            if k.contains('/') {
+                return vec![k];
+            }
+            let name_is = |r: &&String| r.rsplit_once('/').is_some_and(|(_, name)| name == k);
+            let mut out: Vec<String> =
+                maps.iter().flat_map(|m| m.keys()).chain(&unchecked).filter(name_is).cloned().collect();
+            out.sort();
+            out.dedup();
+            out
+        };
+        let path = |renames: &HashMap<String, String>, k: &str| {
+            let mut hops: Vec<String> = Vec::new();
+            let mut cur = k.to_string();
+            while hops.len() < 2 * REDIRECT_HOPS && !hops.contains(&cur) {
+                match renames.get(&cur) {
+                    Some(to) if !to.eq_ignore_ascii_case(&cur) => {
+                        hops.push(cur);
+                        cur = to.to_ascii_lowercase();
+                    }
+                    _ => break,
+                }
+            }
+            let reaches = live.contains(&cur) || hops.iter().any(|h| live.contains(h));
+            if reaches { hops } else { Vec::new() }
+        };
+        let moved_away: HashSet<String> = held
+            .iter()
+            .flat_map(|r| r.members.iter().chain(&r.nested))
+            .filter_map(|i| i.renamed_from().map(str::to_ascii_lowercase))
+            .collect();
+        let mut out: Vec<String> = Vec::new();
+        for k in slugs.iter().flat_map(named) {
+            let retry = (unchecked.contains(&k) || moved_away.contains(&k)).then(|| k.clone());
+            for slug in retry.into_iter().chain(maps.iter().flat_map(|m| path(m, &k))) {
+                if !out.contains(&slug) {
+                    out.push(slug);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub(crate) async fn recheck_run_slugs(&self, slugs: &[String]) {
+        let _publish = PublishRepoChanges::new(self);
+        self.recheck_run_chain(slugs).await;
+    }
+
+    async fn recheck_run_chain(&self, slugs: &[String]) {
+        let deadline = tokio::time::Instant::now() + EPIC_PREVIEW;
+        let mut asked: Vec<String> = Vec::new();
+        let mut next = slugs.to_vec();
+        for hop in 0..=REDIRECT_HOPS {
+            let due: Vec<String> = match self.moved_run_slugs(&next) {
+                Ok(due) => due.into_iter().filter(|s| !asked.contains(s)).collect(),
+                Err(e) => {
+                    tracing::warn!("flow: reading the runs to recheck {next:?} failed: {e:#}");
+                    return;
+                }
+            };
+            if due.is_empty() {
+                return;
+            }
+            if hop == REDIRECT_HOPS {
+                for slug in &due {
+                    tracing::warn!(
+                        "flow: {slug} still redirects after {REDIRECT_HOPS} rechecked hops, so it stays unmatched"
+                    );
+                    self.mark_github_repo_unchecked(slug);
+                }
+                return;
+            }
+            let checks = futures_util::future::join_all(due.iter().map(|slug| async move {
+                let check = tokio::time::timeout_at(deadline, self.verify_github_repo_canonical(slug))
+                    .await
+                    .unwrap_or_else(|_| Err(anyhow!("GitHub took over {EPIC_PREVIEW:?}")));
+                match check {
+                    Ok(Some(fresh)) if !fresh.eq_ignore_ascii_case(slug) => Some(fresh),
+                    Ok(Some(_)) => None,
+                    Ok(None) => {
+                        self.mark_github_repo_unchecked(slug);
+                        None
+                    }
+                    Err(e) => {
+                        tracing::warn!("flow: rechecking {slug}, an old slug of a held run's repo, failed: {e:#}");
+                        self.mark_github_repo_unchecked(slug);
+                        None
+                    }
+                }
+            }))
+            .await;
+            next = checks.into_iter().flatten().collect();
+            asked.extend(due);
+        }
+    }
+
+    pub(crate) async fn recheck_watcher_slugs(&self) {
+        let slugs = self.watcher_slugs();
+        self.recheck_run_slugs(&slugs).await;
+    }
+
+    fn watcher_slugs(&self) -> Vec<String> {
+        let links = match self.store.children(BOARD, true) {
+            Ok(links) => links,
+            Err(e) => {
+                tracing::warn!("flow: reading the board's tickets to recheck their repos failed: {e:#}");
+                return Vec::new();
+            }
+        };
+        let mut slugs: Vec<String> = Vec::new();
+        for ln in links.iter().filter(|l| !l.closed) {
+            match ln.identity.issue.as_deref().and_then(parse_github_issue_only) {
+                Some(issue) => slugs.push(issue.scope),
+                None => {
+                    let live = self.live_of(&ln.child).unwrap_or(Value::Null);
+                    if let Some(repo) = self.place(ln.project.as_deref(), &live).0.as_str() {
+                        slugs.push(repo.to_string());
+                    }
+                    slugs.extend(parse_github_issue_only(&ln.label).map(|i| i.scope));
+                    slugs.extend(ln.label.split_once('#').map(|(name, _)| name.to_string()));
+                }
+            }
+        }
+        slugs
     }
 
     pub(crate) fn run_watch(&self) -> Result<RunWatch> {
@@ -1515,32 +1733,58 @@ impl Wf {
         self.epic_flow().is_some()
     }
 
-    pub(crate) async fn epic_run_verified(&self, repo: &str, number: u64) -> Option<String> {
-        self.epic_flow()?;
+    pub(crate) async fn epic_run_verified(&self, repo: &str, number: u64) -> EpicHolding {
+        if self.epic_flow().is_none() {
+            return EpicHolding::Free;
+        }
+        self.recheck_run_slugs(&[repo.to_string()]).await;
         let runs: Vec<FlowRun> = match self.flow_runs() {
             Ok(runs) => runs.into_iter().filter(|r| r.holds()).collect(),
             Err(e) => {
                 tracing::warn!("flow: reading the runs for {repo}#{number} failed: {e:#}");
-                return None;
+                return EpicHolding::Free;
             }
         };
-        let key = canon_key(&self.repo_aliases_snapshot(), &node_key(repo, number));
+        let key = canon_key(&self.run_aliases(), &node_key(repo, number));
         if let Some(run) = runs.iter().find(|r| r.epic_node.is_none() && self.run_on_epic(r, &key)) {
-            return Some(run.id());
+            return EpicHolding::Run(run.id());
         }
+        let unchecked = self.path_unchecked(&runs, repo) && runs.iter().any(|r| r.epic_node.is_none());
+        let unmatched = if unchecked { EpicHolding::Unknown } else { EpicHolding::Free };
         if runs.iter().all(|r| r.epic_node.is_none()) {
-            return None;
+            return unmatched;
         }
-        let (owner, name) = repo.split_once('/')?;
+        let Some((owner, name)) = repo.split_once('/') else { return unmatched };
         let node = match crate::github::read_issue_node(&*self.github, owner, name, number).await {
             Ok(node) => node.id,
             Err(e) => {
                 tracing::warn!("flow: reading {repo}#{number} to match it to a run failed: {}", e.message);
-                return None;
+                return EpicHolding::Unknown;
             }
         };
         let epic = |r: &&FlowRun| r.epic_node.as_deref() == Some(node.as_str()) && r.epic_number() == Some(number);
-        runs.iter().find(epic).map(FlowRun::id)
+        match runs.iter().find(epic) {
+            Some(run) => EpicHolding::Run(run.id()),
+            None => unmatched,
+        }
+    }
+
+    fn path_unchecked(&self, runs: &[FlowRun], repo: &str) -> bool {
+        let unchecked = self.unchecked_github_repos();
+        let walk = |renames: HashMap<String, String>| {
+            let mut at = repo.to_ascii_lowercase();
+            for _ in 0..=2 * REDIRECT_HOPS {
+                if unchecked.contains(&at) {
+                    return true;
+                }
+                match renames.get(&at).map(|next| next.to_ascii_lowercase()) {
+                    Some(next) if next != at => at = next,
+                    _ => return false,
+                }
+            }
+            false
+        };
+        walk(self.cached_run_renames(runs)) || walk(self.cached_run_renames(runs.iter().rev()))
     }
 
     pub(crate) async fn note_run_watcher(&self, ln: &Link) {
@@ -1575,8 +1819,10 @@ impl Wf {
     pub(crate) async fn epic_launch(&self, repo: &str, number: u64) -> Option<EpicLaunch> {
         let cfg = self.epic_flow()?;
         let epic = format!("{repo}#{number}");
-        if let Some(run) = self.epic_run_verified(repo, number).await {
-            return Some(EpicLaunch::Running(run));
+        match self.epic_run_verified(repo, number).await {
+            EpicHolding::Run(run) => return Some(EpicLaunch::Running(run)),
+            EpicHolding::Unknown => return None,
+            EpicHolding::Free => {}
         }
         let head = match self.epic_head(repo, number).await {
             Ok(h) if h.open() == 0 => return None,

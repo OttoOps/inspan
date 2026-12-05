@@ -885,7 +885,9 @@ and says so in the activity feed.
 A flow ticket is an open board ticket, or a launch still waiting to join, for
 an open issue in a covered repo. A ticket whose issue has closed no longer takes
 a slot. Tickets without a recorded issue reference or repository are matched by
-short label only when that repository name is unique among covered repos. A
+short label only when that repository name is unique among covered repos and
+the repos Inspan has asked GitHub about while following a flow run's renamed
+repos, including any GitHub couldn't confirm. A
 ticket takes one `maxTickets` slot however many sub-issues or workers it runs.
 The free slots
 are `maxTickets` minus the flow tickets that are not paused, and never fewer

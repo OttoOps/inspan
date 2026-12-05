@@ -14,7 +14,7 @@ use crate::config_edit::{Document, Edit};
 use crate::contexts::ProjectFilter;
 use crate::field;
 use crate::flow::FlowPick;
-use crate::flow_run::{EpicLaunch, RunArgs, RunCard, RunWatch, START_RUN, epic_run_offer};
+use crate::flow_run::{EpicHolding, EpicLaunch, RunArgs, RunCard, RunWatch, START_RUN, epic_run_offer};
 use crate::flow_triage::ThreadStop;
 use crate::harness::{
     Delivery, HarnessError, Launch, Launched, Message, ModelSelection, Organize, Place, Project, ReadThread, Thread,
@@ -1892,6 +1892,14 @@ impl Wf {
         self.repo_confirmed.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
     }
 
+    pub(crate) fn mark_github_repo_unchecked(&self, repo: &str) {
+        self.repo_unchecked.lock().unwrap_or_else(|e| e.into_inner()).insert(repo.to_ascii_lowercase());
+    }
+
+    pub(crate) fn unchecked_github_repos(&self) -> std::collections::HashSet<String> {
+        self.repo_unchecked.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     pub(crate) fn repo_aliases_snapshot(&self) -> std::collections::HashMap<String, String> {
         self.repo_aliases.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -1930,6 +1938,7 @@ impl Wf {
         match canonical {
             Some(fresh) => {
                 self.record_github_repo_alias(repo, fresh);
+                self.repo_unchecked.lock().unwrap_or_else(|e| e.into_inner()).remove(&repo.to_ascii_lowercase());
                 Ok(Some(fresh.to_string()))
             }
             None if resp["errors"].as_array().is_some_and(|es| es.iter().any(|e| e["type"] != "NOT_FOUND")) => {
@@ -3228,8 +3237,9 @@ impl Wf {
         let epic = match issue.github_parts() {
             Some((owner, repo, n)) if issue.tracker == Tracker::Github => {
                 match self.epic_run_verified(&format!("{owner}/{repo}"), n).await {
-                    Some(run) => Some(EpicLaunch::Running(run)),
-                    None => pre.epic.filter(|e| matches!(e, EpicLaunch::Offer(_))),
+                    EpicHolding::Run(run) => Some(EpicLaunch::Running(run)),
+                    EpicHolding::Unknown => None,
+                    EpicHolding::Free => pre.epic.filter(|e| matches!(e, EpicLaunch::Offer(_))),
                 }
             }
             _ => None,
@@ -3524,6 +3534,9 @@ impl Wf {
         flow: bool,
     ) -> Result<std::result::Result<(String, String), String>> {
         let params = self.config().link_params("overseer", "ticket")?;
+        if !flow {
+            self.recheck_watcher_slugs().await;
+        }
         let _g = self.lock.lock().await;
         if let Some(full) = self.ticket_cap_full(own)? {
             return Ok(Err(full));
@@ -4522,7 +4535,9 @@ impl Wf {
             tracing::warn!("resuming unconfirmed launches failed: {e:#}");
         }
         self.refresh_run_nodes().await;
-        self.flow_if_due().await;
+        if !self.flow_if_due().await {
+            self.recheck_watcher_slugs().await;
+        }
         let launched: Vec<String> =
             self.store.pending_all()?.into_iter().filter(|p| p.parent == BOARD).filter_map(|p| p.thread).collect();
         for t in launched {
