@@ -145,6 +145,16 @@ describe("Initiatives pane", () => {
     expect(cells("epic:acme/widgets#20").slice(1, 3)).toEqual(["Stalled 5h", "1 open · 1 idle"]);
   });
 
+  it("keeps an old-slug epic watcher with its work before the flow answers", async () => {
+    const tree = [
+      ticket(20, { issue: "acme/gadgets#20", label: "gadgets#20", liveIssue: "acme/widgets#20", isEpicWatcher: true, lastProgressAt: minsAgo(1) }),
+      ticket(21, { parentIssue: "acme/widgets#20", status: "running", lastProgressAt: minsAgo(1) }),
+    ];
+    await mount({ tree })();
+    expect(document.querySelectorAll("tr[data-init]")).toHaveLength(1);
+    expect(cells("epic:acme/widgets#20").slice(1, 3)).toEqual(["Advancing", "1 open · 1 running"]);
+  });
+
   it("counts an epic ticket whose run closed as work, though its epic_run gate stays", async () => {
     const tree = [
       ticket(20, { gate: "epic_run", status: "running", lastProgressAt: minsAgo(1) }),

@@ -10312,6 +10312,49 @@ async fn renamed_run_with_old_slug_watcher() -> H {
 const GIZMOS: &str = "acme/gizmos";
 
 #[tokio::test]
+async fn the_board_adds_the_renamed_repos_slug_beside_an_old_slug_issue() {
+    let h = renamed_run_with_old_slug_watcher().await;
+    for (thread, label, identity) in [
+        ("mcp:o10", "widgets#10", json!({"issue": "acme/widgets#10"})),
+        ("mcp:o11", "gizmos#11", json!({"issue": "acme/gizmos#11", "parentIssue": "acme/widgets#10"})),
+    ] {
+        let mut th = inspan::fake::thread(thread, "running", T0);
+        th["projectId"] = json!("p-widgets");
+        h.fake.put(th);
+        let mut join = json!({"parent": BOARD, "label": label, "role": "ticket"});
+        join.as_object_mut().unwrap().extend(identity.as_object().unwrap().clone());
+        h.wf(thread, "join", join).await;
+    }
+    h.app.wf.board_tick().await.unwrap();
+
+    let (o10, o11) = (tree_row(&h, "mcp:o10"), tree_row(&h, "mcp:o11"));
+    assert_eq!((&o10["issue"], &o10["liveIssue"]), (&json!("acme/widgets#10"), &json!("acme/gizmos#10")), "{o10}");
+    assert_eq!(o10["isEpicWatcher"], true, "{o10}");
+    assert_eq!(o11["parentIssue"], "acme/widgets#10", "{o11}");
+    assert_eq!(o11["liveParentIssue"], "acme/gizmos#10", "{o11}");
+    assert!(o11.get("liveIssue").is_none(), "an issue already on the live slug gets no twin: {o11}");
+}
+
+#[tokio::test]
+async fn the_board_keeps_an_old_slug_that_github_confirms_as_its_own_repo() {
+    let h = renamed_run_with_old_slug_watcher().await;
+    h.github.add_repo(REPO);
+    h.github.unalias_repo(REPO);
+    h.github.set_issue(REPO, github_issue(10, "Recreated 10", &[], "2026-10-01T09:00:00Z"));
+    h.fake.put(inspan::fake::thread("mcp:r10", "running", T0));
+    h.wf(
+        "mcp:r10",
+        "join",
+        json!({"parent": BOARD, "label": "acme/widgets#10", "role": "ticket", "issue": "acme/widgets#10"}),
+    )
+    .await;
+    reconcile(&h).await;
+    h.app.wf.board_tick().await.unwrap();
+
+    assert!(tree_row(&h, "mcp:r10").get("liveIssue").is_none(), "{}", tree_row(&h, "mcp:r10"));
+}
+
+#[tokio::test]
 async fn an_old_slug_label_watcher_known_only_from_run_members_hears_the_cancel() {
     let h = renamed_run_with_old_slug_watcher().await;
 

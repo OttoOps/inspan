@@ -6442,6 +6442,9 @@ function rootTail(p, root) {
 
 function isWatcher(t) { return t.isEpicWatcher === true; }
 
+function issueRef(t) { return t.liveIssue || t.issue; }
+function parentRef(t) { return t.liveParentIssue || t.parentIssue; }
+
 function rowState(t, cards) {
   const st = ticketState(t, cards);
   return st === "need" && cards.some((c) => FAIL_KINDS.has(c.kind)) ? "blocked" : st;
@@ -6501,7 +6504,7 @@ function cardNode(c) {
   if (!flow.view || !flow.view.enabled) return null;
   const fx = flowIndex();
   const t = ticketOfCard(c);
-  return (c.ticket && fx.byThread.get(c.ticket)) || (t && t.issue && flow.nodes.get(refKey(t.issue)))
+  return (c.ticket && fx.byThread.get(c.ticket)) || (t && issueRef(t) && flow.nodes.get(refKey(issueRef(t))))
     || (c.flow && c.flow.repo && flow.nodes.get(refKey(c.flow.repo + "#" + c.flow.number))) || null;
 }
 
@@ -6546,11 +6549,11 @@ function initiativeOf(t, fx, n, parents, rootOf) {
     const own = t.thread && fx.initOfThread.get(t.thread);
     if (own && own !== AD_HOC && (n || !own.startsWith("epic:") || !t.tracker || t.tracker === "github")) return own;
     if (n && fx.inits.has(n.initiativeId)) return n.initiativeId;
-    const p = t.parentIssue ? flow.nodes.get(refKey(t.parentIssue)) : null;
+    const p = parentRef(t) ? flow.nodes.get(refKey(parentRef(t))) : null;
     if (p && fx.inits.has(p.initiativeId)) return p.initiativeId;
   }
-  if (t.parentIssue) return "epic:" + refKey(rootOf(t.parentIssue));
-  if (t.issue && (isWatcher(t) || parents.has(refKey(t.issue)))) return "epic:" + refKey(t.issue);
+  if (parentRef(t)) return "epic:" + refKey(rootOf(parentRef(t)));
+  if (issueRef(t) && (isWatcher(t) || parents.has(refKey(issueRef(t))))) return "epic:" + refKey(issueRef(t));
   const place = t.repo || (t.project && t.project.title);
   return place ? "repo:" + place : AD_HOC;
 }
@@ -6572,7 +6575,7 @@ function groupInfo(id, fx, open, by, names) {
   if (id === AD_HOC) return { name: "Standalone", kind: AD_HOC, sub: "", init: null };
   if (id.startsWith("epic:")) {
     const ref = names.get(id.slice(5)) || id.slice(5);
-    const e = open.find((t) => refKey(t.issue) === refKey(ref));
+    const e = open.find((t) => refKey(issueRef(t)) === refKey(ref));
     return { name: (e && titleOf(e)) || shortRef(ref), kind: "epic", sub: "epic " + shortRef(ref), init: null };
   }
   return { name: id.slice(5), kind: "repo", sub: "repo", init: null };
@@ -6596,10 +6599,10 @@ function inherited(rows) {
 
 function tixLayout(open, needs, cardRank, every, by = tix.by) {
   const fx = flowIndex();
-  const parents = new Set(every.map((t) => refKey(t.parentIssue)).filter(Boolean));
+  const parents = new Set(every.map((t) => refKey(parentRef(t))).filter(Boolean));
   const names = new Map();
-  for (const t of every) for (const r of [t.issue, t.parentIssue]) if (r && !names.has(refKey(r))) names.set(refKey(r), r);
-  const up = new Map(every.filter((t) => t.issue && t.parentIssue).map((t) => [refKey(t.issue), t.parentIssue]));
+  for (const t of every) for (const r of [issueRef(t), parentRef(t)]) if (r && !names.has(refKey(r))) names.set(refKey(r), r);
+  const up = new Map(every.filter((t) => issueRef(t) && parentRef(t)).map((t) => [refKey(issueRef(t)), parentRef(t)]));
   const rootOf = (p) => {
     const seen = new Set();
     while (up.has(refKey(p)) && !seen.has(refKey(p))) { seen.add(refKey(p)); p = up.get(refKey(p)); }
@@ -6607,7 +6610,7 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
   };
   const rows = open.map((t, i) => {
     const cards = needs.get(t.thread) || [];
-    const n = (t.thread && fx.byThread.get(t.thread)) || flow.nodes.get(refKey(t.issue)) || null;
+    const n = (t.thread && fx.byThread.get(t.thread)) || flow.nodes.get(refKey(issueRef(t))) || null;
     return { t, i, cards, n, key: tixKey(t), st: rowState(t, cards), watcher: isWatcher(t),
       cr: cards.length ? Math.min(...cards.map((c) => cardRank.get(c.id) || 0)) : 0 };
   });
@@ -6616,7 +6619,7 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
     const allNeeds = state ? needsOf(state.cards) : needs;
     for (const t of every) {
       const cards = allNeeds.get(t.thread) || [];
-      const n = (t.thread && fx.byThread.get(t.thread)) || flow.nodes.get(refKey(t.issue)) || null;
+      const n = (t.thread && fx.byThread.get(t.thread)) || flow.nodes.get(refKey(issueRef(t))) || null;
       const id = initiativeOf(t, fx, n, parents, rootOf);
       if (!full.has(id)) full.set(id, []);
       full.get(id).push({ t, cards, n, st: rowState(t, cards), watcher: isWatcher(t) });
@@ -6677,14 +6680,14 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
   return { groups, order, deco, allOpen };
 }
 
-function parentOf(r) { return (r.n && (r.n.liveParent || r.n.parent)) || r.t.parentIssue; }
+function parentOf(r) { return (r.n && (r.n.liveParent || r.n.parent)) || parentRef(r.t); }
 
 function arrangeGroup(g, cmp, chainRoot, up, by) {
   const sorted = [...g.rows].sort(cmp);
   for (const r of sorted) { r.rel = null; r.chip = null; r.quiet = false; }
   if (by !== "initiative") return sorted.map((r) => ({ r }));
   const lead = sorted.filter((r) => r.watcher);
-  const epics = new Set(lead.map((r) => refKey(r.t.issue)));
+  const epics = new Set(lead.map((r) => refKey(issueRef(r.t))));
   if (g.init && g.init.epicId) epics.add(refKey(g.init.epicId));
   if (!g.init && g.id.startsWith("epic:")) epics.add(refKey(g.id.slice(5)));
   const nested = (g.init && g.init.nestedEpics) || [];

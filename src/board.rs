@@ -4863,6 +4863,8 @@ impl Wf {
             ("nudges", Some(json!(ln.nudges))),
             ("escalated", Some(json!(ln.escalated))),
             ("tracker", tracker_of(ln.identity.issue.as_deref())),
+            ("liveIssue", watch.live(ln.identity.issue.as_deref()).filter(|_| open).map(|i| json!(i))),
+            ("liveParentIssue", watch.live(ln.identity.parent_issue.as_deref()).filter(|_| open).map(|i| json!(i))),
             ("otherPrs", (!others.is_empty()).then(|| json!(others))),
             ("prTracked", tracked.map(|t| json!(t))),
             ("profile", ln.profile.as_ref().map(|p| json!(p))),
@@ -4967,6 +4969,12 @@ impl Wf {
             let mut v = self.titled(v, &p.label, p.identity.issue.as_deref(), p.identity.part.as_deref());
             if let Some(profile) = &p.profile {
                 v["profile"] = json!(profile);
+            }
+            if let Some(i) = watch.live(p.identity.issue.as_deref()) {
+                v["liveIssue"] = json!(i);
+            }
+            if let Some(i) = watch.live(p.identity.parent_issue.as_deref()) {
+                v["liveParentIssue"] = json!(i);
             }
             pending.push(v);
         }

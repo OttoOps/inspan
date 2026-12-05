@@ -325,6 +325,15 @@ pub(crate) struct RunWatch {
     renames: HashMap<String, String>,
 }
 
+impl RunWatch {
+    pub(crate) fn live(&self, id: Option<&str>) -> Option<String> {
+        let (repo, n) = id?.rsplit_once('#')?;
+        n.parse::<u64>().ok().filter(|_| repo.contains('/'))?;
+        let live = canonicalize_repo(&self.renames, repo);
+        (!live.eq_ignore_ascii_case(repo)).then(|| format!("{live}#{n}"))
+    }
+}
+
 const EPIC_OFFER: &str = "flow_epic_offer:";
 pub(crate) const EPIC_GATE: &str = "epic_run";
 

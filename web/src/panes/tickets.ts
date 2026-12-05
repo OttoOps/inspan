@@ -57,6 +57,8 @@ export interface Ticket extends TreeWorker {
   loose?: boolean;
   issue?: string | null;
   parentIssue?: string | null;
+  liveIssue?: string | null;
+  liveParentIssue?: string | null;
   repo?: string | null;
   project?: { id?: string | null; title?: string | null } | null;
   workers?: TreeWorker[];
@@ -207,17 +209,21 @@ export interface Dispatch {
 }
 
 export const tixKey = (t: Ticket) => t.thread || `pending:${t.label}`;
+export const issueRef = (t: Ticket) => t.liveIssue || t.issue;
+export const parentRef = (t: Ticket) => t.liveParentIssue || t.parentIssue;
 
 function initiativeOf(t: Ticket, fx: FlowIndex, n: GraphNode | null, parents: Set<string>, rootOf: (p: string) => string): string {
   if (fx.rollups.size) {
     const own = t.thread ? fx.initOfThread.get(t.thread) : undefined;
     if (own && own !== AD_HOC && (n || !own.startsWith("epic:") || !t.tracker || t.tracker === "github")) return own;
     if (n?.initiativeId && fx.rollups.has(n.initiativeId)) return n.initiativeId;
-    const p = t.parentIssue ? fx.nodes.get(refKey(t.parentIssue)) : undefined;
+    const p = parentRef(t) ? fx.nodes.get(refKey(parentRef(t))) : undefined;
     if (p?.initiativeId && fx.rollups.has(p.initiativeId)) return p.initiativeId;
   }
-  if (t.parentIssue) return `epic:${refKey(rootOf(t.parentIssue))}`;
-  if (t.issue && (isWatcher(t) || parents.has(refKey(t.issue)))) return `epic:${refKey(t.issue)}`;
+  const parent = parentRef(t);
+  if (parent) return `epic:${refKey(rootOf(parent))}`;
+  const issue = issueRef(t);
+  if (issue && (isWatcher(t) || parents.has(refKey(issue)))) return `epic:${refKey(issue)}`;
   const place = t.repo || t.project?.title;
   return place ? `repo:${place}` : AD_HOC;
 }
@@ -237,7 +243,7 @@ function groupInfo(id: string, fx: FlowIndex, open: readonly Ticket[], names: Ma
   if (id === AD_HOC) return { name: "Standalone", kind: AD_HOC, sub: "", init: null };
   if (id.startsWith("epic:")) {
     const ref = names.get(id.slice(5)) ?? id.slice(5);
-    const e = open.find((t) => refKey(t.issue) === refKey(ref));
+    const e = open.find((t) => refKey(issueRef(t)) === refKey(ref));
     return { name: (e && titleOf(e)) || shortRef(ref), kind: "epic", sub: `epic ${shortRef(ref)}`, init: null };
   }
   return { name: id.slice(5), kind: "repo", sub: "repo", init: null };
@@ -300,10 +306,10 @@ export function dispatchOf(
   const every = tickets.filter((t) => !t.done);
   const keep = opts.keep;
   const open = openByRank(keep ? tickets.filter(keep) : tickets, needs, cardRank);
-  const parents = new Set(every.map((t) => refKey(t.parentIssue)).filter(Boolean));
+  const parents = new Set(every.map((t) => refKey(parentRef(t))).filter(Boolean));
   const names = new Map<string, string>();
-  for (const t of every) for (const r of [t.issue, t.parentIssue]) if (r && !names.has(refKey(r))) names.set(refKey(r), r);
-  const up = new Map(every.filter((t) => t.issue && t.parentIssue).map((t) => [refKey(t.issue), t.parentIssue as string]));
+  for (const t of every) for (const r of [issueRef(t), parentRef(t)]) if (r && !names.has(refKey(r))) names.set(refKey(r), r);
+  const up = new Map(every.filter((t) => issueRef(t) && parentRef(t)).map((t) => [refKey(issueRef(t)), parentRef(t) as string]));
   const rootOf = (start: string) => {
     let p = start;
     const seen = new Set<string>();
@@ -317,7 +323,7 @@ export function dispatchOf(
   const groupOf = new Map<string, string>();
   const placed = (t: Ticket, i: number): [string, TicketRow] => {
     const cs = (t.thread && needs.get(t.thread)) || [];
-    const n = (t.thread ? fx.byThread.get(t.thread) : undefined) ?? (t.issue ? fx.nodes.get(refKey(t.issue)) : undefined) ?? null;
+    const n = (t.thread ? fx.byThread.get(t.thread) : undefined) ?? (issueRef(t) ? fx.nodes.get(refKey(issueRef(t))) : undefined) ?? null;
     return [initiativeOf(t, fx, n, parents, rootOf), { t, i, key: tixKey(t), cards: cs, n, st: rowState(t, cs), watcher: isWatcher(t) }];
   };
   open.forEach((t, i) => {
