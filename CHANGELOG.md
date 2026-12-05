@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.47.0](https://github.com/OttoOps/inspan/compare/v0.46.2...v0.47.0) - 2026-12-05
+
+### Added
+
+- *(web)* dictate Needs-you card replies on /v2
+- *(web)* render board reference tokens on /v2
+- *(web)* close /v2 drawers on browser Back
+
+### Fixed
+
+- *(web)* match owner/repo#N refs in New issues
+- *(web)* offer New-issues repos in Project picker
+
 ## [0.46.2](https://github.com/OttoOps/inspan/compare/v0.46.1...v0.46.2) - 2026-12-05
 
 ### Fixed
