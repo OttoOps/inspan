@@ -284,9 +284,10 @@ impl Wf {
             let owned = |o: &LoosePr| {
                 known.iter().any(|(_, t, i)| *t == o.thread && issue_ref(i).eq_ignore_ascii_case(&o.issue_ref))
             };
-            let moved = self.store.loose_pr_get(&repo, number)?.filter(|o| {
-                o.ended_at.is_none() && o.source == LooseSource::Closes && o.thread != *thread && !owned(o)
-            });
+            let moved = self
+                .store
+                .loose_pr_get(&repo, number)?
+                .filter(|o| o.source == LooseSource::Closes && o.thread != *thread && !owned(o));
             if let Some(o) = &moved {
                 row.at = o.at.clone();
             }

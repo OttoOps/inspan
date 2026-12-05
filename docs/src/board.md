@@ -237,7 +237,7 @@ screen reader hears each fold, and each button reports its state with
   reports such a pull request with `wf.pr` against its own issue takes it
   over. The row leaves once the pull request merges or closes, even when the
   issue left the board first, and comes back on the next read that finds it
-  open again. GitLab issues are not read this way yet, and
+  open again, under whichever thread owns its issue by then. GitLab issues are not read this way yet, and
   with `reconcileIdleMinutes` at `0` no such read runs.
 
   Rows group under the same initiatives, in the same order, as Issues in
