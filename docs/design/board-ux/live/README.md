@@ -42,6 +42,17 @@ freeze one moment of the live board and replay it.
   fails when the wheel over Needs you or Activity leaves `#main` where it
   was. It returns JSON with `pass` and a `summary` line, and needs only
   `__BOARD_URL__`.
+- `graph-zoom.js` is the browser check for issue #658. It serves a flow
+  with 24 initiatives and three graph diagnostics, opens Queue & Graph in
+  Grouped mode, then expands the 24th initiative from the keyboard, at
+  1440x900, 1024x600, 390x844 and 320x640. It fails when any of the three
+  diagnostics is missing, when an initiative sits under `#graph-warn`, when
+  the graph pane is taller than the diagnostics in Expanded mode, when a
+  chip clips its status or progress, when Enter opens another initiative,
+  when the expanded chip is outside the strip, when the expanded heading
+  is hidden or scrolled out of the pane, when the page scrolls sideways,
+  or when `#gz-meta` is `display: grid`. It returns JSON with
+  `pass` and a `summary` line, and needs only `__BOARD_URL__`.
 
 The replay matches the live board closely. Run minutes apart with the same
 probe, the replay and the live service, read-only, gave the same
