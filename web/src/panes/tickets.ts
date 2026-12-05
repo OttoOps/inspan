@@ -223,7 +223,8 @@ function initiativeOf(t: Ticket, fx: FlowIndex, n: GraphNode | null, parents: Se
   if (fx.rollups.size) {
     const own = t.thread ? fx.initOfThread.get(t.thread) : undefined;
     const pr = parentRef(t);
-    const ran = own?.startsWith("epic:") && pr && refKey(rootOf(pr)) === refKey(own.slice(5)) ? epicInit.get(refKey(own.slice(5))) : undefined;
+    const ownRun = own?.startsWith("epic:") ? epicInit.get(refKey(own.slice(5))) : undefined;
+    const ran = ownRun && pr && epicInit.get(refKey(rootOf(pr))) === ownRun ? ownRun : undefined;
     if (ran) return ran;
     if (own && own !== AD_HOC && (n || !own.startsWith("epic:") || !t.tracker || t.tracker === "github")) return own;
     if (n?.initiativeId && fx.rollups.has(n.initiativeId)) return n.initiativeId;

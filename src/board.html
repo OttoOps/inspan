@@ -6548,7 +6548,8 @@ function bottleneckOf(cards) {
 function initiativeOf(t, fx, n, parents, rootOf, epicInit) {
   if (fx.inits.size) {
     const own = t.thread && fx.initOfThread.get(t.thread);
-    const ran = own && own.startsWith("epic:") && parentRef(t) && refKey(rootOf(parentRef(t))) === refKey(own.slice(5)) ? epicInit.get(refKey(own.slice(5))) : null;
+    const ownRun = own && own.startsWith("epic:") ? epicInit.get(refKey(own.slice(5))) : null;
+    const ran = ownRun && parentRef(t) && epicInit.get(refKey(rootOf(parentRef(t)))) === ownRun ? ownRun : null;
     if (ran) return ran;
     if (own && own !== AD_HOC && (n || !own.startsWith("epic:") || !t.tracker || t.tracker === "github")) return own;
     if (n && fx.inits.has(n.initiativeId)) return n.initiativeId;
