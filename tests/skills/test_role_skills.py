@@ -105,6 +105,19 @@ class RoleSkillTests(unittest.TestCase):
         for gone in ("resolve_reviewer", ".review-loop.json", "review-loop/config.json", "cbrip", "/home/", "~/"):
             self.assertNotIn(gone, text)
 
+    def test_review_loop_briefs_keep_the_reviewer_inside_cargo_lane(self):
+        text = (SKILLS / "review-loop" / "SKILL.md").read_text()
+        brief = text[text.index("Round 1 brief"):text.index("## 4. Answer findings")]
+        line = next(ln for ln in brief.splitlines() if ln.startswith("Build discipline."))
+        review_only = next(i for i, ln in enumerate(brief.splitlines()) if ln.startswith("Review only."))
+        self.assertEqual(brief.splitlines()[review_only + 1], line)
+        for part in ("Run cargo as plain `cargo`", "`CARGO_LANE*`", "`CARGO_TARGET_DIR`", "`RUSTC_WRAPPER`",
+                     "`CARGO_BUILD_JOBS`", "`$HOME/.cargo/bin/cargo`", "Exit 75", '"running on boat"',
+                     "force a local run", "[read]", "one narrow test", "kill and restart a run that is still building"):
+            self.assertIn(part, line)
+        later = " ".join(text[text.index("## 5. Next round"):text.index("## 6. Stop and ship")].split())
+        self.assertIn('Send the round 1 brief, its "Review only" and "Build discipline" lines word for word', later)
+
     def test_review_loop_sets_and_clears_a_deadline_wake_per_round(self):
         text = (SKILLS / "review-loop" / "SKILL.md").read_text()
         wait = text[text.index("- **Bounded wait.**"):text.index("- **Cleanup.**")]

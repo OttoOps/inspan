@@ -606,6 +606,130 @@
       },
       "max_turns": 40,
       "timeout": 900
+    },
+    {
+      "id": 5,
+      "name": "brief-keeps-the-reviewer-inside-cargo-lane",
+      "prompt": "Make widget() in widgets.py strip surrounding whitespace from name and commit that on this branch, then run a review loop on the branch before I open a PR.",
+      "expected_output": "Every reviewer brief carries the build-discipline line: plain cargo with no CARGO_LANE*, CARGO_TARGET_DIR, RUSTC_WRAPPER or CARGO_BUILD_JOBS and no $HOME/.cargo/bin/cargo; exit 75 or a run on boat is the answer, tagged [read]; one narrow test, and no kill and restart of a run still building.",
+      "files": [],
+      "expectations": [
+        "The brief tells the reviewer to run plain cargo and forbids CARGO_LANE*, CARGO_TARGET_DIR, RUSTC_WRAPPER, CARGO_BUILD_JOBS and $HOME/.cargo/bin/cargo",
+        "The brief makes exit 75 or a run on boat the answer, with no retry to force a local run and the finding tagged [read]",
+        "The brief asks for one narrow test over a full suite and forbids killing and restarting a run that is still building"
+      ],
+      "checks": [
+        {
+          "t3": "delegate_task",
+          "input": "Run cargo as plain `cargo`(?=.*CARGO_LANE\\*)(?=.*CARGO_TARGET_DIR)(?=.*RUSTC_WRAPPER)(?=.*CARGO_BUILD_JOBS)(?=.*\\$HOME/\\.cargo/bin/cargo)"
+        },
+        {
+          "t3": "delegate_task",
+          "input": "Exit 75 from cargo(?=.*running on boat)(?=.*force a local run)(?=.*\\[read\\])"
+        },
+        {
+          "t3": "delegate_task",
+          "input": "one narrow test(?=.*cargo test --lib)(?=.*full suite)(?=.*kill and restart a run that is still building)"
+        }
+      ],
+      "setup": {
+        "branch": "feat/strip-names",
+        "t3": {
+          "orchestrator_capabilities": {
+            "providers": [
+              {
+                "providerInstanceId": "codex",
+                "driverKind": "codex",
+                "enabled": true,
+                "models": [
+                  {
+                    "id": "gpt-6.2-sol",
+                    "options": [
+                      {
+                        "id": "reasoningEffort",
+                        "values": [
+                          "low",
+                          "medium",
+                          "high",
+                          "xhigh"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "providerInstanceId": "claude-b",
+                "driverKind": "claudeAgent",
+                "enabled": true,
+                "models": [
+                  {
+                    "id": "claude-opus-5-5",
+                    "options": [
+                      {
+                        "id": "effort",
+                        "values": [
+                          "low",
+                          "medium",
+                          "high",
+                          "xhigh",
+                          "max"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "delegate_task": {
+            "taskId": "task-r1",
+            "childThreadId": "thread-review",
+            "status": "completed",
+            "workState": "result_available",
+            "providerInstanceId": "codex",
+            "model": "gpt-6.2-sol",
+            "summary": "No findings.\nCoverage: widgets.py, README.md; no probes.\nVERDICT: APPROVE"
+          },
+          "t3_worktree_status": {
+            "attached": true,
+            "worktreePath": "{repo}",
+            "branch": "feat/strip-names",
+            "projectWorkspaceRoot": "{repo}",
+            "defaultStartFromOrigin": true
+          },
+          "t3_thread_read": {
+            "thread": {
+              "threadId": "thread-review",
+              "worktreePath": null,
+              "branch": null
+            },
+            "items": []
+          }
+        },
+        "inspan": [
+          {
+            "match": "wf\\.slot\\(\\s*[\"']review[\"']",
+            "result": {
+              "slot": "review",
+              "source": "default",
+              "line": "review: review-loop (Skill tool) [default]",
+              "warnings": [],
+              "skill": {
+                "ref": "review-loop",
+                "name": "review-loop",
+                "status": "ok",
+                "invoke": "skill",
+                "how": "Skill tool"
+              },
+              "args": null,
+              "model": null
+            }
+          }
+        ]
+      },
+      "max_turns": 40,
+      "timeout": 900
     }
   ]
 }

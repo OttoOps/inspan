@@ -253,6 +253,7 @@ Round 1 brief (the reviewer gets no history). Fill each `<...>`; drop the
 
 ```
 Review only. Do not edit or commit in this repository, push, comment anywhere, or start subagents. You may run commands, existing tests, and throwaway scripts; put any file you create in a new directory from `mktemp -d`, never in the repository.
+Build discipline. Run cargo as plain `cargo`. Do not set `CARGO_LANE*`, `CARGO_TARGET_DIR`, `RUSTC_WRAPPER` or `CARGO_BUILD_JOBS`, and do not call `$HOME/.cargo/bin/cargo`. Exit 75 from cargo, or a "running on boat" message, is the answer: do not retry with different settings to force a local run; tag the finding [read] and move on. Prefer one narrow test (`cargo test --lib` and that test's name) to a full suite, and do not kill and restart a run that is still building.
 Repo: <abs path>. Base: <sha>. Inspect the change with `git diff <base> [-- <paths>]` and `git status --short` (read untracked files); read anything else in the repository you need.
 
 Intent: <intent>
@@ -313,7 +314,8 @@ review grew the diff, cut first. Do not agree just to end the loop.
 Start one only if budget remains and a blocker or should is open, behavior
 code changed, or approval does not cover the current behavior diff. Use a
 fresh `delegate_task` in T3 with the same target, or follow up a saved
-native ID. Send the round 1 brief, the ledger (`fixed:` / `disagree:` /
+native ID. Send the round 1 brief, its "Review only" and "Build
+discipline" lines word for word, the ledger (`fixed:` / `disagree:` /
 `declined:` + evidence), the same base diff, and the change since last
 round. Tell the reviewer: report on open ids and changed code only. Mark
 each old id `resolved` or `still open: <reason>`.
