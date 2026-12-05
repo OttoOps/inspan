@@ -87,4 +87,12 @@ describe("newDesc", () => {
     expect(matches(newDesc(i), q("ledger"), known)).toBe(false);
     expect(matches(newDesc(i), { ...NO_FILTER, projects: new Set(["acme/widgets"]) }, known)).toBe(true);
   });
+
+  it("matches the full owner/repo#N ref and the issue URL", () => {
+    const i = newIssue("n1", "acme/widgets", 21);
+    const known = new Map();
+    const q = (text: string) => ({ ...NO_FILTER, q: text });
+    for (const text of ["acme/widgets#21", "ACME/Widgets#21", "https://github.com/acme/widgets/issues/21"]) expect(matches(newDesc(i), q(text), known)).toBe(true);
+    for (const text of ["acme/gizmo#21", "https://github.com/acme/widgets/issues/22"]) expect(matches(newDesc(i), q(text), known)).toBe(false);
+  });
 });

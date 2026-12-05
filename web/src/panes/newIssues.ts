@@ -76,7 +76,7 @@ export function refOf(i: NewIssueView): string {
 }
 
 export function newDesc(i: NewIssueView): Desc {
-  return { place: i.repo ? { id: "", repo: i.repo, title: "" } : null, phase: null, text: [i.label, i.repo, i.title, i.note, i.threadTitle] };
+  return { place: i.repo ? { id: "", repo: i.repo, title: "" } : null, phase: null, text: [i.label, i.repo ? refOf(i) : null, i.repo, i.title, i.note, i.threadTitle] };
 }
 
 export interface NewLabels {

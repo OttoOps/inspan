@@ -281,6 +281,19 @@ test("search filters New issues and counts the matches", async ({ page }) => {
   await expect(p.getByText("No new issues match the filter.")).toBeVisible();
 });
 
+test("search finds an issue by its full owner/repo#N ref or its URL", async ({ page }) => {
+  await openIssues(page);
+  const p = pane(page, "newIssues");
+  for (const q of ["acme/gizmo#7", "https://github.com/acme/gizmo/issues/7"]) {
+    await page.locator("body").press("/");
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type(q);
+    await expect(p.locator(".ni-row")).toHaveCount(1);
+    await expect(row(page, "n3")).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
+});
+
 test("the Project picker offers repos seen only in New issues, open or dismissed", async ({ page }) => {
   await openIssues(page);
   await page.getByRole("button", { name: "Project filter" }).click();
