@@ -3340,7 +3340,7 @@ impl Wf {
                 .is_some_and(|k| k.eq_ignore_ascii_case(&full))
         };
         let ours = |t: &Ticket| match t.issue.as_deref() {
-            Some(i) => self.same_issue_slug(i, &full) || renamed(i),
+            Some(i) => i.eq_ignore_ascii_case(&full) || renamed(i),
             None => forms.iter().any(|r| self.labels_issue(renames, &t.label, t.repo.as_deref(), r, number)),
         };
         Ok(self.open_tickets()?.into_iter().filter(ours).filter_map(|t| t.thread).collect())
