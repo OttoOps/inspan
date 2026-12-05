@@ -141,7 +141,7 @@ a.hbtn { text-decoration: none; }
 .app[data-offline] .vtab-n[data-hot] { background: rgb(255 255 255 / 0.1); color: inherit; }
 :root[data-layout="workspace"] .app[data-offline] .vtab-n[data-hot] { background: var(--code-bg); color: var(--code-fg); }
 .app[data-offline] .pane-signal { background: none; border-color: var(--border); color: var(--fg-2); }
-.app[data-offline] .tele :not(.conn) > .dot { background: var(--fg-3); border: 0; border-radius: var(--r-pill); }
+.app[data-offline] .tele :not(.conn) > .dot, .app[data-offline] .route-btn .rdot { background: var(--fg-3); border: 0; border-radius: var(--r-pill); }
 
 .t-need {
   position: relative; z-index: 56;
