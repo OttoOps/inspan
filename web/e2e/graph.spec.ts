@@ -176,6 +176,71 @@ test("a touch long press opens a node's menu", async ({ page }, testInfo) => {
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
+function rollup(rid: string, extra: Record<string, unknown> = {}) {
+  return {
+    id: rid,
+    name: `Initiative ${rid}`,
+    kind: "epic_run",
+    repo: "acme/widgets",
+    runId: rid,
+    epicId: null,
+    progress: { done: 0, total: 3, running: 0, blocked: 0, failed: 0, needsYou: 0, idle: 0, paused: 0, waiting: 1, ready: 1, skipped: 0, graphWaiting: [], graphReady: [], graphDone: [], graphSkipped: [] },
+    slots: { used: 0, activeWork: 0, activeWorkers: 0, includesWatcher: false },
+    health: { state: "idle", reason: "" },
+    ...extra,
+  };
+}
+
+async function serveZoom(page: Page): Promise<void> {
+  await serveBoard(page, { ...boardState(), flow: true });
+  const nodes = [
+    node(1, { initiativeId: "run-a", unlocks: [id(2), id(3)] }),
+    node(2, { initiativeId: "run-a", blockedBy: [id(1)], unlocks: [id(4)] }),
+    node(3, { initiativeId: "run-b", blockedBy: [id(1)] }),
+    node(4, { initiativeId: "run-a", blockedBy: [id(2)] }),
+    node(5, { initiativeId: "run-b", ready: true }),
+  ];
+  const view = {
+    ...flow(),
+    initiatives: [rollup("run-a"), rollup("run-b")],
+    topBottleneck: { issueId: id(1), initiativeId: "run-a", directCount: 2, directIssues: [], transitiveCount: 3, transitiveIssues: [], crossScopeIssues: [] },
+    graph: { nodes, edges: [], warnings: [] },
+  };
+  await page.route(/\/api\/flow$/, (route) => route.fulfill({ status: 200, json: view }));
+  await page.route(/\/api\/usage-stats/, (route) => route.fulfill({ status: 200, json: { mode: "off", members: [], warnings: [], window: "24h" } }));
+  await page.route(/\/api\/models$/, (route) => route.fulfill({ status: 200, json: { instanceLabels: {} } }));
+}
+
+test("groups the graph by initiative and expands the critical path", async ({ page }) => {
+  await serveZoom(page);
+  await page.goto("#queue");
+  const g = pane(page, "graph");
+  const seg = g.getByRole("group", { name: "Graph zoom level" });
+  await seg.getByRole("button", { name: /^Grouped/ }).click();
+  const tiles = g.getByRole("group", { name: "Initiatives in the graph" }).locator(".gzn");
+  await expect(tiles).toHaveCount(2);
+  await expect(g.locator(".gnode")).toHaveCount(0);
+  await expect(g.locator(".gzbn")).toContainText("Critical holding edge: widgets#1 (Initiative run-a) blocks 2 direct");
+  await tiles.first().focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(tiles.nth(1)).toBeFocused();
+  await g.getByRole("button", { name: "Critical path: widgets#1 (3 held)" }).click();
+  const hot = g.locator(`.xnode[data-id="${id(1)}"]`);
+  await expect(hot).toBeFocused();
+  await expect(g.getByRole("heading", { name: /^Initiative run-a expanded/ })).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await expect(g.locator(`.xnode[data-id="${id(2)}"]`)).toBeFocused();
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(wide).toBeLessThanOrEqual(0);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Widget issue 2" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await g.getByRole("button", { name: "Collapse group" }).click();
+  await expect(tiles.first()).toBeFocused();
+  await seg.getByRole("button", { name: /^All issues/ }).click();
+  await expect(g.locator(".gnode")).toHaveCount(5);
+});
+
 test("fits the phone width", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "phone");
   await serveGraph(page);
