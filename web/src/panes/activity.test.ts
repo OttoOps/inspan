@@ -110,7 +110,14 @@ describe("settled archive", () => {
   it("offers Settle all done for finished tickets or closed questions", () => {
     expect(canSettleAll(board)).toBe(true);
     expect(canSettleAll(boardState({ tree: [ticket(2)] }))).toBe(false);
-    expect(canSettleAll(boardState({ asks: [{ id: "a", question: "q", status: "failed" }] as unknown as JsonValue[] }))).toBe(true);
+    const counts = boardState().counts;
+    expect(canSettleAll(boardState({ counts: { ...counts, closedAsks: 1 } }))).toBe(true);
     expect(canSettleAll(boardState({ asks: [{ id: "a", question: "q", status: "running" }] as unknown as JsonValue[] }))).toBe(false);
+  });
+
+  it("offers Settle all done for a closed question older than the shown ones", () => {
+    const open = Array.from({ length: 8 }, (_, n) => ({ id: `q${n + 2}`, question: "q", status: "running" }));
+    const counts = { ...boardState().counts, closedAsks: 1 };
+    expect(canSettleAll(boardState({ asks: open as unknown as JsonValue[], counts }))).toBe(true);
   });
 });

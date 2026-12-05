@@ -1356,6 +1356,7 @@ pub struct StateCounts {
     pub running: usize,
     pub settled: usize,
     pub new_issues: usize,
+    pub closed_asks: usize,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -5018,6 +5019,7 @@ impl Wf {
                 running,
                 settled: settled_total,
                 new_issues: new_issues.len(),
+                closed_asks: self.store.asks_closed_unsettled_count()?,
             },
             cards,
             tree,

@@ -156,8 +156,8 @@ export function isClosedAsk(a: Ask): boolean {
   return a.status !== "running" && a.status !== "waiting";
 }
 
-export function canSettleAll(board: Pick<BoardState, "tree" | "asks"> | null): boolean {
-  return doneTickets(board).length > 0 || asksOf(board?.asks).some(isClosedAsk);
+export function canSettleAll(board: Pick<BoardState, "tree" | "counts"> | null): boolean {
+  return doneTickets(board).length > 0 || (board?.counts.closedAsks ?? 0) > 0;
 }
 
 export function settledPr(t: Ticket): TreePr | null {
