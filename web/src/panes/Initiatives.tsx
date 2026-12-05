@@ -1,6 +1,7 @@
 import { useMemo, type MouseEvent } from "react";
 import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
 import type { PaneSummary } from "../layout/registry";
+import { stamp } from "../shell/time";
 import { useBoard } from "../store/react";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { initRows, type InitRow } from "./initiatives";
@@ -117,7 +118,7 @@ export function Initiatives() {
   return (
     <div className="ini-pane">
       {fresh ? (
-        <p className="ini-fresh" title={v?.syncedAt ? `Last GitHub sync ${v.syncedAt}. Live ticket state is current.` : undefined}>
+        <p className="ini-fresh" title={v?.syncedAt ? `Last GitHub sync ${stamp(v.syncedAt) ?? v.syncedAt}. Live ticket state is current.` : undefined}>
           {fresh}
         </p>
       ) : null}

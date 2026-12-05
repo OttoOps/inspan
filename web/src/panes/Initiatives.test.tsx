@@ -9,6 +9,7 @@ import { Initiatives, useInitiativesSummary } from "./Initiatives";
 import { FlowIndex } from "./needs";
 import { issueLayout, tixTally } from "./issues";
 import { dispatchOf } from "./tickets";
+import { stamp } from "../shell/time";
 
 function Summary() {
   const s = useInitiativesSummary();
@@ -307,6 +308,9 @@ describe("Initiatives pane", () => {
     const flow = flowWith([rollup("run-1")], [node(12, "run-1")], { stale: true });
     await mount({ flow: true, tree: [ticket(12)] })({ flow });
     expect(screen.getByText("GitHub sync 5m ago")).toBeInTheDocument();
+    const at = flow.syncedAt!;
+    expect(screen.getByText("GitHub sync 5m ago")).toHaveAttribute("title", `Last GitHub sync ${stamp(at)}. Live ticket state is current.`);
+    expect(screen.getByText("GitHub sync 5m ago").title).not.toContain(at);
   });
 
   it("inspects an initiative from its button or a row click and marks the row", async () => {
