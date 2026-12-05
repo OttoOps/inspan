@@ -3340,7 +3340,7 @@ impl Wf {
     ) -> bool {
         let full = format!("{repo}#{number}");
         match ticket_repo {
-            Some(r) if canonicalize_repo(aliases, r).eq_ignore_ascii_case(repo) => {
+            Some(r) if canonicalize_repo(aliases, r).eq_ignore_ascii_case(&canonicalize_repo(aliases, repo)) => {
                 [full, label_of(repo, number), format!("{r}#{number}"), label_of(r, number)]
                     .iter()
                     .any(|l| label.eq_ignore_ascii_case(l))

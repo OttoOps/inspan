@@ -1873,15 +1873,32 @@ impl Wf {
     pub(crate) fn record_github_repo_alias(&self, requested: &str, canonical: &str) {
         let key = requested.to_ascii_lowercase();
         let mut aliases = self.repo_aliases.lock().unwrap_or_else(|e| e.into_inner());
+        let mut confirmed = self.repo_confirmed.lock().unwrap_or_else(|e| e.into_inner());
         if requested.eq_ignore_ascii_case(canonical) {
             aliases.remove(&key);
+            confirmed.insert(key);
         } else {
+            confirmed.remove(&key);
             aliases.insert(key, canonical.to_string());
         }
     }
 
+    pub(crate) fn forget_github_repo_alias(&self, repo: &str) {
+        let key = repo.to_ascii_lowercase();
+        self.repo_aliases.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+        self.repo_confirmed.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+    }
+
     pub(crate) fn repo_aliases_snapshot(&self) -> std::collections::HashMap<String, String> {
         self.repo_aliases.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(crate) fn repo_identities(&self) -> std::collections::HashMap<String, String> {
+        let mut map = self.repo_aliases_snapshot();
+        for repo in self.repo_confirmed.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            map.entry(repo.clone()).or_insert_with(|| repo.clone());
+        }
+        map
     }
 
     fn has_github_repo_alias(&self, repo: &str) -> bool {
@@ -1913,7 +1930,7 @@ impl Wf {
                 Ok(Some(fresh.to_string()))
             }
             None => {
-                self.repo_aliases.lock().unwrap_or_else(|e| e.into_inner()).remove(&repo.to_ascii_lowercase());
+                self.forget_github_repo_alias(repo);
                 Ok(None)
             }
         }

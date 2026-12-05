@@ -208,6 +208,8 @@ export const tixKey = (t: Ticket) => t.thread || `pending:${t.label}`;
 
 function initiativeOf(t: Ticket, fx: FlowIndex, n: GraphNode | null, parents: Set<string>, rootOf: (p: string) => string): string {
   if (fx.rollups.size) {
+    const own = t.thread ? fx.initOfThread.get(t.thread) : undefined;
+    if (own && own !== AD_HOC && (n || !own.startsWith("epic:") || !t.tracker || t.tracker === "github")) return own;
     if (n?.initiativeId && fx.rollups.has(n.initiativeId)) return n.initiativeId;
     const p = t.parentIssue ? fx.nodes.get(refKey(t.parentIssue)) : undefined;
     if (p?.initiativeId && fx.rollups.has(p.initiativeId)) return p.initiativeId;

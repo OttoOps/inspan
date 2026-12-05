@@ -76,6 +76,11 @@ impl RunIssue {
         }
     }
 
+    pub(crate) fn renamed_from(&self) -> Option<&str> {
+        let (old, n) = self.id.rsplit_once('#')?;
+        (n.parse() == Ok(self.number) && old.contains('/') && !old.eq_ignore_ascii_case(&self.repo)).then_some(old)
+    }
+
     pub fn key(&self) -> String {
         node_key(&self.repo, self.number)
     }
@@ -248,6 +253,7 @@ pub struct RunCard {
 pub(crate) struct RunWatch {
     epics: HashSet<String>,
     carded: HashSet<String>,
+    renames: HashMap<String, String>,
 }
 
 const EPIC_OFFER: &str = "flow_epic_offer:";
@@ -323,6 +329,16 @@ fn canon_key(aliases: &HashMap<String, String>, k: &str) -> String {
         Some((r, n)) => node_key(&canonicalize_repo(aliases, r), n),
         None => k.to_string(),
     }
+}
+
+fn key_forms(renames: &HashMap<String, String>, k: &str) -> Vec<String> {
+    let live = canon_key(renames, k);
+    let mut out = vec![k.to_string(), live.clone()];
+    if let Some((repo, n)) = live.rsplit_once('#').and_then(|(r, n)| Some((r, n.parse().ok()?))) {
+        let olds = renames.keys().filter(|old| canonicalize_repo(renames, old).eq_ignore_ascii_case(repo));
+        out.extend(olds.map(|old| node_key(old, n)));
+    }
+    out
 }
 
 pub(crate) fn confirm_keys(runs: &[FlowRun]) -> Vec<String> {
@@ -943,10 +959,18 @@ impl Wf {
 
     pub(crate) fn run_watch(&self) -> Result<RunWatch> {
         let mut watch = RunWatch::default();
-        for run in self.flow_runs()?.iter().filter(|r| r.holds()) {
+        let runs: Vec<FlowRun> = self.flow_runs()?.into_iter().rev().filter(|r| r.holds()).collect();
+        watch.renames = self.repo_identities();
+        for i in runs.iter().flat_map(|r| r.members.iter().chain(&r.nested)) {
+            if let Some(old) = i.renamed_from() {
+                watch.renames.entry(old.to_ascii_lowercase()).or_insert_with(|| i.repo.clone());
+            }
+        }
+        for run in &runs {
             let Some(epic) = run.epic().and_then(|e| self.epic_canon_key(e).ok()) else { continue };
-            watch.epics.insert(epic);
-            watch.epics.extend(run.nested.iter().map(RunIssue::key));
+            for k in std::iter::once(epic).chain(run.nested.iter().map(RunIssue::key)) {
+                watch.epics.extend(key_forms(&watch.renames, &k));
+            }
         }
         watch.carded = self.cards()?.into_iter().filter(|c| c.run.is_some()).filter_map(|c| c.ticket).collect();
         Ok(watch)
@@ -956,14 +980,13 @@ impl Wf {
         let on_run = || match ln.identity.issue.as_deref() {
             Some(issue) => self.epic_canon_key(issue).is_ok_and(|k| watch.epics.contains(&k)),
             None => {
-                let aliases = self.repo_aliases_snapshot();
                 let (repo, _) = self.place(ln.project.as_deref(), &self.live_of(&ln.child).unwrap_or(Value::Null));
                 let split = |k: &String| k.rsplit_once('#').and_then(|(r, n)| Some((r.to_string(), n.parse().ok()?)));
                 watch
                     .epics
                     .iter()
                     .filter_map(split)
-                    .any(|(r, n)| self.labels_issue(&aliases, &ln.label, repo.as_str(), &r, n))
+                    .any(|(r, n)| self.labels_issue(&watch.renames, &ln.label, repo.as_str(), &r, n))
             }
         };
         let carded = ln.gate.as_deref() == Some(EPIC_GATE) && watch.carded.contains(&ln.child);
@@ -1339,5 +1362,26 @@ impl Wf {
 
     pub async fn run_list(&self) -> Result<Vec<RunView>> {
         Ok(self.flow_view(false).await?.runs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_runs_keys_match_a_watcher_on_any_known_old_slug() {
+        let renames = HashMap::from([
+            ("acme/gadgets".to_string(), "acme/widgets".to_string()),
+            ("acme/tools".to_string(), "acme/tools".to_string()),
+        ]);
+        let mut forms = key_forms(&renames, "acme/widgets#545");
+        forms.sort();
+        forms.dedup();
+        assert_eq!(forms, ["acme/gadgets#545", "acme/widgets#545"]);
+        let mut old = key_forms(&renames, "acme/gadgets#540");
+        old.sort();
+        old.dedup();
+        assert_eq!(old, ["acme/gadgets#540", "acme/widgets#540"]);
     }
 }

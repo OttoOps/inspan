@@ -1760,7 +1760,8 @@ that matches:
    the ticket's issue: `run:<run id>`, kind `epic_run` or `lane_run`.
 2. **A root epic** reached by walking the issue's parents: `epic:<epic id>`,
    kind `epic`. A ticket with no graph node, such as a Jira or GitLab one,
-   uses its `parentIssue` as the epic key.
+   follows its `parentIssue` up through the other open tickets and uses the
+   top one as the epic key.
 3. **A `track:` label**: `track:<slug>`, kind `track`.
 4. **A milestone**: `milestone:<title>`, kind `milestone`.
 5. **None of these**: `ad_hoc`, the Standalone row.

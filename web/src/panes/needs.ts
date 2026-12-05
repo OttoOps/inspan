@@ -267,6 +267,7 @@ export class FlowIndex {
   readonly byThread = new Map<string, GraphNode>();
   readonly inits = new Map<string, string>();
   readonly rollups = new Map<string, InitiativeRollup>();
+  readonly initOfThread = new Map<string, string>();
   readonly lanes = new Map<string, string>();
   private readonly reach = new Map<string, Reach>();
 
@@ -278,6 +279,7 @@ export class FlowIndex {
     for (const i of view?.initiatives ?? []) {
       this.inits.set(i.id, i.name);
       this.rollups.set(i.id, i);
+      for (const t of i.ticketThreads ?? []) this.initOfThread.set(t, i.id);
     }
     for (const r of view?.runs ?? []) if (r.target.kind === "lane") this.lanes.set(r.id, r.target.lane);
   }

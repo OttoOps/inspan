@@ -6,9 +6,9 @@ use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::board::{Card, STALL_THRESHOLD_MINS};
+use crate::board::{Card, STALL_THRESHOLD_MINS, parse_github_issue_only};
 use crate::clock::parse_ts;
-use crate::flow::{BlockedIssue, FlowView, GraphNode, node_key};
+use crate::flow::{BlockedIssue, FlowView, GraphNode, canonicalize_repo, node_key};
 use crate::flow_run::{RUN_READY, RUN_RUNNING, RUN_SKIPPED, RUN_START, RUN_WAITING, RunState, RunTarget, RunView};
 use crate::wf::Wf;
 
@@ -71,6 +71,8 @@ pub struct InitiativeRollup {
     pub top_bottleneck_issue_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cross_group_edges_out: Option<Vec<CrossGroupEdge>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket_threads: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -218,14 +220,14 @@ struct CardsOn<'a> {
 }
 
 impl<'a> CardsOn<'a> {
-    fn of(cards: &'a [Card]) -> Self {
+    fn of(cards: &'a [Card], renames: &Renames) -> Self {
         let mut by_thread: HashMap<&str, Vec<&Card>> = HashMap::new();
         let mut by_label: HashMap<&str, Vec<&Card>> = HashMap::new();
         let mut offers = Vec::new();
         let mut person = 0;
         for c in cards.iter().filter(|c| c.resolved.is_none()) {
             match &c.flow {
-                Some(pick) => offers.push((c, node_key(&pick.repo, pick.number))),
+                Some(pick) => offers.push((c, renames.key(&pick.repo, pick.number))),
                 None => {
                     person += 1;
                     match (c.ticket.as_deref(), c.label.as_deref()) {
@@ -276,6 +278,12 @@ fn span(mins: u64) -> String {
     if mins >= 60 { format!("{}h", mins / 60) } else { format!("{mins}m") }
 }
 
+fn epic_ref(epic: &str) -> String {
+    parse_github_issue_only(epic.trim())
+        .and_then(|i| i.github_parts().map(|(owner, repo, n)| format!("{owner}/{repo}#{n}")))
+        .unwrap_or_else(|| epic.to_string())
+}
+
 fn issue_key(issue: &str) -> Option<String> {
     let (repo, n) = issue.rsplit_once('#')?;
     repo.contains('/').then_some(())?;
@@ -302,7 +310,44 @@ fn live_of(t: &Value) -> Option<TicketState> {
     }
 }
 
-fn open_tickets(tree: &[Value], cards: &CardsOn<'_>, by_thread: &HashMap<String, String>) -> Vec<OpenTicket> {
+#[derive(Default)]
+struct Renames(HashMap<String, String>);
+
+impl Renames {
+    fn of(aliases: &HashMap<String, String>, runs: &[RunView], nodes: &[GraphNode]) -> Self {
+        let mut map = aliases.clone();
+        let live: HashSet<String> =
+            nodes.iter().filter(|n| n.state.is_some()).map(|n| n.repo.to_ascii_lowercase()).collect();
+        for i in runs.iter().rev().flat_map(|r| r.members.iter().map(|e| &e.issue).chain(&r.nested)) {
+            if let Some(old) = i.renamed_from().map(str::to_ascii_lowercase).filter(|o| !live.contains(o)) {
+                map.entry(old).or_insert_with(|| i.repo.clone());
+            }
+        }
+        Renames(map)
+    }
+
+    fn repo(&self, repo: &str) -> String {
+        canonicalize_repo(&self.0, repo)
+    }
+
+    fn issue(&self, id: &str) -> String {
+        match id.rsplit_once('#') {
+            Some((repo, n)) if repo.contains('/') && n.parse::<u64>().is_ok() => format!("{}#{n}", self.repo(repo)),
+            _ => id.to_string(),
+        }
+    }
+
+    fn key(&self, repo: &str, number: u64) -> String {
+        node_key(&self.repo(repo), number)
+    }
+}
+
+fn open_tickets(
+    tree: &[Value],
+    cards: &CardsOn<'_>,
+    by_thread: &HashMap<String, String>,
+    renames: &Renames,
+) -> Vec<OpenTicket> {
     let s = |v: &Value| v.as_str().map(String::from);
     tree.iter()
         .filter(|t| t["done"] == false)
@@ -322,7 +367,7 @@ fn open_tickets(tree: &[Value], cards: &CardsOn<'_>, by_thread: &HashMap<String,
                 (CardRank::None, None) if t["paused"] == true => TicketState::Paused,
                 (CardRank::None, None) => TicketState::Idle,
             };
-            let issue = s(&t["issue"]);
+            let issue = s(&t["issue"]).map(|i| renames.issue(&i));
             let node = thread
                 .as_ref()
                 .and_then(|th| by_thread.get(th).cloned())
@@ -330,8 +375,8 @@ fn open_tickets(tree: &[Value], cards: &CardsOn<'_>, by_thread: &HashMap<String,
             OpenTicket {
                 label,
                 node,
-                parent_issue: s(&t["parentIssue"]),
-                repo: s(&t["repo"]).or_else(|| s(&t["project"])),
+                parent_issue: s(&t["parentIssue"]).map(|p| renames.issue(&p)),
+                repo: s(&t["repo"]).map(|r| renames.repo(&r)).or_else(|| s(&t["project"])),
                 state,
                 card: health_card,
                 live,
@@ -349,22 +394,40 @@ fn open_tickets(tree: &[Value], cards: &CardsOn<'_>, by_thread: &HashMap<String,
 struct Graphed<'a> {
     nodes: BTreeMap<String, &'a GraphNode>,
     by_id: HashMap<&'a str, String>,
+    renames: Renames,
 }
 
 impl<'a> Graphed<'a> {
-    fn of(nodes: &'a [GraphNode]) -> Self {
+    fn of(nodes: &'a [GraphNode], renames: Renames) -> Self {
         let mut map = BTreeMap::new();
         let mut by_id = HashMap::new();
         for n in nodes {
-            let k = node_key(&n.repo, n.number);
+            let k = renames.key(&n.repo, n.number);
             by_id.insert(n.id.as_str(), k.clone());
-            map.insert(k, n);
+            match map.entry(k) {
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    e.insert(n);
+                }
+                std::collections::btree_map::Entry::Occupied(mut e) if e.get().state.is_none() => {
+                    e.insert(n);
+                }
+                std::collections::btree_map::Entry::Occupied(_) => {}
+            }
         }
-        Graphed { nodes: map, by_id }
+        Graphed { nodes: map, by_id, renames }
     }
 
     fn key(&self, id: &str) -> Option<String> {
-        self.by_id.get(id).cloned().or_else(|| issue_key(id).filter(|k| self.nodes.contains_key(k)))
+        self.by_id
+            .get(id)
+            .cloned()
+            .or_else(|| issue_key(&self.renames.issue(id)).filter(|k| self.nodes.contains_key(k)))
+    }
+
+    fn key_or_own(&self, id: &str) -> String {
+        self.key(id)
+            .or_else(|| issue_key(&self.renames.issue(id)))
+            .unwrap_or_else(|| self.renames.issue(id).to_ascii_lowercase())
     }
 
     fn open(&self, k: &str) -> bool {
@@ -447,11 +510,11 @@ impl Membership {
             let run = &runs[i];
             let id = format!("run:{}", run.id);
             for m in run.members.iter().map(|e| &e.issue).chain(run.nested.iter()) {
-                run_of.entry(node_key(&m.repo, m.number)).or_insert(i);
+                run_of.entry(g.renames.key(&m.repo, m.number)).or_insert(i);
             }
             match &run.target {
                 RunTarget::Epic { epic } => {
-                    let k = g.key(epic).or_else(|| issue_key(epic)).unwrap_or_else(|| epic.to_ascii_lowercase());
+                    let k = g.key_or_own(&epic_ref(epic));
                     if let Some(n) = g.nodes.get(&k).filter(|n| n.track_by == "label") {
                         track_alias.entry(n.track.clone()).or_insert_with(|| id.clone());
                     }
@@ -505,6 +568,7 @@ fn ticket_initiative(
     m: &Membership,
     runs: &[RunView],
     epic_issues: &HashSet<String>,
+    up: &HashMap<String, String>,
 ) -> String {
     if let Some(i) = t.node.as_ref().and_then(|k| node_init.get(k)) {
         return i.clone();
@@ -512,11 +576,17 @@ fn ticket_initiative(
     if let Some(&i) = t.node.as_ref().and_then(|k| m.run_of.get(k)) {
         return format!("run:{}", runs[i].id);
     }
-    if let Some(p) = t.parent_issue.as_deref() {
-        if let Some(i) = g.key(p).and_then(|k| node_init.get(&k)) {
-            return i.clone();
+    if let Some(mut p) = t.parent_issue.as_deref() {
+        let mut seen = HashSet::new();
+        loop {
+            if let Some(i) = g.key(p).and_then(|k| node_init.get(&k)) {
+                return i.clone();
+            }
+            match up.get(&p.to_ascii_lowercase()) {
+                Some(next) if seen.insert(p.to_ascii_lowercase()) => p = next,
+                _ => return format!("epic:{p}"),
+            }
         }
-        return format!("epic:{p}");
     }
     match t.issue.as_deref() {
         Some(i) if epic_issues.contains(i) => format!("epic:{i}"),
@@ -612,6 +682,7 @@ impl Ctx<'_> {
             nested_epics: None,
             top_bottleneck_issue_id: None,
             cross_group_edges_out: None,
+            ticket_threads: None,
         };
         let mut nested: Vec<NestedEpic> = Vec::new();
         let nested_of = |nk: &str| {
@@ -624,8 +695,13 @@ impl Ctx<'_> {
                 open_child_tickets: tickets
                     .iter()
                     .filter(|t| {
-                        t.node.as_deref().and_then(|k| g.nodes.get(k)).and_then(|n| n.parent.as_deref())
-                            == Some(nid.as_str())
+                        t.node
+                            .as_deref()
+                            .and_then(|k| g.nodes.get(k))
+                            .and_then(|n| n.parent.as_deref())
+                            .map(|p| g.key_or_own(p))
+                            .as_deref()
+                            == Some(nk)
                     })
                     .map(|t| t.id())
                     .collect(),
@@ -637,8 +713,8 @@ impl Ctx<'_> {
                     r.run_id = Some(run.id.clone());
                     p.total = Some(run.members.len());
                     for e in &run.members {
-                        let k = node_key(&e.issue.repo, e.issue.number);
-                        repos.insert(e.issue.repo.clone());
+                        let k = g.renames.key(&e.issue.repo, e.issue.number);
+                        repos.insert(g.renames.repo(&e.issue.repo));
                         match e.status {
                             _ if self.ticketed.contains(&k) => {}
                             RUN_RUNNING | RUN_WAITING => p.graph_waiting.push(g.id_of(&k)),
@@ -650,14 +726,16 @@ impl Ctx<'_> {
                     match &run.target {
                         RunTarget::Epic { epic } => {
                             r.kind = "epic_run";
+                            let epic = &epic_ref(epic);
                             let k = g.key(epic);
+                            let live = g.renames.issue(epic);
                             r.name = k
                                 .as_deref()
                                 .and_then(|k| g.nodes.get(k))
                                 .and_then(|n| n.title.clone())
-                                .unwrap_or_else(|| short(epic).to_string());
-                            r.epic_id = Some(k.as_deref().map_or_else(|| epic.clone(), |k| g.id_of(k)));
-                            let nested_keys = run.nested.iter().map(|n| node_key(&n.repo, n.number));
+                                .unwrap_or_else(|| short(&live).to_string());
+                            r.epic_id = Some(k.as_deref().map_or(live, |k| g.id_of(k)));
+                            let nested_keys = run.nested.iter().map(|n| g.renames.key(&n.repo, n.number));
                             let more = k
                                 .iter()
                                 .cloned()
@@ -671,7 +749,7 @@ impl Ctx<'_> {
                         }
                     }
                     for n in &run.nested {
-                        nested.push(nested_of(&node_key(&n.repo, n.number)));
+                        nested.push(nested_of(&g.renames.key(&n.repo, n.number)));
                     }
                 }
             }
@@ -742,6 +820,8 @@ impl Ctx<'_> {
         }
         edges.sort_by(|a, b| (&a.from_issue, &a.to_issue).cmp(&(&b.from_issue, &b.to_issue)));
         r.cross_group_edges_out = (!edges.is_empty()).then_some(edges);
+        let threads: Vec<String> = tickets.iter().filter_map(|t| t.thread.clone()).collect();
+        r.ticket_threads = (!threads.is_empty()).then_some(threads);
         r
     }
 
@@ -803,23 +883,33 @@ fn tally(p: &mut InitiativeProgress, s: TicketState) {
     }
 }
 
-pub(crate) fn annotate(view: &mut FlowView, tree: &[Value], cards: &[Card], now: Timestamp) {
-    let cards = CardsOn::of(cards);
+pub(crate) fn annotate(
+    view: &mut FlowView,
+    tree: &[Value],
+    cards: &[Card],
+    aliases: &HashMap<String, String>,
+    now: Timestamp,
+) {
     let mut graph = view.graph.take();
     let empty = Vec::new();
     let nodes = graph.as_ref().map_or(&empty, |g| &g.nodes);
-    let g = Graphed::of(nodes);
+    let g = Graphed::of(nodes, Renames::of(aliases, &view.runs, nodes));
+    let cards = CardsOn::of(cards, &g.renames);
     let m = Membership::of(&view.runs, &g);
     let by_thread: HashMap<String, String> =
         g.nodes.iter().filter_map(|(k, n)| Some((n.ticket.as_ref()?.thread.clone()?, k.clone()))).collect();
-    let tickets = open_tickets(tree, &cards, &by_thread);
+    let tickets = open_tickets(tree, &cards, &by_thread, &g.renames);
     let node_init: HashMap<String, String> =
         g.nodes.keys().map(|k| (k.clone(), m.node_initiative(&view.runs, &g, k))).collect();
     let reach: HashMap<String, BTreeSet<String>> = g.nodes.keys().map(|k| (k.clone(), g.reachable(k))).collect();
     let epic_issues: HashSet<String> = tickets.iter().filter_map(|t| t.parent_issue.clone()).collect();
+    let up: HashMap<String, String> = tickets
+        .iter()
+        .filter_map(|t| Some((t.issue.as_deref()?.to_ascii_lowercase(), t.parent_issue.clone()?)))
+        .collect();
     let mut groups: BTreeMap<String, Vec<&OpenTicket>> = BTreeMap::new();
     for t in &tickets {
-        groups.entry(ticket_initiative(t, &node_init, &g, &m, &view.runs, &epic_issues)).or_default().push(t);
+        groups.entry(ticket_initiative(t, &node_init, &g, &m, &view.runs, &epic_issues, &up)).or_default().push(t);
     }
     let live_threads: HashMap<String, String> =
         tickets.iter().filter_map(|t| Some((t.node.clone()?, t.thread.clone()?))).collect();
@@ -880,9 +970,10 @@ pub(crate) fn annotate(view: &mut FlowView, tree: &[Value], cards: &[Card], now:
         }
     });
     let reaches: HashMap<String, NodeReach> = g
-        .nodes
+        .by_id
         .iter()
-        .map(|(k, n)| {
+        .map(|(id, k)| {
+            let n = g.nodes[k];
             let trans: Vec<String> = reach[k].iter().map(|v| g.id_of(v)).collect();
             let cross: Vec<String> = cross_scope(k).iter().map(|v| g.id_of(v)).collect();
             let r = NodeReach {
@@ -893,12 +984,12 @@ pub(crate) fn annotate(view: &mut FlowView, tree: &[Value], cards: &[Card], now:
                 transitive_unlocks: (!trans.is_empty()).then_some(trans),
                 cross_scope_unlocks: (!cross.is_empty()).then_some(cross),
             };
-            (k.clone(), r)
+            (id.to_string(), r)
         })
         .collect();
     if let Some(graph) = graph.as_mut() {
         for n in &mut graph.nodes {
-            if let Some(r) = reaches.get(&node_key(&n.repo, n.number)) {
+            if let Some(r) = reaches.get(&n.id) {
                 n.reach = r.clone();
             }
         }
@@ -932,7 +1023,7 @@ impl Wf {
         };
         let tree = self.tree()?;
         let cards = self.cards()?;
-        annotate(&mut view, &tree, &cards, self.clock.now());
+        annotate(&mut view, &tree, &cards, &self.repo_identities(), self.clock.now());
         view.rollups.synced_at = Some(synced_at);
         view.rollups.stale = Some(stale);
         Ok(serde_json::to_value(view)?)
@@ -1078,7 +1169,7 @@ mod tests {
         a.parent = Some("acme/w#2".into());
         b.parent = Some("acme/w#1".into());
         let mut v = view(true, Some(vec![a, b, c]));
-        annotate(&mut v, &[], &[], now());
+        annotate(&mut v, &[], &[], &HashMap::new(), now());
         for id in ["acme/w#1", "acme/w#2", "acme/w#3"] {
             let r = reach_of(&v, id);
             assert_eq!(r.transitive_unlocks_count, Some(2), "{id}: {r:?}");
@@ -1114,7 +1205,7 @@ mod tests {
             ]),
         );
         let tree = [ticket("t1", Some("acme/w#1"), Some("acme/w#100"), "idle", NOW)];
-        annotate(&mut v, &tree, &[card("c1", "blocker", Some("t1"), None)], now());
+        annotate(&mut v, &tree, &[card("c1", "blocker", Some("t1"), None)], &HashMap::new(), now());
         let top = v.rollups.top_bottleneck.as_ref().unwrap();
         assert_eq!(top.issue_id, "acme/w#1");
         assert_eq!(top.card_id.as_deref(), Some("c1"));
@@ -1139,7 +1230,7 @@ mod tests {
     fn the_top_bottleneck_sees_a_ticket_the_cached_graph_does_not_know() {
         let mut v = view(true, Some(vec![unlocks(node("acme/w#1"), &["acme/w#2"]), node("acme/w#2")]));
         let tree = [ticket("t9", Some("acme/w#1"), None, "idle", NOW)];
-        annotate(&mut v, &tree, &[card("c9", "blocker", Some("t9"), None)], now());
+        annotate(&mut v, &tree, &[card("c9", "blocker", Some("t9"), None)], &HashMap::new(), now());
         let top = v.rollups.top_bottleneck.as_ref().unwrap();
         assert_eq!((top.issue_id.as_str(), top.card_id.as_deref()), ("acme/w#1", Some("c9")));
     }
@@ -1152,7 +1243,7 @@ mod tests {
         child.parent = Some("acme/w#100".into());
         let mut v = view(false, Some(vec![epic, child, node("acme/w#2")]));
         let tree = [ticket("t1", Some("acme/w#1"), Some("acme/w#100"), "running", NOW)];
-        annotate(&mut v, &tree, &[], now());
+        annotate(&mut v, &tree, &[], &HashMap::new(), now());
         assert!(v.rollups.top_bottleneck.is_none());
         assert!(v.rollups.waiting_by_cause.is_none());
         let epic = init(&v, "epic:acme/w#100");
@@ -1200,7 +1291,7 @@ mod tests {
         };
         let mut v = view(true, None);
         v.blocked = vec![held(2, false), held(3, true)];
-        annotate(&mut v, &[], &[], now());
+        annotate(&mut v, &[], &[], &HashMap::new(), now());
         assert_eq!(v.rollups.waiting_by_cause.as_ref().unwrap().dependency, 1);
     }
 
@@ -1214,7 +1305,7 @@ mod tests {
             ticket("t3", Some("acme/g#20"), None, "idle", old),
             ticket("t4", Some("acme/w#9"), None, "running", NOW),
         ];
-        annotate(&mut v, &tree, &[card("f1", "flow", None, Some(("acme/w", 12)))], now());
+        annotate(&mut v, &tree, &[card("f1", "flow", None, Some(("acme/w", 12)))], &HashMap::new(), now());
         let epic = init(&v, "epic:acme/g#20");
         assert_eq!(epic.slots.used, 3);
         assert_eq!(epic.progress.total, None);
@@ -1230,6 +1321,27 @@ mod tests {
     }
 
     #[test]
+    fn an_uncovered_grandchild_groups_under_its_root_epic() {
+        let mut v = view(true, Some(vec![]));
+        let mut jira = ticket("t4", Some("PROJ-9"), Some("PROJ-8"), "idle", NOW);
+        jira["repo"] = json!(null);
+        let mut jira_parent = ticket("t5", Some("PROJ-8"), Some("PROJ-1"), "idle", NOW);
+        jira_parent["repo"] = json!(null);
+        let tree = [
+            ticket("t1", Some("acme/w#1"), None, "idle", NOW),
+            ticket("t2", Some("acme/w#2"), Some("acme/w#1"), "idle", NOW),
+            ticket("t3", Some("acme/w#3"), Some("acme/w#2"), "idle", NOW),
+            jira,
+            jira_parent,
+        ];
+        annotate(&mut v, &tree, &[], &HashMap::new(), now());
+        let ids: Vec<&str> = v.rollups.initiatives.as_ref().unwrap().iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["epic:PROJ-1", "epic:acme/w#1"]);
+        assert_eq!(init(&v, "epic:acme/w#1").slots.used, 3);
+        assert_eq!(init(&v, "epic:PROJ-1").slots.used, 2);
+    }
+
+    #[test]
     fn jira_and_gitlab_tickets_keep_slots_without_github_totals() {
         let mut v = view(true, Some(vec![ticketed(node("acme/w#1"), "t3")]));
         let mut jira = ticket("t1", Some("PROJ-123"), Some("PROJ-10"), "running", NOW);
@@ -1240,7 +1352,7 @@ mod tests {
             ticket("t2", Some("gitlab.example/grp/proj#42"), None, "idle", NOW),
             ticket("t3", Some("acme/w#1"), None, "idle", NOW),
         ];
-        annotate(&mut v, &tree, &[card("c1", "gate", Some("t2"), None)], now());
+        annotate(&mut v, &tree, &[card("c1", "gate", Some("t2"), None)], &HashMap::new(), now());
         let proj = init(&v, "epic:PROJ-10");
         assert_eq!((proj.kind, proj.name.as_str(), proj.repo.as_str()), ("epic", "PROJ-10", "payments"));
         assert_eq!(proj.progress.total, None);
@@ -1303,7 +1415,7 @@ mod tests {
             ticket("t1", Some("acme/l#1"), None, "running", NOW),
             ticket("t3", Some("acme/l#3"), None, "running", NOW),
         ];
-        annotate(&mut v, &tree, &[], now());
+        annotate(&mut v, &tree, &[], &HashMap::new(), now());
         let run = init(&v, "run:run-2");
         assert_eq!((run.slots.used, run.slots.active_workers), (2, 2));
         assert_eq!((run.kind, run.name.as_str()), ("lane_run", "Billing"));
@@ -1363,10 +1475,148 @@ mod tests {
         let mut watcher = ticket("t10", Some("acme/w#10"), None, "idle", NOW);
         watcher["isEpicWatcher"] = json!(true);
         let tree = [watcher, ticket("t11", Some("acme/w#11"), Some("acme/w#10"), "running", NOW)];
-        annotate(&mut v, &tree, &[], now());
+        annotate(&mut v, &tree, &[], &HashMap::new(), now());
         let run = init(&v, "run:run-1");
         assert!(run.slots.includes_watcher, "{:?}", run.slots);
         assert_eq!(run.slots.used, 1, "the watcher holds no slot");
+    }
+
+    fn renamed_split(member_id: &str, aliases: &[(&str, &str)]) -> FlowView {
+        renamed_split_on("acme/gadgets#540", member_id, aliases, Vec::new(), Vec::new())
+    }
+
+    fn renamed_split_on(
+        target: &str,
+        member_id: &str,
+        aliases: &[(&str, &str)],
+        extra_nodes: Vec<GraphNode>,
+        extra_tickets: Vec<Value>,
+    ) -> FlowView {
+        let mut epic = ticketed(node("acme/widgets#540"), "t540");
+        epic.sub_issues = vec!["acme/widgets#545".into()];
+        let mut sub = ticketed(node("acme/widgets#545"), "t545");
+        sub.parent = Some("acme/widgets#540".into());
+        let mut v = view(true, Some([vec![epic, sub], extra_nodes].concat()));
+        let live = node("acme/widgets#545");
+        v.runs.push(RunView {
+            id: "run-7".into(),
+            target: RunTarget::Epic { epic: target.into() },
+            slots: 2,
+            state: RunState::Active,
+            started_at: NOW.into(),
+            updated_at: NOW.into(),
+            progress: RunProgress::default(),
+            members: vec![RunEntry {
+                issue: RunIssue {
+                    id: member_id.into(),
+                    repo: live.repo.clone(),
+                    number: live.number,
+                    label: live.label.clone(),
+                    url: live.url.clone(),
+                    title: String::new(),
+                },
+                status: RUN_RUNNING,
+                reason: None,
+                on: Vec::new(),
+                why: String::new(),
+            }],
+            nested: Vec::new(),
+        });
+        let mut watcher = ticket("t540-old", Some("acme/gadgets#540"), None, "idle", "2026-11-23T23:00:00Z");
+        watcher["isEpicWatcher"] = json!(true);
+        let tree = [
+            vec![watcher, ticket("t545", Some("acme/widgets#545"), Some("acme/widgets#540"), "running", NOW)],
+            extra_tickets,
+        ]
+        .concat();
+        let aliases = aliases.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        annotate(&mut v, &tree, &[], &aliases, now());
+        v
+    }
+
+    fn assert_one_initiative(v: &FlowView) {
+        let rows = v.rollups.initiatives.as_ref().unwrap();
+        assert_eq!(rows.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["run:run-7"], "{rows:#?}");
+        let run = &rows[0];
+        assert_eq!((run.kind, run.name.as_str()), ("epic_run", "Title acme/widgets#540"));
+        assert_eq!(run.epic_id.as_deref(), Some("acme/widgets#540"));
+        assert_eq!(run.repo, "acme/widgets");
+        assert!(run.slots.includes_watcher, "{:?}", run.slots);
+        assert_eq!((run.slots.used, run.progress.running), (1, 1));
+        assert_eq!(reach_of(v, "acme/widgets#540").initiative_id.as_deref(), Some("run:run-7"));
+        assert_eq!(run.ticket_threads.as_deref(), Some(&["t540-old".to_string(), "t545".to_string()][..]));
+    }
+
+    #[test]
+    fn a_renamed_repos_epic_watcher_and_run_stay_one_initiative_from_run_member_evidence() {
+        assert_one_initiative(&renamed_split("acme/gadgets#545", &[]));
+    }
+
+    #[test]
+    fn a_renamed_repos_epic_watcher_and_run_stay_one_initiative_from_github_redirects() {
+        assert_one_initiative(&renamed_split("acme/widgets#545", &[("acme/gadgets", "acme/widgets")]));
+    }
+
+    #[test]
+    fn a_run_on_an_old_slug_issue_url_stays_one_initiative() {
+        let url = "https://github.com/acme/gadgets/issues/540";
+        assert_one_initiative(&renamed_split_on(url, "acme/gadgets#545", &[], Vec::new(), Vec::new()));
+    }
+
+    #[test]
+    fn a_ticket_placeholder_on_the_old_slug_does_not_block_member_evidence() {
+        let mut placeholder = ticketed(node("acme/gadgets#540"), "t540-old");
+        placeholder.title = None;
+        placeholder.state = None;
+        assert_one_initiative(&renamed_split_on(
+            "acme/gadgets#540",
+            "acme/gadgets#545",
+            &[],
+            vec![placeholder],
+            Vec::new(),
+        ));
+    }
+
+    #[test]
+    fn a_slug_github_confirmed_as_its_own_repo_is_not_aliased_from_members() {
+        let other = ticket("tg", Some("acme/gadgets#545"), None, "running", NOW);
+        let v = renamed_split_on(
+            "acme/gadgets#540",
+            "acme/gadgets#545",
+            &[("acme/gadgets", "acme/gadgets")],
+            Vec::new(),
+            vec![other],
+        );
+        let run = init(&v, "run:run-7");
+        assert!(!run.ticket_threads.iter().flatten().any(|t| t == "tg"), "{run:#?}");
+    }
+
+    #[test]
+    fn an_old_slug_the_graph_still_lists_as_its_own_repo_is_not_aliased() {
+        let mut v = renamed_split("acme/gadgets#545", &[]);
+        let mut nodes = v.graph.take().unwrap().nodes;
+        nodes.push(ticketed(node("acme/gadgets#545"), "tg545"));
+        let mut v2 = view(true, Some(nodes));
+        v2.runs = std::mem::take(&mut v.runs);
+        let tree = [
+            ticket("t545", Some("acme/widgets#545"), Some("acme/widgets#540"), "running", NOW),
+            ticket("tg545", Some("acme/gadgets#545"), None, "running", NOW),
+        ];
+        annotate(&mut v2, &tree, &[], &HashMap::new(), now());
+        assert_ne!(reach_of(&v2, "acme/gadgets#545").initiative_id.as_deref(), Some("run:run-7"));
+        let run = init(&v2, "run:run-7");
+        assert_eq!(run.ticket_threads.as_deref(), Some(&["t545".to_string()][..]));
+    }
+
+    #[test]
+    fn a_renamed_epic_outside_the_graph_still_shows_its_live_ref() {
+        let mut v = view(true, Some(Vec::new()));
+        v.runs = renamed_split("acme/gadgets#545", &[]).runs;
+        let tree = [ticket("t545", Some("acme/gadgets#545"), None, "running", NOW)];
+        annotate(&mut v, &tree, &[], &HashMap::new(), now());
+        let run = init(&v, "run:run-7");
+        assert_eq!(run.slots.used, 1);
+        assert_eq!((run.name.as_str(), run.epic_id.as_deref()), ("widgets#540", Some("acme/widgets#540")));
     }
 
     #[test]
@@ -1383,7 +1633,7 @@ mod tests {
         watcher["parentIssue"] = json!(null);
         let tree =
             [watcher, slotted("t1", "acme/g#21", 3), slotted("t2", "acme/g#22", 0), slotted("t3", "acme/g#23", 1)];
-        annotate(&mut v, &tree, &[], now());
+        annotate(&mut v, &tree, &[], &HashMap::new(), now());
         let epic = init(&v, "epic:acme/g#20");
         assert_eq!(
             epic.slots,
@@ -1421,7 +1671,7 @@ mod tests {
         ];
         for (why, t, reason) in cases {
             let mut v = view(false, None);
-            annotate(&mut v, &[t], &[], now());
+            annotate(&mut v, &[t], &[], &HashMap::new(), now());
             let epic = init(&v, "epic:acme/g#20");
             assert_eq!((epic.health.state, epic.health.reason.as_str()), ("advancing", reason), "{why}");
             assert_eq!((epic.progress.idle, epic.slots.active_workers), (0, 0), "{why}");
@@ -1438,7 +1688,7 @@ mod tests {
             ticket("t2", Some("acme/g#22"), Some("acme/g#20"), "waiting", NOW),
             done,
         ];
-        annotate(&mut v, &tree, &[], now());
+        annotate(&mut v, &tree, &[], &HashMap::new(), now());
         let epic = init(&v, "epic:acme/g#20");
         assert_eq!((epic.progress.running, epic.progress.waiting, epic.progress.idle), (1, 1, 1));
         assert_eq!(epic.health.reason, "1 running · 1 waiting");
@@ -1449,7 +1699,7 @@ mod tests {
         let mut v = view(false, None);
         let mut t = ticket("t1", Some("acme/g#21"), Some("acme/g#20"), "running", "2026-11-25T14:00:00Z");
         t["workers"] = json!([{"status": "failed"}, {"status": "running"}]);
-        annotate(&mut v, &[t], &[], now());
+        annotate(&mut v, &[t], &[], &HashMap::new(), now());
         let epic = init(&v, "epic:acme/g#20");
         assert_eq!((epic.progress.failed, epic.progress.running, epic.progress.blocked), (1, 0, 0));
         assert_eq!((epic.health.state, epic.health.reason.as_str()), ("advancing", "1 running"));
@@ -1465,12 +1715,12 @@ mod tests {
         t["workers"] = json!([]);
         t.as_object_mut().unwrap().remove("lastProgressAt");
         t["upAt"] = json!("2026-11-25T13:00:00Z");
-        annotate(&mut v, std::slice::from_ref(&t), &[card("c1", "report", Some("t1"), None)], now());
+        annotate(&mut v, std::slice::from_ref(&t), &[card("c1", "report", Some("t1"), None)], &HashMap::new(), now());
         let epic = init(&v, "epic:acme/g#20");
         assert_eq!((epic.progress.failed, epic.progress.needs_you), (1, 0));
         assert_eq!(epic.health.state, "needs_you", "its open card still sets health");
         let mut v = view(false, None);
-        annotate(&mut v, &[t], &[], now());
+        annotate(&mut v, &[t], &[], &HashMap::new(), now());
         let epic = init(&v, "epic:acme/g#20");
         assert_eq!((epic.health.state, epic.health.stalled_mins), ("stalled", Some(300)));
     }
@@ -1484,20 +1734,20 @@ mod tests {
         t["workers"] = json!([]);
         let mut report = card("r1", "report", None, None);
         report.label = Some("g#21".into());
-        annotate(&mut v, std::slice::from_ref(&t), std::slice::from_ref(&report), now());
+        annotate(&mut v, std::slice::from_ref(&t), std::slice::from_ref(&report), &HashMap::new(), now());
         let epic = init(&v, "epic:acme/g#20");
         assert_eq!((epic.health.state, epic.progress.failed), ("needs_you", 1));
         let mut bound = t.clone();
         bound["ticket"] = json!("t1");
         let mut v = view(false, None);
-        annotate(&mut v, &[bound], std::slice::from_ref(&report), now());
+        annotate(&mut v, &[bound], std::slice::from_ref(&report), &HashMap::new(), now());
         assert_eq!(init(&v, "epic:acme/g#20").health.state, "needs_you", "a thread bound after the report");
         let mut retry = t;
         retry["status"] = json!("launching");
         let mut error = report.clone();
         error.kind = "error".into();
         let mut v = view(false, None);
-        annotate(&mut v, &[retry], &[report, error], now());
+        annotate(&mut v, &[retry], &[report, error], &HashMap::new(), now());
         assert_eq!(
             init(&v, "epic:acme/g#20").health.state,
             "advancing",
@@ -1516,7 +1766,13 @@ mod tests {
             n
         };
         let mut v = view(true, Some(vec![epic, ticketed(child("acme/w#1"), "t1"), child("acme/w#2")]));
-        annotate(&mut v, &[ticket("t1", Some("acme/w#1"), Some("acme/w#100"), "running", NOW)], &[], now());
+        annotate(
+            &mut v,
+            &[ticket("t1", Some("acme/w#1"), Some("acme/w#100"), "running", NOW)],
+            &[],
+            &HashMap::new(),
+            now(),
+        );
         let p = &init(&v, "epic:acme/w#100").progress;
         assert_eq!((p.done, &p.graph_done[..], p.running), (1, &["acme/w#2".to_string()][..], 1));
     }
@@ -1551,7 +1807,7 @@ mod tests {
                 .collect(),
             nested: Vec::new(),
         });
-        annotate(&mut v, &[], &[], now());
+        annotate(&mut v, &[], &[], &HashMap::new(), now());
         let p = &init(&v, "run:run-4").progress;
         assert_eq!(
             (&p.graph_waiting[..], &p.graph_ready[..]),
@@ -1592,7 +1848,13 @@ mod tests {
             }],
             nested: Vec::new(),
         });
-        annotate(&mut v, &[ticket("t1", Some("acme/w#1"), Some("acme/w#100"), "running", NOW)], &[], now());
+        annotate(
+            &mut v,
+            &[ticket("t1", Some("acme/w#1"), Some("acme/w#100"), "running", NOW)],
+            &[],
+            &HashMap::new(),
+            now(),
+        );
         assert_eq!(init(&v, "run:run-3").progress.running, 1);
         let p = &init(&v, "epic:acme/w#100").progress;
         assert_eq!((p.running, &p.graph_waiting[..]), (0, &["acme/w#2".to_string()][..]), "{p:?}");
@@ -1605,15 +1867,15 @@ mod tests {
         watcher["isEpicWatcher"] = json!(true);
         let tree = [watcher.clone(), ticket("t1", Some("acme/g#21"), Some("acme/g#20"), "idle", old)];
         let mut v = view(false, None);
-        annotate(&mut v, &tree, &[], now());
+        annotate(&mut v, &tree, &[], &HashMap::new(), now());
         let epic = init(&v, "epic:acme/g#20");
         assert_eq!((epic.health.state, epic.health.stalled_mins), ("stalled", Some(240)));
         assert_eq!((epic.progress.running, epic.progress.idle), (0, 1));
         let mut v = view(false, None);
-        annotate(&mut v, &tree, &[card("c1", "blocker", Some("t0"), None)], now());
+        annotate(&mut v, &tree, &[card("c1", "blocker", Some("t0"), None)], &HashMap::new(), now());
         assert_eq!(init(&v, "epic:acme/g#20").health.state, "blocked_on_operator", "a watcher's card still ranks");
         let mut v = view(false, None);
-        annotate(&mut v, &[watcher], &[], now());
+        annotate(&mut v, &[watcher], &[], &HashMap::new(), now());
         let alone = init(&v, AD_HOC);
         assert_eq!((alone.health.state, alone.progress.running), ("idle", 0));
     }
@@ -1635,7 +1897,7 @@ mod tests {
         done.state = Some("closed");
         let mut v = view(true, Some(vec![epic, closed, child("acme/w#2"), queued, done]));
         let tree = [ticket("t1", Some("acme/w#1"), Some("acme/w#100"), "waiting", NOW)];
-        annotate(&mut v, &tree, &[], now());
+        annotate(&mut v, &tree, &[], &HashMap::new(), now());
         let p = &init(&v, "epic:acme/w#100").progress;
         assert_eq!(
             (p.done, p.total, p.ready, p.waiting, &p.graph_waiting[..], &p.graph_ready[..]),

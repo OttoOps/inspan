@@ -7314,6 +7314,64 @@ return {{
 }
 
 #[tokio::test]
+async fn a_renamed_watcher_joins_its_run_and_an_uncovered_ticket_keeps_its_repo() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{TIX}
+const node = (id, extra) => ({{ id, repo: id.split("#")[0], number: +id.split("#")[1], label: id.split("/")[1], url: "https://github.com/" + id.replace("#", "/issues/"),
+  title: "Title " + id, state: "open", tracked: true, labels: [], track: "", trackBy: "independent", parent: null, subIssues: [], blockedBy: [], unlocks: [],
+  warnings: [], ...extra }});
+const progress = (o) => ({{ done: 0, running: 0, blocked: 0, needsYou: 0, idle: 0, paused: 0, waiting: 0, ready: 0, ...o }});
+const slots = (used) => ({{ used, activeWorkers: 0, includesWatcher: true }});
+const view = {{
+  enabled: true, launch: "ask", maxTickets: 4, maxTicketsTotal: 4, free: 0, running: [], queue: [], blocked: [], skipped: [],
+  runs: [{{ id: "run-7", target: {{ kind: "epic", epic: "acme/gadgets#540" }} }}],
+  initiatives: [
+    {{ id: "run:run-7", name: "Title acme/widgets#540", kind: "epic_run", repo: "acme/widgets", runId: "run-7", epicId: "acme/widgets#540",
+      progress: progress({{ total: 1, running: 1 }}), slots: slots(1), health: {{ state: "advancing", reason: "" }},
+      ticketThreads: ["t-acme/gadgets#540", "t-acme/widgets#545"] }},
+    {{ id: "ad_hoc", name: "Standalone", kind: "ad_hoc", repo: "acme/z", progress: progress({{ idle: 1 }}), slots: slots(0),
+      health: {{ state: "idle", reason: "" }}, ticketThreads: ["t-acme/z#5"] }},
+    {{ id: "epic:PROJ-8", name: "PROJ-8", kind: "epic", repo: "", progress: progress({{ idle: 1 }}), slots: slots(0),
+      health: {{ state: "idle", reason: "" }}, ticketThreads: ["t-PROJ-9"] }},
+    {{ id: "epic:acme/widgets#200", name: "Moved epic", kind: "epic", repo: "acme/widgets", progress: progress({{ idle: 1 }}), slots: slots(0),
+      health: {{ state: "idle", reason: "" }}, ticketThreads: ["t-acme/gadgets#21"] }},
+  ],
+  graph: {{ edges: [], warnings: [], nodes: [
+    node("acme/widgets#540", {{ initiativeId: "run:run-7", rootEpic: "acme/widgets#540", subIssues: ["acme/widgets#545"] }}),
+    node("acme/widgets#545", {{ parent: "acme/widgets#540", initiativeId: "run:run-7", rootEpic: "acme/widgets#540", ticket: {{ thread: "t-acme/widgets#545" }} }}),
+  ] }},
+}};
+fetchReply = async (url) => url === "/api/flow" ? {{ ok: true, status: 200, json: async () => view }} : {{ ok: true, status: 200, json: async () => ({{}}) }};
+const tree = [
+  T("acme/gadgets#540", {{ repo: "acme/gadgets", issue: "acme/gadgets#540", isEpicWatcher: true }}),
+  T("acme/widgets#545", {{ repo: "acme/widgets", issue: "acme/widgets#545", parentIssue: "acme/widgets#540", status: "running" }}),
+  T("acme/z#5", {{ repo: "acme/z", issue: "acme/z#5" }}),
+  T("PROJ-8", {{ tracker: "jira", issue: "PROJ-8", parentIssue: "PROJ-1", project: {{ title: "Payments" }} }}),
+  T("PROJ-9", {{ tracker: "jira", issue: "PROJ-9", parentIssue: "PROJ-8", project: {{ title: "Payments" }} }}),
+  T("acme/gadgets#21", {{ repo: "acme/gadgets", issue: "acme/gadgets#21", parentIssue: "acme/gadgets#200" }}),
+];
+emitState({{ ...base, flow: true, cards: [], tree }});
+for (let i = 0; i < 20; i++) await Promise.resolve();
+return {{ heads: heads().map((h) => h[0]), rows: rows().map((x) => x[0]) }};
+}}"##
+        ),
+    );
+    assert_eq!(r["heads"], json!(["run:run-7", "epic:acme/widgets#200", "epic:proj-1", "repo:acme/z"]), "{r}");
+    assert_eq!(
+        r["rows"],
+        json!(["acme/gadgets#540", "acme/widgets#545", "acme/gadgets#21", "PROJ-8", "PROJ-9", "acme/z#5"]),
+        "{r}"
+    );
+}
+
+#[tokio::test]
 async fn prs_group_by_the_ticket_initiatives_with_repo_qualified_parents_and_a_merged_footer() {
     let (html, st) = two_gate_page().await;
     for needle in [

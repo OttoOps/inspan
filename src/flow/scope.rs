@@ -167,8 +167,12 @@ impl Wf {
             bail!("reading {repo}#{number}'s sub-issues failed: {}", errors(&resp).unwrap_or_else(|| "no data".into()));
         }
         let t = &resp["data"]["t0"];
-        let full = t["nameWithOwner"].as_str().filter(|s| s.contains('/')).unwrap_or(repo).to_string();
-        self.record_github_repo_alias(repo, &full);
+        let found = t["nameWithOwner"].as_str().filter(|s| s.contains('/'));
+        match found {
+            Some(full) => self.record_github_repo_alias(repo, full),
+            None => self.forget_github_repo_alias(repo),
+        }
+        let full = found.unwrap_or(repo).to_string();
         let subs = &t["issue"]["subIssues"];
         let open = subs["nodes"].as_array().map_or(0, |a| a.iter().filter(|n| n["state"] == "OPEN").count());
         let more = subs["totalCount"].as_u64().unwrap_or(0) as usize > subs["nodes"].as_array().map_or(0, Vec::len);

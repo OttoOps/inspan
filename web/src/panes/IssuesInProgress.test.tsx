@@ -182,6 +182,25 @@ describe("Issues in progress pane", () => {
     expect(within(row("th-13")).getByText("of widgets#50 → #100")).toBeInTheDocument();
   });
 
+  it("keeps a renamed watcher in the rollup listing its thread and an uncovered ticket under its repo", async () => {
+    const init = rollup("run-1", { name: "Pane port", ticketThreads: ["th-100", "th-12"] });
+    const adHoc = rollup("ad_hoc", { kind: "ad_hoc", name: "Standalone", ticketThreads: ["th-7"] });
+    const jira = rollup("epic:PROJ-8", { kind: "epic", name: "PROJ-8", ticketThreads: ["th-9"] });
+    const moved = rollup("epic:acme/widgets#200", { kind: "epic", name: "Moved epic", ticketThreads: ["th-21"] });
+    const flow = flowWith([init, adHoc, jira, moved], [node(100, "run-1", { ticket: null }), node(12, "run-1")]);
+    const tree = [
+      ticket(100, { issue: "acme/gadgets#100", label: "gadgets#100", repo: "acme/gadgets", isEpicWatcher: true, status: "idle" }),
+      ticket(12, { parentIssue: "acme/widgets#100", status: "running" }),
+      ticket(7, { issue: "acme/z#7", label: "z#7", repo: "acme/z" }),
+      ticket(8, { issue: "PROJ-8", label: "PROJ-8", repo: null, tracker: "jira", parentIssue: "PROJ-1" }),
+      ticket(9, { issue: "PROJ-9", label: "PROJ-9", repo: null, tracker: "jira", parentIssue: "PROJ-8" }),
+      ticket(21, { issue: "acme/gadgets#21", label: "gadgets#21", repo: "acme/gadgets", parentIssue: "acme/gadgets#200" }),
+    ];
+    await mount({ flow: true, tree }, flow);
+    expect([...groupIds()].sort()).toEqual(["epic:acme/widgets#200", "epic:proj-1", "repo:acme/z", "run-1"]);
+    expect(rowKeys(group("run-1"))).toEqual(expect.arrayContaining(["th-100", "th-12"]));
+  });
+
   it("shows a multi-PR ticket's step, a blocked ticket's holds, and the card jump", async () => {
     const flow = flowWith([], [node(41, null, { directUnlocksCount: 2, transitiveUnlocksCount: 5 })]);
     const tree = [
