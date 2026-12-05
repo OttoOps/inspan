@@ -112,6 +112,8 @@ button.af-who:hover { text-decoration: underline; text-underline-offset: 2px; }
 }
 button.fin-t { cursor: pointer; }
 button.fin-t:hover { text-decoration: underline; text-underline-offset: 2px; }
+.fin-ids { flex: none; display: inline-flex; font-size: 12px; line-height: 16px; color: var(--fg-2); }
+.fin-ids:empty { display: none; }
 .fin-pr { flex: none; display: inline-flex; text-decoration: none; }
 .fin-pr:hover .mark-w { text-decoration: underline; }
 .fin-age { grid-column: 3; margin-left: 0; }

@@ -71,6 +71,16 @@ describe("Finished pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("2 2 to settle");
   });
 
+  it("links a Done row's issue, pull request and parent issue", async () => {
+    const tree = [ticket(12, { done: true, pr: pr(81, { state: "merged" }), parentIssue: "acme/widgets#100" })];
+    await mount(archive({ tree }));
+    const row = within(doneList()).getAllByRole("listitem")[0]!;
+    expect(row.querySelector(".fin-ids")).toHaveTextContent("#12·PR #81·of #100");
+    expect(within(row).getByRole("link", { name: "Issue acme/widgets#12 for widgets#12 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/12");
+    expect(within(row).getByRole("link", { name: "PR #81 for widgets#12 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
+    expect(within(row).getByRole("link", { name: "Parent issue acme/widgets#100 for widgets#12 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/100");
+  });
+
   it("searches Done and Settled and says when nothing matches", async () => {
     const { user } = await mount(archive());
     const find = screen.getByRole("searchbox", { name: "Search Done and Settled" });
