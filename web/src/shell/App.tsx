@@ -230,9 +230,9 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
   const showComposer = composer.show;
   const settings = useSettings();
   const [alarm, setAlarm] = useState("");
-  const offline = useBoard((s) => s.board !== null && s.connection !== "live");
+  const reconnecting = useBoard((s) => s.board !== null && s.connection !== "live");
   const cardCount = useBoard((s) => s.board?.cards.length ?? 0);
-  useEffect(() => setAlarm(offline ? "Disconnected from the board. Reconnecting." : ""), [offline]);
+  useEffect(() => setAlarm(reconnecting ? "Disconnected from the board. Reconnecting." : ""), [reconnecting]);
   useEffect(() => {
     if (!auth) document.title = `${cardCount ? `(${cardCount}) ` : ""}Inspan`;
   }, [cardCount, auth]);
