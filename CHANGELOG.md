@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.0](https://github.com/OttoOps/inspan/compare/v0.43.0...v0.44.0) - 2026-12-05
+
+### Added
+
+- *(slots)* fall back to a reviewer of another family
+- *(pools)* skip same-family members on avoidFamily
+
+### Fixed
+
+- *(slots)* tell a refused pool from a failed read
+- *(slots)* judge reviewer pools with a dry wf.pick
+- *(slots)* judge reviewers by the caller's own kind
+- *(slots)* pick reviewers the way wf.pick will
+
 ## [0.43.0](https://github.com/OttoOps/inspan/compare/v0.42.0...v0.43.0) - 2026-12-05
 
 ### Added
