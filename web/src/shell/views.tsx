@@ -90,8 +90,24 @@ function known(v: string | null | undefined): ViewId | null {
   return VIEWS.find((x) => x.id === v)?.id ?? null;
 }
 
+const LEGACY: Readonly<Record<string, (tab: string) => readonly [ViewId, string | null]>> = {
+  decisions: () => ["dispatch", "needs"],
+  needs: () => ["dispatch", "needs"],
+  prs: () => ["dispatch", "prs"],
+  tickets: (tab) => (tab === "graph" ? ["queue", "graph"] : ["done", "settled", "activity"].includes(tab) ? ["activity", "finished"] : ["dispatch", "issues"]),
+};
+
+function legacy(hash: string): readonly [ViewId, string | null] | null {
+  const [head = "", tab = ""] = hash.replace(/^#/, "").split("-");
+  return LEGACY[head]?.(tab) ?? null;
+}
+
 export function viewFromHash(hash: string): ViewId | null {
-  return known(hash.replace(/^#/, "").split("-")[0]);
+  return known(hash.replace(/^#/, "").split("-")[0]) ?? legacy(hash)?.[0] ?? null;
+}
+
+export function paneFromHash(hash: string): string | null {
+  return legacy(hash)?.[1] ?? null;
 }
 
 export function initialView(storage: PrefStorage | null): ViewId {

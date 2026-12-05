@@ -34,7 +34,7 @@ import { useDictation, VoiceProvider } from "../voice/Voice";
 import { isLoopbackHost } from "../api/csrf";
 import { SettingsDialog } from "../settings/SettingsDialog";
 import { SettingsProvider, useSettings } from "../settings/SettingsProvider";
-import { initialView, PanePair, PaneStack, saveView, SoloPane, viewFromHash, viewOfPane, VIEWS, viewSpec, ViewTabs, type ViewId } from "./views";
+import { initialView, PanePair, paneFromHash, PaneStack, saveView, SoloPane, viewFromHash, viewOfPane, VIEWS, viewSpec, ViewTabs, type ViewId } from "./views";
 
 export interface AppProps {
   initialPrefs: Prefs;
@@ -79,11 +79,15 @@ export function App({ initialPrefs, storage, loopback = isLoopbackHost(window.lo
   useEffect(() => {
     const onHash = () => {
       const id = viewFromHash(window.location.hash);
+      const pane = paneFromHash(window.location.hash);
       if (id) setView(id);
+      if (pane) nav.reveal(pane);
     };
+    const pane = paneFromHash(window.location.hash);
+    if (pane) nav.reveal(pane);
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, [setView]);
+  }, [setView, nav]);
   return (
     <PaneNavHostContext.Provider value={nav}>
       <PaneNavContext.Provider value={reveal}>

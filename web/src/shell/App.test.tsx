@@ -587,4 +587,12 @@ describe("shell parity with the full board", () => {
     expect(document.getElementById("composer")).toHaveAttribute("hidden");
     expect(document.querySelector(".app")).toHaveAttribute("data-view", "issues");
   });
+
+  it("opens the full board's older links", async () => {
+    window.history.replaceState(null, "", "/#tickets-settled");
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", boardState()));
+    expect(document.querySelector(".app")).toHaveAttribute("data-view", "activity");
+    expect(await screen.findByRole("tab", { name: /^Settled/ })).toHaveAttribute("aria-selected", "true");
+  });
 });
