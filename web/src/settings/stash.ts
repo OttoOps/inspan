@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useBoardStore } from "../store/react";
-import { copyJson, getAt, hasOwn, isObj, sameJson, setAt, within, type Json, type JsonObj, type Path, type Section } from "./conf";
-import { STASH_PREFIX as PREFIX, SECRET, secretText } from "./stashKey";
+import { copyJson, getAt, hasOwn, isObj, pathKey, sameJson, setAt, within, type Json, type JsonObj, type Path, type Section } from "./conf";
+import { STASH_PREFIX as PREFIX, secretText } from "./stashKey";
 
 export type StashPart = "dialog" | "conf" | "workflow" | `models:${string}`;
 
@@ -51,9 +51,9 @@ export function useAuthStash(part: StashPart, get: () => unknown): void {
 const secretJson = (v: Json | undefined): boolean =>
   typeof v === "string" ? secretText(v) : !!v && typeof v === "object" && Object.entries(v).some(([k, x]) => secretText(k) || secretJson(x));
 
-const secretEdit = (e: ConfEdit): boolean => e.path[0] === "upstreams" || e.path.some((s) => secretText(s)) || secretJson(e.value) || secretJson(e.was);
+const upstream = (key: string): boolean => within(key, "upstreams");
 
-const secretBad = (key: string, text: string): boolean => key === "" || within(key, "upstreams") || SECRET.test(key) || secretText(text);
+const secretEdit = (e: ConfEdit): boolean => e.path.some((s) => secretText(s)) || secretJson(e.value) || secretJson(e.was);
 
 export interface ConfEdit {
   path: Path;
@@ -72,6 +72,7 @@ export interface ConfStash {
   renameText: string;
   stale: string[] | null;
   held: boolean;
+  secret: boolean;
 }
 
 export function confEdits(base: Json | undefined, draft: Json | undefined, at: Path = []): ConfEdit[] {
@@ -100,21 +101,23 @@ export function confStash(o: {
   const all = confEdits(o.base ?? undefined, o.draft);
   const bad = [...o.bad].flatMap(([k, b]) => (b.text === undefined ? [] : [[k, { message: b.message, text: b.text }] as [string, { message: string; text: string }]]));
   const typed = o.renaming !== null && o.renameText.trim() !== o.renaming;
-  const pools =
-    all.some((e) => e.path[0] === "pools" && secretEdit(e)) ||
-    bad.some(([k, b]) => within(k, "pools") && secretBad(k, b.text)) ||
+  const own = all.filter((e) => !upstream(pathKey(e.path)));
+  const ownBad = bad.filter(([k]) => k !== "" && !upstream(k));
+  const secret =
+    own.some(secretEdit) ||
+    ownBad.some(([k, b]) => secretText(k) || secretText(b.text)) ||
     [...o.renames].some(([a, b]) => secretText(a) || secretText(b)) ||
     secretText(o.newPool) ||
     (typed && (secretText(o.renaming ?? "") || secretText(o.renameText)));
-  const edits = all.filter((e) => !secretEdit(e) && !(pools && e.path[0] === "pools"));
-  const kept = bad.filter(([k, b]) => !secretBad(k, b.text) && !(pools && within(k, "pools")));
-  const renames = pools ? [] : [...o.renames];
-  const newPool = pools ? "" : o.newPool;
-  const renaming = typed && !pools ? o.renaming : null;
-  const stale = o.stale ? o.stale.filter((k) => !secretText(k)) : null;
-  const held = edits.length < all.length || kept.length < bad.length || pools;
-  if (!edits.length && !kept.length && !renames.length && !newPool.trim() && renaming === null && !held) return null;
-  return { revision: o.revision, tab: o.tab, edits, bad: kept, renames, newPool, renaming, renameText: renaming === null ? "" : o.renameText, stale, held };
+  const edits = secret ? [] : own;
+  const kept = secret ? [] : ownBad;
+  const renames = secret ? [] : [...o.renames];
+  const newPool = secret ? "" : o.newPool;
+  const renaming = typed && !secret ? o.renaming : null;
+  const stale = o.stale ? o.stale.filter((k) => !upstream(k) && !secretText(k)) : null;
+  const held = secret || own.length < all.length || ownBad.length < bad.length;
+  if (!edits.length && !kept.length && !renames.length && !newPool.trim() && renaming === null && !held && !stale?.length) return null;
+  return { revision: o.revision, tab: o.tab, edits, bad: kept, renames, newPool, renaming, renameText: renaming === null ? "" : o.renameText, stale, held, secret };
 }
 
 export function applyEdits(base: JsonObj | null, edits: readonly ConfEdit[]): JsonObj {
