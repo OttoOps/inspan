@@ -6,7 +6,7 @@ import { useBoard } from "../store/react";
 import type { PaneSpec } from "../layout/registry";
 import { ACTIVITY_PANES, DISPATCH_PANES, DOCKABLE_PANES, NEW_ISSUES_PANE, QUEUE_PANES } from "../panes";
 import { doneTickets } from "../panes/activity";
-import { activityHash } from "../panes/Finished";
+import { activityHash, tabFromHash } from "../panes/Finished";
 import { readyCount } from "../panes/queue";
 import type { BoardStoreState } from "../store/store";
 import type { PrefStorage } from "../theme/prefs";
@@ -138,7 +138,9 @@ export function saveView(id: ViewId, storage: PrefStorage | null): void {
   remember(id, storage);
   try {
     if (window.location.hash.split("-")[0] === `#${id}`) return;
-    window.history.replaceState(window.history.state, "", id === "activity" ? activityHash() : `#${id}`);
+    const hash = window.location.hash;
+    const activity = legacy(hash) ? (tabFromHash(hash) === "settled" ? "#activity-settled" : "#activity") : activityHash();
+    window.history.replaceState(window.history.state, "", id === "activity" ? activity : `#${id}`);
   } catch {
     return;
   }
