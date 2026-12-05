@@ -7,10 +7,10 @@ import { NotifyButton } from "./Notify";
 import { DriftButton, UpdateButton } from "./ServicePops";
 
 export const NEXT_THEME: Record<ThemePref, ThemePref> = { dark: "light", light: "system", system: "dark" };
-const THEME_WORD: Record<ThemePref, string> = { dark: "Dark", light: "Light", system: "System" };
+export const THEME_WORD: Record<ThemePref, string> = { dark: "Dark", light: "Light", system: "System" };
 const THEME_ICON: Record<ThemePref, IconName> = { dark: "themeDark", light: "themeLight", system: "themeSystem" };
 const NEXT_SKIN: Record<Skin, Skin> = { dispatch: "workspace", workspace: "dispatch" };
-const SKIN_WORD: Record<Skin, string> = { dispatch: "Dispatch", workspace: "Workspace" };
+export const SKIN_WORD: Record<Skin, string> = { dispatch: "Dispatch", workspace: "Workspace" };
 const SKIN_ICON: Record<Skin, IconName> = { dispatch: "layoutDispatch", workspace: "layoutWorkspace" };
 const ELSEWHERE = "Open the classic board";
 

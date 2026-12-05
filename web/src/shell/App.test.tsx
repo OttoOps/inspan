@@ -527,3 +527,66 @@ describe("Board views", () => {
     expect(document.querySelector('[data-pane="needs"]')).toBeInTheDocument();
   });
 });
+
+describe("shell parity with the full board", () => {
+  afterEach(() => {
+    document.title = "Inspan";
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("announces theme, density and layout changes", async () => {
+    const user = userEvent.setup();
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", boardState()));
+    const said = () => document.querySelector('.app > p[role="status"]')?.textContent;
+    await user.keyboard("t");
+    expect(said()).toBe("Theme: Light.");
+    await user.keyboard("d");
+    expect(said()).toBe("Compact rows.");
+    await user.click(screen.getByRole("button", { name: /^Layout: Dispatch/ }));
+    expect(said()).toBe("Layout: Workspace.");
+  });
+
+  it("counts the waiting cards in the page title", async () => {
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", boardState({ cards: [card(), card({ id: "c2" })] })));
+    expect(document.title).toBe("(2) Inspan");
+    await act(async () => sources.last().emit("state", boardState({ rev: 2 })));
+    expect(document.title).toBe("Inspan");
+  });
+
+  it("alerts and marks the view busy while the board is offline", async () => {
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", boardState()));
+    expect(document.querySelector("main.main")).not.toHaveAttribute("aria-busy");
+    await act(async () => sources.last().fail());
+    expect(document.querySelector('.app > p[role="alert"]')).toHaveTextContent("Disconnected from the board. Reconnecting.");
+    expect(document.querySelector("main.main")).toHaveAttribute("aria-busy", "true");
+  });
+
+  it("asks before leaving while an answer is in its undo window", async () => {
+    const user = userEvent.setup();
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", boardState({ cards: [card()] })));
+    const leave = () => {
+      const e = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(leave()).toBe(false);
+    await user.click(await screen.findByRole("button", { name: /^merge, reply to/ }));
+    expect(leave()).toBe(true);
+  });
+
+  it("g keys close Launch and go", async () => {
+    const user = userEvent.setup();
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", boardState()));
+    await user.keyboard("l");
+    expect(document.getElementById("composer")).not.toHaveAttribute("hidden");
+    act(() => (document.activeElement as HTMLElement).blur());
+    await user.keyboard("gn");
+    expect(document.getElementById("composer")).toHaveAttribute("hidden");
+    expect(document.querySelector(".app")).toHaveAttribute("data-view", "issues");
+  });
+});
