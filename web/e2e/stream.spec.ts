@@ -2,6 +2,20 @@ import { expect, test, type Page } from "@playwright/test";
 import { boardState, contrast, serveBoard, watchCsp } from "./board";
 
 const SILENCE_MS = 55000;
+const BOARD = {
+  ...boardState(),
+  routing: {
+    mode: "pool",
+    pool: "claude",
+    strategy: "weighted",
+    shareBasis: "picks",
+    picks: 1,
+    window: "24h",
+    error: null,
+    runningError: null,
+    members: [{ instanceId: "claude-a", status: "ready", share: 1, reason: "", running: 0 }],
+  },
+};
 const KEEPALIVE_MS = 25000;
 
 interface StreamWindow {
@@ -58,8 +72,8 @@ function opensOn(page: Page, target: "window" | "document", type: string): Promi
 
 async function openLive(page: Page): Promise<void> {
   await page.clock.install();
-  await silentStream(page, boardState());
-  await serveBoard(page, boardState());
+  await silentStream(page, BOARD);
+  await serveBoard(page, BOARD);
   await page.goto("./");
   await expect(status(page)).toHaveText("Live");
   await page.evaluate(() => ((window as unknown as StreamWindow).__page = "same"));
@@ -68,6 +82,9 @@ async function openLive(page: Page): Promise<void> {
 test("goes offline when an open stream falls silent, and reconnects when the network returns", async ({ page }) => {
   const violations = await watchCsp(page);
   await openLive(page);
+  const grey = await page.evaluate(() => getComputedStyle(document.body).getPropertyValue("--fg-3").trim()).then(hexToRgb);
+  const routeDot = () => page.locator(".route-btn .rdot").evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(await routeDot()).not.toBe(grey);
   await speak(page, false);
   await page.clock.runFor(SILENCE_MS - 1000);
   await expect(status(page)).toHaveText("Live");
@@ -79,7 +96,8 @@ test("goes offline when an open stream falls silent, and reconnects when the net
   await expect(page.locator(".app")).toHaveAttribute("data-offline", "");
   expect(await page.locator(".pane").first().evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("dashed");
   const dot = (sel: string) => page.locator(sel).evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(await dot(".t-slots .dot")).toBe(await page.evaluate(() => getComputedStyle(document.body).getPropertyValue("--fg-3").trim()).then(hexToRgb));
+  expect(await dot(".t-slots .dot")).toBe(grey);
+  expect(await routeDot()).toBe(grey);
   expect(await dot(".conn .dot")).not.toBe(await dot(".t-slots .dot"));
   for (const t of [page.locator(".conn-facts"), page.locator(".t-slots .num"), page.locator(".stale")]) expect(await contrast(t)).toBeGreaterThanOrEqual(4.5);
 
