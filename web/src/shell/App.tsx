@@ -510,7 +510,7 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
   const spec = viewSpec(view);
   const solo = spec.solo;
   const everConnected = useBoard((s) => s.board !== null);
-  const offline = useBoard((s) => s.connection === "offline");
+  const paneOffline = useBoard((s) => s.connection === "offline");
 
   if (auth) return <AuthScreen error={auth} everConnected={everConnected} />;
 
@@ -518,7 +518,7 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
     <CardGo.Provider value={goToCard}>
       <GoCheck.Provider value={canReveal}>
       <TicketGo.Provider value={goToTicket}>
-      <div className="app" data-sidebar={sidebar && !solo && !spec.stack && !spec.pair ? "" : undefined} data-view={view} data-offline={offline ? "" : undefined}>
+      <div className="app" data-sidebar={sidebar && !solo && !spec.stack && !spec.pair ? "" : undefined} data-view={view} data-offline={paneOffline ? "" : undefined}>
         <nav className="skips" aria-label="Skip links">
           {SKIPS[view].map(([id, name]) => (
             <a
@@ -556,7 +556,7 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
         <Telemetry onNeedsJump={onNeedsJump}>
           <FilterBar />
         </Telemetry>
-        <main className="main" id={`view-${view}`} role="tabpanel" aria-labelledby={`vtab-${view}`} aria-busy={offline ? "true" : undefined}>
+        <main className="main" id={`view-${view}`} role="tabpanel" aria-labelledby={`vtab-${view}`} aria-busy={paneOffline ? "true" : undefined}>
           {solo ? (
             <SoloPane spec={solo} />
           ) : spec.stack ? (
