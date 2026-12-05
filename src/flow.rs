@@ -25,8 +25,8 @@ pub const BLOCKED_LABEL: &str = "blocked";
 pub const LAUNCH: &str = "launch";
 pub const SKIP: &str = "skip";
 const PRIORITIES: [&str; 3] = ["high", "medium", "low"];
-const SKIPPED: &str = "flow_skip:";
-const HELD: &str = "flow_done:";
+const SKIPPED: &str = crate::store::FLOW_SKIP;
+const HELD: &str = crate::store::FLOW_DONE;
 
 pub const FLOW_TICKETS: &str = "query FlowTickets(";
 

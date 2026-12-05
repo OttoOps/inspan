@@ -34,10 +34,18 @@ impl Wf {
             .and_then(|file| Ok(file.config()?))
             .with_context(|| format!("config {}", path.display()))?;
         let restart = next.hold_restart_only(&self.config());
+        let flow_changed = flow_inputs(&self.config()) != flow_inputs(&next);
         self.config.send_replace(Arc::new(next));
+        if flow_changed {
+            self.store.flow_written_or_retry();
+        }
         self.models_rev.fetch_add(1, Ordering::AcqRel);
         self.changed();
         tracing::info!(?restart, "config reloaded");
         Ok(Reloaded { restart })
     }
+}
+
+fn flow_inputs(c: &Config) -> serde_json::Value {
+    serde_json::json!([c.flow, c.max_tickets_total, c.active_work_cap()])
 }

@@ -1663,7 +1663,7 @@ impl Wf {
         let synced = results.iter().filter(|r| r.status == "linked").count();
         let already_linked = results.iter().filter(|r| r.status == "alreadyLinked").count();
         let failed = results.iter().filter(|r| r.status == "error").count();
-        let (flow, refresh_error) = match self.flow_view(true).await {
+        let (flow, refresh_error) = match self.fresh_flow_view().await {
             Ok(fresh) => (Some(serde_json::to_value(fresh)?), None),
             Err(e) => (None, Some(format!("{e:#}"))),
         };
@@ -1987,7 +1987,7 @@ impl Wf {
             _ => unreachable!("validated action"),
         }
 
-        let (flow, refresh_error) = match self.flow_view(true).await {
+        let (flow, refresh_error) = match self.fresh_flow_view().await {
             Ok(fresh) => (Some(serde_json::to_value(fresh)?), None),
             Err(e) => (None, Some(format!("{e:#}"))),
         };
@@ -2058,7 +2058,7 @@ impl Wf {
             }
         };
 
-        let (flow, refresh_error) = match self.flow_view(true).await {
+        let (flow, refresh_error) = match self.fresh_flow_view().await {
             Ok(fresh) => (Some(serde_json::to_value(fresh)?), None),
             Err(e) => (None, Some(format!("{e:#}"))),
         };
@@ -2103,7 +2103,7 @@ impl Wf {
             self.toggle_opt_in_label(&full_repo, number, &label, args.on, None).await?
         };
 
-        let (flow, refresh_error) = match self.flow_view(true).await {
+        let (flow, refresh_error) = match self.fresh_flow_view().await {
             Ok(fresh) => (Some(serde_json::to_value(fresh)?), None),
             Err(e) => (None, Some(format!("{e:#}"))),
         };

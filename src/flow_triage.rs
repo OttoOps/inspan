@@ -1112,7 +1112,7 @@ impl Wf {
         self.changed();
 
         let (flow, refresh_error) = if any_mutated || applied > 0 || already_set > 0 {
-            match self.flow_view(true).await {
+            match self.fresh_flow_view().await {
                 Ok(fresh) => (Some(serde_json::to_value(fresh)?), None),
                 Err(e) => (None, Some(format!("{e:#}"))),
             }

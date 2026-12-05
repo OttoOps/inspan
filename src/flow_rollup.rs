@@ -1045,16 +1045,44 @@ pub(crate) fn annotate(
     });
 }
 
+#[derive(Clone)]
+pub(crate) struct FlowLast {
+    view: FlowView,
+    at: String,
+    writes: u64,
+}
+
 impl Wf {
+    pub(crate) async fn fresh_flow_view(&self) -> Result<FlowView> {
+        Ok(self.read_flow_view().await?.0)
+    }
+
+    async fn read_flow_view(&self) -> Result<(FlowView, String)> {
+        let writes = self.store.flow_writes().ok();
+        let view = self.flow_view(true).await?;
+        let at = self.now();
+        let mut last = self.flow_last.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(writes) = writes
+            && last.as_ref().is_none_or(|l| l.writes <= writes)
+        {
+            *last = Some(FlowLast { view: view.clone(), at: at.clone(), writes });
+        }
+        Ok((view, at))
+    }
+
+    fn last_flow_view(&self) -> Option<FlowLast> {
+        let mut last = self.flow_last.lock().unwrap_or_else(|e| e.into_inner());
+        if last.as_ref().is_some_and(|l| self.store.flow_writes().ok() != Some(l.writes)) {
+            *last = None;
+        }
+        last.clone()
+    }
+
     pub async fn flow_board(&self) -> Result<Value> {
-        let (mut view, synced_at, stale) = match self.flow_view(true).await {
-            Ok(view) => {
-                let at = self.now();
-                *self.flow_last.lock().unwrap_or_else(|e| e.into_inner()) = Some((view.clone(), at.clone()));
-                (view, at, false)
-            }
-            Err(e) => match self.flow_last.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-                Some((view, at)) => {
+        let (mut view, synced_at, stale) = match self.read_flow_view().await {
+            Ok((view, at)) => (view, at, false),
+            Err(e) => match self.last_flow_view() {
+                Some(FlowLast { view, at, .. }) => {
                     tracing::warn!("flow: serving the last good view from {at}: {e:#}");
                     (view, at, true)
                 }

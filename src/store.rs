@@ -790,6 +790,8 @@ pub struct Store {
     conn: Mutex<Connection>,
     path: PathBuf,
     reach: std::sync::OnceLock<std::sync::Arc<crate::reach::Reach>>,
+    flow_rev_lost: std::sync::atomic::AtomicBool,
+    flow_rev_retry: Mutex<FlowRevRetry>,
     #[cfg(feature = "test-faults")]
     writes: std::sync::Arc<Writes>,
 }
@@ -875,6 +877,22 @@ fn handle_seq(handle: &str) -> Option<i64> {
     handle.strip_prefix('m')?.parse().ok()
 }
 
+const FLOW_REV: &str = "flow_rev";
+pub(crate) const FLOW_SKIP: &str = "flow_skip:";
+pub(crate) const FLOW_DONE: &str = "flow_done:";
+#[derive(Default)]
+struct FlowRevRetry {
+    running: bool,
+    pending: bool,
+}
+
+const BUMP_FLOW_REV: &str = "INSERT INTO meta (key, value) VALUES (?1, '1')
+     ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1";
+
+fn is_flow_meta(key: &str) -> bool {
+    [FLOW_SKIP, FLOW_DONE].iter().any(|p| key.starts_with(p))
+}
+
 impl Store {
     fn init_schema(conn: &Connection) -> Result<()> {
         conn.execute_batch(SCHEMA)?;
@@ -919,6 +937,8 @@ impl Store {
             conn: Mutex::new(conn),
             path,
             reach: std::sync::OnceLock::new(),
+            flow_rev_lost: Default::default(),
+            flow_rev_retry: Default::default(),
             #[cfg(feature = "test-faults")]
             writes,
         })
@@ -1034,16 +1054,23 @@ impl Store {
     }
 
     pub fn meta_del(&self, key: &str) -> Result<bool> {
-        Ok(self.with(|c| c.execute("DELETE FROM meta WHERE key = ?1", [key]))? > 0)
+        let del = |c: &Connection| c.execute("DELETE FROM meta WHERE key = ?1", [key]);
+        Ok(if is_flow_meta(key) { self.flow_change(del)? } else { self.with(del)? } > 0)
     }
 
     pub fn meta_set(&self, key: &str, value: &str) -> Result<()> {
-        self.with(|c| {
+        let set = |c: &Connection| {
             c.execute(
-                "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                "INSERT INTO meta (key, value) VALUES (?1, ?2)
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE value IS NOT excluded.value",
                 params![key, value],
             )
-        })?;
+        };
+        if is_flow_meta(key) {
+            self.flow_change(set)?
+        } else {
+            self.with(set)?
+        };
         Ok(())
     }
 
@@ -2488,8 +2515,72 @@ impl Store {
         self.asks_where(&format!("WHERE open = 0 AND {UNSETTLED} AND {TRIAGE_ASK} ORDER BY seq"))
     }
 
+    pub fn flow_writes(&self) -> Result<u64> {
+        let (lost, rev) = self.with(|c| {
+            let rev: Option<String> =
+                c.query_row("SELECT value FROM meta WHERE key = ?1", [FLOW_REV], |r| r.get(0)).optional()?;
+            Ok((self.flow_rev_lost.load(std::sync::atomic::Ordering::SeqCst), rev))
+        })?;
+        if lost {
+            bail!("a flow write was not recorded");
+        }
+        Ok(rev.and_then(|v| v.parse().ok()).unwrap_or(0))
+    }
+
+    pub(crate) fn flow_written(&self) -> Result<()> {
+        self.with(|c| {
+            let out = c.execute(BUMP_FLOW_REV, [FLOW_REV]);
+            self.flow_rev_lost.store(out.is_err(), std::sync::atomic::Ordering::SeqCst);
+            out.map(drop)
+        })
+    }
+
+    pub(crate) fn flow_written_or_retry(self: &std::sync::Arc<Self>) {
+        let Err(e) = self.flow_written() else { return };
+        tracing::warn!("flow: recording a flow write failed, retrying: {e:#}");
+        let mut retry = self.flow_rev_retry.lock().unwrap_or_else(|e| e.into_inner());
+        retry.pending = true;
+        if retry.running {
+            return;
+        }
+        retry.running = true;
+        let store = self.clone();
+        std::thread::spawn(move || {
+            loop {
+                {
+                    let mut retry = store.flow_rev_retry.lock().unwrap_or_else(|e| e.into_inner());
+                    if !retry.pending {
+                        retry.running = false;
+                        return;
+                    }
+                    retry.pending = false;
+                }
+                let mut wait = std::time::Duration::from_millis(250);
+                while store.flow_written().is_err() {
+                    std::thread::sleep(wait);
+                    wait = (wait * 2).min(std::time::Duration::from_secs(30));
+                }
+            }
+        });
+    }
+
+    fn flow_change(&self, write: impl FnOnce(&Connection) -> rusqlite::Result<usize>) -> Result<usize> {
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            let changed = write(&tx)?;
+            if changed > 0 {
+                tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+            }
+            tx.commit()?;
+            if changed > 0 {
+                self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+            Ok(changed)
+        })
+    }
+
     pub fn flow_dismissed_edge_add(&self, from_key: &str, kind: &str, to_key: &str, at: &str) -> Result<bool> {
-        Ok(self.with(|c| {
+        Ok(self.flow_change(|c| {
             c.execute(
                 "INSERT OR IGNORE INTO flow_dismissed_edges (from_key, kind, to_key, at) VALUES (?1, ?2, ?3, ?4)",
                 params![from_key, kind, to_key, at],
@@ -2498,7 +2589,7 @@ impl Store {
     }
 
     pub fn flow_dismissed_edge_remove(&self, from_key: &str, kind: &str, to_key: &str) -> Result<bool> {
-        Ok(self.with(|c| {
+        Ok(self.flow_change(|c| {
             c.execute(
                 "DELETE FROM flow_dismissed_edges WHERE from_key = ?1 AND kind = ?2 AND to_key = ?3",
                 params![from_key, kind, to_key],
@@ -2519,14 +2610,19 @@ impl Store {
     }
 
     pub fn flow_run_add(&self, data: &str) -> Result<i64> {
-        self.with(|c| {
-            c.execute("INSERT INTO flow_runs (data) VALUES (?1)", [data])?;
-            Ok(c.last_insert_rowid())
-        })
+        let mut seq = 0;
+        self.flow_change(|c| {
+            let n = c.execute("INSERT INTO flow_runs (data) VALUES (?1)", [data])?;
+            seq = c.last_insert_rowid();
+            Ok(n)
+        })?;
+        Ok(seq)
     }
 
     pub fn flow_run_update(&self, seq: i64, data: &str) -> Result<bool> {
-        Ok(self.with(|c| c.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, data]))? > 0)
+        Ok(self.flow_change(|c| {
+            c.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1 AND data IS NOT ?2", params![seq, data])
+        })? > 0)
     }
 
     pub fn flow_runs(&self) -> Result<Vec<(i64, String)>> {

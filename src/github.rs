@@ -161,6 +161,53 @@ pub trait GitHub: Send + Sync {
     }
 }
 
+pub(crate) type OnWrite = std::sync::Arc<dyn Fn() + Send + Sync>;
+
+pub(crate) struct CountingWrites {
+    inner: std::sync::Arc<dyn GitHub>,
+    on_write: OnWrite,
+}
+
+impl CountingWrites {
+    pub(crate) fn wrap(inner: std::sync::Arc<dyn GitHub>, on_write: OnWrite) -> std::sync::Arc<dyn GitHub> {
+        std::sync::Arc::new(CountingWrites { inner, on_write })
+    }
+
+    fn counted<'a>(&'a self, query: &str, call: BoxFut<'a, Result<Value>>) -> BoxFut<'a, Result<Value>> {
+        if !query.trim_start().starts_with("mutation") {
+            return call;
+        }
+        Box::pin(async move {
+            (self.on_write)();
+            let _wrote = WroteOnDrop(&*self.on_write);
+            call.await
+        })
+    }
+}
+
+struct WroteOnDrop<'a>(&'a (dyn Fn() + Send + Sync));
+
+impl Drop for WroteOnDrop<'_> {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
+impl GitHub for CountingWrites {
+    fn graphql<'a>(&'a self, query: &'a str, variables: Value) -> BoxFut<'a, Result<Value>> {
+        self.counted(query, self.inner.graphql(query, variables))
+    }
+
+    fn graphql_with_headers<'a>(
+        &'a self,
+        query: &'a str,
+        variables: Value,
+        headers: &'a [(&'a str, &'a str)],
+    ) -> BoxFut<'a, Result<Value>> {
+        self.counted(query, self.inner.graphql_with_headers(query, variables, headers))
+    }
+}
+
 pub struct GhCli;
 
 impl GitHub for GhCli {

@@ -9864,6 +9864,115 @@ async fn the_board_flow_serves_the_last_good_view_as_stale_when_github_fails() {
 }
 
 #[tokio::test]
+async fn the_board_flow_never_serves_a_view_from_before_a_flow_write() {
+    let h = flowing(4);
+    for n in 1..=3 {
+        issue(&h, REPO, n, &[FLOW], n as u32);
+    }
+    h.github.set_body(REPO, 3, "## Flow\n- Blocked by: #1\n");
+    let s = crate::board::start(h).await;
+    let get_flow = || async {
+        let r = s.http.get(format!("{}/api/flow", s.base)).send().await.unwrap();
+        (r.status().as_u16(), r.json::<Value>().await.unwrap())
+    };
+    let srv = &s;
+    let edge = |body: Value| async move {
+        let r = srv
+            .http
+            .post(format!("{}/api/flow/edge", srv.base))
+            .header("Origin", &srv.base)
+            .header("X-Inspan-CSRF", srv.csrf())
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        r.json::<Value>().await.unwrap()
+    };
+    let down = || s.h.github.fault(Rule::on("flowIssues").fail(Failure::refused("GitHub is down")));
+
+    let (st, fresh) = get_flow().await;
+    assert_eq!((st, labels(&fresh["queue"])), (200, vec!["widgets#1".to_string(), "widgets#2".to_string()]));
+
+    down();
+    let added = edge(json!({"action": "add", "from": "acme/widgets#2", "to": "#1", "kind": "blockedBy"})).await;
+    assert_eq!((added["ok"].clone(), added["flow"].clone()), (json!(true), Value::Null), "{added}");
+    let (st, after_add) = get_flow().await;
+    assert_eq!(st, 502, "a GitHub write drops the view from before it: {after_add}");
+
+    s.h.github.clear_faults();
+    let (st, synced) = get_flow().await;
+    assert_eq!(
+        (st, synced["stale"].clone(), labels(&synced["queue"])),
+        (200, json!(false), vec!["widgets#1".to_string()])
+    );
+
+    down();
+    let dismissed = edge(json!({"action": "dismiss", "from": "acme/widgets#3", "to": "#1", "kind": "blockedBy"})).await;
+    assert_eq!(dismissed["status"], "dismissed", "{dismissed}");
+    let (st, after_dismiss) = get_flow().await;
+    assert_eq!(st, 502, "a dismissed edge drops the view from before it: {after_dismiss}");
+
+    s.h.github.clear_faults();
+    s.h.clock.advance_minutes(5);
+    let removed = edge(json!({"action": "remove", "from": "acme/widgets#2", "to": "#1", "kind": "blockedBy"})).await;
+    assert_eq!(removed["status"], "removed", "{removed}");
+    down();
+    let (st, cached) = get_flow().await;
+    assert_eq!(st, 200, "{cached}");
+    assert_eq!(cached["stale"], true, "{cached}");
+    assert_ne!(cached["syncedAt"], synced["syncedAt"], "the write's own read refreshes the fallback: {cached}");
+    assert_eq!(labels(&cached["queue"]), ["widgets#1", "widgets#2", "widgets#3"], "{cached}");
+
+    let noop = edge(json!({"action": "restore", "from": "acme/widgets#2", "to": "#1", "kind": "blockedBy"})).await;
+    assert_eq!(noop["status"], "notDismissed", "{noop}");
+    let (st, kept) = get_flow().await;
+    assert_eq!((st, kept["syncedAt"].clone()), (200, cached["syncedAt"].clone()), "a no-op keeps the fallback: {kept}");
+}
+
+#[tokio::test]
+async fn a_skip_or_a_peer_write_drops_the_last_good_flow_view() {
+    let h = flowing(1);
+    issue(&h, REPO, 1, &[FLOW, "priority: high"], 1);
+    issue(&h, REPO, 2, &[FLOW], 2);
+    let down = || h.github.fault(Rule::on("flowIssues").fail(Failure::refused("GitHub is down")));
+
+    let card = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+    assert_eq!(labels(&h.app.wf.flow_board().await.unwrap()["queue"]), ["widgets#1", "widgets#2"]);
+    h.app.wf.answer(&card, "skip").await.unwrap();
+    down();
+    assert!(h.app.wf.flow_board().await.is_err(), "a skip drops the view from before it");
+
+    h.github.clear_faults();
+    assert_eq!(labels(&h.app.wf.flow_board().await.unwrap()["queue"]), ["widgets#2"]);
+    let peer = h.peer();
+    let args = json!({"action": "add", "from": "acme/widgets#2", "to": "#1", "kind": "blockedBy"});
+    assert!(peer.wf.edit_flow_edge(serde_json::from_value(args).unwrap()).await.unwrap().ok);
+    down();
+    assert!(h.app.wf.flow_board().await.is_err(), "a write through another process drops the view from before it");
+
+    h.github.clear_faults();
+    assert_eq!(h.app.wf.flow_board().await.unwrap()["maxTickets"], 1);
+    let flow = json!({"repos": [REPO, TOOLS], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"});
+    std::fs::write(h.dir.path().join("inspan-config.json"), json!({"maxTicketsTotal": 8, "flow": flow}).to_string())
+        .unwrap();
+    h.app.wf.reload_config().await.unwrap();
+    down();
+    assert!(h.app.wf.flow_board().await.is_err(), "a flow config change drops the view from before it");
+
+    h.github.clear_faults();
+    assert_eq!(h.app.wf.flow_board().await.unwrap()["free"], 2);
+    std::fs::write(
+        h.dir.path().join("inspan-config.json"),
+        json!({"maxTicketsTotal": 8, "maxActiveWork": 3, "flow": flow}).to_string(),
+    )
+    .unwrap();
+    h.app.wf.reload_config().await.unwrap();
+    down();
+    assert!(h.app.wf.flow_board().await.is_err(), "a cap change drops the view from before it");
+}
+
+#[tokio::test]
 async fn an_auto_launch_moves_the_issue_to_in_progress() {
     let h = flowing_with(1, "auto");
     h.github.set_planning_statuses(REPO, &["Backlog", "Todo", "In progress", "In review", "Done"]);
