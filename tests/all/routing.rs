@@ -565,6 +565,209 @@ return { wide: text("route-wide"), short: text("route-short"), tip: tip().textCo
     assert!(tip.starts_with(&format!("No pool: launches run on claudeAgent, {OPUS}, effort high.")), "{tip}");
 }
 
+const RESERVE_SPOTS: &str = r##"
+const lms = (t) => ({ ...t, projectId: "p-lms", title: "lms", repo: "acme/lms", source: "AGENTS.md" });
+models.repoOverrides = [lms(models.ticket)];
+models.workerRepoOverrides = [lms(models.worker)];
+const views0 = fetchReply;
+fetchReply = (url, opts) => url === "/api/models" ? reply(200, models) : views0(url, opts);
+emitState(base);
+await refreshModels(true);
+const spot = (el) => ({ text: el.textContent, dots: el.querySelectorAll(".rdot.reserve").length });
+const out = {};
+for (const id of ["route-wide", "route-short", "route-tip", "launch-model-text", "ask-model-text",
+  "md-ticket-cur", "md-worker-cur", "md-ask-cur", "md-repo-list", "md-worker-list"]) out[id] = spot(q("#" + id));
+out["route-short"].ownLine = q("#route").classList.contains("at-reserve");
+const issues = q("#issues");
+issues.value = "https://github.com/acme/lms/issues/42";
+issues.dispatch("input");
+out.override = spot(q("#launch-model-text"));
+issues.value = "https://github.com/acme/lms/issues/42\nwidgets issue 380";
+issues.dispatch("input");
+out.mixed = spot(q("#launch-model-text"));
+issues.value = "lms issue 380";
+issues.dispatch("input");
+out.byRepo = spot(q("#launch-model-text"));
+modelsState.data.projects = [...(modelsState.data.projects || []), { id: "p-lms", title: "lms", remote: { host: "github.com", path: "acme/lms", port: 443 } }];
+issues.value = "lms issue 380";
+issues.dispatch("input");
+out.shorthand = spot(q("#launch-model-text"));
+q("#route-btn").dispatch("click");
+await tick();
+out.drawer = spot(q("#rp-members"));
+return out;
+"##;
+
+async fn reserve_spots(reserve: Option<f64>, left: Option<f64>) -> Value {
+    let b = Board::start(direct(reserve, left)).await;
+    b.h.app.wf.refresh_routing().await.unwrap();
+    let html = b.page().await;
+    let (st, views) = snapshot(&b).await;
+    let models = b.get("/api/models").await.1;
+    panel_page(&html, "", &st, &views, &format!("const models = {models};"), RESERVE_SPOTS)
+}
+
+#[tokio::test]
+async fn the_board_warns_wherever_a_direct_target_sits_inside_its_reserve() {
+    let r = reserve_spots(Some(10.0), Some(6.0)).await;
+    let note = "6% left, 10% reserve";
+    let warn = format!("At reserve: {note}");
+    assert_eq!(r["route-wide"]["text"], format!("claudeAgent · {OPUS} · high (no pool) · {note}"), "{r}");
+    assert_eq!(r["route-short"]["text"], format!("claudeAgent (no pool) · {note}"), "{r}");
+    assert_eq!(r["route-short"]["ownLine"], true, "{r}");
+    let why = "inside its 10% reserve with 6% left";
+    let spots = [
+        ("route-wide", note.to_string()),
+        ("route-short", note.to_string()),
+        ("route-tip", "claudeAgent · at reserve".to_string()),
+        ("route-tip", why.to_string()),
+        ("launch-model-text", warn.clone()),
+        ("override", warn.clone()),
+        ("ask-model-text", warn.clone()),
+        ("md-ticket-cur", warn.clone()),
+        ("md-worker-cur", warn.clone()),
+        ("md-ask-cur", warn.clone()),
+        ("md-repo-list", warn.clone()),
+        ("md-worker-list", warn.clone()),
+        ("drawer", "at reserve".to_string()),
+        ("drawer", "6% usage left".to_string()),
+        ("drawer", why.to_string()),
+    ];
+    for (id, want) in spots {
+        let text = r[id]["text"].as_str().unwrap();
+        assert!(text.contains(&want), "{id} lacks {want}: {text}");
+        assert_eq!(r[id]["dots"], 1, "{id} shows one reserve dot: {r}");
+    }
+    assert!(r["override"]["text"].as_str().unwrap().starts_with("lms: "), "{r}");
+    let mixed = r["mixed"]["text"].as_str().unwrap();
+    assert!(mixed.contains("others use") && mixed.contains(&format!("Others at reserve: {note}")), "{r}");
+    assert_eq!(r["mixed"]["dots"], 2, "{r}");
+    assert!(mixed.contains(&format!(" · lms at reserve: {note} · Others at reserve")), "{r}");
+    let shorthand = r["shorthand"]["text"].as_str().unwrap();
+    assert!(shorthand.starts_with("lms: ") && shorthand.ends_with(&format!(" · {warn}")), "{r}");
+    assert_eq!(r["shorthand"]["dots"], 1, "{r}");
+    assert_eq!(r["byRepo"], r["shorthand"], "a shorthand matches an override's repo without a project remote: {r}");
+}
+
+#[tokio::test]
+async fn the_board_shows_no_reserve_warning_above_the_reserve_or_without_one() {
+    for (reserve, left) in [(Some(10.0), Some(40.0)), (Some(0.0), Some(3.0)), (None, Some(0.0)), (Some(10.0), None)] {
+        let r = reserve_spots(reserve, left).await;
+        for (id, spot) in r.as_object().unwrap() {
+            let text = spot["text"].as_str().unwrap();
+            assert!(!text.contains("reserve"), "reserve {reserve:?}, left {left:?}: {id} warns: {text}");
+            assert_eq!(spot["dots"], 0, "reserve {reserve:?}, left {left:?}: {id}: {r}");
+        }
+        assert_eq!(r["route-short"]["text"], "claudeAgent (no pool)", "{r}");
+        assert_eq!(r["route-short"]["ownLine"], false, "{r}");
+        for (id, want) in [
+            ("drawer", "ready"),
+            ("md-repo-list", "lms (acme/lms)"),
+            ("override", "lms: "),
+            ("mixed", "others use"),
+            ("shorthand", "lms: "),
+            ("byRepo", "lms: "),
+            ("md-ask-cur", "claudeAgent"),
+        ] {
+            assert!(r[id]["text"].as_str().unwrap().contains(want), "{id} lacks {want}: {r}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_launch_line_follows_usage_across_the_reserve_without_a_reload() {
+    let mut by = serde_json::Map::new();
+    for (key, reserve, left) in
+        [("low", Some(10.0), Some(6.0)), ("high", Some(10.0), Some(40.0)), ("none", Some(0.0), Some(3.0))]
+    {
+        let b = Board::start(direct(reserve, left)).await;
+        by.insert(key.into(), b.get("/api/models").await.1);
+    }
+    let b = Board::start(direct(Some(10.0), Some(40.0))).await;
+    let html = b.page().await;
+    let by = Value::Object(by);
+    let r = run_page_async_with(
+        &html,
+        "",
+        &format!(
+            r##"async () => {{
+{PANEL}
+const by = {by};
+const down = (t) => ({{ ...t, error: "T3 capabilities unreachable" }});
+let cur = {{ ...by.high, ticket: down(by.high.ticket), worker: down(by.high.worker), ask: down(by.high.ask) }};
+fetchReply = (url) => url === "/api/models" ? reply(200, cur) : new Promise(() => {{}});
+const line = () => q("#launch-model-text").textContent;
+const poll = async () => {{ for (const f of intervals) f(); await tick(); }};
+const asks = () => fetches.filter((f) => f.url === "/api/models").length;
+await refreshModels(true);
+const first = asks();
+cur = by.high;
+await poll();
+const out = {{ before: line(), startsDown: asks() > first }};
+cur = by.low;
+await poll();
+out.inside = line();
+cur = by.high;
+await poll();
+out.above = line();
+cur = {{ ...by.none, projectsError: "T3 projects unreachable" }};
+await poll();
+cur = by.low;
+await poll();
+out.afterPartial = line();
+cur = {{ ...by.none, ask: {{ ...by.none.ask, error: "T3 capabilities unreachable" }} }};
+await poll();
+cur = by.low;
+await poll();
+out.afterTargetError = line();
+modelsState.busy.ticket = true;
+let n = asks();
+await poll();
+out.busyQuiet = asks() === n;
+modelsState.busy.ticket = false;
+cur = by.none;
+await poll();
+n = asks();
+await poll();
+out.quiet = asks() === n;
+cur = by.low;
+await refreshModels(true);
+cur = {{ ...by.none, worker: {{ mode: "pool", pool: "gone", error: "pool gone is not configured" }} }};
+await poll();
+n = asks();
+await poll();
+out.poolErrorQuiet = asks() === n;
+out.offBeforePartial = modelsState.reserveWatch === false;
+cur = {{ ...by.none, projectsError: "T3 projects unreachable" }};
+await refreshModels(true);
+n = asks();
+cur = by.low;
+await poll();
+out.startsPartial = asks() > n && line().includes("At reserve");
+out.fine = reserveNote({{ status: "reserve", usageLeft: 0.03, reserve: 0.04 }});
+out.tiny = reserveNote({{ status: "reserve", usageLeft: 0.003, reserve: 0.004 }});
+out.shorthands = ["lms issue 380", "lms#380", "acme/lms#380", "lms issue #380", "issue 380", "lms 380", "lms#0"].map(launchShorthand);
+return out;
+}}"##
+        ),
+    );
+    let warn = "At reserve: 6% left, 10% reserve";
+    assert!(!r["before"].as_str().unwrap().contains("reserve"), "{r}");
+    assert_eq!(r["startsDown"], true, "a first snapshot whose targets all failed still starts the poll: {r}");
+    assert!(r["inside"].as_str().unwrap().contains(warn), "{r}");
+    assert!(!r["above"].as_str().unwrap().contains("reserve"), "{r}");
+    assert!(r["afterPartial"].as_str().unwrap().contains(warn), "a partial snapshot keeps the poll going: {r}");
+    assert!(r["afterTargetError"].as_str().unwrap().contains(warn), "a target's own error keeps the poll going: {r}");
+    assert_eq!(r["busyQuiet"], true, "no poll while a model save or clear runs: {r}");
+    assert_eq!(r["quiet"], true, "no polling once no direct target has a reserve: {r}");
+    assert_eq!(r["poolErrorQuiet"], true, "a pool's own error does not keep the poll going: {r}");
+    assert_eq!(r["offBeforePartial"], true, "{r}");
+    assert_eq!(r["startsPartial"], true, "a partial snapshot after the poll stopped starts it again: {r}");
+    assert_eq!(r["fine"], "0.03% left, 0.04% reserve", "{r}");
+    assert_eq!(r["tiny"], "<0.01% left, <0.01% reserve", "{r}");
+    assert_eq!(r["shorthands"], json!(["lms", "lms", "acme/lms", "lms", null, null, null]), "{r}");
+}
+
 #[tokio::test]
 async fn a_failed_follow_up_capabilities_search_reports_the_instance_as_unknown() {
     let c = json!({"board": {"instanceId": "claude-a", "ticketModel": "claude-catalog", "ticketEffort": "high"}});

@@ -372,6 +372,12 @@ sentence.
   and source (`.inspan.json`, `AGENTS.md`, `user config`, `board setting`,
   or `default`) the launch will use; when an issue's repository overrides
   `models.ticket` in its `.inspan.json` or `AGENTS.md`, the board says so.
+  When a model that is not a pool runs on an instance inside its
+  [reserve](config.md#instance-reserves), the Launch and Ask model lines
+  and the current choices in Settings add an amber dot and
+  `At reserve: 6% left, 10% reserve`. Launching stays allowed. While any
+  such model has a reserve above 0, the board rereads the models every
+  minute, so the warning comes and goes with usage without a reload.
   The model pickers in [Settings](#settings), which the **Change** links
   beside Launch and Ask open, offer two modes for both ticket launches and the
   ask box: a **specific model** (provider
@@ -770,7 +776,12 @@ the default.
   weight. A limited member also shows its reset time, as in
   `claude-a 25% until 21:00`.
 - **Without a pool**, it names the one instance launches run on, such as
-  `claudeAgent (no pool)`.
+  `claudeAgent (no pool)`. When that instance's usage left is at or below
+  its [reserve](config.md#instance-reserves), it adds both, as in
+  `claudeAgent (no pool) · 6% left, 10% reserve`, with an amber dot. In a
+  narrow window the chip moves to its own line so the figures stay in view.
+  Launches still go there: the warning only tells you the instance is
+  running low.
 
 A dot before each member shows its state: filled green for ready, amber for
 held at its reserve, a red square for limited, grey for disabled or unable to

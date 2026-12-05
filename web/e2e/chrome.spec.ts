@@ -159,6 +159,17 @@ test("the routing popover lists every member over the panes", async ({ page, isM
   await expect(pop).toBeHidden();
 });
 
+test("a reserve warning keeps its figures in view on a narrow strip", async ({ page }) => {
+  const member = { instanceId: "claude-agent-on-the-shared-build-host", status: "reserve", share: 1, reason: "inside its 10% reserve with 6% left", running: 0, reserve: 10, usageLeft: 6 };
+  await open(page, {}, state({ ...ROUTING, mode: "single", pool: null, members: [member] }));
+  const btn = page.getByRole("button", { name: /^Launch routing/ });
+  const note = btn.locator(".route-note");
+  await expect(note).toHaveText("· 6% left, 10% reserve");
+  const fits = (el: Element) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= document.documentElement.clientWidth;
+  expect(await note.evaluate(fits)).toBe(true);
+  expect(await btn.evaluate(fits)).toBe(true);
+});
+
 test("the routing popover stays on screen at 860 px", async ({ page, isMobile }) => {
   test.skip(isMobile, "desktop width");
   await page.setViewportSize({ width: 860, height: 800 });

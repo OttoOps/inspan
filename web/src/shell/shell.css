@@ -147,6 +147,7 @@ a.hbtn { text-decoration: none; }
 .route-btn { max-width: 100%; min-width: 0; }
 .rm { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .route-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.route-note { flex: none; white-space: nowrap; }
 .rdot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--fg-3); }
 .rdot[data-status="ready"] { background: var(--emerald); }
 .rdot[data-status="reserve"] { background: var(--ochre); }
