@@ -320,6 +320,7 @@ pub struct RunCard {
 #[derive(Default)]
 pub(crate) struct RunWatch {
     epics: HashSet<String>,
+    exact: HashSet<String>,
     carded: HashSet<String>,
     threads: HashSet<String>,
     renames: HashMap<String, String>,
@@ -327,6 +328,7 @@ pub(crate) struct RunWatch {
 
 const EPIC_OFFER: &str = "flow_epic_offer:";
 pub(crate) const EPIC_GATE: &str = "epic_run";
+const SLUG_TAKEN: &str = "another issue took this issue's old slug, so remove its label by hand where it lives now";
 
 #[derive(Serialize, Deserialize)]
 struct EpicOffer {
@@ -1215,7 +1217,8 @@ impl Wf {
 
     fn epic_watchers(&self, run: &FlowRun, renames: &HashMap<String, String>) -> Result<(Vec<String>, Vec<Card>)> {
         let Some(epic) = run.live_epic(renames) else { return Ok((Vec::new(), Vec::new())) };
-        let same = |e: &str| run.placed() && epic_key(e).is_ok_and(|k| canon_key(renames, &k) == epic);
+        let placed = self.run_placed(run);
+        let same = |e: &str| placed && epic_key(e).is_ok_and(|k| canon_key(renames, &k) == epic);
         let cards: Vec<Card> =
             self.cards()?.into_iter().filter(|c| c.run.as_ref().is_some_and(|r| same(&r.epic))).collect();
         let mut tickets: Vec<String> = cards.iter().filter_map(|c| c.ticket.clone()).collect();
@@ -1226,7 +1229,7 @@ impl Wf {
             }
         }
         let parsed = epic.rsplit_once('#').and_then(|(r, n)| Some((r.to_string(), n.parse::<u64>().ok()?)));
-        if let Some((repo, n)) = parsed.filter(|_| run.placed()) {
+        if let Some((repo, n)) = parsed.filter(|_| placed) {
             for t in self.epic_ticket_threads(renames, &repo, n)? {
                 if !tickets.contains(&t) {
                     tickets.push(t);
@@ -1313,8 +1316,16 @@ impl Wf {
         Ok(canon_key(&self.repo_aliases_snapshot(), &epic_key(epic)?))
     }
 
+    fn run_placed(&self, run: &FlowRun) -> bool {
+        let retired = || {
+            let repo = run.epic().and_then(|e| epic_key(e).ok());
+            repo.is_some_and(|k| k.rsplit_once('#').is_some_and(|(r, _)| self.github_repo_retired(r)))
+        };
+        run.placed() && (run.epic_node.is_some() || !retired())
+    }
+
     fn run_on_epic(&self, run: &FlowRun, key: &str) -> bool {
-        if !run.placed() {
+        if !self.run_placed(run) {
             return false;
         }
         let renames = self.run_renames(std::iter::once(run));
@@ -1335,11 +1346,20 @@ impl Wf {
         let mut watch = RunWatch::default();
         let runs: Vec<FlowRun> = self.flow_runs()?.into_iter().rev().filter(|r| r.holds()).collect();
         watch.renames = self.run_renames(&runs);
+        let nodes = self.issue_nodes.lock().unwrap_or_else(|e| e.into_inner()).clone();
         for run in runs.iter().filter(|r| r.epic().is_some()) {
             watch.threads.extend(self.run_watchers(run));
-            let Some(epic) = run.live_epic(&watch.renames).filter(|_| run.placed()) else { continue };
-            for k in std::iter::once(epic).chain(run.nested.iter().map(RunIssue::key)) {
-                watch.epics.extend(key_forms(&watch.renames, &k));
+            let Some(epic) = run.live_epic(&watch.renames).filter(|_| self.run_placed(run)) else { continue };
+            let here =
+                |n: &&RunIssue| n.node.as_ref().is_none_or(|id| nodes.get(id).is_some_and(|(_, k)| *k == n.number));
+            for k in std::iter::once(epic).chain(run.nested.iter().filter(here).map(RunIssue::key)) {
+                match run.epic_node {
+                    Some(_) => watch.exact.insert(k),
+                    None => {
+                        watch.epics.extend(key_forms(&watch.renames, &k));
+                        true
+                    }
+                };
             }
         }
         watch.carded = self.cards()?.into_iter().filter(|c| c.run.is_some()).filter_map(|c| c.ticket).collect();
@@ -1348,20 +1368,30 @@ impl Wf {
 
     pub(crate) fn watches_run(&self, ln: &Link, watch: &RunWatch) -> bool {
         let on_run = || match ln.identity.issue.as_deref() {
-            Some(issue) => self.epic_canon_key(issue).is_ok_and(|k| watch.epics.contains(&k)),
+            Some(issue) => {
+                epic_key(issue).is_ok_and(|k| watch.exact.contains(&k))
+                    || self.epic_canon_key(issue).is_ok_and(|k| watch.epics.contains(&k))
+            }
             None => {
                 let (repo, _) = self.place(ln.project.as_deref(), &self.live_of(&ln.child).unwrap_or(Value::Null));
                 let split = |k: &String| k.rsplit_once('#').and_then(|(r, n)| Some((r.to_string(), n.parse().ok()?)));
-                watch
-                    .epics
-                    .iter()
-                    .filter_map(split)
-                    .any(|(r, n)| self.labels_issue(&watch.renames, &ln.label, repo.as_str(), &r, n))
+                let labels = |keys: &mut dyn Iterator<Item = String>, renames: &HashMap<String, String>| {
+                    keys.filter_map(|k| split(&k))
+                        .any(|(r, n)| self.labels_issue(renames, &ln.label, repo.as_str(), &r, n))
+                };
+                let own = |k: &&String| {
+                    split(k).is_some_and(|(r, _)| repo.as_str().is_some_and(|t| t.eq_ignore_ascii_case(&r)))
+                };
+                let (mine, others): (Vec<&String>, Vec<&String>) = watch.exact.iter().partition(own);
+                labels(&mut mine.into_iter().flat_map(|k| key_forms(&watch.renames, k)), &watch.renames)
+                    || labels(&mut others.into_iter().cloned(), &HashMap::new())
+                    || labels(&mut watch.epics.iter().cloned(), &watch.renames)
             }
         };
         let carded = ln.gate.as_deref() == Some(EPIC_GATE) && watch.carded.contains(&ln.child);
         let known = watch.threads.contains(&ln.child);
-        !ln.closed && ln.parent == BOARD && (carded || known || (!watch.epics.is_empty() && on_run()))
+        let any = !watch.epics.is_empty() || !watch.exact.is_empty();
+        !ln.closed && ln.parent == BOARD && (carded || known || (any && on_run()))
     }
 
     pub(crate) fn epic_offer_on_join(&self, ln: &Link) -> Result<()> {
@@ -1416,9 +1446,17 @@ impl Wf {
                 return None;
             }
         };
-        let key = canon_key(&self.repo_aliases_snapshot(), &node_key(repo, number));
-        if let Some(run) = runs.iter().find(|r| r.epic_node.is_none() && self.run_on_epic(r, &key)) {
-            return Some(run.id());
+        let trust = self.slug_runs_trust(repo, &runs).await;
+        if trust != Some(false) {
+            let rechecked = match trust {
+                Some(_) => self.flow_runs().ok().map(|rs| rs.into_iter().filter(FlowRun::holds).collect()),
+                None => None,
+            };
+            let key = canon_key(&self.repo_aliases_snapshot(), &node_key(repo, number));
+            let legacy = |r: &&FlowRun| r.epic_node.is_none() && self.run_on_epic(r, &key);
+            if let Some(run) = rechecked.as_ref().unwrap_or(&runs).iter().find(legacy) {
+                return Some(run.id());
+            }
         }
         if runs.iter().all(|r| r.epic_node.is_none()) {
             return None;
@@ -1435,19 +1473,45 @@ impl Wf {
         runs.iter().find(epic).map(FlowRun::id)
     }
 
+    async fn slug_runs_trust(&self, repo: &str, runs: &[FlowRun]) -> Option<bool> {
+        let legacy: Vec<&FlowRun> = runs.iter().filter(|r| r.epic_node.is_none()).collect();
+        if legacy.is_empty() || self.github_repo_confirmed(repo) {
+            return None;
+        }
+        let renamed = !canonicalize_repo(&self.run_renames(legacy), repo).eq_ignore_ascii_case(repo);
+        if !renamed {
+            return None;
+        }
+        match self.verify_github_repo_canonical(repo).await {
+            Ok(found) => Some(found.is_some()),
+            Err(e) => {
+                tracing::warn!("flow: checking {repo} before matching it to a run by name failed: {e:#}");
+                Some(false)
+            }
+        }
+    }
+
     pub(crate) async fn note_run_watcher(&self, ln: &Link) {
         if ln.closed || ln.parent != BOARD {
             return;
         }
         let parsed = ln.identity.issue.as_deref().and_then(|i| parse_github_issue_only(i.trim()));
-        let Some((owner, repo, number)) = parsed.as_ref().and_then(|p| p.github_parts()) else { return };
+        let named = parsed.clone().or_else(|| parse_github_issue_only(ln.label.trim()));
+        let Some((owner, repo, _)) = named.as_ref().and_then(|p| p.github_parts()) else { return };
         let runs: Vec<FlowRun> = match self.flow_runs() {
-            Ok(runs) => runs.into_iter().filter(|r| r.holds() && r.epic_node.is_some()).collect(),
+            Ok(runs) => runs.into_iter().filter(FlowRun::holds).collect(),
             Err(e) => {
                 tracing::warn!("flow: reading the runs for {}'s join failed: {e:#}", ln.label);
                 return;
             }
         };
+        if runs.iter().any(|r| r.epic().is_some())
+            && let Err(e) = self.recheck_github_redirect(&format!("{owner}/{repo}")).await
+        {
+            tracing::warn!("flow: rechecking {owner}/{repo}'s cached redirect for {}'s join failed: {e:#}", ln.label);
+        }
+        let Some((owner, repo, number)) = parsed.as_ref().and_then(|p| p.github_parts()) else { return };
+        let runs: Vec<FlowRun> = runs.into_iter().filter(|r| r.epic_node.is_some()).collect();
         if runs.is_empty() {
             return;
         }
@@ -1747,15 +1811,35 @@ impl Wf {
             Some(epic) => Some((epic, self.verified_notice_renames(&run).await?)),
             None => None,
         };
+        let stranded: Vec<String> = match action {
+            RunAction::Cancel => run
+                .members
+                .iter()
+                .filter(|m| run.opted_in.contains(&m.id) && m.node.is_none() && self.github_repo_retired(&m.repo))
+                .map(|m| m.id.clone())
+                .collect(),
+            _ => Vec::new(),
+        };
+        run.opted_in.retain(|id| !stranded.contains(id));
         run.state = to;
         run.updated_at = self.now();
         self.save_run(&run)?;
-        let mut opt_out = None;
+        if !stranded.is_empty() {
+            self.flow_event(&format!(
+                "Flow run {} left the label on {}: another issue took their old slug, so remove it by hand where \
+                 each lives now",
+                run.id(),
+                stranded.join(", ")
+            ));
+        }
+        let mut opt_out = (!stranded.is_empty()).then(|| {
+            stranded.iter().map(|id| json!({"issue": id, "status": "error", "error": SLUG_TAKEN})).collect::<Vec<_>>()
+        });
         if action == RunAction::Cancel && !run.opted_in.is_empty() {
             let (outcomes, pending) = self.run_opt_out(&run).await?;
             run.opted_in = pending;
             self.save_run(&run)?;
-            opt_out = Some(outcomes);
+            opt_out.get_or_insert_with(Vec::new).extend(outcomes);
         }
         let mut out = json!({"run": run.summary()});
         if let Some(outcomes) = opt_out {
@@ -1789,6 +1873,10 @@ impl Wf {
         let view = self.flow_view(true).await?;
         let (mut out, mut pending) = (Vec::new(), Vec::new());
         for m in run.members.iter().filter(|m| run.opted_in.contains(&m.id)) {
+            if m.node.is_none() && self.github_repo_retired(&m.repo) {
+                out.push(json!({"issue": m.id, "status": "error", "error": SLUG_TAKEN}));
+                continue;
+            }
             if m.node.as_ref().is_some_and(|id| run.unplaced.contains(id)) {
                 pending.push(m.id.clone());
                 let error = "GitHub could not place this issue, so its label stays until a retry";

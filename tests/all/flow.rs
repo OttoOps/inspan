@@ -10954,3 +10954,478 @@ async fn a_ticket_on_an_old_slug_github_cannot_confirm_hears_nothing_of_the_move
 async fn a_ticket_on_an_old_slug_github_answers_with_an_error_hears_nothing_of_the_moved_runs_end() {
     an_unconfirmed_old_slug_ticket_after(Failure::typed("RATE_LIMITED", "API rate limit exceeded")).await;
 }
+
+fn rename_seen_then_old_slug_recreated(h: &H) {
+    h.github.add_repo(GIZMOS);
+    for n in 10..=12 {
+        h.github.set_issue(GIZMOS, h.github.issue(REPO, n).unwrap());
+    }
+    h.github.alias_repo(REPO, GIZMOS);
+}
+
+fn recreate_old_slug(h: &H) {
+    h.github.unalias_repo(REPO);
+    for n in 10..=12 {
+        issue(h, REPO, n, &[], n as u32);
+    }
+}
+
+#[tokio::test]
+async fn a_cached_redirect_to_a_moved_run_is_rechecked_before_its_cancel_notice_and_a_launch_brief() {
+    let h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    rename_seen_then_old_slug_recreated(&h);
+    reconcile(&h).await;
+    result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
+    result(&h.exec("async () => wf.flow.resume({ run: 'run-1' })").await);
+    h.wf(
+        "mcp:g10",
+        "join",
+        json!({"parent": BOARD, "label": "gizmos#10", "role": "ticket", "issue": "acme/gizmos#10"}),
+    )
+    .await;
+    recreate_old_slug(&h);
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+    assert!(r["epicRun"]["run"].is_null(), "a launch on the recreated slug is not briefed as the run's watcher: {r}");
+    let u10 = join_launched(&h, 10).await;
+    h.app.wf.board_tick().await.unwrap();
+    assert_eq!(tree_row(&h, "mcp:g10")["isEpicWatcher"], true, "{}", tree_row(&h, "mcp:g10"));
+    assert_ne!(tree_row(&h, &u10)["isEpicWatcher"], true, "{}", tree_row(&h, &u10));
+
+    result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+
+    assert!(
+        told(&h, "mcp:g10").iter().any(|m| m.contains("epic acme/gizmos#10 was cancelled")),
+        "{:?}",
+        told(&h, "mcp:g10")
+    );
+    assert!(!told(&h, &u10).iter().any(|m| m.contains("was cancelled")), "{:?}", told(&h, &u10));
+}
+
+fn strip_run_nodes(h: &H) {
+    for (seq, data) in h.app.store.flow_runs().unwrap() {
+        let mut run: Value = serde_json::from_str(&data).unwrap();
+        let obj = run.as_object_mut().unwrap();
+        obj.remove("epicNode");
+        obj.remove("tracked");
+        for list in ["members", "nested"] {
+            for m in obj.get_mut(list).and_then(Value::as_array_mut).into_iter().flatten() {
+                m.as_object_mut().unwrap().remove("node");
+            }
+        }
+        h.app.store.flow_run_update(seq, &run.to_string()).unwrap();
+    }
+}
+
+async fn legacy_run_cached_on_a_recreated_slug() -> H {
+    let h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    rename_seen_then_old_slug_recreated(&h);
+    reconcile(&h).await;
+    result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
+    result(&h.exec("async () => wf.flow.resume({ run: 'run-1' })").await);
+    strip_run_nodes(&h);
+    recreate_old_slug(&h);
+    h
+}
+
+#[tokio::test]
+async fn a_run_without_node_ids_rechecks_a_cached_redirect_before_briefing_a_launch_as_its_watcher() {
+    let h = legacy_run_cached_on_a_recreated_slug().await;
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+
+    assert!(r["epicRun"]["run"].is_null(), "a launch on the recreated slug is not briefed as the run's watcher: {r}");
+}
+
+#[tokio::test]
+async fn a_run_without_node_ids_rechecks_its_members_old_slug_before_briefing_a_launch_as_its_watcher() {
+    let mut h = legacy_run_cached_on_a_recreated_slug().await;
+    h.reopen();
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+
+    assert!(r["epicRun"]["run"].is_null(), "a launch on the recreated slug is not briefed as the run's watcher: {r}");
+}
+
+#[tokio::test]
+async fn a_run_without_node_ids_briefs_no_watcher_by_a_cached_redirect_github_cannot_recheck() {
+    let h = legacy_run_cached_on_a_recreated_slug().await;
+    h.github.fault(Rule::on("repoCanonical").fail(Failure::down("GitHub is unreachable")));
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+
+    assert!(r["epicRun"]["run"].is_null(), "an unconfirmed slug is not briefed as the run's watcher: {r}");
+}
+
+async fn moved_run_cached_on_a_recreated_slug() -> H {
+    let h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    rename_seen_then_old_slug_recreated(&h);
+    reconcile(&h).await;
+    result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
+    result(&h.exec("async () => wf.flow.resume({ run: 'run-1' })").await);
+    recreate_old_slug(&h);
+    h
+}
+
+#[tokio::test]
+async fn a_ticket_joining_on_a_recreated_slug_is_not_flagged_as_the_moved_runs_watcher() {
+    let h = moved_run_cached_on_a_recreated_slug().await;
+    h.fake.put(inspan::fake::thread("mcp:u10", "running", T0));
+    h.wf(
+        "mcp:u10",
+        "join",
+        json!({"parent": BOARD, "label": "widgets#10", "role": "ticket", "issue": "acme/widgets#10"}),
+    )
+    .await;
+    h.fake.put(inspan::fake::thread("mcp:g10", "running", T0));
+    h.wf(
+        "mcp:g10",
+        "join",
+        json!({"parent": BOARD, "label": "gizmos#10", "role": "ticket", "issue": "acme/gizmos#10"}),
+    )
+    .await;
+    h.app.wf.board_tick().await.unwrap();
+
+    assert_ne!(tree_row(&h, "mcp:u10")["isEpicWatcher"], true, "{}", tree_row(&h, "mcp:u10"));
+    assert_eq!(tree_row(&h, "mcp:g10")["isEpicWatcher"], true, "{}", tree_row(&h, "mcp:g10"));
+}
+
+#[tokio::test]
+async fn a_ticket_joining_while_github_cannot_recheck_its_slug_is_not_flagged_as_the_moved_runs_watcher() {
+    let h = moved_run_cached_on_a_recreated_slug().await;
+    h.github.fault(Rule::on("repoCanonical").fail(Failure::down("GitHub is unreachable")));
+    h.fake.put(inspan::fake::thread("mcp:u10", "running", T0));
+    h.wf(
+        "mcp:u10",
+        "join",
+        json!({"parent": BOARD, "label": "widgets#10", "role": "ticket", "issue": "acme/widgets#10"}),
+    )
+    .await;
+
+    assert_ne!(tree_row(&h, "mcp:u10")["isEpicWatcher"], true, "{}", tree_row(&h, "mcp:u10"));
+}
+
+#[tokio::test]
+async fn a_ticket_joining_by_label_on_a_recreated_slug_is_not_flagged_as_the_moved_runs_watcher() {
+    let h = moved_run_cached_on_a_recreated_slug().await;
+    h.fake.put(inspan::fake::thread("mcp:u10", "running", T0));
+    h.wf("mcp:u10", "join", json!({"parent": BOARD, "label": "acme/widgets#10", "role": "ticket"})).await;
+
+    assert_ne!(tree_row(&h, "mcp:u10")["isEpicWatcher"], true, "{}", tree_row(&h, "mcp:u10"));
+}
+
+#[tokio::test]
+async fn a_run_without_node_ids_moved_only_in_the_cache_hears_and_briefs_no_ticket_on_its_recreated_slug() {
+    let h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    strip_run_nodes(&h);
+    rename_seen_then_old_slug_recreated(&h);
+    reconcile(&h).await;
+    recreate_old_slug(&h);
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+    let u10 = join_launched(&h, 10).await;
+    result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+
+    assert!(r["epicRun"]["run"].is_null(), "a launch on the recreated slug is not briefed as the run's watcher: {r}");
+    assert!(!told(&h, &u10).iter().any(|m| m.contains("was cancelled")), "{:?}", told(&h, &u10));
+}
+
+#[tokio::test]
+async fn a_run_without_node_ids_briefs_no_watcher_on_a_slug_github_no_longer_finds() {
+    let h = legacy_run_cached_on_a_recreated_slug().await;
+    h.github.fault(Rule::on("repoCanonical").fail(Failure::typed("NOT_FOUND", "Repository not visible")));
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+    let u10 = join_launched(&h, 10).await;
+    result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+
+    assert!(r["epicRun"]["run"].is_null(), "a slug GitHub cannot find is not briefed as the run's watcher: {r}");
+    assert!(!told(&h, &u10).iter().any(|m| m.contains("was cancelled")), "{:?}", told(&h, &u10));
+}
+
+#[tokio::test]
+async fn a_run_without_node_ids_tells_no_ticket_on_its_recreated_slug_when_the_cancel_rechecks_first() {
+    let h = flowing(2);
+    issue(&h, REPO, 10, &[], 1);
+    for n in [11, 12] {
+        issue(&h, TOOLS, n, &[], n as u32);
+        h.github.set_parent(TOOLS, n, (REPO, 10));
+    }
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
+    strip_run_nodes(&h);
+    h.github.add_repo(GIZMOS);
+    h.github.set_issue(GIZMOS, h.github.issue(REPO, 10).unwrap());
+    h.github.alias_repo(REPO, GIZMOS);
+    for n in [11, 12] {
+        h.github.set_parent(TOOLS, n, (GIZMOS, 10));
+    }
+    reconcile(&h).await;
+    recreate_old_slug(&h);
+    h.github.fault(Rule::on("repoCanonical").call(1).fail(Failure::down("GitHub is unreachable")));
+    ticket(&h, "mcp:u10", "acme/widgets#10").await;
+
+    result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+
+    assert!(!told(&h, "mcp:u10").iter().any(|m| m.contains("was cancelled")), "{:?}", told(&h, "mcp:u10"));
+}
+
+#[tokio::test]
+async fn a_label_only_ticket_in_the_recreated_repos_project_is_not_flagged_as_the_moved_runs_watcher() {
+    let h = moved_run_cached_on_a_recreated_slug().await;
+    h.github.fault(Rule::on("repoCanonical").fail(Failure::down("GitHub is unreachable")));
+    let mut th = inspan::fake::thread("mcp:u10", "running", T0);
+    th["projectId"] = json!("p-widgets");
+    h.fake.put(th);
+    h.app.wf.board_tick().await.unwrap();
+    h.wf("mcp:u10", "join", json!({"parent": BOARD, "label": "acme/widgets#10", "role": "ticket"})).await;
+
+    let row = tree_row(&h, "mcp:u10");
+    assert_eq!(row["repo"], REPO, "{row}");
+    assert_ne!(row["isEpicWatcher"], true, "{row}");
+}
+
+#[tokio::test]
+async fn a_nested_epic_whose_placement_was_dropped_flags_no_ticket_on_its_recreated_slug() {
+    let h = flowing(2);
+    issue(&h, TOOLS, 20, &[], 1);
+    epic(&h);
+    h.github.set_parent(REPO, 10, (TOOLS, 20));
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/tools#20' })").await);
+    rename_seen_then_old_slug_recreated(&h);
+    reconcile(&h).await;
+    recreate_old_slug(&h);
+    h.fake.put(inspan::fake::thread("mcp:u10", "running", T0));
+    h.wf(
+        "mcp:u10",
+        "join",
+        json!({"parent": BOARD, "label": "widgets#10", "role": "ticket", "issue": "acme/widgets#10"}),
+    )
+    .await;
+
+    assert_ne!(tree_row(&h, "mcp:u10")["isEpicWatcher"], true, "{}", tree_row(&h, "mcp:u10"));
+}
+
+#[tokio::test]
+async fn a_run_without_node_ids_follows_a_redirect_github_moves_on_to_a_newer_name() {
+    let h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    strip_run_nodes(&h);
+    rename_seen_then_old_slug_recreated(&h);
+    reconcile(&h).await;
+    let sprockets = "acme/sprockets";
+    h.github.add_repo(sprockets);
+    for n in 10..=12 {
+        h.github.set_issue(sprockets, h.github.issue(GIZMOS, n).unwrap());
+    }
+    h.github.remove_repo(GIZMOS);
+    h.github.alias_repo(GIZMOS, sprockets);
+    h.github.alias_repo(REPO, sprockets);
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+
+    assert_eq!(r["epicRun"]["run"], "run-1", "{r}");
+}
+
+#[tokio::test]
+async fn cancelling_a_run_without_node_ids_keeps_the_label_on_the_issues_that_took_its_old_slug() {
+    let h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
+    strip_run_nodes(&h);
+    rename_seen_then_old_slug_recreated(&h);
+    reconcile(&h).await;
+    recreate_old_slug(&h);
+    for n in [11, 12] {
+        relabel(&h, n, &[FLOW]);
+    }
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+
+    let cancel = result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+
+    for n in [11, 12] {
+        let issue = h.github.issue(REPO, n).unwrap();
+        assert!(
+            issue["labels"]["nodes"].as_array().unwrap().iter().any(|l| l["name"] == FLOW),
+            "widgets#{n} lost its label: {cancel}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_cancelled_run_without_node_ids_holds_no_issue_that_took_its_members_old_slug() {
+    let h = flowing(4);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
+    strip_run_nodes(&h);
+    rename_seen_then_old_slug_recreated(&h);
+    reconcile(&h).await;
+    recreate_old_slug(&h);
+    relabel(&h, 12, &[FLOW]);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+
+    let cancel = result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+    let out = next(&h).await;
+
+    assert_eq!(cancel["optOut"][1]["status"], "error", "{cancel}");
+    let offered = ["offered", "picked"].iter().flat_map(|k| out[*k].as_array().unwrap());
+    assert!(offered.into_iter().any(|o| o["label"] == "widgets#12"), "cancel={cancel}, next={out}");
+}
+
+#[tokio::test]
+async fn a_run_without_node_ids_does_not_follow_its_old_slug_into_another_repos_rename() {
+    let h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    strip_run_nodes(&h);
+    rename_seen_then_old_slug_recreated(&h);
+    reconcile(&h).await;
+    recreate_old_slug(&h);
+    issue(&h, "acme/sprockets", 10, &[], 10);
+    h.github.alias_repo(REPO, "acme/sprockets");
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+
+    assert!(r["epicRun"]["run"].is_null(), "the repo that took the old slug and moved on is not the run's: {r}");
+}
+
+#[tokio::test]
+async fn a_launch_briefs_a_run_without_node_ids_by_the_redirect_its_last_check_confirms() {
+    let h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    strip_run_nodes(&h);
+    rename_seen_then_old_slug_recreated(&h);
+    reconcile(&h).await;
+    let sprockets = "acme/sprockets";
+    h.github.add_repo(sprockets);
+    for n in 10..=12 {
+        h.github.set_issue(sprockets, h.github.issue(GIZMOS, n).unwrap());
+    }
+    h.github.remove_repo(GIZMOS);
+    h.github.alias_repo(GIZMOS, sprockets);
+    h.github.alias_repo(REPO, sprockets);
+    h.github.fault(Rule::on("repoCanonical").call(1).fail(Failure::down("GitHub is unreachable")));
+    h.github.fault(Rule::on("repoCanonical").call(2).fail(Failure::down("GitHub is unreachable")));
+    h.github.fault(Rule::on("flowTickets").fail(Failure::down("GitHub is unreachable")));
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+
+    assert_eq!(r["epicRun"]["run"], "run-1", "{r}");
+}
+
+#[tokio::test]
+async fn a_cancel_retried_after_a_restart_keeps_the_label_on_the_issue_that_took_a_members_old_slug() {
+    let mut h = flowing(4);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
+    strip_run_nodes(&h);
+    rename_seen_then_old_slug_recreated(&h);
+    reconcile(&h).await;
+    recreate_old_slug(&h);
+    relabel(&h, 12, &[FLOW]);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+    h.github.fault(Rule::on("flowIssues").fail(Failure::down("GitHub is unreachable")));
+    let _ = h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await;
+    h.github.clear_faults_on("flowIssues");
+    h.reopen();
+
+    let retry = h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await;
+
+    let issue = h.github.issue(REPO, 12).unwrap();
+    assert!(issue["labels"]["nodes"].as_array().unwrap().iter().any(|l| l["name"] == FLOW), "{retry:?}");
+}
+
+#[tokio::test]
+async fn a_failed_check_of_a_moved_redirects_old_target_does_not_strand_the_run() {
+    let h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    strip_run_nodes(&h);
+    rename_seen_then_old_slug_recreated(&h);
+    reconcile(&h).await;
+    let sprockets = "acme/sprockets";
+    h.github.add_repo(sprockets);
+    for n in 10..=12 {
+        h.github.set_issue(sprockets, h.github.issue(GIZMOS, n).unwrap());
+    }
+    h.github.remove_repo(GIZMOS);
+    h.github.alias_repo(REPO, sprockets);
+    h.github.alias_repo(GIZMOS, sprockets);
+    h.github.fault(Rule::on("repoCanonical").call(2).fail(Failure::down("GitHub is unreachable")));
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#99' })").await);
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+
+    assert_eq!(r["epicRun"]["run"], "run-1", "{r}");
+}
+
+#[tokio::test]
+async fn a_cancel_keeps_the_label_on_an_issue_its_own_graph_read_finds_took_a_members_old_slug() {
+    let h = flowing(4);
+    epic(&h);
+    relabel(&h, 12, &[LANE]);
+    let started = result(&h.exec("async () => wf.flow.start({ lane: 'alpha' })").await);
+    assert_eq!(started["run"]["optedIn"], json!(["acme/widgets#12"]));
+    result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
+    strip_run_nodes(&h);
+
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").call(1).gate(&gate));
+    let (cancel, ()) = within("the cancel", async {
+        tokio::join!(h.exec("async () => wf.flow.cancel({ run: 'run-1' })"), async {
+            gate.arrived().await;
+            rename_seen_then_old_slug_recreated(&h);
+            graph(&h).await;
+            recreate_old_slug(&h);
+            relabel(&h, 12, &[FLOW]);
+            gate.release();
+        })
+    })
+    .await;
+
+    let cancel = result(&cancel);
+    let issue = h.github.issue(REPO, 12).unwrap();
+    assert!(
+        issue["labels"]["nodes"].as_array().unwrap().iter().any(|l| l["name"] == FLOW),
+        "replacement lost its label: {cancel}"
+    );
+}
+
+#[tokio::test]
+async fn the_board_feed_keeps_the_manual_label_cleanup_when_a_cancels_graph_read_fails() {
+    let h = flowing(4);
+    epic(&h);
+    relabel(&h, 12, &[LANE]);
+    issue(&h, TOOLS, 20, &[LANE], 20);
+    let started = result(&h.exec("async () => wf.flow.start({ lane: 'alpha' })").await);
+    assert_eq!(started["run"]["optedIn"].as_array().unwrap().len(), 2, "{started}");
+    result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
+    strip_run_nodes(&h);
+    rename_seen_then_old_slug_recreated(&h);
+    graph(&h).await;
+    recreate_old_slug(&h);
+    graph(&h).await;
+
+    h.github.fault(Rule::on("flowIssues").fail(Failure::down("GitHub is unreachable")));
+    let failed = h.app.wf.run_set("run-1", inspan::flow_run::RunAction::Cancel).await;
+    assert!(failed.is_err(), "{failed:?}");
+    h.github.clear_faults_on("flowIssues");
+    let feed = h.app.wf.feed(20).unwrap();
+    assert!(
+        feed.iter().any(|e| e["head"].as_str().unwrap_or_default().contains("left the label on acme/widgets#12")),
+        "{feed:?}"
+    );
+}

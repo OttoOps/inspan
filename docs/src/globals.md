@@ -863,7 +863,17 @@ a cancel leaves the label on any member it cannot place, or whose slug now
 names another issue, and reports it as an `error` outcome to retry; and the run does not finish while a member or
 tracked sub-issue waits to be placed, or in a pick whose lookup moved one. `wf.flow.runs()` names the epic and
 members where they live now. A run started before Inspan kept node IDs
-matches by slug only.
+matches by slug only. Inspan caches GitHub's redirects from old repository
+names, and checks a cached redirect with GitHub again before a launch or a
+join uses it, so a ticket on a repository that took an old name is neither
+briefed nor flagged as a moved run's watcher. A run with node IDs flags a
+ticket by its epic's current slug, or by an old label in the epic's own
+repository, never through a cached redirect. For a run without node IDs, a
+slug match that rests on a rename needs GitHub to place the old name first.
+Once GitHub ends a cached redirect, or points it at a repository the old
+target did not become, such a run on the old name lets only its known
+watchers hear it until Inspan restarts. Its cancel leaves the label on its
+members there and reports each as an `error` outcome to clear by hand.
 
 When an epic run starts, finishes or is cancelled, Inspan sends a `[inspan reply]`
 to each open board ticket on the epic, its watcher, and the start resolves the

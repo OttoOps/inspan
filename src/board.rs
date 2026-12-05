@@ -1878,18 +1878,37 @@ impl Wf {
         let mut aliases = self.repo_aliases.lock().unwrap_or_else(|e| e.into_inner());
         let mut confirmed = self.repo_confirmed.lock().unwrap_or_else(|e| e.into_inner());
         if requested.eq_ignore_ascii_case(canonical) {
+            if aliases.contains_key(&key) {
+                self.retire_github_repo(requested);
+            }
             aliases.remove(&key);
             confirmed.insert(key);
         } else {
             confirmed.remove(&key);
+            if aliases.get(&key).is_some_and(|old| !old.eq_ignore_ascii_case(canonical)) {
+                self.forget_nodes_placed_in(requested);
+            }
             aliases.insert(key, canonical.to_string());
         }
     }
 
     pub(crate) fn forget_github_repo_alias(&self, repo: &str) {
         let key = repo.to_ascii_lowercase();
-        self.repo_aliases.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+        let mut aliases = self.repo_aliases.lock().unwrap_or_else(|e| e.into_inner());
+        if aliases.contains_key(&key) {
+            self.retire_github_repo(repo);
+        }
+        aliases.remove(&key);
         self.repo_confirmed.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+    }
+
+    fn retire_github_repo(&self, repo: &str) {
+        self.repo_retired.lock().unwrap_or_else(|e| e.into_inner()).insert(repo.to_ascii_lowercase());
+        self.forget_nodes_placed_in(repo);
+    }
+
+    fn forget_nodes_placed_in(&self, repo: &str) {
+        self.issue_nodes.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, (r, _)| !r.eq_ignore_ascii_case(repo));
     }
 
     pub(crate) fn repo_aliases_snapshot(&self) -> std::collections::HashMap<String, String> {
@@ -1902,6 +1921,14 @@ impl Wf {
             map.entry(repo.clone()).or_insert_with(|| repo.clone());
         }
         map
+    }
+
+    pub(crate) fn github_repo_retired(&self, repo: &str) -> bool {
+        self.repo_retired.lock().unwrap_or_else(|e| e.into_inner()).contains(&repo.to_ascii_lowercase())
+    }
+
+    pub(crate) fn github_repo_confirmed(&self, repo: &str) -> bool {
+        self.repo_confirmed.lock().unwrap_or_else(|e| e.into_inner()).contains(&repo.to_ascii_lowercase())
     }
 
     fn has_github_repo_alias(&self, repo: &str) -> bool {
@@ -1921,25 +1948,42 @@ impl Wf {
         cur
     }
 
-    pub(crate) async fn verify_github_repo_canonical(&self, repo: &str) -> Result<Option<String>> {
+    async fn read_github_repo_canonical(&self, repo: &str) -> Result<Option<String>> {
         let Some((owner, name)) = repo.split_once('/') else {
             return Ok(None);
         };
         let resp = self.github.graphql(REPO_CANONICAL_QUERY, json!({"owner": owner, "name": name})).await?;
-        let canonical = resp["data"]["repository"]["nameWithOwner"].as_str().filter(|s| s.contains('/'));
-        match canonical {
-            Some(fresh) => {
-                self.record_github_repo_alias(repo, fresh);
-                Ok(Some(fresh.to_string()))
-            }
+        match resp["data"]["repository"]["nameWithOwner"].as_str().filter(|s| s.contains('/')) {
+            Some(fresh) => Ok(Some(fresh.to_string())),
             None if resp["errors"].as_array().is_some_and(|es| es.iter().any(|e| e["type"] != "NOT_FOUND")) => {
                 bail!("{}", crate::github::errors(&resp).unwrap_or_default())
             }
-            None => {
-                self.forget_github_repo_alias(repo);
-                Ok(None)
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) async fn verify_github_repo_canonical(&self, repo: &str) -> Result<Option<String>> {
+        let Some(fresh) = self.read_github_repo_canonical(repo).await? else {
+            self.forget_github_repo_alias(repo);
+            return Ok(None);
+        };
+        let prior =
+            self.repo_aliases.lock().unwrap_or_else(|e| e.into_inner()).get(&repo.to_ascii_lowercase()).cloned();
+        if let Some(prior) = prior.filter(|p| !p.eq_ignore_ascii_case(&fresh) && !repo.eq_ignore_ascii_case(&fresh)) {
+            let chained = self.read_github_repo_canonical(&prior).await?;
+            if !chained.is_some_and(|c| c.eq_ignore_ascii_case(&fresh)) {
+                self.retire_github_repo(repo);
             }
         }
+        self.record_github_repo_alias(repo, &fresh);
+        Ok(Some(fresh))
+    }
+
+    pub(crate) async fn recheck_github_redirect(&self, repo: &str) -> Result<()> {
+        if self.has_github_repo_alias(repo) {
+            self.verify_github_repo_canonical(repo).await?;
+        }
+        Ok(())
     }
 
     pub(crate) fn same_issue_slug(&self, a: &str, b: &str) -> bool {
@@ -3082,6 +3126,9 @@ impl Wf {
     pub(crate) async fn claim_launch(&self, raw: &str) -> Result<Option<LaunchClaim<'_>>> {
         let Some(issue) = parse_issue(raw).filter(|i| i.tracker == Tracker::Github) else { return Ok(None) };
         let Some((owner, repo, number)) = issue.github_parts() else { return Ok(None) };
+        if let Err(e) = self.recheck_github_redirect(&format!("{owner}/{repo}")).await {
+            tracing::warn!("rechecking {owner}/{repo}'s cached redirect before launching {raw} failed: {e:#}");
+        }
         if !self.epic_preview_on() {
             return Ok(None);
         }
