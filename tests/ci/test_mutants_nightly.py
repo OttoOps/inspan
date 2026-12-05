@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import contextlib
+import gzip
 import importlib.util
 import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -16,7 +18,15 @@ mn = importlib.util.module_from_spec(spec)
 sys.modules["mutants_nightly"] = mn
 spec.loader.exec_module(mn)
 
-SCHEDULED = {"event": "schedule", "displayTitle": "mutants-nightly, scheduled"}
+SCHEDULED = {"event": "schedule", "displayTitle": "mutants-nightly full, scheduled"}
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "run-47409586213.json.gz"
+STOPPED_SHORT = {2, 4, 19, 34, 101, 153, 172, 202}
+
+
+def run_47409586213() -> tuple[list[str], dict]:
+    with gzip.open(FIXTURE, "rt") as f:
+        data = json.load(f)
+    return [m["name"] for m in data["mutants"]], data["outcomes"]
 
 
 def dispatch(mode: str, width: int) -> dict[str, str]:
@@ -336,13 +346,17 @@ class TestAlert(unittest.TestCase):
             ["Jobs failed: `mutants`.", "Jobs were cancelled: `report`."],
         )
 
-    def test_lost_shards_alert_only_on_the_second_run_in_a_row(self) -> None:
-        self.assertEqual(mn.alert_reasons(self.ok, "3 7", "", ""), [])
+    def test_ungraded_mutants_alert_only_on_the_second_run_in_a_row(self) -> None:
+        self.assertEqual(mn.alert_reasons(self.ok, "3", "", ""), [])
         self.assertEqual(mn.alert_reasons(self.ok, "", "4", "u"), [])
-        reasons = mn.alert_reasons(self.ok, "3 7", "4", "https://example.test/run")
-        self.assertEqual(len(reasons), 1)
-        self.assertIn("shards 3, 7 on this run", reasons[0])
-        self.assertIn("shards 4 on the previous run (https://example.test/run)", reasons[0])
+        reasons = mn.alert_reasons(self.ok, "3", "2 4 19", "https://example.test/run")
+        self.assertEqual(
+            reasons,
+            [
+                "Mutants were left ungraded on two runs in a row: 3 on this run after its finish job, "
+                "and some on the previous run (https://example.test/run)."
+            ],
+        )
 
 
 class TestSurvivors(unittest.TestCase):
@@ -406,3 +420,232 @@ class TestSurvivors(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPackRun47409586213(unittest.TestCase):
+    """Run 47409586213 graded 2,674 of 2,684 mutants into 254 round-robin shards."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.names, outcomes = run_47409586213()
+        cls.measured = mn.measured_seconds(outcomes["outcomes"])
+        cls.costs = mn.estimate(cls.names, cls.measured)
+        cls.plan = mn.plan_shards(cls.names, cls.measured)
+
+    def test_reads_every_graded_mutant(self) -> None:
+        self.assertEqual(len(self.names), 2684)
+        self.assertEqual(len(self.measured), 2674)
+        self.assertAlmostEqual(sum(self.measured.values()) / len(self.measured), 245.4, places=1)
+
+    def test_the_old_plan_puts_the_stopped_shards_past_the_80_minute_stop(self) -> None:
+        old = mn.round_robin(self.names, 254)
+        self.assertEqual(old[2], self.names[2::254])
+        planned = [mn.planned(self.costs, shard) for shard in old]
+        self.assertGreater(max(planned), mn.STOP_SECONDS)
+        self.assertGreater(min(planned[k] for k in STOPPED_SHORT), 75 * 60)
+        heaviest = sorted(range(254), key=lambda k: -planned[k])[:8]
+        self.assertGreaterEqual(len(set(heaviest) & STOPPED_SHORT), 6)
+
+    def test_packing_plans_the_heaviest_shard_well_inside_the_stop(self) -> None:
+        shards = mn.shard_names(self.plan)
+        self.assertEqual(sorted(shards), sorted(self.names))
+        self.assertEqual(len(self.plan["shards"]), mn.MAX_SHARDS)
+        self.assertTrue(self.plan["packed"])
+        self.assertEqual(self.plan["unmeasured"], 10)
+        old = max(mn.planned(self.costs, shard) for shard in mn.round_robin(self.names, 254))
+        same_count = self.plan["round_robin"]
+        heaviest = self.plan["heaviest"]
+        mean = mn.FIXED_SECONDS + sum(self.costs.values()) / mn.MAX_SHARDS
+        self.assertLess(heaviest, mean + 60)
+        self.assertLess(heaviest, 55 * 60)
+        self.assertGreater(old, 80 * 60)
+        self.assertGreater(same_count, 75 * 60)
+        self.assertEqual(
+            mn.plan_outputs(self.plan)["heaviest"], str(round(heaviest / 60))
+        )
+
+    def test_each_shard_keeps_the_listed_order(self) -> None:
+        index = {name: i for i, name in enumerate(self.names)}
+        for shard in self.plan["shards"]:
+            got = [index[m["name"]] for m in shard["mutants"]]
+            self.assertEqual(got, sorted(got))
+
+
+class TestPack(unittest.TestCase):
+    def test_longest_first_onto_the_lightest_shard(self) -> None:
+        costs = {"a": 5.0, "b": 4.0, "c": 3.0, "d": 3.0, "e": 3.0}
+        self.assertEqual(mn.pack(costs, 2), [["a", "d"], ["b", "c", "e"]])
+
+    def test_sizes_the_count_to_the_45_minute_budget(self) -> None:
+        room = mn.SHARD_SECONDS - mn.FIXED_SECONDS
+        costs = {f"m{i}": room / 4 for i in range(12)}
+        packed = mn.pack_to_budget(costs, mn.MAX_SHARDS)
+        self.assertEqual(len(packed), 3)
+        self.assertLessEqual(mn.heaviest(costs, packed), mn.SHARD_SECONDS)
+
+    def test_adds_a_shard_when_the_lower_bound_does_not_fit(self) -> None:
+        room = mn.SHARD_SECONDS - mn.FIXED_SECONDS
+        costs = {"a": room * 0.6, "b": room * 0.6, "c": room * 0.6}
+        self.assertEqual(len(mn.pack_to_budget(costs, mn.MAX_SHARDS)), 3)
+
+    def test_stops_at_the_cap_and_at_one_mutant_a_shard(self) -> None:
+        costs = {f"m{i}": float(mn.SHARD_SECONDS) for i in range(10)}
+        self.assertEqual(len(mn.pack_to_budget(costs, 4)), 4)
+        self.assertEqual(len(mn.pack_to_budget(costs, 300)), 10)
+        self.assertEqual(mn.pack_to_budget({}, 20), [])
+
+    def test_estimates_from_the_same_mutation_elsewhere_then_the_mean(self) -> None:
+        measured = {
+            "src/a.rs:10:5: replace f -> u8 with 0": 100.0,
+            "src/a.rs:12:5: replace f -> u8 with 0": 300.0,
+            "src/b.rs:3:1: delete ! in g": 50.0,
+        }
+        costs = mn.estimate(
+            ["src/b.rs:3:1: delete ! in g", "src/a.rs:40:5: replace f -> u8 with 0", "src/c.rs:1:1: delete h"],
+            measured,
+        )
+        self.assertEqual(list(costs.values()), [50.0, 200.0, 150.0])
+
+    def test_without_measurements_deals_round_robin_at_245_seconds(self) -> None:
+        names = [f"m{i}" for i in range(100)]
+        plan = mn.plan_shards(names, {}, 4)
+        self.assertFalse(plan["packed"])
+        self.assertIsNone(plan["round_robin"])
+        self.assertEqual(mn.UNMEASURED_PER_SHARD, 8)
+        self.assertEqual(len(plan["shards"]), 13 + 1)
+        self.assertEqual([m["name"] for m in plan["shards"][1]["mutants"]], names[1::14])
+        self.assertEqual({m["seconds"] for s in plan["shards"] for m in s["mutants"]}, {245.0})
+
+    def test_without_measurements_todays_sweep_fills_the_matrix(self) -> None:
+        names = [f"m{i}" for i in range(2684)]
+        self.assertEqual([len(mn.plan_shards(names, {}, r)["shards"]) for r in (3, 4, 5)], [254, 255, 256])
+
+
+class TestEarlierFullRuns(unittest.TestCase):
+    def test_picks_full_runs_that_are_not_drills_or_this_run(self) -> None:
+        runs = [
+            {"databaseId": 9, "displayTitle": "mutants-nightly full, 55 wide"},
+            {"databaseId": 8, "displayTitle": "mutants-nightly diff, 20 wide"},
+            {"databaseId": 7, "displayTitle": "mutants-nightly full, drill, 20 wide"},
+            {"databaseId": 6, "displayTitle": "mutants-nightly full, scheduled"},
+            {"databaseId": 5, "displayTitle": "mutants-nightly diff, scheduled"},
+            {"databaseId": 4, "displayTitle": "mutants-nightly"},
+            {"databaseId": 3, "displayTitle": "mutants-nightly full, 20 wide"},
+        ]
+        self.assertEqual(mn.earlier_full_runs(runs, 9), [6, 3])
+
+
+class TestEscape(unittest.TestCase):
+    def test_escapes_only_what_rust_regex_treats_as_meta(self) -> None:
+        name = "src/board.rs:40:9: replace <impl std::fmt::Display for T3Unreachable>::fmt -> std::fmt::Result with Ok(Default::default())"
+        self.assertEqual(
+            mn.name_regex(name),
+            r"^src/board\.rs:40:9: replace <impl std::fmt::Display for T3Unreachable>::fmt \-> std::fmt::Result with Ok\(Default::default\(\)\)$",
+        )
+        self.assertEqual(mn.rust_escape("a||b && !c[0] {x} ^$ #~ ?*+ \\"), r"a\|\|b \&\& !c\[0\] \{x\} \^\$ \#\~ \?\*\+ \\")
+
+    def test_every_real_name_matches_only_itself(self) -> None:
+        names, _ = run_47409586213()
+        meta = {c for name in names for c in name} & mn.RUST_META
+        self.assertGreaterEqual(meta, set("\\.+*()|[]{}&-"))
+        for name in names:
+            pattern = mn.name_regex(name)
+            self.assertNotRegex(pattern, r"\\[<>]")
+            self.assertIsNotNone(re.fullmatch(pattern, name), name)
+        index: dict[str, list[str]] = {}
+        for name in names:
+            index.setdefault(name.split(":", 1)[0], []).append(name)
+        for name in names[::7]:
+            pattern = re.compile(mn.name_regex(name))
+            self.assertEqual([n for n in index[name.split(":", 1)[0]] if pattern.search(n)], [name])
+
+
+class TestLeftovers(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.plan = {
+            "shards": [
+                {"mutants": [{"name": "a", "seconds": 100.0}, {"name": "b", "seconds": 200.0}]},
+                {"mutants": [{"name": "c", "seconds": 300.0}, {"name": "d", "seconds": 400.0}]},
+                {"mutants": [{"name": "e", "seconds": 500.0}]},
+            ]
+        }
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def shard(self, label: str, names: list[str], text: str | None = None) -> None:
+        d = self.root / f"mutants-nightly-shard-{label}"
+        d.mkdir()
+        outcomes = [{"scenario": "Baseline", "summary": "Success", "phase_results": []}]
+        outcomes += [{"scenario": {"Mutant": {"name": n}}, "summary": "CaughtMutant", "phase_results": []} for n in names]
+        (d / "outcomes.json").write_text(text if text is not None else json.dumps({"outcomes": outcomes}))
+
+    def test_lists_what_stopped_and_lost_shards_left_in_plan_order(self) -> None:
+        self.shard("0", ["a", "b"])
+        self.shard("1", ["d"])
+        self.assertEqual(mn.ungraded(self.plan, self.root), ["c", "e"])
+
+    def test_a_cut_short_outcomes_file_grades_nothing(self) -> None:
+        self.shard("0", ["a", "b"])
+        self.shard("1", [], '{"outcomes": [')
+        self.assertEqual(mn.ungraded(self.plan, self.root), ["c", "d", "e"])
+
+    def test_finish_shards_count_as_graded(self) -> None:
+        self.shard("0", ["a"])
+        self.shard("finish-0", ["b", "c", "d", "e"])
+        self.assertEqual(mn.ungraded(self.plan, self.root), [])
+
+    def test_packs_the_leftovers_with_their_planned_times_up_to_the_width(self) -> None:
+        self.shard("0", ["a"])
+        finish = mn.leftovers(self.plan, self.root, 20)
+        self.assertEqual(mn.shard_names(finish), ["b", "c", "d", "e"])
+        self.assertEqual(len(finish["shards"]), 1)
+        self.assertEqual(finish["heaviest"], mn.FIXED_SECONDS + 1400.0)
+        big = {"shards": [{"mutants": [{"name": f"m{i}", "seconds": 2000.0} for i in range(30)]}]}
+        self.assertEqual(len(mn.leftovers(big, self.root, 20)["shards"]), 20)
+
+    def test_nothing_left_plans_no_finish_shard(self) -> None:
+        self.shard("0", ["a", "b"])
+        self.shard("1", ["c", "d"])
+        self.shard("2", ["e"])
+        self.assertEqual(
+            mn.plan_outputs(mn.leftovers(self.plan, self.root, 20)),
+            {"count": "0", "shards": "[]", "mutants": "0", "heaviest": "0", "round_robin": "", "unmeasured": "0"},
+        )
+
+
+class TestPlanCli(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def run_cli(self, *argv: str) -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            mn.main(list(argv))
+        return out.getvalue()
+
+    def test_plans_from_an_earlier_run_then_lists_a_shards_regexes(self) -> None:
+        names = ["src/a.rs:1:1: replace || with && in f", "src/a.rs:2:1: delete ! in g", "src/b.rs:3:1: replace f -> u8 with 0"]
+        (self.dir / "mutants.json").write_text(json.dumps([{"name": n} for n in names]))
+        earlier = {"outcomes": [{"scenario": {"Mutant": {"name": names[0]}}, "phase_results": [{"duration": 2500.0}]}]}
+        (self.dir / "earlier.json").write_text(json.dumps(earlier))
+        plan_path = str(self.dir / "shards.json")
+        out = self.run_cli("plan", str(self.dir / "mutants.json"), plan_path, "7", str(self.dir / "earlier.json"))
+        self.assertIn("count=3\n", out)
+        self.assertIn("unmeasured=2\n", out)
+        self.assertIn(f"heaviest={round((mn.FIXED_SECONDS + 2500) / 60)}\n", out)
+        regexes = self.run_cli("regexes", plan_path, "0").splitlines()
+        self.assertEqual(regexes, [r"^src/a\.rs:1:1: replace \|\| with \&\& in f$"])
+        self.assertEqual(self.run_cli("ungraded", plan_path, str(self.dir / "none")).splitlines(), names)
+
+    def test_plans_round_robin_without_an_earlier_run(self) -> None:
+        (self.dir / "mutants.json").write_text(json.dumps([{"name": f"m{i}"} for i in range(20)]))
+        out = self.run_cli("plan", str(self.dir / "mutants.json"), str(self.dir / "shards.json"), "0", "")
+        self.assertIn("count=3\n", out)
+        self.assertIn("round_robin=\n", out)

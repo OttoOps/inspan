@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import heapq
 import json
 import math
 import re
+import statistics
 import subprocess
 import sys
 from collections import Counter
@@ -13,7 +15,11 @@ FIXED_SECONDS = 680
 SECONDS_PER_MUTANT = 205
 SHARD_SECONDS = 45 * 60
 PER_SHARD = (SHARD_SECONDS - FIXED_SECONDS) // SECONDS_PER_MUTANT
+MEASURED_SECONDS_PER_MUTANT = 245
+UNMEASURED_PER_SHARD = (SHARD_SECONDS - FIXED_SECONDS) // MEASURED_SECONDS_PER_MUTANT
+STOP_SECONDS = 80 * 60
 MAX_SHARDS = 256
+RUST_META = frozenset("\\.+*?()|[]{}^$#&-~")
 WIDTH = {"full": 55, "diff": 40, "pr": 20}
 DISPATCH_WIDTHS = (20, 55)
 TOTAL = 55
@@ -121,9 +127,171 @@ def pr_width(nightly: Iterable[dict], prs: int) -> dict[str, str]:
     return fit(WIDTH["pr"], held, RETRY["pr"])
 
 
-def shards(count: int, run_number: int = 0) -> dict[str, str]:
-    n = min(min(math.ceil(count / PER_SHARD), MAX_SHARDS - 2) + run_number % 3, count)
+def shards(count: int, run_number: int = 0, per_shard: int = PER_SHARD) -> dict[str, str]:
+    n = min(min(math.ceil(count / per_shard), MAX_SHARDS - 2) + run_number % 3, count)
     return {"count": str(n), "shards": json.dumps(list(range(n)))}
+
+
+def full_run(title: str) -> bool:
+    return title.startswith("mutants-nightly full,") and ", drill" not in title
+
+
+def earlier_full_runs(runs: Iterable[dict], run_id: int) -> list[int]:
+    return [
+        run["databaseId"]
+        for run in runs
+        if run.get("databaseId") != run_id and full_run(run.get("displayTitle", ""))
+    ]
+
+
+def mutant_name(outcome: dict) -> str | None:
+    scenario = outcome.get("scenario") if isinstance(outcome, dict) else None
+    if not isinstance(scenario, dict):
+        return None
+    name = (scenario.get("Mutant") or {}).get("name")
+    return name if isinstance(name, str) else None
+
+
+def outcome_list(path: Path) -> list:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return []
+    outcomes = data.get("outcomes") if isinstance(data, dict) else None
+    return outcomes if isinstance(outcomes, list) else []
+
+
+def measured_seconds(outcomes: Iterable) -> dict[str, float]:
+    seconds = {}
+    for outcome in outcomes:
+        name = mutant_name(outcome)
+        if name is not None:
+            seconds[name] = sum(p.get("duration", 0.0) for p in outcome.get("phase_results") or [])
+    return seconds
+
+
+def estimate(names: list[str], measured: dict[str, float]) -> dict[str, float]:
+    if not measured:
+        return {name: float(MEASURED_SECONDS_PER_MUTANT) for name in names}
+    by_key: dict[str, list[float]] = {}
+    for name, secs in measured.items():
+        by_key.setdefault(survivor_key(name), []).append(secs)
+    mean = statistics.fmean(measured.values())
+    return {
+        name: measured[name]
+        if name in measured
+        else statistics.fmean(by_key.get(survivor_key(name)) or [mean])
+        for name in names
+    }
+
+
+def planned(costs: dict[str, float], shard: list[str]) -> float:
+    return FIXED_SECONDS + sum(costs[name] for name in shard)
+
+
+def pack(costs: dict[str, float], n: int) -> list[list[str]]:
+    names = list(costs)
+    heap = [(0.0, k) for k in range(n)]
+    shards: list[list[int]] = [[] for _ in range(n)]
+    for i in sorted(range(len(names)), key=lambda i: (-costs[names[i]], i)):
+        load, k = heapq.heappop(heap)
+        shards[k].append(i)
+        heapq.heappush(heap, (load + costs[names[i]], k))
+    return [[names[i] for i in sorted(shard)] for shard in shards]
+
+
+def heaviest(costs: dict[str, float], shards: list[list[str]]) -> float:
+    return max((planned(costs, shard) for shard in shards), default=0.0)
+
+
+def pack_to_budget(costs: dict[str, float], cap: int) -> list[list[str]]:
+    cap = min(cap, len(costs))
+    if cap <= 0:
+        return []
+    n = min(max(1, math.ceil(sum(costs.values()) / (SHARD_SECONDS - FIXED_SECONDS))), cap)
+    while True:
+        packed = pack(costs, n)
+        if n == cap or heaviest(costs, packed) <= SHARD_SECONDS:
+            return packed
+        n += 1
+
+
+def round_robin(names: list[str], n: int) -> list[list[str]]:
+    return [names[k::n] for k in range(n)]
+
+
+def plan_shards(names: list[str], measured: dict[str, float], run_number: int = 0) -> dict:
+    costs = estimate(names, measured)
+    if measured:
+        packed = pack_to_budget(costs, MAX_SHARDS)
+        rr = round_robin(names, len(packed))
+        compare = heaviest(costs, rr)
+    else:
+        packed = round_robin(names, int(shards(len(names), run_number, UNMEASURED_PER_SHARD)["count"]))
+        compare = None
+    return {
+        "packed": bool(measured),
+        "unmeasured": sum(1 for name in names if name not in measured),
+        "heaviest": heaviest(costs, packed),
+        "round_robin": compare,
+        "shards": [{"mutants": [{"name": n, "seconds": costs[n]} for n in shard]} for shard in packed],
+    }
+
+
+def shard_names(plan: dict, k: int | None = None) -> list[str]:
+    picked = plan["shards"] if k is None else [plan["shards"][k]]
+    return [m["name"] for shard in picked for m in shard["mutants"]]
+
+
+def rust_escape(text: str) -> str:
+    return "".join(f"\\{c}" if c in RUST_META else c for c in text)
+
+
+def name_regex(name: str) -> str:
+    return f"^{rust_escape(name)}$"
+
+
+def graded(root: Path) -> set[str]:
+    return {
+        name
+        for path in root.rglob("outcomes.json")
+        for name in map(mutant_name, outcome_list(path))
+        if name is not None
+    }
+
+
+def ungraded(plan: dict, root: Path) -> list[str]:
+    done = graded(root)
+    return [name for name in shard_names(plan) if name not in done]
+
+
+def leftovers(plan: dict, root: Path, width: int) -> dict:
+    costs = {m["name"]: m["seconds"] for shard in plan["shards"] for m in shard["mutants"]}
+    left = {name: costs[name] for name in ungraded(plan, root)}
+    packed = pack_to_budget(left, width)
+    return {
+        "packed": True,
+        "unmeasured": 0,
+        "heaviest": heaviest(left, packed),
+        "round_robin": None,
+        "shards": [{"mutants": [{"name": n, "seconds": left[n]} for n in shard]} for shard in packed],
+    }
+
+
+def minutes(seconds: float | None) -> str:
+    return "" if seconds is None else str(round(seconds / 60))
+
+
+def plan_outputs(plan: dict) -> dict[str, str]:
+    n = len(plan["shards"])
+    return {
+        "count": str(n),
+        "shards": json.dumps(list(range(n))),
+        "mutants": str(len(shard_names(plan))),
+        "heaviest": minutes(plan["heaviest"]),
+        "round_robin": minutes(plan["round_robin"]),
+        "unmeasured": str(plan["unmeasured"]),
+    }
 
 
 def graded_query(shas: list[str]) -> str:
@@ -221,10 +389,10 @@ def alert_reasons(results: dict[str, dict], lost: str, prev_lost: str, prev_url:
         reasons.append("Jobs failed: " + ", ".join(f"`{j}`" for j in failed) + ".")
     if cancelled:
         reasons.append("Jobs were cancelled: " + ", ".join(f"`{j}`" for j in cancelled) + ".")
-    if lost.split() and prev_lost.split():
+    if lost.strip() and prev_lost.strip():
         reasons.append(
-            f"Shards did not finish on two runs in a row: shards {', '.join(lost.split())} on this run, "
-            f"and shards {', '.join(prev_lost.split())} on the previous run ({prev_url})."
+            f"Mutants were left ungraded on two runs in a row: {lost.strip()} on this run after its finish job, "
+            f"and some on the previous run ({prev_url})."
         )
     return reasons
 
@@ -276,6 +444,27 @@ def main(argv: list[str]) -> int:
         emit(pr_width(json.loads(nightly or "[]"), int(prs or 0)))
     elif cmd == "shards":
         emit(shards(int(args[0]), int(args[1]) if len(args) > 1 else 0))
+    elif cmd == "earlier":
+        for run in earlier_full_runs(json.loads(args[0] or "[]"), int(args[1])):
+            print(run)
+    elif cmd == "plan":
+        listed, out, run_number = args[:3]
+        names = [m["name"] for m in json.loads(Path(listed).read_text() or "[]")]
+        measured = measured_seconds(outcome_list(Path(args[3]))) if len(args) > 3 and args[3] else {}
+        plan = plan_shards(names, measured, int(run_number))
+        Path(out).write_text(json.dumps(plan, indent=1) + "\n")
+        emit(plan_outputs(plan))
+    elif cmd == "regexes":
+        for name in shard_names(json.loads(Path(args[0]).read_text()), int(args[1])):
+            print(name_regex(name))
+    elif cmd == "leftovers":
+        plan_path, root, width, out = args
+        finish = leftovers(json.loads(Path(plan_path).read_text()), Path(root), int(width))
+        Path(out).write_text(json.dumps(finish, indent=1) + "\n")
+        emit(plan_outputs(finish))
+    elif cmd == "ungraded":
+        for name in ungraded(json.loads(Path(args[0]).read_text()), Path(args[1])):
+            print(name)
     elif cmd == "graded":
         repo = args[0]
         found = newest_graded(sys.stdin.read().split(), lambda q: gh_graphql(repo, q))
