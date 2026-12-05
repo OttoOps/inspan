@@ -648,6 +648,17 @@ describe("Dependency graph pane", () => {
     expect(document.activeElement).toBe(act("c3", "dismiss"));
   });
 
+  it("moves focus to Dismiss after the last pending change", async () => {
+    const change = (status: string): JsonValue => ({ id: "c1", kind: "priority", issue: "acme/widgets#1", issueLabel: "widgets#1", value: "high", reason: "", status });
+    const triage = (c: JsonValue): JsonValue => ({ id: "t3", status: "ready", issueCount: 1, changes: [c] });
+    const applyTriage = vi.fn(async () => ({ ok: true, applied: 1, triage: triage(change("applied")) }));
+    const { user } = await mountPane(<GraphPane />, flowState({ flowTriage: triage(change("pending")) }), { flow: graphView(), api: { applyTriage } });
+    await settle();
+    await user.click(document.querySelector<HTMLElement>('[data-change-id="c1"] [data-act="apply"]')!);
+    await settle();
+    expect(document.activeElement).toBe(within(screen.getByRole("region", { name: "DAG triage proposals" })).getByRole("button", { name: "Dismiss" }));
+  });
+
   it("holds Confirm, Confirm all and Replace parent while another graph change saves", async () => {
     let done: (v: never) => void = () => {};
     const editEdge = vi.fn(() => new Promise<never>((r) => (done = r)));

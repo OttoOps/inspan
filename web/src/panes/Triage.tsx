@@ -91,7 +91,7 @@ export function TriageBox({ triage, startErr, onCloseStartErr, onSaid }: { triag
     want.current = null;
     const a = document.activeElement;
     if (!box || (a && a !== document.body && !box.contains(a))) return;
-    nextAct(box, w)?.focus({ preventScroll: true });
+    (nextAct(box, w) ?? box.closest(".tr-box")?.querySelector<HTMLElement>(".tr-acts button:last-child"))?.focus({ preventScroll: true });
   });
 
   if (!triage) {
