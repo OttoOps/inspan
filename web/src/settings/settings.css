@@ -1,0 +1,163 @@
+.settings-dlg {
+  width: min(920px, calc(100vw - 24px)); max-width: none;
+  height: min(760px, calc(100dvh - 32px)); max-height: none; padding: 0; overflow: hidden;
+  border: 1px solid var(--border-strong); border-radius: var(--r-md);
+  background: var(--surface); color: var(--fg); box-shadow: var(--shadow-pop);
+}
+.settings-dlg[open] { display: flex; flex-direction: column; }
+.settings-dlg::backdrop { background: rgb(6 9 14 / 0.55); }
+@media (min-width: 700px) {
+  .settings-dlg.models-only { width: min(520px, calc(100vw - 24px)); height: auto; max-height: calc(100dvh - 32px); }
+}
+#settings-models { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-lg); }
+
+.settings-dlg .meta { color: var(--fg-2); font-size: 13px; line-height: 18px; }
+.settings-dlg .mono { font-family: var(--mono); }
+.settings-dlg .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-dlg .linkish {
+  border: 0; background: none; padding: 0; cursor: pointer; color: var(--accent);
+  font: inherit; text-align: left;
+}
+.settings-dlg .linkish:hover, .settings-dlg .linkish:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
+.settings-dlg .pbtn[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+.settings-dlg .pbtn.conf-go { background: var(--go); border-color: var(--go); color: var(--go-ink); }
+.settings-dlg .pbtn.conf-go:hover { background: var(--go-hover); border-color: var(--go-hover); }
+.settings-dlg .pbtn.conf-go[aria-disabled="true"]:hover { background: var(--go); border-color: var(--go); }
+
+.conf-body :is(input[type="text"], textarea),
+.conf-add input[type="text"] {
+  width: 100%; min-width: 0; background: var(--bg); color: var(--fg);
+  border: 1px solid var(--border-strong); border-radius: 6px; padding: 4px 8px;
+  font-size: 14px; line-height: 20px;
+}
+.conf-body input[type="text"], .conf-add input[type="text"] { height: 32px; }
+.conf-body textarea { display: block; }
+.conf-body :is(input[type="text"], textarea):focus, .conf-add input[type="text"]:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+.conf-body :is(input, textarea)::placeholder { color: var(--fg-3); opacity: 1; }
+.conf-body select, .conf-nav select {
+  width: 100%; min-width: 0; height: 32px; background: var(--bg); color: var(--fg);
+  border: 1px solid var(--border-strong); border-radius: 6px; padding: 0 8px;
+  font-size: 13px; line-height: 18px;
+}
+.conf-body select:focus, .conf-nav select:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+
+.conf-head {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-sm); flex: none;
+  padding: var(--sp-md) var(--sp-lg); border-bottom: 1px solid var(--border);
+}
+.conf-head > div { min-width: 0; }
+.conf-head h2 { margin: 0; font: 700 16px/20px var(--sans); }
+.conf-path { color: var(--fg-2); font-size: 12px; line-height: 16px; }
+.conf-notes { flex: none; max-height: 30%; overflow-y: auto; }
+.conf-notes:empty { display: none; }
+.conf-note {
+  display: grid; gap: var(--sp-xs); justify-items: start; padding: var(--sp-sm) var(--sp-lg); border-bottom: 1px solid var(--border);
+  background: var(--surface-2); font-size: 13px; line-height: 18px; overflow-wrap: anywhere;
+}
+.conf-note.bad { background: var(--fail-soft); }
+.conf-note strong { font-weight: 600; }
+.conf-note.bad strong { color: var(--fail); }
+.conf-note.wait strong { color: var(--need); }
+.conf-note .linkish { color: var(--fg); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.conf-main { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 208px minmax(0, 1fr); }
+.conf-nav { padding: var(--sp-sm); border-right: 1px solid var(--border); overflow-y: auto; }
+.conf-nav select { display: none; }
+.conf-tabs { display: grid; gap: 2px; }
+.conf-tab {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-sm); min-height: 32px; padding: 4px 8px;
+  border: 1px solid transparent; border-radius: var(--r-md); background: none; color: var(--fg-2); cursor: pointer;
+  text-align: left; font-size: 13px; line-height: 18px;
+}
+.conf-tab:hover { background: var(--surface-hover); color: var(--fg); }
+.conf-tab[aria-selected="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--fg); font-weight: 600; }
+.conf-flag { color: var(--fail); font-size: 12px; font-weight: 600; }
+.conf-panels { position: relative; min-width: 0; min-height: 0; overflow-y: auto; padding: var(--sp-lg); }
+.conf-panel { display: grid; gap: var(--sp-md); min-width: 0; }
+.conf-panel h3 { font-size: 16px; line-height: 20px; font-weight: 600; }
+.conf-panel h4 { font-size: 14px; line-height: 20px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+.conf-body { display: grid; gap: var(--sp-lg); min-width: 0; }
+.conf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: var(--sp-lg); align-items: start; min-width: 0; }
+.conf-group { display: grid; gap: var(--sp-md); padding-top: var(--sp-md); border-top: 1px solid var(--border); min-width: 0; }
+.conf-field { display: grid; gap: var(--sp-xs); align-content: start; min-width: 0; }
+.conf-label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 20px; }
+.conf-label label, .conf-name { font-size: 13px; line-height: 18px; font-weight: 600; }
+.conf-label .linkish { margin-left: auto; font-size: 12px; line-height: 16px; }
+.conf-default, .conf-unit { color: var(--fg-2); font-size: 12px; line-height: 16px; }
+.conf-default { margin-left: auto; }
+.conf-restart { color: var(--need); border: 1px solid currentColor; border-radius: var(--r-md); padding: 0 4px; font-size: 12px; line-height: 16px; white-space: nowrap; }
+.conf-input { display: flex; align-items: center; gap: var(--sp-sm); min-width: 0; }
+.conf-input input[type="number"] {
+  flex: 1 1 auto; width: 100%; min-width: 0; height: 32px; padding: 4px 8px; background: var(--bg); color: var(--fg);
+  border: 1px solid var(--border-strong); border-radius: 6px; font-size: 14px; line-height: 20px;
+}
+.conf-input input[type="number"]:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+.conf-unit { flex: none; }
+.conf-input > .conf-choice, .conf-input > .conf-checks { flex: 1 1 auto; }
+.conf-choice { display: grid; gap: var(--sp-xs); min-width: 0; }
+.conf-field textarea { resize: vertical; min-height: 72px; font-family: var(--mono); font-size: 12px; line-height: 18px; }
+.conf-field textarea.conf-json { min-height: 200px; }
+.conf-field textarea.conf-whole { min-height: 320px; }
+.settings-dlg [aria-invalid="true"] { border-color: var(--fail); }
+.conf-err { color: var(--fail); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.conf-err:empty { display: none; }
+.conf-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(120px, 100%), 1fr)); }
+.conf-check { display: flex; align-items: center; gap: var(--sp-sm); min-height: 28px; cursor: pointer; }
+.conf-switch {
+  appearance: none; position: relative; flex: none; width: 40px; height: 24px; margin: 0; cursor: pointer;
+  border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg);
+}
+.conf-switch::before { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--fg-2); }
+.conf-switch:focus-visible { border-radius: 12px; }
+.conf-switch:checked { border-color: var(--go); background: var(--go); }
+.conf-switch:checked::before { left: 19px; background: var(--go-ink); }
+@media (forced-colors: active) {
+  .conf-switch { appearance: auto; }
+  .conf-switch::before { display: none; }
+}
+.conf-details { min-width: 0; }
+.conf-details summary { cursor: pointer; color: var(--accent); font-size: 13px; line-height: 18px; }
+.conf-details pre {
+  margin: 8px 0 0; padding: 8px; max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); font: 12px/18px var(--mono);
+}
+.conf-pool { display: grid; gap: var(--sp-md); padding: var(--sp-md); border: 1px solid var(--border); border-radius: 6px; min-width: 0; }
+.conf-pool-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-sm); }
+.conf-pool-head h4 { margin-right: auto; min-width: 0; }
+.conf-member { display: grid; gap: var(--sp-sm); padding-top: var(--sp-md); border-top: 1px solid var(--border); min-width: 0; }
+.conf-member .conf-grid { grid-template-columns: repeat(auto-fill, minmax(min(160px, 100%), 1fr)); }
+.conf-member-acts { display: flex; flex-wrap: wrap; gap: var(--sp-xs); margin-left: auto; }
+.conf-live { color: var(--fg-2); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+.conf-pool > .conf-live:empty { display: none; }
+.conf-live[data-state="ready"] { color: var(--done); }
+.conf-live[data-state="bad"] { color: var(--fail); }
+.conf-live[data-state="wait"] { color: var(--need); }
+.conf-add { display: flex; flex-wrap: wrap; align-items: end; gap: var(--sp-sm); }
+.conf-add .conf-field { flex: 1 1 200px; }
+.conf-foot {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-sm); flex: none;
+  padding: var(--sp-sm) var(--sp-lg); border-top: 1px solid var(--border);
+}
+.conf-said { flex: 1 1 200px; min-width: 0; color: var(--fg-2); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.conf-said.bad { color: var(--fail); }
+.conf-acts { display: flex; flex-wrap: wrap; margin-left: auto; align-items: center; justify-content: flex-end; gap: var(--sp-sm); }
+.conf-acts > span { font-size: 13px; line-height: 18px; }
+
+@media (max-width: 699px) {
+  .settings-dlg { width: 100vw; height: 100dvh; border: 0; border-radius: 0; margin: 0; }
+  .conf-head { padding: var(--sp-sm) var(--sp-md); }
+  .conf-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .conf-nav { padding: var(--sp-sm) var(--sp-md); border-right: 0; border-bottom: 1px solid var(--border); }
+  .conf-nav select { display: block; }
+  .conf-tabs { display: none; }
+  .conf-panels { padding: var(--sp-md); }
+  .conf-foot { padding: var(--sp-sm) var(--sp-md); }
+}
+@media (max-width: 640px) {
+  .settings-dlg .linkish { min-height: 36px; }
+  .settings-dlg :is(input[type="text"], textarea, select) { font-size: 16px; }
+  .settings-dlg select { min-height: 40px; }
+  .settings-dlg input[type="text"], .conf-input input[type="number"] { height: 40px; font-size: 16px; }
+  .settings-dlg .conf-field textarea { font-size: 16px; line-height: 20px; }
+  .conf-tab, .conf-check, .conf-details summary { min-height: 40px; }
+  .conf-details summary { padding-top: var(--sp-md); }
+}

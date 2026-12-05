@@ -14,7 +14,10 @@ import {
   type LaunchItem,
   type LaunchReply,
   type LaunchResults,
+  type ModelSettingBody,
+  type ModelSlot,
   type ModelsView,
+  type PoolsReply,
   type OptInReply,
   type RunAct,
   type RunAsk,
@@ -28,6 +31,7 @@ import {
   type UsageWindow,
   type VoiceText,
   type VoiceTicket,
+  type WorkflowSlot,
 } from "../api/board";
 import { ApiError, isApiError } from "../api/errors";
 import type { BoardLayouts } from "../api/generated/BoardLayouts";
@@ -37,6 +41,9 @@ import type { ContextDeleted } from "../api/generated/ContextDeleted";
 import type { ContextSaved } from "../api/generated/ContextSaved";
 import type { FlowView } from "../api/generated/FlowView";
 import type { RunView } from "../api/generated/RunView";
+import type { Saved } from "../api/generated/Saved";
+import type { SettingsBody } from "../api/generated/SettingsBody";
+import type { SettingsView } from "../api/generated/SettingsView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { UsageStats } from "../api/generated/UsageStats";
 import type { VoiceStatus } from "../api/generated/VoiceStatus";
@@ -226,7 +233,19 @@ export interface BoardStore {
   launchStatus(id: string): Promise<LaunchResults>;
   ask(question: string): Promise<AskReply>;
   readonly voice: VoiceApi;
+  readonly settings: SettingsApi;
   readonly layoutClient: LayoutClient;
+}
+
+export interface SettingsApi {
+  putModel(which: ModelSlot, body: ModelSettingBody): Promise<JsonValue>;
+  clearModel(which: "worker"): Promise<JsonValue>;
+  get(signal?: AbortSignal): Promise<SettingsView>;
+  save(body: SettingsBody): Promise<Saved>;
+  pools(signal?: AbortSignal): Promise<PoolsReply>;
+  workflow(signal?: AbortSignal): Promise<JsonValue>;
+  putWorkflowSlot(slot: WorkflowSlot, value: JsonValue): Promise<JsonValue>;
+  clearWorkflowSlot(slot: WorkflowSlot): Promise<JsonValue>;
 }
 
 export interface VoiceApi {
@@ -674,6 +693,17 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     }
   }
 
+  async function owner<T>(fetcher: () => Promise<T>): Promise<T> {
+    try {
+      return await fetcher();
+    } catch (error) {
+      if (isApiError(error) && error.kind === "auth" && sessionRefused(error)) blockAuth(error);
+      throw error;
+    }
+  }
+
+  const signalOf = (signal?: AbortSignal) => (signal ? { signal } : undefined);
+
   return {
     getState: () => state,
     subscribe(listener) {
@@ -842,6 +872,22 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       transcribe: (body) => read(() => options.api.voiceTranscribe(body)),
       postProcess: (body, signal) => read(() => options.api.voicePostProcess(body, signal ? { signal } : undefined)),
     },
+    settings: {
+      putModel: (which, body) => read(() => options.api.putModel(which, body)),
+      clearModel: (which) => read(() => options.api.clearModel(which)),
+      get: (signal) => owner(() => options.api.settings(signalOf(signal))),
+      save: (body) => owner(() => options.api.saveSettings(body)),
+      pools: (signal) => owner(() => options.api.settingsPools(signalOf(signal))),
+      workflow: (signal) => owner(() => options.api.workflow(signalOf(signal))),
+      putWorkflowSlot: (slot, value) => owner(() => options.api.putWorkflowSlot(slot, value)),
+      clearWorkflowSlot: (slot) => owner(() => options.api.clearWorkflowSlot(slot)),
+    },
     layoutClient: options.layouts,
   };
+}
+
+function sessionRefused(error: ApiError): boolean {
+  if (error.status === 401) return true;
+  const data = error.data;
+  return data !== null && typeof data === "object" && typeof (data as { auth?: unknown }).auth === "object" && (data as { auth?: unknown }).auth !== null;
 }

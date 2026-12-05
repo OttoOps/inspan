@@ -12,3 +12,16 @@ export function composerFakes(): Pick<BoardApi, "launch" | "launchStatus" | "ask
     voicePostProcess: vi.fn(async () => ({ text: "" })),
   };
 }
+
+export function settingsFakes(): Pick<BoardApi, "putModel" | "clearModel" | "settings" | "saveSettings" | "settingsPools" | "workflow" | "putWorkflowSlot" | "clearWorkflowSlot"> {
+  return {
+    putModel: vi.fn(async () => ({})),
+    clearModel: vi.fn(async () => ({})),
+    settings: vi.fn(() => new Promise<never>(() => {})),
+    saveSettings: vi.fn(async () => ({ revision: "r2", restart: null, warnings: [] })),
+    settingsPools: vi.fn(async () => ({ pools: [] })),
+    workflow: vi.fn(async () => ({})),
+    putWorkflowSlot: vi.fn(async () => ({})),
+    clearWorkflowSlot: vi.fn(async () => ({})),
+  };
+}
