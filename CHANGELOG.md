@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.2](https://github.com/OttoOps/inspan/compare/v0.44.1...v0.44.2) - 2026-12-05
+
+### Fixed
+
+- *(board)* keep expanded spacing to desktop
+- *(board)* fit five direct unlocks when expanded
+- *(board)* raise cards on loose PR trouble
+- *(flow)* reconcile renamed repos in the rollup
+
+### Other
+
+- *(design)* expect the #659 banner wording in Z2
+
 ## [0.44.1](https://github.com/OttoOps/inspan/compare/v0.44.0...v0.44.1) - 2026-12-05
 
 ### Fixed
