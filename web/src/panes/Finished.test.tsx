@@ -233,7 +233,8 @@ describe("Finished pane", () => {
   it("shows Settle all done for a closed question behind eight open ones", async () => {
     const open = Array.from({ length: 8 }, (_, n) => ({ id: `q${n + 2}`, question: `Open ${n}?`, status: "running" }));
     const state = boardState({ tree: [ticket(14)], asks: open as unknown as JsonValue[] });
-    const { api, user } = await mountPane(<Finished />, { ...state, counts: { ...state.counts, closedAsks: 1 } });
+    const { api, user } = await mount({ ...state, counts: { ...state.counts, closedAsks: 1 } });
+    expect(screen.getByTestId("summary")).toHaveTextContent("1 question to settle");
     await user.click(screen.getByRole("button", { name: "Settle all done" }));
     expect(api.settleDone).toHaveBeenCalled();
   });
