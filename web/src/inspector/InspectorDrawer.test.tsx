@@ -351,6 +351,39 @@ describe("Inspector drawer", () => {
     expect(within(drawer()).getByRole("region", { name: "Flow" })).toHaveTextContent("Preparing launch; the thread has not joined yet.");
   });
 
+  it("follows a pending launch off the flow graph to the ticket it joins", async () => {
+    const tree = [ticket(8, { thread: null, joined: false, status: "launching", launchId: "L8" }), ticket(9)];
+    const { user, emit } = await mount({ tree }, { openers: [[{ kind: "issue", key: "pending:widgets#8" }, "open"]] });
+    await user.click(screen.getByRole("button", { name: "open" }));
+    expect(drawer()).toHaveAttribute("data-kind", "issue");
+    await emit(boardState({ tree: [ticket(8, { status: "running", launchId: "L8" }), ticket(9)], rev: 2 }));
+    const d = drawer();
+    expect(d).toHaveAttribute("data-kind", "ticket");
+    expect(d).not.toHaveAttribute("data-gone");
+    expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 8");
+    expect(within(d).getByRole("button", { name: "Pause widgets#8" })).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("follows a pending launch on the flow graph to the ticket it joins", async () => {
+    const tree = [ticket(8, { thread: null, joined: false, status: "launching", launchId: "L8" })];
+    const flow = flowWith([], [node(8, null, { ticket: { thread: null, link: null, status: "launching" } })]);
+    const { user, emit } = await mount({ flow: true, tree }, { flow, openers: [[{ kind: "issue", key: "acme/widgets#8" }, "open"]] });
+    await user.click(screen.getByRole("button", { name: "open" }));
+    expect(drawer()).toHaveAttribute("data-kind", "issue");
+    await emit(boardState({ flow: true, tree: [ticket(8, { status: "running", launchId: "L8" })], rev: 2 }));
+    const d = drawer();
+    expect(d).toHaveAttribute("data-kind", "ticket");
+    expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 8");
+  });
+
+  it("leaves an issue that was never pending on the issue", async () => {
+    const tree = [ticket(8, { status: "running" })];
+    const flow = flowWith([], [node(8, null)]);
+    const { user } = await mount({ flow: true, tree }, { flow, openers: [[{ kind: "issue", key: "acme/widgets#8" }, "open"]] });
+    await user.click(screen.getByRole("button", { name: "open" }));
+    expect(drawer()).toHaveAttribute("data-kind", "issue");
+  });
+
   it("splits the PR pill on requested changes and discloses each item", async () => {
     const readiness = {
       reviewDecision: "CHANGES_REQUESTED",

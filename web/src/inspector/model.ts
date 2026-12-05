@@ -282,6 +282,25 @@ export function graphTicket(n: GraphNode, c: Ctx): Ticket | null {
 
 export const isPendingNode = (n: GraphNode) => !!n.ticket && !n.ticket.thread;
 
+function joinedTicket(n: GraphNode, c: Ctx): Ticket | null {
+  const pending = n.id.startsWith("pending:");
+  const key = pending ? null : n.id.toLowerCase();
+  const label = pending ? n.id.slice("pending:".length) : n.label;
+  const repo = n.repo.toLowerCase();
+  const hits = c.d.tickets.filter((t) => !!t.thread && !t.done && (key ? ticketIssueKey(t) === key : t.label === label && (!repo || !t.repo || t.repo.toLowerCase() === repo)));
+  return hits.length === 1 ? (hits[0] ?? null) : null;
+}
+
+export function joinedTarget(t: InspectTarget, was: Hit | null, c: Ctx): InspectTarget | null {
+  if (t.kind !== "issue" || was?.kind !== "issue" || !isPendingNode(was.n)) return null;
+  const cur = find(t, c);
+  const n = cur?.kind === "issue" ? cur.n : null;
+  if (n && isPendingNode(n) && pendingTicket(n, c)) return null;
+  const th = n?.ticket?.thread;
+  const tk = th ? c.d.tickets.find((x) => x.thread === th) : joinedTicket(was.n, c);
+  return tk?.thread ? { kind: "ticket", key: tk.thread, worker: null } : null;
+}
+
 export function flowMode(c: Ctx): boolean {
   const g = c.fx.view?.graph;
   return !!g && (g.nodes.some((n) => !!n?.id) || !c.d.tickets.some((t) => !t.done));
