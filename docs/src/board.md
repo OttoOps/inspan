@@ -320,10 +320,8 @@ screen reader hears each fold, and each button reports its state with
 
   Active, Merged and All pick which rows show, each button with its count,
   and the heading counts the rows in the one picked. Merged and All open
-  every group. Under Active, the **Recently merged** bar at the bottom of the
-  pane folds the last five merged pull requests into one line that names
-  them; click it to list them, each on two lines so the title never cuts
-  mid-word.
+  every group. Merged lists the merged pull requests on open tickets, newest
+  first.
 
 **New Issues** is a full-width triage list of the issues threads have filed
 and reported with `wf.issue` that have no ticket yet. Repository, the
@@ -490,10 +488,9 @@ nothing when none wait. Issues in progress and PRs in progress follow, side by
 side above 1180 px, each row with its full title, one muted line and one
 pill, `Step n/m` for a ticket with more than one pull request. Issues in
 progress keeps the same initiative groups, parent chips and watcher rows as
-Dispatch, and PRs in progress the same groups, parents and Recently merged
-bar, in calmer chrome. Both layouts
-render the same state and send the same answers, with the same undo, so
-switching loses nothing. Needs you shows only the cards waiting on you, each
+Dispatch, and PRs in progress the same groups and parents, in calmer
+chrome. Both layouts render the same state and send the same answers, with
+the same undo, so switching loses nothing. Needs you shows only the cards waiting on you, each
 with its full question and detail, and says so when none wait. PRs shows only
 the pull request list, with its Active, Merged and All filter. New issues,
 Graph and Activity show those views in the Workspace palette. Each nav view
@@ -520,10 +517,9 @@ and `k` move between cards and rows, and `?` lists the rest. The list has a
 switch that turns them off. In Issues in progress, PRs in progress and New
 issues, `j` and `k` also stop on each group header. In Issues in progress and
 PRs in progress, Enter or Space on a header folds or opens its group. `j` and
-`k` also move through the Recently merged rows and
-the flow queue's rows. Enter or Space on a focused card or row, a flow queue
-row included, opens it in [the inspector](#the-inspector), and Escape closes it
-and puts focus back on that row. While a card has focus, `1` to `9` pick its
+`k` also move through the flow queue's rows. Enter or Space on a focused card
+or row, a flow queue row included, opens it in [the inspector](#the-inspector),
+and Escape closes it and puts focus back on that row. While a card has focus, `1` to `9` pick its
 options instead of switching views. While a drawer is open, the single-key
 shortcuts stay off, except the `g` keys, which close it first. While you
 [dictate](#dictation), they stay off and `Esc` cancels the dictation.
