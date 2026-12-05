@@ -124,7 +124,8 @@ function runLine(g: TicketGroup, held: ReadonlySet<string>): string {
   return p.lead + (p.rest ? ` · ${p.rest}` : "");
 }
 
-const parentOf = (r: TicketRow): string | null | undefined => r.n?.liveParent || r.n?.parent || parentRef(r.t);
+const parentOf = (r: TicketRow, fx: FlowIndex): string | null | undefined =>
+  r.n?.liveParent || r.n?.parent || [r.t.liveParentIssue, r.t.parentIssue].find((p) => p && fx.nodes.has(refKey(p))) || parentRef(r.t);
 
 function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string>, chainRoot: (p: string) => string): IssueItem[] {
   const cmp = (a: IssueRow, b: IssueRow) =>
@@ -132,7 +133,7 @@ function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string
   const sorted = [...g.rows].sort(cmp);
   if (by !== "initiative") return sorted.map((r) => ({ r }));
   const lead = sorted.filter((r) => r.watcher);
-  const epics = new Set(lead.map((r) => refKey(issueRef(r.t))));
+  const epics = new Set(lead.flatMap((r) => [r.t.issue, r.t.liveIssue]).filter((x): x is string => !!x).map(refKey));
   if (g.init?.epicId) epics.add(refKey(g.init.epicId));
   if (!g.init && g.id.startsWith("epic:")) epics.add(refKey(g.id.slice(5)));
   const nested = g.init?.nestedEpics ?? [];
@@ -148,7 +149,7 @@ function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string
   const subs = new Map<string, SubEpic & { rows: IssueRow[] }>();
   for (const r of sorted) {
     if (r.watcher) continue;
-    const p = parentOf(r);
+    const p = parentOf(r, fx);
     if (p && epics.has(refKey(p))) {
       r.rel = "child";
       r.chip = `of ${shortRef(p)}`;
@@ -176,7 +177,7 @@ function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string
   const placed = new Set<string>();
   for (const r of sorted) {
     if (r.watcher || r.quiet) continue;
-    const s = r.rel === "nested" ? subs.get(refKey(parentOf(r))) : undefined;
+    const s = r.rel === "nested" ? subs.get(refKey(parentOf(r, fx))) : undefined;
     if (!s) out.push({ r });
     else if (!placed.has(s.key)) {
       placed.add(s.key);
@@ -243,7 +244,7 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
     for (const x of g.items) {
       const r = x.r;
       if (!r) continue;
-      const parent = parentOf(r);
+      const parent = parentOf(r, fx);
       deco.set(r.key, {
         gid: g.id,
         watcher: r.watcher && by === "initiative",

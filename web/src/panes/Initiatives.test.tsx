@@ -157,7 +157,7 @@ describe("Initiatives pane", () => {
 
   it("keeps old-slug and new-slug children with their watcher's run on a graph read before the rename", () => {
     const old = { id: "acme/gadgets#20", repo: "acme/gadgets" };
-    const flow = flowWith([rollup("run-1", { ticketThreads: ["th-20"] })], [node(20, "run-1", old), node(21, "run-1", { id: "acme/gadgets#21", repo: "acme/gadgets", parent: "acme/gadgets#20", ticket: null })]);
+    const flow = flowWith([rollup("run-1", { epicId: "acme/gadgets#20", ticketThreads: ["th-20"] })], [node(20, "run-1", old), node(21, "run-1", { id: "acme/gadgets#21", repo: "acme/gadgets", parent: "acme/gadgets#20", ticket: null })]);
     const tree = [
       ticket(20, { issue: "acme/gadgets#20", liveIssue: "acme/widgets#20", isEpicWatcher: true }),
       ticket(22, { parentIssue: "acme/widgets#20" }),
@@ -166,6 +166,42 @@ describe("Initiatives pane", () => {
     ];
     const d = dispatchOf(tree, [], new FlowIndex(flow), { stallThresholdMins: 240, now: NOW });
     expect(d.groups.map((g) => [g.id, g.rows.map((r) => r.t.thread)])).toEqual([["run-1", ["th-20", "th-22", "th-23", "th-24"]]]);
+  });
+
+  it("finds an old-slug watcher's run by its graph node and lets it win over a cached epic row", () => {
+    const flow = flowWith(
+      [rollup("run-1", { epicId: "acme/gadgets#20", ticketThreads: [] }), rollup("epic:acme/widgets#20", { kind: "epic", runId: null, epicId: "acme/widgets#20", ticketThreads: ["th-25"] })],
+      [node(20, "run-1", { id: "acme/gadgets#20", repo: "acme/gadgets", ticket: null })],
+    );
+    const tree = [
+      ticket(20, { issue: "acme/gadgets#20", liveIssue: "acme/widgets#20", isEpicWatcher: true }),
+      ticket(22, { parentIssue: "acme/widgets#20" }),
+      ticket(25, { parentIssue: "acme/widgets#20" }),
+    ];
+    const d = dispatchOf(tree, [], new FlowIndex(flow), { stallThresholdMins: 240, now: NOW });
+    expect(d.groups.map((g) => [g.id, g.rows.map((r) => r.t.thread)])).toEqual([["run-1", ["th-20", "th-22", "th-25"]]]);
+  });
+
+  it("does not lend a watcher's unrelated initiative to the children of its epic", () => {
+    const flow = flowWith([rollup("track:ui", { kind: "track", runId: null, epicId: null, ticketThreads: ["th-20"] })], []);
+    const tree = [ticket(20, { isEpicWatcher: true }), ticket(22, { parentIssue: "acme/widgets#20" })];
+    const d = dispatchOf(tree, [], new FlowIndex(flow), { stallThresholdMins: 240, now: NOW });
+    expect(Object.fromEntries(d.groups.map((g) => [g.id, g.rows.map((r) => r.t.thread)]))).toEqual({ "track:ui": ["th-20"], "epic:acme/widgets#20": ["th-22"] });
+  });
+
+  it("nests a child under a sub-epic the cached graph knows only by its old slug", () => {
+    const flow = flowWith(
+      [rollup("run-1", { epicId: "acme/gadgets#20", ticketThreads: ["th-20"] })],
+      [node(20, "run-1", { id: "acme/gadgets#20", repo: "acme/gadgets", subIssues: ["acme/gadgets#21"] }), node(21, "run-1", { id: "acme/gadgets#21", repo: "acme/gadgets", parent: "acme/gadgets#20", rootEpic: "acme/gadgets#20", title: "Sub-epic", ticket: null })],
+    );
+    const tree = [
+      ticket(20, { issue: "acme/gadgets#20", liveIssue: "acme/widgets#20", isEpicWatcher: true }),
+      ticket(24, { parentIssue: "acme/gadgets#21", liveParentIssue: "acme/widgets#21" }),
+    ];
+    const fx = new FlowIndex(flow);
+    const d = dispatchOf(tree, [], fx, { stallThresholdMins: 240, now: NOW });
+    const g = issueLayout(d, "initiative", { fx, cards: [], tree }).groups.find((x) => x.id === "run-1")!;
+    expect(g.items.map((x) => (x.sub ? `sub ${x.sub.ref}` : `${x.r?.t.thread} ${x.r?.rel}`))).toEqual(["th-20 null", "sub acme/gadgets#21", "th-24 nested"]);
   });
 
   it("counts an epic ticket whose run closed as work, though its epic_run gate stays", async () => {
