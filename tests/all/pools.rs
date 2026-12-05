@@ -1413,6 +1413,31 @@ async fn a_move_in_a_mixed_pool_keeps_the_thread_on_its_driver() {
 }
 
 #[tokio::test]
+async fn a_move_in_a_mixed_pool_keeps_the_thread_on_its_model_family() {
+    let members = json!([{"instanceId": "codex-a", "model": ASTRA, "effort": "xhigh"},
+                         {"instanceId": "codex-c", "model": "claude-sonnet-5-5", "effort": "high"},
+                         {"instanceId": "codex-b", "model": ASTRA, "effort": "xhigh"}]);
+    let c = json!({"pools": {"frontier": {"mixed": true, "strategy": "priority", "members": members}},
+                   "board": {"pool": "frontier"}});
+    let h = H::build(Vec::new(), Config::from_value(c).unwrap());
+    h.fake.set_providers(vec![
+        codex("codex-a"),
+        provider("codex-c", "codex", &["claude-sonnet-5-5"]),
+        codex("codex-b"),
+    ]);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    let old = launch(&h, 46).await["thread"].as_str().unwrap().to_string();
+    limit_stop_on(&h, &old);
+    mark(&h).await;
+    let id = move_cards(&h)[0].id.clone();
+    let out = h.app.wf.answer(&id, "move").await.unwrap();
+    assert_eq!(out["instanceId"], "codex-b", "{out}");
+    let reason = out["reason"].as_str().unwrap();
+    assert!(reason.contains("codex-c runs a claude model, not gpt like the thread"), "{reason}");
+}
+
+#[tokio::test]
 async fn a_ticket_limited_before_it_joins_moves_its_launch_row_and_a_board_question_gets_no_card() {
     let h = pooled("priority", two(1, 1));
     let old = launch(&h, 45).await["thread"].as_str().unwrap().to_string();

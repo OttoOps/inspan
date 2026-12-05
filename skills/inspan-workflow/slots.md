@@ -119,7 +119,7 @@ fallback chain. inspan reads the calling thread's model family (`claude`,
 of another family, comparing drivers where a family cannot be read. `model`
 is then that entry, with `chain`, `chosen`, `skipped` (each entry passed
 over, with its reason) and `reason`. A chosen pool's `modelSelection`
-carries `avoidFamily` (or `avoidDriver`); pass whichever it carries to
+carries `avoidFamily` and `avoidDriver`; pass what it carries to
 `wf.pick`. When every entry that can run shares the caller's family,
 `model` is the first of them and `model.warning` says the review is not
 independent: note it in the review report. When none can run, `model` has

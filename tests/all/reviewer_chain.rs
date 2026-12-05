@@ -149,6 +149,84 @@ async fn a_chain_that_cannot_run_reports_every_candidate() {
     );
     assert!(problem.contains("[1] gemini-4-neon effort max: effort max is not offered"), "{problem}");
     assert!(problem.ends_with("[2] pool nowhere: pool nowhere is not in inspan's config"), "{problem}");
+    assert_eq!(m["modelSelection"], json!(null), "a chain that cannot run offers nothing to launch");
+}
+
+#[tokio::test]
+async fn a_pool_with_no_member_that_can_run_falls_through_to_the_next_entry() {
+    let h = harness(json!({"neon": {"driver": "gemini", "model": GEMINI, "effort": "high",
+                                    "members": [{"instanceId": "gemini-off"}]}}));
+    h.fake.set_providers(vec![
+        provider("claude-a", "claudeAgent", &[CLAUDE]),
+        inspan::fake::disabled_provider("gemini-off", "gemini"),
+        provider("codex-a", "codex", &[SOL]),
+    ]);
+    let repo = configure(&h, json!({"models": {"reviewer": [{"pool": "neon"}, {"model": SOL, "effort": "high"}]}}));
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot("review", &repo)).await;
+    let m = &r["model"];
+    assert_eq!(m["chosen"], 1, "{r}");
+    assert_eq!(m["modelSelection"], selection("codex-a", SOL));
+    let why = "no member of pool neon can run: gemini-off disabled";
+    assert_eq!(m["skipped"][0]["reason"], why);
+    assert_eq!(m["chain"][0]["problem"], why);
+
+    let v = result(&h.exec_as(WORKER, &format!("async () => wf.slots({{ repo: {repo:?} }})")).await);
+    let (problems, _) = slots::doctor_eff(Vec::new(), &v);
+    assert_eq!(problems, [format!("model reviewer[0] pool neon: {why}")]);
+}
+
+#[tokio::test]
+async fn a_reviewer_told_apart_by_driver_launches_off_the_callers_driver() {
+    let h = harness(json!({}));
+    h.fake.set_providers(vec![
+        provider("house-a", "codex", &["house-model", "mystery-1"]),
+        provider("other-a", "gemini", &["mystery-1"]),
+    ]);
+    let repo = configure(&h, json!({"models": {"reviewer": [{"model": "mystery-1", "effort": "high"}]}}));
+    let r = slot_as(&h, "house-a", "house-model", &slot("review", &repo)).await;
+    assert_eq!(r["model"]["chosen"], 0, "{r}");
+    assert_eq!(r["model"]["modelSelection"], selection("other-a", "mystery-1"));
+}
+
+#[tokio::test]
+async fn a_pool_hint_also_skips_unclassified_members_on_the_callers_driver() {
+    let h = harness(json!({"frontier": {"mixed": true, "strategy": "priority", "members": [
+        {"instanceId": "claude-b", "model": "house-model"},
+        {"instanceId": "claude-a", "model": CLAUDE, "effort": "high"},
+        {"instanceId": "codex-a", "model": SOL, "effort": "high"}]}}));
+    h.fake.set_providers(vec![
+        provider("claude-a", "claudeAgent", &[CLAUDE]),
+        provider("claude-b", "claudeAgent", &["house-model"]),
+        provider("codex-a", "codex", &[SOL]),
+    ]);
+    let repo = configure(&h, json!({"models": {"reviewer": [{"pool": "frontier"}]}}));
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot("review", &repo)).await;
+    let sel = &r["model"]["modelSelection"];
+    assert_eq!(sel["avoidFamily"], "claude", "{r}");
+    assert_eq!(sel["avoidDriver"], "claudeAgent");
+    let pick = "async () => wf.pick({ pool: 'frontier', avoidFamily: 'claude', avoidDriver: 'claudeAgent' })";
+    let picked = result(&h.exec_as(WORKER, pick).await);
+    assert_eq!(picked["instanceId"], "codex-a", "{picked}");
+    assert_eq!(
+        picked["skipped"],
+        json!([{"instanceId": "claude-b", "reason": "same driver as caller"},
+               {"instanceId": "claude-a", "reason": "same family as caller"}])
+    );
+}
+
+#[tokio::test]
+async fn without_a_caller_a_worker_pool_gives_the_family_to_avoid() {
+    let h = harness(json!({"neon": {"driver": "gemini", "model": GEMINI, "effort": "high",
+                                    "members": [{"instanceId": "gemini-a"}]}}));
+    let repo = configure(
+        &h,
+        json!({"models": {"worker": {"pool": "neon"},
+                          "reviewer": [{"model": GEMINI, "effort": "high"}, {"model": SOL, "effort": "high"}]}}),
+    );
+    let v = result(&h.exec(&format!("async () => wf.slots({{ repo: {repo:?} }})")).await);
+    let m = &v["models"]["reviewer"];
+    assert_eq!(m["chosen"], 1, "{m}");
+    assert_eq!(m["caller"], json!({"from": "models.worker", "family": "gemini", "driver": "gemini"}));
 }
 
 #[tokio::test]
@@ -164,13 +242,14 @@ async fn a_pool_in_the_chain_passes_avoid_family_or_is_skipped_when_every_member
     let r = slot_as(&h, "claude-a", CLAUDE, &slot("review", &repo)).await;
     let m = &r["model"];
     assert_eq!(m["chosen"], 1, "{r}");
-    assert_eq!(m["skipped"][0]["reason"], "every member is the same model family as the caller (claude)");
+    assert_eq!(m["skipped"][0]["reason"], "every member that can run is the same model family as the caller (claude)");
     assert_eq!(
         m["modelSelection"],
-        json!({"pool": "frontier", "avoidFamily": "claude",
-               "pick": "wf.pick({ pool: \"frontier\", avoidFamily: \"claude\" }) gives the modelSelection"})
+        json!({"pool": "frontier", "avoidFamily": "claude", "avoidDriver": "claudeAgent",
+               "pick": "wf.pick({ pool: \"frontier\", avoidFamily: \"claude\", avoidDriver: \"claudeAgent\" }) gives the modelSelection"})
     );
-    let picked = result(&h.exec_as(WORKER, "async () => wf.pick({ pool: 'frontier', avoidFamily: 'claude' })").await);
+    let pick = "async () => wf.pick({ pool: 'frontier', avoidFamily: 'claude', avoidDriver: 'claudeAgent' })";
+    let picked = result(&h.exec_as(WORKER, pick).await);
     assert_eq!(picked["instanceId"], "codex-a");
 
     let r = slot_as(&h, "codex-a", SOL, &slot("review", &repo)).await;
@@ -292,12 +371,16 @@ async fn inspan_slots_shows_the_chain_and_doctor_checks_every_entry() {
     assert!(inspan::doctor::drivers(&v, Some(&caps), Some(&cfg)).warnings.is_empty());
     assert!(inspan::doctor::models_named(&v).contains(&SOL.to_string()));
 
-    let mut same = v.clone();
-    same["models"]["reviewer"]["chain"].as_array_mut().unwrap().truncate(2);
+    configure(
+        &h,
+        json!({"models": {"worker": {"model": GEMINI, "effort": "high"},
+                          "reviewer": [{"model": SOL, "effort": "max"}, {"model": GEMINI, "effort": "high"}]}}),
+    );
+    let same = result(&h.exec(&format!("async () => wf.slots({{ repo: {repo:?} }})")).await);
     let warnings = inspan::doctor::drivers(&same, Some(&caps), Some(&cfg)).warnings;
     assert_eq!(
         warnings,
-        ["models: every models.reviewer candidate shares the gemini model family with models.worker, so the review \
-          is not independent; add a candidate from another model family"]
+        ["models: models.reviewer: every reviewer candidate that can run is like models.worker, so the review is \
+          not independent; using [1] gemini-4-neon effort high"]
     );
 }

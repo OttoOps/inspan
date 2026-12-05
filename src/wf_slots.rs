@@ -1,11 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::family::model_family;
 use crate::harness::to_json;
 use crate::slots::{self, Caller, Caps, Folders, PoolLook, Resolved, Side};
 use crate::store::InstanceFolder;
@@ -393,45 +392,34 @@ impl Wf {
         Caps::Got(base)
     }
 
-    async fn pool_sides(&self, caps: &Caps) -> BTreeMap<String, Vec<Side>> {
-        let caps_driver = |id: &str| match caps {
-            Caps::Got(c) => c["providers"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|p| p["providerInstanceId"].as_str() == Some(id))
-                .and_then(|p| p["driverKind"].as_str())
-                .map(String::from),
-            _ => None,
-        };
+    async fn pool_sides(&self, names: BTreeSet<String>) -> BTreeMap<String, Vec<Side>> {
         let mut out = BTreeMap::new();
-        for (name, pool) in self.config().pools.iter() {
-            let mut sides = Vec::new();
-            for m in &pool.members {
-                let driver = match pool.driver.as_ref().filter(|_| !pool.mixed) {
-                    Some(d) => Some(d.clone()),
-                    None => match caps_driver(&m.instance_id) {
-                        Some(d) => Some(d),
-                        None => self.driver_of(&m.instance_id).await,
-                    },
-                };
-                sides.push(Side {
-                    family: model_family(pool.model_of(m)).map(String::from),
-                    drivers: driver.into_iter().collect(),
-                });
+        for name in names {
+            if let Some(view) = self.pool_view(&name).await {
+                let sides = view
+                    .into_iter()
+                    .map(|m| Side { family: m.family, drivers: m.driver.into_iter().collect(), unready: m.unready })
+                    .collect();
+                out.insert(name, sides);
             }
-            out.insert(name.clone(), sides);
         }
         out
     }
 
     async fn choose_reviewers(&self, ctx: &Ctx, eff: &mut Value, caps: &Caps) {
         let has_chain = |models: &Value| models[slots::REVIEWER_ROLE]["chain"].is_array();
-        let profiles = eff["profiles"].as_array().map(Vec::as_slice).unwrap_or_default();
-        if !has_chain(&eff["models"]) && !profiles.iter().any(|p| has_chain(&p["models"])) {
+        let mut sets: Vec<&Value> = vec![&eff["models"]];
+        sets.extend(eff["profiles"].as_array().into_iter().flatten().map(|p| &p["models"]));
+        sets.retain(|m| has_chain(m));
+        if sets.is_empty() {
             return;
         }
-        let sides = self.pool_sides(caps).await;
+        let mut names = BTreeSet::new();
+        for models in &sets {
+            let chain = models[slots::REVIEWER_ROLE]["chain"].as_array().into_iter().flatten();
+            names.extend(chain.chain([&models["worker"]]).filter_map(|c| c["spec"]["pool"].as_str()).map(String::from));
+        }
+        let sides = self.pool_sides(names).await;
         let look = |pool: &str| sides.get(pool).map_or(PoolLook::Missing, |s| PoolLook::Members(s.clone()));
         let caller = Caller::thread(ctx.model.as_deref(), ctx.driver.as_deref());
         let choose = |models: &mut Value| {
@@ -439,7 +427,8 @@ impl Wf {
                 let who = if caller.family.is_some() || caller.driver.is_some() {
                     caller.clone()
                 } else {
-                    Caller::worker(models, caps)
+                    let pool = models["worker"]["spec"]["pool"].as_str().and_then(|p| sides.get(p));
+                    Caller::worker(models, caps, pool.map(Vec::as_slice))
                 };
                 slots::choose_reviewer(&mut models[slots::REVIEWER_ROLE], &who, caps, &look);
             }
@@ -610,6 +599,9 @@ fn with_how(e: &Value) -> Value {
 
 pub(crate) fn model_selection(m: &Value, instance: Option<&str>, caps: &Caps) -> Value {
     let spec = &m["spec"];
+    if m["chain"].is_array() && m["chosen"].is_null() {
+        return Value::Null;
+    }
     if let Some(pool) = spec["pool"].as_str() {
         let mut sel = json!({"pool": pool});
         let mut args = format!("pool: {pool:?}");
@@ -632,7 +624,10 @@ pub(crate) fn model_selection(m: &Value, instance: Option<&str>, caps: &Caps) ->
             fits.then(|| json!({"id": o["id"], "value": effort}))
         })
     };
-    let offers = slots::model_offers(caps, model, spec["provider"].as_str());
+    let mut offers = slots::model_offers(caps, model, spec["provider"].as_str());
+    if let Some(avoid) = m["avoidDriver"].as_str() {
+        offers.retain(|(id, _)| slots::instance_driver(caps, id).as_deref() != Some(avoid));
+    }
     let fitting: Vec<&(String, Value)> = offers.iter().filter(|(_, e)| option_of(e).is_some()).collect();
     let pool: Vec<&(String, Value)> = if fitting.is_empty() { offers.iter().collect() } else { fitting };
     let pick = pool
