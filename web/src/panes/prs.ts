@@ -291,7 +291,6 @@ export interface PrView {
   merged: PrRow[];
   shown: PrRow[];
   groups: PrGroup[];
-  recent: PrRow[];
   counts: Record<PrFilter, number>;
   total: number;
   gates: number;
@@ -318,7 +317,6 @@ export function prView(d: Dispatch, cards: readonly PlacedCard[], mode: PrFilter
     merged,
     shown,
     groups: prGroups(shown, d, opts.order),
-    recent: mode === "active" ? merged.slice(0, 5) : [],
     counts: { active: active.length, merged: merged.length, all: all.length },
     total: pick(every, mode).length,
     gates: active.filter((r) => r.s.word === MERGE_GATE).length,

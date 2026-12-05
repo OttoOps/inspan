@@ -1,6 +1,6 @@
 .pr-pane { display: flex; flex-direction: column; gap: 8px; min-width: 0; height: 100%; min-height: 0; }
 .pr-pane[data-short] { height: auto; }
-.pr-pane[data-short] :is(.pr-list, .pr-mfoot, .pr-mfoot > [role="list"]) { max-height: none; overflow: visible; }
+.pr-pane[data-short] .pr-list { max-height: none; overflow: visible; }
 
 .pr-seg { flex: none; display: inline-flex; align-self: flex-end; max-width: 100%; }
 .pr-seg-btn {
@@ -74,18 +74,6 @@
 }
 .pr-p { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr-age { flex: none; margin-left: auto; }
-
-.pr-mfoot {
-  flex: none; display: flex; flex-direction: column; max-height: 45%; min-height: 0;
-  margin-top: auto;
-  border: 1px solid var(--border); border-radius: var(--r-md);
-  background: var(--surface-2); overflow: hidden;
-}
-.pr-mfoot > .pr-hd { flex: none; padding: 6px 12px; font-size: 13px; line-height: 18px; }
-.pr-mfoot > [role="list"] {
-  min-height: 0; overflow: auto; overscroll-behavior: contain;
-  border-top: 1px solid var(--border); background: var(--surface);
-}
 
 @container pane (min-width: 640px) {
   .pr-1, .pr-2 { flex-wrap: nowrap; }

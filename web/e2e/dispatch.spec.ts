@@ -106,18 +106,14 @@ test.describe("desktop", () => {
     await expect(widgets).toHaveAttribute("data-inspected", "true");
   });
 
-  test("filters pull requests and opens Recently merged", async ({ page }) => {
+  test("filters pull requests by Active, Merged and All", async ({ page }) => {
     await open(page);
     const prs = pane(page, "prs");
     await expect(prs.locator(".pane-bar")).toContainText("1 merge gate");
     await expect(prs.locator('[data-key="pr:https://github.com/acme/widgets/pull/82"]')).toContainText("Merge gate");
-    const foot = prs.locator(".pr-mfoot");
-    await expect(foot.getByRole("button", { name: /^Recently merged/ })).toContainText("5 of 6");
-    await foot.getByRole("button", { name: /^Recently merged/ }).click();
-    await expect(foot.locator(".pr-row")).toHaveCount(5);
+    await expect(prs.getByText("Recently merged")).toHaveCount(0);
     await prs.getByRole("button", { name: "Merged, 6 pull requests" }).click();
     await expect(prs.locator(".pr-list .pr-row")).toHaveCount(6);
-    await expect(foot).toHaveCount(0);
     await prs.getByRole("button", { name: "All, 9 pull requests" }).click();
     await expect(prs.locator(".pr-list .pr-row")).toHaveCount(9);
   });
@@ -219,7 +215,7 @@ test.describe("desktop", () => {
     }
   });
 
-  test("keeps the PR list and footer reachable in a short dock", async ({ page }) => {
+  test("keeps the PR list reachable in a short dock", async ({ page }) => {
     await open(page);
     const prs = pane(page, "prs");
     await prs.evaluate((el) => {
@@ -229,15 +225,15 @@ test.describe("desktop", () => {
     await expect(prs.locator(".pr-pane")).toHaveAttribute("data-short", "");
     await expect.poll(() => body.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     expect(await prs.locator(".pr-list").evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
-    const hd = prs.locator(".pr-mfoot .pr-hd");
-    expect(await hd.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(28);
+    const hd = prs.locator(".pr-list > .pr-group").last().locator(".pr-hd");
     const list = await prs.locator(".pr-list").boundingBox();
     await page.mouse.move(list!.x + 20, list!.y + 10);
     for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 200);
     await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
     await expect(hd).toBeInViewport();
+    const was = await hd.getAttribute("aria-expanded");
     await hd.click();
-    await expect(hd).toHaveAttribute("aria-expanded", "true");
+    await expect(hd).toHaveAttribute("aria-expanded", was === "true" ? "false" : "true");
   });
 
   test("keeps the gate summary clear of the pane controls in a narrow slot", async ({ page }) => {
@@ -248,32 +244,6 @@ test.describe("desktop", () => {
     const summary = await prs.locator(".pane-summary").boundingBox();
     const actions = await prs.locator(".pane-actions").boundingBox();
     expect(summary && actions && summary.x + summary.width <= actions.x + 1).toBe(true);
-  });
-
-  test("pins Recently merged to the pane foot and wraps its titles", async ({ page }) => {
-    const state = dispatch();
-    const many = Array.from({ length: 30 }, (_, i) => ticket("bulk", i + 1, { pr: pr("bulk", 300 + i, "review") }));
-    const tree = [...state.tree, ...many];
-    const big = { ...state, tree };
-    await serveBoard(page, big);
-    await holdStream(page, big);
-    await page.goto("./");
-    const prs = pane(page, "prs");
-    const foot = prs.locator(".pr-mfoot");
-    await expect(foot).toBeVisible();
-    const body = await prs.locator(".pane-body").boundingBox();
-    const bar = await foot.boundingBox();
-    expect(body && bar && bar.y + bar.height <= body.y + body.height + 1).toBe(true);
-    await foot.getByRole("button", { name: /^Recently merged/ }).click();
-    const list = await prs.locator(".pr-list").boundingBox();
-    const opened = await foot.boundingBox();
-    expect(list && opened && list.y + list.height <= opened.y + 1).toBe(true);
-    expect(body && opened && opened.y + opened.height <= body.y + body.height + 1).toBe(true);
-    await prs.getByRole("button", { name: /^Merged,/ }).click();
-    await prs.getByRole("button", { name: /^Active,/ }).click();
-    await slot(page, "prs", 760);
-    const title = foot.locator(".pr-t").first();
-    await expect.poll(() => title.evaluate((el) => getComputedStyle(el).whiteSpace)).not.toBe("nowrap");
   });
 });
 
