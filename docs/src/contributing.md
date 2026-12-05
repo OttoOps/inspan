@@ -437,7 +437,9 @@ job lists the planned mutants that no shard graded, from stopped shards and
 lost ones, and the `finish` job grades them in as few shards as fit 45
 minutes, at most the run's width, under the same cap and 80-minute stop.
 When mutants still have no outcome after that, the run is partial: its
-summary names them, it posts no `mutants/full`, and it still passes.
+summary names them and it posts no `mutants/full`. A shard stopped at 80
+minutes is only a warning, so such a run still passes unless a shard or
+finish job failed some other way.
 
 **Sharing the runners.** OttoOps runs at most 60 jobs at once across its
 repositories. A dispatched run grades at most 20 or 55 shards at a time, as
@@ -519,7 +521,9 @@ so `-f stop=16` leaves most shards a few mutants short. The finish job still
 gets 80 minutes.
 
 **Reading the report.** The report job runs even when shards fail. It merges
-every shard that left results, the finish shards included, and writes the
+every shard that left results, the finish shards included, taking one caught,
+missed, timeout or unviable outcome per mutant from their `outcomes.json`
+files, and writes the
 caught, missed, timeout and unviable counts per file to the job summary. A diff run lists each missed
 and timed-out mutant under the table, and a full run leaves them to
 `missed.txt` and `timeout.txt` in the `mutants-nightly` artifact. The

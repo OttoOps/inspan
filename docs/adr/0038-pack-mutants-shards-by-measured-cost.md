@@ -102,7 +102,8 @@ run 47409586213's 2,684 names, escaped this way, matches itself and no other
 under `regex` 1.10.
 
 A drill's own regex filters `--list` in the plan job only, since cargo-mutants
-ORs its `--re` patterns. A diff run's shards still pass `--in-diff`, which
+ORs its `--re` patterns. For the same reason the plan job fails when
+`.cargo/mutants.toml` sets `examine_re`. A diff run's shards still pass `--in-diff`, which
 selects the same mutants as the plan.
 
 ### Finishing the leftovers
@@ -115,7 +116,12 @@ them under the same 10G scope and 80-minute stop, at the run's width. It
 starts only once every matrix shard has ended, so it never adds to the jobs
 the run holds.
 
-The report merges the finish shards with the rest. It posts `mutants/full`
+A mutant counts as graded only when its outcome is caught, missed, timeout or
+unviable; an unclassified failure, such as a killed test process, is graded
+again. The report takes one such outcome per mutant from all the shards'
+`outcomes.json` files and writes the counts, `missed.txt` and the other
+lists, and the merged `outcomes.json` from it, so the counts, the survivors
+and the ungraded list always agree. It posts `mutants/full`
 only when every planned mutant has an outcome and every shard artifact
 downloaded, even if a matrix shard failed and the finish job graded its
 mutants. The `file the failure` job still files the failed shard on a
@@ -125,7 +131,9 @@ When mutants still have no outcome after the finish job, the run is
 partial: the summary names each one (up to 100, the rest in `ungraded.txt` in
 the `mutants-nightly` artifact), the counts are marked partial, it posts no
 `mutants/full`, and the survivors job adds to the known list rather than
-replacing it. The run still passes, as a stopped shard did under ADR 0033.
+replacing it. A shard stopped at 80 minutes is a warning, as under ADR 0033,
+so a run whose only gaps come from stops still passes; a shard or finish job
+that fails any other way still fails the run.
 The report's `lost` output, and the `mutants-nightly-state` artifact, now
 hold the count of ungraded mutants instead of shard indexes, so a scheduled
 run files the failure issue when it and the scheduled run before it both left
