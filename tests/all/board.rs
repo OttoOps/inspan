@@ -17712,6 +17712,7 @@ fn initiatives_are_capped_so_the_issue_and_pr_grid_keeps_a_floor() {
         "#p-dec { flex: 0 0 auto; max-height: 40%; min-height: 0; }",
         "#p-init { flex: 0 1 auto; max-height: min(26%, 240px); min-height: 104px; }",
         "#p-init:is([data-folded], [data-empty]) { min-height: 0; }",
+        r#":root[data-layout="workspace"] #p-init:not([data-folded], [data-empty]) { min-height: 134px; }"#,
         "#view-dispatch > .dgrid { min-height: min(280px, max(25%, 180px)); }",
         r#"#view-dispatch > .dgrid[data-fold="both"] { flex: none; min-height: 0; }"#,
     ] {
