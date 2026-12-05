@@ -31,6 +31,7 @@ import {
   externalThreads,
   find,
   flowNodeOf,
+  flowMode,
   flowSaid,
   goneSaid,
   goneText,
@@ -543,7 +544,7 @@ function IssueBody({ n, env }: { n: GraphNode; env: Env }) {
       <OptInSwitch n={n} say={env.say} />
       <DownSec n={n} env={env} />
       {said ? (
-        <Sec uid={env.uid} name="note" title="Flow">
+        <Sec uid={env.uid} name="note" title={isPendingNode(n) && !flowMode(ctx) ? "Ticket" : "Flow"}>
           <p className="insp-meta">{said}</p>
         </Sec>
       ) : null}

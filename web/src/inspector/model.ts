@@ -282,6 +282,11 @@ export function graphTicket(n: GraphNode, c: Ctx): Ticket | null {
 
 export const isPendingNode = (n: GraphNode) => !!n.ticket && !n.ticket.thread;
 
+export function flowMode(c: Ctx): boolean {
+  const g = c.fx.view?.graph;
+  return !!g && (g.nodes.some((n) => !!n?.id) || !c.d.tickets.some((t) => !t.done));
+}
+
 export type GNode = Omit<GraphNode, "number"> & { number: number | null };
 
 export function ticketNode(t: Ticket): GNode {
