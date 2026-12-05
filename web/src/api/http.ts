@@ -14,6 +14,7 @@ export interface RequestOptions {
   signal?: AbortSignal;
   body?: unknown;
   rawBody?: string;
+  bytes?: Uint8Array;
 }
 
 export interface HttpClient {
@@ -32,10 +33,13 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
   async function request<T>(method: Method, path: string, opts: RequestOptions = {}): Promise<T> {
     const mutation = method !== "GET";
     const headers: Record<string, string> = { Accept: "application/json" };
-    let body: string | undefined;
+    let body: BodyInit | undefined;
     if (mutation) {
       headers[CSRF_HEADER] = options.csrf;
-      if (opts.rawBody !== undefined || opts.body !== undefined) {
+      if (opts.bytes !== undefined) {
+        headers["Content-Type"] = "application/octet-stream";
+        body = opts.bytes as Uint8Array<ArrayBuffer>;
+      } else if (opts.rawBody !== undefined || opts.body !== undefined) {
         headers["Content-Type"] = "application/json";
         body = opts.rawBody ?? JSON.stringify(opts.body);
       }

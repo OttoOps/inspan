@@ -8,6 +8,7 @@ import type { FlowView } from "../api/generated/FlowView";
 import type { LayoutClient } from "../api/layouts";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
+import { composerFakes } from "../test/apiFakes";
 import { boardLayouts, boardState, flowView, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
 import type { PrefStorage } from "../theme/prefs";
@@ -45,6 +46,7 @@ export function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
       rev: 2,
     })),
     deleteContext: vi.fn(async (id: string) => ({ deleted: id, rev: 2 })),
+    ...composerFakes(),
     ...overrides,
   };
 }

@@ -1,6 +1,7 @@
 import {
   cardInstance,
   cardKey,
+  type AskReply,
   type BoardApi,
   type CardContext,
   type CardMessage,
@@ -10,7 +11,9 @@ import {
   type IssueEdit,
   type IssueEditReply,
   type IssueStep,
+  type LaunchItem,
   type LaunchReply,
+  type LaunchResults,
   type ModelsView,
   type OptInReply,
   type RunAct,
@@ -23,6 +26,8 @@ import {
   type TriageDismissReply,
   type TriagePick,
   type UsageWindow,
+  type VoiceText,
+  type VoiceTicket,
 } from "../api/board";
 import { ApiError, isApiError } from "../api/errors";
 import type { BoardLayouts } from "../api/generated/BoardLayouts";
@@ -34,6 +39,7 @@ import type { FlowView } from "../api/generated/FlowView";
 import type { RunView } from "../api/generated/RunView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { UsageStats } from "../api/generated/UsageStats";
+import type { VoiceStatus } from "../api/generated/VoiceStatus";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { LayoutClient } from "../api/layouts";
 import { DEFAULT_UNDO_SECS, UndoQueue, type UndoEntry, type UndoOutcome } from "../api/undo";
@@ -216,7 +222,18 @@ export interface BoardStore {
   archiveAction(action: ArchiveAction): Promise<unknown>;
   putContext(id: string, body: ContextBody): Promise<ContextSaved>;
   deleteContext(id: string): Promise<ContextDeleted>;
+  launch(issues: LaunchItem[]): Promise<LaunchResults>;
+  launchStatus(id: string): Promise<LaunchResults>;
+  ask(question: string): Promise<AskReply>;
+  readonly voice: VoiceApi;
   readonly layoutClient: LayoutClient;
+}
+
+export interface VoiceApi {
+  status(): Promise<VoiceStatus>;
+  ticket(): Promise<VoiceTicket>;
+  transcribe(body: Uint8Array): Promise<VoiceText>;
+  postProcess(body: unknown, signal?: AbortSignal): Promise<VoiceText>;
 }
 
 function issueLanded(a: IssueAction, before: BoardState | null): (b: BoardState) => boolean {
@@ -816,6 +833,15 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       landing.set(key, { timer: setTimeout(() => set(unbusy([key])), ISSUE_LAND_MS), landed });
     },
     readCardContext: (id) => (options.loopback ? read(() => options.api.cardContext(id)) : Promise.resolve(null)),
+    launch: (issues) => read(() => options.api.launch(issues)),
+    launchStatus: (id) => read(() => options.api.launchStatus(id)),
+    ask: (question) => read(() => options.api.ask(question)),
+    voice: {
+      status: () => read(() => options.api.voiceStatus()),
+      ticket: () => read(() => options.api.voiceTicket()),
+      transcribe: (body) => read(() => options.api.voiceTranscribe(body)),
+      postProcess: (body, signal) => read(() => options.api.voicePostProcess(body, signal ? { signal } : undefined)),
+    },
     layoutClient: options.layouts,
   };
 }

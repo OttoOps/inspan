@@ -16,6 +16,7 @@ import { createBoardStore } from "../store/store";
 import { boardLayouts, boardState, card, flowView, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { NeedsYou, useNeedsYouSummary } from "./NeedsYou";
+import { composerFakes } from "../test/apiFakes";
 
 function Summary() {
   const s = useNeedsYouSummary();
@@ -65,6 +66,7 @@ async function mount(state: BoardState, opts: { flow?: FlowView; loopback?: bool
     newIssue: vi.fn(async () => ({})),
     putContext: vi.fn(async (id: string, body: ContextBody) => ({ context: { id, name: body.name ?? id, spec: body.spec ?? {}, createdAt: "", updatedAt: "" }, rev: 2 })),
     deleteContext: vi.fn(async (id: string) => ({ deleted: id, rev: 2 })),
+    ...composerFakes(),
     ...opts.api,
   };
   const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
