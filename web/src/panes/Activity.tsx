@@ -8,6 +8,7 @@ import { AGE_TICK_MS, useNow } from "./hooks";
 import { useInspector } from "./inspect";
 import { useLiveEdge } from "./liveEdge";
 import { usePaneMemory } from "./memory";
+import { RefText, RefTime } from "./RefChip";
 import { age, plain } from "./needs";
 import type { Ticket } from "./tickets";
 import "./activity.css";
@@ -26,9 +27,11 @@ function When({ f, now }: { f: FeedEntry; now: number }) {
 function Line({ f, sub }: { f: FeedEntry; sub: string }) {
   const text = feedHead(f.head, sub);
   return (
-    <p className="af-msg" title={plain(f.head ?? "") || undefined}>
-      {text}
-    </p>
+    <RefTime at={f.iso}>
+      <p className="af-msg" title={plain(f.head ?? "") || undefined}>
+        <RefText text={text} />
+      </p>
+    </RefTime>
   );
 }
 

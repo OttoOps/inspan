@@ -83,7 +83,8 @@ for (const theme of ["dark", "light"] as const) {
     await openActivity(page);
     const feed = pane(page, "activity");
     await expect(feed.locator(".af-row")).toHaveCount(2);
-    await expect(feed.locator(".af-row").first()).toContainText("Checks green on widgets#81");
+    await expect(feed.locator(".af-row").first()).toContainText("Checks green on #81");
+    await expect(feed.locator(".af-row").first().locator('.af-msg [data-ref="pr"]')).toHaveCount(1);
     await feed.getByRole("button", { name: "Show 1 earlier from PR 1/2" }).click();
     await expect(feed.locator(".af-earlier")).toContainText("Review started");
     const fin = pane(page, "finished");

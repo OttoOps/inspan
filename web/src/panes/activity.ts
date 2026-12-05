@@ -1,6 +1,6 @@
 import type { BoardState } from "../api/generated/BoardState";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
-import { tidy, untok } from "./needs";
+import { tidy } from "./needs";
 import { shortLabel } from "./prs";
 import { ticketsOf, titleOf, type Ticket, type TreePr } from "./tickets";
 
@@ -90,7 +90,7 @@ export function whoOf(f: FeedEntry, pool: readonly Ticket[]): Who {
 }
 
 export function feedHead(head: string | null | undefined, sub: string): string {
-  let t = tidy(untok(head ?? ""));
+  let t = tidy(head ?? "");
   const pr = /PR \d+\/\d+/.exec(sub);
   if (pr) t = t.replace(new RegExp(`^${pr[0].replace("/", "\\/")}\\s+`), "");
   return /^[a-z]+(?:\s|:|,|$)/.test(t) ? (t[0] ?? "").toUpperCase() + t.slice(1) : t;

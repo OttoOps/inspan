@@ -39,8 +39,8 @@ describe("whoOf and feedHead", () => {
     expect(whoOf({ label: "watcher" }, pool)).toEqual({ ticket: "watcher", sub: "" });
   });
 
-  it("drops the sender's PR prefix, tokens and long SHAs from the line", () => {
-    expect(feedHead("PR 1/2 opened [[pr:widgets#81]] at head d4db97c0123abcd", "PR 1/2")).toBe("Opened widgets#81 at head d4db97c");
+  it("drops the sender's PR prefix and long SHAs from the line, and keeps its board tokens", () => {
+    expect(feedHead("PR 1/2 opened [[pr:widgets#81]] at head d4db97c0123abcd", "PR 1/2")).toBe("Opened [[pr:widgets#81]] at head d4db97c");
   });
 });
 
