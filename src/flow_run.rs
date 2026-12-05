@@ -141,10 +141,11 @@ impl FlowRun {
         let (repo, n) = key.rsplit_once('#')?;
         let n: u64 = n.parse().ok()?;
         let issues = || self.members.iter().chain(&self.nested);
-        let taken = renames.get(repo).is_some_and(|r| r.eq_ignore_ascii_case(repo));
         let moved = issues().find(|i| i.renamed_from().is_some_and(|o| o.eq_ignore_ascii_case(repo)));
         Some(match moved {
-            Some(m) if taken && !issues().any(|i| i.repo.eq_ignore_ascii_case(repo)) => node_key(&m.repo, n),
+            Some(m) if !issues().any(|i| i.repo.eq_ignore_ascii_case(repo)) => {
+                node_key(&canonicalize_repo(renames, &m.repo), n)
+            }
             _ => canon_key(renames, &key),
         })
     }
@@ -817,7 +818,7 @@ impl Wf {
             s => format!("; skipped and still open: {}", s.join(", ")),
         };
         self.flow_event(&format!("Flow run {} finished: nothing in {} is left to launch{left}", run.id(), run.target));
-        if let Some(epic) = self.run_epic_ref(&run) {
+        if let Some(epic) = self.run_epic_ref(&run)? {
             let body = format!(
                 "Flow run {} finished: nothing in epic {epic} is left to launch.{} As its watcher, close each nested \
                  epic and then the epic once every sub-issue is closed, as the inspan-ticket skill's \"Epic runs\" \
@@ -837,7 +838,7 @@ impl Wf {
         closed: &HashSet<String>,
         read_ok: impl Fn(&str) -> bool,
     ) -> Result<()> {
-        let Some(epic) = self.run_epic_ref(run) else { return Ok(()) };
+        let Some(epic) = self.run_epic_ref(run)? else { return Ok(()) };
         let under =
             |n: &RunIssue, f: &dyn Fn(&String) -> bool| run.within.get(&n.key()).is_some_and(|ks| ks.iter().all(f));
         let done = |k: &String| key_done(k, entries, closed, &read_ok);
@@ -855,8 +856,8 @@ impl Wf {
             return Ok(());
         }
         ready.sort_by_key(|(_, i)| std::cmp::Reverse(*i));
-        self.verify_rename_evidence(run).await;
-        if self.epic_watchers(run)?.0.is_empty() {
+        let renames = self.verified_notice_renames(run).await?;
+        if self.epic_watchers(run, &renames)?.0.is_empty() {
             return Ok(());
         }
         let labels: Vec<&str> = ready.iter().map(|(n, _)| n.label.as_str()).collect();
@@ -878,7 +879,7 @@ impl Wf {
             ),
         };
         body.push_str(&skipped_clause(&skipped));
-        self.tell_epic_watchers(run, &body, None).await?;
+        self.tell_watchers(run, &renames, &body, None).await?;
         let mut saved = run.clone();
         for (n, _) in &ready {
             if under(n, &done) {
@@ -891,14 +892,21 @@ impl Wf {
         self.save_run(&saved)
     }
 
-    async fn verify_rename_evidence(&self, run: &FlowRun) {
+    async fn verified_notice_renames(&self, run: &FlowRun) -> Result<HashMap<String, String>> {
         let known = self.repo_identities();
-        let Ok(renames) = self.notice_renames(run) else { return };
-        for old in renames.keys().filter(|k| !known.contains_key(*k)) {
-            if let Err(e) = self.verify_github_repo_canonical(old).await {
+        let evidence: Vec<String> = self.notice_renames(run)?.into_keys().filter(|k| !known.contains_key(k)).collect();
+        let mut unverified = Vec::new();
+        for old in evidence {
+            if let Err(e) = self.verify_github_repo_canonical(&old).await {
                 tracing::warn!("flow: checking {old} before telling run {}'s watchers failed: {e:#}", run.id());
+                unverified.push(old);
             }
         }
+        let mut renames = self.notice_renames(run)?;
+        for old in unverified {
+            renames.insert(old.clone(), old);
+        }
+        Ok(renames)
     }
 
     fn notice_renames(&self, run: &FlowRun) -> Result<HashMap<String, String>> {
@@ -906,20 +914,19 @@ impl Wf {
         Ok(self.run_renames(std::iter::once(run).chain(&held)))
     }
 
-    fn run_epic_ref(&self, run: &FlowRun) -> Option<String> {
-        run.live_epic(&self.notice_renames(run).ok()?)
+    fn run_epic_ref(&self, run: &FlowRun) -> Result<Option<String>> {
+        Ok(run.live_epic(&self.notice_renames(run)?))
     }
 
-    fn epic_watchers(&self, run: &FlowRun) -> Result<(Vec<String>, Vec<Card>)> {
-        let renames = self.notice_renames(run)?;
-        let Some(epic) = run.live_epic(&renames) else { return Ok((Vec::new(), Vec::new())) };
-        let same = |e: &str| epic_key(e).is_ok_and(|k| canon_key(&renames, &k) == epic);
+    fn epic_watchers(&self, run: &FlowRun, renames: &HashMap<String, String>) -> Result<(Vec<String>, Vec<Card>)> {
+        let Some(epic) = run.live_epic(renames) else { return Ok((Vec::new(), Vec::new())) };
+        let same = |e: &str| epic_key(e).is_ok_and(|k| canon_key(renames, &k) == epic);
         let cards: Vec<Card> =
             self.cards()?.into_iter().filter(|c| c.run.as_ref().is_some_and(|r| same(&r.epic))).collect();
         let mut tickets: Vec<String> = cards.iter().filter_map(|c| c.ticket.clone()).collect();
         let parsed = epic.rsplit_once('#').and_then(|(r, n)| Some((r.to_string(), n.parse::<u64>().ok()?)));
         if let Some((repo, n)) = parsed {
-            for t in self.epic_ticket_threads(&renames, &repo, n)? {
+            for t in self.epic_ticket_threads(renames, &repo, n)? {
                 if !tickets.contains(&t) {
                     tickets.push(t);
                 }
@@ -929,9 +936,19 @@ impl Wf {
     }
 
     async fn tell_epic_watchers(&self, run: &FlowRun, body: &str, note: Option<&str>) -> Result<Vec<String>> {
-        self.verify_rename_evidence(run).await;
+        let renames = self.verified_notice_renames(run).await?;
+        self.tell_watchers(run, &renames, body, note).await
+    }
+
+    async fn tell_watchers(
+        &self,
+        run: &FlowRun,
+        renames: &HashMap<String, String>,
+        body: &str,
+        note: Option<&str>,
+    ) -> Result<Vec<String>> {
         let epic = run.epic().unwrap_or_default();
-        let (tickets, cards) = self.epic_watchers(run)?;
+        let (tickets, cards) = self.epic_watchers(run, renames)?;
         for c in cards.iter().filter(|_| note.is_some()) {
             self.store.waiting_resolve_seq(BOARD, c.seq, note, &self.now())?;
         }
@@ -1362,7 +1379,7 @@ impl Wf {
         }
         drop(held);
         self.flow_event(&format!("Flow run {} {word} for {}", run.id(), run.target));
-        if let (RunAction::Cancel, Some(epic)) = (action, self.run_epic_ref(&run)) {
+        if let (RunAction::Cancel, Some(epic)) = (action, self.run_epic_ref(&run)?) {
             let body = format!(
                 "Flow run {} for epic {epic} was cancelled: its waiting sub-issues left the flow, and running \
                  tickets go on. Ask the user how to go on with the epic's open sub-issues.",
@@ -1423,5 +1440,22 @@ mod tests {
         old.sort();
         old.dedup();
         assert_eq!(old, ["acme/gadgets#540", "acme/widgets#540"]);
+    }
+
+    #[test]
+    fn a_run_keeps_its_members_repo_when_its_old_slug_now_redirects_elsewhere() {
+        let run: FlowRun = serde_json::from_value(json!({
+            "target": {"kind": "epic", "epic": "acme/widgets#10"},
+            "members": [{"id": "acme/widgets#11", "repo": "acme/gizmos", "number": 11, "label": "gizmos#11",
+                         "url": "", "title": ""}],
+            "slots": 1, "state": "active", "startedAt": "", "updatedAt": "",
+        }))
+        .unwrap();
+        let renames = HashMap::from([
+            ("acme/widgets".to_string(), "acme/sprockets".to_string()),
+            ("acme/sprockets".to_string(), "acme/sprockets".to_string()),
+        ]);
+
+        assert_eq!(run.live_epic(&renames).as_deref(), Some("acme/gizmos#10"));
     }
 }

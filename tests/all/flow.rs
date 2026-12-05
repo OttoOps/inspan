@@ -10262,3 +10262,25 @@ async fn a_ticket_on_a_recreated_old_slug_hears_nothing_of_the_moved_runs_end() 
     );
     assert!(!told(&h, &u10).iter().any(|m| m.contains("was cancelled")), "{:?}", told(&h, &u10));
 }
+
+async fn an_unconfirmed_old_slug_ticket_after(failure: Failure) {
+    let h = renamed_run_with_old_slug_watcher().await;
+    h.github.fault(Rule::on("repoCanonical").fail(failure));
+    h.fake.put(inspan::fake::thread("mcp:u10", "running", T0));
+    h.wf("mcp:u10", "join", json!({"parent": BOARD, "label": "acme/widgets#10", "role": "ticket"})).await;
+    h.app.wf.board_tick().await.unwrap();
+
+    result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+
+    assert!(!told(&h, "mcp:u10").iter().any(|m| m.contains("was cancelled")), "{:?}", told(&h, "mcp:u10"));
+}
+
+#[tokio::test]
+async fn a_ticket_on_an_old_slug_github_cannot_confirm_hears_nothing_of_the_moved_runs_end() {
+    an_unconfirmed_old_slug_ticket_after(Failure::down("GitHub is unreachable")).await;
+}
+
+#[tokio::test]
+async fn a_ticket_on_an_old_slug_github_answers_with_an_error_hears_nothing_of_the_moved_runs_end() {
+    an_unconfirmed_old_slug_ticket_after(Failure::typed("RATE_LIMITED", "API rate limit exceeded")).await;
+}

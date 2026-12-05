@@ -1931,6 +1931,9 @@ impl Wf {
                 self.record_github_repo_alias(repo, fresh);
                 Ok(Some(fresh.to_string()))
             }
+            None if resp["errors"].as_array().is_some_and(|es| es.iter().any(|e| e["type"] != "NOT_FOUND")) => {
+                bail!("{}", crate::github::errors(&resp).unwrap_or_default())
+            }
             None => {
                 self.forget_github_repo_alias(repo);
                 Ok(None)
