@@ -281,6 +281,18 @@ test("search filters New issues and counts the matches", async ({ page }) => {
   await expect(p.getByText("No new issues match the filter.")).toBeVisible();
 });
 
+test("the Project picker offers repos seen only in New issues, open or dismissed", async ({ page }) => {
+  await openIssues(page);
+  await page.getByRole("button", { name: "Project filter" }).click();
+  const pop = page.getByRole("group", { name: "Project filter" });
+  await expect(pop.getByRole("checkbox", { name: "acme/gizmo" })).toBeVisible();
+  await expect(pop.getByRole("checkbox", { name: "acme/ledger" })).toBeVisible();
+  await pop.getByRole("checkbox", { name: "acme/gizmo" }).check();
+  await page.keyboard.press("Escape");
+  await expect(pane(page, "newIssues").locator(".ni-row")).toHaveCount(1);
+  await expect(row(page, "n3")).toBeVisible();
+});
+
 test("search counts the dismissed list while it shows", async ({ page }) => {
   const extra = issue("n5", "acme/gizmo", 9, { title: "Retire the gizmo", dismissed: true, dismissedAt: ago(20), dismissedAtLocal: "09:55 MST" });
   await openIssues(page, state({ dismissedIssues: [...state().dismissedIssues, extra] }));

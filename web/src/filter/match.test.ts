@@ -3,7 +3,7 @@ import type { BoardState } from "../api/generated/BoardState";
 import { FlowIndex } from "../panes/needs";
 import { prRows } from "../panes/prs";
 import { dispatchOf, ticketsOf, type Ticket } from "../panes/tickets";
-import { boardState, card } from "../test/fixtures";
+import { boardState, card, newIssue } from "../test/fixtures";
 import { flowWith, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { describeSpec, filterOf, normSpec, specKey } from "./contexts";
 import { lookupOf, reposOf } from "./lookup";
@@ -189,6 +189,16 @@ describe("GitHub lookups", () => {
     const loose = (n: number, repo: string) => ({ ...pr(n, { url: `https://github.com/${repo}/pull/${n}` }), thread: "solo", issueRef: `${repo}#4` });
     const b = boardState({ tree: [ticket(1, { repo: "acme/widgets" })], loosePrs: [loose(7, "acme/plugin"), loose(8, "acme/widgets")] as never });
     expect(reposOf(knownPlaces(b))).toEqual(["acme/widgets", "acme/plugin"]);
+  });
+
+  it("offers a repository seen only in New issues, open or dismissed, in the Project picker", () => {
+    const b = boardState({
+      tree: [ticket(1, { repo: "acme/widgets" })],
+      newIssues: [newIssue("n1", "acme/tools", 3)],
+      dismissedIssues: [newIssue("n2", "acme/docs", 4, { dismissed: true, dismissedAt: "2026-12-01T11:00:00Z" })],
+    });
+    expect(reposOf(knownPlaces(b))).toEqual(["acme/widgets", "acme/tools", "acme/docs"]);
+    expect(projectValues(knownPlaces(b), new Set()).map((v) => v.label)).toEqual(["acme/docs", "acme/tools", "acme/widgets"]);
   });
 });
 
