@@ -27,23 +27,34 @@ function read(storage: PrefStorage | null, key: string): string {
   }
 }
 
-export function loadPrefs(storage: PrefStorage | null): Prefs {
+export function serverSkin(doc: Document = document): Skin {
+  return doc.querySelector<HTMLMetaElement>('meta[name="inspan-layout"]')?.content === "workspace" ? "workspace" : "dispatch";
+}
+
+export function loadPrefs(storage: PrefStorage | null, fallbackSkin: Skin = "dispatch"): Prefs {
   const theme = read(storage, PREF_KEYS.theme);
+  const skin = read(storage, PREF_KEYS.skin);
   return {
     theme: theme === "light" || theme === "system" ? theme : "dark",
     density: read(storage, PREF_KEYS.density) === "compact" ? "compact" : "comfortable",
-    skin: read(storage, PREF_KEYS.skin) === "workspace" ? "workspace" : "dispatch",
+    skin: skin === "workspace" || skin === "dispatch" ? skin : fallbackSkin,
   };
 }
 
-export function savePrefs(storage: PrefStorage | null, prefs: Prefs): void {
+export function savePrefs(storage: PrefStorage | null, prefs: Partial<Prefs>): void {
   try {
-    storage?.setItem(PREF_KEYS.theme, prefs.theme);
-    storage?.setItem(PREF_KEYS.density, prefs.density);
-    storage?.setItem(PREF_KEYS.skin, prefs.skin);
+    for (const key of ["theme", "density", "skin"] as const) {
+      const value = prefs[key];
+      if (value) storage?.setItem(PREF_KEYS[key], value);
+    }
   } catch {
     return;
   }
+}
+
+export function themeColor(dark: boolean, skin: Skin): string {
+  if (skin === "workspace") return dark ? "#0d1117" : "#ffffff";
+  return dark ? "#131c2b" : "#182232";
 }
 
 export function resolveDark(theme: ThemePref, systemDark: boolean): boolean {
@@ -51,7 +62,9 @@ export function resolveDark(theme: ThemePref, systemDark: boolean): boolean {
 }
 
 export function applyPrefs(root: HTMLElement, prefs: Prefs, systemDark: boolean): void {
-  root.setAttribute("data-theme", resolveDark(prefs.theme, systemDark) ? "dark" : "light");
+  const dark = resolveDark(prefs.theme, systemDark);
+  root.ownerDocument.querySelector('meta[name="theme-color"]')?.setAttribute("content", themeColor(dark, prefs.skin));
+  root.setAttribute("data-theme", dark ? "dark" : "light");
   root.setAttribute("data-layout", prefs.skin);
   if (prefs.density === "compact") root.setAttribute("data-density", "compact");
   else root.removeAttribute("data-density");
