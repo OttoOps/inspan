@@ -9603,6 +9603,29 @@ async fn a_nested_epics_notice_waits_for_its_skipped_external_sub_issue_to_close
 }
 
 #[tokio::test]
+async fn a_nested_epic_with_an_external_sub_issue_from_the_start_hears_after_the_run_finishes() {
+    let h = flowing(4);
+    for n in [10, 11, 12] {
+        issue(&h, REPO, n, &[], n as u32 - 9);
+    }
+    issue(&h, REPO, 13, &["blocked: external"], 4);
+    h.github.set_parent(REPO, 11, (REPO, 10));
+    h.github.set_parent(REPO, 12, (REPO, 11));
+    h.github.set_parent(REPO, 13, (REPO, 11));
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    finish(&h, 12).await;
+    assert_eq!(result(&h.exec("async () => wf.flow.runs()").await)[0]["state"], "done");
+
+    h.github.close_issue(REPO, 13);
+    reconcile(&h).await;
+    reconcile(&h).await;
+
+    let notes: Vec<String> = told(&h, "mcp:t10").into_iter().filter(|m| m.contains("nested epic widgets#11")).collect();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+}
+
+#[tokio::test]
 async fn an_epic_launched_under_its_renamed_repo_finds_its_open_run() {
     let h = flowing(4);
     epic(&h);

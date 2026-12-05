@@ -762,18 +762,23 @@ impl Wf {
             && run.running.iter().all(|k| key_done(k, entries, closed, &read_ok))
     }
 
-    pub(crate) async fn finish_run(&self, run: &FlowRun, entries: &[RunEntry]) -> Result<()> {
+    pub(crate) async fn finish_run(
+        &self,
+        run: &FlowRun,
+        entries: &[RunEntry],
+        closed: &HashSet<String>,
+        read_ok: impl Fn(&str) -> bool,
+    ) -> Result<()> {
         let mut run = run.clone();
         run.state = RunState::Done;
         run.updated_at = self.now();
-        let skipped_under: HashSet<String> =
-            entries.iter().filter(|e| e.status == RUN_SKIPPED).map(|e| e.issue.key()).collect();
+        let open = |k: &String| !key_done(k, entries, closed, &read_ok);
         let warn: Vec<String> = run
             .nested
             .iter()
             .map(RunIssue::key)
             .filter(|k| !run.told.contains(k) && !run.warned.contains(k))
-            .filter(|k| run.within.get(k).is_some_and(|ks| ks.iter().any(|m| skipped_under.contains(m))))
+            .filter(|k| run.within.get(k).is_some_and(|ks| ks.iter().any(open)))
             .collect();
         run.warned.extend(warn);
         self.save_run(&run)?;

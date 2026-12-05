@@ -4463,7 +4463,7 @@ impl Wf {
         let mut run_picks: Vec<(FlowIssue, String)> = Vec::new();
         for (run, plan) in active.plans {
             if Self::run_finished(run, &plan.entries, &closed_tracked, |r| read_ok.contains(r)) {
-                self.finish_run(run, &plan.entries).await?;
+                self.finish_run(run, &plan.entries, &closed_tracked, |r| read_ok.contains(r)).await?;
                 continue;
             }
             Box::pin(self.nested_done(run, &plan.entries, &closed_tracked, |r| read_ok.contains(r))).await?;
