@@ -17340,7 +17340,13 @@ gzBanner(gz.model, gzTop(gz.model));
 const restored = el("gz-bn").textContent;
 seg("expanded").dispatch("click");
 const opened = read();
-return {{ direct, deep, other, home, traced, carded, moved, cleared, restored, opened }};
+const selfish = graph.map((n) => n.id === "acme/w#103" ? {{ ...n, unlocks: ["acme/w#103", ...n.unlocks, "acme/l#58"] }} : n);
+view = flowView({{ initiatives, syncedAt: ago(1), stale: false, topBottleneck: tb, graph: {{ nodes: selfish, edges, warnings: [] }} }});
+await loadFlow();
+await settle();
+el("gz-cp").dispatch("click");
+const looped = {{ ...read(), note: el("gz-exp-note").textContent, cols: gzCols() }};
+return {{ direct, deep, other, home, traced, carded, moved, cleared, restored, opened, looped }};
 }}"##
         ),
     );
@@ -17395,6 +17401,27 @@ return {{ direct, deep, other, home, traced, carded, moved, cleared, restored, o
         (&r["opened"]["mode"], &r["opened"]["label"], &r["opened"]["cp"]),
         (&json!("expanded"), &json!("Expanded: Billing"), &json!("true")),
         "the Grouped button opens the bottleneck's group: {r}"
+    );
+    let l = &r["looped"];
+    assert_eq!(
+        (&l["banner"], &l["note"]),
+        (
+            &json!(
+                "Critical holding edge: w#103 (Sync engine v2) blocks 2 direct (l#58, w#105) and 1 transitive (+w#108, 3 total), crossing into Billing via l#58.Go to card"
+            ),
+            &json!("Critical path: w#103 holds 2 direct + 1 transitive (3 total, incl. l#58 in another group)")
+        ),
+        "a self-dependency or a repeated unlock counts nowhere, so the banner and the expanded note agree: {r}"
+    );
+    assert_eq!(
+        l["cols"],
+        json!([
+            ["Root & epic watcher", ["w#100"]],
+            ["Top bottleneck & active", ["w#103", "w#101"]],
+            ["Direct unlocks (2)", ["l#58", "w#105"]],
+            ["Transitive (+1) & nested queue", ["w#108"]],
+        ]),
+        "{r}"
     );
 }
 

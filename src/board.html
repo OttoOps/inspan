@@ -6463,12 +6463,12 @@ function reachOf(id) {
   const k = refKey(id);
   if (fx.reach.has(k)) return fx.reach.get(k);
   const n = flow.nodes.get(k);
-  const direct = (n && n.unlocks) || [];
   const seen = new Set([k]);
   const trans = [];
   const via = new Map();
   let edge = [];
-  for (const d of direct) if (!seen.has(refKey(d))) { seen.add(refKey(d)); trans.push(d); edge.push([d, d]); }
+  for (const d of (n && n.unlocks) || []) if (!seen.has(refKey(d))) { seen.add(refKey(d)); trans.push(d); edge.push([d, d]); }
+  const direct = trans.slice();
   while (edge.length) {
     const next = [];
     for (const [x, from] of edge) {
