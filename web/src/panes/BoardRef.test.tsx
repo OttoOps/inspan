@@ -12,10 +12,10 @@ import { createBoardStore } from "../store/store";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { boardLayouts, boardState, card, newIssue } from "../test/fixtures";
 import { mountPane, NOW, pr, ticket, worker } from "../test/tickets";
-import { RefText } from "./BoardRef";
+import { RefSay, RefText } from "./BoardRef";
 import { refBoard, refTok } from "./boardRefs";
 import { Finished } from "./Finished";
-import { mdBlocks, mdPlain } from "./markdown";
+import { mdBlocks, mdPlain, optWhy } from "./markdown";
 import { Markdown } from "./Markdown";
 import { NeedsYou } from "./NeedsYou";
 import { tokSplit, untok } from "./tokens";
@@ -215,6 +215,24 @@ describe("board reference chips", () => {
     const opts = within(screen.getByRole("dialog")).getByRole("group", { name: "Answers" });
     expect(within(opts).getByRole("link", { name: /^PR #81 / })).toBeInTheDocument();
     expect(opts).not.toHaveTextContent("[[");
+  });
+
+  it("keeps a token's target whole in a Full message's answer consequences", () => {
+    const why = optWhy('**ACTION NEEDED:** reply "ship" to merge [[pr:acme/widgets__new#81]], or "hold" to wait', ["ship", "hold"]);
+    expect(why).toEqual(["Merge [[pr:acme/widgets__new#81]]", "Wait"]);
+  });
+
+  it("reads a cut token in any cell of a table's last row", () => {
+    const [t] = mdBlocks("| a | b |\n| - | - |\n| [[pr:wid... | x |");
+    expect(t?.t === "table" ? t.rows[0]?.map(mdPlain) : null).toEqual(["wid...", "x"]);
+  });
+
+  it("says so in the shell's live region when a chip in a closing overlay misses its card", async () => {
+    const said = vi.fn();
+    const { user } = await mountPane(<RefSay say={said}>{host("Decide [[card:c1]].")}</RefSay>, board());
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
+    expect(said).toHaveBeenLastCalledWith("c1 is hidden by the filter.");
   });
 
   it("says so when a card chip's card is hidden from Needs you", async () => {

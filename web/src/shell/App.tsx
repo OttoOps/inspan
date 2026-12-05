@@ -11,6 +11,7 @@ import { firstRow, focusStop, openerOf as rowOpener, stopsIn } from "../layout/r
 import { useRowNav } from "../layout/useRowNav";
 import { BUILTIN_ARRANGEMENTS } from "../layout/presets";
 import { Workbench } from "../layout/Workbench";
+import { RefSay } from "../panes/BoardRef";
 import { InspectProvider, useInspector } from "../panes/inspect";
 import { PaneMemoryProvider } from "../panes/memory";
 import { useBoard, useBoardStore } from "../store/react";
@@ -299,6 +300,7 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
   if (auth) return <AuthScreen error={auth} everConnected={everConnected} />;
 
   return (
+    <RefSay say={setSaid}>
     <div className="app" data-sidebar={sidebar && !solo && !spec.stack && !spec.pair ? "" : undefined} data-view={view}>
       <nav className="skips" aria-label="Skip links">
         {SKIPS[view].map(([id, name]) => (
@@ -359,5 +361,6 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
       <SettingsDialog />
       <ShortcutsDialog open={keysOpen} onClose={() => setKeysOpen(false)} />
     </div>
+    </RefSay>
   );
 }

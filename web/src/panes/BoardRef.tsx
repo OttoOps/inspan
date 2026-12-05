@@ -48,16 +48,25 @@ export function RefLeave({ leave, children }: { leave: () => void; children: Rea
   return <RefLeaveContext.Provider value={leave}>{children}</RefLeaveContext.Provider>;
 }
 
+const RefSayContext = createContext<((text: string) => void) | null>(null);
+
+export function RefSay({ say, children }: { say: (text: string) => void; children: ReactNode }) {
+  return <RefSayContext.Provider value={say}>{children}</RefSayContext.Provider>;
+}
+
 function useGoCard(): { go: (card: PlacedCard, act?: CardAct) => void; leave: () => void; said: string } {
   const store = useOptionalBoardStore();
   const leave = useContext(RefLeaveContext);
-  const [said, setSaid] = useState("");
+  const shell = useContext(RefSayContext);
+  const [own, setOwn] = useState("");
+  const setSaid = shell ?? setOwn;
+  const said = shell ? "" : own;
   const gone = useCallback(
     (card: PlacedCard) => {
       const held = (store?.getState().board?.cards ?? []).some((c) => cardKey(c) === cardKey(card));
       setSaid(held ? `${card.id} is hidden by the filter.` : `${card.id} is no longer waiting.`);
     },
-    [store],
+    [store, setSaid],
   );
   const jump = useCardJump(gone);
   const out = useCallback(() => leave?.(), [leave]);
@@ -67,7 +76,7 @@ function useGoCard(): { go: (card: PlacedCard, act?: CardAct) => void; leave: ()
       out();
       jump(card, act ? () => cardAct(cardKey(card), act) : undefined);
     },
-    [jump, out],
+    [jump, out, setSaid],
   );
   return { go, leave: out, said };
 }

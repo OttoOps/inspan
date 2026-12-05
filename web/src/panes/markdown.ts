@@ -155,7 +155,7 @@ export function mdBlocks(src: string, cut = false): Block[] {
       const row = cells(line);
       const w = Math.max(cur.head.length, 1);
       if (row.length > w) row.splice(w - 1, row.length, row.slice(w - 1).join(" | "));
-      cur.rows.push(row.map((c, k) => mdInline(c, false, n === last && k === row.length - 1, n === lines.length - 1 && k === row.length - 1)));
+      cur.rows.push(row.map((c, k) => mdInline(c, false, n === last && k === row.length - 1, n === lines.length - 1)));
       return;
     }
     const next = lines[n + 1];
@@ -325,7 +325,12 @@ export function askCovered(text: string, options: readonly string[]): boolean {
 export function optWhy(text: string, options: readonly string[]): (string | null)[] {
   if (text.length > ACT_MAX) return options.map(() => null);
   const i = text.indexOf(MARK);
-  let s = (i < 0 ? text : text.slice(i)).replace(/\*\*ACTION NEEDED:\*\*\s*/g, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ");
+  const toks: string[] = [];
+  let s = (i < 0 ? text : text.slice(i))
+    .replace(/\[\[[a-z]+:[^[\]\n]+\]\]/g, (t) => "\uE000" + (toks.push(t) - 1) + "\uE001")
+    .replace(/\*\*ACTION NEEDED:\*\*\s*/g, "")
+    .replace(/\*\*|__|`/g, "")
+    .replace(/\s+/g, " ");
   const hi = unquoted(s).search(HERE_AT);
   if (hi >= 0) s = s.slice(0, hi);
   const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -346,7 +351,7 @@ export function optWhy(text: string, options: readonly string[]): (string | null
       .replace(/^\s*[,:;\-\u2013\u2014]?\s*/, "")
       .replace(/^(?:to|and|so)\s+/i, "")
       .trim();
-    if (seg) why[x.k] = cap(seg);
+    if (seg) why[x.k] = cap(seg.replace(/\uE000(\d+)\uE001/g, (_, n: string) => toks[Number(n)] ?? ""));
   });
   return why;
 }
