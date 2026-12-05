@@ -372,6 +372,7 @@ jobs:
           path: plan
       - uses: actions/download-artifact@v8
         if: needs.leftovers.outputs.run == 'true'
+        continue-on-error: true
         with:
           name: mutants-nightly-finish-plan
           path: finish
@@ -412,7 +413,11 @@ jobs:
               echo
             fi
             if ((${LEFTOVERS:-0} > 0)); then
-              echo "Stopped or lost shards among the $SHARDS left $LEFTOVERS mutants ungraded, and the finish job's ${FINISH:-0} shards graded $(val finished) of them."
+              if [[ -f finish/shards.json ]]; then
+                echo "Stopped or lost shards among the $SHARDS left $LEFTOVERS mutants ungraded, and the finish job's ${FINISH:-0} shards graded $(val finished) of them."
+              else
+                echo "Stopped or lost shards among the $SHARDS left $LEFTOVERS mutants ungraded. The finish plan did not download, so this summary cannot say how many the finish job graded."
+              fi
               echo
             fi
             if ((partial)); then

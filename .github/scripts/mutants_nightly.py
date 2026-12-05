@@ -390,7 +390,8 @@ def merge_outcomes(
     totals = {"total_mutants": len(chosen), **{kind: len(found) for kind, found in names.items()}}
     merged = {"outcomes": baselines + [outcome for outcome, _ in chosen.values()], **totals}
     out.write_text(json.dumps(merged, indent=1) + "\n")
-    return {**totals, "finished": sum(1 for name in set(finish) if name in chosen)}
+    by_finish = {name for d in root.glob("*finish-*") if d.is_dir() for name in classified(d)}
+    return {**totals, "finished": len(set(finish) & keep & by_finish)}
 
 
 def alert_reasons(results: dict[str, dict], lost: str, prev_lost: str, prev_url: str) -> list[str]:
