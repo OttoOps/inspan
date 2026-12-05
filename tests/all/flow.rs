@@ -10169,3 +10169,96 @@ async fn a_flow_launch_rechecks_execution_slots_when_it_reserves_its_label() {
     assert_eq!(launched["atCap"], true, "{picked}");
     assert!(launched["error"].as_str().unwrap().contains("at the maxActiveWork cap of 2"), "{picked}");
 }
+
+async fn renamed_run_with_old_slug_watcher() -> H {
+    let mut h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    h.github.add_repo(GIZMOS);
+    for n in 10..=12 {
+        h.github.set_issue(GIZMOS, h.github.issue(REPO, n).unwrap());
+    }
+    h.github.alias_repo(REPO, GIZMOS);
+    reconcile(&h).await;
+    result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
+    result(&h.exec("async () => wf.flow.resume({ run: 'run-1' })").await);
+    h.github.remove_repo(REPO);
+    h.config = Config::from_value(json!({
+        "maxTicketsTotal": 8,
+        "flow": {"repos": [GIZMOS, TOOLS], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
+    }))
+    .unwrap();
+    h.reopen();
+    h.remotes.set("/src/widgets", "git@github.com:acme/gizmos.git");
+    let mut th = inspan::fake::thread("mcp:w10", "running", T0);
+    th["projectId"] = json!("p-widgets");
+    h.fake.put(th);
+    h.wf("mcp:w10", "join", json!({"parent": BOARD, "label": "widgets#10", "role": "ticket"})).await;
+    h.app.wf.board_tick().await.unwrap();
+    assert_eq!(tree_row(&h, "mcp:w10")["repo"], GIZMOS);
+    assert_eq!(tree_row(&h, "mcp:w10")["isEpicWatcher"], true, "{}", tree_row(&h, "mcp:w10"));
+    h
+}
+
+const GIZMOS: &str = "acme/gizmos";
+
+#[tokio::test]
+async fn an_old_slug_label_watcher_known_only_from_run_members_hears_the_cancel() {
+    let h = renamed_run_with_old_slug_watcher().await;
+
+    result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+
+    assert!(told(&h, "mcp:w10").iter().any(|m| m.contains("was cancelled")), "{:?}", told(&h, "mcp:w10"));
+}
+
+#[tokio::test]
+async fn an_old_slug_label_watcher_known_only_from_run_members_hears_the_finish() {
+    let h = renamed_run_with_old_slug_watcher().await;
+    for n in 11..=12 {
+        h.github.close_issue(GIZMOS, n);
+    }
+
+    h.wf("launch:1", "join", json!({"parent": BOARD, "label": "widgets#11", "role": "ticket"})).await;
+    h.wf("launch:1", "send", json!({"kind": "handoff", "body": "merged"})).await;
+
+    assert_eq!(result(&h.exec("async () => wf.flow.runs()").await)[0]["state"], "done");
+    assert!(told(&h, "mcp:w10").iter().any(|m| m.contains("finished")), "{:?}", told(&h, "mcp:w10"));
+}
+
+#[tokio::test]
+async fn a_ticket_on_a_recreated_old_slug_hears_nothing_of_the_moved_runs_end() {
+    let mut h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    h.github.add_repo(GIZMOS);
+    for n in 10..=12 {
+        h.github.set_issue(GIZMOS, h.github.issue(REPO, n).unwrap());
+    }
+    h.github.alias_repo(REPO, GIZMOS);
+    reconcile(&h).await;
+    result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
+    result(&h.exec("async () => wf.flow.resume({ run: 'run-1' })").await);
+    h.github.unalias_repo(REPO);
+    h.reopen();
+    reconcile(&h).await;
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+    assert!(r["epicRun"]["run"].is_null(), "a launch on the recreated slug is not briefed as the run's watcher: {r}");
+    let u10 = join_launched(&h, 10).await;
+    h.wf(
+        "mcp:g10",
+        "join",
+        json!({"parent": BOARD, "label": "gizmos#10", "role": "ticket", "issue": "acme/gizmos#10"}),
+    )
+    .await;
+    h.app.wf.board_tick().await.unwrap();
+    assert_eq!(tree_row(&h, "mcp:g10")["isEpicWatcher"], true, "{}", tree_row(&h, "mcp:g10"));
+
+    result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+
+    assert!(
+        told(&h, "mcp:g10").iter().any(|m| m.contains("epic acme/gizmos#10 was cancelled")),
+        "{:?}",
+        told(&h, "mcp:g10")
+    );
+    assert!(!told(&h, &u10).iter().any(|m| m.contains("was cancelled")), "{:?}", told(&h, &u10));
+}
