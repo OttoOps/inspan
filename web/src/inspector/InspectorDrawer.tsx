@@ -858,6 +858,7 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
   const msgs = useRef(new Map<string, Msg>());
   const last = useRef<Shown | null>(null);
   const dropped = useRef("");
+  const bound = useRef<{ key: string; launch: string } | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -870,16 +871,22 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
   const was = current && last.current?.key === subjectKey(current) && dropped.current !== subjectKey(current) ? last.current.hit : null;
   const sub = current && ctx ? (joinedTarget(current, was, ctx) ?? resolve(current, ctx)) : current;
   const fresh = sub ? targetKey(sub) : "";
-  const live = sub && ctx ? find(sub, ctx) : null;
+  const found = sub && ctx ? find(sub, ctx) : null;
+  const launch = found?.kind === "issue" && ctx ? (pendingTicket(found.n, ctx)?.launchId ?? null) : null;
+  const swapped = !!launch && !!sub && bound.current?.key === subjectKey(sub) && bound.current.launch !== launch;
+  const live = swapped ? null : found;
   const shown: Shown | null = live && ctx && sub ? { key: subjectKey(sub), hit: live, ctx } : sub && last.current?.key === subjectKey(sub) ? last.current : null;
   const gone = !live && !!shown;
   liveKey.current = fresh;
 
   useLayoutEffect(() => {
+    const key = current ? subjectKey(current) : "";
+    if (dropped.current !== key) dropped.current = "";
+    if (bound.current?.key !== key) bound.current = null;
     if (shown && live) {
       last.current = shown;
-      dropped.current = "";
-    } else if (current && ctx) dropped.current = subjectKey(current);
+      if (launch && !bound.current) bound.current = { key, launch };
+    } else if (current && ctx) dropped.current = key;
   });
 
   useLayoutEffect(() => {
