@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { RefTime } from "../panes/RefChip";
 import type { LaunchItem, LaunchResult } from "../api/board";
 import { asksOf, isClosedAsk, longAnswer, type Ask } from "../panes/activity";
@@ -661,12 +661,115 @@ function AskItem({ a }: { a: LiveAsk }) {
   );
 }
 
+const GONE_MS = 4000;
+
+interface AskRow {
+  a: LiveAsk;
+  gone: boolean;
+}
+
+function askRows(prev: readonly AskRow[], asks: readonly LiveAsk[], dropped: ReadonlySet<string>): AskRow[] {
+  const out: AskRow[] = asks.map((a) => ({ a, gone: false }));
+  const live = new Set(asks.map((a) => a.id));
+  prev.forEach((r, i) => {
+    if (!live.has(r.a.id) && !dropped.has(r.a.id)) out.splice(Math.min(i, out.length), 0, { a: r.a, gone: true });
+  });
+  return out;
+}
+
+function useAskRows(asks: readonly LiveAsk[]) {
+  const box = useRef<HTMLDivElement | null>(null);
+  const shown = useRef<AskRow[]>([]);
+  const dropped = useRef(new Set<string>());
+  const timers = useRef(new Map<string, number>());
+  const heights = useRef(new Map<string, number>());
+  const inside = useRef({ focus: false, pointer: false });
+  const [, bump] = useState(0);
+  const rows = askRows(shown.current, asks, dropped.current);
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    shown.current = rows;
+    const drop = (id: string) => {
+      timers.current.delete(id);
+      dropped.current.add(id);
+      bump((n) => n + 1);
+    };
+    for (const id of dropped.current) if (!rows.some((r) => r.a.id === id)) dropped.current.delete(id);
+    for (const [id, t] of timers.current) {
+      if (rows.some((r) => r.gone && r.a.id === id)) continue;
+      window.clearTimeout(t);
+      timers.current.delete(id);
+    }
+    for (const r of rows) {
+      const li = el?.querySelector<HTMLElement>(`li[data-ask="${CSS.escape(r.a.id)}"]`);
+      if (!r.gone) {
+        if (li) heights.current.set(r.a.id, li.getBoundingClientRect().height);
+        continue;
+      }
+      if (timers.current.has(r.a.id)) continue;
+      const a = document.activeElement;
+      const focus = !!(el && a && el.contains(a)) || ((!a || a === document.body) && inside.current.focus);
+      if (!focus && !inside.current.pointer) {
+        drop(r.a.id);
+        continue;
+      }
+      if (li && (!a || a === document.body)) li.focus();
+      const reap = () => {
+        const cur = el?.querySelector<HTMLElement>(`li[data-ask="${CSS.escape(r.a.id)}"]`);
+        if (cur?.contains(document.activeElement)) timers.current.set(r.a.id, window.setTimeout(reap, GONE_MS));
+        else drop(r.a.id);
+      };
+      timers.current.set(r.a.id, window.setTimeout(reap, GONE_MS));
+    }
+  });
+
+  useEffect(() => {
+    const all = timers.current;
+    return () => {
+      for (const t of all.values()) window.clearTimeout(t);
+      all.clear();
+    };
+  }, []);
+
+  const ref = useCallback((el: HTMLDivElement | null) => {
+    if (!el) inside.current = { focus: false, pointer: false };
+    box.current = el;
+  }, []);
+
+  const on = {
+    ref,
+    onFocus: () => {
+      inside.current.focus = true;
+    },
+    onBlur: (e: ReactFocusEvent<HTMLDivElement>) => {
+      if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) inside.current.focus = false;
+    },
+    onPointerEnter: () => {
+      inside.current.pointer = true;
+    },
+    onPointerLeave: () => {
+      inside.current.pointer = false;
+    },
+  };
+  return { rows, on, height: (id: string) => heights.current.get(id) };
+}
+
+function GoneAsk({ a, height }: { a: LiveAsk; height: number | undefined }) {
+  return (
+    <li className="ask ask-gone meta" data-ask={a.id} data-gone="" tabIndex={-1} style={height ? { height, boxSizing: "border-box" } : undefined}>
+      <span>Settled</span>
+    </li>
+  );
+}
+
 function Out() {
   const c = useComposer();
   const asks = asksOf(useBoard((s) => s.board?.asks)) as LiveAsk[];
-  if (!c.rows.length && !asks.length) return null;
+  const { rows, on, height } = useAskRows(asks);
+  if (!c.rows.length && !rows.length) return null;
   return (
-    <div className="cmp-out" aria-label="Launch results and answers">
+    <div className="cmp-out" aria-label="Launch results and answers" {...on}>
       {c.rows.length ? (
         <ul id="launch-out" aria-label="Launch results">
           {c.rows.map((r) => (
@@ -674,15 +777,13 @@ function Out() {
           ))}
         </ul>
       ) : null}
-      {asks.length ? (
+      {rows.length ? (
         <>
           <p className="oh" id="asks-h">
             Answers
           </p>
           <ul id="asks" aria-labelledby="asks-h">
-            {asks.map((a) => (
-              <AskItem key={a.id} a={a} />
-            ))}
+            {rows.map((r) => (r.gone ? <GoneAsk key={r.a.id} a={r.a} height={height(r.a.id)} /> : <AskItem key={r.a.id} a={r.a} />))}
           </ul>
         </>
       ) : null}

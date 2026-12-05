@@ -247,6 +247,32 @@ describe("Launch and Ask drawer", () => {
     expect(screen.getByRole("combobox", { name: "Project for OTHER-9" })).toHaveValue("");
   });
 
+  it("turns a settled ask into a Settled row while the answers are in use", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    const asks: BoardState["asks"] = [
+      { id: "a1", question: "Q1", status: "answered", answer: "One." },
+      { id: "a2", question: "Q2", status: "answered", answer: "Two." },
+      { id: "a3", question: "Q3", status: "answered", answer: "Three." },
+    ];
+    const { emit } = await setup({}, { asks });
+    await user.click(top("ask"));
+    const answers = screen.getByRole("list", { name: "Answers" });
+    await emit({ asks: [asks[0]!, asks[1]!] });
+    expect(within(answers).getAllByRole("listitem").map((li) => li.textContent)).not.toContainEqual(expect.stringContaining("Settled"));
+    expect(within(answers).queryByText("Q3")).toBeNull();
+    await user.click(within(answers).getByRole("button", { name: 'Settle the question "Q1"' }));
+    await emit({ asks: [asks[1]!] });
+    const rows = within(answers).getAllByRole("listitem");
+    expect(rows.map((li) => li.textContent)).toEqual(["Settled", expect.stringContaining("Q2")]);
+    expect(rows[0]).toHaveFocus();
+    expect(within(answers).queryByRole("button", { name: 'Settle the question "Q1"' })).toBeNull();
+    within(answers).getByRole("button", { name: 'Settle the question "Q2"' }).focus();
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(within(answers).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(answers).queryByText("Settled")).toBeNull();
+  });
+
   it("says why a Settle failed and keeps the answer", async () => {
     const user = userEvent.setup();
     await setup({ settleAsk: vi.fn(async () => Promise.reject(new Error("already settled"))) }, { asks: [{ id: "a1", question: "Q", status: "answered", answer: "Done." }] });

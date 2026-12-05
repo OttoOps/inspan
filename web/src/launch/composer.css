@@ -98,6 +98,7 @@
 .ask[data-open] .aa { max-height: none; }
 .ask .aa.wait { color: var(--fg-2); }
 .ask .ad { font-size: 12px; color: var(--fg-2); }
+.cmp-out li.ask-gone { display: flex; align-items: center; border-bottom-style: dashed; color: var(--fg-2); }
 .meta { font-size: 12px; }
 
 @media (max-width: 640px) {
