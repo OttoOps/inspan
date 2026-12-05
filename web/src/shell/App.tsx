@@ -433,7 +433,7 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
         <Telemetry onNeedsJump={onNeedsJump}>
           <FilterBar />
         </Telemetry>
-        <main className="main" id={`view-${view}`} role="tabpanel" aria-labelledby={`vtab-${view}`} aria-busy={offline || undefined}>
+        <main className="main" id={`view-${view}`} role="tabpanel" aria-labelledby={`vtab-${view}`}>
           {solo ? (
             <SoloPane spec={solo} />
           ) : spec.stack ? (
