@@ -869,7 +869,8 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
   const graphFx = useMemo(() => new FlowIndex(flowData), [flowData]);
   const ctx = useMemo(() => (view ? ctxOf(view.board, view.board.flow ? view.fx : graphFx, view.d, now) : null), [view, graphFx, now]);
   const was = current && last.current?.key === subjectKey(current) && dropped.current !== subjectKey(current) ? last.current.hit : null;
-  const sub = current && ctx ? (joinedTarget(current, was, ctx) ?? resolve(current, ctx)) : current;
+  const bind = current && bound.current?.key === subjectKey(current) ? bound.current.launch : null;
+  const sub = current && ctx ? (joinedTarget(current, was, ctx, bind) ?? resolve(current, ctx)) : current;
   const fresh = sub ? targetKey(sub) : "";
   const found = sub && ctx ? find(sub, ctx) : null;
   const launch = found?.kind === "issue" && ctx ? (pendingTicket(found.n, ctx)?.launchId ?? null) : null;

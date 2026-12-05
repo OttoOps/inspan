@@ -190,6 +190,8 @@ pub struct Link {
     pub pr: Option<LinkPr>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_id: Option<String>,
     #[serde(skip)]
     pub base: LinkBase,
 }
@@ -3333,6 +3335,7 @@ mod tests {
             brief: None,
             pr: None,
             profile: None,
+            launch_id: None,
         };
         assert!(matches!(a.link_bind("mcp:w1", false, |_| Bind::Saved(link.clone())).unwrap(), Bind::Saved(_)));
         assert_eq!(a.links_all().unwrap().len(), 1);

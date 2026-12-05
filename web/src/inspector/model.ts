@@ -291,13 +291,14 @@ function joinedTicket(n: GraphNode, c: Ctx): Ticket | null {
   return hits.length === 1 ? (hits[0] ?? null) : null;
 }
 
-export function joinedTarget(t: InspectTarget, was: Hit | null, c: Ctx): InspectTarget | null {
+export function joinedTarget(t: InspectTarget, was: Hit | null, c: Ctx, launch: string | null = null): InspectTarget | null {
   if (t.kind !== "issue" || was?.kind !== "issue" || !isPendingNode(was.n)) return null;
   const cur = find(t, c);
   const n = cur?.kind === "issue" ? cur.n : null;
   if (n && isPendingNode(n) && pendingTicket(n, c)) return null;
   const th = n?.ticket?.thread;
   const tk = th ? c.d.tickets.find((x) => x.thread === th) : joinedTicket(was.n, c);
+  if (launch && tk?.launchId !== launch) return null;
   return tk?.thread ? { kind: "ticket", key: tk.thread, worker: null } : null;
 }
 
