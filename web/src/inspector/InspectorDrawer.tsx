@@ -857,6 +857,7 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
   const [, setMsgTick] = useState(0);
   const msgs = useRef(new Map<string, Msg>());
   const last = useRef<Shown | null>(null);
+  const dropped = useRef("");
   const dialog = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -866,7 +867,7 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
   const flowData = useBoard((s) => s.flow.data);
   const graphFx = useMemo(() => new FlowIndex(flowData), [flowData]);
   const ctx = useMemo(() => (view ? ctxOf(view.board, view.board.flow ? view.fx : graphFx, view.d, now) : null), [view, graphFx, now]);
-  const was = current && last.current?.key === subjectKey(current) ? last.current.hit : null;
+  const was = current && last.current?.key === subjectKey(current) && dropped.current !== subjectKey(current) ? last.current.hit : null;
   const sub = current && ctx ? (joinedTarget(current, was, ctx) ?? resolve(current, ctx)) : current;
   const fresh = sub ? targetKey(sub) : "";
   const live = sub && ctx ? find(sub, ctx) : null;
@@ -875,7 +876,10 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
   liveKey.current = fresh;
 
   useLayoutEffect(() => {
-    if (shown && live) last.current = shown;
+    if (shown && live) {
+      last.current = shown;
+      dropped.current = "";
+    } else if (current && ctx) dropped.current = subjectKey(current);
   });
 
   useLayoutEffect(() => {
