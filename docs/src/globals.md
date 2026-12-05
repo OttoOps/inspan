@@ -835,8 +835,8 @@ nested epic is done, and every other sub-issue it had open at the start is
 closed, such as one that already had a ticket or one the run skipped as
 external, the watcher hears once that the nested epic can close. When some of
 those members are skipped and still open instead, the watcher hears it once
-with each skipped member named, and again once they close while the run is
-still open; after the run finishes, its finish message covers them. With no
+with each skipped member named, and again once they close, even after the
+run finishes. With no
 watcher yet, the notice waits for the first pick after one joins. Nested epics
 that come due together arrive in one message, deepest first, so an issue
 blocked by one can launch once it closes. `wf.flow.start` lists those tickets in `watchers`, and `wf.flow.runs()`

@@ -336,21 +336,9 @@ pub(crate) fn confirm_keys(runs: &[FlowRun]) -> Vec<String> {
             }
         }
     }
-    out
-}
-
-pub(crate) fn unheld_keys(runs: &[FlowRun]) -> HashSet<String> {
-    let mut out = HashSet::new();
-    for r in runs {
-        let Some(epic) = r.epic() else { continue };
-        if r.holds() {
-            out.extend(r.members.iter().map(RunIssue::key));
-        } else if r.state == RunState::Done {
-            let parents: Vec<String> =
-                std::iter::once(epic.to_ascii_lowercase()).chain(r.nested.iter().map(RunIssue::key)).collect();
-            for m in &r.members {
-                out.extend(parents.iter().map(|p| under_key(&m.key(), p)));
-            }
+    for run in runs.iter().filter(|r| r.state == RunState::Done) {
+        for (_, ks) in run.within.iter().filter(|(n, _)| run.warned.contains(n) && !run.told.contains(n)) {
+            out.extend(ks.iter().filter(|k| !out.contains(k)).cloned().collect::<Vec<_>>());
         }
     }
     out
@@ -815,6 +803,7 @@ impl Wf {
             .iter()
             .enumerate()
             .filter(|(_, n)| !run.told.contains(&n.key()))
+            .filter(|(_, n)| run.holds() || run.warned.contains(&n.key()))
             .filter(|(_, n)| under(n, &done) || (!run.warned.contains(&n.key()) && under(n, &settled)))
             .map(|(i, n)| (n, i))
             .collect();
@@ -910,6 +899,23 @@ impl Wf {
             }
             None => Ok(None),
         }
+    }
+
+    pub(crate) fn unheld_keys(&self) -> Result<HashSet<String>> {
+        let mut out = HashSet::new();
+        for r in self.flow_runs()? {
+            let Some(epic) = r.epic() else { continue };
+            if r.holds() {
+                out.extend(r.members.iter().map(RunIssue::key));
+            } else if r.state == RunState::Done {
+                let parents: Vec<String> =
+                    self.epic_canon_key(epic).ok().into_iter().chain(r.nested.iter().map(RunIssue::key)).collect();
+                for m in &r.members {
+                    out.extend(parents.iter().map(|p| under_key(&m.key(), p)));
+                }
+            }
+        }
+        Ok(out)
     }
 
     fn epic_canon_key(&self, epic: &str) -> Result<String> {
