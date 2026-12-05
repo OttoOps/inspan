@@ -3119,12 +3119,20 @@ pub fn spec_drivers(spec: &Value, caps: Option<&Value>) -> Vec<String> {
     let providers = caps["providers"].as_array().map(Vec::as_slice).unwrap_or_default();
     let driver_of = |id: &str| instance_driver(caps, id);
     let mut out: Vec<String> = match (spec["provider"].as_str(), spec["model"].as_str()) {
-        (Some(p), _) => match driver_of(p) {
+        (_, Some(model)) => {
+            let offers = model_offers(caps, model, spec["provider"].as_str());
+            let effort = spec["effort"].as_str().filter(|e| !e.is_empty());
+            let fits =
+                |e: &Value| effort.is_none_or(|want| effort_values(e).is_some_and(|v| v.iter().any(|x| x == want)));
+            let fitting: Vec<&(String, Value)> = offers.iter().filter(|(_, e)| fits(e)).collect();
+            let usable = if fitting.is_empty() { offers.iter().collect() } else { fitting };
+            usable.iter().filter_map(|(id, _)| driver_of(id)).collect()
+        }
+        (Some(p), None) => match driver_of(p) {
             Some(d) => vec![d],
             None if providers.iter().any(|x| x["driverKind"].as_str() == Some(p)) => vec![p.to_string()],
             None => Vec::new(),
         },
-        (None, Some(model)) => model_offers(caps, model, None).iter().filter_map(|(id, _)| driver_of(id)).collect(),
         (None, None) => Vec::new(),
     };
     out.sort();

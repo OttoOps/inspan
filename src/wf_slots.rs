@@ -111,6 +111,7 @@ pub struct Ctx {
     pub instance: Option<String>,
     pub driver: Option<String>,
     pub model: Option<String>,
+    pub caller_driver: Option<String>,
     pub folder_source: &'static str,
     pub warnings: Vec<String>,
 }
@@ -190,11 +191,11 @@ impl Wf {
         }
         let own_instance = thread["providerInstanceId"].as_str().map(String::from);
         let reports_apply = instance.is_none() || instance == own_instance.as_deref();
-        let model = thread["model"]
-            .as_str()
-            .or_else(|| thread["modelSelection"]["model"].as_str())
-            .filter(|_| reports_apply)
-            .map(String::from);
+        let model = thread["model"].as_str().or_else(|| thread["modelSelection"]["model"].as_str()).map(String::from);
+        let caller_driver = match &own_instance {
+            Some(i) => self.driver_of(i).await,
+            None => None,
+        };
         let instance = instance.map(String::from).or(own_instance);
         let driver = match &instance {
             Some(i) => self.driver_of(i).await,
@@ -279,7 +280,7 @@ impl Wf {
                 (root, format!("project:{project}"))
             }
         };
-        Ok(Ctx { folders, root, key, instance, driver, model, folder_source, warnings })
+        Ok(Ctx { folders, root, key, instance, driver, model, caller_driver, folder_source, warnings })
     }
 
     pub async fn resolve_slots(&self, ctx: &Ctx, listed: &[String]) -> Result<Resolved> {
@@ -421,7 +422,7 @@ impl Wf {
         }
         let sides = self.pool_sides(names).await;
         let look = |pool: &str| sides.get(pool).map_or(PoolLook::Missing, |s| PoolLook::Members(s.clone()));
-        let caller = Caller::thread(ctx.model.as_deref(), ctx.driver.as_deref());
+        let caller = Caller::thread(ctx.model.as_deref(), ctx.caller_driver.as_deref());
         let choose = |models: &mut Value| {
             if has_chain(models) {
                 let who = if caller.family.is_some() || caller.driver.is_some() {
