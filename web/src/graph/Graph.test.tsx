@@ -106,6 +106,21 @@ describe("Dependency graph pane", () => {
       expect(screen.getByRole("region", { name: "DAG triage proposals" })).toHaveTextContent("Could not start DAG triage: a triage is already running");
     });
 
+    it("puts focus on the zoom level after a grouped sync takes its button away", async () => {
+      const v = zoomView();
+      const withBody = { ...v, graph: { nodes: v.graph?.nodes ?? [], edges: [{ from: zid(4), to: zid(2), kind: "blockedBy" as const, source: "body" }], warnings: [] } };
+      const syncLinks = vi.fn(async () => ({ ok: true, total: 1, synced: 1, alreadyLinked: 0, failed: 0, errors: [], flow: zoomView() }));
+      const { user } = await mountPane(<GraphPane />, flowState(), { flow: withBody, api: { syncLinks } });
+      await settle();
+      const grouped = within(screen.getByRole("group", { name: "Graph zoom level" })).getByRole("button", { name: "Grouped3" });
+      await user.click(grouped);
+      await user.click(screen.getByRole("button", { name: "Sync 1 parsed link to GitHub" }));
+      await settle();
+      expect(screen.queryByRole("button", { name: /^Sync / })).toBeNull();
+      await user.click(within(document.querySelector<HTMLElement>(".gsync-res")!).getByRole("button", { name: "Close" }));
+      expect(document.activeElement).toBe(within(screen.getByRole("group", { name: "Graph zoom level" })).getByRole("button", { name: "Grouped3" }));
+    });
+
     it("switches between grouped, an expanded initiative and every issue", async () => {
       const { user, inspected } = await mountPane(<GraphPane />, flowState(), { flow: zoomView() });
       await settle();

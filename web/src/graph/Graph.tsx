@@ -589,7 +589,7 @@ export function GraphPane() {
           shown={syncShown}
           label={label}
           onClose={() => {
-            focusFirst(syncBtn.current, box.current);
+            focusFirst(syncBtn.current, box.current, paneEl.current?.querySelector<HTMLElement>('[aria-label="Graph zoom level"] [aria-pressed="true"]'));
             setSyncShown(null);
           }}
         />
