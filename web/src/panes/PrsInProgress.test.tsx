@@ -107,7 +107,6 @@ describe("PRs in progress pane", () => {
     expect(screen.getByRole("button", { name: "Merged, 1 pull request" })).toHaveAttribute("aria-pressed", "true");
     expect(rowKeys(document.querySelector(".pr-list")!)).toEqual([url(80)]);
     expect(within(document.querySelector(".pr-list")!).getByText("Merged")).toBeInTheDocument();
-    expect(document.querySelector(".pr-mfoot")).toBeNull();
     await user.click(screen.getByRole("button", { name: "All, 5 pull requests" }));
     expect(rowKeys(document.querySelector(".pr-list")!).sort()).toEqual([url(80), url(81), "pr:https://github.com/acme/gizmo/pull/90", "pr:https://github.com/acme/ledger/pull/95", "w:w-12c"].sort());
   });
@@ -164,21 +163,15 @@ describe("PRs in progress pane", () => {
     expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("keeps the five most recent merges in a collapsible Recently merged footer", async () => {
+  it("lists merged pull requests only under Merged, newest first, with no footer under Active", async () => {
     const merged = Array.from({ length: 7 }, (_, i) =>
       worker(`w-m${i}`, { done: true, pr: pr(60 + i, { state: "merged", verdict: "merged" }), upAt: minsAgo(10 + i) }),
     );
     const { user } = await mount({ tree: [ticket(12, { workers: [...merged, worker("w-open", { pr: pr(81) })] })] });
-    const foot = document.querySelector<HTMLElement>(".pr-mfoot")!;
-    const toggle = within(foot).getByRole("button");
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle).toHaveTextContent("5 of 7");
-    expect(toggle).toHaveTextContent("PR #60 (widgets#12), PR #61 (widgets#12), PR #62 (widgets#12), PR #63 (widgets#12), PR #64 (widgets#12)");
-    expect(within(foot).getByRole("list", { hidden: true })).not.toBeVisible();
-    await user.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(rowKeys(foot)).toEqual([60, 61, 62, 63, 64].map(url));
-    expect(screen.getByRole("status")).toHaveTextContent("Recently merged expanded.");
+    expect(screen.queryByText("Recently merged")).toBeNull();
+    expect(rowKeys(document.querySelector(".pr-pane")!)).toEqual([url(81)]);
+    await user.click(screen.getByRole("button", { name: "Merged, 7 pull requests" }));
+    expect(rowKeys(document.querySelector(".pr-list")!)).toEqual([60, 61, 62, 63, 64, 65, 66].map(url));
   });
 
   it("groups under flow initiatives when the board has flow on", async () => {
@@ -239,7 +232,6 @@ describe("PRs in progress pane", () => {
     const blocks = new Map([...css.matchAll(/@container pane \(([^)]+)\) \{([\s\S]*?)\n\}/g)].map((m) => [m[1], m[2] ?? ""]));
     expect(blocks.get("min-width: 640px")).toMatch(/\.pr-group \.pr-t \{[^}]*white-space: nowrap/);
     expect(css).toMatch(/\.pr-list \{[^}]*overflow: auto/);
-    expect(css).toMatch(/\.pr-mfoot \{[^}]*flex: none/);
     expect(blocks.get("max-width: 260px")).toMatch(/\.pr-seg \{ flex-direction: column; \}/);
     expect(blocks.get("max-width: 420px")).toMatch(/\.pr-1 \{[^}]*display: grid/);
     expect(blocks.get("max-width: 420px")).toMatch(/\.pr-seg-btn \{[^}]*flex: 1 1 0/);

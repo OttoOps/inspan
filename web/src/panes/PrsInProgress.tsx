@@ -18,7 +18,6 @@ type Folds = typeof NO_FOLDS;
 interface Spot {
   key: string | null;
   group: string | null;
-  foot: boolean;
 }
 
 const shownEl = (el: Element | null): el is HTMLElement => el instanceof HTMLElement && el.isConnected && !el.closest("[hidden]");
@@ -137,9 +136,7 @@ export function PrsInProgress() {
   const view = useShownDispatch(now);
   const [mode, setMode] = usePaneMemory<PrFilter>("prs:filter", "active");
   const [folds, setFolds] = usePaneMemory<Folds>("prs:folds", NO_FOLDS);
-  const [mergedOpen, setMergedOpen] = usePaneMemory("prs:merged", false);
   const [said, setSaid] = useState("");
-  const recentId = useId();
   const pane = useRef<HTMLDivElement>(null);
   const spot = useRef<Spot | null>(null);
   const v = useMemo(() => (view ? shownPrs(view, mode) : null), [view, mode]);
@@ -170,7 +167,6 @@ export function PrsInProgress() {
     const next =
       row?.querySelector<HTMLElement>(".pr-t, a") ??
       group?.querySelector<HTMLElement>(".pr-hd") ??
-      (was.foot ? pick(".pr-mfoot .pr-hd") : null) ??
       pick(".pr-hd") ??
       pick(".pr-seg-btn[aria-pressed='true']");
     if (next && next !== a) next.focus();
@@ -185,7 +181,6 @@ export function PrsInProgress() {
     spot.current = {
       key: t.closest<HTMLElement>(".pr-row")?.dataset.key ?? null,
       group: t.closest<HTMLElement>("[data-group]")?.dataset.group ?? null,
-      foot: !!t.closest(".pr-mfoot"),
     };
   };
   const untrack = (e: FocusEvent<HTMLDivElement>) => {
@@ -202,13 +197,9 @@ export function PrsInProgress() {
     setFolds(new Map(folds).set(foldKey(g), { open: !was, att: g.attention }));
     setSaid(`${g.name} ${was ? "collapsed" : "expanded"}.`);
   };
-  const toggleMerged = () => {
-    setMergedOpen(!mergedOpen);
-    setSaid(mergedOpen ? "Recently merged collapsed." : "Recently merged expanded.");
-  };
   const empty =
-    filter.on && mode === "active" && v.recent.length
-      ? `No active pull requests match the filter. ${v.recent.length} recently merged ${v.recent.length === 1 ? "does" : "do"}, below.`
+    filter.on && mode === "active" && v.counts.merged
+      ? `No active pull requests match the filter. Merged has ${v.counts.merged} that ${v.counts.merged === 1 ? "does" : "do"}.`
       : filter.on
       ? "No pull requests match the filter."
       : mode === "merged"
@@ -216,8 +207,6 @@ export function PrsInProgress() {
         : v.all.length
           ? "No pull requests in this filter."
           : "No pull requests in progress.";
-  const mkeys = mergedOpen ? "" : prKeys(v.recent);
-  const mcount = v.recent.length && v.merged.length > v.recent.length ? `${v.recent.length} of ${v.merged.length}` : String(v.recent.length);
 
   return (
     <div ref={pane} className="pr-pane" data-filter={mode} data-short={short ? "" : undefined} onFocus={track} onBlur={untrack}>
@@ -248,32 +237,6 @@ export function PrsInProgress() {
       ) : (
         <p className="pane-note pr-empty">{empty}</p>
       )}
-      {v.recent.length ? (
-        <div className="pr-mfoot">
-          <button
-            type="button"
-            className="pr-hd"
-            aria-expanded={mergedOpen}
-            aria-controls={recentId}
-            aria-label={`Recently merged, ${mcount}${mergedOpen ? "" : `, collapsed: ${mkeys}`}`}
-            onClick={toggleMerged}
-          >
-            <span className="pr-chev" aria-hidden="true">
-              ▸
-            </span>
-            <span className="pr-hd-l">
-              <span className="pr-hd-t">Recently merged</span>
-              {mkeys ? <span className="pr-hd-keys">{mkeys}</span> : null}
-            </span>
-            <span className="pr-hd-r num">{mcount}</span>
-          </button>
-          <div role="list" id={recentId} aria-label="Recently merged pull requests" hidden={!mergedOpen}>
-            {v.recent.map((r) => (
-              <Row key={r.key} r={r} now={now} />
-            ))}
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }
