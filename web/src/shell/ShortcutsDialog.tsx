@@ -23,7 +23,7 @@ export const KEYS: readonly (readonly [string, string])[] = [
   ["r", "Reply to the focused card"],
   ["1 to 9 on a card", "Focus that answer; Enter sends it"],
   ["Enter, Space", "Open the focused card's or row's details, or fold the focused group"],
-  ["Shift+F10", "Actions for the focused New issues or Flow queue row, or graph issue"],
+  ["Shift+F10", "Actions for the focused card, row or graph issue"],
   ["Ctrl+Enter in Launch", "Launch the issues you typed"],
   ["Enter in Ask", "Ask; Shift+Enter adds a line"],
   ["Esc", "Close details, Launch or Ask, restore a maximized pane, leave Edit layout, go from a field back to its list, then clear search"],

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { cardInstance, cardKey } from "../api/board";
 import { isApiError } from "../api/errors";
 import type { PlacedCard } from "../api/generated/PlacedCard";
@@ -6,6 +6,7 @@ import { Icon, type IconName } from "../layout/icons";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { useOpenRun } from "../graph/RunDialog";
 import type { PaneSummary } from "../layout/registry";
+import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend } from "../store/store";
 import { age, bottleneckOf, cardWord, FlowIndex, isFail, isMergeGate, parseAsk, plain, safeUrl, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, toneOf, untok, type Ask, type Tone } from "./needs";
@@ -14,7 +15,8 @@ import { actionText, askCovered, gateBody, gateParts, linkName, mdBlocks, mdTooB
 import { Lines, Markdown } from "./Markdown";
 import { isInspected, useInspector } from "./inspect";
 import "./needs.css";
-import { REPLY_EVENT, RefLeave, RefText, RefTime } from "./RefChip";
+import { REPLY_EVENT, RefLeave, RefText, RefTime, TicketGo } from "./RefChip";
+import { ctlItem } from "./rowItems";
 import { DictBox, MicButton, useDictSlot, useDictSlots, useOptionalDictation, useOptionalDictSnapshot } from "../voice/Voice";
 
 export const REPLY_SLOT = "reply:";
@@ -24,6 +26,13 @@ const UNDO_TICK_MS = 100;
 const TONE_ICON: Record<Tone, IconName> = { gate: "gate", fail: "blocker", report: "report" };
 
 type Announce = (text: string) => void;
+
+interface TileActs {
+  reply: () => void;
+  dismiss: () => void;
+}
+
+type ActsMap = Map<string, { current: TileActs }>;
 
 const cardName = (c: PlacedCard) => (c.label ? `${c.id} ${c.label}` : c.id);
 const quote = (s: string) => `“${s}”`;
@@ -228,10 +237,11 @@ interface TileProps {
   now: number;
   announce: Announce;
   openFull: (card: PlacedCard, from: HTMLElement) => void;
+  acts: ActsMap;
   stale?: boolean;
 }
 
-function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull, stale = false }: TileProps) {
+function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull, acts, stale = false }: TileProps) {
   const store = useBoardStore();
   const dict = useOptionalDictation();
   const dictSnap = useOptionalDictSnapshot();
@@ -336,6 +346,15 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
 
   const openReplyNow = useRef(openReply);
   openReplyNow.current = openReply;
+  const self = useRef<TileActs>({ reply: openReply, dismiss: () => start("dismiss", "") });
+  self.current = { reply: openReply, dismiss: () => start("dismiss", "") };
+  useEffect(() => {
+    if (stale) return;
+    acts.set(key, self);
+    return () => {
+      if (acts.get(key) === self) acts.delete(key);
+    };
+  }, [acts, key, stale]);
   useEffect(() => {
     const el = root.current;
     if (!el) return;
@@ -555,6 +574,11 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             <span className="nc-bchain" title={bottleneck}>
               {bottleneck}
             </span>
+            {stale ? null : (
+              <button type="button" className="nc-btn nc-quiet nc-bnbtn" aria-label={`Inspect ${card.label || card.id}, the top bottleneck`} onClick={(e) => inspect(target, e.currentTarget)}>
+                Inspect
+              </button>
+            )}
           </p>
         ) : null}
       </div>
@@ -817,6 +841,43 @@ export function NeedsYou() {
   const fullCard = full ? (sorted.find((c) => cardKey(c) === full.key) ?? null) : null;
   const pane = useRef<HTMLDivElement>(null);
   const focused = useRef<{ key: string; at: number } | null>(null);
+  const tileActs = useRef<ActsMap>(new Map()).current;
+  const { inspect } = useInspector();
+  const ticketGo = useContext(TicketGo);
+
+  const build = (row: HTMLElement): MenuSpec | null => {
+    const key = row.closest<HTMLElement>(".nc-item")?.dataset.key;
+    const card = row.dataset.card && key ? shown.find((x) => !x.stale && cardKey(x.card) === key)?.card : undefined;
+    if (!card || !key || !tree) return null;
+    const who = card.label ?? card.id;
+    const name = cardName(card);
+    const send = sends.find((x) => x.id === card.id && x.inst === cardInstance(card)) ?? null;
+    const waiting = send !== null && send.phase !== "failed";
+    const acts = tileActs.get(key)?.current;
+    const inspectItem = { id: "inspect", label: "Inspect", name: `Inspect card ${name}`, run: () => inspect({ kind: "card", key: card.id }, row) };
+    if (waiting) return { label: `Actions for card ${name}`, items: [ctlItem(row, ".nc-undo", "Undo", "undo"), "sep", inspectItem] };
+    const opts = [...row.querySelectorAll<HTMLElement>(".nc-opts button[data-opt]")].map((b) => ctlItem(row, `.nc-opts button[data-opt="${b.dataset.opt}"]`, undefined, `opt:${b.dataset.opt}`));
+    const t = ticketOf(card, tree);
+    const ask = asks.get(key);
+    const review = ask?.link && safeUrl(ask.link.href) ? ask.link : null;
+    const link = safeUrl(card.link);
+    const thread = card.ticket;
+    return {
+      label: `Actions for card ${name}`,
+      items: [
+        ...opts,
+        card.ticket && acts ? { id: "reply", label: "Reply…", name: `Reply in your own words to ${name}`, run: () => acts.reply() } : null,
+        acts ? { id: "dismiss", label: "Dismiss", name: `Dismiss ${name}`, disabled: offline, run: () => acts.dismiss() } : null,
+        "sep",
+        inspectItem,
+        thread && ticketGo && t && !t.done ? { id: "tickets", label: "Show in Tickets", name: `Show ${who} in Tickets, card ${card.id}`, run: () => ticketGo(thread, who, "issues") } : null,
+        { id: "full", label: "Full ask and context", name: `Full ask and context for ${name}`, run: () => openFull(card, row) },
+        review ? { id: "review", label: review.text, name: `${review.text} for ${name}`, href: review.href } : null,
+        link ? { id: "thread", label: "Open thread", name: `Open thread ${card.worker?.label ?? card.label ?? ""} for ${card.id}`, href: link, thread: true } : null,
+      ],
+    };
+  };
+  const [menuOn, menu] = useRowMenu("article.nc", build);
 
   const trackFocus = (e: FocusEvent<HTMLDivElement>) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>("[data-key]");
@@ -909,7 +970,7 @@ export function NeedsYou() {
   return (
     <div ref={pane} className="nc-pane" onFocus={trackFocus}>
       {live}
-      <ul className="nc-list" aria-label="Needs you">
+      <ul className="nc-list" aria-label="Needs you" onContextMenu={menuOn.onContextMenu} onKeyDown={menuOn.onKeyDown}>
         {shown.map(({ card, stale }) => {
           const key = cardKey(card);
           const inst = cardInstance(card);
@@ -927,6 +988,7 @@ export function NeedsYou() {
                 now={now}
                 announce={announce}
                 openFull={openFull}
+                acts={tileActs}
                 stale={stale}
               />
             </li>
@@ -942,6 +1004,7 @@ export function NeedsYou() {
           onAnswer={answerFull}
         />
       ) : null}
+      {menu}
     </div>
   );
 }
