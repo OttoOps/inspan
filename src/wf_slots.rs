@@ -397,10 +397,14 @@ impl Wf {
 
     async fn pool_sides(&self, name: &str, caps: &Caps) -> Option<Vec<Side>> {
         let pool = self.config().pools.get(name).cloned()?;
+        let found = match caps {
+            Caps::Got(_) => self.pool_capabilities(&pool).await.ok(),
+            _ => None,
+        };
         let mut sides = Vec::new();
         for m in &pool.members {
             let unready = match caps {
-                Caps::Got(c) => match c["providers"]
+                Caps::Got(c) => match found.as_ref().unwrap_or(c)["providers"]
                     .as_array()
                     .into_iter()
                     .flatten()

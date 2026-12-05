@@ -569,3 +569,25 @@ async fn a_worker_pool_member_without_its_model_does_not_hide_the_pools_family()
     assert_eq!(m["chosen"], 1, "{m}");
     assert_eq!(m["caller"]["family"], "gemini");
 }
+
+#[tokio::test]
+async fn a_worker_pool_member_beyond_t3s_short_list_still_counts_as_ready() {
+    let h = harness(json!({"mixed-worker": {"mixed": true, "members": [
+        {"instanceId": "gemini-a", "model": "gemini-4-deep", "effort": "high"},
+        {"instanceId": "codex-a", "model": "gpt-5.9-gone", "effort": "high"}]}}));
+    h.fake.set_providers(vec![
+        provider("claude-a", "claudeAgent", &[CLAUDE]),
+        provider("gemini-a", "gemini", &["gemini-3-flash", "gemini-4-deep", GEMINI]),
+        provider("codex-a", "codex", &[SOL]),
+    ]);
+    h.fake.set_short_list(1);
+    let repo = configure(
+        &h,
+        json!({"models": {"worker": {"pool": "mixed-worker"},
+                          "reviewer": [{"model": GEMINI, "effort": "high"}, {"model": SOL, "effort": "high"}]}}),
+    );
+    let v = result(&h.exec(&format!("async () => wf.slots({{ repo: {repo:?} }})")).await);
+    let m = &v["models"]["reviewer"];
+    assert_eq!(m["caller"]["family"], "gemini", "{m}");
+    assert_eq!(m["chosen"], 1, "{m}");
+}
