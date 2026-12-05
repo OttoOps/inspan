@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, serveBoard, watchCsp } from "./board";
+import { boardState, contrast, serveBoard, watchCsp } from "./board";
 
 const SILENCE_MS = 55000;
 const KEEPALIVE_MS = 25000;
@@ -39,6 +39,11 @@ const ping = (page: Page) =>
   });
 const status = (page: Page) => page.locator(".conn-short");
 
+function hexToRgb(hex: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
 function opensOn(page: Page, target: "window" | "document", type: string): Promise<number> {
   return page.evaluate(
     ([on, name]) => {
@@ -72,10 +77,11 @@ test("goes offline when an open stream falls silent, and reconnects when the net
   await expect(page.locator(".conn-facts")).toBeVisible();
   await expect(page.locator(".conn-facts")).toHaveText(/^Data from \d{1,2}:\d{2}$/);
   await expect(page.locator(".app")).toHaveAttribute("data-offline", "");
-  expect(await page.locator(".pane-body").first().evaluate((el) => getComputedStyle(el).filter)).toBe("grayscale(1)");
-  expect(await page.locator(".t-slots").evaluate((el) => getComputedStyle(el).filter)).toBe("grayscale(1)");
-  expect(await page.locator(".t-slots").evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
-  expect(await page.locator(".conn").evaluate((el) => getComputedStyle(el).filter)).toBe("none");
+  expect(await page.locator(".pane").first().evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("dashed");
+  const dot = (sel: string) => page.locator(sel).evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(await dot(".t-slots .dot")).toBe(await page.evaluate(() => getComputedStyle(document.body).getPropertyValue("--fg-3").trim()).then(hexToRgb));
+  expect(await dot(".conn .dot")).not.toBe(await dot(".t-slots .dot"));
+  for (const t of [page.locator(".conn-facts"), page.locator(".t-slots .num"), page.locator(".stale")]) expect(await contrast(t)).toBeGreaterThanOrEqual(4.5);
 
   await page.clock.runFor(5000);
   await expect(status(page)).toHaveText("Offline, reconnecting");
