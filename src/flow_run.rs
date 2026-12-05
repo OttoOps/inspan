@@ -894,7 +894,8 @@ impl Wf {
 
     async fn verified_notice_renames(&self, run: &FlowRun) -> Result<HashMap<String, String>> {
         let known = self.repo_identities();
-        let evidence: Vec<String> = self.notice_renames(run)?.into_keys().filter(|k| !known.contains_key(k)).collect();
+        let mine = |k: &String| known.get(k).is_some_and(|r| r.eq_ignore_ascii_case(k));
+        let evidence: Vec<String> = self.notice_renames(run)?.into_keys().filter(|k| !mine(k)).collect();
         let mut unverified = Vec::new();
         for old in evidence {
             if let Err(e) = self.verify_github_repo_canonical(&old).await {
