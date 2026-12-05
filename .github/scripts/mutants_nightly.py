@@ -253,6 +253,12 @@ def name_regex(name: str) -> str:
     return f"^{rust_escape(name)}$"
 
 
+def selection_gaps(planned: list[str], selected: list[str]) -> tuple[list[str], list[str]]:
+    want = set(planned)
+    got = set(selected)
+    return [n for n in selected if n not in want], [n for n in planned if n not in got]
+
+
 def classified(root: Path) -> dict[str, tuple[dict, Path]]:
     chosen: dict[str, tuple[dict, Path]] = {}
     for path in sorted(root.rglob("outcomes.json")):
@@ -470,6 +476,21 @@ def main(argv: list[str]) -> int:
     elif cmd == "regexes":
         for name in shard_names(json.loads(Path(args[0]).read_text()), int(args[1])):
             print(name_regex(name))
+    elif cmd == "check-selection":
+        plan_path, k, selected_path, label = args
+        planned = shard_names(json.loads(Path(plan_path).read_text()), int(k))
+        selected = [m["name"] for m in json.loads(Path(selected_path).read_text() or "[]")]
+        extra, absent = selection_gaps(planned, selected)
+        for name in absent:
+            print(f"::warning::Shard {label}'s cargo-mutants does not list {name}, so it stays ungraded.")
+        if extra:
+            print(
+                f"::error::Shard {label} would grade {len(extra)} mutants outside its list of {len(planned)}, "
+                "so it stops before grading: " + "; ".join(extra)
+            )
+            return 1
+        if not absent:
+            print(f"Shard {label}'s cargo-mutants lists exactly its {len(selected)} planned mutants.")
     elif cmd == "leftovers":
         plan_path, root, width, out = args
         finish = leftovers(json.loads(Path(plan_path).read_text()), Path(root), int(width))

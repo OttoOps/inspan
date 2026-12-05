@@ -20,6 +20,10 @@ mapfile -t regexes <<<"$list"
 for re in "${regexes[@]}"; do
   args+=(--re "$re")
 done
+cargo mutants --version
+selected="$RUNNER_TEMP/selected-$label.json"
+cargo mutants --list --json "${args[@]}" >"$selected" || exit 1
+python3 "$script_dir/mutants_nightly.py" check-selection "$plan" "$shard" "$selected" "$label" || exit 1
 echo "Shard $label grades ${#regexes[@]} mutants, stopping after $((limit / 60)) minutes."
 
 out="mutants-$label/mutants.out"
