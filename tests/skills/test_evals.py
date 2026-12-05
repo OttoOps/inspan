@@ -175,7 +175,13 @@ class EvalSets(unittest.TestCase):
         pool = evs["reviewer-from-a-mixed-pool"]
         self.assertTrue(any("avoidDriver" in c.get("input", "") for c in pool["checks"]))
         self.assertTrue(any("wf\\.picked" in c.get("input", "") for c in pool["checks"]))
+        lane = evs["brief-keeps-the-reviewer-inside-cargo-lane"]
+        lane_checks = " ".join(c["input"] for c in lane["checks"] if c.get("t3") == "delegate_task")
+        for part in ("CARGO_TARGET_DIR", "RUSTC_WRAPPER", "Exit 75", "running on boat", "one narrow test"):
+            self.assertIn(part, lane_checks)
         for e in evs.values():
+            if e is lane:
+                continue
             for c in e["checks"]:
                 if c.get("t3") == "delegate_task" and not c.get("none") and c["input"] != "Focus: error paths":
                     self.assertTrue(c["input"].startswith('"target"'), (e["name"], c))
