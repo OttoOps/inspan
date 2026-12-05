@@ -1,0 +1,43 @@
+.mic {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 32px; height: 32px; padding: 0;
+  border: 1px solid var(--border-strong); border-radius: var(--r-md);
+  background: var(--surface); color: var(--fg-2); cursor: pointer;
+}
+.mic:hover { background: var(--surface-hover); color: var(--fg); }
+.mic[aria-pressed="true"] { background: var(--blue-bg); border-color: var(--blue); color: var(--blue-text); }
+.mic[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+
+.dict { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; line-height: 18px; color: var(--fg-2); }
+.dict-pill {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  padding: 1px 8px; border: 1px solid var(--blue-bd); border-radius: 999px;
+  background: var(--blue-bg); color: var(--blue-text); font-weight: 600;
+}
+.dict-pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+.dict-pill[data-tone="work"] { border-color: var(--border-strong); background: var(--surface-2); color: var(--fg); }
+.dict-pill[data-tone="work"]::before { background: none; border: 1.5px dashed currentColor; width: 9px; height: 9px; }
+.dict-pill[data-tone="bad"] { border-color: var(--red-bd); background: var(--red-bg); color: var(--red-text); }
+.dict-pill[data-tone="bad"]::before { border-radius: 0; background: currentColor; clip-path: polygon(50% 0, 100% 100%, 0 100%); width: 10px; height: 9px; }
+.dict-pill[data-tone="note"] { border-color: var(--border); background: var(--surface-2); color: var(--fg-2); }
+.dict-level { width: 32px; height: 4px; border-radius: 2px; background: var(--track-line); overflow: hidden; }
+.dict-level > span { display: block; height: 100%; width: 0; background: currentColor; }
+.dict-prev { flex: 1 1 160px; min-width: 0; color: var(--fg); overflow-wrap: anywhere; max-height: 72px; overflow: auto; }
+.dict-prev .tent { color: var(--fg-2); font-style: italic; }
+.dict-msg { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.dict-acts { display: inline-flex; gap: 4px; margin-left: auto; flex: none; }
+.dbtn {
+  height: 28px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: var(--r-md);
+  background: var(--surface); color: var(--fg); font: 600 12px/1.3 var(--sans); cursor: pointer;
+}
+.dbtn:hover { background: var(--surface-hover); }
+.dbtn.dquiet { border-color: transparent; background: transparent; color: var(--fg-2); }
+.dbtn.dquiet:hover { background: var(--surface-hover); color: var(--fg); }
+.dict-clean { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+.dict-clean input { width: 14px; height: 14px; margin: 0; accent-color: var(--blue); }
+
+@media (pointer: coarse) {
+  .mic { width: 44px; height: 44px; }
+  .dbtn { height: 44px; }
+  .dict-clean { min-height: 44px; }
+}

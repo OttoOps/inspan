@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
-import type { Plugin } from "vite";
+import type { Connect, Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
 const inspan = process.env.INSPAN_URL ?? "http://127.0.0.1:47731";
@@ -35,6 +37,22 @@ function isForeignOrigin(origin: string | undefined, host: string | undefined): 
   }
 }
 
+const WORKLET = fileURLToPath(new URL("../src/pcm-worklet.js", import.meta.url));
+
+function serveWorklet(): Plugin {
+  const handle: Connect.NextHandleFunction = (req, res, next) => {
+    if (req.url?.split("?")[0] !== "/pcm-worklet.js") return next();
+    res.setHeader("Content-Type", "text/javascript; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    res.end(readFileSync(WORKLET));
+  };
+  return {
+    name: "inspan-pcm-worklet",
+    configureServer: (server) => void server.middlewares.use(handle),
+    configurePreviewServer: (server) => void server.middlewares.use(handle),
+  };
+}
+
 function inspanCsrf(): Plugin {
   return {
     name: "inspan-csrf",
@@ -52,7 +70,7 @@ function inspanCsrf(): Plugin {
 
 export default defineConfig({
   base: "/v2/",
-  plugins: [react(), inspanCsrf()],
+  plugins: [react(), inspanCsrf(), serveWorklet()],
   server: {
     cors: false,
     proxy: {

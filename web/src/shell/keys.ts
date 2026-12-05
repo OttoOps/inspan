@@ -9,6 +9,13 @@ export function modalOpen(doc: Document = document, except?: string): boolean {
   return [...doc.querySelectorAll('[aria-modal="true"]:not([hidden]), dialog[open]')].some((el) => !except || !el.matches(except));
 }
 
+const holds = new Set<() => boolean>();
+
+export function holdKeys(when: () => boolean): () => void {
+  holds.add(when);
+  return () => void holds.delete(when);
+}
+
 export function singleKey(e: KeyboardEvent, except?: string): boolean {
-  return shortcutsOn() && !e.defaultPrevented && !e.altKey && !e.ctrlKey && !e.metaKey && !typingInto(e.target) && !modalOpen(document, except);
+  return shortcutsOn() && ![...holds].some((held) => held()) && !e.defaultPrevented && !e.altKey && !e.ctrlKey && !e.metaKey && !typingInto(e.target) && !modalOpen(document, except);
 }
