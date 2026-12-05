@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { boardState, pane, serveBoard, watchCsp } from "./board";
+import { longPress } from "./touch";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -163,6 +164,16 @@ test("adds a blocker from the inspector and draws it on the graph", async ({ pag
   expect(posts.map((r) => r.postDataJSON())).toEqual([{ action: "add", from: id(2), to: id(3), kind: "blockedBy" }]);
   await dlg.getByRole("button", { name: "Close details" }).click();
   await expect(edge$(page, "blockedBy", 2, 3)).toHaveCount(1);
+});
+
+test("a touch long press opens a node's menu", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  await serveGraph(page);
+  await page.goto("#queue");
+  await longPress(page, node$(page, 3));
+  const menu = page.getByRole("menu", { name: "Actions for widgets#3" });
+  await expect(menu.getByRole("menuitem", { name: "Launch epic widgets#3 as a flow run" })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
 test("fits the phone width", async ({ page }, testInfo) => {

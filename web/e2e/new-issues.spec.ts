@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { boardState, contrast, liveStream, pane, serveBoard, watchCsp } from "./board";
+import { longPress } from "./touch";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -236,6 +237,17 @@ test("row context menu runs each action by mouse and keyboard", async ({ page })
   await row(page, "n3").locator(".ni-when").click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Inspect gizmo#7" }).click();
   await expect(page.getByRole("dialog", { name: "Document the gizmo API" })).toBeVisible();
+});
+
+test("a touch long press opens a row's menu without inspecting it", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  await openIssues(page);
+  await longPress(page, row(page, "n1").locator(".ni-when"));
+  const menu = page.getByRole("menu", { name: "Actions for widgets#21" });
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  await expect(page.getByRole("dialog", { name: "Add retry to the sync loop" })).toHaveCount(0);
+  await menu.getByRole("menuitem", { name: "Inspect widgets#21" }).tap();
+  await expect(page.getByRole("dialog", { name: "Add retry to the sync loop" })).toBeVisible();
 });
 
 test("inspector shows the issue and runs Launch, Dismiss and Restore", async ({ page }) => {

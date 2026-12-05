@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type TouchEvent } from "react";
 import { createPortal } from "react-dom";
 import { useBoardStore } from "../store/react";
 import { firstRow, focusStop, openerOf as rowOpener } from "../layout/rowNav";
@@ -37,6 +37,8 @@ interface Open {
 }
 
 const EDGE = 8;
+export const PRESS_MS = 550;
+const PRESS_SLOP = 10;
 const ITEM = '[role="menuitem"]';
 const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -84,12 +86,33 @@ function atOf(el: HTMLElement): At {
 export interface RowMenuHandlers {
   onContextMenu(e: MouseEvent<HTMLElement>): void;
   onKeyDown(e: KeyboardEvent<HTMLElement>): void;
+  onPointerDown(e: PointerEvent<HTMLElement>): void;
+  onPointerMove(e: PointerEvent<HTMLElement>): void;
+  onPointerUp(): void;
+  onPointerCancel(): void;
+  onClickCapture(e: MouseEvent<HTMLElement>): void;
+  onTouchEnd(e: TouchEvent<HTMLElement>): void;
+}
+
+interface Press {
+  x: number;
+  y: number;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 export function useRowMenu(rowSel: string, build: (row: HTMLElement) => MenuSpec | null): [RowMenuHandlers, ReactNode] {
   const [open, setOpen] = useState<Open | null>(null);
   const latest = useRef(build);
   latest.current = build;
+  const current = useRef<Open | null>(null);
+  current.current = open;
+  const press = useRef<Press | null>(null);
+  const swallow = useRef(false);
+  const endPress = useCallback(() => {
+    if (press.current) clearTimeout(press.current.timer);
+    press.current = null;
+  }, []);
+  useEffect(() => endPress, [endPress]);
 
   const show = useCallback(
     (target: EventTarget | null, box: HTMLElement, at: (row: HTMLElement) => At): boolean => {
@@ -106,6 +129,9 @@ export function useRowMenu(rowSel: string, build: (row: HTMLElement) => MenuSpec
 
   const handlers: RowMenuHandlers = {
     onContextMenu(e) {
+      endPress();
+      const o = current.current;
+      if (o && e.target instanceof Node && o.row.contains(e.target)) return e.preventDefault();
       if (show(e.target, e.currentTarget, () => ({ x: e.clientX, y: e.clientY, above: e.clientY }))) e.preventDefault();
     },
     onKeyDown(e) {
@@ -114,10 +140,36 @@ export function useRowMenu(rowSel: string, build: (row: HTMLElement) => MenuSpec
       const t = e.target instanceof HTMLElement ? e.target : null;
       if (t && show(t, e.currentTarget, () => atOf(t))) e.preventDefault();
     },
+    onPointerDown(e) {
+      swallow.current = false;
+      endPress();
+      if (e.pointerType !== "touch" || nativeMenu(e.target)) return;
+      const { target, currentTarget: box, clientX: x, clientY: y } = e;
+      press.current = {
+        x,
+        y,
+        timer: setTimeout(() => {
+          press.current = null;
+          if (target instanceof Element && target.isConnected && show(target, box, () => ({ x, y, above: y }))) swallow.current = true;
+        }, PRESS_MS),
+      };
+    },
+    onPointerMove(e) {
+      const p = press.current;
+      if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > PRESS_SLOP) endPress();
+    },
+    onPointerUp: endPress,
+    onPointerCancel: endPress,
+    onClickCapture(e) {
+      if (!swallow.current || !e.detail) return;
+      swallow.current = false;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    onTouchEnd(e) {
+      if (swallow.current && e.cancelable) e.preventDefault();
+    },
   };
-
-  const current = useRef<Open | null>(null);
-  current.current = open;
 
   const close = useCallback((back: boolean) => {
     const o = current.current;

@@ -506,8 +506,7 @@ export function NewIssues() {
           role="list"
           aria-label={heading}
           data-held={holding ? "" : undefined}
-          onContextMenu={menuOn.onContextMenu}
-          onKeyDown={menuOn.onKeyDown}
+          {...menuOn}
         >
           {shown.map((g) => (
             <Fragment key={g.id}>
