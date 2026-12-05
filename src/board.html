@@ -10524,7 +10524,8 @@ function gzModel(s, d) {
     for (const u of n.unlocks || []) hold(n, idx.get(refKey(u)));
   }
   const groups = order.map((id) => byId.get(id)).filter((g) => g.nodes.length || g.live);
-  return { groups, owner, idx, up, edges: d.edges.length, nodes: d.nodes.length, active: groups.filter((g) => g.id !== AD_HOC && g.live).length };
+  const edges = d.edges.filter((e) => edgeHardDirected(e) || e.kind === "parent").length;
+  return { groups, owner, idx, up, edges, nodes: d.nodes.length, active: groups.filter((g) => g.id !== AD_HOC && g.live).length };
 }
 
 function gzName(g) {
@@ -10633,16 +10634,18 @@ function gzBanner(m, top) {
   const cross = r.trans.find((x) => m.owner.get(refKey(x)) && m.owner.get(refKey(x)) !== home);
   const into = cross ? m.groups.find((g) => g.id === m.owner.get(refKey(cross))) : null;
   const adds = r.trans.filter((x) => !dset.has(refKey(x)));
+  const more = r.trans.length - r.direct.length;
   const text = shortRef(top.id) + " (" + gzName(m.groups.find((g) => g.id === home) || { id: home }) + ") blocks " + r.direct.length + " direct ("
-    + r.direct.map(shortRef).join(", ") + ") and " + r.trans.length + " transitive" + (adds.length ? " (+" + adds.map(shortRef).join(", +") + ")" : "")
+    + r.direct.map(shortRef).join(", ") + ")"
+    + (adds.length && more > 0 ? " and " + more + " transitive (+" + adds.map(shortRef).join(", +") + ", " + r.trans.length + " total)" : "")
     + (into ? ", crossing into " + gzName(into) + " via " + shortRef(cross) : "") + ".";
   const host = state && state.cards.find((c) => { const n = cardNode(c); return n && refKey(n.id) === refKey(top.id); });
   const sig = JSON.stringify([text, host && host.id]);
   bn.hidden = false;
   if (bn._sig === sig) return;
   bn._sig = sig;
-  bn.replaceChildren(h("span", { class: "gzbt", title: "Critical holding edge: " + text }, h("b", {}, "Critical holding edge: "), text),
-    host ? h("button", { class: "btn quiet", type: "button", onclick: () => jumpToCard(host.id) }, "Go to card") : null);
+  bn.replaceChildren(...[h("span", { class: "gzbt", title: "Critical holding edge: " + text }, h("b", {}, "Critical holding edge: "), text),
+    host ? h("button", { class: "btn quiet", type: "button", onclick: () => jumpToCard(host.id) }, "Go to card") : null].filter(Boolean));
 }
 
 function gzPlace(m, g, lead) {
@@ -10795,16 +10798,21 @@ function gzPaint(d, hit) {
   if (top) {
     const r = reachOf(top.id);
     setText(cp, "Critical path: " + shortRef(top.id) + " (" + r.trans.length + " held)");
-    setAttr(cp, "aria-pressed", mode === "expanded" && refKey(gz.trace || "") === refKey(top.id) ? "true" : "false");
+    const open = mode === "expanded" ? m.groups.find((g) => g.id === gz.open) : null;
+    const lead = open && gzLead(open, top);
+    setAttr(cp, "aria-pressed", lead && refKey(lead.id) === refKey(top.id) ? "true" : "false");
   }
   if (m) {
-    const target = mode === "expanded" ? m.groups.find((g) => g.id === gz.open) : m.groups.find((g) => g.live && g.id !== AD_HOC) || m.groups[0];
+    const home = top ? m.groups.find((g) => g.id === m.owner.get(refKey(top.id))) : null;
+    const target = mode === "expanded" ? m.groups.find((g) => g.id === gz.open) : home || m.groups.find((g) => g.live && g.id !== AD_HOC) || m.groups[0];
     for (const b of seg.querySelectorAll("[data-gz]")) setAttr(b, "aria-pressed", b.dataset.gz === mode ? "true" : "false");
     const ns = seg.querySelectorAll('[data-part="gzn"]');
     setText(ns[0], String(m.groups.length));
     setText(ns[1], String(m.nodes));
     const xb = seg.querySelector('[data-gz="expanded"]');
-    setText(xb, target ? "Expand " + gzName(target) : "Expand");
+    const said = !target ? "Expand" : mode === "expanded" ? "Expanded: " + gzName(target) : "Expand " + gzName(target);
+    setText(xb, said);
+    setAttr(xb, "title", target ? said : null);
     setAttr(xb, "data-group", target ? target.id : null);
     xb.disabled = !target;
     const meta = $("gz-meta");
