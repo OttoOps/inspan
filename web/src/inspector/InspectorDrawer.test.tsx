@@ -381,6 +381,9 @@ describe("Inspector drawer", () => {
     expect(focusables[0]).toHaveFocus();
     await user.tab({ shift: true });
     expect(focusables[focusables.length - 1]).toHaveFocus();
+    within(d).getByRole("heading", { level: 2 }).focus();
+    await user.tab({ shift: true });
+    expect(focusables[focusables.length - 1]).toHaveFocus();
     await user.click(document.querySelector<HTMLElement>(".insp-scrim")!);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(opener).toHaveFocus();
