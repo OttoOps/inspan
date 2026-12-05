@@ -212,6 +212,12 @@ describe("Initiatives pane", () => {
     expect(fx.nodeOf(card({ ticket: "th-41", flow: null }), tree)?.id).toBe("acme/widgets#41");
   });
 
+  it("holds an old-slug ticket's live ref so the rollup does not count it again from the graph", () => {
+    const tree = [ticket(41, { issue: "acme/gadgets#41", liveIssue: "acme/widgets#41" })];
+    const d = dispatchOf(tree, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW });
+    expect([...d.held]).toEqual(expect.arrayContaining(["acme/gadgets#41", "acme/widgets#41"]));
+  });
+
   it("counts an epic ticket whose run closed as work, though its epic_run gate stays", async () => {
     const tree = [
       ticket(20, { gate: "epic_run", status: "running", lastProgressAt: minsAgo(1) }),

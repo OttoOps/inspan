@@ -7653,7 +7653,7 @@ function heldIssues() {
   for (const t of state ? state.tree : []) {
     if (t.done) continue;
     const n = t.thread && fx.byThread.get(t.thread);
-    for (const k of [t.issue, n && n.id]) if (k) out.add(refKey(k));
+    for (const k of [t.issue, t.liveIssue, n && n.id]) if (k) out.add(refKey(k));
   }
   return out;
 }
