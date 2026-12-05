@@ -7314,6 +7314,58 @@ return {{
 }
 
 #[tokio::test]
+async fn a_child_on_a_renamed_repos_old_slug_nests_under_its_sub_epic_by_the_graph_parent() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{TIX}
+const node = (id, extra) => ({{ id, repo: id.split("#")[0], number: +id.split("#")[1], label: id.split("/")[1], url: "https://github.com/" + id.replace("#", "/issues/"),
+  title: "Title " + id, state: "open", tracked: true, labels: [], track: "", trackBy: "independent", parent: null, subIssues: [], blockedBy: [], unlocks: [],
+  warnings: [], ...extra }});
+const progress = (o) => ({{ done: 0, running: 0, blocked: 0, needsYou: 0, idle: 0, paused: 0, waiting: 0, ready: 0, ...o }});
+const view = {{
+  enabled: true, launch: "ask", maxTickets: 4, maxTicketsTotal: 4, free: 0, running: [], queue: [], blocked: [], skipped: [],
+  runs: [{{ id: "run-1", target: {{ kind: "epic", epic: "acme/w#100" }} }}],
+  initiatives: [
+    {{ id: "run:run-1", name: "Sync engine v2", kind: "epic_run", repo: "acme/w", runId: "run-1", epicId: "acme/w#100",
+      progress: progress({{ total: 2, running: 1 }}), slots: {{ used: 1, activeWorkers: 1, includesWatcher: true }}, health: {{ state: "advancing", reason: "" }},
+      nestedEpics: [{{ id: "acme/w#110", title: "Conflict resolution", parentId: "acme/w#100", openChildTickets: ["acme/w#111"] }}],
+      ticketThreads: ["t-acme/w#100", "t-acme/old#111", "t-acme/old#112"] }},
+  ],
+  graph: {{ edges: [], warnings: [], nodes: [
+    node("acme/w#100", {{ initiativeId: "run:run-1", rootEpic: "acme/w#100", subIssues: ["acme/w#110"], ticket: {{ thread: "t-acme/w#100" }} }}),
+    node("acme/w#110", {{ parent: "acme/w#100", initiativeId: "run:run-1", rootEpic: "acme/w#100", subIssues: ["acme/w#111"] }}),
+    node("acme/w#111", {{ parent: "acme/w#110", initiativeId: "run:run-1", rootEpic: "acme/w#100", ticket: {{ thread: "t-acme/old#111" }} }}),
+    node("acme/old#112", {{ state: null, parent: "acme/old#110", liveParent: "acme/w#110", initiativeId: "run:run-1" }}),
+  ] }},
+}};
+fetchReply = async (url) => url === "/api/flow" ? {{ ok: true, status: 200, json: async () => view }} : {{ ok: true, status: 200, json: async () => ({{}}) }};
+const tree = [
+  T("acme/w#100", {{ repo: "acme/w", issue: "acme/w#100", isEpicWatcher: true }}),
+  T("acme/old#111", {{ repo: "acme/old", issue: "acme/old#111", parentIssue: "acme/old#110", status: "running" }}),
+  T("acme/old#112", {{ repo: "acme/old", issue: "acme/old#112", parentIssue: "acme/old#110", status: "running" }}),
+];
+emitState({{ ...base, flow: true, cards: [], tree }});
+for (let i = 0; i < 20; i++) await Promise.resolve();
+return {{
+  sub: kids().filter((e) => e.classList.contains("tsub")).map((e) => e.textContent),
+  nested: [bit("acme/old#111", "parent"), row("acme/old#111").className],
+  placeholder: [bit("acme/old#112", "parent"), row("acme/old#112").className],
+}};
+}}"##
+        ),
+    );
+    assert_eq!(r["sub"], json!(["└─ Sub-epic w#110 Conflict resolution (of w#100)"]), "{r}");
+    assert_eq!(r["nested"], json!(["of w#110 → #100", "tk is-nested"]), "{r}");
+    assert_eq!(r["placeholder"], json!(["of w#110 → #100", "tk is-nested"]), "{r}");
+}
+
+#[tokio::test]
 async fn a_renamed_watcher_joins_its_run_and_an_uncovered_ticket_keeps_its_repo() {
     let (html, st) = two_gate_page().await;
     let r = run_page_async(

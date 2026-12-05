@@ -1182,6 +1182,15 @@ impl FakeGitHub {
         self.st().repo_aliases.remove(&from.to_ascii_lowercase());
     }
 
+    pub fn remove_repo(&self, repo: &str) {
+        let mut st = self.st();
+        let key = repo.to_ascii_lowercase();
+        st.repos.remove(&key);
+        st.repo_names.remove(&key);
+        st.repo_aliases.remove(&key);
+        st.issues.retain(|(r, _), _| !r.eq_ignore_ascii_case(&key));
+    }
+
     pub fn set_delay(&self, delay: Duration) {
         self.st().delay = delay;
     }
@@ -1754,6 +1763,11 @@ fn flow_tickets(st: &GhState, variables: &Value) -> Value {
             return gh_error(&format!("Variable $n{i} of type Int! was provided invalid value {number}"));
         }
         let alias = format!("t{i}");
+        if !st.repos.contains_key(&repo) {
+            errs.push(json!({"type": "NOT_FOUND", "path": [alias], "message": format!("Could not resolve to a Repository with the name '{raw_repo}'.")}));
+            data.insert(alias, Value::Null);
+            continue;
+        }
         let issue = st.issues.get(&issue_key(&repo, number)).map(|i| full_issue_node(st, i));
         if issue.is_none() {
             errs.push(json!({"type": "NOT_FOUND", "path": [alias, "issue"], "message": "no issue"}));

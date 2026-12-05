@@ -1920,7 +1920,7 @@ impl Wf {
         cur
     }
 
-    async fn verify_github_repo_canonical(&self, repo: &str) -> Result<Option<String>> {
+    pub(crate) async fn verify_github_repo_canonical(&self, repo: &str) -> Result<Option<String>> {
         let Some((owner, name)) = repo.split_once('/') else {
             return Ok(None);
         };
@@ -1930,6 +1930,9 @@ impl Wf {
             Some(fresh) => {
                 self.record_github_repo_alias(repo, fresh);
                 Ok(Some(fresh.to_string()))
+            }
+            None if resp["errors"].as_array().is_some_and(|es| es.iter().any(|e| e["type"] != "NOT_FOUND")) => {
+                bail!("{}", crate::github::errors(&resp).unwrap_or_default())
             }
             None => {
                 self.forget_github_repo_alias(repo);

@@ -3322,13 +3322,26 @@ impl Wf {
         !known.iter().any(|r| !r.eq_ignore_ascii_case(repo) && short(r) == short(repo))
     }
 
-    pub(crate) fn epic_ticket_threads(&self, repo: &str, number: u64) -> Result<Vec<String>> {
-        let aliases = self.repo_aliases_snapshot();
-        let repo = canonicalize_repo(&aliases, repo);
-        let full = format!("{repo}#{number}");
+    pub(crate) fn epic_ticket_threads(
+        &self,
+        renames: &std::collections::HashMap<String, String>,
+        repo: &str,
+        number: u64,
+    ) -> Result<Vec<String>> {
+        let live = canonicalize_repo(renames, repo);
+        let full = format!("{live}#{number}");
+        let mut forms = vec![repo.to_string(), live.clone()];
+        forms.extend(renames.keys().filter(|old| canonicalize_repo(renames, old).eq_ignore_ascii_case(&live)).cloned());
+        let renamed = |i: &str| {
+            crate::board::parse_github_issue_only(i)
+                .and_then(|p| {
+                    p.github_parts().map(|(o, r, n)| format!("{}#{n}", canonicalize_repo(renames, &format!("{o}/{r}"))))
+                })
+                .is_some_and(|k| k.eq_ignore_ascii_case(&full))
+        };
         let ours = |t: &Ticket| match t.issue.as_deref() {
-            Some(i) => self.same_issue_slug(i, &full),
-            None => self.labels_issue(&aliases, &t.label, t.repo.as_deref(), &repo, number),
+            Some(i) => i.eq_ignore_ascii_case(&full) || renamed(i),
+            None => forms.iter().any(|r| self.labels_issue(renames, &t.label, t.repo.as_deref(), r, number)),
         };
         Ok(self.open_tickets()?.into_iter().filter(ours).filter_map(|t| t.thread).collect())
     }
