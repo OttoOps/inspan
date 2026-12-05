@@ -81,8 +81,13 @@ describe("Telemetry strip", () => {
     const flow = flowView({ waitingByCause: { personOpenTickets: 1, personLaunchOffers: 1, dependency: 2, slot: 3 } });
     const { emit } = renderStrip({ flow });
     await emit({ flow: true, capacity: { ...capacity, waitingPersonOpenTickets: 1, waitingPersonLaunchOffers: 1 } });
-    const wait = await screen.findByRole("group", { name: "Waiting: 2 on a person, 2 on a dependency, 3 on a free slot" });
+    const wait = await screen.findByRole("group", { name: "Waiting: 2 on a person, 2 on a dependency in the flow queue, 3 on a flow launch" });
     expect(wait).toHaveTextContent("Waiting: 2 person · 2 dep · 3 slot");
+    expect(wait.getAttribute("title")).toBe(
+      "person: open board cards that wait on you, flow launch offers included\n" +
+        "dep: flow queue issues held by other work (an open or unresolved blocker, a blocker list GitHub cut short, blocked: external, a stacked PR or a file conflict), not every unstarted issue in the dependency graph\n" +
+        "slot: ready flow queue issues minus the open flow launch offers, never below zero",
+    );
   });
 
   it("falls back to the flow queue and blocked list without waitingByCause", async () => {
@@ -91,7 +96,7 @@ describe("Telemetry strip", () => {
     const flow = flowView({ blocked: [blocked], queue: [queued, { ...queued, number: 6 }] } as never);
     const { emit } = renderStrip({ flow });
     await emit({ flow: true });
-    expect(await screen.findByRole("group", { name: "Waiting: 0 on a person, 1 on a dependency, 2 on a free slot" })).toBeInTheDocument();
+    expect(await screen.findByRole("group", { name: "Waiting: 0 on a person, 1 on a dependency in the flow queue, 2 on a flow launch" })).toBeInTheDocument();
   });
 
   it("hides the waiting line when nothing waits", async () => {

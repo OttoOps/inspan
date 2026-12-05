@@ -22,7 +22,9 @@ export function SummaryView({ summary }: { summary: PaneSummary }) {
           <span className="pane-signal-word">{summary.text}</span>
         </span>
       ) : (
-        <span className="pane-summary-text">{summary.text}</span>
+        <span className="pane-summary-text" title={summary.title}>
+          {summary.text}
+        </span>
       )}
     </p>
   );

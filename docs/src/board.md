@@ -49,6 +49,15 @@ the dot turns to a warning ring and its label names the full cap. The flow
 then holds its next pick, and at the ticket cap new launches are refused too.
 The label also carries the flow's `maxTickets` when a flow queue is set.
 
+With a flow queue on, a waiting count follows, such as "Waiting: 0 person ·
+6 dep · 0 slot". **person** is the open board cards that wait on you, flow
+launch offers included. **dep** is the flow queue's issues held by other
+work: an open or unresolved blocker, a blocker list GitHub cut short,
+`blocked: external`, a stacked pull request or a file conflict. It is not
+every unstarted issue in the dependency graph. **slot** is the ready flow
+queue issues minus the open flow launch offers, never below zero. Its
+tooltip says the same.
+
 Dispatch, New Issues and Activity & Settled fill the window as fixed panes
 when it is wider than 1120 px and at least 600 px tall, or at least 641 px
 wide and 700 px tall, and each pane scrolls its own list under the pointer.
@@ -1368,8 +1377,14 @@ columns side by side. They wrap under each other on a narrow screen. It reads `G
 what [`wf.flow()`](globals.md#wfflow) returns. Reading the panel never records
 a skip, raises a card or launches anything.
 
-- The heading counts the ready issues and shows the free slots and the launch
-  mode, such as "1 of 3 slots free · launch: ask". The Ready column heading
+- The heading counts the ready issues and shows the free flow slots and the
+  launch mode, such as "1 of 3 flow slots free · launch: ask". Flow slots are
+  `flow.maxTickets`, apart from the global caps the telemetry line counts.
+  When the flow limit is what holds the queue, the heading names the flow
+  tickets using it, such as "0 of 8 flow slots free (12 active)", even while
+  the telemetry line shows global slots free. When `maxTicketsTotal` or
+  `maxActiveWork` leaves fewer than the flow limit would, it adds "(global
+  cap)". Its tooltip says which limit holds the queue. The Ready column heading
   splits its count by slot, such as `Ready (13 · 1 offered, 12 wait for
   slot)`.
 - Each ready issue is a numbered row in queue order: its `repo#n` linked to
@@ -2599,7 +2614,7 @@ with another key, or a value the checks refuse is a 400 that writes nothing.
 | `POST /api/links/{thread}/pause`, `/resume` | [Pause](#pausing) an open ticket or worker link, or resume it; returns `{thread, paused}` (404 for a thread that is neither, 400 for a done one) |
 | `POST /api/asks/{id}/settle`, `/restore` | The same for a closed ask; `id` is `q<n>` |
 | `GET /api/new-issues` | `{issues, dismissed}`, newest first; an issue that has a board ticket is in neither |
-| `GET /api/flow` | What `wf.flow({ graph: true })` returns, `{enabled, launch, maxTickets, maxTicketsTotal, free, running, queue, blocked, skipped, runs?, graph}`, plus `initiatives`, `topBottleneck`, `waitingByCause`, `syncedAt` and `stale`, read-only ([The up-next panel](#the-up-next-panel), [the dependency graph](#the-dependency-graph), [initiatives](#initiatives-bottlenecks-and-waiting-causes)). When GitHub fails after a good read, it serves that read with `stale: true`; with no earlier read, 502 with `error` |
+| `GET /api/flow` | What `wf.flow({ graph: true })` returns, `{enabled, launch, maxTickets, maxTicketsTotal, active, free, running, queue, blocked, skipped, runs?, graph}`, plus `initiatives`, `topBottleneck`, `waitingByCause`, `syncedAt` and `stale`, read-only ([The up-next panel](#the-up-next-panel), [the dependency graph](#the-dependency-graph), [initiatives](#initiatives-bottlenecks-and-waiting-causes)). When GitHub fails after a good read, it serves that read with `stale: true`; with no earlier read, 502 with `error` |
 | `POST /api/flow/sync-links` | Write every current `source: "body"` `blockedBy` and `parent` edge in the dependency graph to GitHub through `addBlockedBy` and `addSubIssue` idempotently with `replaceParent: false`, refresh the graph, and return `{ok, total, synced, alreadyLinked, failed, results, errors, flow, refreshError?}` with per-link `permission`, `conflict` and `existingParent` fields; 400 on malformed JSON or unknown keys, 502 with `error` when GitHub cannot be read |
 | `POST /api/flow/edge` `{action, from, to, kind, replaceParent?}` | Edit one graph edge and refresh the graph: `action` is `add`, `remove`, `confirm`, `dismiss` or `restore`; `kind` is `blockedBy`, `parent`, `fileConflict` or `codeDep` (`add`/`remove` apply to `blockedBy` and `parent` only). `confirm` writes native GitHub links (promoting `fileConflict`/`codeDep` to `blockedBy` and hiding the advisory hint on success); `dismiss`/`restore` update `flow_dismissed_edges` in `store.db`. Returns `{ok, action, from, to, kind, status, error?, permission?, conflict?, existingParent?, flow, refreshError?}` (400 on invalid input or unknown keys) |
 | `POST /api/flow/issue` `{issue, track?, priority?}` | Set or clear (`null` / empty string) an issue's `track: <slug>` and/or `priority: <high\|medium\|low>` labels on GitHub (removing conflicting `track:`/`priority:` labels first without touching other labels), refresh the graph, and return `{ok, issue, track?, priority?, labels, errors, flow, refreshError?}` (400 when neither field is provided or on invalid input/unknown keys) |

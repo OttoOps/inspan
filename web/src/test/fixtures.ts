@@ -79,6 +79,7 @@ export function flowView(overrides: Partial<FlowView> = {}): FlowView {
     launch: null,
     maxTickets: 2,
     maxTicketsTotal: 4,
+    active: 1,
     free: 1,
     running: [],
     queue: [],

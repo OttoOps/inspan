@@ -29,7 +29,7 @@ function Waiting({ board }: { board: BoardState }) {
   const w = waitParts(waitingOf(board, flow));
   if (!w) return null;
   return (
-    <span className="t-item t-wait" role="group" aria-label={w.label}>
+    <span className="t-item t-wait" role="group" aria-label={w.label} title={w.title}>
       <span aria-hidden="true">
         Waiting:{" "}
         {w.parts.map((p, i) => (

@@ -1092,6 +1092,7 @@ mod tests {
             launch: None,
             max_tickets: 4,
             max_tickets_total: 4,
+            active: 0,
             free: 0,
             running: Vec::new(),
             queue: Vec::new(),

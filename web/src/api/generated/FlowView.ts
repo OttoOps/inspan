@@ -9,4 +9,4 @@ import type { RunView } from "./RunView";
 import type { TopBottleneck } from "./TopBottleneck";
 import type { WaitingByCause } from "./WaitingByCause";
 
-export type FlowView = { enabled: boolean, launch: Launch | null, maxTickets: number, maxTicketsTotal: number, free: number, running: Array<FlowTicket>, queue: Array<FlowIssue>, blocked: Array<BlockedIssue>, skipped: Array<FlowIssue>, runs?: Array<RunView>, graph?: Graph | null, initiatives?: Array<InitiativeRollup> | null, topBottleneck?: TopBottleneck | null, waitingByCause?: WaitingByCause | null, syncedAt?: string | null, stale?: boolean | null, };
+export type FlowView = { enabled: boolean, launch: Launch | null, maxTickets: number, maxTicketsTotal: number, active: number, free: number, running: Array<FlowTicket>, queue: Array<FlowIssue>, blocked: Array<BlockedIssue>, skipped: Array<FlowIssue>, runs?: Array<RunView>, graph?: Graph | null, initiatives?: Array<InitiativeRollup> | null, topBottleneck?: TopBottleneck | null, waitingByCause?: WaitingByCause | null, syncedAt?: string | null, stale?: boolean | null, };

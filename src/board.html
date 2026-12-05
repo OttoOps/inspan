@@ -7520,6 +7520,39 @@ function capacityOf(s) {
   };
 }
 
+function flowSlotsHeldBy(v) {
+  if (typeof v.active !== "number") return null;
+  const own = Math.max(0, v.maxTickets - v.active);
+  if (v.free < own) return "global";
+  return v.free === 0 ? "flow" : null;
+}
+
+function flowSlotsLine(v) {
+  const held = flowSlotsHeldBy(v);
+  const why = held === "flow" ? " (" + v.active + " active)" : held === "global" ? " (global cap)" : "";
+  return v.free + " of " + v.maxTickets + " flow slot" + (v.maxTickets === 1 ? "" : "s") + " free" + why + " · launch: " + (v.launch || "ask");
+}
+
+function flowSlotsTitle(v) {
+  const n = v.maxTickets;
+  const base = "Flow slots: the flow queue runs at most " + n + " ticket" + (n === 1 ? "" : "s") + " at once (flow.maxTickets). "
+    + "The telemetry bar counts the global caps, maxActiveWork and maxTicketsTotal, across every ticket.";
+  const held = flowSlotsHeldBy(v);
+  if (held === "flow") {
+    return base + " The flow limit is full: " + v.active + " flow ticket" + (v.active === 1 ? "" : "s")
+      + " count against it, so the queue launches nothing until fewer than " + n + " do, whatever room the global caps have. A paused ticket does not count.";
+  }
+  if (held === "global") return base + " The flow limit leaves " + Math.max(0, n - v.active) + " free, but the global caps have room for only " + v.free + " more.";
+  return base;
+}
+
+const WAIT_SPOKEN = { person: "a person", dep: "a dependency in the flow queue", slot: "a flow launch" };
+const WAIT_TIP = {
+  person: "person: open board cards that wait on you, flow launch offers included",
+  dep: "dep: flow queue issues held by other work (an open or unresolved blocker, a blocker list GitHub cut short, blocked: external, a stacked PR or a file conflict), not every unstarted issue in the dependency graph",
+  slot: "slot: ready flow queue issues minus the open flow launch offers, never below zero",
+};
+
 function holdsOnWork(b) {
   return !!(b.external || b.moreBlockers || [b.blockers, b.unresolved, b.prStack, b.fileConflicts].some((x) => x && x.length));
 }
@@ -7564,7 +7597,8 @@ function paintTele(s) {
   if (wait.getAttribute("data-sig") !== sig) {
     setAttr(wait, "data-sig", sig);
     wait.replaceChildren(h("span", {}, "Waiting: ", parts.flatMap(([n, what], i) => [i ? " · " : null, h("b", { class: "num" }, String(n)), " " + what])));
-    setAttr(wait, "aria-label", "Waiting: " + parts.map(([n, what]) => n + " on " + { person: "a person", dep: "a dependency", slot: "a free slot" }[what]).join(", "));
+    setAttr(wait, "aria-label", "Waiting: " + parts.map(([n, what]) => n + " on " + WAIT_SPOKEN[what]).join(", "));
+    setAttr(wait, "title", parts.map(([, what]) => WAIT_TIP[what]).join("\n"));
   }
   $("t-merged").hidden = !prs.merged;
   setText($("t-merged-n"), String(prs.merged));
@@ -8915,8 +8949,8 @@ function paintFlow(v) {
   setText($("flow-r-why"), queue.length ? queue.length + (why ? " · " + why : "") : "");
   setText($("n-flow"), shown(qshown, queue.length, true));
   setAttr($("n-flow"), "aria-label", queue.length ? (filtering() ? qshown + " of " + queue.length : queue.length) + " ready" : null);
-  const slots = v.free + " of " + v.maxTickets + " slot" + (v.maxTickets === 1 ? "" : "s") + " free";
-  setText($("flow-slots"), slots + " · launch: " + (v.launch || "ask"));
+  setText($("flow-slots"), flowSlotsLine(v));
+  setAttr($("flow-slots"), "title", flowSlotsTitle(v));
   setText($("n-flow-r"), filtering() ? shown(qshown, queue.length, true) : "");
   $("flow-q").replaceChildren(...qrows);
   $("flow-empty").hidden = qshown > 0;

@@ -17,7 +17,9 @@ import {
   runCounts,
   runName,
   runStuck,
+  slotsHeldBy,
   slotsLine,
+  slotsTitle,
   sortRuns,
   triageOf,
   triageTitle,
@@ -51,9 +53,28 @@ describe("flow queue helpers", () => {
     expect(readySlots([issue(1)], Number.NaN, [])[0]!.wait).toBe(true);
   });
 
-  it("names free slots and the launch mode", () => {
-    expect(slotsLine(flowView({ free: 1, maxTickets: 2, launch: null }))).toBe("1 of 2 slots free · launch: ask");
-    expect(slotsLine(flowView({ free: 0, maxTickets: 1, launch: "auto" }))).toBe("0 of 1 slot free · launch: auto");
+  it("names free flow slots and the launch mode", () => {
+    expect(slotsLine(flowView({ free: 1, maxTickets: 2, launch: null }))).toBe("1 of 2 flow slots free · launch: ask");
+    expect(slotsLine(flowView({ free: 0, maxTickets: 1, launch: "auto" }))).toBe("0 of 1 flow slot free (1 active) · launch: auto");
+    expect(slotsHeldBy(flowView({ free: 1, maxTickets: 2, active: 1 }))).toBeNull();
+  });
+
+  it("says the flow cap, not the global caps, holds the queue", () => {
+    const v = flowView({ free: 0, maxTickets: 8, maxTicketsTotal: 16, active: 12 });
+    expect(slotsHeldBy(v)).toBe("flow");
+    expect(slotsLine(v)).toBe("0 of 8 flow slots free (12 active) · launch: ask");
+    expect(slotsTitle(v)).toBe(
+      "Flow slots: the flow queue runs at most 8 tickets at once (flow.maxTickets). The telemetry bar counts the global caps, maxActiveWork and maxTicketsTotal, across every ticket. " +
+        "The flow limit is full: 12 flow tickets count against it, so the queue launches nothing until fewer than 8 do, whatever room the global caps have. A paused ticket does not count.",
+    );
+  });
+
+  it("says when the global caps hold the flow below its own limit", () => {
+    const v = flowView({ free: 2, maxTickets: 8, active: 3 });
+    expect(slotsHeldBy(v)).toBe("global");
+    expect(slotsLine(v)).toBe("2 of 8 flow slots free (global cap) · launch: ask");
+    expect(slotsTitle(v)).toMatch(/The flow limit leaves 5 free, but the global caps have room for only 2 more\.$/);
+    expect(slotsTitle(flowView({ free: 5, maxTickets: 8, active: 3 }))).not.toMatch(/flow limit (is full|leaves)/);
   });
 
   it("explains every kind of blocker", () => {

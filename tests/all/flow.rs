@@ -411,7 +411,7 @@ async fn with_no_flow_block_the_flow_is_off_and_reads_nothing() {
 
     assert_eq!(
         f,
-        json!({"enabled": false, "launch": null, "maxTickets": 0, "maxTicketsTotal": 8, "free": 0, "running": [], "queue": [], "blocked": [],
+        json!({"enabled": false, "launch": null, "maxTickets": 0, "maxTicketsTotal": 8, "active": 0, "free": 0, "running": [], "queue": [], "blocked": [],
                "skipped": []})
     );
     assert_eq!(graph(&h).await["graph"], json!({"nodes": [], "edges": [], "warnings": []}));
@@ -1216,7 +1216,7 @@ return { shown, unfolded, fetched: [again, flowFetches()], kept };
     let s = &r["shown"];
     assert_eq!(s["hidden"], false, "{r}");
     assert_eq!(s["pill"], "2", "{r}");
-    assert_eq!(s["slots"], "1 of 1 slot free · launch: ask", "{r}");
+    assert_eq!(s["slots"], "1 of 1 flow slot free · launch: ask", "{r}");
     assert_eq!(
         s["queue"],
         json!([
@@ -1246,9 +1246,51 @@ return { shown, unfolded, fetched: [again, flowFetches()], kept };
     assert_eq!(r["fetched"], json!([1, 2]), "{r}");
     assert_eq!(
         r["kept"],
-        json!({"focused": "https://github.com/acme/tools/issues/5", "row": "acme/widgets#6", "fresh": true, "slots": "0 of 1 slot free · launch: ask"}),
+        json!({"focused": "https://github.com/acme/tools/issues/5", "row": "acme/widgets#6", "fresh": true, "slots": "0 of 1 flow slot free (global cap) · launch: ask"}),
         "{r}"
     );
+}
+
+#[tokio::test]
+async fn the_flow_queue_names_the_flow_cap_apart_from_the_global_caps() {
+    let h = flowing(1);
+    board_queue(&h).await;
+    let (html, st, view) = panel_page(h).await;
+
+    let r = panel(
+        &html,
+        &st,
+        &view,
+        r##"
+fetchReply = (url) => url === "/api/flow" ? reply(200, view) : new Promise(() => {});
+emitState(base);
+await tick();
+const seen = (v) => { paintFlow({ ...view, ...v }); return [q("#flow-slots").textContent, q("#flow-slots").getAttribute("title")]; };
+return {
+  flowFull: seen({ maxTickets: 8, maxTicketsTotal: 16, active: 12, free: 0 }),
+  globalFull: seen({ maxTickets: 8, maxTicketsTotal: 16, active: 3, free: 2 }),
+  open: seen({ maxTickets: 8, maxTicketsTotal: 16, active: 3, free: 5 }),
+  older: seen({ maxTickets: 8, maxTicketsTotal: 16, active: undefined, free: 0 }),
+};
+"##,
+    );
+
+    assert_eq!(r["flowFull"][0], "0 of 8 flow slots free (12 active) · launch: ask", "{r}");
+    let tip = r["flowFull"][1].as_str().unwrap();
+    assert!(tip.starts_with("Flow slots: the flow queue runs at most 8 tickets at once (flow.maxTickets)."), "{r}");
+    assert!(tip.contains("The flow limit is full: 12 flow tickets count against it"), "{r}");
+    assert!(tip.contains("launches nothing until fewer than 8 do, whatever room the global caps have"), "{r}");
+    assert_eq!(r["globalFull"][0], "2 of 8 flow slots free (global cap) · launch: ask", "{r}");
+    assert!(
+        r["globalFull"][1]
+            .as_str()
+            .unwrap()
+            .ends_with("The flow limit leaves 5 free, but the global caps have room for only 2 more."),
+        "{r}"
+    );
+    assert_eq!(r["open"][0], "5 of 8 flow slots free · launch: ask", "{r}");
+    assert!(!r["open"][1].as_str().unwrap().contains("The flow limit"), "{r}");
+    assert_eq!(r["older"][0], "0 of 8 flow slots free · launch: ask", "a view without active names no cause: {r}");
 }
 
 #[tokio::test]

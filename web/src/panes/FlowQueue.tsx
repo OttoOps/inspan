@@ -22,6 +22,7 @@ import {
   refText,
   SLOT_TIP,
   slotsLine,
+  slotsTitle,
   type RefLike,
   type Seg,
   type Slot,
@@ -366,7 +367,7 @@ export function useFlowSummary(): PaneSummary {
     if (!v) return { count: null, text: "Loading", urgency: null };
     if (!v.enabled) return { count: null, text: "Not enabled", urgency: null };
     const n = v.queue.filter((i) => filter.flowIssue(i, flowPhase(v, i, ["ready"]))).length;
-    return { count: filter.count(n, v.queue.length), text: slotsLine(v), urgency: null };
+    return { count: filter.count(n, v.queue.length), text: slotsLine(v), urgency: null, title: slotsTitle(v) };
   }, [board, v, filter]);
 }
 

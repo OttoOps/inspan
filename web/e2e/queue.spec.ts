@@ -184,7 +184,7 @@ test("lists the flow queue and refreshes it from GitHub", async ({ page }) => {
   await expect(p.locator('[data-col="ready"] [data-part="slot"]')).toHaveText(["Slot free", "Waits for slot"]);
   await expect(p.locator('[data-key="acme/widgets#1"] [data-part="why"]')).toHaveText("priority: high · unblocked by #9");
   await expect(p.locator('[data-key="acme/widgets#4"]')).toContainText("blocked by #5");
-  await expect(page.locator('[data-pane="flow"] .pane-summary-text')).toHaveText("1 of 2 slots free · launch: ask");
+  await expect(page.locator('[data-pane="flow"] .pane-summary-text')).toHaveText("1 of 2 flow slots free · launch: ask");
   const fold = p.getByRole("button", { name: /Skipped/ });
   await fold.click();
   await expect(fold).toHaveAttribute("aria-expanded", "false");
