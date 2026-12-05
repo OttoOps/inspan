@@ -6,6 +6,7 @@ import { IdChips } from "../inspector/parts";
 import { useRevealPane } from "../layout/nav";
 import { focusStop } from "../layout/rowNav";
 import type { PaneSummary } from "../layout/registry";
+import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { ArchiveAction, TicketAction } from "../store/store";
 import { canSettleAll, closedAskCount, doneFind, doneTickets, holdList, longAnswer, settledItems, type Ask, type SettledItem, type SettledTicket } from "./activity";
@@ -17,6 +18,7 @@ import { Markdown } from "./Markdown";
 import { mdBlocks } from "./markdown";
 import { useLiveEdge } from "./liveEdge";
 import { usePaneMemory } from "./memory";
+import { ctlItem, linkItem, prNumber } from "./rowItems";
 import { age, plain, safeUrl } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { useNewView } from "./NewIssues";
@@ -118,6 +120,21 @@ function Label({ t }: { t: Ticket }) {
       )}
     </span>
   );
+}
+
+export function doneMenu(row: HTMLElement): MenuSpec | null {
+  if (!row.matches(".fin-row:not(.fin-settled):not(.fin-ask)")) return null;
+  const label = row.querySelector(".fin-l")?.textContent ?? row.dataset.key ?? "";
+  return {
+    label: `Actions for ${label}`,
+    items: [
+      ctlItem(row, "button.fin-t", "Inspect", "inspect"),
+      linkItem(row, ".fin-l a", "Open thread", true, "thread"),
+      linkItem(row, "a.fin-pr", `Open PR${prNumber(row, "a.fin-pr")}`, false, "pr"),
+      "sep",
+      ctlItem(row, '[data-act="settle"]', "Settle", "settle"),
+    ],
+  };
 }
 
 function rowClick(e: MouseEvent<HTMLDivElement>) {
@@ -478,6 +495,7 @@ export function Finished() {
   const { board, filter, allDone, done, settled, settledTotal } = useFinished(q);
   const ids = useId();
   const pane = useRef<HTMLDivElement>(null);
+  const [menuOn, menu] = useRowMenu(".fin-row", doneMenu);
   const errFrom = useRef<string | null>(null);
   useEffect(() => {
     const apply = () => {
@@ -608,7 +626,7 @@ export function Finished() {
           </button>
         </p>
       ) : null}
-      <div className="fin-panel" role="tabpanel" id={`${ids}-panel-${tab}`} aria-labelledby={`${ids}-tab-${tab}`} data-tab={tab}>
+      <div className="fin-panel" role="tabpanel" id={`${ids}-panel-${tab}`} aria-labelledby={`${ids}-tab-${tab}`} data-tab={tab} onContextMenu={menuOn.onContextMenu} onKeyDown={menuOn.onKeyDown}>
         {tab === "done" ? (
           <>
             <div className="fin-sub">
@@ -643,6 +661,7 @@ export function Finished() {
           />
         )}
       </div>
+      {menu}
     </div>
   );
 }
