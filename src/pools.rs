@@ -395,8 +395,10 @@ fn member_state(pool: &PoolConfig, m: &PoolMember, p: &Value, limit: Option<&Lim
     }
 }
 
-pub(crate) fn member_unready(pool: &PoolConfig, m: &PoolMember, p: &Value) -> Option<String> {
-    member_state(pool, m, p, None, None).why(pool, m)
+pub(crate) fn member_unready(pool: &PoolConfig, m: &PoolMember, p: &Value) -> Option<(String, bool)> {
+    let state = member_state(pool, m, p, None, None);
+    let missing_model = state == State::MissingModel;
+    state.why(pool, m).map(|why| (why, missing_model))
 }
 
 fn effort_options(model: &str, effort: Option<&str>, p: &Value) -> Option<Value> {

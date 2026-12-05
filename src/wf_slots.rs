@@ -432,7 +432,10 @@ impl Wf {
         let why = match provider_in(caps, id) {
             None => return Some(format!("{id} is not a T3 provider instance")),
             Some(p) if slots::provider_disabled(p) => return Some(format!("{id} is disabled")),
-            Some(p) => pools::member_unready(pool, m, p)?,
+            Some(p) => match pools::member_unready(pool, m, p)? {
+                (why, false) => return Some(format!("{id} {why}")),
+                (why, true) => why,
+            },
         };
         let model = pool.model_of(m).to_string();
         if !searched.contains_key(&model) {
@@ -444,7 +447,7 @@ impl Wf {
         }
         match &searched[&model] {
             Ok(found) => match provider_in(found, id) {
-                Some(p) => pools::member_unready(pool, m, p).map(|why| format!("{id} {why}")),
+                Some(p) => pools::member_unready(pool, m, p).map(|(why, _)| format!("{id} {why}")),
                 None => Some(format!("{id} {why}")),
             },
             Err(e) => Some(format!("{id}: T3 did not answer a search for {model}: {e}")),
