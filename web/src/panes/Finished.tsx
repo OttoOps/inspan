@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { RefTime } from "./RefChip";
 import { useBoardFilter } from "../filter/FilterProvider";
+import { ticketIds } from "../inspector/model";
+import { IdChips } from "../inspector/parts";
 import { useRevealPane } from "../layout/nav";
 import { focusStop } from "../layout/rowNav";
 import type { PaneSummary } from "../layout/registry";
@@ -151,6 +153,9 @@ function DoneRow({ t, ctx }: { t: Ticket; ctx: Ctx }) {
         ) : title ? (
           <span className="fin-t">{title}</span>
         ) : null}
+        <span className="fin-ids">
+          <IdChips ids={ticketIds(t)} owner={t.label} />
+        </span>
         <Pr chip={prChip(t.pr)} owner={t.label} />
       </div>
       <span className="fin-age num" title={at.iso ?? at.local ?? undefined}>
