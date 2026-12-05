@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
+import type { Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import type { Connect, Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+import { E2E_READY, serveVoiceSocket } from "./e2e/voiceSocket.ts";
 
 const inspan = process.env.INSPAN_URL ?? "http://127.0.0.1:47731";
 
@@ -53,6 +55,20 @@ function serveWorklet(): Plugin {
   };
 }
 
+function e2eVoiceSocket(): Plugin {
+  return {
+    name: "inspan-e2e-voice-socket",
+    configurePreviewServer: (server) => {
+      if (process.env.INSPAN_E2E_VOICE !== "1") return;
+      serveVoiceSocket(server.httpServer as Server);
+      server.middlewares.use(E2E_READY, (_req, res) => {
+        res.statusCode = 204;
+        res.end();
+      });
+    },
+  };
+}
+
 function inspanCsrf(): Plugin {
   return {
     name: "inspan-csrf",
@@ -70,7 +86,7 @@ function inspanCsrf(): Plugin {
 
 export default defineConfig({
   base: "/v2/",
-  plugins: [react(), inspanCsrf(), serveWorklet()],
+  plugins: [react(), inspanCsrf(), serveWorklet(), e2eVoiceSocket()],
   server: {
     cors: false,
     proxy: {

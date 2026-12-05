@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useOptionalComposer } from "../launch/ComposerProvider";
 import { Icon, type IconName } from "../layout/icons";
 import type { PrefStorage, Prefs, Skin, ThemePref } from "../theme/prefs";
 import { BrandMark } from "./Brand";
@@ -10,7 +11,7 @@ const THEME_ICON: Record<ThemePref, IconName> = { dark: "themeDark", light: "the
 const NEXT_SKIN: Record<Skin, Skin> = { dispatch: "workspace", workspace: "dispatch" };
 const SKIN_WORD: Record<Skin, string> = { dispatch: "Dispatch", workspace: "Workspace" };
 const SKIN_ICON: Record<Skin, IconName> = { dispatch: "layoutDispatch", workspace: "layoutWorkspace" };
-const ELSEWHERE = "Launch, Ask and Settings are on the full board";
+const ELSEWHERE = "Settings are on the full board";
 
 export interface TopBarProps {
   prefs: Prefs;
@@ -27,6 +28,9 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
   const compact = prefs.density === "compact";
   const theme = THEME_WORD[prefs.theme];
   const skin = SKIN_WORD[prefs.skin];
+  const composer = useOptionalComposer();
+  const askOpen = !!composer?.open && composer.mode === "ask";
+  const launchOpen = !!composer?.open && composer.mode === "launch";
   return (
     <header className="top">
       <span className="brand">
@@ -35,6 +39,38 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
       </span>
       {children}
       <div className="tools">
+        {composer ? (
+          <>
+            <button
+              className="hbtn ask-btn"
+              type="button"
+              data-composer="ask"
+              aria-controls="composer"
+              aria-expanded={askOpen}
+              aria-keyshortcuts="a"
+              aria-label={composer.unread ? "Ask, an answer is ready" : undefined}
+              data-unread={composer.unread ? "" : undefined}
+              title="Ask your agent (a)"
+              onClick={(e) => composer.toggle("ask", e.currentTarget)}
+            >
+              <Icon name="ask" />
+              <span className="hl">Ask</span>
+            </button>
+            <button
+              className="hbtn is-go"
+              type="button"
+              data-composer="launch"
+              aria-controls="composer"
+              aria-expanded={launchOpen}
+              aria-keyshortcuts="l"
+              title="Launch tickets (l)"
+              onClick={(e) => composer.toggle("launch", e.currentTarget)}
+            >
+              <Icon name="launch" />
+              <span>Launch</span>
+            </button>
+          </>
+        ) : null}
         {canEdit ? (
           <button className="hbtn" type="button" aria-pressed={editing} onClick={() => onEditingChange(!editing)}>
             <Icon name="editLayout" />
