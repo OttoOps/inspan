@@ -6664,8 +6664,8 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
         gid: g.id,
         cls: [r.watcher && by === "initiative" ? "is-watcher" : "", r.rel === "child" ? "is-child" : r.rel === "nested" ? "is-nested" : ""].filter(Boolean).join(" "),
         receded: by === "initiative" && g.kind === AD_HOC,
-        chip: r.chip || (r.t.parentIssue ? "of " + shortRef(r.t.parentIssue) : null),
-        chipTip: r.t.parentIssue ? "Sub-issue of " + r.t.parentIssue : null,
+        chip: r.chip || (parentOf(r) ? "of " + shortRef(parentOf(r)) : null),
+        chipTip: parentOf(r) ? "Sub-issue of " + parentOf(r) : null,
         watch: r.watcher ? "epic watcher" + (g.init && g.init.runId ? " · " + g.init.runId : "") : null,
         run: r.watcher && by === "initiative" && g.init && g.init.runId ? runLine(whole) : null,
         inherit: r === (lead && lead.r) && !r.cards.length && by === "initiative" ? inherited(g.rows) : null,
@@ -6688,6 +6688,8 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
   return { groups, order, deco, allOpen };
 }
 
+function parentOf(r) { return (r.n && (r.n.parent || r.n.liveParent)) || r.t.parentIssue; }
+
 function arrangeGroup(g, cmp, chainRoot, up, by) {
   const sorted = [...g.rows].sort(cmp);
   for (const r of sorted) { r.rel = null; r.chip = null; r.quiet = false; }
@@ -6709,7 +6711,7 @@ function arrangeGroup(g, cmp, chainRoot, up, by) {
   const subs = new Map();
   for (const r of sorted) {
     if (r.watcher) continue;
-    const p = r.t.parentIssue;
+    const p = parentOf(r);
     if (p && epics.has(refKey(p))) {
       r.rel = "child";
       r.chip = "of " + shortRef(p);
@@ -6735,7 +6737,7 @@ function arrangeGroup(g, cmp, chainRoot, up, by) {
   const placed = new Set();
   for (const r of sorted) {
     if (r.watcher || r.quiet) continue;
-    const s = r.rel === "nested" ? subs.get(refKey(r.t.parentIssue)) : null;
+    const s = r.rel === "nested" ? subs.get(refKey(parentOf(r))) : null;
     if (!s) out.push({ r });
     else if (!placed.has(s)) {
       placed.add(s);

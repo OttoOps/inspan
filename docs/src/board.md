@@ -173,7 +173,9 @@ screen reader hears each fold, and each button reports its state with
   even while other tickets run, unless a ticket is blocked on you.
   The epic's sub-issue tickets sit indented under it with an `of widgets#100`
   chip. A nested epic gets a one-line `Sub-epic widgets#110` header, and its
-  tickets read `of widgets#110 → #100`. A failed ticket with no card that
+  tickets read `of widgets#110 → #100`. A ticket nests by its issue's parent
+  in the issue graph, so one whose stored `parentIssue` names a renamed
+  repository's old slug still sits under its sub-epic. A failed ticket with no card that
   holds other issues shows `Holds 5/6`: the issues it blocks directly, then in
   all.
 

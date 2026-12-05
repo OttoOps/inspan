@@ -182,6 +182,24 @@ describe("Issues in progress pane", () => {
     expect(within(row("th-13")).getByText("of widgets#50 → #100")).toBeInTheDocument();
   });
 
+  it("nests a child on a renamed repo's old-slug placeholder under its sub-epic by its live parent", async () => {
+    const init = rollup("run-1", {
+      name: "Pane port",
+      nestedEpics: [{ id: "acme/widgets#50", title: "Sub epic", parentId: "acme/widgets#100", openChildTickets: ["acme/widgets#13"] }],
+    });
+    const placeholder = node(13, "run-1", { id: "acme/gadgets#13", repo: "acme/gadgets", state: null, liveParent: "acme/widgets#50" });
+    const flow = flowWith([init], [node(100, "run-1"), placeholder]);
+    const tree = [
+      ticket(100, { isEpicWatcher: true, status: "idle" }),
+      ticket(13, { issue: "acme/gadgets#13", label: "gadgets#13", repo: "acme/gadgets", parentIssue: "acme/gadgets#50" }),
+    ];
+    const { user } = await mount({ flow: true, tree }, flow);
+    await user.click(head("run-1"));
+    expect(row("th-13")).toHaveAttribute("data-rel", "nested");
+    expect(group("run-1").querySelector(".ix-sub")).toHaveTextContent("└─ Sub-epic widgets#50 Sub epic (of widgets#100)");
+    expect(within(row("th-13")).getByText("of widgets#50 → #100")).toBeInTheDocument();
+  });
+
   it("keeps a renamed watcher in the rollup listing its thread and an uncovered ticket under its repo", async () => {
     const init = rollup("run-1", { name: "Pane port", ticketThreads: ["th-100", "th-12"] });
     const adHoc = rollup("ad_hoc", { kind: "ad_hoc", name: "Standalone", ticketThreads: ["th-7"] });
