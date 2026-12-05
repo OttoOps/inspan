@@ -173,6 +173,10 @@ export class WorkbenchController {
     this.emit();
   }
 
+  frontOf(id: string): string | null {
+    return this.api?.getPanel(id)?.group.activePanel?.id ?? null;
+  }
+
   isShown(id: string): boolean {
     return this.shown.has(id);
   }

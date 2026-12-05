@@ -14,6 +14,12 @@ export class PaneNavHost {
   private target: RevealPane | null = null;
   private owner: OwnsPane | null = null;
   private pending: string | null = null;
+  private readonly watchers = new Set<RevealPane>();
+
+  watch(listener: RevealPane): () => void {
+    this.watchers.add(listener);
+    return () => void this.watchers.delete(listener);
+  }
 
   owns(id: string): boolean {
     return this.owner?.(id) ?? false;
@@ -22,6 +28,7 @@ export class PaneNavHost {
   readonly reveal: RevealPane = (id) => {
     if (this.target) this.target(id);
     else this.pending = id;
+    for (const watcher of [...this.watchers]) watcher(id);
   };
 
   register(target: RevealPane, owns: OwnsPane | null = null): () => void {
