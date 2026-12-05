@@ -111,7 +111,19 @@ its reviewer on its own default). When `model` is a mixed pool with
 members of another driver than the caller's, its `modelSelection` carries
 `avoidDriver`, the caller's driver; pass it to
 `wf.pick({ pool, avoidDriver })` so the reviewer runs on another provider
-than the worker. The worker turns `model` and `args` into the review
+than the worker.
+
+`models.reviewer` can also be an ordered list of models and pools, a
+fallback chain. inspan reads the calling thread's model family (`claude`,
+`gpt`, `gemini` and so on) and returns the first entry that can run and is
+of another family, comparing drivers where a family cannot be read. `model`
+is then that entry, with `chain`, `chosen`, `skipped` (each entry passed
+over, with its reason) and `reason`. A chosen pool's `modelSelection`
+carries `avoidFamily` (or `avoidDriver`); pass whichever it carries to
+`wf.pick`. When every entry that can run shares the caller's family,
+`model` is the first of them and `model.warning` says the review is not
+independent: note it in the review report. When none can run, `model` has
+a `problem` naming each entry's. The worker turns `model` and `args` into the review
 skill's arguments, `provider=<instanceId> model=<model> effort=<effort>`
 then `args`, as the inspan-worker procedure's Independent review says. inspan
 never reads `args`; its grammar is the review skill's.
@@ -182,7 +194,8 @@ The result's `profile` says which applied: `{ name, source }`, with
 carries the profile onto a flow launch, and the ticket role reads it too.
 `inspan slots --profile <name>` or `--files <path,...>` prints the overlay,
 and `inspan doctor` checks every profile and route, and warns when a worker
-and its reviewer resolve to the same driver.
+and its reviewer resolve to the same driver, or when no entry of a reviewer
+list differs from the worker in model family or driver.
 
 ## Where settings live
 

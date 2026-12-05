@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::family::model_family;
+
 pub const CONFIG_VERSION: u64 = 1;
 pub const REPO_CONFIG_FILE: &str = ".inspan.json";
 pub const LEGACY_REPO_CONFIG_FILE: &str = ".t3-workflow.json";
@@ -1099,10 +1101,30 @@ fn models_problems(w: &str, m: &Value, overlay: bool, problems: &mut Vec<Option<
     };
     for (role, spec) in m {
         let w = format!("{w}.{role}");
+        let reviewer = role == REVIEWER_ROLE;
         if !MODEL_ROLES.contains(&role.as_str()) {
             problems.push(Some(format!("{w}: unknown role; roles are {}", MODEL_ROLES.join(", "))));
-        } else if !(overlay && spec.is_null()) {
-            model_spec_problems(&w, spec, problems);
+            continue;
+        }
+        match spec {
+            Value::Null if overlay || reviewer => {}
+            Value::Array(_) if !reviewer => {
+                problems.push(Some(format!("{w}: only models.{REVIEWER_ROLE} takes a list; give one model or pool")))
+            }
+            Value::Array(chain) if chain.is_empty() => {
+                problems.push(Some(format!("{w}: list at least one model or pool, or use null for none")))
+            }
+            Value::Array(chain) => {
+                for (i, entry) in chain.iter().enumerate() {
+                    let at = format!("{w}[{i}]");
+                    if entry.as_object().is_some_and(|o| !o.contains_key("model") && !o.contains_key("pool")) {
+                        problems.push(Some(format!("{at}: a list entry needs model or pool")));
+                    } else {
+                        model_spec_problems(&at, entry, problems);
+                    }
+                }
+            }
+            _ => model_spec_problems(&w, spec, problems),
         }
     }
 }
@@ -1913,7 +1935,24 @@ impl Resolver {
 pub struct ModelSlot {
     pub role: String,
     pub spec: Option<Map<String, Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chain: Option<Vec<Map<String, Value>>>,
     pub source: String,
+}
+
+impl ModelSlot {
+    fn from_value(role: String, v: &Value, source: String) -> ModelSlot {
+        let chain = v.as_array().map(|a| a.iter().filter_map(Value::as_object).cloned().collect());
+        ModelSlot { role, spec: v.as_object().cloned(), chain, source }
+    }
+
+    fn value(&self) -> Value {
+        match (&self.spec, &self.chain) {
+            (_, Some(chain)) => json!(chain),
+            (Some(spec), None) => Value::Object(spec.clone()),
+            (None, None) => Value::Null,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -2013,7 +2052,7 @@ impl ReviewOverlay {
 struct ProfileAcc {
     name: String,
     sources: Vec<String>,
-    models: BTreeMap<String, Option<Map<String, Value>>>,
+    models: BTreeMap<String, Value>,
     review: Option<ReviewOverlay>,
     passes: Option<Vec<String>>,
 }
@@ -2031,7 +2070,7 @@ struct Eff {
     passes: (Vec<String>, String),
     credentials: (Vec<(String, String)>, String),
     delivery: (Map<String, Value>, String),
-    models: BTreeMap<String, (Option<Map<String, Value>>, String)>,
+    models: BTreeMap<String, (Value, String)>,
     review_set: bool,
     profiles: Vec<ProfileAcc>,
     routes: Vec<RouteAcc>,
@@ -2043,6 +2082,13 @@ fn merge_model_spec(prev: Option<&Map<String, Value>>, spec: &Map<String, Value>
     let mut base = if same && !spec.contains_key("pool") && !prev.contains_key("pool") { prev } else { Map::new() };
     base.extend(spec.clone());
     base
+}
+
+fn layer_spec(prev: &Value, next: &Value) -> Value {
+    match next {
+        Value::Object(spec) => Value::Object(merge_model_spec(prev.as_object(), spec)),
+        other => other.clone(),
+    }
 }
 
 fn strs(v: &Value) -> Vec<String> {
@@ -2070,7 +2116,7 @@ fn merge_profiles(into: &mut Vec<ProfileAcc>, layer: &Map<String, Value>, src: &
             p.sources.push(src.to_string());
         }
         for (role, spec) in o.get("models").and_then(Value::as_object).into_iter().flatten() {
-            let next = spec.as_object().map(|s| merge_model_spec(p.models.get(role).cloned().flatten().as_ref(), s));
+            let next = layer_spec(p.models.get(role).unwrap_or(&Value::Null), spec);
             p.models.insert(role.clone(), next);
         }
         if let Some(r) = o.get("review") {
@@ -2159,7 +2205,7 @@ fn merged(
         passes: (Vec::new(), "default".into()),
         credentials: (Vec::new(), "default".into()),
         delivery: ([("mode".to_string(), json!("merge"))].into_iter().collect(), "default".into()),
-        models: MODEL_ROLES.iter().map(|r| (r.to_string(), (None, "default".to_string()))).collect(),
+        models: MODEL_ROLES.iter().map(|r| (r.to_string(), (Value::Null, "default".to_string()))).collect(),
         review_set: false,
         profiles: Vec::new(),
         routes: layer_routes(repo_json, repo_label).into_iter().chain(layer_routes(user, "user")).collect(),
@@ -2195,8 +2241,11 @@ fn merged(
         }
         if let Some(m) = cfg.get("models").and_then(Value::as_object) {
             for (role, spec) in m {
-                let (Some(slot), Some(spec)) = (eff.models.get_mut(role), spec.as_object()) else { continue };
-                *slot = (Some(merge_model_spec(slot.0.as_ref(), spec)), src.into());
+                let Some(slot) = eff.models.get_mut(role) else { continue };
+                let takes = spec.is_object() || (role == REVIEWER_ROLE && (spec.is_array() || spec.is_null()));
+                if takes {
+                    *slot = (layer_spec(&slot.0, spec), src.into());
+                }
             }
         }
     }
@@ -2514,7 +2563,7 @@ impl Resolved {
         let credentials = json!({"slot": "credentials", "source": eff.credentials.1, "renewals": renewals});
         let delivery = resolve_delivery(&eff.delivery.0, &eff.delivery.1, &resolver);
         let mut models: Vec<ModelSlot> =
-            eff.models.into_iter().map(|(role, (spec, source))| ModelSlot { role, spec, source }).collect();
+            eff.models.into_iter().map(|(role, (spec, source))| ModelSlot::from_value(role, &spec, source)).collect();
         models.sort_by_key(|m| MODEL_ROLES.iter().position(|r| *r == m.role));
         Resolved {
             repo: text(&s.root),
@@ -2546,19 +2595,28 @@ impl Resolved {
     }
 
     pub fn checked_specs(&self) -> Vec<Option<Map<String, Value>>> {
+        let named = |chain: &[Map<String, Value>]| -> Vec<Option<Map<String, Value>>> {
+            chain.iter().filter(|s| s.contains_key("model")).cloned().map(Some).collect()
+        };
         let mut out = Vec::new();
         for m in &self.models {
-            if m.spec.is_some() || m.role != REVIEWER_ROLE {
+            if let Some(chain) = &m.chain {
+                out.extend(named(chain));
+            } else if m.spec.is_some() || m.role != REVIEWER_ROLE {
                 out.push(m.spec.clone());
             }
         }
         for p in &self.profiles {
             for (role, spec) in p["models"].as_object().into_iter().flatten() {
-                match spec.as_object() {
-                    Some(s) if s.contains_key("model") => out.push(Some(s.clone())),
-                    Some(_) => {}
-                    None if role != REVIEWER_ROLE => out.push(None),
-                    None => {}
+                match spec {
+                    Value::Object(s) if s.contains_key("model") => out.push(Some(s.clone())),
+                    Value::Array(chain) => {
+                        let chain: Vec<Map<String, Value>> =
+                            chain.iter().filter_map(Value::as_object).cloned().collect();
+                        out.extend(named(&chain));
+                    }
+                    Value::Null if role != REVIEWER_ROLE => out.push(None),
+                    _ => {}
                 }
             }
         }
@@ -2602,8 +2660,7 @@ impl Resolved {
         let mut r = self.clone();
         for (role, spec) in p["models"].as_object().into_iter().flatten() {
             if let Some(slot) = r.models.iter_mut().find(|m| &m.role == role) {
-                slot.spec = spec.as_object().map(|s| merge_model_spec(slot.spec.as_ref(), s));
-                slot.source = source.clone();
+                *slot = ModelSlot::from_value(role.clone(), &layer_spec(&slot.value(), spec), source.clone());
             }
         }
         match p.get("review") {
@@ -2667,7 +2724,10 @@ impl Resolved {
         for m in &self.models {
             out.insert(m.role.clone(), model_entry(m, caps));
         }
-        Value::Object(out)
+        let mut out = Value::Object(out);
+        let worker = Caller::worker(&out, caps);
+        choose_reviewer(&mut out[REVIEWER_ROLE], &worker, caps, &|_| PoolLook::Unchecked);
+        out
     }
 
     pub fn all(&self, caps: &Caps) -> Value {
@@ -2718,11 +2778,7 @@ pub(crate) fn known_profiles(names: &[String]) -> String {
 fn resolve_profile(p: &ProfileAcc, resolver: &Resolver) -> Value {
     let mut v = json!({"name": p.name, "source": p.sources.join(", ")});
     if !p.models.is_empty() {
-        let models: Map<String, Value> = p
-            .models
-            .iter()
-            .map(|(role, spec)| (role.clone(), spec.clone().map_or(Value::Null, Value::Object)))
-            .collect();
+        let models: Map<String, Value> = p.models.iter().map(|(role, spec)| (role.clone(), spec.clone())).collect();
         v["models"] = Value::Object(models);
     }
     match &p.review {
@@ -2965,7 +3021,255 @@ pub fn default_model_needs_search(caps: &Value) -> bool {
     check_default_model(caps).is_some()
 }
 
+fn chain_entry(m: &ModelSlot, chain: &[Map<String, Value>], caps: &Caps) -> Value {
+    let candidates: Vec<Value> = chain
+        .iter()
+        .map(|spec| {
+            let one =
+                ModelSlot { role: m.role.clone(), spec: Some(spec.clone()), chain: None, source: m.source.clone() };
+            let mut e = model_entry(&one, caps);
+            if let Some(o) = e.as_object_mut() {
+                o.remove("slot");
+                o.remove("source");
+            }
+            e
+        })
+        .collect();
+    let mut out =
+        json!({"slot": format!("model.{}", m.role), "source": m.source, "spec": Value::Null, "chain": candidates});
+    choose_reviewer(&mut out, &Caller::default(), caps, &|_| PoolLook::Unchecked);
+    out
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Caller {
+    pub family: Option<String>,
+    pub driver: Option<String>,
+    pub from: String,
+}
+
+impl Caller {
+    pub fn thread(model: Option<&str>, driver: Option<&str>) -> Caller {
+        Caller {
+            family: model.and_then(model_family).map(String::from),
+            driver: driver.filter(|d| !d.is_empty()).map(String::from),
+            from: "the caller".into(),
+        }
+    }
+
+    pub fn worker(models: &Value, caps: &Caps) -> Caller {
+        let spec = &models["worker"]["spec"];
+        let drivers = spec_drivers(spec, caps.get());
+        Caller {
+            family: spec["model"].as_str().and_then(model_family).map(String::from),
+            driver: (drivers.len() == 1).then(|| drivers.into_iter().next()).flatten(),
+            from: "models.worker".into(),
+        }
+    }
+
+    fn known(&self) -> bool {
+        self.family.is_some() || self.driver.is_some()
+    }
+
+    fn view(&self) -> Value {
+        json!({"from": self.from, "family": self.family, "driver": self.driver})
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Side {
+    pub family: Option<String>,
+    pub drivers: Vec<String>,
+}
+
+pub enum PoolLook {
+    Unchecked,
+    Missing,
+    Members(Vec<Side>),
+}
+
+pub fn spec_drivers(spec: &Value, caps: Option<&Value>) -> Vec<String> {
+    let Some(caps) = caps else { return Vec::new() };
+    let providers = caps["providers"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let driver_of = |id: &str| {
+        providers
+            .iter()
+            .find(|p| p["providerInstanceId"].as_str() == Some(id))
+            .and_then(|p| p["driverKind"].as_str())
+            .map(String::from)
+    };
+    let mut out: Vec<String> = match (spec["provider"].as_str(), spec["model"].as_str()) {
+        (Some(p), _) => match driver_of(p) {
+            Some(d) => vec![d],
+            None if providers.iter().any(|x| x["driverKind"].as_str() == Some(p)) => vec![p.to_string()],
+            None => Vec::new(),
+        },
+        (None, Some(model)) => model_offers(caps, model, None).iter().filter_map(|(id, _)| driver_of(id)).collect(),
+        (None, None) => Vec::new(),
+    };
+    out.sort();
+    out.dedup();
+    out
+}
+
+enum Likeness {
+    Same(String),
+    Other,
+    Unknown,
+}
+
+fn likeness(side: &Side, caller: &Caller) -> Likeness {
+    if let (Some(mine), Some(theirs)) = (&caller.family, &side.family) {
+        return if mine == theirs {
+            Likeness::Same(format!("same model family as {} ({mine})", caller.from))
+        } else {
+            Likeness::Other
+        };
+    }
+    match &caller.driver {
+        Some(d) if !side.drivers.is_empty() && side.drivers.iter().all(|x| x == d) => {
+            Likeness::Same(format!("same driver as {} ({d}), and no model family to tell them apart", caller.from))
+        }
+        Some(_) if !side.drivers.is_empty() => Likeness::Other,
+        _ => Likeness::Unknown,
+    }
+}
+
+pub fn spec_label(spec: &Value) -> String {
+    if let Some(p) = spec["pool"].as_str() {
+        return format!("pool {p}");
+    }
+    let mut t = spec["model"].as_str().unwrap_or("?").to_string();
+    if let Some(e) = spec["effort"].as_str().filter(|e| !e.is_empty()) {
+        t.push_str(&format!(" effort {e}"));
+    }
+    if let Some(p) = spec["provider"].as_str().filter(|p| !p.is_empty()) {
+        t.push_str(&format!(" on {p}"));
+    }
+    t
+}
+
+const CHOICE_KEYS: &[&str] =
+    &["spec", "note", "problem", "chosen", "skipped", "reason", "warning", "caller", "avoidFamily", "avoidDriver"];
+
+pub fn choose_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &dyn Fn(&str) -> PoolLook) {
+    let Some(chain) = entry["chain"].as_array().cloned() else { return };
+    if let Some(o) = entry.as_object_mut() {
+        o.retain(|k, _| !CHOICE_KEYS.contains(&k.as_str()));
+    }
+    let label = |i: usize| format!("[{i}] {}", spec_label(&chain[i]["spec"]));
+    let mut skipped: Vec<(usize, String)> = Vec::new();
+    let mut first_usable: Option<(usize, Value)> = None;
+    let mut chosen: Option<(usize, Value)> = None;
+    for (i, c) in chain.iter().enumerate() {
+        if let Some(p) = c["problem"].as_str() {
+            skipped.push((i, p.to_string()));
+            continue;
+        }
+        let mut avoid = json!({});
+        let like = match c["spec"]["pool"].as_str() {
+            Some(pool) => match pools(pool) {
+                PoolLook::Missing => {
+                    skipped.push((i, format!("pool {pool} is not in inspan's config")));
+                    continue;
+                }
+                PoolLook::Unchecked => Likeness::Unknown,
+                PoolLook::Members(sides) => {
+                    let likes: Vec<Likeness> = sides.iter().map(|s| likeness(s, caller)).collect();
+                    match likes.iter().find_map(|l| if let Likeness::Same(r) = l { Some(r.clone()) } else { None }) {
+                        Some(why) if likes.iter().all(|l| matches!(l, Likeness::Same(_))) => {
+                            Likeness::Same(format!("every member is the {why}"))
+                        }
+                        Some(_) => {
+                            let other_family = caller.family.is_some()
+                                && sides.iter().any(|s| s.family.is_some() && s.family != caller.family);
+                            if other_family {
+                                avoid["avoidFamily"] = json!(caller.family);
+                            } else {
+                                avoid["avoidDriver"] = json!(caller.driver);
+                            }
+                            Likeness::Other
+                        }
+                        None => Likeness::Other,
+                    }
+                }
+            },
+            None => {
+                let side = Side {
+                    family: c["spec"]["model"].as_str().and_then(model_family).map(String::from),
+                    drivers: spec_drivers(&c["spec"], caps.get()),
+                };
+                likeness(&side, caller)
+            }
+        };
+        if first_usable.is_none() {
+            first_usable = Some((i, avoid.clone()));
+        }
+        match like {
+            Likeness::Same(why) => skipped.push((i, why)),
+            Likeness::Other | Likeness::Unknown => {
+                chosen = Some((i, avoid));
+                break;
+            }
+        }
+    }
+    let warning = match (&chosen, &first_usable) {
+        (None, Some((i, _))) => {
+            skipped.retain(|(j, _)| j != i);
+            Some(format!(
+                "every reviewer candidate that can run is like {}, so the review is not independent; using {}",
+                caller.from,
+                label(*i)
+            ))
+        }
+        _ => None,
+    };
+    let pick = chosen.or(first_usable);
+    let skipped_text: Vec<String> = skipped.iter().map(|(i, why)| format!("{}: {why}", label(*i))).collect();
+    let o = entry.as_object_mut().expect("a model entry is an object");
+    match &pick {
+        Some((i, avoid)) => {
+            for k in ["spec", "note", "problem"] {
+                if let Some(v) = chain[*i].get(k) {
+                    o.insert(k.into(), v.clone());
+                }
+            }
+            for (k, v) in avoid.as_object().into_iter().flatten() {
+                o.insert(k.clone(), v.clone());
+            }
+            o.insert("chosen".into(), json!(i));
+            let mut reason = format!("chose {}", label(*i));
+            if !skipped_text.is_empty() {
+                reason.push_str(&format!("; skipped {}", skipped_text.join("; ")));
+            }
+            o.insert("reason".into(), json!(reason));
+        }
+        None => {
+            o.insert("spec".into(), chain.first().map_or(Value::Null, |c| c["spec"].clone()));
+            o.insert("chosen".into(), Value::Null);
+            o.insert("problem".into(), json!(format!("no reviewer candidate can run: {}", skipped_text.join("; "))));
+            o.insert("reason".into(), json!(format!("skipped {}", skipped_text.join("; "))));
+        }
+    }
+    o.insert(
+        "skipped".into(),
+        json!(
+            skipped
+                .iter()
+                .map(|(i, why)| json!({"index": i, "spec": chain[*i]["spec"], "reason": why}))
+                .collect::<Vec<_>>()
+        ),
+    );
+    if let Some(w) = warning {
+        o.insert("warning".into(), json!(w));
+    }
+    o.insert("caller".into(), if caller.known() { caller.view() } else { Value::Null });
+}
+
 fn model_entry(m: &ModelSlot, caps: &Caps) -> Value {
+    if let Some(chain) = &m.chain {
+        return chain_entry(m, chain, caps);
+    }
     let slot = format!("model.{}", m.role);
     let Some(spec) = &m.spec else {
         if m.role == REVIEWER_ROLE {
@@ -3050,22 +3354,24 @@ fn model_text(m: &Value) -> String {
         "unset".to_string()
     } else if s.is_null() {
         "provider default".to_string()
-    } else if let Some(p) = s.get("pool") {
-        format!("pool {}", p.as_str().unwrap_or_default())
     } else {
-        let mut t = s["model"].as_str().unwrap_or("?").to_string();
-        if let Some(e) = s["effort"].as_str().filter(|e| !e.is_empty()) {
-            t.push_str(&format!(" effort {e}"));
-        }
-        if let Some(p) = s["provider"].as_str().filter(|p| !p.is_empty()) {
-            t.push_str(&format!(" on {p}"));
-        }
-        t
+        spec_label(s)
     };
     if let Some(p) = m["problem"].as_str().filter(|p| !p.is_empty()) {
         t.push_str(&format!(" - PROBLEM: {p}"));
     } else if let Some(n) = m["note"].as_str().filter(|n| !n.is_empty()) {
         t.push_str(&format!(" ({n})"));
+    }
+    if let Some(chain) = m["chain"].as_array() {
+        let list: Vec<String> =
+            chain.iter().enumerate().map(|(i, c)| format!("[{i}] {}", spec_label(&c["spec"]))).collect();
+        t.push_str(&format!("; chain {}", list.join(", ")));
+        if let Some(r) = m["reason"].as_str().filter(|_| m["problem"].is_null()) {
+            t.push_str(&format!("; {r}"));
+        }
+        if let Some(w) = m["warning"].as_str() {
+            t.push_str(&format!(" - WARNING: {w}"));
+        }
     }
     t
 }
@@ -3278,6 +3584,14 @@ pub fn doctor(r: &Resolved, caps: &Caps) -> (Vec<String>, Vec<String>, Value) {
     (problems, warnings, eff)
 }
 
+fn chain_problems(at: &str, chain: &[Value]) -> Vec<String> {
+    chain
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| c["problem"].as_str().map(|p| format!("{at}[{i}] {}: {p}", spec_label(&c["spec"]))))
+        .collect()
+}
+
 pub fn doctor_eff(mut problems: Vec<String>, eff: &Value) -> (Vec<String>, Vec<String>) {
     let (skill_problems, mut warnings) = skill_problems(eff);
     problems.extend(skill_problems);
@@ -3285,7 +3599,9 @@ pub fn doctor_eff(mut problems: Vec<String>, eff: &Value) -> (Vec<String>, Vec<S
         problems.push(format!("delivery: {p}"));
     }
     for (role, m) in eff["models"].as_object().into_iter().flatten() {
-        if let Some(p) = m["problem"].as_str() {
+        if let Some(chain) = m["chain"].as_array() {
+            problems.extend(chain_problems(&format!("model {role}"), chain));
+        } else if let Some(p) = m["problem"].as_str() {
             problems.push(format!("model {role}: {p}"));
         } else if m["source"] != "default"
             && let Some(n) = m["note"].as_str().filter(|n| !n.is_empty())
@@ -3297,7 +3613,9 @@ pub fn doctor_eff(mut problems: Vec<String>, eff: &Value) -> (Vec<String>, Vec<S
     for p in eff["profiles"].as_array().into_iter().flatten() {
         let name = p["name"].as_str().unwrap_or_default();
         for (role, m) in profile_set_models(p) {
-            if let Some(problem) = m["problem"].as_str() {
+            if let Some(chain) = m["chain"].as_array() {
+                problems.extend(chain_problems(&format!("profile {name} model {role}"), chain));
+            } else if let Some(problem) = m["problem"].as_str() {
                 problems.push(format!("profile {name} model {role}: {problem}"));
             }
         }
@@ -3416,7 +3734,7 @@ impl Snapshot {
     ) -> Snapshot {
         let mut h = Sha256::new();
         h.update(env!("CARGO_PKG_VERSION").as_bytes());
-        h.update(b"|slots-schema:3\n");
+        h.update(b"|slots-schema:4\n");
         for s in listed {
             h.update(s.as_bytes());
             h.update(b",");

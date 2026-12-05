@@ -12,6 +12,7 @@ use crate::board::BOARD;
 use crate::clock::{Clock, iso, minutes_since};
 use crate::config::{Config, RemoteMode};
 use crate::drift::{self, Home};
+use crate::family::model_family;
 use crate::platform;
 use crate::skills::Bundle;
 use crate::slots::{self, Enabled, Folders, Inputs, Resolved};
@@ -264,10 +265,16 @@ pub fn pools(eff: &Value, cfg: Option<&Config>) -> Findings {
     let mut f = Findings::default();
     let Some(cfg) = cfg else { return f };
     let mut check = |at: String, m: &Value| {
-        if let Some(pool) = m["spec"]["pool"].as_str()
-            && !cfg.pools.contains_key(pool)
-        {
-            f.problems.push(format!("{at}: pool {pool} is not in inspan's config"));
+        let specs: Vec<(String, &Value)> = match m["chain"].as_array() {
+            Some(chain) => chain.iter().enumerate().map(|(i, c)| (format!("{at}[{i}]"), &c["spec"])).collect(),
+            None => vec![(at, &m["spec"])],
+        };
+        for (at, spec) in specs {
+            if let Some(pool) = spec["pool"].as_str()
+                && !cfg.pools.contains_key(pool)
+            {
+                f.problems.push(format!("{at}: pool {pool} is not in inspan's config"));
+            }
         }
     };
     for (role, m) in eff["models"].as_object().into_iter().flatten() {
@@ -329,8 +336,14 @@ pub fn models_named(eff: &Value) -> Vec<String> {
     }
     let mut out: Vec<String> = Vec::new();
     for m in entries {
-        if let Some(model) = m["spec"]["model"].as_str().filter(|m| !out.iter().any(|o| o == m)) {
-            out.push(model.to_string());
+        let specs: Vec<&Value> = match m["chain"].as_array() {
+            Some(chain) => chain.iter().map(|c| &c["spec"]).collect(),
+            None => vec![&m["spec"]],
+        };
+        for spec in specs {
+            if let Some(model) = spec["model"].as_str().filter(|m| !out.iter().any(|o| o == m)) {
+                out.push(model.to_string());
+            }
         }
     }
     out
@@ -342,6 +355,40 @@ fn shared_driver(models: &Value, caps: Option<&Value>, cfg: Option<&Config>) -> 
     (worker.len() == 1 && worker == reviewer).then(|| worker.into_iter().next()).flatten()
 }
 
+fn spec_families(spec: &Value, cfg: Option<&Config>) -> Option<BTreeSet<String>> {
+    let family = |model: &str| model_family(model).map(String::from);
+    match spec["pool"].as_str() {
+        Some(pool) => {
+            let pool = cfg?.pools.get(pool)?;
+            pool.members.iter().map(|m| family(pool.model_of(m))).collect()
+        }
+        None => family(spec["model"].as_str()?).map(|f| BTreeSet::from([f])),
+    }
+}
+
+fn chain_like_worker(models: &Value, caps: Option<&Value>, cfg: Option<&Config>) -> Option<String> {
+    let chain = models[slots::REVIEWER_ROLE]["chain"].as_array()?;
+    let worker = &models["worker"];
+    let worker_families = spec_families(&worker["spec"], cfg).filter(|f| f.len() == 1);
+    let worker_drivers = spec_drivers("worker", worker, caps, cfg).filter(|d| d.len() == 1);
+    let like = |c: &Value| -> Option<String> {
+        if let (Some(w), Some(r)) = (&worker_families, spec_families(&c["spec"], cfg)) {
+            let family = w.iter().next()?;
+            return r.is_subset(w).then(|| format!("the {family} model family"));
+        }
+        let w = worker_drivers.as_ref()?;
+        let r = spec_drivers(slots::REVIEWER_ROLE, c, caps, cfg)?;
+        let driver = w.iter().next()?;
+        (r.is_subset(w) && !r.is_empty()).then(|| format!("the {driver} driver"))
+    };
+    let mut first = None;
+    for c in chain {
+        let shared = like(c)?;
+        first.get_or_insert(shared);
+    }
+    first
+}
+
 pub fn drivers(eff: &Value, caps: Option<&Value>, cfg: Option<&Config>) -> Findings {
     let mut f = Findings::default();
     let warn = |at: &str, d: &str| {
@@ -350,17 +397,28 @@ pub fn drivers(eff: &Value, caps: Option<&Value>, cfg: Option<&Config>) -> Findi
              give models.reviewer a model on another provider"
         )
     };
-    if let Some(d) = shared_driver(&eff["models"], caps, cfg) {
-        f.warnings.push(warn("models", &d));
-    }
+    let chain_warn = |at: &str, what: &str| {
+        format!(
+            "{at}: every models.reviewer candidate shares {what} with models.worker, so the review is not independent; \
+             add a candidate from another model family"
+        )
+    };
+    let check = |at: &str, models: &Value, f: &mut Findings| {
+        if models[slots::REVIEWER_ROLE]["chain"].is_array() {
+            if let Some(what) = chain_like_worker(models, caps, cfg) {
+                f.warnings.push(chain_warn(at, &what));
+            }
+        } else if let Some(d) = shared_driver(models, caps, cfg) {
+            f.warnings.push(warn(at, &d));
+        }
+    };
+    check("models", &eff["models"], &mut f);
     for p in eff["profiles"].as_array().into_iter().flatten() {
         let sets = slots::profile_set_models(p);
         if !sets.iter().any(|(role, _)| role == "worker" || role == slots::REVIEWER_ROLE) {
             continue;
         }
-        if let Some(d) = shared_driver(&p["models"], caps, cfg) {
-            f.warnings.push(warn(&format!("profile {}", p["name"].as_str().unwrap_or_default()), &d));
-        }
+        check(&format!("profile {}", p["name"].as_str().unwrap_or_default()), &p["models"], &mut f);
     }
     f
 }

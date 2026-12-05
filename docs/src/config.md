@@ -120,8 +120,15 @@ keys carry it, beside the base slots:
   Inspan never parses it.
 - `models.reviewer` is the model the review skill runs its reviewer on,
   with the same shape as `ticket` and `worker`: `model` with optional
-  `effort` and `provider`, or `pool` alone. Unset, it resolves to `null`,
-  and the review skill picks its own reviewer.
+  `effort` and `provider`, or `pool` alone. It also takes an ordered list
+  of those as a fallback chain. For the calling worker, the review slot
+  takes the first entry T3 can run whose model family (`claude`, `gpt`,
+  `gemini` and so on, read from the model id) differs from the worker's.
+  Where a family cannot be read, it compares drivers instead. When every
+  entry that can run shares the worker's family, it takes the first of
+  them and warns. A pool entry passes `avoidFamily` to `wf.pick`, so a
+  mixed pool skips the worker's family. Unset or `null`, it resolves to
+  `null`, and the review skill picks its own reviewer.
 - `profiles` maps a name to an overlay that sets one or more of `models`,
   `review` and `passes`. Names use letters, digits, `-`, `_` and `.`,
   start with a letter or digit, and are unique ignoring case. In an overlay, a `null` model role clears the
@@ -135,7 +142,10 @@ keys carry it, beside the base slots:
 {
   "version": 1,
   "review": { "skill": "review-loop", "args": "rounds=3" },
-  "models": { "worker": { "pool": "opus" }, "reviewer": { "pool": "codex-high" } },
+  "models": {
+    "worker": { "pool": "opus" },
+    "reviewer": [{ "model": "gemini-4-neon", "effort": "high" }, { "pool": "codex-high" }]
+  },
   "profiles": {
     "security": {
       "models": { "reviewer": { "pool": "codex-xhigh" } },
@@ -170,7 +180,10 @@ gives a flow launch its profile. `inspan slots --profile <name>` or
 `--files <path,...>` prints the overlay. `inspan doctor` checks each
 profile's schema, skills, models, efforts and pools, each route's globs and
 target, and warns when a worker and its reviewer resolve to the same
-driver, in the base slots or in a profile that sets either. `inspan setup
+driver, in the base slots or in a profile that sets either. For a reviewer
+list it checks every entry, and warns when no entry differs from the worker
+in model family or driver. `inspan slots` prints the list, the entry
+chosen for the worker model, and why each earlier entry was skipped. `inspan setup
 write` merges `profiles` by name, where `null` deletes one, and `--unset`
 takes `models.reviewer`, `profiles.<name>`, `profiles` and `routes`.
 [ADR 0027](https://github.com/OttoOps/inspan/blob/main/docs/adr/0027-first-class-workflow-profiles.md)
@@ -708,7 +721,8 @@ board's Settings does the same for `review`, `passes`, `credentials` and
 The workflow skills do that for each launch when their `model worker` or
 `model ticket` slot names a pool, as `"worker": {"pool": "opus"}`, and the
 worker does it for its reviewer when `model reviewer` names one, passing
-`avoidDriver` so a mixed pool gives it another provider; see
+`avoidDriver` so a mixed pool gives it another provider, or `avoidFamily`
+for a pool in a reviewer list so it gives another model family; see
 [A pool on a model slot](https://github.com/OttoOps/inspan/blob/main/skills/inspan-workflow/slots.md#a-pool-on-a-model-slot).
 Pools are per T3 environment, since instance ids belong to one T3 server.
 

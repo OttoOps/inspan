@@ -107,13 +107,20 @@ Take the spec from the first source that applies:
    - `modelSelection` is `{ pool, pick }`: the spec names the pool, not an
      instance. Each reviewer you launch (both round 1 reviewers of a
      larger change, and every later round) gets its own pick just before
-     its `delegate_task`: `await wf.pick({ pool, avoidDriver })`, passing
-     `avoidDriver` only when the selection carries it. Launch on the
+     its `delegate_task`: `await wf.pick({ pool, avoidDriver, avoidFamily })`,
+     passing `avoidDriver` and `avoidFamily` only when the selection
+     carries them. Launch on the
      pick's `instanceId`, `model` and `effort`, and once the reviewer
      starts, report its thread with
      `await wf.picked({ pick: <the pick's pick>, thread: "<childThreadId>" })`.
      Never reuse a pick. A pick that throws is the blocker: report its
      message and stop.
+
+   When `models.reviewer` is a list, inspan has already chosen one entry
+   for your model family, and `model` is that entry as above. Its
+   `reason` says which entries it skipped and why; put it in the report.
+   A `warning` on `model` means every entry that can run shares your
+   model family: run it, and say so in the report.
 
    Then parse the slot's `args`, when set, as arguments above; their
    `rounds` and `focus` apply.
