@@ -13,8 +13,9 @@ import { BUILTIN_ARRANGEMENTS } from "../layout/presets";
 import { Workbench } from "../layout/Workbench";
 import { InspectProvider, useInspector } from "../panes/inspect";
 import { useShowFinished } from "../panes/Finished";
-import { TICKET_SHOW_KEY } from "../panes/IssuesInProgress";
+import { TICKET_SHOW_KEY, useTixBy } from "../panes/IssuesInProgress";
 import { REPLY_SLOT } from "../panes/NeedsYou";
+import { TIX_BY_WORD, type TixBy } from "../panes/issues";
 import { PaneMemoryProvider, usePaneMemory } from "../panes/memory";
 import { useBoard, useBoardStore } from "../store/react";
 import type { PrefStorage, Prefs } from "../theme/prefs";
@@ -22,7 +23,7 @@ import { singleKey } from "./keys";
 import { loadShortcuts } from "./shortcuts";
 import { AuthScreen } from "./AuthScreen";
 import { useBackStep } from "./backStep";
-import { CardGo, GoCheck, HELD_SAID, TicketGo, type TicketWhere } from "../panes/RefChip";
+import { CardGo, GoCheck, HELD_SAID, REPLY_EVENT, TicketGo, type TicketWhere } from "../panes/RefChip";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { Telemetry } from "./Telemetry";
 import { NEXT_THEME, TopBar } from "./TopBar";
@@ -108,6 +109,19 @@ export function App({ initialPrefs, storage, loopback = isLoopbackHost(window.lo
 
 const FIND_FRAMES = 20;
 const G_MS = 1500;
+
+const GO_PANES: Readonly<Record<string, readonly [string, string]>> = {
+  t: ["issues", "Issues in progress"],
+  p: ["prs", "PRs in progress"],
+};
+
+const GROUP_KEYS: Readonly<Record<string, TixBy>> = { i: "initiative", s: "state", r: "repo" };
+
+const LIVE_CARD = "article.nc[data-card]";
+
+function shownCard(el: Element | null): el is HTMLElement {
+  return el instanceof HTMLElement && el.isConnected && !el.closest("[hidden], [aria-hidden='true']");
+}
 
 const SKIPS: Readonly<Record<ViewId, ReadonlyArray<readonly [string, string]>>> = {
   dispatch: [
@@ -257,6 +271,48 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
     return () => cancelAnimationFrame(frame);
   }, [view]);
 
+  const skipTo = useCallback(
+    (id: string, name: string) => {
+      reveal(id);
+      whenPane(
+        id,
+        (pane) => {
+          focusPane(pane);
+          return true;
+        },
+        () => {
+          focusMain();
+          setSaid(`${name} has nothing to show.`);
+        },
+      );
+    },
+    [reveal],
+  );
+  const [, pickTixBy] = useTixBy();
+  const groupTixBy = useCallback(
+    (by: TixBy) => {
+      closeInspector(false);
+      reveal("issues");
+      if (pickTixBy(by)) setSaid(`Issues in progress grouped by ${TIX_BY_WORD[by]}.`);
+    },
+    [closeInspector, reveal, pickTixBy],
+  );
+  const lastCard = useRef<string | null>(null);
+  useEffect(() => {
+    const onFocus = (e: FocusEvent) => {
+      const card = e.target instanceof Element ? e.target.closest<HTMLElement>(LIVE_CARD) : null;
+      if (card?.dataset.card) lastCard.current = card.dataset.card;
+    };
+    document.addEventListener("focusin", onFocus);
+    return () => document.removeEventListener("focusin", onFocus);
+  }, []);
+  const replyCard = useCallback((from: EventTarget | null): HTMLElement | null => {
+    const inCard = from instanceof Element ? from.closest<HTMLElement>(LIVE_CARD) : null;
+    if (inCard) return inCard;
+    const cards = [...document.querySelectorAll<HTMLElement>(`[data-pane="needs"] ${LIVE_CARD}`)].filter(shownCard);
+    return cards.find((c) => c.dataset.card === lastCard.current) ?? cards[0] ?? null;
+  }, []);
+
   const gWait = useRef(0);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -266,9 +322,18 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
         const to = VIEWS.find((v) => v.go === e.key);
         window.clearTimeout(gWait.current);
         gWait.current = 0;
+        const pane = GO_PANES[e.key];
+        const by = GROUP_KEYS[e.key];
         if (to) {
           e.preventDefault();
           goView(to.id, true);
+        } else if (pane) {
+          e.preventDefault();
+          closeInspector(false);
+          skipTo(...pane);
+        } else if (by) {
+          e.preventDefault();
+          groupTixBy(by);
         }
         return;
       }
@@ -278,10 +343,26 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
         return;
       }
       if (!plain) return;
+      const card = e.target instanceof Element ? e.target.closest<HTMLElement>("article.nc") : null;
+      if (card && /^[1-9]$/.test(e.key)) {
+        const opt = card.dataset.card ? card.querySelector<HTMLElement>(`[data-opt="${e.key}"]`) : null;
+        if (opt) {
+          e.preventDefault();
+          opt.focus();
+        }
+        return;
+      }
       const digit = VIEWS.find((v) => v.digit === e.key);
-      if (digit && !(e.target instanceof Element && e.target.closest("article.nc"))) {
+      if (digit) {
         e.preventDefault();
         goView(digit.id, true);
+        return;
+      }
+      if (e.key === "r") {
+        const target = replyCard(e.target);
+        if (!target) return;
+        e.preventDefault();
+        target.dispatchEvent(new CustomEvent(REPLY_EVENT));
         return;
       }
       if (e.key === "l" || e.key === "a") showComposer(e.key === "l" ? "launch" : "ask");
@@ -293,7 +374,7 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [prefs.theme, prefs.density, setPrefs, goView, showComposer]);
+  }, [prefs.theme, prefs.density, setPrefs, goView, showComposer, closeInspector, skipTo, groupTixBy, replyCard]);
   useEffect(() => () => window.clearTimeout(gWait.current), []);
 
   const store = useBoardStore();
@@ -362,23 +443,6 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
       );
     },
     [reveal, canReveal, showFinished, showTicket],
-  );
-  const skipTo = useCallback(
-    (id: string, name: string) => {
-      reveal(id);
-      whenPane(
-        id,
-        (pane) => {
-          focusPane(pane);
-          return true;
-        },
-        () => {
-          focusMain();
-          setSaid(`${name} has nothing to show.`);
-        },
-      );
-    },
-    [reveal],
   );
   const onNeedsJump = useCallback(() => {
     closeInspector(false);
