@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { cardKey } from "../api/board";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
@@ -14,6 +14,7 @@ import { Workbench } from "../layout/Workbench";
 import { InspectProvider, useInspector } from "../panes/inspect";
 import { useShowFinished } from "../panes/Finished";
 import { TICKET_SHOW_KEY } from "../panes/IssuesInProgress";
+import { REPLY_SLOT } from "../panes/NeedsYou";
 import { PaneMemoryProvider, usePaneMemory } from "../panes/memory";
 import { useBoard, useBoardStore } from "../store/react";
 import type { PrefStorage, Prefs } from "../theme/prefs";
@@ -21,13 +22,14 @@ import { singleKey } from "./keys";
 import { loadShortcuts } from "./shortcuts";
 import { AuthScreen } from "./AuthScreen";
 import { useBackStep } from "./backStep";
-import { CardGo, TicketGo, type TicketWhere } from "../panes/RefChip";
+import { CardGo, GoCheck, HELD_SAID, TicketGo, type TicketWhere } from "../panes/RefChip";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { Telemetry } from "./Telemetry";
 import { NEXT_THEME, TopBar } from "./TopBar";
 import { useViewportBucket } from "./useBucket";
 import { usePrefs } from "./usePrefs";
-import { VoiceProvider } from "../voice/Voice";
+import { MOVED } from "../voice/dictation";
+import { useDictation, VoiceProvider } from "../voice/Voice";
 import { isLoopbackHost } from "../api/csrf";
 import { SettingsDialog } from "../settings/SettingsDialog";
 import { SettingsProvider, useSettings } from "../settings/SettingsProvider";
@@ -43,10 +45,18 @@ export function App({ initialPrefs, storage, loopback = isLoopbackHost(window.lo
   useEffect(() => loadShortcuts(storage), [storage]);
   const [nav] = useState(() => new PaneNavHost());
   const [view, setViewState] = useState<ViewId>(() => initialView(storage));
+  const leave = useRef<(id: ViewId) => boolean>(() => true);
+  const shown = useRef(view);
+  shown.current = view;
   const setView = useCallback(
     (id: ViewId) => {
+      if (!leave.current(id)) {
+        saveView(shown.current, storage);
+        return false;
+      }
       setViewState(id);
       saveView(id, storage);
+      return true;
     },
     [storage],
   );
@@ -57,6 +67,13 @@ export function App({ initialPrefs, storage, loopback = isLoopbackHost(window.lo
       nav.reveal(id);
     },
     [nav, setView],
+  );
+  const canReveal = useCallback(
+    (id: string) => {
+      const owner = viewOfPane(id);
+      return !owner || nav.owns(id) || leave.current(owner);
+    },
+    [nav],
   );
   useEffect(() => {
     const onHash = () => {
@@ -76,7 +93,7 @@ export function App({ initialPrefs, storage, loopback = isLoopbackHost(window.lo
                 <SettingsProvider loopback={loopback}>
                   <ComposerProvider>
                     <RunProvider>
-                      <Shell initialPrefs={initialPrefs} storage={storage} reveal={reveal} view={view} setView={setView} />
+                      <Shell initialPrefs={initialPrefs} storage={storage} reveal={reveal} canReveal={canReveal} view={view} setView={setView} leave={leave} />
                     </RunProvider>
                   </ComposerProvider>
                 </SettingsProvider>
@@ -113,8 +130,10 @@ const SKIPS: Readonly<Record<ViewId, ReadonlyArray<readonly [string, string]>>> 
 
 interface ShellProps extends AppProps {
   reveal: (id: string) => void;
+  canReveal: (id: string) => boolean;
   view: ViewId;
-  setView: (id: ViewId) => void;
+  setView: (id: ViewId) => boolean;
+  leave: RefObject<(id: ViewId) => boolean>;
 }
 
 function paneEl(id: string): HTMLElement | null {
@@ -153,7 +172,7 @@ function whenPane(id: string, then: (pane: HTMLElement) => boolean, miss: () => 
   });
 }
 
-function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
+function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave }: ShellProps) {
   const [prefs, setPrefs] = usePrefs(initialPrefs, storage);
   const auth = useBoard((s) => s.auth);
   const bucket = useViewportBucket();
@@ -169,6 +188,19 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
   const settings = useSettings();
   const [said, setSaid] = useState("");
   const closeComposer = composer.close;
+  const dict = useDictation();
+  const boards = useBoardStore();
+
+  useEffect(() => {
+    leave.current = (id) => {
+      const live = new Set((boards.getState().board?.cards ?? []).map((c) => REPLY_SLOT + cardKey(c)));
+      const notes = Object.entries(dict.getSnapshot().notes).filter(([slot, n]) => slot.startsWith(REPLY_SLOT) && (n.retry || n.text.includes(MOVED) || !live.has(slot)));
+      const held = !!dict.active()?.startsWith(REPLY_SLOT) || notes.length > 0;
+      if (id === view || !held) return true;
+      setSaid(HELD_SAID);
+      return false;
+    };
+  }, [leave, view, dict, boards]);
 
   const drawerOpen = inspector.current !== null || composer.open;
   const openedOn = useRef(view);
@@ -199,11 +231,15 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
   const landFocus = useRef(false);
   const goView = useCallback(
     (id: ViewId, focus = false) => {
-      if (id === view) return closeInspector(true);
+      if (id === view) {
+        closeInspector(true);
+        return true;
+      }
+      if (!setView(id)) return false;
       closeInspector(false);
       landFocus.current = focus;
-      setView(id);
       setSaid(`${viewSpec(id).title}.`);
+      return true;
     },
     [view, closeInspector, setView],
   );
@@ -266,6 +302,7 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
     (id: string | null, then?: (card: HTMLElement) => void) => {
       const now = id ? (store.getState().board?.cards ?? []).find((c) => c.id === id) : undefined;
       const key = now ? cardKey(now) : null;
+      if (!canReveal("needs")) return;
       reveal("needs");
       setSaid("");
       const n = ++seek.current;
@@ -274,14 +311,14 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
         (pane) => {
           if (n !== seek.current) return true;
           const item = key ? [...pane.querySelectorAll<HTMLElement>(".nc-item")].find((el) => el.dataset.key === key) : undefined;
-          const card = item?.querySelector<HTMLElement>("article.nc") ?? null;
+          const card = item?.querySelector<HTMLElement>("article.nc:not([data-stale])") ?? null;
           if (card) {
             focusStop(card);
             then?.(card);
             return true;
           }
           if (id) return false;
-          const top = pane.querySelector<HTMLElement>("article.nc") ?? pane.querySelector<HTMLElement>(".all-clear");
+          const top = pane.querySelector<HTMLElement>("article.nc:not([data-stale])") ?? pane.querySelector<HTMLElement>(".all-clear");
           if (top) focusStop(top);
           return top !== null;
         },
@@ -294,13 +331,14 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
         },
       );
     },
-    [reveal, store],
+    [reveal, canReveal, store],
   );
   const showFinished = useShowFinished();
   const [, showTicket] = usePaneMemory<string | null>(TICKET_SHOW_KEY, null);
   const goToTicket = useCallback(
     (thread: string, label: string, where: TicketWhere) => {
       const pane = where === "issues" ? "issues" : "finished";
+      if (!canReveal(pane)) return;
       if (where === "issues") showTicket(thread);
       else showFinished(where, thread);
       const n = ++seek.current;
@@ -323,7 +361,7 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
         },
       );
     },
-    [reveal, showFinished, showTicket],
+    [reveal, canReveal, showFinished, showTicket],
   );
   const skipTo = useCallback(
     (id: string, name: string) => {
@@ -357,6 +395,7 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
 
   return (
     <CardGo.Provider value={goToCard}>
+      <GoCheck.Provider value={canReveal}>
       <TicketGo.Provider value={goToTicket}>
       <div className="app" data-sidebar={sidebar && !solo && !spec.stack && !spec.pair ? "" : undefined} data-view={view}>
         <nav className="skips" aria-label="Skip links">
@@ -419,6 +458,7 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
         <ShortcutsDialog open={keysOpen} onClose={() => setKeysOpen(false)} />
       </div>
       </TicketGo.Provider>
+      </GoCheck.Provider>
     </CardGo.Provider>
   );
 }

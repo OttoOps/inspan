@@ -8,7 +8,7 @@ import { FlowRuns, useRunsShown, useRunsSummary } from "./FlowRuns";
 import { Initiatives, useInitiativesSummary } from "./Initiatives";
 import { LaunchRouting, RoutingFold, useRoutingShown, useRoutingSummary } from "./LaunchRouting";
 import { IssuesInProgress, useIssuesSummary } from "./IssuesInProgress";
-import { NeedsYou, useNeedsYouSummary } from "./NeedsYou";
+import { NeedsYou, useNeedsYouHold, useNeedsYouSummary } from "./NeedsYou";
 import { NewIssues, useNewIssuesSummary } from "./NewIssues";
 import { PrsInProgress, usePrsSummary } from "./PrsInProgress";
 import { ROUTING_PANE_ID } from "./routingReveal";
@@ -21,6 +21,7 @@ export const DISPATCH_PANES: readonly PaneSpec[] = [
     constraints: { minimumWidth: 240, minimumHeight: 120 },
     Body: NeedsYou,
     useSummary: useNeedsYouSummary,
+    useHold: useNeedsYouHold,
   },
   {
     id: "initiatives",

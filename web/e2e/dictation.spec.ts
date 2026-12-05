@@ -212,3 +212,148 @@ test("sends a dictated card reply when a filter hides its card mid-dictation", a
   await held.getByRole("textbox", { name: "Reply to c0 widgets#10" }).press("Enter");
   await expect.poll(() => answers).toEqual([expect.objectContaining({ text: "Merge it." })]);
 });
+
+test("keeps a held card reply across phone tab switches", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone tabs");
+  await fakeVoice(page, "merge it", "Merge it.");
+  const { state, emit, answers, tile } = await replyBoard(page);
+  await tile.getByRole("button", { name: "Dictate a reply to c0 widgets#10", exact: true }).click();
+  await expect(tile.getByRole("group", { name: "Dictation" })).toContainText("merge it");
+  await emit({ ...state, rev: 2, cards: [] });
+  await page.getByRole("tab", { name: /PRs in progress/ }).click();
+  await page.getByRole("tab", { name: /Needs you/ }).click();
+  const held = pane(page, "needs").locator("article.nc[data-stale]");
+  await held.getByRole("button", { name: "Stop dictating" }).click();
+  const input = held.getByRole("textbox", { name: "Reply to c0 widgets#10" });
+  await expect(input).toHaveValue("Merge it.");
+  await page.getByRole("tab", { name: /PRs in progress/ }).click();
+  await page.getByRole("tab", { name: /Needs you/ }).click();
+  await expect(held.getByRole("group", { name: "Dictation" })).toContainText("This decision changed while you dictated.");
+  await expect(input).toHaveValue("Merge it.");
+  expect(answers).toEqual([]);
+});
+
+test("stays on Dispatch while a card reply is being dictated", async ({ page }) => {
+  await fakeVoice(page, "merge it", "Merge it.");
+  const { answers, tile } = await replyBoard(page);
+  await tile.getByRole("button", { name: "Dictate a reply to c0 widgets#10", exact: true }).click();
+  await expect(tile.getByRole("group", { name: "Dictation" })).toContainText("merge it");
+  await page.locator("#vtab-issues").click();
+  await expect(page.getByText("Finish the dictation on the Needs you card, or close its note, first.")).toBeAttached();
+  await expect(page.locator("#vtab-dispatch")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#vtab-dispatch")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("#vtab-dispatch")).toBeFocused();
+  await page.evaluate(() => (window.location.hash = "#queue"));
+  await expect.poll(() => page.evaluate(() => window.location.hash)).toBe("#dispatch");
+  await tile.getByRole("button", { name: "Stop dictating" }).click();
+  await expect(tile.getByRole("textbox", { name: "Reply to c0 widgets#10" })).toHaveValue("Merge it.");
+  await page.locator("#vtab-issues").click();
+  await expect(page.locator("#vtab-issues")).toHaveAttribute("aria-selected", "true");
+  expect(answers).toEqual([]);
+});
+
+test("keeps a held card reply on Dispatch until its note is closed", async ({ page }) => {
+  await fakeVoice(page, "merge it", "Merge it.");
+  const { state, emit, answers, tile } = await replyBoard(page);
+  await tile.getByRole("button", { name: "Dictate a reply to c0 widgets#10", exact: true }).click();
+  await expect(tile.getByRole("group", { name: "Dictation" })).toContainText("merge it");
+  await emit({ ...state, rev: 2, cards: [] });
+  const held = pane(page, "needs").locator("article.nc[data-stale]");
+  await held.getByRole("button", { name: "Stop dictating" }).click();
+  await expect(held.getByRole("textbox", { name: "Reply to c0 widgets#10" })).toHaveValue("Merge it.");
+  await page.locator("#vtab-issues").click();
+  await expect(page.locator("#vtab-dispatch")).toHaveAttribute("aria-selected", "true");
+  await expect(held.getByRole("group", { name: "Dictation" })).toContainText("This decision changed while you dictated.");
+  await held.getByRole("group", { name: "Dictation" }).getByRole("button", { name: "Close" }).click();
+  await page.locator("#vtab-issues").click();
+  await expect(page.locator("#vtab-issues")).toHaveAttribute("aria-selected", "true");
+  expect(answers).toEqual([]);
+});
+
+test("keeps a ticket chip from leaving Dispatch while a card reply is being dictated", async ({ page }) => {
+  await fakeVoice(page, "merge it", "Merge it.");
+  const [card] = gateCards(1);
+  const settled = { thread: "th-5", label: "widgets#5", issue: "acme/widgets#5", repo: "acme/widgets", title: "Fix the export", status: "done", done: true, workers: [], settledIso: "2026-12-01T09:00:00Z" };
+  const state = { ...boardState([{ ...card, text: "After [[ticket:widgets#5]]?" }]), settled: { tickets: [settled], asks: [] } };
+  await serveBoard(page, state);
+  await page.route(/\/api\/models$/, (route) => route.fulfill({ status: 200, json: MODELS }));
+  await page.goto("./");
+  const tile = pane(page, "needs").locator("article.nc").first();
+  await tile.getByRole("button", { name: "More for c0 widgets#10" }).click();
+  await page.getByRole("menuitem", { name: "Reply in your own words to c0 widgets#10" }).click();
+  await tile.getByRole("button", { name: "Dictate a reply to c0 widgets#10", exact: true }).click();
+  await expect(tile.getByRole("group", { name: "Dictation" })).toContainText("merge it");
+  await tile.getByRole("button", { name: "Show widgets#5 in Finished, Settled" }).click();
+  await expect(page.locator("#vtab-dispatch")).toHaveAttribute("aria-selected", "true");
+  await expect(tile.getByRole("status").filter({ hasText: "Finish the dictation on the Needs you card, or close its note, first." })).toBeAttached();
+  await expect(tile.getByRole("status").filter({ hasText: "Finish the dictation" })).toHaveCount(0, { timeout: 10000 });
+  await expect(tile.getByRole("group", { name: "Dictation" })).toContainText("Recording");
+});
+
+test("lets a card's unavailable-mic note stay open through Escape without holding the view", async ({ page }) => {
+  await page.route(/\/api\/voice\/status$/, (route) => route.fulfill({ status: 200, json: { available: true, state: "missing-model" } }));
+  const { tile } = await replyBoard(page);
+  const input = tile.getByRole("textbox", { name: "Reply to c0 widgets#10" });
+  const mic = tile.getByRole("button", { name: /^Dictate a reply to c0 widgets#10, unavailable: no speech model/ });
+  await mic.focus();
+  await mic.press("Enter");
+  await expect(tile.getByRole("group", { name: "Dictation" })).toContainText("no speech model is installed");
+  await input.focus();
+  await input.press("Escape");
+  await expect(input).toBeVisible();
+  await expect(tile.getByRole("group", { name: "Dictation" })).toBeVisible();
+  await page.locator("#vtab-issues").click();
+  await expect(page.locator("#vtab-issues")).toHaveAttribute("aria-selected", "true");
+});
+
+test("keeps Full message open when its ticket chip cannot leave a held card reply", async ({ page }) => {
+  await fakeVoice(page, "merge it", "Merge it.");
+  const [c0, c1] = gateCards(2);
+  const settled = { thread: "th-5", label: "widgets#5", issue: "acme/widgets#5", repo: "acme/widgets", title: "Fix the export", status: "done", done: true, workers: [], settledIso: "2026-12-01T09:00:00Z" };
+  const state = { ...boardState([c0, { ...c1, text: "After [[ticket:widgets#5]]?" }]), settled: { tickets: [settled], asks: [] } };
+  await page.route(/\/api\/models$/, (route) => route.fulfill({ status: 200, json: MODELS }));
+  await page.route(/\/api\/state/, (route) => route.fulfill({ status: 200, json: state }));
+  await page.route(/\/api\/msg\//, (route) => route.fulfill({ status: 200, json: { body: "After [[ticket:widgets#5]]?", from: "thread-1" } }));
+  const emit = await liveStream(page, state);
+  await page.goto("");
+  const needs = pane(page, "needs");
+  const tile = needs.locator('article.nc[data-card="c0"]');
+  await tile.getByRole("button", { name: "More for c0 widgets#10" }).click();
+  await page.getByRole("menuitem", { name: "Reply in your own words to c0 widgets#10" }).click();
+  await tile.getByRole("button", { name: "Dictate a reply to c0 widgets#10", exact: true }).click();
+  await expect(tile.getByRole("group", { name: "Dictation" })).toContainText("merge it");
+  await emit({ ...state, rev: 2, cards: [state.cards[1]] });
+  const held = needs.locator("article.nc[data-stale]");
+  await held.getByRole("button", { name: "Stop dictating" }).click();
+  await expect(held.getByRole("group", { name: "Dictation" })).toContainText("This decision changed while you dictated.");
+  const other = needs.locator('article.nc[data-card="c1"]');
+  await other.getByRole("button", { name: "More for c1 widgets#11" }).click();
+  await page.getByRole("menuitem", { name: "Full message for c1 widgets#11" }).click();
+  const dialog = page.locator("dialog.nc-dlg");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Show widgets#5 in Finished, Settled" }).first().click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("status").filter({ hasText: "Finish the dictation on the Needs you card, or close its note, first." })).toBeAttached();
+  await expect(page.locator("#vtab-dispatch")).toHaveAttribute("aria-selected", "true");
+});
+
+test("keeps a closed card's reply and its mic note on Dispatch until the note is closed", async ({ page }) => {
+  await page.route(/\/api\/voice\/status$/, (route) => route.fulfill({ status: 200, json: { available: true, state: "missing-model" } }));
+  const { state, emit, tile } = await replyBoard(page);
+  const input = tile.getByRole("textbox", { name: "Reply to c0 widgets#10" });
+  await input.fill("keep me");
+  const mic = tile.getByRole("button", { name: /^Dictate a reply to c0 widgets#10, unavailable: no speech model/ });
+  await mic.focus();
+  await mic.press("Enter");
+  await expect(tile.getByRole("group", { name: "Dictation" })).toContainText("no speech model is installed");
+  await emit({ ...state, rev: 2, cards: [] });
+  const held = pane(page, "needs").locator("article.nc[data-stale]");
+  await expect(held.getByRole("textbox", { name: "Reply to c0 widgets#10" })).toHaveValue("keep me");
+  await page.locator("#vtab-issues").click();
+  await expect(page.locator("#vtab-dispatch")).toHaveAttribute("aria-selected", "true");
+  await expect(held.getByRole("textbox", { name: "Reply to c0 widgets#10" })).toHaveValue("keep me");
+  await held.getByRole("group", { name: "Dictation" }).getByRole("button", { name: "Close" }).click();
+  await page.locator("#vtab-issues").click();
+  await expect(page.locator("#vtab-issues")).toHaveAttribute("aria-selected", "true");
+});

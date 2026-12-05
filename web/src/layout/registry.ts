@@ -26,6 +26,7 @@ export interface PaneSpec {
   useSummary: () => PaneSummary;
   Tools?: ComponentType;
   useShown?: () => boolean;
+  useHold?: () => boolean;
 }
 
 export const PANE_BAR = 40;

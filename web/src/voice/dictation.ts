@@ -362,6 +362,13 @@ export class Dictation {
     }
     const slot = this.slots.get(id);
     if (!slot) return;
+    const own = slot.blocked?.() ?? "";
+    if (own) {
+      const text = `Dictation is unavailable: ${own}.`;
+      if (this.notes[id]) this.env.announce(text);
+      else this.note(id, text);
+      return;
+    }
     const why = this.blocked(id);
     if (why && !statusReason(this.status)) return this.note(id, `Dictation is unavailable: ${why}.`);
     const words = customWords([...(slot.words?.() ?? []), ...this.env.words()]);

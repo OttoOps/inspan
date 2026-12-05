@@ -1,4 +1,4 @@
-import { createContext, Fragment, useContext, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from "react";
 import { cardKey } from "../api/board";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useOptionalComposer } from "../launch/ComposerProvider";
@@ -23,6 +23,9 @@ export const CardGo = createContext<((id: string, then?: (card: HTMLElement) => 
 
 export type TicketWhere = "issues" | "done" | "settled";
 
+export const GoCheck = createContext<((pane: string) => boolean) | null>(null);
+export const HELD_SAID = "Finish the dictation on the Needs you card, or close its note, first.";
+const HELD_MS = 8000;
 export const TicketGo = createContext<((thread: string, label: string, where: TicketWhere) => void) | null>(null);
 
 export const RefLeave = createContext<(() => void) | null>(null);
@@ -57,14 +60,20 @@ function useGo(): (target: InspectTarget, from: HTMLElement) => void {
   return (target, from) => inspect(target, leave() ? null : from);
 }
 
-function useTicketGo(): (thread: string, label: string, where: TicketWhere, from: HTMLElement) => void {
+function useTicketGo(): (thread: string, label: string, where: TicketWhere, from: HTMLElement) => boolean {
   const ticketGo = useContext(TicketGo);
+  const check = useContext(GoCheck);
   const leave = useLeave();
   const go = useGo();
   return (thread, label, where, from) => {
-    if (!ticketGo) return go({ kind: "ticket", key: thread, worker: null }, from);
+    if (!ticketGo) {
+      go({ kind: "ticket", key: thread, worker: null }, from);
+      return true;
+    }
+    if (check && !check(where === "issues" ? "issues" : "finished")) return false;
     leave();
     ticketGo(thread, label, where);
+    return true;
   };
 }
 
@@ -141,6 +150,12 @@ function Ext({ href, label, className, children }: { href: string; label: string
 function Chip({ r }: { r: Ref }) {
   const ticketGo = useTicketGo();
   const cardGo = useCardGo();
+  const [held, setHeld] = useState(0);
+  useEffect(() => {
+    if (!held) return;
+    const t = setTimeout(() => setHeld(0), HELD_MS);
+    return () => clearTimeout(t);
+  }, [held]);
   if (r.kind === "pr") {
     const { pr, mark, word } = r.chip;
     const name = `PR #${pr.number}, ${word}`;
@@ -226,10 +241,13 @@ function Chip({ r }: { r: Ref }) {
           onClick={(e) => {
             e.stopPropagation();
             if (card) cardGo(card);
-            else ticketGo(t.thread ?? "", r.label, where, e.currentTarget);
+            else setHeld(ticketGo(t.thread ?? "", r.label, where, e.currentTarget) ? 0 : Date.now());
           }}
         />
       ) : null}
+      <span className="sr" role="status">
+        {held ? HELD_SAID : ""}
+      </span>
       {r.gh ? <Ext className="ri gh" href={r.gh} label={`Issue ${r.issue} on GitHub`} /> : null}
     </span>
   );

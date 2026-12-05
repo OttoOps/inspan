@@ -548,6 +548,28 @@ describe("Needs you pane", () => {
       expect(screen.queryByRole("article")).toBeNull();
       expect(screen.getByText("All clear. Nothing is waiting on you.")).toBeInTheDocument();
     });
+
+    it("keeps a held card's note when its mic is pressed, and turns off its Full message", async () => {
+      const v = fakeDictation("hold for now");
+      const { user, emit } = await mount(boardState({ cards: [card()] }), { dictation: v.d });
+      await open(user);
+      await user.click(screen.getByRole("button", { name: "Dictate a reply to c1 widgets#12" }));
+      await tick(0);
+      v.speak();
+      await emit(boardState({ cards: [] }));
+      const tile = screen.getByRole("article");
+      await user.click(screen.getByRole("button", { name: "Stop dictating" }));
+      await act(async () => v.flushed());
+      await tick(0);
+      const probes = vi.mocked(v.env.voice.status).mock.calls.length;
+      await user.click(within(tile).getByRole("button", { name: /^Dictate a reply to c1 widgets#12, unavailable: this decision changed or closed/ }));
+      await tick(0);
+      expect(vi.mocked(v.env.voice.status).mock.calls.length).toBe(probes);
+      expect(within(tile).queryByRole("button", { name: "Stop dictating" })).toBeNull();
+      expect(within(tile).getByRole("group", { name: "Dictation" })).toHaveTextContent(MOVED);
+      await user.click(within(tile).getByRole("button", { name: "More for c1 widgets#12" }));
+      expect(screen.getByRole("menuitem", { name: "Full message for c1 widgets#12" })).toHaveAttribute("aria-disabled", "true");
+    });
   });
 
   it("offers Reply with decision on a card with no options and closes an empty reply on Escape", async () => {

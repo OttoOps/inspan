@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Icon } from "../layout/icons";
 import { holdKeys } from "../shell/keys";
 import { useBoardStore } from "../store/react";
@@ -100,6 +100,30 @@ const noSnap = () => NO_DICT;
 export function useOptionalDictSnapshot(): DictSnapshot {
   const d = useContext(DictContext);
   return useSyncExternalStore(d?.subscribe ?? noSub, d?.getSnapshot ?? noSnap);
+}
+
+export interface DictSlots {
+  live: string | null;
+  noted: ReadonlySet<string>;
+}
+
+const noSlots = () => "";
+
+export function useDictSlots(): DictSlots {
+  const d = useContext(DictContext);
+  const key = useSyncExternalStore(
+    d?.subscribe ?? noSub,
+    d
+      ? () => {
+          const s = d.getSnapshot();
+          return [s.session?.slot ?? "", ...Object.keys(s.notes)].join("\n");
+        }
+      : noSlots,
+  );
+  return useMemo(() => {
+    const [live = "", ...noted] = key.split("\n");
+    return { live: live || null, noted: new Set(noted) };
+  }, [key]);
 }
 
 export function useDictSlot(id: string, spec: SlotSpec): void {
