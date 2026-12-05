@@ -585,6 +585,13 @@ a:hover > .spill, a:focus-visible > .spill { border-color: currentColor; }
 #p-dec > .ph { border-bottom: 0; padding: 0 2px 8px; height: auto; }
 #p-dec > .body { min-height: 0; }
 #p-dec[data-clear] > .ph { display: none; }
+.card-notes { flex: 0 100 auto; display: grid; align-content: start; gap: 6px; min-height: 40px; max-height: 96px; overflow-y: auto; margin-bottom: 8px; padding: 0 2px; }
+.card-notes[hidden] { display: none; }
+.card-note {
+  display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 4px 4px 4px 12px; border: 1px solid var(--fail); border-radius: 4px;
+  background: var(--fail-soft); color: var(--fail); font-size: 13px; line-height: 18px;
+}
+.card-note span { flex: 1 1 auto; padding-top: 6px; overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
 .pane > .body[hidden] { display: none; }
 .pfold { flex: none; height: 24px; font-size: 12px; }
 .fsum { flex: 0 1 auto; min-width: 0; color: var(--fg-2); font-size: 13px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2493,6 +2500,7 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
         <span class="newslot"><button class="newbtn off" type="button" id="new-cards" tabindex="-1" aria-hidden="true"></button></span>
         <button class="btn quiet pfold" type="button" id="dec-fold" aria-expanded="true" aria-controls="dec-body">Collapse</button>
       </div>
+      <div class="card-notes" id="card-notes" hidden></div>
       <div class="body" id="dec-body">
         <div class="scroll list" id="cards" aria-label="Needs you" aria-busy="true"></div>
         <p class="empty" id="cards-empty" data-empty="All clear - nothing waiting on your approval">Loading decisions...</p>
@@ -5069,7 +5077,7 @@ async function fire(id) {
     goneNote.set(id, { inst: p.inst, text: p.kind === "dismiss" ? id + " dismissed" : id + " answered: " + p.text });
   } catch (e) {
     if (pending.get(id) !== p) {
-      if (!pending.has(id)) refused(id, p, e.message, id + ": " + e.message);
+      refused(id, p, e.message, id + ": " + e.message, pending.has(id));
       return;
     }
     pending.delete(id);
@@ -5088,14 +5096,36 @@ function movedNote(id, p, now) {
 
 function sentence(t) { return /[.!?]$/.test(t) ? t : t + "."; }
 
-function refused(id, p, shown, said) {
+function refused(id, p, shown, said, aside) {
   const reply = p.kind === "answer" ? " Your reply was " + quote(p.text) + "." : "";
-  if (!p.sent || lastSend.get(id) === p.n) {
-    refusals.set(id, { decision: decisionOf(p.token), text: sentence(shown) + reply });
+  const text = sentence(said) + reply;
+  const now = state && state.cards.find((c) => c.id === id);
+  if (!aside && (!p.sent || lastSend.get(id) === p.n) && now && decisionOf(now.token) === decisionOf(p.token)) {
+    refusals.set(id, { decision: decisionOf(p.token), text: sentence(shown) + reply, said: text });
     const el = cardEl(id);
     if (el) paintRefusal(el);
-  }
-  announce(sentence(said) + reply, true);
+  } else noteRefusal(text);
+  announce(text, true);
+}
+
+function noteRefusal(text) {
+  const box = $("card-notes");
+  const note = h("p", { class: "card-note" }, h("span", {}, text));
+  note.append(h("button", { class: "btn quiet", type: "button", "aria-label": "Dismiss: " + text, onclick: () => dropNote(note) }, "Dismiss"));
+  box.prepend(note);
+  box.hidden = false;
+}
+
+function dropNote(note) {
+  const box = $("card-notes");
+  const had = focusInside(note);
+  const next = note.nextElementSibling || note.previousElementSibling;
+  note.remove();
+  box.hidden = !box.children.length;
+  if (!had) return;
+  if (next) next.querySelector("button").focus();
+  else if ($("dec-body").hidden) $("dec-fold").focus();
+  else { const list = $("cards"); setAttr(list, "tabindex", "-1"); list.focus(); }
 }
 
 function paintRefusal(card) {
@@ -5492,7 +5522,12 @@ function syncCards(cards, all) {
   foldSum("dec", none && filtering() ? "none match the filter" : cards.length + " waiting" + (blocked ? " · " + blocked + (blocked === 1 ? " blocker" : " blockers") : ""));
   setAttr(list, "aria-busy", null);
   for (const k of goneNote.keys()) if (!all.some((c) => c.id === k) && !cardEl(k)) goneNote.delete(k);
-  for (const k of refusals.keys()) if (!all.some((c) => c.id === k)) refusals.delete(k);
+  for (const [k, r] of refusals) {
+    const now = all.find((c) => c.id === k);
+    if (now && decisionOf(now.token) === r.decision) continue;
+    refusals.delete(k);
+    noteRefusal(r.said);
+  }
   for (const k of lastSend.keys()) if (!all.some((c) => c.id === k) && !pending.has(k)) lastSend.delete(k);
 }
 
