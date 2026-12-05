@@ -1,5 +1,6 @@
 import { Fragment, type MouseEvent, type ReactNode } from "react";
 import { useOptionalBoardStore } from "../store/react";
+import { RefAt, RefTok } from "./BoardRef";
 import { mdPlain, type Block, type Line, type ListBlock } from "./markdown";
 import { safeUrl } from "./needs";
 
@@ -22,6 +23,7 @@ export function Inlines({ line }: { line: Line }) {
       {line.map((n, i) => {
         if (n.t === "text") return <Fragment key={i}>{n.s}</Fragment>;
         if (n.t === "code") return <code key={i}>{n.s}</code>;
+        if (n.t === "tok") return <RefTok key={i} n={n} />;
         if (n.t === "b")
           return (
             <strong key={i}>
@@ -208,7 +210,7 @@ function Table({ b }: { b: Extract<Block, { t: "table" }> }) {
   );
 }
 
-export function Markdown({ blocks, kv = false, className }: { blocks: Block[]; kv?: boolean; className?: string }) {
+export function Markdown({ blocks, kv = false, className, at }: { blocks: Block[]; kv?: boolean; className?: string; at?: string | null }) {
   const nodes: ReactNode[] = nest(blocks).map((n, i) => {
     if (n.kind === "list") return <List key={i} t={n.t} start={n.start} items={n.items} kv={kv} />;
     const b = n.b;
@@ -227,5 +229,6 @@ export function Markdown({ blocks, kv = false, className }: { blocks: Block[]; k
       );
     return null;
   });
-  return <div className={className ?? "md"}>{nodes}</div>;
+  const body = <div className={className ?? "md"}>{nodes}</div>;
+  return at === undefined ? body : <RefAt at={at}>{body}</RefAt>;
 }

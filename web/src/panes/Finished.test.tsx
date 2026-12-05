@@ -188,12 +188,14 @@ describe("Finished pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("0/2 None match");
   });
 
-  it("draws board references in a settled answer as plain ids", async () => {
-    const asks = [{ id: "a4", question: "What shipped?", answer: "Merged [[pr:widgets#81]] for [[ticket:widgets#12]]." }] as unknown as JsonValue[];
+  it("draws a settled answer's board references as live chips, and unknown ones as plain ids", async () => {
+    const asks = [{ id: "a4", question: "What shipped?", answer: "Merged [[pr:widgets#81]] for [[ticket:widgets#12]], not [[pr:widgets#99]]." }] as unknown as JsonValue[];
     const { user } = await mount(archive({ settled: { tickets: [], asks } }));
     await user.click(screen.getByRole("tab", { name: /^Settled/ }));
     const list = screen.getByRole("list", { name: "Settled tickets and asks" });
-    expect(list).toHaveTextContent("Merged widgets#81 for widgets#12.");
+    expect(within(list).getByRole("link", { name: "PR #81 merged" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
+    expect(within(list).getByRole("link", { name: "Open thread widgets#12, done" })).toHaveAttribute("href", "https://example.test/t/12");
+    expect(list).toHaveTextContent("not widgets#99.");
     expect(list).not.toHaveTextContent("[[");
   });
 

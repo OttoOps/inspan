@@ -1,0 +1,31 @@
+.ref {
+  display: inline-flex; align-items: center; gap: 4px;
+  max-width: 100%; height: 18px; padding: 0 4px 0 6px; vertical-align: middle;
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); color: var(--fg);
+  font: 600 12px/16px var(--sans); white-space: nowrap;
+}
+.ref.rp { padding: 0; border: 0; background: none; }
+.ref .mark-ico { width: 10px; height: 10px; }
+.ref > .mark .mark-w:empty { display: none; }
+.ref a, .ref .rl { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: inherit; }
+.ref a:not(.ri) { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 2px; }
+.ref button.rl { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
+.ref .ri {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 14px; height: 14px; padding: 0; border: 0; background: none; color: var(--fg-2); cursor: pointer;
+}
+.ref .ri::before {
+  content: ""; width: 10px; height: 10px; background: currentColor;
+  -webkit-mask: var(--shape) center / contain no-repeat; mask: var(--shape) center / contain no-repeat;
+}
+.ref .ri:hover, .ref .ri:focus-visible { color: var(--fg); }
+.ref .ri.go { --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round'%3E%3Ccircle cx='6' cy='6' r='3.2'/%3E%3Cpath d='M6 .8v2M6 9.2v2M.8 6h2M9.2 6h2'/%3E%3C/svg%3E"); }
+.ref .ri.gh { --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.8 1.6h3.6v3.6M10.4 1.6 5.6 6.4'/%3E%3Cpath d='M8.8 7.4v3H1.6V3.2h3'/%3E%3C/svg%3E"); }
+.ref .rb {
+  display: inline-flex; align-items: center; height: 16px; padding: 0 6px;
+  border: 1px solid var(--fg); border-radius: var(--r-sm); background: var(--fg); color: var(--surface-2);
+  font: 600 11px/14px var(--sans); cursor: pointer;
+}
+.ref .rb.rq { border-color: var(--border-strong); background: var(--surface); color: var(--fg); }
+.ref .rb:hover { opacity: 0.85; }
+.ref button:focus-visible, .ref a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

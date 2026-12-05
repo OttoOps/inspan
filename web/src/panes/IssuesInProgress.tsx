@@ -1,6 +1,5 @@
 import { Fragment, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent } from "react";
 import type { PlacedCard } from "../api/generated/PlacedCard";
-import { useRevealPane } from "../layout/nav";
 import type { PaneSummary } from "../layout/registry";
 import { useBoardStore } from "../store/react";
 import type { TicketAction } from "../store/store";
@@ -42,12 +41,12 @@ import { ThreadLink } from "./NeedsYou";
 import { routeOf } from "./prs";
 import { minsText, ticketState, titleOf, workerState, type Ticket, type TreeWorker } from "./tickets";
 import { useShownDispatch, type ShownDispatch } from "./useDispatch";
+import { useCardJump } from "./cardJump";
 import "./issues.css";
 
 const BY_KEY = "t3board.tixBy";
 const BY_WORD: Record<TixBy, string> = { initiative: "Initiative", state: "State", repo: "Repo" };
 const SHORT_DOCK = 260;
-const JUMP_FRAMES = 30;
 
 interface Hold {
   open: boolean;
@@ -467,7 +466,6 @@ export function IssuesInProgress() {
   const now = useNow(AGE_TICK_MS);
   const view = useShownDispatch(now);
   const store = useBoardStore();
-  const reveal = useRevealPane();
   const [by, setByMem] = usePaneMemory<TixBy>("issues:by", INITIAL_BY);
   const [folds, setFolds] = usePaneMemory("issues:folds", NO_FOLDS);
   const [quiet, setQuiet] = usePaneMemory("issues:quiet", NO_QUIET);
@@ -515,22 +513,7 @@ export function IssuesInProgress() {
     [store, setBusy, setErr],
   );
 
-  const jump = useCallback(
-    (card: PlacedCard) => {
-      reveal("needs");
-      let left = JUMP_FRAMES;
-      const seek = () => {
-        const el = [...document.querySelectorAll<HTMLElement>(`[data-pane="needs"] [data-card]`)].find((x) => x.dataset.card === card.id);
-        if (el && shownEl(el)) {
-          el.scrollIntoView?.({ block: "nearest" });
-          el.focus({ preventScroll: true });
-        } else if (left-- > 0) requestAnimationFrame(seek);
-        else setSaid(`${card.id} is no longer waiting in Needs you.`);
-      };
-      requestAnimationFrame(seek);
-    },
-    [reveal],
-  );
+  const jump = useCardJump(useCallback((card: PlacedCard) => setSaid(`${card.id} is no longer waiting in Needs you.`), []));
 
   const flipWorkers = useCallback(
     (key: string) => {

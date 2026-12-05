@@ -4,6 +4,7 @@ import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { type Inline, mdInline } from "./markdown";
+import { untok } from "./tokens";
 
 export const FAIL_KINDS: ReadonlySet<string> = new Set(["blocker", "error", "escalate"]);
 const KIND_RANK: Readonly<Record<string, number>> = { blocker: 0, error: 0, escalate: 0, gate: 1, report: 2 };
@@ -20,12 +21,7 @@ export function isFail(card: Pick<PlacedCard, "kind">): boolean {
   return FAIL_KINDS.has(card.kind);
 }
 
-const REF_TOK = /\[\[([a-z]+):([^[\]\n]+)\]\]/g;
-const REF_TOK_CUT = /\[\[[a-z]*(?::([^[\]\n]*?))?\]?(\.\.\.|…)(?=[*_`~]*$)/;
-
-export function untok(text: string): string {
-  return text.replace(REF_TOK, (_, _kind: string, id: string) => id.trim()).replace(REF_TOK_CUT, (_, id: string | undefined, cut: string) => (id ?? "").trim() + cut);
-}
+export { untok };
 
 function unmark(text: string): string {
   return text.replace(/\*\*ACTION NEEDED:\*\*\s*/g, "").replace(/\*\*|__|`/g, "");
@@ -149,7 +145,7 @@ export interface Ask {
   link: AskLink | null;
 }
 
-export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl">): Ask {
+export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl">, keepTok = false): Ask {
   const { pre, line } = actionOf(card.text);
   const code: string[] = [];
   const keep = (t: string) =>
@@ -187,9 +183,10 @@ export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl">): As
   const bare = unquoted(line);
   const at = hereUrl(card.text);
   const full = card.prUrl && /^https?:\/\//.test(card.prUrl) ? card.prUrl : null;
+  const out = (t: string) => (keepTok ? t : untok(t));
   return {
-    ask: untok(back(namePrs(tidy(typed), prs, issues))),
-    detail: untok(back(detail)),
+    ask: out(back(namePrs(tidy(typed), prs, issues))),
+    detail: out(back(detail)),
     link: linkOf(full ?? at ?? bare),
   };
 }

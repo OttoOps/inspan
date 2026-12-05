@@ -4,7 +4,7 @@ import { asksOf, isClosedAsk, longAnswer, type Ask } from "../panes/activity";
 import { Mark, type MarkState } from "../panes/Mark";
 import { Markdown } from "../panes/Markdown";
 import { mdBlocks } from "../panes/markdown";
-import { plain, safeUrl, untok } from "../panes/needs";
+import { plain, safeUrl } from "../panes/needs";
 import { ThreadLink } from "../panes/NeedsYou";
 import { useOptionalSettings } from "../settings/SettingsProvider";
 import { useBoard, useBoardStore } from "../store/react";
@@ -572,7 +572,7 @@ function AskItem({ a }: { a: LiveAsk }) {
   const [err, setErr] = useState("");
   const c = useComposer();
   const [role, word] = ASK_ROLE[a.status ?? ""] ?? ["fail", a.status || "failed"];
-  const answer = untok(a.answer ?? "");
+  const answer = a.answer ?? "";
   const said = plain(answer);
   const link = safeUrl(a.link);
   const quoted = `"${a.question}"`;
@@ -630,7 +630,7 @@ function AskItem({ a }: { a: LiveAsk }) {
       </div>
       <div ref={box} className={answer ? "aa md" : "aa wait"} title={said || undefined}>
         {answer ? (
-          <Markdown blocks={mdBlocks(answer, !!a.answerCut)} className="md" />
+          <Markdown blocks={mdBlocks(answer, !!a.answerCut)} className="md" at={a.at ?? null} />
         ) : (
           <p>{a.status === "running" ? "No answer yet." : a.status === "waiting" ? "The thread is waiting for input." : `No answer (${a.status || "failed"}).`}</p>
         )}

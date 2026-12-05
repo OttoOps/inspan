@@ -19,6 +19,8 @@ export interface TreePr {
   repository?: string | null;
   readiness?: PrReadiness | null;
   title?: string | null;
+  head?: string | null;
+  commit?: string | null;
 }
 
 export interface Step {

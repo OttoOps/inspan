@@ -14,7 +14,7 @@ import { Markdown } from "./Markdown";
 import { mdBlocks } from "./markdown";
 import { useLiveEdge } from "./liveEdge";
 import { usePaneMemory } from "./memory";
-import { age, plain, safeUrl, untok } from "./needs";
+import { age, plain, safeUrl } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { useNewView } from "./NewIssues";
 import { titleOf, type Ticket } from "./tickets";
@@ -210,7 +210,7 @@ function SettledTicketRow({ t, ctx }: { t: SettledTicket; ctx: Ctx }) {
 
 function AskRow({ a, ctx }: { a: Ask; ctx: Ctx }) {
   const [all, setAll] = useState(false);
-  const answer = untok(a.answer ?? "");
+  const answer = a.answer ?? "";
   const box = useRef<HTMLDivElement>(null);
   const [over, setOver] = useState(false);
   useLayoutEffect(() => {
@@ -251,7 +251,7 @@ function AskRow({ a, ctx }: { a: Ask; ctx: Ctx }) {
         onGo={() => ctx.archive(`restoreAsk:${a.id}`, { kind: "restoreAsk", id: a.id }, `Restored the question ${quoted}.`, `Restore the question ${quoted}`)}
       />
       <div className="fin-a" ref={box} title={said || undefined}>
-        {answer ? <Markdown blocks={mdBlocks(answer, !!a.answerCut)} className="md fin-md" /> : <p className="meta">no answer</p>}
+        {answer ? <Markdown blocks={mdBlocks(answer, !!a.answerCut)} className="md fin-md" at={a.at ?? null} /> : <p className="meta">no answer</p>}
       </div>
       {long ? (
         <button type="button" className="fin-more" aria-expanded={all} aria-label={`Show all of the answer to ${quoted}`} onClick={() => setAll((x) => !x)}>
