@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { boardState, gateCards, holdStream, serveBoard, watchCsp } from "./board";
+import { longPress } from "./touch";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -90,6 +91,13 @@ test("keeps the title still through Undo and tabs answers, more, then Full ask",
   await status.click();
   await expect(status).toHaveAttribute("aria-expanded", "true");
   await expect(status).toHaveCSS("white-space", "normal");
+});
+
+test("a touch long press opens a card's menu", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  await serveCards(page, gateCards(1));
+  await longPress(page, card(page, "c0").locator(".nc-title"));
+  await expect(page.getByRole("menu", { name: /^Actions for card/ })).toBeVisible();
 });
 
 test("opens the full message for a card", async ({ page }) => {

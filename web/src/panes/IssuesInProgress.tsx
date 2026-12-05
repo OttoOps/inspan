@@ -856,7 +856,7 @@ export function IssuesInProgress() {
         </p>
       ) : null}
       {L.groups.length || ghosts.length ? (
-        <div ref={edge.ref} className="ix-list" role="list" aria-label="Issues in progress" onContextMenu={menuOn.onContextMenu} onKeyDown={menuOn.onKeyDown} {...edge.props}>
+        <div ref={edge.ref} className="ix-list" role="list" aria-label="Issues in progress" {...menuOn} {...edge.props}>
           {L.groups.map((g) => (
             <Group
               key={g.id}
