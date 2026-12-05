@@ -384,3 +384,49 @@ async fn inspan_slots_shows_the_chain_and_doctor_checks_every_entry() {
           not independent; using [1] gemini-4-neon effort high"]
     );
 }
+
+#[tokio::test]
+async fn an_offer_without_the_effort_does_not_make_a_reviewer_independent() {
+    let h = harness(json!({}));
+    let mut bare = provider("other-a", "gemini", &["mystery-1"]);
+    bare["models"][0]["options"] = json!([]);
+    h.fake.set_providers(vec![provider("house-a", "codex", &["house-model", "mystery-1"]), bare]);
+    let repo = configure(
+        &h,
+        json!({"models": {"reviewer": [{"model": "mystery-1", "effort": "high"}, {"model": "mystery-1"}]}}),
+    );
+    let r = slot_as(&h, "house-a", "house-model", &slot("review", &repo)).await;
+    let m = &r["model"];
+    assert_eq!(m["chosen"], 1, "{r}");
+    assert_eq!(m["skipped"][0]["reason"], "same driver as the caller (codex), and no model family to tell them apart");
+    assert_eq!(m["modelSelection"]["instanceId"], "other-a");
+}
+
+#[tokio::test]
+async fn an_instance_override_keeps_the_callers_own_family() {
+    let h = harness(json!({}));
+    let repo = configure(&h, neon_then_sol());
+    let call = format!("wf.slot(\"review\", {{ repo: {repo:?}, instance: \"codex-a\" }})");
+    let r = slot_as(&h, "gemini-a", GEMINI, &call).await;
+    assert_eq!(r["model"]["chosen"], 1, "{r}");
+    assert_eq!(r["model"]["caller"], json!({"from": "the caller", "family": "gemini", "driver": "gemini"}));
+}
+
+#[tokio::test]
+async fn doctor_judges_independence_against_the_worker_not_the_caller() {
+    let h = harness(json!({}));
+    let repo = configure(
+        &h,
+        json!({"models": {"worker": {"model": GEMINI, "effort": "high"},
+                          "reviewer": [{"model": GEMINI, "effort": "high"}, {"model": SOL, "effort": "max"}]}}),
+    );
+    let v = slot_as(&h, "claude-a", CLAUDE, &format!("wf.slots({{ repo: {repo:?} }})")).await;
+    assert_eq!(v["models"]["reviewer"]["chosen"], 0, "the Claude caller takes Gemini: {v}");
+    let caps = json!({"providers": [provider("gemini-a", "gemini", &[GEMINI]), provider("codex-a", "codex", &[SOL])]});
+    let warnings = inspan::doctor::drivers(&v, Some(&caps), Some(&Config::from_value(json!({})).unwrap())).warnings;
+    assert_eq!(
+        warnings,
+        ["models: models.reviewer: every reviewer candidate that can run is like models.worker, so the review is \
+          not independent; using [0] gemini-4-neon effort high"]
+    );
+}
