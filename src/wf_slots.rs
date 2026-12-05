@@ -5,6 +5,7 @@ use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::family::model_family;
 use crate::harness::to_json;
 use crate::slots::{self, Caller, Caps, Folders, PoolLook, Resolved, Side};
 use crate::store::InstanceFolder;
@@ -393,18 +394,21 @@ impl Wf {
         Caps::Got(base)
     }
 
-    async fn pool_sides(&self, names: BTreeSet<String>) -> BTreeMap<String, Vec<Side>> {
-        let mut out = BTreeMap::new();
-        for name in names {
-            if let Some(view) = self.pool_view(&name).await {
-                let sides = view
-                    .into_iter()
-                    .map(|m| Side { family: m.family, drivers: m.driver.into_iter().collect(), unready: m.unready })
-                    .collect();
-                out.insert(name, sides);
-            }
+    async fn pool_sides(&self, name: &str) -> Option<Vec<Side>> {
+        let pool = self.config().pools.get(name).cloned()?;
+        let mut sides = Vec::new();
+        for m in &pool.members {
+            let driver = match pool.driver.clone().filter(|_| !pool.mixed) {
+                Some(d) => Some(d),
+                None => self.driver_of(&m.instance_id).await,
+            };
+            sides.push(Side {
+                family: model_family(pool.model_of(m)).map(String::from),
+                drivers: driver.into_iter().collect(),
+                unready: None,
+            });
         }
-        out
+        Some(sides)
     }
 
     async fn choose_reviewers(&self, ctx: &Ctx, eff: &mut Value, caps: &Caps) {
@@ -415,24 +419,55 @@ impl Wf {
         if sets.is_empty() {
             return;
         }
+        let thread = Caller::thread(ctx.model.as_deref(), ctx.caller_driver.as_deref());
+        let mut callers: Vec<Caller> = Vec::new();
         let mut names = BTreeSet::new();
         for models in &sets {
+            let worker_pool = match models["worker"]["spec"]["pool"].as_str() {
+                Some(p) => self.pool_sides(p).await,
+                None => None,
+            };
+            callers.push(Caller::worker(models, caps, worker_pool.as_deref()));
             let chain = models[slots::REVIEWER_ROLE]["chain"].as_array().into_iter().flatten();
-            names.extend(chain.chain([&models["worker"]]).filter_map(|c| c["spec"]["pool"].as_str()).map(String::from));
+            names.extend(chain.filter_map(|c| c["spec"]["pool"].as_str()).map(String::from));
         }
-        let sides = self.pool_sides(names).await;
-        let look = |pool: &str| sides.get(pool).map_or(PoolLook::Missing, |s| PoolLook::Members(s.clone()));
-        let caller = Caller::thread(ctx.model.as_deref(), ctx.caller_driver.as_deref());
-        let choose = |models: &mut Value| {
-            if has_chain(models) {
-                let who = if caller.family.is_some() || caller.driver.is_some() {
-                    caller.clone()
-                } else {
-                    let pool = models["worker"]["spec"]["pool"].as_str().and_then(|p| sides.get(p));
-                    Caller::worker(models, caps, pool.map(Vec::as_slice))
-                };
-                slots::choose_reviewer(&mut models[slots::REVIEWER_ROLE], &who, caps, &look);
+        let mut base: BTreeMap<String, Option<std::result::Result<(), String>>> = BTreeMap::new();
+        let mut unlike: BTreeMap<(String, Option<String>, Option<String>), bool> = BTreeMap::new();
+        for name in &names {
+            if !self.config().pools.contains_key(name) {
+                base.insert(name.clone(), None);
+                continue;
             }
+            let can = self.could_pick(name, None, None).await.map_err(|e| format!("{e:#}"));
+            if can.is_ok() {
+                for c in callers.iter().chain([&thread]).filter(|c| c.family.is_some() || c.driver.is_some()) {
+                    let key = (name.clone(), c.family.clone(), c.driver.clone());
+                    if let std::collections::btree_map::Entry::Vacant(slot) = unlike.entry(key) {
+                        slot.insert(self.could_pick(name, c.driver.as_deref(), c.family.as_deref()).await.is_ok());
+                    }
+                }
+            }
+            base.insert(name.clone(), Some(can));
+        }
+        let look = |pool: &str, c: &Caller| match base.get(pool) {
+            None | Some(None) => PoolLook::Missing,
+            Some(Some(Err(why))) => PoolLook::Unrunnable(why.clone()),
+            Some(Some(Ok(()))) => PoolLook::Ready {
+                unlike: unlike.get(&(pool.to_string(), c.family.clone(), c.driver.clone())).copied().unwrap_or(true),
+            },
+        };
+        let mut workers = callers.into_iter();
+        let mut choose = |models: &mut Value| {
+            if !has_chain(models) {
+                return;
+            }
+            let worker = workers.next().unwrap_or_default();
+            let who = if thread.family.is_some() || thread.driver.is_some() { &thread } else { &worker };
+            let entry = &mut models[slots::REVIEWER_ROLE];
+            let mut against_worker = entry.clone();
+            slots::choose_reviewer(&mut against_worker, &worker, caps, &look);
+            slots::choose_reviewer(entry, who, caps, &look);
+            entry["workerWarning"] = against_worker.get("warning").cloned().unwrap_or(Value::Null);
         };
         choose(&mut eff["models"]);
         for p in eff["profiles"].as_array_mut().into_iter().flatten() {
@@ -629,7 +664,8 @@ pub(crate) fn model_selection(m: &Value, instance: Option<&str>, caps: &Caps) ->
     if let Some(avoid) = m["avoidDriver"].as_str() {
         offers.retain(|(id, _)| slots::instance_driver(caps, id).as_deref() != Some(avoid));
     }
-    let fitting: Vec<&(String, Value)> = offers.iter().filter(|(_, e)| option_of(e).is_some()).collect();
+    let fitting: Vec<&(String, Value)> =
+        offers.iter().filter(|(_, e)| effort.is_some_and(|want| slots::offers_effort(e, want))).collect();
     let pool: Vec<&(String, Value)> = if fitting.is_empty() { offers.iter().collect() } else { fitting };
     let pick = pool
         .iter()
