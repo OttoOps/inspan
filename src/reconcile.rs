@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
@@ -278,6 +278,7 @@ fn exit_ask(what: String, context: String) -> Ask {
 struct Pass {
     actions: Vec<String>,
     woken: Vec<String>,
+    claimed: Option<HashSet<(String, u64)>>,
 }
 
 struct OpenOutcome {
@@ -1484,7 +1485,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
     /// resolve it once a read shows the cause cleared, the head moved or the row ended. A loose pull request gets no merge gate and no merge card.
     fn loose_cards(&self, t: &Tracked, o: &Change, pass: &mut Pass) -> Result<()> {
         let row = self.store.loose_pr_get(&t.repo, t.number)?.filter(|l| l.ended_at.is_none());
-        let owned = t.owned || (row.is_some() && self.loose_pr_claimed(&t.repo, t.number)?);
+        let owned = t.owned || (row.is_some() && self.claimed_this_pass(t, pass)?);
         let live = row.as_ref().filter(|_| o.state == State::Open && !owned);
         let Some(row) = live else {
             let note = match o.state {
@@ -1584,10 +1585,25 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
         Ok(())
     }
 
-    pub(crate) fn loose_pr_claimed(&self, repo: &str, number: u64) -> Result<bool> {
-        let key = self.canonical_github_repo(repo).to_ascii_lowercase();
+    fn canonical_claims(&self) -> Result<HashSet<(String, u64)>> {
         let claimed = self.claimed_prs()?;
-        Ok(claimed.iter().any(|(r, n)| *n == number && self.canonical_github_repo(r).eq_ignore_ascii_case(&key)))
+        Ok(claimed.into_iter().map(|(r, n)| (self.canonical_github_repo(&r).to_ascii_lowercase(), n)).collect())
+    }
+
+    fn claimed_this_pass(&self, t: &Tracked, pass: &mut Pass) -> Result<bool> {
+        let claimed = match pass.claimed.take() {
+            Some(c) => c,
+            None => self.canonical_claims()?,
+        };
+        let key = (self.canonical_github_repo(&t.repo).to_ascii_lowercase(), t.number);
+        let hit = claimed.contains(&key);
+        pass.claimed = Some(claimed);
+        Ok(hit)
+    }
+
+    pub(crate) fn loose_pr_claimed(&self, repo: &str, number: u64) -> Result<bool> {
+        let key = (self.canonical_github_repo(repo).to_ascii_lowercase(), number);
+        Ok(self.canonical_claims()?.contains(&key))
     }
 
     /// The open board ticket a loose pull request belongs to: the one working its issue, else one
