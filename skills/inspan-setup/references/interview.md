@@ -167,13 +167,18 @@ default" (no setting). Recommend a provider other than the worker
 model's, for the reason under Review. A mixed pool works here: each worker
 picks a reviewer member of another driver than its own. When the reviewer
 and the worker resolve to the same provider, say so and ask whether to
-keep the pair; `inspan doctor` warns about it too.
+keep the pair; `inspan doctor` warns about it too. When workers run on
+more than one model family (such as Claude and Gemini), offer an ordered
+list of models and pools instead: each worker gets the first entry that
+can run and is not of its own family.
 
 **Records**
 `"models": {"ticket": {"provider": "<id>", "model": "<id>", "effort": "<value>"}}`
 (`effort` only when the model lists effort values, or the user gave one
 while T3 did not answer), or `"models": {"ticket": {"pool": "<name>"}}` for a
-pool; `worker` and `reviewer` the same way. "The review skill's default"
+pool; `worker` and `reviewer` the same way, and `reviewer` may be a list
+of those, as `"reviewer": [{"model": "<id>", "effort": "<value>"}, {"pool": "<name>"}]`.
+"The review skill's default"
 for the reviewer records nothing when none is set; when one is, write
 with `--unset models.reviewer`.
 

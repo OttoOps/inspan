@@ -38,6 +38,7 @@ mod pr_chaos;
 mod pr_events;
 mod reconcile;
 mod relay;
+mod reviewer_chain;
 mod routing;
 mod sandbox;
 mod settings;

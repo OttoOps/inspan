@@ -1,11 +1,13 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::family::model_family;
 use crate::harness::to_json;
-use crate::slots::{self, Caps, Folders, Resolved};
+use crate::slots::{self, Caller, Caps, Folders, PoolLook, Resolved, Side};
 use crate::store::InstanceFolder;
 use crate::wf::Wf;
 
@@ -109,6 +111,7 @@ pub struct Ctx {
     pub key: String,
     pub instance: Option<String>,
     pub driver: Option<String>,
+    pub model: Option<String>,
     pub folder_source: &'static str,
     pub warnings: Vec<String>,
 }
@@ -188,6 +191,11 @@ impl Wf {
         }
         let own_instance = thread["providerInstanceId"].as_str().map(String::from);
         let reports_apply = instance.is_none() || instance == own_instance.as_deref();
+        let model = thread["model"]
+            .as_str()
+            .or_else(|| thread["modelSelection"]["model"].as_str())
+            .filter(|_| reports_apply)
+            .map(String::from);
         let instance = instance.map(String::from).or(own_instance);
         let driver = match &instance {
             Some(i) => self.driver_of(i).await,
@@ -272,7 +280,7 @@ impl Wf {
                 (root, format!("project:{project}"))
             }
         };
-        Ok(Ctx { folders, root, key, instance, driver, folder_source, warnings })
+        Ok(Ctx { folders, root, key, instance, driver, model, folder_source, warnings })
     }
 
     pub async fn resolve_slots(&self, ctx: &Ctx, listed: &[String]) -> Result<Resolved> {
@@ -385,6 +393,63 @@ impl Wf {
         Caps::Got(base)
     }
 
+    async fn pool_sides(&self, caps: &Caps) -> BTreeMap<String, Vec<Side>> {
+        let caps_driver = |id: &str| match caps {
+            Caps::Got(c) => c["providers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|p| p["providerInstanceId"].as_str() == Some(id))
+                .and_then(|p| p["driverKind"].as_str())
+                .map(String::from),
+            _ => None,
+        };
+        let mut out = BTreeMap::new();
+        for (name, pool) in self.config().pools.iter() {
+            let mut sides = Vec::new();
+            for m in &pool.members {
+                let driver = match pool.driver.as_ref().filter(|_| !pool.mixed) {
+                    Some(d) => Some(d.clone()),
+                    None => match caps_driver(&m.instance_id) {
+                        Some(d) => Some(d),
+                        None => self.driver_of(&m.instance_id).await,
+                    },
+                };
+                sides.push(Side {
+                    family: model_family(pool.model_of(m)).map(String::from),
+                    drivers: driver.into_iter().collect(),
+                });
+            }
+            out.insert(name.clone(), sides);
+        }
+        out
+    }
+
+    async fn choose_reviewers(&self, ctx: &Ctx, eff: &mut Value, caps: &Caps) {
+        let has_chain = |models: &Value| models[slots::REVIEWER_ROLE]["chain"].is_array();
+        let profiles = eff["profiles"].as_array().map(Vec::as_slice).unwrap_or_default();
+        if !has_chain(&eff["models"]) && !profiles.iter().any(|p| has_chain(&p["models"])) {
+            return;
+        }
+        let sides = self.pool_sides(caps).await;
+        let look = |pool: &str| sides.get(pool).map_or(PoolLook::Missing, |s| PoolLook::Members(s.clone()));
+        let caller = Caller::thread(ctx.model.as_deref(), ctx.driver.as_deref());
+        let choose = |models: &mut Value| {
+            if has_chain(models) {
+                let who = if caller.family.is_some() || caller.driver.is_some() {
+                    caller.clone()
+                } else {
+                    Caller::worker(models, caps)
+                };
+                slots::choose_reviewer(&mut models[slots::REVIEWER_ROLE], &who, caps, &look);
+            }
+        };
+        choose(&mut eff["models"]);
+        for p in eff["profiles"].as_array_mut().into_iter().flatten() {
+            choose(&mut p["models"]);
+        }
+    }
+
     async fn pool_has_other_driver(&self, pool: &str, driver: &str) -> bool {
         let Some(pool) = self.config().pools.get(pool).cloned().filter(|p| p.mixed) else { return false };
         for m in &pool.members {
@@ -428,7 +493,9 @@ impl Wf {
                 let active = self
                     .active_profile(method, caller, &r, a.profile.as_deref(), a.files.as_deref(), &mut warnings)
                     .await?;
-                let mut v = r.all_with(&self.caps_for(&r).await, active.as_ref());
+                let caps = self.caps_for(&r).await;
+                let mut v = r.all_with(&caps, active.as_ref());
+                self.choose_reviewers(&ctx, &mut v, &caps).await;
                 v["problems"] = json!(r.problems());
                 v["context"] = ctx.view();
                 v["warnings"] = json!(warnings);
@@ -459,6 +526,7 @@ impl Wf {
                 let caps = match a.name.as_str() {
                     "models" => self.caps_for(&view).await,
                     "review" => match view.models.iter().find(|m| m.role == slots::REVIEWER_ROLE) {
+                        Some(m) if m.chain.is_some() => self.caps_for(&view).await,
                         Some(m) if m.spec.as_ref().is_some_and(|s| s.contains_key("model")) => {
                             self.caps_for_spec(m.spec.as_ref(), false).await
                         }
@@ -466,7 +534,10 @@ impl Wf {
                     },
                     _ => Caps::Unchecked,
                 };
-                let eff = view.base_json(&caps);
+                let mut eff = view.base_json(&caps);
+                if matches!(a.name.as_str(), "review" | "models") {
+                    self.choose_reviewers(&ctx, &mut eff, &caps).await;
+                }
                 let files = if a.name == "delivery" { a.files.as_deref() } else { None };
                 let mut out = slot_view(&a.name, &eff, ctx.instance.as_deref(), &caps, files);
                 if a.name == "review" {
@@ -479,6 +550,7 @@ impl Wf {
                         m
                     };
                     if a.instance.is_none()
+                        && out["model"]["chain"].is_null()
                         && let (Some(driver), Some(pool)) =
                             (ctx.driver.as_deref(), out["model"]["spec"]["pool"].as_str())
                         && self.pool_has_other_driver(pool, driver).await
@@ -500,6 +572,10 @@ impl Wf {
                 };
                 out["line"] = json!(line);
                 warnings.extend(r.problems().into_iter().map(|p| format!("config problem (ignored): {p}")));
+                let chosen = if a.name == "review" { &out["model"] } else { &out[slots::REVIEWER_ROLE] };
+                if let Some(w) = chosen["warning"].as_str() {
+                    warnings.push(format!("model reviewer: {w}"));
+                }
                 out["warnings"] = json!(warnings);
                 Ok(out)
             }
@@ -535,7 +611,16 @@ fn with_how(e: &Value) -> Value {
 pub(crate) fn model_selection(m: &Value, instance: Option<&str>, caps: &Caps) -> Value {
     let spec = &m["spec"];
     if let Some(pool) = spec["pool"].as_str() {
-        return json!({"pool": pool, "pick": format!("wf.pick({{ pool: {pool:?} }}) gives the modelSelection")});
+        let mut sel = json!({"pool": pool});
+        let mut args = format!("pool: {pool:?}");
+        for k in ["avoidFamily", "avoidDriver"] {
+            if let Some(v) = m[k].as_str() {
+                sel[k] = json!(v);
+                args.push_str(&format!(", {k}: {v:?}"));
+            }
+        }
+        sel["pick"] = json!(format!("wf.pick({{ {args} }}) gives the modelSelection"));
+        return sel;
     }
     let (Some(model), Caps::Got(caps)) = (spec["model"].as_str(), caps) else { return Value::Null };
     let effort = spec["effort"].as_str();

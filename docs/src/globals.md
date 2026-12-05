@@ -200,7 +200,7 @@ parent and a child, and the service keeps every link and message in its store.
 - `wf.fileIssues({ repo?, parent?, track?, priority?, labels?, queue?, report?, sync?, issues })`
   creates a batch of GitHub issues forming a dependency DAG in one call. See
   [wf.fileIssues](#wffileissues).
-- `wf.pick({ pool, avoidDriver? })` picks a member of a configured [pool](config.md#pools)
+- `wf.pick({ pool, avoidDriver?, avoidFamily? })` picks a member of a configured [pool](config.md#pools)
   for one launch and returns `{ pool, pick, instanceId, driver, model, effort,
   options, reason, skipped, modelSelection }`. Pass `modelSelection` to
   `t3_thread_launch`. `reason` names the driver, model and effort chosen and
@@ -212,7 +212,11 @@ parent and a child, and the service keeps every link and message in its store.
   run, it throws and names the pool. `avoidDriver` skips every member of
   that driver, such as `codex` or `claudeAgent`, each listed in `skipped`
   with the reason `same driver as caller`, so a reviewer picked from a
-  mixed pool runs on another provider than the worker.
+  mixed pool runs on another provider than the worker. `avoidFamily` skips
+  every member whose model is of that model family, such as `claude`,
+  `gpt` or `gemini`, whatever its driver, each with the reason
+  `same family as caller`. A model id stands for its own family, and a
+  member whose family its model id does not show is kept.
 - `wf.picked({ pick, thread })` records the thread a pick launched. The board
   offers to move a thread to another member when it stops on a usage limit,
   as [Moving a limited thread](config.md#moving-a-limited-thread) describes,
@@ -318,6 +322,17 @@ parent and a child, and the service keeps every link and message in its store.
   driver than the caller's, and the call names no `instance`, its
   `modelSelection` is `{ pool, avoidDriver, pick }`, with the caller's
   driver to pass to `wf.pick`.
+- When `models.reviewer` is a list, `model` also carries `chain` (each
+  entry's `spec` with its `problem` or `note`), `chosen` (the index taken,
+  or `null` when none can run), `skipped` (`{ index, spec, reason }` for
+  each entry passed over), `reason`, and `caller` (`{ from, family,
+  driver }`, the caller thread's model family and driver, or
+  `models.worker`'s when the call has no caller). `spec`, `problem` and
+  `modelSelection` are the chosen entry's. A chosen pool's
+  `modelSelection` adds `avoidFamily`, or `avoidDriver` when no family
+  tells the members apart. When every entry that can run shares the
+  caller's family, `model.warning` says so and `warnings` repeats it.
+  `wf.slot("models")` and `wf.slots` choose the `reviewer` the same way.
 - `wf.renewal({ output, repo? })` matches a failed command's output against
   the `credentials` patterns and returns `{ match, skill, how, skipped }`, or
   `null` when none matches.
