@@ -1920,7 +1920,7 @@ impl Wf {
         cur
     }
 
-    async fn verify_github_repo_canonical(&self, repo: &str) -> Result<Option<String>> {
+    pub(crate) async fn verify_github_repo_canonical(&self, repo: &str) -> Result<Option<String>> {
         let Some((owner, name)) = repo.split_once('/') else {
             return Ok(None);
         };
