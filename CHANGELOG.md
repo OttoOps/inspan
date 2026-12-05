@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.45.0](https://github.com/OttoOps/inspan/compare/v0.44.2...v0.45.0) - 2026-12-05
+
+### Added
+
+- *(web)* add Launch and Preview run entry points
+- *(web)* port the Launch and Ask drawer
+- *(web)* add streaming voice dictation
+- *(web)* add launch, ask and voice API calls
+
+### Fixed
+
+- *(slots)* search only for a missing worker model
+- *(slots)* search worker pool models only once
+- *(slots)* search the catalog for worker pools
+- *(slots)* skip worker pool members that can't run
+- *(slots)* repeat reviewer warnings in wf.slots
+- *(board)* show all ticket states on graph cards
+
 ## [0.44.2](https://github.com/OttoOps/inspan/compare/v0.44.1...v0.44.2) - 2026-12-05
 
 ### Fixed
