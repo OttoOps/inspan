@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.0](https://github.com/OttoOps/inspan/compare/v0.47.0...v0.48.0) - 2026-12-05
+
+### Added
+
+- *(board)* drop the Recently merged footer
+- *(web)* drop the Recently merged footer
+
+### Fixed
+
+- *(board)* hold live refs in rollup counts
+- *(web)* find card nodes by live issue too
+- *(board)* match cached epic by watcher aliases
+- *(board)* keep cached epic only on parent chain
+- *(board)* verify watcher run, nest by known slug
+- *(board)* match cached graph by both slugs
+- *(board)* group old-slug tickets by live slug
+- *(web)* keep Needs-you dictation across tabs
+- *(flow)* match run members by GitHub node id
+- *(review-loop)* keep reviewers inside cargo-lane
+- *(flow)* drop the last-good view on flow writes
+- *(board)* go offline when the stream goes silent
+- *(board)* send the SSE keepalive as a ping event
+- *(board)* page closing PRs past the first page
+- *(board)* name closed asks in Finished summary
+- *(board)* count closed asks for Settle all done
+
+### Other
+
+- drop the Recently merged footer
+- *(review-loop)* match the brief line exactly
+- *(review-loop)* require the line in every round
+- *(review-loop)* anchor cargo-lane eval to briefs
+- *(adr)* record the cargo-mutants pin
+- *(mutants)* build cargo-mutants with field fix
+
 ## [0.47.0](https://github.com/OttoOps/inspan/compare/v0.46.2...v0.47.0) - 2026-12-05
 
 ### Added
