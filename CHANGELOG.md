@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.46.0](https://github.com/OttoOps/inspan/compare/v0.45.1...v0.46.0) - 2026-12-05
+
+### Added
+
+- *(web)* port Settings and its dialogs to /v2
+
+### Fixed
+
+- *(board)* show unclaimed open PRs as standalone
+- *(board)* count stacked-PR edges in graph zoom
+- *(board)* make a failed owner lookup retryable
+- *(board)* return devices paired from /v2 to /v2
+
 ## [0.45.1](https://github.com/OttoOps/inspan/compare/v0.45.0...v0.45.1) - 2026-12-05
 
 ### Fixed
