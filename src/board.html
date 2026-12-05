@@ -1648,10 +1648,12 @@ kbd { font-family: var(--mono); font-size: 12px; }
 #p-graph .ph .seg { margin-left: auto; }
 #p-graph .ph .seg .btn .n { margin-left: 4px; color: var(--fg-2); font-weight: 500; }
 #p-graph .ph .seg .gzx { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; line-height: 24px; }
-#p-graph .ph .gzsum { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#p-graph .ph .gzmeta { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gzcp { height: 26px; font-size: 12px; border-color: var(--red-bd); color: var(--red-text); background: var(--surface); }
 .gzcp[aria-pressed="true"] { background: var(--red-bg); }
 #p-graph[data-gz] #graph-key, #p-graph[data-gz] #n-graph, #p-graph[data-gz] #graph-triage-box, #p-graph[data-gz] #graph-sync-res { display: none; }
+#p-graph[data-gz] #tp-graph { flex: none; }
+#p-graph[data-gz="grouped"] .gz { flex: none; }
 .gz { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; min-height: 0; flex: 1 1 auto; }
 .gz[hidden], .gzexp[hidden], .gzbn[hidden] { display: none; }
 .gzbn {
@@ -1682,11 +1684,12 @@ kbd { font-family: var(--mono); font-size: 12px; }
 .gz4.a-blk { color: var(--red-text); font-weight: 600; }
 .gz4.a-in { color: var(--red-text); }
 .gz4.a-stall { color: var(--pause); font-weight: 600; }
-.gzsum.compact { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.gzsum.compact { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(168px, 1fr); overflow-x: auto; overscroll-behavior-x: contain; padding-bottom: 4px; }
 .gzsum.compact .gzn { padding: 4px 8px; }
 .gzsum.compact .gz1 { font-size: 12px; line-height: 16px; }
 .gzsum.compact .gz3 .mark { font-size: 11px; display: inline-flex; }
-.gzsum.compact .gz3 { font-size: 11px; line-height: 15px; -webkit-line-clamp: 1; }
+.gzsum.compact .gz3 { font-size: 11px; line-height: 15px; -webkit-line-clamp: 2; }
+.gzsum.compact .gz3 b { white-space: nowrap; }
 .gzexp { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--blue-bd); border-radius: 4px; background: var(--surface); }
 .gzeh { flex: none; display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; padding: 3px 10px; border-bottom: 1px solid var(--border); }
 .gzeh h3 { margin: 0; font-size: 13px; line-height: 18px; font-weight: 700; white-space: nowrap; }
@@ -1732,6 +1735,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
 @media (min-width: 721px) {
   #view-queue[data-gz] > #p-graph { height: calc(var(--qa, 760px) * 0.52); min-height: 0; }
   #view-queue[data-gz="expanded"] > #p-graph { height: calc(var(--qa, 760px) * 0.67); }
+  #p-graph[data-gz="expanded"] .gz { flex: 1 1 0; min-height: 280px; }
   #view-queue[data-gz] > #p-graph > .body { min-height: 0; overflow-y: auto; }
   #view-queue[data-gz] > #p-flow { height: calc(var(--qa, 760px) * 0.48); min-height: 0; }
   #view-queue[data-gz="expanded"] > #p-flow { height: calc(var(--qa, 760px) * 0.31); }
@@ -2142,7 +2146,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
 }
 .pbar { display: none; }
 @media (max-width: 720px) {
-  .gzsum.compact { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gzsum.compact { grid-auto-flow: row; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); overflow-x: visible; padding-bottom: 0; }
   .gzcols { grid-template-columns: minmax(0, 1fr); }
   .gzbt { white-space: normal; }
   #p-graph .ph .seg { margin-left: 0; max-width: 100%; min-width: 0; }
@@ -2575,7 +2579,7 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
     <section class="pane" id="p-graph" aria-labelledby="h-graph">
       <div class="ph">
         <h2 id="h-graph">Dependency graph<span class="n num" id="n-graph"></span></h2>
-        <span class="meta gzsum" id="gz-meta" hidden></span>
+        <span class="meta gzmeta" id="gz-meta" hidden></span>
         <span class="ifresh" id="graph-fresh" hidden></span>
         <div class="seg" role="group" aria-label="Graph zoom level" id="gz-seg" hidden></div>
         <button class="btn gzcp" type="button" id="gz-cp" hidden></button>
@@ -10177,8 +10181,10 @@ function paintGraph() {
     paintGraphTriage();
     $("graph-empty").hidden = true;
     $("gscroll").hidden = true;
+    $("tp-graph").hidden = $("graph-warn").hidden;
     return;
   }
+  $("tp-graph").hidden = false;
   const lay = graphLayout(d.nodes, d.edges);
   lay.wide = Math.max(lay.width, $("gscroll").clientWidth || 0);
   setText($("graph-note"), graphNote(d.mode, lay));
@@ -10822,6 +10828,8 @@ function gzExpand(id, trace) {
   gz.open = id;
   gz.trace = trace || null;
   paintGraph();
+  const b = [...$("gz-sum").children].find((x) => x.dataset.gnodeGroup === id);
+  if (b && b.scrollIntoView) b.scrollIntoView({ block: "nearest", inline: "nearest" });
   const g = gz.model && gz.model.groups.find((x) => x.id === id);
   if (g) announce(gzName(g) + " expanded.");
 }

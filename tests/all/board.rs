@@ -17276,6 +17276,147 @@ return {{ auto, grouped, expanded, filtered, inspected, back, collapsed, traced,
 }
 
 #[tokio::test]
+async fn graph_zoom_keeps_diagnostics_below_two_dozen_initiatives_and_compact_chips_readable() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{INITS}
+{GZ}
+const states = ["blocked_on_operator", "needs_you", "stalled", "advancing", "idle"];
+const more = Array.from({{ length: 20 }}, (_, i) => ({{ id: "track:t" + i, name: "Track number " + i, kind: "track", repo: "acme/z",
+  progress: prog({{ done: i % 4, total: 4 + i }}), slots: {{ used: 0, activeWorkers: 0, includesWatcher: false }}, health: health(states[i % 5]) }}));
+const nodes = [...graph, ...more.map((t, i) => node("acme/z#" + (200 + i), {{ initiativeId: t.id }}))];
+const warnings = [
+  {{ kind: "cycle", message: "acme/w#105 and acme/w#108 block each other" }},
+  {{ kind: "unresolved", message: "acme/w#103 names acme/q#9, which is not in the graph" }},
+];
+const show = (warn) => {{
+  view = flowView({{ initiatives: [...initiatives, ...more], syncedAt: ago(1), stale: false, topBottleneck: tb, graph: {{ nodes, edges: [], warnings: warn }} }});
+}};
+const zoom = () => ({{ mode: gzMode(), tp: !el("tp-graph").hidden, warn: !el("graph-warn").hidden, svg: !el("gscroll").hidden,
+  chips: el("gz-sum").children.length, compact: el("gz-sum").classList.contains("compact") }});
+show(warnings);
+emitState({{ ...full, flow: true }});
+await settle();
+selectView("queue");
+await settle();
+el("gz-seg").querySelector('[data-gz="grouped"]').dispatch("click");
+const grouped = zoom();
+const seen = [];
+const proto = Object.getPrototypeOf(el("gz-sum").children[0]);
+proto.scrollIntoView = function (o) {{ seen.push([this.dataset.gnodeGroup, o.block, o.inline]); }};
+const last = el("gz-sum").children[23].dataset.gnodeGroup;
+el("gz-sum").children[23].dispatch("click");
+const revealed = {{ last, open: el("gz-sum").children.find((b) => b.getAttribute("aria-expanded") === "true").dataset.gnodeGroup, seen: seen.splice(0) }};
+el("gz-collapse").dispatch("click");
+el("gz-sum").children[0].dispatch("click");
+const expanded = {{ ...zoom(), exp: !el("gz-exp").hidden,
+  marks: el("gz-sum").children.map((b) => b.querySelector(".gz3").textContent),
+  titles: el("gz-sum").children.map((b) => b.getAttribute("title") || "") }};
+show([]);
+await loadFlow();
+await settle();
+const quiet = zoom();
+el("gz-collapse").dispatch("click");
+const quietGrouped = zoom();
+el("gz-seg").querySelector('[data-gz="all"]').dispatch("click");
+const all = zoom();
+return {{ grouped, revealed, expanded, quiet, quietGrouped, all }};
+}}"##
+        ),
+    );
+    assert_eq!(
+        r["grouped"],
+        json!({"mode": "grouped", "tp": true, "warn": true, "svg": false, "chips": 24, "compact": false}),
+        "Grouped shows every initiative and keeps the diagnostics: {r}"
+    );
+    assert_eq!(
+        (
+            &r["expanded"]["mode"],
+            &r["expanded"]["tp"],
+            &r["expanded"]["warn"],
+            &r["expanded"]["exp"],
+            &r["expanded"]["chips"],
+            &r["expanded"]["compact"]
+        ),
+        (&json!("expanded"), &json!(true), &json!(true), &json!(true), &json!(24), &json!(true)),
+        "{r}"
+    );
+    let last = &r["revealed"]["last"];
+    assert_eq!(
+        r["revealed"],
+        json!({"last": last, "open": last, "seen": [[last, "nearest", "nearest"]]}),
+        "expanding the last initiative scrolls its chip into view in the sideways strip: {r}"
+    );
+    let marks: Vec<&str> = r["expanded"]["marks"].as_array().unwrap().iter().map(|m| m.as_str().unwrap()).collect();
+    let words = ["Blocked on you", "Needs you", "Stalled", "Advancing", "Idle"];
+    let titles: Vec<&str> = r["expanded"]["titles"].as_array().unwrap().iter().map(|t| t.as_str().unwrap()).collect();
+    for i in 0..20 {
+        let at = titles
+            .iter()
+            .position(|t| t.starts_with(&format!("Track number {i}. ")))
+            .unwrap_or_else(|| panic!("track {i}: {r}"));
+        assert_eq!(
+            marks[at],
+            format!("{} · {}/{} done", words[i % 5], i % 4, 4 + i),
+            "a compact chip carries its whole status and progress: {r}"
+        );
+    }
+    for (m, title) in marks.iter().zip(&titles) {
+        let (word, lead) = m.split_once(" · ").unwrap_or_else(|| panic!("{m}: {r}"));
+        assert!(!word.is_empty() && !lead.is_empty() && title.contains(word), "{m} / {title}: {r}");
+    }
+    assert_eq!(
+        (&r["quiet"]["mode"], &r["quiet"]["tp"], &r["quiet"]["warn"]),
+        (&json!("expanded"), &json!(false), &json!(false)),
+        "with no diagnostics the empty graph pane claims no height in Expanded: {r}"
+    );
+    assert_eq!(
+        (&r["quietGrouped"]["mode"], &r["quietGrouped"]["tp"]),
+        (&json!("grouped"), &json!(false)),
+        "nor in Grouped: {r}"
+    );
+    assert_eq!(
+        (&r["all"]["mode"], &r["all"]["tp"], &r["all"]["svg"]),
+        (&Value::Null, &json!(true), &json!(true)),
+        "All issues brings the graph pane back: {r}"
+    );
+
+    assert!(html.contains(r#"<span class="meta gzmeta" id="gz-meta" hidden>"#), "the header meta is not a .gzsum grid");
+    let body = &html[html.find(r#"<div class="gz" id="gz" hidden>"#).unwrap()..];
+    assert!(
+        body.find(r#"<div class="tp" id="tp-graph">"#).unwrap() > body.find(r#"id="gz-exp""#).unwrap(),
+        "the diagnostics follow the initiatives in the scrolling body, so they never sit on top of them"
+    );
+    assert!(html.contains("#p-graph .ph .gzmeta { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }"));
+    for rule in [
+        "#p-graph[data-gz] #tp-graph { flex: none; }",
+        r#"#p-graph[data-gz="grouped"] .gz { flex: none; }"#,
+        ".gzsum.compact { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(168px, 1fr); overflow-x: auto;",
+        ".gzsum.compact .gz3 { font-size: 11px; line-height: 15px; -webkit-line-clamp: 2; }",
+        ".gzsum.compact .gz3 b { white-space: nowrap; }",
+    ] {
+        assert!(html.contains(rule), "missing {rule}");
+    }
+    let wide = &html[html.find("#view-queue[data-gz] > #p-graph { height:").unwrap()..];
+    let wide = &wide[..wide.find("\n}").unwrap()];
+    assert!(
+        wide.contains(r#"#p-graph[data-gz="expanded"] .gz { flex: 1 1 0; min-height: 280px; }"#),
+        "Expanded fills what the diagnostics leave, inside the fixed-height desktop pane"
+    );
+    let narrow = &html[html.find("@media (max-width: 720px) {\n  .gzsum.compact").unwrap()..];
+    assert!(
+        narrow.contains(".gzsum.compact { grid-auto-flow: row; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); overflow-x: visible; padding-bottom: 0; }"),
+        "a phone wraps the compact strip into as many 150px columns as fit instead of scrolling it"
+    );
+}
+
+#[tokio::test]
 async fn queue_and_graph_degrades_when_flow_is_off_stale_or_tracked_elsewhere() {
     let (html, st) = two_gate_page().await;
     let r = run_page_async(
