@@ -1,6 +1,7 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useRevealPane } from "../layout/nav";
+import { focusStop } from "../layout/rowNav";
 import type { PaneSummary } from "../layout/registry";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoardStore } from "../store/react";
@@ -36,10 +37,12 @@ import {
   type RowDeco,
   type TixBy,
 } from "./issues";
+import { GONE_MS, useLiveEdge } from "./liveEdge";
 import { Mark } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { age, safeUrl, shortRef } from "./needs";
 import { ThreadLink } from "./NeedsYou";
+import { flashMs } from "./NewIssues";
 import { routeOf } from "./prs";
 import { ctlItem, linkItem, prNumber } from "./rowItems";
 import { minsText, ticketState, titleOf, workerState, type Ticket, type TreeWorker } from "./tickets";
@@ -105,6 +108,45 @@ interface Spot {
 
 type Act = (key: string, action: TicketAction, label: string) => void;
 
+interface Seen {
+  key: string;
+  gid: string;
+  label: string;
+  after: string | null;
+}
+
+interface Stand extends Seen {
+  text: string;
+  until: number;
+}
+
+const NO_STANDS: readonly Stand[] = [];
+
+function seenOf(L: IssueLayout): Seen[] {
+  return L.groups.flatMap((g) => {
+    let after: string | null = null;
+    return g.items.flatMap((x) => {
+      if (!x.r) return [];
+      const seen = { key: x.r.key, gid: g.id, label: x.r.t.label, after };
+      after = x.r.key;
+      return [seen];
+    });
+  });
+}
+
+function goneText(view: ShownDispatch, label: string): string {
+  if (view.d.tickets.some((t) => t.label === label && t.done)) return `${label} finished and moved to Done`;
+  return view.d.every.some((t) => t.label === label) ? `${label} hidden by the filter` : `${label} left the board`;
+}
+
+function GoneLine({ s }: { s: Stand }) {
+  return (
+    <div role="listitem" className="ix-gone" data-key={s.key} data-gone="">
+      {s.text}
+    </div>
+  );
+}
+
 interface RowCtx {
   now: number;
   busy: ReadonlySet<string>;
@@ -113,6 +155,7 @@ interface RowCtx {
   wopen: ReadonlySet<string>;
   flipWorkers: (key: string) => void;
   external: ReadonlySet<string>;
+  arrive: (key: string) => boolean;
 }
 
 const TICKET_PR = ".ix-1 > a.ix-pr";
@@ -296,6 +339,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
       data-receded={d?.receded ? "" : undefined}
       data-step={route ? "" : undefined}
       data-inspected={target && isInspected(current, target) ? "true" : undefined}
+      data-arrive={ctx.arrive(r.key) ? "" : undefined}
       aria-label={`${label}, ${d?.inherit ? `epic watcher, ${d.inherit[1].toLowerCase()}` : word}`}
       hidden={hidden}
       onClick={click}
@@ -420,6 +464,7 @@ function Group({
   open,
   quietOpen,
   deco,
+  stands,
   ctx,
   onToggle,
   onQuiet,
@@ -429,6 +474,7 @@ function Group({
   open: boolean;
   quietOpen: boolean;
   deco: ReadonlyMap<string, RowDeco>;
+  stands: readonly Stand[];
   ctx: RowCtx;
   onToggle: () => void;
   onQuiet: () => void;
@@ -441,6 +487,15 @@ function Group({
   const one = q.length === 1 ? q[0] : undefined;
   const oneTitle = one ? titleOf(one.t) : "";
   const qlabels = q.map((r) => r.t.label).join(", ");
+  const placed = new Set<string>();
+  const standIns = (after: string | null): ReactNode[] =>
+    stands
+      .filter((x) => x.after === after && !placed.has(x.key))
+      .flatMap((x) => {
+        placed.add(x.key);
+        return [<GoneLine key={`gone:${x.key}`} s={x} />, ...standIns(x.key)];
+      });
+  const lead = standIns(null);
   return (
     <div role="listitem" className="ix-group" data-group={g.id} data-kind={g.kind} data-attention={g.attention ? "" : undefined}>
       <button
@@ -465,6 +520,7 @@ function Group({
         </span>
       </button>
       <div role="list" id={id} aria-label={`${g.name} tickets`} hidden={!open}>
+        {lead}
         {g.items.map((x) => {
           if (x.sub) {
             return (
@@ -499,9 +555,13 @@ function Group({
             <Fragment key={r.key}>
               {fold}
               <Row r={r} d={deco.get(r.key)} hidden={r.quiet && !quietOpen} ctx={ctx} />
+              {standIns(r.key)}
             </Fragment>
           );
         })}
+        {stands.filter((x) => !placed.has(x.key)).map((x) => (
+          <GoneLine key={`gone:${x.key}`} s={x} />
+        ))}
       </div>
     </div>
   );
@@ -522,7 +582,83 @@ export function IssuesInProgress() {
   const [short, setShort] = useState(false);
   const pane = useRef<HTMLDivElement>(null);
   const spot = useRef<Spot | null>(null);
-  const L = useLayoutView(view, by);
+  const fresh = useLayoutView(view, by);
+  const edge = useLiveEdge<HTMLDivElement>();
+  const prior = useRef<Seen[] | null>(null);
+  const gone = useRef(new Map<string, Stand>());
+  const known = useRef<Set<string> | null>(null);
+  const arriving = useRef(new Map<string, number>());
+  const land = useRef<string | null>(null);
+  const shape = useRef("");
+  const [, bump] = useReducer((x: number) => x + 1, 0);
+  const shapeNow = `${by}|${view?.filter.sig ?? ""}`;
+  if (shape.current !== shapeNow) {
+    shape.current = shapeNow;
+    prior.current = null;
+    known.current = null;
+  }
+  const freshSeen = fresh ? seenOf(fresh) : [];
+  const freshKeys = new Set(freshSeen.map((x) => x.key));
+  const focusLeft = !!spot.current?.key && !freshKeys.has(spot.current.key);
+  const at = Date.now();
+  let L = fresh;
+  let held: string[] = [];
+  const stands = new Map<string, Stand[]>();
+  if (fresh && view && prior.current && !edge.live && !focusLeft) {
+    const was = new Set(prior.current.map((x) => x.key));
+    const hold = new Set(freshSeen.filter((x) => !was.has(x.key)).map((x) => x.key));
+    held = [...hold];
+    const keep = (r: IssueRow) => !hold.has(r.key);
+    const groups = hold.size
+      ? fresh.groups.map((g) => ({ ...g, items: g.items.filter((x) => !x.r || keep(x.r)), rows: g.rows.filter(keep), quiet: g.quiet.filter(keep) })).filter((g) => g.rows.length)
+      : fresh.groups;
+    for (const p of prior.current) {
+      if (freshKeys.has(p.key)) {
+        gone.current.delete(p.key);
+        continue;
+      }
+      let g = gone.current.get(p.key);
+      if (!g) {
+        g = { ...p, text: goneText(view, p.label), until: at + GONE_MS };
+        gone.current.set(p.key, g);
+      }
+      if (g.until > at) stands.set(g.gid, [...(stands.get(g.gid) ?? []), g]);
+    }
+    L = { ...fresh, groups };
+  } else gone.current.clear();
+  if (L) {
+    const shown = seenOf(L);
+    prior.current = [...shown, ...[...stands.values()].flat()];
+    const was = known.current;
+    for (const x of shown) if (was && !was.has(x.key)) arriving.current.set(x.key, at + flashMs());
+    known.current = new Set([...(was ?? []), ...shown.map((x) => x.key)]);
+  }
+  const ghosts = L ? [...stands].filter(([gid]) => !L?.groups.some((g) => g.id === gid)) : [];
+  const wake = Math.min(...[...stands.values()].flat().map((x) => x.until), ...arriving.current.values());
+  useEffect(() => {
+    if (wake === Infinity) return;
+    const t = window.setTimeout(() => {
+      const now = Date.now();
+      for (const [k, until] of arriving.current) if (until <= now) arriving.current.delete(k);
+      bump();
+    }, Math.max(0, wake - Date.now()));
+    return () => window.clearTimeout(t);
+  }, [wake]);
+  const showHeld = () => {
+    land.current = held[0] ?? null;
+    prior.current = null;
+    edge.toTop();
+    setSaid(`Showing ${held.length} new in Issues in progress.`);
+    bump();
+  };
+  useLayoutEffect(() => {
+    const k = land.current;
+    if (!k) return;
+    land.current = null;
+    const el = [...(edge.el()?.querySelectorAll<HTMLElement>(".ix-row") ?? [])].find((r) => r.dataset.key === k);
+    const to = !el ? null : el.closest("[hidden]") ? el.closest<HTMLElement>("[data-group]")?.querySelector<HTMLElement>(".ix-hd") : el;
+    if (to) focusStop(to);
+  });
   const loaded = L !== null;
   const [menuOn, menu] = useRowMenu(".ix-row", ticketMenu);
   const [show, setShow] = usePaneMemory<string | null>(TICKET_SHOW_KEY, null);
@@ -679,7 +815,7 @@ export function IssuesInProgress() {
     if (to ? !e.currentTarget.contains(to) : shownEl(e.target)) spot.current = null;
   };
 
-  const ctx: RowCtx = { now, busy, act, jump, wopen, flipWorkers, external };
+  const ctx: RowCtx = { now, busy, act, jump, wopen, flipWorkers, external, arrive: (k) => (arriving.current.get(k) ?? 0) > at };
   const unmatched = !!view?.filter.on;
 
   return (
@@ -705,6 +841,11 @@ export function IssuesInProgress() {
             {allOpen ? "Fold healthy" : "Expand all"}
           </button>
         ) : null}
+        {held.length ? (
+          <button type="button" className="ix-new" aria-label={`Show ${held.length} new in Issues in progress`} onClick={showHeld}>
+            {held.length} new
+          </button>
+        ) : null}
       </div>
       {err ? (
         <p className="ix-err" role="alert">
@@ -714,8 +855,8 @@ export function IssuesInProgress() {
           </button>
         </p>
       ) : null}
-      {L.groups.length ? (
-        <div className="ix-list" role="list" aria-label="Issues in progress" onContextMenu={menuOn.onContextMenu} onKeyDown={menuOn.onKeyDown}>
+      {L.groups.length || ghosts.length ? (
+        <div ref={edge.ref} className="ix-list" role="list" aria-label="Issues in progress" onContextMenu={menuOn.onContextMenu} onKeyDown={menuOn.onKeyDown} {...edge.props}>
           {L.groups.map((g) => (
             <Group
               key={g.id}
@@ -724,10 +865,20 @@ export function IssuesInProgress() {
               open={isOpen(g)}
               quietOpen={quietOpen(g)}
               deco={L.deco}
+              stands={stands.get(g.id) ?? NO_STANDS}
               ctx={ctx}
               onToggle={() => toggle(g)}
               onQuiet={() => toggleQuiet(g)}
             />
+          ))}
+          {ghosts.map(([gid, list]) => (
+            <div key={`ghost:${gid}`} role="listitem" className="ix-group" data-group={gid} data-ghost="">
+              <div role="list" aria-label="Tickets that left">
+                {list.map((x) => (
+                  <GoneLine key={`gone:${x.key}`} s={x} />
+                ))}
+              </div>
+            </div>
           ))}
         </div>
       ) : (

@@ -371,6 +371,56 @@ describe("Issues in progress pane", () => {
     expect(head("repo:acme/widgets")).toHaveFocus();
   });
 
+  describe("live updates", () => {
+    const list = () => screen.getByRole("list", { name: "Issues in progress" });
+    const base = () => [ticket(12, { status: "running" }), ticket(13)];
+
+    it("flashes a ticket that arrives while the list is live", async () => {
+      const { user, emit } = await mount({ tree: base() });
+      await user.click(head("repo:acme/widgets"));
+      act(() => (document.activeElement as HTMLElement).blur());
+      fireEvent.pointerLeave(list());
+      await emit(boardState({ rev: 2, tree: [...base(), ticket(14)] }));
+      expect(row("th-14")).toHaveAttribute("data-arrive");
+      expect(row("th-12")).not.toHaveAttribute("data-arrive");
+    });
+
+    it("holds a new ticket while the pointer is over the list, then shows it from N new and focuses it", async () => {
+      const { user, emit } = await mount({ tree: base() });
+      await user.click(head("repo:acme/widgets"));
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, tree: [...base(), ticket(14)] }));
+      expect(row("th-14")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Show 1 new in Issues in progress" }));
+      expect(row("th-14")).toHaveAttribute("data-arrive");
+      expect(document.activeElement).toBe(row("th-14"));
+      expect(screen.queryByRole("button", { name: /new in Issues in progress/ })).toBeNull();
+    });
+
+    it("keeps a stand-in line for a ticket that leaves while held", async () => {
+      const { user, emit } = await mount({ tree: [...base(), ticket(14)] });
+      await user.click(head("repo:acme/widgets"));
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, tree: [ticket(12, { status: "running", done: true }), ticket(14)] }));
+      const lines = () => [...group("repo:acme/widgets").querySelectorAll<HTMLElement>("[data-key]")].map((el) => (el.dataset.gone === undefined ? el.dataset.key : el.textContent));
+      expect(lines()).toEqual(["widgets#12 finished and moved to Done", "widgets#13 left the board", "th-14"]);
+      await act(() => vi.advanceTimersByTimeAsync(4000));
+      expect(lines()).toEqual(["th-14"]);
+    });
+
+    it("drops the stand-ins and shows held tickets once the pointer leaves", async () => {
+      const { user, emit } = await mount({ tree: base() });
+      await user.click(head("repo:acme/widgets"));
+      act(() => (document.activeElement as HTMLElement).blur());
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, tree: [ticket(13), ticket(14)] }));
+      expect(group("repo:acme/widgets").querySelector("[data-gone]")).toHaveTextContent("widgets#12 left the board");
+      fireEvent.pointerLeave(list());
+      expect(group("repo:acme/widgets").querySelector("[data-gone]")).toBeNull();
+      expect(row("th-14")).not.toBeNull();
+    });
+  });
+
   describe("row menu", () => {
     it("opens on right click with the ticket's actions and runs them", async () => {
       const tree = [
