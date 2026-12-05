@@ -1,0 +1,61 @@
+import { expect, test } from "@playwright/test";
+import { boardState, gateCards, liveStream, pane, serveBoard, watchCsp } from "./board";
+
+let violations: (() => Promise<string[]>) | null = null;
+
+test.beforeEach(async ({ page }) => {
+  violations = await watchCsp(page);
+});
+
+test.afterEach(async ({}, testInfo) => {
+  if (!violations || testInfo.status === "skipped") return;
+  const seen = await violations();
+  violations = null;
+  expect(seen).toEqual([]);
+});
+
+const ago = (m: number) => new Date(Date.now() - m * 60000).toISOString();
+
+function ticket(n: number) {
+  return { thread: `th-${n}`, label: `widgets#${n}`, issue: `acme/widgets#${n}`, repo: "acme/widgets", title: `Ticket ${n}`, status: "running", done: false, workers: [], upAt: ago(10), lastProgressAt: ago(10) };
+}
+
+test("holds new cards while the pointer rests on Needs you and keeps a line for one that resolved", async ({ page }) => {
+  const [c0, c1, c2] = gateCards(3);
+  const first = { ...boardState([c0, c1]), tree: [ticket(10), ticket(11)] };
+  const emit = await liveStream(page, first);
+  await serveBoard(page, first);
+  await page.goto("./");
+  const needs = pane(page, "needs");
+  await expect(needs.locator("article.nc")).toHaveCount(2);
+  await needs.locator('article[data-card="c0"] .nc-title').hover();
+  const blocker = { ...(c2 as object), kind: "blocker", text: "CI is red" };
+  await emit({ ...first, rev: 2, cards: [c0, blocker] });
+  await expect(needs.getByRole("button", { name: "Show 1 new - 1 blocker in Needs you" })).toBeVisible();
+  await expect(needs.locator('article[data-card="c2"]')).toHaveCount(0);
+  await expect(needs.locator(".nc-gone")).toHaveText("c1 resolved");
+  await page.mouse.move(0, 0);
+  await expect(needs.locator('article[data-card="c2"]')).toBeVisible();
+  await expect(needs.locator(".nc-gone")).toHaveCount(0);
+});
+
+test("holds a new ticket while the pointer rests on Issues in progress", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the phone shows one pane at a time and has no hover");
+  const first = { ...boardState(), tree: [ticket(10), ticket(11)] };
+  const emit = await liveStream(page, first);
+  await serveBoard(page, first);
+  await page.goto("./");
+  const issues = pane(page, "issues");
+  const head = issues.locator(".ix-hd").first();
+  if ((await head.getAttribute("aria-expanded")) === "false") await head.click();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await expect(issues.locator(".ix-row")).toHaveCount(2);
+  await issues.locator('.ix-row[data-key="th-10"] .ix-age').hover();
+  await emit({ ...first, rev: 2, tree: [ticket(10), ticket(12)] });
+  await expect(issues.getByRole("button", { name: "Show 1 new in Issues in progress" })).toBeVisible();
+  await expect(issues.locator('.ix-row[data-key="th-12"]')).toHaveCount(0);
+  await expect(issues.locator(".ix-gone")).toHaveText("widgets#11 left the board");
+  await page.mouse.move(0, 0);
+  await expect(issues.locator('.ix-row[data-key="th-12"]')).toBeVisible();
+  await expect(issues.locator(".ix-gone")).toHaveCount(0);
+});
