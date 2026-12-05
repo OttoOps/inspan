@@ -57,7 +57,7 @@ own list under the pointer. Needs you takes at most 40% of the height, or
 26% of the height or 240 px, whichever is less, and scrolls its own table
 under a fixed header row. Issues in progress and PRs in progress together
 keep at least 280 px, or 25% of the height when that is less, but never
-under 180 px; once the columns stack, the two panes split that height. Needs
+under 180 px; at 1120 px and below the two stack and split that height. Needs
 you keeps every card it can show within its 40%, and Initiatives gives up
 height first, down to its column headers and one row. When the window is too
 short for all of that, or smaller than the sizes above, the view scrolls as
