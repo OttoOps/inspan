@@ -36,7 +36,7 @@ import {
   type Section,
 } from "./conf";
 import { buildSection, collectFields, type Item } from "./sections";
-import { applyEdits, confStash, editClashes, type ConfEdit, type ConfStash } from "./stash";
+import { applyEdits, confStash, editClashes, type ConfStash } from "./stash";
 
 export interface ProviderModel {
   id: string;
@@ -168,7 +168,7 @@ export class ConfModel {
   alertSeq = 0;
 
   private restored = false;
-  private clash: { revision: string | null; edits: Map<string, ConfEdit> } | null = null;
+  private staleKept = false;
   private version = 0;
   private readonly listeners = new Set<() => void>();
 
@@ -599,7 +599,7 @@ export class ConfModel {
     this.data = d;
     this.restart = d.restart;
     if (!fresh) return;
-    this.clash = null;
+    this.staleKept = false;
     this.revision = d.revision;
     this.base = isObj(d.file) && !inexact(d.file) && !confListText(d.file) ? copyJson(d.file) : null;
     this.draft = copyJson(this.base);
@@ -624,8 +624,8 @@ export class ConfModel {
         this.stale = { changed };
         this.alert("The file changed on disk since you opened it. Your edits can't be saved over it.");
       } else {
-        if (!this.dirty()) this.clash = null;
-        if (!this.clash) this.stale = null;
+        if (!this.dirty()) this.staleKept = false;
+        if (!this.staleKept) this.stale = null;
         this.apply(d);
         this.restore();
       }
@@ -639,8 +639,7 @@ export class ConfModel {
 
   stash(): ConfStash | null {
     if (!this.dirty()) return null;
-    const clash = this.clash;
-    const out = confStash({
+    return confStash({
       revision: this.revision,
       tab: this.tab,
       base: this.base,
@@ -650,9 +649,8 @@ export class ConfModel {
       newPool: this.newPool,
       renaming: this.renaming,
       renameText: this.renameText,
-      pinned: clash ? [...clash.edits.values()] : [],
+      stale: this.stale?.changed ?? null,
     });
-    return out && clash ? { ...out, revision: clash.revision } : out;
   }
 
   private restore(): void {
@@ -669,17 +667,16 @@ export class ConfModel {
     this.renameText = this.renaming === null ? "" : (s.renameText ?? "");
     this.tab = s.tab;
     this.said = "Your unsaved changes from before you signed in are back." + (s.held ? " Edits to upstreams and edits that may hold a secret were not kept." : "");
-    if (clashes.length) {
-      const keys = new Set(clashes.map(pathKey));
-      this.clash = { revision: s.revision, edits: new Map(s.edits.filter((e) => keys.has(pathKey(e.path))).map((e) => [pathKey(e.path), e])) };
-      this.stale = { changed: clashes.map(pathKey) };
+    if (clashes.length || s.stale) {
+      this.staleKept = true;
+      this.stale = { changed: [...new Set([...(s.stale ?? []), ...clashes.map(pathKey)])] };
       this.alert("The file changed on disk since you opened it. Your edits can't be saved over it.");
     }
     this.buildAll();
   }
 
   resetDraft(): void {
-    this.clash = null;
+    this.staleKept = false;
     this.draft = copyJson(this.base);
     this.bad.clear();
     this.unmixed.clear();

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useBoardStore } from "../store/react";
-import { copyJson, getAt, hasOwn, isObj, pathKey, sameJson, setAt, within, type Json, type JsonObj, type Path, type Section } from "./conf";
+import { copyJson, getAt, hasOwn, isObj, sameJson, setAt, within, type Json, type JsonObj, type Path, type Section } from "./conf";
 import { STASH_PREFIX as PREFIX, SECRET, secretText } from "./stashKey";
 
 export type StashPart = "dialog" | "conf" | "workflow" | `models:${string}`;
@@ -49,9 +49,9 @@ export function useAuthStash(part: StashPart, get: () => unknown): void {
 }
 
 const secretJson = (v: Json | undefined): boolean =>
-  typeof v === "string" ? secretText(v) : !!v && typeof v === "object" && Object.entries(v).some(([k, x]) => SECRET.test(k) || secretJson(x));
+  typeof v === "string" ? secretText(v) : !!v && typeof v === "object" && Object.entries(v).some(([k, x]) => secretText(k) || secretJson(x));
 
-const secretEdit = (e: ConfEdit): boolean => e.path[0] === "upstreams" || e.path.some((s) => SECRET.test(s)) || secretJson(e.value) || secretJson(e.was);
+const secretEdit = (e: ConfEdit): boolean => e.path[0] === "upstreams" || e.path.some((s) => secretText(s)) || secretJson(e.value) || secretJson(e.was);
 
 const secretBad = (key: string, text: string): boolean => key === "" || within(key, "upstreams") || SECRET.test(key) || secretText(text);
 
@@ -70,6 +70,7 @@ export interface ConfStash {
   newPool: string;
   renaming: string | null;
   renameText: string;
+  stale: string[] | null;
   held: boolean;
 }
 
@@ -93,25 +94,27 @@ export function confStash(o: {
   newPool: string;
   renaming: string | null;
   renameText: string;
-  pinned?: readonly ConfEdit[];
+  stale?: readonly string[] | null;
 }): ConfStash | null {
   if (!o.draft) return null;
-  const draft = o.draft;
-  const pins = (o.pinned ?? []).map((p): ConfEdit => {
-    const v = getAt(draft, p.path);
-    return { path: p.path, ...(v === undefined ? {} : { value: copyJson(v) }), ...(p.was === undefined ? {} : { was: copyJson(p.was) }) };
-  });
-  const all = [...confEdits(o.base ?? undefined, draft).filter((e) => !pins.some((p) => within(pathKey(e.path), pathKey(p.path)))), ...pins];
-  const edits = all.filter((e) => !secretEdit(e));
+  const all = confEdits(o.base ?? undefined, o.draft);
   const bad = [...o.bad].flatMap(([k, b]) => (b.text === undefined ? [] : [[k, { message: b.message, text: b.text }] as [string, { message: string; text: string }]]));
-  const kept = bad.filter(([k, b]) => !secretBad(k, b.text));
-  const renames = [...o.renames].filter(([a, b]) => !secretText(a) && !secretText(b));
-  const newPool = secretText(o.newPool) ? "" : o.newPool;
   const typed = o.renaming !== null && o.renameText.trim() !== o.renaming;
-  const renaming = typed && !secretText(o.renameText) ? o.renaming : null;
-  const held = edits.length < all.length || kept.length < bad.length || renames.length < o.renames.size || newPool !== o.newPool || renaming !== (typed ? o.renaming : null);
+  const pools =
+    all.some((e) => e.path[0] === "pools" && secretEdit(e)) ||
+    bad.some(([k, b]) => within(k, "pools") && secretBad(k, b.text)) ||
+    [...o.renames].some(([a, b]) => secretText(a) || secretText(b)) ||
+    secretText(o.newPool) ||
+    (typed && (secretText(o.renaming ?? "") || secretText(o.renameText)));
+  const edits = all.filter((e) => !secretEdit(e) && !(pools && e.path[0] === "pools"));
+  const kept = bad.filter(([k, b]) => !secretBad(k, b.text) && !(pools && within(k, "pools")));
+  const renames = pools ? [] : [...o.renames];
+  const newPool = pools ? "" : o.newPool;
+  const renaming = typed && !pools ? o.renaming : null;
+  const stale = o.stale ? o.stale.filter((k) => !secretText(k)) : null;
+  const held = edits.length < all.length || kept.length < bad.length || pools;
   if (!edits.length && !kept.length && !renames.length && !newPool.trim() && renaming === null && !held) return null;
-  return { revision: o.revision, tab: o.tab, edits, bad: kept, renames, newPool, renaming, renameText: renaming === null ? "" : o.renameText, held };
+  return { revision: o.revision, tab: o.tab, edits, bad: kept, renames, newPool, renaming, renameText: renaming === null ? "" : o.renameText, stale, held };
 }
 
 export function applyEdits(base: JsonObj | null, edits: readonly ConfEdit[]): JsonObj {
