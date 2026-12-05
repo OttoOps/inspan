@@ -717,8 +717,10 @@ export function IssuesInProgress() {
         if (el && shownEl(el)) {
           el.scrollIntoView?.({ block: "nearest" });
           el.focus({ preventScroll: true });
-        } else if (left-- > 0) requestAnimationFrame(seek);
-        else setSaid(`${card.id} is no longer waiting in Needs you.`);
+        } else if (left-- > 0) {
+          document.querySelector<HTMLElement>('[data-pane="needs"] .nc-new')?.click();
+          requestAnimationFrame(seek);
+        } else setSaid(`${card.id} is no longer waiting in Needs you.`);
       };
       requestAnimationFrame(seek);
     },

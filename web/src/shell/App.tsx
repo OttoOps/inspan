@@ -449,6 +449,11 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
             then?.(card);
             return true;
           }
+          const more = key ? pane.querySelector<HTMLElement>(".nc-new") : null;
+          if (more) {
+            more.click();
+            return false;
+          }
           if (id) return false;
           const top = pane.querySelector<HTMLElement>("article.nc:not([data-stale])") ?? pane.querySelector<HTMLElement>(".all-clear");
           if (top) focusStop(top);

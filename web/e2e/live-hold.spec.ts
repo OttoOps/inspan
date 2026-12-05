@@ -59,3 +59,22 @@ test("holds a new ticket while the pointer rests on Issues in progress", async (
   await expect(issues.locator('.ix-row[data-key="th-12"]')).toBeVisible();
   await expect(issues.locator(".ix-gone")).toHaveCount(0);
 });
+
+test("Go to card shows a card held behind N new", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the phone shows one pane at a time");
+  const cards = gateCards(3);
+  const tree = cards.map((_, i) => ({ ...ticket(i + 10), thread: `thread-${i}` }));
+  const first = { ...boardState(cards.slice(0, 2)), tree };
+  const emit = await liveStream(page, first);
+  await serveBoard(page, first);
+  await page.goto("./");
+  const needs = pane(page, "needs");
+  await expect(needs.locator("article.nc")).toHaveCount(2);
+  await needs.locator('article[data-card="c0"] .nc-title').hover();
+  await emit({ ...first, rev: 2, cards });
+  await expect(needs.getByRole("button", { name: "Show 1 new in Needs you" })).toBeVisible();
+  const go = pane(page, "issues").locator('.ix-row[data-key="thread-2"] .ix-needs');
+  await go.focus();
+  await page.keyboard.press("Enter");
+  await expect(needs.locator('article[data-card="c2"]')).toBeFocused();
+});
