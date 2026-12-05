@@ -218,6 +218,7 @@ interface TreeTicket {
   title?: string;
   humanTitle?: string;
   gate?: string;
+  done?: boolean;
 }
 
 function asTicket(v: JsonValue): TreeTicket | null {

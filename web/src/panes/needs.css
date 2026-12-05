@@ -115,6 +115,7 @@
 }
 .nc-btag { flex: none; font-weight: 700; color: var(--red-text); }
 .nc-bchain { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--fg-2); }
+.nc-btn.nc-bnbtn { flex: none; min-height: 24px; padding: 0 6px; font-size: 12.5px; }
 
 .nc-reply { display: flex; flex-wrap: wrap; gap: 8px; }
 .nc-reply input {

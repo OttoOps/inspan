@@ -64,6 +64,10 @@ describe("Keyboard shortcuts dialog", () => {
     for (const k of ["r", "1 to 9 on a card", "g t, g p", "g i, g s, g r", "Home, End"]) expect(terms).toContain(k);
     expect(keyOf("Esc")?.[1]).toContain("go from a field back to its list");
   });
+
+  it("says Shift+F10 opens actions for a card, a row or a graph issue", () => {
+    expect(keyOf("Shift+F10")?.[1]).toBe("Actions for the focused card, row or graph issue");
+  });
 });
 
 describe("the listed keys reach a handler", () => {
