@@ -128,6 +128,18 @@ describe("Finished pane", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Settle widgets#12: ticket is still open");
     await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Settle widgets#12" }));
+  });
+
+  it("returns focus to the Finished tab when the failed control has gone", async () => {
+    const { api, user, emit } = await mount(archive());
+    vi.mocked(api.settleTicket).mockRejectedValueOnce(new Error("ticket is still open"));
+    await user.click(screen.getByRole("button", { name: "Settle widgets#12" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    const next = archive();
+    await emit({ ...next, tree: next.tree.slice(1) });
+    await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Close" }));
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Done, 1" }));
   });
 
   it("holds a newly finished ticket while the pointer is over Done", async () => {
