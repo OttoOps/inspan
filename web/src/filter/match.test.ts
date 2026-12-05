@@ -7,7 +7,7 @@ import { boardState, card } from "../test/fixtures";
 import { flowWith, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { describeSpec, filterOf, normSpec, specKey } from "./contexts";
 import { lookupOf, reposOf } from "./lookup";
-import { cardDesc, extOf, filterCtx, filtering, groupMatches, knownPlaces, matches, NO_FILTER, phaseOf, placeMatch, prDesc, projectValues, shownCount, ticketDesc, type Filter, termsOf, textHit } from "./match";
+import { cardDesc, extOf, filterCtx, filtering, groupMatches, knownPlaces, matches, NO_FILTER, phaseOf, placeMatch, prDesc, projectValues, settledDesc, shownCount, ticketDesc, type Filter, termsOf, textHit } from "./match";
 
 const f = (over: Partial<{ projects: string[]; statuses: string[]; kinds: string[]; q: string }> = {}): Filter => filterOf(over);
 const tix = (b: BoardState) => ticketsOf(b.tree);
@@ -189,5 +189,14 @@ describe("GitHub lookups", () => {
     const loose = (n: number, repo: string) => ({ ...pr(n, { url: `https://github.com/${repo}/pull/${n}` }), thread: "solo", issueRef: `${repo}#4` });
     const b = boardState({ tree: [ticket(1, { repo: "acme/widgets" })], loosePrs: [loose(7, "acme/plugin"), loose(8, "acme/widgets")] as never });
     expect(reposOf(knownPlaces(b))).toEqual(["acme/widgets", "acme/plugin"]);
+  });
+});
+
+describe("settledDesc", () => {
+  it("finds a settled ticket by its issue title and number", () => {
+    const t = ticketsOf([ticket(5, { title: "", humanTitle: "Ledger export", issueTitle: "Export the ledger" } as never)])[0]!;
+    const d = settledDesc({ kind: "t", key: "t:th-5", t } as never);
+    expect(textHit(d.text, termsOf("ledger export"))).toBe(true);
+    expect(textHit(d.text, termsOf("export the ledger"))).toBe(true);
   });
 });

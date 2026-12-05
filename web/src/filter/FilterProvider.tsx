@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useStat
 import { cardInstance } from "../api/board";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { FeedEntry, SettledItem } from "../panes/activity";
 import { newDesc } from "../panes/newIssues";
 import type { PrRow } from "../panes/prs";
 import type { Ticket, TicketGroup } from "../panes/tickets";
@@ -9,7 +10,22 @@ import { modalOpen, typingInto } from "../shell/keys";
 import { useBoard, useBoardStore } from "../store/react";
 import { browserStorage, normSpec, specOf, type CtxStorage } from "./contexts";
 import { cardSeen, FilterController, type FilterSnapshot } from "./controller";
-import { cardDesc, extOf, filterCtx, filtering, groupMatches, matches, NO_FILTER, prDesc, shownCount, ticketDesc, type Desc, type Filter } from "./match";
+import {
+  cardDesc,
+  extOf,
+  feedDesc,
+  filterCtx,
+  filtering,
+  groupMatches,
+  matches,
+  NO_FILTER,
+  prDesc,
+  settledDesc,
+  shownCount,
+  ticketDesc,
+  type Desc,
+  type Filter,
+} from "./match";
 
 const FilterContext = createContext<FilterController | null>(null);
 
@@ -65,6 +81,8 @@ export interface BoardFilter {
   group(g: TicketGroup): boolean;
   newIssue(i: NewIssueView): boolean;
   flowIssue(i: FlowIssueLike, phase: readonly string[]): boolean;
+  feed(f: FeedEntry): boolean;
+  settled(it: SettledItem): boolean;
   count(n: number, total: number): number | string;
 }
 
@@ -82,7 +100,7 @@ export function flowIssueDesc(i: FlowIssueLike, phase: readonly string[]): Desc 
 }
 
 function everything(on: boolean, filter: Filter): BoardFilter {
-  return { on, filter, sig: "", card: yes, ticket: yes, ticketWith: yes, pr: yes, group: yes, newIssue: yes, flowIssue: yes, count: (n, total) => shownCount(n, total, on) };
+  return { on, filter, sig: "", card: yes, ticket: yes, ticketWith: yes, pr: yes, group: yes, newIssue: yes, flowIssue: yes, feed: yes, settled: yes, count: (n, total) => shownCount(n, total, on) };
 }
 
 export function useBoardFilter(): BoardFilter {
@@ -110,6 +128,8 @@ export function useBoardFilter(): BoardFilter {
       group: (g) => groupMatches(g, filter, ctx),
       newIssue: (i) => matches(newDesc(i), filter, ctx.known),
       flowIssue: (i, phase) => matches(flowIssueDesc(i, phase), filter, ctx.known),
+      feed: (f) => matches(feedDesc(f, ctx), filter, ctx.known),
+      settled: (it) => matches(settledDesc(it), filter, ctx.known),
       count: (n, total) => shownCount(n, total, true),
     };
   }, [filter, board, flow, sends]);

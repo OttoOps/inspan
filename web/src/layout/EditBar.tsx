@@ -73,7 +73,7 @@ function SaveForm({ layout, onClose }: { layout: LayoutStore; onClose: () => voi
   );
 }
 
-export function EditBar({ panes, layout, onDone }: { panes: readonly PaneSpec[]; layout: LayoutStore; onDone: () => void }) {
+export function EditBar({ panes, dock = [], layout, onDone }: { panes: readonly PaneSpec[]; dock?: readonly PaneSpec[]; layout: LayoutStore; onDone: () => void }) {
   const [saving, setSaving] = useState(false);
   const presetId = useId();
   return (
@@ -100,6 +100,14 @@ export function EditBar({ panes, layout, onDone }: { panes: readonly PaneSpec[];
             <PaneToggle key={spec.id} spec={spec} onToggle={layout.toggle} />
           ))}
         </div>
+        {dock.length ? (
+          <div className="edit-panes edit-dock" role="group" aria-label="Dock panes from other views">
+            <span className="edit-label">Dock</span>
+            {dock.map((spec) => (
+              <PaneToggle key={spec.id} spec={spec} onToggle={layout.toggle} />
+            ))}
+          </div>
+        ) : null}
         <button type="button" className="edit-btn is-primary edit-done" onClick={onDone}>
           Done
         </button>

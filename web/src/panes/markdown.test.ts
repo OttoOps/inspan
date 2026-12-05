@@ -47,6 +47,32 @@ describe("mdBlocks inline work", () => {
   });
 });
 
+describe("mdBlocks on a cut answer", () => {
+  const tail = (src: string, cut = true) => {
+    const b = mdBlocks(src, cut)[0];
+    return b?.t === "p" ? b.lines.at(-1) : undefined;
+  };
+
+  it("keeps a link the server cut short as text", () => {
+    expect(tail("See https://github.com/acme/widgets/pull/8...")).toEqual([{ t: "text", s: "See ..." }]);
+    expect(tail("See [the PR](https://github.com/acme/widgets/pu...")).toEqual([{ t: "text", s: "See the PR..." }]);
+    expect(tail("See [https://github.com/acme/widgets/pull/81 here](https://github.com/acme/widgets/pu...")).toEqual([
+      { t: "text", s: "See https://github.com/acme/widgets/pull/81 here..." },
+    ]);
+  });
+
+  it("keeps a cut link in the last table cell as text", () => {
+    const b = mdBlocks("| PR | link |\n| --- | --- |\n| one | https://github.com/acme/widgets/pull/8...", true)[0];
+    expect(b?.t === "table" ? b.rows.at(-1)?.at(-1) : undefined).toEqual([{ t: "text", s: "..." }]);
+  });
+
+  it("links a whole URL and leaves an uncut answer alone", () => {
+    expect(tail("Done. https://example.test/a and more...")?.[1]).toMatchObject({ t: "a", href: "https://example.test/a" });
+    expect(tail("See https://github.com/acme/widgets/pull/8...", false)?.[1]).toMatchObject({ t: "a", href: "https://github.com/acme/widgets/pull/8" });
+    expect(tail("[a](https://x.test/a) and [b](https://x.test/b)")?.filter((n) => n.t === "a")).toHaveLength(2);
+  });
+});
+
 describe("mdBlocks tables", () => {
   it("leaves a table wider than the column cap as text", () => {
     const head = Array.from({ length: TABLE_MAX_COLS + 1 }, (_, i) => `c${i}`).join(" | ");

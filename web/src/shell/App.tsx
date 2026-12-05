@@ -20,7 +20,7 @@ import { Telemetry } from "./Telemetry";
 import { NEXT_THEME, TopBar } from "./TopBar";
 import { useViewportBucket } from "./useBucket";
 import { usePrefs } from "./usePrefs";
-import { initialView, PaneStack, saveView, SoloPane, viewFromHash, viewOfPane, VIEWS, viewSpec, ViewTabs, type ViewId } from "./views";
+import { initialView, PanePair, PaneStack, saveView, SoloPane, viewFromHash, viewOfPane, VIEWS, viewSpec, ViewTabs, type ViewId } from "./views";
 
 export interface AppProps {
   initialPrefs: Prefs;
@@ -41,7 +41,7 @@ export function App({ initialPrefs, storage }: AppProps) {
   const reveal = useCallback(
     (id: string) => {
       const owner = viewOfPane(id);
-      if (owner) setView(owner);
+      if (owner && !nav.owns(id)) setView(owner);
       nav.reveal(id);
     },
     [nav, setView],
@@ -86,6 +86,10 @@ const SKIPS: Readonly<Record<ViewId, ReadonlyArray<readonly [string, string]>>> 
     ["flow", "Flow queue"],
     ["runs", "Flow runs"],
     ["routing", "Launch routing"],
+  ],
+  activity: [
+    ["activity", "Activity"],
+    ["finished", "Finished"],
   ],
 };
 
@@ -274,7 +278,7 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
   const solo = spec.solo;
 
   return (
-    <div className="app" data-sidebar={sidebar && !solo && !spec.stack ? "" : undefined} data-view={view}>
+    <div className="app" data-sidebar={sidebar && !solo && !spec.stack && !spec.pair ? "" : undefined} data-view={view}>
       {auth ? null : (
         <nav className="skips" aria-label="Skip links">
           {SKIPS[view].map(([id, name]) => (
@@ -321,9 +325,12 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
           <SoloPane spec={solo} />
         ) : spec.stack ? (
           <PaneStack panes={spec.panes} />
+        ) : spec.pair ? (
+          <PanePair panes={spec.panes} />
         ) : (
           <Workbench
             panes={spec.panes}
+            dock={spec.dock}
             presets={BUILTIN_ARRANGEMENTS}
             sidebar={prefs.skin === "workspace"}
             bucket={bucket}

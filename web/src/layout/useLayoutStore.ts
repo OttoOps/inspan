@@ -45,6 +45,7 @@ export interface LayoutStore {
 
 interface Options {
   panes: readonly PaneSpec[];
+  base?: readonly PaneSpec[];
   builtins: readonly BuiltinPreset[];
   bucket: Bucket;
   storage: PrefStorage | null;
@@ -60,11 +61,12 @@ function customPresets(data: unknown): LayoutPreset[] {
   return Array.isArray(presets) ? (presets as LayoutPreset[]).filter((p) => !p.builtin) : [];
 }
 
-export function useLayoutStore({ panes, builtins, bucket, storage, controller }: Options): LayoutStore {
+export function useLayoutStore({ panes, base = panes, builtins, bucket, storage, controller }: Options): LayoutStore {
   const store = useBoardStore();
   const queue = saveQueueFor(store.layoutClient);
   const data = useBoard((s) => s.layouts.data);
   const ids = useMemo(() => panes.map((p) => p.id), [panes]);
+  const baseIds = useMemo(() => base.map((p) => p.id), [base]);
   const api = useRef<DockviewApi | null>(null);
   const ready = useRef<DockviewApi | null>(null);
   const applied = useRef<string | null>(null);
@@ -91,8 +93,8 @@ export function useLayoutStore({ panes, builtins, bucket, storage, controller }:
   }, []);
 
   const current = useCallback(
-    (dock: DockviewApi) => asJson(serializeLayout(dock, ids, controller.foldedSizes())),
-    [ids, controller],
+    (dock: DockviewApi) => asJson(serializeLayout(dock, baseIds, controller.foldedSizes())),
+    [baseIds, controller],
   );
 
   const settleNow = useCallback(
@@ -128,7 +130,7 @@ export function useLayoutStore({ panes, builtins, bucket, storage, controller }:
         const preset = loaded ? null : ((source.layout === null ? builtin(source.preset) : null) ?? fallback);
         if (loaded && doc) {
           const hidden = new Set(doc.inspan.hidden);
-          for (const id of ids) if (!hidden.has(id) && !dock.getPanel(id)) controller.show(id);
+          for (const id of baseIds) if (!hidden.has(id) && !dock.getPanel(id)) controller.show(id);
           pendingSize.current = null;
         } else if (preset) {
           preset.arrangement.place(dock, panes);
@@ -142,7 +144,7 @@ export function useLayoutStore({ panes, builtins, bucket, storage, controller }:
       controller.syncHeaders();
       requestAnimationFrame(() => settleNow(dock));
     },
-    [controller, ids, panes, builtin, fallback, markActive, settleNow],
+    [controller, ids, baseIds, panes, builtin, fallback, markActive, settleNow],
   );
 
   const send = useCallback(

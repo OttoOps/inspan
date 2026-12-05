@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useContext, useRef, useState, type KeyboardEvent } from "react";
 import { Icon } from "./icons";
 import { PaneNavContext, useRegisterReveal } from "./nav";
 import type { PaneSpec } from "./registry";
@@ -67,9 +67,11 @@ export function PhoneTabs({ panes }: { panes: readonly PaneSpec[] }) {
     [panes],
   );
   useRegisterReveal(reveal);
+  const outer = useContext(PaneNavContext);
+  const revealHere = useCallback((id: string) => (panes.some((p) => p.id === id) ? setActive(id) : outer(id)), [panes, outer]);
 
   return (
-    <PaneNavContext.Provider value={reveal}>
+    <PaneNavContext.Provider value={revealHere}>
       <div className="phone">
         <div className="phone-bar" role="tablist" aria-label="Board sections" ref={bar}>
           {panes.map((spec, i) => (

@@ -1,0 +1,160 @@
+import { act, fireEvent, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BoardState } from "../api/generated/BoardState";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { FilterBar } from "../filter/FilterBar";
+import { FilterProvider } from "../filter/FilterProvider";
+import { boardState } from "../test/fixtures";
+import { minsAgo, mountPane, NOW, ticket } from "../test/tickets";
+import { Activity, useActivitySummary } from "./Activity";
+import type { FeedEntry } from "./activity";
+
+function Summary() {
+  const s = useActivitySummary();
+  return <p data-testid="summary">{`${s.count ?? "-"} ${s.text}`}</p>;
+}
+
+const ev = (handle: string, label: string, ticket: string, head: string, mins: number): FeedEntry => ({
+  handle,
+  label,
+  ticket,
+  ticketLabel: ticket.replace("th-", "widgets#"),
+  head,
+  kind: "note",
+  iso: minsAgo(mins),
+  at: "03:00",
+  repo: "acme/widgets",
+});
+
+function feed(...entries: FeedEntry[]): BoardState {
+  return boardState({ tree: [ticket(12), ticket(9)], feed: entries as unknown as JsonValue[] });
+}
+
+const BASE = [
+  ev("m3", "widgets#12 PR 1/2", "th-12", "PR 1/2 checks green", 2),
+  ev("m2", "widgets#12 PR 1/2", "th-12", "review started", 5),
+  ev("m1", "widgets#9", "th-9", "built the parser", 9),
+];
+
+const mount = (state: BoardState) =>
+  mountPane(
+    <>
+      <Summary />
+      <div className="pane-body">
+        <Activity />
+      </div>
+    </>,
+    state,
+  );
+
+const rows = () => [...document.querySelectorAll<HTMLElement>(".af-list > .af-row")];
+const list = () => document.querySelector<HTMLOListElement>(".af-list")!;
+
+describe("Activity pane", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+    vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("groups consecutive events and folds the earlier ones", async () => {
+    const { user, inspected } = await mount(feed(...BASE));
+    expect(rows()).toHaveLength(2);
+    const first = rows()[0]!;
+    expect(first).toHaveTextContent("widgets#12");
+    expect(first).toHaveTextContent("PR 1/2");
+    expect(first).toHaveTextContent("Checks green");
+    expect(first).toHaveTextContent("2m");
+    const more = screen.getByRole("button", { name: "Show 1 earlier from PR 1/2" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    await user.click(more);
+    expect(screen.getByRole("button", { name: "Hide 1 earlier from PR 1/2" })).toHaveAttribute("aria-expanded", "true");
+    expect(first.querySelector(".af-earlier")).toHaveTextContent("Review started");
+    await user.click(screen.getByRole("button", { name: "Inspect widgets#9" }));
+    expect(inspected.at(-1)).toEqual({ kind: "ticket", key: "th-9", worker: null });
+    expect(screen.getByTestId("summary")).toHaveTextContent("3 Latest first");
+  });
+
+  it("holds new events while scrolled away from the live edge, then shows them on request", async () => {
+    const { emit } = await mount(feed(...BASE));
+    const el = list();
+    el.scrollTop = 120;
+    fireEvent.scroll(el);
+    await emit(feed(ev("m4", "widgets#9", "th-9", "opened PR 81", 0), ...BASE));
+    expect(rows().map((r) => r.dataset.key)).toEqual(["m3", "m1"]);
+    const show = screen.getByRole("button", { name: "Show 1 new in Activity" });
+    fireEvent.click(show);
+    expect(rows().map((r) => r.dataset.key)).toEqual(["m4", "m3", "m1"]);
+    expect(document.activeElement).toBe(rows()[0]);
+    expect(screen.queryByRole("button", { name: /new in Activity/ })).toBeNull();
+  });
+
+  it("holds while the pointer is over the list and flushes when it leaves", async () => {
+    const { emit } = await mount(feed(...BASE));
+    fireEvent.pointerEnter(list());
+    await emit(feed(ev("m4", "widgets#12 PR 1/2", "th-12", "merged", 0), ...BASE));
+    expect(rows()[0]!.dataset.key).toBe("m3");
+    expect(rows()[0]!.querySelectorAll(".af-earlier li")).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Show 1 new in Activity" })).toBeInTheDocument();
+    fireEvent.pointerLeave(list());
+    expect(rows()[0]!.dataset.key).toBe("m4");
+    expect(screen.getByRole("button", { name: "Show 2 earlier from PR 1/2" })).toBeInTheDocument();
+  });
+
+  it("keeps a held row that rolls out of the server's window", async () => {
+    const { emit } = await mount(feed(BASE[2]!));
+    const el = list();
+    el.scrollTop = 80;
+    fireEvent.scroll(el);
+    await emit(feed(ev("m4", "widgets#12 PR 1/2", "th-12", "merged", 0)));
+    expect(rows().map((r) => r.dataset.key)).toEqual(["m1"]);
+    expect(screen.getByRole("button", { name: "Show 1 new in Activity" })).toBeInTheDocument();
+    expect(screen.queryByText("No activity matches the filter.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 new in Activity" }));
+    expect(rows().map((r) => r.dataset.key)).toEqual(["m4"]);
+  });
+
+  it("holds while an outer scroller has moved past the list", async () => {
+    const { emit } = await mount(feed(...BASE));
+    const outer = document.querySelector<HTMLElement>(".pane-body")!;
+    vi.spyOn(list(), "getBoundingClientRect").mockReturnValue({ top: -40 } as DOMRect);
+    vi.spyOn(outer, "getBoundingClientRect").mockReturnValue({ top: 0 } as DOMRect);
+    fireEvent.scroll(outer);
+    await emit(feed(ev("m4", "widgets#9", "th-9", "opened PR 81", 0), ...BASE));
+    expect(rows()[0]!.dataset.key).toBe("m3");
+    expect(screen.getByRole("button", { name: "Show 1 new in Activity" })).toBeInTheDocument();
+  });
+
+  it("finds an event by its ticket's issue title and flashes nothing when a search is cleared", async () => {
+    const state = boardState({ tree: [ticket(12), ticket(9, { title: "", humanTitle: "Parse the ledger" })], feed: BASE as unknown as JsonValue[] });
+    const { user } = await mountPane(
+      <FilterProvider storage={null}>
+        <FilterBar />
+        <div className="pane-body">
+          <Activity />
+        </div>
+      </FilterProvider>,
+      state,
+    );
+    const find = async (q: string) => {
+      const box = screen.getByRole("searchbox", { name: "Search the board" });
+      await user.clear(box);
+      if (q) await user.type(box, q);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
+    };
+    await find("parse the ledger");
+    expect(rows().map((r) => r.dataset.key)).toEqual(["m1"]);
+    await find("");
+    expect(rows().map((r) => r.dataset.key)).toEqual(["m3", "m1"]);
+    expect(rows().filter((r) => r.hasAttribute("data-arrive"))).toEqual([]);
+  });
+
+  it("says when the feed is empty", async () => {
+    await mount(feed());
+    expect(screen.getByText("No activity yet.")).toBeInTheDocument();
+    expect(screen.getByTestId("summary")).toHaveTextContent("- Quiet");
+  });
+});

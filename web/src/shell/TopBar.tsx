@@ -10,7 +10,7 @@ const THEME_ICON: Record<ThemePref, IconName> = { dark: "themeDark", light: "the
 const NEXT_SKIN: Record<Skin, Skin> = { dispatch: "workspace", workspace: "dispatch" };
 const SKIN_WORD: Record<Skin, string> = { dispatch: "Dispatch", workspace: "Workspace" };
 const SKIN_ICON: Record<Skin, IconName> = { dispatch: "layoutDispatch", workspace: "layoutWorkspace" };
-const ELSEWHERE = "Launch, Ask, Activity and Settings are on the full board";
+const ELSEWHERE = "Launch, Ask and Settings are on the full board";
 
 export interface TopBarProps {
   prefs: Prefs;

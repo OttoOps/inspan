@@ -1,0 +1,533 @@
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useBoardFilter } from "../filter/FilterProvider";
+import { useRevealPane } from "../layout/nav";
+import { focusStop } from "../layout/rowNav";
+import type { PaneSummary } from "../layout/registry";
+import { useBoard, useBoardStore } from "../store/react";
+import type { ArchiveAction, TicketAction } from "../store/store";
+import { canSettleAll, doneFind, doneTickets, holdList, longAnswer, settledItems, type Ask, type SettledItem, type SettledTicket } from "./activity";
+import { AGE_TICK_MS, useNow } from "./hooks";
+import { isInspected, useInspector, type InspectTarget } from "./inspect";
+import { lastAt, prChip, type PrChip } from "./issues";
+import { Mark } from "./Mark";
+import { Markdown } from "./Markdown";
+import { mdBlocks } from "./markdown";
+import { useLiveEdge } from "./liveEdge";
+import { usePaneMemory } from "./memory";
+import { age, plain, safeUrl, untok } from "./needs";
+import { ThreadLink } from "./NeedsYou";
+import { useNewView } from "./NewIssues";
+import { titleOf, type Ticket } from "./tickets";
+import "./activity.css";
+
+export type FinishedTab = "done" | "settled";
+const TABS: readonly FinishedTab[] = ["done", "settled"];
+const TAB_WORD: Record<FinishedTab, string> = { done: "Done", settled: "Settled" };
+export const FINISHED_TAB_KEY = "finished:tab";
+
+export function tabFromHash(hash: string): FinishedTab {
+  return /-settled$/.test(hash) ? "settled" : "done";
+}
+
+function initialTab(): FinishedTab {
+  try {
+    return tabFromHash(window.location.hash);
+  } catch {
+    return "done";
+  }
+}
+
+const onActivity = (hash: string) => hash === "#activity" || hash === "#activity-settled";
+
+let lastTab: FinishedTab = "done";
+
+export function activityHash(): string {
+  return lastTab === "settled" ? "#activity-settled" : "#activity";
+}
+
+function writeHash(tab: FinishedTab): void {
+  try {
+    const tag = tab === "settled" ? "#activity-settled" : "#activity";
+    if (onActivity(window.location.hash) && window.location.hash !== tag) window.history.replaceState(window.history.state, "", tag);
+  } catch {
+    return;
+  }
+}
+
+type Said = string | ((reply: unknown) => string);
+type Run = (key: string, go: () => Promise<unknown>, done: Said, aria: string) => void;
+
+export function settledWord(reply: unknown): string {
+  const r = (reply ?? {}) as { tickets?: unknown; asks?: unknown };
+  const t = typeof r.tickets === "number" ? r.tickets : 0;
+  const a = typeof r.asks === "number" ? r.asks : 0;
+  if (!t && !a) return "Nothing was settled.";
+  const parts = [t ? `${t} ${t === 1 ? "ticket" : "tickets"}` : "", a ? `${a} ${a === 1 ? "question" : "questions"}` : ""].filter(Boolean);
+  return `Settled ${parts.join(" and ")}.`;
+}
+
+interface Ctx {
+  now: number;
+  busy: ReadonlySet<string>;
+  act: (key: string, a: TicketAction, done: string, aria: string) => void;
+  archive: (key: string, a: ArchiveAction, done: Said, aria: string) => void;
+}
+
+function Busy({ k, ctx, text, aria, onGo }: { k: string; ctx: Ctx; text: string; aria: string; onGo: () => void }) {
+  const busy = ctx.busy.has(k);
+  return (
+    <button
+      type="button"
+      className="fin-btn"
+      data-act={k.split(":")[0]}
+      aria-label={aria}
+      aria-disabled={busy || undefined}
+      onClick={() => {
+        if (!busy) onGo();
+      }}
+    >
+      {text}
+    </button>
+  );
+}
+
+function Pr({ chip, owner }: { chip: PrChip | null; owner: string }) {
+  if (!chip) return null;
+  const name = `PR #${chip.pr.number} ${chip.said}`;
+  return (
+    <a className="fin-pr" href={chip.pr.url} target="_blank" rel="noopener noreferrer" aria-label={`${name} for ${owner}`}>
+      <Mark state={chip.mark} word={`#${chip.pr.number} ${chip.word}`} pill />
+    </a>
+  );
+}
+
+function Label({ t }: { t: Ticket }) {
+  const link = safeUrl(t.link);
+  return (
+    <span className="fin-l">
+      {link ? (
+        <ThreadLink href={link} label={`Open thread ${t.label}`}>
+          {t.label}
+        </ThreadLink>
+      ) : (
+        t.label
+      )}
+    </span>
+  );
+}
+
+function rowClick(e: MouseEvent<HTMLDivElement>) {
+  const el = e.target as HTMLElement;
+  if (e.defaultPrevented || e.button !== 0 || el.closest("a, button")) return;
+  e.currentTarget.querySelector<HTMLButtonElement>("button.fin-t")?.click();
+}
+
+function DoneRow({ t, ctx }: { t: Ticket; ctx: Ctx }) {
+  const { current, inspect } = useInspector();
+  const target: InspectTarget | null = t.thread ? { kind: "ticket", key: t.thread, worker: null } : null;
+  const title = titleOf(t);
+  const at = lastAt(t, []);
+  return (
+    <div
+      role="listitem"
+      className="fin-row"
+      data-key={t.thread ?? t.label}
+      data-thread={t.thread ?? undefined}
+      data-inspected={target && isInspected(current, target) ? "true" : undefined}
+      aria-label={`${t.label}, done`}
+      onClick={rowClick}
+    >
+      <span className="fin-mk">
+        <Mark state="done" word="done" />
+      </span>
+      <div className="fin-1">
+        <Label t={t} />
+        {target ? (
+          <button type="button" className="fin-t" aria-label={`Inspect ${t.label}${title ? `: ${title}` : ""}`} onClick={(e) => inspect(target, e.currentTarget)}>
+            {title || "Inspect"}
+          </button>
+        ) : title ? (
+          <span className="fin-t">{title}</span>
+        ) : null}
+        <Pr chip={prChip(t.pr)} owner={t.label} />
+      </div>
+      <span className="fin-age num" title={at.iso ?? at.local ?? undefined}>
+        {at.iso ? age(at.iso, ctx.now) : (at.local ?? "")}
+      </span>
+      {t.thread ? (
+        <Busy
+          k={`settle:${t.thread}`}
+          ctx={ctx}
+          text="Settle"
+          aria={`Settle ${t.label}`}
+          onGo={() => ctx.act(`settle:${t.thread}`, { kind: "settle", thread: t.thread as string }, `Settled ${t.label}.`, `Settle ${t.label}`)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function SettledTicketRow({ t, ctx }: { t: SettledTicket; ctx: Ctx }) {
+  const { current, inspect } = useInspector();
+  const target: InspectTarget | null = t.thread ? { kind: "ticket", key: t.thread, worker: null } : null;
+  const iso = t.settledIso && Date.parse(t.settledIso) ? t.settledIso : null;
+  return (
+    <div
+      role="listitem"
+      className="fin-row fin-settled"
+      data-key={`t:${t.thread ?? t.label}`}
+      data-thread={t.thread ?? undefined}
+      data-inspected={target && isInspected(current, target) ? "true" : undefined}
+      onClick={rowClick}
+    >
+      <span className="fin-mk">
+        <Mark state="done" word="settled" />
+      </span>
+      <div className="fin-1">
+        <Label t={t} />
+        {target ? (
+          <button type="button" className="fin-t" aria-label={`Inspect ${t.label}`} onClick={(e) => inspect(target, e.currentTarget)}>
+            {titleOf(t) || "Inspect"}
+          </button>
+        ) : null}
+        <Pr chip={prChip(t.pr)} owner={t.label} />
+      </div>
+      <span className="fin-age num" title={iso ?? t.settledAt ?? undefined}>
+        settled {iso ? age(iso, ctx.now) : (t.settledAt ?? "")}
+      </span>
+      {t.thread ? (
+        <Busy
+          k={`restore:${t.thread}`}
+          ctx={ctx}
+          text="Restore"
+          aria={`Restore ${t.label}`}
+          onGo={() => ctx.act(`restore:${t.thread}`, { kind: "restore", thread: t.thread as string }, `Restored ${t.label}.`, `Restore ${t.label}`)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function AskRow({ a, ctx }: { a: Ask; ctx: Ctx }) {
+  const [all, setAll] = useState(false);
+  const answer = untok(a.answer ?? "");
+  const box = useRef<HTMLDivElement>(null);
+  const [over, setOver] = useState(false);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const check = () => setOver(el.scrollHeight > el.clientHeight + 1);
+    check();
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(check);
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  }, [answer]);
+  const said = plain(answer);
+  const long = all || over || longAnswer(said);
+  const link = safeUrl(a.link);
+  const quoted = `"${a.question}"`;
+  return (
+    <div role="listitem" className="fin-row fin-ask" data-key={`a:${a.id}`} data-open={all ? "" : undefined}>
+      <span className="fin-mk">
+        <Mark state="done" word="settled" />
+      </span>
+      <div className="fin-1">
+        <span className="fin-q" title={a.question}>
+          {a.question}
+        </span>
+        {link ? (
+          <span className="fin-th">
+            <ThreadLink href={link} label={`Open thread for the question ${quoted}`}>
+              thread
+            </ThreadLink>
+          </span>
+        ) : null}
+      </div>
+      <Busy
+        k={`restoreAsk:${a.id}`}
+        ctx={ctx}
+        text="Restore"
+        aria={`Restore the question ${quoted}`}
+        onGo={() => ctx.archive(`restoreAsk:${a.id}`, { kind: "restoreAsk", id: a.id }, `Restored the question ${quoted}.`, `Restore the question ${quoted}`)}
+      />
+      <div className="fin-a" ref={box} title={said || undefined}>
+        {answer ? <Markdown blocks={mdBlocks(answer, !!a.answerCut)} className="md fin-md" /> : <p className="meta">no answer</p>}
+      </div>
+      {long ? (
+        <button type="button" className="fin-more" aria-expanded={all} aria-label={`Show all of the answer to ${quoted}`} onClick={() => setAll((x) => !x)}>
+          {all ? "Show less" : "Show all"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function SettledRow({ it, ctx }: { it: SettledItem; ctx: Ctx }) {
+  return it.kind === "t" ? <SettledTicketRow t={it.t} ctx={ctx} /> : <AskRow a={it.a} ctx={ctx} />;
+}
+
+function useFinished(q: string) {
+  const board = useBoard((s) => s.board);
+  const filter = useBoardFilter();
+  const allDone = useMemo(() => doneTickets(board), [board]);
+  const done = useMemo(() => allDone.filter((t) => doneFind(t, q) && filter.ticket(t)), [allDone, q, filter]);
+  const settled = useMemo(() => {
+    const items = settledItems(board, q);
+    return filter.on ? items.filter((it) => filter.settled(it)) : items;
+  }, [board, q, filter]);
+  const settledTotal = board ? board.settled.tickets.length + board.settled.asks.length : 0;
+  return { board, filter, allDone, done, settled, settledTotal };
+}
+
+export function useFinishedTab() {
+  const [start] = useState(initialTab);
+  return usePaneMemory<FinishedTab>(FINISHED_TAB_KEY, start);
+}
+
+interface HeldListProps<T> {
+  items: readonly T[];
+  keyOf: (it: T) => string;
+  sig: string;
+  label: string;
+  name: string;
+  empty: ReactNode;
+  render: (it: T) => ReactNode;
+}
+
+function HeldList<T>({ items, keyOf, sig, label, name, empty, render }: HeldListProps<T>) {
+  const edge = useLiveEdge<HTMLDivElement>();
+  const prior = useRef<string[] | null>(null);
+  const was = useRef(sig);
+  const land = useRef(false);
+  const [, bump] = useReducer((x: number) => x + 1, 0);
+  if (was.current !== sig) {
+    was.current = sig;
+    prior.current = null;
+  }
+  const hold = holdList(items, prior.current, edge.live, keyOf);
+  prior.current = hold.shown.map(keyOf);
+  useLayoutEffect(() => {
+    if (!land.current) return;
+    land.current = false;
+    const first = edge.el()?.querySelector<HTMLElement>("[role=listitem]");
+    if (first) focusStop(first);
+  });
+  const flush = () => {
+    prior.current = null;
+    land.current = true;
+    edge.toTop();
+    bump();
+  };
+  return (
+    <>
+      {hold.held ? (
+        <button type="button" className="af-new" aria-label={`Show ${hold.held} new in ${name}`} onClick={flush}>
+          {hold.held} new
+        </button>
+      ) : null}
+      {hold.shown.length ? (
+        <div ref={edge.ref} className="fin-list" role="list" aria-label={label} {...edge.props}>
+          {hold.shown.map(render)}
+        </div>
+      ) : (
+        empty
+      )}
+    </>
+  );
+}
+
+function DismissedRoute() {
+  const n = useBoard((s) => (s.board && !s.board.newIssues.length ? s.board.dismissedIssues.length : 0));
+  const [, setDismissed] = useNewView();
+  const reveal = useRevealPane();
+  if (!n) return null;
+  return (
+    <button
+      type="button"
+      className="fin-btn fin-dismissed"
+      aria-label={`Show ${n} dismissed issues`}
+      onClick={() => {
+        setDismissed(true);
+        reveal("newIssues");
+      }}
+    >
+      Dismissed issues <span className="num">{n}</span>
+    </button>
+  );
+}
+
+const doneKey = (t: Ticket) => t.thread ?? t.label;
+const settledKey = (it: SettledItem) => it.key;
+
+export function Finished() {
+  const now = useNow(AGE_TICK_MS);
+  const store = useBoardStore();
+  const [tab, setTab] = useFinishedTab();
+  const [q, setQ] = usePaneMemory("finished:q", "");
+  const [err, setErr] = usePaneMemory<string | null>("finished:error", null);
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const [said, setSaid] = useState("");
+  const { board, filter, allDone, done, settled, settledTotal } = useFinished(q);
+  const ids = useId();
+  useEffect(() => {
+    const apply = () => {
+      const hash = window.location.hash;
+      if (onActivity(hash)) setTab(tabFromHash(hash));
+    };
+    apply();
+    window.addEventListener("hashchange", apply);
+    return () => window.removeEventListener("hashchange", apply);
+  }, [setTab]);
+  useEffect(() => {
+    lastTab = tab;
+    writeHash(tab);
+  }, [tab]);
+
+  const run = useCallback<Run>(
+    (key, go, ok, aria) => {
+      setBusy((b) => new Set(b).add(key));
+      setErr(null);
+      go()
+        .then((reply) => setSaid(typeof ok === "string" ? ok : ok(reply)))
+        .catch((e: unknown) => {
+          const msg = e instanceof Error ? e.message : String(e);
+          const text = `${aria}: ${msg || "failed"}`;
+          setErr(text);
+          setSaid(text);
+        })
+        .finally(() =>
+          setBusy((b) => {
+            const next = new Set(b);
+            next.delete(key);
+            return next;
+          }),
+        );
+    },
+    [setErr],
+  );
+  const ctx: Ctx = {
+    now,
+    busy,
+    act: (key, a, ok, aria) => run(key, () => store.ticketAction(a), ok, aria),
+    archive: (key, a, ok, aria) => run(key, () => store.archiveAction(a), ok, aria),
+  };
+
+  const pick = (t: FinishedTab) => setTab(t);
+  const tabKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const i = TABS.indexOf(tab);
+    const to = e.key === "ArrowRight" || e.key === "ArrowLeft" ? TABS[(i + 1) % TABS.length] : e.key === "Home" ? TABS[0] : e.key === "End" ? TABS[TABS.length - 1] : undefined;
+    if (!to) return;
+    e.preventDefault();
+    pick(to);
+    e.currentTarget.querySelector<HTMLElement>(`[data-tab="${to}"]`)?.focus();
+  };
+
+  const counts: Record<FinishedTab, number | string> = {
+    done: filter.on || q.trim() ? `${done.length}/${allDone.length}` : allDone.length,
+    settled: filter.on || q.trim() ? `${settled.length}/${board?.counts.settled ?? settledTotal}` : board?.counts.settled || settledTotal || "",
+  };
+  const searching = q.trim() !== "";
+  const doneEmpty = allDone.length ? `No finished tickets match ${searching ? "the search." : "the filter."}` : "No finished tickets waiting to be settled.";
+  const settledEmpty = settledTotal ? "Nothing matches the filter." : "Nothing settled yet.";
+
+  return (
+    <div className="fin-pane">
+      <p className="sr" role="status" aria-live="polite">
+        {said}
+      </p>
+      <div className="fin-tabs" role="tablist" aria-label="Ticket lists" onKeyDown={tabKey}>
+        {TABS.map((t) => (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            className="fin-tab"
+            id={`${ids}-tab-${t}`}
+            data-tab={t}
+            aria-selected={tab === t}
+            aria-controls={`${ids}-panel-${t}`}
+            tabIndex={tab === t ? 0 : -1}
+            aria-label={counts[t] !== "" && counts[t] !== 0 ? `${TAB_WORD[t]}, ${counts[t]}` : TAB_WORD[t]}
+            onClick={() => pick(t)}
+          >
+            {TAB_WORD[t]}
+            {counts[t] !== "" && counts[t] !== 0 ? <span className="fin-n num">{counts[t]}</span> : null}
+          </button>
+        ))}
+      </div>
+      <div className="fin-findrow">
+        <label className="fin-find">
+          <span className="sr">Search Done and Settled</span>
+          <input
+            type="search"
+            className="fin-input"
+            placeholder="Search finished tickets, settled tickets and asks"
+            autoComplete="off"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && q) {
+                e.preventDefault();
+                e.stopPropagation();
+                setQ("");
+              }
+            }}
+          />
+        </label>
+        <DismissedRoute />
+      </div>
+      {err ? (
+        <p className="fin-err" role="alert">
+          <span className="fin-err-text">{err}</span>
+          <button type="button" className="fin-btn" onClick={() => setErr(null)}>
+            Close
+          </button>
+        </p>
+      ) : null}
+      <div className="fin-panel" role="tabpanel" id={`${ids}-panel-${tab}`} aria-labelledby={`${ids}-tab-${tab}`} data-tab={tab}>
+        {tab === "done" ? (
+          <>
+            <div className="fin-sub">
+              <p className="meta">Finished tickets wait here until you settle them.</p>
+              {canSettleAll(board) ? (
+                <Busy k="settleDone:" ctx={ctx} text="Settle all done" aria="Settle all done" onGo={() => ctx.archive("settleDone:", { kind: "settleDone" }, settledWord, "Settle all done")} />
+              ) : null}
+            </div>
+            <HeldList
+              items={done}
+              keyOf={doneKey}
+              sig={`${q}|${filter.sig}`}
+              label="Done tickets"
+              name="Done"
+              empty={<p className="pane-note">{board ? doneEmpty : "Loading..."}</p>}
+              render={(t) => <DoneRow key={doneKey(t)} t={t} ctx={ctx} />}
+            />
+          </>
+        ) : (
+          <HeldList
+            items={settled}
+            keyOf={settledKey}
+            sig={`${q}|${filter.sig}`}
+            label="Settled tickets and asks"
+            name="Settled"
+            empty={<p className="pane-note">{board ? settledEmpty : "Loading..."}</p>}
+            render={(it) => <SettledRow key={it.key} it={it} ctx={ctx} />}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function useFinishedSummary(): PaneSummary {
+  const board = useBoard((s) => s.board);
+  const filter = useBoardFilter();
+  return useMemo(() => {
+    if (!board) return { count: null, text: "Loading", urgency: null };
+    const all = doneTickets(board);
+    const n = filter.on ? all.filter((t) => filter.ticket(t)).length : all.length;
+    const count = filter.on ? filter.count(n, all.length) : all.length || null;
+    if (!all.length) return { count, text: "Nothing to settle", urgency: null };
+    return { count, text: n ? `${n} to settle` : "None match", urgency: null };
+  }, [board, filter]);
+}

@@ -219,6 +219,7 @@
 .edit-btn.is-primary { background: var(--blue); border-color: var(--blue); color: var(--accent-ink); }
 .edit-done { margin-left: auto; }
 .edit-panes { display: flex; flex-wrap: wrap; gap: 4px; padding-left: var(--sp-sm); border-left: 1px solid var(--blue-bd); }
+.edit-dock { align-items: center; }
 .edit-toggle { height: 28px; padding: 0 10px; color: var(--fg-3); text-decoration: line-through; }
 .edit-toggle[aria-pressed="true"] { color: var(--fg); text-decoration: none; border-color: var(--blue-bd); }
 .edit-problem, .layout-problem { flex-basis: 100%; color: var(--fail); font: 600 12.5px/1.3 var(--sans); }
