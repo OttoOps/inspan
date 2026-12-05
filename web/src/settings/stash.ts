@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useBoardStore } from "../store/react";
 import { copyJson, getAt, hasOwn, isObj, pathKey, sameJson, setAt, within, type Json, type JsonObj, type Path, type Section } from "./conf";
-import { STASH_PREFIX as PREFIX, secretText } from "./stashKey";
+import { STASH_PREFIX as PREFIX, secretText, tokenText } from "./stashKey";
 
 export type StashPart = "dialog" | "conf" | "workflow" | `models:${string}`;
 
@@ -53,7 +53,12 @@ const secretJson = (v: Json | undefined): boolean =>
 
 const upstream = (key: string): boolean => within(key, "upstreams");
 
-const secretEdit = (e: ConfEdit): boolean => e.path.some((s) => secretText(s)) || secretJson(e.value) || secretJson(e.was);
+const segSecret = (path: readonly string[]) => path.some((s, i) => (path[0] === "pools" && i === 1 ? tokenText(s) : secretText(s)));
+
+const secretValue = (path: Path, v: Json | undefined): boolean =>
+  path.length === 1 && path[0] === "pools" && isObj(v) ? Object.entries(v).some(([k, x]) => tokenText(k) || secretJson(x)) : secretJson(v);
+
+const secretEdit = (e: ConfEdit): boolean => segSecret(e.path) || secretValue(e.path, e.value) || secretValue(e.path, e.was);
 
 export interface ConfEdit {
   path: Path;
@@ -105,10 +110,10 @@ export function confStash(o: {
   const ownBad = bad.filter(([k]) => k !== "" && !upstream(k));
   const secret =
     own.some(secretEdit) ||
-    ownBad.some(([k, b]) => secretText(k) || secretText(b.text)) ||
-    [...o.renames].some(([a, b]) => secretText(a) || secretText(b)) ||
-    secretText(o.newPool) ||
-    (typed && (secretText(o.renaming ?? "") || secretText(o.renameText)));
+    ownBad.some(([k, b]) => segSecret(k.split(".")) || secretText(b.text)) ||
+    [...o.renames].some(([a, b]) => tokenText(a) || tokenText(b)) ||
+    tokenText(o.newPool) ||
+    (typed && (tokenText(o.renaming ?? "") || tokenText(o.renameText)));
   const edits = secret ? [] : own;
   const kept = secret ? [] : ownBad;
   const renames = secret ? [] : [...o.renames];

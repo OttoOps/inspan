@@ -4,6 +4,10 @@ export const SECRET = /token|secret|passw|credential|api[-_]?key|private[-_]?key
 
 const TOKEN = /\b(?:gh[pousr]_|github_pat_|glpat-|sk-|xox[abprs]-|AKIA|AIza|eyJ)[\w-]{6,}|[\w+=-]{40,}/;
 
+export function tokenText(text: string): boolean {
+  return TOKEN.test(text);
+}
+
 export function secretText(text: string): boolean {
   return SECRET.test(text) || TOKEN.test(text);
 }
