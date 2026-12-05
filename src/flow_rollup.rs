@@ -30,6 +30,8 @@ pub struct NodeReach {
     pub transitive_unlocks: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cross_scope_unlocks: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_parent: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -434,6 +436,44 @@ impl<'a> Graphed<'a> {
         self.nodes.get(k).is_some_and(|n| n.state != Some("closed"))
     }
 
+    fn run_epic(&self, run: &RunView, epic: &str) -> (Option<String>, String) {
+        let id = epic_ref(epic);
+        let k = self.key(&id);
+        match self.moved_epic(run, &id, k.as_deref()) {
+            Some(moved) => (issue_key(&moved).filter(|m| self.nodes.contains_key(m)), moved),
+            None => (k, self.renames.issue(&id)),
+        }
+    }
+
+    fn moved_epic(&self, run: &RunView, id: &str, k: Option<&str>) -> Option<String> {
+        let (repo, number) = match k.and_then(|k| self.nodes.get(k)) {
+            Some(n) => (n.repo.clone(), n.number),
+            None => id.rsplit_once('#').and_then(|(r, n)| Some((r.to_string(), n.parse().ok()?)))?,
+        };
+        let issues = || run.members.iter().map(|e| &e.issue).chain(&run.nested);
+        let moved = issues().find(|i| i.renamed_from().is_some_and(|o| o.eq_ignore_ascii_case(&repo)))?;
+        let held = match k {
+            Some(k) => issues().any(|i| self.under(&self.renames.key(&i.repo, i.number), k)),
+            None => issues().any(|i| self.renames.repo(&i.repo).eq_ignore_ascii_case(&repo)),
+        };
+        (!held).then(|| format!("{}#{number}", self.renames.repo(&moved.repo)))
+    }
+
+    fn under(&self, k: &str, top: &str) -> bool {
+        let mut seen = HashSet::from([k.to_string()]);
+        let mut cur = k.to_string();
+        while let Some(p) = self.nodes.get(&cur).and_then(|n| n.parent.as_deref()).and_then(|p| self.key(p)) {
+            if p == top {
+                return true;
+            }
+            if !seen.insert(p.clone()) {
+                return false;
+            }
+            cur = p;
+        }
+        false
+    }
+
     fn root_epic(&self, k: &str) -> Option<String> {
         let n = self.nodes.get(k)?;
         if n.parent.is_none() {
@@ -514,7 +554,8 @@ impl Membership {
             }
             match &run.target {
                 RunTarget::Epic { epic } => {
-                    let k = g.key_or_own(&epic_ref(epic));
+                    let (k, live) = g.run_epic(run, epic);
+                    let k = k.or_else(|| issue_key(&live)).unwrap_or_else(|| live.to_ascii_lowercase());
                     if let Some(n) = g.nodes.get(&k).filter(|n| n.track_by == "label") {
                         track_alias.entry(n.track.clone()).or_insert_with(|| id.clone());
                     }
@@ -726,9 +767,7 @@ impl Ctx<'_> {
                     match &run.target {
                         RunTarget::Epic { epic } => {
                             r.kind = "epic_run";
-                            let epic = &epic_ref(epic);
-                            let k = g.key(epic);
-                            let live = g.renames.issue(epic);
+                            let (k, live) = g.run_epic(run, epic);
                             r.name = k
                                 .as_deref()
                                 .and_then(|k| g.nodes.get(k))
@@ -983,6 +1022,7 @@ pub(crate) fn annotate(
                 transitive_unlocks_count: Some(trans.len()),
                 transitive_unlocks: (!trans.is_empty()).then_some(trans),
                 cross_scope_unlocks: (!cross.is_empty()).then_some(cross),
+                live_parent: (n.id != *id && n.state.is_some()).then(|| n.parent.clone()).flatten(),
             };
             (id.to_string(), r)
         })
@@ -1608,6 +1648,62 @@ mod tests {
         assert_ne!(reach_of(&v2, "acme/gadgets#545").initiative_id.as_deref(), Some("run:run-7"));
         let run = init(&v2, "run:run-7");
         assert_eq!(run.ticket_threads.as_deref(), Some(&["t545".to_string()][..]));
+    }
+
+    #[test]
+    fn a_run_keeps_its_epic_when_a_new_repo_takes_the_old_slug() {
+        let mut squatter = ticketed(node("acme/gadgets#540"), "tg540");
+        squatter.sub_issues = vec!["acme/gadgets#541".into()];
+        let mut stray = ticketed(node("acme/gadgets#541"), "tg541");
+        stray.parent = Some("acme/gadgets#540".into());
+        let v = renamed_split_on(
+            "acme/gadgets#540",
+            "acme/gadgets#545",
+            &[("acme/gadgets", "acme/gadgets")],
+            vec![squatter, stray],
+            vec![ticket("tg541", Some("acme/gadgets#541"), Some("acme/gadgets#540"), "running", NOW)],
+        );
+        let run = init(&v, "run:run-7");
+        assert_eq!((run.name.as_str(), run.epic_id.as_deref()), ("Title acme/widgets#540", Some("acme/widgets#540")));
+        assert_eq!(run.ticket_threads.as_deref(), Some(&["t545".to_string()][..]), "{run:#?}");
+        assert_eq!((run.slots.used, run.progress.total), (1, Some(1)));
+        assert_eq!(reach_of(&v, "acme/widgets#540").initiative_id.as_deref(), Some("run:run-7"));
+        assert_eq!(reach_of(&v, "acme/gadgets#541").initiative_id.as_deref(), Some("epic:acme/gadgets#540"));
+    }
+
+    #[test]
+    fn a_run_keeps_its_epic_when_the_old_slug_is_taken_and_its_issue_is_not_in_the_graph() {
+        let v = renamed_split_on(
+            "acme/gadgets#540",
+            "acme/gadgets#545",
+            &[("acme/gadgets", "acme/gadgets")],
+            Vec::new(),
+            Vec::new(),
+        );
+        let run = init(&v, "run:run-7");
+        assert_eq!((run.name.as_str(), run.epic_id.as_deref()), ("Title acme/widgets#540", Some("acme/widgets#540")));
+    }
+
+    #[test]
+    fn an_old_slug_placeholder_names_its_live_nodes_parent() {
+        let mut v = renamed_split("acme/gadgets#545", &[]);
+        let mut nodes = v.graph.take().unwrap().nodes;
+        nodes.iter_mut().find(|n| n.id == "acme/widgets#545").unwrap().ticket = None;
+        let mut placeholder = ticketed(node("acme/gadgets#545"), "t545");
+        placeholder.title = None;
+        placeholder.state = None;
+        nodes.push(placeholder);
+        let mut v2 = view(true, Some(nodes));
+        v2.runs = std::mem::take(&mut v.runs);
+        let tree = [ticket("t545", Some("acme/gadgets#545"), Some("acme/gadgets#540"), "running", NOW)];
+        annotate(&mut v2, &tree, &[], &HashMap::new(), now());
+        let nodes = &v2.graph.as_ref().unwrap().nodes;
+        let old = nodes.iter().find(|n| n.id == "acme/gadgets#545").unwrap();
+        assert_eq!(old.reach.live_parent.as_deref(), Some("acme/widgets#540"));
+        assert_eq!(old.parent, None, "the placeholder keeps its own dependency data");
+        assert_eq!(old.ticket.as_ref().and_then(|t| t.thread.as_deref()), Some("t545"));
+        let live = nodes.iter().find(|n| n.id == "acme/widgets#545").unwrap();
+        assert_eq!(live.reach.live_parent, None);
     }
 
     #[test]
