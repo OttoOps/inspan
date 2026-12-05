@@ -61,9 +61,12 @@ describe("App shell", () => {
   it("flags the board as stale while it is offline", async () => {
     const { sources } = renderApp();
     await act(async () => sources.last().emit("state", boardState()));
+    expect(document.querySelector(".app")).not.toHaveAttribute("data-offline");
     await act(async () => sources.last().fail());
     expect(screen.getByText("Offline, reconnecting")).toBeInTheDocument();
     expect(screen.getByText("Stale")).toBeInTheDocument();
+    expect(document.querySelector(".app")).toHaveAttribute("data-offline");
+    expect(document.querySelector("main.main")).toHaveAttribute("aria-busy", "true");
   });
 
   it("hides the last session's board once the session is refused", async () => {
