@@ -4,7 +4,6 @@ import { useBoardFilter } from "../filter/FilterProvider";
 import type { PaneSummary } from "../layout/registry";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
-import { activeTriage } from "../store/store";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { Mark, type MarkState } from "./Mark";
 import { usePaneMemory } from "./memory";
@@ -22,17 +21,12 @@ import {
   refText,
   SLOT_TIP,
   slotsLine,
-  triageOf,
-  triageRunning,
   type RefLike,
   type Seg,
   type Slot,
 } from "./queue";
-import { TriageBox } from "./Triage";
 import "./newIssues.css";
 import "./queue.css";
-
-const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const ALL_OPEN: Readonly<Record<"blocked" | "skipped", boolean>> = { blocked: true, skipped: true };
 
@@ -183,13 +177,9 @@ export function FlowQueue() {
   useEffect(() => store.watchFlow(), [store]);
   const filter = useBoardFilter();
   const { inspect } = useInspector();
-  const triageRaw = useBoard(activeTriage);
-  const triage = useMemo(() => triageOf(triageRaw), [triageRaw]);
   const [open, setOpen] = usePaneMemory("flow:open", ALL_OPEN);
   const [closedErr, setClosedErr] = usePaneMemory<string | null>("flow:closedErr", null);
   const [said, setSaid] = useState("");
-  const [starting, setStarting] = useState(false);
-  const [startErr, setStartErr] = useState<string | null>(null);
 
   const cards = board?.cards;
   const rows = useMemo(() => {
@@ -248,34 +238,15 @@ export function FlowQueue() {
   const err = !board.flow ? null : snap.error ? `Could not read the flow queue: ${snap.error.message}` : v?.stale ? "Could not read the flow queue from GitHub, so this is the last read." : null;
   const showErr = err && err !== closedErr ? err : null;
   const busy = snap.loading;
-  const running = starting || triageRunning(triage);
-  const canTriage = (snap.data?.graph?.nodes.length ?? 0) > 0 || !!triage;
 
   const refresh = () => {
     if (busy) return;
     setClosedErr(null);
     void store.refreshFlow();
   };
-  const startTriage = () => {
-    if (running) return;
-    setStarting(true);
-    setStartErr(null);
-    store.startTriage().then(
-      () => setSaid("Started read-only DAG triage."),
-      (e: unknown) => {
-        setStartErr(errText(e));
-        setSaid(`Could not start DAG triage: ${errText(e)}`);
-      },
-    ).finally(() => setStarting(false));
-  };
 
   const ctl = (
     <div className="fq-ctl">
-      {canTriage ? (
-        <button type="button" className="ni-btn" data-quiet="" aria-disabled={running || undefined} onClick={startTriage}>
-          {running ? "Triaging DAG..." : "Triage DAG"}
-        </button>
-      ) : null}
       {board.flow ? (
         <button type="button" className="ni-btn" data-quiet="" aria-label="Refresh the flow queue from GitHub" aria-disabled={busy || undefined} onClick={refresh}>
           Refresh
@@ -290,15 +261,12 @@ export function FlowQueue() {
     </p>
   );
 
-  const triageBox = <TriageBox triage={triage} startErr={startErr} onCloseStartErr={() => setStartErr(null)} onSaid={setSaid} />;
-
   if (!v || !rows) {
     return (
       <div className="fq-pane">
         {status}
-        {canTriage || board.flow ? ctl : null}
+        {board.flow ? ctl : null}
         {showErr ? <ErrStrip text={showErr} onClose={() => setClosedErr(showErr)} /> : null}
-        {triageBox}
         {!showErr ? <p className="pane-note">{!board.flow ? FLOW_OFF : v ? "The flow queue is not enabled." : "Reading the flow queue."}</p> : null}
       </div>
     );
@@ -314,7 +282,6 @@ export function FlowQueue() {
       {status}
       {ctl}
       {showErr ? <ErrStrip text={showErr} onClose={() => setClosedErr(showErr)} /> : null}
-      {triageBox}
       <div className="fq-strip" onContextMenu={menuOn.onContextMenu} onKeyDown={menuOn.onKeyDown}>
         <section className="fq-col" data-col="ready" aria-labelledby="fq-ready-h">
           <h3 className="fq-h" id="fq-ready-h">

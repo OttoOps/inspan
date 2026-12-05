@@ -12,6 +12,7 @@ export interface MenuItem {
   run?: () => void;
   href?: string;
   thread?: boolean;
+  menu?: () => MenuSpec | null;
 }
 
 export type MenuEntry = MenuItem | "sep" | null | undefined | false;
@@ -141,7 +142,11 @@ export function useRowMenu(rowSel: string, build: (row: HTMLElement) => MenuSpec
 function RowMenu({ open, spec, onClose }: { open: Open; spec: MenuSpec; onClose: (back: boolean) => void }) {
   const store = useBoardStore();
   const box = useRef<HTMLDivElement>(null);
-  const items = tidy(spec.items);
+  const [sub, setSub] = useState<{ build: () => MenuSpec | null } | null>(null);
+  const nested = sub ? sub.build() : null;
+  const shown = sub ? nested : spec;
+  const items = shown ? tidy(shown.items) : [];
+  const gone = !!sub && !usable(nested);
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -154,7 +159,11 @@ function RowMenu({ open, spec, onClose }: { open: Open; spec: MenuSpec; onClose:
     el.style.left = `${x}px`;
     el.style.top = `${y}px`;
     (el.querySelector<HTMLElement>(`${ITEM}:not([aria-disabled="true"])`) ?? el.querySelector<HTMLElement>(ITEM))?.focus();
-  }, [open]);
+  }, [open, sub]);
+
+  useLayoutEffect(() => {
+    if (gone) onClose(true);
+  }, [gone, onClose]);
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -190,6 +199,7 @@ function RowMenu({ open, spec, onClose }: { open: Open; spec: MenuSpec; onClose:
 
   const run = (it: MenuItem) => {
     if (it.disabled) return;
+    if (it.menu) return setSub({ build: it.menu });
     onClose(true);
     it.run?.();
   };
@@ -229,7 +239,7 @@ function RowMenu({ open, spec, onClose }: { open: Open; spec: MenuSpec; onClose:
   };
 
   return createPortal(
-    <div ref={box} className="rmenu" role="menu" aria-label={spec.label} onKeyDown={key} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={box} className="rmenu" role="menu" aria-label={shown?.label ?? spec.label} onKeyDown={key} onContextMenu={(e) => e.preventDefault()}>
       {items.map((it, n) => {
         if (it === "sep") return <div key={`s${n}`} className="rmenu-sep" role="separator" />;
         if (it.href && !it.disabled) {
@@ -262,6 +272,7 @@ function RowMenu({ open, spec, onClose }: { open: Open; spec: MenuSpec; onClose:
             tabIndex={-1}
             aria-label={it.name}
             aria-disabled={it.disabled || undefined}
+            aria-haspopup={it.menu ? "menu" : undefined}
             onClick={() => run(it)}
           >
             {it.label}

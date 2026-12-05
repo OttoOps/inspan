@@ -72,7 +72,9 @@ export function find(t: InspectTarget, c: Ctx): Hit | null {
   }
   if (t.kind === "issue") {
     const n = graphNode(c, t.key);
-    return n ? { kind: "issue", n } : null;
+    if (n) return { kind: "issue", n };
+    const tk = t.key.startsWith("pending:") ? c.d.tickets.find((x) => !x.thread && !x.done && `pending:${x.label}` === t.key) : undefined;
+    return tk ? { kind: "issue", n: ticketNode(tk) as GraphNode } : null;
   }
   if (t.kind === "new") {
     const i = findNew(c.board, t.key);
@@ -280,7 +282,41 @@ export function graphTicket(n: GraphNode, c: Ctx): Ticket | null {
 
 export const isPendingNode = (n: GraphNode) => !!n.ticket && !n.ticket.thread;
 
-function ticketIssueKey(t: Ticket): string | null {
+export type GNode = Omit<GraphNode, "number"> & { number: number | null };
+
+export function ticketNode(t: Ticket): GNode {
+  const repo = t.repo ?? "";
+  const issue = ticketIds(t)?.issue;
+  return {
+    id: t.thread ? `t:${t.thread}` : `pending:${t.label}`,
+    repo,
+    number: null,
+    label: t.label,
+    url: issue?.url ?? issueUrl(t.label, repo) ?? "",
+    title: titleOf(t),
+    state: "open",
+    tracked: true,
+    labels: [],
+    priority: null,
+    milestone: null,
+    track: repo || "Tickets",
+    trackBy: repo ? "repo" : "none",
+    parent: null,
+    subIssues: [],
+    moreSubIssues: false,
+    blockedBy: [],
+    moreBlockers: false,
+    unlocks: [],
+    flowList: null,
+    ready: false,
+    external: false,
+    ticket: { thread: t.thread ?? null, link: t.link ?? null, status: t.thread ? (t.status ?? "") : t.status || "launching" },
+    warnings: [],
+  };
+}
+
+
+export function ticketIssueKey(t: Ticket): string | null {
   if (typeof t.issue === "string" && t.issue.trim()) {
     const own = ghIssue(t.issue.trim());
     return own ? own.ref.toLowerCase() : null;
@@ -366,7 +402,7 @@ export function nodeOfHit(h: Hit, c: Ctx): GraphNode | null {
 }
 
 export function flowNodeOf(h: Hit, c: Ctx): GraphNode | null {
-  if (!c.fx.enabled || !c.fx.view?.graph) return null;
+  if (!c.fx.view?.graph) return null;
   if (h.kind === "issue") return h.n;
   if (h.kind === "ticket" && h.t.thread) return c.fx.byThread.get(h.t.thread) ?? null;
   return null;

@@ -124,76 +124,10 @@ describe("Flow queue pane", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Could not read the flow queue from GitHub, so this is the last read.");
   });
 
-  it("starts DAG triage and confirms or skips its proposals", async () => {
-    const triage = (status: string, extra: Record<string, JsonValue> = {}): JsonValue => ({
-      id: "t3",
-      status,
-      issueCount: 4,
-      changes: [
-        { id: "c1", kind: "parent", issue: "acme/widgets#4", issueLabel: "widgets#4", target: "acme/widgets#5", targetLabel: "widgets#5", reason: "Same epic", status: "pending" },
-        { id: "c2", kind: "priority", issue: "acme/widgets#1", issueLabel: "widgets#1", value: "high", reason: "", status: "pending" },
-      ],
-      ...extra,
-    });
-    const startTriage = vi.fn(async () => triage("running"));
-    const applyTriage = vi.fn(async () => ({ ok: true, applied: 1, triage: triage("ready", { changes: [{ id: "c1", kind: "parent", issue: "acme/widgets#4", issueLabel: "widgets#4", target: "acme/widgets#5", reason: "", status: "applied" }] }) }));
-    const dismissTriage = vi.fn(async () => ({ dismissed: false, triage: triage("ready") }));
-    const { user, emit } = await mountPane(<FlowQueue />, flowState(), { flow: queueView(), api: { startTriage, applyTriage, dismissTriage } });
+  it("leaves DAG triage to the graph pane", async () => {
+    await mountPane(<FlowQueue />, flowState(), { flow: queueView() });
     await settle();
-    await user.click(screen.getByRole("button", { name: "Triage DAG" }));
-    await settle();
-    expect(startTriage).toHaveBeenCalledOnce();
-    expect(screen.getByText("Triaging DAG (4 open issues)...")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Triaging DAG..." })).toHaveAttribute("aria-disabled", "true");
-    await emit(flowState({ flowTriage: triage("ready") }));
-    const box = screen.getByRole("region", { name: "DAG triage proposals" });
-    expect(within(box).getByText("Triage DAG proposals (2 pending)")).toBeInTheDocument();
-    expect(box.querySelector('[data-change-id="c1"]')).toHaveTextContent("widgets#4 parent: widgets#5");
-    await user.click(box.querySelector<HTMLElement>('[data-change-id="c1"] [data-act="apply"]')!);
-    await settle();
-    expect(applyTriage).toHaveBeenCalledWith("t3", { changeIds: ["c1"] });
-    expect(screen.getByRole("region", { name: "DAG triage proposals" }).querySelector('[data-change-id="c1"]')).toHaveTextContent("applied");
-    await emit(flowState({ flowTriage: triage("ready") }));
-    await user.click(screen.getByRole("region", { name: "DAG triage proposals" }).querySelector<HTMLElement>('[data-change-id="c2"] [data-act="dismiss"]')!);
-    await settle();
-    expect(dismissTriage).toHaveBeenCalledWith("t3", { changeIds: ["c2"] });
-    await user.click(screen.getByRole("button", { name: "Confirm all (2)" }));
-    await settle();
-    expect(applyTriage).toHaveBeenLastCalledWith("t3", { all: true });
-  });
-
-  it("shows why triage could not start", async () => {
-    const startTriage = vi.fn(async () => {
-      throw new Error("a triage is already running");
-    });
-    const { user } = await mountPane(<FlowQueue />, flowState(), { flow: queueView(), api: { startTriage } });
-    await settle();
-    await user.click(screen.getByRole("button", { name: "Triage DAG" }));
-    await settle();
-    expect(screen.getByRole("region", { name: "DAG triage proposals" })).toHaveTextContent("Could not start DAG triage: a triage is already running");
-  });
-
-  it("keeps a start failure in view beside an open review", async () => {
-    const startTriage = vi.fn(async () => {
-      throw new Error("a triage is already running");
-    });
-    const triage = { id: "t3", status: "ready", summary: "", pending: 0, changes: [] };
-    const { user } = await mountPane(<FlowQueue />, flowState({ flowTriage: triage }), { flow: queueView(), api: { startTriage } });
-    await settle();
-    await user.click(screen.getByRole("button", { name: "Triage DAG" }));
-    await settle();
-    const box = screen.getByRole("region", { name: "DAG triage proposals" });
-    expect(box).toHaveTextContent("Could not start DAG triage: a triage is already running");
-    await user.click(within(box).getByRole("button", { name: "Close" }));
-    expect(box).not.toHaveTextContent("Could not start");
-  });
-
-  it("shows a triage review while the flow queue is off", async () => {
-    const triage = { id: "t3", status: "ready", summary: "One link", pending: 1, changes: [{ id: "c1", kind: "blockedBy", issue: "acme/widgets#1", target: "acme/widgets#5", status: "pending" }] };
-    await mountPane(<FlowQueue />, boardState({ flow: false, flowTriage: triage }), { flow: queueView({ enabled: false }) });
-    await settle();
-    expect(screen.getByRole("region", { name: "DAG triage proposals" })).toHaveTextContent("One link");
-    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Triage DAG" })).toBeNull();
   });
 });
 

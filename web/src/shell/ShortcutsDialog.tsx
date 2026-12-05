@@ -2,11 +2,11 @@ import { useEffect, useId, useRef } from "react";
 import { setShortcutsOn, useShortcutsOn } from "./shortcuts";
 
 const KEYS: readonly (readonly [string, string])[] = [
-  ["1 to 3", "Dispatch, New issues, Queue"],
-  ["g d, g n, g q", "Go to Dispatch, New issues, Queue"],
+  ["1 to 3", "Dispatch, New issues, Queue & graph"],
+  ["g d, g n, g q", "Go to Dispatch, New issues, Queue & graph"],
   ["/", "Focus search; Esc clears it"],
-  ["j / k", "Next or previous card or row"],
-  ["Shift+F10", "Actions for the focused New issues or Flow queue row"],
+  ["j / k", "Next or previous card, row or graph issue"],
+  ["Shift+F10", "Actions for the focused New issues or Flow queue row, or graph issue"],
   ["Enter, Space", "Open the focused card's or row's details, or fold the focused group"],
   ["Esc", "Close details, restore a maximized pane, leave Edit layout, then clear search"],
   ["[", "Fold the Workspace sidebar to icons, or open it again"],
@@ -53,7 +53,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
         ))}
       </dl>
       <p className="keys-note">
-        Launch, Ask, the dependency graph, Activity and their keys are on the <a href="/">full board</a>.
+        Launch, Ask, Activity and their keys are on the <a href="/">full board</a>.
       </p>
       <div className="keys-foot">
         <label className="keys-switch">

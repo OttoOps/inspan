@@ -20,6 +20,12 @@ function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
     startTriage: vi.fn(async () => null),
     applyTriage: vi.fn(async () => ({ ok: true })),
     dismissTriage: vi.fn(async () => ({ dismissed: true })),
+    syncLinks: vi.fn(async () => ({ ok: true })),
+    editEdge: vi.fn(async () => ({ ok: true })),
+    editIssue: vi.fn(async () => ({ ok: true })),
+    optIn: vi.fn(async () => ({ ok: true })),
+    runPreview: vi.fn(async () => ({ slots: 1, free: 1, optIn: [], start: [], wait: [], skipped: [] })),
+    runStart: vi.fn(async () => ({})),
     answerCard: vi.fn(async () => ({ ok: true })),
     dismissCard: vi.fn(async () => ({ ok: true })),
     message: vi.fn(async () => ({ body: "" })),
@@ -208,8 +214,8 @@ describe("board store", () => {
     await store.applyTriage("t1", { changeIds: ["c1"] });
     await vi.advanceTimersByTimeAsync(0);
     expect(activeTriage(store.getState())).toEqual({ id: "t1", status: "ready", changes: [] });
-    expect(store.getState().flow.data?.free).not.toBe(0);
-    expect(api.flow).toHaveBeenCalledTimes(reads + 1);
+    expect(store.getState().flow.data?.free).toBe(0);
+    expect(api.flow).toHaveBeenCalledTimes(reads);
     await store.dismissTriage("t1", { all: true });
     expect(activeTriage(store.getState())).toBeNull();
     sources.last().emit("state", boardState({ rev: 2, flow: true, flowTriage: { id: "t2", status: "running" } }));
@@ -385,6 +391,160 @@ describe("board store", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(models).toHaveBeenCalledTimes(calls + 1);
     expect(store.getState().models.data?.instanceLabels).toEqual({ "claude-a": "Claude Max" });
+  });
+
+  it("keeps the board's rollups over an edit reply's flow", async () => {
+    const flow = vi.fn(async () => flowView({ enabled: true, initiatives: [] }));
+    const editEdge = vi.fn(async () => ({ ok: true, flow: flowView({ enabled: true, free: 7 }) }));
+    const { store, sources } = setup({ api: { flow, editEdge } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    const reads = flow.mock.calls.length;
+    flow.mockImplementation(() => new Promise(() => {}));
+    await store.editEdge({ action: "add", from: "acme/widgets#2", to: "acme/widgets#3", kind: "blockedBy" });
+    expect(store.getState().flow.data).toMatchObject({ free: 7, initiatives: [] });
+    expect(store.getState().flowEdits).toBe(1);
+    expect(flow).toHaveBeenCalledTimes(reads);
+  });
+
+  it("re-reads the flow and releases the graph when an edit reply has no flow", async () => {
+    const flow = vi.fn(async () => flowView({ enabled: true }));
+    const editEdge = vi.fn(async () => ({ ok: true, flow: null }));
+    const { store, sources } = setup({ api: { flow, editEdge } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    const reads = flow.mock.calls.length;
+    flow.mockImplementation(async () => flowView({ enabled: true, free: 5 }));
+    await store.editEdge({ action: "remove", from: "acme/widgets#2", to: "acme/widgets#1", kind: "parent" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(flow).toHaveBeenCalledTimes(reads + 1);
+    expect(store.getState().flow.data?.free).toBe(5);
+    expect(store.getState().flowEdits).toBe(1);
+  });
+
+  it("shows the flow a triage apply returns before the re-read lands", async () => {
+    const flow = vi.fn(async () => flowView({ enabled: true }));
+    const applyTriage = vi.fn(async () => ({ ok: true, flow: flowView({ enabled: true, free: 9 }) }));
+    const { store, sources } = setup({ api: { flow, applyTriage } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    flow.mockImplementation(() => new Promise(() => {}));
+    await store.applyTriage("t1", { changeIds: ["c1"] });
+    expect(store.getState().flow.data?.free).toBe(9);
+  });
+
+  it("waits for a fresh read before releasing the graph after an edit with no flow", async () => {
+    const flow = vi.fn(async () => flowView({ enabled: true }));
+    const editEdge = vi.fn(async () => ({ ok: true, flow: null }));
+    const { store, sources } = setup({ api: { flow, editEdge } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    flow.mockImplementation(async () => flowView({ enabled: true, free: 4, stale: true }));
+    await store.editEdge({ action: "remove", from: "acme/widgets#2", to: "acme/widgets#1", kind: "parent" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().flowEdits).toBe(0);
+    flow.mockImplementation(async () => flowView({ enabled: true, free: 5 }));
+    await store.refreshFlow();
+    expect(store.getState().flowEdits).toBe(1);
+  });
+
+  it("refuses a graph edit while a triage apply is saving", async () => {
+    let finish: (v: { ok: boolean; flow: ReturnType<typeof flowView> }) => void = () => {};
+    const applyTriage = vi.fn(() => new Promise<{ ok: boolean; flow: ReturnType<typeof flowView> }>((res) => (finish = res)));
+    const editEdge = vi.fn(async () => ({ ok: true, flow: flowView({ enabled: true, free: 3 }) }));
+    const { store, sources } = setup({ api: { applyTriage, editEdge } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    const applying = store.applyTriage("t1", { changeIds: ["c1"] });
+    expect(await store.editEdge({ action: "add", from: "acme/widgets#2", to: "acme/widgets#3", kind: "blockedBy" })).toBeNull();
+    await expect(store.applyTriage("t1", { changeIds: ["c2"] })).rejects.toThrow("Another graph change is still saving.");
+    finish({ ok: true, flow: flowView({ enabled: true, free: 8 }) });
+    await applying;
+    expect(editEdge).not.toHaveBeenCalled();
+    expect(applyTriage).toHaveBeenCalledTimes(1);
+    expect(store.getState().flow.data?.free).toBe(8);
+  });
+
+  it("releases the graph only on a read started after an edit with no flow", async () => {
+    let first: (v: ReturnType<typeof flowView>) => void = () => {};
+    const flow = vi.fn(async () => flowView({ enabled: true }));
+    const editEdge = vi.fn(async () => ({ ok: true, flow: null }));
+    const { store, sources } = setup({ api: { flow, editEdge } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    flow.mockImplementationOnce(() => new Promise((res) => (first = res)));
+    const early = store.refreshFlow();
+    flow.mockImplementation(async () => flowView({ enabled: true, free: 5 }));
+    await store.editEdge({ action: "remove", from: "acme/widgets#2", to: "acme/widgets#1", kind: "parent" });
+    first(flowView({ enabled: true, free: 1 }));
+    await early;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().flow.data?.free).toBe(5);
+    expect(store.getState().flowEdits).toBe(1);
+  });
+
+  it("keeps a confirmed run state over an older triage reply", async () => {
+    const active = { id: "r1", state: "active" } as const;
+    let finish: (v: { ok: boolean; flow: ReturnType<typeof flowView> }) => void = () => {};
+    const applyTriage = vi.fn(() => new Promise<{ ok: boolean; flow: ReturnType<typeof flowView> }>((res) => (finish = res)));
+    const flow = vi.fn(async () => flowView({ enabled: true, runs: [active] as never }));
+    const runAction = vi.fn(async () => ({ run: { id: "r1", state: "paused" } }));
+    const { store, sources } = setup({ api: { flow, applyTriage, runAction } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    const applying = store.applyTriage("t1", { changeIds: ["c1"] });
+    flow.mockImplementation(async () => flowView({ enabled: true, runs: [{ ...active, state: "paused" }] as never }));
+    await store.runAction("r1", "pause");
+    await vi.advanceTimersByTimeAsync(0);
+    finish({ ok: true, flow: flowView({ enabled: true, runs: [active] as never }) });
+    await applying;
+    expect(store.getState().flow.data?.runs?.[0]?.state).toBe("paused");
+  });
+
+  it("keeps a run state saved while a triage apply was in flight", async () => {
+    const run = { id: "r1", state: "active" } as const;
+    let finish: (v: { ok: boolean; flow: ReturnType<typeof flowView> }) => void = () => {};
+    const applyTriage = vi.fn(() => new Promise<{ ok: boolean; flow: ReturnType<typeof flowView> }>((res) => (finish = res)));
+    const flow = vi.fn(async () => flowView({ enabled: true, runs: [run] as never }));
+    const runAction = vi.fn(async () => ({ run: { id: "r1", state: "paused" } }));
+    const { store, sources } = setup({ api: { flow, applyTriage, runAction } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    const applying = store.applyTriage("t1", { changeIds: ["c1"] });
+    flow.mockImplementation(() => new Promise(() => {}));
+    await store.runAction("r1", "pause");
+    finish({ ok: true, flow: flowView({ enabled: true, runs: [run] as never }) });
+    await applying;
+    expect(store.getState().flow.data?.runs?.[0]?.state).toBe("paused");
+  });
+
+  it("keeps a saved run state when a write discards the read in flight", async () => {
+    const active = { id: "r1", state: "active" } as const;
+    let late: (v: ReturnType<typeof flowView>) => void = () => {};
+    const flow = vi.fn(async () => flowView({ enabled: true, runs: [active] as never }));
+    const runAction = vi.fn(async () => ({ run: { id: "r1", state: "paused" } }));
+    const editEdge = vi.fn(async () => ({ ok: true, flow: flowView({ enabled: true, runs: [active, { id: "r2", state: "active" }] as never }) }));
+    const { store, sources } = setup({ api: { flow, runAction, editEdge } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    flow.mockImplementationOnce(() => new Promise((res) => (late = res)));
+    await store.runAction("r1", "pause");
+    const editing = store.editEdge({ action: "add", from: "acme/widgets#2", to: "acme/widgets#3", kind: "blockedBy" });
+    late(flowView({ enabled: true, runs: [active] as never }));
+    await editing;
+    expect(store.getState().flow.data?.runs?.map((r) => [r.id, r.state])).toEqual([
+      ["r1", "paused"],
+      ["r2", "active"],
+    ]);
   });
 
   it("re-reads the flow after a run action", async () => {

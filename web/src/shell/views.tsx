@@ -14,6 +14,7 @@ export type ViewId = "dispatch" | "issues" | "queue";
 export interface ViewSpec {
   id: ViewId;
   title: string;
+  short?: string;
   icon: IconName;
   digit: string;
   go: string;
@@ -42,7 +43,8 @@ export const VIEWS: readonly ViewSpec[] = [
   },
   {
     id: "queue",
-    title: "Queue",
+    title: "Queue & graph",
+    short: "Queue",
     icon: "queue",
     digit: "3",
     go: "q",
@@ -125,7 +127,16 @@ function ViewTab({ v, selected, onPick }: { v: ViewSpec; selected: boolean; onPi
       onClick={onPick}
     >
       <Icon name={v.icon} />
-      <span className="vtab-t">{v.title}</span>
+      <span className="vtab-t">
+        {v.short && v.title.startsWith(v.short) ? (
+          <>
+            {v.short}
+            <span className="vtab-long">{v.title.slice(v.short.length)}</span>
+          </>
+        ) : (
+          v.title
+        )}
+      </span>
 
       {n ? (
         <span className="vtab-n num" data-hot={v.hot ? "" : undefined}>

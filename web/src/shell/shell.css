@@ -30,6 +30,9 @@
 .vtab:hover { color: var(--header-fg); }
 .vtab[aria-selected="true"] { color: var(--header-fg); border-bottom-color: var(--go); }
 .vtab:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: var(--r-md); }
+@media (max-width: 1439px) {
+  .vtab-long { display: none; }
+}
 .vtab-n { padding: 0 6px; border-radius: var(--r-sm); background: rgb(255 255 255 / 0.1); font: 700 11.5px/18px var(--mono); }
 :root[data-layout="workspace"] .vtab-n { background: var(--code-bg); color: var(--code-fg); }
 .vtab-n[data-hot] { background: var(--go); color: var(--go-ink); }

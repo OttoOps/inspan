@@ -238,6 +238,41 @@ button.insp-rc-sum:hover { text-decoration: underline; text-underline-offset: 2p
 .insp-err > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .insp-err .insp-btn.insp-quiet { color: var(--fail); }
 
+.insp-act {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0;
+  border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--fg-2); cursor: pointer;
+}
+.insp-act .insp-svg { width: 14px; height: 14px; }
+.insp-act:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+.insp-act:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.insp-act[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+.insp-act-confirm { color: var(--done); }
+.insp-act-dismiss:hover, .insp-act-remove:hover { color: var(--fail); }
+.insp-act-restore { width: auto; height: 22px; padding: 0 8px; border-color: var(--border-strong); font: 600 11px/15px var(--sans); color: var(--fg); }
+.insp-btn.insp-sm { height: 26px; padding: 0 8px; font-size: 12px; }
+.insp-edit { display: grid; gap: 8px; min-width: 0; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.insp-edit-row { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 4px 8px; align-items: center; margin: 0; font-size: 12px; line-height: 16px; }
+.insp-edit-row label { color: var(--fg-2); }
+.insp-edit-ctl { display: flex; gap: 4px; min-width: 0; align-items: center; }
+.insp-edit-ctl input, .insp-edit-ctl select {
+  flex: 1 1 auto; min-width: 0; height: 26px; padding: 0 8px;
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--fg); font: 12px var(--sans);
+}
+.insp-edit-ctl input:focus-visible, .insp-edit-ctl select:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.insp-edit-msg { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border-radius: var(--r-sm); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+.insp-edit-msg[hidden] { display: none; }
+.insp-edit-msg[data-tone="ok"] { border: 1px solid var(--border); background: var(--surface-2); color: var(--done); }
+.insp-edit-msg[data-tone="err"] { border: 1px solid var(--fail); background: var(--fail-soft); color: var(--fail); }
+.insp-edit-msg .insp-btn.insp-sm { height: 22px; font-size: 11px; }
+.insp-optin { display: grid; gap: 6px; min-width: 0; }
+.insp-optin-row { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; line-height: 18px; cursor: pointer; }
+.insp-optin-row:has(input:disabled) { cursor: not-allowed; }
+.insp-optin input:disabled { opacity: 0.55; }
+.insp-optin-why { margin: 0; font-size: 12px; line-height: 16px; color: var(--fg-2); overflow-wrap: anywhere; }
+.insp-dismissed { display: grid; gap: 4px; padding-top: 6px; border-top: 1px dashed var(--border); font-size: 12px; line-height: 16px; }
+.insp-dismissed-h { color: var(--fg-2); font-weight: 600; }
+.insp-dismissed ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.insp-dismissed li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--fg-2); }
 @media (max-width: 599px) {
   .insp { border-left: 0; }
 }
@@ -246,12 +281,13 @@ button.insp-rc-sum:hover { text-decoration: underline; text-underline-offset: 2p
   .insp-head { padding: 12px; }
   .insp-body { padding: 12px 12px 24px; }
   .insp-err { padding: 8px 12px; }
-  .insp-dep { grid-template-columns: minmax(0, 1fr); }
+  .insp-dep, .insp-edit-row { grid-template-columns: minmax(0, 1fr); }
   .insp-zl > li { grid-template-columns: minmax(0, 1fr); }
 }
 @media (pointer: coarse) {
   .insp-btn, .insp-top .insp-btn { min-height: 44px; height: auto; }
-  .insp-btn.insp-quiet { min-height: 44px; }
+  .insp-btn.insp-quiet, .insp-btn.insp-sm { min-height: 44px; }
+  .insp-act { width: 36px; height: 36px; }
   .insp-split { height: 32px; border-radius: 16px; }
   .insp-rc-tog { width: 38px; border-radius: 16px 0 0 16px; }
   .insp-rc-pr { padding: 0 12px 0 8px; border-radius: 0 16px 16px 0; }

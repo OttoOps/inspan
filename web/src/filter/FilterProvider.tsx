@@ -60,6 +60,7 @@ export interface BoardFilter {
   readonly sig: string;
   card(c: PlacedCard): boolean;
   ticket(t: Ticket): boolean;
+  ticketWith(t: Ticket, extra: readonly unknown[]): boolean;
   pr(r: PrRow): boolean;
   group(g: TicketGroup): boolean;
   newIssue(i: NewIssueView): boolean;
@@ -73,14 +74,15 @@ export interface FlowIssueLike {
   repo: string;
   label: string;
   title: string | null;
+  extra?: readonly (string | null)[];
 }
 
 export function flowIssueDesc(i: FlowIssueLike, phase: readonly string[]): Desc {
-  return { place: i.repo ? { id: "", repo: i.repo, title: "" } : null, phase: phase.length ? phase : null, text: [i.label, i.title, i.repo] };
+  return { place: i.repo ? { id: "", repo: i.repo, title: "" } : null, phase: phase.length ? phase : null, text: [i.label, i.title, i.repo, ...(i.extra ?? [])] };
 }
 
 function everything(on: boolean, filter: Filter): BoardFilter {
-  return { on, filter, sig: "", card: yes, ticket: yes, pr: yes, group: yes, newIssue: yes, flowIssue: yes, count: (n, total) => shownCount(n, total, on) };
+  return { on, filter, sig: "", card: yes, ticket: yes, ticketWith: yes, pr: yes, group: yes, newIssue: yes, flowIssue: yes, count: (n, total) => shownCount(n, total, on) };
 }
 
 export function useBoardFilter(): BoardFilter {
@@ -100,6 +102,10 @@ export function useBoardFilter(): BoardFilter {
       sig: JSON.stringify({ ...spec, q: spec.q.toLowerCase() }),
       card: (c) => moving.has(`${c.id}\u0000${cardInstance(c)}`) || matches(cardDesc(c, ctx), filter, ctx.known),
       ticket: (t) => matches(ticketDesc(t, ctx), filter, ctx.known),
+      ticketWith: (t, extra) => {
+        const d = ticketDesc(t, ctx);
+        return matches({ ...d, text: [...d.text, ...extra] }, filter, ctx.known);
+      },
       pr: (r) => matches(prDesc(r, ctx), filter, ctx.known),
       group: (g) => groupMatches(g, filter, ctx),
       newIssue: (i) => matches(newDesc(i), filter, ctx.known),
