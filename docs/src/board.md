@@ -231,10 +231,13 @@ screen reader hears each fold, and each button reports its state with
   joined with no `issue` whose label matches the report, or else to the
   thread that reported the issue, and counts toward that thread's 10. A
   row found while its issue sat in New issues moves to the ticket once the
-  issue becomes one. A thread that
+  issue becomes one. A pull request that closes several of those issues
+  stays with the thread it went to first while that thread still owns the
+  issue it was found by. A thread that
   reports such a pull request with `wf.pr` against its own issue takes it
   over. The row leaves once the pull request merges or closes, even when the
-  issue left the board first. GitLab issues are not read this way yet, and
+  issue left the board first, and comes back on the next read that finds it
+  open again. GitLab issues are not read this way yet, and
   with `reconcileIdleMinutes` at `0` no such read runs.
 
   Rows group under the same initiatives, in the same order, as Issues in

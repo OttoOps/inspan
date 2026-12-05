@@ -281,21 +281,18 @@ impl Wf {
             let Some((_, thread, issue)) = known.iter().find(|(r, ..)| *r == c.issue) else { continue };
             let mut row = self.loose_row(thread, issue, &c.url, &repo, number);
             row.source = LooseSource::Closes;
-            let moved = self
-                .store
-                .loose_pr_get(&repo, number)?
-                .filter(|o| o.ended_at.is_none() && o.source == LooseSource::Closes && o.thread != *thread);
+            let owned = |o: &LoosePr| {
+                known.iter().any(|(_, t, i)| *t == o.thread && issue_ref(i).eq_ignore_ascii_case(&o.issue_ref))
+            };
+            let moved = self.store.loose_pr_get(&repo, number)?.filter(|o| {
+                o.ended_at.is_none() && o.source == LooseSource::Closes && o.thread != *thread && !owned(o)
+            });
             if let Some(o) = &moved {
                 row.at = o.at.clone();
             }
             let admit = self.store.loose_pr_admit(&row, moved.is_some(), LOOSE_PER_THREAD, LOOSE_TOTAL)?;
             added |= admit == LooseAdmit::Saved;
-            let Some(l) = self.store.loose_pr_get(&repo, number)? else { continue };
-            let stale =
-                |at: Option<&str>| at.is_none_or(|a| self.mins(Some(a)).is_some_and(|m| m > RECHECK_ENDED_MINS));
-            if let Some(e) = l.ended_at.as_deref().filter(|e| stale(Some(e)) && stale(l.checked_at.as_deref())) {
-                self.store.loose_pr_recheck(&repo, number, e, &self.now())?;
-            }
+            added |= self.store.loose_pr_reopen(&repo, number, LOOSE_PER_THREAD, LOOSE_TOTAL)?;
         }
         Ok(added)
     }
