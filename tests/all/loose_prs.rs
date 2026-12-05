@@ -732,3 +732,38 @@ async fn a_found_pr_moves_to_the_ticket_its_issue_becomes() {
     let row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
     assert_eq!((row.thread.as_str(), row.ended_at.as_deref()), (TICKET, None));
 }
+
+#[tokio::test]
+async fn a_pr_closing_issues_of_two_threads_stays_with_its_first() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    report(&h, "mcp:other", "https://github.com/globex/gears/issues/3").await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.github.set_closing(REPO, 41, &[(REPO, 7)]);
+    h.github.set_closing("globex/gears", 3, &[(REPO, 7)]);
+
+    for pass in 1..=3 {
+        board_pass(&h, pass).await;
+        let row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+        assert_eq!((row.thread.as_str(), row.issue_ref.as_str()), (SOLO, "Acme/widgets#41"), "pass {pass}");
+    }
+}
+
+#[tokio::test]
+async fn a_closing_pr_reopened_within_the_hour_shows_on_the_next_read() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.github.set_closing(REPO, 41, &[(REPO, 7)]);
+    board_pass(&h, 1).await;
+    h.github.update_pr(REPO, 7, json!({"state": "CLOSED", "closedAt": at(2)}));
+    board_pass(&h, 3).await;
+    assert!(loose(&h).is_empty(), "{:?}", loose(&h));
+
+    h.github.update_pr(REPO, 7, json!({"state": "OPEN", "closedAt": null}));
+    board_pass(&h, 5).await;
+
+    let prs = loose(&h);
+    assert_eq!(prs.len(), 1, "{prs:?}");
+    assert_eq!((prs[0]["number"].clone(), prs[0]["thread"].clone()), (json!(7), json!(SOLO)));
+}
