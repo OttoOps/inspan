@@ -1,10 +1,16 @@
+use std::ffi::OsString;
 use std::fmt;
+use std::future::Future;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
+use tokio::sync::OnceCell;
+
+use crate::github_app::Secret;
 
 use crate::t3::BoxFut;
 
@@ -208,7 +214,39 @@ impl GitHub for CountingWrites {
     }
 }
 
-pub struct GhCli;
+/// The GitHub identity a call runs as: an App installation token, or `None` for the user's own login.
+pub trait CallIdentity: Send + Sync {
+    fn token<'a>(&'a self, scope: &'a Scope) -> BoxFut<'a, std::result::Result<Option<Secret>, String>>;
+}
+
+/// The service's own route: the agent GitHub App where it reaches the scope, else the user's login.
+pub struct AppRoute;
+
+impl CallIdentity for AppRoute {
+    fn token<'a>(&'a self, scope: &'a Scope) -> BoxFut<'a, std::result::Result<Option<Secret>, String>> {
+        Box::pin(async move {
+            let names: Vec<&str> = scope.names.iter().map(String::as_str).collect();
+            crate::github_app::own_call_token(&scope.owner, &names).await
+        })
+    }
+}
+
+pub struct GhCli {
+    program: OsString,
+    identity: Arc<dyn CallIdentity>,
+}
+
+impl Default for GhCli {
+    fn default() -> GhCli {
+        GhCli::new("gh", Arc::new(AppRoute))
+    }
+}
+
+impl GhCli {
+    pub fn new(program: impl Into<OsString>, identity: Arc<dyn CallIdentity>) -> GhCli {
+        GhCli { program: program.into(), identity }
+    }
+}
 
 impl GitHub for GhCli {
     fn graphql<'a>(&'a self, query: &'a str, variables: Value) -> BoxFut<'a, Result<Value>> {
@@ -224,17 +262,12 @@ impl GitHub for GhCli {
         Box::pin(async move {
             let scope = call_scope(&variables);
             let body = serde_json::to_vec(&json!({"query": query, "variables": variables}))?;
-            let mut cmd = tokio::process::Command::new("gh");
+            let mut cmd = tokio::process::Command::new(&self.program);
             cmd.env(crate::github_app::OPT_OUT_ENV, "off");
-            if let Some(scope) = scope {
-                let names: Vec<&str> = scope.names.iter().map(String::as_str).collect();
-                match crate::github_app::own_call_token(&scope.owner, &names).await {
-                    Ok(Some(token)) => {
-                        cmd.env("GH_TOKEN", token.expose());
-                    }
-                    Ok(None) => {}
-                    Err(reason) => warn_once(&scope.owner, &reason),
-                }
+            if let Some(scope) = scope
+                && let Some(token) = call_token(&scope, || self.identity.token(&scope)).await
+            {
+                cmd.env("GH_TOKEN", token.expose());
             }
             cmd.args(["api", "graphql"]);
             for (k, v) in headers {
@@ -261,6 +294,45 @@ impl GitHub for GhCli {
                 .map_err(|_| anyhow!("gh api graphql timed out after {}s", GH_DEADLINE.as_secs()))??;
             gh_response(out.status.success(), &out.stdout, &out.stderr)
         })
+    }
+}
+
+#[derive(Default)]
+struct Pin(OnceCell<Option<Secret>>);
+
+tokio::task_local! {
+    static PIN: Arc<Pin>;
+}
+
+/// Runs one paged read so every page runs as the GitHub identity its first page chose. A read
+/// nested in another paged read shares the outer read's identity.
+pub async fn paged<F: Future>(read: F) -> F::Output {
+    if PIN.try_with(|_| ()).is_ok() {
+        return read.await;
+    }
+    PIN.scope(Arc::default(), read).await
+}
+
+/// The token a call in `scope` runs with, `None` for the user's own login. Inside [`paged`], the
+/// read's first call with a scope chooses, and every later call reuses its choice, even one that
+/// names the repository by the name GitHub redirected page one to, so a failed App token mint
+/// sends the whole read down one route.
+pub async fn call_token<'a, F>(scope: &Scope, resolve: F) -> Option<Secret>
+where
+    F: FnOnce() -> BoxFut<'a, std::result::Result<Option<Secret>, String>>,
+{
+    let choose = async {
+        match resolve().await {
+            Ok(token) => token,
+            Err(reason) => {
+                warn_once(&scope.owner, &reason);
+                None
+            }
+        }
+    };
+    match PIN.try_with(Arc::clone) {
+        Ok(pin) => pin.0.get_or_init(|| choose).await.clone(),
+        Err(_) => choose.await,
     }
 }
 
@@ -970,6 +1042,68 @@ async fn move_issue_status_as(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    type Answer = std::result::Result<Option<&'static str>, &'static str>;
+
+    struct Script(Mutex<Vec<Answer>>);
+
+    impl Script {
+        fn new(answers: &[Answer]) -> Script {
+            Script(Mutex::new(answers.iter().rev().cloned().collect()))
+        }
+
+        fn left(&self) -> usize {
+            self.0.lock().unwrap().len()
+        }
+
+        async fn token(&self, owner: &str) -> Option<String> {
+            let scope = Scope::new(owner, ["widgets".to_string()]);
+            let next = || -> BoxFut<'_, std::result::Result<Option<Secret>, String>> {
+                Box::pin(async move {
+                    let answer = self.0.lock().unwrap().pop().expect("an answer for every resolution");
+                    answer.map(|t| t.map(Secret::new)).map_err(String::from)
+                })
+            };
+            call_token(&scope, next).await.map(|t| t.expose().to_string())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_mint_that_fails_after_the_first_page_keeps_the_app_for_the_read() {
+        let script = Script::new(&[Ok(Some("ghs_one")), Err("GitHub answered 502 to POST")]);
+        let pages = paged(async { [script.token("acme").await, script.token("acme").await] }).await;
+        assert_eq!(pages, [Some("ghs_one".to_string()), Some("ghs_one".to_string())]);
+        assert_eq!(script.left(), 1, "page two reuses page one's identity without resolving again");
+    }
+
+    #[tokio::test]
+    async fn a_mint_that_fails_on_the_first_page_keeps_the_user_for_the_read() {
+        let script = Script::new(&[Err("GitHub answered 502 to POST"), Ok(Some("ghs_two"))]);
+        let pages = paged(async { [script.token("acme").await, script.token("ACME").await] }).await;
+        assert_eq!(pages, [None, None]);
+        assert_eq!(script.left(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_read_chooses_once_and_a_new_read_chooses_again() {
+        let script = Script::new(&[Ok(Some("ghs_acme")), Ok(Some("ghs_next"))]);
+        let read = paged(async {
+            let nested = paged(script.token("acme")).await;
+            [script.token("acme").await, script.token("moved").await, nested]
+        });
+        let first = Some("ghs_acme".to_string());
+        assert_eq!(read.await, [first.clone(), first.clone(), first], "a redirected owner keeps page one's choice");
+        assert_eq!(paged(script.token("acme")).await, Some("ghs_next".into()), "a new read chooses again");
+        assert_eq!(script.left(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_call_outside_a_paged_read_chooses_each_time() {
+        let script = Script::new(&[Ok(Some("ghs_one")), Err("no installation")]);
+        assert_eq!(script.token("acme").await, Some("ghs_one".into()));
+        assert_eq!(script.token("acme").await, None);
+    }
 
     #[test]
     fn classifies_permission_and_idempotent_errors() {

@@ -607,31 +607,9 @@ impl CodeHost for GithubHost {
             let mut failed = Vec::new();
             let batches = ours.chunks(BATCH).len();
             for chunk in ours.chunks(BATCH) {
-                let mut asks: Vec<ClosingAsk> = chunk.iter().map(|r| (*r, None)).collect();
-                for page in 0..CLOSING_PAGES {
-                    let resp = match self.closing_page(chunk, &asks).await {
-                        Ok(resp) => resp,
-                        Err(e) if page == 0 => {
-                            failed.push(e);
-                            break;
-                        }
-                        Err(e) => {
-                            tracing::warn!("GitHub closing pull requests query failed past the first page: {e}");
-                            break;
-                        }
-                    };
-                    let (found, next) = closing_found(&resp, &asks);
-                    out.extend(found);
-                    asks = next;
-                    if asks.is_empty() {
-                        break;
-                    }
-                    if page + 1 == CLOSING_PAGES {
-                        tracing::warn!(
-                            "GitHub closing pull requests read stopped after {} per issue",
-                            CLOSING_PAGE * CLOSING_PAGES
-                        );
-                    }
+                match crate::github::paged(self.closing_batch(chunk)).await {
+                    Ok(found) => out.extend(found),
+                    Err(e) => failed.push(e),
                 }
             }
             if batches > 0 && failed.len() == batches {
@@ -669,6 +647,36 @@ fn open_names(resp: &Value, names: &[(&str, &str)]) -> std::collections::HashMap
 }
 
 impl GithubHost {
+    /// One batch's closing read, every page as the identity its first page ran as, with a reason in
+    /// place of a batch whose first page failed.
+    async fn closing_batch(&self, chunk: &[&ChangeRef]) -> std::result::Result<Vec<ClosingPr>, String> {
+        let mut out = Vec::new();
+        let mut asks: Vec<ClosingAsk> = chunk.iter().map(|r| (*r, None)).collect();
+        for page in 0..CLOSING_PAGES {
+            let resp = match self.closing_page(chunk, &asks).await {
+                Ok(resp) => resp,
+                Err(e) if page == 0 => return Err(e),
+                Err(e) => {
+                    tracing::warn!("GitHub closing pull requests query failed past the first page: {e}");
+                    break;
+                }
+            };
+            let (found, next) = closing_found(&resp, &asks);
+            out.extend(found);
+            asks = next;
+            if asks.is_empty() {
+                break;
+            }
+            if page + 1 == CLOSING_PAGES {
+                tracing::warn!(
+                    "GitHub closing pull requests read stopped after {} per issue",
+                    CLOSING_PAGE * CLOSING_PAGES
+                );
+            }
+        }
+        Ok(out)
+    }
+
     /// One page of the closing read, with a reason in place of a read that returned no data. Every
     /// page names each repository of its batch, so later pages ask for the first page's scope.
     async fn closing_page(&self, batch: &[&ChangeRef], asks: &[ClosingAsk<'_>]) -> std::result::Result<Value, String> {
@@ -921,6 +929,26 @@ mod tests {
         );
         let scope = crate::github::request_scope(&later["variables"]).unwrap();
         assert_eq!(scope.names, ["widgets", "gadgets"], "a later page asks for the first page's scope");
+    }
+
+    #[tokio::test]
+    async fn every_closing_page_runs_as_the_identity_of_the_first_page() {
+        for (script, who) in [
+            (vec![Ok(Some("ghs_app".to_string())), Err("GitHub answered 502".to_string())], "ghs_app"),
+            (vec![Err("GitHub answered 502".to_string()), Ok(Some("ghs_app".to_string()))], "user"),
+        ] {
+            let gh = Arc::new(FakeGitHub::default());
+            let many: Vec<(&str, u64)> = (1..=250).map(|n| ("acme/widgets", n)).collect();
+            gh.set_closing("acme/widgets", 1, &many);
+            gh.set_identities(script);
+
+            let found = GithubHost::new(gh.clone()).closing_prs(&[ChangeRef::github("acme/widgets", 1)]).await.unwrap();
+
+            assert_eq!(found.len(), 250);
+            let ran: Vec<Value> = gh.calls().iter().map(|c| c["as"].clone()).collect();
+            assert_eq!(ran, vec![json!(who); 3]);
+            assert_eq!(gh.identity_reads(), 1, "later pages reuse the first page's identity");
+        }
     }
 
     #[tokio::test]

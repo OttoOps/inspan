@@ -55,7 +55,7 @@ impl Live {
             fake.clone(),
             Arc::new(SystemClock),
             Arc::new(FakeRemotes::default()),
-            Arc::new(GhCli),
+            Arc::new(GhCli::default()),
             Arc::new(FakeDesktop::default()),
         );
         let live = Live { _dir: dir, app, fake, repo, clone, prs: Default::default() };

@@ -189,6 +189,59 @@ async fn the_queue_reads_every_page_of_a_repo() {
     assert_eq!(reads[0]["variables"]["label"], FLOW);
 }
 
+#[tokio::test]
+async fn every_page_of_a_repo_runs_as_the_identity_of_its_first_page() {
+    let h = flowing(2);
+    for n in 1..=5 {
+        issue(&h, REPO, n, &[FLOW], n as u32);
+    }
+    h.github.set_issue_page(2);
+    h.github.set_identities(vec![Ok(Some("ghs_app".into())), Err("GitHub answered 502".into())]);
+
+    let f = flow(&h).await;
+
+    assert_eq!(labels(&f["queue"]), ["widgets#1", "widgets#2", "widgets#3", "widgets#4", "widgets#5"]);
+    let ran = |repo: &str| -> Vec<Value> {
+        let reads = h.github.calls().into_iter().filter(|c| c["operation"] == "flowIssues");
+        reads.filter(|c| c["variables"]["name"] == repo).map(|c| c["as"].clone()).collect()
+    };
+    let widgets = ran("widgets");
+    assert_eq!(widgets.len(), 3, "{widgets:?}");
+    assert!(widgets.iter().all(|w| *w == widgets[0]), "a failed mint split the read: {widgets:?}");
+    let tools = ran("tools");
+    assert!(!tools.is_empty() && tools.iter().all(|t| *t == tools[0]), "{tools:?}");
+    assert_ne!(widgets[0], tools[0], "each repository's read chooses its own identity");
+}
+
+#[tokio::test]
+async fn a_transferred_repositorys_pr_file_pages_run_as_the_identity_of_its_first_page() {
+    let h = flowing(2);
+    let moved = "other/widgets";
+    h.github.add_repo(moved);
+    h.github.alias_repo(REPO, moved);
+    issue(&h, moved, 30, &[], 7);
+    let files = ["src/a.rs", "src/b.rs", "src/c.rs"];
+    h.github.set_pr(moved, 300, open_pr(300, "main", "feat/30-big", "Closes #30", &[(moved, 30)], &files));
+    h.github.set_pr_file_page(2);
+    h.github.set_identities(vec![Err("GitHub answered 502".into()), Ok(Some("ghs_app".into()))]);
+
+    graph(&h).await;
+
+    let calls = h.github.calls();
+    let tails: Vec<usize> = (0..calls.len()).filter(|i| calls[*i]["operation"] == "flowPrFiles").collect();
+    assert!(!tails.is_empty(), "{:?}", h.github.operations());
+    for t in tails {
+        let first = calls[..t].iter().rev().find(|c| c["variables"]["withPrFiles"] == true).unwrap();
+        assert_eq!(
+            calls[t]["as"],
+            first["as"],
+            "{:?}",
+            calls.iter().map(|c| (&c["operation"], &c["as"])).collect::<Vec<_>>()
+        );
+        assert_eq!(calls[t]["variables"]["owner"], "other", "the tail reads the repository GitHub answered with");
+    }
+}
+
 fn node<'a>(f: &'a Value, id: &str) -> &'a Value {
     f["graph"]["nodes"]
         .as_array()

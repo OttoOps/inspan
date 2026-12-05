@@ -60,7 +60,7 @@ impl Live {
             fake.clone(),
             Arc::new(SystemClock),
             Arc::new(FakeRemotes::default()),
-            Arc::new(GhCli),
+            Arc::new(GhCli::default()),
             Arc::new(GlabCli),
             Arc::new(FakeDesktop::default()),
             Arc::new(FakeTailscale::default()),
