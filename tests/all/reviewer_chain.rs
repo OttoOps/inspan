@@ -535,3 +535,21 @@ fn offline_doctor_judges_a_reviewer_pool_from_the_inspan_config() {
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].contains("every reviewer candidate that can run is like models.worker"), "{warnings:?}");
 }
+
+#[tokio::test]
+async fn wf_slots_repeats_the_reviewer_fallback_warning() {
+    let h = harness(json!({}));
+    let repo = configure(
+        &h,
+        json!({"models": {"reviewer": [{"model": GEMINI, "effort": "high"}]},
+               "profiles": {"docs": {"models": {"reviewer": [{"model": GEMINI, "effort": "high"}]}}}}),
+    );
+    let v = slot_as(&h, "gemini-a", GEMINI, &format!("wf.slots({{ repo: {repo:?} }})")).await;
+    assert!(v["models"]["reviewer"]["warning"].is_string(), "{v}");
+    let warnings: Vec<&str> = v["warnings"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(warnings.iter().any(|w| w.starts_with("model reviewer: every reviewer candidate")), "{warnings:?}");
+    assert!(
+        warnings.iter().any(|w| w.starts_with("profile docs: model reviewer: every reviewer candidate")),
+        "{warnings:?}"
+    );
+}

@@ -337,6 +337,8 @@ parent and a child, and the service keeps every link and message in its store.
   run shares the caller's family, `model.warning` says so and `warnings`
   repeats it.
   `wf.slot("models")` and `wf.slots` choose the `reviewer` the same way.
+  `wf.slots` also repeats each work profile's reviewer warning in `warnings`,
+  as `profile <name>: model reviewer: <warning>`.
 - `wf.renewal({ output, repo? })` matches a failed command's output against
   the `credentials` patterns and returns `{ match, skill, how, skipped }`, or
   `null` when none matches.

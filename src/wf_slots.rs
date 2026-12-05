@@ -539,6 +539,7 @@ impl Wf {
                 let caps = self.caps_for(&r).await;
                 let mut v = r.all_with(&caps, active.as_ref());
                 self.choose_reviewers(&ctx, &mut v, &caps).await;
+                warnings.extend(reviewer_warnings(&v));
                 v["problems"] = json!(r.problems());
                 v["context"] = ctx.view();
                 v["warnings"] = json!(warnings);
@@ -747,4 +748,13 @@ fn slot_view(name: &str, eff: &Value, instance: Option<&str>, caps: &Caps, files
             out
         }
     }
+}
+
+fn reviewer_warnings(v: &Value) -> Vec<String> {
+    let warning =
+        |models: &Value| models[slots::REVIEWER_ROLE]["warning"].as_str().map(|w| format!("model reviewer: {w}"));
+    let profiles = v["profiles"].as_array().into_iter().flatten().filter_map(|p| {
+        warning(&p["models"]).map(|w| format!("profile {}: {w}", p["name"].as_str().unwrap_or_default()))
+    });
+    warning(&v["models"]).into_iter().chain(profiles).collect()
 }
