@@ -131,6 +131,7 @@ describe("Flow queue pane", () => {
     expect(rows("ready")).toHaveLength(3);
     await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Refresh the flow queue from GitHub" }));
   });
 
   it("warns when the queue is a stale read", async () => {
@@ -197,6 +198,8 @@ describe("Flow runs pane", () => {
     await settle();
     expect(runAction).toHaveBeenLastCalledWith("r2", "cancel");
     expect(screen.getByRole("alert")).toHaveTextContent("the opt-in label is still on acme/widgets#4: no access");
+    await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Close" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Hide the issues of flow run r2 for epic widgets#5" }));
   });
 
   it("keeps Retry label removal after the pane remounts", async () => {
@@ -321,6 +324,7 @@ describe("Launch routing pane", () => {
     await user.click(screen.getByRole("button", { name: "Retry" }));
     await settle();
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.activeElement).toBe(within(screen.getByRole("group", { name: "Time range" })).getByRole("button", { pressed: true }));
     expect(screen.getByRole("list", { name: "Members" })).toBeInTheDocument();
   });
 

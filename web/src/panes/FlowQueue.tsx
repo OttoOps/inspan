@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { GraphNode } from "../api/generated/GraphNode";
 import { useBoardFilter } from "../filter/FilterProvider";
 import type { PaneSummary } from "../layout/registry";
@@ -7,6 +7,7 @@ import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { Mark, type MarkState } from "./Mark";
+import { rowIn, useFocusBack, type Back } from "./focusBack";
 import { usePaneMemory } from "./memory";
 import { useNodeTarget } from "./nodeTarget";
 import { safeUrl } from "./needs";
@@ -186,6 +187,9 @@ export function FlowQueue() {
   const [open, setOpen] = usePaneMemory("flow:open", ALL_OPEN);
   const [closedErr, setClosedErr] = usePaneMemory<string | null>("flow:closedErr", null);
   const [said, setSaid] = useState("");
+  const pane = useRef<HTMLDivElement>(null);
+  const refreshBtn = useRef<HTMLButtonElement>(null);
+  const errBack: Back = () => [refreshBtn.current, rowIn(pane.current)];
 
   const cards = board?.cards;
   const rows = useMemo(() => {
@@ -255,7 +259,7 @@ export function FlowQueue() {
   const ctl = (
     <div className="fq-ctl">
       {board.flow ? (
-        <button type="button" className="ni-btn" data-quiet="" aria-label="Refresh the flow queue from GitHub" aria-disabled={busy || undefined} onClick={refresh}>
+        <button ref={refreshBtn} type="button" className="ni-btn" data-quiet="" aria-label="Refresh the flow queue from GitHub" aria-disabled={busy || undefined} onClick={refresh}>
           Refresh
         </button>
       ) : null}
@@ -270,10 +274,10 @@ export function FlowQueue() {
 
   if (!v || !rows) {
     return (
-      <div className="fq-pane">
+      <div ref={pane} className="fq-pane">
         {status}
         {board.flow ? ctl : null}
-        {showErr ? <ErrStrip text={showErr} onClose={() => setClosedErr(showErr)} /> : null}
+        {showErr ? <ErrStrip text={showErr} back={errBack} onClose={() => setClosedErr(showErr)} /> : null}
         {!showErr ? <p className="pane-note">{!board.flow ? FLOW_OFF : v ? "The flow queue is not enabled." : "Reading the flow queue."}</p> : null}
       </div>
     );
@@ -285,10 +289,10 @@ export function FlowQueue() {
   const toggle = (k: "blocked" | "skipped") => setOpen((o) => ({ ...o, [k]: !o[k] }));
 
   return (
-    <div className="fq-pane">
+    <div ref={pane} className="fq-pane">
       {status}
       {ctl}
-      {showErr ? <ErrStrip text={showErr} onClose={() => setClosedErr(showErr)} /> : null}
+      {showErr ? <ErrStrip text={showErr} back={errBack} onClose={() => setClosedErr(showErr)} /> : null}
       <div className="fq-strip" {...menuOn}>
         <section className="fq-col" data-col="ready" aria-labelledby="fq-ready-h">
           <h3 className="fq-h" id="fq-ready-h">
@@ -342,9 +346,10 @@ export function FlowQueue() {
   );
 }
 
-export function ErrStrip({ text, onClose, action = "Close" }: { text: string; onClose: () => void; action?: string }) {
+export function ErrStrip({ text, onClose, action = "Close", back }: { text: string; onClose: () => void; action?: string; back?: Back }) {
+  const box = useFocusBack<HTMLParagraphElement>(back);
   return (
-    <p className="ni-err" role="alert">
+    <p ref={box} className="ni-err" role="alert">
       <span className="ni-err-text">{text}</span>
       <button type="button" className="ni-btn" data-quiet="" onClick={onClose}>
         {action}

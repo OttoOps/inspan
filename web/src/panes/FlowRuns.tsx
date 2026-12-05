@@ -5,6 +5,7 @@ import type { RunView } from "../api/generated/RunView";
 import type { PaneSummary } from "../layout/registry";
 import { useBoard, useBoardStore } from "../store/react";
 import { ErrStrip, Segs } from "./FlowQueue";
+import { activeEl, type Back } from "./focusBack";
 import { Mark } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { nodeById, RUN_BAR, RUN_MEMBER, RUN_STATE, runCounts, runName, runOpen, runStuck, sortRuns } from "./queue";
@@ -150,6 +151,12 @@ export function FlowRuns() {
   const [said, setSaid] = useState("");
   const list = useRef<HTMLUListElement>(null);
   const want = useRef<Focus | null>(null);
+  const from = useRef<HTMLElement | null>(null);
+  const errRun = useRef("");
+  const errBack: Back = () => {
+    const row = list.current?.querySelector<HTMLElement>(`[data-run="${CSS.escape(errRun.current)}"]`);
+    return [from.current, row?.querySelector<HTMLElement>('[data-act="members"]'), row?.querySelector<HTMLElement>("[data-act]"), list.current?.querySelector<HTMLElement>("[data-act]")];
+  };
   const sorted = useMemo(() => sortRuns(runs), [runs]);
   const live = confirm && sorted.some((r) => r.id === confirm && runOpen(r)) ? confirm : null;
 
@@ -167,6 +174,8 @@ export function FlowRuns() {
     const name = `flow run ${r.id} for ${runName(r.target, v)}`;
     setBusy((b) => [...b, r.id]);
     setErr(null);
+    from.current = activeEl();
+    errRun.current = r.id;
     store
       .runAction(r.id, a)
       .then((res) => {
@@ -192,7 +201,7 @@ export function FlowRuns() {
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
-      {err ? <ErrStrip text={err} onClose={() => setErr(null)} /> : null}
+      {err ? <ErrStrip text={err} back={errBack} onClose={() => setErr(null)} /> : null}
       <ul className="runs-list" ref={list} aria-label="Flow runs">
         {sorted.map((r) => (
           <RunRow

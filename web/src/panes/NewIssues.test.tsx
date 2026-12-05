@@ -112,6 +112,7 @@ describe("New issues pane", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("cap reached (card c7)");
     await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.activeElement).toBe(anyway);
   });
 
   it("marks a button busy while its action runs and until the board catches up", async () => {
