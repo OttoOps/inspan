@@ -3344,6 +3344,8 @@ impl Wf {
         let projects = self.known_projects.lock().unwrap_or_else(|e| e.into_inner());
         known.extend(projects.values().filter_map(|v| v["repo"].as_str().map(String::from)));
         drop(projects);
+        known.extend(self.repo_confirmed.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
+        known.extend(self.unchecked_github_repos());
         !known.iter().any(|r| !r.eq_ignore_ascii_case(repo) && short(r) == short(repo))
     }
 
@@ -4462,15 +4464,17 @@ impl Wf {
         self.flow_due.store(true, std::sync::atomic::Ordering::Release);
     }
 
-    pub(crate) async fn flow_if_due(&self) {
+    pub(crate) async fn flow_if_due(&self) -> bool {
         if !self.flow_due.swap(false, std::sync::atomic::Ordering::AcqRel) {
-            return;
+            return false;
         }
+        let rechecks = self.config().flow.as_ref().is_some_and(|c| c.queue_enabled() && c.launch != Launch::Off);
         match Box::pin(self.flow_pick(None)).await {
             Ok(v) if v["picked"].as_array().is_some_and(|p| !p.is_empty()) => tracing::info!(pick = %v, "flow pick"),
             Ok(_) => {}
             Err(e) => tracing::warn!("flow pick failed: {e:#}"),
         }
+        rechecks
     }
 
     pub async fn flow_next(&self) -> Result<Value> {
@@ -4509,6 +4513,7 @@ impl Wf {
             return Ok(json!({"launch": cfg.launch, "free": 0, "picked": [], "offered": [],
                              "reason": "flow.launch is off, so nothing launches"}));
         }
+        self.recheck_watcher_slugs().await;
         let mut reads = self.flow_reads(Some(&cfg), false, None).await?;
         let (closed, mut extra) = self.ticket_reads(&reads, &self.open_tickets()?, false).await?;
         reads.aliases = self.repo_aliases_snapshot();

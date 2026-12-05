@@ -372,6 +372,7 @@ pub struct Wf {
     pub(crate) issue_nodes: Mutex<HashMap<String, (String, u64)>>,
     pub(crate) node_misses: Mutex<std::collections::HashSet<String>>,
     pub(crate) nodes_checked: Mutex<Option<jiff::Timestamp>>,
+    pub(crate) repo_unchecked: Mutex<std::collections::HashSet<String>>,
     pub(crate) issue_titles: Mutex<HashMap<String, String>>,
     pub(crate) title_misses: Mutex<std::collections::HashSet<String>>,
     pub(crate) loose_cursor: std::sync::atomic::AtomicUsize,
@@ -477,6 +478,7 @@ impl Wf {
             issue_nodes: Mutex::new(HashMap::new()),
             node_misses: Mutex::new(std::collections::HashSet::new()),
             nodes_checked: Mutex::new(None),
+            repo_unchecked: Mutex::new(std::collections::HashSet::new()),
             issue_titles: Mutex::new(HashMap::new()),
             title_misses: Mutex::new(std::collections::HashSet::new()),
             loose_cursor: std::sync::atomic::AtomicUsize::new(0),
@@ -882,6 +884,7 @@ impl Wf {
                 launch_id: None,
                 profile,
             };
+            self.recheck_board_issue(&args).await;
             let joined = self.bind(me, args, thread.as_ref(), true).await?;
             return Ok(json!({"thread": me, "role": a.role, "root": false, "parent": joined["parent"],
                 "label": joined["label"], "watcher": self.watcher_line()}));
@@ -973,8 +976,17 @@ impl Wf {
         self.config().check_role(&a.role)?;
         checked_identity("join", a.issue.as_deref(), a.parent_issue.as_deref(), a.part.as_deref())?;
         crate::slots::checked_profile("join", a.profile.as_deref())?;
+        self.recheck_board_issue(&a).await;
         let thread = self.read_thread(me).await.ok();
         self.bind(me, a, thread.as_ref(), false).await
+    }
+
+    async fn recheck_board_issue(&self, a: &JoinArgs) {
+        if a.parent == BOARD
+            && let Some(issue) = a.issue.as_deref().and_then(crate::board::parse_github_issue_only)
+        {
+            self.recheck_run_slugs(&[issue.scope]).await;
+        }
     }
 
     async fn bind(&self, me: &str, a: JoinArgs, thread: Option<&Value>, auto: bool) -> Result<Value> {
