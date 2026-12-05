@@ -738,7 +738,7 @@ def graph_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
         and abs(share(x) - 0.67 / 0.98) <= 0.02 and x["split"]["flowBottom"] <= x["split"]["mainBottom"],
         "banner": a["banner"] is not None and a["banner"]["oneLine"] and a["banner"]["inView"]
         and a["banner"]["text"].startswith("Critical holding edge: widgets#103 (Sync engine v2) blocks 5 direct (")
-        and "6 transitive (+widgets#108), crossing into Billing via ledger#58." in a["banner"]["text"],
+        and "and 1 transitive (+widgets#108, 6 total), crossing into Billing via ledger#58." in a["banner"]["text"],
         "summaryInView": len(a["summary"]) >= 6 and sum(b["inView"] for b in a["summary"]) == len(a["summary"])
         and sum(b["inView"] for b in a12["summary"]) >= 6,
         "coverage": nodes == 50 and "50 issues · 38 edges" in a["header"],
