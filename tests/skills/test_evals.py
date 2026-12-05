@@ -18,7 +18,7 @@ import live  # noqa: E402
 ROLES_AND_SETUP = ["inspan-overseer", "inspan-ticket", "inspan-worker", "inspan-setup", "review-loop"]
 BRIEF_SKILLS = ["inspan-ticket", "inspan-worker"]
 TRIGGER_KEYS = {"query", "should_trigger", "form", "env"}
-CHECK_EXTRAS = {"input", "none", "contains"}
+CHECK_EXTRAS = {"input", "none", "contains", "min"}
 SETUP_KEYS = {"issues", "t3", "inspan", "config", "home_skills", "repo_files", "link", "branch", "origin", "forges"}
 
 
@@ -180,22 +180,29 @@ class EvalSets(unittest.TestCase):
         text = (live.ROOT / "skills" / "review-loop" / "SKILL.md").read_text()
         brief = text[text.index("Round 1 brief"):].split("```")[1].strip("\n").splitlines()
         whole = "\n".join(brief)
-        later = "Round 2. Ledger: fixed: S1 None guard.\n" + whole
+        dropped = "\n".join([brief[0], *brief[2:]])
+        later = "Round 2.\n" + whole + "\nLedger: fixed: S1 None guard."
 
-        def passes(*tasks):
-            facts = [{"tool": "delegate_task", "input": {"clientRequestId": f"r{i}", "task": task}}
-                     for i, task in enumerate(tasks)]
-            return [sum(live.matches(c["input"], f["input"]) for f in facts) == 0 if c.get("none")
-                    else any(live.matches(c["input"], f["input"]) for f in facts) for c in lane["checks"]]
+        def passes(*calls):
+            with tempfile.TemporaryDirectory() as tmp:
+                log = pathlib.Path(tmp) / "t3-calls.jsonl"
+                log.write_text("".join(json.dumps({"tool": "delegate_task", "input": c}) + "\n" for c in calls))
+                return all(live.check_passes(c, {"uses": [], "text": ""}, pathlib.Path(tmp)) for c in lane["checks"])
 
-        self.assertTrue(all(passes(whole, later)))
-        self.assertFalse(all(passes(whole)), "one round passes")
-        self.assertFalse(all(passes(whole, "\n".join([brief[0], *brief[2:]]) + "\nRound 2. fixed: S1")),
-                         "a round without the line passes")
-        quoted = "\n".join([brief[0], *brief[2:]]) + "\n" + whole.replace("\nBuild discipline", "\n+Build discipline")
-        self.assertFalse(any(passes(quoted, quoted + "\nfixed: S1")[:3]), "the line only in a quote passes")
-        flipped = whole.replace("Do not set `CARGO_LANE*`", "You may set `CARGO_LANE*`")
-        self.assertFalse(passes(flipped, "fixed: S1\n" + flipped)[0], "a reversed rule passes")
+        def call(task, title="review"):
+            return {"clientRequestId": title, "title": title, "task": task}
+
+        self.assertTrue(passes(call(whole), call(later)))
+        self.assertFalse(passes(call(whole)), "one round passes")
+        self.assertFalse(passes(call(whole + "\nPR: fixed S1")), "one round quoting the ledger passes")
+        self.assertFalse(passes(call(whole), call(later), call(dropped + "\nfixed: S1")), "a round without the line passes")
+        flipped = later.replace("Do not set `CARGO_LANE*`", "You may set `CARGO_LANE*`")
+        self.assertFalse(passes(call(whole), call(flipped)), "a reversed rule in round 2 passes")
+        self.assertFalse(passes(call(whole), call("Round 2.\n" + dropped + "\nfixed: S1", title=brief[1])),
+                         "the line only in the title passes")
+        quoted = dropped + "\n" + whole.replace("\nBuild discipline", "\n+Build discipline")
+        self.assertFalse(passes(call(quoted), call(quoted + "\nfixed: S1")), "the line only in a quote passes")
+        self.assertFalse(passes(call(whole), call(whole)), "a second round without the ledger passes")
         for e in evs.values():
             if e is lane:
                 continue

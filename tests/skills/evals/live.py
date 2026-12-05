@@ -514,7 +514,7 @@ def count_hits(check, facts, box_root):
 
 def check_passes(check, facts, box_root):
     hits = count_hits(check, facts, box_root)
-    return hits == 0 if check.get("none") else hits > 0
+    return hits == 0 if check.get("none") else hits >= check.get("min", 1)
 
 
 def behave(ev, skill, mode, out, args):
