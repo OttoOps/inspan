@@ -910,6 +910,36 @@ describe("board store", () => {
       expect(store.getState().retryAt).toBe(Date.now() + BACKOFF_START_MS);
     });
 
+    it("clears the retry time once a retry starts", async () => {
+      const { store, sources } = setup();
+      store.start();
+      sources.last().emit("state", boardState({ rev: 1 }));
+      await vi.advanceTimersByTimeAsync(STREAM_SILENCE_MS);
+      expect(store.getState().retryAt).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(BACKOFF_START_MS);
+      expect(sources.opened).toHaveLength(2);
+      expect(store.getState().retryAt).toBeNull();
+      store.reconnect();
+      expect(sources.opened).toHaveLength(3);
+      expect(store.getState().retryAt).toBeNull();
+    });
+
+    it("ignores a startup refusal that lands after a newer stream opened", async () => {
+      let refuse: (e: unknown) => void = () => {};
+      const state = vi.fn(() => new Promise<never>((_, reject) => (refuse = reject)));
+      const { store, sources } = setup({ loopback: false, api: { state } });
+      store.start();
+      await vi.advanceTimersByTimeAsync(STREAM_SILENCE_MS);
+      store.reconnect();
+      const replacement = sources.last();
+      refuse(new ApiError("auth", "pair this device", 401, { auth: { kind: "pairing" } }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.getState().connection).toBe("offline");
+      expect(replacement.closed).toBe(false);
+      replacement.emit("state", boardState({ rev: 2 }));
+      expect(store.getState().connection).toBe("live");
+    });
+
     it("goes offline at once when the network drops", async () => {
       const { store, sources } = setup();
       store.start();

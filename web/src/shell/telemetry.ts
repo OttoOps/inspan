@@ -35,8 +35,8 @@ export function connectionView(connection: Connection, board: BoardState | null,
   }
   if (connection === "offline") {
     const when = boardAt ? hmAt(boardAt) : "";
-    const facts = `Disconnected. Reconnecting${when ? `; showing data from ${when}` : ""}.`;
-    return { tone: "bad", short: "Offline, reconnecting", facts, title: facts };
+    const title = `Disconnected. Reconnecting${when ? `; showing data from ${when}` : ""}.`;
+    return { tone: "bad", short: "Offline, reconnecting", facts: when ? `Data from ${when}` : "Offline, reconnecting", title };
   }
   const svc = (board?.service ?? {}) as ServiceLike;
   const parts: string[] = [];

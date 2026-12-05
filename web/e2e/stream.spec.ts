@@ -57,6 +57,8 @@ test("goes offline when an open stream falls silent, and reconnects when the net
   await page.clock.runFor(1000);
   await expect(status(page)).toHaveText("Offline, reconnecting");
   await expect(page.locator(".conn")).toHaveAttribute("title", /^Disconnected\. Reconnecting; showing data from \d{1,2}:\d{2}\.$/);
+  await expect(page.locator(".conn-facts")).toBeVisible();
+  await expect(page.locator(".conn-facts")).toHaveText(/^Data from \d{1,2}:\d{2}$/);
   await expect(page.locator(".app")).toHaveAttribute("data-offline", "");
   expect(await page.locator(".pane-body").first().evaluate((el) => getComputedStyle(el).opacity)).toBe("0.5");
   expect(await page.locator(".t-slots").evaluate((el) => getComputedStyle(el).opacity)).toBe("0.5");
