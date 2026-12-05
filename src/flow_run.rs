@@ -1368,9 +1368,10 @@ impl Wf {
         if !from.contains(&run.state) && !retry {
             bail!("flow run {} is {}, so it cannot be {word}", run.id(), json!(run.state).as_str().unwrap_or("?"));
         }
-        let notice = match (action, self.run_epic_ref(&run)?) {
-            (RunAction::Cancel, Some(epic)) => Some((epic, self.verified_notice_renames(&run).await?)),
-            _ => None,
+        let epic = if action == RunAction::Cancel { self.run_epic_ref(&run)? } else { None };
+        let notice = match epic {
+            Some(epic) => Some((epic, self.verified_notice_renames(&run).await?)),
+            None => None,
         };
         run.state = to;
         run.updated_at = self.now();
