@@ -297,8 +297,10 @@ class TestShardFiles(unittest.TestCase):
         (d / "outcomes.json").write_text(json.dumps({"outcomes": [mutant("b", "MissedMutant")]}))
         self.shard(1, False, json.dumps(two))
         self.shard(2, False, '{"truncated')
+        (self.root / "mutants-nightly-shard-3").mkdir()
+        (self.root / "mutants-nightly-shard-3" / "outcomes.json").write_text(json.dumps({"outcomes": [mutant("z", "MissedMutant")]}))
         out, lists = self.root / "merged.json", self.root / "lists"
-        totals = mn.merge_outcomes(self.root, out, lists)
+        totals = mn.merge_outcomes(self.root, out, lists, ["a", "b", "c", "d", "e"], ["b", "e"])
         self.assertEqual(
             totals,
             {"total_mutants": 4, "caught": 1, "missed": 1, "timeout": 1, "unviable": 1, "finished": 1},
@@ -308,7 +310,23 @@ class TestShardFiles(unittest.TestCase):
         self.assertEqual([mn.mutant_name(o) for o in merged["outcomes"][1:]], ["a", "c", "d", "b"])
         self.assertEqual((lists / "caught.txt").read_text(), "a\n")
         self.assertEqual((lists / "missed.txt").read_text(), "b\n")
-        self.assertEqual(mn.graded(self.root), {"a", "b", "c", "d"})
+        self.assertEqual(mn.graded(self.root), {"a", "b", "c", "d", "z"})
+
+    def test_cli_reads_the_plans_and_finds_examine_re(self) -> None:
+        plan = {"shards": [{"mutants": [{"name": "a", "seconds": 1.0}]}]}
+        (self.root / "plan.json").write_text(json.dumps(plan))
+        self.shard(0, True, json.dumps({"outcomes": [{"scenario": {"Mutant": {"name": "a"}}, "summary": "CaughtMutant"}]}))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            mn.main(["merge", str(self.root), str(self.root / "m.json"), str(self.root / "l"), str(self.root / "plan.json"), str(self.root / "none.json")])
+        self.assertIn("caught=1\n", out.getvalue())
+        self.assertIn("finished=0\n", out.getvalue())
+        for text, want in (('examine_globs = ["src/a.rs"]\n', ""), ('"examine_re" = ["x"]\n', "yes\n"), ("'examine_re' = ['x']\n", "yes\n")):
+            (self.root / "mutants.toml").write_text(text)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                mn.main(["examine-re", str(self.root / "mutants.toml")])
+            self.assertEqual(out.getvalue(), want or "\n")
 
 
 class TestCheckpoint(unittest.TestCase):

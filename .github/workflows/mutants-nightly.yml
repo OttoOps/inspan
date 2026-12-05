@@ -150,7 +150,7 @@ jobs:
           STOP=$((10#$STOP))
           echo "stop=$((STOP * 60))" >>"$GITHUB_OUTPUT"
           ((STOP == 80)) || echo "Matrix shards stop after $STOP minutes, not 80." | tee -a "$GITHUB_STEP_SUMMARY"
-          if grep -qE '^[[:space:]]*examine_re[[:space:]]*=' .cargo/mutants.toml; then
+          if [[ -n $(python3 .github/scripts/mutants_nightly.py examine-re .cargo/mutants.toml) ]]; then
             echo "::error::.cargo/mutants.toml sets examine_re, which cargo-mutants ORs with each shard's --re list, so every shard would grade those mutants too."
             exit 1
           fi
@@ -204,7 +204,7 @@ jobs:
             if [[ $(val packed) == true ]]; then
               echo "Packed $count mutants into $(val count) shards by the time each took in $source, $WIDTH at a time. The heaviest shard is planned at $(val heaviest) minutes, against $(val round_robin) for round-robin shards of the same count. $(val unmeasured) mutants that run did not grade are planned at the mean time of its mutants with the same file and mutation, or else of all its mutants."
             else
-              echo "No earlier full run on \`${branches[*]}\` left a \`mutants-nightly\` artifact, so this run deals $count mutants round-robin into $(val count) shards, $WIDTH at a time, planned at 245 s a mutant. The heaviest shard is planned at $(val heaviest) minutes."
+              echo "No earlier full run on \`${branches[*]}\` left a \`mutants-nightly\` artifact with mutant times, so this run deals $count mutants round-robin into $(val count) shards, $WIDTH at a time, planned at 245 s a mutant. The heaviest shard is planned at $(val heaviest) minutes."
             fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
@@ -371,6 +371,11 @@ jobs:
           name: mutants-nightly-plan
           path: plan
       - uses: actions/download-artifact@v8
+        if: needs.leftovers.outputs.run == 'true'
+        with:
+          name: mutants-nightly-finish-plan
+          path: finish
+      - uses: actions/download-artifact@v8
         id: download
         continue-on-error: true
         with:
@@ -396,7 +401,7 @@ jobs:
             partial=1
           fi
           mkdir -p "$out"
-          merged=$(python3 .github/scripts/mutants_nightly.py merge shards "$out/outcomes.json" lists)
+          merged=$(python3 .github/scripts/mutants_nightly.py merge shards "$out/outcomes.json" lists plan/shards.json finish/shards.json)
           .github/scripts/mutants-summary.sh lists "$out" "nightly-$MODE" "$partial"
           val() { sed -n "s/^$1=//p" <<<"$merged"; }
           caught=$(val caught) missed=$(val missed) timeout=$(val timeout) unviable=$(val unviable)

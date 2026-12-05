@@ -5,6 +5,7 @@ import json
 import math
 import re
 import statistics
+import tomllib
 import subprocess
 import sys
 from collections import Counter
@@ -369,8 +370,11 @@ def restore(out_dir: Path) -> bool:
     return True
 
 
-def merge_outcomes(root: Path, out: Path, lists: Path) -> dict[str, int]:
-    chosen = classified(root)
+def merge_outcomes(
+    root: Path, out: Path, lists: Path, planned: Iterable[str], finish: Iterable[str] = ()
+) -> dict[str, int]:
+    keep = set(planned)
+    chosen = {name: picked for name, picked in classified(root).items() if name in keep}
     baselines = [
         outcome
         for path in sorted(root.rglob("outcomes.json"))
@@ -386,10 +390,7 @@ def merge_outcomes(root: Path, out: Path, lists: Path) -> dict[str, int]:
     totals = {"total_mutants": len(chosen), **{kind: len(found) for kind, found in names.items()}}
     merged = {"outcomes": baselines + [outcome for outcome, _ in chosen.values()], **totals}
     out.write_text(json.dumps(merged, indent=1) + "\n")
-    finished = sum(
-        1 for _, path in chosen.values() if any("finish-" in part for part in path.relative_to(root).parts)
-    )
-    return {**totals, "finished": finished}
+    return {**totals, "finished": sum(1 for name in set(finish) if name in chosen)}
 
 
 def alert_reasons(results: dict[str, dict], lost: str, prev_lost: str, prev_url: str) -> list[str]:
@@ -487,7 +488,14 @@ def main(argv: list[str]) -> int:
     elif cmd == "restore":
         print("restored" if restore(Path(args[0])) else "")
     elif cmd == "merge":
-        emit({k: str(v) for k, v in merge_outcomes(Path(args[0]), Path(args[1]), Path(args[2])).items()})
+        root, out, lists, plan_path = args[:4]
+        planned = shard_names(json.loads(Path(plan_path).read_text()))
+        finish_path = Path(args[4]) if len(args) > 4 and args[4] else None
+        finish = shard_names(json.loads(finish_path.read_text())) if finish_path and finish_path.is_file() else []
+        emit({k: str(v) for k, v in merge_outcomes(Path(root), Path(out), Path(lists), planned, finish).items()})
+    elif cmd == "examine-re":
+        with Path(args[0]).open("rb") as f:
+            print("yes" if "examine_re" in tomllib.load(f) else "")
     elif cmd == "timed":
         print(len(measured_seconds(outcome_list(Path(args[0])))))
     elif cmd == "alert":
