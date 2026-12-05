@@ -51,17 +51,16 @@ The label also carries the flow's `maxTickets` when a flow queue is set.
 
 Dispatch, New Issues and Activity & Settled fill the window as fixed panes
 when it is wider than 1120 px and at least 600 px tall, or at least 641 px
-wide and 700 px tall. The page then never scrolls, and each pane scrolls its
-own list under the pointer. Needs you takes at most 40% of the height, or
-30% once the columns stack at 1120 px and below. Initiatives takes at most
-26% of the height or 240 px, whichever is less, and scrolls its own table
-under a fixed header row. Issues in progress and PRs in progress together
-keep at least 280 px, or 25% of the height when that is less, but never
-under 180 px; at 1120 px and below the two stack and split that height. Needs
-you keeps every card it can show within its 40%, and Initiatives gives up
-height first, down to its column headers and one row. When the window is too
-short for all of that, or smaller than the sizes above, the view scrolls as
-one page, so every list keeps enough height to read.
+wide and 700 px tall, and each pane scrolls its own list under the pointer.
+Needs you takes at most 40% of the height, or 30% once the columns stack at
+1120 px and below. Initiatives takes at most 26% of the height or 240 px,
+whichever is less, and scrolls its own table under a fixed header row.
+Issues in progress and PRs in progress together keep at least 280 px, or 25%
+of the height when that is less, but never under 180 px. Needs you keeps
+every card it can show within its 40%, and Initiatives gives up height
+first, down to its column headers and one row. When the window is too short
+for all of that, or smaller than the sizes above, the view scrolls as one
+page, so every list keeps enough height to read.
 
 Each Dispatch pane, Needs you, Initiatives, Issues in progress and PRs in
 progress, has a Collapse button in its header, in both layouts. A folded pane
