@@ -76,6 +76,22 @@
   cursor: pointer;
 }
 .ix-row[hidden] { display: none; }
+.ix-row[data-arrive] { animation: ix-arrive 4s ease-in; }
+@keyframes ix-arrive { 0%, 40% { background-color: var(--flash); } }
+@media (prefers-reduced-motion: reduce) {
+  .ix-row[data-arrive] { animation: none; background-color: var(--flash); }
+}
+.ix-gone {
+  display: flex; align-items: center; min-height: 36px; padding: var(--row-pad) 12px;
+  border-bottom: 1px dashed var(--border); color: var(--fg-2); font-size: 12.5px; line-height: 18px;
+}
+.ix-gone:last-child { border-bottom: 0; }
+.ix-new {
+  flex: none; display: inline-flex; align-items: center; height: 26px; padding: 0 10px;
+  border: 1px solid var(--blue-bd); border-radius: 13px; background: var(--blue-bg);
+  color: var(--fg); font: 700 12px/1 var(--sans); cursor: pointer;
+}
+.ix-new:hover { border-color: var(--blue); }
 .ix-row:last-child { border-bottom: 0; }
 .ix-row:hover, .ix-row[data-inspected] { background: var(--surface-hover); }
 .ix-row[data-receded] { background: var(--surface-receded); }
