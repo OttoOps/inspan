@@ -78,6 +78,14 @@ describe("Activity pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("3 Latest first");
   });
 
+  it("draws the line's board references as live chips", async () => {
+    await mount(feed(ev("m5", "widgets#9", "th-9", "waiting on [[ticket:widgets#12]]", 1)));
+    const msg = rows()[0]!.querySelector(".af-msg")!;
+    expect(msg).toHaveTextContent("Waiting on widgets#12");
+    expect(msg.querySelector('[data-ref="ticket"]')).not.toBeNull();
+    expect(msg).toHaveAttribute("title", "waiting on widgets#12");
+  });
+
   it("holds new events while scrolled away from the live edge, then shows them on request", async () => {
     const { emit } = await mount(feed(...BASE));
     const el = list();
