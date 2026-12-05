@@ -43,6 +43,7 @@ function initialTab(): FinishedTab {
 }
 
 const onActivity = (hash: string) => hash === "#activity" || hash === "#activity-settled";
+const toActivity = (hash: string) => onActivity(hash) || /^#tickets-(done|settled)$/.test(hash);
 
 let lastTab: FinishedTab = "done";
 
@@ -498,7 +499,7 @@ export function Finished() {
   useEffect(() => {
     const apply = () => {
       const hash = window.location.hash;
-      if (onActivity(hash)) setTab(tabFromHash(hash));
+      if (toActivity(hash)) setTab(tabFromHash(hash));
     };
     apply();
     window.addEventListener("hashchange", apply);

@@ -603,6 +603,19 @@ describe("shell parity with the full board", () => {
     expect(await screen.findByRole("tab", { name: /^Settled/ })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("follows an older link to Settled from Activity", async () => {
+    window.history.replaceState(null, "", "/#activity");
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", boardState()));
+    expect(await screen.findByRole("tab", { name: /^Done/ })).toHaveAttribute("aria-selected", "true");
+    act(() => {
+      window.history.replaceState(null, "", "/#tickets-settled");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(window.location.hash).toBe("#activity-settled");
+    expect(screen.getByRole("tab", { name: /^Settled/ })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("opens the full board's older links", async () => {
     window.history.replaceState(null, "", "/#tickets-settled");
     const { sources } = renderApp();
