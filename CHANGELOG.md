@@ -7,6 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.0](https://github.com/OttoOps/inspan/compare/v0.42.0...v0.43.0) - 2026-12-05
+
+### Added
+
+- *(web)* port Activity and Settled, dock panes
+- *(board)* warn on direct targets inside reserve
+- *(web)* port the dependency graph
+
+### Fixed
+
+- *(board)* drop self-links from direct unlocks
+- *(board)* rebuild a reshown banner, count adds
+- *(board)* fix holding-edge banner and zoom counts
+- *(board)* fit a wrapped Workspace Initiatives row
+- *(board)* keep Initiatives inside its pane
+- *(board)* keep a 180px Issues and PRs floor
+- *(board)* keep every Needs you card in view
+- *(web)* keep stacked panes at content height
+- *(board)* fix graph zoom overlap and compact strip
+- *(ci)* credit the finish job only for its outcomes
+- *(ci)* merge only planned mutants' outcomes
+- *(ci)* count one classified outcome per mutant
+- *(flow)* warn nested epics with open subs at finish
+- *(flow)* warn nested epics skipped at finish
+- *(flow)* re-notify warned nested epics after finish
+- *(flow)* scope finished-run hold exemption
+- *(flow)* address review of skipped-member finish
+- *(flow)* finish a run left with skipped members
+- *(board)* reopen a closing PR under its owner
+- *(board)* keep closing PR owner, reopen at once
+- *(board)* find PRs that close board issues
+- *(skills)* wake review-loop at the round cap
+
+### Other
+
+- *(board)* drop the stacked split claim
+- *(board)* say where the stacked panes split
+- *(design)* measure reach under sticky heads
+- *(design)* pass Initiatives rows in pane scroll
+- *(board)* add graph zoom browser check
+- *(adr)* describe outcome selection and stops
+- *(adr)* record packed mutants shards
+- *(mutants)* pack shards and finish leftovers
+
 ## [0.42.0](https://github.com/OttoOps/inspan/compare/v0.41.0...v0.42.0) - 2026-12-05
 
 ### Added
