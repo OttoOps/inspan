@@ -113,6 +113,13 @@
   const tokenInput = document.getElementById("token");
   const labelInput = document.getElementById("label");
   const submitBtn = document.getElementById("submit");
+  const home = (() => {
+    try {
+      return new URLSearchParams(location.search).get("next") === "/v2/" ? "/v2/" : "/";
+    } catch (_) {
+      return "/";
+    }
+  })();
 
   function extractToken(raw) {
     const s = String(raw || "").trim();
@@ -139,7 +146,7 @@
       });
       if (res.ok) {
         statusEl.textContent = "Paired. Opening the board...";
-        location.replace("/");
+        location.replace(home);
         return;
       }
       let msg = "Pairing failed (" + res.status + ").";
@@ -173,7 +180,7 @@
 
   const frag = extractToken(location.hash);
   if (location.hash) {
-    try { history.replaceState(null, "", location.pathname); } catch (_) {}
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (_) {}
   }
   if (frag) {
     form.hidden = true;
