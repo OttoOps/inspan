@@ -1,6 +1,6 @@
 use crate::common::*;
 use inspan::config::Config;
-use inspan::fake::provider;
+use inspan::fake::{Failure, Rule, provider};
 use inspan::slots;
 use serde_json::{Value, json};
 
@@ -590,4 +590,62 @@ async fn a_worker_pool_member_beyond_t3s_short_list_still_counts_as_ready() {
     let m = &v["models"]["reviewer"];
     assert_eq!(m["caller"]["family"], "gemini", "{m}");
     assert_eq!(m["chosen"], 1, "{m}");
+}
+
+#[tokio::test]
+async fn a_failed_search_for_one_worker_member_keeps_the_others_found() {
+    let h = harness(json!({"mixed-worker": {"mixed": true, "members": [
+        {"instanceId": "gemini-a", "model": "gemini-4-deep", "effort": "high"},
+        {"instanceId": "codex-a", "model": "gpt-5.9-other", "effort": "high"}]}}));
+    h.fake.set_providers(vec![
+        provider("claude-a", "claudeAgent", &[CLAUDE]),
+        provider("gemini-a", "gemini", &["gemini-3-flash", "gemini-4-deep", GEMINI]),
+        provider("codex-a", "codex", &[SOL, "gpt-5.9-other"]),
+    ]);
+    h.fake.set_short_list(1);
+    h.fake.fault(Rule::on("orchestrator_capabilities").target("gpt-5.9-other").fail(Failure::down("T3 is busy")));
+    let repo = configure(
+        &h,
+        json!({"models": {"worker": {"pool": "mixed-worker"},
+                          "reviewer": [{"model": GEMINI, "effort": "high"}, {"model": SOL, "effort": "high"}]}}),
+    );
+    let v = result(&h.exec(&format!("async () => wf.slots({{ repo: {repo:?} }})")).await);
+    let m = &v["models"]["reviewer"];
+    assert_eq!(m["caller"]["family"], "gemini", "{m}");
+    assert_eq!(m["chosen"], 1, "{m}");
+}
+
+#[tokio::test]
+async fn a_worker_pool_with_no_member_that_can_run_gives_no_family() {
+    let h = harness(json!({"neon-worker": {"mixed": true, "members": [
+        {"instanceId": "gemini-a", "model": GEMINI, "effort": "max"}]}}));
+    let repo = configure(
+        &h,
+        json!({"models": {"worker": {"pool": "neon-worker"},
+                          "reviewer": [{"model": GEMINI, "effort": "high"}, {"model": SOL, "effort": "high"}]}}),
+    );
+    let v = result(&h.exec(&format!("async () => wf.slots({{ repo: {repo:?} }})")).await);
+    let m = &v["models"]["reviewer"];
+    assert!(m["caller"].is_null() || m["caller"]["family"].is_null(), "{m}");
+    assert_eq!(m["chosen"], 0, "{m}");
+}
+
+#[tokio::test]
+async fn a_worker_pool_found_in_the_first_catalog_needs_no_search() {
+    let calls = |worker: Value| async move {
+        let h = harness(json!({"neon-worker": {"mixed": true, "members": [
+            {"instanceId": "gemini-a", "model": GEMINI, "effort": "high"}]}}));
+        let repo = configure(
+            &h,
+            json!({"models": {"worker": worker,
+                              "reviewer": [{"model": GEMINI, "effort": "high"}, {"model": SOL, "effort": "high"}]}}),
+        );
+        let before = h.fake.calls().iter().filter(|c| *c == "orchestrator_capabilities").count();
+        let v = result(&h.exec(&format!("async () => wf.slots({{ repo: {repo:?} }})")).await);
+        assert_eq!(v["models"]["reviewer"]["chosen"], 1, "{v}");
+        h.fake.calls().iter().filter(|c| *c == "orchestrator_capabilities").count() - before
+    };
+    let by_model = calls(json!({"model": GEMINI, "effort": "high"})).await;
+    let by_pool = calls(json!({"pool": "neon-worker"})).await;
+    assert_eq!(by_pool, by_model);
 }

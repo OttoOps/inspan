@@ -3069,7 +3069,6 @@ impl Caller {
         let (families, drivers): (Vec<Option<String>>, Vec<String>) = match pool {
             Some(sides) => {
                 let ready: Vec<&Side> = sides.iter().filter(|s| s.unready.is_none()).collect();
-                let ready = if ready.is_empty() { sides.iter().collect() } else { ready };
                 let mut drivers: Vec<String> = ready.iter().flat_map(|s| s.drivers.clone()).collect();
                 drivers.sort();
                 drivers.dedup();
