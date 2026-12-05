@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useRevealPane } from "../layout/nav";
 import type { PaneSummary } from "../layout/registry";
+import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoardStore } from "../store/react";
 import type { TicketAction } from "../store/store";
 import { safeStorage } from "../theme/prefs";
@@ -40,6 +41,7 @@ import { usePaneMemory } from "./memory";
 import { age, safeUrl, shortRef } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { routeOf } from "./prs";
+import { ctlItem, linkItem, prNumber } from "./rowItems";
 import { minsText, ticketState, titleOf, workerState, type Ticket, type TreeWorker } from "./tickets";
 import { useShownDispatch, type ShownDispatch } from "./useDispatch";
 import "./issues.css";
@@ -111,6 +113,32 @@ interface RowCtx {
   wopen: ReadonlySet<string>;
   flipWorkers: (key: string) => void;
   external: ReadonlySet<string>;
+}
+
+const TICKET_PR = ".ix-1 > a.ix-pr";
+
+export function ticketMenu(row: HTMLElement): MenuSpec | null {
+  if (row.dataset.gone !== undefined || !row.dataset.key) return null;
+  const label = row.querySelector(".ix-l")?.textContent ?? row.dataset.key;
+  const more = row.querySelector(".ix-more:not(.ix-wdone)");
+  return {
+    label: `Actions for ${label}`,
+    items: [
+      ctlItem(row, "button.ix-t", "Inspect", "inspect"),
+      linkItem(row, ".ix-l a", "Open thread", true, "thread"),
+      linkItem(row, TICKET_PR, `Open PR${prNumber(row, TICKET_PR)}`, false, "pr"),
+      "sep",
+      ctlItem(row, ".ix-needs", "Go to card", "card"),
+      "sep",
+      ctlItem(row, '.ix-side [data-act="pause"], .ix-side [data-act="resume"]', undefined, "pause"),
+      ctlItem(row, '.ix-side [data-act="close"]', "Close ticket", "close"),
+      ctlItem(row, '.ix-side [data-act="retry"]', "Retry launch", "retry"),
+      ctlItem(row, '.ix-side [data-act="drop"]', "Drop launch", "drop"),
+      "sep",
+      ctlItem(row, ".ix-more:not(.ix-wdone)", more?.getAttribute("aria-expanded") === "true" ? "Show fewer workers" : "Show all workers", "wmore"),
+      ctlItem(row, ".ix-wdone", "Show finished workers", "wdone"),
+    ],
+  };
 }
 
 function useLayoutView(view: ShownDispatch | null, by: TixBy): IssueLayout | null {
@@ -496,6 +524,7 @@ export function IssuesInProgress() {
   const spot = useRef<Spot | null>(null);
   const L = useLayoutView(view, by);
   const loaded = L !== null;
+  const [menuOn, menu] = useRowMenu(".ix-row", ticketMenu);
   const [show, setShow] = usePaneMemory<string | null>(TICKET_SHOW_KEY, null);
   useEffect(() => {
     if (!show || !L) return;
@@ -686,7 +715,7 @@ export function IssuesInProgress() {
         </p>
       ) : null}
       {L.groups.length ? (
-        <div className="ix-list" role="list" aria-label="Issues in progress">
+        <div className="ix-list" role="list" aria-label="Issues in progress" onContextMenu={menuOn.onContextMenu} onKeyDown={menuOn.onKeyDown}>
           {L.groups.map((g) => (
             <Group
               key={g.id}
@@ -704,6 +733,7 @@ export function IssuesInProgress() {
       ) : (
         <p className="pane-note ix-empty">{unmatched ? "No open tickets match the filter." : "No open tickets. Launch an issue to start one."}</p>
       )}
+      {menu}
     </div>
   );
 }

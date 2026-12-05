@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/errors";
@@ -369,6 +369,52 @@ describe("Issues in progress pane", () => {
     await emit(boardState({ rev: 2, tree: [ticket(12)], cards: [] }));
     expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "false");
     expect(head("repo:acme/widgets")).toHaveFocus();
+  });
+
+  describe("row menu", () => {
+    it("opens on right click with the ticket's actions and runs them", async () => {
+      const tree = [
+        ticket(12, {
+          status: "running",
+          link: "https://app.t3.codes/threads/p/th-12",
+          pr: pr(81),
+          workers: [worker("w-b", { label: "widgets#12 PR 2/2" }), worker("w-a", { label: "widgets#12 PR 1/2", status: "running" }), worker("w-c", { done: true, label: "widgets#12 PR 0" })],
+        }),
+      ];
+      const { user, api, inspected } = await mount({ tree });
+      await user.click(head("repo:acme/widgets"));
+      fireEvent.contextMenu(row("th-12").querySelector(".ix-note")!, { clientX: 20, clientY: 30 });
+      const menu = screen.getByRole("menu", { name: "Actions for widgets#12" });
+      expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Inspect", "Open thread", "Open PR #81", "Pause", "Show all workers", "Show finished workers"]);
+      expect(within(menu).getByRole("menuitem", { name: "Open thread widgets#12" })).toHaveAttribute("href", "https://app.t3.codes/threads/p/th-12");
+      expect(within(menu).getByRole("menuitem", { name: /^PR #81 / })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
+      await user.click(within(menu).getByRole("menuitem", { name: "Pause widgets#12" }));
+      expect(api.pauseLink).toHaveBeenCalledWith("th-12", true);
+      fireEvent.contextMenu(row("th-12").querySelector(".ix-note")!);
+      await user.click(screen.getByRole("menuitem", { name: "Show all 3 workers for widgets#12" }));
+      expect(row("th-12").querySelectorAll(".ix-w")).toHaveLength(3);
+      fireEvent.contextMenu(row("th-12").querySelector(".ix-note")!);
+      expect(screen.getByRole("menuitem", { name: "Show fewer workers for widgets#12" })).toHaveTextContent("Show fewer workers");
+      await user.click(screen.getByRole("menuitem", { name: /^Inspect widgets#12/ }));
+      expect(inspected.at(-1)).toEqual({ kind: "ticket", key: "th-12", worker: null });
+    });
+
+    it("opens from the keyboard with Go to card, Close, Retry and Drop where the row has them", async () => {
+      const tree = [ticket(40, { issue: "acme/ledger#40", label: "ledger#40", repo: "acme/ledger" }), ticket(8, { thread: null, joined: false, launch: "stuck", status: "stuck", launchId: "L8" })];
+      const { user, api } = await mount({ tree, cards: [blocker] });
+      const t = row("th-40").querySelector<HTMLElement>(".ix-t")!;
+      t.focus();
+      fireEvent.keyDown(t, { key: "F10", shiftKey: true });
+      const menu = screen.getByRole("menu", { name: "Actions for ledger#40" });
+      expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Inspect", "Go to card", "Pause", "Close ticket"]);
+      await user.keyboard("{Escape}");
+      expect(document.activeElement).toBe(t);
+      fireEvent.keyDown(row("pending:widgets#8").querySelector(".ix-act")!, { key: "ContextMenu" });
+      const stuck = screen.getByRole("menu", { name: "Actions for widgets#8" });
+      expect(within(stuck).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Retry launch", "Drop launch"]);
+      await user.click(within(stuck).getByRole("menuitem", { name: "Drop the launch of widgets#8" }));
+      expect(api.pendingLaunch).toHaveBeenCalledWith("widgets#8", "drop", "L8");
+    });
   });
 
   it("reflows rows by container width", () => {

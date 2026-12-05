@@ -81,6 +81,25 @@ describe("Finished pane", () => {
     expect(within(row).getByRole("link", { name: "Parent issue acme/widgets#100 for widgets#12 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/100");
   });
 
+  it("opens a Done row's menu with Inspect, its links and Settle", async () => {
+    const { user, api, inspected } = await mount(archive());
+    const row = within(doneList()).getAllByRole("listitem")[0]!;
+    fireEvent.contextMenu(row.querySelector(".fin-age")!);
+    const menu = screen.getByRole("menu", { name: "Actions for widgets#12" });
+    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Inspect", "Open thread", "Open PR #81", "Settle"]);
+    expect(within(menu).getByRole("menuitem", { name: "Open thread widgets#12" })).toHaveAttribute("href", "https://example.test/t/12");
+    await user.click(within(menu).getByRole("menuitem", { name: "Settle widgets#12" }));
+    expect(api.settleTicket).toHaveBeenCalledWith("th-12", true);
+    const t = row.querySelector<HTMLElement>("button.fin-t")!;
+    t.focus();
+    fireEvent.keyDown(t, { key: "F10", shiftKey: true });
+    await user.click(screen.getByRole("menuitem", { name: "Inspect widgets#12: Add retry" }));
+    expect(inspected.at(-1)).toEqual({ kind: "ticket", key: "th-12", worker: null });
+    await user.click(screen.getByRole("tab", { name: "Settled, 2" }));
+    fireEvent.contextMenu(screen.getByRole("list", { name: "Settled tickets and asks" }).querySelector(".fin-row")!);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
   it("searches Done and Settled and says when nothing matches", async () => {
     const { user } = await mount(archive());
     const find = screen.getByRole("searchbox", { name: "Search Done and Settled" });

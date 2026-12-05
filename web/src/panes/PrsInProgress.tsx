@@ -1,11 +1,13 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent } from "react";
 import type { PaneSummary } from "../layout/registry";
+import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { Mark } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { age, safeUrl } from "./needs";
 import { loosePrs, prBadge, prKeys, prParent, prTally, prTitle, prView, PR_FILTERS, type PrFilter, type PrGroup, type PrRow, type PrView } from "./prs";
+import { ctlItem, linkItem } from "./rowItems";
 import { titleOf } from "./tickets";
 import { useShownDispatch, type ShownDispatch } from "./useDispatch";
 import "./prs.css";
@@ -29,6 +31,14 @@ function shownPrs(view: ShownDispatch, mode: PrFilter): PrView {
   const { d, shown, board, filter } = view;
   const loose = loosePrs(board.loosePrs);
   return prView(d, board.cards, mode, filter.on ? { keep: filter.pr, order: shown, loose } : { loose });
+}
+
+export function prMenu(row: HTMLElement): MenuSpec | null {
+  const badge = row.querySelector(".pr-b")?.textContent;
+  return {
+    label: `Actions for ${badge || "pull request"}`,
+    items: [ctlItem(row, "button.pr-t", "Inspect", "inspect"), badge ? linkItem(row, ".pr-b a", `Open ${badge}`, false, "open") : null],
+  };
 }
 
 function targetOf(r: PrRow): InspectTarget | null {
@@ -142,6 +152,7 @@ export function PrsInProgress() {
   const v = useMemo(() => (view ? shownPrs(view, mode) : null), [view, mode]);
   const [short, setShort] = useState(false);
   const loaded = v !== null;
+  const [menuOn, menu] = useRowMenu(".pr-row", prMenu);
 
   useLayoutEffect(() => {
     const body = pane.current?.parentElement;
@@ -209,7 +220,16 @@ export function PrsInProgress() {
           : "No pull requests in progress.";
 
   return (
-    <div ref={pane} className="pr-pane" data-filter={mode} data-short={short ? "" : undefined} onFocus={track} onBlur={untrack}>
+    <div
+      ref={pane}
+      className="pr-pane"
+      data-filter={mode}
+      data-short={short ? "" : undefined}
+      onFocus={track}
+      onBlur={untrack}
+      onContextMenu={menuOn.onContextMenu}
+      onKeyDown={menuOn.onKeyDown}
+    >
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
@@ -237,6 +257,7 @@ export function PrsInProgress() {
       ) : (
         <p className="pane-note pr-empty">{empty}</p>
       )}
+      {menu}
     </div>
   );
 }

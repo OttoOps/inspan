@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardState } from "../api/generated/BoardState";
@@ -188,6 +188,21 @@ describe("PRs in progress pane", () => {
     expect(inspected).toEqual([{ kind: "ticket", key: "th-12", worker: "w-12b", pr: "https://github.com/acme/widgets/pull/81" }]);
     expect(group("repo:acme/widgets").querySelector(`[data-key="${url(81)}"]`)).toHaveAttribute("data-inspected", "true");
     expect(group("repo:acme/widgets").querySelector('[data-key="w:w-12c"]')).not.toHaveAttribute("data-inspected");
+  });
+
+  it("opens a row menu with Inspect and Open PR", async () => {
+    const { user, inspected } = await mount({ tree: tree() });
+    const r = group("repo:acme/widgets").querySelector<HTMLElement>(`[data-key="${url(81)}"]`)!;
+    fireEvent.contextMenu(r.querySelector(".pr-p")!);
+    const menu = screen.getByRole("menu", { name: "Actions for PR #81" });
+    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Inspect", "Open PR #81"]);
+    expect(within(menu).getByRole("menuitem", { name: "Open PR #81" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
+    await user.click(within(menu).getByRole("menuitem", { name: "Inspect PR #81: Port the pane" }));
+    expect(inspected).toEqual([{ kind: "ticket", key: "th-12", worker: "w-12b", pr: "https://github.com/acme/widgets/pull/81" }]);
+    const t = r.querySelector<HTMLElement>(".pr-t")!;
+    t.focus();
+    fireEvent.keyDown(t, { key: "ContextMenu" });
+    expect(screen.getByRole("menu", { name: "Actions for PR #81" })).toBeInTheDocument();
   });
 
   it("keeps the filter and folds when the pane unmounts for another phone tab", async () => {
