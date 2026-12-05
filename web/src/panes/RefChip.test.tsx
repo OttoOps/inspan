@@ -102,7 +102,7 @@ describe("board reference chips", () => {
     expect(screen.getByText("Old b7.")).toBeInTheDocument();
   });
 
-  it("answers and replies through the card's own tile, only while it is still the same card", async () => {
+  it("takes an answer or a reply to the card's own tile, only while it is still the same card", async () => {
     const c = state.cards[0]!;
     const tile = document.createElement("li");
     tile.className = "nc-item";
@@ -125,19 +125,22 @@ describe("board reference chips", () => {
       </CardGo.Provider>,
       state,
     );
-    fireEvent.click(screen.getByRole("button", { name: "merge, reply to b7 widgets#12" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show the merge answer on b7 widgets#12" }));
     expect(go).toHaveBeenCalledWith("b7", expect.any(Function));
     expect(leave).toHaveBeenCalledTimes(1);
-    expect(picked).toHaveBeenCalledTimes(1);
+    expect(opt).toHaveFocus();
+    expect(picked).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Reply in your own words to b7 widgets#12" }));
     expect(replied).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Go to card b7 for widgets#12" }));
     expect(go).toHaveBeenCalledTimes(3);
     tile.dataset.key = "b7\u0000another";
-    fireEvent.click(screen.getByRole("button", { name: "merge, reply to b7 widgets#12" }));
+    opt.blur();
+    fireEvent.click(screen.getByRole("button", { name: "Show the merge answer on b7 widgets#12" }));
+    expect(opt).not.toHaveFocus();
     fireEvent.click(screen.getByRole("button", { name: "Reply in your own words to b7 widgets#12" }));
     expect(go).toHaveBeenCalledTimes(5);
-    expect(picked).toHaveBeenCalledTimes(1);
+    expect(picked).not.toHaveBeenCalled();
     expect(replied).toHaveBeenCalledTimes(1);
     tile.remove();
   });
