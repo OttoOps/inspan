@@ -1944,6 +1944,35 @@ async fn a_pick_can_avoid_the_callers_driver() {
 }
 
 #[tokio::test]
+async fn a_pick_can_avoid_the_callers_model_family_whatever_the_driver() {
+    let h = mixed(
+        json!([{"instanceId": "claude-a", "model": OPUS, "effort": "high"},
+               {"instanceId": "router-a", "model": "claude-sonnet-5-5"},
+               {"instanceId": "codex-a", "model": ASTRA, "effort": "xhigh"}]),
+        false,
+    );
+    h.fake.set_providers(vec![
+        provider("claude-a", "claudeAgent", &[OPUS]),
+        provider("router-a", "codex", &["claude-sonnet-5-5"]),
+        codex("codex-a"),
+    ]);
+    let r = result(&h.exec("async () => wf.pick({ pool: 'frontier', avoidFamily: 'claude' })").await);
+    assert_eq!(r["instanceId"], "codex-a", "{r}");
+    assert_eq!(
+        r["skipped"],
+        json!([{"instanceId": "claude-a", "reason": "same family as caller"},
+               {"instanceId": "router-a", "reason": "same family as caller"}])
+    );
+    let r = result(&h.exec("async () => wf.pick({ pool: 'frontier', avoidFamily: 'gpt-6.2-sol' })").await);
+    assert_ne!(r["instanceId"], "codex-a", "a model id names its family: {r}");
+
+    let only_claude = mixed(json!([{"instanceId": "claude-a", "model": OPUS, "effort": "high"}]), false);
+    let out = only_claude.exec("async () => wf.pick({ pool: 'frontier', avoidFamily: 'claude' })").await;
+    assert!(err_text(&out).contains("pool frontier has no member outside the claude model family"), "{}", out.text);
+    assert!(only_claude.app.store.picks("frontier", 10).unwrap().is_empty(), "a refused pick records nothing");
+}
+
+#[tokio::test]
 async fn the_review_slot_hints_avoid_driver_for_a_mixed_reviewer_pool() {
     let h = mixed(claude_and_codex(), false);
     let repo = h.dir.path().join("repo");

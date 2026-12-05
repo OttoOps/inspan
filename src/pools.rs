@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::clock::{iso, local_clock, local_datetime, parse_ts, plus_minutes};
 use crate::config::{Config, Instances};
+use crate::family::{family_name, model_family};
 use crate::field::{self, invalid, within};
 use crate::harness::{ListThreads, ReadThread, Thread, View, to_json};
 use crate::store::{Limit, LimitStop, PickHold, PickRecord, Store};
@@ -21,6 +22,7 @@ const EFFORT_IDS: &[&str] = &["effort", "reasoningEffort", "thinking_level", "th
 const THREAD_PAGE: u32 = 200;
 const SUBAGENT: &str = "subagent";
 pub const SAME_DRIVER: &str = "same driver as caller";
+pub const SAME_FAMILY: &str = "same family as caller";
 const LIMIT_TITLE: &str = "Usage limit reached";
 const LOOKBACK_MINUTES: f64 = 24.0 * 60.0;
 const STOP_ITEMS: u32 = 20;
@@ -768,19 +770,45 @@ impl Wf {
         self.pick_avoiding(name, None).await
     }
 
-    pub async fn pick_unlike(&self, name: &str, avoid_driver: Option<&str>) -> Result<Picked> {
-        self.pick_from(name, None, avoid_driver.map(str::trim).filter(|d| !d.is_empty())).await
+    pub async fn pick_unlike(
+        &self,
+        name: &str,
+        avoid_driver: Option<&str>,
+        avoid_family: Option<&str>,
+    ) -> Result<Picked> {
+        let driver = avoid_driver.map(str::trim).filter(|d| !d.is_empty());
+        let family = avoid_family.map(str::trim).filter(|f| !f.is_empty()).map(family_name);
+        self.pick_from(name, None, driver, family.as_deref()).await
     }
 
     pub(crate) async fn pick_avoiding(&self, name: &str, avoid: Option<(&str, &str)>) -> Result<Picked> {
-        self.pick_from(name, avoid, None).await
+        self.pick_from(name, avoid, None, None).await
     }
 
-    async fn pick_from(&self, name: &str, avoid: Option<(&str, &str)>, avoid_driver: Option<&str>) -> Result<Picked> {
+    async fn pick_from(
+        &self,
+        name: &str,
+        avoid: Option<(&str, &str)>,
+        avoid_driver: Option<&str>,
+        avoid_family: Option<&str>,
+    ) -> Result<Picked> {
         let mut pool = self.pool(name)?;
         let caps = self.pool_capabilities(&pool).await?;
         check_members(name, &pool, &caps)?;
         let mut avoided = Vec::new();
+        if let Some(family) = avoid_family {
+            let config = pool.clone();
+            pool.members.retain(|m| {
+                let same = model_family(config.model_of(m)) == Some(family);
+                if same {
+                    avoided.push(Skipped { instance_id: m.instance_id.clone(), reason: SAME_FAMILY.into() });
+                }
+                !same
+            });
+            if pool.members.is_empty() {
+                bail!("pool {name} has no member outside the {family} model family, the caller's");
+            }
+        }
         if let Some(driver) = avoid_driver {
             pool.members.retain(|m| {
                 let same = provider(&caps, &m.instance_id).and_then(|p| p["driverKind"].as_str()) == Some(driver);

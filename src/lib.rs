@@ -24,6 +24,7 @@ pub mod drain;
 pub mod drift;
 pub mod editor;
 pub mod fake;
+pub mod family;
 pub mod field;
 pub mod flow;
 mod flow_body;
