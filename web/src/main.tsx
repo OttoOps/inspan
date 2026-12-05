@@ -4,7 +4,8 @@ import { createBoardApi } from "./api/board";
 import { isLoopbackHost, readCsrfToken } from "./api/csrf";
 import { createHttpClient } from "./api/http";
 import { createLayoutClient } from "./api/layouts";
-import { App } from "./shell/App";
+import { App, Workbench } from "./shell/App";
+import { initialView } from "./shell/views";
 import { browserEventSource } from "./store/eventSource";
 import { BoardStoreProvider } from "./store/react";
 import { createBoardStore } from "./store/store";
@@ -31,6 +32,7 @@ store.start();
 
 const root = document.getElementById("root");
 if (!root) throw new Error("index.html has no #root element");
+if (initialView(storage) === "dispatch") Workbench.preload().catch(() => undefined);
 createRoot(root).render(
   <StrictMode>
     <BoardStoreProvider store={store}>

@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
-import { afterEach } from "vitest";
+import { afterEach, beforeAll } from "vitest";
+import { preloadParts } from "../shell/lazy";
 
 class StillResizeObserver {
   observe(): void {}
@@ -9,5 +10,9 @@ class StillResizeObserver {
 }
 
 globalThis.ResizeObserver ??= StillResizeObserver;
+
+beforeAll(async () => {
+  await preloadParts();
+});
 
 afterEach(() => cleanup());

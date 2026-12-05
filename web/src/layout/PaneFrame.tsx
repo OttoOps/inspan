@@ -3,6 +3,8 @@ import { useEffect, useLayoutEffect, useRef, type UIEvent } from "react";
 import { Icon, type IconName } from "./icons";
 import type { PaneSpec, PaneSummary, Urgency } from "./registry";
 import { useWorkbench, useWorkbenchValue } from "./context";
+import "dockview-react/dist/styles/dockview.css";
+import "./workbench.css";
 
 const MIN_TRACKED_HEIGHT = 24;
 

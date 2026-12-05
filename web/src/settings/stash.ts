@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 import { useBoardStore } from "../store/react";
 import { copyJson, getAt, hasOwn, isObj, sameJson, setAt, within, type Json, type JsonObj, type Path, type Section } from "./conf";
+import { STASH_PREFIX as PREFIX } from "./stashKey";
 
-const PREFIX = "inspan:v2:settings:";
 
 const SECRET = /token|secret|passw|credential|api[-_]?key|private[-_]?key|auth|cookie|bearer|session/i;
 
