@@ -17334,7 +17334,13 @@ el("gz-collapse").dispatch("click");
 await loadFlow();
 await settle();
 const moved = read();
-return {{ direct, deep, other, home, traced, carded, moved }};
+gzBanner(gz.model, null);
+const cleared = el("gz-bn").hidden;
+gzBanner(gz.model, gzTop(gz.model));
+const restored = el("gz-bn").textContent;
+seg("expanded").dispatch("click");
+const opened = read();
+return {{ direct, deep, other, home, traced, carded, moved, cleared, restored, opened }};
 }}"##
         ),
     );
@@ -17380,6 +17386,16 @@ return {{ direct, deep, other, home, traced, carded, moved }};
         "Grouped offers to expand the group that holds the top bottleneck: {r}"
     );
     assert_eq!(r["moved"]["banner"], "Critical holding edge: l#51 (Billing) blocks 1 direct (l#58).", "{r}");
+    assert_eq!(
+        (&r["cleared"], &r["restored"]),
+        (&json!(true), &r["moved"]["banner"]),
+        "a banner cleared and shown again is rebuilt: {r}"
+    );
+    assert_eq!(
+        (&r["opened"]["mode"], &r["opened"]["label"], &r["opened"]["cp"]),
+        (&json!("expanded"), &json!("Expanded: Billing"), &json!("true")),
+        "the Grouped button opens the bottleneck's group: {r}"
+    );
 }
 
 #[tokio::test]
