@@ -273,6 +273,25 @@ describe("PRs in progress pane", () => {
       expect(screen.getByTestId("summary")).toHaveTextContent("1 1 active");
     });
 
+    it("shows a standalone pull request with no issue or thread by its own title", async () => {
+      const standalone = loose(638, { source: "standalone", thread: null, threadLink: null, threadTitle: null, issue: null, issueRef: null, issueTitle: null, title: "ci: split the gate by event", verdict: "checksFailing" });
+      await mount({ tree: [ticket(604)], loosePrs: [standalone] });
+      const row = group("ad_hoc").querySelector<HTMLElement>(`[data-key="${url(638)}"]`)!;
+      expect(head("ad_hoc")).toHaveTextContent("Standalone");
+      expect(within(row).getByRole("link", { name: "Open PR #638" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/638");
+      expect(within(row).getByText("ci: split the gate by event")).toBeInTheDocument();
+      expect(within(row).getByText("CI failing")).toBeInTheDocument();
+      expect(row).not.toHaveAttribute("data-thread");
+    });
+
+    it("keeps a standalone pull request out of a pending ticket that shares its label", async () => {
+      const pending = ticket(77, { thread: null, label: "#638", issue: "acme/ledger#77", repo: "acme/ledger" });
+      const standalone = loose(638, { source: "standalone", thread: null, threadLink: null, threadTitle: null, issue: null, issueRef: null, issueTitle: null, title: "ci: split the gate by event" });
+      await mount({ tree: [pending, ticket(604)], loosePrs: [standalone] });
+      const row = document.querySelector<HTMLElement>(`[data-key="${url(638)}"]`)!;
+      expect(row.closest("[data-group]")).toHaveAttribute("data-group", "ad_hoc");
+    });
+
     it("joins the ticket that works the same issue", async () => {
       await mount({ tree: [ticket(604)], loosePrs: [loose(605, { verdict: "checksFailing" })] });
       const row = document.querySelector<HTMLElement>(`[data-key="${url(605)}"]`)!;

@@ -1,10 +1,11 @@
+use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
 use crate::board::{BOARD, compact_pr, parse_github_issue_only, pr_list, pr_open, with_verdict};
-use crate::codehost::ChangeRef;
+use crate::codehost::{Author, ChangeRef, Named, OpenChange, OpenRead};
 use crate::issues::issue_key;
 use crate::reconcile::change_refs;
 use crate::store::{LooseAdmit, LoosePr, LooseSource, NewIssue};
@@ -18,6 +19,36 @@ pub(crate) const LOOSE_PER_THREAD: usize = 10;
 pub(crate) const LOOSE_TOTAL: usize = 200;
 pub(crate) const REPORTED_HEAD_KEPT_MINS: f64 = 30.0;
 const CLOSING_ISSUES_PER_PASS: usize = 100;
+pub(crate) const LOOSE_STANDALONE: usize = 50;
+const STANDALONE_REPOS_PER_PASS: usize = 50;
+const STANDALONE_NAMES_PER_PASS: usize = 50;
+
+/// The logins whose pull requests count as the board's own: the user `gh` runs as, and the bot of
+/// the GitHub App inspan routes agent traffic through.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BoardAuthors {
+    pub viewer: String,
+    pub app: Option<String>,
+    pub bot: Option<String>,
+}
+
+impl BoardAuthors {
+    fn wrote(&self, author: Option<&Author>) -> bool {
+        match author {
+            Some(a) if a.bot => self.bot.as_deref().is_some_and(|b| b.eq_ignore_ascii_case(&a.login)),
+            Some(a) => a.login.eq_ignore_ascii_case(&self.viewer),
+            None => false,
+        }
+    }
+}
+
+/// The open-row cap a loose row's thread is held to: standalone rows share one cap of their own.
+pub(crate) fn thread_cap(row: Option<&LoosePr>) -> usize {
+    match row {
+        Some(r) if r.source == LooseSource::Standalone => LOOSE_STANDALONE,
+        _ => LOOSE_PER_THREAD,
+    }
+}
 
 fn issue_ref(i: &NewIssue) -> String {
     format!("{}#{}", i.repo, i.number)
@@ -98,6 +129,7 @@ impl Wf {
             issue: issue.url.clone(),
             issue_ref: issue_ref(issue),
             issue_title: issue.title.clone(),
+            title: None,
             source: LooseSource::T3,
             head: None,
             head_at: None,
@@ -302,6 +334,223 @@ impl Wf {
         Ok(added)
     }
 
+    /// The logins the board's own pull requests carry, read once and kept: the viewer of the
+    /// service's own `gh` login, and the bot login of the configured GitHub App, read again only
+    /// when the App's config changes or an earlier read failed.
+    async fn board_authors(&self) -> Result<BoardAuthors> {
+        let app = self.config().github_app.clone();
+        let app_key = app.as_ref().map(|a| format!("{}@{}", a.app_id.key(), a.api()));
+        let cached = self.board_authors.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let viewer = match &cached {
+            Some(c) => c.viewer.clone(),
+            None => {
+                let resp = self.github.graphql("query Viewer { viewer { login } }", json!({})).await?;
+                let login = resp["data"]["viewer"]["login"].as_str().map(str::trim).filter(|l| !l.is_empty());
+                match login {
+                    Some(l) => l.to_string(),
+                    None => bail!(
+                        "GitHub did not name the viewer: {}",
+                        crate::github::errors(&resp).unwrap_or_else(|| "no login".into())
+                    ),
+                }
+            }
+        };
+        let kept = cached.filter(|c| c.app == app_key && c.bot.is_some()).and_then(|c| c.bot);
+        let bot = match (&app, kept) {
+            (None, _) => None,
+            (Some(_), Some(bot)) => Some(bot),
+            (Some(cfg), None) => {
+                let read =
+                    match crate::github_app::GithubApp::new(cfg, crate::github_app::GithubApp::default_cache_path()) {
+                        Ok(gh) => gh.slug(jiff::Timestamp::now()).await,
+                        Err(e) => Err(e),
+                    };
+                match read {
+                    Ok(slug) => Some(slug),
+                    Err(e) => {
+                        tracing::warn!("standalone pull requests: the GitHub App's bot login not read: {e:#}");
+                        None
+                    }
+                }
+            }
+        };
+        let authors = BoardAuthors { viewer, app: app_key, bot };
+        *self.board_authors.lock().unwrap_or_else(|e| e.into_inner()) = Some(authors.clone());
+        Ok(authors)
+    }
+
+    /// Every pull request a ticket, a worker or any other open link shows, which no standalone row
+    /// may stand in for.
+    fn claimed_prs(&self) -> Result<HashSet<(String, u64)>> {
+        let forges = self.config().forges.clone();
+        let mut out: HashSet<(String, u64)> = self.linked_prs()?.into_iter().collect();
+        for ln in self.store.links_open()? {
+            if let Some(live) = self.live_of(&ln.child) {
+                let prs = live["prs"].as_array().into_iter().flatten();
+                let urls = prs.chain([&live["pr"]["url"]]).filter_map(Value::as_str);
+                out.extend(urls.flat_map(|u| change_refs(u, &forges)).map(|r| (r.key(), r.number)));
+            }
+            if let Some(p) = &ln.pr {
+                out.insert((p.repo.to_ascii_lowercase(), p.number));
+                out.extend(p.followups.iter().map(|(r, n)| (r.to_ascii_lowercase(), *n)));
+            }
+        }
+        Ok(out)
+    }
+
+    fn standalone_row(&self, c: &OpenChange) -> LoosePr {
+        LoosePr {
+            repo: c.pr.key(),
+            number: c.pr.number,
+            url: c.url.clone(),
+            thread: String::new(),
+            issue: String::new(),
+            issue_ref: String::new(),
+            issue_title: None,
+            title: Some(c.title.clone()).filter(|t| !t.is_empty()),
+            source: LooseSource::Standalone,
+            head: None,
+            head_at: None,
+            at: self.now(),
+            ended_at: None,
+            recheck: false,
+            checked_at: None,
+        }
+    }
+
+    /// Take onto the board, under Standalone, the open pull requests the board's user or its App
+    /// bot opened in a watched repository that no ticket, worker, link or loose row shows. Reads
+    /// one owner's repositories a pass, at most 50, in turn, so one query keeps that owner's
+    /// credentials, and drops a standalone row once something else shows its pull request. The same
+    /// query reads the current name of each of that owner's repositories a claim or loose row names,
+    /// so a pull request held under a renamed repository's other name is not taken twice, and a
+    /// found pull request whose number such a name holds is left for a later pass while that name
+    /// stays unread.
+    pub(crate) async fn learn_standalone_prs(&self) -> Result<bool> {
+        let found = self.standalone_found().await;
+        if let Ok(read) = &found {
+            for c in &read.changes {
+                self.record_github_repo_alias(&c.asked, &c.pr.key());
+            }
+            for (asked, named) in &read.names {
+                match named {
+                    Named::Is(full) => self.record_github_repo_alias(asked, full),
+                    Named::Gone => self.forget_github_repo_alias(asked),
+                }
+            }
+        }
+        let _g = self.lock.lock().await;
+        let held = self.claimed_prs()?;
+        let mut added = false;
+        let claimed: HashSet<(String, u64)> =
+            held.iter().map(|(r, n)| (self.canonical_github_repo(r).to_ascii_lowercase(), *n)).collect();
+        let is_claimed =
+            |repo: &str, n: u64| claimed.contains(&(self.canonical_github_repo(repo).to_ascii_lowercase(), n));
+        let rows = self.store.loose_prs()?;
+        let canonical = |repo: &str| self.canonical_github_repo(repo).to_ascii_lowercase();
+        let reported: HashSet<(String, u64)> = rows
+            .iter()
+            .filter(|r| r.source != LooseSource::Standalone && r.ended_at.is_none())
+            .map(|r| (canonical(&r.repo), r.number))
+            .collect();
+        for row in rows.iter().filter(|r| r.source == LooseSource::Standalone) {
+            let shown = is_claimed(&row.repo, row.number) || reported.contains(&(canonical(&row.repo), row.number));
+            if shown && self.store.loose_pr_drop_standalone(&row.repo, row.number)? {
+                added = true;
+                self.resolve_loose_cards(&row.repo, row.number, "a ticket or thread shows it now")?;
+            }
+        }
+        let read = match found {
+            Ok(read) => read,
+            Err(e) if added => {
+                self.changed();
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        };
+        let open_rows = rows.iter().filter(|r| r.ended_at.is_none()).map(|r| (r.repo.to_ascii_lowercase(), r.number));
+        let rivals: Vec<(String, u64)> =
+            held.into_iter().chain(open_rows).filter(|(r, _)| r.matches('/').count() == 1).collect();
+        let elsewhere = |repo: &str, n: u64| {
+            rivals.iter().any(|(r, rn)| {
+                *rn == n
+                    && *r != repo
+                    && (self.canonical_github_repo(r).eq_ignore_ascii_case(repo)
+                        || (owner_of(r) == owner_of(repo) && !read.names.contains_key(r)))
+            })
+        };
+        for c in read.changes {
+            let (repo, number) = (c.pr.key(), c.pr.number);
+            if is_claimed(&repo, number) || elsewhere(&repo, number) {
+                continue;
+            }
+            let mut row = self.standalone_row(&c);
+            match self.store.loose_pr_get(&repo, number)? {
+                None => {
+                    added |=
+                        self.store.loose_pr_admit(&row, false, LOOSE_STANDALONE, LOOSE_TOTAL)? == LooseAdmit::Saved;
+                }
+                Some(o) if o.source != LooseSource::Standalone => {}
+                Some(o) if o.ended_at.is_some() => {
+                    added |= self.store.loose_pr_reopen(&repo, number, LOOSE_STANDALONE, LOOSE_TOTAL)?;
+                }
+                Some(o) if o.title != row.title => {
+                    row.at = o.at;
+                    added |= self.store.loose_pr_admit(&row, true, LOOSE_STANDALONE, LOOSE_TOTAL)? == LooseAdmit::Saved;
+                }
+                Some(_) => {}
+            }
+        }
+        Ok(added)
+    }
+
+    /// The names of `owner`'s repositories that a claim or an open loose row holds a pull request
+    /// under, at most 50, whose current names the open pull request read also asks.
+    fn standalone_names(&self, owner: &str) -> Result<Vec<String>> {
+        let claims = self.claimed_prs()?.into_iter().map(|(r, _)| r);
+        let rows = self.store.loose_prs()?.into_iter().filter(|r| r.ended_at.is_none()).map(|r| r.repo);
+        let mut out: Vec<String> = Vec::new();
+        for repo in claims.chain(rows).map(|r| r.to_ascii_lowercase()) {
+            let named = repo.split_once('/').is_some_and(|(o, n)| o == owner && !n.contains('/'));
+            if named && !out.contains(&repo) && out.len() < STANDALONE_NAMES_PER_PASS {
+                out.push(repo);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The open pull requests the board's own authors opened in one owner's watched repositories,
+    /// leaving out any whose canonical name `flow.excludeRepos` names, with the current names of
+    /// that owner's held repositories.
+    async fn standalone_found(&self) -> Result<OpenRead> {
+        let repos = self.watched_repos().await?;
+        let mut owners: Vec<(String, Vec<String>)> = Vec::new();
+        for repo in repos {
+            let Some((owner, _)) = repo.split_once('/') else { continue };
+            let owner = owner.to_ascii_lowercase();
+            match owners.iter_mut().find(|(o, _)| *o == owner) {
+                Some((_, rs)) if !rs.iter().any(|r| r.eq_ignore_ascii_case(&repo)) => rs.push(repo),
+                Some(_) => {}
+                None => owners.push((owner, vec![repo])),
+            }
+        }
+        let slices: Vec<(&str, &[String])> = owners
+            .iter()
+            .flat_map(|(o, rs)| rs.chunks(STANDALONE_REPOS_PER_PASS).map(move |c| (o.as_str(), c)))
+            .collect();
+        if slices.is_empty() {
+            return Ok(OpenRead::default());
+        }
+        let authors = self.board_authors().await?;
+        let (owner, repos) = slices[self.standalone_cursor.fetch_add(1, Ordering::Relaxed) % slices.len()];
+        let names = self.standalone_names(owner)?;
+        let read = self.host.open_changes(repos, &names).await?;
+        let excluded = self.config().flow.as_ref().map(|f| f.exclude_repos.clone()).unwrap_or_default();
+        let kept = |c: &OpenChange| !excluded.iter().any(|x| x.eq_ignore_ascii_case(&c.pr.key()));
+        let changes = read.changes.into_iter().filter(|c| authors.wrote(c.author.as_ref()) && kept(c)).collect();
+        Ok(OpenRead { changes, names: read.names })
+    }
+
     pub(crate) fn loose_prs_view(&self) -> Result<Vec<Value>> {
         let forges = self.config().forges.clone();
         let mut issues: Vec<NewIssue> = self.store.new_issues()?.into_iter().map(|(_, i)| i).collect();
@@ -331,16 +580,45 @@ impl Wf {
             let link = live["link"].as_str().map(String::from).or_else(|| reported.and_then(|i| i.thread_link.clone()));
             let title =
                 live["title"].as_str().map(String::from).or_else(|| reported.and_then(|i| i.thread_title.clone()));
-            v["thread"] = json!(row.thread);
+            let named = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty());
+            v["thread"] = json!(named(&row.thread));
             v["threadLink"] = json!(link);
             v["threadTitle"] = json!(title);
-            v["issue"] = json!(row.issue);
-            v["issueRef"] = json!(row.issue_ref);
+            v["issue"] = json!(named(&row.issue));
+            v["issueRef"] = json!(named(&row.issue_ref));
             v["issueTitle"] = json!(row.issue_title);
+            v["title"] = json!(row.title);
             v["source"] = json!(row.source);
             v["at"] = json!(row.at);
             out.push(v);
         }
         Ok(out)
+    }
+}
+
+fn owner_of(repo: &str) -> &str {
+    repo.split_once('/').map_or(repo, |(o, _)| o)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn author(login: &str, bot: bool) -> Option<Author> {
+        Some(Author { login: login.into(), bot })
+    }
+
+    #[test]
+    fn the_board_wrote_its_users_and_its_app_bots_prs_and_no_others() {
+        let authors =
+            BoardAuthors { viewer: "Paul".into(), app: Some("1@api".into()), bot: Some("acme-agents".into()) };
+        assert!(authors.wrote(author("paul", false).as_ref()));
+        assert!(authors.wrote(author("Acme-Agents", true).as_ref()));
+        assert!(!authors.wrote(author("acme-agents", false).as_ref()), "a user named like the bot is not the bot");
+        assert!(!authors.wrote(author("paul", true).as_ref()), "a bot named like the user is not the user");
+        assert!(!authors.wrote(author("someone", false).as_ref()));
+        assert!(!authors.wrote(None), "a deleted author is nobody's");
+        let no_app = BoardAuthors { bot: None, app: None, ..authors };
+        assert!(!no_app.wrote(author("acme-agents", true).as_ref()));
     }
 }

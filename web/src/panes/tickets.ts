@@ -18,6 +18,7 @@ export interface TreePr {
   verdict?: string | null;
   repository?: string | null;
   readiness?: PrReadiness | null;
+  title?: string | null;
 }
 
 export interface Step {
@@ -53,6 +54,7 @@ export interface TreeWorker {
 
 export interface Ticket extends TreeWorker {
   label: string;
+  loose?: boolean;
   issue?: string | null;
   parentIssue?: string | null;
   repo?: string | null;

@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 
 use crate::board::parse_github_issue_only;
 use crate::codehost::{
-    Branch, Change, ChangeRef, ChangeReply, ChangeRequest, ClosingPr, CodeHost, Detail, Forge, Landed, Landing,
-    REQUESTED_CHANGES_CAP, Read, RequestedChange, RequestedChanges, Rollup, State, Viewed,
+    Author, Branch, Change, ChangeRef, ChangeReply, ChangeRequest, ClosingPr, CodeHost, Detail, Forge, Landed, Landing,
+    Named, OpenChange, OpenRead, REQUESTED_CHANGES_CAP, Read, RequestedChange, RequestedChanges, Rollup, State, Viewed,
 };
 use crate::github::{GitHub, errors};
 use crate::review_text::{EXCERPT_CHARS, clean, clip, summary};
@@ -39,6 +39,8 @@ latest: comments(last: 1) { nodes { body author { login } } } } } \
 latestOpinionatedReviews(first: 100) { nodes { id state url body author { __typename login } } } } } }";
 const CLOSING_PRS: &str = "closedByPullRequestsReferences(first: 10, includeClosedPrs: false) { \
 nodes { number url state repository { nameWithOwner } } }";
+const OPEN_PRS: &str = "nameWithOwner pullRequests(states: OPEN, first: 100, \
+orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { number url title author { __typename login } } }";
 const DELETE_REF: &str = "mutation($ref: ID!) { deleteRef(input: { refId: $ref }) { clientMutationId } }";
 
 pub struct GithubHost(Arc<dyn GitHub>);
@@ -340,6 +342,49 @@ fn closing_found(resp: &Value, chunk: &[&ChangeRef]) -> Vec<ClosingPr> {
     out
 }
 
+fn open_query(repos: &[(&str, &str)], names: &[(&str, &str)]) -> (String, Value) {
+    let mut params = Vec::new();
+    let mut fields = Vec::new();
+    let mut vars = serde_json::Map::new();
+    for (j, (owner, name)) in repos.iter().enumerate() {
+        params.push(format!("$o{j}: String!, $r{j}: String!"));
+        vars.insert(format!("o{j}"), json!(owner));
+        vars.insert(format!("r{j}"), json!(name));
+        fields.push(format!("r{j}: repository(owner: $o{j}, name: $r{j}) {{ {OPEN_PRS} }}"));
+    }
+    for (k, (owner, name)) in names.iter().enumerate() {
+        params.push(format!("$p{k}: String!, $q{k}: String!"));
+        vars.insert(format!("p{k}"), json!(owner));
+        vars.insert(format!("q{k}"), json!(name));
+        fields.push(format!("n{k}: repository(owner: $p{k}, name: $q{k}) {{ nameWithOwner }}"));
+    }
+    (format!("query OpenPrs({}) {{ {} }}", params.join(", "), fields.join(" ")), Value::Object(vars))
+}
+
+fn open_found(resp: &Value, repos: &[(&str, &str)]) -> Vec<OpenChange> {
+    let mut out = Vec::new();
+    for (alias, repo) in resp["data"].as_object().into_iter().flatten() {
+        let Some(name) = repo["nameWithOwner"].as_str() else { continue };
+        let at = alias.strip_prefix('r').and_then(|j| j.parse::<usize>().ok());
+        let Some((owner, asked)) = at.and_then(|j| repos.get(j)) else { continue };
+        for pr in repo["pullRequests"]["nodes"].as_array().into_iter().flatten() {
+            let (Some(number), Some(url)) = (pr["number"].as_u64(), pr["url"].as_str()) else { continue };
+            let author = pr["author"]["login"].as_str().map(|login| Author {
+                login: login.trim_end_matches("[bot]").to_string(),
+                bot: pr["author"]["__typename"] == "Bot",
+            });
+            out.push(OpenChange {
+                asked: format!("{owner}/{asked}"),
+                pr: ChangeRef::github(&name.to_ascii_lowercase(), number),
+                url: url.to_string(),
+                title: pr["title"].as_str().unwrap_or_default().to_string(),
+                author,
+            });
+        }
+    }
+    out
+}
+
 impl GithubHost {
     async fn read_github(&self, refs: &[&ChangeRef]) -> Result<Vec<Read>> {
         let mut out = Vec::with_capacity(refs.len());
@@ -523,6 +568,58 @@ impl CodeHost for GithubHost {
             Ok(out)
         })
     }
+
+    fn open_changes<'a>(&'a self, repos: &'a [String], names: &'a [String]) -> BoxFut<'a, Result<OpenRead>> {
+        Box::pin(self.read_open(repos, names))
+    }
+}
+
+fn open_names(resp: &Value, names: &[(&str, &str)]) -> std::collections::HashMap<String, Named> {
+    let mut out = std::collections::HashMap::new();
+    for (k, (owner, name)) in names.iter().enumerate() {
+        let alias = format!("n{k}");
+        let asked = format!("{owner}/{name}").to_ascii_lowercase();
+        let mut errs = resp["errors"].as_array().into_iter().flatten().filter(|e| e["path"][0] == alias.as_str());
+        match resp["data"][&alias]["nameWithOwner"].as_str() {
+            Some(full) => {
+                out.insert(asked, Named::Is(full.to_ascii_lowercase()));
+            }
+            None if errs.any(|e| e["type"] == "NOT_FOUND") => {
+                out.insert(asked, Named::Gone);
+            }
+            None => {}
+        }
+    }
+    out
+}
+
+impl GithubHost {
+    async fn read_open(&self, repos: &[String], names: &[String]) -> Result<OpenRead> {
+        let valid = |rs: &'_ [String]| -> Vec<(String, String)> {
+            rs.iter()
+                .filter_map(|r| r.split_once('/'))
+                .filter(|(o, n)| crate::github_app::is_owner(o) && crate::github_app::is_repo_name(n))
+                .map(|(o, n)| (o.to_string(), n.to_string()))
+                .collect()
+        };
+        let (named, asked) = (valid(repos), valid(names));
+        let named: Vec<(&str, &str)> = named.iter().map(|(o, n)| (o.as_str(), n.as_str())).collect();
+        let asked: Vec<(&str, &str)> = asked.iter().map(|(o, n)| (o.as_str(), n.as_str())).collect();
+        if named.is_empty() {
+            return Ok(OpenRead::default());
+        }
+        let (query, vars) = open_query(&named, &asked);
+        let resp = self.0.graphql(&query, vars).await?;
+        if !resp["data"].is_object() {
+            bail!("GitHub open pull requests query failed: {}", errors(&resp).unwrap_or_else(|| "no data".into()));
+        }
+        let other = resp["errors"].as_array().into_iter().flatten().filter(|e| e["type"] != "NOT_FOUND");
+        let why: Vec<&str> = other.filter_map(|e| e["message"].as_str()).collect();
+        if !why.is_empty() {
+            tracing::warn!("GitHub open pull requests query read in part: {}", why.join("; "));
+        }
+        Ok(OpenRead { changes: open_found(&resp, &named), names: open_names(&resp, &asked) })
+    }
 }
 
 pub fn github_host(github: Arc<dyn GitHub>) -> Arc<dyn CodeHost> {
@@ -640,6 +737,46 @@ mod tests {
 
         assert_eq!(found.iter().map(|c| c.pr.number).collect::<Vec<_>>(), [7]);
         assert_eq!(gh.calls()[0]["variables"], json!({"o0": "acme", "r0": "widgets", "n0": 1}));
+    }
+
+    #[tokio::test]
+    async fn open_reads_name_each_repository_and_strip_a_bot_suffix() {
+        let gh = Arc::new(FakeGitHub::default());
+        let mut pr = github_pr(&"a".repeat(40), "CLEAN", false);
+        pr["title"] = json!("fix: a thing");
+        pr["author"] = json!({"__typename": "Bot", "login": "acme-agents[bot]"});
+        gh.set_pr("acme/widgets", 7, pr);
+        let mut closed = github_pr(&"b".repeat(40), "CLEAN", false);
+        closed["state"] = json!("CLOSED");
+        gh.set_pr("acme/widgets", 8, closed);
+        let repos = ["acme/widgets".to_string(), "acme/gadgets".to_string(), "not a repo".to_string()];
+
+        gh.alias_repo("acme/gizmos", "Acme/Widgets");
+        let names = ["acme/gizmos".to_string(), "acme/missing".to_string()];
+
+        let read = GithubHost::new(gh.clone()).open_changes(&repos, &names).await.unwrap();
+        let found = read.changes;
+
+        assert_eq!(gh.operations(), ["openPrs"]);
+        assert_eq!(
+            gh.calls()[0]["variables"],
+            json!({"o0": "acme", "r0": "widgets", "o1": "acme", "r1": "gadgets", "p0": "acme", "q0": "gizmos",
+                   "p1": "acme", "q1": "missing"})
+        );
+        assert_eq!(read.names.get("acme/gizmos"), Some(&Named::Is("acme/widgets".into())));
+        assert_eq!(read.names.get("acme/missing"), Some(&Named::Gone));
+        let scope = crate::github::request_scope(&gh.calls()[0]["variables"]).unwrap();
+        assert_eq!(scope.names, ["widgets", "gadgets"], "only the watched repositories choose the credentials");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].pr, ChangeRef::github("acme/widgets", 7));
+        assert_eq!(found[0].url, "https://github.com/acme/widgets/pull/7");
+        assert_eq!(found[0].title, "fix: a thing");
+        assert_eq!(found[0].author, Some(Author { login: "acme-agents".into(), bot: true }));
+        assert_eq!(
+            GithubHost::new(gh.clone()).open_changes(&["bad".into()], &names).await.unwrap(),
+            OpenRead::default()
+        );
+        assert_eq!(gh.operations().len(), 1, "no query for no valid repository");
     }
 
     struct SecondFails(Arc<FakeGitHub>, std::sync::atomic::AtomicUsize);

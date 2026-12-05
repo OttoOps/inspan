@@ -154,12 +154,18 @@ async fn access_token(State(fake): State<Arc<Fake>>, UrlPath(id): UrlPath<u64>, 
     (StatusCode::CREATED, Json(body)).into_response()
 }
 
+async fn app_info(State(fake): State<Arc<Fake>>, headers: HeaderMap) -> Response {
+    fake.auth.lock().unwrap().push(headers["authorization"].to_str().unwrap().to_string());
+    Json(json!({"id": 12345, "slug": "acme-agents", "name": "Acme agents"})).into_response()
+}
+
 async fn start(fake: Fake) -> (Arc<Fake>, String) {
     let fake = Arc::new(fake);
     let app = Router::new()
         .route("/repos/{owner}/{name}/installation", get(repo_installation))
         .route("/{kind}/{owner}/installation", get(installation))
         .route("/app/installations/{id}/access_tokens", post(access_token))
+        .route("/app", get(app_info))
         .with_state(fake.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -273,6 +279,13 @@ async fn an_org_owner_finds_its_installation_and_caches_the_lookup() {
     assert_eq!(later.installation, 11);
     assert_eq!(s.fake.lookups.load(Ordering::SeqCst), 1, "a second process reads the cached lookup");
     assert!(s.fake.auth.lock().unwrap().iter().all(|a| a.starts_with("Bearer ey")), "calls carry the App JWT");
+}
+
+#[tokio::test]
+async fn the_apps_slug_comes_from_get_app_under_its_jwt() {
+    let s = Setup::new().await;
+    assert_eq!(s.app().slug(now()).await.unwrap(), "acme-agents");
+    assert!(s.fake.auth.lock().unwrap().iter().all(|a| a.starts_with("Bearer ey")), "the call carries the App JWT");
 }
 
 #[tokio::test]

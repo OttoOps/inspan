@@ -268,6 +268,7 @@ async fn a_github_outage_spends_github_rechecks_and_keeps_gitlab_ones_it_never_t
         issue: ISSUE.into(),
         issue_ref: "Acme/widgets#41".into(),
         issue_title: None,
+        title: None,
         source: inspan::store::LooseSource::T3,
         head: None,
         head_at: None,

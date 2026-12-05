@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -868,6 +868,7 @@ struct GhState {
     repos: BTreeMap<String, Value>,
     repo_names: BTreeMap<String, String>,
     repo_aliases: BTreeMap<String, String>,
+    forbidden_repos: BTreeSet<String>,
     default_branches: BTreeMap<String, String>,
     repo_labels: BTreeMap<String, Vec<(String, String, String)>>,
     planning_statuses: BTreeMap<String, Vec<(String, String)>>,
@@ -886,6 +887,7 @@ struct GhState {
     id_seq: u64,
     required: BTreeMap<String, Vec<String>>,
     closing: BTreeMap<(String, u64), Vec<(String, u64)>>,
+    viewer: Option<String>,
 }
 
 impl GhState {
@@ -1178,6 +1180,10 @@ impl FakeGitHub {
         self.st().repo_aliases.insert(from.to_ascii_lowercase(), to.to_string());
     }
 
+    pub fn forbid_repo(&self, repo: &str) {
+        self.st().forbidden_repos.insert(repo.to_ascii_lowercase());
+    }
+
     pub fn unalias_repo(&self, from: &str) {
         self.st().repo_aliases.remove(&from.to_ascii_lowercase());
     }
@@ -1235,6 +1241,11 @@ impl FakeGitHub {
             .get(&repo.to_ascii_lowercase())
             .map(|list| list.iter().map(|(_, n, _)| n.clone()).collect())
             .unwrap_or_default()
+    }
+
+    /// Have the viewer query name `login`. Unset, it names `board-user`.
+    pub fn set_viewer(&self, login: &str) {
+        self.st().viewer = Some(login.to_string());
     }
 
     /// Have issue `repo#issue` list `prs` (each `(repo, number)`) as the pull requests that close it.
@@ -1428,7 +1439,50 @@ fn closing_prs(st: &GhState, query: &str, variables: &Value) -> Value {
     json!({"data": data})
 }
 
+fn open_prs(st: &GhState, variables: &Value) -> Value {
+    let mut data = serde_json::Map::new();
+    let mut errors = Vec::new();
+    for j in 0.. {
+        let Some(owner) = variables[format!("o{j}")].as_str() else { break };
+        let asked = format!("{owner}/{}", variables[format!("r{j}")].as_str().unwrap_or_default()).to_ascii_lowercase();
+        let repo = st.repo_aliases.get(&asked).map_or(asked, |c| c.to_ascii_lowercase());
+        let nodes: Vec<Value> = st
+            .prs
+            .iter()
+            .filter(|((r, _), pr)| *r == repo && pr["state"] == "OPEN")
+            .map(|((r, n), pr)| {
+                json!({"number": n, "url": format!("https://github.com/{r}/pull/{n}"),
+                       "title": pr.get("title").cloned().unwrap_or_else(|| json!(format!("PR {n}"))),
+                       "author": pr.get("author").cloned().unwrap_or(Value::Null)})
+            })
+            .collect();
+        data.insert(format!("r{j}"), json!({"nameWithOwner": repo, "pullRequests": {"nodes": nodes}}));
+    }
+    for k in 0.. {
+        let Some(owner) = variables[format!("p{k}")].as_str() else { break };
+        let asked = format!("{owner}/{}", variables[format!("q{k}")].as_str().unwrap_or_default()).to_ascii_lowercase();
+        let repo = st.repo_aliases.get(&asked).map_or(asked, |c| c.to_ascii_lowercase());
+        let alias = format!("n{k}");
+        if st.forbidden_repos.contains(&repo) {
+            data.insert(alias.clone(), Value::Null);
+            errors.push(json!({"type": "FORBIDDEN", "path": [alias], "message": "no access"}));
+        } else if st.repos.contains_key(&repo) || st.prs.keys().any(|(r, _)| *r == repo) {
+            data.insert(alias, json!({"nameWithOwner": repo}));
+        } else {
+            data.insert(alias.clone(), Value::Null);
+            errors.push(json!({"type": "NOT_FOUND", "path": [alias], "message": "no repository"}));
+        }
+    }
+    if errors.is_empty() { json!({"data": data}) } else { json!({"data": data, "errors": errors}) }
+}
+
 fn operation(query: &str) -> &'static str {
+    if query.starts_with("query Viewer ") {
+        return "viewer";
+    }
+    if query.starts_with("query OpenPrs(") {
+        return "openPrs";
+    }
     if query.starts_with("query Reconcile(") {
         return "reconcile";
     }
@@ -2305,6 +2359,12 @@ impl FakeGitHub {
         }
         if op == "closingPrs" {
             return Ok(closing_prs(&st, query, variables));
+        }
+        if op == "openPrs" {
+            return Ok(open_prs(&st, variables));
+        }
+        if op == "viewer" {
+            return Ok(json!({"data": {"viewer": {"login": st.viewer.as_deref().unwrap_or("board-user")}}}));
         }
         if op == "requestedChanges" {
             let repo = format!("{}/{}", variables["owner"].as_str().unwrap(), variables["name"].as_str().unwrap())

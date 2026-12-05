@@ -3701,6 +3701,13 @@ impl Wf {
         }
     }
 
+    /// The repositories the board watches: flow's `repos`, else those of T3's projects, with
+    /// `includeRepos` added and `excludeRepos` taken out.
+    pub(crate) async fn watched_repos(&self) -> Result<Vec<String>> {
+        let cfg = self.config().flow.clone();
+        Ok(self.resolve_repos(cfg.as_ref()).await?.repos.into_iter().map(|r| r.repo).collect())
+    }
+
     async fn resolve_repos(&self, cfg: Option<&FlowConfig>) -> Result<ResolvedRepos> {
         let mut resolved = match cfg.and_then(|c| c.repos.as_ref()) {
             Some(explicit) => {
