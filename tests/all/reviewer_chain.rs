@@ -649,3 +649,23 @@ async fn a_worker_pool_found_in_the_first_catalog_needs_no_search() {
     let by_pool = calls(json!({"pool": "neon-worker"})).await;
     assert_eq!(by_pool, by_model);
 }
+
+#[tokio::test]
+async fn a_worker_member_listed_without_its_effort_needs_no_search() {
+    let calls = |worker: Value, chosen: u64| async move {
+        let h = harness(json!({"neon-worker": {"mixed": true, "members": [
+            {"instanceId": "gemini-a", "model": GEMINI, "effort": "max"}]}}));
+        let repo = configure(
+            &h,
+            json!({"models": {"worker": worker,
+                              "reviewer": [{"model": GEMINI, "effort": "high"}, {"model": SOL, "effort": "high"}]}}),
+        );
+        let before = h.fake.calls().iter().filter(|c| *c == "orchestrator_capabilities").count();
+        let v = result(&h.exec(&format!("async () => wf.slots({{ repo: {repo:?} }})")).await);
+        assert_eq!(v["models"]["reviewer"]["chosen"], chosen, "{v}");
+        h.fake.calls().iter().filter(|c| *c == "orchestrator_capabilities").count() - before
+    };
+    let by_model = calls(json!({"model": GEMINI, "effort": "high"}), 1).await;
+    let by_pool = calls(json!({"pool": "neon-worker"}), 0).await;
+    assert_eq!(by_pool, by_model);
+}
