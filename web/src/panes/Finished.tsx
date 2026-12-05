@@ -81,6 +81,7 @@ function Busy({ k, ctx, text, aria, onGo }: { k: string; ctx: Ctx; text: string;
       type="button"
       className="fin-btn"
       data-act={k.split(":")[0]}
+      data-k={k}
       aria-label={aria}
       aria-disabled={busy || undefined}
       onClick={() => {
@@ -395,6 +396,8 @@ export function Finished() {
   const [said, setSaid] = useState("");
   const { board, filter, allDone, done, settled, settledTotal } = useFinished(q);
   const ids = useId();
+  const pane = useRef<HTMLDivElement>(null);
+  const errFrom = useRef<string | null>(null);
   useEffect(() => {
     const apply = () => {
       const hash = window.location.hash;
@@ -418,6 +421,7 @@ export function Finished() {
         .catch((e: unknown) => {
           const msg = e instanceof Error ? e.message : String(e);
           const text = `${aria}: ${msg || "failed"}`;
+          errFrom.current = key;
           setErr(text);
           setSaid(text);
         })
@@ -436,6 +440,19 @@ export function Finished() {
     busy,
     act: (key, a, ok, aria) => run(key, () => store.ticketAction(a), ok, aria),
     archive: (key, a, ok, aria) => run(key, () => store.archiveAction(a), ok, aria),
+  };
+
+  const closeErr = () => {
+    setErr(null);
+    const k = errFrom.current;
+    errFrom.current = null;
+    const root = pane.current;
+    const from = k ? [...(root?.querySelectorAll<HTMLElement>("[data-k]") ?? [])].find((b) => b.dataset.k === k) : undefined;
+    if (from && !from.closest("[hidden]") && from.getAttribute("aria-disabled") !== "true") {
+      from.focus();
+      if (document.activeElement === from) return;
+    }
+    root?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
   };
 
   const pick = (t: FinishedTab) => setTab(t);
@@ -457,7 +474,7 @@ export function Finished() {
   const settledEmpty = settledTotal ? "Nothing matches the filter." : "Nothing settled yet.";
 
   return (
-    <div className="fin-pane">
+    <div ref={pane} className="fin-pane">
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
@@ -505,7 +522,7 @@ export function Finished() {
       {err ? (
         <p className="fin-err" role="alert">
           <span className="fin-err-text">{err}</span>
-          <button type="button" className="fin-btn" onClick={() => setErr(null)}>
+          <button type="button" className="fin-btn" onClick={closeErr}>
             Close
           </button>
         </p>
