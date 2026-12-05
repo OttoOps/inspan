@@ -3103,6 +3103,7 @@ impl Wf {
         if !self.epic_preview_on() {
             return Ok(None);
         }
+        self.ticket_cap_full_rechecked(None).await?;
         let _g = self.lock.lock().await;
         let slug = issue.slug();
         if self.ensure_not_on_board(&issue.label(), Some(&slug), None).is_err() || self.ticket_cap_full(None)?.is_some()
@@ -3164,7 +3165,8 @@ impl Wf {
         };
         self.ensure_not_on_board(&issue.label(), identity.issue.as_deref(), own)?;
         let err_label = if self.open_labels()?.contains(&issue.label()) { issue.slug() } else { issue.label() };
-        if let Some(full) = self.ticket_cap_full(own)? {
+        let full = if pre.flow { self.ticket_cap_full(own)? } else { self.ticket_cap_full_rechecked(own).await? };
+        if let Some(full) = full {
             return self.at_ticket_cap(&err_label, &full).map(|v| (v, None));
         }
         let wanted = nonempty(a.project);
@@ -3521,6 +3523,14 @@ impl Wf {
             let tickets = if running == 1 { "ticket is" } else { "tickets are" };
             format!("{running} {tickets} running, at the maxTicketsTotal cap of {cap}")
         }))
+    }
+
+    async fn ticket_cap_full_rechecked(&self, own: Option<u64>) -> Result<Option<String>> {
+        if self.ticket_cap_full(own)?.is_none() {
+            return Ok(None);
+        }
+        self.recheck_watcher_slugs().await;
+        self.ticket_cap_full(own)
     }
 
     pub(crate) fn at_ticket_cap(&self, label: &str, full: &str) -> Result<Value> {
