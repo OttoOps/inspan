@@ -4,18 +4,20 @@ import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { BoardApi } from "../api/board";
 import { ApiError } from "../api/errors";
+import type { BoardState } from "../api/generated/BoardState";
 import type { ContextBody } from "../api/generated/ContextBody";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { Bucket, LayoutClient } from "../api/layouts";
-import { DISPATCH_PANES } from "../panes";
+import { DISPATCH_PANES, DOCKABLE_PANES } from "../panes";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
 import { fakeEventSources } from "../test/fakeEventSource";
-import { boardLayouts, boardState, card, flowView, usageStats } from "../test/fixtures";
+import { boardLayouts, boardState, card, flowView, newIssue, usageStats } from "../test/fixtures";
 import { ticket } from "../test/tickets";
 import { BUILTIN_ARRANGEMENTS } from "./presets";
 import type { PrefStorage } from "../theme/prefs";
 import { CACHE_PREFIX } from "./document";
+import { PaneNavContext } from "./nav";
 import { Workbench, type WorkbenchProps } from "./Workbench";
 
 interface Setup {
@@ -24,6 +26,8 @@ interface Setup {
   editing?: boolean;
   storage?: PrefStorage | null;
   layouts?: Partial<LayoutClient>;
+  dock?: boolean;
+  reveal?: (id: string) => void;
 }
 
 function Harness({ initial, ...props }: Omit<WorkbenchProps, "editing" | "onEditingChange"> & { initial: boolean }) {
@@ -38,7 +42,7 @@ function Harness({ initial, ...props }: Omit<WorkbenchProps, "editing" | "onEdit
   );
 }
 
-function renderWorkbench({ sidebar = false, bucket = "desktop", editing = false, storage = null, layouts: client = {} }: Setup = {}) {
+function renderWorkbench({ sidebar = false, bucket = "desktop", editing = false, storage = null, layouts: client = {}, dock = false, reveal = () => {} }: Setup = {}) {
   const sources = fakeEventSources();
   const api: BoardApi = {
     state: vi.fn(() => new Promise<never>(() => {})),
@@ -63,6 +67,8 @@ function renderWorkbench({ sidebar = false, bucket = "desktop", editing = false,
     pauseLink: vi.fn(async () => ({ ok: true })),
     closeTicket: vi.fn(async () => ({ ok: true })),
     settleTicket: vi.fn(async () => ({ ok: true })),
+    settleAsk: vi.fn(async () => ({ ok: true })),
+    settleDone: vi.fn(async () => ({ ok: true })),
     pendingLaunch: vi.fn(async () => ({})),
     newIssue: vi.fn(async () => ({})),
     putContext: vi.fn(async (id: string, body: ContextBody) => ({ context: { id, name: body.name ?? id, spec: body.spec ?? {}, createdAt: "", updatedAt: "" }, rev: 2 })),
@@ -80,13 +86,16 @@ function renderWorkbench({ sidebar = false, bucket = "desktop", editing = false,
   const tree = (b: Bucket) => (
     <BoardStoreProvider store={store}>
       <input aria-label="Search" />
-      <Harness panes={DISPATCH_PANES} presets={BUILTIN_ARRANGEMENTS} sidebar={sidebar} bucket={b} initial={editing} storage={storage} />
+      <PaneNavContext.Provider value={reveal}>
+        <Harness panes={DISPATCH_PANES} dock={dock ? DOCKABLE_PANES : undefined} presets={BUILTIN_ARRANGEMENTS} sidebar={sidebar} bucket={b} initial={editing} storage={storage} />
+      </PaneNavContext.Provider>
     </BoardStoreProvider>
   );
   const view = render(tree(bucket));
   const emit = (cards = [card()], tree: JsonValue[] = []) => act(async () => sources.last().emit("state", boardState({ cards, tree })));
+  const emitState = (state: BoardState) => act(async () => sources.last().emit("state", state));
   const setBucket = (b: Bucket) => view.rerender(tree(b));
-  return { ...view, emit, layouts, setBucket };
+  return { ...view, emit, emitState, layouts, setBucket };
 }
 
 function pane(id: string): HTMLElement {
@@ -574,6 +583,95 @@ describe("saved layouts", () => {
     await emit();
     await waitFor(() => expect(storage.data.get(`${CACHE_PREFIX}desktop`)).toBe(JSON.stringify({ preset: "split-triage", layout: null })));
     expect(document.querySelector('[data-pane="prs"]')).toBeNull();
+  });
+});
+
+describe("docking panes from other views", () => {
+  const docks = () => within(screen.getByRole("group", { name: "Dock panes from other views" }));
+
+  it("keeps dock panes off the built-in presets and offers them in Edit Layout", async () => {
+    const { emit } = renderWorkbench({ dock: true, editing: true });
+    await emit();
+    const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(titles).toEqual(["Needs you", "Initiatives", "Issues in progress", "PRs in progress"]);
+    expect(docks().getAllByRole("button").map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
+      ["New issues", "false"],
+      ["Activity", "false"],
+      ["Finished", "false"],
+      ["Dependency graph", "false"],
+      ["Flow queue", "false"],
+      ["Flow runs", "false"],
+      ["Launch routing", "false"],
+    ]);
+  });
+
+  it("docks Activity, New issues and Launch routing and saves them in the layout", async () => {
+    const user = userEvent.setup();
+    const { layouts } = renderWorkbench({ dock: true, editing: true });
+    await user.click(docks().getByRole("button", { name: "Activity" }));
+    expect(pane("activity")).toBeInTheDocument();
+    await user.click(docks().getByRole("button", { name: "New issues" }));
+    await user.click(docks().getByRole("button", { name: "Launch routing" }));
+    expect(docks().getByRole("button", { name: "Launch routing" })).toHaveAttribute("aria-pressed", "true");
+    const doc = (await savedLayout(layouts)) as { panels: Record<string, unknown>; inspan: { hidden: string[] } };
+    expect(Object.keys(doc.panels).sort()).toEqual(["activity", "initiatives", "issues", "needs", "newIssues", "prs", "routing"]);
+    expect(doc.inspan.hidden).toEqual([]);
+
+    vi.mocked(layouts.saveBucket).mockClear();
+    await user.click(docks().getByRole("button", { name: "Activity" }));
+    expect(document.querySelector('[data-pane="activity"]')).toBeNull();
+    const after = (await savedLayout(layouts)) as { panels: Record<string, unknown> };
+    expect(Object.keys(after.panels)).not.toContain("activity");
+  });
+
+  it("brings docked panes back from a saved layout and leaves the rest off", async () => {
+    const user = userEvent.setup();
+    const first = renderWorkbench({ dock: true, editing: true });
+    await user.click(docks().getByRole("button", { name: "Activity" }));
+    const layout = await savedLayout(first.layouts);
+    first.unmount();
+    const { emit } = renderWorkbench({
+      dock: true,
+      layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "stacked-dispatch", layout: layout as never, updatedAt: null }] })) },
+    });
+    await emit();
+    await waitFor(() => expect(document.querySelector('[data-pane="activity"]')).toBeInTheDocument());
+    expect(document.querySelector('[data-pane="newIssues"]')).toBeNull();
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toContain("Initiatives");
+  });
+
+  it("does not dock panes from a layout saved before they could be docked", async () => {
+    const user = userEvent.setup();
+    const first = renderWorkbench({ editing: true });
+    await user.click(toggles().getByRole("button", { name: "PRs in progress" }));
+    const layout = await savedLayout(first.layouts);
+    first.unmount();
+    const { emit } = renderWorkbench({
+      dock: true,
+      layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "stacked-dispatch", layout: layout as never, updatedAt: null }] })) },
+    });
+    await emit();
+    await waitFor(() => expect(document.querySelector('[data-pane="prs"]')).toBeNull());
+    for (const id of ["newIssues", "activity", "finished", "flow", "runs", "routing"]) expect(document.querySelector(`[data-pane="${id}"]`)).toBeNull();
+  });
+
+  it("sends a reveal for a pane it does not hold to the app", async () => {
+    const user = userEvent.setup();
+    const reveal = vi.fn();
+    const { emitState } = renderWorkbench({ dock: true, editing: true, reveal });
+    await user.click(docks().getByRole("button", { name: "Finished" }));
+    await emitState(boardState({ dismissedIssues: [newIssue("n4", "acme/ledger", 3, { dismissed: true })] }));
+    await user.click(screen.getByRole("button", { name: "Show 1 dismissed issues" }));
+    expect(reveal).toHaveBeenCalledWith("newIssues");
+  });
+
+  it("lists a docked pane in the Workspace sidebar", async () => {
+    const user = userEvent.setup();
+    renderWorkbench({ dock: true, editing: true, sidebar: true });
+    const side = within(screen.getByRole("navigation", { name: "Workspace" }));
+    expect(side.queryByRole("button", { name: /^Activity/ })).toBeNull();
+    await user.click(docks().getByRole("button", { name: "Activity" }));
+    expect(side.getByRole("button", { name: /^Activity/ })).toBeInTheDocument();
   });
 });
 

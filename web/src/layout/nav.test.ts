@@ -15,4 +15,14 @@ describe("PaneNavHost", () => {
     host.register(next);
     expect(next).not.toHaveBeenCalled();
   });
+
+  it("asks the registered workbench whether it holds a pane, and forgets it on unregister", () => {
+    const host = new PaneNavHost();
+    expect(host.owns("activity")).toBe(false);
+    const off = host.register(vi.fn(), (id) => id === "activity");
+    expect(host.owns("activity")).toBe(true);
+    expect(host.owns("flow")).toBe(false);
+    off();
+    expect(host.owns("activity")).toBe(false);
+  });
 });

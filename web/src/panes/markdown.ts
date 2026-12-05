@@ -25,7 +25,9 @@ function urlAt(rest: string): string {
   return raw.slice(0, end);
 }
 
-export function mdInline(s: string, inLabel = false): Line {
+const LINK_CUT = /^\[([^\]\n]{0,500})(\](?:\((?:[^()\n]|\([^()\n]{0,500}\)){0,2000}(?:\([^()\n]{0,500})?|\.\.\.))?$/;
+
+export function mdInline(s: string, inLabel = false, tail = false): Line {
   const out: Line = [];
   let buf = "";
   const push = (n: Inline) => {
@@ -52,8 +54,22 @@ export function mdInline(s: string, inLabel = false): Line {
       i += m[0].length;
       continue;
     }
+    if (tail && (m = LINK_CUT.exec(rest))) {
+      for (const n of mdInline(m[1] ?? "", true)) {
+        if (n.t === "text") buf += n.s;
+        else push(n);
+      }
+      if (m[2]?.endsWith("...")) buf += "...";
+      i = s.length;
+      break;
+    }
     if (!inLabel && /^https?:\/\//.test(rest) && !/[\w/]/.test(s.charAt(i - 1))) {
       const u = urlAt(rest);
+      if (tail && rest.slice(u.length) === "...") {
+        buf += "...";
+        i = s.length;
+        break;
+      }
       push({ t: "a", href: u, kids: [], bare: true });
       i += u.length;
       continue;
@@ -106,13 +122,15 @@ const cells = (line: string) =>
 
 const BREAKS_TABLE = /^\s*(?:[-*+]|\d{1,9}[.)])\s/;
 
-export function mdBlocks(src: string): Block[] {
+export function mdBlocks(src: string, cut = false): Block[] {
   const lines = src.replace(/\r\n?/g, "\n").trimEnd().split("\n");
+  const last = cut ? lines.length - 1 : -1;
   const blocks: Block[] = [];
   let cur: Block | null = null;
   let top: { t: "ul" | "ol"; ind: number; start: number; n: number } | null = null;
   let skip = -1;
   lines.forEach((raw, n) => {
+    const inline = (t: string) => mdInline(t, false, n === last);
     if (n === skip) return;
     const line = raw.trimEnd();
     let m: RegExpExecArray | null;
@@ -124,7 +142,7 @@ export function mdBlocks(src: string): Block[] {
       const row = cells(line);
       const w = Math.max(cur.head.length, 1);
       if (row.length > w) row.splice(w - 1, row.length, row.slice(w - 1).join(" | "));
-      cur.rows.push(row.map((c) => mdInline(c)));
+      cur.rows.push(row.map((c, k) => mdInline(c, false, n === last && k === row.length - 1)));
       return;
     }
     const next = lines[n + 1];
@@ -137,7 +155,7 @@ export function mdBlocks(src: string): Block[] {
     }
     const hd = headOf(line);
     if (hd) {
-      blocks.push({ t: "h", level: hd.level, lines: [mdInline(hd.text)] });
+      blocks.push({ t: "h", level: hd.level, lines: [inline(hd.text)] });
       cur = top = null;
       return;
     }
@@ -156,12 +174,12 @@ export function mdBlocks(src: string): Block[] {
         if (!cont) top = { t, ind, start: list.start, n: 0 };
       }
       if (!list.depth && top) top.n += 1;
-      list.items.push([mdInline(m[2] ?? "")]);
+      list.items.push([inline(m[2] ?? "")]);
       cur = list;
-    } else if (cur && (cur.t === "ul" || cur.t === "ol") && /^\s/.test(raw)) cur.items[cur.items.length - 1]?.push(mdInline(line.trim()));
-    else if (cur?.t === "p") cur.lines.push(mdInline(line));
+    } else if (cur && (cur.t === "ul" || cur.t === "ol") && /^\s/.test(raw)) cur.items[cur.items.length - 1]?.push(inline(line.trim()));
+    else if (cur?.t === "p") cur.lines.push(inline(line));
     else {
-      blocks.push((cur = { t: "p", lines: [mdInline(line)] }));
+      blocks.push((cur = { t: "p", lines: [inline(line)] }));
       top = null;
     }
   });

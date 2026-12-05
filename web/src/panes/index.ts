@@ -1,6 +1,8 @@
 import { GraphPane, useGraphSummary } from "../graph/Graph";
 import { GRAPH_PANE_ID } from "../graph/trace";
 import type { PaneSpec } from "../layout/registry";
+import { Activity, useActivitySummary } from "./Activity";
+import { Finished, useFinishedSummary } from "./Finished";
 import { FlowQueue, useFlowShown, useFlowSummary } from "./FlowQueue";
 import { FlowRuns, useRunsShown, useRunsSummary } from "./FlowRuns";
 import { Initiatives, useInitiativesSummary } from "./Initiatives";
@@ -96,3 +98,25 @@ export const ROUTING_PANE: PaneSpec = {
 };
 
 export const QUEUE_PANES: readonly PaneSpec[] = [GRAPH_PANE, FLOW_PANE, RUNS_PANE, ROUTING_PANE];
+
+export const ACTIVITY_PANE: PaneSpec = {
+  id: "activity",
+  title: "Activity",
+  icon: "activity",
+  constraints: { minimumWidth: 240, minimumHeight: 120 },
+  Body: Activity,
+  useSummary: useActivitySummary,
+};
+
+export const FINISHED_PANE: PaneSpec = {
+  id: "finished",
+  title: "Finished",
+  icon: "finished",
+  constraints: { minimumWidth: 280, minimumHeight: 160 },
+  Body: Finished,
+  useSummary: useFinishedSummary,
+};
+
+export const ACTIVITY_PANES: readonly PaneSpec[] = [ACTIVITY_PANE, FINISHED_PANE];
+
+export const DOCKABLE_PANES: readonly PaneSpec[] = [NEW_ISSUES_PANE, ACTIVITY_PANE, FINISHED_PANE, ...QUEUE_PANES];

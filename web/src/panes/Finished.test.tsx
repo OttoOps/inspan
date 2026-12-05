@@ -1,0 +1,222 @@
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BoardState } from "../api/generated/BoardState";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { boardState, newIssue } from "../test/fixtures";
+import { FilterBar } from "../filter/FilterBar";
+import { FilterProvider } from "../filter/FilterProvider";
+import { PaneNavContext } from "../layout/nav";
+import { minsAgo, mountPane, NOW, pr, ticket } from "../test/tickets";
+import { Finished, useFinishedSummary } from "./Finished";
+
+function Summary() {
+  const s = useFinishedSummary();
+  return <p data-testid="summary">{`${s.count ?? "-"} ${s.text}`}</p>;
+}
+
+function archive(over: Partial<BoardState> = {}): BoardState {
+  return boardState({
+    tree: [
+      ticket(12, { done: true, title: "Add retry", pr: pr(81, { state: "merged" }), link: "https://example.test/t/12" }),
+      ticket(13, { done: true, title: "Wire export", repo: "acme/gizmo" }),
+      ticket(14, { title: "Still running", status: "running" }),
+    ],
+    settled: {
+      tickets: [{ ...(ticket(5, { title: "Old work" }) as object), settledIso: minsAgo(90), settledAt: "01:00" } as JsonValue],
+      asks: [{ id: "a2", question: "How do I deploy?", answer: "Use the **tag** workflow.\nThen watch CI.", link: "https://example.test/t/a2" }] as unknown as JsonValue[],
+    },
+    counts: { cards: 0, tickets: 3, running: 1, settled: 2, newIssues: 0 },
+    ...over,
+  });
+}
+
+const mount = (state: BoardState) =>
+  mountPane(
+    <>
+      <Summary />
+      <div className="pane-body">
+        <Finished />
+      </div>
+    </>,
+    state,
+  );
+
+const doneList = () => screen.getByRole("list", { name: "Done tickets" });
+
+describe("Finished pane", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+    vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
+    window.history.replaceState(null, "", "#activity");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("lists finished tickets with Settle, and Settle all done", async () => {
+    const { api, user, inspected } = await mount(archive());
+    expect(screen.getByRole("tab", { name: "Done, 2" })).toHaveAttribute("aria-selected", "true");
+    const items = within(doneList()).getAllByRole("listitem");
+    expect(items.map((r) => r.getAttribute("aria-label"))).toEqual(["widgets#12, done", "widgets#13, done"]);
+    expect(within(items[0]!).getByRole("link", { name: "PR #81 merged for widgets#12" })).toBeInTheDocument();
+    await user.click(within(items[0]!).getByRole("button", { name: "Inspect widgets#12: Add retry" }));
+    expect(inspected.at(-1)).toEqual({ kind: "ticket", key: "th-12", worker: null });
+    await user.click(screen.getByRole("button", { name: "Settle widgets#13" }));
+    expect(api.settleTicket).toHaveBeenCalledWith("th-13", true);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByRole("status")).toHaveTextContent("Settled widgets#13.");
+    await user.click(screen.getByRole("button", { name: "Settle all done" }));
+    expect(api.settleDone).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("summary")).toHaveTextContent("2 2 to settle");
+  });
+
+  it("searches Done and Settled and says when nothing matches", async () => {
+    const { user } = await mount(archive());
+    const find = screen.getByRole("searchbox", { name: "Search Done and Settled" });
+    await user.type(find, "gizmo");
+    expect(within(doneList()).getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getByRole("tab", { name: "Done, 1/2" })).toBeInTheDocument();
+    await user.clear(find);
+    await user.type(find, "nothing here");
+    expect(screen.getByText("No finished tickets match the search.")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(find).toHaveValue("");
+  });
+
+  it("shows settled tickets and asks with Restore", async () => {
+    const { api, user } = await mount(archive());
+    await user.click(screen.getByRole("tab", { name: "Settled, 2" }));
+    expect(window.location.hash).toBe("#activity-settled");
+    const list = screen.getByRole("list", { name: "Settled tickets and asks" });
+    const items = within(list).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("settled 1h 30m");
+    await user.click(within(items[0]!).getByRole("button", { name: "Restore widgets#5" }));
+    expect(api.settleTicket).toHaveBeenCalledWith("th-5", false);
+    expect(within(items[1]!).getByRole("link", { name: 'Open thread for the question "How do I deploy?"' })).toBeInTheDocument();
+    const all = within(items[1]!).getByRole("button", { name: 'Show all of the answer to "How do I deploy?"' });
+    await user.click(all);
+    expect(all).toHaveAttribute("aria-expanded", "true");
+    await user.click(within(items[1]!).getByRole("button", { name: 'Restore the question "How do I deploy?"' }));
+    expect(api.settleAsk).toHaveBeenCalledWith("a2", false);
+  });
+
+  it("reports a failed action and lets it be dismissed", async () => {
+    const { api, user } = await mount(archive());
+    vi.mocked(api.settleTicket).mockRejectedValueOnce(new Error("ticket is still open"));
+    await user.click(screen.getByRole("button", { name: "Settle widgets#12" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByRole("alert")).toHaveTextContent("Settle widgets#12: ticket is still open");
+    await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("holds a newly finished ticket while the pointer is over Done", async () => {
+    const { emit } = await mount(archive());
+    fireEvent.pointerEnter(doneList());
+    const next = archive();
+    await emit({ ...next, tree: [ticket(15, { done: true, title: "Fresh" }), ...next.tree] });
+    expect(within(doneList()).getAllByRole("listitem")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 new in Done" }));
+    expect(within(doneList()).getAllByRole("listitem")[0]).toHaveAttribute("aria-label", "widgets#15, done");
+    expect(document.activeElement).toBe(within(doneList()).getAllByRole("listitem")[0]);
+  });
+
+  it("goes back to the live edge when the focused row leaves", async () => {
+    const { emit } = await mount(archive());
+    const settle = within(doneList()).getAllByRole("button", { name: /^Settle/ })[1]!;
+    act(() => settle.focus());
+    const next = archive();
+    const kept = next.tree.filter((t) => (t as { thread?: string }).thread !== "th-13");
+    await emit({ ...next, tree: kept });
+    expect(document.activeElement).toBe(document.body);
+    await emit({ ...next, tree: [ticket(15, { done: true, title: "Fresh" }), ...kept] });
+    expect(within(doneList()).getAllByRole("listitem").map((r) => r.getAttribute("aria-label"))).toEqual(["widgets#15, done", "widgets#12, done"]);
+    expect(screen.queryByRole("button", { name: /new in Done/ })).toBeNull();
+  });
+
+  it("shows a new row that comes in the snapshot that took the focused row away", async () => {
+    const { emit } = await mount(archive());
+    act(() => within(doneList()).getAllByRole("button", { name: /^Settle/ })[1]!.focus());
+    const next = archive();
+    const kept = next.tree.filter((t) => (t as { thread?: string }).thread !== "th-13");
+    await emit({ ...next, tree: [ticket(15, { done: true, title: "Fresh" }), ...kept] });
+    expect(within(doneList()).getAllByRole("listitem").map((r) => r.getAttribute("aria-label"))).toEqual(["widgets#15, done", "widgets#12, done"]);
+    expect(screen.queryByRole("button", { name: /new in Done/ })).toBeNull();
+  });
+
+  it("says how many items Settle all done settled", async () => {
+    const { api, user } = await mount(archive());
+    vi.mocked(api.settleDone).mockResolvedValueOnce({ tickets: 0, asks: 0 });
+    await user.click(screen.getByRole("button", { name: "Settle all done" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByRole("status")).toHaveTextContent("Nothing was settled.");
+    vi.mocked(api.settleDone).mockResolvedValueOnce({ tickets: 2, asks: 1 });
+    await user.click(screen.getByRole("button", { name: "Settle all done" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByRole("status")).toHaveTextContent("Settled 2 tickets and 1 question.");
+  });
+
+  it("does not link a URL the server cut short in a settled answer", async () => {
+    const asks = [{ id: "a3", question: "Which PR?", answer: "It is https://github.com/acme/widgets/pull/8...", answerCut: true }] as unknown as JsonValue[];
+    const { user } = await mount(archive({ settled: { tickets: [], asks } }));
+    await user.click(screen.getByRole("tab", { name: /^Settled/ }));
+    const list = screen.getByRole("list", { name: "Settled tickets and asks" });
+    expect(within(list).queryByRole("link", { name: /pull\/8/ })).toBeNull();
+    expect(list).toHaveTextContent("It is ...");
+  });
+
+  it("counts only the done tickets the board filter shows", async () => {
+    const { user } = await mountPane(
+      <FilterProvider storage={null}>
+        <FilterBar />
+        <Summary />
+        <Finished />
+      </FilterProvider>,
+      archive(),
+    );
+    const find = async (q: string) => {
+      const box = screen.getByRole("searchbox", { name: "Search the board" });
+      await user.clear(box);
+      await user.type(box, q);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
+    };
+    expect(screen.getByTestId("summary")).toHaveTextContent("2 2 to settle");
+    await find("export");
+    expect(screen.getByTestId("summary")).toHaveTextContent("1/2 1 to settle");
+    await find("nothing like this");
+    expect(screen.getByTestId("summary")).toHaveTextContent("0/2 None match");
+  });
+
+  it("draws board references in a settled answer as plain ids", async () => {
+    const asks = [{ id: "a4", question: "What shipped?", answer: "Merged [[pr:widgets#81]] for [[ticket:widgets#12]]." }] as unknown as JsonValue[];
+    const { user } = await mount(archive({ settled: { tickets: [], asks } }));
+    await user.click(screen.getByRole("tab", { name: /^Settled/ }));
+    const list = screen.getByRole("list", { name: "Settled tickets and asks" });
+    expect(list).toHaveTextContent("Merged widgets#81 for widgets#12.");
+    expect(list).not.toHaveTextContent("[[");
+  });
+
+  it("opens the dismissed New issues list when nothing new is waiting", async () => {
+    const reveal = vi.fn();
+    const state = archive({ dismissedIssues: [newIssue("n4", "acme/ledger", 3, { dismissed: true })] });
+    const { user } = await mountPane(
+      <PaneNavContext.Provider value={reveal}>
+        <Finished />
+      </PaneNavContext.Provider>,
+      state,
+    );
+    await user.click(screen.getByRole("button", { name: "Show 1 dismissed issues" }));
+    expect(reveal).toHaveBeenCalledWith("newIssues");
+  });
+
+  it("opens on the Settled tab from the hash and hides Settle all done with nothing to settle", async () => {
+    window.history.replaceState(null, "", "#activity-settled");
+    const { user } = await mountPane(<Finished />, boardState({ tree: [ticket(14)] }));
+    expect(screen.getByRole("tab", { name: "Settled" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Nothing settled yet.")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Done" }));
+    expect(screen.getByText("No finished tickets waiting to be settled.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Settle all done" })).toBeNull();
+  });
+});

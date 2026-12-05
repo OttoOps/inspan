@@ -7,7 +7,7 @@ import {
   type IDockviewPanelProps,
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
-import { useCallback, useEffect, useMemo, useRef, useState, type FunctionComponent } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type FunctionComponent } from "react";
 import type { Bucket } from "../api/layouts";
 import { singleKey, typingInto } from "../shell/keys";
 import type { PrefStorage } from "../theme/prefs";
@@ -28,6 +28,7 @@ const THEME = { name: "inspan", className: "dockview-theme-inspan" };
 
 export interface WorkbenchProps {
   panes: readonly PaneSpec[];
+  dock?: readonly PaneSpec[] | undefined;
   presets: readonly BuiltinPreset[];
   sidebar: boolean;
   bucket: Bucket;
@@ -44,6 +45,8 @@ export function Workbench(props: WorkbenchProps) {
 function Tab(props: IDockviewPanelHeaderProps) {
   return <DockviewDefaultTab {...props} hideClose />;
 }
+
+const NO_DOCK: readonly PaneSpec[] = [];
 
 const CLOSE_KEYS = new Set(["Delete", "Backspace"]);
 
@@ -89,13 +92,15 @@ function watchGestures(root: HTMLElement, api: DockviewApi, begin: () => void, c
   };
 }
 
-function DockBench({ panes, presets, sidebar, bucket, editing, onEditingChange, storage }: WorkbenchProps) {
+function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucket, editing, onEditingChange, storage }: WorkbenchProps) {
+  const extra = useMemo(() => docks.filter((d) => !base.some((p) => p.id === d.id)), [base, docks]);
+  const panes = useMemo(() => [...base, ...extra], [base, extra]);
   const controller = useMemo(() => new WorkbenchController(panes), [panes]);
   const dock = useRef<HTMLDivElement>(null);
   const [api, setApi] = useState<DockviewApi | null>(null);
   const [rail, setRail] = useState(false);
   const toggleRail = useCallback(() => setRail((r) => !r), []);
-  const layout = useLayoutStore({ panes, builtins: presets, bucket, storage, controller });
+  const layout = useLayoutStore({ panes, base, builtins: presets, bucket, storage, controller });
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
 
@@ -115,12 +120,18 @@ function DockBench({ panes, presets, sidebar, bucket, editing, onEditingChange, 
 
   const revealPane = useCallback(
     (id: string) => {
-      if (!controller.isShown(id)) controller.show(id);
+      if (!controller.isShown(id) && base.some((p) => p.id === id)) controller.show(id);
       controller.reveal(id);
     },
-    [controller],
+    [controller, base],
   );
-  useRegisterReveal(revealPane);
+  const ownsPane = useCallback((id: string) => controller.isShown(id), [controller]);
+  useRegisterReveal(revealPane, ownsPane);
+  const outer = useContext(PaneNavContext);
+  const revealHere = useCallback(
+    (id: string) => (controller.isShown(id) || base.some((p) => p.id === id) ? revealPane(id) : outer(id)),
+    [controller, base, revealPane, outer],
+  );
 
   useEffect(() => () => controller.dispose(), [controller]);
 
@@ -180,11 +191,11 @@ function DockBench({ panes, presets, sidebar, bucket, editing, onEditingChange, 
 
   return (
     <WorkbenchContext.Provider value={controller}>
-      <PaneNavContext.Provider value={revealPane}>
+      <PaneNavContext.Provider value={revealHere}>
         <div className="bench" data-sidebar={sidebar ? (rail ? "rail" : "open") : undefined} data-editing={editing ? "" : undefined}>
-          {sidebar ? <Sidebar panes={panes} rail={rail} onToggle={toggleRail} /> : null}
+          {sidebar ? <Sidebar panes={base} docked={extra} rail={rail} onToggle={toggleRail} /> : null}
           <div className="bench-main">
-            {editing ? <EditBar panes={panes} layout={layout} onDone={() => onEditingChange(false)} /> : null}
+            {editing ? <EditBar panes={base} dock={extra} layout={layout} onDone={() => onEditingChange(false)} /> : null}
             {layout.error ? (
               <p className="layout-problem" role="alert">
                 {layout.error}

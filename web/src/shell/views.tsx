@@ -4,12 +4,14 @@ import { Icon, type IconName } from "../layout/icons";
 import { SummaryView } from "../layout/PaneFrame";
 import { useBoard } from "../store/react";
 import type { PaneSpec } from "../layout/registry";
-import { DISPATCH_PANES, NEW_ISSUES_PANE, QUEUE_PANES } from "../panes";
+import { ACTIVITY_PANES, DISPATCH_PANES, DOCKABLE_PANES, NEW_ISSUES_PANE, QUEUE_PANES } from "../panes";
+import { doneTickets } from "../panes/activity";
+import { activityHash } from "../panes/Finished";
 import { readyCount } from "../panes/queue";
 import type { BoardStoreState } from "../store/store";
 import type { PrefStorage } from "../theme/prefs";
 
-export type ViewId = "dispatch" | "issues" | "queue";
+export type ViewId = "dispatch" | "issues" | "queue" | "activity";
 
 export interface ViewSpec {
   id: ViewId;
@@ -21,13 +23,15 @@ export interface ViewSpec {
   panes: readonly PaneSpec[];
   solo: PaneSpec | null;
   stack: boolean;
+  pair?: boolean;
+  dock?: readonly PaneSpec[];
   count: (b: BoardState, s: BoardStoreState) => number;
   countWord: string;
   hot: boolean;
 }
 
 export const VIEWS: readonly ViewSpec[] = [
-  { id: "dispatch", title: "Dispatch", icon: "overview", digit: "1", go: "d", panes: DISPATCH_PANES, solo: null, stack: false, count: (b) => b.cards.length, countWord: "waiting on you", hot: true },
+  { id: "dispatch", title: "Dispatch", icon: "overview", digit: "1", go: "d", panes: DISPATCH_PANES, dock: DOCKABLE_PANES, solo: null, stack: false, count: (b) => b.cards.length, countWord: "waiting on you", hot: true },
   {
     id: "issues",
     title: "New issues",
@@ -53,6 +57,21 @@ export const VIEWS: readonly ViewSpec[] = [
     stack: true,
     count: (b, s) => (b.flow ? readyCount(s.flow.data) : 0),
     countWord: "ready to launch",
+    hot: false,
+  },
+  {
+    id: "activity",
+    title: "Activity & Settled",
+    short: "Activity",
+    icon: "activity",
+    digit: "4",
+    go: "a",
+    panes: ACTIVITY_PANES,
+    solo: null,
+    stack: false,
+    pair: true,
+    count: (b) => doneTickets(b).length,
+    countWord: "to settle",
     hot: false,
   },
 ];
@@ -102,8 +121,8 @@ function remember(id: ViewId, storage: PrefStorage | null): void {
 export function saveView(id: ViewId, storage: PrefStorage | null): void {
   remember(id, storage);
   try {
-    const tag = `#${id}`;
-    if (window.location.hash !== tag) window.history.replaceState(window.history.state, "", tag);
+    if (window.location.hash.split("-")[0] === `#${id}`) return;
+    window.history.replaceState(window.history.state, "", id === "activity" ? activityHash() : `#${id}`);
   } catch {
     return;
   }
@@ -192,6 +211,36 @@ export function SoloPane({ spec }: { spec: PaneSpec }) {
           <Body />
         </div>
       </section>
+    </div>
+  );
+}
+
+function PairPane({ spec }: { spec: PaneSpec }) {
+  const summary = spec.useSummary();
+  const { Body, Tools } = spec;
+  return (
+    <section className="pane pair-pane" data-pane={spec.id} aria-labelledby={`pane-${spec.id}-title`}>
+      <header className="pane-bar">
+        <h2 className="pane-title" id={`pane-${spec.id}-title`}>
+          <Icon name={spec.icon} />
+          <span className="pane-title-text">{spec.title}</span>
+        </h2>
+        <SummaryView summary={summary} />
+        {Tools ? <Tools /> : null}
+      </header>
+      <div className="pane-body" id={`pane-${spec.id}-body`}>
+        <Body />
+      </div>
+    </section>
+  );
+}
+
+export function PanePair({ panes }: { panes: readonly PaneSpec[] }) {
+  return (
+    <div className="pair">
+      {panes.map((p) => (
+        <PairPane key={p.id} spec={p} />
+      ))}
     </div>
   );
 }

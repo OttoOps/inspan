@@ -2,6 +2,7 @@ import type { BoardState } from "../api/generated/BoardState";
 import type { FlowView } from "../api/generated/FlowView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import type { FeedEntry, SettledItem } from "../panes/activity";
 import { FAIL_KINDS } from "../panes/needs";
 import { livePr, loosePrs, prExec, prRepo, prRows, type LivePr, type PrRow } from "../panes/prs";
 import { ticketsOf, ticketState, type Ticket, type TicketGroup, type TreeWorker } from "../panes/tickets";
@@ -208,6 +209,22 @@ export function cardDesc(c: PlacedCard, ctx: FilterCtx): Desc {
     phase: ticketPhase(c.ticket, ctx) ?? (FAIL_KINDS.has(c.kind) ? "blocked" : "waiting"),
     text: [c.id, c.label, c.text, c.repo, record(c.project)?.title, t?.title],
   };
+}
+
+export function feedDesc(f: FeedEntry, ctx: FilterCtx): Desc {
+  const t = f.ticket ? (ctx.tix.get(f.ticket) ?? ctx.settled.get(f.ticket)) : undefined;
+  const s = f.ticketStatus;
+  const known = s === "done" ? "done" : s === "failed" || s === "gone" ? "blocked" : s === "waiting" ? "waiting" : s ? "running" : null;
+  return {
+    place: placeOf(f) ?? placeOf(t),
+    phase: ticketPhase(f.ticket, ctx) ?? known,
+    text: [f.label, f.kind, f.head, f.repo, record(f.project)?.title, f.ticketLabel, f.ticketTitle, t?.label, t?.title, t?.humanTitle, t?.issueTitle],
+  };
+}
+
+export function settledDesc(it: SettledItem): Desc {
+  if (it.kind === "t") return { place: placeOf(it.t), phase: "done", text: [it.t.label, it.t.issue, it.t.title, it.t.humanTitle, it.t.issueTitle, it.t.link, ...placeText(it.t)] };
+  return { place: null, phase: null, text: [it.a.question, it.a.answer] };
 }
 
 export function prDesc(r: PrRow, ctx: FilterCtx): Desc {

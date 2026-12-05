@@ -1,0 +1,171 @@
+import type { BoardState } from "../api/generated/BoardState";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { tidy, untok } from "./needs";
+import { shortLabel } from "./prs";
+import { ticketsOf, titleOf, type Ticket, type TreePr } from "./tickets";
+
+export interface FeedEntry {
+  handle?: string | null;
+  at?: string | null;
+  iso?: string | null;
+  label?: string | null;
+  kind?: string | null;
+  head?: string | null;
+  ticket?: string | null;
+  ticketLabel?: string | null;
+  ticketTitle?: string | null;
+  ticketStatus?: string | null;
+  repo?: string | null;
+  project?: { id?: string | null; title?: string | null } | null;
+}
+
+export interface FeedGroup {
+  key: string;
+  label: string;
+  ticket: string | null;
+  rows: FeedEntry[];
+}
+
+export interface Ask {
+  id: string;
+  question: string;
+  answer?: string | null;
+  answerCut?: boolean;
+  status?: string | null;
+  link?: string | null;
+  at?: string | null;
+}
+
+export interface SettledTicket extends Ticket {
+  settledAt?: string | null;
+  settledIso?: string | null;
+}
+
+export type SettledItem = { kind: "t"; key: string; t: SettledTicket } | { kind: "a"; key: string; a: Ask };
+
+function objects(list: readonly JsonValue[] | undefined): Record<string, unknown>[] {
+  return (list ?? []).filter((v): v is JsonValue & Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v));
+}
+
+export function feedOf(board: Pick<BoardState, "feed"> | null): FeedEntry[] {
+  return objects(board?.feed) as FeedEntry[];
+}
+
+export function asksOf(list: readonly JsonValue[] | undefined): Ask[] {
+  return objects(list)
+    .filter((a) => typeof a.id === "string")
+    .map((a) => ({ ...(a as unknown as Ask), question: typeof a.question === "string" ? a.question : "" }));
+}
+
+export const feedKey = (f: FeedEntry): string => f.handle || `${f.iso ?? ""}${f.label ?? ""}${f.head ?? ""}`;
+
+export function feedGroups(feed: readonly FeedEntry[]): FeedGroup[] {
+  const out: FeedGroup[] = [];
+  for (const f of feed) {
+    const g = out[out.length - 1];
+    const label = f.label ?? "";
+    const ticket = f.ticket ?? null;
+    if (g && g.label === label && g.ticket === ticket) g.rows.push(f);
+    else out.push({ key: feedKey(f), label, ticket, rows: [f] });
+  }
+  return out;
+}
+
+export interface Who {
+  ticket: string;
+  sub: string;
+}
+
+export function whoOf(f: FeedEntry, pool: readonly Ticket[]): Who {
+  let ticket = f.ticketLabel || "";
+  const label = f.label ?? "";
+  if (!ticket) {
+    const m = /^#(\d+)\b/.exec(label);
+    const t = m ? pool.find((x) => (x.label ?? "").endsWith(`#${m[1]}`)) : undefined;
+    ticket = t ? t.label : label;
+  }
+  const sub = label && label !== ticket ? shortLabel({ label }, { label: ticket }) : "";
+  return { ticket, sub };
+}
+
+export function feedHead(head: string | null | undefined, sub: string): string {
+  let t = tidy(untok(head ?? ""));
+  const pr = /PR \d+\/\d+/.exec(sub);
+  if (pr) t = t.replace(new RegExp(`^${pr[0].replace("/", "\\/")}\\s+`), "");
+  return /^[a-z]+(?:\s|:|,|$)/.test(t) ? (t[0] ?? "").toUpperCase() + t.slice(1) : t;
+}
+
+export interface Hold {
+  groups: FeedGroup[];
+  held: number;
+}
+
+export function holdFeed(groups: readonly FeedGroup[], prior: readonly FeedGroup[] | null, live: boolean): Hold {
+  if (live || !prior?.length) return { groups: [...groups], held: 0 };
+  const now = new Map(groups.flatMap((g) => g.rows.map((r) => [feedKey(r), r] as const)));
+  const seen = new Set(prior.flatMap((g) => g.rows.map(feedKey)));
+  return {
+    groups: prior.map((g) => ({ ...g, rows: g.rows.map((r) => now.get(feedKey(r)) ?? r) })),
+    held: groups.filter((g) => g.rows.some((r) => !seen.has(feedKey(r)))).length,
+  };
+}
+
+export interface ListHold<T> {
+  shown: T[];
+  held: number;
+}
+
+export function holdList<T>(items: readonly T[], prior: readonly string[] | null, live: boolean, keyOf: (it: T) => string): ListHold<T> {
+  if (live || !prior?.length) return { shown: [...items], held: 0 };
+  const was = new Set(prior);
+  const shown = items.filter((it) => was.has(keyOf(it)));
+  return { shown, held: items.length - shown.length };
+}
+
+export function pool(board: Pick<BoardState, "tree" | "settled"> | null): Ticket[] {
+  return board ? [...ticketsOf(board.tree), ...ticketsOf(board.settled.tickets)] : [];
+}
+
+export function doneTickets(board: Pick<BoardState, "tree"> | null): Ticket[] {
+  return board ? ticketsOf(board.tree).filter((t) => t.done) : [];
+}
+
+export function archiveHit(q: string): (...parts: unknown[]) => boolean {
+  const low = q.trim().toLowerCase();
+  return (...parts) => !low || parts.some((p) => typeof p === "string" && p.toLowerCase().includes(low));
+}
+
+export function doneFind(t: Ticket, q: string): boolean {
+  return archiveHit(q)(t.label, titleOf(t), t.repo, t.link);
+}
+
+export function settledItems(board: Pick<BoardState, "settled"> | null, q: string): SettledItem[] {
+  if (!board) return [];
+  const hit = archiveHit(q);
+  const tickets = ticketsOf(board.settled.tickets)
+    .filter((t) => hit(t.label, t.link))
+    .map((t): SettledItem => ({ kind: "t", key: `t:${t.thread ?? t.label}`, t: t as SettledTicket }));
+  const asks = asksOf(board.settled.asks)
+    .filter((a) => hit(a.question, a.answer))
+    .map((a): SettledItem => ({ kind: "a", key: `a:${a.id}`, a }));
+  return [...tickets, ...asks];
+}
+
+export function isClosedAsk(a: Ask): boolean {
+  return a.status !== "running" && a.status !== "waiting";
+}
+
+export function canSettleAll(board: Pick<BoardState, "tree" | "asks"> | null): boolean {
+  return doneTickets(board).length > 0 || asksOf(board?.asks).some(isClosedAsk);
+}
+
+export function settledPr(t: Ticket): TreePr | null {
+  const pr = t.pr;
+  return pr && typeof pr.number === "number" ? pr : null;
+}
+
+export const ANSWER_FOLD = 120;
+
+export function longAnswer(text: string): boolean {
+  return text.length > ANSWER_FOLD || text.includes("\n");
+}

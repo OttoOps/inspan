@@ -199,7 +199,7 @@ a.hbtn { text-decoration: none; }
   .tele { flex-wrap: wrap; padding: 6px 12px; }
   .t-end { flex: 1 1 100%; margin-left: 0; }
 }
-@media (max-width: 1080px) {
+@media (max-width: 1300px) {
   .top:has(.upd:not([data-empty])) .hbtn:not(.ib):not(.is-go) { width: 32px; padding: 0; }
   .top:has(.upd:not([data-empty])) .hbtn:not(.ib):not(.is-go) .hl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }

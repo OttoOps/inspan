@@ -6,7 +6,9 @@ import { ApiError } from "../api/errors";
 import type { LayoutClient } from "../api/layouts";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { boardLayouts, boardState, card, flowView, newIssue } from "../test/fixtures";
+import { ticket } from "../test/tickets";
 import { fakeEventSources } from "../test/fakeEventSource";
 import type { PrefStorage, Prefs } from "../theme/prefs";
 import { App } from "./App";
@@ -322,6 +324,7 @@ describe("Board views", () => {
     const dispatch = within(tabs).getByRole("tab", { name: /^Dispatch/ });
     const issues = within(tabs).getByRole("tab", { name: /^New issues/ });
     const queue = within(tabs).getByRole("tab", { name: /^Queue/ });
+    const activity = within(tabs).getByRole("tab", { name: /^Activity/ });
     dispatch.focus();
     await user.keyboard("{ArrowRight}");
     expect(issues).toHaveAttribute("aria-selected", "true");
@@ -329,13 +332,15 @@ describe("Board views", () => {
     await user.keyboard("{ArrowRight}");
     expect(queue).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{ArrowRight}");
+    expect(activity).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{ArrowRight}");
     expect(dispatch).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{End}");
-    expect(document.activeElement).toBe(queue);
+    expect(document.activeElement).toBe(activity);
     await user.keyboard("{Home}");
     expect(document.activeElement).toBe(dispatch);
     await user.keyboard("{ArrowLeft}");
-    expect(queue).toHaveAttribute("aria-selected", "true");
+    expect(activity).toHaveAttribute("aria-selected", "true");
   });
 
   it("steps from the focused view tab, not the selected one", async () => {
@@ -430,6 +435,78 @@ describe("Board views", () => {
     const { sources } = renderApp(undefined, { storage: memoryStorage({ "t3board.view": "dispatch" }) });
     await act(async () => sources.last().emit("state", withIssues()));
     expect(screen.getByRole("tablist", { name: "Board views" }).querySelector('[aria-selected="true"]')).toHaveTextContent("New issues");
+  });
+
+  it("shows Activity beside Finished on 4, g a and the hash", async () => {
+    window.history.replaceState(null, "", "#dispatch");
+    const user = userEvent.setup();
+    const { sources } = renderApp();
+    const feed = [{ handle: "m1", label: "widgets#12", ticket: "th-12", ticketLabel: "widgets#12", head: "built the parser", iso: "2026-12-01T10:00:00Z" }];
+    await act(async () => sources.last().emit("state", boardState({ tree: [ticket(12, { done: true })], feed: feed as unknown as JsonValue[] })));
+    const tab = screen.getByRole("tab", { name: "Activity & Settled, 1 to settle" });
+    expect(tab).toHaveAttribute("aria-keyshortcuts", "4");
+    (document.activeElement as HTMLElement | null)?.blur();
+    await user.keyboard("4");
+    expect(tab).toHaveAttribute("aria-selected", "true");
+    expect(document.querySelector("main")).toHaveAttribute("id", "view-activity");
+    expect(screen.getByRole("heading", { name: "Activity" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Finished" })).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Activity" })).toHaveTextContent("Built the parser");
+    expect(screen.getByRole("button", { name: "Settle widgets#12" })).toBeInTheDocument();
+    expect(window.location.hash).toBe("#activity");
+    expect(screen.getByRole("link", { name: "Skip to Finished" })).toBeInTheDocument();
+    await user.keyboard("gd");
+    expect(document.querySelector("main")).toHaveAttribute("id", "view-dispatch");
+    await user.keyboard("ga");
+    expect(document.querySelector("main")).toHaveAttribute("id", "view-activity");
+    await user.click(screen.getByRole("tab", { name: "Settled" }));
+    expect(window.location.hash).toBe("#activity-settled");
+  });
+
+  it("opens Activity on its Settled tab from the hash", async () => {
+    window.history.replaceState(null, "", "#activity-settled");
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", boardState()));
+    expect(document.querySelector("main")).toHaveAttribute("id", "view-activity");
+    expect(screen.getByRole("tab", { name: "Settled" })).toHaveAttribute("aria-selected", "true");
+    expect(window.location.hash).toBe("#activity-settled");
+  });
+
+  it("keeps the Settled tab in the link when Activity is left and opened again", async () => {
+    window.history.replaceState(null, "", "#activity");
+    const user = userEvent.setup();
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", boardState()));
+    await user.click(screen.getByRole("tab", { name: "Settled" }));
+    expect(window.location.hash).toBe("#activity-settled");
+    (document.activeElement as HTMLElement | null)?.blur();
+    await user.keyboard("1");
+    expect(window.location.hash).toBe("#dispatch");
+    await user.keyboard("4");
+    expect(window.location.hash).toBe("#activity-settled");
+    expect(screen.getByRole("tab", { name: "Settled" })).toHaveAttribute("aria-selected", "true");
+    await act(async () => {
+      window.history.replaceState(null, "", "#activity");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(screen.getByRole("tab", { name: "Done" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("follows a #activity link from Dispatch after Settled was picked", async () => {
+    window.history.replaceState(null, "", "#activity");
+    const user = userEvent.setup();
+    const { sources } = renderApp();
+    await act(async () => sources.last().emit("state", boardState()));
+    await user.click(screen.getByRole("tab", { name: "Settled" }));
+    (document.activeElement as HTMLElement | null)?.blur();
+    await user.keyboard("1");
+    expect(window.location.hash).toBe("#dispatch");
+    await act(async () => {
+      window.history.replaceState(null, "", "#activity");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(screen.getByRole("tab", { name: "Done" })).toHaveAttribute("aria-selected", "true");
+    expect(window.location.hash).toBe("#activity");
   });
 
   it("comes back to Dispatch to reveal a card from New issues", async () => {

@@ -163,6 +163,8 @@ export type TicketAction =
   | { kind: "settle" | "restore"; thread: string }
   | { kind: "retry" | "drop"; label: string; launchId: string };
 
+export type ArchiveAction = { kind: "settleAsk" | "restoreAsk"; id: string } | { kind: "settleDone" };
+
 export interface IssueAction {
   kind: IssueStep;
   id: string;
@@ -211,6 +213,7 @@ export interface BoardStore {
   readCardContext(id: string): Promise<CardContext | null>;
   ticketAction(action: TicketAction): Promise<LaunchReply | null>;
   issueAction(action: IssueAction): Promise<void>;
+  archiveAction(action: ArchiveAction): Promise<unknown>;
   putContext(id: string, body: ContextBody): Promise<ContextSaved>;
   deleteContext(id: string): Promise<ContextDeleted>;
   readonly layoutClient: LayoutClient;
@@ -793,6 +796,8 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
             return null;
         }
       }),
+    archiveAction: (a) =>
+      read(() => (a.kind === "settleDone" ? options.api.settleDone() : options.api.settleAsk(a.id, a.kind === "settleAsk"))),
     async issueAction(a) {
       const key = `${a.kind}:${a.id}`;
       if (state.issueBusy.includes(key)) return;

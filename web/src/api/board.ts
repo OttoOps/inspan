@@ -192,6 +192,8 @@ export interface BoardApi {
   pauseLink(thread: string, paused: boolean): Promise<unknown>;
   closeTicket(thread: string): Promise<unknown>;
   settleTicket(thread: string, settled: boolean): Promise<unknown>;
+  settleAsk(id: string, settled: boolean): Promise<unknown>;
+  settleDone(): Promise<unknown>;
   pendingLaunch(label: string, step: LaunchStep, launchId: string): Promise<LaunchReply>;
   newIssue(id: string, step: IssueStep): Promise<IssueReply>;
   putContext(id: string, body: ContextBody): Promise<ContextSaved>;
@@ -226,6 +228,8 @@ export function createBoardApi(http: HttpClient): BoardApi {
     pauseLink: (thread, paused) => http.request("POST", `/api/links/${encodeURIComponent(thread)}/${paused ? "pause" : "resume"}`, { body: {} }),
     closeTicket: (thread) => http.request("POST", `/api/tickets/${encodeURIComponent(thread)}/close`, { body: {} }),
     settleTicket: (thread, settled) => http.request("POST", `/api/tickets/${encodeURIComponent(thread)}/${settled ? "settle" : "restore"}`, { body: {} }),
+    settleAsk: (id, settled) => http.request("POST", `/api/asks/${encodeURIComponent(id)}/${settled ? "settle" : "restore"}`, { body: {} }),
+    settleDone: () => http.request("POST", "/api/settle-done", { body: {} }),
     pendingLaunch: (label, step, launchId) =>
       http.request("POST", `/api/pending/${encodeURIComponent(label)}/${step}`, { body: { launchId } }),
     newIssue: (id, step) => http.request<IssueReply>("POST", `/api/new-issues/${encodeURIComponent(id)}/${step}`, { body: {} }),

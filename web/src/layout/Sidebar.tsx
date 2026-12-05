@@ -1,6 +1,6 @@
 import { useState, type MouseEvent } from "react";
 import { BrandMark } from "../shell/Brand";
-import { useWorkbench } from "./context";
+import { useWorkbench, useWorkbenchValue } from "./context";
 import { Icon } from "./icons";
 import { useRevealPane } from "./nav";
 import type { PaneSpec } from "./registry";
@@ -57,7 +57,12 @@ function topPane(nav: HTMLElement | null): HTMLElement | null {
   return panes[0]?.el ?? null;
 }
 
-export function Sidebar({ panes, rail, onToggle }: { panes: readonly PaneSpec[]; rail: boolean; onToggle: () => void }) {
+function DockedItem({ spec, rail, current, onGo }: { spec: PaneSpec; rail: boolean; current: boolean; onGo: () => void }) {
+  const shown = useWorkbenchValue((c) => c.isShown(spec.id));
+  return shown ? <SideItem spec={spec} rail={rail} current={current} onGo={onGo} /> : null;
+}
+
+export function Sidebar({ panes, docked = [], rail, onToggle }: { panes: readonly PaneSpec[]; docked?: readonly PaneSpec[]; rail: boolean; onToggle: () => void }) {
   const controller = useWorkbench();
   const reveal = useRevealPane();
   const [current, setCurrent] = useState<string | null>(null);
@@ -106,6 +111,18 @@ export function Sidebar({ panes, rail, onToggle }: { panes: readonly PaneSpec[];
         </li>
         {panes.map((spec) => (
           <SideItem
+            key={spec.id}
+            spec={spec}
+            rail={rail}
+            current={current === spec.id}
+            onGo={() => {
+              setCurrent(spec.id);
+              reveal(spec.id);
+            }}
+          />
+        ))}
+        {docked.map((spec) => (
+          <DockedItem
             key={spec.id}
             spec={spec}
             rail={rail}
