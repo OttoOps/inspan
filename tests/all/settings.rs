@@ -270,6 +270,31 @@ async fn settings_users_replace_the_host_login() {
 }
 
 #[tokio::test]
+async fn a_failed_host_login_lookup_is_retryable_not_a_refusal() {
+    let r = Remote::start(tailscale(json!({"allowUsers": [OWNER]})), Some(OWNER), false).await;
+    r.b.h.tailscale.set_status_error("tailscale status timed out");
+    for route in Remote::routes() {
+        let res = r.send(&route, "GET", "/api/settings").send().await.unwrap();
+        assert_eq!(res.status(), 503);
+        let said: Value = res.json().await.unwrap();
+        assert!(said["error"].as_str().unwrap().contains("try again"), "{said}");
+        assert_eq!(r.send(&route, "GET", "/api/models").send().await.unwrap().status(), 200, "the board still answers");
+    }
+    r.b.h.tailscale.set_status(inspan::tailscale::TailscaleStatus {
+        backend_state: Some("Running".into()),
+        dns_name: Some("box.acme.ts.net".into()),
+        cert_domains: vec!["box.acme.ts.net".into()],
+        host_login: None,
+        ipv4: None,
+    });
+    for route in Remote::routes() {
+        assert_eq!(r.send(&route, "GET", "/api/settings").send().await.unwrap().status(), 503, "no host login yet");
+    }
+    r.b.h.tailscale.set_host_login(OWNER);
+    r.allowed().await;
+}
+
+#[tokio::test]
 async fn remote_settings_need_https() {
     let r = Remote::start(tailscale(json!({})), Some(OWNER), false).await;
     let plain = [vec![("host", REMOTE_HOST.to_string())], vec![("x-forwarded-host", REMOTE_HOST.to_string())]];
