@@ -388,7 +388,7 @@ pub struct Wf {
     pub(crate) issue_edit_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub(crate) issue_status_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub(crate) flow_due: std::sync::atomic::AtomicBool,
-    pub(crate) flow_last: Mutex<Option<(crate::flow::FlowView, String)>>,
+    pub(crate) flow_last: Mutex<Option<crate::flow_rollup::FlowLast>>,
     pub(crate) flow_repo_reads: Mutex<HashMap<String, crate::flow::RepoRead>>,
     pub(crate) watcher_kick: tokio::sync::Notify,
     pub(crate) usage: Mutex<Option<Arc<dyn UsageSource>>>,
@@ -442,6 +442,8 @@ impl Wf {
         if store.meta_get(crate::reconcile::SINCE).ok().flatten().is_none() {
             let _ = store.meta_set(crate::reconcile::SINCE, &iso(clock.now()));
         }
+        let wrote = store.clone();
+        let github = crate::github::CountingWrites::wrap(github, Arc::new(move || wrote.flow_written_or_retry()));
         let rev = crate::board::clock_rev(&*clock);
         let harness = crate::harness::build(config.harness, t3.clone());
         let config = tokio::sync::watch::Sender::new(config);
