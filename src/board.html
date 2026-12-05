@@ -1320,14 +1320,14 @@ kbd { font-family: var(--mono); font-size: 12px; }
 
 @media (min-width: 1121px) and (min-height: 600px), (min-width: 641px) and (min-height: 700px) {
   #view-dispatch, #view-issues, #view-activity { height: 100%; display: flex; flex-direction: column; padding-bottom: var(--gap); }
-  #p-dec { flex: 0 1 auto; max-height: 40%; min-height: 0; }
+  #p-dec { flex: 0 0 auto; max-height: 40%; min-height: 0; }
   #view-dispatch > .dgrid, #view-activity > .agrid, #p-new { flex: 1 1 0; min-height: 0; }
   .dgrid, .agrid { grid-template-rows: minmax(0, 1fr); align-items: stretch; }
   #p-tix, #p-prs, #p-act, #p-arch { min-height: 0; }
   .rstack { display: flex; flex-direction: column; min-height: 0; }
   #p-prs { flex: 1 1 0; }
-  #p-init { max-height: min(26%, 240px); min-height: 0; }
-  #view-dispatch > .dgrid { min-height: min(340px, 42%); }
+  #p-init { flex: 0 1 auto; max-height: min(26%, 240px); min-height: 0; }
+  #view-dispatch > .dgrid { min-height: min(280px, 25%); }
   #view-dispatch > .dgrid[data-fold="both"] { flex: none; min-height: 0; }
   #view-dispatch:has(> .dgrid[data-fold="both"]) > #p-dec:not([data-folded], [data-clear]) { flex: 1 1 auto; max-height: none; }
 }

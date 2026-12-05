@@ -17850,8 +17850,9 @@ fn initiatives_are_capped_so_the_issue_and_pr_grid_keeps_a_floor() {
     let tall = &html[html.find("@media (min-width: 1121px) and (min-height: 600px)").unwrap()..];
     let tall = &tall[..tall.find("\n}").unwrap()];
     for rule in [
-        "#p-init { max-height: min(26%, 240px); min-height: 0; }",
-        "#view-dispatch > .dgrid { min-height: min(340px, 42%); }",
+        "#p-dec { flex: 0 0 auto; max-height: 40%; min-height: 0; }",
+        "#p-init { flex: 0 1 auto; max-height: min(26%, 240px); min-height: 0; }",
+        "#view-dispatch > .dgrid { min-height: min(280px, 25%); }",
         r#"#view-dispatch > .dgrid[data-fold="both"] { flex: none; min-height: 0; }"#,
     ] {
         assert!(tall.contains(rule), "missing {rule} in the desktop rules");
