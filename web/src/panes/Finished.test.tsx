@@ -163,27 +163,53 @@ describe("Finished pane", () => {
     expect(document.activeElement).toBe(within(doneList()).getAllByRole("listitem")[0]);
   });
 
-  it("goes back to the live edge when the focused row leaves", async () => {
+  it("keeps a stand-in for a focused row that leaves, then goes back to the live edge", async () => {
     const { emit } = await mount(archive());
     const settle = within(doneList()).getAllByRole("button", { name: /^Settle/ })[1]!;
     act(() => settle.focus());
     const next = archive();
     const kept = next.tree.filter((t) => (t as { thread?: string }).thread !== "th-13");
     await emit({ ...next, tree: kept });
-    expect(document.activeElement).toBe(document.body);
+    const gone = document.querySelector<HTMLElement>('[data-key="th-13"][data-gone]')!;
+    expect(gone).toHaveTextContent("widgets#13 settled");
+    expect(document.activeElement).toBe(gone);
     await emit({ ...next, tree: [ticket(15, { done: true, title: "Fresh" }), ...kept] });
+    expect(screen.getByRole("button", { name: "Show 1 new in Done" })).toBeInTheDocument();
+    await act(async () => gone.blur());
     expect(within(doneList()).getAllByRole("listitem").map((r) => r.getAttribute("aria-label"))).toEqual(["widgets#15, done", "widgets#12, done"]);
     expect(screen.queryByRole("button", { name: /new in Done/ })).toBeNull();
   });
 
-  it("shows a new row that comes in the snapshot that took the focused row away", async () => {
+  it("holds a new row that comes in the snapshot that took the focused row away", async () => {
     const { emit } = await mount(archive());
     act(() => within(doneList()).getAllByRole("button", { name: /^Settle/ })[1]!.focus());
     const next = archive();
     const kept = next.tree.filter((t) => (t as { thread?: string }).thread !== "th-13");
     await emit({ ...next, tree: [ticket(15, { done: true, title: "Fresh" }), ...kept] });
-    expect(within(doneList()).getAllByRole("listitem").map((r) => r.getAttribute("aria-label"))).toEqual(["widgets#15, done", "widgets#12, done"]);
-    expect(screen.queryByRole("button", { name: /new in Done/ })).toBeNull();
+    expect(within(doneList()).getAllByRole("listitem").map((r) => r.getAttribute("aria-label"))).toEqual(["widgets#12, done", "widgets#13 settled"]);
+    expect(screen.getByRole("button", { name: "Show 1 new in Done" })).toBeInTheDocument();
+  });
+
+  it("shows a settled row's stand-in for a moment while Done is held", async () => {
+    const { emit } = await mount(archive());
+    fireEvent.pointerEnter(doneList());
+    const next = archive();
+    await emit({ ...next, tree: next.tree.filter((t) => (t as { thread?: string }).thread !== "th-12") });
+    expect(within(doneList()).getAllByRole("listitem").map((r) => r.getAttribute("aria-label"))).toEqual(["widgets#12 settled", "widgets#13, done"]);
+    await act(() => vi.advanceTimersByTimeAsync(4000));
+    expect(within(doneList()).getAllByRole("listitem").map((r) => r.getAttribute("aria-label"))).toEqual(["widgets#13, done"]);
+  });
+
+  it("says Restored where a restored settled row was", async () => {
+    const { user, emit } = await mount(archive());
+    await user.click(screen.getByRole("tab", { name: "Settled, 2" }));
+    const list = screen.getByRole("list", { name: "Settled tickets and asks" });
+    fireEvent.pointerEnter(list);
+    const next = archive();
+    await emit({ ...next, settled: { ...next.settled, tickets: [] } });
+    const first = within(list).getAllByRole("listitem")[0]!;
+    expect(first).toHaveAttribute("data-gone");
+    expect(first).toHaveTextContent("Restored");
   });
 
   it("says how many items Settle all done settled", async () => {

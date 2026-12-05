@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { RefTime } from "./RefChip";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { ticketIds } from "../inspector/model";
@@ -312,6 +312,7 @@ interface HeldListProps<T> {
   items: readonly T[];
   keyOf: (it: T) => string;
   threadOf: (it: T) => string | null;
+  goneText: (it: T) => string;
   sig: string;
   label: string;
   name: string;
@@ -319,13 +320,33 @@ interface HeldListProps<T> {
   render: (it: T) => ReactNode;
 }
 
-function HeldList<T>({ items, keyOf, threadOf, sig, label, name, empty, render }: HeldListProps<T>) {
+export const GONE_MS = 4000;
+
+interface Gone {
+  text: string;
+  until: number;
+}
+
+type Slot<T> = { key: string; it: T } | { key: string; gone: Gone };
+
+function GoneRow({ k, g }: { k: string; g: Gone }) {
+  return (
+    <div role="listitem" className="fin-gone" data-key={k} data-gone="" tabIndex={-1} aria-label={g.text}>
+      <span>{g.text}</span>
+    </div>
+  );
+}
+
+function HeldList<T>({ items, keyOf, threadOf, goneText, sig, label, name, empty, render }: HeldListProps<T>) {
   const edge = useLiveEdge<HTMLDivElement>();
   const [show, setShow] = usePaneMemory<string | null>(SHOW_KEY, null);
   useEffect(() => {
     if (show) setShow(null);
   }, [show, setShow]);
   const prior = useRef<string[] | null>(null);
+  const last = useRef(new Map<string, T>());
+  const gone = useRef(new Map<string, Gone>());
+  const focusKey = useRef<string | null>(null);
   const was = useRef(sig);
   const land = useRef(false);
   const [, bump] = useReducer((x: number) => x + 1, 0);
@@ -335,11 +356,48 @@ function HeldList<T>({ items, keyOf, threadOf, sig, label, name, empty, render }
   }
   if (show && items.some((it) => threadOf(it) === show)) prior.current = null;
   const hold = holdList(items, prior.current, edge.live, keyOf);
-  prior.current = hold.shown.map(keyOf);
+  const slots: Slot<T>[] = [];
+  if (prior.current && !edge.live) {
+    const cur = new Map(hold.shown.map((it) => [keyOf(it), it]));
+    const at = Date.now();
+    for (const k of prior.current) {
+      const it = cur.get(k);
+      if (it !== undefined) {
+        gone.current.delete(k);
+        slots.push({ key: k, it });
+        continue;
+      }
+      let g = gone.current.get(k);
+      const old = last.current.get(k);
+      if (!g && old !== undefined) {
+        g = { text: goneText(old), until: at + GONE_MS };
+        gone.current.set(k, g);
+      }
+      if (g && (g.until > at || focusKey.current === k)) slots.push({ key: k, gone: g });
+    }
+  } else {
+    gone.current.clear();
+    for (const it of hold.shown) slots.push({ key: keyOf(it), it });
+  }
+  prior.current = slots.map((x) => x.key);
+  for (const x of slots) if ("it" in x) last.current.set(x.key, x.it);
+  const next = slots.reduce((m, x) => ("gone" in x ? Math.min(m, x.gone.until) : m), Infinity);
+  useEffect(() => {
+    if (next === Infinity) return;
+    const t = window.setTimeout(bump, Math.max(0, next - Date.now()));
+    return () => window.clearTimeout(t);
+  }, [next]);
   useLayoutEffect(() => {
+    const list = edge.el();
+    const k = focusKey.current;
+    const a = document.activeElement;
+    if (list && k && (!a || a === document.body)) {
+      const stand = [...list.querySelectorAll<HTMLElement>("[data-gone]")].find((el) => el.dataset.key === k);
+      if (stand) stand.focus();
+    }
     if (!land.current) return;
     land.current = false;
-    const first = edge.el()?.querySelector<HTMLElement>("[role=listitem]");
+    const first = list?.querySelector<HTMLElement>("[role=listitem]:not([data-gone])");
     if (first) focusStop(first);
   });
   const flush = () => {
@@ -348,6 +406,13 @@ function HeldList<T>({ items, keyOf, threadOf, sig, label, name, empty, render }
     edge.toTop();
     bump();
   };
+  const track = (e: FocusEvent<HTMLDivElement>) => {
+    focusKey.current = (e.target as HTMLElement).closest<HTMLElement>("[role=listitem][data-key]")?.dataset.key ?? null;
+  };
+  const untrack = (e: FocusEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null) && e.target.isConnected) focusKey.current = null;
+    edge.props.onBlur(e);
+  };
   return (
     <>
       {hold.held ? (
@@ -355,9 +420,20 @@ function HeldList<T>({ items, keyOf, threadOf, sig, label, name, empty, render }
           {hold.held} new
         </button>
       ) : null}
-      {hold.shown.length ? (
-        <div ref={edge.ref} className="fin-list" role="list" aria-label={label} {...edge.props}>
-          {hold.shown.map(render)}
+      {slots.length ? (
+        <div
+          ref={edge.ref}
+          className="fin-list"
+          role="list"
+          aria-label={label}
+          {...edge.props}
+          onFocus={(e) => {
+            track(e);
+            edge.props.onFocus();
+          }}
+          onBlur={untrack}
+        >
+          {slots.map((x) => ("it" in x ? render(x.it) : <GoneRow key={x.key} k={x.key} g={x.gone} />))}
         </div>
       ) : (
         empty
@@ -545,6 +621,7 @@ export function Finished() {
               items={done}
               keyOf={doneKey}
               threadOf={doneThread}
+              goneText={(t) => (allDone.some((x) => x.label === t.label) ? `${t.label} hidden by the filter` : `${t.label} settled`)}
               sig={`${q}|${filter.sig}`}
               label="Done tickets"
               name="Done"
@@ -557,6 +634,7 @@ export function Finished() {
             items={settled}
             keyOf={settledKey}
             threadOf={settledThread}
+            goneText={() => "Restored"}
             sig={`${q}|${filter.sig}`}
             label="Settled tickets and asks"
             name="Settled"

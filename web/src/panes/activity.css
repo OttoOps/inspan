@@ -94,6 +94,12 @@ button.af-who:hover { text-decoration: underline; text-underline-offset: 2px; }
   border-bottom: 1px solid var(--border); background: var(--surface);
 }
 .fin-row:last-child { border-bottom: 0; }
+.fin-gone {
+  display: flex; align-items: center; min-height: 40px; padding: var(--row-pad) 12px;
+  border-bottom: 1px dashed var(--border); background: var(--surface); color: var(--fg-2); font-size: 12.5px; line-height: 18px;
+}
+.fin-gone:last-child { border-bottom: 0; }
+.fin-gone:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .fin-row[data-thread] { cursor: pointer; }
 .fin-row:hover, .fin-row[data-inspected] { background: var(--surface-hover); }
 .fin-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
