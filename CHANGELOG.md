@@ -7,6 +7,90 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.49.0](https://github.com/OttoOps/inspan/compare/v0.48.0...v0.49.0) - 2026-12-05
+
+### Added
+
+- *(web)* hold ticket updates, mark rows leaving
+- *(web)* hold Needs you while the pointer rests
+- *(web)* add a card menu and bottleneck Inspect
+- *(web)* add row menus to tickets, PRs and Done
+- *(web)* leave stand-ins for settled rows
+- *(web)* link a Done row's issue, PR and parent
+- *(web)* draw Activity references as chips
+- *(web)* add the graph's grouped zoom
+- *(web)* add the graph's grouped zoom model
+- *(web)* inspect a queued issue's ticket
+- *(web)* title a stale graph sync with its time
+- *(web)* open row menus on a touch long press
+- *(web)* open the full board's older links
+- *(web)* paint prefs early, honor server layout
+- *(web)* port the board's shell cues
+- *(web)* add the card, chord and list keys
+
+### Fixed
+
+- *(web)* check pool names for token shapes only
+- *(web)* hold a dropped graph launch as gone
+- leave launchId off rows that have none
+- *(web)* keep a Settings draft whole or none
+- carry a launch id onto its joined ticket
+- *(web)* stash the conflict, keep pools whole
+- *(web)* refocus the zoom after a grouped sync
+- *(web)* pin clashes and pool text in drafts
+- *(web)* take an older tab hash in Finished
+- *(web)* bind the inspector to its launch id
+- *(web)* show a held card before going to it
+- *(web)* focus Dismiss after the last triage row
+- *(web)* show triage and sync in every graph zoom
+- *(web)* time each Needs you stand-in on its own
+- *(web)* keep the Settled tab of an older link
+- *(web)* open row menus on a touch hold
+- *(web)* keep a dropped launch off a later ticket
+- *(web)* stop retrying a failed chunk until asked
+- *(web)* keep stashed Settings drafts safe
+- *(web)* refocus after closing Finished's error
+- *(web)* show the GitHub sync tip in local time
+- *(web)* keep triage focus, hold it while saving
+- *(web)* return focus when an error bar closes
+- *(web)* re-preview a run when its slot cap moves
+- *(web)* keep Settings drafts across sign-in
+- *(web)* show a settled ask as a Settled row
+- *(web)* follow a pending launch to its ticket
+- *(web)* head a pending launch Ticket off flow
+- *(web)* wrap Shift+Tab from the inspector title
+- *(web)* render inspector messages as Markdown
+- *(web)* lift dark Workspace muted text to AA
+- *(web)* keep the Dispatch top bar on screen
+- *(web)* say when no facet filter matches
+- *(web)* follow reveals in the sidebar highlight
+- *(web)* confirm card chip answers on the tile
+- *(board)* refuse answers to a card adopt moved
+- *(github)* pin one identity across paged reads
+- *(flow)* revalidate redirects before briefs
+- *(web)* grey the routing dot while offline
+- *(web)* mark offline panes without filters
+- *(web)* keep AA contrast in the offline dim
+- *(web)* show data time and bind startup refusal
+- *(web)* dim live panes while the board is offline
+- *(web)* go offline when the v2 stream goes silent
+- *(flow)* tell a late epic watcher a run finished
+
+### Other
+
+- note a joined ticket's launchId
+- *(web)* restore Settings on a Tailscale retry
+- *(web)* check top bar controls for overlap
+- *(web)* load the graph and dockview late
+- *(web)* check live holds under a real pointer
+- *(web)* share the stand-in time
+- *(web)* split the bundle and load drawers late
+- note Settings edits survive sign-in
+- *(web)* sweep views at three sizes and themes
+- *(web)* wait for the fresh drawer entry
+- *(adr)* pin a paged read's GitHub identity
+- *(web)* cover a silent stream end to end
+
 ## [0.48.0](https://github.com/OttoOps/inspan/compare/v0.47.0...v0.48.0) - 2026-12-05
 
 ### Added
