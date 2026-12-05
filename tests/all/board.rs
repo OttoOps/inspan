@@ -7215,6 +7215,29 @@ return seen;
 }
 
 #[tokio::test]
+async fn without_a_flow_an_old_slug_watcher_groups_with_its_epic_by_the_live_slug() {
+    let (html, st) = two_gate_page().await;
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"{ROWS}
+{TIX}
+const tree = [
+  T("t3-codemode#540", {{ repo: "acme/w", issue: "acme/old#540", liveIssue: "acme/w#540", title: "t3-codemode#540: Board rewrite", isEpicWatcher: true }}),
+  T("acme/w#545", {{ repo: "acme/w", issue: "acme/w#545", parentIssue: "acme/w#540", workers: [W("#545 PR 7/9", "running")] }}),
+];
+emitState({{ ...base, cards: [], tree }});
+return {{ heads: heads(), rows: rows(), child: bit("acme/w#545", "parent") }};
+"##
+        ),
+    );
+    assert_eq!(r["heads"], json!([["epic:acme/w#540", "Board rewrite", "false"]]), "{r}");
+    assert_eq!(r["rows"], json!([["t3-codemode#540", "hidden"], ["acme/w#545", "hidden"]]), "{r}");
+    assert_eq!(r["child"], "of w#540", "{r}");
+}
+
+#[tokio::test]
 async fn without_a_flow_open_tickets_group_by_epic_then_repo_with_the_watcher_leading() {
     let (html, st) = two_gate_page().await;
     let r = page_scenario(

@@ -6,7 +6,7 @@ import { countsOf, progressOf, trackerOf } from "./initiatives";
 import type { MarkState } from "./Mark";
 import { answeredText, FAIL_KINDS, knownCardWord, parseAsk, prRefs, refKey, rootTail, shortRef, sortCards, tidy, untok, type FlowIndex } from "./needs";
 import { livePr, prExec, prRepo, prState, prVerdict, PR_KIND, type LivePr } from "./prs";
-import { AD_HOC, minsText, ownState, sinceMins, workerState, type Dispatch, type RowState, type Ticket, type TicketGroup, type TicketRow, type TicketState, type TreePr, type TreeWorker } from "./tickets";
+import { AD_HOC, issueRef, minsText, parentRef, ownState, sinceMins, workerState, type Dispatch, type RowState, type Ticket, type TicketGroup, type TicketRow, type TicketState, type TreePr, type TreeWorker } from "./tickets";
 
 export type TixBy = "initiative" | "state" | "repo";
 export const TIX_BY: readonly TixBy[] = ["initiative", "state", "repo"];
@@ -124,7 +124,7 @@ function runLine(g: TicketGroup, held: ReadonlySet<string>): string {
   return p.lead + (p.rest ? ` · ${p.rest}` : "");
 }
 
-const parentOf = (r: TicketRow): string | null | undefined => r.n?.liveParent || r.n?.parent || r.t.parentIssue;
+const parentOf = (r: TicketRow): string | null | undefined => r.n?.liveParent || r.n?.parent || parentRef(r.t);
 
 function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string>, chainRoot: (p: string) => string): IssueItem[] {
   const cmp = (a: IssueRow, b: IssueRow) =>
@@ -132,7 +132,7 @@ function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string
   const sorted = [...g.rows].sort(cmp);
   if (by !== "initiative") return sorted.map((r) => ({ r }));
   const lead = sorted.filter((r) => r.watcher);
-  const epics = new Set(lead.map((r) => refKey(r.t.issue)));
+  const epics = new Set(lead.map((r) => refKey(issueRef(r.t))));
   if (g.init?.epicId) epics.add(refKey(g.init.epicId));
   if (!g.init && g.id.startsWith("epic:")) epics.add(refKey(g.id.slice(5)));
   const nested = g.init?.nestedEpics ?? [];
@@ -190,7 +190,7 @@ function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string
 export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLayout {
   const { fx } = ctx;
   const cardRank = new Map(sortCards(ctx.cards, fx, ctx.tree).map((c, i) => [c.id, i]));
-  const up = new Map(d.every.filter((t) => t.issue && t.parentIssue).map((t) => [refKey(t.issue), t.parentIssue as string]));
+  const up = new Map(d.every.filter((t) => issueRef(t) && parentRef(t)).map((t) => [refKey(issueRef(t)), parentRef(t) as string]));
   const chainRoot = (start: string) => {
     let p = start;
     const seen = new Set<string>();
