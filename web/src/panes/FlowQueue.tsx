@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState, type MouseEvent, t
 import type { GraphNode } from "../api/generated/GraphNode";
 import { useBoardFilter } from "../filter/FilterProvider";
 import type { PaneSummary } from "../layout/registry";
+import { useOptionalComposer } from "../launch/ComposerProvider";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
@@ -177,6 +178,8 @@ export function FlowQueue() {
   useEffect(() => store.watchFlow(), [store]);
   const filter = useBoardFilter();
   const { inspect } = useInspector();
+  const composer = useOptionalComposer();
+  const launchRef = composer?.launchRef;
   const [open, setOpen] = usePaneMemory("flow:open", ALL_OPEN);
   const [closedErr, setClosedErr] = usePaneMemory<string | null>("flow:closedErr", null);
   const [said, setSaid] = useState("");
@@ -210,6 +213,7 @@ export function FlowQueue() {
         items: [
           node ? { id: "inspect", label: "Inspect", name: `Inspect ${i.label}`, run: () => inspect({ kind: "issue", key: node.id }, opener) } : null,
           gh ? { id: "github", label: "Open on GitHub", href: gh, name: `Open issue ${i.label} on GitHub` } : null,
+          launchRef && !(node && (node.ticket || node.state === "closed")) ? { id: "launch", label: "Launch…", name: `Launch a ticket for ${i.label}`, run: () => launchRef(key, opener) } : null,
           "sep",
           ...[...refs].map(([href, text]) => ({ id: `ref:${href}`, label: `Open ${text}`, href })),
           "sep",
@@ -229,7 +233,7 @@ export function FlowQueue() {
         ],
       };
     },
-    [v, inspect],
+    [v, inspect, launchRef],
   );
   const [menuOn, menu] = useRowMenu(".fq-row", build);
 

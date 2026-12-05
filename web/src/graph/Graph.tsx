@@ -48,6 +48,7 @@ import {
 import { useOpenRun } from "./RunDialog";
 import { useTraceAsk } from "./trace";
 import "./graph.css";
+import { useOptionalComposer } from "../launch/ComposerProvider";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const MARKERS = ["base", "body", "git", "code", "up", "down"] as const;
@@ -205,6 +206,7 @@ export function GraphPane() {
   const { board, snap, data, ctx, hits } = useGraphModel();
   const { current, inspect } = useInspector();
   const openRun = useOpenRun();
+  const launchRef = useOptionalComposer()?.launchRef;
   const edits = useEdits();
   const keysOn = useShortcutsOn();
   const raw = useId();
@@ -401,6 +403,7 @@ export function GraphPane() {
           { id: "inspect", label: "Inspect", run: () => open(id, el) },
           u ? { id: "github", label: "Open on GitHub", href: u, name: `Open issue ${name} on GitHub` } : null,
           th ? { id: "thread", label: "Open T3 thread", href: th, thread: true, name: `Open the T3 thread for ${name}` } : null,
+          launchRef && ref && !n.ticket && n.state !== "closed" ? { id: "launch", label: "Launch…", name: `Launch a ticket for ${name}`, run: () => launchRef(ref, el) } : null,
           ep ? { id: "epic", label: "Launch epic…", name: `Launch epic ${name} as a flow run`, run: () => openRun({ kind: "epic", epic: ep }, el) } : null,
           "sep",
           edit ? { id: "blocker", label: "Add blocker…", run: () => editField(id, el, "blocker") } : null,
@@ -415,7 +418,7 @@ export function GraphPane() {
         ],
       };
     },
-    [nodes, data.mode, shown, runOn, open, openRun, editField, copy, label, edgeMenu, laneMenu],
+    [nodes, data.mode, shown, runOn, open, openRun, launchRef, editField, copy, label, edgeMenu, laneMenu],
   );
 
   const build = useCallback(
