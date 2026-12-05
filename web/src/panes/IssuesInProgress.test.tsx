@@ -177,7 +177,7 @@ describe("Issues in progress pane", () => {
     expect(head("run-1")).toHaveTextContent("run-1 · epic widgets#100");
     expect(head("run-1")).toHaveTextContent("3 tickets · 1 running · 1 idle · 2/5 done");
     expect(within(row("th-100")).getByText("epic watcher · run-1")).toBeInTheDocument();
-    expect(within(row("th-100")).getByText("2/5 done · 1 running · 2 ready")).toHaveAttribute("data-run");
+    expect(within(row("th-100")).getByText("2/5 done · 1 running · 1 idle · 2 ready")).toHaveAttribute("data-run");
     expect(group("run-1").querySelector(".ix-sub")).toHaveTextContent("└─ Sub-epic widgets#50 Sub epic (of widgets#100)");
     expect(within(row("th-13")).getByText("of widgets#50 → #100")).toBeInTheDocument();
   });

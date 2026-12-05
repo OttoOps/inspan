@@ -6441,7 +6441,7 @@ function rootTail(p, root) {
   return a && b && a[1].toLowerCase() === b[1].toLowerCase() ? "#" + b[2] : shortRef(root);
 }
 
-function isWatcher(t) { return t.isEpicWatcher === true || t.gate === "epic_run"; }
+function isWatcher(t) { return t.isEpicWatcher === true; }
 
 function rowState(t, cards) {
   const st = ticketState(t, cards);
@@ -6576,13 +6576,8 @@ function groupInfo(id, fx, open, by, names) {
 }
 
 function groupStall(g) {
-  if (g.init) return g.init.health && g.init.health.state === "stalled" ? g.init.health.stalledMins || 0 : null;
-  const lim = (state && state.stallThresholdMins) || 0;
-  if (!lim || g.rows.some((r) => r.st !== "idle" && r.st !== "pause")) return null;
-  const ms = g.rows.map((r) => sinceMins(r.t)).filter((m) => m !== null);
-  if (!ms.length) return null;
-  const m = Math.min(...ms);
-  return m >= lim ? m : null;
+  const hl = initHealth(g);
+  return hl.state === "stalled" ? hl.mins : null;
 }
 
 function inherited(rows) {
@@ -6613,6 +6608,17 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
     return { t, i, cards, n, key: tixKey(t), st: rowState(t, cards), watcher: isWatcher(t),
       cr: cards.length ? Math.min(...cards.map((c) => cardRank.get(c.id) || 0)) : 0 };
   });
+  const full = new Map();
+  if (by === "initiative") {
+    const allNeeds = state ? needsOf(state.cards) : needs;
+    for (const t of every) {
+      const cards = allNeeds.get(t.thread) || [];
+      const n = (t.thread && fx.byThread.get(t.thread)) || flow.nodes.get(refKey(t.issue)) || null;
+      const id = initiativeOf(t, fx, n, parents, rootOf);
+      if (!full.has(id)) full.set(id, []);
+      full.get(id).push({ t, cards, n, st: rowState(t, cards), watcher: isWatcher(t) });
+    }
+  }
   const holdsOf = (r) => (r.n && r.n.transitiveUnlocksCount) || 0;
   const cmp = (a, b) => (TIX_RANK[a.st] - TIX_RANK[b.st]) || (a.st === "blocked" ? holdsOf(b) - holdsOf(a) : 0) || (a.cr - b.cr) || (a.i - b.i);
   const byId = new Map();
@@ -6626,7 +6632,9 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
   const groups = [...byId.values()].map((g) => {
     Object.assign(g, groupInfo(g.id, fx, every, by, names));
     g.attention = g.rows.some((r) => r.st === "blocked" || r.st === "fail" || r.st === "need");
-    g.stall = by === "initiative" && !g.attention ? groupStall(g) : null;
+    const whole = { ...g, rows: full.get(g.id) || g.rows };
+    const alarmed = whole.rows.some((r) => r.st === "blocked" || r.st === "fail" || r.st === "need");
+    g.stall = by === "initiative" && !g.attention && !alarmed ? groupStall(whole) : null;
     g.items = arrangeGroup(g, cmp, rootOf, up, by);
     g.quiet = g.items.filter((x) => x.r && x.r.quiet).map((x) => x.r);
     let o = tix.open.get(by + ":" + g.id);
@@ -6645,7 +6653,7 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
         chip: r.chip || (r.t.parentIssue ? "of " + shortRef(r.t.parentIssue) : null),
         chipTip: r.t.parentIssue ? "Sub-issue of " + r.t.parentIssue : null,
         watch: r.watcher ? "epic watcher" + (g.init && g.init.runId ? " · " + g.init.runId : "") : null,
-        run: r.watcher && by === "initiative" && g.init && g.init.runId ? runLine(g) : null,
+        run: r.watcher && by === "initiative" && g.init && g.init.runId ? runLine(whole) : null,
         inherit: r === (lead && lead.r) && !r.cards.length && by === "initiative" ? inherited(g.rows) : null,
         holds: blocked && holdsOf(r) > 0 ? [r.n.directUnlocksCount || 0, holdsOf(r)] : null,
       });
@@ -6745,7 +6753,7 @@ function tixTally(g) {
   for (const r of g.rows) if (!(r.watcher && tix.by === "initiative")) c[r.st] = (c[r.st] || 0) + 1;
   if (tix.by !== "state") for (const k of Object.keys(TIX_RANK)) if (c[k]) out.push(c[k] + " " + TIX_TALLY[k]);
   const p = g.init && g.init.progress;
-  if (p && typeof p.total === "number") out.push(p.done + "/" + p.total + " done");
+  if (p && typeof p.total === "number") out.push(initCounts(g, null).done + "/" + p.total + " done");
   return out.join(" · ");
 }
 
@@ -7565,15 +7573,16 @@ function initGroups(s) {
 }
 
 function initHealth(g) {
-  const has = (k) => g.rows.some((r) => r.st === k);
-  if (has("blocked")) return { state: "blocked_on_operator" };
-  if (has("need")) return { state: "needs_you" };
-  const h0 = g.init && g.init.health;
-  if (h0 && INIT_HEALTH[h0.state] && h0.state !== "blocked_on_operator") return { state: h0.state, mins: numOf(h0.stalledMins) };
+  const loose = (t) => t.status !== "stuck" || !state ? []
+    : state.cards.filter((c) => c.kind === "report" && !c.resolved && !c.ticket && !c.flow && c.label === t.label);
+  const held = g.rows.map((r) => r.cards.length ? r.cards : loose(r.t));
+  if (held.some((cs) => cs.some((c) => FAIL_KINDS.has(c.kind)))) return { state: "blocked_on_operator" };
+  if (held.some((cs) => cs.length)) return { state: "needs_you" };
   if (initOffer(g)) return { state: "needs_you" };
-  if (g.rows.some((r) => ticketLive(r.t))) return { state: "advancing" };
+  const work = g.rows.filter((r) => !r.watcher);
+  if (work.some((r) => ticketLive(r.t))) return { state: "advancing" };
   const lim = (state && state.stallThresholdMins) || 120;
-  const ms = g.rows.map((r) => sinceMins(r.t)).filter((m) => m !== null);
+  const ms = work.map((r) => sinceMins(r.t)).filter((m) => m !== null);
   const m = ms.length ? Math.min(...ms) : null;
   return m !== null && m >= lim ? { state: "stalled", mins: m } : { state: "idle" };
 }
@@ -7595,14 +7604,26 @@ function initTracker(g) {
   return t === "jira" ? "Jira" : t === "gitlab" ? "GitLab" : null;
 }
 
-function initCounts(g, tag) {
-  const p = g.init && g.init.progress;
-  if (p && !tag) {
-    return { done: p.done || 0, total: numOf(p.total), running: p.running || 0, blocked: p.blocked || 0, needs: p.needsYou || 0,
-      idle: p.idle || 0, paused: p.paused || 0, waiting: p.waiting || 0, ready: p.ready || 0, skipped: p.skipped || 0 };
+function heldIssues() {
+  const fx = flowIndex();
+  const out = new Set();
+  for (const t of state ? state.tree : []) {
+    if (t.done) continue;
+    const n = t.thread && fx.byThread.get(t.thread);
+    for (const k of [t.issue, n && n.id]) if (k) out.add(refKey(k));
   }
-  const c = { done: 0, total: null, running: 0, blocked: 0, needs: 0, idle: 0, paused: 0, waiting: 0, ready: 0, skipped: 0 };
-  const key = { run: "running", launch: "running", blocked: "blocked", fail: "blocked", need: "needs", idle: "idle", pause: "paused", wait: "waiting" };
+  return out;
+}
+
+function initCounts(g, tag) {
+  const p = !tag && g.init && g.init.progress;
+  const held = p ? heldIssues() : new Set();
+  for (const r of g.rows) held.add(refKey((r.n && r.n.id) || r.t.issue));
+  const graphOnly = (ids) => (Array.isArray(ids) ? ids : []).filter((id) => !held.has(refKey(id))).length;
+  const reopened = p && Array.isArray(p.graphDone) ? p.graphDone.length - graphOnly(p.graphDone) : 0;
+  const c = { done: ((p && p.done) || 0) - reopened, total: p ? numOf(p.total) : null, running: 0, blocked: 0, failed: 0, needs: 0, idle: 0, paused: 0,
+    waiting: p ? graphOnly(p.graphWaiting) : 0, ready: p ? graphOnly(p.graphReady) : 0, skipped: p ? graphOnly(p.graphSkipped) : 0 };
+  const key = { run: "running", launch: "running", blocked: "blocked", fail: "failed", need: "needs", idle: "idle", pause: "paused", wait: "waiting" };
   for (const r of g.rows) if (!r.watcher) c[key[r.st] || "idle"]++;
   return c;
 }
@@ -7613,12 +7634,12 @@ function initProgress(g, c) {
   const lead = c.total !== null ? [c.done + "/" + c.total + " done"]
     : route ? ["Step " + route.step + "/" + route.of]
     : [open.length + " open"];
-  const parts = [[route && c.total === null ? route.merged : 0, "merged"], [c.running, "running"], [c.blocked, "blocked"], [c.needs, "needs you"], [c.idle, "idle"], [c.paused, "paused"],
+  const parts = [[route && c.total === null ? route.merged : 0, "merged"], [c.running, "running"], [c.blocked, "blocked"], [c.failed, "failed"], [c.needs, "needs you"], [c.idle, "idle"], [c.paused, "paused"],
     [route && c.total === null ? Math.max(0, route.of - route.step) : 0, "to go"], [c.waiting, "waiting"], [c.ready, "ready"], [c.skipped, "skipped"]]
     .filter(([n]) => n > 0).map(([n, w]) => n + " " + w);
   const due = g.kind === "milestone" && g.init && g.init.dueOn ? String(g.init.dueOn).slice(0, 10) : "";
   if (due) parts.push("due " + due);
-  const segs = [["g-done", c.done], ["g-run", c.running], ["g-blk", c.blocked], ["g-need", c.needs], ["g-stall", c.idle + c.paused], ["g-wait", c.waiting + c.ready], ["g-skip", c.skipped]];
+  const segs = [["g-done", c.done], ["g-run", c.running], ["g-blk", c.blocked + c.failed], ["g-need", c.needs], ["g-stall", c.idle + c.paused], ["g-wait", c.waiting + c.ready], ["g-skip", c.skipped]];
   return { lead: lead.join(" · "), rest: parts.join(" · "), segs: segs.filter(([, n]) => n > 0), sum: segs.reduce((a, [, n]) => a + n, 0) };
 }
 
@@ -7638,7 +7659,7 @@ function initAttention(g, hl) {
   for (const r of carded) facts.push(r.t.label + " " + String(cardWord(r.cards[0]) || "card").toLowerCase());
   if (carded.some((r) => r.st === "blocked")) tone = "a-blk";
   if (hl.state === "stalled") {
-    const quiet = g.rows.filter((r) => r.st === "idle" || r.st === "pause").map((r) => r.t.issue || r.t.label);
+    const quiet = g.rows.filter((r) => !r.watcher && (r.st === "idle" || r.st === "pause")).map((r) => r.t.issue || r.t.label);
     facts.push("Silent " + minsText(hl.mins || 0) + (quiet.length ? " (" + joinRefs(quiet) + ")" : "") + " · no card");
     tone = tone || "a-stall";
   }

@@ -6,7 +6,7 @@ import { countsOf, progressOf, trackerOf } from "./initiatives";
 import type { MarkState } from "./Mark";
 import { answeredText, FAIL_KINDS, knownCardWord, parseAsk, prRefs, refKey, rootTail, shortRef, sortCards, tidy, untok, type FlowIndex } from "./needs";
 import { livePr, prExec, prRepo, prState, prVerdict, PR_KIND, type LivePr } from "./prs";
-import { AD_HOC, minsText, ownState, sinceMins, workerState, type Dispatch, type RowState, type Ticket, type TicketRow, type TicketState, type TreePr, type TreeWorker } from "./tickets";
+import { AD_HOC, minsText, ownState, sinceMins, workerState, type Dispatch, type RowState, type Ticket, type TicketGroup, type TicketRow, type TicketState, type TreePr, type TreeWorker } from "./tickets";
 
 export type TixBy = "initiative" | "state" | "repo";
 export const TIX_BY: readonly TixBy[] = ["initiative", "state", "repo"];
@@ -88,6 +88,7 @@ export interface IssueGroup {
   items: IssueItem[];
   quiet: IssueRow[];
   cards: string[];
+  done?: number;
 }
 
 export interface IssueLayout {
@@ -117,8 +118,9 @@ function inherited(rows: readonly IssueRow[]): [MarkState, string] {
   return ["idle", "Idle"];
 }
 
-function runLine(g: IssueGroup): string {
-  const p = progressOf(g, countsOf(g, trackerOf(g)));
+function runLine(g: TicketGroup, held: ReadonlySet<string>): string {
+  const whole = { ...g, rows: g.all };
+  const p = progressOf(whole, countsOf(whole, trackerOf(whole), held));
   return p.lead + (p.rest ? ` · ${p.rest}` : "");
 }
 
@@ -213,7 +215,11 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
   });
   let groups: IssueGroup[];
   if (by === "initiative") {
-    groups = d.groups.map((g) => ({ ...base({ id: g.id, name: g.name, kind: g.kind, sub: g.sub, init: g.init, rows: g.rows.map(rowOf) }), stall: g.stall }));
+    groups = d.groups.map((g) => ({
+      ...base({ id: g.id, name: g.name, kind: g.kind, sub: g.sub, init: g.init, rows: g.rows.map(rowOf) }),
+      stall: g.stall,
+      done: countsOf(g, null, d.held).done,
+    }));
   } else {
     const byId = new Map<string, IssueRow[]>();
     for (const r of d.groups.flatMap((g) => g.rows).sort((a, b) => a.i - b.i)) {
@@ -225,8 +231,10 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
     );
     groups.sort(by === "state" ? (a, b) => rankOf(a.id as RowState) - rankOf(b.id as RowState) : (a, b) => Number(!a.id) - Number(!b.id) || a.name.localeCompare(b.name));
   }
+  const source = new Map(d.groups.map((g) => [g.id, g]));
   const deco = new Map<string, RowDeco>();
   for (const g of groups) {
+    const whole = source.get(g.id);
     g.items = arrange(g, by, fx, up, chainRoot);
     g.quiet = g.items.flatMap((x) => (x.r?.quiet ? [x.r] : []));
     const lead = g.items.find((x) => x.r?.watcher)?.r;
@@ -242,7 +250,7 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
         chip: r.chip || (parent ? `of ${shortRef(parent)}` : null),
         chipTip: parent ? `Sub-issue of ${parent}` : null,
         watch: r.watcher ? `epic watcher${g.init?.runId ? ` · ${g.init.runId}` : ""}` : null,
-        run: r.watcher && by === "initiative" && g.init?.runId ? runLine(g) : null,
+        run: r.watcher && by === "initiative" && g.init?.runId && whole ? runLine(whole, d.held) : null,
         inherit: r === lead && !r.cards.length && by === "initiative" ? inherited(g.rows) : null,
         holds: failing(r) && holdsOf(r) > 0 ? [r.n?.directUnlocksCount ?? 0, holdsOf(r)] : null,
       });
@@ -258,7 +266,7 @@ export function tixTally(g: IssueGroup, by: TixBy): string {
   for (const r of g.rows) if (!(r.watcher && by === "initiative")) c.set(r.st as OpenState, (c.get(r.st as OpenState) ?? 0) + 1);
   if (by !== "state") for (const k of Object.keys(TIX_RANK) as OpenState[]) if (c.get(k)) out.push(`${c.get(k)} ${TIX_TALLY[k]}`);
   const p = g.init?.progress;
-  if (p && typeof p.total === "number") out.push(`${p.done}/${p.total} done`);
+  if (p && typeof p.total === "number") out.push(`${g.done ?? p.done}/${p.total} done`);
   return out.join(" · ");
 }
 

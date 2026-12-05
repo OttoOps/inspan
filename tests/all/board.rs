@@ -7244,7 +7244,7 @@ const gate = {{ ...base.cards[1], id: "a8", ticket: "t-acme/a#9", label: "acme/a
 const tree = [
   T("acme/a#9", {{ repo: "acme/a", issue: "acme/a#9", gate: "scope" }}),
   T("PROJ-7", {{ tracker: "jira", issue: "PROJ-7", parentIssue: "PROJ-1", project: {{ title: "Payments" }} }}),
-  T("acme/g#21", {{ repo: "acme/g", issue: "acme/g#21", parentIssue: "acme/g#20" }}),
+  T("acme/g#21", {{ repo: "acme/g", issue: "acme/g#21", parentIssue: "acme/g#20", lastProgressAt: new Date(Date.now() - 362 * 60000).toISOString() }}),
   T("acme/w#111", {{ repo: "acme/w", issue: "acme/w#111", parentIssue: "acme/w#110", workers: [W("#111 PR 1/1", "running")] }}),
   T("acme/w#103", {{ repo: "acme/w", issue: "acme/w#103", parentIssue: "acme/w#100" }}),
   T("acme/w#100", {{ repo: "acme/w", issue: "acme/w#100", isEpicWatcher: true, gate: "epic_run" }}),
@@ -16631,13 +16631,13 @@ const health = (state, extra) => ({ state, reason: state, ...extra });
 const prog = (extra) => ({ done: 0, running: 0, blocked: 0, needsYou: 0, idle: 0, paused: 0, waiting: 0, ready: 0, ...extra });
 const initiatives = [
   { id: "run:run-1", name: "Sync engine v2", kind: "epic_run", repo: "acme/w", runId: "run-1", epicId: "acme/w#100",
-    progress: prog({ done: 2, total: 6, running: 1, blocked: 1, waiting: 2 }), slots: { used: 3, activeWorkers: 1, includesWatcher: true },
+    progress: prog({ done: 2, total: 6, running: 1, blocked: 1, waiting: 2, graphWaiting: ["acme/w#105", "acme/w#108"] }), slots: { used: 3, activeWorkers: 1, includesWatcher: true },
     health: health("blocked_on_operator"), crossGroupEdgesOut: [{ toInitiativeId: "run:run-2", fromIssue: "acme/w#103", toIssue: "acme/l#58" }] },
-  { id: "run:run-2", name: "Billing", kind: "lane_run", repo: "acme/l", runId: "run-2", progress: prog({ done: 1, total: 3, running: 1, waiting: 1 }),
+  { id: "run:run-2", name: "Billing", kind: "lane_run", repo: "acme/l", runId: "run-2", progress: prog({ done: 1, total: 3, running: 1, waiting: 1, graphWaiting: ["acme/l#58"] }),
     slots: { used: 1, activeWorkers: 1, includesWatcher: false }, health: health("advancing") },
-  { id: "epic:acme/g#20", name: "Offline mode", kind: "epic", repo: "acme/g", epicId: "acme/g#20", progress: prog({ total: 4, idle: 1, paused: 1, waiting: 2 }),
+  { id: "epic:acme/g#20", name: "Offline mode", kind: "epic", repo: "acme/g", epicId: "acme/g#20", progress: prog({ total: 4, idle: 1, paused: 1, waiting: 2, graphWaiting: ["acme/g#23", "acme/g#24"] }),
     slots: { used: 2, activeWorkers: 0, includesWatcher: false }, health: health("stalled", { stalledMins: 370 }) },
-  { id: "track:ci", name: "Ci", kind: "track", repo: "acme/w", progress: prog({ ready: 2 }), slots: { used: 0, activeWorkers: 0, includesWatcher: false }, health: health("idle") },
+  { id: "track:ci", name: "Ci", kind: "track", repo: "acme/w", progress: prog({ ready: 2, graphReady: ["acme/w#201", "acme/w#202"] }), slots: { used: 0, activeWorkers: 0, includesWatcher: false }, health: health("idle") },
 ];
 const flowView = (extra) => ({ enabled: true, launch: "ask", maxTickets: 8, maxTicketsTotal: 8, free: 1, running: [], skipped: [], queue: [], blocked: [],
   graph: { nodes: graph, edges: [], warnings: [] }, ...extra });
@@ -16956,9 +16956,9 @@ const base = {st};
 {ROWS}
 {INITS}
 const more = [
-  {{ id: "track:ledger-v2", name: "Ledger v2", kind: "track", repo: "acme/l", progress: prog({{ needsYou: 1, ready: 1 }}),
+  {{ id: "track:ledger-v2", name: "Ledger v2", kind: "track", repo: "acme/l", progress: prog({{ needsYou: 1, ready: 1, graphReady: ["acme/l#71"] }}),
     slots: {{ used: 1, activeWorkers: 0, includesWatcher: false }}, health: health("needs_you") }},
-  {{ id: "milestone:v2.3", name: "Milestone v2.3", kind: "milestone", repo: "acme/a", dueOn: "2026-12-05", progress: prog({{ running: 1, ready: 1 }}),
+  {{ id: "milestone:v2.3", name: "Milestone v2.3", kind: "milestone", repo: "acme/a", dueOn: "2026-12-05", progress: prog({{ running: 1, ready: 1, graphReady: ["acme/a#81"] }}),
     slots: {{ used: 1, activeWorkers: 1, includesWatcher: false }}, health: health("advancing") }},
 ];
 const nodes = [...graph,
@@ -17099,6 +17099,116 @@ return {{
     assert_eq!(r["thread"], row("waiting"), "a waiting ticket thread keeps its initiative advancing: {r}");
     assert_eq!(r["launching"], row("running"), "a launching ticket counts as running, not idle: {r}");
     assert_eq!(r["done"], json!([["Stalled 5h", "1 open · 1 idle"]]), "a done worker counts for nothing: {r}");
+}
+
+#[tokio::test]
+async fn initiative_health_and_counts_follow_the_live_tree_like_issues_in_progress() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{INITS}
+let rev = 1;
+const g21 = (extra) => T("acme/g#21", {{ issue: "acme/g#21", parentIssue: "acme/g#20", lastProgressAt: ago(300), ...extra }});
+const show = async (flowOn, tree) => {{
+  emitState({{ ...base, flow: flowOn, cards: [], tree, openTickets: tree.length, stallThresholdMins: 120, rev: ++rev }});
+  await settle();
+  return pane().body.map((r) => [r[1], r[2]]);
+}};
+view = flowView({{ syncedAt: ago(1), stale: false, initiatives: [{{ ...initiatives[2],
+  health: health("stalled", {{ stalledMins: 300 }}), progress: prog({{ total: 4, idle: 1, waiting: 3, graphWaiting: ["acme/g#21", "acme/g#23", "acme/g#24"] }}) }}] }});
+const lagging = await show(true, [g21({{ workers: [W("#21 PR 1/1", "running")] }})]);
+view = flowView({{ syncedAt: ago(1), stale: false, initiatives: [{{ ...initiatives[2],
+  progress: prog({{ total: 4, waiting: 2, graphWaiting: ["acme/l#51", "acme/g#23"] }}) }}, initiatives[1]] }});
+await loadFlow();
+await show(true, [g21({{ status: "running" }}), T("acme/l#51", {{ issue: "acme/l#51", status: "running", lastProgressAt: ago(1) }})]);
+const offline = table().body.find((r) => r[0].startsWith("Offline"));
+view = flowView({{ syncedAt: ago(1), stale: false, initiatives: [{{ ...initiatives[2],
+  progress: prog({{ total: 5, done: 2, skipped: 2, graphDone: ["acme/g#21", "acme/g#25"], graphSkipped: ["acme/g#21", "acme/g#26"] }}) }}] }});
+await loadFlow();
+const reopened = (await show(true, [g21({{ status: "running" }})]))[0];
+const header = (() => {{ const t = state.tree[0]; return tixTally(tixLayout([t], new Map(), new Map(), [t], "initiative").groups[0]); }})();
+view = null;
+emitState({{ ...base, flow: false, tree: [g21({{ thread: null, ticket: null, status: "stuck" }})], openTickets: 1, stallThresholdMins: 120, rev: ++rev,
+  cards: [{{ ...base.cards[0], id: "r2", kind: "report", ticket: null, label: "acme/g#21" }}] }});
+await settle();
+const threadless = pane().body.map((r) => [r[1], r[2]]);
+emitState({{ ...base, flow: false, tree: [g21({{ thread: null, ticket: null, status: "launching", lastProgressAt: ago(1) }})], openTickets: 1, stallThresholdMins: 120, rev: ++rev,
+  cards: [{{ ...base.cards[0], id: "r2", kind: "report", ticket: null, label: "acme/g#21" }}] }});
+await settle();
+const retried = pane().body.map((r) => r[1]);
+emitState({{ ...base, flow: false, tree: [g21({{ status: "stuck" }})], openTickets: 1, stallThresholdMins: 120, rev: ++rev,
+  cards: [{{ ...base.cards[0], id: "r1", kind: "report", ticket: "t-acme/g#21", label: "g#21" }}] }});
+await settle();
+const stuck = pane().body.map((r) => r[1]);
+return {{
+  lagging,
+  failed: await show(false, [g21({{ workers: [W("#21 PR 1/2", "failed"), W("#21 PR 2/2", "running")] }})]),
+  watcher: await show(false, [T("acme/g#20", {{ issue: "acme/g#20", isEpicWatcher: true, status: "running", lastProgressAt: ago(1) }}), g21({{}})]),
+  resumed: await show(false, [T("acme/g#20", {{ issue: "acme/g#20", gate: "epic_run", status: "running", lastProgressAt: ago(1) }}), g21({{}})]),
+  note: (await show(false, [T("acme/g#20", {{ issue: "acme/g#20", isEpicWatcher: true, lastProgressAt: ago(1) }}), g21({{}})]), pane().body.map((r) => r[5])),
+  filtered: (() => {{
+    const busy = T("acme/g#22", {{ issue: "acme/g#22", parentIssue: "acme/g#20", status: "running" }}), quiet = g21({{}});
+    return tixLayout([quiet], new Map(), new Map(), [busy, quiet], "initiative").groups.map((g) => [g.rows.length, g.stall]);
+  }})(),
+  hiddenFailure: (() => {{
+    const failed = T("acme/g#22", {{ issue: "acme/g#22", parentIssue: "acme/g#20", status: "failed", lastProgressAt: ago(300) }}), quiet = g21({{}});
+    return tixLayout([quiet], new Map(), new Map(), [failed, quiet], "initiative").groups.map((g) => [g.rows.length, g.stall]);
+  }})(),
+  offline: offline && offline[2],
+  stuck,
+  reopened,
+  header,
+  threadless,
+  retried,
+}};
+}}"##
+        ),
+    );
+    assert_eq!(
+        r["lagging"],
+        json!([["Advancing", "0/4 done · 1 running · 2 waiting"]]),
+        "a status-only change wins over the cached rollup's health and ticket counts: {r}"
+    );
+    assert_eq!(
+        r["failed"],
+        json!([["Advancing", "Step 2/2 · 1 failed"]]),
+        "a failed worker beside a live one counts as failed and keeps the initiative advancing: {r}"
+    );
+    assert_eq!(
+        r["watcher"],
+        json!([["Stalled 5h", "1 open · 1 idle"]]),
+        "a live epic watcher counts for neither liveness nor work: {r}"
+    );
+    assert_eq!(
+        r["resumed"],
+        json!([["Advancing", "2 open · 1 running · 1 idle"]]),
+        "an epic ticket whose run closed counts as work, though its epic_run gate stays: {r}"
+    );
+    assert_eq!(r["note"], json!(["Silent 5h (g#21) · no card"]), "the stall note names only the silent work: {r}");
+    assert_eq!(r["filtered"], json!([[1, null]]), "a filtered group's stall weighs all its tickets: {r}");
+    assert_eq!(r["hiddenFailure"], json!([[1, null]]), "a hidden failed ticket still keeps the stall badge off: {r}");
+    assert_eq!(
+        r["offline"], "0/4 done · 1 running · 1 waiting",
+        "a cached graph member that gained a ticket in another initiative counts once: {r}"
+    );
+    assert_eq!(r["stuck"], json!(["Needs you"]), "a stuck launch's open card still sets health: {r}");
+    assert_eq!(
+        r["reopened"],
+        json!(["Advancing", "1/5 done · 1 running · 1 skipped"]),
+        "a cached done or skipped member that gained a ticket leaves done and skipped: {r}"
+    );
+    assert_eq!(
+        r["threadless"],
+        json!([["Needs you", "1 open · 1 failed"]]),
+        "a threadless stuck launch takes health from its report: {r}"
+    );
+    assert_eq!(r["retried"], json!(["Advancing"]), "an earlier attempt's report stays off a new launch: {r}");
+    assert!(r["header"].as_str().is_some_and(|h| h.ends_with("1/5 done")), "the Issues header agrees on done: {r}");
 }
 
 const GZ: &str = r##"
