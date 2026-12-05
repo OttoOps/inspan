@@ -5,7 +5,7 @@
   overflow: auto; overscroll-behavior: contain;
   --pane-inset: 0px;
 }
-.stack-pane { flex: none; height: auto; width: 100%; max-width: var(--workspace-max); margin-inline: auto; overflow: visible; }
+.pane.stack-pane { flex: none; height: auto; width: 100%; max-width: var(--workspace-max); margin-inline: auto; overflow: visible; }
 .stack-pane > .pane-body { overflow: visible; }
 .stack-pane > .pane-body:empty { display: none; }
 .stack-pane > .pane-bar { border-bottom-color: var(--rule-top); }
