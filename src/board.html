@@ -10584,8 +10584,8 @@ function gzModel(s, d) {
   }
   const seen = new Set();
   const up = new Map();
-  const hold = (blocker, held) => {
-    if (!blocker || !held || blocker.state === "closed" || held.state === "closed") return;
+  const hold = (blocker, held, open) => {
+    if (!blocker || !held || (blocker.state === "closed" && !open) || held.state === "closed") return;
     if (!up.has(refKey(held.id))) up.set(refKey(held.id), new Set());
     up.get(refKey(held.id)).add(blocker.id);
     const key = refKey(blocker.id) + ">" + refKey(held.id);
@@ -10600,6 +10600,7 @@ function gzModel(s, d) {
     for (const b of n.blockedBy || []) hold(idx.get(refKey(b)), n);
     for (const u of n.unlocks || []) hold(n, idx.get(refKey(u)));
   }
+  for (const e of d.edges) if (e.kind === "prStack") hold(idx.get(refKey(e.to)), idx.get(refKey(e.from)), !!e.basePr);
   const groups = order.map((id) => byId.get(id)).filter((g) => g.nodes.length || g.live);
   const edges = d.edges.filter((e) => edgeHardDirected(e) || e.kind === "parent").length;
   return { groups, owner, idx, up, edges, nodes: d.nodes.length, active: groups.filter((g) => g.id !== AD_HOC && g.live).length };
@@ -10734,7 +10735,8 @@ function gzPlace(m, g, lead, ctx) {
   const root = g.init && g.init.epicId ? refKey(g.init.epicId) : null;
   const epic = (n) => (n.subIssues || []).length > 0 || refKey(n.id) === root;
   const live = (n) => !!n.ticket && n.state !== "closed";
-  const blockedOpen = (n) => n.flowList === "blocked" || (n.blockedBy || []).some((b) => { const x = m.idx.get(refKey(b)); return !x || x.state !== "closed"; });
+  const blockedOpen = (n) => n.flowList === "blocked" || !!(m.up.get(refKey(n.id)) || new Set()).size
+    || (n.blockedBy || []).some((b) => { const x = m.idx.get(refKey(b)); return !x || x.state !== "closed"; });
   const k = (n) => refKey(n.id);
   const mine = g.nodes.filter((n) => !lead || k(n) !== k(lead));
   const epics = mine.filter((n) => epic(n) && !held.has(k(n)))

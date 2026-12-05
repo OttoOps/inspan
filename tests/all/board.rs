@@ -17782,6 +17782,70 @@ return {{ grouped, led, free }};
 }
 
 #[tokio::test]
+async fn graph_zoom_places_an_issue_held_only_by_a_stacked_pr_with_the_blocked() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{INITS}
+{GZ}
+const docs = {{ id: "epic:acme/d#1", name: "Docs", kind: "epic", repo: "acme/d", epicId: "acme/d#1",
+  progress: prog({{ done: 2, total: 8 }}), slots: {{ used: 0, activeWorkers: 0, includesWatcher: false }}, health: health("idle") }};
+const d = (n, extra) => node("acme/d#" + n, {{ initiativeId: docs.id, ...extra }});
+const nodes = [...graph,
+  d(1, {{ subIssues: ["acme/d#2", "acme/d#3", "acme/d#4", "acme/d#5", "acme/d#6", "acme/d#7", "acme/d#8"] }}),
+  d(2),
+  d(3),
+  d(4),
+  d(5),
+  d(6, {{ state: "closed" }}),
+  d(7),
+  d(8, {{ state: "closed" }}),
+];
+const edges = [
+  {{ from: "acme/d#3", to: "acme/d#2", kind: "prStack", source: "git" }},
+  {{ from: "acme/d#4", to: "acme/w#105", kind: "prStack", source: "git" }},
+  {{ from: "acme/d#5", to: "acme/d#6", kind: "prStack", source: "git" }},
+  {{ from: "acme/d#7", to: "acme/d#8", kind: "prStack", source: "git", pr: 71, basePr: 70 }},
+];
+view = flowView({{ initiatives: [...initiatives, docs], syncedAt: ago(1), stale: false, topBottleneck: null, graph: {{ nodes, edges, warnings: [] }} }});
+emitState({{ ...full, flow: true }});
+await settle();
+selectView("queue");
+await settle();
+const chip = () => el("gz-sum").children.find((b) => b.dataset.gnodeGroup === docs.id);
+el("gz-seg").querySelector('[data-gz="grouped"]').dispatch("click");
+const note = chip().querySelector(".gz4").textContent;
+chip().dispatch("click");
+const meta = ["acme/d#3", "acme/d#4", "acme/d#5", "acme/d#7"].map((id) => xnode(id).querySelector(".xm").textContent);
+return {{ note, cols: gzCols(), meta }};
+}}"##
+        ),
+    );
+    assert_eq!(
+        r["cols"],
+        json!([
+            ["Root & epic watcher", ["d#1"]],
+            ["Active", []],
+            ["Waiting on dependencies", ["d#3", "d#4", "d#7"]],
+            ["Ready", []],
+            ["Not started", ["d#2", "d#5"]],
+        ]),
+        "an issue held only by a stacked PR waits with the blocked issues, also when its base issue closed before its base PR merged, \
+         and a local-only stack on a closed base issue holds nothing: {r}"
+    );
+    assert_eq!(r["meta"], json!(["Blocked by d#2", "Blocked by w#105", "Open", "Blocked by d#8"]), "{r}");
+    assert_eq!(
+        r["note"], "← Waiting on Sync engine v2 (w#105 blocks d#4)",
+        "a stacked PR across groups shows in the grouped card's cross-group note: {r}"
+    );
+}
+
+#[tokio::test]
 async fn graph_zoom_keeps_diagnostics_below_two_dozen_initiatives_and_compact_chips_readable() {
     let (html, st) = two_gate_page().await;
     let r = run_page_async(
