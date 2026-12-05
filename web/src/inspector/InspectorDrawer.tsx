@@ -1045,7 +1045,7 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
     const lastEl = list[list.length - 1];
     if (!firstEl || !lastEl) return;
     const a = document.activeElement;
-    if (e.shiftKey && a === firstEl) {
+    if (e.shiftKey && (a === firstEl || a === title.current)) {
       e.preventDefault();
       lastEl.focus();
     } else if (!e.shiftKey && a === lastEl) {
