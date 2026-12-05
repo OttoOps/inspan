@@ -597,6 +597,12 @@ pub struct CardRef<'a> {
 fn same_card(card: &Card, id: &str, want: &CardRef) -> Result<()> {
     let stale_at = want.at.is_some_and(|at| at != card.at);
     let stale_token = want.token.is_some_and(|t| t != card.token);
+    let moved = !stale_at && stale_token && want.token.and_then(|t| t.split('.').next()) == Some(&card.seq.to_string());
+    if moved {
+        bail!(
+            "no open board card {id:?} as you saw it: it moved to another ticket since, so nothing was done; read it again first"
+        );
+    }
     if stale_at || stale_token {
         bail!("no open board card {id:?} for that decision; a newer decision has that id, so nothing was done");
     }
@@ -2137,7 +2143,10 @@ impl Wf {
                     at: w.at,
                     resolved,
                     resolution,
-                    token: seq.to_string(),
+                    token: match d["moves"].as_u64() {
+                        Some(n) if n > 0 => format!("{seq}.{n}"),
+                        _ => seq.to_string(),
+                    },
                     approval: s("approval"),
                     seq,
                     pr_url: d["pr"]["url"].as_str().map(String::from),

@@ -27,6 +27,13 @@ export function cardInstance(card: Pick<PlacedCard, "at" | "ticket" | "handle" |
   return [card.at, card.ticket ?? "", card.handle ?? "", card.token].join("|");
 }
 
+const decisionOf = (token: string) => token.split(".")[0];
+
+export function cardMovedNote(was: Pick<PlacedCard, "id" | "at" | "ticket" | "token"> | undefined, now: Pick<PlacedCard, "at" | "ticket" | "token"> | undefined): string | null {
+  if (!was || !now || now.at !== was.at || now.ticket === was.ticket || decisionOf(now.token) !== decisionOf(was.token)) return null;
+  return `${was.id} moved to another ticket before it was sent. Nothing was sent.`;
+}
+
 export interface CardMessage {
   body: string;
   from?: string;

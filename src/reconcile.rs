@@ -501,13 +501,12 @@ impl Wf {
 
     fn learn_card_prs(&self) -> Result<()> {
         for (_, data, _, seq) in self.store.waiting_data(BOARD, false)? {
-            let Some(mut data) = data.filter(|d| d.get("pr").is_none()) else { continue };
+            let Some(data) = data.filter(|d| d.get("pr").is_none()) else { continue };
             let body = match data["handle"].as_str().map(|h| self.store.msg_get(h)).transpose()?.flatten() {
                 Some(m) => m.body,
                 None => continue,
             };
-            data["pr"] = json!(card_pr(&body, &self.config().forges));
-            self.store.waiting_set_data(BOARD, seq, &data)?;
+            self.store.waiting_set_pr(BOARD, seq, &json!(card_pr(&body, &self.config().forges)), true)?;
         }
         Ok(())
     }
@@ -1643,9 +1642,8 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
 
     fn set_card_pr(&self, c: &Card, pr: CardPr) -> Result<()> {
         let row = self.store.waiting_data(BOARD, false)?.into_iter().find(|(_, _, _, seq)| *seq == c.seq);
-        let Some((_, Some(mut data), _, seq)) = row else { return Ok(()) };
-        data["pr"] = json!(pr);
-        self.store.waiting_set_data(BOARD, seq, &data)
+        let Some((_, Some(_), _, seq)) = row else { return Ok(()) };
+        self.store.waiting_set_pr(BOARD, seq, &json!(pr), false)
     }
 
     fn feed_note(&self, t: &Tracked, ticket: Option<&str>, text: &str) -> Result<()> {

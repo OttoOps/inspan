@@ -2129,11 +2129,14 @@ impl Store {
         Ok(())
     }
 
-    pub fn waiting_set_data(&self, owner: &str, seq: i64, data: &Value) -> Result<()> {
+    pub fn waiting_set_pr(&self, owner: &str, seq: i64, pr: &Value, fill: bool) -> Result<()> {
+        let only = if fill { " AND json_type(data, '$.pr') IS NULL" } else { "" };
         self.with(|c| {
             c.execute(
-                "UPDATE waiting SET data = ?3 WHERE owner = ?1 AND seq = ?2",
-                params![owner, seq, data.to_string()],
+                &format!(
+                    "UPDATE waiting SET data = json_set(data, '$.pr', json(?3)) WHERE owner = ?1 AND seq = ?2{only}"
+                ),
+                params![owner, seq, pr.to_string()],
             )
         })?;
         Ok(())
@@ -2149,7 +2152,10 @@ impl Store {
     ) -> Result<()> {
         self.with(|c| {
             c.execute(
-                "UPDATE waiting SET from_label = ?3, link = ?4, data = ?5 WHERE owner = ?1 AND seq = ?2",
+                "UPDATE waiting SET from_label = ?3, link = ?4, \
+                 data = json_set(?5, '$.moves', COALESCE(json_extract(data, '$.moves'), 0) \
+                 + (json_extract(data, '$.ticket') IS NOT json_extract(?5, '$.ticket'))) \
+                 WHERE owner = ?1 AND seq = ?2",
                 params![owner, seq, from_label, link, data.to_string()],
             )
         })?;
@@ -3226,6 +3232,24 @@ mod tests {
                 st.query_map([], |r| r.get(0))?.collect()
             })
             .unwrap()
+    }
+
+    #[test]
+    fn a_card_move_counts_only_a_new_ticket_and_a_pr_fill_keeps_it() {
+        use serde_json::json;
+        let store = Store::open_memory().unwrap();
+        let item = WaitingItem { id: "b1".into(), text: "t".into(), from: None, link: None, at: "T".into() };
+        store.waiting_insert("board", &item, Some(&json!({"ticket": "old"}))).unwrap();
+        let row = || store.waiting_data("board", false).unwrap().remove(0);
+        let seq = row().3;
+        let stale = row().1.unwrap();
+        store.waiting_retarget("board", seq, None, None, &json!({"ticket": "heir"})).unwrap();
+        store.waiting_retarget("board", seq, None, None, &json!({"ticket": "heir", "moves": 1})).unwrap();
+        assert_eq!(row().1.unwrap(), json!({"ticket": "heir", "moves": 1}));
+        assert!(stale.get("pr").is_none());
+        store.waiting_set_pr("board", seq, &json!({"repo": "acme/widgets"}), true).unwrap();
+        store.waiting_set_pr("board", seq, &Value::Null, true).unwrap();
+        assert_eq!(row().1.unwrap(), json!({"ticket": "heir", "moves": 1, "pr": {"repo": "acme/widgets"}}));
     }
 
     #[test]
