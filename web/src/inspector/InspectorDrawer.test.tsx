@@ -336,6 +336,21 @@ describe("Inspector drawer", () => {
     expect(within(msg).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["rebase", "merge"]);
   });
 
+  it("heads a pending launch's note Ticket off the flow graph", async () => {
+    const tree = [ticket(8, { thread: null, joined: false, status: "launching", launchId: "L8" })];
+    const { user } = await mount({ tree }, { openers: [[{ kind: "issue", key: "pending:widgets#8" }, "open"]] });
+    await user.click(screen.getByRole("button", { name: "open" }));
+    expect(within(drawer()).getByRole("region", { name: "Ticket" })).toHaveTextContent("Preparing launch; the thread has not joined yet.");
+  });
+
+  it("heads a pending launch's note Flow on the flow graph", async () => {
+    const tree = [ticket(8, { thread: null, joined: false, status: "launching", launchId: "L8" })];
+    const flow = flowWith([], [node(8, null, { ticket: { thread: null, link: null, status: "launching" } })]);
+    const { user } = await mount({ flow: true, tree }, { flow, openers: [[{ kind: "issue", key: "acme/widgets#8" }, "open"]] });
+    await user.click(screen.getByRole("button", { name: "open" }));
+    expect(within(drawer()).getByRole("region", { name: "Flow" })).toHaveTextContent("Preparing launch; the thread has not joined yet.");
+  });
+
   it("splits the PR pill on requested changes and discloses each item", async () => {
     const readiness = {
       reviewDecision: "CHANGES_REQUESTED",
