@@ -1328,6 +1328,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
   #p-prs { flex: 1 1 0; }
   #p-init { flex: 0 1 auto; max-height: min(26%, 240px); min-height: 104px; }
   #p-init:is([data-folded], [data-empty]) { min-height: 0; }
+  :root[data-layout="workspace"] #p-init:not([data-folded], [data-empty]) { min-height: 134px; }
   #view-dispatch > .dgrid { min-height: min(280px, max(25%, 180px)); }
   #view-dispatch > .dgrid[data-fold="both"] { flex: none; min-height: 0; }
   #view-dispatch:has(> .dgrid[data-fold="both"]) > #p-dec:not([data-folded], [data-clear]) { flex: 1 1 auto; max-height: none; }
