@@ -18,6 +18,7 @@ import type { PrefStorage, Prefs } from "../theme/prefs";
 import { singleKey } from "./keys";
 import { loadShortcuts } from "./shortcuts";
 import { AuthScreen } from "./AuthScreen";
+import { useBackStep } from "./backStep";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { Telemetry } from "./Telemetry";
 import { NEXT_THEME, TopBar } from "./TopBar";
@@ -164,6 +165,25 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
   const showComposer = composer.show;
   const settings = useSettings();
   const [said, setSaid] = useState("");
+  const closeComposer = composer.close;
+
+  const drawerOpen = inspector.current !== null || composer.open;
+  const openedOn = useRef(view);
+  const wasOpen = useRef(false);
+  if (drawerOpen && !wasOpen.current) openedOn.current = view;
+  wasOpen.current = drawerOpen;
+  useBackStep(
+    drawerOpen,
+    () => {
+      closeInspector(true);
+      closeComposer(true);
+    },
+    () => {
+      const shown = viewFromHash(window.location.hash);
+      if (shown ? shown !== view : view !== openedOn.current) saveView(view, storage);
+      openedOn.current = view;
+    },
+  );
 
   useEffect(() => {
     if (!canEdit) setEditing(false);
