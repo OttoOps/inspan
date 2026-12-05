@@ -9478,6 +9478,139 @@ async fn an_epic_run_left_with_only_skipped_members_finishes_and_names_them_to_i
 }
 
 #[tokio::test]
+async fn a_watcher_that_joins_after_an_epic_run_finished_hears_the_finish_once() {
+    let h = flowing(4);
+    two_sub_epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    relabel(&h, 12, &[FLOW, "blocked: external"]);
+    finish(&h, 11).await;
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["state"], "done", "{runs}");
+
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    h.app.wf.board_tick().await.unwrap();
+
+    let finished = |h: &H| -> Vec<String> {
+        told(h, "mcp:t10").into_iter().filter(|m| m.contains("Flow run run-1 finished")).collect()
+    };
+    let msgs = finished(&h);
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+    assert!(msgs[0].contains("Sub-issue acme/widgets#12 was skipped and is still open"), "{msgs:?}");
+    reconcile(&h).await;
+    reconcile(&h).await;
+    assert_eq!(finished(&h).len(), 1, "{:?}", finished(&h));
+}
+
+#[tokio::test]
+async fn a_late_finish_notice_names_only_the_skipped_issues_still_open_when_the_watcher_joins() {
+    let h = flowing(4);
+    two_sub_epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    relabel(&h, 12, &[FLOW, "blocked: external"]);
+    finish(&h, 11).await;
+    h.github.close_issue(REPO, 12);
+    reconcile(&h).await;
+
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    reconcile(&h).await;
+
+    let msgs: Vec<String> = told(&h, "mcp:t10").into_iter().filter(|m| m.contains("Flow run run-1 finished")).collect();
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+    assert!(!msgs[0].contains("skipped"), "widgets#12 closed before the watcher joined: {msgs:?}");
+}
+
+#[tokio::test]
+async fn a_late_finish_notice_still_names_a_skipped_issue_whose_blocker_cleared() {
+    let h = flowing(4);
+    two_sub_epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    relabel(&h, 12, &[FLOW, "blocked: external"]);
+    finish(&h, 11).await;
+    relabel(&h, 12, &[FLOW]);
+    reconcile(&h).await;
+
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    reconcile(&h).await;
+
+    let msgs: Vec<String> = told(&h, "mcp:t10").into_iter().filter(|m| m.contains("Flow run run-1 finished")).collect();
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+    assert!(msgs[0].contains("Sub-issue acme/widgets#12 was skipped and is still open"), "{msgs:?}");
+}
+
+#[tokio::test]
+async fn a_late_finish_notice_still_names_a_skipped_issue_that_left_the_flow() {
+    let h = flowing(4);
+    two_sub_epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    relabel(&h, 12, &[FLOW, "blocked: external"]);
+    finish(&h, 11).await;
+    relabel(&h, 12, &[]);
+    reconcile(&h).await;
+
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    reconcile(&h).await;
+
+    let msgs: Vec<String> = told(&h, "mcp:t10").into_iter().filter(|m| m.contains("Flow run run-1 finished")).collect();
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+    assert!(msgs[0].contains("Sub-issue acme/widgets#12 was skipped and is still open"), "{msgs:?}");
+}
+
+#[tokio::test]
+async fn a_watcher_that_joins_after_an_epic_run_was_cancelled_hears_the_cancel_once() {
+    let h = flowing(4);
+    two_sub_epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    let cancelled = result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+    assert_eq!(cancelled["run"]["state"], "cancelled", "{cancelled}");
+
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    h.app.wf.board_tick().await.unwrap();
+    reconcile(&h).await;
+
+    let msgs: Vec<String> = told(&h, "mcp:t10").into_iter().filter(|m| m.contains("was cancelled")).collect();
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+}
+
+#[tokio::test]
+async fn a_cancel_whose_opt_out_failed_still_reaches_a_watcher_that_joins_after_the_retry() {
+    let h = flowing(4);
+    two_sub_epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    h.github.unreachable();
+    let failed = h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await;
+    assert!(!err_text(&failed).is_empty(), "{failed:?}");
+    h.github.clear_faults();
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["state"], "cancelled", "the failed cancel saved the run cancelled: {runs}");
+    let retried = result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+    assert_eq!(retried["run"]["state"], "cancelled", "{retried}");
+
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    h.app.wf.board_tick().await.unwrap();
+    reconcile(&h).await;
+
+    let msgs: Vec<String> = told(&h, "mcp:t10").into_iter().filter(|m| m.contains("was cancelled")).collect();
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+}
+
+#[tokio::test]
+async fn a_finish_notice_a_watcher_heard_is_not_sent_again_to_a_later_watcher() {
+    let h = flowing(4);
+    two_sub_epic(&h);
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    finish(&h, 11).await;
+    finish(&h, 12).await;
+    assert_eq!(told(&h, "mcp:t10").iter().filter(|m| m.contains("Flow run run-1 finished")).count(), 1);
+    h.wf("mcp:t10", "send", json!({"kind": "handoff", "body": "closed the epic"})).await;
+
+    ticket(&h, "mcp:t11", "widgets#10").await;
+    reconcile(&h).await;
+
+    assert!(!told(&h, "mcp:t11").iter().any(|m| m.contains("finished")), "{:?}", told(&h, "mcp:t11"));
+}
+
+#[tokio::test]
 async fn an_epic_run_with_a_waiting_member_stays_open_beside_a_skipped_one() {
     let h = flowing(4);
     two_sub_epic(&h);

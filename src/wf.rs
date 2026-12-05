@@ -1092,6 +1092,9 @@ impl Wf {
         }
         drop(_g);
         self.note_run_watcher(&ln).await;
+        if let Err(e) = self.late_notice_on_join(&ln) {
+            tracing::warn!("{} joined, but checking for a finished run's notice failed: {e:#}", ln.label);
+        }
         Ok(json!({
             "parent": ln.parent, "label": ln.label, "params": params,
             "message": format!("Joined. The watcher nudges this thread after {} idle minutes with no gate open; \
