@@ -1979,9 +1979,12 @@ board does not already show in PRs in progress. It reads up to 100 closing
 references for each issue, then asks for the next page of each issue that has
 one, in one more query that holds only those issues, up to 500 references an
 issue. GitHub lists merged pull requests there too, so they count toward
-those limits. A check that knows no issue makes no such call.
-`docs/adr/0037-read-closing-pull-requests-on-the-reconcile.md` and
-`docs/adr/0041-page-closing-pull-requests-past-the-first-hundred.md` have the
+those limits. Every page runs on the App's token, or on your own `gh` login,
+as the first page chose.
+A check that knows no issue makes no such call.
+`docs/adr/0037-read-closing-pull-requests-on-the-reconcile.md`,
+`docs/adr/0041-page-closing-pull-requests-past-the-first-hundred.md` and
+`docs/adr/0042-pin-one-github-identity-across-a-paged-read.md` have the
 reasoning.
 
 Each check that has a watched repository then runs one more query for
