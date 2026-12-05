@@ -14,6 +14,7 @@ import { TriageBox } from "../panes/Triage";
 import { titleOf } from "../panes/tickets";
 import { useDispatch } from "../panes/useDispatch";
 import { useShortcutsOn } from "../shell/shortcuts";
+import { stamp } from "../shell/time";
 import { useRowMenu, type MenuItem, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import { activeTriage } from "../store/store";
@@ -100,7 +101,9 @@ export function useGraphSummary(): PaneSummary {
     if (!board) return { count: null, text: "Loading", urgency: null };
     const total = data.nodes.length;
     const fresh = freshText(snap.data, !!snap.error, now);
-    return { count: total ? filter.count(hits ? hits.size : total, total) : null, text: fresh || (data.mode === "flow" ? "" : "Open tickets"), urgency: null };
+    const at = fresh ? snap.data?.syncedAt : null;
+    const title = at ? `Last GitHub sync ${stamp(at) ?? at}. Live ticket state is current.` : undefined;
+    return { count: total ? filter.count(hits ? hits.size : total, total) : null, text: fresh || (data.mode === "flow" ? "" : "Open tickets"), urgency: null, title };
   }, [board, data, hits, filter, snap, now]);
 }
 
