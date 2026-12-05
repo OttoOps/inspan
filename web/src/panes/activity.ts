@@ -34,6 +34,7 @@ export interface Ask {
   status?: string | null;
   link?: string | null;
   at?: string | null;
+  answeredAt?: string | null;
 }
 
 export interface SettledTicket extends Ticket {

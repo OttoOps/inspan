@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent } from "react";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useRevealPane } from "../layout/nav";
 import type { PaneSummary } from "../layout/registry";
@@ -58,6 +58,8 @@ interface Hold {
 const NO_FOLDS: ReadonlyMap<string, Hold> = new Map();
 const NO_QUIET: ReadonlyMap<string, boolean> = new Map();
 const NO_WORKERS: ReadonlySet<string> = new Set();
+
+export const TICKET_SHOW_KEY = "issues:show";
 
 function storedBy(): TixBy {
   try {
@@ -480,6 +482,18 @@ export function IssuesInProgress() {
   const spot = useRef<Spot | null>(null);
   const L = useLayoutView(view, by);
   const loaded = L !== null;
+  const [show, setShow] = usePaneMemory<string | null>(TICKET_SHOW_KEY, null);
+  useEffect(() => {
+    if (!show || !L) return;
+    setShow(null);
+    for (const g of L.groups) {
+      const r = g.items.find((x) => x.r?.t.thread === show)?.r;
+      if (!r) continue;
+      setFolds(new Map(folds).set(`${by}:${g.id}`, { open: true, att: g.attention, cards: g.cards }));
+      if (r.quiet) setQuiet(new Map(quiet).set(g.id, true));
+      return;
+    }
+  }, [show, L, by, folds, quiet, setShow, setFolds, setQuiet]);
 
   const external = useMemo(() => {
     const out = new Set<string>();

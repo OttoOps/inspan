@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { RefTime } from "./RefChip";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { useRevealPane } from "../layout/nav";
 import { focusStop } from "../layout/rowNav";
@@ -14,7 +15,7 @@ import { Markdown } from "./Markdown";
 import { mdBlocks } from "./markdown";
 import { useLiveEdge } from "./liveEdge";
 import { usePaneMemory } from "./memory";
-import { age, plain, safeUrl, untok } from "./needs";
+import { age, plain, safeUrl } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { useNewView } from "./NewIssues";
 import { titleOf, type Ticket } from "./tickets";
@@ -210,7 +211,7 @@ function SettledTicketRow({ t, ctx }: { t: SettledTicket; ctx: Ctx }) {
 
 function AskRow({ a, ctx }: { a: Ask; ctx: Ctx }) {
   const [all, setAll] = useState(false);
-  const answer = untok(a.answer ?? "");
+  const answer = a.answer ?? "";
   const box = useRef<HTMLDivElement>(null);
   const [over, setOver] = useState(false);
   useLayoutEffect(() => {
@@ -251,7 +252,9 @@ function AskRow({ a, ctx }: { a: Ask; ctx: Ctx }) {
         onGo={() => ctx.archive(`restoreAsk:${a.id}`, { kind: "restoreAsk", id: a.id }, `Restored the question ${quoted}.`, `Restore the question ${quoted}`)}
       />
       <div className="fin-a" ref={box} title={said || undefined}>
-        {answer ? <Markdown blocks={mdBlocks(answer, !!a.answerCut)} className="md fin-md" /> : <p className="meta">no answer</p>}
+        {answer ? <RefTime at={a.answeredAt ?? a.at}>
+            <Markdown blocks={mdBlocks(answer, !!a.answerCut)} className="md fin-md" />
+          </RefTime> : <p className="meta">no answer</p>}
       </div>
       {long ? (
         <button type="button" className="fin-more" aria-expanded={all} aria-label={`Show all of the answer to ${quoted}`} onClick={() => setAll((x) => !x)}>
@@ -284,9 +287,25 @@ export function useFinishedTab() {
   return usePaneMemory<FinishedTab>(FINISHED_TAB_KEY, start);
 }
 
+const SHOW_KEY = "finished:show";
+
+export function useShowFinished(): (tab: FinishedTab, thread: string) => void {
+  const [, setTab] = useFinishedTab();
+  const [, setShow] = usePaneMemory<string | null>(SHOW_KEY, null);
+  return useCallback(
+    (tab: FinishedTab, thread: string) => {
+      lastTab = tab;
+      setTab(tab);
+      setShow(thread);
+    },
+    [setTab, setShow],
+  );
+}
+
 interface HeldListProps<T> {
   items: readonly T[];
   keyOf: (it: T) => string;
+  threadOf: (it: T) => string | null;
   sig: string;
   label: string;
   name: string;
@@ -294,8 +313,12 @@ interface HeldListProps<T> {
   render: (it: T) => ReactNode;
 }
 
-function HeldList<T>({ items, keyOf, sig, label, name, empty, render }: HeldListProps<T>) {
+function HeldList<T>({ items, keyOf, threadOf, sig, label, name, empty, render }: HeldListProps<T>) {
   const edge = useLiveEdge<HTMLDivElement>();
+  const [show, setShow] = usePaneMemory<string | null>(SHOW_KEY, null);
+  useEffect(() => {
+    if (show) setShow(null);
+  }, [show, setShow]);
   const prior = useRef<string[] | null>(null);
   const was = useRef(sig);
   const land = useRef(false);
@@ -304,6 +327,7 @@ function HeldList<T>({ items, keyOf, sig, label, name, empty, render }: HeldList
     was.current = sig;
     prior.current = null;
   }
+  if (show && items.some((it) => threadOf(it) === show)) prior.current = null;
   const hold = holdList(items, prior.current, edge.live, keyOf);
   prior.current = hold.shown.map(keyOf);
   useLayoutEffect(() => {
@@ -358,6 +382,8 @@ function DismissedRoute() {
 
 const doneKey = (t: Ticket) => t.thread ?? t.label;
 const settledKey = (it: SettledItem) => it.key;
+const doneThread = (t: Ticket) => t.thread ?? null;
+const settledThread = (it: SettledItem) => (it.kind === "t" ? (it.t.thread ?? null) : null);
 
 export function Finished() {
   const now = useNow(AGE_TICK_MS);
@@ -496,6 +522,7 @@ export function Finished() {
             <HeldList
               items={done}
               keyOf={doneKey}
+              threadOf={doneThread}
               sig={`${q}|${filter.sig}`}
               label="Done tickets"
               name="Done"
@@ -507,6 +534,7 @@ export function Finished() {
           <HeldList
             items={settled}
             keyOf={settledKey}
+            threadOf={settledThread}
             sig={`${q}|${filter.sig}`}
             label="Settled tickets and asks"
             name="Settled"

@@ -12,13 +12,16 @@ import { useRowNav } from "../layout/useRowNav";
 import { BUILTIN_ARRANGEMENTS } from "../layout/presets";
 import { Workbench } from "../layout/Workbench";
 import { InspectProvider, useInspector } from "../panes/inspect";
-import { PaneMemoryProvider } from "../panes/memory";
+import { useShowFinished } from "../panes/Finished";
+import { TICKET_SHOW_KEY } from "../panes/IssuesInProgress";
+import { PaneMemoryProvider, usePaneMemory } from "../panes/memory";
 import { useBoard, useBoardStore } from "../store/react";
 import type { PrefStorage, Prefs } from "../theme/prefs";
 import { singleKey } from "./keys";
 import { loadShortcuts } from "./shortcuts";
 import { AuthScreen } from "./AuthScreen";
 import { useBackStep } from "./backStep";
+import { CardGo, TicketGo, type TicketWhere } from "../panes/RefChip";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { Telemetry } from "./Telemetry";
 import { NEXT_THEME, TopBar } from "./TopBar";
@@ -258,19 +261,23 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
   useEffect(() => () => window.clearTimeout(gWait.current), []);
 
   const store = useBoardStore();
+  const seek = useRef(0);
   const goToCard = useCallback(
-    (id: string | null) => {
+    (id: string | null, then?: (card: HTMLElement) => void) => {
       const now = id ? (store.getState().board?.cards ?? []).find((c) => c.id === id) : undefined;
       const key = now ? cardKey(now) : null;
       reveal("needs");
       setSaid("");
+      const n = ++seek.current;
       whenPane(
         "needs",
         (pane) => {
+          if (n !== seek.current) return true;
           const item = key ? [...pane.querySelectorAll<HTMLElement>(".nc-item")].find((el) => el.dataset.key === key) : undefined;
           const card = item?.querySelector<HTMLElement>("article.nc") ?? null;
           if (card) {
             focusStop(card);
+            then?.(card);
             return true;
           }
           if (id) return false;
@@ -279,6 +286,7 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
           return top !== null;
         },
         () => {
+          if (n !== seek.current) return;
           const pane = paneEl("needs");
           if (pane) focusBody(pane);
           const held = !!key && (store.getState().board?.cards ?? []).some((c) => cardKey(c) === key);
@@ -287,6 +295,35 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
       );
     },
     [reveal, store],
+  );
+  const showFinished = useShowFinished();
+  const [, showTicket] = usePaneMemory<string | null>(TICKET_SHOW_KEY, null);
+  const goToTicket = useCallback(
+    (thread: string, label: string, where: TicketWhere) => {
+      const pane = where === "issues" ? "issues" : "finished";
+      if (where === "issues") showTicket(thread);
+      else showFinished(where, thread);
+      const n = ++seek.current;
+      reveal(pane);
+      setSaid("");
+      whenPane(
+        pane,
+        (el) => {
+          if (n !== seek.current) return true;
+          const row = [...el.querySelectorAll<HTMLElement>("[role=listitem][data-thread]")].find((x) => x.dataset.thread === thread && !x.closest("[hidden]"));
+          if (!row) return false;
+          focusStop(rowOpener(row) ?? row);
+          return true;
+        },
+        () => {
+          if (n !== seek.current) return;
+          const el = paneEl(pane);
+          if (el) focusBody(el);
+          setSaid(`${label} is hidden by the filter.`);
+        },
+      );
+    },
+    [reveal, showFinished, showTicket],
   );
   const skipTo = useCallback(
     (id: string, name: string) => {
@@ -319,65 +356,69 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
   if (auth) return <AuthScreen error={auth} everConnected={everConnected} />;
 
   return (
-    <div className="app" data-sidebar={sidebar && !solo && !spec.stack && !spec.pair ? "" : undefined} data-view={view}>
-      <nav className="skips" aria-label="Skip links">
-        {SKIPS[view].map(([id, name]) => (
-          <a
-            key={id}
-            className="skip"
-            href={`#pane-${id}-body`}
-            onClick={(e) => {
-              e.preventDefault();
-              skipTo(id, name);
-            }}
-          >
-            {`Skip to ${name}`}
-          </a>
-        ))}
-      </nav>
-      <p className="sr" role="status" aria-live="polite">
-        {said}
-      </p>
-      <TopBar
-        prefs={prefs}
-        setPrefs={setPrefs}
-        canEdit={canEdit}
-        editing={editing}
-        onEditingChange={setEditing}
-        storage={storage}
-        onShortcuts={() => setKeysOpen(true)}
-        onSettings={(from) => settings.show(null, from)}
-        settingsOpen={settings.open}
-      >
-        <ViewTabs view={view} onPick={goView} />
-      </TopBar>
-      <Telemetry onNeedsJump={onNeedsJump}>
-        <FilterBar />
-      </Telemetry>
-      <main className="main" id={`view-${view}`} role="tabpanel" aria-labelledby={`vtab-${view}`}>
-        {solo ? (
-          <SoloPane spec={solo} />
-        ) : spec.stack ? (
-          <PaneStack panes={spec.panes} />
-        ) : spec.pair ? (
-          <PanePair panes={spec.panes} />
-        ) : (
-          <Workbench
-            panes={spec.panes}
-            dock={spec.dock}
-            presets={BUILTIN_ARRANGEMENTS}
-            sidebar={prefs.skin === "workspace"}
-            bucket={bucket}
-            editing={editing}
-            onEditingChange={setEditing}
-            storage={storage}
-          />
-        )}
-      </main>
-      <InspectorDrawer onGoToCard={goToCard} />
-      <Composer />
-      <SettingsDialog />
-      <ShortcutsDialog open={keysOpen} onClose={() => setKeysOpen(false)} />
-    </div>
+    <CardGo.Provider value={goToCard}>
+      <TicketGo.Provider value={goToTicket}>
+      <div className="app" data-sidebar={sidebar && !solo && !spec.stack && !spec.pair ? "" : undefined} data-view={view}>
+        <nav className="skips" aria-label="Skip links">
+          {SKIPS[view].map(([id, name]) => (
+            <a
+              key={id}
+              className="skip"
+              href={`#pane-${id}-body`}
+              onClick={(e) => {
+                e.preventDefault();
+                skipTo(id, name);
+              }}
+            >
+              {`Skip to ${name}`}
+            </a>
+          ))}
+        </nav>
+        <p className="sr" role="status" aria-live="polite">
+          {said}
+        </p>
+        <TopBar
+          prefs={prefs}
+          setPrefs={setPrefs}
+          canEdit={canEdit}
+          editing={editing}
+          onEditingChange={setEditing}
+          storage={storage}
+          onShortcuts={() => setKeysOpen(true)}
+          onSettings={(from) => settings.show(null, from)}
+          settingsOpen={settings.open}
+        >
+          <ViewTabs view={view} onPick={goView} />
+        </TopBar>
+        <Telemetry onNeedsJump={onNeedsJump}>
+          <FilterBar />
+        </Telemetry>
+        <main className="main" id={`view-${view}`} role="tabpanel" aria-labelledby={`vtab-${view}`}>
+          {solo ? (
+            <SoloPane spec={solo} />
+          ) : spec.stack ? (
+            <PaneStack panes={spec.panes} />
+          ) : spec.pair ? (
+            <PanePair panes={spec.panes} />
+          ) : (
+            <Workbench
+              panes={spec.panes}
+              dock={spec.dock}
+              presets={BUILTIN_ARRANGEMENTS}
+              sidebar={prefs.skin === "workspace"}
+              bucket={bucket}
+              editing={editing}
+              onEditingChange={setEditing}
+              storage={storage}
+            />
+          )}
+        </main>
+        <InspectorDrawer onGoToCard={goToCard} />
+        <Composer />
+        <SettingsDialog />
+        <ShortcutsDialog open={keysOpen} onClose={() => setKeysOpen(false)} />
+      </div>
+      </TicketGo.Provider>
+    </CardGo.Provider>
   );
 }

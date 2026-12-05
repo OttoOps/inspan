@@ -1,4 +1,22 @@
-export type Inline = { t: "text"; s: string } | { t: "code"; s: string } | { t: "b"; kids: Inline[] } | { t: "a"; href: string; kids: Inline[]; bare: boolean };
+export type Inline =
+  | { t: "text"; s: string }
+  | { t: "code"; s: string }
+  | { t: "b"; kids: Inline[] }
+  | { t: "a"; href: string; kids: Inline[]; bare: boolean }
+  | { t: "tok"; kind: string; id: string; cut: string };
+
+const TOK = /^\[\[([a-z]+):([^[\]\n]+)\]\]/;
+const TOK_CUT = /^\[\[([a-z]*)(?::([^[\]\n]*?))?\]?(\.\.\.|…)(?=[*_`~]*$)/;
+
+export function tokAt(s: string, tail: boolean): { len: number; n: Extract<Inline, { t: "tok" }> } | null {
+  if (!s.startsWith("[[")) return null;
+  const m = TOK.exec(s);
+  const id = m?.[2]?.trim();
+  if (m && id) return { len: m[0].length, n: { t: "tok", kind: m[1] ?? "", id, cut: "" } };
+  if (!tail) return null;
+  const c = TOK_CUT.exec(s);
+  return c ? { len: c[0].length, n: { t: "tok", kind: c[1] ?? "", id: (c[2] ?? "").trim(), cut: c[3] ?? "" } } : null;
+}
 export type Line = Inline[];
 export type ListBlock = { t: "ul" | "ol"; start: number; items: Line[][]; depth: 0 | 1; cont: boolean };
 export type Block =
@@ -40,8 +58,16 @@ export function mdInline(s: string, inLabel = false, tail = false): Line {
     const rest = s.slice(i);
     let m: RegExpExecArray | null;
     if ((m = /^`([^`\n]{1,500})`/.exec(rest))) {
-      push({ t: "code", s: m[1] ?? "" });
+      const code = m[1] ?? "";
+      const k = inLabel ? null : tokAt(code, tail && m[0].length === rest.length);
+      push(k && k.len === code.length ? k.n : { t: "code", s: code });
       i += m[0].length;
+      continue;
+    }
+    const k = inLabel ? null : tokAt(rest, tail);
+    if (k) {
+      push(k.n);
+      i += k.len;
       continue;
     }
     if ((m = /^\*\*(?=\S)(.{0,1000}?\S)\*\*/.exec(rest))) {
@@ -82,7 +108,9 @@ export function mdInline(s: string, inLabel = false, tail = false): Line {
 }
 
 export function mdPlain(inl: Line): string {
-  return inl.map((n) => (n.t === "text" || n.t === "code" ? n.s : n.t === "b" ? mdPlain(n.kids) : n.bare || !n.kids.length ? n.href : mdPlain(n.kids))).join("");
+  return inl
+    .map((n) => (n.t === "text" || n.t === "code" ? n.s : n.t === "tok" ? n.id + n.cut : n.t === "b" ? mdPlain(n.kids) : n.bare || !n.kids.length ? n.href : mdPlain(n.kids)))
+    .join("");
 }
 
 export const MD_MAX_CHARS = 64_000;
