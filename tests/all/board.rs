@@ -17746,16 +17746,17 @@ return {{ grouped, revealed, expanded, quiet, quietGrouped, all }};
         wide.contains(r#"#p-graph[data-gz="expanded"] .gz { flex: 1 1 0; min-height: 280px; }"#),
         "Expanded fills what the diagnostics leave, inside the fixed-height desktop pane"
     );
-    assert!(
-        wide.contains(r#"#p-graph[data-gz="expanded"] .gz { padding: 6px 12px; gap: 4px; }"#),
-        "Expanded pays for the taller compact strip with tighter padding, so five direct unlocks still fit at 1440x900"
-    );
     for rule in [
-        ".gzl { display: flex; flex-direction: column; gap: 4px;",
-        "min-width: 0; padding: 2px 8px; text-align: left;",
-        ".xnode.hot { border: 2px solid var(--fail); background: var(--red-bg); padding: 1px 7px; }",
+        r#"#p-graph[data-gz="expanded"] .gz { padding: 6px 12px; gap: 4px; }"#,
+        r#"#p-graph[data-gz="expanded"] .gzcols { padding: 2px 10px 4px; }"#,
+        r#"#p-graph[data-gz="expanded"] .gzl { gap: 4px; }"#,
+        r#"#p-graph[data-gz="expanded"] .xnode { padding: 2px 8px; }"#,
+        r#"#p-graph[data-gz="expanded"] .xnode.hot, #p-graph[data-gz="expanded"] .xnode.down.cross { padding: 1px 7px; }"#,
     ] {
-        assert!(html.contains(rule), "missing {rule}");
+        assert!(
+            wide.contains(rule),
+            "the desktop Expanded pane pays for the taller compact strip with tighter spacing, so five direct unlocks still fit at 1440x900: missing {rule}"
+        );
     }
     let narrow = &html[html.find("@media (max-width: 720px) {\n  .gzsum.compact").unwrap()..];
     assert!(
