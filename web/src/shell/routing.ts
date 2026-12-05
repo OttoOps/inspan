@@ -15,6 +15,8 @@ export interface RouteMember {
   limitReason: string | null;
   model: string | null;
   effort: string | null;
+  reserve: number | null;
+  usageLeft: number | null;
 }
 
 export interface Routing {
@@ -61,6 +63,8 @@ function memberOf(v: JsonValue, labels: InstanceLabels): RouteMember | null {
     limitReason: str(m.limitReason),
     model: str(m.model),
     effort: str(m.effort),
+    reserve: num(m.reserve),
+    usageLeft: num(m.usageLeft),
   };
 }
 
@@ -101,9 +105,23 @@ export function routeReset(m: RouteMember): string {
   return m.status === "limited" && (m.limitedUntil || m.limitedUntilLocal) ? `until ${hm(m.limitedUntil, m.limitedUntilLocal)}` : "";
 }
 
-export function routeLabel(r: Routing, m: RouteMember, short = false): string {
+const reservePct = (n: number) => (n > 0 && n < 0.005 ? "<0.01%" : `${Math.round(n * 100) / 100}%`);
+
+export function reserveNote(m: RouteMember): string {
+  if (m.status !== "reserve" || m.usageLeft === null || m.reserve === null || m.reserve <= 0) return "";
+  return `${reservePct(m.usageLeft)} left, ${reservePct(m.reserve)} reserve`;
+}
+
+export function routeName(r: Routing, m: RouteMember, short = false): string {
   if (r.mode !== "pool") return `${[m.name, ...(short ? [] : [m.model, m.effort])].filter(Boolean).join(" · ")} (no pool)`;
   return [m.name, routePct(m), routeReset(m)].filter(Boolean).join(" ");
+}
+
+export const routeNote = (r: Routing, m: RouteMember) => (r.mode !== "pool" ? reserveNote(m) : "");
+
+function routeLabel(r: Routing, m: RouteMember, short = false): string {
+  const note = routeNote(r, m);
+  return `${routeName(r, m, short)}${note ? ` · ${note}` : ""}`;
 }
 
 export function routeSummary(r: Routing): string {

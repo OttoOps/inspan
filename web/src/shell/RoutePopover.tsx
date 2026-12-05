@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { Icon } from "../layout/icons";
 import { useRevealRouting } from "../panes/routingReveal";
 import { useOutside } from "./popover";
-import { memberFacts, routeHead, routeLabel, routeSummary, type Routing } from "./routing";
+import { memberFacts, routeHead, routeName, routeNote, routeSummary, type Routing } from "./routing";
 
 export const QUEUE_HREF = "#queue";
 
@@ -80,6 +80,7 @@ export function RouteIndicator({ routing }: { routing: Routing }) {
   const quiet = useRef(false);
   const id = useId();
   const top = routing.members[0];
+  const note = top ? routeNote(routing, top) : "";
 
   const close = useCallback((focus: boolean) => {
     setPinned(false);
@@ -150,7 +151,8 @@ export function RouteIndicator({ routing }: { routing: Routing }) {
         {top ? (
           <span className="rm">
             <span className="rdot" data-status={top.status} aria-hidden="true" />
-            <span className="route-label">{routeLabel(routing, top, true)}</span>
+            <span className="route-label">{routeName(routing, top, true)}</span>
+            {note ? <span className="route-note">{` · ${note}`}</span> : null}
           </span>
         ) : (
           <span className="route-label">routing unknown</span>

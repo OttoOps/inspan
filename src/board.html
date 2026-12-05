@@ -351,6 +351,12 @@ a:hover > .spill, a:focus-visible > .spill { border-color: currentColor; }
 .rdot.reserve { background: var(--ochre); }
 .rdot.limited { background: var(--red); border-radius: 1px; }
 .rdot.unknown { background: transparent; border: 2px solid var(--fg-3); }
+.route-short .rm { min-width: 0; }
+.route-short .rname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.route-short .rnote { flex: none; }
+.route.at-reserve { flex: none; max-width: 100%; }
+:root[data-layout="workspace"] .tele .t-group:has(.route.at-reserve) { flex-wrap: wrap; }
+.rwarn { display: inline-flex; align-items: center; gap: 4px; color: var(--ochre-text); font-weight: 500; }
 .route-tip {
   position: absolute; top: calc(100% + 8px); left: 0; z-index: 30; width: 340px; max-width: calc(100vw - 24px); display: grid; gap: 8px; padding: 12px;
   background: var(--surface); color: var(--fg); border: 1px solid var(--border-strong); border-radius: 4px; box-shadow: var(--shadow-pop);
@@ -11274,13 +11280,43 @@ function routeReset(m) {
   return m.status === "limited" && (m.limitedUntil || m.limitedUntilLocal) ? "until " + hm(m.limitedUntil, m.limitedUntilLocal) : "";
 }
 
+function reservePct(n) {
+  return n > 0 && n < 0.005 ? "<0.01%" : Math.round(n * 100) / 100 + "%";
+}
+
+function reserveNote(m) {
+  if (!m || m.mode === "pool" || m.status !== "reserve" || typeof m.usageLeft !== "number" || !(m.reserve > 0)) return "";
+  return reservePct(m.usageLeft) + " left, " + reservePct(m.reserve) + " reserve";
+}
+
+function reserveWarn(m, who) {
+  const note = reserveNote(m);
+  return note ? h("span", { class: "rwarn", "data-part": "reserve" }, h("span", { class: "rdot reserve", "aria-hidden": "true" }),
+    (who ? who + " at reserve: " : "At reserve: ") + note) : null;
+}
+
+function spacedWarns(warns) {
+  return warns.filter(Boolean).flatMap((w) => [" · ", w]);
+}
+
+function withReserve(text, m) {
+  const warn = reserveWarn(m);
+  return warn ? [text, " · ", warn] : [text];
+}
+
 function routeLabel(r, m, short) {
-  if (r.mode !== "pool") return [instanceName(m.instanceId)].concat(short ? [] : [m.model, m.effort]).filter(Boolean).join(" · ") + " (no pool)";
+  if (r.mode !== "pool") {
+    const note = reserveNote(m);
+    return [instanceName(m.instanceId)].concat(short ? [] : [m.model, m.effort]).filter(Boolean).join(" · ") + " (no pool)" + (note ? " · " + note : "");
+  }
   return [instanceName(m.instanceId), routePct(m), routeReset(m)].filter(Boolean).join(" ");
 }
 
 function routeItem(r, m, short) {
-  return h("span", { class: "rm" }, h("span", { class: "rdot " + m.status, "aria-hidden": "true" }), routeLabel(r, m, short));
+  const dot = h("span", { class: "rdot " + m.status, "aria-hidden": "true" });
+  const note = short && r.mode !== "pool" ? reserveNote(m) : "";
+  if (!note) return h("span", { class: "rm" }, dot, routeLabel(r, m, short));
+  return h("span", { class: "rm" }, dot, h("span", { class: "rname" }, instanceName(m.instanceId) + " (no pool)"), h("span", { class: "rnote" }, " · " + note));
 }
 
 function routeSummary(r) {
@@ -11332,6 +11368,7 @@ function paintRouting(s) {
   if (key === routing.key) return;
   routing.key = key;
   const ms = routeMembers(r);
+  wrap.classList.toggle("at-reserve", r.mode !== "pool" && !!reserveNote(ms[0]));
   $("route-wide").replaceChildren(...(ms.length ? ms.map((m) => routeItem(r, m)) : ["routing unknown"]));
   $("route-short").replaceChildren(ms.length ? routeItem(r, ms[0], true) : "?");
   setAttr($("route-btn"), "aria-label", routeSummary(r));
@@ -14754,6 +14791,36 @@ function findMapValueCI(map, key) {
   return null;
 }
 
+function launchShorthand(line) {
+  const s = String(line || "").trim();
+  const i = s.lastIndexOf("#");
+  const split = i >= 0 ? [s.slice(0, i), s.slice(i + 1), true] : (s.match(/^([\s\S]*)\s(\S+)$/) || []).slice(1).concat(false);
+  const [head, num, hashed] = split;
+  if (typeof head !== "string" || !/^[1-9]\d*$/.test(num || "")) return null;
+  const words = head.split(/\s+/).filter(Boolean);
+  const spaced = !hashed || /\s$/.test(head);
+  if (spaced && words.length && words[words.length - 1].toLowerCase() === "issue") words.pop();
+  else if (!hashed) return null;
+  const name = words.join(" ").replace(/[/:]+$/, "");
+  return !name || name.includes("://") || name.includes("#") ? null : name;
+}
+
+function shorthandProject(raw, d) {
+  const name = launchShorthand(raw);
+  if (!name || !d) return null;
+  const projects = d.projects || [];
+  const same = (s) => typeof s === "string" && s.trim().toLowerCase() === name.toLowerCase();
+  const sameRepo = (r) => typeof r === "string" && (same(r) || same(r.split("/").pop()));
+  const hits = new Map();
+  for (const p of projects) if (same(p.id) || same(p.title) || (p.remote && sameRepo(p.remote.path))) hits.set(p.id, p);
+  for (const o of d.repoOverrides || []) {
+    if (o.projectId && sameRepo(o.repo) && !hits.has(o.projectId)) hits.set(o.projectId, projects.find((p) => p.id === o.projectId) || { id: o.projectId });
+  }
+  const jira = pickProject(projects, findMapValueCI((d.trackers || {}).jira, name));
+  if (jira) hits.set(jira.id, jira);
+  return hits.size === 1 ? [...hits.values()][0] : null;
+}
+
 function resolveIssueProject(issue, d) {
   if (!issue || !d) return null;
   const projects = d.projects || [];
@@ -14978,7 +15045,12 @@ function paintLaunchModelLine() {
   let hasDefaultRepo = false;
   for (const raw of typed) {
     const parsed = parseIssueRef(raw);
-    if (!parsed) continue;
+    if (!parsed) {
+      const p = shorthandProject(raw, d);
+      const o = p ? ovrs.find((x) => x.projectId === p.id) || null : null;
+      if (o) { if (!matched.includes(o)) matched.push(o); } else hasDefaultRepo = true;
+      continue;
+    }
     let o = null;
     const pickedId = launchProjectPicks.get(raw);
     if (pickedId) {
@@ -15006,14 +15078,17 @@ function paintLaunchModelLine() {
       el.replaceChildren(
         h("span", {}, o.title + ": "),
         h("span", { class: "ml-val" }, formatModelChoice(o)),
-        h("span", { class: "ml-ovr" }, " (" + sourceLabel(o.source) + " overrides " + sourceLabel(t.source) + ")"));
+        h("span", { class: "ml-ovr" }, " (" + sourceLabel(o.source) + " overrides " + sourceLabel(t.source) + ")"),
+        ...spacedWarns([reserveWarn(o)]));
     }
     return;
   }
   if (matched.length > 0) {
     const parts = matched.map((o) => o.title + " uses " + sourceLabel(o.source) + " (" + (o.error ? "error" : formatModelChoice(o)) + ")");
     if (hasDefaultRepo) parts.push("others use " + formatModelChoice(t) + " (" + sourceLabel(t.source) + ")");
-    el.replaceChildren(h("span", { class: "ml-ovr" }, parts.join("; ")));
+    const warns = matched.filter((o) => !o.error).map((o) => reserveWarn(o, o.title));
+    if (hasDefaultRepo && !t.error) warns.push(reserveWarn(t, "Others"));
+    el.replaceChildren(h("span", { class: "ml-ovr" }, parts.join("; ")), ...spacedWarns(warns));
     return;
   }
   const kids = [];
@@ -15021,6 +15096,7 @@ function paintLaunchModelLine() {
     kids.push(h("span", { class: "ml-err" }, "Model error (" + sourceLabel(t.source) + "): " + t.error));
   } else {
     kids.push(h("span", {}, "Model: "), h("span", { class: "ml-val" }, formatModelChoice(t)), h("span", {}, " (" + sourceLabel(t.source) + ")"));
+    kids.push(...spacedWarns([reserveWarn(t)]));
   }
   if (ovrs.length === 1) {
     kids.push(h("span", { class: "ml-ovr" }, " · " + ovrs[0].title + " overrides via " + sourceLabel(ovrs[0].source)));
@@ -15050,6 +15126,8 @@ function paintAskModelLine() {
     kids.push(h("span", { class: "ml-err" }, "Ask model error (" + sourceLabel(a.source) + "): " + a.error));
   } else {
     kids.push(h("span", {}, "Ask: "), h("span", { class: "ml-val" }, formatModelChoice(a)), h("span", {}, " (" + sourceLabel(a.source) + ")"));
+    const warn = reserveWarn(a);
+    if (warn) kids.push(warn);
   }
   if (modelsState.refreshErr) {
     kids.push(h("span", { class: "ml-err" }, " · " + modelsState.refreshErr));
@@ -15168,7 +15246,7 @@ function syncPickerSection(which, force) {
     setText(cur, sourceLabel(cfg.source) + " · " + cfg.error);
     cur.classList.add("bad");
   } else {
-    setText(cur, formatModelChoice(cfg) + " · " + sourceLabel(cfg.source));
+    cur.replaceChildren(...withReserve(formatModelChoice(cfg) + " · " + sourceLabel(cfg.source), cfg));
     cur.classList.remove("bad");
   }
   const dirty = !force && modelsState.dirty[which];
@@ -15217,7 +15295,7 @@ function paintRepoOverrides(boxId, listId, key) {
     const label = o.repo ? o.title + " (" + o.repo + ")" : o.title;
     return o.error
       ? h("li", { class: "bad" }, label + ": " + sourceLabel(o.source) + " - " + o.error)
-      : h("li", {}, label + ": " + sourceLabel(o.source) + " sets " + formatModelChoice(o));
+      : h("li", {}, ...withReserve(label + ": " + sourceLabel(o.source) + " sets " + formatModelChoice(o), o));
   }));
 }
 
@@ -15257,6 +15335,7 @@ function applyModelsSnapshot(d, seq, forceForm) {
     }
   }
   modelsState.data = d;
+  watchReserves(d);
   modelsState.appliedSeq = seq;
   if (modelsState.activeGetSeq <= seq) modelsState.activeGetSeq = 0;
   if (rev >= 0) modelsState.appliedRev = rev;
@@ -15404,7 +15483,21 @@ function closeDialog(dlg) {
   else dlg.open = false;
 }
 
+const RESERVE_POLL_MS = 60000;
+
+function watchReserves(d) {
+  const targets = [d.ticket, d.worker, d.ask, ...(d.repoOverrides || []), ...(d.workerRepoOverrides || [])].filter(Boolean);
+  const seen = targets.some((t) => t.mode !== "pool" && t.reserve > 0);
+  const partial = !!(d.projectsError || d.capabilitiesError) || targets.some((t) => t.mode !== "pool" && t.error);
+  modelsState.reserveWatch = seen || partial;
+}
+
 function initModels() {
+  setInterval(() => {
+    if (authBlocked || document.hidden || modelsState.activeGetSeq || !modelsState.reserveWatch) return;
+    if (Object.values(modelsState.busy).some(Boolean)) return;
+    refreshModels(false);
+  }, RESERVE_POLL_MS);
   $("launch-model-edit").addEventListener("click", () => openSettings("ticket"));
   $("ask-model-edit").addEventListener("click", () => openSettings("ask"));
   $("issues").addEventListener("input", launchDraftChanged);

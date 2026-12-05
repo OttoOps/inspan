@@ -166,6 +166,46 @@ describe("Launch routing indicator", () => {
     expect(popover()).toHaveTextContent("No pool: launches run on claudeAgent, opus, effort high.");
   });
 
+  const single = (member: Record<string, JsonValue>) =>
+    routing({ mode: "single", pool: null, members: [{ instanceId: "claudeAgent", share: 1, model: "opus", effort: "high", running: 0, ...member }] });
+
+  it("warns when the one instance without a pool is inside its reserve", async () => {
+    const { emit } = renderStrip();
+    await emit({ routing: single({ status: "reserve", reason: "inside its 10% reserve with 6% left", reserve: 10, usageLeft: 6 }) });
+    expect(button()).toHaveTextContent("claudeAgent (no pool) · 6% left, 10% reserve");
+    expect(button().querySelector(".route-label")).toHaveTextContent(/^claudeAgent \(no pool\)$/);
+    expect(button().querySelector(".route-note")).toHaveTextContent("· 6% left, 10% reserve");
+    expect(button().querySelector(".rdot")).toHaveAttribute("data-status", "reserve");
+    expect(button()).toHaveAccessibleName("Launch routing: claudeAgent · opus · high (no pool) · 6% left, 10% reserve, at reserve");
+    fireEvent.focus(button());
+    const pop = popover() as HTMLElement;
+    expect(pop.querySelector(".rdot")).toHaveAttribute("data-status", "reserve");
+    expect(pop).toHaveTextContent("claudeAgent · at reserve · 0 running");
+    expect(pop).toHaveTextContent("inside its 10% reserve with 6% left");
+  });
+
+  it("keeps a small reserve distinct from zero", async () => {
+    const { emit } = renderStrip();
+    await emit({ routing: single({ status: "reserve", reason: "", reserve: 0.04, usageLeft: 0.03 }) });
+    expect(button()).toHaveTextContent("claudeAgent (no pool) · 0.03% left, 0.04% reserve");
+    await emit({ routing: single({ status: "reserve", reason: "", reserve: 0.004, usageLeft: 0.003 }) });
+    expect(button()).toHaveTextContent("claudeAgent (no pool) · <0.01% left, <0.01% reserve");
+  });
+
+  it.each([
+    ["above its reserve", { status: "ready", reason: "", reserve: 10, usageLeft: 40 }],
+    ["with reserve 0", { status: "ready", reason: "", reserve: 0, usageLeft: 3 }],
+    ["with unknown usage", { status: "ready", reason: "", reserve: 10, usageLeft: null }],
+  ])("shows no reserve warning %s", async (_, member) => {
+    const { emit } = renderStrip();
+    await emit({ routing: single(member) });
+    expect(button()).toHaveTextContent(/^claudeAgent \(no pool\)$/);
+    expect(button().querySelector(".route-note")).toBeNull();
+    expect(button().querySelector(".rdot")).toHaveAttribute("data-status", "ready");
+    fireEvent.focus(button());
+    expect(popover()).not.toHaveTextContent("reserve");
+  });
+
   it("opens on hover and closes when the pointer leaves", async () => {
     const user = userEvent.setup();
     const { emit } = renderStrip();
