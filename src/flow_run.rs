@@ -340,10 +340,28 @@ pub(crate) fn confirm_keys(runs: &[FlowRun]) -> Vec<String> {
 }
 
 pub(crate) fn unheld_keys(runs: &[FlowRun]) -> HashSet<String> {
-    runs.iter()
-        .filter(|r| (r.holds() || r.state == RunState::Done) && r.epic().is_some())
-        .flat_map(|r| r.members.iter().map(RunIssue::key))
-        .collect()
+    let mut out = HashSet::new();
+    for r in runs {
+        let Some(epic) = r.epic() else { continue };
+        if r.holds() {
+            out.extend(r.members.iter().map(RunIssue::key));
+        } else if r.state == RunState::Done {
+            let parents: Vec<String> =
+                std::iter::once(epic.to_ascii_lowercase()).chain(r.nested.iter().map(RunIssue::key)).collect();
+            for m in &r.members {
+                out.extend(parents.iter().map(|p| under_key(&m.key(), p)));
+            }
+        }
+    }
+    out
+}
+
+fn under_key(child: &str, parent: &str) -> String {
+    format!("{child}^{parent}")
+}
+
+pub(crate) fn unheld_under(unheld: &HashSet<String>, child: &str, parent: &str) -> bool {
+    unheld.contains(child) || unheld.contains(&under_key(child, parent))
 }
 
 fn started_body(run: &FlowRun) -> String {

@@ -829,13 +829,14 @@ epic's, such as `widgets#10`, and its repository is the epic's or no other
 known repository shares its name. The finish message names each member the
 run skipped, as `owner/name#N`, which is still open, so the watcher brings it
 to the user to rule on; the board's feed event names them too. Members of a
-finished epic run stay clear of the epic's own ticket, so a skipped one
-launches once the user clears what held it. Once every run member under a
+finished epic run stay clear of the tickets on that epic and its nested epics,
+so a skipped one launches once the user clears what held it. Once every run member under a
 nested epic is done, and every other sub-issue it had open at the start is
 closed, such as one that already had a ticket or one the run skipped as
 external, the watcher hears once that the nested epic can close. When some of
 those members are skipped and still open instead, the watcher hears it once
-with each skipped member named, and again once they close. With no
+with each skipped member named, and again once they close while the run is
+still open; after the run finishes, its finish message covers them. With no
 watcher yet, the notice waits for the first pick after one joins. Nested epics
 that come due together arrive in one message, deepest first, so an issue
 blocked by one can launch once it closes. `wf.flow.start` lists those tickets in `watchers`, and `wf.flow.runs()`

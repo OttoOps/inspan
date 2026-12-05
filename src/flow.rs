@@ -1786,9 +1786,10 @@ fn plan_flow(
         if !matches_opt_in(cfg.opt_in.as_ref(), &r, forced.contains(&slug_key)) || open.contains(&slug_key) {
             continue;
         }
-        if !unheld.contains(&slug_key)
-            && r.issue.parent.as_ref().is_some_and(|p| open.contains(&node_key(&p.repo, p.number)))
-        {
+        if r.issue.parent.as_ref().is_some_and(|p| {
+            let parent = node_key(&p.repo, p.number);
+            open.contains(&parent) && !crate::flow_run::unheld_under(unheld, &slug_key, &parent)
+        }) {
             parent_held.insert(slug_key);
             continue;
         }
@@ -4091,7 +4092,7 @@ impl Wf {
                 .filter_map(|t| ticket_repo_canonical(&live.covered, &live.aliases, t))
                 .map(|(r, n)| node_key(&r, n))
                 .any(|k| k == parent && !live.closed.contains(&k));
-            if has_ticket && !unheld.contains(&node_key(&i.repo, i.number)) {
+            if has_ticket && !crate::flow_run::unheld_under(&unheld, &node_key(&i.repo, i.number), &parent) {
                 return Ok(Some(format!("its parent {} has a ticket now", p.label)));
             }
         }

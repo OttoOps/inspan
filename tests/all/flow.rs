@@ -9507,6 +9507,25 @@ async fn a_skipped_member_of_a_finished_epic_run_queues_once_cleared() {
 }
 
 #[tokio::test]
+async fn a_skipped_member_of_a_finished_epic_run_moved_under_another_epic_stays_held() {
+    let h = flowing(4);
+    two_sub_epic(&h);
+    issue(&h, REPO, 20, &[], 5);
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    relabel(&h, 12, &[FLOW, "blocked: external"]);
+    finish(&h, 11).await;
+    ticket(&h, "mcp:t20", "widgets#20").await;
+
+    h.github.set_parent(REPO, 12, (REPO, 20));
+    relabel(&h, 12, &[FLOW]);
+    reconcile(&h).await;
+
+    let f = flow(&h).await;
+    assert_eq!(f["queue"], json!([]), "widgets#20's ticket holds it: {f}");
+}
+
+#[tokio::test]
 async fn a_nested_epics_notice_waits_for_its_skipped_external_sub_issue_to_close() {
     let h = flowing(4);
     for n in [10, 11, 12, 14] {
