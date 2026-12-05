@@ -897,7 +897,7 @@ export function NeedsYou() {
   const known = seenKeys.current;
   for (const x of slots) if ("card" in x && known && !known.has(x.key)) arriving.current.set(x.key, at + flashMs());
   if (board && tree) seenKeys.current = new Set([...(known ?? []), ...slots.map((x) => x.key)]);
-  const wake = Math.min(...[...gone.current.values()].map((g) => g.until), ...arriving.current.values());
+  const wake = Math.min(...[...gone.current.values()].filter((g) => g.until > at).map((g) => g.until), ...arriving.current.values());
   useEffect(() => {
     if (wake === Infinity) return;
     const t = window.setTimeout(() => {
