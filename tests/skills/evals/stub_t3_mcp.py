@@ -3,7 +3,8 @@
 
 It lists the T3 tools a workflow thread sees, answers each call from a fixture
 file, and appends every call to a log, so an eval can assert what a run asked
-T3 to do without a real T3 server.
+T3 to do without a real T3 server. A fixture that is a list answers its tool's
+calls in turn, and its last reply answers every later call.
 """
 import json
 import os
@@ -39,6 +40,14 @@ def log(name, args):
             f.write(json.dumps({"tool": name, "input": args}) + "\n")
 
 
+def calls_so_far(name):
+    path = os.environ.get("T3_STUB_LOG")
+    if not path or not os.path.exists(path):
+        return 1
+    with open(path) as f:
+        return sum(1 for line in f if line.strip() and json.loads(line)["tool"] == name)
+
+
 def tool(name):
     return {"name": name, "description": DESCRIPTIONS.get(name, f"T3 Code tool {name}."),
             "inputSchema": {"type": "object", "additionalProperties": True}}
@@ -56,6 +65,8 @@ def handle(msg):
         args = msg["params"].get("arguments") or {}
         log(name, args)
         reply = fixtures().get(name, {"ok": True})
+        if isinstance(reply, list):
+            reply = reply[min(calls_so_far(name), len(reply)) - 1]
         return {"content": [{"type": "text", "text": json.dumps(reply)}]}
     if method == "ping":
         return {}

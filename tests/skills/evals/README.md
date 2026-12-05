@@ -36,7 +36,9 @@ gets its own sandbox under `--out` (a temporary folder by default):
   `python3` and `claude`) then `/usr/bin:/bin`;
 - a stub `t3-code` MCP server that logs each call and a T3 Code runtime note
   in the sandbox's `CLAUDE.md`, so a prompt runs as it would in a T3 Code
-  thread (`env: "plain"` drops both);
+  thread (`env: "plain"` drops both); a `setup.t3` reply that is a list
+  answers its tool's calls in turn and repeats its last, so a review-loop
+  eval can hand each round its own verdict;
 - with an `inspan` list in the eval's `setup`, a stub inspan server whose
   `execute` runs no code: each call gets the `result` (or `error`) of the
   first rule whose `match` regular expression finds the submitted code, and a
