@@ -94,6 +94,18 @@ describe("Dependency graph pane", () => {
     const xnode = (n: number) => document.querySelector<HTMLElement>(`.xnode[data-id="${zid(n)}"]`);
     const tile = (g: string) => document.querySelector<HTMLElement>(`.gzn[data-group="${g}"]`)!;
 
+    it("shows a triage failure while grouped", async () => {
+      const startTriage = vi.fn(async () => {
+        throw new Error("a triage is already running");
+      });
+      const { user } = await mountPane(<GraphPane />, flowState(), { flow: zoomView(), api: { startTriage } });
+      await settle();
+      await user.click(within(screen.getByRole("group", { name: "Graph zoom level" })).getByRole("button", { name: "Grouped3" }));
+      await user.click(screen.getByRole("button", { name: "Triage DAG" }));
+      await settle();
+      expect(screen.getByRole("region", { name: "DAG triage proposals" })).toHaveTextContent("Could not start DAG triage: a triage is already running");
+    });
+
     it("switches between grouped, an expanded initiative and every issue", async () => {
       const { user, inspected } = await mountPane(<GraphPane />, flowState(), { flow: zoomView() });
       await settle();

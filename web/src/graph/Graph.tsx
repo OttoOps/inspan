@@ -584,7 +584,7 @@ export function GraphPane() {
           </ul>
         </div>
       ) : null}
-      {syncShown && !zoomed ? (
+      {syncShown ? (
         <SyncResult
           shown={syncShown}
           label={label}
@@ -594,17 +594,15 @@ export function GraphPane() {
           }}
         />
       ) : null}
-      {zoomed ? null : (
-        <TriageBox
-          triage={triage}
-          startErr={startErr}
-          onCloseStartErr={() => {
-            focusFirst(triageBtn.current, box.current);
-            setStartErr(null);
-          }}
-          onSaid={setSaid}
-        />
-      )}
+      <TriageBox
+        triage={triage}
+        startErr={startErr}
+        onCloseStartErr={() => {
+          focusFirst(triageBtn.current, box.current);
+          setStartErr(null);
+        }}
+        onSaid={setSaid}
+      />
       {zoomed && zm && ctx ? (
         <GraphZoom
           m={zm}
