@@ -211,14 +211,24 @@ export interface Dispatch {
 export const tixKey = (t: Ticket) => t.thread || `pending:${t.label}`;
 export const issueRef = (t: Ticket) => t.liveIssue || t.issue;
 export const parentRef = (t: Ticket) => t.liveParentIssue || t.parentIssue;
+const nodeByRefs = (fx: FlowIndex, ...refs: (string | null | undefined)[]) => {
+  for (const r of refs) {
+    const n = r ? fx.nodes.get(refKey(r)) : undefined;
+    if (n) return n;
+  }
+  return undefined;
+};
 
-function initiativeOf(t: Ticket, fx: FlowIndex, n: GraphNode | null, parents: Set<string>, rootOf: (p: string) => string): string {
+function initiativeOf(t: Ticket, fx: FlowIndex, n: GraphNode | null, parents: Set<string>, rootOf: (p: string) => string, epicInit: Map<string, string>): string {
   if (fx.rollups.size) {
     const own = t.thread ? fx.initOfThread.get(t.thread) : undefined;
     if (own && own !== AD_HOC && (n || !own.startsWith("epic:") || !t.tracker || t.tracker === "github")) return own;
     if (n?.initiativeId && fx.rollups.has(n.initiativeId)) return n.initiativeId;
-    const p = parentRef(t) ? fx.nodes.get(refKey(parentRef(t))) : undefined;
+    const p = nodeByRefs(fx, t.parentIssue, t.liveParentIssue);
     if (p?.initiativeId && fx.rollups.has(p.initiativeId)) return p.initiativeId;
+    const pr = parentRef(t);
+    const e = pr ? epicInit.get(refKey(rootOf(pr))) : undefined;
+    if (e) return e;
   }
   const parent = parentRef(t);
   if (parent) return `epic:${refKey(rootOf(parent))}`;
@@ -319,12 +329,17 @@ export function dispatchOf(
     }
     return p;
   };
+  const epicInit = new Map<string, string>();
+  for (const t of every) {
+    const own = isWatcher(t) && t.thread ? fx.initOfThread.get(t.thread) : undefined;
+    if (own && own !== AD_HOC) for (const r of [t.issue, t.liveIssue]) if (r) epicInit.set(refKey(r), own);
+  }
   const byId = new Map<string, TicketGroup>();
   const groupOf = new Map<string, string>();
   const placed = (t: Ticket, i: number): [string, TicketRow] => {
     const cs = (t.thread && needs.get(t.thread)) || [];
-    const n = (t.thread ? fx.byThread.get(t.thread) : undefined) ?? (issueRef(t) ? fx.nodes.get(refKey(issueRef(t))) : undefined) ?? null;
-    return [initiativeOf(t, fx, n, parents, rootOf), { t, i, key: tixKey(t), cards: cs, n, st: rowState(t, cs), watcher: isWatcher(t) }];
+    const n = (t.thread ? fx.byThread.get(t.thread) : undefined) ?? nodeByRefs(fx, t.issue, t.liveIssue) ?? null;
+    return [initiativeOf(t, fx, n, parents, rootOf, epicInit), { t, i, key: tixKey(t), cards: cs, n, st: rowState(t, cs), watcher: isWatcher(t) }];
   };
   open.forEach((t, i) => {
     const [id, row] = placed(t, i);

@@ -155,6 +155,19 @@ describe("Initiatives pane", () => {
     expect(cells("epic:acme/widgets#20").slice(1, 3)).toEqual(["Advancing", "1 open · 1 running"]);
   });
 
+  it("keeps old-slug and new-slug children with their watcher's run on a graph read before the rename", () => {
+    const old = { id: "acme/gadgets#20", repo: "acme/gadgets" };
+    const flow = flowWith([rollup("run-1", { ticketThreads: ["th-20"] })], [node(20, "run-1", old), node(21, "run-1", { id: "acme/gadgets#21", repo: "acme/gadgets", parent: "acme/gadgets#20", ticket: null })]);
+    const tree = [
+      ticket(20, { issue: "acme/gadgets#20", liveIssue: "acme/widgets#20", isEpicWatcher: true }),
+      ticket(22, { parentIssue: "acme/widgets#20" }),
+      ticket(23, { issue: "acme/gadgets#23", liveIssue: "acme/widgets#23", parentIssue: "acme/gadgets#20", liveParentIssue: "acme/widgets#20" }),
+      ticket(24, { parentIssue: "acme/gadgets#21", liveParentIssue: "acme/widgets#21" }),
+    ];
+    const d = dispatchOf(tree, [], new FlowIndex(flow), { stallThresholdMins: 240, now: NOW });
+    expect(d.groups.map((g) => [g.id, g.rows.map((r) => r.t.thread)])).toEqual([["run-1", ["th-20", "th-22", "th-23", "th-24"]]]);
+  });
+
   it("counts an epic ticket whose run closed as work, though its epic_run gate stays", async () => {
     const tree = [
       ticket(20, { gate: "epic_run", status: "running", lastProgressAt: minsAgo(1) }),
