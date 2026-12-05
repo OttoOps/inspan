@@ -136,7 +136,7 @@ a.hbtn { text-decoration: none; }
 .conn-facts { display: none; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 :root[data-layout="workspace"] .conn-facts, .app[data-offline] .conn-facts { display: inline; }
 .stale { color: var(--need); font-family: var(--mono); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.02em; }
-.app[data-offline] :is(.pane-body, .pane-summary, .side-count, .vtab-n, .t-need, .t-slots, .t-wait, .t-merged, .route-btn) { opacity: 0.5; filter: grayscale(0.6); }
+.app[data-offline] :is(.pane-body, .pane-summary, .side-count, .vtab-n, .t-need, .t-slots, .t-wait, .t-merged, .route-btn) { filter: grayscale(1); }
 
 .t-need {
   position: relative; z-index: 56;

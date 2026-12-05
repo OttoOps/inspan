@@ -39,6 +39,18 @@ const ping = (page: Page) =>
   });
 const status = (page: Page) => page.locator(".conn-short");
 
+function opensOn(page: Page, target: "window" | "document", type: string): Promise<number> {
+  return page.evaluate(
+    ([on, name]) => {
+      const streams = (window as unknown as StreamWindow).__streams;
+      const before = streams.length;
+      (on === "window" ? window : document).dispatchEvent(new Event(name));
+      return streams.length - before;
+    },
+    [target, type] as const,
+  );
+}
+
 async function openLive(page: Page): Promise<void> {
   await page.clock.install();
   await silentStream(page, boardState());
@@ -60,14 +72,15 @@ test("goes offline when an open stream falls silent, and reconnects when the net
   await expect(page.locator(".conn-facts")).toBeVisible();
   await expect(page.locator(".conn-facts")).toHaveText(/^Data from \d{1,2}:\d{2}$/);
   await expect(page.locator(".app")).toHaveAttribute("data-offline", "");
-  expect(await page.locator(".pane-body").first().evaluate((el) => getComputedStyle(el).opacity)).toBe("0.5");
-  expect(await page.locator(".t-slots").evaluate((el) => getComputedStyle(el).opacity)).toBe("0.5");
-  expect(await page.locator(".conn").evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+  expect(await page.locator(".pane-body").first().evaluate((el) => getComputedStyle(el).filter)).toBe("grayscale(1)");
+  expect(await page.locator(".t-slots").evaluate((el) => getComputedStyle(el).filter)).toBe("grayscale(1)");
+  expect(await page.locator(".t-slots").evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+  expect(await page.locator(".conn").evaluate((el) => getComputedStyle(el).filter)).toBe("none");
 
   await page.clock.runFor(5000);
   await expect(status(page)).toHaveText("Offline, reconnecting");
   await speak(page, true);
-  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  expect(await opensOn(page, "window", "online")).toBe(1);
   await expect(status(page)).toHaveText("Live");
   await expect(page.locator(".app")).not.toHaveAttribute("data-offline");
   expect(await page.evaluate(() => (window as unknown as StreamWindow).__page)).toBe("same");
@@ -80,7 +93,7 @@ test("reconnects at once when the tab becomes visible again", async ({ page }) =
   await page.clock.runFor(SILENCE_MS);
   await expect(status(page)).toHaveText("Offline, reconnecting");
   await speak(page, true);
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  expect(await opensOn(page, "document", "visibilitychange")).toBe(1);
   await expect(status(page)).toHaveText("Live");
   expect(await page.evaluate(() => (window as unknown as StreamWindow).__page)).toBe("same");
 });
