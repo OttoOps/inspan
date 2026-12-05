@@ -17136,7 +17136,8 @@ el("gz-sum").children[0].dispatch("click");
 const expanded = {{ mode: gzMode(), head: el("gz-exp-h").textContent, note: el("gz-exp-note").textContent, cols: gzCols(),
   hot: cls("acme/w#103"), cross: cls("acme/l#58"), down: cls("acme/w#108"), dim: cls("acme/w#101"),
   meta: ["acme/w#100", "acme/w#103", "acme/w#105", "acme/w#108"].map((id) => xnode(id).querySelector(".xm").textContent),
-  strip: el("gz-sum").classList.contains("compact"), pressed: el("gz-sum").children[0].getAttribute("aria-expanded") }};
+  strip: el("gz-sum").classList.contains("compact"), pressed: el("gz-sum").children[0].getAttribute("aria-expanded"),
+  label: el("gz-seg").querySelector('[data-gz="expanded"]').textContent, cp: el("gz-cp").getAttribute("aria-pressed") }};
 setFilter({{ q: "w#105" }});
 await settle();
 const filtered = {{ n105: cls("acme/w#105"), n101: cls("acme/w#101"), sums: el("gz-sum").children.map((b) => b.classList.contains("out")),
@@ -17180,7 +17181,7 @@ return {{ auto, grouped, expanded, filtered, inspected, back, collapsed, traced,
     assert_eq!(g["expand"], "Expand Sync engine v2", "{r}");
     assert_eq!(
         g["banner"],
-        "Critical holding edge: w#103 (Sync engine v2) blocks 2 direct (l#58, w#105) and 3 transitive (+w#108), crossing into Billing via l#58.Go to card",
+        "Critical holding edge: w#103 (Sync engine v2) blocks 2 direct (l#58, w#105) and 1 transitive (+w#108, 3 total), crossing into Billing via l#58.Go to card",
         "{r}"
     );
     assert_eq!(
@@ -17227,6 +17228,11 @@ return {{ auto, grouped, expanded, filtered, inspected, back, collapsed, traced,
     );
     let x = &r["expanded"];
     assert_eq!((&x["mode"], &x["strip"], &x["pressed"]), (&json!("expanded"), &json!(true), &json!("true")), "{r}");
+    assert_eq!(
+        (&x["label"], &x["cp"]),
+        (&json!("Expanded: Sync engine v2"), &json!("true")),
+        "the open group names its state, and Critical path is pressed once the bottleneck leads the open group: {r}"
+    );
     assert_eq!(x["head"], "Sync engine v2 expanded (run-1 · epic w#100 · 5 issues)", "{r}");
     assert_eq!(
         x["note"], "Critical path: w#103 holds 2 direct + 1 transitive (3 total, incl. l#58 in another group)",
@@ -17273,6 +17279,107 @@ return {{ auto, grouped, expanded, filtered, inspected, back, collapsed, traced,
     );
     assert_eq!(r["critical"], json!({"mode": "expanded", "focus": "acme/w#103", "pressed": "true"}), "{r}");
     assert_eq!(r["all"], json!({"mode": null, "svg": true, "gz": false, "saved": "all"}), "{r}");
+}
+
+#[tokio::test]
+async fn graph_zoom_banner_and_header_count_what_the_view_draws() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{INITS}
+{GZ}
+const edges = [
+  {{ from: "acme/w#103", to: "acme/l#58", kind: "blockedBy", source: "github" }},
+  {{ from: "acme/w#101", to: "acme/w#100", kind: "parent", source: "github" }},
+  {{ from: "acme/w#105", to: "acme/w#103", kind: "prStack", source: "git" }},
+  {{ from: "acme/w#108", to: "acme/w#103", kind: "codeDep", source: "code", modules: ["src/c.rs -> src/a.rs"] }},
+  {{ from: "acme/w#105", to: "acme/l#58", kind: "fileConflict", source: "code", files: ["src/b.rs"] }},
+  {{ from: "acme/w#101", to: "acme/w#108", kind: "fileConflict", source: "code", files: ["src/d.rs"] }},
+];
+const shallow = graph.map((n) => n.id === "acme/w#105" ? {{ ...n, unlocks: [] }} : n);
+const seg = (k) => el("gz-seg").querySelector('[data-gz="' + k + '"]');
+const read = () => ({{ mode: gzMode(), banner: el("gz-bn").textContent, card: !!el("gz-bn").querySelector("button"), meta: el("gz-meta").textContent,
+  label: seg("expanded").textContent, cp: el("gz-cp").getAttribute("aria-pressed") }});
+view = flowView({{ initiatives, syncedAt: ago(1), stale: false, topBottleneck: tb, graph: {{ nodes: shallow, edges, warnings: [] }} }});
+emitState({{ ...full, cards: [gate], flow: true }});
+await settle();
+selectView("queue");
+await settle();
+seg("grouped").dispatch("click");
+const direct = read();
+view = flowView({{ initiatives, syncedAt: ago(1), stale: false, topBottleneck: tb, graph: {{ nodes: graph, edges, warnings: [] }} }});
+await loadFlow();
+await settle();
+const deep = read();
+el("gz-sum").children.find((b) => b.dataset.gnodeGroup === "run:run-2").dispatch("click");
+const other = read();
+el("gz-sum").children.find((b) => b.dataset.gnodeGroup === "run:run-1").dispatch("click");
+const home = read();
+xnode("acme/w#105").dispatch("click");
+closeDrawer(true);
+gzTraceNode(graph.find((n) => n.id === "acme/w#101"));
+const traced = read();
+emitState({{ ...full, flow: true, rev: 2 }});
+await settle();
+const carded = read();
+const lt = {{ ...tb, issueId: "acme/l#51", initiativeId: "run:run-2" }};
+const billing = graph.map((n) => n.id === "acme/l#51" ? {{ ...n, unlocks: ["acme/l#58"] }} : n.id === "acme/w#103" ? {{ ...n, unlocks: [] }} : n);
+view = flowView({{ initiatives, syncedAt: ago(1), stale: false, topBottleneck: lt, graph: {{ nodes: billing, edges, warnings: [] }} }});
+el("gz-collapse").dispatch("click");
+await loadFlow();
+await settle();
+const moved = read();
+return {{ direct, deep, other, home, traced, carded, moved }};
+}}"##
+        ),
+    );
+    let d = &r["direct"];
+    assert_eq!(d["mode"], "grouped", "{r}");
+    assert_eq!(
+        d["banner"],
+        "Critical holding edge: w#103 (Sync engine v2) blocks 2 direct (l#58, w#105), crossing into Billing via l#58.",
+        "direct-only reach drops the transitive clause, and with no card there is no button and no stray text: {r}"
+    );
+    assert_eq!(d["card"], false, "{r}");
+    assert!(!d["banner"].as_str().unwrap().contains("null"), "{r}");
+    assert_eq!(
+        d["meta"], "10 issues · 3 edges · 3 active initiatives",
+        "the header counts hard dependency, parent and PR-stack edges, not advisory code edges: {r}"
+    );
+    assert_eq!(d["label"], "Expand Sync engine v2", "{r}");
+    assert_eq!(
+        r["deep"]["banner"],
+        "Critical holding edge: w#103 (Sync engine v2) blocks 2 direct (l#58, w#105) and 1 transitive (+w#108, 3 total), crossing into Billing via l#58.",
+        "the transitive clause counts only the indirect adds and names the total: {r}"
+    );
+    assert_eq!(
+        (&r["other"]["mode"], &r["other"]["label"], &r["other"]["cp"]),
+        (&json!("expanded"), &json!("Expanded: Billing"), &json!("false")),
+        "{r}"
+    );
+    assert_eq!(
+        (&r["home"]["label"], &r["home"]["cp"]),
+        (&json!("Expanded: Sync engine v2"), &json!("true")),
+        "opening the bottleneck's group without a trace still shows it as the critical path: {r}"
+    );
+    assert_eq!(
+        (&r["traced"]["label"], &r["traced"]["cp"]),
+        (&json!("Expanded: Sync engine v2"), &json!("false")),
+        "tracing another node in the same group is not the critical path: {r}"
+    );
+    assert!(r["carded"]["banner"].as_str().unwrap().ends_with("via l#58.Go to card"), "{r}");
+    assert_eq!(r["carded"]["card"], true, "{r}");
+    assert_eq!(
+        (&r["moved"]["mode"], &r["moved"]["label"]),
+        (&json!("grouped"), &json!("Expand Billing")),
+        "Grouped offers to expand the group that holds the top bottleneck: {r}"
+    );
+    assert_eq!(r["moved"]["banner"], "Critical holding edge: l#51 (Billing) blocks 1 direct (l#58).", "{r}");
 }
 
 #[tokio::test]
