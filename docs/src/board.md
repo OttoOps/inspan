@@ -652,8 +652,9 @@ read returns.
 When the server refuses the session while Settings has unsaved edits, `/v2`
 keeps them in the tab's session storage and puts them back in Settings after
 you sign in again. Edits under `upstreams`, keys whose names look like
-secrets, and the raw text of the All keys editor are never stored; Settings
-says when it left something out.
+secrets, values or workflow text that look like a token or password, and the
+raw text of the All keys editor are never stored; Settings says when it left
+something out.
 
 | Section | Holds |
 |---|---|

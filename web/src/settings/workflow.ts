@@ -1,5 +1,6 @@
 import { WORKFLOW_SLOTS, type WorkflowSlot } from "../api/board";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { secretText } from "./stashKey";
 
 export const WF_SLOTS = WORKFLOW_SLOTS;
 export const WF_NONE = "\u0000none";
@@ -286,19 +287,32 @@ export function applySnapshot(s: WfState, d: WfData, seq: number): WfState | nul
 
 export interface WfStash {
   draft: SlotDrafts;
+  held?: WorkflowSlot[];
 }
+
+const texts = (v: unknown): string[] =>
+  typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(texts) : v && typeof v === "object" ? Object.values(v).flatMap(texts) : [];
 
 export function wfStash(s: WfState): WfStash | null {
   let draft: SlotDrafts = {};
-  for (const slot of WF_SLOTS) if (s.dirty[slot] && s.draft[slot] !== undefined) draft = withDraft(draft, slot, s.draft[slot]);
-  return Object.keys(draft).length ? { draft } : null;
+  const held: WorkflowSlot[] = [];
+  for (const slot of WF_SLOTS) {
+    const d = s.draft[slot];
+    if (!s.dirty[slot] || d === undefined) continue;
+    if (texts(d).some(secretText)) held.push(slot);
+    else draft = withDraft(draft, slot, d);
+  }
+  if (!Object.keys(draft).length && !held.length) return null;
+  return held.length ? { draft, held } : { draft };
 }
 
 export function wfRestore(v: WfStash | null): WfState {
   if (!v || !v.draft || typeof v.draft !== "object") return EMPTY_STATE;
   const slots = WF_SLOTS.filter((slot) => v.draft[slot] !== undefined);
+  const held = WF_SLOTS.filter((slot) => v.held?.includes(slot));
   const flag = <T,>(x: T) => Object.fromEntries(slots.map((slot) => [slot, x]));
-  return { ...EMPTY_STATE, draft: v.draft, dirty: flag(true), msg: flag({ text: "Unsaved. Kept from before you signed in." }) };
+  const lost = Object.fromEntries(held.map((slot) => [slot, { text: "Your edit from before you signed in was not kept: it may hold a secret.", tone: "bad" as const }]));
+  return { ...EMPTY_STATE, draft: v.draft, dirty: flag(true), msg: { ...flag({ text: "Unsaved. Kept from before you signed in." }), ...lost } };
 }
 
 export function resetDrafts(s: WfState): WfState {

@@ -31,21 +31,23 @@ describe("settings stash", () => {
       deny: ["a"],
       upstreams: { gh: { env: { TOKEN: "ghp_new" } } },
       githubApp: { privateKeyPath: "~/key.pem", appId: "Iv1" },
+      launch: { note: "use sk-live1234567890abcdef here" },
     };
     const bad = new Map([
       ["", { message: "Not valid JSON", text: '{"upstreams": {"gh": {"env": {"TOKEN": "ghp_new"' }],
       ["roles", { message: "Not valid JSON", text: "[1," }],
       ["board.feed", { message: "Enter a number." }],
     ]);
-    const s = confStash({ revision: "r1", tab: "board", base: BASE, draft, bad, renames: new Map(), newPool: "" });
+    const s = confStash({ revision: "r1", tab: "board", base: BASE, draft, bad, renames: new Map(), newPool: "", renaming: null, renameText: "" });
     expect(s?.edits.map((e) => e.path)).toEqual([["board", "feed"]]);
     expect(s?.bad).toEqual([["roles", { message: "Not valid JSON", text: "[1," }]]);
     expect(s?.held).toBe(true);
     expect(JSON.stringify(s)).not.toContain("ghp_new");
+    expect(JSON.stringify(s)).not.toContain("sk-live");
   });
 
   it("is empty when nothing changed and is read once", () => {
-    expect(confStash({ revision: "r1", tab: "board", base: BASE, draft: BASE, bad: new Map(), renames: new Map(), newPool: "" })).toBeNull();
+    expect(confStash({ revision: "r1", tab: "board", base: BASE, draft: BASE, bad: new Map(), renames: new Map(), newPool: "", renaming: null, renameText: "" })).toBeNull();
     stashPut("workflow", { draft: { review: "sol-loop" } });
     expect(stashTake("workflow")).toEqual({ draft: { review: "sol-loop" } });
     expect(stashTake("workflow")).toBeNull();
