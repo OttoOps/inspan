@@ -552,11 +552,11 @@ pub fn choose(inp: &Inputs) -> Result<Choice> {
     })
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MemberView {
-    pub family: Option<String>,
-    pub driver: Option<String>,
-    pub unready: Option<String>,
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Avoid<'a> {
+    pub instance: &'a str,
+    pub why: &'a str,
+    pub model: Option<&'a str>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -788,109 +788,28 @@ impl Wf {
         self.pick_from(name, None, driver, family.as_deref()).await
     }
 
-    pub(crate) async fn pick_avoiding(&self, name: &str, avoid: Option<(&str, &str)>) -> Result<Picked> {
+    pub(crate) async fn pick_avoiding(&self, name: &str, avoid: Option<Avoid<'_>>) -> Result<Picked> {
         self.pick_from(name, avoid, None, None).await
+    }
+
+    pub(crate) async fn could_pick(
+        &self,
+        name: &str,
+        avoid_driver: Option<&str>,
+        avoid_family: Option<&str>,
+    ) -> Result<()> {
+        self.plan(name, None, avoid_driver, avoid_family, false).await.map(|_| ())
     }
 
     async fn pick_from(
         &self,
         name: &str,
-        avoid: Option<(&str, &str)>,
+        avoid: Option<Avoid<'_>>,
         avoid_driver: Option<&str>,
         avoid_family: Option<&str>,
     ) -> Result<Picked> {
-        let mut pool = self.pool(name)?;
-        let caps = self.pool_capabilities(&pool).await?;
-        check_members(name, &pool, &caps)?;
-        let mut avoided = Vec::new();
-        if avoid_family.is_some() || avoid_driver.is_some() {
-            let config = pool.clone();
-            pool.members.retain(|m| {
-                let driver = provider(&caps, &m.instance_id).and_then(|p| p["driverKind"].as_str());
-                let reason = match (avoid_family, model_family(config.model_of(m))) {
-                    (Some(want), Some(family)) => (want == family).then_some(SAME_FAMILY),
-                    _ => (avoid_driver.is_some() && driver == avoid_driver).then_some(SAME_DRIVER),
-                };
-                avoided.extend(reason.map(|r| Skipped { instance_id: m.instance_id.clone(), reason: r.into() }));
-                reason.is_none()
-            });
-            if pool.members.is_empty() {
-                match (avoid_family, avoid_driver) {
-                    (Some(family), None) => {
-                        bail!("pool {name} has no member outside the {family} model family, the caller's")
-                    }
-                    (None, Some(driver)) => {
-                        bail!("pool {name} has no member that is not a {driver} instance, the caller's driver")
-                    }
-                    (family, driver) => bail!(
-                        "pool {name} has no member unlike the caller (the {} model family, the {} driver)",
-                        family.unwrap_or_default(),
-                        driver.unwrap_or_default()
-                    ),
-                }
-            }
-        }
-        if let Some((id, why)) = avoid {
-            let driver_of = |i: &str| provider(&caps, i).and_then(|p| p["driverKind"].as_str()).map(String::from);
-            let driver = driver_of(id);
-            let family = pool.members.iter().find(|m| m.instance_id == id).and_then(|m| model_family(pool.model_of(m)));
-            let config = pool.clone();
-            pool.members.retain(|m| {
-                let reason = if m.instance_id == id {
-                    Some(why.to_string())
-                } else {
-                    let d = driver_of(&m.instance_id);
-                    let f = model_family(config.model_of(m));
-                    match (driver.as_ref().filter(|want| d.as_ref() != Some(want)), family.zip(f)) {
-                        (Some(want), _) => Some(format!(
-                            "is a {} instance, not {want} like the thread",
-                            d.as_deref().unwrap_or("unknown")
-                        )),
-                        (None, Some((want, f))) if want != f => {
-                            Some(format!("runs a {f} model, not {want} like the thread"))
-                        }
-                        _ => None,
-                    }
-                };
-                let keep = reason.is_none();
-                avoided.extend(reason.map(|reason| Skipped { instance_id: m.instance_id.clone(), reason }));
-                keep
-            });
-            if pool.members.is_empty() {
-                let like = driver.map(|d| format!(" that is a {d} instance")).unwrap_or_default();
-                bail!("pool {name} has no member other than {id}{like}");
-            }
-        }
+        let (c, credits, pool, _g) = self.plan(name, avoid, avoid_driver, avoid_family, true).await?;
         let pool = &pool;
-        let running = match pool.strategy.as_str() {
-            "priority" => BTreeMap::new(),
-            _ => self.running_by_instance().await?,
-        };
-        let ids: Vec<String> = pool.members.iter().map(|m| m.instance_id.clone()).collect();
-        let usage = self.usage_of(&ids).await;
-        let _g = self.pool_lock.lock().await;
-        let limits = self.store.limits()?;
-        let credits = self.store.pool_credits(name)?;
-        let now = self.clock.now();
-        let usage = current(usage, now);
-        let config = self.config();
-        let c = choose(&Inputs {
-            name,
-            pool,
-            caps: &caps,
-            instances: &config.instances,
-            running: &running,
-            limits: &limits,
-            usage: &usage,
-            credits: &credits,
-            now,
-        })?;
-        let mut c = c;
-        for s in avoided {
-            let join = if c.skipped.is_empty() { "; skipped" } else { "," };
-            c.reason = format!("{}{join} {} {}", c.reason, s.instance_id, s.reason);
-            c.skipped.push(s);
-        }
         let at = self.now();
         let debit: BTreeMap<String, i64> = c
             .credits
@@ -928,37 +847,107 @@ impl Wf {
         })
     }
 
-    pub(crate) async fn pool_view(&self, name: &str) -> Option<Vec<MemberView>> {
-        let pool = self.config().pools.get(name).cloned()?;
-        let caps = self.pool_capabilities(&pool).await.ok();
-        let limits = self.store.limits().unwrap_or_default();
-        let now = self.clock.now();
-        let view = pool
-            .members
-            .iter()
-            .map(|m| {
-                let p = caps.as_ref().and_then(|c| provider(c, &m.instance_id));
-                let driver = p.and_then(|p| p["driverKind"].as_str()).map(String::from);
-                let unready = match (&caps, p) {
-                    (None, _) => None,
-                    (Some(_), None) => Some(format!("{} is not a T3 provider instance", m.instance_id)),
-                    (Some(_), Some(p)) => {
-                        match pool.driver.as_deref().filter(|w| !pool.mixed && driver.as_deref() != Some(*w)) {
-                            Some(want) => Some(format!("{} is not a {want} instance", m.instance_id)),
-                            None => member_state(&pool, m, p, active_limit(&limits, &m.instance_id, now), None)
-                                .why(&pool, m)
-                                .map(|why| format!("{} {why}", m.instance_id)),
+    async fn plan(
+        &self,
+        name: &str,
+        avoid: Option<Avoid<'_>>,
+        avoid_driver: Option<&str>,
+        avoid_family: Option<&str>,
+        lock: bool,
+    ) -> Result<(Choice, BTreeMap<String, i64>, PoolConfig, Option<tokio::sync::MutexGuard<'_, ()>>)> {
+        let mut pool = self.pool(name)?;
+        let caps = self.pool_capabilities(&pool).await?;
+        check_members(name, &pool, &caps)?;
+        let mut avoided = Vec::new();
+        if avoid_family.is_some() || avoid_driver.is_some() {
+            let config = pool.clone();
+            pool.members.retain(|m| {
+                let driver = provider(&caps, &m.instance_id).and_then(|p| p["driverKind"].as_str());
+                let reason = match (avoid_family, model_family(config.model_of(m))) {
+                    (Some(want), Some(family)) => (want == family).then_some(SAME_FAMILY),
+                    _ => (avoid_driver.is_some() && driver == avoid_driver).then_some(SAME_DRIVER),
+                };
+                avoided.extend(reason.map(|r| Skipped { instance_id: m.instance_id.clone(), reason: r.into() }));
+                reason.is_none()
+            });
+            if pool.members.is_empty() {
+                match (avoid_family, avoid_driver) {
+                    (Some(family), None) => {
+                        bail!("pool {name} has no member outside the {family} model family, the caller's")
+                    }
+                    (None, Some(driver)) => {
+                        bail!("pool {name} has no member that is not a {driver} instance, the caller's driver")
+                    }
+                    (family, driver) => bail!(
+                        "pool {name} has no member unlike the caller (the {} model family, the {} driver)",
+                        family.unwrap_or_default(),
+                        driver.unwrap_or_default()
+                    ),
+                }
+            }
+        }
+        if let Some(Avoid { instance: id, why, model }) = avoid {
+            let driver_of = |i: &str| provider(&caps, i).and_then(|p| p["driverKind"].as_str()).map(String::from);
+            let driver = driver_of(id);
+            let family = model.and_then(model_family).or_else(|| {
+                pool.members.iter().find(|m| m.instance_id == id).and_then(|m| model_family(pool.model_of(m)))
+            });
+            let config = pool.clone();
+            pool.members.retain(|m| {
+                let reason = if m.instance_id == id {
+                    Some(why.to_string())
+                } else {
+                    let d = driver_of(&m.instance_id);
+                    let f = model_family(config.model_of(m));
+                    match (driver.as_ref().filter(|want| d.as_ref() != Some(want)), family.zip(f)) {
+                        (Some(want), _) => Some(format!(
+                            "is a {} instance, not {want} like the thread",
+                            d.as_deref().unwrap_or("unknown")
+                        )),
+                        (None, Some((want, f))) if want != f => {
+                            Some(format!("runs a {f} model, not {want} like the thread"))
                         }
+                        _ => None,
                     }
                 };
-                MemberView {
-                    family: model_family(pool.model_of(m)).map(String::from),
-                    driver: driver.or_else(|| pool.driver.clone().filter(|_| !pool.mixed)),
-                    unready,
-                }
-            })
-            .collect();
-        Some(view)
+                let keep = reason.is_none();
+                avoided.extend(reason.map(|reason| Skipped { instance_id: m.instance_id.clone(), reason }));
+                keep
+            });
+            if pool.members.is_empty() {
+                let like = driver.map(|d| format!(" that is a {d} instance")).unwrap_or_default();
+                bail!("pool {name} has no member other than {id}{like}");
+            }
+        }
+        let running = match pool.strategy.as_str() {
+            "priority" => BTreeMap::new(),
+            _ => self.running_by_instance().await?,
+        };
+        let ids: Vec<String> = pool.members.iter().map(|m| m.instance_id.clone()).collect();
+        let usage = self.usage_of(&ids).await;
+        let guard = if lock { Some(self.pool_lock.lock().await) } else { None };
+        let limits = self.store.limits()?;
+        let credits = self.store.pool_credits(name)?;
+        let now = self.clock.now();
+        let usage = current(usage, now);
+        let config = self.config();
+        let mut c = choose(&Inputs {
+            name,
+            pool: &pool,
+            caps: &caps,
+            instances: &config.instances,
+            running: &running,
+            limits: &limits,
+            usage: &usage,
+            credits: &credits,
+            now,
+        })?;
+        for s in avoided {
+            let join = if c.skipped.is_empty() { "; skipped" } else { "," };
+            c.reason = format!("{}{join} {} {}", c.reason, s.instance_id, s.reason);
+            c.skipped.push(s);
+        }
+        Ok((c, credits, pool, guard))
     }
 
     pub(crate) fn hold(&self, picked: Picked) -> HeldPick {

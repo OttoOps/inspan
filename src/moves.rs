@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use crate::board::{BOARD, Card, NewCard};
 use crate::clock::local_clock;
 use crate::harness::{Delivery, HarnessError, Message, ModelSelection, Organize, ReadThread, Thread, to_json};
-use crate::pools::MoveOnLimit;
+use crate::pools::{Avoid, MoveOnLimit};
 use crate::store::Rebind;
 use crate::wf::{WATCHER, Wf};
 
@@ -190,7 +190,8 @@ impl Wf {
             bail!("{} ran again after its usage limit, so nothing was moved", o.title);
         }
         let why = "is the member the thread stopped on";
-        let picked = self.pick_avoiding(&o.pool, Some((&o.instance_id, why))).await?;
+        let avoid = Avoid { instance: &o.instance_id, why, model: th.model.as_deref() };
+        let picked = self.pick_avoiding(&o.pool, Some(avoid)).await?;
         let key = fork_key(old, &o.run);
         let new = match self.store.meta_get(&key)? {
             Some(new) => new,

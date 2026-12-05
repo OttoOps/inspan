@@ -215,9 +215,10 @@ parent and a child, and the service keeps every link and message in its store.
   mixed pool runs on another provider than the worker. `avoidFamily` skips
   every member whose model is of that model family, such as `claude`,
   `gpt` or `gemini`, whatever its driver, each with the reason
-  `same family as caller`. A model id stands for its own family. A member
-  whose family its model id does not show is kept, unless `avoidDriver` is
-  also given and the member is of that driver.
+  `same family as caller`. A model id stands for its own family. With both,
+  a member whose family its model id shows is judged by family alone, so
+  `avoidDriver` then skips only members of that driver whose family is
+  unknown.
 - `wf.picked({ pick, thread })` records the thread a pick launched. The board
   offers to move a thread to another member when it stops on a usage limit,
   as [Moving a limited thread](config.md#moving-a-limited-thread) describes,

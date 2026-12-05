@@ -2726,7 +2726,7 @@ impl Resolved {
         }
         let mut out = Value::Object(out);
         let worker = Caller::worker(&out, caps, None);
-        choose_reviewer(&mut out[REVIEWER_ROLE], &worker, caps, &|_| PoolLook::Unchecked);
+        choose_reviewer(&mut out[REVIEWER_ROLE], &worker, caps, &|_, _| PoolLook::Unchecked);
         out
     }
 
@@ -2958,6 +2958,13 @@ pub fn effort_option(entry: &Value) -> Option<(Vec<String>, Option<String>)> {
     None
 }
 
+pub fn offers_effort(entry: &Value, effort: &str) -> bool {
+    entry["options"].as_array().into_iter().flatten().any(|o| {
+        o["id"].as_str().is_some_and(|i| EFFORT_OPTIONS.contains(&i))
+            && o["values"].as_array().is_some_and(|v| v.iter().any(|x| x == effort))
+    })
+}
+
 fn effort_values(entry: &Value) -> Option<Vec<String>> {
     effort_option(entry).map(|(vals, _)| vals)
 }
@@ -2971,10 +2978,10 @@ pub fn check_model(spec: &Map<String, Value>, caps: &Value) -> Option<String> {
         return Some(format!("T3 offers no enabled provider with model {model}{on}"));
     }
     if let Some(effort) = spec.get("effort").and_then(Value::as_str).filter(|e| !e.is_empty()) {
-        let allowed: Vec<Option<Vec<String>>> = offers.iter().map(|(_, m)| effort_values(m)).collect();
-        if allowed.iter().any(|a| a.as_ref().is_some_and(|v| v.iter().any(|x| x == effort))) {
+        if offers.iter().any(|(_, m)| offers_effort(m, effort)) {
             return None;
         }
+        let allowed: Vec<Option<Vec<String>>> = offers.iter().map(|(_, m)| effort_values(m)).collect();
         return match allowed.iter().flatten().next() {
             Some(first) => Some(format!("effort {effort} is not offered for {model}{on} ({})", first.join(", "))),
             None => Some(format!("effort {effort} is not offered for {model}{on} (no effort options)")),
@@ -3037,7 +3044,7 @@ fn chain_entry(m: &ModelSlot, chain: &[Map<String, Value>], caps: &Caps) -> Valu
         .collect();
     let mut out =
         json!({"slot": format!("model.{}", m.role), "source": m.source, "spec": Value::Null, "chain": candidates});
-    choose_reviewer(&mut out, &Caller::default(), caps, &|_| PoolLook::Unchecked);
+    choose_reviewer(&mut out, &Caller::default(), caps, &|_, _| PoolLook::Unchecked);
     out
 }
 
@@ -3102,7 +3109,8 @@ pub struct Side {
 pub enum PoolLook {
     Unchecked,
     Missing,
-    Members(Vec<Side>),
+    Unrunnable(String),
+    Ready { unlike: bool },
 }
 
 pub fn instance_driver(caps: &Value, id: &str) -> Option<String> {
@@ -3122,8 +3130,7 @@ pub fn spec_drivers(spec: &Value, caps: Option<&Value>) -> Vec<String> {
         (_, Some(model)) => {
             let offers = model_offers(caps, model, spec["provider"].as_str());
             let effort = spec["effort"].as_str().filter(|e| !e.is_empty());
-            let fits =
-                |e: &Value| effort.is_none_or(|want| effort_values(e).is_some_and(|v| v.iter().any(|x| x == want)));
+            let fits = |e: &Value| effort.is_none_or(|want| offers_effort(e, want));
             let fitting: Vec<&(String, Value)> = offers.iter().filter(|(_, e)| fits(e)).collect();
             let usable = if fitting.is_empty() { offers.iter().collect() } else { fitting };
             usable.iter().filter_map(|(id, _)| driver_of(id)).collect()
@@ -3177,60 +3184,64 @@ pub fn spec_label(spec: &Value) -> String {
     t
 }
 
-const CHOICE_KEYS: &[&str] =
-    &["spec", "note", "problem", "chosen", "skipped", "reason", "warning", "caller", "avoidFamily", "avoidDriver"];
+const CHOICE_KEYS: &[&str] = &[
+    "spec",
+    "note",
+    "problem",
+    "chosen",
+    "skipped",
+    "reason",
+    "warning",
+    "caller",
+    "avoidFamily",
+    "avoidDriver",
+    "workerWarning",
+];
 
-pub fn choose_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &dyn Fn(&str) -> PoolLook) {
+pub fn choose_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &dyn Fn(&str, &Caller) -> PoolLook) {
     let Some(mut chain) = entry["chain"].as_array().cloned() else { return };
     if let Some(o) = entry.as_object_mut() {
         o.retain(|k, _| !CHOICE_KEYS.contains(&k.as_str()));
+    }
+    let mut looks: Vec<Option<PoolLook>> = Vec::new();
+    for c in chain.iter_mut() {
+        let look = c["spec"]["pool"].as_str().filter(|_| c["problem"].is_null()).map(|p| pools(p, caller));
+        if let Some(PoolLook::Unrunnable(why)) = &look {
+            c["problem"] = json!(why);
+        }
+        looks.push(look);
     }
     let label = |i: usize| format!("[{i}] {}", spec_label(&chain[i]["spec"]));
     let mut skipped: Vec<(usize, String)> = Vec::new();
     let mut first_usable: Option<(usize, Value)> = None;
     let mut chosen: Option<(usize, Value)> = None;
-    let mut unrunnable: Vec<(usize, String)> = Vec::new();
     for (i, c) in chain.iter().enumerate() {
         if let Some(p) = c["problem"].as_str() {
             skipped.push((i, p.to_string()));
             continue;
         }
         let mut avoid = json!({});
-        let like = match c["spec"]["pool"].as_str() {
-            Some(pool) => match pools(pool) {
+        let like = match (&looks[i], c["spec"]["pool"].as_str()) {
+            (Some(look), Some(pool)) => match look {
                 PoolLook::Missing => {
                     skipped.push((i, format!("pool {pool} is not in inspan's config")));
                     continue;
                 }
-                PoolLook::Unchecked => Likeness::Unknown,
-                PoolLook::Members(sides) => {
-                    let ready: Vec<&Side> = sides.iter().filter(|s| s.unready.is_none()).collect();
-                    if ready.is_empty() {
-                        let why: Vec<String> = sides.iter().filter_map(|s| s.unready.clone()).collect();
-                        let why = format!("no member of pool {pool} can run: {}", why.join("; "));
-                        unrunnable.push((i, why.clone()));
-                        skipped.push((i, why));
-                        continue;
+                PoolLook::Unchecked | PoolLook::Unrunnable(_) => Likeness::Unknown,
+                PoolLook::Ready { unlike: false } => {
+                    Likeness::Same(format!("every member that can run is like {}", caller.from))
+                }
+                PoolLook::Ready { unlike: true } => {
+                    if caller.family.is_some() {
+                        avoid["avoidFamily"] = json!(caller.family);
                     }
-                    let likes: Vec<Likeness> = ready.iter().map(|s| likeness(s, caller)).collect();
-                    match likes.iter().find_map(|l| if let Likeness::Same(r) = l { Some(r.clone()) } else { None }) {
-                        Some(why) if likes.iter().all(|l| matches!(l, Likeness::Same(_))) => {
-                            Likeness::Same(format!("every member that can run is the {why}"))
-                        }
-                        Some(_) => {
-                            if caller.family.is_some() {
-                                avoid["avoidFamily"] = json!(caller.family);
-                            }
-                            if caller.driver.is_some() {
-                                avoid["avoidDriver"] = json!(caller.driver);
-                            }
-                            Likeness::Other
-                        }
-                        None => Likeness::Other,
+                    if caller.driver.is_some() {
+                        avoid["avoidDriver"] = json!(caller.driver);
                     }
+                    Likeness::Other
                 }
             },
-            None => {
+            _ => {
                 let side = Side {
                     family: c["spec"]["model"].as_str().and_then(model_family).map(String::from),
                     drivers: spec_drivers(&c["spec"], caps.get()),
@@ -3294,9 +3305,6 @@ pub fn choose_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &
             o.insert("problem".into(), json!(format!("no reviewer candidate can run: {}", skipped_text.join("; "))));
             o.insert("reason".into(), json!(format!("skipped {}", skipped_text.join("; "))));
         }
-    }
-    for (i, why) in unrunnable {
-        chain[i]["problem"] = json!(why);
     }
     o.insert("chain".into(), json!(chain));
     o.insert(

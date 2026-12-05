@@ -1438,6 +1438,34 @@ async fn a_move_in_a_mixed_pool_keeps_the_thread_on_its_model_family() {
 }
 
 #[tokio::test]
+async fn a_move_keeps_the_family_the_thread_ran_even_after_a_config_change() {
+    let members = json!([{"instanceId": "codex-a", "model": ASTRA, "effort": "xhigh"},
+                         {"instanceId": "codex-c", "model": "claude-sonnet-5-5", "effort": "high"},
+                         {"instanceId": "codex-b", "model": ASTRA, "effort": "xhigh"}]);
+    let c = json!({"pools": {"frontier": {"mixed": true, "strategy": "priority", "members": members}},
+                   "board": {"pool": "frontier"}});
+    let h = H::build(Vec::new(), Config::from_value(c).unwrap());
+    let mut sonnet = codex("codex-a");
+    sonnet["models"].as_array_mut().unwrap().push(json!({"id": "claude-sonnet-5-5"}));
+    h.fake.set_providers(vec![sonnet, provider("codex-c", "codex", &["claude-sonnet-5-5"]), codex("codex-b")]);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    let old = launch(&h, 47).await["thread"].as_str().unwrap().to_string();
+    limit_stop_on(&h, &old);
+    mark(&h).await;
+    let changed = json!([{"instanceId": "codex-a", "model": "claude-sonnet-5-5"},
+                         {"instanceId": "codex-c", "model": "claude-sonnet-5-5", "effort": "high"},
+                         {"instanceId": "codex-b", "model": ASTRA, "effort": "xhigh"}]);
+    let reload = json!({"pools": {"frontier": {"mixed": true, "strategy": "priority", "members": changed}},
+                        "board": {"pool": "frontier"}});
+    std::fs::write(h.dir.path().join("inspan-config.json"), reload.to_string()).unwrap();
+    h.app.wf.reload_config().await.unwrap();
+    let id = move_cards(&h)[0].id.clone();
+    let out = h.app.wf.answer(&id, "move").await.unwrap();
+    assert_eq!(out["instanceId"], "codex-b", "{out}");
+}
+
+#[tokio::test]
 async fn a_ticket_limited_before_it_joins_moves_its_launch_row_and_a_board_question_gets_no_card() {
     let h = pooled("priority", two(1, 1));
     let old = launch(&h, 45).await["thread"].as_str().unwrap().to_string();
