@@ -811,6 +811,10 @@ impl Wf {
             .filter(|k| run.within.get(k).is_some_and(|ks| ks.iter().any(open)))
             .collect();
         run.warned.extend(warn);
+        let notice = match self.run_epic_ref(&run)? {
+            Some(epic) => Some((epic, self.verified_notice_renames(&run).await?)),
+            None => None,
+        };
         self.save_run(&run)?;
         let skipped = skipped_keys(entries);
         let left = match skipped.as_slice() {
@@ -818,7 +822,7 @@ impl Wf {
             s => format!("; skipped and still open: {}", s.join(", ")),
         };
         self.flow_event(&format!("Flow run {} finished: nothing in {} is left to launch{left}", run.id(), run.target));
-        if let Some(epic) = self.run_epic_ref(&run)? {
+        if let Some((epic, renames)) = notice {
             let body = format!(
                 "Flow run {} finished: nothing in epic {epic} is left to launch.{} As its watcher, close each nested \
                  epic and then the epic once every sub-issue is closed, as the inspan-ticket skill's \"Epic runs\" \
@@ -826,7 +830,7 @@ impl Wf {
                 run.id(),
                 skipped_clause(&skipped)
             );
-            self.tell_epic_watchers(&run, &body, Some("the run finished")).await?;
+            self.tell_watchers(&run, &renames, &body, Some("the run finished")).await?;
         }
         Ok(())
     }
@@ -1364,6 +1368,10 @@ impl Wf {
         if !from.contains(&run.state) && !retry {
             bail!("flow run {} is {}, so it cannot be {word}", run.id(), json!(run.state).as_str().unwrap_or("?"));
         }
+        let notice = match (action, self.run_epic_ref(&run)?) {
+            (RunAction::Cancel, Some(epic)) => Some((epic, self.verified_notice_renames(&run).await?)),
+            _ => None,
+        };
         run.state = to;
         run.updated_at = self.now();
         self.save_run(&run)?;
@@ -1380,14 +1388,14 @@ impl Wf {
         }
         drop(held);
         self.flow_event(&format!("Flow run {} {word} for {}", run.id(), run.target));
-        if let (RunAction::Cancel, Some(epic)) = (action, self.run_epic_ref(&run)?) {
+        if let Some((epic, renames)) = notice {
             let body = format!(
                 "Flow run {} for epic {epic} was cancelled: its waiting sub-issues left the flow, and running \
                  tickets go on. Ask the user how to go on with the epic's open sub-issues.",
                 run.id()
             );
             let _g = self.lock.lock().await;
-            self.tell_epic_watchers(&run, &body, Some("the run was cancelled")).await?;
+            self.tell_watchers(&run, &renames, &body, Some("the run was cancelled")).await?;
         }
         if action == RunAction::Resume {
             out["pick"] = match Box::pin(self.flow_pick(None)).await {
