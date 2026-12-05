@@ -47,6 +47,7 @@ mod setup;
 mod setup_steps;
 mod skills_install;
 mod slots;
+mod standalone_prs;
 mod t3_http;
 mod trackers;
 mod types;

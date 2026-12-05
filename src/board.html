@@ -7146,7 +7146,7 @@ function looseTicket(p, tree) {
   const known = (ref && tree.find((t) => !t.done && t.issue && refKey(t.issue) === refKey(ref)))
     || (p.thread && tree.find((t) => !t.done && !t.issue && t.thread === p.thread));
   if (known) return known;
-  const title = p.issueTitle || p.threadTitle || null;
+  const title = p.issueTitle || p.threadTitle || p.title || null;
   return { label: ref ? shortRef(ref) : "#" + p.number, issue: ref, repo: prRepo(p), title, humanTitle: title, pr: p, upAt: p.at || null, workers: [], loose: true };
 }
 
@@ -7247,7 +7247,7 @@ function setPrFilter(mode) {
 function prDesc(r, ctx) {
   const d = ticketDesc(r.t, ctx, []);
   const w = r.w || {};
-  return { ...d, text: [...d.text, w.label, w.title, w.humanTitle, w.issueTitle, r.pr && r.pr.number && "#" + r.pr.number] };
+  return { ...d, text: [...d.text, w.label, w.title, w.humanTitle, w.issueTitle, r.pr && r.pr.title, r.pr && r.pr.number && "#" + r.pr.number] };
 }
 
 const prg = { open: new Map(), mergedOpen: false, layout: [] };
@@ -7263,7 +7263,7 @@ function prGroups(rows, s) {
   L.groups.forEach((g, i) => { if (!at.has(g.id)) at.set(g.id, F.groups.length + i); });
   const byId = new Map();
   for (const r of rows) {
-    const d = L.deco.get(tixKey(r.t));
+    const d = r.t.loose ? null : L.deco.get(tixKey(r.t));
     const id = d ? d.gid : AD_HOC;
     if (!byId.has(id)) {
       const g = L.groups.find((x) => x.id === id);

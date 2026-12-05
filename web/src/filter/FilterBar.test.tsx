@@ -201,6 +201,18 @@ describe("FilterBar", () => {
     expect(screen.queryByText(/Nothing on the board matches/)).toBeNull();
   });
 
+  it("finds a standalone pull request by its title and number", async () => {
+    const loose = { ...pr(638), source: "standalone", thread: null, issue: null, issueRef: null, title: "ci: split the gate by event" } as unknown as JsonValue;
+    const { user } = await mount({ tree: [ticket(12)], cards: [], loosePrs: [loose] });
+    await user.type(search(), "split the gate");
+    await settle();
+    expect(screen.queryByText(/Nothing on the board matches/)).toBeNull();
+    await user.clear(search());
+    await user.type(search(), "#638");
+    await settle();
+    expect(screen.queryByText(/Nothing on the board matches/)).toBeNull();
+  });
+
   it("counts a new or dismissed issue as a match", async () => {
     const { user } = await mount({
       tree: [ticket(12)],

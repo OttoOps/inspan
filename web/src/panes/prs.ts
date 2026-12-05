@@ -159,8 +159,8 @@ function looseTicket(p: LoosePr, tickets: readonly Ticket[]): Ticket {
   const byIssue = ref ? tickets.find((t) => !t.done && t.issue && refKey(t.issue) === refKey(ref)) : undefined;
   const known = byIssue ?? (p.thread ? tickets.find((t) => !t.done && !t.issue && t.thread === p.thread) : undefined);
   if (known) return known;
-  const title = p.issueTitle || p.threadTitle || null;
-  return { label: ref ? shortRef(ref) : `#${p.number ?? ""}`, issue: ref, repo: prRepo(p), title, humanTitle: title, pr: p, upAt: p.at ?? null, workers: [] };
+  const title = p.issueTitle || p.threadTitle || p.title || null;
+  return { label: ref ? shortRef(ref) : `#${p.number ?? ""}`, issue: ref, repo: prRepo(p), title, humanTitle: title, pr: p, upAt: p.at ?? null, workers: [], loose: true };
 }
 
 const RANK: Record<StationKind, number> = { gate: 0, blocked: 1, ready: 2, review: 3, running: 4, paused: 5, remaining: 6, merged: 7, done: 8 };
@@ -267,7 +267,7 @@ export function prGroups(rows: readonly PrRow[], d: Dispatch, order: Dispatch = 
   });
   const byId = new Map<string, PrGroup>();
   for (const r of rows) {
-    const id = d.groupOf.get(tixKey(r.t)) ?? AD_HOC;
+    const id = (!r.t.loose && d.groupOf.get(tixKey(r.t))) || AD_HOC;
     let g = byId.get(id);
     if (!g) {
       const src = d.groups.find((x) => x.id === id);

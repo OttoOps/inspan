@@ -326,6 +326,17 @@ impl GithubApp {
         Ok(None)
     }
 
+    /// The App's slug, which GitHub shows as the login of the bot that authors its pull requests.
+    pub async fn slug(&self, now: Timestamp) -> Result<String> {
+        let jwt = self.jwt(now)?;
+        let (status, body) = self.call(Method::GET, "/app", &jwt).await?;
+        if !status.is_success() {
+            bail!(github_error(&Method::GET, "/app", status, &body));
+        }
+        let slug = body["slug"].as_str().map(str::trim).filter(|s| is_owner(s));
+        slug.map(String::from).ok_or_else(|| anyhow!("GitHub's answer to GET /app had no slug"))
+    }
+
     async fn mint(&self, installation: u64, now: Timestamp) -> Result<Option<Minted>> {
         let jwt = self.jwt(now)?;
         let path = format!("/app/installations/{installation}/access_tokens");
