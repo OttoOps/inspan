@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import type { SyncReply } from "../api/board";
 import type { GraphEdge } from "../api/generated/GraphEdge";
 import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
@@ -7,8 +7,9 @@ import type { PaneSummary } from "../layout/registry";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
 import { isInspected, useInspector } from "../panes/inspect";
 import { Mark } from "../panes/Mark";
+import { CardGo } from "../panes/RefChip";
 import { usePaneMemory } from "../panes/memory";
-import { age, safeUrl } from "../panes/needs";
+import { age, refKey, safeUrl } from "../panes/needs";
 import { edgeLabel, triageOf, triageRunning } from "../panes/queue";
 import { focusFirst } from "../panes/focusBack";
 import { TriageBox } from "../panes/Triage";
@@ -47,14 +48,17 @@ import {
   type GNode,
   type GraphData,
 } from "./model";
+import { GraphZoom, tileSel, xnodeSel, ZoomBar, zoomFocus } from "./GraphZoom";
 import { useOpenRun } from "./RunDialog";
 import { useTraceAsk } from "./trace";
+import { readZoomPref, saveZoomPref, zoomLead, zoomModel, zoomModeOf, zoomName, zoomTop, type ZoomPref, type ZoomState } from "./zoom";
 import "./graph.css";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const MARKERS = ["base", "body", "git", "code", "up", "down"] as const;
 const STEP: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, Home: -1e9, End: 1e9 };
+const ZOOM0: Omit<ZoomState, "pref"> = { view: null, open: null, trace: null };
 
 function phaseOf(n: GNode): string[] {
   const phase: string[] = [];
@@ -240,6 +244,11 @@ export function GraphPane() {
   const box = useRef<HTMLDivElement>(null);
   const btns = useRef(new Map<string, HTMLButtonElement>());
   const frame = useRef<Frame | null>(null);
+  const paneEl = useRef<HTMLDivElement>(null);
+  const zwant = useRef<string | null>(null);
+  const cardGo = useContext(CardGo);
+  const [zpref, setZpref] = useState<ZoomPref>(readZoomPref);
+  const [zs, setZs] = usePaneMemory<Omit<ZoomState, "pref">>("graph:zoom", ZOOM0);
 
   const nodes = useMemo(() => new Map(data.nodes.map((n) => [n.id, n])), [data]);
   const v = snap.data;
@@ -257,6 +266,20 @@ export function GraphPane() {
   const marks = useMemo(() => markGraph(hot, nodes, shown.edges, adv), [hot, nodes, shown.edges, adv]);
   const order = shown.lay.seq.filter((id) => nodes.has(id));
   const rover = active && order.includes(active) ? active : (order[0] ?? null);
+
+  const zm = useMemo(() => (ctx ? zoomModel(data, ctx) : null), [data, ctx]);
+  const zmode = zoomModeOf(zm, { pref: zpref, ...zs });
+  const zoomed = !!zm && zmode !== "all";
+  const ztop = useMemo(() => (zm && ctx ? zoomTop(zm, ctx) : null), [zm, ctx]);
+  const zopen = zm && zmode === "expanded" ? (zm.groups.find((g) => g.id === zs.open) ?? null) : null;
+  const zlead = zopen && ctx ? zoomLead(zopen, ztop, zs.trace, ctx) : null;
+
+  useLayoutEffect(() => {
+    const sel = zwant.current;
+    if (!sel) return;
+    zwant.current = null;
+    zoomFocus(paneEl.current, sel);
+  });
 
   const drawn = data.nodes.length > 0;
   useEffect(() => {
@@ -277,7 +300,7 @@ export function GraphPane() {
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [data.nodes.length > 0]);
+  }, [data.nodes.length > 0 && !zoomed]);
 
   const focusNode = useCallback(
     (id: string) => {
@@ -297,11 +320,18 @@ export function GraphPane() {
     if (!id && !snap.data && !snap.error) return;
     setTraceAsk(null);
     if (!id) return setSaid(`${label(traceAsk.id)} is not drawn in the graph.`);
+    const home = zoomed ? zm?.owner.get(refKey(id)) : undefined;
+    if (home) {
+      setZs({ view: zs.view, open: home, trace: id });
+      zwant.current = xnodeSel(id);
+      return;
+    }
+    if (zoomed) setZs({ view: "all", open: null, trace: null });
     setPin(id);
     requestAnimationFrame(() => {
       if (!focusNode(id)) setSaid(`${label(id)} is not drawn in the graph.`);
     });
-  }, [traceAsk, nodes, snap.data, snap.error, setTraceAsk, setPin, focusNode, label]);
+  }, [traceAsk, nodes, snap.data, snap.error, setTraceAsk, setPin, focusNode, label, zoomed, zm, zs.view, setZs]);
 
   const toggleAdv = (k: keyof Advisory) =>
     setAdv((a) => {
@@ -429,7 +459,7 @@ export function GraphPane() {
 
   const build = useCallback(
     (row: HTMLElement): MenuSpec | null => {
-      if (row.classList.contains("gnode")) return row.dataset.id ? nodeMenu(row.dataset.id, row) : null;
+      if (row.classList.contains("gnode") || row.classList.contains("xnode")) return row.dataset.id ? nodeMenu(row.dataset.id, row) : null;
       if (row.classList.contains("geh")) {
         const e = shown.edges[Number(row.getAttribute("data-ei"))];
         return e ? edgeMenu(e, row) : null;
@@ -439,7 +469,7 @@ export function GraphPane() {
     },
     [nodeMenu, edgeMenu, laneMenu, shown.edges],
   );
-  const [menuOn, menu] = useRowMenu(".gnode, .geh, .glt", build);
+  const [menuOn, menu] = useRowMenu(".gnode, .xnode, .geh, .glt", build);
 
   if (!board || !ctx) return <p className="pane-note">Loading the board.</p>;
 
@@ -524,16 +554,58 @@ export function GraphPane() {
     box.current?.focus({ preventScroll: true });
   };
 
+  const zoomSet = (mode: "grouped" | "all") => {
+    setZs({ view: mode, open: null, trace: null });
+    setZpref(mode);
+    saveZoomPref(mode);
+    setSaid(mode === "all" ? "Showing every issue." : "Grouped by initiative.");
+  };
+  const zoomExpand = (id: string, trace: string | null = null) => {
+    const g = zm?.groups.find((x) => x.id === id);
+    if (!g) return;
+    setZs({ view: zs.view, open: id, trace });
+    setSaid(`${zoomName(g)} expanded.`);
+  };
+  const zoomCollapse = () => {
+    const id = zs.open;
+    setZs({ view: "grouped", open: null, trace: null });
+    if (id) zwant.current = tileSel(id);
+    setSaid("Back to every initiative.");
+  };
+  const zoomCritical = () => {
+    const home = ztop ? zm?.owner.get(refKey(ztop.id)) : undefined;
+    if (!ztop || !home) return;
+    zoomExpand(home, ztop.id);
+    zwant.current = xnodeSel(ztop.id);
+  };
+  const zoomInspected = (id: string) => {
+    const n = nodes.get(id);
+    return !!n && !!ctx && !!current && isInspected(current, graphTarget(asNode(n), ctx));
+  };
+
   const L = shown.lay;
   const wideNow = shown.wide;
 
   return (
-    <div className="g-pane">
+    <div ref={paneEl} className="g-pane" data-gz={zoomed ? zmode : undefined}>
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
       <div className="gsub">
-        {flowGraph ? <Legend adv={adv} onToggle={toggleAdv} /> : null}
+        {flowGraph && !zoomed ? <Legend adv={adv} onToggle={toggleAdv} /> : null}
+        {zm ? (
+          <ZoomBar
+            m={zm}
+            top={ztop}
+            held={ztop && ctx ? ctx.fx.reachOf(ztop.id).trans.length : 0}
+            mode={zmode}
+            open={zs.open}
+            lead={zlead}
+            onSet={zoomSet}
+            onExpand={(id) => zoomExpand(id)}
+            onCritical={zoomCritical}
+          />
+        ) : null}
         <span className="gacts">
           {pinned ? (
             <button type="button" className="ni-btn" data-quiet="" onClick={clearTrace}>
@@ -551,7 +623,7 @@ export function GraphPane() {
             </button>
           ) : null}
         </span>
-        {data.nodes.length ? (
+        {data.nodes.length && !zoomed ? (
           <span className="gnote" id={noteId}>
             {graphNote(data.mode, L.lanes.length, !!snap.error)}
           </span>
@@ -569,7 +641,7 @@ export function GraphPane() {
           </ul>
         </div>
       ) : null}
-      {syncShown ? (
+      {syncShown && !zoomed ? (
         <SyncResult
           shown={syncShown}
           label={label}
@@ -579,16 +651,35 @@ export function GraphPane() {
           }}
         />
       ) : null}
-      <TriageBox
-        triage={triage}
-        startErr={startErr}
-        onCloseStartErr={() => {
-          focusFirst(triageBtn.current, box.current);
-          setStartErr(null);
-        }}
-        onSaid={setSaid}
-      />
-      {data.nodes.length ? (
+      {zoomed ? null : (
+        <TriageBox
+          triage={triage}
+          startErr={startErr}
+          onCloseStartErr={() => {
+            focusFirst(triageBtn.current, box.current);
+            setStartErr(null);
+          }}
+          onSaid={setSaid}
+        />
+      )}
+      {zoomed && zm && ctx ? (
+        <GraphZoom
+          m={zm}
+          ctx={ctx}
+          top={ztop}
+          mode={zmode}
+          open={zs.open}
+          trace={zs.trace}
+          hits={hits}
+          keysOn={keysOn}
+          menuOn={menuOn}
+          inspected={zoomInspected}
+          onInspect={(id, el) => open(id, el)}
+          onTile={(id) => (zmode === "expanded" && zs.open === id ? zoomCollapse() : zoomExpand(id))}
+          onCollapse={zoomCollapse}
+          onCard={cardGo ? (id) => cardGo(id) : null}
+        />
+      ) : data.nodes.length ? (
         <div
           ref={box}
           className="gscroll"

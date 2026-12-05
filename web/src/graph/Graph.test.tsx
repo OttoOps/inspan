@@ -7,11 +7,12 @@ import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { ApiError } from "../api/errors";
 import { InspectorDrawer } from "../inspector/InspectorDrawer";
 import { boardState, flowView } from "../test/fixtures";
-import { mountPane, node, NOW, ticket } from "../test/tickets";
+import { mountPane, node, NOW, rollup, ticket } from "../test/tickets";
 import { PRESS_MS } from "../shell/RowMenu";
 import { stamp } from "../shell/time";
 import { GraphPane, useGraphSummary } from "./Graph";
 import { ADVISORY_KEY } from "./model";
+import { ZOOM_KEY } from "./zoom";
 import { RunProvider } from "./RunDialog";
 import { useTraceOnGraph } from "./trace";
 
@@ -61,10 +62,109 @@ describe("Dependency graph pane", () => {
     vi.useFakeTimers({ now: NOW });
     vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
     localStorage.removeItem(ADVISORY_KEY);
+    localStorage.removeItem(ZOOM_KEY);
   });
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  describe("grouped zoom", () => {
+    const zid = (n: number) => `acme/widgets#${n}`;
+    const zoomView = () =>
+      flowView({
+        maxTickets: 2,
+        initiatives: [rollup("run-a", { epicId: zid(7) }), rollup("run-b", { epicId: null, health: { state: "idle", reason: "" } })],
+        topBottleneck: { issueId: zid(1), initiativeId: "run-a", directCount: 2, directIssues: [], transitiveCount: 3, transitiveIssues: [], crossScopeIssues: [] },
+        graph: {
+          nodes: [
+            free(1, { initiativeId: "run-a", unlocks: [zid(2), zid(3)], parent: zid(7) }),
+            free(2, { initiativeId: "run-a", blockedBy: [zid(1)], unlocks: [zid(4)], parent: zid(7) }),
+            free(3, { initiativeId: "run-b", blockedBy: [zid(1)] }),
+            free(4, { initiativeId: "run-a", blockedBy: [zid(2)] }),
+            free(5, { initiativeId: "run-b", ready: true }),
+            free(6),
+            free(7, { initiativeId: "run-a", subIssues: [zid(1), zid(2)] }),
+          ],
+          edges: [],
+          warnings: [],
+        },
+      });
+    const xnode = (n: number) => document.querySelector<HTMLElement>(`.xnode[data-id="${zid(n)}"]`);
+    const tile = (g: string) => document.querySelector<HTMLElement>(`.gzn[data-group="${g}"]`)!;
+
+    it("switches between grouped, an expanded initiative and every issue", async () => {
+      const { user, inspected } = await mountPane(<GraphPane />, flowState(), { flow: zoomView() });
+      await settle();
+      const seg = screen.getByRole("group", { name: "Graph zoom level" });
+      expect(within(seg).getByRole("button", { name: "All issues7" })).toHaveAttribute("aria-pressed", "true");
+      expect(btn(1)).not.toBeNull();
+
+      await user.click(within(seg).getByRole("button", { name: "Grouped3" }));
+      expect(localStorage.getItem(ZOOM_KEY)).toBe("grouped");
+      expect(btn(1)).toBeNull();
+      const tiles = screen.getByRole("group", { name: "Initiatives in the graph" });
+      expect(within(tiles).getAllByRole("button").map((b) => b.dataset.group)).toEqual(["run-a", "run-b", "ad_hoc"]);
+      expect(document.querySelector(".gzbn")).toHaveTextContent("Critical holding edge: widgets#1 (Initiative run-a) blocks 2 direct");
+      expect(tile("run-a")).toHaveTextContent("→ Holds 1 cross-group edge to Initiative run-b");
+      expect(document.querySelector('p.sr[role="status"]')).toHaveTextContent("Grouped by initiative.");
+
+      await user.click(tile("run-b"));
+      expect(tile("run-b")).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByRole("heading", { name: /^Initiative run-b expanded/ })).toBeInTheDocument();
+      expect(within(seg).getByRole("button", { name: "Expanded: Initiative run-b" })).toHaveAttribute("aria-pressed", "true");
+      await user.click(xnode(5)!);
+      expect(inspected).toEqual([{ kind: "issue", key: zid(5) }]);
+
+      await user.click(screen.getByRole("button", { name: "Collapse group" }));
+      expect(document.activeElement).toBe(tile("run-b"));
+      expect(tile("run-b")).toHaveAttribute("aria-expanded", "false");
+
+      await user.click(within(seg).getByRole("button", { name: "All issues7" }));
+      expect(btn(1)).not.toBeNull();
+      expect(localStorage.getItem(ZOOM_KEY)).toBe("all");
+    });
+
+    it("jumps to the critical path and moves between issues and initiatives with the keys", async () => {
+      localStorage.setItem(ZOOM_KEY, "grouped");
+      const { user } = await mountPane(<GraphPane />, flowState(), { flow: zoomView() });
+      await settle();
+      tile("run-a").focus();
+      await user.keyboard("{ArrowRight}");
+      expect(document.activeElement).toBe(tile("run-b"));
+      await user.keyboard("{End}");
+      expect(document.activeElement).toBe(tile("ad_hoc"));
+
+      const cp = screen.getByRole("button", { name: "Critical path: widgets#1 (3 held)" });
+      await user.click(cp);
+      expect(cp).toHaveAttribute("aria-pressed", "true");
+      expect(document.activeElement).toBe(xnode(1));
+      expect(xnode(1)).toHaveClass("hot");
+      expect(xnode(3)).toHaveAccessibleName(/^widgets#3, Cross-group \(Initiative run-b\)/);
+      await user.keyboard("{ArrowDown}");
+      expect(document.activeElement).toBe(xnode(2));
+      await user.keyboard("{ArrowUp}{ArrowUp}");
+      expect(document.activeElement).toBe(xnode(7));
+      await user.keyboard("{Shift>}{F10}{/Shift}");
+      expect(screen.getByRole("menu", { name: "Actions for widgets#7" })).toBeInTheDocument();
+    });
+
+    it("expands an issue's group when another view asks to trace it", async () => {
+      localStorage.setItem(ZOOM_KEY, "grouped");
+      await mountPane(
+        <>
+          <Tracer id="acme/widgets#4" />
+          <GraphPane />
+        </>,
+        flowState(),
+        { flow: zoomView() },
+      );
+      await settle();
+      await act(async () => screen.getByRole("button", { name: "trace" }).click());
+      await settle();
+      expect(tile("run-a")).toHaveAttribute("aria-expanded", "true");
+      expect(document.activeElement).toBe(xnode(4));
+    });
   });
 
   it("titles a stale GitHub sync with its time", async () => {
