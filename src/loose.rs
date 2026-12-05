@@ -136,8 +136,12 @@ impl Wf {
                 let Some(url) = pr["url"].as_str() else { continue };
                 let Some(r) = change_refs(url, &forges).into_iter().next() else { continue };
                 if !pr_open(pr) {
-                    if !checking && self.store.loose_pr_get(&r.key(), r.number)?.is_some_and(|l| l.thread == *thread) {
-                        added |= self.store.loose_pr_end(&r.key(), r.number, &read_at, &read_at)?;
+                    if !checking
+                        && self.store.loose_pr_get(&r.key(), r.number)?.is_some_and(|l| l.thread == *thread)
+                        && self.store.loose_pr_end(&r.key(), r.number, &read_at, &read_at)?
+                    {
+                        added = true;
+                        self.resolve_loose_cards(&r.key(), r.number, "T3 lists it merged or closed")?;
                     }
                     continue;
                 }

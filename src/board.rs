@@ -628,6 +628,8 @@ pub struct Card {
     pub seq: i64,
     #[serde(skip)]
     pub pr: Option<CardPr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_url: Option<String>,
     #[serde(skip)]
     pub offer: Option<Offer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2134,6 +2136,7 @@ impl Wf {
                     token: seq.to_string(),
                     approval: s("approval"),
                     seq,
+                    pr_url: d["pr"]["url"].as_str().map(String::from),
                     pr: serde_json::from_value(d["pr"].clone()).ok().flatten(),
                     offer: serde_json::from_value(d["move"].clone()).ok().flatten(),
                     flow: serde_json::from_value(d["flow"].clone()).ok().flatten(),
@@ -4525,6 +4528,12 @@ impl Wf {
             Ok(Err(e)) => tracing::debug!("board loose PRs not refreshed: {e:#}"),
             Err(_) => tracing::debug!("board loose PRs: T3 reads outran {LOOSE_PASS:?}, finishing next pass"),
             Ok(Ok(())) => {}
+        }
+        {
+            let _g = self.lock.lock().await;
+            if let Err(e) = self.sweep_loose_cards() {
+                tracing::debug!("board loose PR cards not swept: {e:#}");
+            }
         }
         self.check_asks(None).await?;
         match self.reconcile_if_due().await {

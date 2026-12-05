@@ -1715,6 +1715,30 @@ impl Store {
         Ok(self.with(|c| c.execute(sql, params![repo, pr as i64, event, ticket, at]))? > 0)
     }
 
+    pub fn waiting_resolve_unmarking(
+        &self,
+        owner: &str,
+        seq: i64,
+        note: &str,
+        at: &str,
+        (repo, pr, event, ticket): (&str, u64, &str, &str),
+    ) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let resolved = tx.execute(
+            "UPDATE waiting SET resolved_at = ?3, note = ?4 WHERE owner = ?1 AND seq = ?2 AND resolved_at IS NULL",
+            params![owner, seq, at, note],
+        )? > 0;
+        if resolved {
+            tx.execute(
+                "DELETE FROM pr_events WHERE repo = ?1 AND pr = ?2 AND event = ?3 AND ticket = ?4",
+                params![repo, pr as i64, event, ticket],
+            )?;
+        }
+        tx.commit()?;
+        Ok(resolved)
+    }
+
     pub fn pr_event_wake(&self, w: &Wake, text: impl FnOnce(&str) -> String) -> Result<Option<String>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;

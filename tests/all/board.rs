@@ -7887,6 +7887,25 @@ return out;
 }
 
 #[tokio::test]
+async fn a_card_whose_text_lost_its_pr_link_reviews_the_pr_its_data_names() {
+    let (html, st) = two_gate_page().await;
+    let full = "https://github.com/o/inspan/pull/64";
+    let r = page_scenario(
+        &html,
+        &st,
+        &format!(
+            r##"
+const c0 = {{ ...base.cards[0], kind: "report", options: [], prUrl: "{full}" }};
+const rev = () => card(c0.id).querySelector('[data-part="rev"]');
+emitState({{ ...base, cards: [{{ ...c0, text: "o/inspan#64 conflicts with its base branch at 1111111: act on it, here: https://github.com/o/insp…" }}] }});
+return {{ text: rev().textContent, href: rev().querySelector("a").getAttribute("href") }};
+"##
+        ),
+    );
+    assert_eq!((&r["text"], &r["href"]), (&json!("Review PR #64"), &json!(full)), "{r}");
+}
+
+#[tokio::test]
 async fn a_card_leads_with_the_ask_and_keeps_the_context_below_it() {
     let (html, st) = two_gate_page().await;
     let r = page_scenario(

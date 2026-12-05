@@ -149,7 +149,7 @@ export interface Ask {
   link: AskLink | null;
 }
 
-export function parseAsk(card: Pick<PlacedCard, "text" | "label">): Ask {
+export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl">): Ask {
   const { pre, line } = actionOf(card.text);
   const code: string[] = [];
   const keep = (t: string) =>
@@ -186,10 +186,11 @@ export function parseAsk(card: Pick<PlacedCard, "text" | "label">): Ask {
     .replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)]*/g, (_, k: string, n: string) => (k === "pull" ? "PR #" : "issue #") + n);
   const bare = unquoted(line);
   const at = hereUrl(card.text);
+  const full = card.prUrl && /^https?:\/\//.test(card.prUrl) ? card.prUrl : null;
   return {
     ask: untok(back(namePrs(tidy(typed), prs, issues))),
     detail: untok(back(detail)),
-    link: linkOf(at ?? bare),
+    link: linkOf(full ?? at ?? bare),
   };
 }
 
