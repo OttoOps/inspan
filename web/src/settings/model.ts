@@ -666,7 +666,9 @@ export class ConfModel {
     this.renaming = s.renaming && isObj(getAt(this.draft, ["pools", s.renaming])) ? s.renaming : null;
     this.renameText = this.renaming === null ? "" : (s.renameText ?? "");
     this.tab = s.tab;
-    this.said = "Your unsaved changes from before you signed in are back." + (s.held ? " Edits to upstreams and edits that may hold a secret were not kept." : "");
+    this.said = s.secret
+      ? "Your unsaved changes from before you signed in were not kept: some may hold a secret."
+      : "Your unsaved changes from before you signed in are back." + (s.held ? " Edits to upstreams and the All keys (JSON) text were not kept." : "");
     if (clashes.length || s.stale) {
       this.staleKept = true;
       this.stale = { changed: [...new Set([...(s.stale ?? []), ...clashes.map(pathKey)])] };

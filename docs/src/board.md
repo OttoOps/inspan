@@ -651,10 +651,12 @@ read returns.
 
 When the server refuses the session while Settings has unsaved edits, `/v2`
 keeps them in the tab's session storage and puts them back in Settings after
-you sign in again. Edits under `upstreams`, keys whose names look like
-secrets, values or workflow text that look like a token or password, and the
-raw text of the All keys editor are never stored; Settings says when it left
-something out.
+you sign in again. Edits under `upstreams` and the raw text of the All keys
+editor are never stored. When any other part of the draft looks like a secret
+(a key name, a value or a pool name), none of the service settings are kept,
+and a workflow slot whose text looks like one is left out; Settings says when it
+left something out. A conflict with a file changed on disk stays open across
+the sign-in, so Save stays blocked until you resolve it.
 
 | Section | Holds |
 |---|---|

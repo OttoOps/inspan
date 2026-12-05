@@ -257,18 +257,18 @@ describe("ConfModel drafts kept across sign-in", () => {
     expect(again.m.canSave()).toBe(false);
   });
 
-  it("keeps a safe edit and the clash when a later edit looks like a secret", async () => {
+  it("keeps the clash but no edits once an edit looks like a secret", async () => {
     const first = stashed({ board: { feed: 150 } }, (m) => m.commit(["board", "feed"], 120));
     const disk = settingsView({ board: { feed: 130 } }, { revision: "r2" });
     const { m } = await back(disk, first);
     m.commit(["launch", "note"], "sk-abcdefghijklmnop");
     const second = m.stash();
-    expect(second?.edits).toEqual([{ path: ["board", "feed"], value: 120, was: 130 }]);
-    expect(second?.held).toBe(true);
+    expect(second).toMatchObject({ edits: [], stale: ["board.feed"], secret: true });
     const again = await back(disk, second);
-    expect(again.m.draft).toEqual({ board: { feed: 120 } });
+    expect(again.m.draft).toEqual({ board: { feed: 130 } });
     expect(again.m.stale).not.toBeNull();
     expect(again.m.canSave()).toBe(false);
+    expect(again.m.status()).toBe("Your unsaved changes from before you signed in were not kept: some may hold a secret.");
   });
 
   it("drops a typed rename whose pool is gone from the file", async () => {
