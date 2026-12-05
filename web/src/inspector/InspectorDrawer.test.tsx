@@ -390,6 +390,15 @@ describe("Inspector drawer", () => {
     expect(within(drawer()).queryByRole("button", { name: "Pause widgets#8" })).toBeNull();
   });
 
+  it("does not follow a dropped launch whose replacement joined in the same update", async () => {
+    const tree = [ticket(8, { thread: null, joined: false, status: "launching", launchId: "L8" }), ticket(9)];
+    const { user, emit } = await mount({ tree }, { openers: [[{ kind: "issue", key: "pending:widgets#8" }, "open"]] });
+    await user.click(screen.getByRole("button", { name: "open" }));
+    await emit(boardState({ tree: [ticket(8, { status: "running", launchId: "L9" }), ticket(9)], rev: 2 }));
+    expect(drawer()).toHaveAttribute("data-kind", "issue");
+    expect(within(drawer()).queryByRole("button", { name: "Pause widgets#8" })).toBeNull();
+  });
+
   it("does not take a fresh launch of the same issue for the one it showed", async () => {
     const tree = [ticket(8, { thread: null, joined: false, status: "launching", launchId: "L8" }), ticket(9)];
     const { user, emit } = await mount({ tree }, { openers: [[{ kind: "issue", key: "pending:widgets#8" }, "open"]] });

@@ -1080,6 +1080,10 @@ impl Wf {
                 brief,
                 pr: old.as_ref().and_then(|o| o.pr.clone()),
                 profile,
+                launch_id: launch_id
+                    .map(String::from)
+                    .or_else(|| launch.and_then(|p| p.launch_id.clone()))
+                    .or_else(|| old.as_ref().and_then(|o| o.launch_id.clone())),
             })
         })?;
         self.store.pending_mark_linked(me)?;

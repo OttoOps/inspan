@@ -565,3 +565,15 @@ fn doctor_leaves_a_launch_t3_has_not_confirmed_to_the_resend_loop() {
     doctor::pending(&h.app.store, &*h.clock, true);
     assert_eq!(labels(&h), vec!["widgets#9", "widgets#8"]);
 }
+
+#[tokio::test]
+async fn a_joined_ticket_row_keeps_the_launch_id_it_joined_with() {
+    let h = one_ticket_board();
+    launch(&h, json!({"issue": "o/widgets#9"})).await;
+    let id = launch_id(&h, "widgets#9");
+    h.wf("launch:1", "join", json!({"parent": BOARD, "label": "widgets#9", "role": "ticket", "launchId": id})).await;
+    let s = start(h).await;
+    let st = s.get("/api/state").await;
+    let row = st["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#9").unwrap().clone();
+    assert_eq!((row["thread"].clone(), row["launchId"].clone()), (json!("launch:1"), json!(id)), "{row}");
+}
