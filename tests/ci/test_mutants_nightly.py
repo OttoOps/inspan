@@ -692,3 +692,40 @@ class TestPlanCli(unittest.TestCase):
         self.assertIn("count=3\n", out)
         self.assertIn("packed=false\n", out)
         self.assertIn("round_robin=\n", out)
+
+
+class TestSelectionGuard(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        plan = {"shards": [{"mutants": [{"name": "a", "seconds": 1.0}, {"name": "b", "seconds": 1.0}]}]}
+        (self.dir / "plan.json").write_text(json.dumps(plan))
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def check(self, selected: list[str]) -> tuple[int, str]:
+        (self.dir / "selected.json").write_text(json.dumps([{"name": n} for n in selected]))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = mn.main(["check-selection", str(self.dir / "plan.json"), "0", str(self.dir / "selected.json"), "finish-0"])
+        return code, out.getvalue()
+
+    def test_passes_when_cargo_mutants_lists_exactly_the_shard(self) -> None:
+        self.assertEqual(self.check(["b", "a"]), (0, "Shard finish-0's cargo-mutants lists exactly its 2 planned mutants.\n"))
+
+    def test_fails_naming_each_mutant_outside_the_list(self) -> None:
+        field = "src/board.rs:120:9: delete field kind from struct Card expression"
+        code, out = self.check(["a", field, "b", "src/wf.rs:3:1: delete field x from struct Y expression"])
+        self.assertEqual(code, 1)
+        self.assertIn("::error::Shard finish-0 would grade 2 mutants outside its list of 2", out)
+        self.assertIn(field, out)
+        self.assertIn("src/wf.rs:3:1: delete field x from struct Y expression", out)
+
+    def test_warns_about_a_planned_mutant_it_does_not_list(self) -> None:
+        code, out = self.check(["a"])
+        self.assertEqual(code, 0)
+        self.assertIn("::warning::Shard finish-0's cargo-mutants does not list b", out)
+
+    def test_selection_gaps_keep_the_listed_order(self) -> None:
+        self.assertEqual(mn.selection_gaps(["a", "b", "c"], ["z", "a", "y"]), (["z", "y"], ["b", "c"]))

@@ -44,6 +44,7 @@ defaults:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_MUTANTS_REV: b00aff0c6ca0670bccdf4eb2ece9e15c4c35c8b9
 
 jobs:
   gate:
@@ -106,9 +107,41 @@ jobs:
           echo "This $mode run grades $width shards at a time.${note:+ $note}" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "run=true" >>"$GITHUB_OUTPUT"
 
+  tool:
+    name: build cargo-mutants
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: ${{ runner.temp }}/cargo-mutants
+          key: cargo-mutants-${{ env.CARGO_MUTANTS_REV }}-${{ runner.os }}-${{ runner.arch }}
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable as of 2026-10-16
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          toolchain: stable
+      - name: Build cargo-mutants at ${{ env.CARGO_MUTANTS_REV }}
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo install --git https://github.com/sourcefrog/cargo-mutants --rev "$CARGO_MUTANTS_REV" --locked --root "$RUNNER_TEMP/cargo-mutants"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/cargo-mutants
+          key: cargo-mutants-${{ env.CARGO_MUTANTS_REV }}-${{ runner.os }}-${{ runner.arch }}
+      - name: Show the version
+        run: '"$RUNNER_TEMP/cargo-mutants/bin/cargo-mutants" mutants --version'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mutants-nightly-cargo-mutants
+          path: ${{ runner.temp }}/cargo-mutants/bin/cargo-mutants
+          if-no-files-found: error
+          retention-days: 7
+
   plan:
     name: plan
-    needs: gate
+    needs: [gate, tool]
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -127,9 +160,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable as of 2026-10-16
         with:
           toolchain: stable
-      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
+      - uses: actions/download-artifact@v8
         with:
-          tool: cargo-mutants@27.1.0
+          name: mutants-nightly-cargo-mutants
+          path: ${{ runner.temp }}/cargo-mutants
+      - name: Use this run's cargo-mutants
+        run: |
+          chmod +x "$RUNNER_TEMP/cargo-mutants/cargo-mutants"
+          echo "$RUNNER_TEMP/cargo-mutants" >>"$GITHUB_PATH"
       - name: Count the mutants and size the shards
         id: count
         env:
@@ -238,7 +276,15 @@ jobs:
           toolchain: stable
       - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
         with:
-          tool: cargo-mutants@27.1.0,cargo-nextest@0.9.151
+          tool: cargo-nextest@0.9.151
+      - uses: actions/download-artifact@v8
+        with:
+          name: mutants-nightly-cargo-mutants
+          path: ${{ runner.temp }}/cargo-mutants
+      - name: Use this run's cargo-mutants
+        run: |
+          chmod +x "$RUNNER_TEMP/cargo-mutants/cargo-mutants"
+          echo "$RUNNER_TEMP/cargo-mutants" >>"$GITHUB_PATH"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: mutants-nightly
@@ -333,7 +379,15 @@ jobs:
           toolchain: stable
       - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
         with:
-          tool: cargo-mutants@27.1.0,cargo-nextest@0.9.151
+          tool: cargo-nextest@0.9.151
+      - uses: actions/download-artifact@v8
+        with:
+          name: mutants-nightly-cargo-mutants
+          path: ${{ runner.temp }}/cargo-mutants
+      - name: Use this run's cargo-mutants
+        run: |
+          chmod +x "$RUNNER_TEMP/cargo-mutants/cargo-mutants"
+          echo "$RUNNER_TEMP/cargo-mutants" >>"$GITHUB_PATH"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: mutants-nightly
@@ -474,7 +528,7 @@ jobs:
 
   alert:
     name: file the failure
-    needs: [gate, plan, mutants, leftovers, finish, report]
+    needs: [gate, tool, plan, mutants, leftovers, finish, report]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     concurrency:
