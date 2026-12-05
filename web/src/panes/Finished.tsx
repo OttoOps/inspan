@@ -624,7 +624,7 @@ export function Finished() {
           </button>
         </p>
       ) : null}
-      <div className="fin-panel" role="tabpanel" id={`${ids}-panel-${tab}`} aria-labelledby={`${ids}-tab-${tab}`} data-tab={tab} onContextMenu={menuOn.onContextMenu} onKeyDown={menuOn.onKeyDown}>
+      <div className="fin-panel" role="tabpanel" id={`${ids}-panel-${tab}`} aria-labelledby={`${ids}-tab-${tab}`} data-tab={tab} {...menuOn}>
         {tab === "done" ? (
           <>
             <div className="fin-sub">

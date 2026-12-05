@@ -1059,7 +1059,7 @@ export function NeedsYou() {
   return (
     <div ref={pane} className="nc-pane" onFocus={trackFocus}>
       {live}
-      <ul ref={edge.ref} className="nc-list" aria-label="Needs you" onContextMenu={menuOn.onContextMenu} onKeyDown={menuOn.onKeyDown} {...edge.props}>
+      <ul ref={edge.ref} className="nc-list" aria-label="Needs you" {...menuOn} {...edge.props}>
         {slots.map((x) => {
           if ("gone" in x) {
             return (

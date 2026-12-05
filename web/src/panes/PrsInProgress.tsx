@@ -227,8 +227,7 @@ export function PrsInProgress() {
       data-short={short ? "" : undefined}
       onFocus={track}
       onBlur={untrack}
-      onContextMenu={menuOn.onContextMenu}
-      onKeyDown={menuOn.onKeyDown}
+      {...menuOn}
     >
       <p className="sr" role="status" aria-live="polite">
         {said}
