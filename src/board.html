@@ -6444,6 +6444,7 @@ function isWatcher(t) { return t.isEpicWatcher === true; }
 
 function issueRef(t) { return t.liveIssue || t.issue; }
 function parentRef(t) { return t.liveParentIssue || t.parentIssue; }
+function nodeByRefs(...refs) { for (const r of refs) { const n = r && flow.nodes.get(refKey(r)); if (n) return n; } return null; }
 
 function rowState(t, cards) {
   const st = ticketState(t, cards);
@@ -6504,7 +6505,7 @@ function cardNode(c) {
   if (!flow.view || !flow.view.enabled) return null;
   const fx = flowIndex();
   const t = ticketOfCard(c);
-  return (c.ticket && fx.byThread.get(c.ticket)) || (t && issueRef(t) && flow.nodes.get(refKey(issueRef(t))))
+  return (c.ticket && fx.byThread.get(c.ticket)) || (t && nodeByRefs(t.issue, t.liveIssue))
     || (c.flow && c.flow.repo && flow.nodes.get(refKey(c.flow.repo + "#" + c.flow.number))) || null;
 }
 
@@ -6544,13 +6545,15 @@ function bottleneckOf(cards) {
   return { cardId: host.id, text };
 }
 
-function initiativeOf(t, fx, n, parents, rootOf) {
+function initiativeOf(t, fx, n, parents, rootOf, epicInit) {
   if (fx.inits.size) {
     const own = t.thread && fx.initOfThread.get(t.thread);
     if (own && own !== AD_HOC && (n || !own.startsWith("epic:") || !t.tracker || t.tracker === "github")) return own;
     if (n && fx.inits.has(n.initiativeId)) return n.initiativeId;
-    const p = parentRef(t) ? flow.nodes.get(refKey(parentRef(t))) : null;
+    const p = nodeByRefs(t.parentIssue, t.liveParentIssue);
     if (p && fx.inits.has(p.initiativeId)) return p.initiativeId;
+    const e = parentRef(t) && epicInit.get(refKey(rootOf(parentRef(t))));
+    if (e) return e;
   }
   if (parentRef(t)) return "epic:" + refKey(rootOf(parentRef(t)));
   if (issueRef(t) && (isWatcher(t) || parents.has(refKey(issueRef(t))))) return "epic:" + refKey(issueRef(t));
@@ -6608,9 +6611,14 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
     while (up.has(refKey(p)) && !seen.has(refKey(p))) { seen.add(refKey(p)); p = up.get(refKey(p)); }
     return p;
   };
+  const epicInit = new Map();
+  for (const t of every) {
+    const own = isWatcher(t) && t.thread && fx.initOfThread.get(t.thread);
+    if (own && own !== AD_HOC) for (const r of [t.issue, t.liveIssue]) if (r) epicInit.set(refKey(r), own);
+  }
   const rows = open.map((t, i) => {
     const cards = needs.get(t.thread) || [];
-    const n = (t.thread && fx.byThread.get(t.thread)) || flow.nodes.get(refKey(issueRef(t))) || null;
+    const n = (t.thread && fx.byThread.get(t.thread)) || nodeByRefs(t.issue, t.liveIssue);
     return { t, i, cards, n, key: tixKey(t), st: rowState(t, cards), watcher: isWatcher(t),
       cr: cards.length ? Math.min(...cards.map((c) => cardRank.get(c.id) || 0)) : 0 };
   });
@@ -6619,8 +6627,8 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
     const allNeeds = state ? needsOf(state.cards) : needs;
     for (const t of every) {
       const cards = allNeeds.get(t.thread) || [];
-      const n = (t.thread && fx.byThread.get(t.thread)) || flow.nodes.get(refKey(issueRef(t))) || null;
-      const id = initiativeOf(t, fx, n, parents, rootOf);
+      const n = (t.thread && fx.byThread.get(t.thread)) || nodeByRefs(t.issue, t.liveIssue);
+      const id = initiativeOf(t, fx, n, parents, rootOf, epicInit);
       if (!full.has(id)) full.set(id, []);
       full.get(id).push({ t, cards, n, st: rowState(t, cards), watcher: isWatcher(t) });
     }
@@ -6629,7 +6637,7 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
   const cmp = (a, b) => (TIX_RANK[a.st] - TIX_RANK[b.st]) || (a.st === "blocked" ? holdsOf(b) - holdsOf(a) : 0) || (a.cr - b.cr) || (a.i - b.i);
   const byId = new Map();
   for (const r of rows) {
-    const id = by === "state" ? r.st : by === "repo" ? r.t.repo || (r.t.project && r.t.project.title) || "" : initiativeOf(r.t, fx, r.n, parents, rootOf);
+    const id = by === "state" ? r.st : by === "repo" ? r.t.repo || (r.t.project && r.t.project.title) || "" : initiativeOf(r.t, fx, r.n, parents, rootOf, epicInit);
     if (!byId.has(id)) byId.set(id, { id, rows: [] });
     byId.get(id).rows.push(r);
   }
