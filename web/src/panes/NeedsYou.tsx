@@ -4,6 +4,7 @@ import { isApiError } from "../api/errors";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { Icon, type IconName } from "../layout/icons";
 import { useBoardFilter } from "../filter/FilterProvider";
+import { useOpenRun } from "../graph/RunDialog";
 import type { PaneSummary } from "../layout/registry";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend } from "../store/store";
@@ -231,6 +232,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const [replying, setReplying] = useState(() => draft !== "");
   const root = useRef<HTMLElement>(null);
   const { current: inspected, inspect } = useInspector();
+  const openRun = useOpenRun();
   const target = { kind: "card", key: card.id } as const;
   const openDetails = (e: MouseEvent<HTMLElement>) => {
     if (e.defaultPrevented || e.button !== 0 || (e.target as HTMLElement).closest("a, button")) return;
@@ -426,6 +428,20 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             </span>
           ) : null}
           <span className="nc-tail">
+            {card.run?.epic ? (
+              <button
+                type="button"
+                className="nc-btn nc-quiet"
+                data-part="runbtn"
+                aria-label={`Preview the run over ${card.label || "the epic"}'s sub-issues`}
+                aria-disabled={blocked ? "true" : undefined}
+                onClick={(e) => {
+                  if (!blocked && card.run) openRun({ kind: "epic", epic: card.run.epic }, e.currentTarget);
+                }}
+              >
+                Preview run…
+              </button>
+            ) : null}
             <span className="nc-age num" title={card.atLocal || undefined}>
               {ageText}
             </span>
