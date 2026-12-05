@@ -1022,6 +1022,7 @@ mod tests {
             approval: None,
             seq: 0,
             pr: None,
+            pr_url: None,
             offer: None,
             flow: flow.map(|(repo, number)| FlowPick {
                 repo: repo.into(),

@@ -23,6 +23,26 @@ const MAX_FAILURES: u32 = 3;
 const EXIT_WINDOW_MINS: f64 = 30.0;
 const HELD: &str = "has a failing check at its approved head";
 const NO_REASON: &str = "no reason recorded";
+const LOOSE_CARDS_MAX: usize = 8;
+const LOOSE_CARDS_LEAVE_FREE: usize = 12;
+const LOOSE_CHECK_NAMES: usize = 3;
+
+fn loose_cause(c: &Card) -> Option<&str> {
+    c.pr.as_ref().and_then(|p| p.loose.as_deref()).filter(|_| c.kind == "report")
+}
+
+fn loose_card(c: &Card) -> bool {
+    loose_cause(c).is_some()
+}
+
+fn failing_names(o: &Change) -> String {
+    let failing = o.checks.as_ref().map(|c| c.failing.as_slice()).unwrap_or_default();
+    let shown: Vec<String> = failing.iter().take(LOOSE_CHECK_NAMES).map(|n| crate::t3::truncate_chars(n, 40)).collect();
+    match failing.len().saturating_sub(LOOSE_CHECK_NAMES) {
+        0 => shown.join(", "),
+        more => format!("{} and {more} more", shown.join(", ")),
+    }
+}
 
 fn no_ticket(forge: &str) -> String {
     format!("no ticket tracks it to take a reply, so act on it on {forge} or with wf.merge and then dismiss this card")
@@ -39,6 +59,10 @@ pub struct CardPr {
     pub ready: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<Vec<CardStage>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loose: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -139,7 +163,7 @@ pub fn card_pr(body: &str, forges: &Forges) -> Option<CardPr> {
         refs = change_refs(body, forges);
     }
     let [r] = refs.as_slice() else { return None };
-    Some(CardPr { repo: r.key(), number: r.number, head: approved_head(body), ready: false, after: None })
+    Some(CardPr { repo: r.key(), number: r.number, head: approved_head(body), ..CardPr::default() })
 }
 
 const CHANGES_REQUESTED: &str = "CHANGES_REQUESTED";
@@ -191,6 +215,8 @@ struct Tracked {
     cards: Vec<i64>,
     approval: Option<String>,
     unnamed: Vec<String>,
+    loose: bool,
+    owned: bool,
 }
 
 impl Tracked {
@@ -231,6 +257,10 @@ impl Tracked {
 
     fn pr(&self, head: &str) -> CardPr {
         CardPr { repo: self.repo.clone(), number: self.number, head: Some(head.into()), ..CardPr::default() }
+    }
+
+    fn loose_only(&self) -> bool {
+        self.loose && !self.owned
     }
 }
 
@@ -487,37 +517,48 @@ impl Wf {
                 })
                 .unwrap_or_default();
             for r in urls.iter().flat_map(|u| change_refs(u, &forges)) {
-                add(&mut map, &r.key(), r.number).add(Some(&ln.parent), &ln.opened);
+                let t = add(&mut map, &r.key(), r.number);
+                t.add(Some(&ln.parent), &ln.opened);
+                t.owned = true;
             }
             if let Some(p) = ln.pr.as_ref().filter(|p| p.waiting) {
-                add(&mut map, &p.repo, p.number).add(Some(&ln.parent), &ln.opened);
+                let t = add(&mut map, &p.repo, p.number);
+                t.add(Some(&ln.parent), &ln.opened);
+                t.owned = true;
             }
             let shown = live
                 .as_ref()
                 .and_then(|l| l["pr"]["url"].as_str())
                 .and_then(|u| change_refs(u, &forges).into_iter().next());
             if let Some(r) = shown.filter(|_| ln.identity.issue.is_none()) {
-                add(&mut map, &r.key(), r.number).unnamed.push(ln.child.clone());
+                let t = add(&mut map, &r.key(), r.number);
+                t.unnamed.push(ln.child.clone());
+                t.owned = true;
             }
         }
-        for card in self.cards()?.into_iter().filter(|c| c.worker.is_none()) {
+        for card in self.cards()?.into_iter().filter(|c| c.worker.is_none() && !loose_card(c)) {
             if let Some(p) = &card.pr {
                 let t = add(&mut map, &p.repo, p.number);
                 t.add(card.ticket.as_deref(), &card.at);
                 t.cards.push(card.seq);
+                t.owned |= card.ticket.is_some() || card.approval.is_some();
             }
         }
         for rec in self.answered_all()? {
             let t = add(&mut map, &rec.repo, rec.pr);
             t.add(Some(&rec.ticket), rec.at.as_deref().unwrap_or(floor));
+            t.owned = true;
         }
         for w in self.store.merge_waits()? {
             let t = add(&mut map, &w.repo, w.pr);
             t.add(w.thread.as_deref(), &w.at);
             t.approval = Some(w.approval);
+            t.owned = true;
         }
         for loose in self.store.loose_prs()?.into_iter().filter(|l| l.ended_at.is_none() || l.recheck) {
-            add(&mut map, &loose.repo, loose.number).add(None, &loose.at);
+            let t = add(&mut map, &loose.repo, loose.number);
+            t.add(None, &loose.at);
+            t.loose = true;
         }
         for row in self.store.pr_seen_all()? {
             let live = (row.queued || row.left.is_some()) && row.state == "OPEN";
@@ -627,7 +668,8 @@ impl Wf {
 
     async fn fix(&self, t: &Tracked, o: Change, read_at: &str, floor: &str, pass: &mut Pass) -> Result<()> {
         self.name_workers(t, &o).await?;
-        let asked = o.state == State::Open && o.review_decision.as_deref() == Some(CHANGES_REQUESTED);
+        let asked =
+            o.state == State::Open && o.review_decision.as_deref() == Some(CHANGES_REQUESTED) && !t.loose_only();
         let fetched = if asked { Some(self.host.requested_changes(&t.change()).await) } else { None };
         let (advance, merged, newly_merged) = {
             let _g = self.lock.lock().await;
@@ -747,6 +789,7 @@ impl Wf {
             {
                 moved |= self.store.loose_pr_clear_head(&t.repo, t.number, h, at)?;
             }
+            self.loose_cards(t, &o, pass)?;
             if moved {
                 self.changed();
             }
@@ -773,6 +816,7 @@ impl Wf {
         if self.store.loose_pr_end(&t.repo, t.number, &self.now(), read_at)? {
             self.changed();
         }
+        self.resolve_loose_cards(&t.repo, t.number, &format!("no longer on {}", t.forge()))?;
         if let Some(w) = self.wait(t)? {
             self.failed(t, w, why, None, pass)?;
         }
@@ -1017,7 +1061,7 @@ impl Wf {
                             o.id.as_deref().unwrap_or_default()
                         ),
                     };
-                    self.raise(t, w.thread.as_deref(), "report", &ask, &o.head, None, Some(&w.approval), pass)?;
+                    self.raise(t, w.thread.as_deref(), "report", &ask, t.pr(&o.head), None, Some(&w.approval), pass)?;
                     self.retire_merge_wait(&w)?;
                     None
                 }
@@ -1056,7 +1100,7 @@ impl Wf {
 head has passed or ended cancelled, skipped or neutral. A push drops the approval."
                 .into(),
         };
-        self.raise(t, ticket, "report", &ask, &o.head, Some(&event), Some(&w.approval), pass)?;
+        self.raise(t, ticket, "report", &ask, t.pr(&o.head), Some(&event), Some(&w.approval), pass)?;
         let text = format!("{} is held: a check failed at its approved head {}", t.label(), short(&o.head));
         self.feed_note(t, ticket, &text)?;
         pass.actions.push(text);
@@ -1171,7 +1215,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                 continue;
             }
             let approval = wait.filter(|w| w.thread.as_deref() == ticket).map(|w| w.approval.as_str());
-            self.raise(t, ticket, "report", &ask, &o.head, Some(event), approval, pass)?;
+            self.raise(t, ticket, "report", &ask, t.pr(&o.head), Some(event), approval, pass)?;
             self.feed_note(t, ticket, &format!("{} was dropped from the merge queue: {why}", t.label()))?;
             pass.actions.push(format!("{} dropped from the merge queue: {why}", t.label()));
             raised = true;
@@ -1217,7 +1261,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
             };
             ("gate", ask)
         };
-        self.raise(t, ticket, kind, &ask, &o.head, None, approval, pass)?;
+        self.raise(t, ticket, kind, &ask, t.pr(&o.head), None, approval, pass)?;
         let note = format!("head moved to {} after this approval; replaced by a new card", short(&o.head));
         let release = ticket.filter(|_| kind == "report");
         self.resolve_releasing(old, release.as_slice(), &note)?;
@@ -1294,7 +1338,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                 t.forge()
             ),
         };
-        self.raise(t, w.thread.as_deref(), "report", &ask, &w.head, event, Some(&w.approval), pass)?;
+        self.raise(t, w.thread.as_deref(), "report", &ask, t.pr(&w.head), event, Some(&w.approval), pass)?;
         self.retire_merge_wait(&w)?;
         self.feed_note(t, w.thread.as_deref(), &format!("{} could not be queued: {why}", t.label()))?;
         pass.actions.push(format!("{} could not be queued: {why}", t.label()));
@@ -1319,7 +1363,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
         ticket: Option<&str>,
         kind: &str,
         ask: &Ask,
-        head: &str,
+        pr: CardPr,
         event: Option<&str>,
         approval: Option<&str>,
         pass: &mut Pass,
@@ -1329,7 +1373,9 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
         let act = if link.is_some() { ask.reply } else { &unticketed };
         let from = t.sender();
         let tail = if ask.context.is_empty() { String::new() } else { format!("\n\n{}", ask.context) };
-        let body = format!("**ACTION NEEDED:** {}: {act}, here: {}{tail}", ask.what, t.url(&*self.host));
+        let url = t.url(&*self.host);
+        let body = format!("**ACTION NEEDED:** {}: {act}, here: {url}{tail}", ask.what);
+        let pr = CardPr { url: Some(url), ..pr };
         let mark = |to: &str| match event {
             Some(e) => self.store.pr_event_mark(&t.repo, t.number, e, to, &self.now()).map(|_| ()),
             None => Ok(()),
@@ -1345,7 +1391,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                     body: &body,
                     handle: Some(&handle),
                     options: None,
-                    pr: Some(t.pr(head)),
+                    pr: Some(pr),
                     approval,
                     offer: None,
                     worker: None,
@@ -1382,7 +1428,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                     body: &body,
                     handle: Some(&handle),
                     options: Some(Vec::new()),
-                    pr: Some(t.pr(head)),
+                    pr: Some(pr),
                     approval,
                     offer: None,
                     worker: None,
@@ -1390,6 +1436,167 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                 mark(ticket.unwrap_or(BOARD))
             }
         }
+    }
+
+    fn card_of(c: &Card, t: &Tracked) -> bool {
+        c.pr.as_ref().is_some_and(|p| p.repo == t.repo && p.number == t.number)
+    }
+
+    /// Resolve the loose cards whose row has ended or gone, so one a failed write left open still
+    /// goes while reconcile is off.
+    pub(crate) fn sweep_loose_cards(&self) -> Result<()> {
+        let mut prs: Vec<(String, u64)> = self
+            .cards()?
+            .iter()
+            .filter(|c| loose_card(c))
+            .filter_map(|c| c.pr.as_ref())
+            .map(|p| (p.repo.clone(), p.number))
+            .collect();
+        prs.sort();
+        prs.dedup();
+        for (repo, number) in prs {
+            if self.store.loose_pr_get(&repo, number)?.is_none_or(|l| l.ended_at.is_some()) {
+                self.resolve_loose_cards(&repo, number, "it merged or closed")?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn resolve_loose_cards(&self, repo: &str, number: u64, note: &str) -> Result<()> {
+        let of = |c: &Card| c.pr.as_ref().is_some_and(|p| p.repo == repo && p.number == number);
+        self.resolve_cards(|c| loose_card(c) && of(c), note)?;
+        Ok(())
+    }
+
+    /// Raise one report card per head and cause for a loose pull request that conflicts with its
+    /// base or fails a check that counts, and resolve it once a read shows the cause cleared, the
+    /// head moved or the row ended. A loose pull request gets no merge gate and no merge card.
+    fn loose_cards(&self, t: &Tracked, o: &Change, pass: &mut Pass) -> Result<()> {
+        let row = self.store.loose_pr_get(&t.repo, t.number)?.filter(|l| l.ended_at.is_none());
+        let live = row.as_ref().filter(|_| o.state == State::Open);
+        let Some(row) = live else {
+            let note = match o.state {
+                State::Merged => format!("merged on {}", t.forge()),
+                State::Closed => format!("closed on {}", t.forge()),
+                State::Open => "no longer on the board".to_string(),
+            };
+            return self.resolve_loose_cards(&t.repo, t.number, &note);
+        };
+        if row.head.as_deref().is_some_and(|h| !crate::wf_pr::same_head(h, &o.head)) {
+            return Ok(());
+        }
+        let conflict = match o.merge_state.as_str() {
+            "DIRTY" => Some(true),
+            "" | "UNKNOWN" => None,
+            _ => Some(false),
+        };
+        let failing = match checks(o) {
+            Some("failing") => Some(true),
+            Some(_) => Some(false),
+            None => None,
+        };
+        let at_head = |c: &Card| {
+            c.pr.as_ref().and_then(|p| p.head.as_deref()).is_some_and(|h| crate::wf_pr::same_head(h, &o.head))
+        };
+        for (key, now) in [("conflict", conflict), ("checks", failing)] {
+            let mine = |c: &Card| loose_cause(c) == Some(key) && Self::card_of(c, t);
+            let moved = format!("head moved to {}", short(&o.head));
+            self.resolve_cards(|c| mine(c) && !at_head(c), &moved)?;
+            if now == Some(false) {
+                self.resolve_cards(&mine, &format!("cleared at {}", short(&o.head)))?;
+            }
+            if now != Some(true) {
+                continue;
+            }
+            let ticket = self.loose_ticket(row)?;
+            let open = self.cards()?;
+            let event = format!("loose-{key}:{}", o.head.to_ascii_lowercase());
+            match open.iter().find(|c| mine(c) && at_head(c)) {
+                Some(c) if c.ticket == ticket => continue,
+                Some(c) => {
+                    let to = ticket.as_deref().and_then(|x| self.store.link_get(x).ok().flatten()).map(|l| l.label);
+                    let note = format!("moved to {}", to.as_deref().unwrap_or("the board"));
+                    let left = (t.repo.as_str(), t.number, event.as_str(), c.ticket.as_deref().unwrap_or(BOARD));
+                    if self.store.waiting_resolve_unmarking(BOARD, c.seq, &note, &self.now(), left)? {
+                        self.changed();
+                    }
+                }
+                None if self.store.pr_event_seen(&t.repo, t.number, &event, ticket.as_deref().unwrap_or(BOARD))? => {
+                    continue;
+                }
+                None => {
+                    let free = crate::wf::waiting_ids().len().saturating_sub(open.len());
+                    let loose = open.iter().filter(|c| loose_card(c)).count();
+                    if loose >= LOOSE_CARDS_MAX || free <= LOOSE_CARDS_LEAVE_FREE {
+                        tracing::info!(pr = %t.label(), "loose pull request card held back: the board is short of card slots");
+                        continue;
+                    }
+                }
+            }
+            let (cause, reply) = match key {
+                "conflict" => {
+                    (format!("conflicts with its base branch at {}", short(&o.head)), "rebase it on its base branch")
+                }
+                _ => (format!("fails a check that counts at {}", short(&o.head)), "fix the failing check"),
+            };
+            let failed = match key {
+                "conflict" => String::new(),
+                _ => format!(" Failing: {}.", failing_names(o)),
+            };
+            let from = match (row.source, self.loose_thread_link(row)) {
+                (crate::store::LooseSource::Closes, Some(l)) => {
+                    format!(" It closes {}, reported from {l}.", row.issue_ref)
+                }
+                (crate::store::LooseSource::Closes, None) => format!(" It closes {}.", row.issue_ref),
+                (_, Some(l)) => format!(" It was opened from {l}."),
+                (_, None) => String::new(),
+            };
+            let ask = Ask {
+                what: format!("{} {cause}", t.label()),
+                reply,
+                context: format!(
+                    "No worker tracks this pull request, so the board only reports it and holds no merge for it.{failed}{from}"
+                ),
+            };
+            let pr = CardPr { loose: Some(key.into()), ..t.pr(&o.head) };
+            self.raise(t, ticket.as_deref(), "report", &ask, pr, Some(&event), None, pass)?;
+            pass.actions.push(format!("{} {cause}", t.label()));
+        }
+        Ok(())
+    }
+
+    /// The open board ticket a loose pull request belongs to: the one working its issue, else one
+    /// with no issue of its own whose thread the row names, as the board's PR list places it.
+    fn loose_ticket(&self, row: &crate::store::LoosePr) -> Result<Option<String>> {
+        let tickets = self.store.children(BOARD, true)?;
+        let key = row.issue_ref.to_ascii_lowercase();
+        let by_issue = tickets.iter().find(|t| {
+            t.identity
+                .issue
+                .as_deref()
+                .and_then(crate::board::parse_github_issue_only)
+                .is_some_and(|gh| gh.slug().eq_ignore_ascii_case(&key))
+        });
+        let by_thread = || tickets.iter().find(|t| t.identity.issue.is_none() && t.child == row.thread);
+        Ok(by_issue.or_else(by_thread).map(|t| t.child.clone()))
+    }
+
+    /// The link of the thread behind a loose row: for a pull request found by its closing
+    /// reference, the thread that reported the issue it closes, else the thread that reported it.
+    fn loose_thread_link(&self, row: &crate::store::LoosePr) -> Option<String> {
+        let mut issues: Vec<crate::store::NewIssue> =
+            self.store.new_issues().ok()?.into_iter().map(|(_, i)| i).collect();
+        issues.extend(self.store.launched_reports().ok()?);
+        let issue_of =
+            |i: &crate::store::NewIssue| format!("{}#{}", i.repo, i.number).eq_ignore_ascii_case(&row.issue_ref);
+        let (thread, stored) = match row.source {
+            crate::store::LooseSource::Closes => {
+                issues.iter().find(|i| issue_of(i)).map(|i| (i.thread.clone(), i.thread_link.clone()))?
+            }
+            _ => (row.thread.clone(), None),
+        };
+        let live = self.live_of(&thread).and_then(|l| l["link"].as_str().map(String::from));
+        live.or(stored).or_else(|| issues.into_iter().filter(|i| i.thread == thread).find_map(|i| i.thread_link))
     }
 
     fn set_card_pr(&self, c: &Card, pr: CardPr) -> Result<()> {

@@ -181,6 +181,17 @@ describe("Needs you pane", () => {
     expect(screen.getByRole("menuitem", { name: "Review PR #81 for c1 widgets#12" })).toBeInTheDocument();
   });
 
+  it("reviews the PR its data names when the card text lost the link", async () => {
+    const { user } = await mount(
+      boardState({
+        cards: [card({ kind: "report", text: "acme/widgets#81 conflicts with its base branch at 1111111: rebase it on its base branch, here: https://github.com/acme/wid…", prUrl: "https://github.com/acme/widgets/pull/81" })],
+      }),
+    );
+    const c = screen.getByRole("article");
+    await user.click(within(c).getByRole("button", { name: "More for c1 widgets#12" }));
+    expect(screen.getByRole("menuitem", { name: "Review PR #81 for c1 widgets#12" })).toBeInTheDocument();
+  });
+
   it("ignores here: inside code and keeps a backticked link right after here:", async () => {
     const { user } = await mount(
       boardState({

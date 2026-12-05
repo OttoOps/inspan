@@ -242,6 +242,26 @@ screen reader hears each fold, and each button reports its state with
   open again, under whichever thread owns its issue by then. GitLab issues are not read this way yet, and
   with `reconcileIdleMinutes` at `0` no such read runs.
 
+  When a reconcile reads one of these pull requests open with a merge
+  conflict, or with a failing check that counts, the board raises one report
+  card for it. The card names the pull request, the cause and its head, and
+  its action line points at the pull request. Its message names the failing
+  checks, and the thread that opened the pull request, or for one found by
+  its closing reference the issue and the thread that reported it, when the
+  board knows the link. It goes on the open ticket the row is grouped under,
+  else on the board with no ticket, and moves when the row does: the card it
+  leaves resolves as moved, so its history can show one per place. At most
+  one card per head and cause is open at a time. A card you dismiss stays
+  dismissed for that head while the row stays put, and a ticket that closes
+  hands its card back to the board. A card resolves on its own once a later
+  read finds the cause cleared or the head moved, or the pull request merged
+  or closed. A read that cannot tell, such as an `UNKNOWN` merge state, keeps
+  the card. At most 8 such cards are open at once, and none is raised while 12
+  or fewer card slots are free, so they never crowd out other cards. These
+  pull requests get report cards only: no merge gate and no merge card. The
+  cards come from the reconcile's batched read with no further GitHub call,
+  so with `reconcileIdleMinutes` at `0` none is raised.
+
   Rows group under the same initiatives, in the same order, as Issues in
   progress, whatever that pane is grouped by. Inside a group, gates sort
   first, then failing, ready, in review and building. A group with a merge
@@ -1878,7 +1898,8 @@ it in `/api/state` as the pull request's `readiness`, with no further GitHub
 call.
 
 For an open pull request whose review decision is `CHANGES_REQUESTED`, and only
-for those, each check runs one more GraphQL query for its unresolved review
+for those, each check of a pull request that a worker, a ticket's card or a
+merge approval tracks runs one more GraphQL query for its unresolved review
 threads, outdated ones included, and its reviewers' latest reviews. The board
 keeps up to 20 items and the full count as `readiness.requestedChanges`,
 `{items, total}`. Each item carries `id`, a one-line `summary`, an `excerpt`
@@ -1890,6 +1911,9 @@ reviewer has no open thread, or when a person wrote a review body beside
 their threads; a bot's summary review beside its own threads does not. A
 failed read keeps the last list. The list goes away once the pull request
 leaves `CHANGES_REQUESTED`, merges or closes.
+A pull request the board tracks only because PRs in progress shows it for a
+thread inspan did not launch gets no such query, so its `readiness` carries
+`reviewDecision` without `requestedChanges`.
 
 It also reads each pull request's closing issue references, the issues its
 `Closes #N` lines name. An open worker link with no `issue` takes the first

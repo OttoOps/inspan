@@ -4012,7 +4012,8 @@ function parseAsk(c, asSent) {
   const typed = s.replace(new RegExp(QUOTED, "gu"), (q) => "\uE000" + (code.push(back(q)) - 1) + "\uE001").replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)]*/g, (_, k, n) => (k === "pull" ? "PR #" : "issue #") + n);
   const bare = unquoted(line);
   const at = / here:\s*`?(https?:\/\/[^\s`]+)/.exec(bare);
-  return { ask: back(namePrs(tidy(typed), prs, issues)), detail: back(detail), link: linkOf(at ? at[1] : bare) };
+  const full = safeUrl(c.prUrl);
+  return { ask: back(namePrs(tidy(typed), prs, issues)), detail: back(detail), link: linkOf(full || (at ? at[1] : bare)) };
 }
 
 function unquoted(t) {

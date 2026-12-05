@@ -4,4 +4,4 @@ import type { FlowPick } from "./FlowPick";
 import type { RunCard } from "./RunCard";
 import type { JsonValue } from "./serde_json/JsonValue";
 
-export type PlacedCard = { repo: JsonValue, project: JsonValue, id: string, kind: string, label: string | null, ticket: string | null, link: string | null, text: string, handle: string | null, options: Array<string>, at: string, atLocal: string, resolved?: string | null, resolution?: string | null, token: string, approval?: string | null, flow?: FlowPick | null, run?: RunCard | null, worker?: CardWorker | null, };
+export type PlacedCard = { repo: JsonValue, project: JsonValue, id: string, kind: string, label: string | null, ticket: string | null, link: string | null, text: string, handle: string | null, options: Array<string>, at: string, atLocal: string, resolved?: string | null, resolution?: string | null, token: string, approval?: string | null, prUrl?: string | null, flow?: FlowPick | null, run?: RunCard | null, worker?: CardWorker | null, };

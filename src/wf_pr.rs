@@ -1258,6 +1258,7 @@ impl Wf {
                 head: Some(head.clone()),
                 ready: true,
                 after: Some(plan.after.clone()),
+                ..CardPr::default()
             }),
             approval: None,
             offer: None,

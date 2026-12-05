@@ -563,7 +563,7 @@ function FullMessage({ card, ask, blocked, onClose, onAnswer }: { card: PlacedCa
   const raw = ok && mdTooBig(msg.text);
   const parts = ok && !raw ? gateParts(options, gateBody(msg.text)) : { ask: null, why: [], subs: [], blocks: [] };
   const act = (ok ? actionText(msg.text) : null) ?? untok(card.text);
-  const full = ok && act !== untok(card.text) ? parseAsk({ text: act, label: card.label }) : ask;
+  const full = ok && act !== untok(card.text) ? parseAsk({ text: act, label: card.label, prUrl: card.prUrl }) : ask;
   const said = optWhy(act, options);
   const why = options.map((_, i) => parts.why[i] ?? said[i] ?? null);
   const rows = options.length >= 2 && options.every((_, i) => !parts.why[i] && !parts.subs[i]?.length && said[i]) && askCovered(act, options);
