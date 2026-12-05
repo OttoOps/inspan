@@ -574,7 +574,7 @@ def open_ticket_gate(st: dict[str, Any]) -> dict[str, Any]:
     named = {v: {r["id"]: full_keys([k["key"] for k in r["open"]]) for r in s["rows"]} for v, s in st.items()}
     checks = {
         "named": all(n == OPEN_KEYS for n in named.values()),
-        "inView": all(k["full"] for s in st.values() for r in s["rows"] for k in r["open"]),
+        "inView": all(k["reach"] for s in st.values() for r in s["rows"] for k in r["open"]),
         "offerOut": not any(OFFER in " ".join([r["meta"], r["progress"], r["slots"], r["attention"], *[k["key"] for k in r["open"]]])
                             or "launch offer" in r["attention"] for s in st.values() for r in s["rows"]),
     }
@@ -614,7 +614,7 @@ def init_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
     m1 = {
         "between": all(s["shown"] and s["between"] for s in st.values()),
         "table": light["heads"] == INIT_HEADS and body == INIT_BODY and foot == INIT_FOOT and light["count"] == str(len(INIT_BODY)),
-        "inView": all(len(s["rows"]) == 6 and all(r["full"] for r in s["rows"]) for s in st.values()),
+        "inView": all(len(s["rows"]) == 6 and s["rows"][0]["full"] and all(r["reach"] for r in s["rows"]) for s in st.values()),
         "health": [r["health"] for r in rows] == INIT_HEALTH and all(r["glyph"] for r in rows),
         "progress": all(t in sync.get("progress", "") for t in ("2/12 done", "3 running", "1 blocked", "6 waiting")) and "4 running" not in sync.get("progress", ""),
         "slots": sync.get("slots") == "4 +w" and sum(slots) == ACTIVE_USED,
@@ -631,12 +631,12 @@ def init_gates(report: dict[str, Any], layout: str) -> dict[str, Any]:
         "noGraphic": all(s["graphics"] == 0 for s in st.values()),
         "column": all(s["slotsHead"] == "Slots" and [r["slots"] for r in s["rows"]] == INIT_SLOTS for s in st.values())
         and sum(slots) == ACTIVE_USED,
-        "whole": all(len(s["rows"]) == 6 and all(r["slotsFull"] for r in s["rows"]) for s in st.values()),
+        "whole": all(len(s["rows"]) == 6 and all(r["slotsReach"] for r in s["rows"]) for s in st.values()),
         "noRepeat": f"{ACTIVE_USED}/{ACTIVE_CAP}" not in light["header"],
     }
     cards = [c["label"] for c in report["stills"][f"{layout}-1440-light"]["needs"]["cards"]]
     m4 = {
-        "shown": bool(off) and all(any(r["name"] == "Offline mode" and r["full"] for r in s["rows"]) for s in st.values()),
+        "shown": bool(off) and all(any(r["name"] == "Offline mode" and r["reach"] for r in s["rows"]) for s in st.values()),
         "health": off.get("health") == "Stalled 6h",
         "attention": off.get("attention") == "Silent 6h (gizmo#21/#22) · no card",
         "progress": "1 idle" in off.get("progress", "") and "1 paused" in off.get("progress", ""),

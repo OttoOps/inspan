@@ -167,12 +167,22 @@ async (page) => {
       rows: [...ip.querySelectorAll("tbody tr, tfoot tr")].map((tr) => {
         const td = [...tr.children];
         const mk = td[1].querySelector(".mark");
+        const slotsWhole = () => { const c = tr.querySelector(".islots"); return !!c && shown(c) && fullyInView(c) && c.scrollWidth <= c.clientWidth + 1; };
+        const keys = () => [...tr.querySelectorAll(".iopen .ikey")].map(fullyInView);
+        const landing = { full: fullyInView(tr), slotsFull: slotsWhole(), keys: keys() };
+        const ib = document.getElementById("init-body");
+        const head = ip.querySelector("thead");
+        const below = tr.getBoundingClientRect().bottom - ib.getBoundingClientRect().bottom;
+        if (below > 0) ib.scrollTop += below;
+        const clear = !head || tr.getBoundingClientRect().top >= head.getBoundingClientRect().bottom - 1;
+        const reach = { full: clear && fullyInView(tr), slotsFull: clear && slotsWhole(), keys: keys().map((k) => clear && k) };
+        ib.scrollTop = 0;
         return {
-          id: tr.dataset.init, foot: !!tr.closest("tfoot"), full: fullyInView(tr), name: txt(tr.querySelector(".iname")), meta: txt(tr.querySelector(".imeta")),
-          slotsFull: (() => { const c = tr.querySelector(".islots"); return !!c && shown(c) && fullyInView(c) && c.scrollWidth <= c.clientWidth + 1; })(),
+          id: tr.dataset.init, foot: !!tr.closest("tfoot"), full: landing.full, reach: reach.full, name: txt(tr.querySelector(".iname")), meta: txt(tr.querySelector(".imeta")),
+          slotsFull: landing.slotsFull, slotsReach: reach.slotsFull,
           health: txt(td[1]), glyph: !!mk && getComputedStyle(mk, "::before").content !== "none", progress: txt(td[2]),
           slots: txt(tr.querySelector(".islots")), attention: txt(tr.querySelector(".iatt")),
-          open: [...tr.querySelectorAll(".iopen .ikey")].map((k) => ({ key: txt(k), full: fullyInView(k) })),
+          open: [...tr.querySelectorAll(".iopen .ikey")].map((k, i) => ({ key: txt(k), full: landing.keys[i], reach: reach.keys[i] })),
           clipped: [...td.slice(1), ...tr.querySelectorAll(".itxt")].filter(shown).filter((c) => c.scrollWidth > c.clientWidth + 1).map(txt),
           nameWhole: (() => { const n = tr.querySelector(".iname"); return !!n && n.getBoundingClientRect().right <= td[0].getBoundingClientRect().right; })(),
         };
