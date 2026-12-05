@@ -32,12 +32,12 @@ pub const FLOW_TICKETS: &str = "query FlowTickets(";
 
 macro_rules! issue_fields {
     () => {
-        "number title url body createdAt state
+        "id number title url body createdAt state
         labels(first: 100) { nodes { name } }
         milestone { title dueOn }
-        parent { number title url state repository { nameWithOwner } }
-        blockedBy(first: 100) { totalCount nodes { number title url state repository { nameWithOwner } } }
-        subIssues(first: 100) { totalCount nodes { number title url state repository { nameWithOwner } } }"
+        parent { id number title url state repository { nameWithOwner } }
+        blockedBy(first: 100) { totalCount nodes { id number title url state repository { nameWithOwner } } }
+        subIssues(first: 100) { totalCount nodes { id number title url state repository { nameWithOwner } } }"
     };
 }
 
@@ -165,6 +165,8 @@ pub struct FlowIssue {
     pub unblocked_by: Vec<IssueRef>,
     #[serde(skip)]
     pub(crate) key: String,
+    #[serde(skip)]
+    pub(crate) node: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -376,6 +378,8 @@ pub struct GraphNode {
     pub opt_in: Option<NodeOptIn>,
     #[serde(flatten)]
     pub reach: crate::flow_rollup::NodeReach,
+    #[serde(skip)]
+    pub node: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -578,6 +582,7 @@ struct Target {
     to: IssueRef,
     state: Option<&'static str>,
     source: &'static str,
+    node: Option<String>,
 }
 
 #[derive(Clone)]
@@ -671,7 +676,11 @@ fn state_of(v: &Value) -> Option<&'static str> {
 }
 
 fn target(v: &Value) -> Option<Target> {
-    Some(Target { to: issue_ref(v)?, state: state_of(v), source: SOURCE_GITHUB })
+    Some(Target { to: issue_ref(v)?, state: state_of(v), source: SOURCE_GITHUB, node: node_id(v) })
+}
+
+fn node_id(v: &Value) -> Option<String> {
+    v["id"].as_str().filter(|id| !id.is_empty()).map(String::from)
 }
 
 fn targets(v: &Value) -> Vec<Target> {
@@ -773,6 +782,7 @@ fn parse_node(repo: &str, n: &Value) -> Result<Read> {
         parent: issue_ref(&n["parent"]),
         unblocked_by: closed.into_iter().filter_map(issue_ref).collect(),
         key,
+        node: node_id(n),
     };
     Ok(Read {
         more_blockers,
@@ -1051,10 +1061,23 @@ impl GraphBuild {
             warnings: Vec::new(),
             opt_in: None,
             reach: Default::default(),
+            node: None,
         });
         n.title = n.title.take().or_else(|| r.title.clone());
         n.state = n.state.or(state);
         key
+    }
+
+    fn target(&mut self, t: &Target) -> String {
+        let key = self.node(&t.to, t.state);
+        self.node_id(&key, t.node.as_deref());
+        key
+    }
+
+    fn node_id(&mut self, key: &str, node: Option<&str>) {
+        if let (Some(n), Some(id)) = (self.nodes.get_mut(key), node) {
+            n.node = Some(id.to_string());
+        }
     }
 
     fn ref_node(
@@ -1137,23 +1160,24 @@ impl GraphBuild {
             title: None,
         };
         let key = self.node(&me, r.state);
+        self.node_id(&key, r.issue.node.as_deref());
         for b in &r.blockers {
-            let to = self.node(&b.to, b.state);
+            let to = self.target(b);
             self.add_edge(key.clone(), BLOCKED_BY, to, b.source);
         }
         if let Some(p) = &i.parent {
             self.primary_parents.insert(key.clone(), node_key(&p.repo, p.number));
         }
         if let Some(p) = &r.parent {
-            let to = self.node(&p.to, p.state);
+            let to = self.target(p);
             self.add_edge(key.clone(), PARENT, to, p.source);
         }
         for p in &r.extra_parents {
-            let to = self.node(&p.to, p.state);
+            let to = self.target(p);
             self.add_edge(key.clone(), PARENT, to, p.source);
         }
         for s in &r.subs {
-            let from = self.node(&s.to, s.state);
+            let from = self.target(s);
             self.add_edge(from, PARENT, key.clone(), s.source);
         }
         if r.more_blockers {
@@ -2696,7 +2720,7 @@ impl Wf {
                 let canon = canonicalize_repo(&aliases, repo);
                 let k = node_key(&canon, number);
                 if let Some((iref, st)) = known.get(&k) {
-                    Target { to: iref.clone(), state: *st, source: SOURCE_BODY }
+                    Target { to: iref.clone(), state: *st, source: SOURCE_BODY, node: None }
                 } else {
                     Target {
                         to: IssueRef {
@@ -2708,6 +2732,7 @@ impl Wf {
                         },
                         state: None,
                         source: SOURCE_BODY,
+                        node: None,
                     }
                 }
             };
@@ -4014,6 +4039,8 @@ impl Wf {
         let mut all = reads.reads.clone();
         all.extend(extra);
         self.note_read_titles(&all);
+        self.note_issue_nodes(&all);
+        self.refresh_run_nodes().await;
         let bodies = if capture_triage {
             all.iter()
                 .filter(|r| r.state != Some("closed") && covered.contains(&r.issue.repo))
@@ -4391,6 +4418,31 @@ impl Wf {
         }
     }
 
+    fn note_issue_nodes<'a>(&self, reads: impl IntoIterator<Item = &'a Read>) {
+        let mut seen: std::collections::HashMap<String, (String, String, u64)> = std::collections::HashMap::new();
+        for r in reads {
+            let i = &r.issue;
+            let refs = r.blockers.iter().chain(&r.parent).chain(&r.extra_parents).chain(&r.subs);
+            let all =
+                std::iter::once((&i.node, &i.repo, i.number)).chain(refs.map(|t| (&t.node, &t.to.repo, t.to.number)));
+            for (id, repo, number) in all {
+                if let Some(id) = id {
+                    seen.insert(node_key(repo, number), (id.clone(), repo.clone(), number));
+                }
+            }
+        }
+        if seen.is_empty() {
+            return;
+        }
+        let mut nodes = self.issue_nodes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut misses = self.node_misses.lock().unwrap_or_else(|e| e.into_inner());
+        nodes.retain(|id, (repo, number)| seen.get(&node_key(repo, *number)).is_none_or(|(owner, _, _)| owner == id));
+        for (id, repo, number) in seen.into_values() {
+            misses.remove(&id);
+            nodes.insert(id, (repo, number));
+        }
+    }
+
     fn note_read_titles<'a>(&self, reads: impl IntoIterator<Item = &'a Read>) {
         let mut changed = false;
         for r in reads {
@@ -4472,6 +4524,8 @@ impl Wf {
             )
             .await?;
         self.note_read_titles(reads.reads.iter().chain(&extra));
+        self.note_issue_nodes(reads.reads.iter().chain(&extra));
+        self.refresh_run_nodes().await;
         let aliases = reads.aliases.clone();
         let conflict_adj = cfg.serialize_file_conflicts.then(|| sc.conflict_adj());
         let closed_tracked = self.closed_keys(&crate::flow_run::confirm_keys(&self.flow_runs()?)).await;
@@ -4494,7 +4548,7 @@ impl Wf {
             Box::pin(self.nested_done(run, &plan.entries, &closed_tracked, |r| read_ok.contains(r))).await?;
             run_picks.extend(plan.start.into_iter().map(|i| (i, run.id())));
         }
-        for run in runs.iter().filter(|r| r.state == RunState::Done && r.warned.iter().any(|n| !r.told.contains(n))) {
+        for run in runs.iter().filter(|r| r.state == RunState::Done && r.owes_notices()) {
             Box::pin(self.nested_done(run, &[], &closed_tracked, |r| read_ok.contains(r))).await?;
         }
         let room = self.flow_room()?;
@@ -4876,6 +4930,7 @@ mod prop_tests {
             parent,
             unblocked_by: Vec::new(),
             key: format!("k-{repo}-{number}-{}", u.int_in_range(0..=9u8)?),
+            node: None,
         })
     }
 
@@ -5141,13 +5196,13 @@ mod prop_tests {
                 let bnum = u.int_in_range(100..=120u64)?;
                 let br = issue_ref_for(brepo, bnum);
                 open_blockers.push(br.clone());
-                blockers.push(Target { to: br, state: Some("open"), source: SOURCE_GITHUB });
+                blockers.push(Target { to: br, state: Some("open"), source: SOURCE_GITHUB, node: None });
             }
             let mut unblocked_by = Vec::new();
             if u.int_in_range(0..=3u8)? == 0 {
                 let cr = issue_ref_for(repo, u.int_in_range(200..=210u64)?);
                 unblocked_by.push(cr.clone());
-                blockers.push(Target { to: cr, state: Some("closed"), source: SOURCE_GITHUB });
+                blockers.push(Target { to: cr, state: Some("closed"), source: SOURCE_GITHUB, node: None });
             }
             let more_blockers = u.int_in_range(0..=9u8)? == 0;
             let unresolved_blockers = if u.int_in_range(0..=9u8)? == 0 { vec!["Phase 9".into()] } else { Vec::new() };
@@ -5181,6 +5236,7 @@ mod prop_tests {
                 parent: parent_ref.clone(),
                 unblocked_by,
                 key: key.clone(),
+                node: None,
             };
 
             match u.int_in_range(0..=7u8)? {
@@ -5211,7 +5267,7 @@ mod prop_tests {
                 open_blockers,
                 more_blockers,
                 blockers,
-                parent: parent_ref.map(|to| Target { to, state: Some("open"), source: SOURCE_GITHUB }),
+                parent: parent_ref.map(|to| Target { to, state: Some("open"), source: SOURCE_GITHUB, node: None }),
                 extra_parents: Vec::new(),
                 subs: Vec::new(),
                 more_subs: false,
@@ -5600,6 +5656,7 @@ mod prop_tests {
                 parent: parent.map(|p| issue_ref_for("acme/widgets", p)),
                 unblocked_by: Vec::new(),
                 key: format!("k-{n}"),
+                node: None,
             },
             state: Some("open"),
             labels: labels.iter().map(|s| (*s).to_string()).collect(),
@@ -5614,6 +5671,7 @@ mod prop_tests {
                 to: issue_ref_for("acme/widgets", p),
                 state: Some("open"),
                 source: SOURCE_GITHUB,
+                node: None,
             }),
             extra_parents: Vec::new(),
             subs: Vec::new(),

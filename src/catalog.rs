@@ -41,8 +41,9 @@ const PR_STACK_BLOCK: &str = "{ repo: string; number: number; label: string; url
 const FILE_CONFLICT_BLOCK: &str = "{ repo: string; number: number; label: string; url: string; files: string[] }";
 const GRAPH_EDGE: &str = "{ from: string; to: string; kind: \"blockedBy\" | \"parent\" | \"prStack\" | \"fileConflict\" | \"codeDep\"; source: \"github\" | \"body\" | \"git\" | \"code\"; branch?: string; baseBranch?: string; pr?: number; basePr?: number; part?: string; files?: string[]; modules?: string[]; symbols?: string[] }";
 const RUN_TARGET: &str = "{ kind: \"lane\"; lane: string } | { kind: \"epic\"; epic: string }";
-const RUN_ISSUE: &str = "{ id: string; repo: string; number: number; label: string; url: string; title: string }";
-const RUN_ENTRY: &str = "{ id: string; repo: string; number: number; label: string; url: string; title: string; status: \"running\" | \"start\" | \"ready\" | \"waiting\" | \"skipped\" | \"done\"; reason?: \"closed\" | \"external\" | \"running\" | \"cycle\" | \"skipped\" | \"inRun\" | \"parentTicket\" | \"uncovered\" | \"unread\" | \"outside\" | \"epic\"; on?: string[]; why: string }";
+const RUN_ISSUE: &str =
+    "{ id: string; repo: string; number: number; label: string; url: string; title: string; node?: string }";
+const RUN_ENTRY: &str = "{ id: string; repo: string; number: number; label: string; url: string; title: string; node?: string; status: \"running\" | \"start\" | \"ready\" | \"waiting\" | \"skipped\" | \"done\"; reason?: \"closed\" | \"external\" | \"running\" | \"cycle\" | \"skipped\" | \"inRun\" | \"parentTicket\" | \"uncovered\" | \"unread\" | \"outside\" | \"epic\"; on?: string[]; why: string }";
 const RUN_STATE: &str = "\"active\" | \"paused\" | \"cancelled\" | \"done\"";
 const RUN_ARGS: &str = "{ lane?: string; epic?: string; slots?: number }";
 
@@ -484,7 +485,7 @@ pub fn builtins() -> Vec<Entry> {
             "wf",
             "Start a flow run over a lane or an epic's sub-issues: opt in each issue the preview lists in optIn through the board's per-issue opt-in, record the start and wait issues as the run's members (stored, so the run survives a restart), and run a flow pick at once. While the run is active, the flow pick launches its members as their blockers close and its slots free, even when flow.launch is ask, and raises no launch card for them; issues outside every run keep flow.launch. Every launch counts against maxTicketsTotal with every other ticket and waits for a free execution slot under maxActiveWork, while the run's watchers (the open tickets on its epic or a nested epic) hold no slot of either kind until it is done or cancelled. Returns the run, the preview it started from, each opt-in's outcome and the pick. An epic run also records the nested epics it runs through in nested, holds them out of the global picks while it is open, and keeps its members in the queue while the epic, or a nested epic, has a ticket of its own. It tells each open board ticket on the epic (its watcher) with an [inspan reply] when it starts, finishes or is cancelled, resolves the epic's run card, and lists those tickets in watchers. Throws when flow.launch is off, or when nothing in the lane or epic can run.",
             &format!(
-                "wf.flow.start(input: {RUN_ARGS}): Promise<{{ run: {{ id: string; target: {RUN_TARGET}; members: {RUN_ISSUE}[]; optedIn: string[]; nested?: {RUN_ISSUE}[]; slots: number; state: {RUN_STATE}; startedAt: string; updatedAt: string }}; preview: object; optIn: {{ issue: string; status: string; error: string | null }}[]; pick: object; watchers?: string[] }}>;"
+                "wf.flow.start(input: {RUN_ARGS}): Promise<{{ run: {{ id: string; target: {RUN_TARGET}; epicNode?: string; members: {RUN_ISSUE}[]; optedIn: string[]; nested?: {RUN_ISSUE}[]; slots: number; state: {RUN_STATE}; startedAt: string; updatedAt: string }}; preview: object; optIn: {{ issue: string; status: string; error: string | null }}[]; pick: object; watchers?: string[] }}>;"
             ),
             run_args(),
         ),

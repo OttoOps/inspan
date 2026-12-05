@@ -396,6 +396,7 @@ fn open_tickets(
 struct Graphed<'a> {
     nodes: BTreeMap<String, &'a GraphNode>,
     by_id: HashMap<&'a str, String>,
+    by_node: HashMap<&'a str, String>,
     renames: Renames,
 }
 
@@ -403,9 +404,13 @@ impl<'a> Graphed<'a> {
     fn of(nodes: &'a [GraphNode], renames: Renames) -> Self {
         let mut map = BTreeMap::new();
         let mut by_id = HashMap::new();
+        let mut by_node = HashMap::new();
         for n in nodes {
             let k = renames.key(&n.repo, n.number);
             by_id.insert(n.id.as_str(), k.clone());
+            if let Some(node) = &n.node {
+                by_node.insert(node.as_str(), k.clone());
+            }
             match map.entry(k) {
                 std::collections::btree_map::Entry::Vacant(e) => {
                     e.insert(n);
@@ -416,7 +421,7 @@ impl<'a> Graphed<'a> {
                 std::collections::btree_map::Entry::Occupied(_) => {}
             }
         }
-        Graphed { nodes: map, by_id, renames }
+        Graphed { nodes: map, by_id, by_node, renames }
     }
 
     fn key(&self, id: &str) -> Option<String> {
@@ -437,12 +442,22 @@ impl<'a> Graphed<'a> {
     }
 
     fn run_epic(&self, run: &RunView, epic: &str) -> (Option<String>, String) {
+        let number = epic_ref(epic).rsplit_once('#').and_then(|(_, n)| n.parse::<u64>().ok());
+        let by_node = run.epic_node.as_deref().and_then(|n| self.by_node.get(n));
+        let found = by_node.and_then(|k| Some((k, self.nodes.get(k)?))).filter(|(_, n)| Some(n.number) == number);
+        if let Some((k, n)) = found {
+            return (Some(k.clone()), format!("{}#{}", self.renames.repo(&n.repo), n.number));
+        }
         let id = epic_ref(epic);
-        let k = self.key(&id);
+        let k = self.key(&id).filter(|k| !self.foreign(run, k));
         match self.moved_epic(run, &id, k.as_deref()) {
             Some(moved) => (issue_key(&moved).filter(|m| self.nodes.contains_key(m)), moved),
             None => (k, self.renames.issue(&id)),
         }
+    }
+
+    fn foreign(&self, run: &RunView, k: &str) -> bool {
+        self.nodes.get(k).is_some_and(|n| n.node.is_some() && run.epic_node.is_some() && n.node != run.epic_node)
     }
 
     fn moved_epic(&self, run: &RunView, id: &str, k: Option<&str>) -> Option<String> {
@@ -556,6 +571,7 @@ impl Membership {
                 RunTarget::Epic { epic } => {
                     let (k, live) = g.run_epic(run, epic);
                     let k = k.or_else(|| issue_key(&live)).unwrap_or_else(|| live.to_ascii_lowercase());
+                    let k = if g.foreign(run, &k) { id.clone() } else { k };
                     if let Some(n) = g.nodes.get(&k).filter(|n| n.track_by == "label") {
                         track_alias.entry(n.track.clone()).or_insert_with(|| id.clone());
                     }
@@ -1113,6 +1129,7 @@ mod tests {
             warnings: Vec::new(),
             opt_in: None,
             reach: NodeReach::default(),
+            node: None,
         }
     }
 
@@ -1321,6 +1338,7 @@ mod tests {
                     parent: None,
                     unblocked_by: Vec::new(),
                     key: String::new(),
+                    node: None,
                 },
                 blockers,
                 more_blockers: false,
@@ -1419,6 +1437,7 @@ mod tests {
                 label: n.label.clone(),
                 url: n.url.clone(),
                 title: String::new(),
+                node: None,
             }
         };
         let entry = |id: &str, status: &'static str| RunEntry {
@@ -1452,6 +1471,7 @@ mod tests {
                 entry("acme/l#5", RUN_SKIPPED),
             ],
             nested: Vec::new(),
+            epic_node: None,
         });
         let tree = [
             ticket("t1", Some("acme/l#1"), None, "running", NOW),
@@ -1490,6 +1510,7 @@ mod tests {
                 label: n.label.clone(),
                 url: n.url.clone(),
                 title: String::new(),
+                node: None,
             }
         };
         let mut sub = ticketed(node("acme/w#11"), "t11");
@@ -1513,6 +1534,7 @@ mod tests {
                 why: String::new(),
             }],
             nested: Vec::new(),
+            epic_node: None,
         });
         let mut watcher = ticket("t10", Some("acme/w#10"), None, "idle", NOW);
         watcher["isEpicWatcher"] = json!(true);
@@ -1556,6 +1578,7 @@ mod tests {
                     label: live.label.clone(),
                     url: live.url.clone(),
                     title: String::new(),
+                    node: None,
                 },
                 status: RUN_RUNNING,
                 reason: None,
@@ -1563,6 +1586,7 @@ mod tests {
                 why: String::new(),
             }],
             nested: Vec::new(),
+            epic_node: None,
         });
         let mut watcher = ticket("t540-old", Some("acme/gadgets#540"), None, "idle", "2026-11-23T23:00:00Z");
         watcher["isEpicWatcher"] = json!(true);
@@ -1896,6 +1920,7 @@ mod tests {
                         label: format!("new#{number}"),
                         url: String::new(),
                         title: String::new(),
+                        node: None,
                     },
                     status,
                     reason: None,
@@ -1904,6 +1929,7 @@ mod tests {
                 })
                 .collect(),
             nested: Vec::new(),
+            epic_node: None,
         });
         annotate(&mut v, &[], &[], &HashMap::new(), now());
         let p = &init(&v, "run:run-4").progress;
@@ -1911,6 +1937,89 @@ mod tests {
             (&p.graph_waiting[..], &p.graph_ready[..]),
             (&["acme/new#2".to_string()][..], &["acme/new#3".to_string()][..])
         );
+    }
+
+    #[test]
+    fn an_epic_run_finds_its_epic_by_node_id_once_its_old_slug_is_reused() {
+        let mut moved = node("acme/c#10");
+        moved.node = Some("I_epic".into());
+        moved.title = Some("Moved epic".into());
+        let mut taken = node("acme/b#10");
+        taken.title = Some("Unrelated".into());
+        let mut v = view(true, Some(vec![moved, taken]));
+        v.runs.push(RunView {
+            id: "run-5".into(),
+            target: RunTarget::Epic { epic: "acme/b#10".into() },
+            slots: 1,
+            state: RunState::Active,
+            started_at: NOW.into(),
+            updated_at: NOW.into(),
+            progress: RunProgress::default(),
+            members: Vec::new(),
+            nested: Vec::new(),
+            epic_node: Some("I_epic".into()),
+        });
+        annotate(&mut v, &[], &[], &HashMap::new(), now());
+        let r = init(&v, "run:run-5");
+        assert_eq!((r.name.as_str(), r.epic_id.as_deref()), ("Moved epic", Some("acme/c#10")));
+    }
+
+    #[test]
+    fn an_epic_run_does_not_take_the_issue_another_node_holds_at_its_old_slug() {
+        let mut taken = node("acme/b#10");
+        taken.node = Some("I_other".into());
+        taken.title = Some("Unrelated".into());
+        let mut v = view(true, Some(vec![taken, node("acme/c#11")]));
+        v.runs.push(RunView {
+            id: "run-7".into(),
+            target: RunTarget::Epic { epic: "acme/b#10".into() },
+            slots: 1,
+            state: RunState::Active,
+            started_at: NOW.into(),
+            updated_at: NOW.into(),
+            progress: RunProgress::default(),
+            members: vec![RunEntry {
+                issue: RunIssue {
+                    id: "acme/b#11".into(),
+                    repo: "acme/c".into(),
+                    number: 11,
+                    label: "c#11".into(),
+                    url: String::new(),
+                    title: String::new(),
+                    node: None,
+                },
+                status: RUN_WAITING,
+                reason: None,
+                on: Vec::new(),
+                why: String::new(),
+            }],
+            nested: Vec::new(),
+            epic_node: Some("I_epic".into()),
+        });
+        annotate(&mut v, &[], &[], &HashMap::new(), now());
+        assert_ne!(init(&v, "run:run-7").name, "Unrelated");
+        assert_ne!(reach_of(&v, "acme/b#10").initiative_id.as_deref(), Some("run:run-7"));
+    }
+
+    #[test]
+    fn an_epic_run_ignores_its_node_id_on_another_issue_number() {
+        let mut transferred = node("acme/c#30");
+        transferred.node = Some("I_epic".into());
+        let mut v = view(true, Some(vec![transferred, node("acme/b#10")]));
+        v.runs.push(RunView {
+            id: "run-6".into(),
+            target: RunTarget::Epic { epic: "acme/b#10".into() },
+            slots: 1,
+            state: RunState::Active,
+            started_at: NOW.into(),
+            updated_at: NOW.into(),
+            progress: RunProgress::default(),
+            members: Vec::new(),
+            nested: Vec::new(),
+            epic_node: Some("I_epic".into()),
+        });
+        annotate(&mut v, &[], &[], &HashMap::new(), now());
+        assert_eq!(init(&v, "run:run-6").epic_id.as_deref(), Some("acme/b#10"));
     }
 
     #[test]
@@ -1938,6 +2047,7 @@ mod tests {
                     label: "w#1".into(),
                     url: String::new(),
                     title: String::new(),
+                    node: None,
                 },
                 status: RUN_RUNNING,
                 reason: None,
@@ -1945,6 +2055,7 @@ mod tests {
                 why: String::new(),
             }],
             nested: Vec::new(),
+            epic_node: None,
         });
         annotate(
             &mut v,

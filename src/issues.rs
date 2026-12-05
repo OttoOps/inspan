@@ -291,6 +291,8 @@ pub struct FlowOptInResponse {
     pub refresh_error: Option<String>,
 }
 
+pub(crate) const OPT_IN_MOVED: &str = "readMovedIssue";
+
 pub(crate) struct OptInOutcome {
     pub(crate) issue: String,
     pub(crate) status: &'static str,
@@ -2100,7 +2102,7 @@ impl Wf {
         let outcome = {
             let _pick = self.flow_lock.lock().await;
             let _issue_guard = self.issue_edit_lock(&full_repo, number).lock_owned().await;
-            self.toggle_opt_in_label(&full_repo, number, &label, args.on, None).await?
+            self.toggle_opt_in_label(&full_repo, number, &label, args.on, None, None).await?
         };
 
         let (flow, refresh_error) = match self.flow_view(true).await {
@@ -2136,6 +2138,7 @@ impl Wf {
         label: &str,
         on: bool,
         seen: Option<&crate::flow::FlowView>,
+        expect: Option<&str>,
     ) -> Result<OptInOutcome> {
         let mut caches = WireCaches::new();
         let node = match self.resolve_issue_cached(&mut caches, repo, number).await {
@@ -2149,6 +2152,14 @@ impl Wf {
             }
         };
         let canon = ref_slug(&node.repo, node.number);
+        if expect.is_some_and(|id| id != node.id) {
+            let message = format!("{canon} is now another issue than the one the run holds");
+            let target = canon.clone();
+            return Ok(OptInOutcome::failed(
+                canon,
+                WiringError { op: OPT_IN_MOVED, target, message, permission: false },
+            ));
+        }
         if node.closed {
             return Ok(OptInOutcome::refused(canon, crate::flow::OPT_IN_CLOSED));
         }
