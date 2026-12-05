@@ -1,5 +1,5 @@
 ---
-status: "superseded by ADR 0036 for the dispatch width and the job budget; the rest stands"
+status: "superseded by ADR 0036 for the dispatch width and the job budget, and by ADR 0038 for the sharding and what a stopped shard means for the report; the rest stands"
 date: 2026-12-03
 ---
 
