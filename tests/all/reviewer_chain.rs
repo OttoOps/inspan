@@ -553,3 +553,19 @@ async fn wf_slots_repeats_the_reviewer_fallback_warning() {
         "{warnings:?}"
     );
 }
+
+#[tokio::test]
+async fn a_worker_pool_member_without_its_model_does_not_hide_the_pools_family() {
+    let h = harness(json!({"mixed-worker": {"mixed": true, "members": [
+        {"instanceId": "gemini-a", "model": GEMINI, "effort": "high"},
+        {"instanceId": "codex-a", "model": "gpt-5.9-gone", "effort": "high"}]}}));
+    let repo = configure(
+        &h,
+        json!({"models": {"worker": {"pool": "mixed-worker"},
+                          "reviewer": [{"model": GEMINI, "effort": "high"}, {"model": SOL, "effort": "high"}]}}),
+    );
+    let v = result(&h.exec(&format!("async () => wf.slots({{ repo: {repo:?} }})")).await);
+    let m = &v["models"]["reviewer"];
+    assert_eq!(m["chosen"], 1, "{m}");
+    assert_eq!(m["caller"]["family"], "gemini");
+}

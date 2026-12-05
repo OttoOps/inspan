@@ -395,6 +395,10 @@ fn member_state(pool: &PoolConfig, m: &PoolMember, p: &Value, limit: Option<&Lim
     }
 }
 
+pub(crate) fn member_unready(pool: &PoolConfig, m: &PoolMember, p: &Value) -> Option<String> {
+    member_state(pool, m, p, None, None).why(pool, m)
+}
+
 fn effort_options(model: &str, effort: Option<&str>, p: &Value) -> Option<Value> {
     let Some(effort) = effort else { return Some(json!([])) };
     let options = p["models"]

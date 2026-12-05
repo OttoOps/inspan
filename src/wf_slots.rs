@@ -408,7 +408,7 @@ impl Wf {
                 {
                     None => Some(format!("{} is not a T3 provider instance", m.instance_id)),
                     Some(p) if slots::provider_disabled(p) => Some(format!("{} is disabled", m.instance_id)),
-                    Some(_) => None,
+                    Some(p) => pools::member_unready(&pool, m, p).map(|why| format!("{} {why}", m.instance_id)),
                 },
                 _ => None,
             };
