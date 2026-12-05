@@ -17,7 +17,7 @@ import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
 import { fakeEventSources } from "./fakeEventSource";
 import { boardLayouts, flowView, usageStats } from "./fixtures";
-import { composerFakes } from "./apiFakes";
+import { composerFakes, settingsFakes } from "./apiFakes";
 
 export const NOW = Date.parse("2026-12-01T10:30:00Z");
 export const minsAgo = (m: number) => new Date(NOW - m * 60000).toISOString();
@@ -130,6 +130,7 @@ export async function mountPane(ui: ReactNode, state: BoardState, opts: { flow?:
     putContext: vi.fn(async (id: string, body: ContextBody) => ({ context: { id, name: body.name ?? id, spec: body.spec ?? {}, createdAt: "", updatedAt: "" }, rev: 2 })),
     deleteContext: vi.fn(async (id: string) => ({ deleted: id, rev: 2 })),
     ...composerFakes(),
+    ...settingsFakes(),
     ...opts.api,
   };
   const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };

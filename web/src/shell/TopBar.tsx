@@ -3,6 +3,7 @@ import { useOptionalComposer } from "../launch/ComposerProvider";
 import { Icon, type IconName } from "../layout/icons";
 import type { PrefStorage, Prefs, Skin, ThemePref } from "../theme/prefs";
 import { BrandMark } from "./Brand";
+import { NotifyButton } from "./Notify";
 import { DriftButton, UpdateButton } from "./ServicePops";
 
 export const NEXT_THEME: Record<ThemePref, ThemePref> = { dark: "light", light: "system", system: "dark" };
@@ -11,7 +12,7 @@ const THEME_ICON: Record<ThemePref, IconName> = { dark: "themeDark", light: "the
 const NEXT_SKIN: Record<Skin, Skin> = { dispatch: "workspace", workspace: "dispatch" };
 const SKIN_WORD: Record<Skin, string> = { dispatch: "Dispatch", workspace: "Workspace" };
 const SKIN_ICON: Record<Skin, IconName> = { dispatch: "layoutDispatch", workspace: "layoutWorkspace" };
-const ELSEWHERE = "Settings are on the full board";
+const ELSEWHERE = "Open the classic board";
 
 export interface TopBarProps {
   prefs: Prefs;
@@ -21,10 +22,12 @@ export interface TopBarProps {
   onEditingChange: (editing: boolean) => void;
   storage: PrefStorage | null;
   onShortcuts: () => void;
+  onSettings?: (from: HTMLElement) => void;
+  settingsOpen?: boolean;
   children?: ReactNode;
 }
 
-export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, storage, onShortcuts, children }: TopBarProps) {
+export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, storage, onShortcuts, onSettings, settingsOpen = false, children }: TopBarProps) {
   const compact = prefs.density === "compact";
   const theme = THEME_WORD[prefs.theme];
   const skin = SKIN_WORD[prefs.skin];
@@ -83,6 +86,7 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
         </a>
         <UpdateButton storage={storage} />
         <DriftButton />
+        <NotifyButton />
         <button
           className="hbtn ib density-btn"
           type="button"
@@ -113,6 +117,19 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
         >
           <Icon name={SKIN_ICON[prefs.skin]} />
         </button>
+        {onSettings ? (
+          <button
+            className="hbtn ib settings-btn"
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={settingsOpen}
+            aria-label="Settings"
+            title="Settings"
+            onClick={(e) => onSettings(e.currentTarget)}
+          >
+            <Icon name="settings" />
+          </button>
+        ) : null}
         <button
           className="hbtn ib keys-btn"
           type="button"

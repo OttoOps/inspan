@@ -606,8 +606,10 @@ of these:
 
 Any other remote board, including a pairing-mode session and an allowed
 Tailscale user who is not a settings user, gets 403 from the
-[settings API](#settings-api). Its gear opens Settings with only the ticket,
-worker and ask model pickers, which save as usual. See
+[settings API](#settings-api), and its gear opens Settings with only the
+ticket, worker and ask model pickers, which save as usual. A 503 means the
+owner check could not read the host's Tailscale login; the board shows the
+pickers only, and `/v2` asks again the next time Settings opens. See
 [Board settings](security.md#board-settings) for why, and for what a remote
 read returns.
 
@@ -2493,8 +2495,11 @@ server {
 `/api/settings` reads and saves all of Inspan's `config.json`. Its routes answer
 direct loopback requests, and remote requests from the Tailscale owner as
 [Settings](#settings) describes. Any other signed-in remote browser gets 403,
-reads included. A `PUT` needs the `X-Inspan-CSRF` token either way. The service
-logs each remote save with the Tailscale login and the keys it changed.
+reads included. A remote request gets 503 when the owner check cannot read the
+host's Tailscale login, under the conditions
+[Board settings](security.md#board-settings) gives. A `PUT` needs the
+`X-Inspan-CSRF` token either way. The service logs each remote save with the
+Tailscale login and the keys it changed.
 
 `GET /api/settings` returns these fields:
 

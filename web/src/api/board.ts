@@ -4,6 +4,9 @@ import type { ContextDeleted } from "./generated/ContextDeleted";
 import type { ContextSaved } from "./generated/ContextSaved";
 import type { FlowView } from "./generated/FlowView";
 import type { PlacedCard } from "./generated/PlacedCard";
+import type { Saved } from "./generated/Saved";
+import type { SettingsBody } from "./generated/SettingsBody";
+import type { SettingsView } from "./generated/SettingsView";
 import type { RunEntry } from "./generated/RunEntry";
 import type { RunIssue } from "./generated/RunIssue";
 import type { RunTarget } from "./generated/RunTarget";
@@ -216,6 +219,23 @@ export interface ModelsView {
   trackers?: Trackers | null;
 }
 
+export type ModelSlot = "ticket" | "worker" | "ask";
+
+export interface ModelSettingBody {
+  mode: "model" | "pool";
+  provider?: string;
+  model?: string;
+  effort?: string;
+  pool?: string;
+}
+
+export const WORKFLOW_SLOTS = ["review", "passes", "credentials", "delivery"] as const;
+export type WorkflowSlot = (typeof WORKFLOW_SLOTS)[number];
+
+export interface PoolsReply {
+  pools: JsonValue;
+}
+
 export type LaunchItem = string | { issue: string; project?: string; answer?: string };
 
 export interface LaunchOption {
@@ -302,6 +322,14 @@ export interface BoardApi {
   voiceTicket(): Promise<VoiceTicket>;
   voiceTranscribe(body: Uint8Array): Promise<VoiceText>;
   voicePostProcess(body: unknown, options?: RequestOptions): Promise<VoiceText>;
+  putModel(which: ModelSlot, body: ModelSettingBody): Promise<JsonValue>;
+  clearModel(which: "worker"): Promise<JsonValue>;
+  settings(options?: RequestOptions): Promise<SettingsView>;
+  saveSettings(body: SettingsBody): Promise<Saved>;
+  settingsPools(options?: RequestOptions): Promise<PoolsReply>;
+  workflow(options?: RequestOptions): Promise<JsonValue>;
+  putWorkflowSlot(slot: WorkflowSlot, value: JsonValue): Promise<JsonValue>;
+  clearWorkflowSlot(slot: WorkflowSlot): Promise<JsonValue>;
 }
 
 export function createBoardApi(http: HttpClient): BoardApi {
@@ -346,5 +374,13 @@ export function createBoardApi(http: HttpClient): BoardApi {
     voiceTicket: () => http.request<VoiceTicket>("POST", "/api/voice/stream-ticket", { body: {} }),
     voiceTranscribe: (body) => http.request<VoiceText>("POST", "/api/voice/transcribe", { bytes: body }),
     voicePostProcess: (body, options) => http.request<VoiceText>("POST", "/api/voice/post-process", { ...options, body }),
+    putModel: (which, body) => http.request<JsonValue>("PUT", `/api/models/${which}`, { body }),
+    clearModel: (which) => http.request<JsonValue>("DELETE", `/api/models/${which}`),
+    settings: (options) => http.get<SettingsView>("/api/settings", options),
+    saveSettings: (body) => http.request<Saved>("PUT", "/api/settings", { body }),
+    settingsPools: (options) => http.get<PoolsReply>("/api/settings/pools", options),
+    workflow: (options) => http.get<JsonValue>("/api/settings/workflow", options),
+    putWorkflowSlot: (slot, value) => http.request<JsonValue>("PUT", `/api/settings/workflow/${slot}`, { body: { value } }),
+    clearWorkflowSlot: (slot) => http.request<JsonValue>("DELETE", `/api/settings/workflow/${slot}`),
   };
 }

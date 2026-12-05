@@ -42,13 +42,17 @@ kinds of request, for reads and writes alike:
   is empty, is the host's own Tailscale login.
 
 Every other remote request gets 403, including a pairing-mode session and an
-allowed Tailscale user who is not a settings user. The workflow routes sit
-behind the same limit because a workflow slot names the skills that every
-worker runs. A page served to a remote
-request shows Settings only after its own `GET /api/settings` answers 200. The
-routes enforce the limit. A save also needs the CSRF token, and the service
-logs each remote save at info level with the login and the dotted paths of
-the keys it changed, never their values.
+allowed Tailscale user who is not a settings user. When
+`board.remote.settingsUsers` is empty and a Tailscale request over HTTPS has
+passed the board's remote checks, the service compares the login with the
+host's own. If it cannot read the host's login, it answers 503, which refuses
+nothing, so the caller can try again. With `board.remote.allowUsers` also
+empty, the board's own check needs that login first and answers 401. The
+workflow routes sit behind the same limit because a workflow slot names the
+skills that every worker runs. A page served to a remote request shows Settings only after its own
+`GET /api/settings` answers 200. The routes enforce the limit. A save also
+needs the CSRF token, and the service logs each remote save at info level with
+the login and the dotted paths of the keys it changed, never their values.
 
 Whoever holds a device signed in to a settings login can therefore rewrite
 the config directly, including the commands the host runs and who may reach
@@ -151,7 +155,8 @@ input and changes nothing.
   - `GET` and `PUT /api/settings` and `GET /api/settings/pools` answer a
     remote request only from the Tailscale owner over
     `X-Forwarded-Proto: https`, as [Board settings](#board-settings)
-    describes. Any other authenticated remote request receives 403.
+    describes. Any other authenticated remote request receives 403, or 503
+    when the host's Tailscale login cannot be read, as that section explains.
   - `POST /api/open` is strictly loopback-only: authenticated remote requests
     receive 403, while unauthenticated or disallowed remote requests receive
     the usual 401/403 guard refusal, so remote clients cannot trigger desktop

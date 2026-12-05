@@ -146,7 +146,8 @@ impl AuthError {
         json_ok(self.status, body)
     }
 
-    fn into_html_response(self) -> Response {
+    fn into_html_response(self, from_v2: bool) -> Response {
+        let (pair_href, home) = if from_v2 { ("/pair?next=/v2/", "/v2/") } else { ("/pair", "/") };
         let (title, lead, hint, cmd, show_pair) = match self.kind {
             AuthErrorKind::PairingRequired => (
                 "Sign in to the Inspan board",
@@ -196,7 +197,16 @@ impl AuthError {
                 false,
             ),
         };
-        let pair_btn = if show_pair { r#"<a class="btn go" href="/pair">Open pairing page</a>"# } else { "" };
+        let hint = if show_pair && from_v2 {
+            "Run on the host, then choose Open pairing page and paste the link it prints there, to come back to this board:"
+        } else {
+            hint
+        };
+        let pair_btn = if show_pair {
+            format!(r#"<a class="btn go" href="{pair_href}">Open pairing page</a>"#)
+        } else {
+            String::new()
+        };
         let retry_cls = if show_pair { "btn" } else { "btn go" };
         let cmd_block =
             if cmd.is_empty() { String::new() } else { format!(r#"<code class="cmd">{}</code>"#, escape_html(cmd)) };
@@ -304,7 +314,7 @@ impl AuthError {
   <p>{lead}</p>
   <p>{hint}</p>
   {cmd_block}
-  <div class="acts">{pair_btn}<a class="{retry_cls}" href="/">Try again</a></div>
+  <div class="acts">{pair_btn}<a class="{retry_cls}" href="{home}">Try again</a></div>
 </main>
 </body>
 </html>"#,
@@ -624,6 +634,7 @@ async fn board_guard(
 ) -> Response {
     let is_root_html =
         req.method() == Method::GET && matches!(req.uri().path(), "/" | "/v2" | "/v2/") && accepts_html(req.headers());
+    let from_v2 = req.uri().path().starts_with("/v2");
     let headers = req.headers();
     let mutating = is_mutating(req.method());
     let kind = classify_request(headers, web.port);
@@ -638,7 +649,7 @@ async fn board_guard(
             Ok(session) => session,
             Err(err) => {
                 if is_root_html && err.supports_html_screen() {
-                    return err.into_html_response();
+                    return err.into_html_response(from_v2);
                 }
                 return err.into_json_response();
             }
@@ -673,34 +684,44 @@ async fn settings_guard(
             req.extensions_mut().insert(SettingsLogin(login));
             next.run(req).await
         }
-        Err(why) => error(StatusCode::FORBIDDEN, why),
+        Err((status, why)) => error(status, why),
     }
 }
 
 impl Web {
-    async fn settings_owner(&self, headers: &HeaderMap, login: Option<String>) -> Result<String, &'static str> {
+    async fn settings_owner(
+        &self,
+        headers: &HeaderMap,
+        login: Option<String>,
+    ) -> Result<String, (StatusCode, &'static str)> {
+        let refused = |why| Err((StatusCode::FORBIDDEN, why));
         let Some((cfg, _)) = self.remote.as_ref().filter(|(cfg, _)| cfg.mode == RemoteMode::Tailscale) else {
-            return Err("board settings are only allowed from loopback or, in Tailscale mode, the board's owner");
+            return refused("board settings are only allowed from loopback or, in Tailscale mode, the board's owner");
         };
         if !matches!(single_header(headers, "x-forwarded-proto"), SingleHeader::Present(p) if p.eq_ignore_ascii_case("https"))
         {
-            return Err("remote board settings need X-Forwarded-Proto: https");
+            return refused("remote board settings need X-Forwarded-Proto: https");
         }
         let Some(login) = login else {
-            return Err("remote board settings need a Tailscale login");
+            return refused("remote board settings need a Tailscale login");
         };
         let owner = if cfg.settings_users.is_empty() {
-            matches!(
-                self.app.tailscale_host_login_async().await,
-                Ok(Some(ref host)) if host.eq_ignore_ascii_case(&login)
-            )
+            match self.app.tailscale_host_login_async().await {
+                Ok(Some(host)) => host.eq_ignore_ascii_case(&login),
+                Ok(None) | Err(_) => {
+                    return Err((
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "could not read this host's Tailscale login to check board settings access; try again",
+                    ));
+                }
+            }
         } else {
             cfg.settings_users.iter().any(|u| u.eq_ignore_ascii_case(&login))
         };
         if owner {
             Ok(login)
         } else {
-            Err("this Tailscale login may not open board settings; see board.remote.settingsUsers")
+            refused("this Tailscale login may not open board settings; see board.remote.settingsUsers")
         }
     }
 }
@@ -740,7 +761,7 @@ async fn pair_guard(State(web): State<Web>, req: axum::extract::Request, next: a
                 && let Err(err) = web.authenticate_tailscale(cfg, headers).await
             {
                 if is_pair_html && err.supports_html_screen() {
-                    return err.into_html_response();
+                    return err.into_html_response(false);
                 }
                 return err.into_json_response();
             }

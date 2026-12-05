@@ -6,6 +6,7 @@ import { Markdown } from "../panes/Markdown";
 import { mdBlocks } from "../panes/markdown";
 import { plain, safeUrl, untok } from "../panes/needs";
 import { ThreadLink } from "../panes/NeedsYou";
+import { useOptionalSettings } from "../settings/SettingsProvider";
 import { useBoard, useBoardStore } from "../store/react";
 import { DictBox, MicButton, useDictation, useDictSlot } from "../voice/Voice";
 import { hasNonGithub, launchPayload, launchSaid, SLOTS, useComposer, type ComposerMode, type OutRow } from "./ComposerProvider";
@@ -14,7 +15,6 @@ import "./composer.css";
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const HEAD: Record<ComposerMode, string> = { launch: "Launch tickets", ask: "Ask your agent" };
-const FULL_SETTINGS = "Models are changed in Settings on the full board";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -43,14 +43,21 @@ function Parts({ parts }: { parts: ModelPart[] }) {
 }
 
 function ModelLine({ parts, which }: { parts: ModelPart[]; which: ComposerMode }) {
+  const settings = useOptionalSettings();
   return (
     <div className="model-line" data-model={which}>
       <span>
         <Parts parts={parts} />
       </span>
-      <a className="cmp-link" href="/" title={FULL_SETTINGS} aria-label={`Change the ${which === "ask" ? "Ask" : "launch"} model in Settings on the full board`}>
+      <button
+        type="button"
+        className="cmp-link"
+        aria-haspopup="dialog"
+        aria-label={`Change the ${which === "ask" ? "Ask" : "launch"} model in Settings`}
+        onClick={(e) => settings?.show(which === "ask" ? "ask" : "ticket", e.currentTarget)}
+      >
         Change
-      </a>
+      </button>
     </div>
   );
 }
