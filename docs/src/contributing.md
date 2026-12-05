@@ -372,8 +372,8 @@ a 10 GiB memory cap on each shard. For now it runs only when dispatched;
 [#494](https://github.com/OttoOps/inspan/issues/494) puts a weekly full sweep
 and a nightly diff run on a schedule. A run is one of two kinds:
 
-- **Full** grades every mutant. When every planned shard finishes, it posts a
-  `mutants/full` commit status on the graded commit with the counts in its
+- **Full** grades every mutant. When every planned mutant has an outcome, it
+  posts a `mutants/full` commit status on the graded commit with the counts in its
   description, the same context and meaning as drawbar's `mutants-nightly.yml`.
 - **Diff** grades only the mutants in lines changed since the last fully
   graded commit, the newest commit in the graded commit's first-parent
@@ -411,20 +411,33 @@ the status again. A diff run on that commit diffs it against itself, so it
 grades nothing, forced or not.
 
 **Sizing.** A plan job lists the mutants with `cargo mutants --list` and
-splits them into shards of 9, so each shard is planned to finish in 45
-minutes: about 11 minutes of setup and the unmutated baseline, then about 205
-seconds a mutant, as measured on the first full run (ADR 0033). GitHub caps
-a matrix at 256 jobs, so the plan uses at most 254 shards, plus 0-2 more by
-run number, so that a regrade of the same commit deals its mutants
-differently. Today's 2,644 mutants fill the matrix, so they plan to 254-256
-shards of 10 or 11, at about 46-49 minutes each.
-Shards take mutants round-robin, so survivors, which cost about 400 seconds
-each and cluster in the source, spread across shards instead of piling into
-one. Each shard job has 90 minutes. cargo-mutants runs in a scope that is
-stopped after 80 minutes, and `.cargo/mutants.toml`'s timeout multipliers
-stop any one mutant at twice the baseline's time. A shard stopped at 80
-minutes still uploads the mutants it graded, and its job passes with a
-warning.
+packs them into shards by how long each took in the newest earlier full run
+on the same branch whose `mutants-nightly` artifact has not expired (ADR
+0038). A mutant that run did not grade is planned at the mean of that run's
+mutants with the same file and mutation, or else of all its mutants. The
+most expensive mutants go first, each to the shard with the least planned
+time, and the plan adds shards until the heaviest is planned at 45 minutes:
+about 11 minutes of setup and the unmutated baseline, then its mutants'
+times. GitHub caps a matrix at 256 jobs, so today's crate fills the matrix
+and its heaviest shard is planned at about 54 minutes. The plan job's
+summary names the run it read and the heaviest shard's planned time, against
+round-robin shards of the same count. With no earlier run to read, it deals
+the mutants round-robin at 245 seconds a mutant, into at most 254 shards
+plus 0-2 by run number.
+
+Each shard grades the mutants the plan gave it, passing cargo-mutants one
+anchored, escaped `--re` per mutant name. Each shard job has 90 minutes.
+cargo-mutants runs in a scope that is stopped after 80 minutes, and
+`.cargo/mutants.toml`'s timeout multipliers stop any one mutant at twice the
+baseline's time. A shard stopped at 80 minutes still uploads the mutants it
+graded, and its job passes with a warning.
+
+**Finishing the leftovers.** Once every shard has ended, the `find leftovers`
+job lists the planned mutants that no shard graded, from stopped shards and
+lost ones, and the `finish` job grades them in as few shards as fit 45
+minutes, at most the run's width, under the same cap and 80-minute stop.
+When mutants still have no outcome after that, the run is partial: its
+summary names them, it posts no `mutants/full`, and it still passes.
 
 **Sharing the runners.** OttoOps runs at most 60 jobs at once across its
 repositories. A dispatched run grades at most 20 or 55 shards at a time, as
@@ -459,8 +472,9 @@ gh variable delete MUTANTS_NIGHTLY
 
 **Failure issue.** After each scheduled run, the `file the failure` job opens
 an issue titled "mutants-nightly: a scheduled run needs attention", or
-comments on the open one, when a job failed, the run was cancelled, or shards
-did not finish on this scheduled run and the one before it. A run cancelled
+comments on the open one, when a job failed, the run was cancelled, or
+mutants were left ungraded, after the finish job, on this scheduled run and
+the one before it. A run cancelled
 before that job could start, while queued or by a force-cancel, is filed by
 `.github/workflows/mutants-nightly-cancelled.yml` instead. Each entry has
 the run's URL, its kind and commit, and what went wrong. Close the issue once
@@ -480,10 +494,10 @@ above, and a dispatched run on `main` files it as a scheduled one does.
 
 The list of known survivors travels from run to run as the
 `mutants-nightly-survivors` artifact, which each run reads from the newest
-earlier run on the same branch that left one. A full run that finishes every
-shard replaces the list with its own survivors, so a survivor that a test
+earlier run on the same branch that left one. A full run that grades every
+planned mutant replaces the list with its own survivors, so a survivor that a test
 later catches and that comes back counts as new again. A diff run, or a full
-run with lost shards, adds its survivors to the list. A run that finds no
+run that left mutants ungraded, adds its survivors to the list. A run that finds no
 earlier list files nothing: it records its survivors as the starting list,
 because every survivor of a first full run would be new, and an issue listing
 hundreds of them would not be read. Its summary says so.
@@ -492,18 +506,26 @@ To test the issue without touching `main`'s list, dispatch on a branch with
 `-f drill=<regex>`. A drill grades only the mutants whose names match the
 regex, posts no `mutants/full`, and files the survivors issue even though the
 branch is not `main`. Its list of known survivors is the branch's own. A run
-on any other branch without a drill files nothing.
+on any other branch without a drill files nothing. A drill plans from the
+branch's earlier full runs, or else from `main`'s.
 
 ```bash
 gh workflow run mutants-nightly.yml --ref <branch> -f drill='in headings$'
 ```
 
+To test the finish job, add `-f stop=<minutes>`, from 1 to 80, which stops
+each matrix shard that much sooner. The baseline alone takes about 9 minutes,
+so `-f stop=16` leaves most shards a few mutants short. The finish job still
+gets 80 minutes.
+
 **Reading the report.** The report job runs even when shards fail. It merges
-every shard that left results and writes the caught, missed, timeout and
-unviable counts per file to the job summary. A diff run lists each missed
+every shard that left results, the finish shards included, and writes the
+caught, missed, timeout and unviable counts per file to the job summary. A diff run lists each missed
 and timed-out mutant under the table, and a full run leaves them to
-`missed.txt` and `timeout.txt` in the `mutants-nightly` artifact. When a
-shard did not finish, the summary names it by index and marks the counts as
+`missed.txt` and `timeout.txt` in the `mutants-nightly` artifact. The
+summary says how many mutants stopped or lost shards left and how many of
+them the finish job graded. When some still have no outcome, it lists them
+(all of them in `ungraded.txt` in the artifact) and marks the counts as
 partial, and a full run posts no `mutants/full`. When a shard's artifact
 fails to download, the report job uploads what it has and then fails, so a
 scheduled run files the issue. The seconds per mutant,
