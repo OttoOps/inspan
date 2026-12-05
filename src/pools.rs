@@ -23,6 +23,21 @@ const THREAD_PAGE: u32 = 200;
 const SUBAGENT: &str = "subagent";
 pub const SAME_DRIVER: &str = "same driver as caller";
 pub const SAME_FAMILY: &str = "same family as caller";
+
+#[derive(Debug)]
+pub struct NoMember(pub String);
+
+impl std::fmt::Display for NoMember {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoMember {}
+
+pub fn refused(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<NoMember>().is_some() || !field::of(e).is_empty()
+}
 const LIMIT_TITLE: &str = "Usage limit reached";
 const LOOKBACK_MINUTES: f64 = 24.0 * 60.0;
 const STOP_ITEMS: u32 = 20;
@@ -489,7 +504,7 @@ pub fn choose(inp: &Inputs) -> Result<Choice> {
     let candidates = if open.is_empty() { held.clone() } else { open };
     if candidates.is_empty() {
         let list: Vec<String> = skipped.iter().map(|s| format!("{} {}", s.instance_id, s.reason)).collect();
-        bail!("pool {name} has no member that can run: {}", list.join("; "));
+        return Err(NoMember(format!("pool {name} has no member that can run: {}", list.join("; "))).into());
     }
     if !last_resort {
         for &i in &held {
@@ -871,19 +886,20 @@ impl Wf {
                 reason.is_none()
             });
             if pool.members.is_empty() {
-                match (avoid_family, avoid_driver) {
+                let why = match (avoid_family, avoid_driver) {
                     (Some(family), None) => {
-                        bail!("pool {name} has no member outside the {family} model family, the caller's")
+                        format!("pool {name} has no member outside the {family} model family, the caller's")
                     }
                     (None, Some(driver)) => {
-                        bail!("pool {name} has no member that is not a {driver} instance, the caller's driver")
+                        format!("pool {name} has no member that is not a {driver} instance, the caller's driver")
                     }
-                    (family, driver) => bail!(
+                    (family, driver) => format!(
                         "pool {name} has no member unlike the caller (the {} model family, the {} driver)",
                         family.unwrap_or_default(),
                         driver.unwrap_or_default()
                     ),
-                }
+                };
+                return Err(NoMember(why).into());
             }
         }
         if let Some(Avoid { instance: id, why, model }) = avoid {
@@ -920,6 +936,7 @@ impl Wf {
             }
         }
         let running = match pool.strategy.as_str() {
+            _ if !lock => BTreeMap::new(),
             "priority" => BTreeMap::new(),
             _ => self.running_by_instance().await?,
         };

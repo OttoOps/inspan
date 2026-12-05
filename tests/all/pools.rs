@@ -1466,6 +1466,32 @@ async fn a_move_keeps_the_family_the_thread_ran_even_after_a_config_change() {
 }
 
 #[tokio::test]
+async fn a_move_reads_the_family_of_the_run_that_stopped() {
+    let members = json!([{"instanceId": "codex-a", "model": ASTRA, "effort": "xhigh"},
+                         {"instanceId": "codex-c", "model": "claude-sonnet-5-5", "effort": "high"},
+                         {"instanceId": "codex-b", "model": ASTRA, "effort": "xhigh"}]);
+    let c = json!({"pools": {"frontier": {"mixed": true, "strategy": "priority", "members": members}},
+                   "board": {"pool": "frontier"}});
+    let h = H::build(Vec::new(), Config::from_value(c).unwrap());
+    h.fake.set_providers(vec![
+        codex("codex-a"),
+        provider("codex-c", "codex", &["claude-sonnet-5-5"]),
+        codex("codex-b"),
+    ]);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    let old = launch(&h, 48).await["thread"].as_str().unwrap().to_string();
+    limit_stop_on(&h, &old);
+    mark(&h).await;
+    let card = move_cards(&h)[0].clone();
+    let run = card.offer.as_ref().unwrap().run.clone();
+    h.fake.set_runs(&old, vec![json!({"runId": run, "model": ASTRA, "providerInstanceId": "codex-a"})]);
+    h.fake.update(&old, json!({"model": "claude-sonnet-5-5"}));
+    let out = h.app.wf.answer(&card.id, "move").await.unwrap();
+    assert_eq!(out["instanceId"], "codex-b", "{out}");
+}
+
+#[tokio::test]
 async fn a_ticket_limited_before_it_joins_moves_its_launch_row_and_a_board_question_gets_no_card() {
     let h = pooled("priority", two(1, 1));
     let old = launch(&h, 45).await["thread"].as_str().unwrap().to_string();

@@ -12,9 +12,10 @@ use crate::board::BOARD;
 use crate::clock::{Clock, iso, minutes_since};
 use crate::config::{Config, RemoteMode};
 use crate::drift::{self, Home};
+use crate::family::model_family;
 use crate::platform;
 use crate::skills::Bundle;
-use crate::slots::{self, Enabled, Folders, Inputs, Resolved};
+use crate::slots::{self, Caller, Caps, Enabled, Folders, Inputs, PoolLook, Resolved, Side};
 use crate::store::{DroppedLaunch, InstanceFolder, LaunchStage, Pending, Store};
 use crate::tailscale::{TailscaleRunner, check_serve_listener, proxy_matches_local_port};
 
@@ -354,6 +355,35 @@ fn shared_driver(models: &Value, caps: Option<&Value>, cfg: Option<&Config>) -> 
     (worker.len() == 1 && worker == reviewer).then(|| worker.into_iter().next()).flatten()
 }
 
+fn chain_against_worker(models: &Value, caps: Option<&Value>, cfg: Option<&Config>) -> Value {
+    let sides = |name: &str| -> Option<Vec<Side>> {
+        let pool = cfg?.pools.get(name)?;
+        let side = |m: &crate::pools::PoolMember| Side {
+            family: model_family(pool.model_of(m)).map(String::from),
+            drivers: pool
+                .driver
+                .clone()
+                .filter(|_| !pool.mixed)
+                .or_else(|| driver_of(caps, &m.instance_id))
+                .into_iter()
+                .collect(),
+            unready: None,
+        };
+        Some(pool.members.iter().map(side).collect())
+    };
+    let look = |name: &str, c: &Caller| match (cfg, sides(name)) {
+        (None, _) => PoolLook::Unchecked,
+        (Some(_), None) => PoolLook::Missing,
+        (Some(_), Some(s)) => PoolLook::Ready { unlike: s.iter().any(|side| !slots::is_like(side, c)) },
+    };
+    let caps = caps.map_or(Caps::Unchecked, |c| Caps::Got(c.clone()));
+    let worker_pool = models["worker"]["spec"]["pool"].as_str().and_then(sides);
+    let caller = Caller::worker(models, &caps, worker_pool.as_deref());
+    let mut entry = models[slots::REVIEWER_ROLE].clone();
+    slots::choose_reviewer(&mut entry, &caller, &caps, &look);
+    entry
+}
+
 pub fn drivers(eff: &Value, caps: Option<&Value>, cfg: Option<&Config>) -> Findings {
     let mut f = Findings::default();
     let warn = |at: &str, d: &str| {
@@ -365,9 +395,13 @@ pub fn drivers(eff: &Value, caps: Option<&Value>, cfg: Option<&Config>) -> Findi
     let check = |at: &str, models: &Value, f: &mut Findings| {
         if models[slots::REVIEWER_ROLE]["chain"].is_array() {
             let reviewer = &models[slots::REVIEWER_ROLE];
+            let local;
             let warning = match reviewer.get("workerWarning") {
                 Some(w) => w.as_str(),
-                None => reviewer["warning"].as_str().filter(|_| reviewer["caller"]["from"] == "models.worker"),
+                None => {
+                    local = chain_against_worker(models, caps, cfg);
+                    local["warning"].as_str()
+                }
             };
             if let Some(w) = warning {
                 f.warnings.push(format!("{at}: models.reviewer: {w}"));

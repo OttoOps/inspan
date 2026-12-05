@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::family::model_family;
 use crate::harness::to_json;
+use crate::pools;
 use crate::slots::{self, Caller, Caps, Folders, PoolLook, Resolved, Side};
 use crate::store::InstanceFolder;
 use crate::wf::Wf;
@@ -394,10 +395,23 @@ impl Wf {
         Caps::Got(base)
     }
 
-    async fn pool_sides(&self, name: &str) -> Option<Vec<Side>> {
+    async fn pool_sides(&self, name: &str, caps: &Caps) -> Option<Vec<Side>> {
         let pool = self.config().pools.get(name).cloned()?;
         let mut sides = Vec::new();
         for m in &pool.members {
+            let unready = match caps {
+                Caps::Got(c) => match c["providers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|p| p["providerInstanceId"].as_str() == Some(m.instance_id.as_str()))
+                {
+                    None => Some(format!("{} is not a T3 provider instance", m.instance_id)),
+                    Some(p) if slots::provider_disabled(p) => Some(format!("{} is disabled", m.instance_id)),
+                    Some(_) => None,
+                },
+                _ => None,
+            };
             let driver = match pool.driver.clone().filter(|_| !pool.mixed) {
                 Some(d) => Some(d),
                 None => self.driver_of(&m.instance_id).await,
@@ -405,7 +419,7 @@ impl Wf {
             sides.push(Side {
                 family: model_family(pool.model_of(m)).map(String::from),
                 drivers: driver.into_iter().collect(),
-                unready: None,
+                unready,
             });
         }
         Some(sides)
@@ -424,7 +438,7 @@ impl Wf {
         let mut names = BTreeSet::new();
         for models in &sets {
             let worker_pool = match models["worker"]["spec"]["pool"].as_str() {
-                Some(p) => self.pool_sides(p).await,
+                Some(p) => self.pool_sides(p, caps).await,
                 None => None,
             };
             callers.push(Caller::worker(models, caps, worker_pool.as_deref()));
@@ -438,12 +452,16 @@ impl Wf {
                 base.insert(name.clone(), None);
                 continue;
             }
-            let can = self.could_pick(name, None, None).await.map_err(|e| format!("{e:#}"));
+            let can = match self.could_pick(name, None, None).await {
+                Err(e) if pools::refused(&e) => Err(format!("{e:#}")),
+                _ => Ok(()),
+            };
             if can.is_ok() {
                 for c in callers.iter().chain([&thread]).filter(|c| c.family.is_some() || c.driver.is_some()) {
                     let key = (name.clone(), c.family.clone(), c.driver.clone());
                     if let std::collections::btree_map::Entry::Vacant(slot) = unlike.entry(key) {
-                        slot.insert(self.could_pick(name, c.driver.as_deref(), c.family.as_deref()).await.is_ok());
+                        let refused = self.could_pick(name, c.driver.as_deref(), c.family.as_deref()).await;
+                        slot.insert(!refused.is_err_and(|e| pools::refused(&e)));
                     }
                 }
             }

@@ -488,3 +488,50 @@ async fn doctor_counts_only_pool_members_that_can_run_as_independent() {
     assert_eq!(warnings.len(), 1, "{v}");
     assert!(warnings[0].contains("every reviewer candidate that can run is like models.worker"), "{warnings:?}");
 }
+
+#[tokio::test]
+async fn a_dry_pool_check_reads_no_thread_list() {
+    let h = harness(json!({"neon": {"driver": "gemini", "model": GEMINI, "effort": "high", "strategy": "weighted",
+                                    "members": [{"instanceId": "gemini-a"}]}}));
+    let repo = configure(&h, json!({"models": {"reviewer": [{"pool": "neon"}, {"model": SOL, "effort": "high"}]}}));
+    let before = h.fake.calls().iter().filter(|c| *c == "t3_thread_list").count();
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot("review", &repo)).await;
+    assert_eq!(r["model"]["chosen"], 0, "{r}");
+    let after = h.fake.calls().iter().filter(|c| *c == "t3_thread_list").count();
+    assert_eq!(before, after, "judging a pool must not wait on T3's thread list");
+}
+
+#[tokio::test]
+async fn a_disabled_member_does_not_hide_the_worker_pools_family() {
+    let h = harness(json!({"mixed-worker": {"mixed": true, "members": [
+        {"instanceId": "gemini-a", "model": GEMINI, "effort": "high"},
+        {"instanceId": "codex-off", "model": SOL, "effort": "high"}]}}));
+    h.fake.set_providers(vec![
+        provider("gemini-a", "gemini", &[GEMINI]),
+        inspan::fake::disabled_provider("codex-off", "codex"),
+        provider("codex-a", "codex", &[SOL]),
+    ]);
+    let repo = configure(
+        &h,
+        json!({"models": {"worker": {"pool": "mixed-worker"},
+                          "reviewer": [{"model": GEMINI, "effort": "high"}, {"model": SOL, "effort": "high"}]}}),
+    );
+    let v = result(&h.exec(&format!("async () => wf.slots({{ repo: {repo:?} }})")).await);
+    let m = &v["models"]["reviewer"];
+    assert_eq!(m["chosen"], 1, "{m}");
+    assert_eq!(m["caller"]["family"], "gemini");
+}
+
+#[test]
+fn offline_doctor_judges_a_reviewer_pool_from_the_inspan_config() {
+    let eff = json!({"models": {
+        "worker": {"spec": {"model": GEMINI, "effort": "high"}},
+        "reviewer": {"spec": {"pool": "neon"}, "chain": [{"spec": {"pool": "neon"}}]}
+    }, "profiles": []});
+    let cfg = Config::from_value(json!({"pools": {"neon": {"driver": "gemini", "model": GEMINI, "effort": "high",
+                                                           "members": [{"instanceId": "gemini-a"}]}}}))
+    .unwrap();
+    let warnings = inspan::doctor::drivers(&eff, None, Some(&cfg)).warnings;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("every reviewer candidate that can run is like models.worker"), "{warnings:?}");
+}

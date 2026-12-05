@@ -3170,6 +3170,10 @@ fn likeness(side: &Side, caller: &Caller) -> Likeness {
     }
 }
 
+pub fn is_like(side: &Side, caller: &Caller) -> bool {
+    matches!(likeness(side, caller), Likeness::Same(_))
+}
+
 pub fn spec_label(spec: &Value) -> String {
     if let Some(p) = spec["pool"].as_str() {
         return format!("pool {p}");

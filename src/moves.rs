@@ -185,12 +185,14 @@ impl Wf {
             return Err(HarnessError::Unsupported("moving a thread to a new thread").into());
         }
         let old = &o.thread;
-        let th = self.harness().read_thread(&ReadThread::latest(old)).await?.thread;
+        let read = self.harness().read_thread(&ReadThread::latest(old)).await?;
+        let ran = read.recent_runs.iter().find(|r| r.run_id == o.run).and_then(|r| r.model.clone());
+        let th = read.thread;
         if th.status != "failed" || th.latest_run_id.as_ref() != Some(&o.run) || th.active_run_id.is_some() {
             bail!("{} ran again after its usage limit, so nothing was moved", o.title);
         }
         let why = "is the member the thread stopped on";
-        let avoid = Avoid { instance: &o.instance_id, why, model: th.model.as_deref() };
+        let avoid = Avoid { instance: &o.instance_id, why, model: ran.as_deref().or(th.model.as_deref()) };
         let picked = self.pick_avoiding(&o.pool, Some(avoid)).await?;
         let key = fork_key(old, &o.run);
         let new = match self.store.meta_get(&key)? {
