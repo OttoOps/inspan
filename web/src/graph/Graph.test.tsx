@@ -225,6 +225,9 @@ describe("Dependency graph pane", () => {
     await settle();
     expect(syncLinks).toHaveBeenCalledOnce();
     expect(document.querySelector(".gsync-res")).toHaveTextContent("Synced 1 parsed link to GitHub.");
+    await user.click(within(document.querySelector<HTMLElement>(".gsync-res")!).getByRole("button", { name: "Close" }));
+    expect(document.querySelector(".gsync-res")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Sync 1 parsed link to GitHub" }));
   });
 
   it("lists graph diagnostics", async () => {
@@ -521,6 +524,8 @@ describe("Dependency graph pane", () => {
     await user.click(screen.getByRole("button", { name: "Triage DAG" }));
     await settle();
     expect(screen.getByRole("region", { name: "DAG triage proposals" })).toHaveTextContent("Could not start DAG triage: a triage is already running");
+    await user.click(within(screen.getByRole("region", { name: "DAG triage proposals" })).getByRole("button", { name: "Close" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Triage DAG" }));
   });
 
   it("keeps a start failure in view beside an open review", async () => {
@@ -536,6 +541,7 @@ describe("Dependency graph pane", () => {
     expect(box).toHaveTextContent("Could not start DAG triage: a triage is already running");
     await user.click(within(box).getByRole("button", { name: "Close" }));
     expect(box).not.toHaveTextContent("Could not start");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Triage DAG" }));
   });
 
   it("shows a triage review while the flow queue is off", async () => {

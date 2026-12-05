@@ -9,6 +9,8 @@ import { useBoard, useBoardStore } from "../store/react";
 import { safeStorage } from "../theme/prefs";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
+import { ErrStrip } from "./FlowQueue";
+import { activeEl, rowIn, type Back } from "./focusBack";
 import { Mark } from "./Mark";
 import { usePaneMemory, usePaneScroll } from "./memory";
 import { age, safeUrl } from "./needs";
@@ -243,6 +245,8 @@ export function NewIssues() {
   const [err, setErr] = usePaneMemory<string | null>("new:error", null);
   const [said, setSaid] = useState("");
   const pane = useRef<HTMLDivElement>(null);
+  const errFrom = useRef<HTMLElement | null>(null);
+  const errBack: Back = () => [errFrom.current, rowIn(pane.current), pane.current?.querySelector<HTMLElement>(".ni-flip")];
   const spot = useRef<Spot | null>(null);
   const flipFocus = useRef(false);
   const arrivedFocus = useRef(false);
@@ -287,6 +291,7 @@ export function NewIssues() {
   const act = useCallback<Act>(
     (i, step, aria) => {
       setErr(null);
+      errFrom.current = activeEl();
       store.issueAction({ kind: step, id: i.id }).then(
         () => {
           doneWord.current.set(i.id, DONE_WORD[step].toLowerCase());
@@ -490,14 +495,7 @@ export function NewIssues() {
           </button>
         ) : null}
       </div>
-      {err ? (
-        <p className="ni-err" role="alert">
-          <span className="ni-err-text">{err}</span>
-          <button type="button" className="ni-btn" data-quiet="" onClick={() => setErr(null)}>
-            Close
-          </button>
-        </p>
-      ) : null}
+      {err ? <ErrStrip text={err} back={errBack} onClose={() => setErr(null)} /> : null}
       {shown.some((g) => g.rows.length) ? (
         <div
           ref={scroll.ref}

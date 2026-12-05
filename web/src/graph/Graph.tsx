@@ -10,6 +10,7 @@ import { Mark } from "../panes/Mark";
 import { usePaneMemory } from "../panes/memory";
 import { age, safeUrl } from "../panes/needs";
 import { edgeLabel, triageOf, triageRunning } from "../panes/queue";
+import { focusFirst } from "../panes/focusBack";
 import { TriageBox } from "../panes/Triage";
 import { titleOf } from "../panes/tickets";
 import { useDispatch } from "../panes/useDispatch";
@@ -230,6 +231,8 @@ export function GraphPane() {
   const [syncShown, setSyncShown] = usePaneMemory<SyncShown | null>("graph:sync", null);
   const [starting, setStarting] = useState(false);
   const [startErr, setStartErr] = useState<string | null>(null);
+  const syncBtn = useRef<HTMLButtonElement>(null);
+  const triageBtn = useRef<HTMLButtonElement>(null);
   const [width, setWidth] = useState(0);
   const triageRaw = useBoard(activeTriage);
   const flowEdits = useBoard((s) => s.flowEdits);
@@ -538,12 +541,12 @@ export function GraphPane() {
             </button>
           ) : null}
           {syncing !== null || parsed ? (
-            <button type="button" className="ni-btn" data-quiet="" aria-disabled={syncing !== null || edits.busy || undefined} onClick={sync}>
+            <button ref={syncBtn} type="button" className="ni-btn" data-quiet="" aria-disabled={syncing !== null || edits.busy || undefined} onClick={sync}>
               {syncing !== null ? `Syncing ${syncing || parsed} parsed ${(syncing || parsed) === 1 ? "link" : "links"}...` : `Sync ${parsed} parsed ${parsed === 1 ? "link" : "links"} to GitHub`}
             </button>
           ) : null}
           {canTriage ? (
-            <button type="button" className="ni-btn" data-quiet="" aria-disabled={running || undefined} onClick={startTriage}>
+            <button ref={triageBtn} type="button" className="ni-btn" data-quiet="" aria-disabled={running || undefined} onClick={startTriage}>
               {running ? "Triaging DAG..." : "Triage DAG"}
             </button>
           ) : null}
@@ -566,8 +569,25 @@ export function GraphPane() {
           </ul>
         </div>
       ) : null}
-      {syncShown ? <SyncResult shown={syncShown} label={label} onClose={() => setSyncShown(null)} /> : null}
-      <TriageBox triage={triage} startErr={startErr} onCloseStartErr={() => setStartErr(null)} onSaid={setSaid} />
+      {syncShown ? (
+        <SyncResult
+          shown={syncShown}
+          label={label}
+          onClose={() => {
+            focusFirst(syncBtn.current, box.current);
+            setSyncShown(null);
+          }}
+        />
+      ) : null}
+      <TriageBox
+        triage={triage}
+        startErr={startErr}
+        onCloseStartErr={() => {
+          focusFirst(triageBtn.current, box.current);
+          setStartErr(null);
+        }}
+        onSaid={setSaid}
+      />
       {data.nodes.length ? (
         <div
           ref={box}

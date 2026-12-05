@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { UsageWindow } from "../api/board";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { PaneSummary } from "../layout/registry";
 import { useBoard, useBoardStore } from "../store/react";
 import { safeStorage } from "../theme/prefs";
 import { ErrStrip } from "./FlowQueue";
+import type { Back } from "./focusBack";
 import { useRoutingAsk, useRoutingOpen } from "./routingReveal";
 import { routeMeta, runningLine, runningOf, USAGE_WINDOW_KEY, USAGE_WINDOWS, usageView, windowWord, type Chart } from "./usage";
 import { obj, str } from "./queue";
@@ -110,6 +111,8 @@ export function LaunchRouting() {
     head.focus();
   }, [open, ask, setAsk]);
 
+  const range = useRef<HTMLDivElement>(null);
+  const errBack: Back = () => [range.current?.querySelector<HTMLElement>('[aria-pressed="true"]')];
   const r = obj(routing);
   const live = useMemo(() => (r ? runningOf(r.running) : undefined), [r]);
   const runningError = str(r?.runningError);
@@ -127,7 +130,7 @@ export function LaunchRouting() {
   return (
     <div className="rp-pane">
       <div className="rp-bar">
-        <div className="ni-seg" role="group" aria-label="Time range">
+        <div ref={range} className="ni-seg" role="group" aria-label="Time range">
           {USAGE_WINDOWS.map((w) => (
             <button key={w} type="button" className="ni-seg-btn" aria-pressed={w === picked} onClick={() => pick(w)}>
               {windowWord(w)}
@@ -137,7 +140,7 @@ export function LaunchRouting() {
         <span className="meta rp-totals">{view?.totals ?? ""}</span>
       </div>
       {usage.error ? (
-        <ErrStrip text={`Could not read launch routing: ${usage.error.message}`} action="Retry" onClose={() => void store.refreshUsage(picked)} />
+        <ErrStrip text={`Could not read launch routing: ${usage.error.message}`} action="Retry" back={errBack} onClose={() => void store.refreshUsage(picked)} />
       ) : null}
       {!view ? (
         usage.error ? null : <p className="pane-note">Reading launch routing.</p>
