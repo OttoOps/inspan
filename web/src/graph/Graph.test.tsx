@@ -1,0 +1,473 @@
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { FlowView } from "../api/generated/FlowView";
+import type { GraphEdge } from "../api/generated/GraphEdge";
+import type { GraphNode } from "../api/generated/GraphNode";
+import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { ApiError } from "../api/errors";
+import { InspectorDrawer } from "../inspector/InspectorDrawer";
+import { boardState, flowView } from "../test/fixtures";
+import { mountPane, node, NOW, ticket } from "../test/tickets";
+import { GraphPane } from "./Graph";
+import { ADVISORY_KEY } from "./model";
+import { RunProvider } from "./RunDialog";
+import { useTraceOnGraph } from "./trace";
+
+const settle = () => act(() => vi.advanceTimersByTimeAsync(20));
+const flowState = (over: Parameters<typeof boardState>[0] = {}) => boardState({ flow: true, ...over });
+const free = (n: number, over: Partial<GraphNode> = {}) => node(n, null, { ticket: null, ...over });
+const btn = (id: number) => document.querySelector<HTMLElement>(`.gnode[data-id="acme/widgets#${id}"]`)!;
+const edge = (kind: string, from: number, to: number) => document.querySelector<SVGPathElement>(`path.ge[data-kind="${kind}"][data-from="acme/widgets#${from}"][data-to="acme/widgets#${to}"]`);
+
+const EDGES: GraphEdge[] = [
+  { from: "acme/widgets#2", to: "acme/widgets#1", kind: "blockedBy", source: "github" },
+  { from: "acme/widgets#4", to: "acme/widgets#3", kind: "parent", source: "github" },
+  { from: "acme/widgets#4", to: "acme/widgets#1", kind: "fileConflict", source: "code", files: ["src/a.rs"] },
+  { from: "acme/widgets#5", to: "acme/widgets#1", kind: "blockedBy", source: "body" },
+];
+
+function nodes(): GraphNode[] {
+  return [
+    free(1, { track: "core", trackBy: "label", unlocks: ["acme/widgets#2", "acme/widgets#5"], ready: true, flowList: "queue" }),
+    free(2, { track: "core", trackBy: "label", blockedBy: ["acme/widgets#1"], flowList: "blocked", optIn: { on: true, inFlow: true } }),
+    free(3, { track: "epic-a", trackBy: "epic", subIssues: ["acme/widgets#4"] }),
+    free(4, { track: "epic-a", trackBy: "epic", parent: "acme/widgets#3" }),
+    free(5, { track: "core", trackBy: "label", blockedBy: ["acme/widgets#1"] }),
+  ];
+}
+
+function graphView(over: Partial<FlowView> = {}): FlowView {
+  return flowView({ maxTickets: 2, graph: { nodes: nodes(), edges: EDGES, warnings: [] }, ...over });
+}
+
+function Tracer({ id }: { id: string }) {
+  const trace = useTraceOnGraph();
+  return (
+    <button type="button" onClick={() => trace(id)}>
+      trace
+    </button>
+  );
+}
+
+describe("Dependency graph pane", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+    vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
+    localStorage.removeItem(ADVISORY_KEY);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("draws a swimlane per track with its issues", async () => {
+    await mountPane(<GraphPane />, flowState(), { flow: graphView() });
+    await settle();
+    const lanes = [...document.querySelectorAll(".glt")].map((t) => t.getAttribute("aria-label"));
+    expect(lanes).toEqual(["Lane core, by track label, 3 issues", "Lane epic-a, by epic, 2 issues"]);
+    expect([...document.querySelectorAll<HTMLElement>(".gnode")].map((b) => b.dataset.id)).toHaveLength(5);
+    expect(btn(2)).toHaveAccessibleName(/widgets#2, Issue 2, blocked, lane core, blocked by 1/);
+    expect(screen.getByText(/2 lanes by track, epic, milestone or links/)).toBeInTheDocument();
+    expect(edge("blockedBy", 2, 1)).toHaveAttribute("marker-end");
+  });
+
+  it("traces an issue's blockers and unlocks on hover and pins the trace on click", async () => {
+    const { user, inspected } = await mountPane(<GraphPane />, flowState(), { flow: graphView() });
+    await settle();
+    await user.hover(btn(2));
+    expect(btn(2)).toHaveClass("hot");
+    expect(btn(1)).toHaveClass("up");
+    expect(btn(3)).toHaveClass("dim");
+    expect(edge("blockedBy", 2, 1)).toHaveClass("up");
+    await user.click(btn(2));
+    expect(inspected).toEqual([{ kind: "issue", key: "acme/widgets#2" }]);
+    await user.unhover(btn(2));
+    fireEvent.blur(btn(2));
+    await settle();
+    expect(btn(2)).toHaveClass("hot");
+    await user.click(screen.getByRole("button", { name: "Clear trace of widgets#2" }));
+    expect(screen.queryByRole("button", { name: /Clear trace/ })).toBeNull();
+    expect(document.activeElement).toHaveClass("gscroll");
+    await settle();
+    expect(btn(2)).not.toHaveClass("hot");
+    expect(btn(3)).not.toHaveClass("dim");
+  });
+
+  it("releases the held layout when the focused issue leaves the graph", async () => {
+    let next = false;
+    const moved = () => graphView({ graph: { nodes: [...nodes().filter((n) => n.number !== 2), free(6, { track: "core", trackBy: "label" })], edges: EDGES.filter((e) => e.from !== "acme/widgets#2"), warnings: [] } });
+    const { store } = await mountPane(<GraphPane />, flowState(), { flow: graphView(), api: { flow: async () => (next ? moved() : graphView()) } });
+    await settle();
+    act(() => btn(2).focus());
+    next = true;
+    await act(() => store.refreshFlow());
+    await settle();
+    expect(btn(2)).toBeNull();
+    expect(btn(6)).not.toBeNull();
+    expect(document.activeElement).toHaveClass("gscroll");
+  });
+
+  it("draws issues that return after the graph emptied under the pointer", async () => {
+    let shown: "all" | "none" | "new" = "all";
+    const graphs = { all: () => graphView(), none: () => graphView({ graph: { nodes: [], edges: [], warnings: [] } }), new: () => graphView({ graph: { nodes: [free(6, { track: "core", trackBy: "label" })], edges: [], warnings: [] } }) };
+    const { store } = await mountPane(<GraphPane />, flowState(), { flow: graphView(), api: { flow: async () => graphs[shown]() } });
+    await settle();
+    fireEvent.pointerEnter(document.querySelector(".gscroll")!);
+    shown = "none";
+    await act(() => store.refreshFlow());
+    await settle();
+    expect(document.querySelector(".gscroll")).toBeNull();
+    shown = "new";
+    await act(() => store.refreshFlow());
+    await settle();
+    expect(btn(6)).not.toBeNull();
+  });
+
+  it("draws an edit's reply while an issue holds the layout", async () => {
+    const linked = () => graphView({ graph: { nodes: nodes(), edges: [...EDGES, { from: "acme/widgets#2", to: "acme/widgets#3", kind: "blockedBy", source: "github" }], warnings: [] } });
+    let saved = false;
+    const editEdge = async () => {
+      saved = true;
+      return { ok: true, flow: linked() };
+    };
+    const { store } = await mountPane(<GraphPane />, flowState(), { flow: graphView(), api: { editEdge, flow: async () => (saved ? linked() : graphView()) } });
+    await settle();
+    expect(edge("blockedBy", 2, 3)).toBeNull();
+    act(() => btn(2).focus());
+    expect(btn(2)).toHaveClass("hot");
+    await act(() => store.editEdge({ action: "add", from: "acme/widgets#2", to: "acme/widgets#3", kind: "blockedBy" }));
+    expect(document.activeElement).toBe(btn(2));
+    expect(edge("blockedBy", 2, 3)).not.toBeNull();
+  });
+
+  it("shows advisory edges only when their key is pressed", async () => {
+    const { user } = await mountPane(<GraphPane />, flowState(), { flow: graphView() });
+    await settle();
+    expect(edge("fileConflict", 4, 1)).toHaveClass("off");
+    const key = screen.getByRole("button", { name: "file conflict" });
+    expect(key).toHaveAttribute("aria-pressed", "false");
+    await user.click(key);
+    expect(key).toHaveAttribute("aria-pressed", "true");
+    expect(edge("fileConflict", 4, 1)).not.toHaveClass("off");
+    expect(localStorage.getItem(ADVISORY_KEY)).toBe("fileConflict");
+    await user.hover(btn(4));
+    expect(edge("fileConflict", 4, 1)).toHaveClass("hot");
+  });
+
+  it("moves between issues with the arrow keys and opens a node's actions", async () => {
+    const { user } = await mountPane(<GraphPane />, flowState(), { flow: graphView() });
+    await settle();
+    const first = document.querySelector<HTMLElement>('.gnode[tabindex="0"]')!;
+    first.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).not.toBe(first);
+    expect(document.activeElement).toHaveClass("gnode");
+    btn(3).focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    const menu = screen.getByRole("menu", { name: "Actions for widgets#3" });
+    const items = within(menu).getAllByRole("menuitem").map((i) => i.textContent);
+    expect(items).toEqual(expect.arrayContaining(["Inspect", "Open on GitHub", "Launch epic…", "Add blocker…", "Set parent…", "Set track…", "Set priority…", "Copy reference", "Sub-issue widgets#4…", "Lane epic-a…"]));
+    await user.click(within(menu).getByRole("menuitem", { name: "Lane epic-a…" }));
+    expect(screen.getByRole("menu", { name: "Lane epic-a" })).toBeInTheDocument();
+  });
+
+  it("confirms a parsed link from its edge menu", async () => {
+    const editEdge = vi.fn(async () => ({ ok: true, action: "confirm", kind: "blockedBy", flow: graphView() }));
+    const { user } = await mountPane(<GraphPane />, flowState(), { flow: graphView(), api: { editEdge } });
+    await settle();
+    const hit = document.querySelector<SVGPathElement>(`path.geh[data-ei="3"]`)!;
+    fireEvent.contextMenu(hit);
+    const menu = screen.getByRole("menu");
+    await user.click(within(menu).getByRole("menuitem", { name: "Confirm inferred blockedBy link: mark widgets#5 blocked by widgets#1" }));
+    await settle();
+    expect(editEdge).toHaveBeenCalledWith({ action: "confirm", from: "acme/widgets#5", to: "acme/widgets#1", kind: "blockedBy" });
+    expect(document.querySelector('p.sr[role="status"]')).toHaveTextContent("Confirmed blockedBy link.");
+  });
+
+  it("syncs parsed links to GitHub and reports the result", async () => {
+    const syncLinks = vi.fn(async () => ({ ok: true, total: 1, synced: 1, alreadyLinked: 0, failed: 0, errors: [], flow: graphView() }));
+    const { user } = await mountPane(<GraphPane />, flowState(), { flow: graphView(), api: { syncLinks } });
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Sync 1 parsed link to GitHub" }));
+    await settle();
+    expect(syncLinks).toHaveBeenCalledOnce();
+    expect(document.querySelector(".gsync-res")).toHaveTextContent("Synced 1 parsed link to GitHub.");
+  });
+
+  it("lists graph diagnostics", async () => {
+    await mountPane(<GraphPane />, flowState(), {
+      flow: graphView({ graph: { nodes: nodes(), edges: EDGES, warnings: [{ kind: "cycle", message: "widgets#1 and widgets#2 block each other", nodes: [] }] } }),
+    });
+    await settle();
+    expect(document.querySelector(".gwarn")).toHaveTextContent("Graph diagnostics: 1 cycle");
+  });
+
+  it("draws the open tickets when the graph has not loaded", async () => {
+    await mountPane(<GraphPane />, flowState({ tree: [ticket(9, { status: "running", repo: "acme/widgets" }) as unknown as JsonValue] }), { flow: flowView({ graph: { nodes: [], edges: [], warnings: [] } }) });
+    await settle();
+    expect(screen.getByText(/No GitHub repositories found for the graph/)).toBeInTheDocument();
+    expect(document.querySelectorAll(".gnode")).toHaveLength(1);
+  });
+
+  it("previews and starts a flow run over a lane, retrying a failed start", async () => {
+    const runPreview = vi.fn(async () => ({
+      slots: 2,
+      free: 1,
+      optIn: [],
+      start: [{ id: "acme/widgets#1", repo: "acme/widgets", number: 1, label: "widgets#1", url: "https://github.com/acme/widgets/issues/1", title: "Issue 1", status: "start", why: "" }],
+      wait: [{ id: "acme/widgets#2", repo: "acme/widgets", number: 2, label: "widgets#2", url: "https://github.com/acme/widgets/issues/2", title: "Issue 2", status: "waiting", why: "waits on widgets#1" }],
+      skipped: [],
+    }));
+    let tries = 0;
+    const runStart = vi.fn(async () => {
+      if (!tries++) throw new Error("GitHub timed out");
+      return { run: { id: "r9", members: [1, 2] }, optIn: [] };
+    });
+    const { user } = await mountPane(
+      <RunProvider>
+        <GraphPane />
+      </RunProvider>,
+      flowState(),
+      { flow: graphView(), api: { runPreview, runStart } },
+    );
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Launch lane core as a flow run" }));
+    await settle();
+    expect(runPreview).toHaveBeenCalledWith({ lane: "core", slots: 2 });
+    const dlg = screen.getByRole("dialog", { name: "Launch lane core" });
+    expect(within(dlg).getByRole("status")).toHaveTextContent("Starts 1 now and 1 as it frees.");
+    expect(dlg.querySelector('[data-part="wait"]')).toHaveTextContent("waits on widgets#1");
+    await user.click(within(dlg).getByRole("button", { name: "Start run" }));
+    await settle();
+    expect(within(dlg).getByRole("status")).toHaveTextContent("Could not start the run");
+    expect(dlg.querySelector('[data-part="wait"]')).toHaveTextContent("waits on widgets#1");
+    await user.click(within(dlg).getByRole("button", { name: "Start run" }));
+    await settle();
+    expect(runStart).toHaveBeenCalledTimes(2);
+    expect(runStart).toHaveBeenCalledWith({ lane: "core", slots: 2 });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.body).toHaveTextContent("Started flow run r9 for lane core with 2 issues.");
+  });
+
+  it("closes the run dialog when the board refuses the session", async () => {
+    const runPreview = vi.fn(async () => {
+      throw new ApiError("auth", "Pair this device again.", 401);
+    });
+    const { user } = await mountPane(
+      <RunProvider>
+        <GraphPane />
+      </RunProvider>,
+      flowState(),
+      { flow: graphView(), api: { runPreview } },
+    );
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Launch lane core as a flow run" }));
+    await settle();
+    expect(runPreview).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("disables the inspector's epic launch once the epic leaves the graph", async () => {
+    let gone = false;
+    const runPreview = vi.fn(async () => ({ slots: 1, free: 1, optIn: [], start: [], wait: [], skipped: [] }));
+    const left = () => graphView({ graph: { nodes: nodes().filter((n) => n.number !== 3 && n.number !== 4), edges: EDGES.filter((e) => e.from !== "acme/widgets#4"), warnings: [] } });
+    const { user, store } = await mountPane(
+      <RunProvider>
+        <GraphPane />
+        <InspectorDrawer onGoToCard={() => {}} />
+      </RunProvider>,
+      flowState(),
+      { flow: graphView(), api: { runPreview, flow: async () => (gone ? left() : graphView()) } },
+    );
+    await settle();
+    await user.click(btn(3));
+    await settle();
+    const launch = within(screen.getByRole("dialog")).getByRole("button", { name: "Launch epic widgets#3 as a flow run" });
+    gone = true;
+    await act(() => store.refreshFlow());
+    await settle();
+    expect(launch).toHaveAttribute("aria-disabled", "true");
+    await user.click(launch);
+    await settle();
+    expect(runPreview).not.toHaveBeenCalled();
+  });
+
+  it("starts a flow run over an epic from the node menu", async () => {
+    const runPreview = vi.fn(async () => ({ slots: 2, free: 1, optIn: [], start: [], wait: [], skipped: [] }));
+    const { user } = await mountPane(
+      <RunProvider>
+        <GraphPane />
+      </RunProvider>,
+      flowState(),
+      { flow: graphView(), api: { runPreview } },
+    );
+    await settle();
+    fireEvent.contextMenu(btn(3));
+    await user.click(screen.getByRole("menuitem", { name: "Launch epic widgets#3 as a flow run" }));
+    await settle();
+    expect(runPreview).toHaveBeenCalledWith({ epic: "acme/widgets#3", slots: 2 });
+    const dlg = screen.getByRole("dialog", { name: "Launch epic widgets#3" });
+    expect(within(dlg).getByRole("button", { name: "Start run" })).toHaveAttribute("aria-disabled", "true");
+    expect(within(dlg).getByRole("status")).toHaveTextContent("Nothing here can run: every issue is skipped.");
+  });
+
+  it("pins and focuses an issue another view asks to trace", async () => {
+    const { user } = await mountPane(
+      <>
+        <Tracer id="acme/widgets#4" />
+        <GraphPane />
+      </>,
+      flowState(),
+      { flow: graphView() },
+    );
+    await settle();
+    await user.click(screen.getByRole("button", { name: "trace" }));
+    await settle();
+    expect(screen.getByRole("button", { name: "Clear trace of widgets#4" })).toBeInTheDocument();
+    expect(document.activeElement).toBe(btn(4));
+  });
+
+  it("adds a blocker from the inspector and draws it on the graph", async () => {
+    const after = () => {
+      const list = nodes();
+      list[1] = { ...list[1]!, blockedBy: ["acme/widgets#1", "acme/widgets#3"] };
+      return graphView({ graph: { nodes: list, edges: [...EDGES, { from: "acme/widgets#2", to: "acme/widgets#3", kind: "blockedBy", source: "github" }], warnings: [] } });
+    };
+    let linked = false;
+    const editEdge = vi.fn(async () => {
+      linked = true;
+      return { ok: true, action: "add", kind: "blockedBy", flow: after() };
+    });
+    const { user } = await mountPane(
+      <>
+        <GraphPane />
+        <InspectorDrawer onGoToCard={() => {}} />
+      </>,
+      flowState(),
+      { flow: graphView(), api: { editEdge, flow: async () => (linked ? after() : graphView()) } },
+    );
+    await settle();
+    expect(edge("blockedBy", 2, 3)).toBeNull();
+    await user.click(btn(2));
+    await settle();
+    const dlg = screen.getByRole("dialog");
+    await user.type(within(dlg).getByRole("combobox", { name: "Add blocker" }), "acme/widgets#3");
+    await user.click(within(dlg).getByRole("button", { name: "Add" }));
+    await settle();
+    expect(editEdge).toHaveBeenCalledWith({ action: "add", from: "acme/widgets#2", to: "acme/widgets#3", kind: "blockedBy" });
+    expect(within(dlg).getByText("Linked blockedBy link.")).toBeInTheDocument();
+    expect(within(dlg).getByRole("combobox", { name: "Add blocker" })).toHaveValue("");
+    expect(edge("blockedBy", 2, 3)).not.toBeNull();
+  });
+
+  it("removes a native link and opts an issue out from the inspector", async () => {
+    const editEdge = vi.fn(async () => ({ ok: true, action: "remove", kind: "blockedBy" }));
+    const optIn = vi.fn(async () => ({ ok: true, label: "flow", status: "removed" }));
+    const { user } = await mountPane(
+      <>
+        <GraphPane />
+        <InspectorDrawer onGoToCard={() => {}} />
+      </>,
+      flowState(),
+      { flow: graphView(), api: { editEdge, optIn } },
+    );
+    await settle();
+    await user.click(btn(2));
+    await settle();
+    const dlg = screen.getByRole("dialog");
+    await user.click(within(dlg).getByRole("button", { name: "Remove GitHub blockedBy link with widgets#1" }));
+    await settle();
+    expect(editEdge).toHaveBeenCalledWith({ action: "remove", from: "acme/widgets#2", to: "acme/widgets#1", kind: "blockedBy" });
+    await user.click(within(dlg).getByRole("switch", { name: "In flow" }));
+    await settle();
+    expect(optIn).toHaveBeenCalledWith("acme/widgets#2", false);
+    expect(within(dlg).getByText("Removed \u201cflow\u201d on GitHub.")).toBeInTheDocument();
+  });
+
+  it("opens the inspector's edit field from the node menu", async () => {
+    const { user } = await mountPane(
+      <>
+        <GraphPane />
+        <InspectorDrawer onGoToCard={() => {}} />
+      </>,
+      flowState(),
+      { flow: graphView() },
+    );
+    await settle();
+    fireEvent.contextMenu(btn(2));
+    await user.click(screen.getByRole("menuitem", { name: "Set track…" }));
+    await settle();
+    expect(document.activeElement).toBe(within(screen.getByRole("dialog")).getByRole("combobox", { name: "Track" }));
+  });
+
+  it("starts DAG triage and confirms or skips its proposals", async () => {
+    const triage = (status: string, extra: Record<string, JsonValue> = {}): JsonValue => ({
+      id: "t3",
+      status,
+      issueCount: 4,
+      changes: [
+        { id: "c1", kind: "parent", issue: "acme/widgets#4", issueLabel: "widgets#4", target: "acme/widgets#5", targetLabel: "widgets#5", reason: "Same epic", status: "pending" },
+        { id: "c2", kind: "priority", issue: "acme/widgets#1", issueLabel: "widgets#1", value: "high", reason: "", status: "pending" },
+      ],
+      ...extra,
+    });
+    const startTriage = vi.fn(async () => triage("running"));
+    const applyTriage = vi.fn(async () => ({ ok: true, applied: 1, triage: triage("ready", { changes: [{ id: "c1", kind: "parent", issue: "acme/widgets#4", issueLabel: "widgets#4", target: "acme/widgets#5", reason: "", status: "applied" }] }) }));
+    const dismissTriage = vi.fn(async () => ({ dismissed: false, triage: triage("ready") }));
+    const { user, emit } = await mountPane(<GraphPane />, flowState(), { flow: graphView(), api: { startTriage, applyTriage, dismissTriage } });
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Triage DAG" }));
+    await settle();
+    expect(startTriage).toHaveBeenCalledOnce();
+    expect(screen.getByText("Triaging DAG (4 open issues)...")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Triaging DAG..." })).toHaveAttribute("aria-disabled", "true");
+    await emit(flowState({ flowTriage: triage("ready") }));
+    const box = screen.getByRole("region", { name: "DAG triage proposals" });
+    expect(within(box).getByText("Triage DAG proposals (2 pending)")).toBeInTheDocument();
+    expect(box.querySelector('[data-change-id="c1"]')).toHaveTextContent("widgets#4 parent: widgets#5");
+    await user.click(box.querySelector<HTMLElement>('[data-change-id="c1"] [data-act="apply"]')!);
+    await settle();
+    expect(applyTriage).toHaveBeenCalledWith("t3", { changeIds: ["c1"] });
+    expect(screen.getByRole("region", { name: "DAG triage proposals" }).querySelector('[data-change-id="c1"]')).toHaveTextContent("applied");
+    await emit(flowState({ flowTriage: triage("ready") }));
+    await user.click(screen.getByRole("region", { name: "DAG triage proposals" }).querySelector<HTMLElement>('[data-change-id="c2"] [data-act="dismiss"]')!);
+    await settle();
+    expect(dismissTriage).toHaveBeenCalledWith("t3", { changeIds: ["c2"] });
+    await user.click(screen.getByRole("button", { name: "Confirm all (2)" }));
+    await settle();
+    expect(applyTriage).toHaveBeenLastCalledWith("t3", { all: true });
+  });
+
+  it("shows why triage could not start", async () => {
+    const startTriage = vi.fn(async () => {
+      throw new Error("a triage is already running");
+    });
+    const { user } = await mountPane(<GraphPane />, flowState(), { flow: graphView(), api: { startTriage } });
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Triage DAG" }));
+    await settle();
+    expect(screen.getByRole("region", { name: "DAG triage proposals" })).toHaveTextContent("Could not start DAG triage: a triage is already running");
+  });
+
+  it("keeps a start failure in view beside an open review", async () => {
+    const startTriage = vi.fn(async () => {
+      throw new Error("a triage is already running");
+    });
+    const triage = { id: "t3", status: "ready", summary: "", pending: 0, changes: [] };
+    const { user } = await mountPane(<GraphPane />, flowState({ flowTriage: triage }), { flow: graphView(), api: { startTriage } });
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Triage DAG" }));
+    await settle();
+    const box = screen.getByRole("region", { name: "DAG triage proposals" });
+    expect(box).toHaveTextContent("Could not start DAG triage: a triage is already running");
+    await user.click(within(box).getByRole("button", { name: "Close" }));
+    expect(box).not.toHaveTextContent("Could not start");
+  });
+
+  it("shows a triage review while the flow queue is off", async () => {
+    const triage = { id: "t3", status: "ready", summary: "One link", pending: 1, changes: [{ id: "c1", kind: "blockedBy", issue: "acme/widgets#1", target: "acme/widgets#5", status: "pending" }] };
+    await mountPane(<GraphPane />, boardState({ flow: false, flowTriage: triage }), { flow: graphView({ enabled: false }) });
+    await settle();
+    expect(screen.getByRole("region", { name: "DAG triage proposals" })).toHaveTextContent("One link");
+  });
+});

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { IssueStep } from "../api/board";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { NewIssueView } from "../api/generated/NewIssueView";
@@ -12,7 +12,7 @@ import { Markdown } from "../panes/Markdown";
 import { mdBlocks } from "../panes/markdown";
 import { actKey, coverOf, coversOf, DONE_WORD, newLabels } from "../panes/newIssues";
 import { CoverBadge } from "../panes/NewIssues";
-import { age, safeUrl, shortRef, untok } from "../panes/needs";
+import { age, FlowIndex, safeUrl, shortRef, untok } from "../panes/needs";
 import { livePr, prKey, prTitle, shortLabel } from "../panes/prs";
 import { ticketState, titleOf, workerState, type Ticket } from "../panes/tickets";
 import { useDispatch } from "../panes/useDispatch";
@@ -69,6 +69,10 @@ import {
   type Last,
   type Worker,
 } from "./model";
+import { epicRef } from "../graph/model";
+import { useOpenRun } from "../graph/RunDialog";
+import { useTraceOnGraph } from "../graph/trace";
+import { DepEdit, EdgeActs, OptInSwitch } from "./DepEdit";
 import { Btn, ExtLink, GoneContext, IdChips, PrPill, RcPanel, Sec, T3Link, type Disclosure } from "./parts";
 import "./inspector.css";
 
@@ -108,6 +112,7 @@ interface Env {
   issueBusy: readonly string[];
   goCard(id: string): void;
   msg(handle: string): Msg | undefined;
+  say(text: string): void;
 }
 
 function actionKey(a: TicketAction): string {
@@ -297,6 +302,7 @@ function DepsSec({ n, env }: { n: GraphNode; env: Env }) {
                         {e.detail}
                       </span>
                     ) : null}
+                    <EdgeActs n={n} rowKey={r.key} otherId={e.id} src={e.src} label={e.label} say={env.say} />
                   </li>
                 ))}
                 {r.more && deps.moreUrl ? (
@@ -311,6 +317,7 @@ function DepsSec({ n, env }: { n: GraphNode; env: Env }) {
           <p className="insp-meta">No blockers, unlocks, parent or sub-issues.</p>
         )}
       </div>
+      {n.repo && typeof n.number === "number" && (env.ctx.fx.view?.graph?.nodes.length ?? 0) > 0 ? <DepEdit key={n.id} n={n} say={env.say} /> : null}
     </Sec>
   );
 }
@@ -427,6 +434,7 @@ function TicketBody({ t, settled, sub, env }: { t: Ticket; settled: boolean; sub
           </ul>
         </Sec>
       ) : null}
+      {gn && !settled ? <OptInSwitch n={gn} say={env.say} /> : null}
       {gn ? <DepsSec n={gn} env={env} /> : null}
     </>
   );
@@ -498,6 +506,7 @@ function IssueBody({ n, env }: { n: GraphNode; env: Env }) {
   const said = flowSaid(n, ctx);
   const t3 = safeUrl(n.ticket?.link);
   const gh = safeUrl(n.url);
+  const ep = epicRef(n, (id) => graphNode(ctx, id), !!ctx.fx.view?.enabled);
   return (
     <>
       <Pills
@@ -523,7 +532,9 @@ function IssueBody({ n, env }: { n: GraphNode; env: Env }) {
             Open T3 thread
           </T3Link>
         ) : null}
+        {ep ? <RunBtn epic={ep} label={label} /> : null}
       </div>
+      <OptInSwitch n={n} say={env.say} />
       <DownSec n={n} env={env} />
       {said ? (
         <Sec uid={env.uid} name="note" title="Flow">
@@ -532,6 +543,33 @@ function IssueBody({ n, env }: { n: GraphNode; env: Env }) {
       ) : null}
       <DepsSec n={n} env={env} />
     </>
+  );
+}
+
+function RunBtn({ epic, label }: { epic: string; label: string }) {
+  const openRun = useOpenRun();
+  const gone = useContext(GoneContext);
+  return (
+    <button
+      type="button"
+      className="insp-btn"
+      aria-label={`Launch epic ${label} as a flow run`}
+      aria-disabled={gone || undefined}
+      onClick={(e) => {
+        if (!gone) openRun({ kind: "epic", epic }, e.currentTarget);
+      }}
+    >
+      Launch epic…
+    </button>
+  );
+}
+
+function TraceBtn({ id }: { id: string }) {
+  const trace = useTraceOnGraph();
+  return (
+    <Btn label={`Trace ${shortRef(id)} on the dependency graph`} onClick={() => trace(id)}>
+      Trace on Graph
+    </Btn>
   );
 }
 
@@ -656,6 +694,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
                     <Btn label={`Inspect ${label}`} onClick={() => env.go(ticket(r))}>
                       {`Inspect ${label}`}
                     </Btn>
+                    {r.n ? <TraceBtn id={r.n.id} /> : null}
                   </div>
                 </div>
               );
@@ -816,7 +855,9 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
   const wasOpen = useRef(false);
   const liveKey = useRef("");
 
-  const ctx = useMemo(() => (view ? ctxOf(view.board, view.fx, view.d, now) : null), [view, now]);
+  const flowData = useBoard((s) => s.flow.data);
+  const graphFx = useMemo(() => new FlowIndex(flowData), [flowData]);
+  const ctx = useMemo(() => (view ? ctxOf(view.board, view.board.flow ? view.fx : graphFx, view.d, now) : null), [view, graphFx, now]);
   const sub = current && ctx ? resolve(current, ctx) : current;
   const fresh = sub ? targetKey(sub) : "";
   const live = sub && ctx ? find(sub, ctx) : null;
@@ -981,7 +1022,7 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
 
   if (!current || !sub || !shownHit || !shownCtx) return region;
 
-  const env: Env = { uid, ctx: shownCtx, dis, busy, go, act, issue, issueBusy, goCard, msg: (h) => msgs.current.get(h) };
+  const env: Env = { uid, ctx: shownCtx, dis, busy, go, act, issue, issueBusy, goCard, msg: (h) => msgs.current.get(h), say: setSaid };
   const head = headParts(shownHit, sub, shownCtx);
   const heading = headOf(shownHit, shownCtx);
 

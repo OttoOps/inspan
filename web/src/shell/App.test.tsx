@@ -270,12 +270,13 @@ describe("Board views", () => {
     });
     const { sources } = renderApp(undefined, { api: { flow: vi.fn(async () => flow) } });
     await act(async () => sources.last().emit("state", boardState({ flow: true, routing: { mode: "pool", pool: "claude", members: [] } })));
-    const queue = screen.getByRole("tab", { name: "Queue, 1 ready to launch" });
+    const queue = screen.getByRole("tab", { name: "Queue & graph, 1 ready to launch" });
     await user.click(queue);
     expect(document.querySelector("main")).toHaveAttribute("id", "view-queue");
     expect(window.location.hash).toBe("#queue");
     expect([...document.querySelectorAll<HTMLElement>("[data-pane]")].map((p) => p.dataset.pane)).toEqual(["graph", "flow", "runs", "routing"]);
-    expect(screen.getByRole("link", { name: "Open it in Queue and Graph on the full board" })).toHaveAttribute("href", "/#queue");
+    expect(screen.queryByRole("link", { name: /on the full board/ })).toBeNull();
+    expect(document.querySelector('[data-pane="graph"]')).toHaveTextContent("No open tickets or issues to draw.");
     expect(screen.getByRole("list", { name: "Ready queue" })).toHaveTextContent("widgets#3Ready one");
     expect(screen.getByRole("link", { name: "Skip to Launch routing" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit layout" })).toBeNull();

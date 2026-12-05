@@ -69,6 +69,8 @@ const PATH = {
   external: "M9.5 2.5h4v4M13.5 2.5 7.5 8.5M12 9.5v4H2.5V4h4",
   thread: "M2.5 3h11v7.5h-6L4.5 13v-2.5h-2z",
   review: "M4 1.75h5.5l3 3v9.5H4zM9.5 1.75v3h3M6.25 8h4M6.25 10.75h4",
+  check: "M3 8.5l3.2 3.2L13 4.8",
+  close: "M4 4l8 8M12 4l-8 8",
 } as const;
 
 export function Icon({ d, dash }: { d: keyof typeof PATH; dash?: boolean }) {

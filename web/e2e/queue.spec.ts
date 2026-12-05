@@ -159,7 +159,7 @@ test("switches to Queue by tab, digit, g key and hash", async ({ page }) => {
   await serveQueue(page);
   await page.goto("");
   await expect(page.locator('[data-pane="needs"]')).toBeVisible();
-  await tabs(page).getByRole("tab", { name: "Queue, 2 ready to launch" }).click();
+  await tabs(page).getByRole("tab", { name: "Queue & graph, 2 ready to launch" }).click();
   await expect(page).toHaveURL(/#queue$/);
   await expect(pane(page, "flow")).toBeVisible();
   await page.goto("#dispatch");
@@ -173,7 +173,7 @@ test("switches to Queue by tab, digit, g key and hash", async ({ page }) => {
   await page.reload();
   await expect(pane(page, "flow")).toBeVisible();
   await expect(page.locator("[data-pane]")).toHaveCount(4);
-  await expect(pane(page, "graph").getByRole("link", { name: "Open it in Queue and Graph on the full board" })).toHaveAttribute("href", "/#queue");
+  await expect(pane(page, "graph").locator(".gnode")).toHaveCount(3);
 });
 
 test("lists the flow queue and refreshes it from GitHub", async ({ page }) => {
@@ -212,9 +212,9 @@ test("pauses a flow run and confirms a cancel", async ({ page }) => {
 test("starts a DAG triage", async ({ page }) => {
   const { posts } = await serveQueue(page);
   await page.goto("#queue");
-  await pane(page, "flow").getByRole("button", { name: "Triage DAG" }).click();
+  await pane(page, "graph").getByRole("button", { name: "Triage DAG" }).click();
   await expect.poll(() => posts.map((r) => new URL(r.url()).pathname)).toEqual(["/api/flow/triage"]);
-  await expect(pane(page, "flow").getByRole("region", { name: "DAG triage proposals" })).toContainText("Triaging DAG (3 open issues)...");
+  await expect(pane(page, "graph").getByRole("region", { name: "DAG triage proposals" })).toContainText("Triaging DAG (3 open issues)...");
 });
 
 test("opens launch routing from the popover with named members and its charts", async ({ page }) => {

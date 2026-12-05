@@ -1,7 +1,8 @@
+import { GraphPane, useGraphSummary } from "../graph/Graph";
+import { GRAPH_PANE_ID } from "../graph/trace";
 import type { PaneSpec } from "../layout/registry";
 import { FlowQueue, useFlowShown, useFlowSummary } from "./FlowQueue";
 import { FlowRuns, useRunsShown, useRunsSummary } from "./FlowRuns";
-import { GraphPlaceholder, useGraphSummary } from "./GraphPlaceholder";
 import { Initiatives, useInitiativesSummary } from "./Initiatives";
 import { LaunchRouting, RoutingFold, useRoutingShown, useRoutingSummary } from "./LaunchRouting";
 import { IssuesInProgress, useIssuesSummary } from "./IssuesInProgress";
@@ -55,11 +56,11 @@ export const NEW_ISSUES_PANE: PaneSpec = {
 };
 
 export const GRAPH_PANE: PaneSpec = {
-  id: "graph",
+  id: GRAPH_PANE_ID,
   title: "Dependency graph",
   icon: "graph",
   constraints: { minimumWidth: 240, minimumHeight: 96 },
-  Body: GraphPlaceholder,
+  Body: GraphPane,
   useSummary: useGraphSummary,
 };
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { cardKey } from "../api/board";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
+import { RunProvider } from "../graph/RunDialog";
 import { InspectorDrawer } from "../inspector";
 import { PaneNavContext, PaneNavHost, PaneNavHostContext } from "../layout/nav";
 import { firstRow, focusStop, openerOf as rowOpener, stopsIn } from "../layout/rowNav";
@@ -59,7 +60,9 @@ export function App({ initialPrefs, storage }: AppProps) {
         <InspectProvider>
           <FilterProvider>
             <PaneMemoryProvider>
-              <Shell initialPrefs={initialPrefs} storage={storage} reveal={reveal} view={view} setView={setView} />
+              <RunProvider>
+                <Shell initialPrefs={initialPrefs} storage={storage} reveal={reveal} view={view} setView={setView} />
+              </RunProvider>
             </PaneMemoryProvider>
           </FilterProvider>
         </InspectProvider>

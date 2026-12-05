@@ -4,11 +4,21 @@ import {
   type BoardApi,
   type CardContext,
   type CardMessage,
+  type EdgeEdit,
+  type EdgeReply,
+  type FlowReply,
+  type IssueEdit,
+  type IssueEditReply,
   type IssueStep,
   type LaunchReply,
   type ModelsView,
+  type OptInReply,
   type RunAct,
+  type RunAsk,
+  type RunPreview,
   type RunReply,
+  type RunStartReply,
+  type SyncReply,
   type TriageApplyReply,
   type TriageDismissReply,
   type TriagePick,
@@ -81,6 +91,8 @@ export interface BoardStoreState {
   readonly sends: readonly CardSend[];
   readonly notices: readonly Notice[];
   readonly issueBusy: readonly string[];
+  readonly flowBusy: boolean;
+  readonly flowEdits: number;
 }
 
 export interface Notice {
@@ -109,6 +121,8 @@ export function initialState(): BoardStoreState {
     sends: [],
     notices: [],
     issueBusy: [],
+    flowBusy: false,
+    flowEdits: 0,
   };
 }
 
@@ -179,6 +193,12 @@ export interface BoardStore {
   startTriage(): Promise<JsonValue>;
   applyTriage(id: string, pick: TriagePick): Promise<TriageApplyReply>;
   dismissTriage(id: string, pick: TriagePick): Promise<TriageDismissReply>;
+  syncLinks(): Promise<SyncReply>;
+  editEdge(edit: EdgeEdit): Promise<EdgeReply | null>;
+  editIssue(edit: IssueEdit): Promise<IssueEditReply | null>;
+  optIn(issue: string, on: boolean): Promise<OptInReply | null>;
+  runPreview(ask: RunAsk): Promise<RunPreview>;
+  runStart(ask: RunAsk): Promise<RunStartReply>;
   refreshLayouts(): Promise<void>;
   answerCard(card: PlacedCard, text: string): Promise<UndoOutcome> | null;
   dismissCard(card: PlacedCard): Promise<UndoOutcome> | null;
@@ -226,7 +246,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   let flowSigSeen = "";
   let ackSeq = 0;
   const runAcks = new Map<string, { state: RunView["state"]; n: number }>();
-  const flowLoad = { busy: false, again: false };
+  const flowLoad = { busy: false, again: false, release: false };
   let layoutsRetry: ReturnType<typeof setTimeout> | null = null;
   let flowPoll: ReturnType<typeof setInterval> | null = null;
   const visible = options.visible ?? (() => true);
@@ -453,32 +473,42 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     };
   }
 
-  async function load<K extends SnapshotKey>(key: K, fetcher: () => Promise<NonNullable<BoardStoreState[K]["data"]>>): Promise<void> {
+  async function load<K extends SnapshotKey>(key: K, fetcher: () => Promise<NonNullable<BoardStoreState[K]["data"]>>): Promise<boolean> {
     const mine = ++seq[key];
     const life = session;
     const current = () => mine === seq[key] && life === session;
     set({ [key]: { ...state[key], loading: true } } as Partial<BoardStoreState>);
     try {
       const data = await fetcher();
-      if (!current()) return;
+      if (!current()) return false;
       set({ [key]: { data, at: now(), error: null, loading: false } } as Partial<BoardStoreState>);
+      return true;
     } catch (error) {
-      if (!current()) return;
+      if (!current()) return false;
       const apiError = handleError(error);
-      if (state.connection === "auth") return;
+      if (state.connection === "auth") return false;
       set({ [key]: { ...state[key], error: apiError ?? new ApiError("network", String(error)), loading: false } } as Partial<BoardStoreState>);
+      return false;
     }
   }
 
   async function refreshFlow(): Promise<void> {
-    if (flowLoad.busy) {
+    if (flowLoad.busy || state.flowBusy) {
       flowLoad.again = true;
       return;
     }
     flowLoad.busy = true;
     try {
       const from = ackSeq;
-      await load("flow", () => options.api.flow().then((v) => withAcks(v, from)));
+      const armed = flowLoad.release;
+      const fresh = await load("flow", () => options.api.flow().then((v) => withAcks(v, v.stale ? -1 : from)));
+      if (fresh && !state.flow.data?.stale) {
+        for (const [id, a] of runAcks) if (a.n <= from) runAcks.delete(id);
+      }
+      if (armed && fresh && !state.flow.data?.stale) {
+        flowLoad.release = false;
+        set({ flowEdits: state.flowEdits + 1 });
+      }
     } finally {
       flowLoad.busy = false;
     }
@@ -488,18 +518,51 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     }
   }
 
+  async function flowWrite<T extends FlowReply>(job: () => Promise<T>): Promise<T | null> {
+    if (state.flowBusy) return null;
+    set({ flowBusy: true });
+    seq.flow += 1;
+    if (flowLoad.busy) flowLoad.again = true;
+    try {
+      const r = await read(job);
+      if (r?.flow) applyWrite(r.flow);
+      else reconcile();
+      return r;
+    } catch (error) {
+      reconcile();
+      throw error;
+    } finally {
+      set({ flowBusy: false, ...(state.flow.loading ? { flow: { ...state.flow, loading: false } } : {}) });
+      if (flowLoad.again && !flowLoad.busy) {
+        flowLoad.again = false;
+        void refreshFlow();
+      }
+    }
+  }
+
+  function reconcile(): void {
+    flowLoad.again = true;
+    flowLoad.release = true;
+  }
+
+  function applyWrite(f: FlowView): void {
+    const old = state.flow.data;
+    const kept = old ? { initiatives: old.initiatives, topBottleneck: old.topBottleneck, waitingByCause: old.waitingByCause } : {};
+    set({ flow: { data: withAcks({ ...f, ...kept }, -1), at: now(), error: null, loading: false }, flowEdits: state.flowEdits + 1 });
+  }
+
   function refreshUsage(window: UsageWindow = state.usageWindow): Promise<void> {
     if (window !== state.usageWindow) set({ usageWindow: window });
-    return load("usage", () => options.api.usageStats(window));
+    return load("usage", () => options.api.usageStats(window)).then(() => undefined);
   }
 
   function withAcks(v: FlowView, from: number): FlowView {
-    if (!v.stale) {
-      for (const [id, a] of runAcks) if (a.n <= from) runAcks.delete(id);
-    }
-    if (!runAcks.size || !v.runs) return v;
-    return { ...v, runs: v.runs.map((r) => (runAcks.has(r.id) ? { ...r, state: runAcks.get(r.id)!.state } : r)) };
+    const kept = [...runAcks].filter(([, a]) => a.n > from);
+    if (!kept.length || !v.runs) return v;
+    const by = new Map(kept);
+    return { ...v, runs: v.runs.map((r) => (by.has(r.id) ? { ...r, state: by.get(r.id)!.state } : r)) };
   }
+
 
   async function refreshModels(): Promise<void> {
     modelsRetryAt = null;
@@ -663,15 +726,31 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       return r;
     },
     async applyTriage(id, pick) {
-      const r = await read(() => options.api.applyTriage(id, pick));
-      if (r?.triage !== undefined && triageId(activeTriage(state)) === id) set({ triage: r.triage });
-      void refreshFlow();
+      const r = await flowWrite(() => options.api.applyTriage(id, pick));
+      if (!r) throw new Error("Another graph change is still saving.");
+      if (r.triage !== undefined && triageId(activeTriage(state)) === id) set({ triage: r.triage });
       return r;
     },
     async dismissTriage(id, pick) {
       const r = await read(() => options.api.dismissTriage(id, pick));
       if (triageId(activeTriage(state)) === id) set({ triage: r?.dismissed ? null : (r?.triage ?? null) });
       return r;
+    },
+    async syncLinks() {
+      const r = await flowWrite(() => options.api.syncLinks());
+      if (!r) throw new Error("Another graph change is still saving.");
+      return r;
+    },
+    editEdge: (edit) => flowWrite(() => options.api.editEdge(edit)),
+    editIssue: (edit) => flowWrite(() => options.api.editIssue(edit)),
+    optIn: (issue, on) => flowWrite(() => options.api.optIn(issue, on)),
+    runPreview: (ask) => read(() => options.api.runPreview(ask)),
+    async runStart(ask) {
+      try {
+        return await read(() => options.api.runStart(ask));
+      } finally {
+        void refreshFlow();
+      }
     },
     refreshLayouts,
     answerCard: (card, text) => sendLater(card, "answer", text, () => options.api.answerCard(card, { text })),

@@ -45,7 +45,7 @@ export function readyFacts(i: FlowIssue): Seg[][] {
   return out;
 }
 
-export function prStackDetail(e: PrStackBlock): string {
+export function prStackDetail(e: Pick<PrStackBlock, "branch" | "baseBranch" | "pr" | "basePr" | "part">): string {
   const bits: string[] = [];
   if (e.branch && e.baseBranch) {
     const head = e.branch + (e.pr ? ` (PR #${e.pr})` : "");

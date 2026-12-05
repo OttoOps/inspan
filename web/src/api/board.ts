@@ -4,6 +4,9 @@ import type { ContextDeleted } from "./generated/ContextDeleted";
 import type { ContextSaved } from "./generated/ContextSaved";
 import type { FlowView } from "./generated/FlowView";
 import type { PlacedCard } from "./generated/PlacedCard";
+import type { RunEntry } from "./generated/RunEntry";
+import type { RunIssue } from "./generated/RunIssue";
+import type { RunTarget } from "./generated/RunTarget";
 import type { UsageStats } from "./generated/UsageStats";
 import type { JsonValue } from "./generated/serde_json/JsonValue";
 import type { HttpClient, RequestOptions } from "./http";
@@ -82,6 +85,83 @@ export interface TriageDismissReply {
   triage?: JsonValue;
 }
 
+export interface FlowReply {
+  ok?: boolean;
+  flow?: FlowView | null;
+  refreshError?: string | null;
+}
+
+export interface SyncLinkError {
+  from: string;
+  to: string;
+  kind?: string;
+  message: string;
+  permission?: boolean;
+  conflict?: boolean;
+  existingParent?: string | null;
+}
+
+export interface SyncReply extends FlowReply {
+  total?: number;
+  synced?: number;
+  alreadyLinked?: number;
+  failed?: number;
+  errors?: SyncLinkError[];
+}
+
+export interface EdgeEdit {
+  action: "add" | "confirm" | "remove" | "dismiss" | "restore";
+  from: string;
+  to: string;
+  kind: string;
+  replaceParent?: boolean;
+}
+
+export interface EdgeReply extends FlowReply {
+  action?: string;
+  kind?: string;
+  error?: string | null;
+  permission?: boolean;
+  conflict?: boolean;
+  existingParent?: string | null;
+}
+
+export interface IssueEdit {
+  issue: string;
+  track?: string | null;
+  priority?: string | null;
+}
+
+export interface IssueEditReply extends FlowReply {
+  track?: string | null;
+  priority?: string | null;
+  errors?: { message?: string }[];
+}
+
+export interface OptInReply extends FlowReply {
+  label?: string;
+  status?: string;
+  error?: string | null;
+  permission?: boolean;
+}
+
+export type RunAsk = ({ lane: string } | { epic: string }) & { slots: number };
+
+export interface RunPreview {
+  target?: RunTarget;
+  slots: number;
+  free: number;
+  optIn: RunIssue[];
+  start: RunEntry[];
+  wait: RunEntry[];
+  skipped: RunEntry[];
+}
+
+export interface RunStartReply {
+  run?: { id?: string; members?: unknown[] } | null;
+  optIn?: { status?: string }[] | null;
+}
+
 export interface ModelsView {
   modelsRev?: number;
   instanceLabels?: Record<string, string> | null;
@@ -98,6 +178,12 @@ export interface BoardApi {
   startTriage(): Promise<JsonValue>;
   applyTriage(id: string, pick: TriagePick): Promise<TriageApplyReply>;
   dismissTriage(id: string, pick: TriagePick): Promise<TriageDismissReply>;
+  syncLinks(): Promise<SyncReply>;
+  editEdge(edit: EdgeEdit): Promise<EdgeReply>;
+  editIssue(edit: IssueEdit): Promise<IssueEditReply>;
+  optIn(issue: string, on: boolean): Promise<OptInReply>;
+  runPreview(ask: RunAsk): Promise<RunPreview>;
+  runStart(ask: RunAsk): Promise<RunStartReply>;
   answerCard(card: PlacedCard, reply: CardReply): Promise<unknown>;
   dismissCard(card: PlacedCard): Promise<unknown>;
   message(handle: string, options?: RequestOptions): Promise<CardMessage>;
@@ -125,6 +211,12 @@ export function createBoardApi(http: HttpClient): BoardApi {
     startTriage: () => http.request<JsonValue>("POST", "/api/flow/triage", { body: {} }),
     applyTriage: (id, pick) => http.request<TriageApplyReply>("POST", `/api/flow/triage/${encodeURIComponent(id)}/apply`, { body: pick }),
     dismissTriage: (id, pick) => http.request<TriageDismissReply>("POST", `/api/flow/triage/${encodeURIComponent(id)}/dismiss`, { body: pick }),
+    syncLinks: () => http.request<SyncReply>("POST", "/api/flow/sync-links", { body: {} }),
+    editEdge: (edit) => http.request<EdgeReply>("POST", "/api/flow/edge", { body: edit }),
+    editIssue: (edit) => http.request<IssueEditReply>("POST", "/api/flow/issue", { body: edit }),
+    optIn: (issue, on) => http.request<OptInReply>("POST", "/api/flow/opt-in", { body: { issue, on } }),
+    runPreview: (ask) => http.request<RunPreview>("POST", "/api/flow/runs/preview", { body: ask }),
+    runStart: (ask) => http.request<RunStartReply>("POST", "/api/flow/runs", { body: ask }),
     answerCard: (card, reply) =>
       http.request("POST", cardPath(card.id, "answer"), { body: { text: reply.text, at: card.at, token: card.token } }),
     dismissCard: (card) => http.request("POST", cardPath(card.id, "dismiss"), { body: { at: card.at, token: card.token } }),
