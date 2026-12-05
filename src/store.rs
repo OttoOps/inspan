@@ -2438,6 +2438,17 @@ impl Store {
         ))
     }
 
+    pub fn asks_closed_unsettled_count(&self) -> Result<usize> {
+        let n: i64 = self.with(|c| {
+            c.query_row(
+                &format!("SELECT COUNT(*) FROM asks WHERE open = 0 AND {UNSETTLED} AND {REGULAR_ASK}"),
+                [],
+                |r| r.get(0),
+            )
+        })?;
+        Ok(n as usize)
+    }
+
     pub fn asks_settled_count(&self) -> Result<usize> {
         let n: i64 = self.with(|c| {
             c.query_row(&format!("SELECT COUNT(*) FROM asks WHERE NOT {UNSETTLED} AND {REGULAR_ASK}"), [], |r| r.get(0))

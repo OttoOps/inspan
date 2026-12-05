@@ -7032,7 +7032,7 @@ function syncTickets(tree, cards, all) {
   const needing = open.filter((t) => needs.has(t.thread)).length;
   foldSum("tix", open.length + " open" + (needing ? " · " + needing + (needing === 1 ? " needs you" : " need you") : ""));
   setText($("n-done"), shown(done.length, allDone.length));
-  $("settle-all").hidden = !(allDone.length > 0 || state.asks.some(isClosedAsk));
+  $("settle-all").hidden = !(allDone.length > 0 || state.counts.closedAsks > 0);
 }
 
 function showTicketsHeld() {

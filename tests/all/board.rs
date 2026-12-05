@@ -1446,6 +1446,31 @@ async fn settle_done_settles_every_finished_item_and_returns_counts() {
 }
 
 #[tokio::test]
+async fn settle_all_done_reaches_a_closed_ask_behind_eight_open_ones() {
+    let s = start(H::new()).await;
+    closed_ask(&s.h, "Old?").await;
+    for n in 0..8 {
+        s.h.app.wf.ask(&format!("Open {n}?")).await.unwrap();
+    }
+    let st = snapshot(&s.h);
+    let asks = st["asks"].as_array().unwrap();
+    assert_eq!(asks.len(), 8);
+    assert!(asks.iter().all(|a| a["status"] == "running"), "{st}");
+    assert_eq!(st["counts"]["closedAsks"], 1);
+    let html = s.http.get(format!("{}/", s.base)).send().await.unwrap().text().await.unwrap();
+    let shown = |st: &Value| {
+        page_scenario(&html, st, r#"emitState(base); return !document.getElementById("settle-all").hidden;"#)
+    };
+    assert_eq!(shown(&st), true);
+    let r = s.post("/api/settle-done", json!({}), Some(&s.csrf()), None).await;
+    assert_eq!(r.json::<Value>().await.unwrap(), json!({"tickets": 0, "asks": 1}));
+    let st = snapshot(&s.h);
+    assert_eq!(st["counts"]["closedAsks"], 0);
+    assert_eq!(st["settled"]["asks"][0]["question"], "Old?");
+    assert_eq!(shown(&st), false);
+}
+
+#[tokio::test]
 async fn settled_items_are_newest_first_and_capped() {
     let h = H::new();
     for n in 0..205 {

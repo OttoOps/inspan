@@ -25,7 +25,7 @@ function archive(over: Partial<BoardState> = {}): BoardState {
       tickets: [{ ...(ticket(5, { title: "Old work" }) as object), settledIso: minsAgo(90), settledAt: "01:00" } as JsonValue],
       asks: [{ id: "a2", question: "How do I deploy?", answer: "Use the **tag** workflow.\nThen watch CI.", link: "https://example.test/t/a2" }] as unknown as JsonValue[],
     },
-    counts: { cards: 0, tickets: 3, running: 1, settled: 2, newIssues: 0 },
+    counts: { cards: 0, tickets: 3, running: 1, settled: 2, newIssues: 0, closedAsks: 0 },
     ...over,
   });
 }
@@ -218,5 +218,13 @@ describe("Finished pane", () => {
     await user.click(screen.getByRole("tab", { name: "Done" }));
     expect(screen.getByText("No finished tickets waiting to be settled.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Settle all done" })).toBeNull();
+  });
+
+  it("shows Settle all done for a closed question behind eight open ones", async () => {
+    const open = Array.from({ length: 8 }, (_, n) => ({ id: `q${n + 2}`, question: `Open ${n}?`, status: "running" }));
+    const state = boardState({ tree: [ticket(14)], asks: open as unknown as JsonValue[] });
+    const { api, user } = await mountPane(<Finished />, { ...state, counts: { ...state.counts, closedAsks: 1 } });
+    await user.click(screen.getByRole("button", { name: "Settle all done" }));
+    expect(api.settleDone).toHaveBeenCalled();
   });
 });
