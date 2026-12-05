@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { TriagePick } from "../api/board";
 import { useBoard, useBoardStore } from "../store/react";
@@ -9,6 +9,24 @@ import { useNodeTarget } from "./nodeTarget";
 import { applySaid, edgeLabel, nodeById, triageFailed, triageRunning, triageTitle, type Triage, type TriageChange } from "./queue";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+interface Keep {
+  row: string;
+  act: string;
+  order: string[];
+}
+
+function nextAct(list: HTMLElement, w: Keep): HTMLElement | null {
+  const rows = [...list.querySelectorAll<HTMLElement>(".tr-row")];
+  const actOf = (r: HTMLElement) => r.querySelector<HTMLElement>(`[data-act="${w.act}"]`) ?? r.querySelector<HTMLElement>("[data-act]");
+  const at = rows.findIndex((r) => r.dataset.changeId === w.row);
+  const later = new Set(w.order.slice(w.order.indexOf(w.row) + 1));
+  const isLater = (r: HTMLElement, i: number) => (at >= 0 ? i > at : later.has(r.dataset.changeId ?? ""));
+  const pending = rows.filter((r) => r.dataset.status === "pending" && actOf(r));
+  const here = at >= 0 && rows[at] && actOf(rows[at]) ? rows[at] : null;
+  const next = here ?? pending.find((r) => isLater(r, rows.indexOf(r))) ?? pending[pending.length - 1];
+  return next ? actOf(next) : null;
+}
 
 type TargetOf = (n: GraphNode) => InspectTarget;
 
@@ -62,6 +80,19 @@ export function TriageBox({ triage, startErr, onCloseStartErr, onSaid }: { triag
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const targetOf = useNodeTarget();
+  const saving = useBoard((s) => s.flowBusy);
+  const list = useRef<HTMLUListElement>(null);
+  const want = useRef<Keep | null>(null);
+
+  useLayoutEffect(() => {
+    const w = want.current;
+    const box = list.current;
+    if (!w || busy) return;
+    want.current = null;
+    const a = document.activeElement;
+    if (!box || (a && a !== document.body && !box.contains(a))) return;
+    nextAct(box, w)?.focus({ preventScroll: true });
+  });
 
   if (!triage) {
     if (!startErr) return null;
@@ -77,8 +108,9 @@ export function TriageBox({ triage, startErr, onCloseStartErr, onSaid }: { triag
     );
   }
 
-  const run = (what: "apply" | "dismiss", pick: TriagePick) => {
-    if (busy) return;
+  const run = (what: "apply" | "dismiss", pick: TriagePick, keep?: { row: string; act: string }) => {
+    if (busy || (what === "apply" && saving)) return;
+    want.current = keep ? { ...keep, order: triage.changes.map((c) => c.id) } : null;
     setBusy(true);
     setErr(null);
     const job =
@@ -96,6 +128,7 @@ export function TriageBox({ triage, startErr, onCloseStartErr, onSaid }: { triag
       .finally(() => setBusy(false));
   };
   const dim = busy || undefined;
+  const hold = busy || saving || undefined;
   const errLine = (
     <>
       {startErr ? (
@@ -156,7 +189,7 @@ export function TriageBox({ triage, startErr, onCloseStartErr, onSaid }: { triag
         <span className="tr-title">{triageTitle(triage)}</span>
         <span className="tr-acts">
           {triage.pending > 0 ? (
-            <button type="button" className="ni-btn" data-go="" aria-disabled={dim} onClick={() => run("apply", { all: true })}>
+            <button type="button" className="ni-btn" data-go="" aria-disabled={hold} onClick={() => run("apply", { all: true })}>
               {`Confirm all (${triage.pending})`}
             </button>
           ) : null}
@@ -172,7 +205,7 @@ export function TriageBox({ triage, startErr, onCloseStartErr, onSaid }: { triag
       ) : (
         <>
           {triage.pending > 0 ? <p className="meta">Review each proposed change below. Nothing is written to GitHub until you confirm.</p> : null}
-          <ul className="tr-list">
+          <ul ref={list} className="tr-list">
             {triage.changes.map((c) => (
               <li key={c.id} className="tr-row" data-change-id={c.id} data-kind={c.kind} data-status={c.status}>
                 <Diff c={c} targetOf={targetOf} />
@@ -181,14 +214,14 @@ export function TriageBox({ triage, startErr, onCloseStartErr, onSaid }: { triag
                   {c.status === "pending" || c.status === "error" ? (
                     <>
                       {c.conflict ? (
-                        <button type="button" className="ni-btn" data-act="replace" aria-disabled={dim} onClick={() => run("apply", { changeIds: [c.id], replaceParent: true })}>
+                        <button type="button" className="ni-btn" data-act="replace" aria-disabled={hold} onClick={() => run("apply", { changeIds: [c.id], replaceParent: true }, { row: c.id, act: "replace" })}>
                           Replace parent
                         </button>
                       ) : null}
-                      <button type="button" className="ni-btn" data-act="apply" aria-disabled={dim} onClick={() => run("apply", { changeIds: [c.id] })}>
+                      <button type="button" className="ni-btn" data-act="apply" aria-disabled={hold} onClick={() => run("apply", { changeIds: [c.id] }, { row: c.id, act: "apply" })}>
                         Confirm
                       </button>
-                      <button type="button" className="ni-btn" data-quiet="" data-act="dismiss" aria-disabled={dim} onClick={() => run("dismiss", { changeIds: [c.id] })}>
+                      <button type="button" className="ni-btn" data-quiet="" data-act="dismiss" aria-disabled={dim} onClick={() => run("dismiss", { changeIds: [c.id] }, { row: c.id, act: "dismiss" })}>
                         Skip
                       </button>
                     </>
