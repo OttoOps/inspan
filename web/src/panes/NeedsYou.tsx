@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { cardInstance, cardKey } from "../api/board";
 import { isApiError } from "../api/errors";
 import type { PlacedCard } from "../api/generated/PlacedCard";
@@ -17,6 +17,9 @@ import { isInspected, useInspector } from "./inspect";
 import "./needs.css";
 import { REPLY_EVENT, RefLeave, RefText, RefTime, TicketGo } from "./RefChip";
 import { ctlItem } from "./rowItems";
+import { GONE_MS, useLiveEdge } from "./liveEdge";
+import { flashMs } from "./NewIssues";
+import { focusStop } from "../layout/rowNav";
 import { DictBox, MicButton, useDictSlot, useDictSlots, useOptionalDictation, useOptionalDictSnapshot } from "../voice/Voice";
 
 export const REPLY_SLOT = "reply:";
@@ -33,6 +36,8 @@ interface TileActs {
 }
 
 type ActsMap = Map<string, { current: TileActs }>;
+
+type Slot = { key: string; card: PlacedCard; stale: boolean } | { key: string; gone: string };
 
 const cardName = (c: PlacedCard) => (c.label ? `${c.id} ${c.label}` : c.id);
 const quote = (s: string) => `“${s}”`;
@@ -836,11 +841,90 @@ export function NeedsYou() {
     out.forEach((x, at) => seen.current.set(cardKey(x.card), { card: x.card, at }));
     return out;
   }, [all, sorted, dictSnap]);
+  const edge = useLiveEdge<HTMLUListElement>();
+  const prior = useRef<string[] | null>(null);
+  const last = useRef(new Map<string, PlacedCard>());
+  const gone = useRef(new Map<string, { text: string; until: number }>());
+  const seenKeys = useRef<Set<string> | null>(null);
+  const arriving = useRef(new Map<string, number>());
+  const sig = useRef(filter.sig);
+  const land = useRef(false);
+  const [, bump] = useReducer((x: number) => x + 1, 0);
+  const focused = useRef<{ key: string; at: number } | null>(null);
+  if (sig.current !== filter.sig) {
+    sig.current = filter.sig;
+    prior.current = null;
+    seenKeys.current = null;
+  }
+  const focusLeft = !!focused.current && !shown.some((x) => cardKey(x.card) === focused.current?.key);
+  const at = Date.now();
+  let held: PlacedCard[] = [];
+  const slots: Slot[] = [];
+  if (edge.live || focusLeft || !prior.current) {
+    gone.current.clear();
+    for (const x of shown) slots.push({ key: cardKey(x.card), ...x });
+  } else {
+    const cur = new Map(shown.map((x) => [cardKey(x.card), x]));
+    const was = new Set(prior.current);
+    const ids = new Set(prior.current.map((k) => last.current.get(k)?.id));
+    const swaps = new Map<string, typeof shown>();
+    for (const x of shown) {
+      if (was.has(cardKey(x.card))) continue;
+      if (ids.has(x.card.id)) swaps.set(x.card.id, [...(swaps.get(x.card.id) ?? []), x]);
+      else if (!x.stale) held.push(x.card);
+    }
+    for (const k of prior.current) {
+      const x = cur.get(k);
+      const old = x?.card ?? last.current.get(k);
+      const swap = old ? (swaps.get(old.id) ?? []) : [];
+      if (old) swaps.delete(old.id);
+      if (x) {
+        gone.current.delete(k);
+        slots.push({ key: k, ...x });
+      } else if (!swap.length) {
+        let g = gone.current.get(k);
+        if (!g && old) {
+          g = { text: all.some((c) => cardKey(c) === k) ? `${old.id} hidden by the filter` : `${old.id} resolved`, until: at + GONE_MS };
+          gone.current.set(k, g);
+        }
+        if (g && g.until > at) slots.push({ key: k, gone: g.text });
+      }
+      for (const y of swap) slots.push({ key: cardKey(y.card), ...y });
+    }
+  }
+  prior.current = slots.map((x) => x.key);
+  for (const x of slots) if ("card" in x) last.current.set(x.key, x.card);
+  const known = seenKeys.current;
+  for (const x of slots) if ("card" in x && known && !known.has(x.key)) arriving.current.set(x.key, at + flashMs());
+  if (board && tree) seenKeys.current = new Set([...(known ?? []), ...slots.map((x) => x.key)]);
+  const wake = Math.min(...[...gone.current.values()].map((g) => g.until), ...arriving.current.values());
+  useEffect(() => {
+    if (wake === Infinity) return;
+    const t = window.setTimeout(() => {
+      const now = Date.now();
+      for (const [k, until] of arriving.current) if (until <= now) arriving.current.delete(k);
+      bump();
+    }, Math.max(0, wake - Date.now()));
+    return () => window.clearTimeout(t);
+  }, [wake]);
+  const urgent = held.filter(isFail).length;
+  const heldWord = held.length ? `${held.length} new${urgent ? ` - ${urgent} ${urgent === 1 ? "blocker" : "blockers"}` : ""}` : "";
+  const showHeld = () => {
+    prior.current = null;
+    land.current = true;
+    edge.toTop();
+    bump();
+  };
+  useLayoutEffect(() => {
+    if (!land.current) return;
+    land.current = false;
+    const first = edge.el()?.querySelector<HTMLElement>("article.nc");
+    if (first) focusStop(first);
+  });
   const asks = useMemo(() => new Map(shown.map(({ card: c }) => [cardKey(c), parseAsk(c, true)])), [shown]);
   const bn = useMemo(() => (cards && tree ? bottleneckOf(cards, fx, tree) : null), [cards, tree, fx]);
   const fullCard = full ? (sorted.find((c) => cardKey(c) === full.key) ?? null) : null;
   const pane = useRef<HTMLDivElement>(null);
-  const focused = useRef<{ key: string; at: number } | null>(null);
   const tileActs = useRef<ActsMap>(new Map()).current;
   const { inspect } = useInspector();
   const ticketGo = useContext(TicketGo);
@@ -936,6 +1020,11 @@ export function NeedsYou() {
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
+      {heldWord ? (
+        <button type="button" className="nc-new" data-urgent={urgent ? "" : undefined} aria-label={`Show ${heldWord} in Needs you`} onClick={showHeld}>
+          {heldWord}
+        </button>
+      ) : null}
       {notices.map((n) => (
         <p key={n.id} className={`nc-alert is-${n.tone}`} role={n.tone === "fail" ? "alert" : "status"}>
           <Icon name={n.tone === "fail" ? "blocker" : "clear"} small />
@@ -949,7 +1038,7 @@ export function NeedsYou() {
   );
 
   if (!board || !tree) return <p className="pane-note">Loading the board.</p>;
-  if (shown.length === 0) {
+  if (slots.length === 0) {
     return (
       <div ref={pane} className="nc-pane">
         {live}
@@ -970,13 +1059,22 @@ export function NeedsYou() {
   return (
     <div ref={pane} className="nc-pane" onFocus={trackFocus}>
       {live}
-      <ul className="nc-list" aria-label="Needs you" onContextMenu={menuOn.onContextMenu} onKeyDown={menuOn.onKeyDown}>
-        {shown.map(({ card, stale }) => {
-          const key = cardKey(card);
+      <ul ref={edge.ref} className="nc-list" aria-label="Needs you" onContextMenu={menuOn.onContextMenu} onKeyDown={menuOn.onKeyDown} {...edge.props}>
+        {slots.map((x) => {
+          if ("gone" in x) {
+            return (
+              <li key={x.key} className="nc-item" data-key={x.key} data-gone="">
+                <p className="nc-gone" tabIndex={-1} aria-label={x.gone}>
+                  {x.gone}
+                </p>
+              </li>
+            );
+          }
+          const { card, stale, key } = x;
           const inst = cardInstance(card);
           const send = sends.find((s) => s.id === card.id && s.inst === inst) ?? null;
           return (
-            <li key={key} className="nc-item" data-key={key} data-stale={stale ? "" : undefined}>
+            <li key={key} className="nc-item" data-key={key} data-stale={stale ? "" : undefined} data-arrive={(arriving.current.get(key) ?? 0) > at ? "" : undefined}>
               <NeedsTile
                 card={card}
                 ask={asks.get(key) ?? parseAsk(card, true)}

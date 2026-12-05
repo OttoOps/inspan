@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEv
 
 const EDGE = 2;
 
+export const GONE_MS = 4000;
+
 function clipped(el: HTMLElement): boolean {
   const top = el.getBoundingClientRect().top;
   for (let p = el.parentElement; p; p = p.parentElement) {
