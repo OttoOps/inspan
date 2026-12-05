@@ -376,6 +376,19 @@ describe("Inspector drawer", () => {
     expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 8");
   });
 
+  it("stays on a dropped graph launch when its replacement already has a thread", async () => {
+    const tree = [ticket(8, { thread: null, joined: false, status: "launching", launchId: "L8" })];
+    const flow = flowWith([], [node(8, null, { ticket: { thread: null, link: null, status: "launching" } })]);
+    const { user, emit, api, store } = await mount({ flow: true, tree }, { flow, openers: [[{ kind: "issue", key: "acme/widgets#8" }, "open"]] });
+    await user.click(screen.getByRole("button", { name: "open" }));
+    expect(drawer()).toHaveAttribute("data-kind", "issue");
+    vi.mocked(api.flow).mockResolvedValue(flowWith([], [node(8, null, { ticket: { thread: "th-8", link: "https://t3.example/th-8", status: "running" } })]));
+    await emit(boardState({ flow: true, tree: [ticket(8, { status: "running", launchId: "L9" })], rev: 2 }));
+    await act(async () => store.refreshFlow());
+    expect(drawer()).toHaveAttribute("data-gone");
+    expect(drawer()).toHaveAttribute("data-kind", "issue");
+  });
+
   it("does not follow a dropped launch to a later launch of the same issue", async () => {
     const tree = [ticket(8, { thread: null, joined: false, status: "launching", launchId: "L8" }), ticket(9)];
     const { user, emit } = await mount({ tree }, { openers: [[{ kind: "issue", key: "pending:widgets#8" }, "open"]] });
