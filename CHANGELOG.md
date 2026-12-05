@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.46.2](https://github.com/OttoOps/inspan/compare/v0.46.1...v0.46.2) - 2026-12-05
+
+### Fixed
+
+- *(board)* card review threads on loose PRs
+
+### Other
+
+- *(board)* read loose PR claims once per pass
+
 ## [0.46.1](https://github.com/OttoOps/inspan/compare/v0.46.0...v0.46.1) - 2026-12-05
 
 ### Fixed
