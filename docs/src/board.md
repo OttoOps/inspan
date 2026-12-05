@@ -649,6 +649,12 @@ pickers only, and `/v2` asks again the next time Settings opens. See
 [Board settings](security.md#board-settings) for why, and for what a remote
 read returns.
 
+When the server refuses the session while Settings has unsaved edits, `/v2`
+keeps them in the tab's session storage and puts them back in Settings after
+you sign in again. Edits under `upstreams`, keys whose names look like
+secrets, and the raw text of the All keys editor are never stored; Settings
+says when it left something out.
+
 | Section | Holds |
 |---|---|
 | Launches | The ticket, worker and ask model pickers, and `board.runtimeMode` |
