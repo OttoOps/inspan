@@ -2308,6 +2308,11 @@ impl Wf {
             .ticket
             .clone()
             .ok_or_else(|| anyhow!("card {id} has no ticket thread to answer; dismiss it instead"))?;
+        if let Some(p) = card.pr.as_ref().filter(|p| p.loose.is_some() && card.kind == "report")
+            && self.loose_pr_claimed(&p.repo, p.number)?
+        {
+            bail!("a ticket or worker tracks {}#{} now, so card {id} is stale; dismiss it instead", p.repo, p.number);
+        }
         if let Some(job) = self.merge_job(&card, &ticket, text)? {
             drop(g);
             return match job {

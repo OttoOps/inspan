@@ -272,10 +272,14 @@ screen reader hears each fold, and each button reports its state with
   runs.
 
   When a reconcile reads one of these pull requests open with a merge
-  conflict, or with a failing check that counts, the board raises one report
-  card for it. The card names the pull request, the cause and its head, and
-  its action line points at the pull request. Its message names the failing
-  checks, and the thread that opened the pull request, or for one found by
+  conflict, with a failing check that counts, or with unresolved review
+  threads that block its merge, the board raises one report card for it. A
+  review thread blocks the merge only when the base branch's protection or
+  ruleset requires conversations resolved before merging, so a thread on a
+  base that does not require it raises no card. The card names the pull
+  request, the cause and its head, and its action line points at the pull
+  request. Its message names the failing checks, and the thread that opened
+  the pull request, or for one found by
   its closing reference the issue and the thread that reported it, when the
   board knows the link. It goes on the open ticket the row is grouped under,
   else on the board with no ticket, and moves when the row does: the card it
@@ -283,8 +287,12 @@ screen reader hears each fold, and each button reports its state with
   one card per head and cause is open at a time. A card you dismiss stays
   dismissed for that head while the row stays put, and a ticket that closes
   hands its card back to the board. A card resolves on its own once a later
-  read finds the cause cleared or the head moved, or the pull request merged
-  or closed. A read that cannot tell, such as an `UNKNOWN` merge state, keeps
+  read finds the cause cleared, such as every review thread resolved, or the
+  head moved, or the pull request merged or closed, or a ticket or worker
+  came to track it. The board refuses a reply to such a card once the
+  watcher has seen a ticket or worker track its pull request. A read that
+  cannot tell,
+  such as an `UNKNOWN` merge state, or more than 100 review threads, keeps
   the card. At most 8 such cards are open at once, and none is raised while 12
   or fewer card slots are free, so they never crowd out other cards. These
   pull requests get report cards only: no merge gate and no merge card. The
@@ -1944,7 +1952,12 @@ and its ticket. It tracks:
 
 It reads them with `gh` as the user the service runs as, in one GraphQL query
 for every 100 pull requests it tracks, and makes no GitHub call when it tracks
-nothing. A check runs every `board.reconcileActiveMinutes`, 2 by default, while
+nothing. That query also reads each pull request's first 100 review threads,
+whether each is resolved, and whether its base branch's protection or
+ruleset requires them resolved, for the
+[review-thread cards](#what-the-page-shows) of loose pull requests.
+`docs/adr/0040-card-review-threads-that-hold-a-loose-pull-requests-merge.md`
+has the reasoning. A check runs every `board.reconcileActiveMinutes`, 2 by default, while
 a tracked pull request is queued or waiting, and every
 `board.reconcileIdleMinutes`, 10 by default, otherwise. Loading the page runs
 one too, at most once every 30 seconds.
