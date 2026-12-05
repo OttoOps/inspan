@@ -373,6 +373,13 @@ impl Wf {
             Ok(false) => {}
             Err(e) => failed.push(format!("pull requests that close board issues: {e:#}")),
         }
+        match self.learn_standalone_prs().await {
+            Ok(true) => {
+                self.changed();
+            }
+            Ok(false) => {}
+            Err(e) => failed.push(format!("standalone pull requests: {e:#}")),
+        }
         let floor = self.store.meta_get(SINCE)?.unwrap_or_default();
         let tracked = self.tracked(&floor)?;
         let mut pass = Pass::default();
@@ -770,14 +777,18 @@ impl Wf {
             let shown = |p: &PrSeen| (p.state.clone(), p.queued, readiness(p), p.head.clone());
             let mut moved = prev.as_ref().map(shown) != Some(shown(&seen));
             self.store.pr_seen_put(&seen)?;
+            let row = self.store.loose_pr_get(&t.repo, t.number)?;
+            let claimed = t.owned && row.as_ref().is_some_and(|r| r.source == crate::store::LooseSource::Standalone);
             if o.state != State::Open {
                 moved |= self.store.loose_pr_end(&t.repo, t.number, &self.now(), read_at)?;
-            } else if self.store.loose_pr_reopen(
-                &t.repo,
-                t.number,
-                crate::loose::LOOSE_PER_THREAD,
-                crate::loose::LOOSE_TOTAL,
-            )? {
+            } else if !claimed
+                && self.store.loose_pr_reopen(
+                    &t.repo,
+                    t.number,
+                    crate::loose::thread_cap(row.as_ref()),
+                    crate::loose::LOOSE_TOTAL,
+                )?
+            {
                 moved = true;
             } else if let Some(l) = self.store.loose_pr_get(&t.repo, t.number)?
                 && let Some(h) = l.head.as_deref()
@@ -1590,6 +1601,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
         let issue_of =
             |i: &crate::store::NewIssue| format!("{}#{}", i.repo, i.number).eq_ignore_ascii_case(&row.issue_ref);
         let (thread, stored) = match row.source {
+            crate::store::LooseSource::Standalone => return None,
             crate::store::LooseSource::Closes => {
                 issues.iter().find(|i| issue_of(i)).map(|i| (i.thread.clone(), i.thread_link.clone()))?
             }

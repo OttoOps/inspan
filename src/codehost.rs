@@ -133,6 +133,33 @@ pub struct ClosingPr {
     pub url: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenChange {
+    pub asked: String,
+    pub pr: ChangeRef,
+    pub url: String,
+    pub title: String,
+    pub author: Option<Author>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OpenRead {
+    pub changes: Vec<OpenChange>,
+    pub names: std::collections::HashMap<String, Named>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Named {
+    Is(String),
+    Gone,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Author {
+    pub login: String,
+    pub bot: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestedChanges {
     pub items: Vec<RequestedChange>,
@@ -224,6 +251,13 @@ pub trait CodeHost: Send + Sync {
     fn closing_prs<'a>(&'a self, _issues: &'a [ChangeRef]) -> BoxFut<'a, Result<Vec<ClosingPr>>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+
+    /// The open pull requests in each of `repos`, given as `owner/name`, with their authors, and the
+    /// current name of each of `names`, keyed by the lowercased name asked. A name the forge could
+    /// not read is left out. A forge that cannot tell returns none.
+    fn open_changes<'a>(&'a self, _repos: &'a [String], _names: &'a [String]) -> BoxFut<'a, Result<OpenRead>> {
+        Box::pin(async { Ok(OpenRead::default()) })
+    }
 }
 
 pub struct Router {
@@ -297,5 +331,9 @@ impl CodeHost for Router {
             }
             Ok(out)
         })
+    }
+
+    fn open_changes<'a>(&'a self, repos: &'a [String], names: &'a [String]) -> BoxFut<'a, Result<OpenRead>> {
+        self.github.open_changes(repos, names)
     }
 }

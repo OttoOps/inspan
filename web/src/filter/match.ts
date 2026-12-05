@@ -230,7 +230,7 @@ export function settledDesc(it: SettledItem): Desc {
 export function prDesc(r: PrRow, ctx: FilterCtx): Desc {
   const d = ticketDesc(r.t, ctx, []);
   const w = r.w;
-  return { ...d, text: [...d.text, w?.label, w?.title, w?.humanTitle, w?.issueTitle, ...(r.pr ? prRefs(r.pr) : [])] };
+  return { ...d, text: [...d.text, w?.label, w?.title, w?.humanTitle, w?.issueTitle, r.pr?.title, ...(r.pr ? prRefs(r.pr) : [])] };
 }
 
 const GH_URL = /^https?:\/\/(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d+)\/?(?:[?#].*)?$/;

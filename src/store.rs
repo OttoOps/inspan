@@ -646,6 +646,14 @@ pub enum LooseSource {
     Report,
     T3,
     Closes,
+    Standalone,
+}
+
+impl LooseSource {
+    /// A row the board placed by a guess, which a report or a T3 sighting from a thread takes over.
+    pub fn yields(self) -> bool {
+        matches!(self, LooseSource::Closes | LooseSource::Standalone)
+    }
 }
 
 const LOOSE_OPEN_COUNT: &str = "SELECT COUNT(*) FROM loose_prs WHERE json_extract(data, '$.endedAt') IS NULL
@@ -671,6 +679,8 @@ pub struct LoosePr {
     pub issue_ref: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub source: LooseSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
@@ -1586,8 +1596,10 @@ impl Store {
 
     /// Save a loose pull request in one transaction with the checks that admit it, so separate
     /// processes cannot pass the caps together: another thread's open row is never replaced unless
-    /// GitHub's closing references put it there, an existing row is left alone unless `replace`,
-    /// and a new or ended row needs room under both caps.
+    /// GitHub's closing references or the standalone read put it there, an existing row is left
+    /// alone unless `replace` or it is a standalone row a thread's row takes over (an ended one
+    /// only by a closing reference, which GitHub read open), and a new or ended row needs room
+    /// under both caps.
     pub fn loose_pr_admit(&self, p: &LoosePr, replace: bool, per_thread: usize, total: usize) -> Result<LooseAdmit> {
         let data = serde_json::to_string(p)?;
         let repo = p.repo.to_ascii_lowercase();
@@ -1602,11 +1614,14 @@ impl Store {
         let open = |thread: Option<&str>| -> rusqlite::Result<usize> {
             tx.query_row(LOOSE_OPEN_COUNT, [thread], |r| r.get::<_, i64>(0)).map(|n| n.max(0) as usize)
         };
+        let outranks = |o: &LoosePr| {
+            o.source == LooseSource::Standalone
+                && p.source != LooseSource::Standalone
+                && (o.ended_at.is_none() || p.source == LooseSource::Closes)
+        };
         let admit = match &old {
-            Some(_) if !replace => LooseAdmit::Kept,
-            Some(o) if o.ended_at.is_none() && o.thread != p.thread && o.source != LooseSource::Closes => {
-                LooseAdmit::Taken
-            }
+            Some(o) if !replace && !outranks(o) => LooseAdmit::Kept,
+            Some(o) if o.ended_at.is_none() && o.thread != p.thread && !o.source.yields() => LooseAdmit::Taken,
             Some(o) if o.ended_at.is_none() && o.thread != p.thread && open(Some(&p.thread))? >= per_thread => {
                 LooseAdmit::ThreadFull
             }
@@ -1654,6 +1669,13 @@ impl Store {
                    WHERE repo = ?1 AND pr = ?2 AND json_extract(data, '$.endedAt') IS NULL
                    AND json_extract(data, '$.at') < ?4 AND COALESCE(json_extract(data, '$.headAt'), '') < ?4";
         Ok(self.with(|c| c.execute(sql, params![repo.to_ascii_lowercase(), pr as i64, at, read_at]))? > 0)
+    }
+
+    /// Remove an open standalone row that a ticket, worker or thread now shows.
+    pub fn loose_pr_drop_standalone(&self, repo: &str, pr: u64) -> Result<bool> {
+        let sql = "DELETE FROM loose_prs WHERE repo = ?1 AND pr = ?2 AND json_extract(data, '$.source') = 'standalone'
+                   AND json_extract(data, '$.endedAt') IS NULL";
+        Ok(self.with(|c| c.execute(sql, params![repo.to_ascii_lowercase(), pr as i64]))? > 0)
     }
 
     /// Remove an ended marker, only while it still carries the end time the caller read.
@@ -3298,6 +3320,7 @@ mod tests {
             issue: "https://github.com/acme/widgets/issues/6".into(),
             issue_ref: "acme/widgets#6".into(),
             issue_title: None,
+            title: None,
             source: LooseSource::Report,
             head: None,
             head_at: None,
@@ -3331,6 +3354,7 @@ mod tests {
             issue: "https://github.com/acme/widgets/issues/6".into(),
             issue_ref: "acme/widgets#6".into(),
             issue_title: None,
+            title: None,
             source: LooseSource::Report,
             head: Some("aaa".into()),
             head_at: Some("2026-01-01T00:00:01Z".into()),
@@ -3363,6 +3387,7 @@ mod tests {
             issue: "https://github.com/Acme/Widgets/issues/6".into(),
             issue_ref: "Acme/Widgets#6".into(),
             issue_title: None,
+            title: None,
             source,
             head: head.map(String::from),
             head_at: None,
@@ -3413,6 +3438,7 @@ mod tests {
             issue: "https://github.com/acme/widgets/issues/6".into(),
             issue_ref: "acme/widgets#6".into(),
             issue_title: None,
+            title: None,
             source: LooseSource::Closes,
             head: None,
             head_at: None,
