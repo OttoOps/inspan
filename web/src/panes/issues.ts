@@ -124,6 +124,8 @@ function runLine(g: TicketGroup, held: ReadonlySet<string>): string {
   return p.lead + (p.rest ? ` · ${p.rest}` : "");
 }
 
+const parentOf = (r: TicketRow): string | null | undefined => r.n?.parent || r.n?.liveParent || r.t.parentIssue;
+
 function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string>, chainRoot: (p: string) => string): IssueItem[] {
   const cmp = (a: IssueRow, b: IssueRow) =>
     rankOf(a.st) - rankOf(b.st) || (a.st === "blocked" ? holdsOf(b) - holdsOf(a) : 0) || a.cr - b.cr || a.i - b.i;
@@ -146,7 +148,7 @@ function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string
   const subs = new Map<string, SubEpic & { rows: IssueRow[] }>();
   for (const r of sorted) {
     if (r.watcher) continue;
-    const p = r.t.parentIssue;
+    const p = parentOf(r);
     if (p && epics.has(refKey(p))) {
       r.rel = "child";
       r.chip = `of ${shortRef(p)}`;
@@ -174,7 +176,7 @@ function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string
   const placed = new Set<string>();
   for (const r of sorted) {
     if (r.watcher || r.quiet) continue;
-    const s = r.rel === "nested" ? subs.get(refKey(r.t.parentIssue)) : undefined;
+    const s = r.rel === "nested" ? subs.get(refKey(parentOf(r))) : undefined;
     if (!s) out.push({ r });
     else if (!placed.has(s.key)) {
       placed.add(s.key);
@@ -241,7 +243,7 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
     for (const x of g.items) {
       const r = x.r;
       if (!r) continue;
-      const parent = r.t.parentIssue;
+      const parent = parentOf(r);
       deco.set(r.key, {
         gid: g.id,
         watcher: r.watcher && by === "initiative",
