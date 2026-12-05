@@ -26,7 +26,7 @@ import { useBackStep } from "./backStep";
 import { CardGo, GoCheck, HELD_SAID, REPLY_EVENT, TicketGo, type TicketWhere } from "../panes/RefChip";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { Telemetry } from "./Telemetry";
-import { NEXT_THEME, TopBar } from "./TopBar";
+import { NEXT_THEME, SKIN_WORD, THEME_WORD, TopBar } from "./TopBar";
 import { useViewportBucket } from "./useBucket";
 import { usePrefs } from "./usePrefs";
 import { MOVED } from "../voice/dictation";
@@ -186,8 +186,24 @@ function whenPane(id: string, then: (pane: HTMLElement) => boolean, miss: () => 
   });
 }
 
+function prefsSaid(patch: Partial<Prefs>): string {
+  if (patch.theme) return `Theme: ${THEME_WORD[patch.theme]}.`;
+  if (patch.skin) return `Layout: ${SKIN_WORD[patch.skin]}.`;
+  if (patch.density) return patch.density === "compact" ? "Compact rows." : "Comfortable rows.";
+  return "";
+}
+
 function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave }: ShellProps) {
-  const [prefs, setPrefs] = usePrefs(initialPrefs, storage);
+  const [prefs, storePrefs] = usePrefs(initialPrefs, storage);
+  const [said, setSaid] = useState("");
+  const setPrefs = useCallback(
+    (patch: Partial<Prefs>) => {
+      storePrefs(patch);
+      const line = prefsSaid(patch);
+      if (line) setSaid(line);
+    },
+    [storePrefs],
+  );
   const auth = useBoard((s) => s.auth);
   const bucket = useViewportBucket();
   const inspector = useInspector();
@@ -200,8 +216,25 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
   const composer = useComposer();
   const showComposer = composer.show;
   const settings = useSettings();
-  const [said, setSaid] = useState("");
+  const [alarm, setAlarm] = useState("");
+  const offline = useBoard((s) => s.board !== null && s.connection !== "live");
+  const cardCount = useBoard((s) => s.board?.cards.length ?? 0);
+  useEffect(() => setAlarm(offline ? "Disconnected from the board. Reconnecting." : ""), [offline]);
+  useEffect(() => {
+    if (!auth) document.title = `${cardCount ? `(${cardCount}) ` : ""}Inspan`;
+  }, [cardCount, auth]);
+  const boardStore = useBoardStore();
+  useEffect(() => {
+    const onLeave = (e: BeforeUnloadEvent) => {
+      if (!boardStore.getState().sends.some((x) => x.phase === "waiting" || x.phase === "sending")) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onLeave);
+    return () => window.removeEventListener("beforeunload", onLeave);
+  }, [boardStore]);
   const closeComposer = composer.close;
+  const composerOpen = composer.open;
   const dict = useDictation();
   const boards = useBoardStore();
 
@@ -317,13 +350,14 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const plain = singleKey(e);
-      if (!plain && !singleKey(e, ".insp")) return;
+      if (!plain && !singleKey(e, ".insp, #composer")) return;
       if (gWait.current) {
         const to = VIEWS.find((v) => v.go === e.key);
         window.clearTimeout(gWait.current);
         gWait.current = 0;
         const pane = GO_PANES[e.key];
         const by = GROUP_KEYS[e.key];
+        if ((to || pane || by) && composerOpen) closeComposer(true);
         if (to) {
           e.preventDefault();
           goView(to.id, true);
@@ -374,7 +408,7 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [prefs.theme, prefs.density, setPrefs, goView, showComposer, closeInspector, skipTo, groupTixBy, replyCard]);
+  }, [prefs.theme, prefs.density, setPrefs, goView, showComposer, closeInspector, skipTo, groupTixBy, replyCard, composerOpen, closeComposer]);
   useEffect(() => () => window.clearTimeout(gWait.current), []);
 
   const store = useBoardStore();
@@ -480,6 +514,9 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
         <p className="sr" role="status" aria-live="polite">
           {said}
         </p>
+        <p className="sr" role="alert">
+          {alarm}
+        </p>
         <TopBar
           prefs={prefs}
           setPrefs={setPrefs}
@@ -496,7 +533,7 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
         <Telemetry onNeedsJump={onNeedsJump}>
           <FilterBar />
         </Telemetry>
-        <main className="main" id={`view-${view}`} role="tabpanel" aria-labelledby={`vtab-${view}`}>
+        <main className="main" id={`view-${view}`} role="tabpanel" aria-labelledby={`vtab-${view}`} aria-busy={offline ? "true" : undefined}>
           {solo ? (
             <SoloPane spec={solo} />
           ) : spec.stack ? (
