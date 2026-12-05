@@ -17,6 +17,8 @@ import { ticket } from "../test/tickets";
 import { boardLayouts, boardState, card, flowView, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { NeedsYou, useNeedsYouSummary } from "./NeedsYou";
+import { VoiceProvider } from "../voice/Voice";
+import { Dictation, MOVED, type ContextLike, type DictEnv } from "../voice/dictation";
 import { composerFakes, settingsFakes } from "../test/apiFakes";
 
 function Summary() {
@@ -36,7 +38,49 @@ function Host() {
   );
 }
 
-async function mount(state: BoardState, opts: { flow?: FlowView; loopback?: boolean; api?: Partial<BoardApi> } = {}) {
+function fakeDictation(heard: string, opts: { holdCleanup?: boolean } = {}) {
+  let finishCleanup: () => void = () => {};
+  const cleaned = opts.holdCleanup ? new Promise<void>((r) => (finishCleanup = r)) : Promise.resolve();
+  const port = { onmessage: null as ((e: { data: unknown }) => void) | null, postMessage: vi.fn() };
+  const ctx = {
+    state: "running",
+    destination: {},
+    audioWorklet: { addModule: vi.fn(async () => {}) },
+    createMediaStreamSource: vi.fn(() => ({ connect: vi.fn(), disconnect: vi.fn() })),
+    resume: vi.fn(async () => {}),
+    close: vi.fn(async () => {}),
+  };
+  const env: DictEnv = {
+    voice: {
+      status: vi.fn(async () => ({ available: true })),
+      ticket: vi.fn(async () => ({ ticket: "t1" })),
+      transcribe: vi.fn(async () => ({ text: heard })),
+      postProcess: vi.fn(async () => {
+        await cleaned;
+        return { text: heard };
+      }),
+    },
+    words: () => [],
+    capReason: () => "",
+    getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: vi.fn() }] })),
+    audioContext: () => ctx as unknown as ContextLike,
+    workletNode: () => ({ port, connect: vi.fn(), disconnect: vi.fn() }),
+    socket: () => {
+      throw new Error("no socket in this test");
+    },
+    wsUrl: (t) => `ws://board/api/voice/stream?ticket=${t}`,
+    storage: null,
+    announce: () => {},
+    activeElement: () => document.activeElement,
+    now: () => Date.now(),
+  };
+  const d = new Dictation(env);
+  const speak = () => port.onmessage?.({ data: { type: "chunk", pcm: new Float32Array(16).fill(0.25) } });
+  const flushed = () => port.onmessage?.({ data: { type: "flushed" } });
+  return { d, env, speak, flushed, finishCleanup: () => finishCleanup() };
+}
+
+async function mount(state: BoardState, opts: { flow?: FlowView; loopback?: boolean; api?: Partial<BoardApi>; dictation?: Dictation } = {}) {
   const sources = fakeEventSources();
   const api: BoardApi = {
     state: vi.fn(() => new Promise<never>(() => {})),
@@ -77,8 +121,17 @@ async function mount(state: BoardState, opts: { flow?: FlowView; loopback?: bool
   const user = userEvent.setup({ delay: null, advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
   render(
     <BoardStoreProvider store={store}>
-      <Summary />
-      <Host />
+      {opts.dictation ? (
+        <VoiceProvider storage={null} dictation={opts.dictation}>
+          <Summary />
+          <Host />
+        </VoiceProvider>
+      ) : (
+        <>
+          <Summary />
+          <Host />
+        </>
+      )}
     </BoardStoreProvider>,
   );
   await act(async () => {
@@ -391,6 +444,110 @@ describe("Needs you pane", () => {
     expect(screen.getByText("Sending “merge after the release” to widgets#12")).toBeInTheDocument();
     await tick(5000);
     expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "merge after the release" });
+  });
+
+  describe("reply dictation", () => {
+    const open = async (user: ReturnType<typeof userEvent.setup>) => {
+      await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
+      return screen.getByRole("textbox", { name: "Reply to c1 widgets#12" });
+    };
+
+    it("dictates into the reply and sends it once the text is in when Send is pressed while recording", async () => {
+      const v = fakeDictation("merge after the release");
+      const { api, user } = await mount(boardState({ cards: [card()] }), { dictation: v.d });
+      const input = await open(user);
+      await user.click(screen.getByRole("button", { name: "Dictate a reply to c1 widgets#12" }));
+      await tick(0);
+      expect(screen.getByRole("button", { name: "Stop dictating" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("group", { name: "Dictation" })).toHaveTextContent("Recording");
+      v.speak();
+      await user.click(screen.getByRole("button", { name: "Send reply to c1 widgets#12" }));
+      expect(screen.getByRole("group", { name: "Dictation" })).toHaveTextContent("Sends once the text is in.");
+      await act(async () => v.flushed());
+      await tick(0);
+      expect(input).toHaveValue("merge after the release");
+      expect(screen.getByText("Sending “merge after the release” to widgets#12")).toBeInTheDocument();
+      await tick(5000);
+      expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "merge after the release" });
+    });
+
+    it("keeps a card that changes mid-dictation, dimmed, and holds the reply back", async () => {
+      const v = fakeDictation("merge it");
+      const { api, user, emit } = await mount(boardState({ cards: [card()] }), { dictation: v.d });
+      const input = await open(user);
+      await user.click(screen.getByRole("button", { name: "Dictate a reply to c1 widgets#12" }));
+      await tick(0);
+      v.speak();
+      await emit(boardState({ cards: [card({ token: "tok-2", text: "Merge #82 at e5ec08d?" })] }));
+      const tiles = screen.getAllByRole("article");
+      expect(tiles).toHaveLength(2);
+      const old = tiles.find((t) => t.contains(input))!;
+      expect(old).toHaveAttribute("data-stale");
+      expect(old).not.toHaveAttribute("data-card");
+      expect(within(old).getByRole("group", { name: "Dictation" })).toHaveTextContent("Recording");
+      expect(within(old).getByRole("button", { name: "merge, reply to c1 widgets#12" })).toHaveAttribute("aria-disabled", "true");
+      await user.click(within(old).getByRole("button", { name: "Send reply to c1 widgets#12" }));
+      await act(async () => v.flushed());
+      await tick(0);
+      expect(input).toHaveValue("merge it");
+      expect(within(old).getByRole("group", { name: "Dictation" })).toHaveTextContent(MOVED);
+      await tick(10000);
+      expect(api.answerCard).not.toHaveBeenCalled();
+      await user.click(within(old).getByRole("button", { name: "Close" }));
+      expect(screen.getAllByRole("article")).toHaveLength(1);
+      expect(screen.getByRole("article")).not.toHaveAttribute("data-stale");
+    });
+
+    it("keeps the reply field while a preset answer waits out its undo, so the transcript is not lost", async () => {
+      const v = fakeDictation("merge after the release", { holdCleanup: true });
+      const { api, user } = await mount(boardState({ cards: [card()] }), { dictation: v.d });
+      await open(user);
+      await user.click(screen.getByRole("button", { name: "Dictate a reply to c1 widgets#12" }));
+      await tick(0);
+      v.speak();
+      await user.click(screen.getByRole("button", { name: "Stop dictating" }));
+      await act(async () => v.flushed());
+      await tick(0);
+      await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+      expect(screen.getByRole("textbox", { name: "Reply to c1 widgets#12" })).toBeInTheDocument();
+      await act(async () => v.finishCleanup());
+      await tick(0);
+      await user.click(screen.getByRole("button", { name: /^Undo/ }));
+      expect(api.answerCard).not.toHaveBeenCalled();
+      expect(screen.getByRole("textbox", { name: "Reply to c1 widgets#12" })).toHaveValue("merge after the release");
+    });
+
+    it("reads the voice status when the reply first opens", async () => {
+      const v = fakeDictation("x");
+      const { user } = await mount(boardState({ cards: [card()] }), { dictation: v.d });
+      expect(v.env.voice.status).not.toHaveBeenCalled();
+      await open(user);
+      expect(v.env.voice.status).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps a card that closes mid-dictation on screen until the note is closed", async () => {
+      const v = fakeDictation("hold for now");
+      const { api, user, emit } = await mount(boardState({ cards: [card()] }), { dictation: v.d });
+      const input = await open(user);
+      await user.click(screen.getByRole("button", { name: "Dictate a reply to c1 widgets#12" }));
+      await tick(0);
+      v.speak();
+      await emit(boardState({ cards: [] }));
+      const tile = screen.getByRole("article");
+      expect(tile).toHaveAttribute("data-stale");
+      expect(screen.queryByText("All clear. Nothing is waiting on you.")).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Stop dictating" }));
+      await act(async () => v.flushed());
+      await tick(0);
+      expect(input).toHaveValue("hold for now");
+      expect(within(tile).getByRole("group", { name: "Dictation" })).toHaveTextContent(MOVED);
+      await user.click(within(tile).getByRole("button", { name: "Send reply to c1 widgets#12" }));
+      await tick(10000);
+      expect(api.answerCard).not.toHaveBeenCalled();
+      await user.click(within(tile).getByRole("button", { name: "Close" }));
+      expect(screen.queryByRole("article")).toBeNull();
+      expect(screen.getByText("All clear. Nothing is waiting on you.")).toBeInTheDocument();
+    });
   });
 
   it("offers Reply with decision on a card with no options and closes an empty reply on Escape", async () => {

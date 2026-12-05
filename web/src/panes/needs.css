@@ -122,6 +122,8 @@
   border: 1px solid var(--border-strong); border-radius: var(--r-md);
   background: var(--surface); color: var(--fg); caret-color: var(--accent);
 }
+.nc-reply .dict { flex: 1 1 100%; }
+.nc-stale { opacity: 0.8; }
 .nc-err { color: var(--fail); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
 
 .all-clear { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
