@@ -6461,8 +6461,10 @@ function flowIndex() {
   const byThread = new Map();
   for (const n of flow.nodes.values()) if (n.ticket && n.ticket.thread) byThread.set(n.ticket.thread, n);
   const inits = new Map(v && Array.isArray(v.initiatives) ? v.initiatives.map((i) => [i.id, i]) : []);
+  const initOfThread = new Map();
+  for (const i of inits.values()) for (const t of i.ticketThreads || []) initOfThread.set(t, i.id);
   const lanes = new Map(((v && v.runs) || []).map((r) => [r.id, r.target && r.target.lane]));
-  flow.idx = { v, nodes: flow.nodes, byThread, inits, lanes, reach: new Map() };
+  flow.idx = { v, nodes: flow.nodes, byThread, inits, initOfThread, lanes, reach: new Map() };
   return flow.idx;
 }
 
@@ -6542,6 +6544,8 @@ function bottleneckOf(cards) {
 
 function initiativeOf(t, fx, n, parents, rootOf) {
   if (fx.inits.size) {
+    const own = t.thread && fx.initOfThread.get(t.thread);
+    if (own && own !== AD_HOC && (n || !own.startsWith("epic:") || !t.tracker || t.tracker === "github")) return own;
     if (n && fx.inits.has(n.initiativeId)) return n.initiativeId;
     const p = t.parentIssue ? flow.nodes.get(refKey(t.parentIssue)) : null;
     if (p && fx.inits.has(p.initiativeId)) return p.initiativeId;

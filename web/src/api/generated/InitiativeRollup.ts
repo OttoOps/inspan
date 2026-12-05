@@ -5,4 +5,4 @@ import type { InitiativeProgress } from "./InitiativeProgress";
 import type { InitiativeSlots } from "./InitiativeSlots";
 import type { NestedEpic } from "./NestedEpic";
 
-export type InitiativeRollup = { id: string, name: string, kind: string, repo: string, runId?: string | null, epicId?: string | null, dueOn?: string | null, progress: InitiativeProgress, slots: InitiativeSlots, health: InitiativeHealth, nestedEpics?: Array<NestedEpic> | null, topBottleneckIssueId?: string | null, crossGroupEdgesOut?: Array<CrossGroupEdge> | null, };
+export type InitiativeRollup = { id: string, name: string, kind: string, repo: string, runId?: string | null, epicId?: string | null, dueOn?: string | null, progress: InitiativeProgress, slots: InitiativeSlots, health: InitiativeHealth, nestedEpics?: Array<NestedEpic> | null, topBottleneckIssueId?: string | null, crossGroupEdgesOut?: Array<CrossGroupEdge> | null, ticketThreads?: Array<string> | null, };
