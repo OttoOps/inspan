@@ -3,23 +3,30 @@ import { Component, createElement, use, type ComponentType, type ReactNode } fro
 type Loader = () => Promise<void>;
 
 const loaders: Loader[] = [];
+const resets: (() => void)[] = [];
 
 export type LazyComponent<P extends object> = ComponentType<P> & { preload: Loader };
 
 export function lazyPart<P extends object>(load: () => Promise<ComponentType<P>>): LazyComponent<P> {
   let loaded: ComponentType<P> | null = null;
   let pending: Promise<void> | null = null;
+  let failed = false;
   const preload: Loader = () =>
     (pending ??= load().then(
       (c) => {
         loaded = c;
       },
       (e: unknown) => {
-        pending = null;
+        failed = true;
         throw e;
       },
     ));
   loaders.push(preload);
+  resets.push(() => {
+    if (!failed) return;
+    failed = false;
+    pending = null;
+  });
   function Lazy(props: P): ReactNode {
     if (loaded) return createElement(loaded, props);
     use(preload());
@@ -48,7 +55,10 @@ export class PartGuard extends Component<{ name: string; children: ReactNode }, 
     return (
       <p className="notice part-failed" role="alert">
         {`${this.props.name} did not load. `}
-        <button type="button" className="pbtn" onClick={() => this.setState({ failed: false })}>
+        <button type="button" className="pbtn" onClick={() => {
+            for (const reset of resets) reset();
+            this.setState({ failed: false });
+          }}>
           Try again
         </button>
       </p>
