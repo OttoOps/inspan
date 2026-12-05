@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { BoardState } from "../api/generated/BoardState";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { boardState } from "../test/fixtures";
 import { ticket } from "../test/tickets";
@@ -119,5 +120,12 @@ describe("settled archive", () => {
     const open = Array.from({ length: 8 }, (_, n) => ({ id: `q${n + 2}`, question: "q", status: "running" }));
     const counts = { ...boardState().counts, closedAsks: 1 };
     expect(canSettleAll(boardState({ asks: open as unknown as JsonValue[], counts }))).toBe(true);
+  });
+
+  it("falls back to the listed questions when the service sends no closedAsks count", () => {
+    const { closedAsks: _, ...counts } = boardState().counts;
+    const asks = [{ id: "a", question: "q", status: "failed" }] as unknown as JsonValue[];
+    expect(canSettleAll(boardState({ asks, counts: counts as BoardState["counts"] }))).toBe(true);
+    expect(canSettleAll(boardState({ counts: counts as BoardState["counts"] }))).toBe(false);
   });
 });

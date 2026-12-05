@@ -5,7 +5,7 @@ import { focusStop } from "../layout/rowNav";
 import type { PaneSummary } from "../layout/registry";
 import { useBoard, useBoardStore } from "../store/react";
 import type { ArchiveAction, TicketAction } from "../store/store";
-import { canSettleAll, doneFind, doneTickets, holdList, longAnswer, settledItems, type Ask, type SettledItem, type SettledTicket } from "./activity";
+import { canSettleAll, closedAskCount, doneFind, doneTickets, holdList, longAnswer, settledItems, type Ask, type SettledItem, type SettledTicket } from "./activity";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { lastAt, prChip, type PrChip } from "./issues";
@@ -527,7 +527,10 @@ export function useFinishedSummary(): PaneSummary {
     const all = doneTickets(board);
     const n = filter.on ? all.filter((t) => filter.ticket(t)).length : all.length;
     const count = filter.on ? filter.count(n, all.length) : all.length || null;
-    if (!all.length) return { count, text: "Nothing to settle", urgency: null };
+    if (!all.length) {
+      const asks = closedAskCount(board);
+      return { count, text: asks ? `${asks} ${asks === 1 ? "question" : "questions"} to settle` : "Nothing to settle", urgency: null };
+    }
     return { count, text: n ? `${n} to settle` : "None match", urgency: null };
   }, [board, filter]);
 }
