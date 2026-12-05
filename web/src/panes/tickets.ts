@@ -222,13 +222,13 @@ const nodeByRefs = (fx: FlowIndex, ...refs: (string | null | undefined)[]) => {
 function initiativeOf(t: Ticket, fx: FlowIndex, n: GraphNode | null, parents: Set<string>, rootOf: (p: string) => string, epicInit: Map<string, string>): string {
   if (fx.rollups.size) {
     const own = t.thread ? fx.initOfThread.get(t.thread) : undefined;
-    const ran = own?.startsWith("epic:") ? epicInit.get(refKey(own.slice(5))) : undefined;
+    const pr = parentRef(t);
+    const ran = own?.startsWith("epic:") && pr && refKey(rootOf(pr)) === refKey(own.slice(5)) ? epicInit.get(refKey(own.slice(5))) : undefined;
     if (ran) return ran;
     if (own && own !== AD_HOC && (n || !own.startsWith("epic:") || !t.tracker || t.tracker === "github")) return own;
     if (n?.initiativeId && fx.rollups.has(n.initiativeId)) return n.initiativeId;
     const p = nodeByRefs(fx, t.parentIssue, t.liveParentIssue);
     if (p?.initiativeId && fx.rollups.has(p.initiativeId)) return p.initiativeId;
-    const pr = parentRef(t);
     const e = pr ? epicInit.get(refKey(rootOf(pr))) : undefined;
     if (e) return e;
   }

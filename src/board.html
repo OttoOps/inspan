@@ -6548,7 +6548,7 @@ function bottleneckOf(cards) {
 function initiativeOf(t, fx, n, parents, rootOf, epicInit) {
   if (fx.inits.size) {
     const own = t.thread && fx.initOfThread.get(t.thread);
-    const ran = own && own.startsWith("epic:") ? epicInit.get(refKey(own.slice(5))) : null;
+    const ran = own && own.startsWith("epic:") && parentRef(t) && refKey(rootOf(parentRef(t))) === refKey(own.slice(5)) ? epicInit.get(refKey(own.slice(5))) : null;
     if (ran) return ran;
     if (own && own !== AD_HOC && (n || !own.startsWith("epic:") || !t.tracker || t.tracker === "github")) return own;
     if (n && fx.inits.has(n.initiativeId)) return n.initiativeId;
@@ -6694,7 +6694,9 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
 }
 
 function parentOf(r) {
-  return (r.n && (r.n.liveParent || r.n.parent)) || [r.t.liveParentIssue, r.t.parentIssue].find((p) => p && flow.nodes.has(refKey(p))) || parentRef(r.t);
+  const known = [r.t.liveParentIssue, r.t.parentIssue].filter((p) => p && flow.nodes.has(refKey(p)));
+  const placed = known.find((p) => { const n = flow.nodes.get(refKey(p)); return n.parent || n.rootEpic; });
+  return (r.n && (r.n.liveParent || r.n.parent)) || placed || known[0] || parentRef(r.t);
 }
 
 function arrangeGroup(g, cmp, chainRoot, up, by) {
