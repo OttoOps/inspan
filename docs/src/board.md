@@ -1786,17 +1786,27 @@ The top level gains:
   issue, with `id`, `name`, `kind`, `repo`, `runId`, `epicId`, `dueOn`,
   `progress`, `slots`, `health`, `nestedEpics`, `topBottleneckIssueId` and
   `crossGroupEdgesOut`.
-  - `progress` counts `done`, `running`, `blocked`, `needsYou`, `idle`,
-    `paused`, `waiting`, `ready` and `skipped`. Only a run counts
-    `skipped`: its members the run skipped as external, on a
-    launch card, or as left open after its ticket finished, which no longer count as `waiting`. A run counts its members, an epic its
-    sub-issue tree, and a track or milestone its open issues. Only runs and
-    epics carry `total`, and only while the flow is on, because the graph
-    does not read every closed issue on a track or milestone. A ticket with
-    an open blocker card is `blocked`, never `running`. A ticket with any
-    other open card is `needsYou`. With no card, a ticket whose thread or
-    any unfinished worker is `running` or `launching` counts as `running`,
-    and one that is only `waiting` counts as `waiting`, never `idle`.
+  - `progress` counts `done`, `running`, `blocked`, `failed`, `needsYou`,
+    `idle`, `paused`, `waiting`, `ready` and `skipped`. Only a run counts
+    `skipped`: its members the run skipped as external, on a launch card, or
+    as left open after its ticket finished, which no longer count as
+    `waiting`. A run counts its members, an epic its sub-issue tree, and a
+    track or milestone its open issues. Only runs and epics carry `total`,
+    and only while the flow is on, because the graph does not read every
+    closed issue on a track or milestone. An issue that no open ticket on the
+    board holds counts from the graph as `done`, `ready`, `waiting` or
+    `skipped`, and `graphDone`, `graphReady`, `graphWaiting` and
+    `graphSkipped` list the ids it counts that way. Every open ticket in the
+    row counts by its own state instead, as Issues in progress counts it,
+    even one whose issue the graph has not read yet, except an epic's
+    watcher (`isEpicWatcher`), which counts for nothing. A ticket whose launch
+    is stuck counts as `failed`. Otherwise a ticket with an open blocker card
+    is `blocked`, never `running`, and one with any other open card is
+    `needsYou`. With no card, a ticket whose thread or any unfinished worker
+    has failed, is gone or is stuck counts as `failed`, even beside a live
+    worker. Then a ticket whose thread or any unfinished worker is `running`
+    or `launching` counts as `running`, and one that is only `waiting` counts
+    as `waiting`, never `idle`.
   - `slots.used`, `slots.activeWork` and `slots.activeWorkers` sum across
     the rows to `capacity.slotsUsed`, `capacity.activeWorkUsed` and
     `capacity.activeRunningWorkers` in `/api/state`, with two exceptions: a
@@ -1807,13 +1817,30 @@ The top level gains:
     `slots.includesWatcher` is `true` when the row holds an epic's own ticket.
     That watcher holds no slot, so `slots.used` leaves it out, as the
     [ticket cap](config.md#the-ticket-cap) does.
-  - `health.state` is `blocked_on_operator` with an open blocker card,
-    `needs_you` with any other open card or a launch offer for one of its
-    issues, `advancing` with a ticket that counts as `running` or `waiting`
-    above, `stalled` when every ticket has
+  - `health.state` is `blocked_on_operator` with an open blocker card, on
+    any ticket, a failed one included,
+    `needs_you` with any other open card, including a stuck launch's report
+    that names no thread (matched by its label), or a launch offer for one
+    of its issues, `advancing` with a ticket whose thread or any unfinished worker
+    is running, launching or waiting, a `failed` ticket included,
+    `stalled` when every ticket has
     been silent for at least `stallThresholdMins`, and otherwise `idle`. A
-    stalled row carries `stalledMins`, the shortest silence among its tickets. `health.reason` says why in a few
-    words.
+    stalled row carries `stalledMins`, the shortest silence among its
+    tickets, each timed from its last progress or, with none yet, its
+    launch. `health.reason` says why in a few
+    words. An epic's watcher feeds neither liveness nor silence, the same
+    way it counts for no work, while a card on the watcher still sets
+    `blocked_on_operator` or `needs_you`.
+  - The board's Initiatives pane and the Issues in progress group headers
+    take health, stalls and every ticket count from the live tickets and
+    cards in `/api/state`, by the rules above, and only `total` and the
+    `graphDone`, `graphReady`, `graphWaiting` and `graphSkipped` ids no open
+    ticket holds from this rollup. The Issues in progress header's done count uses the
+    same ids. A ticket that only changes status, which does not make the board
+    read `/api/flow` again, or a read that fails, so leaves the pane current,
+    and a member that gains a ticket anywhere on the board counts once. A filter in Issues in
+    progress hides rows but leaves a group's stall and its watcher's run
+    line counting every ticket in it.
 - `topBottleneck`: the open issue that holds up the most work. An issue whose
   ticket holds a blocker card ranks first, then one with any other card, then
   one with none. Ties go to the higher transitive count, then the higher

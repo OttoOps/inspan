@@ -119,7 +119,7 @@ export function rowState(t: Ticket, cards: readonly PlacedCard[]): RowState {
 }
 
 export function isWatcher(t: Ticket): boolean {
-  return t.isEpicWatcher === true || t.gate === "epic_run";
+  return t.isEpicWatcher === true;
 }
 
 export function titleOf(t: Ticket): string {
@@ -189,6 +189,7 @@ export interface TicketGroup {
   sub: string;
   init: InitiativeRollup | null;
   rows: TicketRow[];
+  all: TicketRow[];
   attention: boolean;
   stall: number | null;
 }
@@ -200,6 +201,7 @@ export interface Dispatch {
   needs: Map<string, PlacedCard[]>;
   groups: TicketGroup[];
   groupOf: Map<string, string>;
+  held: Set<string>;
 }
 
 export const tixKey = (t: Ticket) => t.thread || `pending:${t.label}`;
@@ -237,13 +239,46 @@ function groupInfo(id: string, fx: FlowIndex, open: readonly Ticket[], names: Ma
   return { name: id.slice(5), kind: "repo", sub: "repo", init: null };
 }
 
-function groupStall(g: TicketGroup, limit: number, now: number): number | null {
-  if (g.init) return g.init.health.state === "stalled" ? (g.init.health.stalledMins ?? 0) : null;
-  if (!limit || g.rows.some((r) => r.st !== "idle" && r.st !== "pause")) return null;
-  const ms = g.rows.map((r) => sinceMins(r.t, now)).filter((m): m is number => m !== null);
-  if (!ms.length) return null;
-  const m = Math.min(...ms);
-  return m >= limit ? m : null;
+export interface HealthContext {
+  fx: FlowIndex;
+  cards: readonly PlacedCard[];
+  stallThresholdMins: number;
+  now: number;
+}
+
+export interface Health {
+  state: string;
+  mins: number | null;
+}
+
+function offerOf(g: TicketGroup, ctx: HealthContext): PlacedCard | null {
+  if (!ctx.fx.enabled) return null;
+  return (
+    ctx.cards.find((c) => {
+      if (!c.flow?.repo) return false;
+      return ctx.fx.nodes.get(refKey(`${c.flow.repo}#${c.flow.number}`))?.initiativeId === g.id;
+    }) ?? null
+  );
+}
+
+export function healthOf(g: TicketGroup, ctx: HealthContext): Health {
+  const loose = (t: Ticket) =>
+    t.status !== "stuck" ? [] : ctx.cards.filter((c) => c.kind === "report" && !c.resolved && !c.ticket && !c.flow && c.label === t.label);
+  const held = g.rows.map((r) => (r.cards.length ? r.cards : loose(r.t)));
+  if (held.some((cs) => cs.some((c) => FAIL_KINDS.has(c.kind)))) return { state: "blocked_on_operator", mins: null };
+  if (held.some((cs) => cs.length)) return { state: "needs_you", mins: null };
+  if (offerOf(g, ctx)) return { state: "needs_you", mins: null };
+  const work = g.rows.filter((r) => !r.watcher);
+  if (work.some((r) => ticketLive(r.t))) return { state: "advancing", mins: null };
+  const lim = ctx.stallThresholdMins || 120;
+  const ms = work.map((r) => sinceMins(r.t, ctx.now)).filter((m): m is number => m !== null);
+  const m = ms.length ? Math.min(...ms) : null;
+  return m !== null && m >= lim ? { state: "stalled", mins: m } : { state: "idle", mins: null };
+}
+
+function groupStall(g: TicketGroup, ctx: HealthContext): number | null {
+  const h = healthOf(g, ctx);
+  return h.state === "stalled" ? h.mins : null;
 }
 
 const holdsOf = (r: TicketRow) => r.n?.transitiveUnlocksCount ?? 0;
@@ -276,23 +311,33 @@ export function dispatchOf(
   };
   const byId = new Map<string, TicketGroup>();
   const groupOf = new Map<string, string>();
-  open.forEach((t, i) => {
+  const placed = (t: Ticket, i: number): [string, TicketRow] => {
     const cs = (t.thread && needs.get(t.thread)) || [];
     const n = (t.thread ? fx.byThread.get(t.thread) : undefined) ?? (t.issue ? fx.nodes.get(refKey(t.issue)) : undefined) ?? null;
-    const row: TicketRow = { t, i, key: tixKey(t), cards: cs, n, st: rowState(t, cs), watcher: isWatcher(t) };
-    const id = initiativeOf(t, fx, n, parents, rootOf);
+    return [initiativeOf(t, fx, n, parents, rootOf), { t, i, key: tixKey(t), cards: cs, n, st: rowState(t, cs), watcher: isWatcher(t) }];
+  };
+  open.forEach((t, i) => {
+    const [id, row] = placed(t, i);
     let g = byId.get(id);
     if (!g) {
-      g = { id, ...groupInfo(id, fx, every, names), rows: [], attention: false, stall: null };
+      g = { id, ...groupInfo(id, fx, every, names), rows: [], all: [], attention: false, stall: null };
       byId.set(id, g);
     }
     g.rows.push(row);
     groupOf.set(row.key, id);
   });
   const groups = [...byId.values()];
+  const full = new Map<string, TicketRow[]>();
+  if (keep) {
+    every.forEach((t, i) => {
+      const [id, row] = placed(t, i);
+      full.set(id, [...(full.get(id) ?? []), row]);
+    });
+  }
   for (const g of groups) {
+    g.all = full.get(g.id) ?? g.rows;
     g.attention = g.rows.some((r) => failing(r) || r.st === "need");
-    g.stall = g.attention ? null : groupStall(g, opts.stallThresholdMins, opts.now);
+    g.stall = g.attention || g.all.some((r) => failing(r) || r.st === "need") ? null : groupStall({ ...g, rows: g.all }, { fx, cards, stallThresholdMins: opts.stallThresholdMins, now: opts.now });
   }
   const tier = (g: TicketGroup) =>
     g.kind === AD_HOC
@@ -316,5 +361,7 @@ export function dispatchOf(
       (tier(a) === 3 ? slots(b) - slots(a) || due(a).localeCompare(due(b)) : 0) ||
       a.name.localeCompare(b.name),
   );
-  return { tickets, every, open, needs, groups, groupOf };
+  const held = new Set<string>();
+  for (const t of every) for (const k of [t.issue, t.thread ? fx.byThread.get(t.thread)?.id : null]) if (k) held.add(refKey(k));
+  return { tickets, every, open, needs, groups, groupOf, held };
 }

@@ -1,7 +1,6 @@
-import type { PlacedCard } from "../api/generated/PlacedCard";
-import { knownCardWord, refKey, rootTail, shortRef, type FlowIndex } from "./needs";
+import { knownCardWord, refKey, rootTail, shortRef } from "./needs";
 import { routeOf } from "./prs";
-import { activeSlotsOf, AD_HOC, minsText, sinceMins, ticketLive, type Dispatch, type Ticket, type TicketGroup } from "./tickets";
+import { activeSlotsOf, AD_HOC, healthOf, minsText, sinceMins, type Dispatch, type Health, type HealthContext, type Ticket, type TicketGroup } from "./tickets";
 
 export type Mark = "fail" | "need" | "pause" | "adv" | "idle";
 
@@ -20,6 +19,7 @@ export interface Counts {
   total: number | null;
   running: number;
   blocked: number;
+  failed: number;
   needs: number;
   idle: number;
   paused: number;
@@ -52,36 +52,7 @@ export interface InitRow {
   foot: boolean;
 }
 
-export interface InitContext {
-  fx: FlowIndex;
-  cards: readonly PlacedCard[];
-  stallThresholdMins: number;
-  now: number;
-}
-
-function offerOf(g: TicketGroup, ctx: InitContext): PlacedCard | null {
-  if (!ctx.fx.enabled) return null;
-  return (
-    ctx.cards.find((c) => {
-      if (!c.flow?.repo) return false;
-      return ctx.fx.nodes.get(refKey(`${c.flow.repo}#${c.flow.number}`))?.initiativeId === g.id;
-    }) ?? null
-  );
-}
-
-function healthOf(g: TicketGroup, ctx: InitContext): { state: string; mins: number | null } {
-  const has = (k: string) => g.rows.some((r) => r.st === k);
-  if (has("blocked")) return { state: "blocked_on_operator", mins: null };
-  if (has("need")) return { state: "needs_you", mins: null };
-  const h = g.init?.health;
-  if (h && HEALTH[h.state] && h.state !== "blocked_on_operator") return { state: h.state, mins: h.stalledMins ?? null };
-  if (offerOf(g, ctx)) return { state: "needs_you", mins: null };
-  if (g.rows.some((r) => ticketLive(r.t))) return { state: "advancing", mins: null };
-  const lim = ctx.stallThresholdMins || 120;
-  const ms = g.rows.map((r) => sinceMins(r.t, ctx.now)).filter((m): m is number => m !== null);
-  const m = ms.length ? Math.min(...ms) : null;
-  return m !== null && m >= lim ? { state: "stalled", mins: m } : { state: "idle", mins: null };
-}
+export type InitContext = HealthContext;
 
 export function trackerOf(g: TicketGroup): string | null {
   if (g.init) return null;
@@ -91,28 +62,29 @@ export function trackerOf(g: TicketGroup): string | null {
   return t === "jira" ? "Jira" : t === "gitlab" ? "GitLab" : null;
 }
 
-export function countsOf(g: TicketGroup, tag: string | null): Counts {
-  const p = g.init?.progress;
-  if (p && !tag) {
-    return {
-      done: p.done || 0,
-      total: typeof p.total === "number" ? p.total : null,
-      running: p.running || 0,
-      blocked: p.blocked || 0,
-      needs: p.needsYou || 0,
-      idle: p.idle || 0,
-      paused: p.paused || 0,
-      waiting: p.waiting || 0,
-      ready: p.ready || 0,
-      skipped: p.skipped || 0,
-    };
-  }
-  const c: Counts = { done: 0, total: null, running: 0, blocked: 0, needs: 0, idle: 0, paused: 0, waiting: 0, ready: 0, skipped: 0 };
+export function countsOf(g: TicketGroup, tag: string | null, held: ReadonlySet<string> = new Set()): Counts {
+  const p = tag ? undefined : g.init?.progress;
+  const live = new Set([...held, ...g.rows.map((r) => refKey(r.n?.id ?? r.t.issue))]);
+  const graphOnly = (ids: readonly string[] | undefined) => (ids ?? []).filter((id) => !live.has(refKey(id))).length;
+  const reopened = (p?.graphDone?.length ?? 0) - graphOnly(p?.graphDone);
+  const c: Counts = {
+    done: (p?.done || 0) - reopened,
+    total: typeof p?.total === "number" ? p.total : null,
+    running: 0,
+    blocked: 0,
+    failed: 0,
+    needs: 0,
+    idle: 0,
+    paused: 0,
+    waiting: graphOnly(p?.graphWaiting),
+    ready: graphOnly(p?.graphReady),
+    skipped: graphOnly(p?.graphSkipped),
+  };
   const key: Record<string, keyof Omit<Counts, "total">> = {
     run: "running",
     launch: "running",
     blocked: "blocked",
-    fail: "blocked",
+    fail: "failed",
     need: "needs",
     idle: "idle",
     pause: "paused",
@@ -131,6 +103,7 @@ export function progressOf(g: TicketGroup, c: Counts): Progress {
     [route && c.total === null ? route.merged : 0, "merged"],
     [c.running, "running"],
     [c.blocked, "blocked"],
+    [c.failed, "failed"],
     [c.needs, "needs you"],
     [c.idle, "idle"],
     [c.paused, "paused"],
@@ -145,7 +118,7 @@ export function progressOf(g: TicketGroup, c: Counts): Progress {
   const segs: [Seg, number][] = [
     ["g-done", c.done],
     ["g-run", c.running],
-    ["g-blk", c.blocked],
+    ["g-blk", c.blocked + c.failed],
     ["g-need", c.needs],
     ["g-stall", c.idle + c.paused],
     ["g-wait", c.waiting + c.ready],
@@ -158,7 +131,7 @@ function joinRefs(refs: string[]): string {
   return refs.map((x, i) => (i ? rootTail(refs[i - 1] ?? "", x) : shortRef(x))).join("/");
 }
 
-function attentionOf(g: TicketGroup, health: { state: string; mins: number | null }, ctx: InitContext): InitRow["attention"] {
+function attentionOf(g: TicketGroup, health: Health, ctx: InitContext): InitRow["attention"] {
   const facts: string[] = [];
   let tone: InitRow["attention"]["tone"] = "";
   const carded = g.rows.filter((r) => r.cards.length).sort((a, b) => Number(b.st === "blocked") - Number(a.st === "blocked"));
@@ -168,7 +141,7 @@ function attentionOf(g: TicketGroup, health: { state: string; mins: number | nul
   }
   if (carded.some((r) => r.st === "blocked")) tone = "a-blk";
   if (health.state === "stalled") {
-    const quiet = g.rows.filter((r) => r.st === "idle" || r.st === "pause").map((r) => r.t.issue || r.t.label);
+    const quiet = g.rows.filter((r) => !r.watcher && (r.st === "idle" || r.st === "pause")).map((r) => r.t.issue || r.t.label);
     facts.push(`Silent ${minsText(health.mins ?? 0)}${quiet.length ? ` (${joinRefs(quiet)})` : ""} · no card`);
     tone = tone || "a-stall";
   }
@@ -238,7 +211,7 @@ export function initRows(d: Dispatch, ctx: InitContext): InitRow[] {
       tag,
       mark,
       word: word + (health.state === "stalled" ? ` ${minsText(health.mins ?? 0)}` : ""),
-      progress: progressOf(g, countsOf(g, tag)),
+      progress: progressOf(g, countsOf(g, tag, d.held)),
       keys: keysOf(g, clash),
       slots: g.rows.reduce((s, r) => s + activeSlotsOf(r.t), 0),
       watchers: g.rows.filter((r) => r.watcher).length,

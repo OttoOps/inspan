@@ -6,6 +6,9 @@ import type { FlowView } from "../api/generated/FlowView";
 import { boardState, card } from "../test/fixtures";
 import { flowWith, minsAgo, mountPane, node, NOW, rollup, ticket, worker } from "../test/tickets";
 import { Initiatives, useInitiativesSummary } from "./Initiatives";
+import { FlowIndex } from "./needs";
+import { issueLayout, tixTally } from "./issues";
+import { dispatchOf } from "./tickets";
 
 function Summary() {
   const s = useInitiativesSummary();
@@ -52,7 +55,7 @@ describe("Initiatives pane", () => {
     expect(cells("run-1")).toEqual([
       "Initiative run-1run-1 · epic widgets#100",
       "Advancing",
-      "2/5 done · 1 running · 2 ready",
+      "2/5 done · 1 running · 1 idle · 2 ready",
       "widgets#12#13",
       "2",
       "widgets#13 idle 50m",
@@ -62,6 +65,7 @@ describe("Initiatives pane", () => {
     expect([...bar.children].map((s) => [s.className, (s as HTMLElement).style.flexGrow])).toEqual([
       ["g-done", "2"],
       ["g-run", "1"],
+      ["g-stall", "1"],
       ["g-wait", "2"],
     ]);
     expect(cells("repo:acme/ledger").slice(0, 3)).toEqual(["acme/ledgerrepo", "Idle", "1 open · 1 idle"]);
@@ -69,13 +73,15 @@ describe("Initiatives pane", () => {
   });
 
   it("counts a run's skipped members apart from its waiting ones", async () => {
-    const progress = { done: 10, total: 11, running: 0, blocked: 0, needsYou: 0, idle: 0, paused: 0, waiting: 0, ready: 0, skipped: 1 };
+    const graphDone = Array.from({ length: 10 }, (_, i) => `acme/widgets#${i + 1}`);
+    const progress = { done: 10, total: 12, running: 0, blocked: 0, failed: 0, needsYou: 0, idle: 1, paused: 0, waiting: 0, ready: 0, skipped: 1, graphWaiting: [], graphReady: [], graphDone, graphSkipped: ["acme/widgets#11"] };
     const flow = flowWith([rollup("run-1", { progress })], [node(12, "run-1")]);
     await mount({ flow: true, tree: [ticket(12)] })({ flow });
-    expect(cells("run-1")[2]).toBe("10/11 done · 1 skipped");
+    expect(cells("run-1")[2]).toBe("10/12 done · 1 idle · 1 skipped");
     const bar = row("run-1").querySelector(".ini-bar")!;
     expect([...bar.children].map((s) => [s.className, (s as HTMLElement).style.flexGrow])).toEqual([
       ["g-done", "10"],
+      ["g-stall", "1"],
       ["g-skip", "1"],
     ]);
   });
@@ -109,6 +115,101 @@ describe("Initiatives pane", () => {
   ])("keeps %s advancing past the stall threshold", async (_, live, progress) => {
     await mount({ tree: [ticket(12, { lastProgressAt: minsAgo(300), ...live })] })();
     expect(cells("repo:acme/widgets").slice(1, 3)).toEqual(["Advancing", progress]);
+  });
+
+  it("takes health and ticket counts from the live tree when the cached rollup lags, counting a newly ticketed member once", async () => {
+    const stale = rollup("run-1", {
+      progress: { done: 2, total: 5, running: 0, blocked: 0, failed: 0, needsYou: 0, idle: 1, paused: 0, waiting: 2, ready: 1, graphDone: ["acme/widgets#1", "acme/widgets#2"], graphWaiting: ["acme/widgets#12", "acme/widgets#14"], graphReady: ["acme/widgets#15"], skipped: 0, graphSkipped: [] },
+      health: { state: "stalled", stalledMins: 300, reason: "Silent 5h" },
+    });
+    const tree = [ticket(12, { status: "running", lastProgressAt: minsAgo(300) })];
+    const flow = flowWith([stale], [node(12, "run-1")]);
+    await mount({ flow: true, tree })({ flow });
+    expect(cells("run-1").slice(1, 3)).toEqual(["Advancing", "2/5 done · 1 running · 1 waiting · 1 ready"]);
+    const d = dispatchOf(tree, [], new FlowIndex(flow), { stallThresholdMins: 240, now: NOW });
+    expect(d.groups.find((g) => g.id === "run-1")?.stall).toBeNull();
+  });
+
+  it("counts a failed worker beside a live one as failed and keeps the initiative advancing", async () => {
+    const workers = [worker("w-1", { status: "failed" }), worker("w-2", { status: "running" })];
+    await mount({ tree: [ticket(12, { lastProgressAt: minsAgo(300), workers })] })();
+    expect(cells("repo:acme/widgets").slice(1, 3)).toEqual(["Advancing", "Step 2/2 · 1 failed"]);
+  });
+
+  it("leaves a live epic watcher out of both liveness and counts", async () => {
+    const tree = [
+      ticket(20, { isEpicWatcher: true, status: "running", lastProgressAt: minsAgo(1) }),
+      ticket(21, { parentIssue: "acme/widgets#20", lastProgressAt: minsAgo(300) }),
+    ];
+    await mount({ tree })();
+    expect(cells("epic:acme/widgets#20").slice(1, 3)).toEqual(["Stalled 5h", "1 open · 1 idle"]);
+  });
+
+  it("counts an epic ticket whose run closed as work, though its epic_run gate stays", async () => {
+    const tree = [
+      ticket(20, { gate: "epic_run", status: "running", lastProgressAt: minsAgo(1) }),
+      ticket(21, { parentIssue: "acme/widgets#20", lastProgressAt: minsAgo(300) }),
+    ];
+    await mount({ tree })();
+    expect(cells("epic:acme/widgets#20").slice(1, 3)).toEqual(["Advancing", "2 open · 1 running · 1 idle"]);
+  });
+
+  it("names only the silent work, not a recently idle watcher, in the stall note", async () => {
+    const tree = [
+      ticket(20, { isEpicWatcher: true, lastProgressAt: minsAgo(1) }),
+      ticket(21, { parentIssue: "acme/widgets#20", lastProgressAt: minsAgo(300) }),
+    ];
+    await mount({ tree })();
+    expect(row("epic:acme/widgets#20").querySelector(".ini-c-att")).toHaveTextContent("Silent 5h (widgets#21) · no card");
+  });
+
+  it("judges a filtered group's stall by all of its tickets", () => {
+    const tree = [ticket(12, { status: "running" }), ticket(13, { lastProgressAt: minsAgo(300) })];
+    const d = dispatchOf(tree, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW, keep: (t) => t.label === "widgets#13" });
+    expect(d.groups.map((g) => [g.rows.length, g.all.length, g.stall])).toEqual([[1, 2, null]]);
+  });
+
+  it("drops a cached graph member that gained a ticket in another initiative", async () => {
+    const progress = { done: 2, total: 5, running: 0, blocked: 0, failed: 0, needsYou: 0, idle: 0, paused: 0, waiting: 1, ready: 0, graphWaiting: ["acme/widgets#14"], graphReady: [], graphDone: ["acme/widgets#1", "acme/widgets#2"], skipped: 0, graphSkipped: [] };
+    const flow = flowWith([rollup("run-1", { progress }), rollup("run-2")], [node(12, "run-1"), node(14, "run-2")]);
+    const tree = [ticket(12, { status: "running" }), ticket(14, { status: "running" })];
+    await mount({ flow: true, tree })({ flow });
+    expect(cells("run-1")[2]).toBe("2/5 done · 1 running");
+  });
+
+  it("keeps a stuck launch's open card in charge of its initiative's health", async () => {
+    const cards = [card({ id: "r1", kind: "report", text: "never joined", ticket: "th-12", label: "widgets#12" })];
+    await mount({ tree: [ticket(12, { status: "stuck", lastProgressAt: minsAgo(300) })], cards })();
+    expect(cells("repo:acme/widgets")[1]).toBe("Needs you");
+  });
+
+  it("leaves no stall badge on a filtered group whose hidden ticket failed", () => {
+    const tree = [ticket(12, { lastProgressAt: minsAgo(300) }), ticket(13, { status: "failed", lastProgressAt: minsAgo(300) })];
+    const d = dispatchOf(tree, [], new FlowIndex(null), { stallThresholdMins: 240, now: NOW, keep: (t) => t.label === "widgets#12" });
+    expect(d.groups.map((g) => [g.attention, g.stall])).toEqual([[false, null]]);
+  });
+
+  it("takes a threadless stuck launch's health from its report", async () => {
+    const cards = [card({ id: "r1", kind: "report", text: "never joined", ticket: null, label: "widgets#12" })];
+    await mount({ tree: [ticket(12, { thread: null, status: "stuck", lastProgressAt: minsAgo(300) })], cards })();
+    expect(cells("repo:acme/widgets").slice(1, 3)).toEqual(["Needs you", "1 open · 1 failed"]);
+  });
+
+  it("keeps an earlier attempt's report off a new launch of the same label", async () => {
+    const cards = [card({ id: "r1", kind: "report", text: "never joined", ticket: null, label: "widgets#12" })];
+    await mount({ tree: [ticket(12, { thread: null, status: "launching", lastProgressAt: minsAgo(1) })], cards })();
+    expect(cells("repo:acme/widgets")[1]).toBe("Advancing");
+  });
+
+  it("moves a cached done member that gained a ticket out of done", async () => {
+    const base = rollup("run-1");
+    const flow = flowWith([{ ...base, progress: { ...base.progress, graphDone: ["acme/widgets#1", "acme/widgets#12"] } }], [node(12, "run-1")]);
+    await mount({ flow: true, tree: [ticket(12, { status: "running" })] })({ flow });
+    expect(cells("run-1")[2]).toBe("1/5 done · 1 running · 2 ready");
+    const tree = [ticket(12, { status: "running" })];
+    const d = dispatchOf(tree, [], new FlowIndex(flow), { stallThresholdMins: 240, now: NOW });
+    const g = issueLayout(d, "initiative", { fx: new FlowIndex(flow), cards: [], tree }).groups.find((x) => x.id === "run-1")!;
+    expect(tixTally(g, "initiative")).toBe("1 ticket · 1 running · 1/5 done");
   });
 
   it("puts standalone work in the footer and leaves it out of the active count", async () => {
