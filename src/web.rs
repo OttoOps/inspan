@@ -984,7 +984,11 @@ async fn events(State(web): State<Web>, session: Option<Extension<AuthSession>>)
             }
         }
     });
-    Sse::new(s).keep_alive(KeepAlive::new().interval(KEEPALIVE).text("keepalive")).into_response()
+    Sse::new(s).keep_alive(keep_alive()).into_response()
+}
+
+fn keep_alive() -> KeepAlive {
+    KeepAlive::new().interval(KEEPALIVE).event(Event::default().event("ping").data("ping"))
 }
 
 #[derive(Deserialize)]
@@ -1899,4 +1903,20 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route_layer(axum::middleware::from_fn_with_state(web.clone(), pair_guard))
         .with_state(web);
     board.merge(pair)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::StreamExt;
+
+    #[tokio::test(start_paused = true)]
+    async fn the_keepalive_is_a_ping_event_the_page_can_hear() {
+        let quiet = futures_util::stream::pending::<Result<Event, Infallible>>();
+        let mut body = Sse::new(quiet).keep_alive(keep_alive()).into_response().into_body().into_data_stream();
+        let started = tokio::time::Instant::now();
+        let first = body.next().await.unwrap().unwrap();
+        assert_eq!(&first[..], b"event: ping\ndata: ping\n\n");
+        assert_eq!(started.elapsed(), KEEPALIVE);
+    }
 }
