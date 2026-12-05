@@ -16,7 +16,7 @@ import { lastAt, prChip, type PrChip } from "./issues";
 import { Mark } from "./Mark";
 import { Markdown } from "./Markdown";
 import { mdBlocks } from "./markdown";
-import { useLiveEdge } from "./liveEdge";
+import { GONE_MS, useLiveEdge } from "./liveEdge";
 import { usePaneMemory } from "./memory";
 import { ctlItem, linkItem, prNumber } from "./rowItems";
 import { age, plain, safeUrl } from "./needs";
@@ -336,8 +336,6 @@ interface HeldListProps<T> {
   empty: ReactNode;
   render: (it: T) => ReactNode;
 }
-
-export const GONE_MS = 4000;
 
 interface Gone {
   text: string;
