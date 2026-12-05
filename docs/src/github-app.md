@@ -254,7 +254,13 @@ must reach each of them.
 Merges and merge-queue entries stay on your own login, which keeps your
 rights on the repository's rules. When minting fails, or a
 repository is outside the selection, the service logs one warning for each
-owner and reason. `inspan update` checks
+owner and reason. A read that pages over several queries, such as the board's
+closing pull request read or a flow read of a repository, chooses once, on
+its first page, and runs every later page the same way, so a mint that fails
+partway through cannot split the read between the App and your login. On
+your login, each page uses the credential `gh` picks for itself: a
+`GH_TOKEN` or `GITHUB_TOKEN` in the service's environment, else its active
+account. `inspan update` checks
 the release's build attestation with an installation token for OttoOps first,
 then with your own login.
 
