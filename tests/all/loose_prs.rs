@@ -767,3 +767,30 @@ async fn a_closing_pr_reopened_within_the_hour_shows_on_the_next_read() {
     assert_eq!(prs.len(), 1, "{prs:?}");
     assert_eq!((prs[0]["number"].clone(), prs[0]["thread"].clone()), (json!(7), json!(SOLO)));
 }
+
+#[tokio::test]
+async fn a_closing_pr_reopened_after_its_issue_became_a_ticket_comes_back_under_the_ticket() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.github.set_closing(REPO, 41, &[(REPO, 7)]);
+    board_pass(&h, 1).await;
+    h.github.update_pr(REPO, 7, json!({"state": "CLOSED", "closedAt": at(2)}));
+    board_pass(&h, 3).await;
+    assert!(loose(&h).is_empty(), "{:?}", loose(&h));
+    for n in 100..110 {
+        h.github.set_pr(REPO, n, github_pr(HEAD, "CLEAN", false));
+        let mut row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+        (row.number, row.url, row.source, row.ended_at) =
+            (n, format!("https://github.com/{REPO}/pull/{n}"), inspan::store::LooseSource::Report, None);
+        assert_eq!(h.app.store.loose_pr_admit(&row, true, 10, 200).unwrap(), inspan::store::LooseAdmit::Saved);
+    }
+    let ticket = json!({"parent": BOARD, "label": "widgets#41", "role": "ticket", "issue": "acme/widgets#41"});
+    h.wf(TICKET, "join", ticket).await;
+
+    h.github.update_pr(REPO, 7, json!({"state": "OPEN", "closedAt": null}));
+    board_pass(&h, 5).await;
+
+    let row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+    assert_eq!((row.thread.as_str(), row.ended_at.as_deref()), (TICKET, None), "{row:?}");
+}
