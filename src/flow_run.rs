@@ -766,6 +766,16 @@ impl Wf {
         let mut run = run.clone();
         run.state = RunState::Done;
         run.updated_at = self.now();
+        let skipped_under: HashSet<String> =
+            entries.iter().filter(|e| e.status == RUN_SKIPPED).map(|e| e.issue.key()).collect();
+        let warn: Vec<String> = run
+            .nested
+            .iter()
+            .map(RunIssue::key)
+            .filter(|k| !run.told.contains(k) && !run.warned.contains(k))
+            .filter(|k| run.within.get(k).is_some_and(|ks| ks.iter().any(|m| skipped_under.contains(m))))
+            .collect();
+        run.warned.extend(warn);
         self.save_run(&run)?;
         let skipped = skipped_keys(entries);
         let left = match skipped.as_slice() {
