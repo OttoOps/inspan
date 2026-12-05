@@ -1480,15 +1480,17 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
     }
 
     /// Raise one report card per head and cause for a loose pull request that conflicts with its
-    /// base or fails a check that counts, and resolve it once a read shows the cause cleared, the
-    /// head moved or the row ended. A loose pull request gets no merge gate and no merge card.
+    /// base, fails a check that counts or has review threads its base requires resolved, and
+    /// resolve it once a read shows the cause cleared, the head moved or the row ended. A loose pull request gets no merge gate and no merge card.
     fn loose_cards(&self, t: &Tracked, o: &Change, pass: &mut Pass) -> Result<()> {
         let row = self.store.loose_pr_get(&t.repo, t.number)?.filter(|l| l.ended_at.is_none());
-        let live = row.as_ref().filter(|_| o.state == State::Open);
+        let owned = t.owned || (row.is_some() && self.loose_pr_claimed(&t.repo, t.number)?);
+        let live = row.as_ref().filter(|_| o.state == State::Open && !owned);
         let Some(row) = live else {
             let note = match o.state {
                 State::Merged => format!("merged on {}", t.forge()),
                 State::Closed => format!("closed on {}", t.forge()),
+                State::Open if owned => "a ticket or worker tracks it now".to_string(),
                 State::Open => "no longer on the board".to_string(),
             };
             return self.resolve_loose_cards(&t.repo, t.number, &note);
@@ -1506,10 +1508,11 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
             Some(_) => Some(false),
             None => None,
         };
+        let threads = o.blocking_threads.map(|n| n > 0);
         let at_head = |c: &Card| {
             c.pr.as_ref().and_then(|p| p.head.as_deref()).is_some_and(|h| crate::wf_pr::same_head(h, &o.head))
         };
-        for (key, now) in [("conflict", conflict), ("checks", failing)] {
+        for (key, now) in [("conflict", conflict), ("checks", failing), ("threads", threads)] {
             let mine = |c: &Card| loose_cause(c) == Some(key) && Self::card_of(c, t);
             let moved = format!("head moved to {}", short(&o.head));
             self.resolve_cards(|c| mine(c) && !at_head(c), &moved)?;
@@ -1548,11 +1551,16 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                 "conflict" => {
                     (format!("conflicts with its base branch at {}", short(&o.head)), "rebase it on its base branch")
                 }
-                _ => (format!("fails a check that counts at {}", short(&o.head)), "fix the failing check"),
+                "checks" => (format!("fails a check that counts at {}", short(&o.head)), "fix the failing check"),
+                _ => (
+                    format!("has unresolved review threads that block its merge at {}", short(&o.head)),
+                    "resolve the review threads",
+                ),
             };
             let failed = match key {
-                "conflict" => String::new(),
-                _ => format!(" Failing: {}.", failing_names(o)),
+                "checks" => format!(" Failing: {}.", failing_names(o)),
+                "threads" => " Its base branch requires every review thread resolved before a merge.".to_string(),
+                _ => String::new(),
             };
             let from = match (row.source, self.loose_thread_link(row)) {
                 (crate::store::LooseSource::Closes, Some(l)) => {
@@ -1574,6 +1582,12 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
             pass.actions.push(format!("{} {cause}", t.label()));
         }
         Ok(())
+    }
+
+    pub(crate) fn loose_pr_claimed(&self, repo: &str, number: u64) -> Result<bool> {
+        let key = self.canonical_github_repo(repo).to_ascii_lowercase();
+        let claimed = self.claimed_prs()?;
+        Ok(claimed.iter().any(|(r, n)| *n == number && self.canonical_github_repo(r).eq_ignore_ascii_case(&key)))
     }
 
     /// The open board ticket a loose pull request belongs to: the one working its issue, else one

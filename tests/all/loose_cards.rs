@@ -1,6 +1,6 @@
 use crate::common::*;
 use inspan::board::{BOARD, Card};
-use inspan::fake::{check_run, github_pr, pull_request, thread as thread_json};
+use inspan::fake::{base_ref, check_run, github_pr, pull_request, review_threads, thread as thread_json};
 use serde_json::json;
 
 const SOLO: &str = "mcp:solo";
@@ -123,6 +123,158 @@ async fn a_failing_required_check_raises_a_checks_card_and_an_advisory_one_does_
     h.github.set_checks(REPO, 7, json!([check_run("test", "SUCCESS")]));
     board_pass(&h, 20).await;
     assert!(pr_cards(&h).is_empty(), "the card goes once the check passes: {:?}", pr_cards(&h));
+}
+
+fn threaded(head: &str, base: serde_json::Value, resolved: &[bool]) -> serde_json::Value {
+    let mut pr = github_pr(head, "BLOCKED", false);
+    pr["baseRef"] = base;
+    pr["reviewThreads"] = review_threads(resolved);
+    pr
+}
+
+#[tokio::test]
+async fn unresolved_threads_the_base_requires_resolved_raise_one_card_per_head_that_clears_once_they_resolve() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, threaded(HEAD, base_ref(false, true), &[false, true, false]));
+
+    board_pass(&h, 1).await;
+    let cards = pr_cards(&h);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    let c = &cards[0];
+    assert!(
+        c.text.starts_with("acme/widgets#7 has unresolved review threads that block its merge at 1111111: "),
+        "{}",
+        c.text
+    );
+    assert!(c.text.contains(&format!("here: {URL}")), "{}", c.text);
+    assert_eq!(c.pr.as_ref().and_then(|p| p.loose.as_deref()), Some("threads"));
+    let body = h.app.store.msg_get(c.handle.as_deref().unwrap()).unwrap().unwrap().body;
+    assert!(body.contains("requires every review thread resolved"), "{body}");
+
+    h.github.update_pr(REPO, 7, json!({"reviewThreads": review_threads(&[false, true, true])}));
+    board_pass(&h, 10).await;
+    assert_eq!(pr_cards(&h).len(), 1, "the same head raises no second card");
+
+    let mut unknown = base_ref(false, false);
+    unknown["rules"]["pageInfo"]["hasNextPage"] = json!(true);
+    h.github.update_pr(REPO, 7, json!({"baseRef": unknown}));
+    board_pass(&h, 12).await;
+    assert_eq!(pr_cards(&h).len(), 1, "a read that cannot tell keeps the card");
+
+    h.github.update_pr(
+        REPO,
+        7,
+        json!({"baseRef": base_ref(false, true), "reviewThreads": review_threads(&[true, true, true])}),
+    );
+    board_pass(&h, 20).await;
+    assert!(pr_cards(&h).is_empty(), "{:?}", pr_cards(&h));
+    let done = resolved_pr_cards(&h);
+    assert_eq!(done.len(), 1, "{done:?}");
+    assert!(done[0].resolution.as_deref().is_some_and(|r| r.contains("cleared")), "{:?}", done[0].resolution);
+    assert_eq!(reads_of(&h, "requestedChanges"), 0, "{:?}", h.github.operations());
+}
+
+#[tokio::test]
+async fn advisory_review_threads_raise_no_card_and_a_classic_rule_makes_them_block() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, threaded(HEAD, base_ref(false, false), &[false]));
+
+    board_pass(&h, 1).await;
+    assert!(pr_cards(&h).is_empty(), "a thread the base does not require resolved holds nothing: {:?}", pr_cards(&h));
+
+    h.github.update_pr(REPO, 7, json!({"baseRef": base_ref(true, false)}));
+    board_pass(&h, 10).await;
+    let cards = pr_cards(&h);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert!(cards[0].text.contains("has unresolved review threads that block its merge"), "{}", cards[0].text);
+}
+
+#[tokio::test]
+async fn a_threads_card_moves_to_the_new_head_and_leaves_when_the_pr_closes() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, threaded(HEAD, base_ref(false, true), &[false]));
+    board_pass(&h, 1).await;
+
+    h.github.update_pr(REPO, 7, json!({"headRefOid": REBASED}));
+    board_pass(&h, 10).await;
+    let cards = pr_cards(&h);
+    assert_eq!(cards.len(), 1, "the old head's card goes, the new head's comes: {cards:?}");
+    assert!(cards[0].text.contains("at 2222222"), "{}", cards[0].text);
+    let moved = resolved_pr_cards(&h);
+    assert!(moved[0].resolution.as_deref().is_some_and(|r| r.contains("head moved")), "{moved:?}");
+
+    h.github.update_pr(REPO, 7, json!({"state": "CLOSED", "closedAt": at(15)}));
+    board_pass(&h, 20).await;
+    assert!(pr_cards(&h).is_empty(), "{:?}", pr_cards(&h));
+}
+
+#[tokio::test]
+async fn a_loose_card_resolves_once_a_worker_tracks_its_pr() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, threaded(HEAD, base_ref(false, true), &[false]));
+    board_pass(&h, 1).await;
+    assert_eq!(pr_cards(&h).len(), 1);
+
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#50 PR 1/1", "role": "worker"})).await;
+    h.fake.set_prs(WORKER, vec![pull_request(REPO, 7, "open")]);
+    h.tick(5).await;
+    board_pass(&h, 10).await;
+
+    assert!(pr_cards(&h).iter().all(|c| c.pr.as_ref().is_none_or(|p| p.loose.is_none())), "{:?}", pr_cards(&h));
+    let done = resolved_pr_cards(&h);
+    assert!(done.iter().any(|c| c.resolution.as_deref().is_some_and(|r| r.contains("tracks it now"))), "{done:?}");
+}
+
+#[tokio::test]
+async fn a_loose_card_resolves_once_another_ticket_links_its_pr() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    board_pass(&h, 1).await;
+    assert_eq!(pr_cards(&h).len(), 1);
+
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.fake.set_prs(TICKET, vec![pull_request(REPO, 7, "open")]);
+    h.tick(5).await;
+    board_pass(&h, 10).await;
+
+    assert!(pr_cards(&h).iter().all(|c| c.pr.as_ref().is_none_or(|p| p.loose.is_none())), "{:?}", pr_cards(&h));
+}
+
+#[tokio::test]
+async fn a_reply_to_a_loose_card_another_ticket_took_over_before_reconcile_is_refused() {
+    let h = H::new();
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    h.github.set_closing(REPO, 50, &[(REPO, 7)]);
+    board_pass(&h, 1).await;
+    let card = pr_cards(&h).remove(0);
+    assert_eq!(card.ticket.as_deref(), Some(TICKET));
+
+    const OTHER: &str = "mcp:other-ticket";
+    h.fake.put(thread_json(OTHER, "idle", T0));
+    let other = json!({"parent": BOARD, "label": "widgets#60", "role": "ticket", "issue": "acme/widgets#60"});
+    h.wf(OTHER, "join", other).await;
+    h.fake.set_prs(OTHER, vec![pull_request(REPO, 7, "open")]);
+    h.tick(5).await;
+
+    let err = h.app.wf.answer(&card.id, "rebased").await.unwrap_err();
+    assert!(format!("{err:#}").contains("is stale"), "{err:#}");
+    let sent = h.fake.sent();
+    assert!(sent.iter().all(|m| !m.to_string().contains("rebased")), "{sent:?}");
 }
 
 #[tokio::test]

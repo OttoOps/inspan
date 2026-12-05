@@ -230,6 +230,7 @@ impl GitlabHost {
             removal: None,
             method: Some(if mr["squashOnMerge"] == true { "SQUASH" } else { "MERGE" }.into()),
             closing_issue: None,
+            blocking_threads: None,
         })
     }
 

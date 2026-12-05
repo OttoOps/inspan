@@ -18,7 +18,10 @@ const SETTLED: &[&str] = &["SUCCESS", "CANCELLED", "SKIPPED", "NEUTRAL"];
 const PR_FIELDS: &str = "fragment F on PullRequest { id state isDraft headRefOid mergeStateStatus reviewDecision \
 isMergeQueueEnabled isInMergeQueue mergeQueueEntry { position } mergeCommit { oid } mergedAt closedAt \
 timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { \
-reason createdAt } } } closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } } }";
+reason createdAt } } } closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } } } \
+fragment T on PullRequest { reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } } \
+baseRef { refUpdateRule { requiresConversationResolution } rules(first: 20) { pageInfo { hasNextPage } \
+nodes { type parameters { ... on PullRequestParameters { requiredReviewThreadResolution } } } } } }";
 const VIEW_PR: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { \
 viewerDefaultMergeMethod pullRequest(number: $number) { id state isDraft headRefOid mergeStateStatus reviewDecision body \
 isMergeQueueEnabled isInMergeQueue mergeQueueEntry { position } mergeCommit { oid } \
@@ -156,7 +159,35 @@ fn change(repo: &Value) -> std::result::Result<Change, String> {
             .map(|at| (removal["reason"].as_str().unwrap_or_default().to_string(), at.to_string())),
         method: repo["viewerDefaultMergeMethod"].as_str().map(String::from),
         closing_issue: closing_issue(pr),
+        blocking_threads: blocking_threads(&repo["threads"]),
     })
+}
+
+/// The unresolved review threads that hold a merge: only a base branch whose classic protection
+/// or ruleset requires conversation resolution makes a thread hold one.
+fn blocking_threads(pr: &Value) -> Option<u64> {
+    let base = &pr["baseRef"];
+    let rules = &base["rules"];
+    let ruled = rules["nodes"].as_array()?.iter().any(|r| {
+        r["type"] == "REQUIRED_REVIEW_THREAD_RESOLUTION" || r["parameters"]["requiredReviewThreadResolution"] == true
+    });
+    let required = match base["refUpdateRule"]["requiresConversationResolution"] == true || ruled {
+        true => Some(true),
+        false if rules["pageInfo"]["hasNextPage"] == true => None,
+        false => Some(false),
+    };
+    let threads = &pr["reviewThreads"];
+    let nodes = threads["nodes"].as_array()?;
+    if nodes.iter().any(|t| !t["isResolved"].is_boolean()) {
+        return required.filter(|r| !r).map(|_| 0);
+    }
+    let open = nodes.iter().filter(|t| t["isResolved"] == false).count() as u64;
+    match required {
+        Some(false) => Some(0),
+        _ if open > 0 => required.map(|_| open),
+        _ if threads["pageInfo"]["hasNextPage"] == true => None,
+        _ => Some(0),
+    }
 }
 
 fn detail(repo: &Value) -> std::result::Result<Detail, String> {
@@ -257,7 +288,8 @@ fn batch_query(chunk: &[&ChangeRef]) -> (String, Value) {
         let (owner, name) = owner_name(r);
         params.push(format!("$o{i}: String!, $r{i}: String!, $n{i}: Int!"));
         fields.push(format!(
-            "p{i}: repository(owner: $o{i}, name: $r{i}) {{ viewerDefaultMergeMethod pullRequest(number: $n{i}) {{ ...F {} }} }}",
+            "p{i}: repository(owner: $o{i}, name: $r{i}) {{ viewerDefaultMergeMethod pullRequest(number: $n{i}) {{ ...F {} }} \
+threads: pullRequest(number: $n{i}) {{ ...T }} }}",
             checks(&format!("$n{i}"))
         ));
         vars.insert(format!("o{i}"), json!(owner));
@@ -271,13 +303,19 @@ fn batch_query(chunk: &[&ChangeRef]) -> (String, Value) {
 fn batch_read(resp: &Value, i: usize) -> Read {
     let alias = format!("p{i}");
     let repo = &resp["data"][&alias];
-    let errs: Vec<&Value> =
-        resp["errors"].as_array().into_iter().flatten().filter(|e| e["path"][0] == alias.as_str()).collect();
+    let all = resp["errors"].as_array().into_iter().flatten().filter(|e| e["path"][0] == alias.as_str());
+    let thread_field = |e: &&Value| e["path"][1] == "threads";
+    let (thread_errs, errs): (Vec<&Value>, Vec<&Value>) = all.partition(thread_field);
     let why = errs.iter().filter_map(|e| e["message"].as_str()).collect::<Vec<_>>().join("; ");
     let found = repo["pullRequest"].is_object();
     if found && errs.is_empty() {
         match change(repo) {
-            Ok(c) => Read::Found(Box::new(c)),
+            Ok(mut c) => {
+                if !thread_errs.is_empty() {
+                    c.blocking_threads = None;
+                }
+                Read::Found(Box::new(c))
+            }
             Err(e) => Read::Failed(format!("GitHub returned an incomplete read: {e}")),
         }
     } else if !found && errs.iter().any(|e| e["type"] == "NOT_FOUND") {
@@ -629,7 +667,7 @@ pub fn github_host(github: Arc<dyn GitHub>) -> Arc<dyn CodeHost> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fake::{FakeGitHub, github_pr};
+    use crate::fake::{FakeGitHub, base_ref, github_pr, review_threads};
 
     fn head_checks(nodes: Value) -> Value {
         json!({"headRefOid": "abc", "commits": {"nodes": [{"commit": {"oid": "abc", "statusCheckRollup": {
@@ -644,6 +682,80 @@ mod tests {
             {"__typename": "StatusContext", "context": "lint", "state": "ERROR", "isRequired": false},
             {"__typename": "CheckRun", "name": "bot", "status": "COMPLETED", "conclusion": "CANCELLED", "isRequired": false}
         ])
+    }
+
+    fn with_threads(base: Value, threads: Value) -> Value {
+        json!({"baseRef": base, "reviewThreads": threads})
+    }
+
+    #[test]
+    fn review_threads_block_only_where_the_base_requires_them_resolved() {
+        let open = review_threads(&[false, true, false]);
+        assert_eq!(blocking_threads(&with_threads(base_ref(false, true), open.clone())), Some(2), "ruleset");
+        assert_eq!(blocking_threads(&with_threads(base_ref(true, false), open.clone())), Some(2), "classic rule");
+        assert_eq!(blocking_threads(&with_threads(base_ref(false, false), open.clone())), Some(0), "advisory");
+        let resolved = review_threads(&[true]);
+        assert_eq!(blocking_threads(&with_threads(base_ref(true, true), resolved)), Some(0));
+        let typed = json!({"refUpdateRule": null, "rules": {"pageInfo": {"hasNextPage": false}, "nodes": [
+            {"type": "REQUIRED_REVIEW_THREAD_RESOLUTION", "parameters": null}
+        ]}});
+        assert_eq!(blocking_threads(&with_threads(typed, open.clone())), Some(2), "rule type");
+        let unprotected = json!({"refUpdateRule": null, "rules": {"pageInfo": {"hasNextPage": false}, "nodes": []}});
+        assert_eq!(blocking_threads(&with_threads(unprotected, open)), Some(0));
+    }
+
+    #[test]
+    fn a_review_thread_read_that_cannot_tell_reports_none() {
+        let open = review_threads(&[false]);
+        let mut more_rules = base_ref(false, false);
+        more_rules["rules"]["pageInfo"]["hasNextPage"] = json!(true);
+        assert_eq!(blocking_threads(&with_threads(more_rules.clone(), open)), None, "a later rule may require it");
+        assert_eq!(blocking_threads(&with_threads(more_rules, review_threads(&[true]))), Some(0));
+
+        let mut more_threads = review_threads(&[true]);
+        more_threads["pageInfo"]["hasNextPage"] = json!(true);
+        assert_eq!(blocking_threads(&with_threads(base_ref(false, true), more_threads.clone())), None);
+        assert_eq!(blocking_threads(&with_threads(base_ref(false, false), more_threads)), Some(0));
+
+        let mut null_node = review_threads(&[false]);
+        null_node["nodes"][0] = Value::Null;
+        assert_eq!(blocking_threads(&with_threads(base_ref(false, true), null_node.clone())), None, "a null node");
+        assert_eq!(blocking_threads(&with_threads(base_ref(false, false), null_node)), Some(0));
+
+        assert_eq!(blocking_threads(&json!({"baseRef": null, "reviewThreads": review_threads(&[false])})), None);
+        assert_eq!(blocking_threads(&json!({"baseRef": base_ref(true, true)})), None, "a read without threads");
+    }
+
+    #[test]
+    fn an_error_under_the_threads_alias_keeps_the_read_and_leaves_the_threads_unknown() {
+        let pr = github_pr("abc", "BLOCKED", false);
+        let threads = with_threads(base_ref(false, true), review_threads(&[false]));
+        let read = batch_read(&json!({"data": {"p0": {"pullRequest": pr.clone(), "threads": threads}}}), 0);
+        let Read::Found(c) = read else { panic!("{read:?}") };
+        assert_eq!(c.blocking_threads, Some(1));
+
+        let resp = |path: Value| {
+            json!({"data": {"p0": {"pullRequest": pr.clone(), "threads": null}},
+                   "errors": [{"path": path, "message": "no access"}]})
+        };
+        let read = batch_read(&resp(json!(["p0", "threads", "reviewThreads"])), 0);
+        let Read::Found(c) = read else { panic!("an error under the threads alias keeps the read: {read:?}") };
+        assert_eq!((c.merge_state.as_str(), c.blocking_threads), ("BLOCKED", None));
+
+        let read = batch_read(&resp(json!(["p0", "pullRequest", "mergeStateStatus"])), 0);
+        assert!(matches!(read, Read::Failed(_)), "{read:?}");
+    }
+
+    #[test]
+    fn the_batched_read_asks_for_review_threads_and_the_bases_rules() {
+        let (query, _) = batch_query(&[&ChangeRef::github("acme/widgets", 7)]);
+        assert!(query.contains("threads: pullRequest(number: $n0) { ...T }"), "{query}");
+        assert!(
+            query.contains("reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } }"),
+            "{query}"
+        );
+        assert!(query.contains("requiresConversationResolution"), "{query}");
+        assert!(query.contains("requiredReviewThreadResolution"), "{query}");
     }
 
     #[test]

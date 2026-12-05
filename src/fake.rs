@@ -962,6 +962,24 @@ pub fn check_run(name: &str, conclusion: &str) -> Value {
     json!({"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": conclusion})
 }
 
+pub fn review_threads(resolved: &[bool]) -> Value {
+    let nodes: Vec<Value> = resolved
+        .iter()
+        .enumerate()
+        .map(|(i, r)| json!({"id": format!("RT_{i}"), "isResolved": r, "isOutdated": false}))
+        .collect();
+    json!({"pageInfo": {"hasNextPage": false}, "nodes": nodes})
+}
+
+pub fn base_ref(classic: bool, ruleset: bool) -> Value {
+    json!({
+        "refUpdateRule": {"requiresConversationResolution": classic},
+        "rules": {"pageInfo": {"hasNextPage": false}, "nodes": [
+            {"parameters": {"requiredReviewThreadResolution": ruleset}}
+        ]}
+    })
+}
+
 pub fn pending_check(name: &str) -> Value {
     json!({"__typename": "CheckRun", "name": name, "status": "IN_PROGRESS", "conclusion": null})
 }
@@ -2423,6 +2441,7 @@ impl FakeGitHub {
                     st.stamp_required(&repo, &mut pr, query, &format!("$n{i}"));
                 }
                 let mut repository = st.repos[&repo].clone();
+                repository["threads"] = pr.clone();
                 repository["pullRequest"] = pr;
                 data.insert(alias, repository);
             }

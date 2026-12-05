@@ -1,6 +1,8 @@
 use crate::common::*;
 use inspan::board::{BOARD, Card};
-use inspan::fake::{Failure, Rule, check_run, github_pr, project, pull_request, thread as thread_json};
+use inspan::fake::{
+    Failure, Rule, base_ref, check_run, github_pr, project, pull_request, review_threads, thread as thread_json,
+};
 use serde_json::{Value, json};
 
 const SOLO: &str = "mcp:solo";
@@ -80,6 +82,30 @@ async fn an_open_pr_the_board_user_opened_with_no_issue_shows_standalone_with_it
     board_pass(&h, 10).await;
     assert!(loose(&h).is_empty(), "{:?}", loose(&h));
     assert!(pr_cards(&h).is_empty(), "{:?}", pr_cards(&h));
+}
+
+#[tokio::test]
+async fn a_standalone_pr_with_review_threads_holding_its_merge_raises_its_card() {
+    let h = H::new();
+    watched(&h, &[REPO]);
+    let mut pr = authored(HEAD, "BLOCKED", "board-user", "User");
+    pr["baseRef"] = base_ref(false, true);
+    pr["reviewThreads"] = review_threads(&[false]);
+    h.github.set_pr(REPO, 7, pr);
+
+    board_pass(&h, 1).await;
+
+    let cards = loose_cards(&h);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert!(
+        cards[0].text.starts_with("acme/widgets#7 has unresolved review threads that block its merge"),
+        "{}",
+        cards[0].text
+    );
+
+    h.github.update_pr(REPO, 7, json!({"reviewThreads": review_threads(&[true])}));
+    board_pass(&h, 10).await;
+    assert!(loose_cards(&h).is_empty(), "{:?}", loose_cards(&h));
 }
 
 #[tokio::test]

@@ -381,7 +381,7 @@ impl Wf {
 
     /// Every pull request a ticket, a worker or any other open link shows, which no standalone row
     /// may stand in for.
-    fn claimed_prs(&self) -> Result<HashSet<(String, u64)>> {
+    pub(crate) fn claimed_prs(&self) -> Result<HashSet<(String, u64)>> {
         let forges = self.config().forges.clone();
         let mut out: HashSet<(String, u64)> = self.linked_prs()?.into_iter().collect();
         for ln in self.store.links_open()? {
