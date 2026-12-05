@@ -1,0 +1,278 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BoardApi, LaunchResults, ModelsView } from "../api/board";
+import type { BoardState } from "../api/generated/BoardState";
+import type { LayoutClient } from "../api/layouts";
+import { App } from "../shell/App";
+import { fakeApi } from "../shell/harness";
+import { BoardStoreProvider } from "../store/react";
+import { createBoardStore } from "../store/store";
+import { boardLayouts, boardState } from "../test/fixtures";
+import { fakeEventSources } from "../test/fakeEventSource";
+
+const MODELS: ModelsView = {
+  instanceLabels: { "claude-1": "Claude" },
+  ticket: { mode: "model", instanceId: "claude-1", model: "opus", effort: "high", source: "default" },
+  ask: { mode: "model", instanceId: "claude-1", model: "sonnet", source: "board" },
+  projects: [
+    { id: "p-widgets", title: "widgets", remote: { host: "github.com", path: "acme/widgets" } },
+    { id: "p-docs", title: "docs" },
+  ],
+  trackers: { jira: {} },
+  repoOverrides: [],
+};
+
+const THREAD = "https://app.t3.codes/threads/p/t1";
+
+async function setup(api: Partial<BoardApi> = {}, state: Partial<BoardState> = {}) {
+  const sources = fakeEventSources();
+  const full = fakeApi({ models: vi.fn(async () => MODELS), ...api });
+  const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+  const store = createBoardStore({ api: full, layouts, eventSource: sources.factory, loopback: false });
+  store.start();
+  render(
+    <BoardStoreProvider store={store}>
+      <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "dispatch" }} storage={null} />
+    </BoardStoreProvider>,
+  );
+  const emit = (over: Partial<BoardState> = {}) => act(async () => sources.last().emit("state", boardState({ ...state, ...over })));
+  await emit();
+  return { api: full, store, emit };
+}
+
+const drawer = () => screen.getByRole("dialog", { name: /Launch tickets|Ask your agent/ });
+const top = (which: "launch" | "ask") => document.querySelector<HTMLButtonElement>(`.top [data-composer="${which}"]`)!;
+const go = () => document.getElementById("launch-btn")!;
+
+afterEach(() => vi.useRealTimers());
+
+describe("Launch and Ask drawer", () => {
+  it("opens from the top bar and the l and a keys, and closes back to its opener", async () => {
+    const user = userEvent.setup();
+    await setup();
+    const launch = top("launch");
+    await user.click(launch);
+    expect(drawer()).toHaveAccessibleName("Launch tickets");
+    expect(launch).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("textbox", { name: "Issues to launch, one per line" })).toHaveFocus();
+    expect(drawer().querySelector('[data-model="launch"]')).toHaveTextContent("Model: Claude · opus · high (default)");
+    expect(within(drawer()).getByRole("link", { name: "Change the launch model in Settings on the full board" })).toHaveAttribute("href", "/");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Launch tickets" })).toBeNull();
+    await waitFor(() => expect(launch).toHaveFocus());
+
+    await user.keyboard("a");
+    expect(drawer()).toHaveAccessibleName("Ask your agent");
+    expect(screen.getByRole("textbox", { name: "Question about the board, or work to launch in a project" })).toHaveFocus();
+    expect(drawer().querySelector('[data-model="ask"]')).toHaveTextContent("Ask: Claude · sonnet (board setting)");
+    await user.click(within(drawer()).getByRole("button", { name: "Launch", pressed: false }));
+    expect(drawer()).toHaveAccessibleName("Launch tickets");
+    await user.click(screen.getByRole("button", { name: "Close Launch and Ask" }));
+    await user.keyboard("l");
+    expect(drawer()).toHaveAccessibleName("Launch tickets");
+  });
+
+  it("launches each line and lists what launched and what did not", async () => {
+    const user = userEvent.setup();
+    const launch = vi.fn(
+      async (): Promise<LaunchResults> => ({
+        results: [
+          { issue: "acme/widgets#4", ok: true, label: "widgets#4", link: THREAD, instanceId: "claude-1", model: "opus", modelSource: "default", resolution: "ref" },
+          { issue: "acme/widgets#5", ok: false, error: "already running.", card: "b7", resolution: "ref" },
+          { issue: "launch the thing", ok: false, resolution: "unresolved", error: "no project named that" },
+        ],
+      }),
+    );
+    await setup({ launch });
+    await user.click(top("launch"));
+    const box = screen.getByRole("textbox", { name: "Issues to launch, one per line" });
+    await user.type(box, "acme/widgets#4, acme/widgets#5{Enter}launch the thing");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(launch).toHaveBeenCalledWith(["acme/widgets#4", "acme/widgets#5", "launch the thing"]);
+    const out = await screen.findByRole("list", { name: "Launch results" });
+    expect(out).toHaveTextContent("Launched widgets#4 (Claude · opus, default)");
+    expect(within(out).getByRole("link", { name: "Open thread for widgets#4" })).toHaveAttribute("href", THREAD);
+    expect(out).toHaveTextContent("acme/widgets#5: already running (card b7)");
+    expect(out).toHaveTextContent("Launch takes owner/repo#41");
+    expect(box).toHaveValue("acme/widgets#4, acme/widgets#5\nlaunch the thing");
+  });
+
+  it("clears the draft when every line launched", async () => {
+    const user = userEvent.setup();
+    await setup({ launch: vi.fn(async () => ({ results: [{ issue: "acme/widgets#4", ok: true, label: "widgets#4", resolution: "ref" }] })) });
+    await user.click(top("launch"));
+    const box = screen.getByRole("textbox", { name: "Issues to launch, one per line" });
+    await user.type(box, "acme/widgets#4");
+    await user.click(go());
+    expect(await screen.findByText("Launched widgets#4")).toBeInTheDocument();
+    expect(box).toHaveValue("");
+  });
+
+  it("asks for a T3 project for a ref it cannot place", async () => {
+    const user = userEvent.setup();
+    const launch = vi.fn(async () => ({ results: [{ issue: "OTHER-9", ok: true, label: "OTHER-9", resolution: "ref" }] }));
+    await setup({ launch });
+    await user.click(top("launch"));
+    await user.type(screen.getByRole("textbox", { name: "Issues to launch, one per line" }), "OTHER-9");
+    expect(screen.getByText("Choose a T3 project")).toBeInTheDocument();
+    await user.click(go());
+    expect(launch).not.toHaveBeenCalled();
+    expect(within(drawer()).getByText("Choose a project for OTHER-9 before launching.")).toBeInTheDocument();
+    const pick = screen.getByRole("combobox", { name: "Project for OTHER-9" });
+    expect(pick).toHaveAttribute("aria-invalid", "true");
+    await user.selectOptions(pick, "p-docs");
+    await user.click(go());
+    expect(launch).toHaveBeenCalledWith([{ issue: "OTHER-9", project: "p-docs" }]);
+  });
+
+  it("answers a clarifying question with one of its projects", async () => {
+    const user = userEvent.setup();
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockResolvedValueOnce({
+        results: [{ issue: "widgets issue 4", ok: false, resolution: "clarify", question: "Which project?", options: [{ issue: "acme/widgets#4", project: "p-widgets", title: "widgets" }] }],
+      })
+      .mockResolvedValueOnce({ results: [{ issue: "acme/widgets#4", ok: true, label: "widgets#4", resolution: "ref" }] });
+    await setup({ launch });
+    await user.click(top("launch"));
+    await user.type(screen.getByRole("textbox", { name: "Issues to launch, one per line" }), "widgets issue 4");
+    await user.click(go());
+    expect(await within(drawer()).findByText("widgets issue 4: Which project?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Launch acme/widgets#4 in widgets" }));
+    expect(launch).toHaveBeenLastCalledWith([{ issue: "acme/widgets#4", project: "p-widgets" }]);
+    expect(await within(drawer()).findByText("Launched widgets#4 from widgets issue 4")).toBeInTheDocument();
+  });
+
+  it("polls a line the board model is still resolving", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const launchStatus = vi
+      .fn<BoardApi["launchStatus"]>()
+      .mockResolvedValueOnce({ results: [{ issue: "fix the docs", ok: false, pending: true, resolve: "l3", slot: 0 }] })
+      .mockResolvedValueOnce({ results: [{ issue: "fix the docs", ok: true, label: "docs#2", resolution: "model" }] });
+    await setup({ launch: vi.fn(async () => ({ results: [{ issue: "fix the docs", ok: false, pending: true, resolution: "model", resolve: "l3", slot: 0 }] })), launchStatus });
+    fireEvent.click(top("launch"));
+    fireEvent.change(screen.getByRole("textbox", { name: "Issues to launch, one per line" }), { target: { value: "fix the docs" } });
+    await act(async () => fireEvent.submit(document.getElementById("launch")!));
+    expect(screen.getByText("Resolving fix the docs with the board model...")).toBeInTheDocument();
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(launchStatus).toHaveBeenCalledWith("l3");
+    expect(screen.getByText("Resolving fix the docs with the board model...")).toBeInTheDocument();
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getByText("Launched docs#2")).toBeInTheDocument();
+  });
+
+  it("asks a question and lists the answers with their state", async () => {
+    const user = userEvent.setup();
+    const ask = vi.fn(async () => ({ id: "a9" }));
+    const asks: BoardState["asks"] = [
+      { id: "a1", question: "What is stuck?", status: "answered", answer: "**Nothing** is stuck.", link: THREAD, dispatched: { label: "widgets#9", link: THREAD, project: "widgets" } },
+      { id: "a2", question: "Cut a release", status: "running" },
+    ];
+    const { api } = await setup({ ask }, { asks });
+    await user.click(top("ask"));
+    const q = screen.getByRole("textbox", { name: "Question about the board, or work to launch in a project" });
+    await user.type(q, "Why is CI red?{Enter}");
+    expect(ask).toHaveBeenCalledWith("Why is CI red?");
+    expect(q).toHaveValue("");
+    const answers = screen.getByRole("list", { name: "Answers" });
+    const first = within(answers).getAllByRole("listitem")[0]!;
+    expect(first).toHaveTextContent("What is stuck?");
+    expect(first.querySelector("strong")).toHaveTextContent("Nothing");
+    expect(first).toHaveTextContent("Launched widgets#9 in widgets");
+    expect(within(answers).getAllByRole("listitem")[1]).toHaveTextContent("No answer yet.");
+    await user.click(within(first).getByRole("button", { name: 'Settle the question "What is stuck?"' }));
+    expect(api.settleAsk).toHaveBeenCalledWith("a1", true);
+    expect(within(answers).queryByRole("button", { name: 'Settle the question "Cut a release"' })).toBeNull();
+  });
+
+  it("shows why an ask failed", async () => {
+    const user = userEvent.setup();
+    await setup({ ask: vi.fn(async () => Promise.reject(new Error("T3 is down"))) });
+    await user.click(top("ask"));
+    await user.type(screen.getByRole("textbox", { name: "Question about the board, or work to launch in a project" }), "hello{Enter}");
+    expect(await within(drawer()).findByText("Ask failed: T3 is down")).toHaveAttribute("id", "ask-err");
+  });
+
+  it("marks Ask when an answer lands while the drawer is shut", async () => {
+    const user = userEvent.setup();
+    const { emit } = await setup({}, { asks: [{ id: "a1", question: "Q", status: "running" }] });
+    await emit({ asks: [{ id: "a1", question: "Q", status: "answered", answer: "Done." }] });
+    const btn = screen.getByRole("button", { name: "Ask, an answer is ready" });
+    await user.click(btn);
+    expect(top("ask")).toHaveAttribute("aria-expanded", "true");
+    expect(top("ask")).not.toHaveAttribute("data-unread");
+  });
+
+  it("disables the microphone with the reason it cannot record", async () => {
+    const user = userEvent.setup();
+    await setup();
+    await user.click(top("ask"));
+    const mic = screen.getByRole("button", { name: "Dictate your question, unavailable: this browser cannot record from a microphone here" });
+    expect(mic).toHaveAttribute("aria-disabled", "true");
+    await user.click(mic);
+    expect(within(drawer()).getByRole("group", { name: "Dictation" })).toHaveTextContent("Dictation is unavailable: this browser cannot record from a microphone here.");
+    await user.click(within(drawer()).getByRole("button", { name: "Close" }));
+    expect(within(drawer()).queryByRole("group", { name: "Dictation" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Question about the board, or work to launch in a project" })).toHaveFocus();
+  });
+
+  it("forgets a project pick when its ref is removed", async () => {
+    const user = userEvent.setup();
+    await setup();
+    await user.click(top("launch"));
+    const box = screen.getByRole("textbox", { name: "Issues to launch, one per line" });
+    await user.type(box, "OTHER-9");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Project for OTHER-9" }), "p-docs");
+    await user.clear(box);
+    await user.type(box, "OTHER-9");
+    expect(screen.getByRole("combobox", { name: "Project for OTHER-9" })).toHaveValue("");
+  });
+
+  it("says why a Settle failed and keeps the answer", async () => {
+    const user = userEvent.setup();
+    await setup({ settleAsk: vi.fn(async () => Promise.reject(new Error("already settled"))) }, { asks: [{ id: "a1", question: "Q", status: "answered", answer: "Done." }] });
+    await user.click(top("ask"));
+    await user.click(within(drawer()).getByRole("button", { name: 'Settle the question "Q"' }));
+    expect(await within(drawer()).findByText('Could not settle "Q": already settled')).toBeInTheDocument();
+    expect(within(drawer()).getByRole("button", { name: 'Settle the question "Q"' })).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("wraps Tab within the visible form", async () => {
+    const user = userEvent.setup();
+    await setup();
+    await user.click(top("launch"));
+    const close = screen.getByRole("button", { name: "Close Launch and Ask" });
+    close.focus();
+    await user.tab({ shift: true });
+    expect(within(drawer()).getByRole("link", { name: /Change the launch model/ })).toHaveFocus();
+    await user.tab();
+    expect(close).toHaveFocus();
+    within(drawer()).getByRole("heading", { name: "Launch tickets", level: 2 }).focus();
+    await user.tab({ shift: true });
+    expect(within(drawer()).getByRole("link", { name: /Change the launch model/ })).toHaveFocus();
+  });
+
+  it("offers Show all when a short answer still overflows its box", async () => {
+    const user = userEvent.setup();
+    const tall = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("aa") ? 108 : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("aa") ? 98 : 0;
+    });
+    await setup({}, { asks: [{ id: "a1", question: "Q", status: "answered", answer: "Short." }] });
+    await user.click(top("ask"));
+    expect(within(drawer()).getByRole("button", { name: 'Show all of the answer to "Q"' })).toHaveAttribute("aria-expanded", "false");
+    expect(tall).toHaveBeenCalled();
+  });
+
+  it("rereads the models every minute while a model has a reserve", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const models = vi.fn(async () => ({ ...MODELS, ticket: { ...MODELS.ticket, status: "ready", usageLeft: 40, reserve: 10 } }));
+    await setup({ models });
+    const before = models.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(60000));
+    expect(models.mock.calls.length).toBe(before + 1);
+  });
+});

@@ -10,6 +10,8 @@ const KEYS: readonly (readonly [string, string])[] = [
   ["Enter, Space", "Open the focused card's or row's details, or fold the focused group"],
   ["Esc", "Close details, restore a maximized pane, leave Edit layout, then clear search"],
   ["[", "Fold the Workspace sidebar to icons, or open it again"],
+  ["l", "Launch tickets"],
+  ["a", "Ask your agent"],
   ["t", "Switch the theme"],
   ["d", "Compact or comfortable rows"],
   ["?", "This list"],
@@ -53,7 +55,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
         ))}
       </dl>
       <p className="keys-note">
-        Launch, Ask, Settings and their keys are on the <a href="/">full board</a>.
+        Settings and its keys are on the <a href="/">full board</a>.
       </p>
       <div className="keys-foot">
         <label className="keys-switch">

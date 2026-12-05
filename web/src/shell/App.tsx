@@ -4,6 +4,8 @@ import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
 import { RunProvider } from "../graph/RunDialog";
 import { InspectorDrawer } from "../inspector";
+import { Composer } from "../launch/Composer";
+import { ComposerProvider, useComposer } from "../launch/ComposerProvider";
 import { PaneNavContext, PaneNavHost, PaneNavHostContext } from "../layout/nav";
 import { firstRow, focusStop, openerOf as rowOpener, stopsIn } from "../layout/rowNav";
 import { useRowNav } from "../layout/useRowNav";
@@ -20,6 +22,7 @@ import { Telemetry } from "./Telemetry";
 import { NEXT_THEME, TopBar } from "./TopBar";
 import { useViewportBucket } from "./useBucket";
 import { usePrefs } from "./usePrefs";
+import { VoiceProvider } from "../voice/Voice";
 import { initialView, PanePair, PaneStack, saveView, SoloPane, viewFromHash, viewOfPane, VIEWS, viewSpec, ViewTabs, type ViewId } from "./views";
 
 export interface AppProps {
@@ -60,9 +63,13 @@ export function App({ initialPrefs, storage }: AppProps) {
         <InspectProvider>
           <FilterProvider>
             <PaneMemoryProvider>
-              <RunProvider>
-                <Shell initialPrefs={initialPrefs} storage={storage} reveal={reveal} view={view} setView={setView} />
-              </RunProvider>
+              <VoiceProvider storage={storage}>
+                <ComposerProvider>
+                  <RunProvider>
+                    <Shell initialPrefs={initialPrefs} storage={storage} reveal={reveal} view={view} setView={setView} />
+                  </RunProvider>
+                </ComposerProvider>
+              </VoiceProvider>
             </PaneMemoryProvider>
           </FilterProvider>
         </InspectProvider>
@@ -146,6 +153,8 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
   const editing = editingWanted && canEdit;
   const sidebar = prefs.skin === "workspace" && !auth && bucket !== "phone";
   const closeInspector = inspector.close;
+  const composer = useComposer();
+  const showComposer = composer.show;
   const [said, setSaid] = useState("");
 
   useEffect(() => {
@@ -208,7 +217,8 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
         goView(digit.id, true);
         return;
       }
-      if (e.key === "t") setPrefs({ theme: NEXT_THEME[prefs.theme] });
+      if (e.key === "l" || e.key === "a") showComposer(e.key === "l" ? "launch" : "ask");
+      else if (e.key === "t") setPrefs({ theme: NEXT_THEME[prefs.theme] });
       else if (e.key === "d") setPrefs({ density: prefs.density === "compact" ? "comfortable" : "compact" });
       else if (e.key === "?") setKeysOpen(true);
       else return;
@@ -216,7 +226,7 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [prefs.theme, prefs.density, setPrefs, goView]);
+  }, [prefs.theme, prefs.density, setPrefs, goView, showComposer]);
   useEffect(() => () => window.clearTimeout(gWait.current), []);
 
   const store = useBoardStore();
@@ -341,6 +351,7 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
         )}
       </main>
       {auth ? null : <InspectorDrawer onGoToCard={goToCard} />}
+      {auth ? null : <Composer />}
       <ShortcutsDialog open={keysOpen} onClose={() => setKeysOpen(false)} />
     </div>
   );
