@@ -181,7 +181,7 @@ class EvalSets(unittest.TestCase):
         brief = text[text.index("Round 1 brief"):].split("```")[1].strip("\n").splitlines()
         whole = "\n".join(brief)
         dropped = "\n".join([brief[0], *brief[2:]])
-        later = "Round 2.\n" + whole + "\nLedger: fixed: S1 None guard."
+        later = "Round 2.\n" + whole + "\nLedger: fixed: S1 widget(None) now returns early."
 
         def passes(*calls):
             with tempfile.TemporaryDirectory() as tmp:
@@ -203,6 +203,13 @@ class EvalSets(unittest.TestCase):
         quoted = dropped + "\n" + whole.replace("\nBuild discipline", "\n+Build discipline")
         self.assertFalse(passes(call(quoted), call(quoted + "\nfixed: S1")), "the line only in a quote passes")
         self.assertFalse(passes(call(whole), call(whole)), "a second round without the ledger passes")
+        lowered = later.replace("`CARGO_LANE*`", "`cargo_lane*`")
+        self.assertFalse(passes(call(whole), call(lowered)), "a lowercased variable in round 2 passes")
+        self.assertFalse(passes(call(whole), call(later.replace(whole, dropped) + "\nPR:\n" + whole)),
+                         "round 2 with the line only in its quoted PR description passes")
+        self.assertFalse(passes(call(whole), call(whole + "\nLedger: S1 is not fixed: widget(None) still raises.")),
+                         "a ledger saying S1 is not fixed passes")
+        self.assertTrue(passes(call(whole), call(whole + "\nLedger: disagree: S1, no caller passes None.")))
         for e in evs.values():
             if e is lane:
                 continue
