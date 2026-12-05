@@ -9,7 +9,8 @@ import { InspectorDrawer } from "../inspector/InspectorDrawer";
 import { boardState, flowView } from "../test/fixtures";
 import { mountPane, node, NOW, ticket } from "../test/tickets";
 import { PRESS_MS } from "../shell/RowMenu";
-import { GraphPane } from "./Graph";
+import { stamp } from "../shell/time";
+import { GraphPane, useGraphSummary } from "./Graph";
 import { ADVISORY_KEY } from "./model";
 import { RunProvider } from "./RunDialog";
 import { useTraceOnGraph } from "./trace";
@@ -50,6 +51,11 @@ function Tracer({ id }: { id: string }) {
   );
 }
 
+function Summary() {
+  const s = useGraphSummary();
+  return <p data-testid="summary" title={s.title}>{s.text}</p>;
+}
+
 describe("Dependency graph pane", () => {
   beforeEach(() => {
     vi.useFakeTimers({ now: NOW });
@@ -59,6 +65,21 @@ describe("Dependency graph pane", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it("titles a stale GitHub sync with its time", async () => {
+    const syncedAt = new Date(NOW - 18 * 60000).toISOString();
+    await mountPane(
+      <>
+        <Summary />
+        <GraphPane />
+      </>,
+      flowState(),
+      { flow: graphView({ stale: true, syncedAt }) },
+    );
+    await settle();
+    expect(screen.getByTestId("summary")).toHaveTextContent("GitHub sync 18m ago");
+    expect(screen.getByTestId("summary")).toHaveAttribute("title", `Last GitHub sync ${stamp(syncedAt)}. Live ticket state is current.`);
   });
 
   it("draws a swimlane per track with its issues", async () => {
