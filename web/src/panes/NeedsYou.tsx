@@ -15,7 +15,7 @@ import { Lines, Markdown } from "./Markdown";
 import { isInspected, useInspector } from "./inspect";
 import "./needs.css";
 import { REPLY_EVENT, RefLeave, RefText, RefTime } from "./RefChip";
-import { DictBox, MicButton, useDictSlot, useOptionalDictation, useOptionalDictSnapshot } from "../voice/Voice";
+import { DictBox, MicButton, useDictSlot, useDictSlots, useOptionalDictation, useOptionalDictSnapshot } from "../voice/Voice";
 
 export const REPLY_SLOT = "reply:";
 const GONE = "gone";
@@ -376,11 +376,11 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       const now = store.getState().board?.cards.find((c) => c.id === card.id);
       return now ? cardInstance(now) : GONE;
     },
-    blocked: () => (card.ticket ? "" : "this card has no ticket to answer"),
+    blocked: () => (stale ? "this decision changed or closed" : card.ticket ? "" : "this card has no ticket to answer"),
   });
 
   const escape = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== "Escape" || draft) return;
+    if (e.key !== "Escape" || draft || dictating) return;
     e.preventDefault();
     e.stopPropagation();
     setReplying(false);
@@ -397,7 +397,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       : `${sent ? "Sent" : "Sending"} ${quote(send.text)} to ${who}`;
 
   const items: MenuItem[] = [
-    { key: "full", label: "Full message", aria: `Full message for ${name}`, onSelect: (from) => openFull(card, from) },
+    { key: "full", label: "Full message", aria: `Full message for ${name}`, disabled: stale, onSelect: (from) => openFull(card, from) },
     ...(review ? [{ key: "review", label: review.text, aria: `${review.text} for ${name}`, href: review.href }] : []),
     ...(link ? [{ key: "thread", label: card.worker ? `Open ${card.worker.label}` : "Open the thread", aria: `Open thread ${card.worker?.label ?? card.label ?? ""} for ${card.id}`, href: link }] : []),
     ...(card.ticket ? [{ key: "reply", label: "Reply in your own words", aria: `Reply in your own words to ${name}`, onSelect: openReply }] : []),
@@ -544,7 +544,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             <RefText text={rest} />
           </p>
         ) : null}
-        {cut || titleCut || more ? (
+        {(cut || titleCut || more) && !stale ? (
           <button type="button" className="nc-full" aria-label={`Full ask for ${name}`} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)}>
             Full ask
           </button>
@@ -944,6 +944,11 @@ export function NeedsYou() {
       ) : null}
     </div>
   );
+}
+
+export function useNeedsYouHold(): boolean {
+  const { live, noted } = useDictSlots();
+  return [live, ...noted].some((slot) => slot?.startsWith(REPLY_SLOT));
 }
 
 export function useNeedsYouSummary(): PaneSummary {

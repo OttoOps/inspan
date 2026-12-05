@@ -1,5 +1,5 @@
 export const ROW_STOPS = [
-  "article.nc",
+  "article.nc:not([data-stale])",
   "tr[data-init]",
   ".ix-row[data-key]",
   ".ix-hd",

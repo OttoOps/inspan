@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, MouseEvent } from "react";
 import type { BoardState } from "../api/generated/BoardState";
 import { Icon, type IconName } from "../layout/icons";
 import { SummaryView } from "../layout/PaneFrame";
@@ -128,7 +128,7 @@ export function saveView(id: ViewId, storage: PrefStorage | null): void {
   }
 }
 
-function ViewTab({ v, selected, onPick }: { v: ViewSpec; selected: boolean; onPick: () => void }) {
+function ViewTab({ v, selected, onPick }: { v: ViewSpec; selected: boolean; onPick: (e: MouseEvent<HTMLButtonElement>) => void }) {
   const n = useBoard((s) => (s.board ? v.count(s.board, s) : 0));
   return (
     <button
@@ -173,7 +173,7 @@ const TAB_STEP: Readonly<Record<string, (i: number, n: number) => number>> = {
   End: (_i, n) => n - 1,
 };
 
-export function ViewTabs({ view, onPick }: { view: ViewId; onPick: (id: ViewId) => void }) {
+export function ViewTabs({ view, onPick }: { view: ViewId; onPick: (id: ViewId) => boolean }) {
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = TAB_STEP[e.key];
     if (!step || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -182,13 +182,19 @@ export function ViewTabs({ view, onPick }: { view: ViewId; onPick: (id: ViewId) 
     const to = VIEWS[step(i, VIEWS.length)];
     if (!to) return;
     e.preventDefault();
-    onPick(to.id);
-    e.currentTarget.querySelector<HTMLElement>(`#vtab-${to.id}`)?.focus();
+    if (onPick(to.id)) e.currentTarget.querySelector<HTMLElement>(`#vtab-${to.id}`)?.focus();
   };
   return (
     <div className="views" role="tablist" aria-label="Board views" onKeyDown={key}>
       {VIEWS.map((v) => (
-        <ViewTab key={v.id} v={v} selected={v.id === view} onPick={() => onPick(v.id)} />
+        <ViewTab
+          key={v.id}
+          v={v}
+          selected={v.id === view}
+          onPick={(e) => {
+            if (!onPick(v.id)) e.currentTarget.parentElement?.querySelector<HTMLElement>(`#vtab-${view}`)?.focus();
+          }}
+        />
       ))}
     </div>
   );

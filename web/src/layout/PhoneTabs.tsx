@@ -1,4 +1,4 @@
-import { useCallback, useContext, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Icon } from "./icons";
 import { PaneNavContext, useRegisterReveal } from "./nav";
 import type { PaneSpec } from "./registry";
@@ -38,6 +38,12 @@ function PhoneTab({
   );
 }
 
+function HoldProbe({ spec, onHold }: { spec: PaneSpec & { useHold: () => boolean }; onHold: (id: string, on: boolean) => void }) {
+  const on = spec.useHold();
+  useEffect(() => onHold(spec.id, on), [spec.id, on, onHold]);
+  return null;
+}
+
 const STEP: Record<string, (i: number, n: number) => number> = {
   ArrowRight: (i, n) => (i + 1) % n,
   ArrowLeft: (i, n) => (i - 1 + n) % n,
@@ -49,6 +55,19 @@ export function PhoneTabs({ panes }: { panes: readonly PaneSpec[] }) {
   const [active, setActive] = useState(panes[0]?.id ?? "");
   const bar = useRef<HTMLDivElement>(null);
   const current = panes.find((p) => p.id === active) ?? panes[0];
+  const [held, setHeld] = useState<ReadonlySet<string>>(() => new Set());
+  const hold = useCallback(
+    (id: string, on: boolean) =>
+      setHeld((prev) => {
+        if (prev.has(id) === on) return prev;
+        const next = new Set(prev);
+        if (on) next.add(id);
+        else next.delete(id);
+        return next;
+      }),
+    [],
+  );
+  const mounted = panes.filter((p) => p.id === current?.id || held.has(p.id));
 
   const move = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const step = STEP[e.key];
@@ -78,19 +97,22 @@ export function PhoneTabs({ panes }: { panes: readonly PaneSpec[] }) {
             <PhoneTab key={spec.id} spec={spec} selected={spec.id === current?.id} onSelect={() => setActive(spec.id)} onKey={(e) => move(e, i)} />
           ))}
         </div>
-        {current ? (
+        {panes.map((spec) => (spec.useHold ? <HoldProbe key={spec.id} spec={{ ...spec, useHold: spec.useHold }} onHold={hold} /> : null))}
+        {mounted.map((spec) => (
           <section
+            key={spec.id}
             className="pane phone-pane"
             role="tabpanel"
-            id={`phone-panel-${current.id}`}
-            aria-labelledby={`phone-tab-${current.id}`}
-            data-pane={current.id}
+            id={`phone-panel-${spec.id}`}
+            aria-labelledby={`phone-tab-${spec.id}`}
+            data-pane={spec.id}
+            hidden={spec.id !== current?.id}
           >
             <div className="pane-body">
-              <current.Body />
+              <spec.Body />
             </div>
           </section>
-        ) : null}
+        ))}
       </div>
     </PaneNavContext.Provider>
   );
