@@ -34,6 +34,10 @@ const PATHS = {
   activity: "M1.5 8h3l2-4.5 3 9 2-4.5h3",
   finished: "M2.5 3h11v3h-11Z M3.5 6v7h9V6 M6.5 9h3",
   newIssues: "M2.5 9.5 4.3 3h7.4l1.8 6.5v4h-11Z M2.5 9.5h3.2l1 1.5h2.6l1-1.5h3.2",
+  mic: "M8 1.5a2.5 2.5 0 0 1 2.5 2.5v3a2.5 2.5 0 0 1-5 0V4A2.5 2.5 0 0 1 8 1.5Z M3 7.5a5 5 0 0 0 10 0 M8 12.5v2",
+  stop: "M5 3.5h6a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 11V5A1.5 1.5 0 0 1 5 3.5Z",
+  ask: "M2.5 3.5h11v7.5h-6l-3 2.5V11h-2Z",
+  launch: "M8 3v10 M3 8h10",
 } as const;
 
 export type IconName = keyof typeof PATHS;
