@@ -5,6 +5,7 @@ import type { BoardState } from "../api/generated/BoardState";
 import type { IssueCover } from "../api/generated/IssueCover";
 import { boardState, newIssue } from "../test/fixtures";
 import { mountPane, NOW, ticket } from "../test/tickets";
+import { PRESS_MS } from "../shell/RowMenu";
 import { stamp } from "../shell/time";
 import { flashMs, NewIssues, useNewIssuesSummary } from "./NewIssues";
 
@@ -289,6 +290,32 @@ describe("New issues pane", () => {
   });
 
   describe("context menu", () => {
+    it("opens on a touch long press, swallows the click after it, and not when the finger moves", async () => {
+      const { inspected } = await mount(issues());
+      const when = row("n1").querySelector(".ni-when")!;
+      fireEvent.pointerDown(when, { pointerType: "touch", clientX: 40, clientY: 50 });
+      await act(() => vi.advanceTimersByTimeAsync(PRESS_MS - 50));
+      expect(screen.queryByRole("menu")).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(60));
+      expect(screen.getByRole("menu", { name: "Actions for widgets#21" })).toBeInTheDocument();
+      fireEvent.pointerUp(when, { pointerType: "touch" });
+      fireEvent.click(when, { detail: 1 });
+      expect(inspected).toEqual([]);
+      expect(screen.getByRole("menu")).toBeInTheDocument();
+
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      fireEvent.pointerDown(when, { pointerType: "touch", clientX: 40, clientY: 50 });
+      fireEvent.pointerMove(when, { pointerType: "touch", clientX: 40, clientY: 70 });
+      await act(() => vi.advanceTimersByTimeAsync(PRESS_MS + 50));
+      expect(screen.queryByRole("menu")).toBeNull();
+      fireEvent.click(when, { detail: 1 });
+      expect(inspected).toEqual([{ kind: "new", key: "n1" }]);
+
+      fireEvent.pointerDown(when, { pointerType: "mouse", clientX: 40, clientY: 50 });
+      await act(() => vi.advanceTimersByTimeAsync(PRESS_MS + 50));
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+
     it("opens on right click with every action and runs them", async () => {
       const { user, api, inspected } = await mount(issues());
       fireEvent.contextMenu(row("n1").querySelector(".ni-when")!, { clientX: 40, clientY: 50 });

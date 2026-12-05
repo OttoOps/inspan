@@ -584,6 +584,12 @@ export function GraphPane() {
           onBlur={onBlur}
           onKeyDown={onKey}
           onContextMenu={menuOn.onContextMenu}
+          onPointerDown={menuOn.onPointerDown}
+          onPointerMove={menuOn.onPointerMove}
+          onPointerUp={menuOn.onPointerUp}
+          onPointerCancel={menuOn.onPointerCancel}
+          onClickCapture={menuOn.onClickCapture}
+          onTouchEnd={menuOn.onTouchEnd}
         >
           <svg width={wideNow} height={L.height} viewBox={`0 0 ${wideNow} ${L.height}`}>
             <defs>

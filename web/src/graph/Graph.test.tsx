@@ -8,6 +8,7 @@ import { ApiError } from "../api/errors";
 import { InspectorDrawer } from "../inspector/InspectorDrawer";
 import { boardState, flowView } from "../test/fixtures";
 import { mountPane, node, NOW, ticket } from "../test/tickets";
+import { PRESS_MS } from "../shell/RowMenu";
 import { GraphPane } from "./Graph";
 import { ADVISORY_KEY } from "./model";
 import { RunProvider } from "./RunDialog";
@@ -169,6 +170,17 @@ describe("Dependency graph pane", () => {
     expect(items).toEqual(expect.arrayContaining(["Inspect", "Open on GitHub", "Launch epic…", "Add blocker…", "Set parent…", "Set track…", "Set priority…", "Copy reference", "Sub-issue widgets#4…", "Lane epic-a…"]));
     await user.click(within(menu).getByRole("menuitem", { name: "Lane epic-a…" }));
     expect(screen.getByRole("menu", { name: "Lane epic-a" })).toBeInTheDocument();
+  });
+
+  it("opens a node's actions on a touch long press without inspecting it", async () => {
+    const { inspected } = await mountPane(<GraphPane />, flowState(), { flow: graphView() });
+    await settle();
+    fireEvent.pointerDown(btn(3), { pointerType: "touch", clientX: 30, clientY: 30 });
+    await act(() => vi.advanceTimersByTimeAsync(PRESS_MS + 10));
+    expect(screen.getByRole("menu", { name: "Actions for widgets#3" })).toBeInTheDocument();
+    fireEvent.pointerUp(btn(3), { pointerType: "touch" });
+    fireEvent.click(btn(3), { detail: 1 });
+    expect(inspected).toEqual([]);
   });
 
   it("confirms a parsed link from its edge menu", async () => {

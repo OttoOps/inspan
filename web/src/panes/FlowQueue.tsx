@@ -287,7 +287,7 @@ export function FlowQueue() {
       {status}
       {ctl}
       {showErr ? <ErrStrip text={showErr} onClose={() => setClosedErr(showErr)} /> : null}
-      <div className="fq-strip" onContextMenu={menuOn.onContextMenu} onKeyDown={menuOn.onKeyDown}>
+      <div className="fq-strip" {...menuOn}>
         <section className="fq-col" data-col="ready" aria-labelledby="fq-ready-h">
           <h3 className="fq-h" id="fq-ready-h">
             <Mark state="launch" word="Ready" />
