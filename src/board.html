@@ -1686,7 +1686,8 @@ kbd { font-family: var(--mono); font-size: 12px; }
 .gz1 .mark { flex: none; font-size: 12px; }
 .gz2 { color: var(--fg-2); font-size: 11.5px; line-height: 16px; }
 .gz3 { color: var(--fg-2); font-size: 12px; line-height: 17px; }
-.gzn > .gz3, .gzn > .gz4 { white-space: normal; display: -webkit-box !important; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.gzn > .gz3 { white-space: normal; }
+.gzn > .gz4, .gzsum.compact .gzn > .gz3 { white-space: normal; display: -webkit-box !important; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .gz3 b { color: var(--fg); font-weight: 700; }
 .gz4 { color: var(--fg-2); font-size: 11.5px; line-height: 16px; }
 .gz4.a-blk { color: var(--red-text); font-weight: 600; }
@@ -1702,8 +1703,9 @@ kbd { font-family: var(--mono); font-size: 12px; }
 .gzeh { flex: none; display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; padding: 3px 10px; border-bottom: 1px solid var(--border); }
 .gzeh h3 { margin: 0; font-size: 13px; line-height: 18px; font-weight: 700; white-space: nowrap; }
 .gzeh .meta { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.gzeh .gzoff { flex: none; }
 .gzeh .btn { flex: none; height: 24px; font-size: 12px; margin-left: auto; }
-.gzcols { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 4px 10px 6px; }
+.gzcols { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; padding: 4px 10px 6px; }
 .gzcol { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .gzcol h4 { margin: 0 0 3px; font-size: 11px; line-height: 15px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-2); }
 .gzl { display: flex; flex-direction: column; gap: 5px; min-height: 0; overflow-y: auto; }
@@ -1713,6 +1715,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
   background: var(--surface); border: 1px solid var(--border-strong); border-radius: 4px; color: var(--fg);
 }
 .xnode > span { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xnode > .xm { white-space: normal; overflow-wrap: anywhere; }
 .xnode:hover { background: var(--surface-hover); }
 .xnode:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .xk { font: 700 11px/14px var(--mono); }
@@ -2605,6 +2608,7 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
             <div class="gzeh">
               <h3 id="gz-exp-h"></h3>
               <span class="meta" id="gz-exp-note"></span>
+              <span class="meta gzoff" id="gz-exp-off" hidden></span>
               <button class="btn quiet" type="button" id="gz-collapse">Collapse group</button>
             </div>
             <div class="gzcols" id="gz-cols"></div>
@@ -10629,7 +10633,7 @@ function gzRow(m, g) {
     const x = initRow(g.live, "");
     const c = initCounts(g.live, x.tag);
     return { name: x.name, meta: x.meta, tag: x.tag, mk: x.mk, word: x.word, lead: x.pr.lead, slots: x.slots, w: x.w,
-      run: c.running, wait: c.waiting + c.ready, att: x.att };
+      run: c.running, held: [[c.blocked, "blocked"], [c.failed, "failed"], [c.needs, "needs you"], [c.idle, "idle"], [c.paused, "paused"]], wait: c.waiting + c.ready, att: x.att };
   }
   const i = g.init;
   const info = i ? groupInfo(i.id, fx, [], "initiative", new Map()) : { sub: "" };
@@ -10640,7 +10644,8 @@ function gzRow(m, g) {
   const ready = p.ready || 0, waiting = p.waiting || 0;
   const lead = total !== null ? done + "/" + total + " done" : ready ? ready + " ready" : "No open ticket";
   return { name: gzName(g), meta: g.id === AD_HOC ? "non-initiative" : info.sub, tag: null, mk, word, lead,
-    slots: 0, w: 0, run: p.running || 0, wait: waiting + ready, att: { text: hs === "idle" ? "No open ticket" : (i.health && i.health.reason) || "", tone: "" } };
+    slots: 0, w: 0, run: p.running || 0, held: [[p.blocked || 0, "blocked"], [p.failed || 0, "failed"], [p.needsYou || 0, "needs you"], [p.idle || 0, "idle"], [p.paused || 0, "paused"]],
+    wait: waiting + ready, att: { text: hs === "idle" ? "No open ticket" : (i.health && i.health.reason) || "", tone: "" } };
 }
 
 function gzSummary(m, g, compact) {
@@ -10648,19 +10653,21 @@ function gzSummary(m, g, compact) {
   const nodes = g.nodes.length;
   const edges = gzEdgeText(m, g);
   const local = !!x.tag;
-  const facts = [x.lead, slotsText(x, " +w"), x.run + " run", x.wait + " wait"];
+  const states = x.held.filter(([n]) => n > 0).map(([n, w]) => n + " " + w);
+  const facts = [x.lead, slotsText(x, " +w"), x.run + " run", ...states, x.wait + " wait"];
+  const spoken = [x.lead, slotsText(x, " + watcher"), ...facts.slice(2)];
   const note = local ? x.tag + " · local state only (no GitHub dependency edges)" : edges.length ? edges.join(" · ") : x.att.text;
   const tone = local ? "" : edges.length ? (g.out.length ? "a-blk" : "a-in") : x.att.tone;
   const exp = gz.mode === "expanded" && gz.open === g.id;
   const out = !!gz.hit && !g.nodes.some((n) => gz.hit.has(n.id));
-  const said = [x.name, x.word, (x.meta ? x.meta + ", " : "") + nodes + (nodes === 1 ? " graph node" : " graph nodes"), facts.join(", "), note,
+  const said = [x.name, x.word, (x.meta ? x.meta + ", " : "") + nodes + (nodes === 1 ? " graph node" : " graph nodes"), spoken.join(", "), note,
     out ? "outside the filter" : ""].filter(Boolean).join(". ");
   return h("button", { class: "gzn" + (g.id === AD_HOC ? " adhoc" : "") + (exp ? " on" : "") + (out ? " out" : ""), type: "button", "data-gnode-group": g.id,
     "aria-expanded": exp ? "true" : "false", "aria-controls": "gz-exp", "aria-label": (exp ? "Collapse " : "Expand ") + said, title: compact ? said : null },
     compact ? h("span", { class: "gz1" }, h("span", { class: "iname" }, x.name)) : h("span", { class: "gz1" }, h("span", { class: "iname" }, x.name), mark(x.mk, x.word)),
     compact ? h("span", { class: "gz3 num" }, mark(x.mk, x.word), " · ", h("b", {}, facts[0])) : null,
     compact ? null : h("span", { class: "gz2" }, [x.meta, nodes + (nodes === 1 ? " graph node" : " graph nodes")].filter(Boolean).join(" · ")),
-    compact ? null : h("span", { class: "gz3 num" }, h("b", {}, facts[0]), " · " + facts.slice(1).join(" · ")),
+    compact ? null : h("span", { class: "gz3 num" }, h("b", {}, facts[0]), " · ", h("span", { title: spoken[1] }, facts[1]), " · " + facts.slice(2).join(" · ")),
     compact || !note ? null : h("span", { class: "gz4" + (tone ? " " + tone : "") }, note));
 }
 
@@ -10686,14 +10693,14 @@ function gzBanner(m, top) {
     host ? h("button", { class: "btn quiet", type: "button", onclick: () => jumpToCard(host.id) }, "Go to card") : null].filter(Boolean));
 }
 
-function gzPlace(m, g, lead) {
+function gzPlace(m, g, lead, ctx) {
   const r = lead ? reachOf(lead.id) : { direct: [], trans: [], via: new Map() };
   const dset = new Set(r.direct.map(refKey));
   const held = new Set(r.trans.map(refKey));
   const root = g.init && g.init.epicId ? refKey(g.init.epicId) : null;
   const epic = (n) => (n.subIssues || []).length > 0 || refKey(n.id) === root;
   const live = (n) => !!n.ticket && n.state !== "closed";
-  const blockedOpen = (n) => (n.blockedBy || []).some((b) => { const x = m.idx.get(refKey(b)); return !x || x.state !== "closed"; });
+  const blockedOpen = (n) => n.flowList === "blocked" || (n.blockedBy || []).some((b) => { const x = m.idx.get(refKey(b)); return !x || x.state !== "closed"; });
   const k = (n) => refKey(n.id);
   const mine = g.nodes.filter((n) => !lead || k(n) !== k(lead));
   const epics = mine.filter((n) => epic(n) && !held.has(k(n)))
@@ -10701,20 +10708,30 @@ function gzPlace(m, g, lead) {
   const used = new Set(epics.map(k));
   const active = mine.filter((n) => !used.has(k(n)) && !held.has(k(n)) && live(n));
   for (const n of active) used.add(k(n));
-  const rest = mine.filter((n) => !used.has(k(n)) && !held.has(k(n)) && n.state !== "closed" && !n.ready);
+  const busy = (n) => {
+    const t = graphTicket(n);
+    if (t) return LIVE.includes(ticketState(t, ctx.needs.get(t.thread) || []));
+    const settled = state && state.settled.tickets.some((x) => x.thread && x.thread === n.ticket.thread);
+    return !settled && LIVE.includes(ownState(n.ticket.status || ""));
+  };
+  const rest = mine.filter((n) => !used.has(k(n)) && !held.has(k(n)) && n.state !== "closed");
+  const waiting = rest.filter((n) => !n.ready && blockedOpen(n));
+  const ready = rest.filter((n) => n.ready);
+  const fresh = rest.filter((n) => !n.ready && !blockedOpen(n));
   const cols = lead
     ? [
       ["Root & epic watcher", epics],
-      ["Top bottleneck & active", [lead, ...active]],
+      [active.some(busy) ? "Top bottleneck & active" : "Top bottleneck", [lead, ...active]],
       ["Direct unlocks (" + r.direct.length + ")", r.direct.map((x) => m.idx.get(refKey(x))).filter(Boolean)],
-      ["Transitive (+" + (r.trans.length - r.direct.length) + ") & nested queue",
-        [...r.trans.filter((x) => !dset.has(refKey(x))).map((x) => m.idx.get(refKey(x))).filter(Boolean), ...rest]],
+      ["Transitive (+" + (r.trans.length - r.direct.length) + ")", r.trans.filter((x) => !dset.has(refKey(x))).map((x) => m.idx.get(refKey(x))).filter(Boolean)],
+      ["Off the critical path (" + rest.length + ")", [...waiting, ...ready, ...fresh]],
     ]
     : [
       ["Root & epic watcher", epics],
       ["Active", active],
-      ["Waiting on dependencies", rest.filter(blockedOpen)],
-      ["Not started", rest.filter((n) => !blockedOpen(n))],
+      ["Waiting on dependencies", waiting],
+      ["Ready", ready],
+      ["Not started", fresh],
     ];
   const shownIds = new Set(cols.flatMap(([, l]) => l.map(k)));
   const off = g.nodes.filter((n) => !shownIds.has(k(n)));
@@ -10747,7 +10764,7 @@ function gzNodeMeta(m, g, n, p, lead, ctx) {
     return "Nested sub-epic of " + rootTail(n.id, n.parent);
   }
   const parent = n.parent && refKey(n.parent) !== p.root ? "Child of " + rootTail(n.id, n.parent) : "";
-  return [parent, n.ticket ? word : by ? "waits on " + by : word].filter(Boolean).join(" · ");
+  return [parent, n.ticket ? word : by ? "Blocked by " + by : word].filter(Boolean).join(" · ");
 }
 
 function gzNode(m, g, n, p, lead, ctx) {
@@ -10773,12 +10790,11 @@ function gzNode(m, g, n, p, lead, ctx) {
 
 function gzExpanded(m, g, ctx) {
   const lead = gzLead(g, gzTop(m));
-  const p = gzPlace(m, g, lead);
+  const p = gzPlace(m, g, lead, ctx);
   const x = gzRow(m, g);
   setText($("gz-exp-h"), gzName(g) + " expanded (" + [x.meta, g.nodes.length + (g.nodes.length === 1 ? " issue" : " issues")].filter(Boolean).join(" · ") + ")");
-  const ready = p.off.filter((n) => n.state !== "closed" && n.ready).length;
   const done = p.off.filter((n) => n.state === "closed").length;
-  const other = p.off.length - ready - done;
+  const other = p.off.length - done;
   const note = [];
   if (lead) {
     const cross = p.r.trans.filter((id) => m.owner.get(refKey(id)) !== g.id).map(shortRef);
@@ -10786,8 +10802,11 @@ function gzExpanded(m, g, ctx) {
       + p.r.trans.length + " total" + (cross.length ? ", incl. " + cross.join(", ") + " in another group" : "") + ")");
   }
   if (x.tag) note.push(x.tag + " · local state only (no GitHub dependency edges)");
-  if (p.off.length) note.push("Not drawn: " + [ready ? ready + " ready in Flow queue" : "", done ? done + " done" : "", other ? other + " other" : ""].filter(Boolean).join(", "));
+  const off = p.off.length ? "Not drawn: " + [done ? done + " done" : "", other ? other + " other" : ""].filter(Boolean).join(", ") : "";
   setText($("gz-exp-note"), note.join(" · "));
+  setAttr($("gz-exp-note"), "title", note.length ? note.join(" · ") : null);
+  setText($("gz-exp-off"), off);
+  $("gz-exp-off").hidden = !off;
   gzSwap($("gz-cols"), p.cols.map(([head, list], i) => h("section", { class: "gzcol", "aria-labelledby": "gz-c" + i },
     h("h4", { id: "gz-c" + i }, head),
     list.length ? h("div", { class: "gzl" }, list.map((n) => gzNode(m, g, n, p, lead, ctx))) : h("p", { class: "gze" }, "None"))), "id");

@@ -1613,8 +1613,9 @@ once you pick Grouped or All issues, this browser keeps that choice.
   table uses, then initiatives with no open ticket and Standalone last.
   Together they hold every graph node: each shows its name, derived health,
   scope and graph node count, progress, the execution slots its tickets hold
-  (`+w` when an epic watcher is among them, which holds none), running and
-  waiting counts,
+  (`+w`, titled `+ watcher`, when an epic watcher is among them, which holds
+  none), running and waiting counts with any blocked, failed, needs-you,
+  idle or paused tickets between them,
   and the blocker edges that cross into or out of it, such as
   `→ Holds 1 cross-group edge to Billing (widgets#103 → ledger#58)` or
   `← Waiting on Sync engine v2 (widgets#103 blocks ledger#58)`. A Jira or
@@ -1625,12 +1626,17 @@ once you pick Grouped or All issues, this browser keeps that choice.
   active initiatives.
 - **Expanded.** Clicking a summary node, Expand, or **Critical path:
   widgets#103 (6 held)** folds the summaries into one strip and opens that
-  initiative's dependencies in four columns: Root & epic watcher, Top
-  bottleneck & active, Direct unlocks and Transitive & nested queue. The top
-  bottleneck has a red border, every issue it holds is highlighted, one held
-  in another repository or initiative in red, and the rest are dimmed. A
-  line over the columns names the critical path and how many ready or done
-  issues it leaves out, which the Flow queue lists. A node opens its item in
+  initiative's dependencies in five columns: Root & epic watcher, Top
+  bottleneck (`& active` when a running or waiting ticket sits beside it),
+  Direct unlocks, Transitive, and Off the critical path, which lists the
+  initiative's other open issues: waiting on dependencies, then ready, then
+  not started. The top bottleneck has a red border, every issue it holds is
+  highlighted, one held in another repository or initiative in red, and the
+  rest are dimmed. With no bottleneck, the columns are Root & epic watcher,
+  Active, Waiting on dependencies, Ready and Not started. A card that names
+  its blocker reads `Blocked by widgets#103`. A line over the columns names
+  the critical path, and a count beside it says how many done issues are
+  left out. A node opens its item in
   [the inspector](#the-inspector). Collapse group, or the summary node again,
   goes back.
 - **All issues.** The full SVG swimlane view below, where the sync, triage and
