@@ -45,6 +45,7 @@ import {
   isCut,
   isPendingNode,
   issueUrl,
+  joinedTarget,
   LAST_WORD,
   nodeOfHit,
   partTag,
@@ -865,7 +866,8 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
   const flowData = useBoard((s) => s.flow.data);
   const graphFx = useMemo(() => new FlowIndex(flowData), [flowData]);
   const ctx = useMemo(() => (view ? ctxOf(view.board, view.board.flow ? view.fx : graphFx, view.d, now) : null), [view, graphFx, now]);
-  const sub = current && ctx ? resolve(current, ctx) : current;
+  const was = current && last.current?.key === subjectKey(current) ? last.current.hit : null;
+  const sub = current && ctx ? (joinedTarget(current, was, ctx) ?? resolve(current, ctx)) : current;
   const fresh = sub ? targetKey(sub) : "";
   const live = sub && ctx ? find(sub, ctx) : null;
   const shown: Shown | null = live && ctx && sub ? { key: subjectKey(sub), hit: live, ctx } : sub && last.current?.key === subjectKey(sub) ? last.current : null;
