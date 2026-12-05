@@ -136,6 +136,22 @@ test("the top bar fits at 1024 and 700 px wide", async ({ page, isMobile }) => {
   }
 });
 
+test("the top bar fits Reload, skill drift, the bell and Settings from 360 to 1920 px", async ({ page }) => {
+  await page.route(/\/v2\/$/, async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, body: (await res.text()).replace("{{VERSION}}", "0.34.0") });
+  });
+  await open(page);
+  await expect(page.getByRole("button", { name: /Reload/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Skills out of date/ })).toBeVisible();
+  for (const width of [360, 390, 640, 700, 1024, 1150, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
+    await expect(page.locator(".notify-btn")).toBeVisible();
+    await fitsTopBar(page);
+  }
+});
+
 test("the routing popover lists every member over the panes", async ({ page, isMobile }) => {
   await open(page);
   const btn = page.getByRole("button", { name: /^Launch routing/ });
@@ -247,7 +263,7 @@ for (const theme of THEMES) {
     await page.getByRole("button", { name: "Keyboard shortcuts" }).click();
     const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
     await expect(dialog).toBeVisible();
-    for (const t of [dialog.locator("h2"), dialog.locator("dt").first(), dialog.locator("dd").first(), dialog.locator(".keys-note"), dialog.locator(".keys-switch")]) {
+    for (const t of [dialog.locator("h2"), dialog.locator("dt").first(), dialog.locator("dd").first(), dialog.locator(".keys-switch")]) {
       expect(await contrast(t)).toBeGreaterThanOrEqual(4.5);
     }
     await page.keyboard.press("Escape");

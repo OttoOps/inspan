@@ -115,6 +115,34 @@ describe("Skills drift button", () => {
     expect(btn).toHaveFocus();
   });
 
+  it("announces a new drift once, but not the drift the board opened with", async () => {
+    const { emit } = renderPops();
+    const said = () => screen.getAllByRole("status").map((s) => s.textContent).filter(Boolean);
+    await emit({ skills: drift });
+    expect(said()).toEqual([]);
+    await emit({ skills: { present: false } });
+    await emit({ skills: drift });
+    expect(said()).toEqual([]);
+    await emit({ skills: { ...drift, installed: "0.34.0" } });
+    expect(said()).toEqual([
+      "Skills out of date. The Inspan workflow skills are at 0.34.0; Inspan runs 0.36.0. Fix: inspan skills update",
+    ]);
+  });
+
+  it("does not reopen either popover by itself when its status clears and comes back", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderPops();
+    await emit({ update: offer, skills: drift });
+    await user.click(screen.getByRole("button", { name: "Update to 0.36.0" }));
+    await user.click(screen.getByRole("button", { name: /^Skills out of date/ }));
+    expect(screen.getByRole("group", { name: "Inspan workflow skills" })).toBeInTheDocument();
+    await emit({ update: null, skills: { present: false } });
+    await emit({ update: offer, skills: drift });
+    expect(screen.queryByRole("group", { name: "inspan update" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Inspan workflow skills" })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Skills out of date/ })).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("shows nothing when no skills are installed", async () => {
     const { emit } = renderPops();
     await emit({ skills: { present: false } });

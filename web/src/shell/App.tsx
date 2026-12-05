@@ -17,20 +17,25 @@ import { useBoard, useBoardStore } from "../store/react";
 import type { PrefStorage, Prefs } from "../theme/prefs";
 import { singleKey } from "./keys";
 import { loadShortcuts } from "./shortcuts";
+import { AuthScreen } from "./AuthScreen";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { Telemetry } from "./Telemetry";
 import { NEXT_THEME, TopBar } from "./TopBar";
 import { useViewportBucket } from "./useBucket";
 import { usePrefs } from "./usePrefs";
 import { VoiceProvider } from "../voice/Voice";
+import { isLoopbackHost } from "../api/csrf";
+import { SettingsDialog } from "../settings/SettingsDialog";
+import { SettingsProvider, useSettings } from "../settings/SettingsProvider";
 import { initialView, PanePair, PaneStack, saveView, SoloPane, viewFromHash, viewOfPane, VIEWS, viewSpec, ViewTabs, type ViewId } from "./views";
 
 export interface AppProps {
   initialPrefs: Prefs;
   storage: PrefStorage | null;
+  loopback?: boolean;
 }
 
-export function App({ initialPrefs, storage }: AppProps) {
+export function App({ initialPrefs, storage, loopback = isLoopbackHost(window.location.hostname) }: AppProps) {
   useEffect(() => loadShortcuts(storage), [storage]);
   const [nav] = useState(() => new PaneNavHost());
   const [view, setViewState] = useState<ViewId>(() => initialView(storage));
@@ -64,11 +69,13 @@ export function App({ initialPrefs, storage }: AppProps) {
           <FilterProvider>
             <PaneMemoryProvider>
               <VoiceProvider storage={storage}>
-                <ComposerProvider>
-                  <RunProvider>
-                    <Shell initialPrefs={initialPrefs} storage={storage} reveal={reveal} view={view} setView={setView} />
-                  </RunProvider>
-                </ComposerProvider>
+                <SettingsProvider loopback={loopback}>
+                  <ComposerProvider>
+                    <RunProvider>
+                      <Shell initialPrefs={initialPrefs} storage={storage} reveal={reveal} view={view} setView={setView} />
+                    </RunProvider>
+                  </ComposerProvider>
+                </SettingsProvider>
               </VoiceProvider>
             </PaneMemoryProvider>
           </FilterProvider>
@@ -155,6 +162,7 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
   const closeInspector = inspector.close;
   const composer = useComposer();
   const showComposer = composer.show;
+  const settings = useSettings();
   const [said, setSaid] = useState("");
 
   useEffect(() => {
@@ -286,26 +294,27 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
 
   const spec = viewSpec(view);
   const solo = spec.solo;
+  const everConnected = useBoard((s) => s.board !== null);
+
+  if (auth) return <AuthScreen error={auth} everConnected={everConnected} />;
 
   return (
     <div className="app" data-sidebar={sidebar && !solo && !spec.stack && !spec.pair ? "" : undefined} data-view={view}>
-      {auth ? null : (
-        <nav className="skips" aria-label="Skip links">
-          {SKIPS[view].map(([id, name]) => (
-            <a
-              key={id}
-              className="skip"
-              href={`#pane-${id}-body`}
-              onClick={(e) => {
-                e.preventDefault();
-                skipTo(id, name);
-              }}
-            >
-              {`Skip to ${name}`}
-            </a>
-          ))}
-        </nav>
-      )}
+      <nav className="skips" aria-label="Skip links">
+        {SKIPS[view].map(([id, name]) => (
+          <a
+            key={id}
+            className="skip"
+            href={`#pane-${id}-body`}
+            onClick={(e) => {
+              e.preventDefault();
+              skipTo(id, name);
+            }}
+          >
+            {`Skip to ${name}`}
+          </a>
+        ))}
+      </nav>
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
@@ -317,21 +326,16 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
         onEditingChange={setEditing}
         storage={storage}
         onShortcuts={() => setKeysOpen(true)}
+        onSettings={(from) => settings.show(null, from)}
+        settingsOpen={settings.open}
       >
-        {auth ? null : <ViewTabs view={view} onPick={goView} />}
+        <ViewTabs view={view} onPick={goView} />
       </TopBar>
-      <Telemetry onNeedsJump={onNeedsJump}>{auth ? null : <FilterBar />}</Telemetry>
-      <main
-        className="main"
-        id={auth ? undefined : `view-${view}`}
-        role={auth ? undefined : "tabpanel"}
-        aria-labelledby={auth ? undefined : `vtab-${view}`}
-      >
-        {auth ? (
-          <p className="notice" role="alert">
-            {auth.message}
-          </p>
-        ) : solo ? (
+      <Telemetry onNeedsJump={onNeedsJump}>
+        <FilterBar />
+      </Telemetry>
+      <main className="main" id={`view-${view}`} role="tabpanel" aria-labelledby={`vtab-${view}`}>
+        {solo ? (
           <SoloPane spec={solo} />
         ) : spec.stack ? (
           <PaneStack panes={spec.panes} />
@@ -350,8 +354,9 @@ function Shell({ initialPrefs, storage, reveal, view, setView }: ShellProps) {
           />
         )}
       </main>
-      {auth ? null : <InspectorDrawer onGoToCard={goToCard} />}
-      {auth ? null : <Composer />}
+      <InspectorDrawer onGoToCard={goToCard} />
+      <Composer />
+      <SettingsDialog />
       <ShortcutsDialog open={keysOpen} onClose={() => setKeysOpen(false)} />
     </div>
   );

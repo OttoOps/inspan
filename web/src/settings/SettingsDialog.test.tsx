@@ -1,0 +1,465 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BoardApi } from "../api/board";
+import { ApiError } from "../api/errors";
+import type { SettingsView } from "../api/generated/SettingsView";
+import { renderWithStore } from "../shell/harness";
+import type { JsonObj } from "./conf";
+import type { ModelPickersProps } from "./ModelPickers";
+import { SettingsDialog } from "./SettingsDialog";
+import { SettingsProvider, useSettings } from "./SettingsProvider";
+
+vi.mock("./ModelPickers", () => ({
+  ModelPickers: (p: ModelPickersProps) => (
+    <div data-testid="pickers" data-focus={p.focus ?? ""} data-held={String(p.askHeld)}>
+      <button type="button" onClick={() => p.onAskSaving?.()}>
+        Ask saving
+      </button>
+    </div>
+  ),
+}));
+
+vi.mock("./WorkflowSlots", () => ({
+  WorkflowSlots: ({ active }: { active: boolean }) => <div data-testid="workflow" data-active={String(active)} />,
+}));
+
+const PATH = "/home/me/.config/inspan/config.json";
+const DEFAULTS: JsonObj = {
+  board: { feed: 200, undoSecs: 5, runtimeMode: null, openLinks: "desktop", layout: "dispatch", remote: { mode: "off", origin: null, allowUsers: [], requirePairing: false, settingsUsers: [] } },
+  maxTicketsTotal: 6,
+  maxConcurrentRuns: 4,
+  link: { down: 10, miss: 3, stall: 30 },
+  wake: ["event", "gate"],
+  deny: [],
+  upstreams: [],
+};
+
+function view(file: JsonObj = {}, over: Partial<SettingsView> = {}): SettingsView {
+  return { path: PATH, revision: "r1", file, values: {}, defaults: DEFAULTS, running: {}, restart: [], errors: [], ...over };
+}
+
+function Opener() {
+  const s = useSettings();
+  return (
+    <>
+      <button type="button" onClick={(e) => s.show(null, e.currentTarget)}>
+        Open settings
+      </button>
+      <button type="button" onClick={(e) => s.show("ask", e.currentTarget)}>
+        Edit ask model
+      </button>
+      <span data-testid="access">{s.access}</span>
+    </>
+  );
+}
+
+function renderDialog(api: Partial<BoardApi> = {}, loopback = true) {
+  const settings = vi.fn(async () => view());
+  const saveSettings = vi.fn(async () => ({ revision: "r2", restart: [], warnings: [] }));
+  const out = renderWithStore(
+    <SettingsProvider loopback={loopback}>
+      <Opener />
+      <SettingsDialog />
+    </SettingsProvider>,
+    { api: { settings, saveSettings, ...api } },
+  );
+  return { ...out, settings: (api.settings ?? settings) as ReturnType<typeof vi.fn>, saveSettings: (api.saveSettings ?? saveSettings) as ReturnType<typeof vi.fn> };
+}
+
+async function openDialog(user: ReturnType<typeof userEvent.setup>, name = "Open settings") {
+  await user.click(screen.getByRole("button", { name }));
+  return screen.getByRole("dialog", { name: "Settings" });
+}
+
+async function loaded() {
+  await screen.findByText(PATH);
+}
+
+const feed = () => screen.getByLabelText("Activity feed") as HTMLInputElement;
+
+async function editFeed(user: ReturnType<typeof userEvent.setup>, value: string) {
+  await user.click(screen.getByRole("tab", { name: /^Board/ }));
+  await user.clear(feed());
+  await user.type(feed(), value);
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("SettingsDialog modes", () => {
+  it("opens the full dialog on Launches with every section, loading the settings each time it opens", async () => {
+    const user = userEvent.setup();
+    const { settings } = renderDialog();
+    const dlg = await openDialog(user);
+    await loaded();
+    expect(dlg).toHaveAttribute("open");
+    const tabs = within(dlg).getAllByRole("tab");
+    expect(tabs.map((t) => t.textContent)).toEqual([
+      "Launches",
+      "Workflow",
+      "Pools",
+      "Board",
+      "Flow",
+      "Workflow links",
+      "Runtime",
+      "Upstreams and deny list",
+      "All keys (JSON)",
+    ]);
+    const launches = screen.getByRole("tab", { name: "Launches" });
+    expect(launches).toHaveAttribute("aria-selected", "true");
+    expect(launches).toHaveFocus();
+    expect(screen.getByText("The ticket, worker and ask models save on their own, with their own Save buttons.")).toBeVisible();
+    expect(screen.getByTestId("pickers")).toHaveAttribute("data-focus", "");
+    expect(screen.getByLabelText("Runtime mode")).toHaveValue("\u0001null");
+    expect(screen.getByRole("button", { name: "Save settings" })).toHaveAttribute("aria-disabled", "true");
+    expect(settings).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(dlg).not.toHaveAttribute("open");
+    expect(screen.getByRole("button", { name: "Open settings" })).toHaveFocus();
+    await openDialog(user);
+    await waitFor(() => expect(settings).toHaveBeenCalledTimes(2));
+  });
+
+  it("opens on Launches with the asked picker focused", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(screen.getByRole("button", { name: "Open settings" }));
+    await user.click(screen.getByRole("tab", { name: "Runtime" }));
+    await user.keyboard("{Escape}");
+    await openDialog(user, "Edit ask model");
+    expect(screen.getByRole("tab", { name: "Launches" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("pickers")).toHaveAttribute("data-focus", "ask");
+  });
+
+  it("shows only the model pickers to a client that can't use the settings file", async () => {
+    const user = userEvent.setup();
+    const settings = vi.fn(async () => Promise.reject(new ApiError("auth", "board settings are only allowed from loopback", 403, { error: "board settings are only allowed from loopback" })));
+    const { emit } = renderDialog({ settings }, false);
+    await emit();
+    await waitFor(() => expect(screen.getByTestId("access")).toHaveTextContent("models"));
+    const dlg = await openDialog(user);
+    expect(dlg).toHaveClass("models-only");
+    expect(within(dlg).getByTestId("pickers")).toHaveAttribute("data-focus", "ticket");
+    expect(within(dlg).queryByRole("tablist")).toBeNull();
+    expect(within(dlg).queryByRole("button", { name: "Save settings" })).toBeNull();
+    expect(within(dlg).queryByRole("button", { name: "Discard changes" })).toBeNull();
+    expect(settings).toHaveBeenCalledTimes(1);
+    await user.keyboard("{Escape}");
+    expect(dlg).not.toHaveAttribute("open");
+  });
+});
+
+describe("SettingsDialog navigation", () => {
+  it("switches sections by tab, arrow keys with wrapping, Home and End", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await openDialog(user);
+    await loaded();
+    await user.click(screen.getByRole("tab", { name: "Board" }));
+    expect(screen.getByRole("tabpanel", { name: "Board" })).toBeVisible();
+    expect(feed()).toHaveValue(200);
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("tab", { name: "Flow" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Flow" })).toHaveFocus();
+    expect(screen.getByLabelText("Max open tickets")).toBeInTheDocument();
+    await user.keyboard("{End}");
+    expect(screen.getByRole("tab", { name: "All keys (JSON)" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("tab", { name: "Launches" })).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(screen.getByRole("tab", { name: "All keys (JSON)" })).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{Home}");
+    expect(screen.getByRole("tab", { name: "Launches" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Board" })).toHaveAttribute("tabindex", "-1");
+  });
+
+  it("switches sections from the phone select", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await openDialog(user);
+    await loaded();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Settings section" }), "runtime");
+    expect(screen.getByRole("tab", { name: "Runtime" })).toHaveAttribute("aria-selected", "true");
+    const runs = screen.getByLabelText("Runs at once");
+    expect(runs.closest(".conf-field")).toHaveTextContent("Needs restart");
+  });
+
+  it("keeps the workflow slots mounted while open and tells them when they show", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await openDialog(user);
+    expect(screen.getByTestId("workflow")).toHaveAttribute("data-active", "false");
+    await user.click(screen.getByRole("tab", { name: "Workflow" }));
+    expect(screen.getByTestId("workflow")).toHaveAttribute("data-active", "true");
+    await user.click(screen.getByRole("tab", { name: "Pools" }));
+    expect(screen.getByTestId("workflow")).toHaveAttribute("data-active", "false");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("workflow")).toBeNull();
+  });
+});
+
+describe("SettingsDialog loading", () => {
+  it("says when the settings can't load and tries again", async () => {
+    const user = userEvent.setup();
+    const settings = vi.fn().mockRejectedValueOnce(new ApiError("http", "boom", 500)).mockResolvedValue(view());
+    renderDialog({ settings });
+    await openDialog(user);
+    expect(await screen.findByText("Could not load settings.")).toBeInTheDocument();
+    expect(screen.getByText("boom")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Could not load settings: boom"));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await loaded();
+    expect(screen.queryByText("Could not load settings.")).toBeNull();
+  });
+});
+
+describe("SettingsDialog fields", () => {
+  it("shows Default until a field is set, then a Reset that puts the default back", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await openDialog(user);
+    await loaded();
+    await editFeed(user, "150");
+    expect(feed()).toHaveValue(150);
+    expect(screen.getByRole("status")).toHaveTextContent("Unsaved changes.");
+    expect(screen.getByTestId("pickers")).toHaveAttribute("data-held", "true");
+    const reset = screen.getByRole("button", { name: "Reset Activity feed to default" });
+    await user.click(reset);
+    expect(feed()).toHaveValue(200);
+    expect(feed()).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveTextContent("");
+  });
+
+  it("keeps a typed value that isn't a number and holds the save on it", async () => {
+    const user = userEvent.setup();
+    const { saveSettings } = renderDialog();
+    await openDialog(user);
+    await loaded();
+    await editFeed(user, "abc");
+    const field = feed().closest(".conf-field") as HTMLElement;
+    expect(within(field).getByText("Enter a number. Clear the field and type it again.")).toBeVisible();
+    expect(feed()).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("status")).toHaveTextContent("Fix 1 field before you save.");
+    expect(screen.getByRole("tab", { name: /Board/ })).toHaveTextContent("1 error");
+    await user.click(screen.getByRole("tab", { name: "Launches" }));
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(saveSettings).not.toHaveBeenCalled();
+    expect(feed()).toHaveFocus();
+  });
+
+  it("refuses broken JSON in All keys and locks the other sections", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await openDialog(user);
+    await loaded();
+    await user.click(screen.getByRole("tab", { name: "All keys (JSON)" }));
+    const file = screen.getByLabelText("The file");
+    expect(file).toHaveValue("{}");
+    fireEvent.input(file, { target: { value: "{" } });
+    expect(within(file.closest(".conf-field") as HTMLElement).getByText(/^Not valid JSON: /)).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("Fix All keys (JSON) before you edit another section or save.");
+    await user.click(screen.getByRole("tab", { name: "Board" }));
+    expect(screen.getByRole("tabpanel", { name: "Board" }).querySelector(".conf-body")).toHaveAttribute("inert");
+    await user.click(screen.getByRole("tab", { name: /All keys/ }));
+    expect(screen.getByLabelText("The file")).toHaveValue("{");
+    fireEvent.input(screen.getByLabelText("The file"), { target: { value: '{"board": {"feed": 9}}' } });
+    await user.click(screen.getByRole("tab", { name: "Board" }));
+    expect(feed()).toHaveValue(9);
+  });
+});
+
+describe("SettingsDialog save", () => {
+  it("PUTs the revision and the file, then reports a restart", async () => {
+    const user = userEvent.setup();
+    const settings = vi.fn().mockResolvedValueOnce(view()).mockResolvedValue(view({ board: { feed: 150 } }, { revision: "r2", restart: ["maxConcurrentRuns"] }));
+    const saveSettings = vi.fn(async () => ({ revision: "r2", restart: ["maxConcurrentRuns"], warnings: [] }));
+    renderDialog({ settings, saveSettings });
+    await openDialog(user);
+    await loaded();
+    await editFeed(user, "150");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(saveSettings).toHaveBeenCalledWith({ revision: "r1", file: { board: { feed: 150 } } });
+    expect(screen.getByRole("status")).toHaveTextContent("Saved. Waiting for a restart: maxConcurrentRuns.");
+    expect(await screen.findByText("Saved and waiting for a restart: maxConcurrentRuns.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save settings" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("shows a 422's field errors on the field, flags its tab and goes to it", async () => {
+    const user = userEvent.setup();
+    const saveSettings = vi.fn(async () =>
+      Promise.reject(new ApiError("http", "invalid config", 422, { error: "invalid config", errors: [{ field: "board.feed", message: "must be at least 1" }] })),
+    );
+    renderDialog({ saveSettings });
+    await openDialog(user);
+    await loaded();
+    await editFeed(user, "7");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Not saved. The file is unchanged.")).toBeInTheDocument();
+    const field = feed().closest(".conf-field") as HTMLElement;
+    expect(within(field).getByText("must be at least 1")).toBeVisible();
+    expect(screen.getByRole("tab", { name: /Board/ })).toHaveTextContent("1 error");
+    expect(feed()).toHaveFocus();
+    await user.click(screen.getByRole("tab", { name: "Flow" }));
+    await user.click(screen.getByRole("button", { name: "board.feed: must be at least 1" }));
+    expect(screen.getByRole("tab", { name: /Board/ })).toHaveAttribute("aria-selected", "true");
+    expect(feed()).toHaveFocus();
+  });
+
+  it("stops on a 409 and offers to load the changed file", async () => {
+    const user = userEvent.setup();
+    const settings = vi.fn().mockResolvedValueOnce(view()).mockResolvedValue(view({ board: { feed: 300 } }, { revision: "r9" }));
+    const saveSettings = vi.fn(async () => Promise.reject(new ApiError("http", "changed", 409)));
+    renderDialog({ settings, saveSettings });
+    await openDialog(user);
+    await loaded();
+    await editFeed(user, "7");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("The file changed on disk since you opened it.")).toBeInTheDocument();
+    expect(screen.getByText(/Your edits can't be saved over it\. Changed there: board\./)).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Not saved. The file changed on disk.");
+    expect(screen.getByRole("button", { name: "Save settings" })).toHaveAttribute("aria-disabled", "true");
+    await user.click(screen.getByRole("button", { name: "Discard my edits and load the file" }));
+    await waitFor(() => expect(feed()).toHaveValue(300));
+    expect(screen.queryByText("The file changed on disk since you opened it.")).toBeNull();
+  });
+
+  it("discards changes back to the file", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await openDialog(user);
+    await loaded();
+    const discard = screen.getByRole("button", { name: "Discard changes" });
+    expect(discard).toHaveAttribute("aria-disabled", "true");
+    await editFeed(user, "42");
+    expect(discard).not.toHaveAttribute("aria-disabled");
+    await user.click(discard);
+    expect(feed()).toHaveValue(200);
+    expect(screen.getByRole("status")).toHaveTextContent("Changes discarded.");
+    expect(discard).toHaveAttribute("aria-disabled", "true");
+  });
+});
+
+describe("SettingsDialog closing", () => {
+  it("asks before it drops unsaved changes", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    const dlg = await openDialog(user);
+    await loaded();
+    await editFeed(user, "42");
+    await user.keyboard("{Escape}");
+    const confirm = screen.getByRole("group", { name: "Discard your unsaved changes?" });
+    expect(confirm).toBeVisible();
+    expect(screen.getByRole("button", { name: "Keep editing" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Save settings", hidden: true })).not.toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(confirm).not.toBeVisible();
+    expect(feed()).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(confirm).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(confirm).not.toBeVisible();
+    expect(dlg).toHaveAttribute("open");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Discard and close" }));
+    expect(dlg).not.toHaveAttribute("open");
+    await openDialog(user);
+    await user.click(screen.getByRole("tab", { name: "Board" }));
+    expect(feed()).toHaveValue(200);
+    expect(screen.getByRole("status")).toHaveTextContent("");
+  });
+
+  it("closes on Escape when nothing changed and takes focus back to the opener", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    const dlg = await openDialog(user);
+    await loaded();
+    await user.keyboard("{Escape}");
+    expect(dlg).not.toHaveAttribute("open");
+    expect(screen.getByRole("button", { name: "Open settings" })).toHaveFocus();
+  });
+
+  it("handles the dialog's cancel event like Escape", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    const dlg = await openDialog(user);
+    await loaded();
+    await editFeed(user, "42");
+    fireEvent(dlg, new Event("cancel", { cancelable: true }));
+    expect(screen.getByRole("group", { name: "Discard your unsaved changes?" })).toBeVisible();
+    expect(dlg).toHaveAttribute("open");
+  });
+});
+
+describe("SettingsDialog pools", () => {
+  const pools = { fast: { driver: "codex", model: "gpt-5", members: [{ instanceId: "codex-a" }] } };
+  const models = vi.fn(async () => ({
+    instanceLabels: { "codex-a": "Codex A" },
+    providers: [{ id: "codex-a", driver: "codex", models: [{ id: "gpt-5", efforts: ["low", "high"] }] }],
+  }));
+
+  it("renames a pool and sends the rename with the save", async () => {
+    const user = userEvent.setup();
+    const settings = vi.fn(async () => view({ pools }));
+    const { saveSettings, store } = renderDialog({ settings, models });
+    await act(() => store.refreshModels());
+    await openDialog(user);
+    await loaded();
+    await user.click(screen.getByRole("tab", { name: "Pools" }));
+    expect(screen.getByRole("heading", { name: "fast" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Rename pool fast" }));
+    const name = screen.getByRole("textbox", { name: "New name for pool fast" });
+    expect(name).toHaveFocus();
+    await user.clear(name);
+    await user.click(screen.getByRole("button", { name: "Rename" }));
+    expect(screen.getByText("Give the pool a name.")).toBeInTheDocument();
+    await user.type(screen.getByRole("textbox", { name: "New name for pool fast" }), "quick");
+    await user.click(screen.getByRole("button", { name: "Rename" }));
+    expect(screen.getByRole("heading", { name: "quick" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rename pool quick" })).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveTextContent("Pool fast renamed to quick. Save to apply, or discard changes to bring the old name back.");
+    const before = models.mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(saveSettings).toHaveBeenCalledWith({ revision: "r1", file: { pools: { quick: pools.fast } }, renames: { fast: "quick" } });
+    await waitFor(() => expect(models.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("adds a pool with one empty member and offers the instances T3 lists", async () => {
+    const user = userEvent.setup();
+    const { store } = renderDialog({ models });
+    await act(() => store.refreshModels());
+    await openDialog(user);
+    await loaded();
+    await user.click(screen.getByRole("tab", { name: "Pools" }));
+    expect(screen.getByText("No pools yet.")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("New pool name"), "spare");
+    await user.click(screen.getByRole("button", { name: "Add pool" }));
+    expect(screen.getByRole("heading", { name: "spare" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Driver")).toHaveFocus();
+    const members = screen.getByRole("list", { name: "Members of spare" });
+    const instance = within(members).getByLabelText("Instance");
+    expect([...(instance as HTMLSelectElement).options].map((o) => o.text)).toEqual(["Choose an instance", "Codex A", "Type another value..."]);
+    await user.selectOptions(instance, "codex-a");
+    expect(screen.getByLabelText("Driver")).toHaveValue("codex");
+  });
+
+  it("polls member states only while the Pools tab shows", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const settingsPools = vi.fn(async () => ({ pools: [] }));
+    renderDialog({ settingsPools });
+    await openDialog(user);
+    await loaded();
+    await act(async () => vi.advanceTimersByTime(20000));
+    expect(settingsPools).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("tab", { name: "Pools" }));
+    await waitFor(() => expect(settingsPools).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/^States as of \d\d:\d\d, refreshed every 20 seconds\.$/)).toBeInTheDocument();
+    await act(async () => vi.advanceTimersByTime(20000));
+    expect(settingsPools).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole("tab", { name: "Board" }));
+    await act(async () => vi.advanceTimersByTime(40000));
+    expect(settingsPools).toHaveBeenCalledTimes(2);
+  });
+});

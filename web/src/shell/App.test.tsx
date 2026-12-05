@@ -69,9 +69,15 @@ describe("App shell", () => {
   it("hides the last session's board once the session is refused", async () => {
     const { store, sources } = renderApp();
     await act(async () => sources.last().emit("state", boardState({ cards: [card()] })));
-    vi.mocked(store.layoutClient.list).mockRejectedValueOnce(new ApiError("auth", "Pair this device again.", 401));
+    vi.mocked(store.layoutClient.list).mockRejectedValueOnce(
+      new ApiError("auth", "pairing session required", 401, { error: "pairing session required", auth: { kind: "pairing", reason: "missing", pairingUrl: "/pair" } }),
+    );
     await act(async () => store.refreshLayouts());
-    expect(screen.getByRole("alert")).toHaveTextContent("Pair this device again.");
+    expect(screen.getByRole("heading", { level: 1, name: "Session expired or revoked" })).toHaveFocus();
+    expect(screen.getByRole("alert")).toHaveTextContent("Session expired or revoked. This browser's remote session is no longer valid. Pair this device again to continue.");
+    expect(screen.getByRole("link", { name: "Open pairing page" })).toHaveAttribute("href", "/pair");
+    expect(screen.getByText("pairing session required")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Settings" })).not.toBeInTheDocument();
     expect(screen.queryByText("Merge PR #81 at d4db97c? Checks are green.")).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /execution slots used/ })).not.toBeInTheDocument();
   });

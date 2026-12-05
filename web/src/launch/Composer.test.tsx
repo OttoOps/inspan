@@ -57,7 +57,7 @@ describe("Launch and Ask drawer", () => {
     expect(launch).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("textbox", { name: "Issues to launch, one per line" })).toHaveFocus();
     expect(drawer().querySelector('[data-model="launch"]')).toHaveTextContent("Model: Claude · opus · high (default)");
-    expect(within(drawer()).getByRole("link", { name: "Change the launch model in Settings on the full board" })).toHaveAttribute("href", "/");
+    expect(within(drawer()).getByRole("button", { name: "Change the launch model in Settings" })).toHaveAttribute("aria-haspopup", "dialog");
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Launch tickets" })).toBeNull();
     await waitFor(() => expect(launch).toHaveFocus());
@@ -245,12 +245,12 @@ describe("Launch and Ask drawer", () => {
     const close = screen.getByRole("button", { name: "Close Launch and Ask" });
     close.focus();
     await user.tab({ shift: true });
-    expect(within(drawer()).getByRole("link", { name: /Change the launch model/ })).toHaveFocus();
+    expect(within(drawer()).getByRole("button", { name: /Change the launch model/ })).toHaveFocus();
     await user.tab();
     expect(close).toHaveFocus();
     within(drawer()).getByRole("heading", { name: "Launch tickets", level: 2 }).focus();
     await user.tab({ shift: true });
-    expect(within(drawer()).getByRole("link", { name: /Change the launch model/ })).toHaveFocus();
+    expect(within(drawer()).getByRole("button", { name: /Change the launch model/ })).toHaveFocus();
   });
 
   it("offers Show all when a short answer still overflows its box", async () => {

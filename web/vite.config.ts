@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import type { Connect, Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+import { E2E_REMOTE_HOST } from "./e2e/hosts.ts";
 import { E2E_READY, serveVoiceSocket } from "./e2e/voiceSocket.ts";
 
 const inspan = process.env.INSPAN_URL ?? "http://127.0.0.1:47731";
@@ -103,6 +104,7 @@ export default defineConfig({
     },
   },
   preview: {
+    allowedHosts: [E2E_REMOTE_HOST],
     proxy: {},
     headers: { "Content-Security-Policy": V2_CSP },
   },

@@ -1,19 +1,28 @@
 import { useEffect, useId, useRef } from "react";
 import { setShortcutsOn, useShortcutsOn } from "./shortcuts";
+import { VIEWS } from "./views";
 
-const KEYS: readonly (readonly [string, string])[] = [
-  ["1 to 4", "Dispatch, New issues, Queue & graph, Activity & Settled"],
-  ["g d, g n, g q, g a", "Go to Dispatch, New issues, Queue & graph, Activity & Settled"],
-  ["/", "Focus search; Esc clears it"],
-  ["j / k", "Next or previous card, row or graph issue"],
-  ["Shift+F10", "Actions for the focused New issues or Flow queue row, or graph issue"],
-  ["Enter, Space", "Open the focused card's or row's details, or fold the focused group"],
-  ["Esc", "Close details, restore a maximized pane, leave Edit layout, then clear search"],
-  ["[", "Fold the Workspace sidebar to icons, or open it again"],
-  ["l", "Launch tickets"],
-  ["a", "Ask your agent"],
+const DIGITS = `${VIEWS[0]?.digit ?? ""} to ${VIEWS[VIEWS.length - 1]?.digit ?? ""}`;
+const TITLES = VIEWS.map((v) => v.title).join(", ");
+
+export const KEYS: readonly (readonly [string, string])[] = [
+  ["j / k", "Next or previous card, row, group header or graph issue"],
+  [DIGITS, TITLES],
+  [VIEWS.map((v) => `g ${v.go}`).join(", "), `Go to ${TITLES}`],
+  ["Arrows", "Move between the view tabs, other tabs or graph issues once one has focus"],
+  ["Arrows on a divider", "Resize the panes beside it; Shift moves further, Home and End go all the way, Enter resets"],
+  ["l", "Open Launch"],
+  ["a", "Open Ask"],
   ["t", "Switch the theme"],
   ["d", "Compact or comfortable rows"],
+  ["[", "Fold the Workspace sidebar to icons, or open it again"],
+  ["/", "Focus search; Esc clears it"],
+  ["Enter, Space", "Open the focused card's or row's details, or fold the focused group"],
+  ["Shift+F10", "Actions for the focused New issues or Flow queue row, or graph issue"],
+  ["Ctrl+Enter in Launch", "Launch the issues you typed"],
+  ["Enter in Ask", "Ask; Shift+Enter adds a line"],
+  ["Esc", "Close details, Launch or Ask, restore a maximized pane, leave Edit layout, then clear search"],
+  ["Esc while dictating", "Cancel the dictation; your text stays"],
   ["?", "This list"],
 ];
 
@@ -54,9 +63,6 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
           </div>
         ))}
       </dl>
-      <p className="keys-note">
-        Settings and its keys are on the <a href="/">full board</a>.
-      </p>
       <div className="keys-foot">
         <label className="keys-switch">
           <input type="checkbox" checked={on} onChange={(e) => setShortcutsOn(e.target.checked)} /> Single-key shortcuts

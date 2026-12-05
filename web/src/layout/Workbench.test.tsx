@@ -19,7 +19,7 @@ import type { PrefStorage } from "../theme/prefs";
 import { CACHE_PREFIX } from "./document";
 import { PaneNavContext } from "./nav";
 import { Workbench, type WorkbenchProps } from "./Workbench";
-import { composerFakes } from "../test/apiFakes";
+import { composerFakes, settingsFakes } from "../test/apiFakes";
 
 interface Setup {
   sidebar?: boolean;
@@ -75,6 +75,7 @@ function renderWorkbench({ sidebar = false, bucket = "desktop", editing = false,
     putContext: vi.fn(async (id: string, body: ContextBody) => ({ context: { id, name: body.name ?? id, spec: body.spec ?? {}, createdAt: "", updatedAt: "" }, rev: 2 })),
     deleteContext: vi.fn(async (id: string) => ({ deleted: id, rev: 2 })),
     ...composerFakes(),
+    ...settingsFakes(),
   };
   const layouts: LayoutClient = {
     list: vi.fn(async () => boardLayouts()),

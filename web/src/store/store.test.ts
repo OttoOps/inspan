@@ -9,7 +9,7 @@ import { boardLayouts, boardState, card, flowView, newIssue as fixtureIssue, usa
 import { fakeEventSources } from "../test/fakeEventSource";
 import { run } from "../test/flow";
 import { activeTriage, BACKOFF_MAX_MS, BACKOFF_START_MS, createBoardStore, EVENTS_PATH, FLOW_POLL_MS, isStale, MODELS_RETRY_MS, ISSUE_LAND_MS, LAYOUTS_RETRIES, LAYOUTS_RETRY_MS } from "./store";
-import { composerFakes } from "../test/apiFakes";
+import { composerFakes, settingsFakes } from "../test/apiFakes";
 
 function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
   return {
@@ -42,6 +42,7 @@ function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
     putContext: vi.fn(async (id: string, body: ContextBody) => ({ context: { id, name: body.name ?? id, spec: body.spec ?? {}, createdAt: "", updatedAt: "" }, rev: 2 })),
     deleteContext: vi.fn(async (id: string) => ({ deleted: id, rev: 2 })),
     ...composerFakes(),
+    ...settingsFakes(),
     ...overrides,
   };
 }

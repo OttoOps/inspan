@@ -40,6 +40,7 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
   const pop = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const code = useRef<HTMLElement>(null);
+  const announced = useRef("");
   const id = useId();
 
   useEffect(() => {
@@ -48,11 +49,15 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
 
   const view = auth ? null : updateView(service?.update, running, page, hidden);
   const offer = view?.kind === "offer" ? view : null;
+  if (open && !offer) setOpen(false);
   const shown = open && offer !== null;
   const latest = offer?.latest ?? "";
+  const label = view ? (view.kind === "reload" ? `Reload for ${view.version}` : `Update to ${view.latest}`) : "";
 
   useEffect(() => {
-    if (latest) say(`Inspan ${latest} is available.`);
+    if (!latest || announced.current === latest) return;
+    announced.current = latest;
+    say(`Inspan ${latest} is available.`);
   }, [latest]);
 
   useOutside(shown, wrap, () => setOpen(false));
@@ -84,6 +89,7 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
           aria-expanded={view.kind === "offer" ? shown : undefined}
           aria-controls={view.kind === "offer" ? id : undefined}
           aria-haspopup={view.kind === "offer" ? "true" : undefined}
+          aria-label={label}
           title={
             view.kind === "reload"
               ? `Inspan now runs ${view.version}; this page came from ${page ?? "an older version"}. Reload to get the new board.`
@@ -92,7 +98,7 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
           onClick={() => (view.kind === "reload" ? window.location.reload() : shown ? close(true) : setOpen(true))}
         >
           <Icon name="update" />
-          <span className="hl">{view.kind === "reload" ? `Reload for ${view.version}` : `Update to ${view.latest}`}</span>
+          <span className="hl">{label}</span>
         </button>
       ) : null}
       {shown && offer ? (
@@ -134,11 +140,13 @@ export function DriftButton() {
   const drift = auth ? null : driftOf(skills);
   const [open, setOpen] = useState(false);
   const [said, say] = useState("");
-  const seen = useRef<string | null>(null);
+  const primed = useRef(false);
+  const announced = useRef("");
   const wrap = useRef<HTMLSpanElement>(null);
   const pop = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const id = useId();
+  if (open && !drift) setOpen(false);
   const shown = open && drift !== null;
   const fix = drift ? drift.fixes.join(", then ") : "";
   const tip = drift ? `${drift.lines.join(" ")} Fix: ${fix}` : "";
@@ -147,8 +155,11 @@ export function DriftButton() {
 
   useEffect(() => {
     if (!hasBoard) return;
-    if (seen.current !== null && tip && tip !== seen.current) say(`${label}. ${tip}`);
-    seen.current = tip;
+    if (tip && tip !== announced.current) {
+      announced.current = tip;
+      if (primed.current) say(`${label}. ${tip}`);
+    }
+    primed.current = true;
   }, [hasBoard, tip, label]);
 
   useOutside(shown, wrap, () => setOpen(false));
