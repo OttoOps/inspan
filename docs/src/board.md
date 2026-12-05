@@ -38,7 +38,7 @@ network route dies without closing the connection, since the service sends a
 `ping` event whenever the stream has been idle for 25 seconds. While offline, the panes, the telemetry
 counts and the section counts dim so stale numbers do not read as live. The
 board reconnects with growing waits, and at once when the browser comes back
-online or the tab becomes visible again.
+online or the tab becomes visible again. The board at `/v2` does the same.
 
 The slot count shows both budgets and reads like "3/4 active (1 free) ·
 5/8 open · 2 workers running":
