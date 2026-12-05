@@ -36,6 +36,7 @@ import {
   type Section,
 } from "./conf";
 import { buildSection, collectFields, type Item } from "./sections";
+import { applyEdits, confStash, editClashes, type ConfStash } from "./stash";
 
 export interface ProviderModel {
   id: string;
@@ -102,6 +103,7 @@ export interface ConfEnv {
   refreshModels(): void;
   flowChanged(): void;
   activeConf(sec: Section): string | undefined;
+  takeStash?(): ConfStash | null;
 }
 
 interface Unmixed {
@@ -165,6 +167,7 @@ export class ConfModel {
   alertText = "";
   alertSeq = 0;
 
+  private restored = false;
   private version = 0;
   private readonly listeners = new Set<() => void>();
 
@@ -621,6 +624,7 @@ export class ConfModel {
       } else {
         this.stale = null;
         this.apply(d);
+        this.restore();
       }
     } catch (err) {
       if (seq !== this.seq) return;
@@ -628,6 +632,30 @@ export class ConfModel {
       this.alert("Could not load settings: " + errText(err));
     }
     this.emit();
+  }
+
+  stash(): ConfStash | null {
+    if (!this.dirty()) return null;
+    return confStash({ revision: this.revision, tab: this.tab, base: this.base, draft: this.draft, bad: this.bad, renames: this.renames, newPool: this.newPool });
+  }
+
+  private restore(): void {
+    if (this.restored) return;
+    this.restored = true;
+    const s = this.env.takeStash?.();
+    if (!s || !this.base) return;
+    const clashes = s.revision === this.revision ? [] : editClashes(this.base, s.edits);
+    this.draft = applyEdits(this.base, s.edits);
+    this.bad = new Map(s.bad);
+    this.renames = new Map(s.renames);
+    this.newPool = s.newPool;
+    this.tab = s.tab;
+    this.said = "Your unsaved changes from before you signed in are back." + (s.held ? " Edits to upstreams and to keys that may hold a secret were not kept." : "");
+    if (clashes.length) {
+      this.stale = { changed: clashes.map(pathKey) };
+      this.alert("The file changed on disk since you opened it. Your edits can't be saved over it.");
+    }
+    this.buildAll();
   }
 
   resetDraft(): void {

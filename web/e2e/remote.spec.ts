@@ -94,3 +94,33 @@ test("pairing from the /v2 sign-in screen's link returns to /v2, and a bare pair
   await expect(page).toHaveURL(`${ORIGIN}/`);
   expect(redeemed).toEqual(["tok-1", "tok-2"]);
 });
+
+test("unsaved Settings edits come back after a refused save sends the device through pairing", async ({ page, isMobile }) => {
+  const file = { board: { feed: 150 } };
+  const settings = { path: "/home/me/.config/inspan/config.json", revision: "r1", file, values: file, defaults: { board: { feed: 200 } }, running: file, restart: null, errors: [] };
+  await serveBoard(page, boardState());
+  await page.route(/\/api\/settings\/pools$/, (route) => route.fulfill({ status: 200, json: { pools: [] } }));
+  await page.route(/\/api\/settings$/, (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ status: 200, json: settings })
+      : route.fulfill({ status: 401, json: { error: "pairing session required", auth: { kind: "pairing", reason: "expired", pairingUrl: "/pair" } } }),
+  );
+  await servePairing(page);
+  await page.goto(REMOTE);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  await expect(dlg.getByText(settings.path).first()).toBeVisible();
+  if (isMobile) await dlg.getByRole("combobox", { name: "Settings section" }).selectOption("board");
+  else await dlg.getByRole("tab", { name: "Board", exact: true }).click();
+  await dlg.getByRole("spinbutton", { name: "Activity feed" }).fill("120");
+  await dlg.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Session expired or revoked" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Open pairing page" }).click();
+  await page.getByLabel("Pairing URL or token").fill(`${ORIGIN}/pair#tok-1`);
+  await page.getByRole("button", { name: "Pair browser" }).click();
+  await expect(page).toHaveURL(REMOTE);
+  await expect(dlg.getByRole("spinbutton", { name: "Activity feed" })).toHaveValue("120");
+  await expect(dlg.getByRole("status").filter({ hasText: "Your unsaved changes from before you signed in are back." })).toBeVisible();
+  expect(await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith("inspan:v2:settings:")))).toEqual([]);
+});

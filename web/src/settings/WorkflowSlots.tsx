@@ -2,8 +2,11 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { WorkflowSlot } from "../api/board";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { useBoardStore } from "../store/react";
+import { stashTake, useAuthStash } from "./stash";
 import {
-  EMPTY_STATE,
+  wfRestore,
+  wfStash,
+  type WfStash,
   WF_HELP,
   WF_NONE,
   WF_SLOTS,
@@ -269,10 +272,12 @@ function Section({ slot, s, edit, save, clear }: { slot: WorkflowSlot; s: WfStat
   );
 }
 
-export function WorkflowSlots({ active, opened = 0 }: { active: boolean; opened?: number }) {
+export function WorkflowSlots({ active, opened = 0, keep = false }: { active: boolean; opened?: number; keep?: boolean }) {
   const store = useBoardStore();
-  const st = useRef<WfState>(EMPTY_STATE);
-  const [view, setView] = useState<WfState>(EMPTY_STATE);
+  const [first] = useState(() => wfRestore(stashTake<WfStash>("workflow")));
+  const st = useRef<WfState>(first);
+  const [view, setView] = useState<WfState>(first);
+  useAuthStash("workflow", () => (keep ? wfStash(st.current) : null));
   const reqSeq = useRef(0);
   const loads = useRef(new Set<AbortController>());
   const [said, setSaid] = useState({ text: "", urgent: false });

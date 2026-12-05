@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
+import type { ModelSlot } from "../api/board";
 import { useBoard, useBoardStore } from "../store/react";
 import { collectFields } from "./sections";
 import { CONF_POOL_POLL_MS, CONF_SECTIONS, errorWords, paintProblems, problemLine, SECTION_IDS, type Section } from "./conf";
@@ -8,6 +9,7 @@ import { Items } from "./items";
 import { ConfModel, type SettingsModels } from "./model";
 import { ModelPickers } from "./ModelPickers";
 import { useSettings } from "./SettingsProvider";
+import { stashPut, stashTake, useAuthStash, type ConfStash } from "./stash";
 import { WorkflowSlots } from "./WorkflowSlots";
 import "./settings.css";
 
@@ -53,6 +55,7 @@ export function SettingsDialog() {
           const st = store.getState();
           if (st.board?.flow || st.flow.data) void store.refreshFlow();
         },
+        takeStash: () => stashTake<ConfStash>("conf"),
         activeConf: (sec) => {
           const body = bodies.current.get(sec);
           const active = document.activeElement;
@@ -61,6 +64,18 @@ export function SettingsDialog() {
       }),
   );
   useSyncExternalStore(m.subscribe, m.getVersion);
+  useAuthStash("conf", () => (full && settings.open ? m.stash() : null));
+  useAuthStash("dialog", () => (settings.open ? { picker: settings.picker } : null));
+  const reopen = useRef(settings.show);
+  useEffect(() => {
+    const back = stashTake<{ picker: ModelSlot | null }>("dialog");
+    if (back) reopen.current(back.picker ?? null, null);
+  }, []);
+  useEffect(() => {
+    if (settings.access !== "models") return;
+    stashPut("conf", null);
+    stashPut("workflow", null);
+  }, [settings.access]);
   m.models = models.data as SettingsModels | null;
   m.modelsError = models.error ? "Could not refresh models: " + models.error.message : "";
   const [alertText, setAlertText] = useState("");
@@ -422,11 +437,12 @@ export function SettingsDialog() {
               askHeld={askHeld}
               onAskSaving={() => m.askSaving()}
               onAskSaved={() => m.askSaved()}
+              keep={open}
             />,
             pickerHome,
           )
         : null}
-      {opens && full ? createPortal(<WorkflowSlots active={open && m.tab === "workflow"} opened={opens} />, flowHome) : null}
+      {opens && full ? createPortal(<WorkflowSlots active={open && m.tab === "workflow"} opened={opens} keep={open} />, flowHome) : null}
     </dialog>
   );
 }

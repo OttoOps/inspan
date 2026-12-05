@@ -284,6 +284,23 @@ export function applySnapshot(s: WfState, d: WfData, seq: number): WfState | nul
   return { ...s, data: d, appliedSeq: Math.max(seq, s.appliedSeq), loadErr: "", draft };
 }
 
+export interface WfStash {
+  draft: SlotDrafts;
+}
+
+export function wfStash(s: WfState): WfStash | null {
+  let draft: SlotDrafts = {};
+  for (const slot of WF_SLOTS) if (s.dirty[slot] && s.draft[slot] !== undefined) draft = withDraft(draft, slot, s.draft[slot]);
+  return Object.keys(draft).length ? { draft } : null;
+}
+
+export function wfRestore(v: WfStash | null): WfState {
+  if (!v || !v.draft || typeof v.draft !== "object") return EMPTY_STATE;
+  const slots = WF_SLOTS.filter((slot) => v.draft[slot] !== undefined);
+  const flag = <T,>(x: T) => Object.fromEntries(slots.map((slot) => [slot, x]));
+  return { ...EMPTY_STATE, draft: v.draft, dirty: flag(true), msg: flag({ text: "Unsaved. Kept from before you signed in." }) };
+}
+
 export function resetDrafts(s: WfState): WfState {
   return { ...s, draft: s.data ? draftsFrom(s.data) : {}, dirty: {}, msg: {}, rowErr: {} };
 }

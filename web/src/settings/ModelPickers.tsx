@@ -29,6 +29,7 @@ import {
   type PickerForm,
   type PickerMode,
 } from "./models";
+import { stashTake, useAuthStash } from "./stash";
 import "./models.css";
 
 export interface ModelPickersProps {
@@ -37,9 +38,10 @@ export interface ModelPickersProps {
   askHeld: boolean;
   onAskSaving?: () => void;
   onAskSaved?: () => void | Promise<void>;
+  keep?: boolean;
 }
 
-export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSaved }: ModelPickersProps) {
+export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSaved, keep = false }: ModelPickersProps) {
   const store = useBoardStore();
   const snap = useBoard((s) => s.models);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
@@ -77,6 +79,7 @@ export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSav
           focus={focus === slot}
           opened={opened}
           held={slot === "ask" && askHeld}
+          keep={keep}
           applied={applied}
           announce={setSaid}
           {...(slot === "ask" ? { onSaving: onAskSaving, onSaved: onAskSaved } : {})}
@@ -92,6 +95,7 @@ interface SectionProps {
   focus: boolean;
   opened: number;
   held: boolean;
+  keep: boolean;
   applied: (reply: unknown) => ModelsData | null;
   announce: (text: string) => void;
   onSaving?: (() => void) | undefined;
@@ -110,14 +114,22 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-function PickerSection({ slot, data, focus, opened, held, applied, announce, onSaving, onSaved }: SectionProps) {
+function restored(slot: ModelSlot, data: ModelsData | null): SectionState | null {
+  const back = stashTake<{ form: PickerForm }>(`models:${slot}`);
+  if (!back?.form || typeof back.form !== "object") return null;
+  const form = { ...BLANK_FORM, ...back.form };
+  return { seen: data, form: data ? syncForm(data, slot, form, true) : form, dirty: true };
+}
+
+function PickerSection({ slot, data, focus, opened, held, keep, applied, announce, onSaving, onSaved }: SectionProps) {
   const store = useBoardStore();
   const p = PICKERS[slot];
   const ids = useId();
   const id = (part: string) => `${ids}-${part}`;
-  const [st, setSt] = useState<SectionState>(() => ({ seen: data, form: data ? syncForm(data, slot, BLANK_FORM, false) : BLANK_FORM, dirty: false }));
+  const [back] = useState(() => restored(slot, data));
+  const [st, setSt] = useState<SectionState>(() => back ?? { seen: data, form: data ? syncForm(data, slot, BLANK_FORM, false) : BLANK_FORM, dirty: false });
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ text: string; tone: Tone }>({ text: "", tone: "" });
+  const [msg, setMsg] = useState<{ text: string; tone: Tone }>({ text: back ? "Unsaved. Kept from before you signed in." : "", tone: "" });
   const modeBtns = useRef<Record<PickerMode, HTMLButtonElement | null>>({ model: null, pool: null });
 
   const [seenOpen, setSeenOpen] = useState(opened);
@@ -132,6 +144,7 @@ function PickerSection({ slot, data, focus, opened, held, applied, announce, onS
     setSt(cur);
   }
   const { form } = cur;
+  useAuthStash(`models:${slot}`, () => (keep && cur.dirty ? { form: cur.form } : null));
 
   const modeNow = useRef(form.mode);
   modeNow.current = form.mode;
