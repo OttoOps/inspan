@@ -9,6 +9,7 @@ import { fakeApi } from "../shell/harness";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
 import { boardLayouts, boardState } from "../test/fixtures";
+import { pr, ticket } from "../test/tickets";
 import { fakeEventSources } from "../test/fakeEventSource";
 
 const MODELS: ModelsView = {
@@ -45,7 +46,10 @@ const drawer = () => screen.getByRole("dialog", { name: /Launch tickets|Ask your
 const top = (which: "launch" | "ask") => document.querySelector<HTMLButtonElement>(`.top [data-composer="${which}"]`)!;
 const go = () => document.getElementById("launch-btn")!;
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe("Launch and Ask drawer", () => {
   it("opens from the top bar and the l and a keys, and closes back to its opener", async () => {
@@ -184,6 +188,20 @@ describe("Launch and Ask drawer", () => {
     await user.click(within(first).getByRole("button", { name: 'Settle the question "What is stuck?"' }));
     expect(api.settleAsk).toHaveBeenCalledWith("a1", true);
     expect(within(answers).queryByRole("button", { name: 'Settle the question "Cut a release"' })).toBeNull();
+  });
+
+  it("draws board reference tokens in an answer and leaves the drawer for the ticket's row", async () => {
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => window.setTimeout(() => cb(performance.now()), 16));
+    const user = userEvent.setup();
+    const asks: BoardState["asks"] = [{ id: "a1", question: "What is open?", status: "answered", at: "2026-12-01T10:00:00Z", answer: "[[ticket:widgets#12]] has [[pr:widgets#81]]; [[nope:x]] stays." }];
+    await setup({}, { asks, tree: [ticket(12, { status: "running", link: null, pr: pr(81) })] });
+    await user.click(top("ask"));
+    const first = within(screen.getByRole("list", { name: "Answers" })).getAllByRole("listitem")[0]!;
+    expect(first).toHaveTextContent("widgets#12 has #81; x stays.");
+    expect(within(first).getByRole("link", { name: /^Open PR #81, / })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
+    await user.click(within(first).getByRole("button", { name: "Show widgets#12 in Issues in progress" }));
+    expect(screen.queryByRole("dialog", { name: /Launch tickets|Ask your agent/ })).toBeNull();
+    await waitFor(() => expect(document.querySelector('.ix-row[data-thread="th-12"] .ix-t')).toHaveFocus());
   });
 
   it("shows why an ask failed", async () => {

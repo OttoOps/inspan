@@ -13,6 +13,7 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import type { LayoutClient } from "../api/layouts";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
+import { ticket } from "../test/tickets";
 import { boardLayouts, boardState, card, flowView, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { NeedsYou, useNeedsYouSummary } from "./NeedsYou";
@@ -299,6 +300,35 @@ describe("Needs you pane", () => {
     expect(full.previousElementSibling).toHaveTextContent("The docs fix.");
     await user.click(full);
     expect(screen.getByRole("dialog", { name: "widgets#12" })).toBeInTheDocument();
+  });
+
+  it("draws board reference tokens on the tile and in the full message", async () => {
+    const tree = [ticket(14, { thread: "th-14", label: "widgets#14", status: "running", link: "https://app.t3.codes/threads/p/th-14" })];
+    const body = "Blocked on [[ticket:widgets#14]].\n\n**ACTION NEEDED:** reply \"merge\" to merge [[pr:widgets#81]] once [[ticket:widgets#14]] lands, here: https://github.com/acme/widgets/pull/81";
+    const { user } = await mount(
+      boardState({ tree, cards: [card({ text: "**ACTION NEEDED:** merge once [[ticket:widgets#14]] lands, here: https://github.com/acme/widgets/pull/81" })] }),
+      { api: { message: vi.fn(async () => ({ body, from: "worker-1" })) } },
+    );
+    const c = screen.getByRole("article", { name: /^widgets#12, / });
+    expect(c).toHaveAccessibleName(expect.stringContaining("widgets#14 lands"));
+    expect(within(c).getByRole("link", { name: "Open thread widgets#14, running" })).toHaveAttribute("href", "https://app.t3.codes/threads/p/th-14");
+    await pick(user, "c1 widgets#12", "Full message for c1 widgets#12");
+    const d = await screen.findByRole("dialog", { name: "widgets#12" });
+    await tick(0);
+    expect(within(d).getAllByRole("link", { name: "Open thread widgets#14, running" }).length).toBeGreaterThan(0);
+    expect(d).not.toHaveTextContent("[[");
+  });
+
+  it("draws tokens in the full message's answer explanations", async () => {
+    const tree = [ticket(17, { thread: "th-17", label: "widgets#17", status: "running", link: "https://app.t3.codes/threads/p/th-17" })];
+    const body = '**ACTION NEEDED:** reply "merge" to include [[ticket:widgets#17]], or "hold" to stop, here: https://github.com/acme/widgets/pull/81';
+    const { user } = await mount(boardState({ tree, cards: [card({ text: body })] }), { api: { message: vi.fn(async () => ({ body, from: "worker-1" })) } });
+    await pick(user, "c1 widgets#12", "Full message for c1 widgets#12");
+    const d = await screen.findByRole("dialog", { name: "widgets#12" });
+    await tick(0);
+    const opts = within(d).getByRole("group", { name: "Answers" });
+    expect(within(opts).getByRole("link", { name: "Open thread widgets#17, running" })).toBeInTheDocument();
+    expect(opts).not.toHaveTextContent("[[");
   });
 
   it("sorts blockers first and counts them in the summary bar", async () => {

@@ -2,7 +2,7 @@ import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardState } from "../api/generated/BoardState";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
-import { boardState, newIssue } from "../test/fixtures";
+import { boardState, card, newIssue } from "../test/fixtures";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
 import { PaneNavContext } from "../layout/nav";
@@ -101,6 +101,25 @@ describe("Finished pane", () => {
     expect(api.settleAsk).toHaveBeenCalledWith("a2", false);
   });
 
+  it("draws board reference tokens in a settled answer", async () => {
+    const asks = [{ id: "a3", question: "What shipped?", at: "2026-12-01T10:00:00Z", answer: "[[ticket:widgets#12]] merged [[pr:widgets#81]]." }] as unknown as JsonValue[];
+    const { user } = await mount(archive({ settled: { ...archive().settled, asks } }));
+    await user.click(screen.getByRole("tab", { name: /^Settled/ }));
+    const row = within(screen.getByRole("list", { name: "Settled tickets and asks" })).getAllByRole("listitem").find((el) => el.textContent?.includes("What shipped?"))!;
+    expect(row.querySelector(".fin-a")).toHaveTextContent("widgets#12 merged #81.");
+    expect(within(row).getByRole("link", { name: "Open thread widgets#12, done" })).toHaveAttribute("href", "https://example.test/t/12");
+    expect(within(row).getByRole("link", { name: /^Open PR #81, / })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
+  });
+
+  it("resolves a card token against the time the answer came, not the question", async () => {
+    const asks = [{ id: "a4", question: "What waits?", at: "2026-12-01T09:00:00Z", answeredAt: "2026-12-01T11:00:00Z", answer: "Only [[card:b7]]." }] as unknown as JsonValue[];
+    const cards = [card({ id: "b7", ticket: "th-12", at: "2026-12-01T10:00:00Z" })];
+    const { user } = await mount(archive({ cards, settled: { ...archive().settled, asks } }));
+    await user.click(screen.getByRole("tab", { name: /^Settled/ }));
+    const row = within(screen.getByRole("list", { name: "Settled tickets and asks" })).getAllByRole("listitem").find((el) => el.textContent?.includes("What waits?"))!;
+    expect(row.querySelector('[data-ref="card"]')).not.toBeNull();
+  });
+
   it("reports a failed action and lets it be dismissed", async () => {
     const { api, user } = await mount(archive());
     vi.mocked(api.settleTicket).mockRejectedValueOnce(new Error("ticket is still open"));
@@ -186,15 +205,6 @@ describe("Finished pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("1/2 1 to settle");
     await find("nothing like this");
     expect(screen.getByTestId("summary")).toHaveTextContent("0/2 None match");
-  });
-
-  it("draws board references in a settled answer as plain ids", async () => {
-    const asks = [{ id: "a4", question: "What shipped?", answer: "Merged [[pr:widgets#81]] for [[ticket:widgets#12]]." }] as unknown as JsonValue[];
-    const { user } = await mount(archive({ settled: { tickets: [], asks } }));
-    await user.click(screen.getByRole("tab", { name: /^Settled/ }));
-    const list = screen.getByRole("list", { name: "Settled tickets and asks" });
-    expect(list).toHaveTextContent("Merged widgets#81 for widgets#12.");
-    expect(list).not.toHaveTextContent("[[");
   });
 
   it("opens the dismissed New issues list when nothing new is waiting", async () => {

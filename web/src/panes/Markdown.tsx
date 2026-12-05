@@ -2,6 +2,7 @@ import { Fragment, type MouseEvent, type ReactNode } from "react";
 import { useOptionalBoardStore } from "../store/react";
 import { mdPlain, type Block, type Line, type ListBlock } from "./markdown";
 import { safeUrl } from "./needs";
+import { RefTok } from "./RefChip";
 
 function MdLink({ href, children }: { href: string; children: ReactNode }) {
   const store = useOptionalBoardStore();
@@ -22,6 +23,7 @@ export function Inlines({ line }: { line: Line }) {
       {line.map((n, i) => {
         if (n.t === "text") return <Fragment key={i}>{n.s}</Fragment>;
         if (n.t === "code") return <code key={i}>{n.s}</code>;
+        if (n.t === "tok") return <RefTok key={i} tok={n} />;
         if (n.t === "b")
           return (
             <strong key={i}>

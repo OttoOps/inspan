@@ -14,6 +14,7 @@ import { actionText, askCovered, gateBody, gateParts, linkName, mdBlocks, mdTooB
 import { Lines, Markdown } from "./Markdown";
 import { isInspected, useInspector } from "./inspect";
 import "./needs.css";
+import { REPLY_EVENT, RefLeave, RefText, RefTime } from "./RefChip";
 
 const UNDO_TICK_MS = 100;
 const TONE_ICON: Record<Tone, IconName> = { gate: "gate", fail: "blocker", report: "report" };
@@ -316,6 +317,16 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     setReplying(true);
   };
 
+  const openReplyNow = useRef(openReply);
+  openReplyNow.current = openReply;
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const on = () => openReplyNow.current();
+    el.addEventListener(REPLY_EVENT, on);
+    return () => el.removeEventListener(REPLY_EVENT, on);
+  }, []);
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const text = draft.trim();
@@ -348,9 +359,10 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   ];
 
   const ageText = age(card.at, now) || card.atLocal;
-  const label = `${card.label ?? "No ticket"}, ${lead}`;
+  const label = `${card.label ?? "No ticket"}, ${untok(lead)}`;
 
   return (
+    <RefTime at={card.at}>
     <article
       ref={root}
       tabIndex={-1}
@@ -471,13 +483,13 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           {send.error}
         </p>
       ) : null}
-      <p ref={titleEl} className="nc-title nc-open" title={heading ? lead : plain(card.text)} onClick={openDetails}>
-        {lead}
+      <p ref={titleEl} className="nc-title nc-open" title={heading ? untok(lead) : plain(card.text)} onClick={openDetails}>
+        <RefText text={lead} />
       </p>
       <div className="nc-body">
         {rest ? (
           <p ref={askEl} className="nc-q nc-open" title={plain(card.text)} onClick={openDetails}>
-            {rest}
+            <RefText text={rest} />
           </p>
         ) : null}
         {cut || titleCut || more ? (
@@ -495,6 +507,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         ) : null}
       </div>
     </article>
+    </RefTime>
   );
 }
 
@@ -528,7 +541,7 @@ function FullMessage({ card, ask, blocked, onClose, onAnswer }: { card: PlacedCa
     if (!card.handle) return;
     let live = true;
     store.readMessage(card.handle).then(
-      (m) => live && setMsg({ state: "ok", text: untok(m.body), from: m.from ?? null }),
+      (m) => live && setMsg({ state: "ok", text: m.body, from: m.from ?? null }),
       (e: unknown) => live && setMsg({ state: "error", text: errorText(e) }),
     );
     return () => {
@@ -554,7 +567,7 @@ function FullMessage({ card, ask, blocked, onClose, onAnswer }: { card: PlacedCa
   const vouched = thread.state === "ok" && (card.handle ? msg.state === "ok" && !!expected && thread.thread === expected : (thread.thread ?? null) === expected);
   const moved = thread.state === "ok" && !unverified && !vouched && !(card.handle && msg.state === "loading");
   const said0 = vouched ? thread.text.trim() : "";
-  const same = said0 !== "" && msg.state === "ok" && said0 === msg.text.trim();
+  const same = said0 !== "" && msg.state === "ok" && said0 === untok(msg.text).trim();
   const note =
     thread.state === "loading" || (card.handle && msg.state === "loading")
       ? "Loading the thread's last message."
@@ -578,14 +591,16 @@ function FullMessage({ card, ask, blocked, onClose, onAnswer }: { card: PlacedCa
   const ok = !!card.handle && msg.state === "ok";
   const raw = ok && mdTooBig(msg.text);
   const parts = ok && !raw ? gateParts(options, gateBody(msg.text)) : { ask: null, why: [], subs: [], blocks: [] };
-  const act = (ok ? actionText(msg.text) : null) ?? untok(card.text);
-  const full = ok && act !== untok(card.text) ? parseAsk({ text: act, label: card.label, prUrl: card.prUrl }) : ask;
+  const act = (ok ? actionText(msg.text) : null) ?? card.text;
+  const full = ok && untok(act) !== untok(card.text) ? parseAsk({ text: act, label: card.label, prUrl: card.prUrl }, true) : ask;
   const said = optWhy(act, options);
   const why = options.map((_, i) => parts.why[i] ?? said[i] ?? null);
-  const rows = options.length >= 2 && options.every((_, i) => !parts.why[i] && !parts.subs[i]?.length && said[i]) && askCovered(act, options);
+  const rows = options.length >= 2 && options.every((_, i) => !parts.why[i] && !parts.subs[i]?.length && said[i]) && askCovered(untok(act), options);
   const here = full.link && safeUrl(full.link.href) ? full.link : null;
 
   return (
+    <RefTime at={card.at}>
+    <RefLeave.Provider value={() => close.current()}>
     <dialog
       ref={dialog}
       className="nc-dlg"
@@ -622,7 +637,7 @@ function FullMessage({ card, ask, blocked, onClose, onAnswer }: { card: PlacedCa
               <Lines lines={parts.ask} />
             </p>
           ) : rows ? null : (
-            <p className="nc-dlg-ask">{full.ask || card.id}</p>
+            <p className="nc-dlg-ask">{full.ask ? <RefText text={full.ask} /> : card.id}</p>
           )}
           {options.length ? (
             <div className="nc-dlg-opts" role="group" aria-label="Answers">
@@ -643,7 +658,7 @@ function FullMessage({ card, ask, blocked, onClose, onAnswer }: { card: PlacedCa
                     </button>
                     {w || parts.subs[i]?.length ? (
                       <div className="nc-dlg-why">
-                        {w ? typeof w === "string" ? w : <Lines lines={w} /> : null}
+                        {w ? typeof w === "string" ? <RefText text={w} /> : <Lines lines={w} /> : null}
                         {parts.subs[i]?.length ? <Markdown blocks={parts.subs[i] ?? []} kv className="md nc-md" /> : null}
                       </div>
                     ) : null}
@@ -657,7 +672,9 @@ function FullMessage({ card, ask, blocked, onClose, onAnswer }: { card: PlacedCa
               {blocked === "offline" ? "The board is offline. Answers wait until it reconnects." : "A reply to this card is already being sent."}
             </p>
           ) : null}
-          {!ok && full.detail ? <p className="nc-dlg-meta">{full.detail}</p> : null}
+          {!ok && full.detail ? <p className="nc-dlg-meta">
+              <RefText text={full.detail} />
+            </p> : null}
           {here ? (
             <p className="nc-dlg-here">
               <ThreadLink href={here.href} label={linkName(here.href, here.text)}>
@@ -670,12 +687,12 @@ function FullMessage({ card, ask, blocked, onClose, onAnswer }: { card: PlacedCa
           <section>
             <h3>Details</h3>
             {raw ? (
-              <pre className="nc-raw">{msg.text}</pre>
+              <pre className="nc-raw">{untok(msg.text)}</pre>
             ) : ok ? (
               <Markdown blocks={parts.blocks} kv className="md nc-md" />
             ) : (
               <p className="nc-dlg-meta" data-state={msg.state}>
-                {msg.state === "loading" ? "Loading..." : msg.text}
+                {msg.state === "loading" ? "Loading..." : untok(msg.text)}
               </p>
             )}
           </section>
@@ -700,6 +717,8 @@ function FullMessage({ card, ask, blocked, onClose, onAnswer }: { card: PlacedCa
         </p>
       ) : null}
     </dialog>
+    </RefLeave.Provider>
+    </RefTime>
   );
 }
 
@@ -725,7 +744,7 @@ export function NeedsYou() {
   const filter = useBoardFilter();
   const all = useMemo(() => (cards && tree ? sortCards(cards, fx, tree) : []), [cards, tree, fx]);
   const sorted = useMemo(() => all.filter(filter.card), [all, filter]);
-  const asks = useMemo(() => new Map(sorted.map((c) => [cardKey(c), parseAsk(c)])), [sorted]);
+  const asks = useMemo(() => new Map(sorted.map((c) => [cardKey(c), parseAsk(c, true)])), [sorted]);
   const bn = useMemo(() => (cards && tree ? bottleneckOf(cards, fx, tree) : null), [cards, tree, fx]);
   const fullCard = full ? (sorted.find((c) => cardKey(c) === full.key) ?? null) : null;
   const pane = useRef<HTMLDivElement>(null);
@@ -831,7 +850,7 @@ export function NeedsYou() {
             <li key={key} className="nc-item" data-key={key}>
               <NeedsTile
                 card={card}
-                ask={asks.get(key) ?? parseAsk(card)}
+                ask={asks.get(key) ?? parseAsk(card, true)}
                 send={send}
                 title={ticketTitle(ticketOf(card, tree))}
                 bottleneck={bn?.cardId === card.id ? bn.text : null}
@@ -848,7 +867,7 @@ export function NeedsYou() {
       {fullCard ? (
         <FullMessage
           card={fullCard}
-          ask={asks.get(cardKey(fullCard)) ?? parseAsk(fullCard)}
+          ask={asks.get(cardKey(fullCard)) ?? parseAsk(fullCard, true)}
           blocked={offline ? "offline" : sends.some((x) => x.id === fullCard.id && x.inst === cardInstance(fullCard) && x.phase !== "failed") ? "sending" : null}
           onClose={closeFull}
           onAnswer={answerFull}

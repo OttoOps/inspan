@@ -149,12 +149,13 @@ export interface Ask {
   link: AskLink | null;
 }
 
-export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl">): Ask {
+export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl">, keepToks = false): Ask {
   const { pre, line } = actionOf(card.text);
   const code: string[] = [];
   const keep = (t: string) =>
     t.replace(/`([^`]+)`|\[\[[a-z]+:[^[\]\n]+\]\]/g, (tok, x: string | undefined) => "" + (code.push(x === undefined ? tok : x) - 1) + "");
   const back = (t: string) => t.replace(/(\d+)/g, (_, i: string) => code[Number(i)] ?? "");
+  const done = keepToks ? (t: string) => t : untok;
   let s = unmark(keep(outside(outside(line, / here:\s*`(https?:\/\/[^`]+)`/, " here: $1"), /,? here:\s*(`[^`]+`)/, ": $1")))
     .replace(/\s+/g, " ")
     .trim();
@@ -188,8 +189,8 @@ export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl">): As
   const at = hereUrl(card.text);
   const full = card.prUrl && /^https?:\/\//.test(card.prUrl) ? card.prUrl : null;
   return {
-    ask: untok(back(namePrs(tidy(typed), prs, issues))),
-    detail: untok(back(detail)),
+    ask: done(back(namePrs(tidy(typed), prs, issues))),
+    detail: done(back(detail)),
     link: linkOf(full ?? at ?? bare),
   };
 }

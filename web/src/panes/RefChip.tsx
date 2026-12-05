@@ -1,0 +1,253 @@
+import { createContext, Fragment, useContext, type ReactNode } from "react";
+import { cardKey } from "../api/board";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import { useOptionalComposer } from "../launch/ComposerProvider";
+import { useBoard } from "../store/react";
+import { useInspector, type InspectTarget } from "./inspect";
+import { Mark, type MarkState } from "./Mark";
+import type { Inline } from "./markdown";
+import { FAIL_KINDS } from "./needs";
+import { ThreadLink } from "./NeedsYou";
+import { refIndex, resolveTok, tokSplit, type Ref } from "./refs";
+import "./refs.css";
+
+type Tok = Extract<Inline, { t: "tok" }>;
+
+const RefAt = createContext<number>(Number.NaN);
+
+export function RefTime({ at, children }: { at: string | null | undefined; children: ReactNode }) {
+  return <RefAt.Provider value={at ? Date.parse(at) : Number.NaN}>{children}</RefAt.Provider>;
+}
+
+export const CardGo = createContext<((id: string, then?: (card: HTMLElement) => void) => void) | null>(null);
+
+export type TicketWhere = "issues" | "done" | "settled";
+
+export const TicketGo = createContext<((thread: string, label: string, where: TicketWhere) => void) | null>(null);
+
+export const RefLeave = createContext<(() => void) | null>(null);
+
+export const REPLY_EVENT = "inspan:reply";
+
+function useLeave(): () => boolean {
+  const composer = useOptionalComposer();
+  const leave = useContext(RefLeave);
+  const inspector = useInspector();
+  return () => {
+    let left = false;
+    if (leave) {
+      leave();
+      left = true;
+    }
+    if (inspector.current) {
+      inspector.close(false);
+      left = true;
+    }
+    if (composer?.open) {
+      composer.close(false);
+      left = true;
+    }
+    return left;
+  };
+}
+
+function useGo(): (target: InspectTarget, from: HTMLElement) => void {
+  const { inspect } = useInspector();
+  const leave = useLeave();
+  return (target, from) => inspect(target, leave() ? null : from);
+}
+
+function useTicketGo(): (thread: string, label: string, where: TicketWhere, from: HTMLElement) => void {
+  const ticketGo = useContext(TicketGo);
+  const leave = useLeave();
+  const go = useGo();
+  return (thread, label, where, from) => {
+    if (!ticketGo) return go({ kind: "ticket", key: thread, worker: null }, from);
+    leave();
+    ticketGo(thread, label, where);
+  };
+}
+
+function useCardGo(): (c: PlacedCard, then?: (tile: HTMLElement) => void) => void {
+  const cardGo = useContext(CardGo);
+  const leave = useLeave();
+  const { inspect } = useInspector();
+  return (c, then) => {
+    leave();
+    if (!cardGo) return inspect({ kind: "card", key: c.id }, null);
+    cardGo(c.id, (el) => {
+      if (el.closest<HTMLElement>(".nc-item")?.dataset.key === cardKey(c)) then?.(el);
+    });
+  };
+}
+
+function CardActs({ c, name }: { c: PlacedCard; name: string }) {
+  const go = useCardGo();
+  const answerable = !!(c.ticket || c.flow);
+  return (
+    <>
+      {(answerable ? c.options : []).map((o, i) => (
+        <button
+          key={o}
+          type="button"
+          className="ref-btn"
+          aria-label={`${o}, reply to ${name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            go(c, (tile) => {
+              const b = tile.querySelector<HTMLButtonElement>(`button[data-opt="${i + 1}"]`);
+              if (b && b.getAttribute("aria-disabled") !== "true") b.click();
+            });
+          }}
+        >
+          {o}
+        </button>
+      ))}
+      {c.ticket ? (
+        <button
+          type="button"
+          className="ref-btn ref-quiet"
+          aria-label={`Reply in your own words to ${name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            go(c, (tile) => tile.dispatchEvent(new CustomEvent(REPLY_EVENT)));
+          }}
+        >
+          Reply
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+const WHERE_WORD: Record<TicketWhere, string> = { issues: "Issues in progress", done: "Finished, Done", settled: "Finished, Settled" };
+
+function Dot({ state }: { state: MarkState }) {
+  return (
+    <span className="ref-dot" aria-hidden="true">
+      <Mark state={state} word="" />
+    </span>
+  );
+}
+
+function Ext({ href, label, className, children }: { href: string; label: string; className?: string; children?: string }) {
+  return (
+    <a className={className} href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={label}>
+      {children}
+    </a>
+  );
+}
+
+function Chip({ r }: { r: Ref }) {
+  const ticketGo = useTicketGo();
+  const cardGo = useCardGo();
+  if (r.kind === "pr") {
+    const { pr, mark, word } = r.chip;
+    const name = `PR #${pr.number}, ${word}`;
+    return (
+      <span className="ref" data-ref="pr" title={name}>
+        <Dot state={mark} />
+        <ThreadLink href={pr.url} label={`Open ${name}`}>{`#${pr.number}`}</ThreadLink>
+      </span>
+    );
+  }
+  if (r.kind === "issue")
+    return (
+      <span className="ref" data-ref="issue" title={`Issue ${r.ref}`}>
+        <Ext href={r.url} label={`Issue ${r.ref} on GitHub`}>
+          {r.label}
+        </Ext>
+      </span>
+    );
+  if (r.kind === "commit") {
+    const name = `Commit ${r.label}, ${r.what}`;
+    return (
+      <span className="ref" data-ref="commit" title={`Commit ${r.sha}, ${r.what}`}>
+        {r.url ? (
+          <Ext href={r.url} label={name}>
+            {r.label}
+          </Ext>
+        ) : (
+          <span className="rl">{r.label}</span>
+        )}
+      </span>
+    );
+  }
+  if (r.kind === "card") {
+    const c = r.c;
+    const name = `card ${c.id}${c.label ? ` for ${c.label}` : ""}`;
+    return (
+      <span className="ref" data-ref="card" title={name}>
+        <button
+          type="button"
+          className="rl linkish"
+          aria-label={`Go to ${name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            cardGo(c);
+          }}
+        >
+          <Dot state={c.kind === "report" ? "done" : FAIL_KINDS.has(c.kind) ? "fail" : "need"} />
+          {c.id}
+        </button>
+        <CardActs c={c} name={`${c.id}${c.label ? ` ${c.label}` : ""}`} />
+      </span>
+    );
+  }
+  const name = `${r.label}, ${r.word}`;
+  const open = r.link ? (
+    <ThreadLink href={r.link} label={`Open ${r.kind === "worker" ? "worker thread" : "thread"} ${name}`}>
+      {r.label}
+    </ThreadLink>
+  ) : (
+    <span className="rl">{r.label}</span>
+  );
+  if (r.kind === "worker")
+    return (
+      <span className="ref" data-ref="worker" title={name}>
+        <Dot state={r.mk} />
+        {open}
+      </span>
+    );
+  const t = r.t;
+  const card = r.cards[0];
+  const where: TicketWhere = r.settled ? "settled" : t.done ? "done" : "issues";
+  const goSaid = card ? `Go to card ${card.id} for ${r.label}` : `Show ${r.label} in ${WHERE_WORD[where]}`;
+  return (
+    <span className="ref" data-ref="ticket" title={name}>
+      <Dot state={r.mk} />
+      {open}
+      {t.thread ? (
+        <button
+          type="button"
+          className="ri go"
+          aria-label={goSaid}
+          title={goSaid}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (card) cardGo(card);
+            else ticketGo(t.thread ?? "", r.label, where, e.currentTarget);
+          }}
+        />
+      ) : null}
+      {r.gh ? <Ext className="ri gh" href={r.gh} label={`Issue ${r.issue} on GitHub`} /> : null}
+    </span>
+  );
+}
+
+export function RefTok({ tok }: { tok: Tok }) {
+  const until = useContext(RefAt);
+  const board = useBoard((s) => s.board);
+  const r = board ? resolveTok(refIndex(board), tok, until) : null;
+  return r ? <Chip r={r} /> : <>{tok.id + tok.cut}</>;
+}
+
+export function RefText({ text }: { text: string }) {
+  return (
+    <>
+      {tokSplit(text).map((p, i) => (
+        <Fragment key={i}>{p.t === "text" ? p.s : <RefTok tok={p} />}</Fragment>
+      ))}
+    </>
+  );
+}
