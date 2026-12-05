@@ -64,6 +64,18 @@ describe("Needs you live updates", () => {
     expect(keys()).toEqual(["c2"]);
   });
 
+  it("lets each stand-in go after its own four seconds", async () => {
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2, c3] }));
+    fireEvent.pointerEnter(list());
+    await emit(boardState({ rev: 2, cards: [c2, c3] }));
+    await act(() => vi.advanceTimersByTimeAsync(4000));
+    expect(keys()).toEqual(["c3", "c2"]);
+    await emit(boardState({ rev: 3, cards: [c3] }));
+    expect(keys()).toEqual(["c3", "gone:c2 resolved"]);
+    await act(() => vi.advanceTimersByTimeAsync(4000));
+    expect(keys()).toEqual(["c3"]);
+  });
+
   it("drops the stand-ins when the list goes live again", async () => {
     const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
     fireEvent.pointerEnter(list());
