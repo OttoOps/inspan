@@ -899,12 +899,21 @@ impl Wf {
     async fn verified_notice_renames(&self, run: &FlowRun) -> Result<HashMap<String, String>> {
         let known = self.repo_identities();
         let mine = |k: &String| known.get(k).is_some_and(|r| r.eq_ignore_ascii_case(k));
-        let evidence: Vec<String> = self.notice_renames(run)?.into_keys().filter(|k| !mine(k)).collect();
+        let current = self.notice_renames(run)?;
+        let live = run.live_epic(&current).and_then(|e| e.rsplit_once('#').map(|(r, _)| r.to_string()));
+        let moved = |k: &String| {
+            run.members.iter().chain(&run.nested).any(|i| i.renamed_from().is_some_and(|o| o.eq_ignore_ascii_case(k)))
+        };
+        let names_epic =
+            |k: &String| live.as_deref().is_some_and(|l| canonicalize_repo(&current, k).eq_ignore_ascii_case(l));
+        let evidence: Vec<&String> = current.keys().filter(|k| !mine(k) && (moved(k) || names_epic(k))).collect();
+        let checks =
+            futures_util::future::join_all(evidence.iter().map(|old| self.verify_github_repo_canonical(old))).await;
         let mut unverified = Vec::new();
-        for old in evidence {
-            if let Err(e) = self.verify_github_repo_canonical(&old).await {
+        for (old, check) in evidence.into_iter().zip(checks) {
+            if let Err(e) = check {
                 tracing::warn!("flow: checking {old} before telling run {}'s watchers failed: {e:#}", run.id());
-                unverified.push(old);
+                unverified.push(old.clone());
             }
         }
         let mut renames = self.notice_renames(run)?;
@@ -995,8 +1004,14 @@ impl Wf {
             if r.holds() {
                 out.extend(r.members.iter().map(RunIssue::key));
             } else if r.state == RunState::Done {
-                let parents: Vec<String> =
-                    self.epic_canon_key(epic).ok().into_iter().chain(r.nested.iter().map(RunIssue::key)).collect();
+                let live = r.live_epic(&self.run_renames(std::iter::once(&r)));
+                let parents: Vec<String> = self
+                    .epic_canon_key(epic)
+                    .ok()
+                    .into_iter()
+                    .chain(live)
+                    .chain(r.nested.iter().map(RunIssue::key))
+                    .collect();
                 for m in &r.members {
                     out.extend(parents.iter().map(|p| under_key(&m.key(), p)));
                 }
