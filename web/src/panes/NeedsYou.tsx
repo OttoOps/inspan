@@ -15,6 +15,10 @@ import { Lines, Markdown } from "./Markdown";
 import { isInspected, useInspector } from "./inspect";
 import "./needs.css";
 import { REPLY_EVENT, RefLeave, RefText, RefTime } from "./RefChip";
+import { DictBox, MicButton, useDictSlot, useOptionalDictation, useOptionalDictSnapshot } from "../voice/Voice";
+
+export const REPLY_SLOT = "reply:";
+const GONE = "gone";
 
 const UNDO_TICK_MS = 100;
 const TONE_ICON: Record<Tone, IconName> = { gate: "gate", fail: "blocker", report: "report" };
@@ -224,19 +228,27 @@ interface TileProps {
   now: number;
   announce: Announce;
   openFull: (card: PlacedCard, from: HTMLElement) => void;
+  stale?: boolean;
 }
 
-function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull }: TileProps) {
+function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull, stale = false }: TileProps) {
   const store = useBoardStore();
+  const dict = useOptionalDictation();
+  const dictSnap = useOptionalDictSnapshot();
   const key = cardKey(card);
+  const slot = REPLY_SLOT + key;
+  const dictating = dictSnap.session?.slot === slot || !!dictSnap.notes[slot];
   const [draft, setDraftText] = useState(() => store.draft(key));
   const [replying, setReplying] = useState(() => draft !== "");
+  useEffect(() => {
+    if (replying) void dict?.probe(false);
+  }, [replying, dict]);
   const root = useRef<HTMLElement>(null);
   const { current: inspected, inspect } = useInspector();
   const openRun = useOpenRun();
   const target = { kind: "card", key: card.id } as const;
   const openDetails = (e: MouseEvent<HTMLElement>) => {
-    if (e.defaultPrevented || e.button !== 0 || (e.target as HTMLElement).closest("a, button")) return;
+    if (stale || e.defaultPrevented || e.button !== 0 || (e.target as HTMLElement).closest("a, button")) return;
     inspect(target, root.current);
   };
   const phase = useRef(send?.phase ?? null);
@@ -248,7 +260,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const who = card.label ?? card.id;
   const name = cardName(card);
   const waiting = send !== null && send.phase !== "failed";
-  const blocked = offline || waiting;
+  const blocked = offline || waiting || stale;
   const answerable = !!(card.ticket || card.flow);
   const options = answerable ? card.options : [];
   const primary = options.length === 0 && card.kind !== "report" && !!card.ticket;
@@ -317,6 +329,11 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     setReplying(true);
   };
 
+  const send_ = () => {
+    const text = (input.current?.value ?? draft).trim();
+    if (text && card.ticket) start("answer", text);
+  };
+
   const openReplyNow = useRef(openReply);
   openReplyNow.current = openReply;
   useEffect(() => {
@@ -329,9 +346,38 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    const text = draft.trim();
-    if (text && card.ticket) start("answer", text);
+    if (dict?.submitLater(slot)) return;
+    send_();
   };
+
+  useDictSlot(slot, {
+    label: `Dictate a reply to ${name}`,
+    later: "Sends once the text is in.",
+    read: () => {
+      const f = input.current;
+      if (!f) return null;
+      const n = f.value.length;
+      const a = typeof f.selectionStart === "number" ? Math.min(f.selectionStart, n) : n;
+      const b = typeof f.selectionEnd === "number" ? Math.min(Math.max(f.selectionEnd, a), n) : a;
+      return { value: f.value, start: a, end: b };
+    },
+    write: (v, c) => {
+      const f = input.current;
+      if (f) {
+        f.value = v;
+        f.setSelectionRange(c, c);
+      }
+      setDraft(v);
+    },
+    submit: send_,
+    focus: () => input.current?.focus(),
+    holds: (el) => !!root.current?.contains(el),
+    inst: () => {
+      const now = store.getState().board?.cards.find((c) => c.id === card.id);
+      return now ? cardInstance(now) : GONE;
+    },
+    blocked: () => (card.ticket ? "" : "this card has no ticket to answer"),
+  });
 
   const escape = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== "Escape" || draft) return;
@@ -366,8 +412,9 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     <article
       ref={root}
       tabIndex={-1}
-      className={`nc k-${tone}`}
-      data-card={card.id}
+      className={`nc k-${tone}${stale ? " nc-stale" : ""}`}
+      data-card={stale ? undefined : card.id}
+      data-stale={stale ? "" : undefined}
       data-kind={card.kind}
       data-inspected={isInspected(inspected, target) ? "true" : undefined}
       aria-label={label}
@@ -461,7 +508,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           </span>
         </div>
       )}
-      {replying && !waiting ? (
+      {replying && (!waiting || dictating) ? (
         <form className="nc-reply" onSubmit={submit}>
           <input
             ref={input}
@@ -470,12 +517,17 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             aria-label={`Reply to ${name}`}
             placeholder="Reply in your own words"
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              dict?.typed(slot);
+            }}
             onKeyDown={escape}
           />
+          {dict ? <MicButton slot={slot} label={`Dictate a reply to ${name}`} /> : null}
           <button type="submit" className="nc-btn" aria-label={`Send reply to ${name}`} aria-disabled={blocked ? "true" : undefined}>
             Send
           </button>
+          {dict ? <DictBox slot={slot} onFocusField={() => input.current?.focus()} /> : null}
         </form>
       ) : null}
       {send?.phase === "failed" ? (
@@ -744,7 +796,23 @@ export function NeedsYou() {
   const filter = useBoardFilter();
   const all = useMemo(() => (cards && tree ? sortCards(cards, fx, tree) : []), [cards, tree, fx]);
   const sorted = useMemo(() => all.filter(filter.card), [all, filter]);
-  const asks = useMemo(() => new Map(sorted.map((c) => [cardKey(c), parseAsk(c, true)])), [sorted]);
+  const dictSnap = useOptionalDictSnapshot();
+  const seen = useRef(new Map<string, { card: PlacedCard; at: number }>());
+  const shown = useMemo(() => {
+    const holding = new Set([dictSnap.session?.slot, ...Object.keys(dictSnap.notes)].filter((x): x is string => !!x?.startsWith(REPLY_SLOT)).map((x) => x.slice(REPLY_SLOT.length)));
+    const keys = new Set(sorted.map(cardKey));
+    const live = new Map(all.map((c) => [cardKey(c), c]));
+    const out: { card: PlacedCard; stale: boolean }[] = sorted.map((card) => ({ card, stale: false }));
+    for (const [k, v] of [...seen.current].sort((a, b) => a[1].at - b[1].at)) {
+      if (keys.has(k)) continue;
+      const now = live.get(k);
+      if (holding.has(k)) out.splice(Math.min(v.at, out.length), 0, { card: now ?? v.card, stale: !now });
+      else seen.current.delete(k);
+    }
+    out.forEach((x, at) => seen.current.set(cardKey(x.card), { card: x.card, at }));
+    return out;
+  }, [all, sorted, dictSnap]);
+  const asks = useMemo(() => new Map(shown.map(({ card: c }) => [cardKey(c), parseAsk(c, true)])), [shown]);
   const bn = useMemo(() => (cards && tree ? bottleneckOf(cards, fx, tree) : null), [cards, tree, fx]);
   const fullCard = full ? (sorted.find((c) => cardKey(c) === full.key) ?? null) : null;
   const pane = useRef<HTMLDivElement>(null);
@@ -820,7 +888,7 @@ export function NeedsYou() {
   );
 
   if (!board || !tree) return <p className="pane-note">Loading the board.</p>;
-  if (sorted.length === 0) {
+  if (shown.length === 0) {
     return (
       <div ref={pane} className="nc-pane">
         {live}
@@ -842,12 +910,12 @@ export function NeedsYou() {
     <div ref={pane} className="nc-pane" onFocus={trackFocus}>
       {live}
       <ul className="nc-list" aria-label="Needs you">
-        {sorted.map((card) => {
+        {shown.map(({ card, stale }) => {
           const key = cardKey(card);
           const inst = cardInstance(card);
           const send = sends.find((s) => s.id === card.id && s.inst === inst) ?? null;
           return (
-            <li key={key} className="nc-item" data-key={key}>
+            <li key={key} className="nc-item" data-key={key} data-stale={stale ? "" : undefined}>
               <NeedsTile
                 card={card}
                 ask={asks.get(key) ?? parseAsk(card, true)}
@@ -859,6 +927,7 @@ export function NeedsYou() {
                 now={now}
                 announce={announce}
                 openFull={openFull}
+                stale={stale}
               />
             </li>
           );

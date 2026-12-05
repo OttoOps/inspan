@@ -23,13 +23,15 @@ function boardWords(board: { tree: readonly unknown[]; contexts: readonly { name
 export interface VoiceProviderProps {
   storage: PrefStorage | null;
   children: ReactNode;
+  dictation?: Dictation;
 }
 
-export function VoiceProvider({ storage, children }: VoiceProviderProps) {
+export function VoiceProvider({ storage, children, dictation }: VoiceProviderProps) {
   const store = useBoardStore();
   const [said, setSaid] = useState({ polite: "", loud: "" });
   const [ctl] = useState(
     () =>
+      dictation ??
       new Dictation(
         browserEnv(store.voice, {
           words: () => boardWords(store.getState().board),
@@ -85,6 +87,19 @@ export function useDictation(): Dictation {
 export function useDictSnapshot(): DictSnapshot {
   const d = useDictation();
   return useSyncExternalStore(d.subscribe, d.getSnapshot);
+}
+
+export function useOptionalDictation(): Dictation | null {
+  return useContext(DictContext);
+}
+
+const NO_DICT: DictSnapshot = { status: null, clean: true, session: null, notes: {} };
+const noSub = () => () => {};
+const noSnap = () => NO_DICT;
+
+export function useOptionalDictSnapshot(): DictSnapshot {
+  const d = useContext(DictContext);
+  return useSyncExternalStore(d?.subscribe ?? noSub, d?.getSnapshot ?? noSnap);
 }
 
 export function useDictSlot(id: string, spec: SlotSpec): void {

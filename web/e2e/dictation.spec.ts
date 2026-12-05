@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, serveBoard, watchCsp } from "./board";
+import { boardState, gateCards, liveStream, pane, serveBoard, watchCsp } from "./board";
 import { VOICE_HEARD, VOICE_PREVIEW, VOICE_TICKET } from "./voiceSocket";
 
 const MODELS = {
@@ -147,4 +147,68 @@ test("says why the microphone is off when T3 Code has no speech model", async ({
   await page.keyboard.press("l");
   const mic = drawer(page).getByRole("button", { name: /^Dictate issues to launch, unavailable: no speech model is installed/ });
   await expect(mic).toHaveAttribute("aria-disabled", "true");
+});
+
+async function replyBoard(page: Page) {
+  const state = { ...boardState(gateCards(1)), service: { undoSecs: 1 } };
+  await page.route(/\/api\/models$/, (route) => route.fulfill({ status: 200, json: MODELS }));
+  await page.route(/\/api\/state/, (route) => route.fulfill({ status: 200, json: state }));
+  const emit = await liveStream(page, state);
+  const answers: unknown[] = [];
+  await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => {
+    answers.push(route.request().postDataJSON());
+    return route.fulfill({ status: 200, json: { ok: true } });
+  });
+  await page.goto("");
+  const tile = pane(page, "needs").locator("article.nc").first();
+  await tile.getByRole("button", { name: "More for c0 widgets#10" }).click();
+  await page.getByRole("menuitem", { name: "Reply in your own words to c0 widgets#10" }).click();
+  return { state, emit, answers, tile };
+}
+
+test("sends a dictated card reply once the text is in when Send is pressed while recording", async ({ page }) => {
+  await fakeVoice(page, "merge after the release", "Merge after the release.");
+  const { answers, tile } = await replyBoard(page);
+  await tile.getByRole("button", { name: "Dictate a reply to c0 widgets#10", exact: true }).click();
+  await expect(tile.getByRole("group", { name: "Dictation" })).toContainText("merge after the release");
+  await tile.getByRole("button", { name: "Send reply to c0 widgets#10" }).click();
+  await expect(tile).toContainText("Sending “Merge after the release.” to widgets#10");
+  await expect.poll(() => answers).toEqual([expect.objectContaining({ text: "Merge after the release." })]);
+});
+
+test("holds a dictated card reply back when the card changes while recording", async ({ page }) => {
+  await fakeVoice(page, "merge it", "Merge it.");
+  const { state, emit, answers, tile } = await replyBoard(page);
+  const input = tile.getByRole("textbox", { name: "Reply to c0 widgets#10" });
+  await tile.getByRole("button", { name: "Dictate a reply to c0 widgets#10", exact: true }).click();
+  await expect(tile.getByRole("group", { name: "Dictation" })).toContainText("merge it");
+  const [card] = gateCards(1);
+  await emit({ ...state, rev: 2, cards: [{ ...card, token: "tok-moved", text: "Merge #81 at e5ec08d?" }] });
+  const tiles = pane(page, "needs").locator("article.nc");
+  await expect(tiles).toHaveCount(2);
+  const held = pane(page, "needs").locator("article.nc[data-stale]");
+  await expect(held).toHaveCount(1);
+  await expect(held.getByRole("group", { name: "Dictation" })).toContainText("Recording");
+  await held.getByRole("textbox", { name: "Reply to c0 widgets#10" }).press("Enter");
+  await expect(held.getByRole("textbox", { name: "Reply to c0 widgets#10" })).toHaveValue("Merge it.");
+  await expect(held.getByRole("group", { name: "Dictation" })).toContainText("This decision changed while you dictated.");
+  await expect(input).toHaveValue("Merge it.");
+  await page.waitForTimeout(1500);
+  expect(answers).toEqual([]);
+  await held.getByRole("group", { name: "Dictation" }).getByRole("button", { name: "Close" }).click();
+  await expect(tiles).toHaveCount(1);
+  await expect(pane(page, "needs").locator("article.nc[data-stale]")).toHaveCount(0);
+});
+
+test("sends a dictated card reply when a filter hides its card mid-dictation", async ({ page }) => {
+  await fakeVoice(page, "merge it", "Merge it.");
+  const { answers, tile } = await replyBoard(page);
+  await tile.getByRole("button", { name: "Dictate a reply to c0 widgets#10", exact: true }).click();
+  await expect(tile.getByRole("group", { name: "Dictation" })).toContainText("merge it");
+  await page.getByRole("searchbox", { name: "Search the board" }).fill("zzzqqq");
+  const held = pane(page, "needs").locator("article.nc");
+  await expect(held).toHaveCount(1);
+  await expect(held).not.toHaveAttribute("data-stale");
+  await held.getByRole("textbox", { name: "Reply to c0 widgets#10" }).press("Enter");
+  await expect.poll(() => answers).toEqual([expect.objectContaining({ text: "Merge it." })]);
 });
