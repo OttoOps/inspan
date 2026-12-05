@@ -68,7 +68,7 @@ test("a ticket chip shows a done or settled ticket's row in Finished", async ({ 
   await expect(page).toHaveURL(/#activity$/);
 });
 
-test("a card chip in an Ask answer answers the card through its own tile", async ({ page }) => {
+test("a card chip in an Ask answer takes the answer to the card's own tile and sends nothing by itself", async ({ page }) => {
   const [card] = gateCards(1);
   const state = {
     ...boardState([card]),
@@ -88,9 +88,14 @@ test("a card chip in an Ask answer answers the card through its own tile", async
   const drawer = page.getByRole("dialog", { name: "Ask your agent" });
   const chip = drawer.locator('[data-ref="card"]');
   await expect(chip).toContainText("c0");
-  await chip.getByRole("button", { name: "merge, reply to c0 widgets#10" }).click();
+  await chip.getByRole("button", { name: "Show the merge answer on c0 widgets#10" }).click();
   await expect(drawer).toHaveCount(0);
   const tile = pane(page, "needs").locator("article.nc").first();
+  const merge = tile.getByRole("button", { name: "merge, reply to c0 widgets#10" });
+  await expect(merge).toBeFocused();
+  await page.waitForTimeout(1500);
+  expect(answers).toEqual([]);
+  await page.keyboard.press("Enter");
   await expect(tile).toContainText("Sending “merge” to widgets#10");
   await expect.poll(() => answers).toEqual([expect.objectContaining({ text: "merge" })]);
 });

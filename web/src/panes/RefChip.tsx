@@ -100,13 +100,11 @@ function CardActs({ c, name }: { c: PlacedCard; name: string }) {
           key={o}
           type="button"
           className="ref-btn"
-          aria-label={`${o}, reply to ${name}`}
+          aria-label={`Show the ${o} answer on ${name}`}
+          title={`Show the ${o} answer on ${name}`}
           onClick={(e) => {
             e.stopPropagation();
-            go(c, (tile) => {
-              const b = tile.querySelector<HTMLButtonElement>(`button[data-opt="${i + 1}"]`);
-              if (b && b.getAttribute("aria-disabled") !== "true") b.click();
-            });
+            go(c, (tile) => tile.querySelector<HTMLButtonElement>(`button[data-opt="${i + 1}"]`)?.focus());
           }}
         >
           {o}
