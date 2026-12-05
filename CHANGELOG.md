@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.42.0](https://github.com/OttoOps/inspan/compare/v0.41.0...v0.42.0) - 2026-12-05
+
+### Added
+
+- *(web)* port the Queue view and launch routing
+- *(slots)* default the review slot to review-loop
+- *(skills)* bundle the review-loop skill
+- *(web)* restore the ink fill the owner passed
+- *(web)* fill the Needs you reply in ink
+- *(web)* put the Needs you reply under the number
+- *(web)* show Needs you as one tile per ticket
+- *(routing)* report reserve status on direct targets
+
+### Fixed
+
+- *(board)* count waiting workers as active
+- *(web)* drop focus ownership once used
+- *(web)* refocus only a tile that held focus
+- *(web)* parse here links as the board renders
+- *(web)* read the here link from prose only
+- *(web)* share one merge target, steady Undo
+- *(web)* fix review findings on Needs you tiles
+- *(usage)* read account homes independently
+
+### Other
+
+- *(board)* count health from ticket state
+- *(adr)* renumber the tiles ADR to 0037
+- *(design)* tighten the G1 record's prose
+- *(design)* bound the G1 floor by the pane
+- *(adr)* renumber the tiles ADR to 0036
+- *(design)* record the owner's passing G1 look
+- *(design)* redraw round 3 on the round 2 tiles
+- *(design)* shorten the owner's timed G1 look
+- *(web)* drop the ink fill on the reply
+- *(adr)* record the ink reply in ADR 0035
+- *(design)* record round 3 G1 readers
+- *(design)* record the owner's second G1 look
+- *(design)* record round 2 of the G1 look
+- *(design)* record G1 readers on the tiles
+- *(design)* exempt Needs you tiles from ochre
+- *(web)* cover Needs you tiles end to end
+- let only pushes cancel the codex-review gate
+- split codex-review gate concurrency by event
+- *(web)* cap local Playwright and vitest workers
+
 ## [0.41.0](https://github.com/OttoOps/inspan/compare/v0.40.2...v0.41.0) - 2026-12-04
 
 ### Added
