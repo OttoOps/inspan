@@ -57,6 +57,13 @@ describe("settings stash", () => {
     expect(JSON.stringify(renamed)).not.toContain("ghp_");
   });
 
+  it("keeps a pool name that only contains a word like session", () => {
+    const draft: JsonObj = { ...BASE, board: { feed: 90, remote: { mode: "tailscale" } }, pools: { "session-review": { instances: ["a"] } } };
+    const s = confStash({ revision: "r1", tab: "pools", base: BASE, draft, bad: new Map(), renames: new Map([["auth-pool", "session-pool"]]), newPool: "token-pool", renaming: null, renameText: "" });
+    expect(s).toMatchObject({ secret: false, newPool: "token-pool", renames: [["auth-pool", "session-pool"]] });
+    expect(s?.edits.map((e) => e.path)).toEqual([["board", "feed"], ["pools"]]);
+  });
+
   it("is empty when nothing changed and is read once", () => {
     expect(confStash({ revision: "r1", tab: "board", base: BASE, draft: BASE, bad: new Map(), renames: new Map(), newPool: "", renaming: null, renameText: "" })).toBeNull();
     stashPut("workflow", { draft: { review: "sol-loop" } });
