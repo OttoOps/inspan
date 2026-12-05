@@ -43,6 +43,7 @@ import {
   hitLabel,
   initRowOf,
   isCut,
+  graphTicket,
   isPendingNode,
   issueUrl,
   joinedTarget,
@@ -873,7 +874,8 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
   const sub = current && ctx ? (joinedTarget(current, was, ctx, bind) ?? resolve(current, ctx)) : current;
   const fresh = sub ? targetKey(sub) : "";
   const found = sub && ctx ? find(sub, ctx) : null;
-  const launch = found?.kind === "issue" && ctx ? (pendingTicket(found.n, ctx)?.launchId ?? null) : null;
+  const pend = found?.kind === "issue" && ctx ? pendingTicket(found.n, ctx) : null;
+  const launch = found?.kind === "issue" && ctx ? ((pend ?? graphTicket(found.n, ctx))?.launchId ?? null) : null;
   const swapped = !!launch && !!sub && bound.current?.key === subjectKey(sub) && bound.current.launch !== launch;
   const live = swapped ? null : found;
   const shown: Shown | null = live && ctx && sub ? { key: subjectKey(sub), hit: live, ctx } : sub && last.current?.key === subjectKey(sub) ? last.current : null;
@@ -886,7 +888,7 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
     if (bound.current?.key !== key) bound.current = null;
     if (shown && live) {
       last.current = shown;
-      if (launch && !bound.current) bound.current = { key, launch };
+      if (pend?.launchId && !bound.current) bound.current = { key, launch: pend.launchId };
     } else if (current && ctx) dropped.current = key;
   });
 
