@@ -17379,7 +17379,7 @@ return {{ auto, grouped, expanded, filtered, inspected, back, collapsed, traced,
                 [
                     "Sync engine v2Blocked on you",
                     "run-1 · epic w#100 · 5 graph nodes",
-                    "2/6 done · 2 slots +w · 1 run · 2 wait",
+                    "2/6 done · 2 slots +w · 1 run · 1 blocked · 2 wait",
                     "→ Holds 1 cross-group edge to Billing (w#103 → l#58)"
                 ]
             ],
@@ -17388,7 +17388,7 @@ return {{ auto, grouped, expanded, filtered, inspected, back, collapsed, traced,
                 [
                     "Offline modeStalled 6h",
                     "epic g#20 · no run · 2 graph nodes",
-                    "0/4 done · 1 slot · 0 run · 2 wait",
+                    "0/4 done · 1 slot · 0 run · 1 idle · 1 paused · 2 wait",
                     "Silent 6h (g#21/#22) · no card"
                 ]
             ],
@@ -17406,7 +17406,7 @@ return {{ auto, grouped, expanded, filtered, inspected, back, collapsed, traced,
                 [
                     "StandaloneNeeds you",
                     "non-initiative · 1 ticket · 1 graph node",
-                    "1 open · 1 slot · 0 run · 0 wait",
+                    "1 open · 1 slot · 0 run · 1 needs you · 0 wait",
                     "acme/x#9 merge gate"
                 ]
             ],
@@ -17431,7 +17431,8 @@ return {{ auto, grouped, expanded, filtered, inspected, back, collapsed, traced,
             ["Root & epic watcher", ["w#100"]],
             ["Top bottleneck & active", ["w#103", "w#101"]],
             ["Direct unlocks (2)", ["l#58", "w#105"]],
-            ["Transitive (+1) & nested queue", ["w#108"]],
+            ["Transitive (+1)", ["w#108"]],
+            ["Off the critical path (0)", []],
         ]),
         "{r}"
     );
@@ -17606,8 +17607,146 @@ return {{ direct, deep, other, home, traced, carded, moved, cleared, restored, o
             ["Root & epic watcher", ["w#100"]],
             ["Top bottleneck & active", ["w#103", "w#101"]],
             ["Direct unlocks (2)", ["l#58", "w#105"]],
-            ["Transitive (+1) & nested queue", ["w#108"]],
+            ["Transitive (+1)", ["w#108"]],
+            ["Off the critical path (0)", []],
         ]),
+        "{r}"
+    );
+}
+
+#[tokio::test]
+async fn graph_zoom_cards_count_every_ticket_state_and_columns_place_every_open_issue() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{INITS}
+{GZ}
+const docs = {{ id: "epic:acme/d#1", name: "Docs", kind: "epic", repo: "acme/d", epicId: "acme/d#1",
+  progress: prog({{ done: 1, total: 8, blocked: 2, failed: 1, needsYou: 1, ready: 1 }}), slots: {{ used: 0, activeWorkers: 0, includesWatcher: false }}, health: health("idle") }};
+const d = (n, extra) => node("acme/d#" + n, {{ initiativeId: docs.id, ...extra }});
+const nodes = [...graph,
+  d(1, {{ subIssues: ["acme/d#2", "acme/d#3", "acme/d#4", "acme/d#5", "acme/d#6", "acme/d#7", "acme/d#8", "acme/d#9", "acme/d#10", "acme/d#11", "acme/d#12", "acme/d#13"] }}),
+  d(2, {{ unlocks: ["acme/d#3"] }}),
+  d(3, {{ blockedBy: ["acme/d#2"], unlocks: ["acme/d#4"] }}),
+  d(4, {{ blockedBy: ["acme/d#3"] }}),
+  d(5, {{ ready: true }}),
+  d(6, {{ unlocks: ["acme/d#7"] }}),
+  d(7, {{ blockedBy: ["acme/d#6"] }}),
+  d(8, {{ state: "closed" }}),
+  d(9, {{ ticket: {{ thread: "t-acme/d#9", status: "paused" }} }}),
+  d(10, {{ flowList: "blocked" }}),
+  d(11, {{ ticket: {{ thread: "t-acme/d#11", status: "running" }} }}),
+  d(12, {{ ticket: {{ thread: "t-acme/d#12", status: "running" }} }}),
+  d(13, {{ ticket: {{ thread: "t-acme/d#13", status: "running" }} }}),
+];
+const lead = {{ issueId: "acme/d#2", initiativeId: docs.id, directCount: 1, directIssues: ["acme/d#3"], transitiveCount: 2, transitiveIssues: ["acme/d#3", "acme/d#4"] }};
+const show = (top) => {{ view = flowView({{ initiatives: [...initiatives, docs], syncedAt: ago(1), stale: false, topBottleneck: top, graph: {{ nodes, edges: [], warnings: [] }} }}); }};
+const chip = (id) => el("gz-sum").children.find((b) => b.dataset.gnodeGroup === id);
+const slots = (id) => {{ const s = chip(id).querySelector(".gz3").children[1]; return [s.textContent, s.getAttribute("title")]; }};
+const metas = (ids) => ids.map((n) => xnode("acme/d#" + n).querySelector(".xm").textContent);
+show(lead);
+const done12 = T("acme/d#12", {{ done: true, workers: [W("#12 PR 1/1", "running")] }});
+const settled = {{ tickets: [T("acme/d#11")], asks: [] }};
+emitState({{ ...full, tree: [...full.tree, done12], settled, flow: true }});
+await settle();
+selectView("queue");
+await settle();
+el("gz-seg").querySelector('[data-gz="grouped"]').dispatch("click");
+const grouped = {{ facts: chip(docs.id).querySelector(".gz3").textContent, run1: slots("run:run-1"), run2: slots("run:run-2"),
+  said: chip("run:run-1").getAttribute("aria-label") }};
+emitState({{ ...full, cards: [...full.cards, {{ ...gate, id: "g13", ticket: "t-acme/d#13", label: "d#13" }}],
+  tree: [...full.tree, done12, T("acme/d#13", {{ workers: [W("#13 PR 1/1", "running")] }})], settled, flow: true, rev: 2 }});
+await settle();
+chip(docs.id).dispatch("click");
+const off = () => el("gz-exp-off").hidden ? null : el("gz-exp-off").textContent;
+const led = {{ cols: gzCols(), note: el("gz-exp-note").textContent, off: off(), meta: metas([2, 9, 3, 4, 7, 5, 6]) }};
+show(null);
+await loadFlow();
+await settle();
+const free = {{ cols: gzCols(), note: el("gz-exp-note").textContent, off: off(), meta: metas([3, 4, 7, 5, 2, 6]) }};
+return {{ grouped, led, free }};
+}}"##
+        ),
+    );
+    let g = &r["grouped"];
+    assert_eq!(
+        g["facts"], "1/8 done · 0 slots · 0 run · 2 blocked · 1 failed · 1 needs you · 1 wait",
+        "a group with no live ticket counts its blocked, failed and needs-you issues from the rollup: {r}"
+    );
+    assert_eq!(
+        (&g["run1"], &g["run2"]),
+        (&json!(["2 slots +w", "2 slots + watcher"]), &json!(["1 slot", "1 slot"])),
+        "the +w slot token carries a + watcher tooltip, as the Initiatives table does: {r}"
+    );
+    let said = g["said"].as_str().unwrap();
+    assert!(
+        said.contains("2/6 done, 2 slots + watcher, 1 run, 1 blocked, 2 wait") && !said.contains("+w"),
+        "the summary button speaks + watcher, not +w: {r}"
+    );
+    let l = &r["led"];
+    assert_eq!(
+        l["cols"],
+        json!([
+            ["Root & epic watcher", ["d#1"]],
+            ["Top bottleneck", ["d#2", "d#9", "d#11", "d#12", "d#13"]],
+            ["Direct unlocks (1)", ["d#3"]],
+            ["Transitive (+1)", ["d#4"]],
+            ["Off the critical path (4)", ["d#7", "d#10", "d#5", "d#6"]],
+        ]),
+        "an unstarted bottleneck beside only paused, settled, done or needs-you tickets is not labelled active, Flow's blocked issues wait, and ready and unrelated open or blocked issues \
+         sit apart from its transitive unlocks: {r}"
+    );
+    assert_eq!(
+        (&l["note"], &l["off"]),
+        (&json!("Critical path: d#2 holds 1 direct + 1 transitive (2 total)"), &json!("Not drawn: 1 done")),
+        "only a closed issue is left out, and its count sits in its own field beside the note: {r}"
+    );
+    assert_eq!(
+        l["meta"],
+        json!([
+            "Open · Holds 1 direct / 2 total",
+            "Paused",
+            "Blocked by d#2",
+            "Blocked by d#3 (via #2)",
+            "Blocked by d#6",
+            "Ready",
+            "Open"
+        ]),
+        "every blocker reads Blocked by: {r}"
+    );
+    let f = &r["free"];
+    assert_eq!(
+        f["cols"],
+        json!([
+            ["Root & epic watcher", ["d#1"]],
+            ["Active", ["d#9", "d#11", "d#12", "d#13"]],
+            ["Waiting on dependencies", ["d#3", "d#4", "d#7", "d#10"]],
+            ["Ready", ["d#5"]],
+            ["Not started", ["d#2", "d#6"]],
+        ]),
+        "without a bottleneck, ready issues get their own column instead of vanishing: {r}"
+    );
+    assert!(
+        html.contains(".gzn > .gz3 { white-space: normal; }"),
+        "a grouped card's facts wrap in full instead of clipping at two lines"
+    );
+    assert!(
+        html.contains(".gzeh .gzoff { flex: none; }"),
+        "the Not drawn count never shrinks, so a long note cannot cut it off"
+    );
+    assert!(
+        html.contains(".xnode > .xm { white-space: normal; overflow-wrap: anywhere; }"),
+        "a card's Blocked by line wraps in a narrow column instead of losing its reference"
+    );
+    assert_eq!((&f["note"], &f["off"]), (&json!(""), &json!("Not drawn: 1 done")), "{r}");
+    assert_eq!(
+        f["meta"],
+        json!(["Blocked by d#2", "Blocked by d#3", "Blocked by d#6", "Ready", "Open", "Open"]),
         "{r}"
     );
 }
