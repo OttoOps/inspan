@@ -8,7 +8,7 @@ import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { PaneNavContext } from "../layout/nav";
 import { boardState, card, flowView, newIssue } from "../test/fixtures";
 import { blocked, issue } from "../test/flow";
-import { mountPane, NOW, pr, ticket, worker } from "../test/tickets";
+import { minsAgo, mountPane, NOW, pr, ticket, worker } from "../test/tickets";
 import { CTX_KEY, type CtxStorage } from "./contexts";
 import { FilterBar } from "./FilterBar";
 import { FilterProvider } from "./FilterProvider";
@@ -227,6 +227,26 @@ describe("FilterBar", () => {
     await user.type(search(), "wombat");
     await settle();
     expect(screen.queryByText(/Nothing on the board matches/)).toBeNull();
+  });
+
+  it("counts an Activity line or a settled item as a match", async () => {
+    const line = { handle: "m1", label: "widgets#12", ticket: "th-12", ticketLabel: "widgets#12", head: "Wallaby rollout noted", kind: "note", iso: minsAgo(5), at: "03:00", repo: "acme/widgets" };
+    const asks = [{ id: "a2", question: "How do I deploy the koala build?", answer: "Tag it.", link: null }];
+    const { user } = await mount({ tree: [ticket(12)], cards: [], feed: [line] as unknown as JsonValue[], settled: { tickets: [], asks: asks as unknown as JsonValue[] } });
+    for (const word of ["wallaby", "koala"]) {
+      await user.clear(search());
+      await user.type(search(), word);
+      await settle();
+      expect(screen.queryByText(/Nothing on the board matches/)).toBeNull();
+    }
+  });
+
+  it("says nothing matches the filter when only a facet is set", async () => {
+    const { user } = await mount({ tree: [], cards: [card()] });
+    await user.click(screen.getByRole("button", { name: "Card kind filter" }));
+    await user.click(within(screen.getByRole("group", { name: "Card kind filter" })).getByRole("checkbox", { name: "blocker" }));
+    await settle();
+    expect(screen.getByText("Nothing on the board matches the filter.")).toBeInTheDocument();
   });
 
   it("counts an issue in the flow queue as a match", async () => {

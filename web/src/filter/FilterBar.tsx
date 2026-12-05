@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { BoardContext } from "../api/generated/BoardContext";
 import { useRevealPane } from "../layout/nav";
+import { feedOf, settledItems } from "../panes/activity";
 import { isFail } from "../panes/needs";
 import { loosePrs, prRows } from "../panes/prs";
 import { flowRowsOf } from "../panes/queue";
@@ -336,12 +337,13 @@ export function useBoardMiss(): BoardMiss | null {
   const flow = useBoard((s) => s.flow.data);
   return useMemo(() => {
     const q = filter.q.trim();
-    if (!q || !view) return null;
+    if (!f.on || !view) return null;
     const { board, d } = view;
     if (board.cards.some(f.card) || d.open.some(f.ticket) || d.groups.some(f.group) || prRows(d.tickets, board.cards, loosePrs(board.loosePrs)).some(f.pr)) return null;
     if (board.newIssues.some(f.newIssue) || board.dismissedIssues.some(f.newIssue)) return null;
     if (flowRowsOf(board.flow ? flow : null).some((r) => f.flowIssue(r.i, r.phase))) return null;
-    return { q, lookup: lookupOf(q, reposOf(knownPlaces(board))) };
+    if (feedOf(board).some(f.feed) || settledItems(board, "").some(f.settled)) return null;
+    return { q, lookup: q ? lookupOf(q, reposOf(knownPlaces(board))) : null };
   }, [filter.q, f, view, flow]);
 }
 
@@ -459,7 +461,7 @@ export function FilterBar() {
       </span>
       {miss ? (
         <p className="fb-miss" role="status">
-          <span>Nothing on the board matches {miss.lookup ? miss.lookup.label : `“${miss.q}”`}.</span>
+          <span>Nothing on the board matches {miss.lookup ? miss.lookup.label : miss.q ? `“${miss.q}”` : "the filter"}.</span>
           {miss.lookup?.url ? (
             <a href={miss.lookup.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${miss.lookup.label} on GitHub`}>
               Open on GitHub
