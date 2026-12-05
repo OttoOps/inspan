@@ -7341,7 +7341,7 @@ const view = {{
     node("acme/w#100", {{ initiativeId: "run:run-1", rootEpic: "acme/w#100", subIssues: ["acme/w#110"], ticket: {{ thread: "t-acme/w#100" }} }}),
     node("acme/w#110", {{ parent: "acme/w#100", initiativeId: "run:run-1", rootEpic: "acme/w#100", subIssues: ["acme/w#111"] }}),
     node("acme/w#111", {{ parent: "acme/w#110", initiativeId: "run:run-1", rootEpic: "acme/w#100", ticket: {{ thread: "t-acme/old#111" }} }}),
-    node("acme/old#112", {{ state: null, liveParent: "acme/w#110", initiativeId: "run:run-1" }}),
+    node("acme/old#112", {{ state: null, parent: "acme/old#110", liveParent: "acme/w#110", initiativeId: "run:run-1" }}),
   ] }},
 }};
 fetchReply = async (url) => url === "/api/flow" ? {{ ok: true, status: 200, json: async () => view }} : {{ ok: true, status: 200, json: async () => ({{}}) }};
