@@ -5166,11 +5166,17 @@ const keys = (id) => [...document.getElementById(id).children]
   .map((e) => e.dataset.key.replace("pr:https://github.com/acme/widgets/pull/", ""));
 const tickets = () => [...document.getElementById("open").children]
   .filter((e) => e.dataset.thread && !e.classList.contains("gone")).map((e) => e.dataset.thread);
-const before = { active: keys("prs"), merged: keys("merged") };
+const merged = () => {
+  setPrFilter("merged");
+  const k = keys("prs");
+  setPrFilter("active");
+  return k;
+};
+const before = { active: keys("prs"), merged: merged() };
 setFilter({ q: "462" });
-const found = { active: keys("prs"), merged: keys("merged"), tickets: tickets() };
+const found = { active: keys("prs"), merged: merged(), tickets: tickets() };
 setFilter({ q: "464" });
-const side = { active: keys("prs"), merged: keys("merged"), tickets: tickets() };
+const side = { active: keys("prs"), merged: merged(), tickets: tickets() };
 setFilter({ q: "999" });
 const missed = { active: keys("prs"), tickets: tickets() };
 setFilter({});
@@ -7662,16 +7668,15 @@ return {{ heads: heads().map((h) => h[0]), rows: rows().map((x) => x[0]) }};
 }
 
 #[tokio::test]
-async fn prs_group_by_the_ticket_initiatives_with_repo_qualified_parents_and_a_merged_footer() {
+async fn prs_group_by_the_ticket_initiatives_with_repo_qualified_parents() {
     let (html, st) = two_gate_page().await;
     for needle in [
         r#"<div class="seg" role="group" aria-label="Which pull requests" id="pr-filter">"#,
         r#"data-prf="active" aria-pressed="true">Active<span class="n num" data-part="prn"></span>"#,
-        r#"<div class="mfoot" id="p-merged" hidden>"#,
     ] {
         assert!(html.contains(needle), "missing {needle}");
     }
-    assert!(!html.contains(r#":root[data-layout="workspace"] #p-merged"#), "Workspace keeps Recently merged");
+    assert!(!html.contains("Recently merged"), "Merged is the only list of merged pull requests");
     let r = page_scenario(
         &html,
         &st,
@@ -7696,16 +7701,14 @@ const heads = () => prs().filter((e) => e.classList.contains("tgroup")).map((g) 
   g.querySelector('[data-part="gkeys"]').textContent, g.querySelector('[data-part="gtally"]').textContent]);
 const rws = () => prs().filter((e) => e.dataset.key).map((e) => [e.querySelector('[data-part="pb"]').textContent, e.dataset.init, e.hidden ? "hidden" : "shown",
   e.querySelector('[data-part="pp"]').textContent, e.querySelector('[data-part="pv"]').textContent]);
-const foot = () => [q("#p-merged").hidden, q("#merged-hd").getAttribute("aria-expanded"), q("#merged-keys").textContent, q("#n-merged").textContent, q("#merged").hidden];
-const landing = {{ heads: heads(), rows: rws(), foot: foot(), tix: [row("acme/l#40").dataset.init, row("acme/w#101").dataset.init],
+const landing = {{ heads: heads(), rows: rws(), tix: [row("acme/l#40").dataset.init, row("acme/w#101").dataset.init],
   jump: row("acme/l#40").querySelector('[data-part="needs"]').textContent }};
 prs().find((e) => e.dataset.group === "epic:acme/g#20").firstChild.dispatch("click");
-q("#merged-hd").dispatch("click");
-const opened = {{ heads: heads(), draft: rws().find((x) => x[0] === "PR #31")[2], foot: foot(), merged: [...q("#merged").children].map((e) => e.querySelector('[data-part="pp"]').textContent) }};
+const opened = {{ heads: heads(), draft: rws().find((x) => x[0] === "PR #31")[2] }};
 setPrFilter("merged");
 const merged = {{ heads: heads(), rows: rws().map((x) => x[0]) }};
 setPrFilter("all");
-const all = {{ heads: heads().map((x) => [x[0], x[1]]), rows: rws().map((x) => x[0]), foot: foot()[0] }};
+const all = {{ heads: heads().map((x) => [x[0], x[1]]), rows: rws().map((x) => x[0]) }};
 setPrFilter("active");
 const tixHeads = () => [...document.getElementById("open").children].filter((e) => e.classList.contains("tgroup")).map((g) => g.dataset.group);
 const ask = {{ ...base.cards[1], id: "a9", kind: "gate", ticket: "t-acme/a#3", label: "acme/a#3", text: "pick a name" }};
@@ -7754,11 +7757,8 @@ return {{ landing, opened, merged, all, wip, folded, filtered, unfiltered, searc
     );
     assert_eq!(r["landing"]["tix"], json!(["repo:acme/l", "epic:acme/w#100"]), "{r}");
     assert_eq!(r["landing"]["jump"], "Merge gate · in Needs you", "{r}");
-    assert_eq!(r["landing"]["foot"], json!([false, "false", "PR #41 (l#40)", "1", true]), "{r}");
     assert_eq!(r["opened"]["draft"], "shown", "{r}");
     assert_eq!(r["opened"]["heads"][2][1], "true", "{r}");
-    assert_eq!(r["opened"]["foot"], json!([false, "true", "", "1", false]), "{r}");
-    assert_eq!(r["opened"]["merged"], json!(["l#40 · Step 1/3"]), "{r}");
     assert_eq!(r["merged"]["heads"], json!([["repo:acme/l", "true", "", "1 PR · merged"]]), "{r}");
     assert_eq!(r["merged"]["rows"], json!(["PR #41"]), "{r}");
     assert_eq!(
@@ -7767,7 +7767,6 @@ return {{ landing, opened, merged, all, wip, folded, filtered, unfiltered, searc
         "{r}"
     );
     assert_eq!(r["all"]["rows"], json!(["PR #203", "PR #201", "PR #44", "PR #41", "PR #31"]), "{r}");
-    assert_eq!(r["all"]["foot"], true, "the merged footer only joins the Active list: {r}");
     assert_eq!(r["wip"][1], "true", "a worker still building keeps its group open: {r}");
     assert_eq!(
         r["filtered"],
