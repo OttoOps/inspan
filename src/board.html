@@ -968,8 +968,8 @@ dialog.cc-dlg::backdrop { background: rgb(6 9 14 / 0.55); }
 .archive-find .search { flex: 1 1 auto; max-width: 420px; }
 #settled-filter { width: 100%; height: 30px; padding-left: 30px; font-size: 13px; line-height: 18px; border-radius: 4px; background: var(--surface); }
 .tk { border-bottom: 1px solid var(--border); }
-.tk:last-child, .prow:last-child, .mrow:last-child { border-bottom: 0; }
-.tk:focus, .prow:focus, .mrow:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tk:last-child, .prow:last-child { border-bottom: 0; }
+.tk:focus, .prow:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
 .tgroup { background: var(--surface-2); border-bottom: 1px solid var(--border); }
 .tgroup[data-kind="ad_hoc"], .tquiet, .tsub { background: var(--surface-receded); }
 .tgroup .num { color: var(--fg-2); font-weight: 500; }
@@ -1007,10 +1007,6 @@ dialog.cc-dlg::backdrop { background: rgb(6 9 14 / 0.55); }
 .holds[hidden] { display: none; }
 .seg .btn .n { margin-left: 5px; color: var(--fg-2); font-weight: 500; }
 .seg .btn .n:empty { display: none; }
-.mfoot { flex: none; display: flex; flex-direction: column; min-height: 0; max-height: 45%; border-top: 1px solid var(--border); background: var(--surface-2); }
-.mfoot[hidden], .mfoot > [hidden] { display: none; }
-.mfoot > .grp-hd { padding: 6px 16px; font-size: 13px; line-height: 18px; }
-.mfoot > .rows { border-top: 1px solid var(--border); background: var(--surface); }
 .ngroup { display: flex; align-items: baseline; gap: 8px; padding: 4px 16px; border-bottom: 1px solid var(--border); background: var(--surface-2); font-size: 12px; line-height: 16px; }
 .ngroup .grp-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ngroup .num { color: var(--fg-2); font-weight: 500; }
@@ -1029,11 +1025,11 @@ dialog.cc-dlg::backdrop { background: rgb(6 9 14 / 0.55); }
 .tr .mk .mark::before { width: 14px; height: 14px; }
 .tr .mk.lent { visibility: hidden; }
 .tr .t1 { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; min-width: 0; line-height: 20px; }
-.tr .tl, .prow .pb, .mrow .pb, .ref {
+.tr .tl, .prow .pb, .ref {
   flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   padding: 0 6px; border-radius: 3px; background: var(--code-bg); color: var(--code-fg); font: 700 12px/20px var(--mono); letter-spacing: 0.02em;
 }
-.tr .tl a, .prow .pb a, .mrow .pb a { color: inherit; }
+.tr .tl a, .prow .pb a { color: inherit; }
 .tr .ttl { color: var(--fg); flex: 1 1 220px; font-size: 15px; line-height: 20px; font-weight: 700; }
 .tr .ttl.clip { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .tr .ttl:empty { display: none; }
@@ -1068,18 +1064,18 @@ dialog.cc-dlg::backdrop { background: rgb(6 9 14 / 0.55); }
 .tr .side .stp { order: -1; }
 .tr .side [data-part="paused"] { display: none; }
 .stp .w, .pv .w { font-family: var(--mono); font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; font-size: 11px; }
-.prow, .mrow { display: grid; gap: 4px; padding: var(--row-pad) 16px; border-bottom: 1px solid var(--border); min-width: 0; cursor: pointer; }
-.prow .p1, .mrow .p1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
-.prow .pt, .mrow .pt { flex: 1 1 200px; min-width: 0; font-weight: 700; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.prow { display: grid; gap: 4px; padding: var(--row-pad) 16px; border-bottom: 1px solid var(--border); min-width: 0; cursor: pointer; }
+.prow .p1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
+.prow .pt { flex: 1 1 200px; min-width: 0; font-weight: 700; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
 .prow .pv { flex: none; }
-.prow .p2, .mrow .p2 { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; min-width: 0; font-size: 12px; line-height: 16px; color: var(--fg-2); }
-.prow .p2 > *, .mrow .p2 > * { min-width: 0; }
-.prow .p2 .pp, .mrow .p2 .pp { flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prow .p2 { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; min-width: 0; font-size: 12px; line-height: 16px; color: var(--fg-2); }
+.prow .p2 > * { min-width: 0; }
+.prow .p2 .pp { flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prow .p2 .mono:empty { display: none; }
 #open .tr .t1 .ids, #open .wi .ids { display: none; }
-.prow .p2 .age, .mrow .p2 .age { margin-left: auto; flex: none; }
-.prow .mono, .mrow .mono { font-weight: 700; }
-.prow[data-inspected], .mrow[data-inspected] { background: var(--surface-hover); }
+.prow .p2 .age { margin-left: auto; flex: none; }
+.prow .mono { font-weight: 700; }
+.prow[data-inspected] { background: var(--surface-hover); }
 .tr .tm { color: var(--fg-2); font-size: 13px; line-height: 18px; text-align: right; white-space: nowrap; min-width: 48px; }
 .tk.gone { min-height: 48px; padding: 0 16px; display: flex; align-items: center; }
 .srow { display: grid; grid-template-columns: minmax(0, 1fr) 112px 72px; align-items: center; gap: 8px; min-height: 48px; padding: 8px 16px; border-bottom: 1px solid var(--border); }
@@ -1415,7 +1411,7 @@ kbd { font-family: var(--mono); font-size: 12px; }
   .tr { padding: var(--row-pad) 12px; column-gap: 8px; }
   .tr .ttl { flex-basis: 100%; }
   .tr .note { flex-basis: 100%; }
-  .prow, .mrow { padding: var(--row-pad) 12px; }
+  .prow { padding: var(--row-pad) 12px; }
   .search { flex: 1 1 100%; }
   .fbar #filter-q { height: 38px; font-size: 16px; }
   .fopt { min-height: 40px; }
@@ -2255,16 +2251,16 @@ kbd { font-family: var(--mono); font-size: 12px; }
   .tr .pr { order: 4; }
   .tr .needs { order: 5; }
   .tr .tm, :root[data-layout="workspace"] .tr .tm { order: 9; margin-left: auto; min-width: 0; }
-  .prow, .mrow, :root[data-layout="workspace"] .prow {
+  .prow, :root[data-layout="workspace"] .prow {
     display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "pb pt pt pt" "pp pp pv age";
     gap: 3px 8px; align-items: baseline; padding: 8px 12px;
   }
-  .prow .p1, .prow .p2, .mrow .p1, .mrow .p2 { display: contents; }
-  .prow .pb, .mrow .pb { grid-area: pb; justify-self: start; }
-  .prow .pt, .mrow .pt, :root[data-layout="workspace"] .prow .pt { grid-area: pt; font-size: 14px; line-height: 20px; }
+  .prow .p1, .prow .p2 { display: contents; }
+  .prow .pb { grid-area: pb; justify-self: start; }
+  .prow .pt, :root[data-layout="workspace"] .prow .pt { grid-area: pt; font-size: 14px; line-height: 20px; }
   .prow .pv, :root[data-layout="workspace"] .prow .pv { grid-area: pv; justify-self: start; margin-left: 0; }
-  .prow .p2 .pp, .mrow .p2 .pp { grid-area: pp; max-width: 100%; }
-  .prow .p2 .age, .mrow .p2 .age { grid-area: age; margin-left: 0; }
+  .prow .p2 .pp { grid-area: pp; max-width: 100%; }
+  .prow .p2 .age { grid-area: age; margin-left: 0; }
   #p-init > .ph { padding: 6px 12px; }
   #p-init .imeta, #p-init .ibar { display: none; }
   .itab th, .itab td { padding: 4px 6px; font-size: 12px; }
@@ -2559,14 +2555,6 @@ button.rc-sum:hover { text-decoration: underline; text-underline-offset: 2px; }
           <div class="body" id="prs-body">
             <div class="scroll rows" id="prs" role="list" aria-label="Pull requests"></div>
             <p class="empty" id="prs-empty" hidden></p>
-            <div class="mfoot" id="p-merged" hidden>
-              <button class="grp-hd" type="button" id="merged-hd" aria-expanded="false" aria-controls="merged">
-                <span class="chev" aria-hidden="true">▸</span>
-                <span class="grp-l"><span class="grp-t" id="h-merged">Recently merged</span><span class="grp-keys" id="merged-keys"></span></span>
-                <span class="grp-r num" id="n-merged"></span>
-              </button>
-              <div class="scroll rows" id="merged" role="list" aria-label="Recently merged pull requests" hidden></div>
-            </div>
           </div>
         </section>
       </div>
@@ -7253,7 +7241,7 @@ function prDesc(r, ctx) {
   return { ...d, text: [...d.text, w.label, w.title, w.humanTitle, w.issueTitle, r.pr && r.pr.title, r.pr && r.pr.number && "#" + r.pr.number] };
 }
 
-const prg = { open: new Map(), mergedOpen: false, layout: [] };
+const prg = { open: new Map(), layout: [] };
 
 function prGroups(rows, s) {
   const open = s.tree.filter((t) => !t.done);
@@ -7351,12 +7339,6 @@ function togglePrGroup(id) {
   announce(g.name + (g.open ? " collapsed." : " expanded."));
 }
 
-function toggleMerged() {
-  prg.mergedOpen = !prg.mergedOpen;
-  if (state) syncPrs(state);
-  announce(prg.mergedOpen ? "Recently merged expanded." : "Recently merged collapsed.");
-}
-
 function syncPrs(s) {
   const all = prRows(s.tree, s.cards, s.loosePrs);
   const ctx = filtering() ? filterCtx(s) : null;
@@ -7386,17 +7368,6 @@ function syncPrs(s) {
   e.hidden = shownRows.length > 0;
   setText(e, filtering() ? (prf.mode === "merged" ? "No merged pull requests match the filter." : "No pull requests match the filter.")
     : prf.mode === "merged" ? "No merged pull requests on open tickets." : rows.length ? "No pull requests in this filter." : "No pull requests in progress.");
-  const recent = prf.mode === "active" ? merged.slice(0, 5) : [];
-  $("p-merged").hidden = !recent.length;
-  sync($("merged"), recent, { key: (r) => r.key, make: () => makePr("mrow recent-row"), patch: patchPr, live: true, quiet: true });
-  $("merged").hidden = !prg.mergedOpen;
-  const mh = $("merged-hd");
-  setAttr(mh, "aria-expanded", prg.mergedOpen ? "true" : "false");
-  const mkeys = prg.mergedOpen ? "" : prKeys(recent);
-  setText($("merged-keys"), mkeys);
-  const mcount = recent.length && merged.length > recent.length ? recent.length + " of " + merged.length : String(recent.length);
-  setText($("n-merged"), mcount);
-  setAttr(mh, "aria-label", "Recently merged, " + mcount + (prg.mergedOpen ? "" : ", collapsed: " + mkeys));
   prs.merged = all.filter((r) => r.merged).length;
   prs.active = all.filter((r) => !r.merged && !r.closed).length;
 }
@@ -12471,7 +12442,7 @@ function subjectOf(el) {
     const wi = el.closest(".wi");
     return { kind: "ticket", key: tk.dataset.thread, worker: wi && !wi.classList.contains("gone") ? wi.dataset.key || wi.dataset.worker || null : null, item: tk };
   }
-  const pr = el.closest(".prow, .mrow");
+  const pr = el.closest(".prow");
   if (pr) return pr.classList.contains("gone") || !pr.dataset.thread ? null : { kind: "ticket", key: pr.dataset.thread, worker: pr.dataset.worker || null, item: pr };
   const card = el.closest(".card");
   if (card) return card.classList.contains("gone") || !card._card ? null : { kind: "card", key: card.dataset.id, item: card };
@@ -13979,7 +13950,7 @@ function inspectClick(e) {
   openDrawer(sub, { el: pr || sub.item, item: sub.item });
 }
 
-const lists = () => [$("cards"), $("nis"), $("open"), $("prs"), $("merged"), $("flow-q"), $("flow-b"), $("flow-s"), $("done"), $("settled"), $("feed"), $("asks")];
+const lists = () => [$("cards"), $("nis"), $("open"), $("prs"), $("flow-q"), $("flow-b"), $("flow-s"), $("done"), $("settled"), $("feed"), $("asks")];
 
 function listOf(el) {
   for (const l of lists()) if (l.contains(el)) return l;
@@ -14456,7 +14427,7 @@ function cardMenu(el) {
 
 function initListMenus() {
   cmenuOn(".tk", ticketMenu);
-  cmenuOn(".prow, .mrow", prMenu);
+  cmenuOn(".prow", prMenu);
   cmenuOn("#flow-q .queue-row", queueMenu);
   cmenuOn("#cards .card", cardMenu);
 }
@@ -14636,7 +14607,6 @@ function wire() {
   document.addEventListener("focusin", keepFocusIn);
   $("t-slots").addEventListener("click", () => jump("queue"));
   for (const b of $("pr-filter").querySelectorAll("[data-prf]")) b.addEventListener("click", () => setPrFilter(b.dataset.prf));
-  $("merged-hd").addEventListener("click", toggleMerged);
   for (const b of $("new-by").querySelectorAll("[data-nby]")) b.addEventListener("click", () => setNewBy(b.dataset.nby));
   const dq = darkQuery();
   if (dq && dq.addEventListener) dq.addEventListener("change", applyTheme);
