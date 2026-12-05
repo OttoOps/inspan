@@ -213,6 +213,7 @@ export function age(iso: string, now: number): string {
 interface TreeTicket {
   thread?: string;
   issue?: string;
+  liveIssue?: string;
   label?: string;
   title?: string;
   humanTitle?: string;
@@ -296,6 +297,7 @@ export class FlowIndex {
     return (
       (card.ticket ? this.byThread.get(card.ticket) : undefined) ??
       (t?.issue ? this.nodes.get(refKey(t.issue)) : undefined) ??
+      (t?.liveIssue ? this.nodes.get(refKey(t.liveIssue)) : undefined) ??
       (card.flow ? this.nodes.get(refKey(`${card.flow.repo}#${card.flow.number}`)) : undefined) ??
       null
     );

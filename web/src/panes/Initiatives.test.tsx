@@ -206,6 +206,12 @@ describe("Initiatives pane", () => {
     expect(g.items.map((x) => (x.sub ? `sub ${x.sub.ref}` : `${x.r?.t.thread} ${x.r?.rel}`))).toEqual(["th-20 null", "sub acme/gadgets#21", "th-24 nested"]);
   });
 
+  it("finds an old-slug card's node by its live ref when the graph knows only the new slug", () => {
+    const fx = new FlowIndex(flowWith([rollup("run-1")], [node(41, "run-1", { ticket: null, unlocks: ["acme/widgets#42"] })]));
+    const tree = [ticket(41, { thread: "th-41", issue: "acme/gadgets#41", liveIssue: "acme/widgets#41" })];
+    expect(fx.nodeOf(card({ ticket: "th-41", flow: null }), tree)?.id).toBe("acme/widgets#41");
+  });
+
   it("counts an epic ticket whose run closed as work, though its epic_run gate stays", async () => {
     const tree = [
       ticket(20, { gate: "epic_run", status: "running", lastProgressAt: minsAgo(1) }),
