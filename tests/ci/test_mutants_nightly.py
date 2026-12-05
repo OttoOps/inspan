@@ -296,6 +296,8 @@ class TestShardFiles(unittest.TestCase):
         d.mkdir()
         (d / "outcomes.json").write_text(json.dumps({"outcomes": [mutant("b", "MissedMutant")]}))
         self.shard(1, False, json.dumps(two))
+        (self.root / "mutants-nightly-shard-4").mkdir()
+        (self.root / "mutants-nightly-shard-4" / "outcomes.json").write_text(json.dumps({"outcomes": [mutant("e", "CaughtMutant")]}))
         self.shard(2, False, '{"truncated')
         (self.root / "mutants-nightly-shard-3").mkdir()
         (self.root / "mutants-nightly-shard-3" / "outcomes.json").write_text(json.dumps({"outcomes": [mutant("z", "MissedMutant")]}))
@@ -303,14 +305,14 @@ class TestShardFiles(unittest.TestCase):
         totals = mn.merge_outcomes(self.root, out, lists, ["a", "b", "c", "d", "e"], ["b", "e"])
         self.assertEqual(
             totals,
-            {"total_mutants": 4, "caught": 1, "missed": 1, "timeout": 1, "unviable": 1, "finished": 1},
+            {"total_mutants": 5, "caught": 2, "missed": 1, "timeout": 1, "unviable": 1, "finished": 1},
         )
         merged = json.loads(out.read_text())
         self.assertEqual(merged["outcomes"][0], base)
-        self.assertEqual([mn.mutant_name(o) for o in merged["outcomes"][1:]], ["a", "c", "d", "b"])
-        self.assertEqual((lists / "caught.txt").read_text(), "a\n")
+        self.assertEqual([mn.mutant_name(o) for o in merged["outcomes"][1:]], ["a", "c", "d", "e", "b"])
+        self.assertEqual((lists / "caught.txt").read_text(), "a\ne\n")
         self.assertEqual((lists / "missed.txt").read_text(), "b\n")
-        self.assertEqual(mn.graded(self.root), {"a", "b", "c", "d", "z"})
+        self.assertEqual(mn.graded(self.root), {"a", "b", "c", "d", "e", "z"})
 
     def test_cli_reads_the_plans_and_finds_examine_re(self) -> None:
         plan = {"shards": [{"mutants": [{"name": "a", "seconds": 1.0}]}]}
