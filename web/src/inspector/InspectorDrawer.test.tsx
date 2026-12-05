@@ -376,6 +376,18 @@ describe("Inspector drawer", () => {
     expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 8");
   });
 
+  it("does not follow a dropped launch to a later launch of the same issue", async () => {
+    const tree = [ticket(8, { thread: null, joined: false, status: "launching", launchId: "L8" }), ticket(9)];
+    const { user, emit } = await mount({ tree }, { openers: [[{ kind: "issue", key: "pending:widgets#8" }, "open"]] });
+    await user.click(screen.getByRole("button", { name: "open" }));
+    expect(drawer()).toHaveAttribute("data-kind", "issue");
+    await emit(boardState({ tree: [ticket(9)], rev: 2 }));
+    expect(drawer()).toHaveAttribute("data-gone");
+    await emit(boardState({ tree: [ticket(8, { status: "running", launchId: "L9" }), ticket(9)], rev: 3 }));
+    expect(drawer()).toHaveAttribute("data-kind", "issue");
+    expect(within(drawer()).queryByRole("button", { name: "Pause widgets#8" })).toBeNull();
+  });
+
   it("leaves an issue that was never pending on the issue", async () => {
     const tree = [ticket(8, { status: "running" })];
     const flow = flowWith([], [node(8, null)]);
