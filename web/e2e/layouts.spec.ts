@@ -178,6 +178,30 @@ test.describe("desktop", () => {
     expect(restored.x + restored.width).toBeLessThanOrEqual(800);
   });
 
+  test("the Workspace sidebar highlight follows the tab shown in a stack", async ({ page }) => {
+    await open(page);
+    await ready(page);
+    await page.getByRole("button", { name: "Layout: dispatch" }).click();
+    const nav = page.getByRole("navigation", { name: "Workspace" });
+    await expect(nav).toBeVisible();
+    await editLayout(page);
+    await dragTab(page, "PRs in progress", pane(page, "needs"), 0.5, 0.6);
+    await expect(stack(page, "Needs you").locator(".dv-tab")).toHaveCount(2);
+    await page.getByRole("button", { name: "Done" }).click();
+    const current = nav.locator('[aria-current="page"]');
+    await nav.getByRole("button", { name: /^PRs in progress/ }).click();
+    await expect(current).toHaveAccessibleName(/^PRs in progress/);
+    await page.getByRole("link", { name: "Skip to Needs you" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(pane(page, "needs")).toBeVisible();
+    await expect(current).toHaveAccessibleName(/^Needs you/);
+    await tab(page, "PRs in progress").click();
+    await expect(current).toHaveAccessibleName(/^PRs in progress/);
+    await nav.getByRole("button", { name: "Overview" }).click();
+    await tab(page, "Needs you").click();
+    await expect(current).toHaveAccessibleName("Overview");
+  });
+
   test("Restore follows the tab shown in a maximized stack", async ({ page }) => {
     await open(page);
     await ready(page);

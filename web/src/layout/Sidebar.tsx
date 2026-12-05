@@ -1,8 +1,8 @@
-import { useState, type MouseEvent } from "react";
+import { useCallback, useContext, useEffect, useState, type MouseEvent } from "react";
 import { BrandMark } from "../shell/Brand";
 import { useWorkbench, useWorkbenchValue } from "./context";
 import { Icon } from "./icons";
-import { useRevealPane } from "./nav";
+import { PaneNavHostContext, useRevealPane } from "./nav";
 import type { PaneSpec } from "./registry";
 
 const NOUN: Readonly<Record<string, readonly [string, string]>> = {
@@ -66,6 +66,15 @@ export function Sidebar({ panes, docked = [], rail, onToggle }: { panes: readonl
   const controller = useWorkbench();
   const reveal = useRevealPane();
   const [current, setCurrent] = useState<string | null>(null);
+  const host = useContext(PaneNavHostContext);
+  const front = useWorkbenchValue((c) => (current === null ? null : c.frontOf(current)));
+  const listed = useCallback((id: string) => panes.some((p) => p.id === id) || docked.some((p) => p.id === id), [panes, docked]);
+
+  useEffect(() => {
+    if (current !== null && front !== null && front !== current && listed(front)) setCurrent(front);
+  }, [current, front, listed]);
+
+  useEffect(() => host?.watch((id) => listed(id) && setCurrent((was) => (was === null ? null : id))), [host, listed]);
 
   const overview = (e: MouseEvent<HTMLButtonElement>) => {
     setCurrent(null);
