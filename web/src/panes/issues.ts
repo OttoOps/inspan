@@ -124,7 +124,7 @@ function runLine(g: TicketGroup, held: ReadonlySet<string>): string {
   return p.lead + (p.rest ? ` · ${p.rest}` : "");
 }
 
-const parentOf = (r: TicketRow): string | null | undefined => r.n?.parent || r.n?.liveParent || r.t.parentIssue;
+const parentOf = (r: TicketRow): string | null | undefined => r.n?.liveParent || r.n?.parent || r.t.parentIssue;
 
 function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string>, chainRoot: (p: string) => string): IssueItem[] {
   const cmp = (a: IssueRow, b: IssueRow) =>

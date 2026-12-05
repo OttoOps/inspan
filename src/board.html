@@ -6688,7 +6688,7 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
   return { groups, order, deco, allOpen };
 }
 
-function parentOf(r) { return (r.n && (r.n.parent || r.n.liveParent)) || r.t.parentIssue; }
+function parentOf(r) { return (r.n && (r.n.liveParent || r.n.parent)) || r.t.parentIssue; }
 
 function arrangeGroup(g, cmp, chainRoot, up, by) {
   const sorted = [...g.rows].sort(cmp);

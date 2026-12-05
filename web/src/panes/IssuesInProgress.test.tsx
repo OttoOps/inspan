@@ -187,7 +187,7 @@ describe("Issues in progress pane", () => {
       name: "Pane port",
       nestedEpics: [{ id: "acme/widgets#50", title: "Sub epic", parentId: "acme/widgets#100", openChildTickets: ["acme/widgets#13"] }],
     });
-    const placeholder = node(13, "run-1", { id: "acme/gadgets#13", repo: "acme/gadgets", state: null, liveParent: "acme/widgets#50" });
+    const placeholder = node(13, "run-1", { id: "acme/gadgets#13", repo: "acme/gadgets", state: null, parent: "acme/gadgets#50", liveParent: "acme/widgets#50" });
     const flow = flowWith([init], [node(100, "run-1"), placeholder]);
     const tree = [
       ticket(100, { isEpicWatcher: true, status: "idle" }),
