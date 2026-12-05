@@ -70,6 +70,29 @@ function e2eVoiceSocket(): Plugin {
   };
 }
 
+const BOOT = fileURLToPath(new URL("./src/theme/boot.js", import.meta.url));
+
+function bootScript(): Plugin {
+  let ref = "";
+  let base = "/";
+  return {
+    name: "inspan-boot-script",
+    configResolved: (config) => void (base = config.base),
+    buildStart() {
+      if (this.meta.watchMode) return;
+      ref = this.emitFile({ type: "asset", name: "boot.js", source: readFileSync(BOOT, "utf8") });
+    },
+    transformIndexHtml: {
+      order: "post",
+      handler(html, ctx) {
+        const file = ctx.bundle ? Object.values(ctx.bundle).find((f) => f.type === "asset" && f.names.includes("boot.js"))?.fileName : undefined;
+        const src = file ? `${base}${file}` : ref ? null : `${base}@fs${BOOT}`;
+        return src ? [{ tag: "script", attrs: { src }, injectTo: "head" }] : html;
+      },
+    },
+  };
+}
+
 function inspanCsrf(): Plugin {
   return {
     name: "inspan-csrf",
@@ -87,7 +110,7 @@ function inspanCsrf(): Plugin {
 
 export default defineConfig({
   base: "/v2/",
-  plugins: [react(), inspanCsrf(), serveWorklet(), e2eVoiceSocket()],
+  plugins: [react(), bootScript(), inspanCsrf(), serveWorklet(), e2eVoiceSocket()],
   server: {
     cors: false,
     proxy: {

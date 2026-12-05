@@ -8,7 +8,7 @@ import { App } from "./shell/App";
 import { browserEventSource } from "./store/eventSource";
 import { BoardStoreProvider } from "./store/react";
 import { createBoardStore } from "./store/store";
-import { loadPrefs, safeStorage } from "./theme/prefs";
+import { loadPrefs, safeStorage, serverSkin } from "./theme/prefs";
 import "./theme/tokens.css";
 import "./theme/base.css";
 import "./shell/shell.css";
@@ -39,7 +39,7 @@ if (!root) throw new Error("index.html has no #root element");
 createRoot(root).render(
   <StrictMode>
     <BoardStoreProvider store={store}>
-      <App initialPrefs={loadPrefs(storage)} storage={storage} />
+      <App initialPrefs={loadPrefs(storage, serverSkin())} storage={storage} />
     </BoardStoreProvider>
   </StrictMode>,
 );

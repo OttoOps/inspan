@@ -21,11 +21,8 @@ export function usePrefs(initial: Prefs, storage: PrefStorage | null): [Prefs, (
 
   const update = useCallback(
     (patch: Partial<Prefs>) => {
-      setPrefs((current) => {
-        const next = { ...current, ...patch };
-        savePrefs(storage, next);
-        return next;
-      });
+      savePrefs(storage, patch);
+      setPrefs((current) => ({ ...current, ...patch }));
     },
     [storage],
   );

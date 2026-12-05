@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applyPrefs, loadPrefs, PREF_KEYS, resolveDark, savePrefs, type PrefStorage } from "./prefs";
+import { readFileSync } from "node:fs";
+import { applyPrefs, loadPrefs, PREF_KEYS, resolveDark, savePrefs, serverSkin, themeColor, type PrefStorage } from "./prefs";
 
 function memory(seed: Record<string, string> = {}): PrefStorage & { data: Record<string, string> } {
   const data = { ...seed };
@@ -44,5 +45,59 @@ describe("prefs", () => {
     expect(root.dataset.theme).toBe("dark");
     expect(root.dataset.layout).toBe("dispatch");
     expect(root.hasAttribute("data-density")).toBe(false);
+  });
+
+  it("takes the server's layout when none is stored, and writes only what changed", () => {
+    const storage = memory();
+    expect(loadPrefs(storage, "workspace").skin).toBe("workspace");
+    expect(loadPrefs(memory({ [PREF_KEYS.skin]: "dispatch" }), "workspace").skin).toBe("dispatch");
+    savePrefs(storage, { theme: "light" });
+    expect(storage.data).toEqual({ [PREF_KEYS.theme]: "light" });
+  });
+
+  it("reads the server's layout from the page", () => {
+    const doc = document.implementation.createHTMLDocument();
+    expect(serverSkin(doc)).toBe("dispatch");
+    doc.head.innerHTML = '<meta name="inspan-layout" content="workspace">';
+    expect(serverSkin(doc)).toBe("workspace");
+    doc.head.innerHTML = '<meta name="inspan-layout" content="{{LAYOUT}}">';
+    expect(serverSkin(doc)).toBe("dispatch");
+  });
+
+  it("sets the browser theme color for the theme and skin", () => {
+    const doc = document.implementation.createHTMLDocument();
+    doc.head.innerHTML = '<meta name="theme-color" content="#000000">';
+    applyPrefs(doc.documentElement, { theme: "light", density: "comfortable", skin: "workspace" }, true);
+    expect(doc.querySelector('meta[name="theme-color"]')?.getAttribute("content")).toBe("#ffffff");
+    expect(themeColor(true, "dispatch")).toBe("#131c2b");
+    expect(themeColor(false, "dispatch")).toBe("#182232");
+    expect(themeColor(true, "workspace")).toBe("#0d1117");
+  });
+});
+
+describe("the boot script", () => {
+  const boot = readFileSync(`${process.cwd()}/src/theme/boot.js`, "utf8");
+  const run = (stored: Record<string, string>, layout: string) => {
+    localStorage.clear();
+    for (const [k, v] of Object.entries(stored)) localStorage.setItem(k, v);
+    const root = document.documentElement;
+    for (const a of ["data-theme", "data-layout", "data-density"]) root.removeAttribute(a);
+    document.head.innerHTML = `<meta name="theme-color" content="#000000"><meta name="inspan-layout" content="${layout}">`;
+    new Function(boot)();
+    const color = document.querySelector('meta[name="theme-color"]')?.getAttribute("content");
+    return { theme: root.dataset.theme, layout: root.dataset.layout, density: root.dataset.density, color };
+  };
+
+  it("paints the stored prefs before the app loads, as loadPrefs and applyPrefs would", () => {
+    expect(run({ [PREF_KEYS.theme]: "light", [PREF_KEYS.density]: "compact", [PREF_KEYS.skin]: "workspace" }, "dispatch")).toMatchObject({
+      theme: "light",
+      layout: "workspace",
+      density: "compact",
+      color: "#ffffff",
+    });
+    expect(run({}, "workspace")).toMatchObject({ theme: "dark", layout: "workspace", color: "#0d1117" });
+    const plain = run({}, "{{LAYOUT}}");
+    expect(plain).toMatchObject({ theme: "dark", layout: "dispatch", color: "#131c2b" });
+    expect(plain.density).toBeUndefined();
   });
 });

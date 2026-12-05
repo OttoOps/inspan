@@ -14,6 +14,7 @@ img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; 
 const INDEX: &str = "index.html";
 const CSRF_PLACEHOLDER: &str = r#"<meta name="inspan-csrf" content="{{CSRF}}">"#;
 const VERSION_PLACEHOLDER: &str = r#"<meta name="inspan-version" content="{{VERSION}}">"#;
+const LAYOUT_PLACEHOLDER: &str = r#"<meta name="inspan-layout" content="{{LAYOUT}}">"#;
 const IMMUTABLE: &str = "private, max-age=31536000, immutable";
 const NOT_BUILT: &str = r#"<!doctype html>
 <html lang="en">
@@ -73,14 +74,20 @@ pub(super) async fn index(State(web): State<Web>) -> Response {
             tracing::warn!("github reconcile on /v2 load failed: {e:#}");
         }
     });
-    respond(StatusCode::OK, "text/html; charset=utf-8", "no-store", fill(html, &web.app.csrf))
+    let layout = web.app.config().board.layout.as_str();
+    respond(StatusCode::OK, "text/html; charset=utf-8", "no-store", fill(html, &web.app.csrf, layout))
 }
 
-fn fill(html: &str, csrf: &str) -> String {
+fn fill(html: &str, csrf: &str, layout: &str) -> String {
     html.replacen(CSRF_PLACEHOLDER, &format!(r#"<meta name="inspan-csrf" content="{}">"#, super::escape_html(csrf)), 1)
         .replacen(
             VERSION_PLACEHOLDER,
             &format!(r#"<meta name="inspan-version" content="{}">"#, super::escape_html(env!("CARGO_PKG_VERSION"))),
+            1,
+        )
+        .replacen(
+            LAYOUT_PLACEHOLDER,
+            &format!(r#"<meta name="inspan-layout" content="{}">"#, super::escape_html(layout)),
             1,
         )
 }
@@ -106,8 +113,9 @@ mod tests {
 
     #[test]
     fn the_index_carries_the_token_and_the_served_version() {
-        let html = format!("<head>{CSRF_PLACEHOLDER}{VERSION_PLACEHOLDER}</head>");
-        let out = fill(&html, "t<k");
+        let html = format!("<head>{CSRF_PLACEHOLDER}{VERSION_PLACEHOLDER}{LAYOUT_PLACEHOLDER}</head>");
+        let out = fill(&html, "t<k", "workspace");
+        assert!(out.contains(r#"<meta name="inspan-layout" content="workspace">"#), "{out}");
         assert!(out.contains(r#"<meta name="inspan-csrf" content="t&lt;k">"#), "{out}");
         assert!(
             out.contains(&format!(r#"<meta name="inspan-version" content="{}">"#, env!("CARGO_PKG_VERSION"))),
@@ -121,6 +129,7 @@ mod tests {
             let html = std::str::from_utf8(file(INDEX).expect("index.html is embedded")).unwrap();
             assert!(html.contains(CSRF_PLACEHOLDER), "{html}");
             assert!(html.contains(VERSION_PLACEHOLDER), "{html}");
+            assert!(html.contains(LAYOUT_PLACEHOLDER), "{html}");
         } else {
             assert!(embedded::FILES.is_empty());
         }
