@@ -65,8 +65,10 @@ describe("useBackStep", () => {
     rerender({ open: true });
     expect(window.history.length).toBe(start + 1);
     vi.restoreAllMocks();
+    const pushed = vi.spyOn(window.history, "pushState");
     act(() => pending!());
-    await waitFor(() => expect(marked()).toBe(true));
+    await waitFor(() => expect(pushed).toHaveBeenCalledTimes(1));
+    expect(marked()).toBe(true);
     expect(window.history.length).toBe(start + 1);
     act(() => window.history.back());
     await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
@@ -116,8 +118,10 @@ describe("useBackStep", () => {
     await waitFor(() => expect(pending).not.toBeNull());
     rerender({ open: true });
     vi.restoreAllMocks();
+    const pushed = vi.spyOn(window.history, "pushState");
     act(() => pending!());
-    await waitFor(() => expect(marked()).toBe(true));
+    await waitFor(() => expect(pushed).toHaveBeenCalledTimes(1));
+    expect(marked()).toBe(true);
     expect(onBack).toHaveBeenCalledTimes(1);
     act(() => window.history.back());
     await waitFor(() => expect(onBack).toHaveBeenCalledTimes(2));
