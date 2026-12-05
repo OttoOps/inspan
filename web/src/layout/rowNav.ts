@@ -81,6 +81,28 @@ export function moveRow(root: ParentNode, active: Element | null, delta: 1 | -1)
   return next ?? null;
 }
 
+export function edgeRow(root: ParentNode, active: Element | null, end: "first" | "last"): HTMLElement | null {
+  const body = currentBody(root, active);
+  if (!body) return null;
+  const all = stopsIn(body);
+  const to = end === "first" ? all[0] : all[all.length - 1];
+  if (to) focusStop(to);
+  return to ?? null;
+}
+
+export function backToList(root: ParentNode, field: HTMLElement): HTMLElement | null {
+  const row = stopOf(field);
+  if (row) {
+    focusStop(row);
+    return row;
+  }
+  const pane = field.closest<HTMLElement>("[data-pane]");
+  const body = pane?.querySelector<HTMLElement>(".pane-body") ?? currentBody(root, null);
+  const to = body ? firstRow(body) : undefined;
+  if (to) focusStop(to);
+  return to ?? null;
+}
+
 export function openerOf(row: HTMLElement): HTMLElement | null {
   for (const [rowSel, openSel] of ROW_OPENERS) {
     if (row.matches(rowSel)) return row.querySelector<HTMLElement>(openSel);

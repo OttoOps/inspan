@@ -80,6 +80,20 @@ function storeBy(by: TixBy): void {
 
 const INITIAL_BY = storedBy();
 
+export function useTixBy(): [TixBy, (by: TixBy) => boolean] {
+  const [by, setByMem] = usePaneMemory<TixBy>("issues:by", INITIAL_BY);
+  const setBy = useCallback(
+    (next: TixBy) => {
+      if (next === by) return false;
+      setByMem(next);
+      storeBy(next);
+      return true;
+    },
+    [by, setByMem],
+  );
+  return [by, setBy];
+}
+
 const shownEl = (el: Element | null): el is HTMLElement => el instanceof HTMLElement && el.isConnected && !el.closest("[hidden]");
 
 interface Spot {
@@ -470,7 +484,7 @@ export function IssuesInProgress() {
   const view = useShownDispatch(now);
   const store = useBoardStore();
   const reveal = useRevealPane();
-  const [by, setByMem] = usePaneMemory<TixBy>("issues:by", INITIAL_BY);
+  const [by, pickBy] = useTixBy();
   const [folds, setFolds] = usePaneMemory("issues:folds", NO_FOLDS);
   const [quiet, setQuiet] = usePaneMemory("issues:quiet", NO_QUIET);
   const [wopen, setWopen] = usePaneMemory("issues:workers", NO_WORKERS);
@@ -620,9 +634,7 @@ export function IssuesInProgress() {
     setSaid(allOpen ? "Healthy groups folded in Issues in progress." : "Every group expanded in Issues in progress.");
   };
   const setBy = (b: TixBy) => {
-    if (b === by) return;
-    setByMem(b);
-    storeBy(b);
+    if (!pickBy(b)) return;
     setSaid(`Issues in progress grouped by ${TIX_BY_WORD[b]}.`);
   };
 
