@@ -3,6 +3,7 @@ import type { LaunchItem, LaunchResult } from "../api/board";
 import { asksOf, isClosedAsk, longAnswer, type Ask } from "../panes/activity";
 import { Mark, type MarkState } from "../panes/Mark";
 import { Markdown } from "../panes/Markdown";
+import { RefLeave } from "../panes/BoardRef";
 import { mdBlocks } from "../panes/markdown";
 import { plain, safeUrl } from "../panes/needs";
 import { ThreadLink } from "../panes/NeedsYou";
@@ -676,11 +677,13 @@ function Out() {
           <p className="oh" id="asks-h">
             Answers
           </p>
-          <ul id="asks" aria-labelledby="asks-h">
-            {asks.map((a) => (
-              <AskItem key={a.id} a={a} />
-            ))}
-          </ul>
+          <RefLeave leave={() => c.close(false)}>
+            <ul id="asks" aria-labelledby="asks-h">
+              {asks.map((a) => (
+                <AskItem key={a.id} a={a} />
+              ))}
+            </ul>
+          </RefLeave>
         </>
       ) : null}
     </div>

@@ -12,7 +12,7 @@ import { age, bottleneckOf, cardWord, FlowIndex, isFail, isMergeGate, parseAsk, 
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { actionText, askCovered, gateBody, gateParts, linkName, mdBlocks, mdTooBig, optWhy, splitLabel } from "./markdown";
 import { Lines, Markdown } from "./Markdown";
-import { RefAt, RefText } from "./BoardRef";
+import { RefAt, RefLeave, RefText } from "./BoardRef";
 import { onCardAct, type CardAct } from "./cardActs";
 import { isInspected, useInspector } from "./inspect";
 import "./needs.css";
@@ -601,7 +601,7 @@ function FullMessage({
   const actRaw = (ok ? actionText(msg.text) : null) ?? card.text;
   const act = untok(actRaw);
   const full = ok && act !== untok(card.text) ? parseAsk({ text: actRaw, label: card.label, prUrl: card.prUrl }, true) : ask;
-  const said = optWhy(act, options);
+  const said = optWhy(actRaw, options);
   const why = options.map((_, i) => parts.why[i] ?? said[i] ?? null);
   const rows = options.length >= 2 && options.every((_, i) => !parts.why[i] && !parts.subs[i]?.length && said[i]) && askCovered(act, options);
   const here = full.link && safeUrl(full.link.href) ? full.link : null;
@@ -615,7 +615,6 @@ function FullMessage({
         e.preventDefault();
         close.current();
       }}
-      onClose={onLeave}
       onKeyDown={(e) => {
         if (e.key !== "Escape") return;
         e.preventDefault();
@@ -636,6 +635,7 @@ function FullMessage({
           Close
         </button>
       </div>
+      <RefLeave leave={onLeave}>
       <RefAt at={card.at}>
       <div className="nc-dlg-body">
         <section className={`nc-decide k-${tone}`} aria-label={tone === "report" ? "Reported" : "Your call"}>
@@ -668,7 +668,7 @@ function FullMessage({
                     </button>
                     {w || parts.subs[i]?.length ? (
                       <div className="nc-dlg-why">
-                        {w ? typeof w === "string" ? w : <Lines lines={w} /> : null}
+                        {w ? typeof w === "string" ? <RefText text={w} /> : <Lines lines={w} /> : null}
                         {parts.subs[i]?.length ? <Markdown blocks={parts.subs[i] ?? []} kv className="md nc-md" /> : null}
                       </div>
                     ) : null}
@@ -722,6 +722,7 @@ function FullMessage({
         </section>
       </div>
       </RefAt>
+      </RefLeave>
       {link ? (
         <p className="nc-dlg-link">
           <ThreadLink href={link} label={`Open the thread for ${cardName(card)}`}>

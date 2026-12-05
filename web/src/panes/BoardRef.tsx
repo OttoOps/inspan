@@ -1,4 +1,4 @@
-import { createContext, Fragment, useCallback, useContext, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useContext, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { cardKey } from "../api/board";
 import type { BoardState } from "../api/generated/BoardState";
 import type { PlacedCard } from "../api/generated/PlacedCard";
@@ -42,24 +42,41 @@ function Out({ href, label, title, children }: { href: string; label: string; ti
   );
 }
 
-function leaveDialog(from: HTMLElement): void {
-  const d = from.closest("dialog");
-  if (!d?.hasAttribute("open")) return;
-  if (typeof d.close === "function") return d.close();
-  d.removeAttribute("open");
-  d.dispatchEvent(new Event("close"));
+const RefLeaveContext = createContext<(() => void) | null>(null);
+
+export function RefLeave({ leave, children }: { leave: () => void; children: ReactNode }) {
+  return <RefLeaveContext.Provider value={leave}>{children}</RefLeaveContext.Provider>;
 }
 
-const noGone = () => {};
-
-function useGoCard(): (card: PlacedCard, from: HTMLElement, act?: CardAct) => void {
-  const jump = useCardJump(noGone);
-  return useCallback(
-    (card: PlacedCard, from: HTMLElement, act?: CardAct) => {
-      leaveDialog(from);
+function useGoCard(): { go: (card: PlacedCard, act?: CardAct) => void; leave: () => void; said: string } {
+  const store = useOptionalBoardStore();
+  const leave = useContext(RefLeaveContext);
+  const [said, setSaid] = useState("");
+  const gone = useCallback(
+    (card: PlacedCard) => {
+      const held = (store?.getState().board?.cards ?? []).some((c) => cardKey(c) === cardKey(card));
+      setSaid(held ? `${card.id} is hidden by the filter.` : `${card.id} is no longer waiting.`);
+    },
+    [store],
+  );
+  const jump = useCardJump(gone);
+  const out = useCallback(() => leave?.(), [leave]);
+  const go = useCallback(
+    (card: PlacedCard, act?: CardAct) => {
+      setSaid("");
+      out();
       jump(card, act ? () => cardAct(cardKey(card), act) : undefined);
     },
-    [jump],
+    [jump, out],
+  );
+  return { go, leave: out, said };
+}
+
+function Said({ text }: { text: string }) {
+  return (
+    <span className="sr" role="status">
+      {text}
+    </span>
   );
 }
 
@@ -67,34 +84,35 @@ const cardMk = (c: PlacedCard) => (FAIL_KINDS.has(c.kind) ? "fail" : c.kind === 
 const cardName = (c: PlacedCard) => (c.label ? `${c.id} ${c.label}` : c.id);
 
 function CardRef({ card }: { card: PlacedCard }) {
-  const go = useGoCard();
+  const { go, said } = useGoCard();
   const options = card.ticket || card.flow ? card.options : [];
   return (
     <span className="ref" data-ref="card" title={plain(card.text) || undefined}>
-      <button type="button" className="rl" aria-label={`Go to card ${cardName(card)}`} onClick={(e) => go(card, e.currentTarget)}>
+      <button type="button" className="rl" aria-label={`Go to card ${cardName(card)}`} onClick={() => go(card)}>
         <Mark state={cardMk(card)} word={card.id} />
       </button>
       {options.map((o) => (
-        <button key={o} type="button" className="rb" aria-label={`${o}, reply to ${cardName(card)}`} onClick={(e) => go(card, e.currentTarget, { kind: "answer", text: o })}>
+        <button key={o} type="button" className="rb" aria-label={`${o}, reply to ${cardName(card)}`} onClick={() => go(card, { kind: "answer", text: o })}>
           {o}
         </button>
       ))}
       {card.ticket ? (
-        <button type="button" className="rb rq" aria-label={`Reply in your own words to ${cardName(card)}`} onClick={(e) => go(card, e.currentTarget, { kind: "reply" })}>
+        <button type="button" className="rb rq" aria-label={`Reply in your own words to ${cardName(card)}`} onClick={() => go(card, { kind: "reply" })}>
           Reply
         </button>
       ) : null}
+      <Said text={said} />
     </span>
   );
 }
 
 function TicketRef({ r }: { r: Extract<Ref, { kind: "ticket" }> }) {
   const { inspect } = useInspector();
-  const go = useGoCard();
+  const { go, leave, said } = useGoCard();
   const name = `${r.label}, ${r.word}`;
   const card = r.cards[0];
   const thread = r.t.thread;
-  const where = card ? `Go to card ${card.id} for ${r.label}` : `Show ${r.label} in ${r.settled ? "Settled" : "Tickets"}`;
+  const where = card ? `Go to card ${card.id} for ${r.label}` : `Inspect ${r.label}`;
   return (
     <span className="ref" data-ref="ticket" title={name}>
       <Mark state={r.mk} word="" />
@@ -112,15 +130,14 @@ function TicketRef({ r }: { r: Extract<Ref, { kind: "ticket" }> }) {
           aria-label={where}
           title={where}
           onClick={(e) => {
-            if (card) go(card, e.currentTarget);
-            else {
-              leaveDialog(e.currentTarget);
-              inspect({ kind: "ticket", key: thread, worker: null }, e.currentTarget);
-            }
+            if (card) return go(card);
+            leave();
+            inspect({ kind: "ticket", key: thread, worker: null }, e.currentTarget);
           }}
         />
       ) : null}
       {r.gh ? <a className="ri gh" href={r.gh} target="_blank" rel="noopener noreferrer" aria-label={`Issue ${r.issue} on GitHub`} title={`Issue ${r.issue} on GitHub`} /> : null}
+      <Said text={said} />
     </span>
   );
 }

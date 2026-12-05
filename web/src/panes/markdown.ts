@@ -143,7 +143,7 @@ export function mdBlocks(src: string, cut = false): Block[] {
   let top: { t: "ul" | "ol"; ind: number; start: number; n: number } | null = null;
   let skip = -1;
   lines.forEach((raw, n) => {
-    const inline = (t: string) => mdInline(t, false, n === last);
+    const inline = (t: string) => mdInline(t, false, n === last, n === lines.length - 1);
     if (n === skip) return;
     const line = raw.trimEnd();
     let m: RegExpExecArray | null;
@@ -155,7 +155,7 @@ export function mdBlocks(src: string, cut = false): Block[] {
       const row = cells(line);
       const w = Math.max(cur.head.length, 1);
       if (row.length > w) row.splice(w - 1, row.length, row.slice(w - 1).join(" | "));
-      cur.rows.push(row.map((c, k) => mdInline(c, false, n === last && k === row.length - 1)));
+      cur.rows.push(row.map((c, k) => mdInline(c, false, n === last && k === row.length - 1, n === lines.length - 1 && k === row.length - 1)));
       return;
     }
     const next = lines[n + 1];

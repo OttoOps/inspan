@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { cardKey } from "../api/board";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useRevealPane } from "../layout/nav";
 
@@ -10,10 +11,12 @@ export function useCardJump(gone: (card: PlacedCard) => void): (card: PlacedCard
   const reveal = useRevealPane();
   return useCallback(
     (card: PlacedCard, then?: () => void) => {
+      const key = cardKey(card);
       reveal("needs");
       let left = JUMP_FRAMES;
       const seek = () => {
-        const el = [...document.querySelectorAll<HTMLElement>(`[data-pane="needs"] [data-card]`)].find((x) => x.dataset.card === card.id);
+        const item = [...document.querySelectorAll<HTMLElement>(`[data-pane="needs"] .nc-item`)].find((x) => x.dataset.key === key);
+        const el = item?.querySelector<HTMLElement>("[data-card]") ?? null;
         if (el && shownEl(el)) {
           el.scrollIntoView?.({ block: "nearest" });
           el.focus({ preventScroll: true });

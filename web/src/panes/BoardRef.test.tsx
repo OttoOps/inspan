@@ -94,8 +94,8 @@ describe("board reference tokens", () => {
       { t: "text", s: " then " },
       { t: "tok", kind: "ticket", id: "wid", cut: "..." },
     ]);
-    const [q] = mdBlocks("then [[ticket:wid...");
-    expect(q?.t === "p" ? mdPlain(q.lines[0] ?? []) : null).toBe("then [[ticket:wid...");
+    const [q] = mdBlocks("then [[ticket:wid…\nmore [[pr:x...", false);
+    expect(q?.t === "p" ? q.lines.map(mdPlain) : null).toEqual(["then [[ticket:wid…", "more x..."]);
   });
 
   it("resolves a token only when it names exactly one board object", () => {
@@ -205,9 +205,28 @@ describe("board reference chips", () => {
     expect(document.querySelector('[data-card="c1"]')).toHaveFocus();
   });
 
+  it("keeps board references in a Full message's answer consequences", async () => {
+    const line = '**ACTION NEEDED:** reply "ship" to merge [[pr:widgets#81]], or "hold" to wait, here: https://github.com/acme/widgets/pull/81';
+    const c2 = card({ id: "c2", ticket: "th-12", handle: "m2", at: LATE, token: "tok-2", options: ["ship", "hold"], text: line });
+    const { user } = await mountPane(<NeedsYou />, board({ cards: [c2] }), { api: { message: vi.fn(async () => ({ body: line })) } });
+    await user.click(screen.getByRole("button", { name: "More for c2 widgets#12" }));
+    await user.click(screen.getByRole("menuitem", { name: "Full message for c2 widgets#12" }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    const opts = within(screen.getByRole("dialog")).getByRole("group", { name: "Answers" });
+    expect(within(opts).getByRole("link", { name: /^PR #81 / })).toBeInTheDocument();
+    expect(opts).not.toHaveTextContent("[[");
+  });
+
+  it("says so when a card chip's card is hidden from Needs you", async () => {
+    const { user } = await mountPane(host("Decide [[card:c1]]."), board());
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
+    expect(screen.getByRole("status")).toHaveTextContent("c1 is hidden by the filter.");
+  });
+
   it("opens the inspector for a ticket chip with no card", async () => {
     const { user, inspected } = await mountPane(host("See [[ticket:widgets#12]]."), board({ cards: [] }));
-    await user.click(screen.getByRole("button", { name: "Show widgets#12 in Tickets" }));
+    await user.click(screen.getByRole("button", { name: "Inspect widgets#12" }));
     expect(inspected).toEqual([{ kind: "ticket", key: "th-12", worker: null }]);
   });
 });
@@ -261,6 +280,8 @@ describe("board reference tokens on /v2 surfaces", () => {
     await user.click(document.querySelector<HTMLButtonElement>('.top [data-composer="ask"]')!);
     const item = within(screen.getByRole("list", { name: "Answers" })).getAllByRole("listitem")[0]!;
     for (const kind of Object.keys(KINDS) as Kind[]) expectChip(item, kind);
+    await user.click(within(item).getByRole("button", { name: "Go to card c1 widgets#12" }));
+    expect(screen.queryByRole("dialog", { name: /Ask your agent/ })).not.toBeInTheDocument();
   });
 });
 
