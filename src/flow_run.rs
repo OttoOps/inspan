@@ -122,6 +122,10 @@ pub struct FlowRun {
     pub unplaced: HashSet<String>,
     #[serde(skip)]
     pub unsure: HashSet<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unheard: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
     pub slots: usize,
     pub state: RunState,
     pub started_at: String,
@@ -209,6 +213,8 @@ impl FlowRun {
             o.remove("told");
             o.remove("warned");
             o.remove("running");
+            o.remove("unheard");
+            o.remove("skipped");
         }
         v["id"] = json!(self.id());
         v
@@ -393,6 +399,23 @@ fn skipped_clause(skipped: &[String]) -> String {
     }
 }
 
+fn finished_body(run: &FlowRun, epic: &str, skipped: &[String]) -> String {
+    format!(
+        "Flow run {} finished: nothing in epic {epic} is left to launch.{} As its watcher, close each nested epic \
+         and then the epic once every sub-issue is closed, as the inspan-ticket skill's \"Epic runs\" section says.",
+        run.id(),
+        skipped_clause(skipped)
+    )
+}
+
+fn cancelled_body(run: &FlowRun, epic: &str) -> String {
+    format!(
+        "Flow run {} for epic {epic} was cancelled: its waiting sub-issues left the flow, and running tickets go \
+         on. Ask the user how to go on with the epic's open sub-issues.",
+        run.id()
+    )
+}
+
 fn canon_key(aliases: &HashMap<String, String>, k: &str) -> String {
     match k.rsplit_once('#').and_then(|(r, n)| Some((r, n.parse().ok()?))) {
         Some((r, n)) => node_key(&canonicalize_repo(aliases, r), n),
@@ -452,6 +475,7 @@ fn resolve_run(run: &mut FlowRun, aliases: &HashMap<String, String>, nodes: &Iss
     run.told = run.told.iter().map(canon).collect();
     run.warned = run.warned.iter().map(canon).collect();
     run.running = run.running.iter().map(canon).collect();
+    run.skipped = run.skipped.iter().map(canon).collect();
     let number = run.epic().and_then(|e| epic_key(e).ok()).and_then(|k| k.rsplit_once('#')?.1.parse().ok());
     run.live = number.and_then(|n| {
         let repo = node_repo(nodes, run.epic_node.as_ref(), n)?;
@@ -947,6 +971,11 @@ impl Wf {
             Some(epic) => Some((epic, self.verified_notice_renames(&run).await?)),
             None => None,
         };
+        run.unheard = notice.is_some();
+        run.skipped = match notice {
+            Some(_) => entries.iter().filter(|e| e.status == RUN_SKIPPED).map(|e| e.issue.key()).collect(),
+            None => Vec::new(),
+        };
         self.save_run(&run)?;
         let skipped = skipped_keys(entries);
         let left = match skipped.as_slice() {
@@ -955,14 +984,84 @@ impl Wf {
         };
         self.flow_event(&format!("Flow run {} finished: nothing in {} is left to launch{left}", run.id(), run.target));
         if let Some((epic, renames)) = notice {
-            let body = format!(
-                "Flow run {} finished: nothing in epic {epic} is left to launch.{} As its watcher, close each nested \
-                 epic and then the epic once every sub-issue is closed, as the inspan-ticket skill's \"Epic runs\" \
-                 section says.",
-                run.id(),
-                skipped_clause(&skipped)
-            );
-            self.tell_watchers(&run, &renames, &body, Some("the run finished")).await?;
+            let body = finished_body(&run, &epic, &skipped);
+            if !self.tell_watchers(&run, &renames, &body, Some("the run finished")).await?.is_empty() {
+                self.save_heard(&run)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn late_skipped_reads(&self) -> Result<(HashSet<i64>, HashSet<String>)> {
+        let (mut read, mut keys) = (HashSet::new(), Vec::new());
+        for run in self.flow_runs()?.into_iter().filter(|r| r.unheard && r.state == RunState::Done) {
+            if !self.epic_watchers(&run, &self.notice_renames(&run)?)?.0.is_empty() {
+                read.insert(run.seq);
+                keys.extend(run.skipped);
+            }
+        }
+        Ok((read, self.closed_keys(&keys).await))
+    }
+
+    pub(crate) async fn tell_late_watchers(
+        &self,
+        runs: &[FlowRun],
+        reads: &(HashSet<i64>, HashSet<String>),
+    ) -> Result<()> {
+        for run in runs.iter().filter(|r| r.unheard) {
+            Box::pin(self.late_notice(run, runs, reads)).await?;
+        }
+        Ok(())
+    }
+
+    async fn late_notice(
+        &self,
+        run: &FlowRun,
+        runs: &[FlowRun],
+        reads: &(HashSet<i64>, HashSet<String>),
+    ) -> Result<()> {
+        let finished = matches!(run.state, RunState::Done | RunState::Cancelled);
+        let rerun =
+            |e: &String| runs.iter().any(|r| r.seq > run.seq && !r.members.is_empty() && self.run_on_epic(r, e));
+        let Some(epic) = self.run_epic_ref(run)?.filter(|e| finished && !rerun(e)) else {
+            return self.save_heard(run);
+        };
+        let (read, closed) = reads;
+        let unread = run.state == RunState::Done && !read.contains(&run.seq);
+        if unread || self.epic_watchers(run, &self.notice_renames(run)?)?.0.is_empty() {
+            return Ok(());
+        }
+        let fresh = self.fresh_nodes(run).await;
+        let epic = self.run_epic_ref(&fresh)?.unwrap_or(epic);
+        let renames = self.verified_notice_renames(&fresh).await?;
+        let body = if run.state == RunState::Done {
+            let open = fresh.members.iter().filter(|m| run.skipped.contains(&m.key()) && !closed.contains(&m.key()));
+            finished_body(run, &epic, &open.map(|m| format!("{}#{}", m.repo, m.number)).collect::<Vec<_>>())
+        } else {
+            cancelled_body(run, &epic)
+        };
+        if self.tell_watchers(&fresh, &renames, &body, None).await?.is_empty() {
+            return Ok(());
+        }
+        self.save_heard(run)
+    }
+
+    async fn save_run_keeping_notice(&self, run: &mut FlowRun, unheard: bool) -> Result<()> {
+        let _g = self.lock.lock().await;
+        run.unheard = unheard || self.find_run(&run.id())?.unheard;
+        self.save_run(run)
+    }
+
+    fn save_heard(&self, run: &FlowRun) -> Result<()> {
+        let mut heard = self.find_run(&run.id())?;
+        heard.unheard = false;
+        heard.skipped.clear();
+        self.save_run(&heard)
+    }
+
+    pub(crate) fn late_notice_on_join(&self, ln: &Link) -> Result<()> {
+        if !ln.closed && ln.parent == BOARD && self.flow_runs()?.iter().any(|r| r.unheard) {
+            self.flow_soon();
         }
         Ok(())
     }
@@ -1647,6 +1746,8 @@ impl Wf {
             tracked: tracked_nodes,
             unplaced: HashSet::new(),
             unsure: HashSet::new(),
+            unheard: false,
+            skipped: Vec::new(),
             slots: preview.slots,
             state: RunState::Paused,
             started_at: now.clone(),
@@ -1749,12 +1850,12 @@ impl Wf {
         };
         run.state = to;
         run.updated_at = self.now();
-        self.save_run(&run)?;
+        self.save_run_keeping_notice(&mut run, notice.is_some() && !retry).await?;
         let mut opt_out = None;
         if action == RunAction::Cancel && !run.opted_in.is_empty() {
             let (outcomes, pending) = self.run_opt_out(&run).await?;
             run.opted_in = pending;
-            self.save_run(&run)?;
+            self.save_run_keeping_notice(&mut run, false).await?;
             opt_out = Some(outcomes);
         }
         let mut out = json!({"run": run.summary()});
@@ -1764,13 +1865,13 @@ impl Wf {
         drop(held);
         self.flow_event(&format!("Flow run {} {word} for {}", run.id(), run.target));
         if let Some((epic, renames)) = notice {
-            let body = format!(
-                "Flow run {} for epic {epic} was cancelled: its waiting sub-issues left the flow, and running \
-                 tickets go on. Ask the user how to go on with the epic's open sub-issues.",
-                run.id()
-            );
             let _g = self.lock.lock().await;
-            self.tell_watchers(&run, &renames, &body, Some("the run was cancelled")).await?;
+            if self.find_run(&run.id())?.unheard {
+                let body = cancelled_body(&run, &epic);
+                if !self.tell_watchers(&run, &renames, &body, Some("the run was cancelled")).await?.is_empty() {
+                    self.save_heard(&run)?;
+                }
+            }
         }
         if action == RunAction::Resume {
             out["pick"] = match Box::pin(self.flow_pick(None)).await {

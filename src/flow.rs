@@ -4347,7 +4347,7 @@ impl Wf {
         Ok(view)
     }
 
-    async fn closed_keys(&self, keys: &[String]) -> HashSet<String> {
+    pub(crate) async fn closed_keys(&self, keys: &[String]) -> HashSet<String> {
         let mut closed = HashSet::new();
         let asks: Vec<(String, u64)> = keys
             .iter()
@@ -4529,6 +4529,7 @@ impl Wf {
         let aliases = reads.aliases.clone();
         let conflict_adj = cfg.serialize_file_conflicts.then(|| sc.conflict_adj());
         let closed_tracked = self.closed_keys(&crate::flow_run::confirm_keys(&self.flow_runs()?)).await;
+        let late_reads = self.late_skipped_reads().await?;
         let g = self.lock.lock().await;
         let covered = reads.capacity_repos();
         let read_ok = reads.covered.clone();
@@ -4551,6 +4552,7 @@ impl Wf {
         for run in runs.iter().filter(|r| r.state == RunState::Done && r.owes_notices()) {
             Box::pin(self.nested_done(run, &[], &closed_tracked, |r| read_ok.contains(r))).await?;
         }
+        Box::pin(self.tell_late_watchers(&runs, &late_reads)).await?;
         let room = self.flow_room()?;
         run_picks.truncate(room);
         let queue: Vec<FlowIssue> = view
