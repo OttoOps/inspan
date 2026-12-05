@@ -56,9 +56,10 @@ own list under the pointer. Needs you takes at most 40% of the height, or
 30% once the columns stack at 1120 px and below. Initiatives takes at most
 26% of the height or 240 px, whichever is less, and scrolls its own table
 under a fixed header row. Issues in progress and PRs in progress keep at
-least 42% of the height or 340 px, whichever is less, and Needs you gives up
-height before they do. A smaller window scrolls the view as one page, so
-every list keeps enough height to read.
+least 25% of the height or 280 px, whichever is less. Needs you keeps every
+card it can show within its 40%, and Initiatives gives up height first. A
+smaller window scrolls the view as one page, so every list keeps enough
+height to read.
 
 Each Dispatch pane, Needs you, Initiatives, Issues in progress and PRs in
 progress, has a Collapse button in its header, in both layouts. A folded pane
