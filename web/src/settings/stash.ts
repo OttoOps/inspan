@@ -1,10 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useBoardStore } from "../store/react";
 import { copyJson, getAt, hasOwn, isObj, sameJson, setAt, within, type Json, type JsonObj, type Path, type Section } from "./conf";
-import { STASH_PREFIX as PREFIX } from "./stashKey";
-
-
-const SECRET = /token|secret|passw|credential|api[-_]?key|private[-_]?key|auth|cookie|bearer|session/i;
+import { STASH_PREFIX as PREFIX, SECRET, secretText } from "./stashKey";
 
 export type StashPart = "dialog" | "conf" | "workflow" | `models:${string}`;
 
@@ -51,11 +48,12 @@ export function useAuthStash(part: StashPart, get: () => unknown): void {
   );
 }
 
-const secretJson = (v: Json | undefined): boolean => !!v && typeof v === "object" && Object.entries(v).some(([k, x]) => SECRET.test(k) || secretJson(x));
+const secretJson = (v: Json | undefined): boolean =>
+  typeof v === "string" ? secretText(v) : !!v && typeof v === "object" && Object.entries(v).some(([k, x]) => SECRET.test(k) || secretJson(x));
 
 const secretEdit = (e: ConfEdit): boolean => e.path[0] === "upstreams" || e.path.some((s) => SECRET.test(s)) || secretJson(e.value) || secretJson(e.was);
 
-const secretBad = (key: string, text: string): boolean => key === "" || within(key, "upstreams") || SECRET.test(key) || SECRET.test(text);
+const secretBad = (key: string, text: string): boolean => key === "" || within(key, "upstreams") || SECRET.test(key) || secretText(text);
 
 export interface ConfEdit {
   path: Path;
@@ -70,6 +68,8 @@ export interface ConfStash {
   bad: [string, { message: string; text: string }][];
   renames: [string, string][];
   newPool: string;
+  renaming: string | null;
+  renameText: string;
   held: boolean;
 }
 
@@ -91,6 +91,8 @@ export function confStash(o: {
   bad: ReadonlyMap<string, { message: string; text?: string }>;
   renames: ReadonlyMap<string, string>;
   newPool: string;
+  renaming: string | null;
+  renameText: string;
 }): ConfStash | null {
   if (!o.draft) return null;
   const all = confEdits(o.base ?? undefined, o.draft);
@@ -98,8 +100,9 @@ export function confStash(o: {
   const bad = [...o.bad].flatMap(([k, b]) => (b.text === undefined ? [] : [[k, { message: b.message, text: b.text }] as [string, { message: string; text: string }]]));
   const kept = bad.filter(([k, b]) => !secretBad(k, b.text));
   const held = edits.length < all.length || kept.length < bad.length;
-  if (!edits.length && !kept.length && !o.renames.size && !o.newPool.trim() && !held) return null;
-  return { revision: o.revision, tab: o.tab, edits, bad: kept, renames: [...o.renames], newPool: o.newPool, held };
+  const renaming = o.renaming !== null && o.renameText.trim() !== o.renaming ? o.renaming : null;
+  if (!edits.length && !kept.length && !o.renames.size && !o.newPool.trim() && renaming === null && !held) return null;
+  return { revision: o.revision, tab: o.tab, edits, bad: kept, renames: [...o.renames], newPool: o.newPool, renaming, renameText: renaming === null ? "" : o.renameText, held };
 }
 
 export function applyEdits(base: JsonObj | null, edits: readonly ConfEdit[]): JsonObj {

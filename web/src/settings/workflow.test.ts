@@ -18,6 +18,8 @@ import {
   seedMissing,
   setDeliveryForm,
   stepsSeed,
+  wfRestore,
+  wfStash,
   type WfData,
 } from "./workflow";
 
@@ -195,5 +197,19 @@ describe("move", () => {
   it("moves an item up and down", () => {
     expect(move(["a", "b", "c"], 1, 0)).toEqual(["b", "a", "c"]);
     expect(move(["a", "b", "c"], 1, 2)).toEqual(["a", "c", "b"]);
+  });
+});
+
+describe("workflow drafts across sign-in", () => {
+  it("keeps a plain draft and leaves out a slot whose text looks like a secret", () => {
+    const delivery = { form: "steps" as const, mode: "merge" as const, skill: "", json: '[{"run":"deploy --token ghp_abcdefghijklmnop"}]', jsonEdited: true };
+    const st = { ...EMPTY_STATE, draft: { review: "sol-loop", delivery }, dirty: { review: true, delivery: true } };
+    const s = wfStash(st);
+    expect(s).toEqual({ draft: { review: "sol-loop" }, held: ["delivery"] });
+    expect(JSON.stringify(s)).not.toContain("ghp_");
+    const back = wfRestore(s);
+    expect(back.draft).toEqual({ review: "sol-loop" });
+    expect(back.dirty).toEqual({ review: true });
+    expect(back.msg.delivery).toEqual({ text: "Your edit from before you signed in was not kept: it may hold a secret.", tone: "bad" });
   });
 });

@@ -215,3 +215,60 @@ describe("ConfModel save", () => {
     expect(env.flowChanged).toHaveBeenCalled();
   });
 });
+
+describe("ConfModel drafts kept across sign-in", () => {
+  function stashed(file: JsonObj, edit: (m: ConfModel) => void) {
+    const { m } = model(settingsView(file));
+    edit(m);
+    return m.stash();
+  }
+
+  async function back(view: SettingsView, s: ReturnType<ConfModel["stash"]>) {
+    const takeStash = vi.fn(() => s);
+    const { m } = model(view, { takeStash });
+    await m.refresh();
+    return { m, takeStash };
+  }
+
+  it("keeps a clash with the disk through a second refused session", async () => {
+    const first = stashed({ board: { feed: 150 } }, (m) => m.commit(["board", "feed"], 120));
+    const disk = settingsView({ board: { feed: 130 } }, { revision: "r2" });
+    const { m } = await back(disk, first);
+    expect(m.stale).not.toBeNull();
+    expect(m.canSave()).toBe(false);
+    await m.refresh();
+    expect(m.stale).not.toBeNull();
+    const second = m.stash();
+    expect(second?.revision).toBe("r1");
+    expect(second?.edits).toEqual([{ path: ["board", "feed"], value: 120, was: 150 }]);
+    const again = await back(disk, second);
+    expect(again.m.stale).not.toBeNull();
+    expect(again.m.canSave()).toBe(false);
+  });
+
+  it("waits for a readable file before it takes the draft", async () => {
+    const first = stashed({ board: { feed: 150 } }, (m) => m.commit(["board", "feed"], 120));
+    let view = settingsView(undefined, { file: null } as Partial<SettingsView>);
+    const takeStash = vi.fn(() => first);
+    const { m } = model(view, { takeStash, get: vi.fn(async () => view) });
+    await m.refresh();
+    expect(takeStash).not.toHaveBeenCalled();
+    view = settingsView({ board: { feed: 150 } }, { revision: "r2" });
+    await m.refresh();
+    expect(takeStash).toHaveBeenCalledTimes(1);
+    expect(m.draft).toEqual({ board: { feed: 120 } });
+  });
+
+  it("brings back a pool name typed but not yet confirmed", async () => {
+    const file: JsonObj = { pools: { fast: { instances: ["claude-1"] } } };
+    const first = stashed(file, (m) => {
+      m.openRename("fast");
+      m.typeRename("quick");
+    });
+    expect(first).toMatchObject({ renaming: "fast", renameText: "quick" });
+    const { m } = await back(settingsView(file), first);
+    expect(m.renaming).toBe("fast");
+    expect(m.renameText).toBe("quick");
+    expect(m.dirty()).toBe(true);
+  });
+});
