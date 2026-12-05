@@ -12491,6 +12491,25 @@ async fn remote_html_navigation_without_auth_returns_signin_or_denied_screen() {
     assert!(body.contains(r#"href="/pair""#), "{body}");
     assert!(!body.contains(&csrf));
 
+    for path in ["/v2", "/v2/"] {
+        let v2_html = sp
+            .http
+            .get(format!("{}{path}", sp.base))
+            .header("Host", "board.acme.example:47732")
+            .header("X-Forwarded-Proto", "https")
+            .header("Accept", "text/html")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(v2_html.status(), 401, "{path}");
+        let body = v2_html.text().await.unwrap();
+        assert!(body.contains(r#"href="/pair?next=/v2/""#), "{path}: {body}");
+        assert!(body.contains(r#"href="/v2/">Try again"#), "{path}: {body}");
+        assert!(body.contains("choose Open pairing page and paste the link"), "{path}: {body}");
+        assert!(!body.contains("scan the QR code"), "{path}: {body}");
+        assert!(!body.contains(&csrf), "{path}");
+    }
+
     // Non-HTML Accept (or q=0) still returns JSON with structured auth metadata.
     let json_resp = sp
         .http
