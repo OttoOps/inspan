@@ -494,6 +494,24 @@ describe("Dependency graph pane", () => {
     expect(applyTriage).toHaveBeenLastCalledWith("t3", { all: true });
   });
 
+  it("inspects a triage chip's ticket when its issue has one", async () => {
+    const flowTriage: JsonValue = {
+      id: "t3",
+      status: "ready",
+      issueCount: 4,
+      changes: [{ id: "c1", kind: "blockedBy", issue: "acme/widgets#1", issueLabel: "widgets#1", target: "acme/widgets#2", targetLabel: "widgets#2", reason: "", status: "pending" }],
+    };
+    const { user, inspected } = await mountPane(<GraphPane />, flowState({ flowTriage, tree: [ticket(2)] }), { flow: graphView({ graph: { nodes: nodes().map((n) => (n.number === 2 ? { ...n, ticket: { thread: "th-2", link: null, status: "running" } } : n)), edges: EDGES, warnings: [] } }) });
+    await settle();
+    const box = screen.getByRole("region", { name: "DAG triage proposals" });
+    await user.click(within(box).getByRole("button", { name: /^Inspect widgets#2/ }));
+    await user.click(within(box).getByRole("button", { name: /^Inspect widgets#1/ }));
+    expect(inspected).toEqual([
+      { kind: "ticket", key: "th-2", worker: null },
+      { kind: "issue", key: "acme/widgets#1" },
+    ]);
+  });
+
   it("shows why triage could not start", async () => {
     const startTriage = vi.fn(async () => {
       throw new Error("a triage is already running");

@@ -8,6 +8,7 @@ import { useBoard, useBoardStore } from "../store/react";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { Mark, type MarkState } from "./Mark";
 import { usePaneMemory } from "./memory";
+import { useNodeTarget } from "./nodeTarget";
 import { safeUrl } from "./needs";
 import {
   blockedFacts,
@@ -67,12 +68,12 @@ interface RowProps {
   external: boolean;
   slot?: Slot | undefined;
   hot?: boolean;
+  target: InspectTarget | null;
 }
 
-function FlowRow({ i, n, facts, node, external, slot, hot }: RowProps) {
+function FlowRow({ i, n, facts, node, external, slot, hot, target }: RowProps) {
   const { current, inspect } = useInspector();
   const id = issueId(i);
-  const target: InspectTarget | null = node ? { kind: "issue", key: node.id } : null;
   const gh = safeUrl(i.url);
   const click = (e: MouseEvent<HTMLLIElement>) => {
     const el = e.target as HTMLElement;
@@ -179,6 +180,7 @@ export function FlowQueue() {
   useEffect(() => store.watchFlow(), [store]);
   const filter = useBoardFilter();
   const { inspect } = useInspector();
+  const targetOf = useNodeTarget();
   const composer = useOptionalComposer();
   const launchRef = composer?.launchRef;
   const [open, setOpen] = usePaneMemory("flow:open", ALL_OPEN);
@@ -212,7 +214,7 @@ export function FlowQueue() {
       return {
         label: `Actions for ${i.label}`,
         items: [
-          node ? { id: "inspect", label: "Inspect", name: `Inspect ${i.label}`, run: () => inspect({ kind: "issue", key: node.id }, opener) } : null,
+          node ? { id: "inspect", label: "Inspect", name: `Inspect ${i.label}`, run: () => inspect(targetOf(node), opener) } : null,
           gh ? { id: "github", label: "Open on GitHub", href: gh, name: `Open issue ${i.label} on GitHub` } : null,
           launchRef && !(node && (node.ticket || node.state === "closed")) ? { id: "launch", label: "Launch…", name: `Launch a ticket for ${i.label}`, run: () => launchRef(key, opener) } : null,
           "sep",
@@ -234,7 +236,7 @@ export function FlowQueue() {
         ],
       };
     },
-    [v, inspect, launchRef],
+    [v, inspect, launchRef, targetOf],
   );
   const [menuOn, menu] = useRowMenu(".fq-row", build);
 
@@ -297,7 +299,7 @@ export function FlowQueue() {
           {readyRows.length ? (
             <ol className="fq-list" aria-label="Ready queue">
               {readyRows.map((r) => (
-                <FlowRow key={issueId(r.i)} i={r.i} n={r.n} facts={readyFacts(r.i)} node={r.node} external={r.external} slot={r.slot} />
+                <FlowRow key={issueId(r.i)} i={r.i} n={r.n} facts={readyFacts(r.i)} node={r.node} external={r.external} slot={r.slot} target={r.node ? targetOf(r.node) : null} />
               ))}
             </ol>
           ) : (
@@ -311,7 +313,7 @@ export function FlowQueue() {
               title: "Blocked by dependency",
               mark: "alert",
               total: v.blocked.length,
-              rows: blockedRows.map((r) => <FlowRow key={issueId(r.b)} i={r.b} n={0} facts={blockedFacts(r.b)} node={r.node} external={r.external} hot={r.hot} />),
+              rows: blockedRows.map((r) => <FlowRow key={issueId(r.b)} i={r.b} n={0} facts={blockedFacts(r.b)} node={r.node} external={r.external} hot={r.hot} target={r.node ? targetOf(r.node) : null} />),
             }}
             open={open.blocked}
             onToggle={() => toggle("blocked")}
@@ -326,7 +328,7 @@ export function FlowQueue() {
               title: "Skipped",
               mark: "idle",
               total: v.skipped.length,
-              rows: skippedRows.map((r) => <FlowRow key={issueId(r.i)} i={r.i} n={0} facts={readyFacts(r.i)} node={r.node} external={r.external} />),
+              rows: skippedRows.map((r) => <FlowRow key={issueId(r.i)} i={r.i} n={0} facts={readyFacts(r.i)} node={r.node} external={r.external} target={r.node ? targetOf(r.node) : null} />),
             }}
             open={open.skipped}
             onToggle={() => toggle("skipped")}

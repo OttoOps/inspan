@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardApi } from "../api/board";
@@ -7,7 +7,7 @@ import type { FlowView } from "../api/generated/FlowView";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { boardState, card, flowView, usageStats } from "../test/fixtures";
 import { blocked, issue, ref, run } from "../test/flow";
-import { mountPane, node, NOW } from "../test/tickets";
+import { mountPane, node, NOW, ticket } from "../test/tickets";
 import { FLOW_OFF, FlowQueue, useFlowShown, useFlowSummary } from "./FlowQueue";
 import { FlowRuns } from "./FlowRuns";
 import { LaunchRouting, RoutingFold } from "./LaunchRouting";
@@ -93,6 +93,21 @@ describe("Flow queue pane", () => {
     await user.click(screen.getByRole("button", { name: "Inspect widgets#1: Issue 1" }));
     expect(inspected).toEqual([{ kind: "issue", key: "acme/widgets#1" }]);
     expect(within(document.querySelector<HTMLElement>('[data-key="acme/widgets#2"]')!).queryByRole("button", { name: /^Inspect/ })).toBeNull();
+  });
+
+  it("inspects the ticket when a queued issue has one on the board", async () => {
+    const graph = { nodes: [node(1, null, { ready: true }), node(4, null, { ticket: null }), node(5, null)], edges: [], warnings: [] };
+    const { user, inspected } = await mountPane(<FlowQueue />, flowState({ tree: [ticket(1)] }), { flow: queueView({ graph }) });
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Inspect widgets#1: Issue 1" }));
+    fireEvent.contextMenu(document.querySelector<HTMLElement>('[data-key="acme/widgets#1"]')!);
+    await user.click(screen.getByRole("menuitem", { name: "Inspect widgets#1" }));
+    await user.click(screen.getByRole("button", { name: "Inspect widgets#4: Issue 4" }));
+    expect(inspected).toEqual([
+      { kind: "ticket", key: "th-1", worker: null },
+      { kind: "ticket", key: "th-1", worker: null },
+      { kind: "issue", key: "acme/widgets#4" },
+    ]);
   });
 
   it("folds the blocked and skipped columns", async () => {

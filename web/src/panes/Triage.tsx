@@ -1,14 +1,18 @@
 import { useState } from "react";
+import type { GraphNode } from "../api/generated/GraphNode";
 import type { TriagePick } from "../api/board";
 import { useBoard, useBoardStore } from "../store/react";
-import { useInspector } from "./inspect";
+import { useInspector, type InspectTarget } from "./inspect";
 import { Mark } from "./Mark";
 import { safeUrl } from "./needs";
+import { useNodeTarget } from "./nodeTarget";
 import { applySaid, edgeLabel, nodeById, triageFailed, triageRunning, triageTitle, type Triage, type TriageChange } from "./queue";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-function Chip({ id, label }: { id: string | null; label: string | null }) {
+type TargetOf = (n: GraphNode) => InspectTarget;
+
+function Chip({ id, label, targetOf }: { id: string | null; label: string | null; targetOf: TargetOf }) {
   const v = useBoard((s) => s.flow.data);
   const { inspect } = useInspector();
   const n = nodeById(v, id);
@@ -21,32 +25,32 @@ function Chip({ id, label }: { id: string | null; label: string | null }) {
     );
   }
   return (
-    <button type="button" className="fq-chip" aria-label={`Inspect ${text}${n.title ? `: ${n.title}` : ""}`} onClick={(e) => inspect({ kind: "issue", key: n.id }, e.currentTarget)}>
+    <button type="button" className="fq-chip" aria-label={`Inspect ${text}${n.title ? `: ${n.title}` : ""}`} onClick={(e) => inspect(targetOf(n), e.currentTarget)}>
       {text}
     </button>
   );
 }
 
-function Diff({ c }: { c: TriageChange }) {
+function Diff({ c, targetOf }: { c: TriageChange; targetOf: TargetOf }) {
   const v = useBoard((s) => s.flow.data);
   if (c.kind === "blockedBy") {
     return (
       <span className="tr-diff">
-        <Chip id={c.issue} label={c.issueLabel} /> blocked by <Chip id={c.target} label={c.targetLabel} />
+        <Chip id={c.issue} label={c.issueLabel} targetOf={targetOf} /> blocked by <Chip id={c.target} label={c.targetLabel} targetOf={targetOf} />
       </span>
     );
   }
   if (c.kind === "parent") {
     return (
       <span className="tr-diff">
-        <Chip id={c.issue} label={c.issueLabel} /> parent: {c.current ? <span className="meta">{`${edgeLabel(v, c.current)} -> `}</span> : null}
-        <Chip id={c.target} label={c.targetLabel} />
+        <Chip id={c.issue} label={c.issueLabel} targetOf={targetOf} /> parent: {c.current ? <span className="meta">{`${edgeLabel(v, c.current)} -> `}</span> : null}
+        <Chip id={c.target} label={c.targetLabel} targetOf={targetOf} />
       </span>
     );
   }
   return (
     <span className="tr-diff">
-      <Chip id={c.issue} label={c.issueLabel} /> {`${c.kind === "priority" ? "priority" : "track"}: ${c.current ? `${c.current} -> ` : ""}`}
+      <Chip id={c.issue} label={c.issueLabel} targetOf={targetOf} /> {`${c.kind === "priority" ? "priority" : "track"}: ${c.current ? `${c.current} -> ` : ""}`}
       <code>{c.value ?? ""}</code>
     </span>
   );
@@ -57,6 +61,7 @@ export function TriageBox({ triage, startErr, onCloseStartErr, onSaid }: { triag
   const v = useBoard((s) => s.flow.data);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const targetOf = useNodeTarget();
 
   if (!triage) {
     if (!startErr) return null;
@@ -170,7 +175,7 @@ export function TriageBox({ triage, startErr, onCloseStartErr, onSaid }: { triag
           <ul className="tr-list">
             {triage.changes.map((c) => (
               <li key={c.id} className="tr-row" data-change-id={c.id} data-kind={c.kind} data-status={c.status}>
-                <Diff c={c} />
+                <Diff c={c} targetOf={targetOf} />
                 {c.reason ? <span className="tr-reason">{c.reason}</span> : null}
                 <span className="tr-row-acts">
                   {c.status === "pending" || c.status === "error" ? (
