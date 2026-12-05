@@ -1,16 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { cardKey } from "../api/board";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
 import { RunProvider } from "../graph/RunDialog";
-import { InspectorDrawer } from "../inspector";
-import { Composer } from "../launch/Composer";
 import { ComposerProvider, useComposer } from "../launch/ComposerProvider";
 import { PaneNavContext, PaneNavHost, PaneNavHostContext } from "../layout/nav";
 import { firstRow, focusStop, openerOf as rowOpener, stopsIn } from "../layout/rowNav";
 import { useRowNav } from "../layout/useRowNav";
 import { BUILTIN_ARRANGEMENTS } from "../layout/presets";
-import { Workbench } from "../layout/Workbench";
 import { InspectProvider, useInspector } from "../panes/inspect";
 import { useShowFinished } from "../panes/Finished";
 import { TICKET_SHOW_KEY, useTixBy } from "../panes/IssuesInProgress";
@@ -20,6 +17,8 @@ import { PaneMemoryProvider, usePaneMemory } from "../panes/memory";
 import { useBoard, useBoardStore } from "../store/react";
 import type { PrefStorage, Prefs } from "../theme/prefs";
 import { singleKey } from "./keys";
+import { lazyPart, PartGuard } from "./lazy";
+import { settingsWaiting } from "../settings/stashKey";
 import { loadShortcuts } from "./shortcuts";
 import { AuthScreen } from "./AuthScreen";
 import { useBackStep } from "./backStep";
@@ -32,7 +31,6 @@ import { usePrefs } from "./usePrefs";
 import { MOVED } from "../voice/dictation";
 import { useDictation, VoiceProvider } from "../voice/Voice";
 import { isLoopbackHost } from "../api/csrf";
-import { SettingsDialog } from "../settings/SettingsDialog";
 import { SettingsProvider, useSettings } from "../settings/SettingsProvider";
 import { initialView, PanePair, paneFromHash, PaneStack, saveView, SoloPane, viewFromHash, viewOfPane, VIEWS, viewSpec, ViewTabs, type ViewId } from "./views";
 
@@ -109,6 +107,17 @@ export function App({ initialPrefs, storage, loopback = isLoopbackHost(window.lo
       </PaneNavContext.Provider>
     </PaneNavHostContext.Provider>
   );
+}
+
+export const Workbench = lazyPart(() => import("../layout/Workbench").then((m) => m.Workbench));
+const InspectorDrawer = lazyPart(() => import("../inspector").then((m) => m.InspectorDrawer));
+const Composer = lazyPart(() => import("../launch/Composer").then((m) => m.Composer));
+const SettingsDialog = lazyPart(() => import("../settings/SettingsDialog").then((m) => m.SettingsDialog));
+
+function useOnceTrue(now: boolean): boolean {
+  const [seen, setSeen] = useState(now);
+  if (now && !seen) setSeen(true);
+  return seen || now;
 }
 
 const FIND_FRAMES = 20;
@@ -253,6 +262,10 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
     };
   }, [leave, view, dict, boards]);
 
+  const inspectorSeen = useOnceTrue(inspector.current !== null);
+  const composerSeen = useOnceTrue(composer.open);
+  const [stashed] = useState(settingsWaiting);
+  const settingsSeen = useOnceTrue(settings.open || stashed);
   const drawerOpen = inspector.current !== null || composer.open;
   const openedOn = useRef(view);
   const wasOpen = useRef(false);
@@ -546,21 +559,31 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
           ) : spec.pair ? (
             <PanePair panes={spec.panes} />
           ) : (
-            <Workbench
-              panes={spec.panes}
-              dock={spec.dock}
-              presets={BUILTIN_ARRANGEMENTS}
-              sidebar={prefs.skin === "workspace"}
-              bucket={bucket}
-              editing={editing}
-              onEditingChange={setEditing}
-              storage={storage}
-            />
+            <PartGuard name="The workbench">
+              <Suspense fallback={null}>
+                <Workbench
+                  panes={spec.panes}
+                  dock={spec.dock}
+                  presets={BUILTIN_ARRANGEMENTS}
+                  sidebar={prefs.skin === "workspace"}
+                  bucket={bucket}
+                  editing={editing}
+                  onEditingChange={setEditing}
+                  storage={storage}
+                />
+              </Suspense>
+            </PartGuard>
           )}
         </main>
-        <InspectorDrawer onGoToCard={goToCard} />
-        <Composer />
-        <SettingsDialog />
+        <PartGuard name="Details">
+          <Suspense fallback={null}>{inspectorSeen ? <InspectorDrawer onGoToCard={goToCard} /> : null}</Suspense>
+        </PartGuard>
+        <PartGuard name="Launch and Ask">
+          <Suspense fallback={null}>{composerSeen ? <Composer /> : null}</Suspense>
+        </PartGuard>
+        <PartGuard name="Settings">
+          <Suspense fallback={null}>{settingsSeen ? <SettingsDialog /> : null}</Suspense>
+        </PartGuard>
         <ShortcutsDialog open={keysOpen} onClose={() => setKeysOpen(false)} />
       </div>
       </TicketGo.Provider>

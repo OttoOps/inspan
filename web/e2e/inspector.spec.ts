@@ -151,6 +151,7 @@ async function open(page: Page) {
   await page.route(/\/api\/msg\//, (route) => route.fulfill({ status: 200, json: { body: "The start of a long handoff, and the rest of it." } }));
   await holdStream(page, state);
   await page.goto("./");
+  await expect(page.locator("[data-pane] .pane-body").first()).toBeVisible();
 }
 
 const drawer = (page: Page) => page.getByRole("dialog");
@@ -159,6 +160,7 @@ async function inspectRow(page: Page) {
   const tab = page.getByRole("tab", { name: /Issues in progress/ });
   if (await tab.count()) await tab.click();
   const ix = pane(page, "issues");
+  await expect(ix.locator('[data-group="run-1"] > .ix-hd')).toBeVisible();
   const btn = ix.getByRole("button", { name: /^Inspect widgets#12/ });
   if (!(await btn.isVisible())) await ix.locator('[data-group="run-1"] > .ix-hd').click();
   await btn.click();

@@ -6,7 +6,6 @@ import {
   type IDockviewPanelHeaderProps,
   type IDockviewPanelProps,
 } from "dockview-react";
-import "dockview-react/dist/styles/dockview.css";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type FunctionComponent } from "react";
 import type { Bucket } from "../api/layouts";
 import { singleKey, typingInto } from "../shell/keys";
@@ -22,7 +21,6 @@ import type { PaneSpec } from "./registry";
 import { refreshSashes, watchSashes } from "./sashes";
 import { Sidebar } from "./Sidebar";
 import { useLayoutStore } from "./useLayoutStore";
-import "./workbench.css";
 
 const THEME = { name: "inspan", className: "dockview-theme-inspan" };
 
