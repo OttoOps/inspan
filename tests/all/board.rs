@@ -2674,21 +2674,25 @@ const refuse = async () => { waiting[0]({ ok: false, status: 404, json: async ()
 "##;
     let report = r##"
 const c = card("a1");
-const err = c.querySelector('[data-part="err"]');
+const err = c && c.querySelector('[data-part="err"]');
+const box = document.getElementById("card-notes");
 return {
   sent: answers().length,
   alert: document.getElementById("alert").textContent,
-  err: err.hidden ? null : err.textContent,
-  draft: c.querySelector("input").value,
+  err: !err || err.hidden ? null : err.textContent,
+  draft: c && c.querySelector("input") ? c.querySelector("input").value : null,
+  notes: box.hidden ? [] : box.children.map((n) => n.querySelector("span").textContent),
 };
 "##;
     let refusal = json!(MOVED_REFUSAL);
-    run_page_async(
+    let r = run_page_async(
         html,
         &format!(
             "async () => {{\n{PAGE_HELPERS}\nconst base = {st};\nconst refusal = {refusal};\nconst next = {next};\n{setup}\n{order}\n{report}\n}}"
         ),
-    )
+    );
+    assert_eq!(r.get("error"), None, "{order}: {r}");
+    r
 }
 
 #[tokio::test]
@@ -2701,6 +2705,7 @@ async fn a_refused_reply_is_shown_whichever_lands_first_the_refusal_or_the_move(
         assert_eq!(r["sent"], 1, "{order}: {r}");
         assert_eq!(r["err"], shown, "{order}: {r}");
         assert_eq!(r["alert"], format!("a1: {shown}"), "{order}: {r}");
+        assert_eq!(r["notes"], json!([]), "{order}: {r}");
     }
 }
 
@@ -2722,7 +2727,82 @@ async fn a_late_refusal_stays_off_a_new_decision_that_reused_the_id() {
     let r = refusal_race(&html, &st, "emitState(moved); await refuse();", "() => ({ token: \"999\" })");
     assert_eq!(r["err"], Value::Null, "{r}");
     assert_eq!(r["draft"], "", "{r}");
-    assert_eq!(r["alert"], format!("a1: {MOVED_REFUSAL}. Your reply was \u{201c}merge\u{201d}."), "{r}");
+    let said = format!("a1: {MOVED_REFUSAL}. Your reply was \u{201c}merge\u{201d}.");
+    assert_eq!(r["alert"], said, "{r}");
+    assert_eq!(r["notes"], json!([said]), "{r}");
+}
+
+#[tokio::test]
+async fn a_late_refusal_for_a_moved_card_since_resolved_is_shown_in_a_notice() {
+    let (html, st) = two_gate_page().await;
+    let order = r##"emitState(moved);
+emitState({ ...base, cards: base.cards.filter((c) => c.id !== "a1") });
+advance(6000);
+await refuse();"##;
+    let r = refusal_race(&html, &st, order, "(c) => ({ token: c.token + \".1\" })");
+    let said = format!("a1: {MOVED_REFUSAL}. Your reply was \u{201c}merge\u{201d}.");
+    assert_eq!(r["sent"], 1, "{r}");
+    assert_eq!(r["err"], Value::Null, "{r}");
+    assert_eq!(r["notes"], json!([said]), "{r}");
+    assert_eq!(r["alert"], said, "{r}");
+}
+
+#[tokio::test]
+async fn a_refusal_shown_on_its_card_moves_to_a_notice_when_the_card_goes_or_changes() {
+    let (html, st) = two_gate_page().await;
+    let said = format!("a1: {MOVED_REFUSAL}. Your reply was \u{201c}merge\u{201d}.");
+    let gone = "await refuse(); emitState({ ...base, cards: base.cards.filter((c) => c.id !== \"a1\") });";
+    let r = refusal_race(&html, &st, gone, "() => ({})");
+    assert_eq!(r["notes"], json!([said]), "{r}");
+    let r = refusal_race(&html, &st, "await refuse(); emitState(moved);", "() => ({ token: \"999\" })");
+    assert_eq!(r["err"], Value::Null, "{r}");
+    assert_eq!(r["notes"], json!([said]), "{r}");
+}
+
+#[tokio::test]
+async fn a_late_refusal_is_noted_while_a_newer_reply_waits_on_undo() {
+    let (html, st) = two_gate_page().await;
+    let order = r##"emitState(moved);
+card("a1").querySelector('[data-opt="1"]').dispatch("click");
+await refuse();
+const waitingOnUndo = !card("a1").querySelector('[data-part="sending"]').hidden;
+if (!waitingOnUndo) return { failed: "the newer reply lost its undo window" };"##;
+    let r = refusal_race(&html, &st, order, "() => ({ token: \"999\" })");
+    assert_eq!(r.get("failed"), None, "{r}");
+    assert_eq!(r["sent"], 1, "{r}");
+    assert_eq!(r["notes"], json!([format!("a1: {MOVED_REFUSAL}. Your reply was \u{201c}merge\u{201d}.")]), "{r}");
+}
+
+#[tokio::test]
+async fn dismissing_the_last_notice_in_a_collapsed_pane_focuses_expand() {
+    let (html, st) = two_gate_page().await;
+    let order = r##"emitState(moved);
+await refuse();
+document.getElementById("dec-fold").dispatch("click");
+const folded = document.getElementById("dec-body").hidden;
+const dismiss = document.getElementById("card-notes").querySelector("button");
+dismiss.focus();
+dismiss.dispatch("click");
+if (!folded || document.activeElement !== document.getElementById("dec-fold")) return { failed: { folded, focused: document.activeElement && document.activeElement.id } };"##;
+    let r = refusal_race(&html, &st, order, "() => ({ token: \"999\" })");
+    assert_eq!(r.get("failed"), None, "{r}");
+}
+
+#[tokio::test]
+async fn a_refusal_notice_is_dismissed_and_focus_moves_on() {
+    let (html, st) = two_gate_page().await;
+    let order = r##"emitState({ ...base, cards: base.cards.filter((c) => c.id !== "a1") });
+advance(6000);
+await refuse();
+const notes = document.getElementById("card-notes");
+const shown = !notes.hidden && notes.children.length === 1;
+const dismiss = notes.querySelector("button");
+dismiss.focus();
+dismiss.dispatch("click");
+if (!shown || !notes.hidden || notes.children.length || document.activeElement !== document.getElementById("cards")) return { failed: { shown, hidden: notes.hidden, left: notes.children.length } };"##;
+    let r = refusal_race(&html, &st, order, "() => ({})");
+    assert_eq!(r.get("failed"), None, "{r}");
+    assert_eq!(r["notes"], json!([]), "{r}");
 }
 
 #[tokio::test]
@@ -2737,6 +2817,7 @@ await refuse();"##;
     let r = refusal_race(&html, &st, order, "(c) => ({ token: c.token + \".1\" })");
     assert_eq!(r["sent"], 2, "{r}");
     assert_eq!(r["err"], "the newer send failed. Your reply was \u{201c}merge\u{201d}.", "{r}");
+    assert_eq!(r["notes"], json!([format!("a1: {MOVED_REFUSAL}. Your reply was \u{201c}merge\u{201d}.")]), "{r}");
 }
 
 #[tokio::test]
