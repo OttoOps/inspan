@@ -215,8 +215,9 @@ parent and a child, and the service keeps every link and message in its store.
   mixed pool runs on another provider than the worker. `avoidFamily` skips
   every member whose model is of that model family, such as `claude`,
   `gpt` or `gemini`, whatever its driver, each with the reason
-  `same family as caller`. A model id stands for its own family, and a
-  member whose family its model id does not show is kept.
+  `same family as caller`. A model id stands for its own family. A member
+  whose family its model id does not show is kept, unless `avoidDriver` is
+  also given and the member is of that driver.
 - `wf.picked({ pick, thread })` records the thread a pick launched. The board
   offers to move a thread to another member when it stops on a usage limit,
   as [Moving a limited thread](config.md#moving-a-limited-thread) describes,
@@ -328,10 +329,12 @@ parent and a child, and the service keeps every link and message in its store.
   each entry passed over), `reason`, and `caller` (`{ from, family,
   driver }`, the caller thread's model family and driver, or
   `models.worker`'s when the call has no caller). `spec`, `problem` and
-  `modelSelection` are the chosen entry's. A chosen pool's
-  `modelSelection` adds `avoidFamily`, or `avoidDriver` when no family
-  tells the members apart. When every entry that can run shares the
-  caller's family, `model.warning` says so and `warnings` repeats it.
+  `modelSelection` are the chosen entry's, and `modelSelection` is `null`
+  when no entry can run. A pool entry with no member that can run (as
+  `wf.pick` judges it) is skipped. A chosen pool's `modelSelection` adds
+  `avoidFamily` and `avoidDriver`, the caller's. When every entry that can
+  run shares the caller's family, `model.warning` says so and `warnings`
+  repeats it.
   `wf.slot("models")` and `wf.slots` choose the `reviewer` the same way.
 - `wf.renewal({ output, repo? })` matches a failed command's output against
   the `credentials` patterns and returns `{ match, skill, how, skipped }`, or

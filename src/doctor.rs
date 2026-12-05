@@ -12,7 +12,6 @@ use crate::board::BOARD;
 use crate::clock::{Clock, iso, minutes_since};
 use crate::config::{Config, RemoteMode};
 use crate::drift::{self, Home};
-use crate::family::model_family;
 use crate::platform;
 use crate::skills::Bundle;
 use crate::slots::{self, Enabled, Folders, Inputs, Resolved};
@@ -355,40 +354,6 @@ fn shared_driver(models: &Value, caps: Option<&Value>, cfg: Option<&Config>) -> 
     (worker.len() == 1 && worker == reviewer).then(|| worker.into_iter().next()).flatten()
 }
 
-fn spec_families(spec: &Value, cfg: Option<&Config>) -> Option<BTreeSet<String>> {
-    let family = |model: &str| model_family(model).map(String::from);
-    match spec["pool"].as_str() {
-        Some(pool) => {
-            let pool = cfg?.pools.get(pool)?;
-            pool.members.iter().map(|m| family(pool.model_of(m))).collect()
-        }
-        None => family(spec["model"].as_str()?).map(|f| BTreeSet::from([f])),
-    }
-}
-
-fn chain_like_worker(models: &Value, caps: Option<&Value>, cfg: Option<&Config>) -> Option<String> {
-    let chain = models[slots::REVIEWER_ROLE]["chain"].as_array()?;
-    let worker = &models["worker"];
-    let worker_families = spec_families(&worker["spec"], cfg).filter(|f| f.len() == 1);
-    let worker_drivers = spec_drivers("worker", worker, caps, cfg).filter(|d| d.len() == 1);
-    let like = |c: &Value| -> Option<String> {
-        if let (Some(w), Some(r)) = (&worker_families, spec_families(&c["spec"], cfg)) {
-            let family = w.iter().next()?;
-            return r.is_subset(w).then(|| format!("the {family} model family"));
-        }
-        let w = worker_drivers.as_ref()?;
-        let r = spec_drivers(slots::REVIEWER_ROLE, c, caps, cfg)?;
-        let driver = w.iter().next()?;
-        (r.is_subset(w) && !r.is_empty()).then(|| format!("the {driver} driver"))
-    };
-    let mut first = None;
-    for c in chain {
-        let shared = like(c)?;
-        first.get_or_insert(shared);
-    }
-    first
-}
-
 pub fn drivers(eff: &Value, caps: Option<&Value>, cfg: Option<&Config>) -> Findings {
     let mut f = Findings::default();
     let warn = |at: &str, d: &str| {
@@ -397,16 +362,11 @@ pub fn drivers(eff: &Value, caps: Option<&Value>, cfg: Option<&Config>) -> Findi
              give models.reviewer a model on another provider"
         )
     };
-    let chain_warn = |at: &str, what: &str| {
-        format!(
-            "{at}: every models.reviewer candidate shares {what} with models.worker, so the review is not independent; \
-             add a candidate from another model family"
-        )
-    };
     let check = |at: &str, models: &Value, f: &mut Findings| {
-        if models[slots::REVIEWER_ROLE]["chain"].is_array() {
-            if let Some(what) = chain_like_worker(models, caps, cfg) {
-                f.warnings.push(chain_warn(at, &what));
+        let reviewer = &models[slots::REVIEWER_ROLE];
+        if reviewer["chain"].is_array() {
+            if let Some(w) = reviewer["warning"].as_str() {
+                f.warnings.push(format!("{at}: models.reviewer: {w}"));
             }
         } else if let Some(d) = shared_driver(models, caps, cfg) {
             f.warnings.push(warn(at, &d));
