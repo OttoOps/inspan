@@ -19,6 +19,7 @@ MEASURED_SECONDS_PER_MUTANT = 245
 UNMEASURED_PER_SHARD = (SHARD_SECONDS - FIXED_SECONDS) // MEASURED_SECONDS_PER_MUTANT
 STOP_SECONDS = 80 * 60
 MAX_SHARDS = 256
+KINDS = {"CaughtMutant": "caught", "MissedMutant": "missed", "Timeout": "timeout", "Unviable": "unviable"}
 RUST_META = frozenset("\\.+*?()|[]{}^$#&-~")
 WIDTH = {"full": 55, "diff": 40, "pr": 20}
 DISPATCH_WIDTHS = (20, 55)
@@ -251,13 +252,18 @@ def name_regex(name: str) -> str:
     return f"^{rust_escape(name)}$"
 
 
+def classified(root: Path) -> dict[str, tuple[dict, Path]]:
+    chosen: dict[str, tuple[dict, Path]] = {}
+    for path in sorted(root.rglob("outcomes.json")):
+        for outcome in outcome_list(path):
+            name = mutant_name(outcome)
+            if name is not None and outcome.get("summary") in KINDS:
+                chosen.setdefault(name, (outcome, path))
+    return chosen
+
+
 def graded(root: Path) -> set[str]:
-    return {
-        name
-        for path in root.rglob("outcomes.json")
-        for name in map(mutant_name, outcome_list(path))
-        if name is not None
-    }
+    return set(classified(root))
 
 
 def ungraded(plan: dict, root: Path) -> list[str]:
@@ -288,6 +294,7 @@ def plan_outputs(plan: dict) -> dict[str, str]:
         "count": str(n),
         "shards": json.dumps(list(range(n))),
         "mutants": str(len(shard_names(plan))),
+        "packed": str(plan["packed"]).lower(),
         "heaviest": minutes(plan["heaviest"]),
         "round_robin": minutes(plan["round_robin"]),
         "unmeasured": str(plan["unmeasured"]),
@@ -362,23 +369,27 @@ def restore(out_dir: Path) -> bool:
     return True
 
 
-def merge_outcomes(root: Path, out: Path) -> dict[str, int]:
-    merged: dict = {"outcomes": []}
-    totals = {"total_mutants": 0, "caught": 0, "missed": 0, "timeout": 0, "unviable": 0}
-    for path in sorted(root.rglob("outcomes.json")):
-        try:
-            data = json.loads(path.read_text())
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            continue
-        if not isinstance(data, dict):
-            continue
-        merged["outcomes"].extend(data.get("outcomes", []))
-        for key in totals:
-            totals[key] += int(data.get(key, 0))
-    merged.update(totals)
+def merge_outcomes(root: Path, out: Path, lists: Path) -> dict[str, int]:
+    chosen = classified(root)
+    baselines = [
+        outcome
+        for path in sorted(root.rglob("outcomes.json"))
+        for outcome in outcome_list(path)
+        if isinstance(outcome, dict) and outcome.get("scenario") == "Baseline"
+    ]
+    names: dict[str, list[str]] = {kind: [] for kind in KINDS.values()}
+    for name, (outcome, _) in chosen.items():
+        names[KINDS[outcome["summary"]]].append(name)
+    lists.mkdir(parents=True, exist_ok=True)
+    for kind, found in names.items():
+        (lists / f"{kind}.txt").write_text("".join(f"{name}\n" for name in sorted(found)))
+    totals = {"total_mutants": len(chosen), **{kind: len(found) for kind, found in names.items()}}
+    merged = {"outcomes": baselines + [outcome for outcome, _ in chosen.values()], **totals}
     out.write_text(json.dumps(merged, indent=1) + "\n")
-    graded = sum(1 for o in merged["outcomes"] if isinstance(o, dict) and o.get("scenario") != "Baseline")
-    return {**totals, "graded": graded}
+    finished = sum(
+        1 for _, path in chosen.values() if any("finish-" in part for part in path.relative_to(root).parts)
+    )
+    return {**totals, "finished": finished}
 
 
 def alert_reasons(results: dict[str, dict], lost: str, prev_lost: str, prev_url: str) -> list[str]:
@@ -476,7 +487,9 @@ def main(argv: list[str]) -> int:
     elif cmd == "restore":
         print("restored" if restore(Path(args[0])) else "")
     elif cmd == "merge":
-        emit({k: str(v) for k, v in merge_outcomes(Path(args[0]), Path(args[1])).items()})
+        emit({k: str(v) for k, v in merge_outcomes(Path(args[0]), Path(args[1]), Path(args[2])).items()})
+    elif cmd == "timed":
+        print(len(measured_seconds(outcome_list(Path(args[0])))))
     elif cmd == "alert":
         results = json.loads(args[0])
         lost, prev_lost, prev_url = (args[1:] + ["", "", ""])[:3]

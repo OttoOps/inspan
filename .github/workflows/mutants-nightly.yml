@@ -118,6 +118,7 @@ jobs:
       run: ${{ steps.count.outputs.run }}
       count: ${{ steps.count.outputs.count }}
       shards: ${{ steps.count.outputs.shards }}
+      stop: ${{ steps.count.outputs.stop }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -142,11 +143,17 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           SERVER: ${{ github.server_url }}
         run: |
-          if [[ ! $STOP =~ ^[0-9]+$ ]] || ((STOP < 1 || STOP > 80)); then
+          if [[ ! $STOP =~ ^[0-9]{1,2}$ ]] || ((10#$STOP < 1 || 10#$STOP > 80)); then
             echo "::error::stop must be a whole number of minutes from 1 to 80, got '$STOP'."
             exit 1
           fi
+          STOP=$((10#$STOP))
+          echo "stop=$((STOP * 60))" >>"$GITHUB_OUTPUT"
           ((STOP == 80)) || echo "Matrix shards stop after $STOP minutes, not 80." | tee -a "$GITHUB_STEP_SUMMARY"
+          if grep -qE '^[[:space:]]*examine_re[[:space:]]*=' .cargo/mutants.toml; then
+            echo "::error::.cargo/mutants.toml sets examine_re, which cargo-mutants ORs with each shard's --re list, so every shard would grade those mutants too."
+            exit 1
+          fi
           mkdir -p plan
           args=()
           if [[ -n $DRILL ]]; then
@@ -178,11 +185,13 @@ jobs:
             runs=$(gh run list -R "$REPO" -w mutants-nightly.yml -b "$branch" -s completed -L 50 --json databaseId,displayTitle) || runs="[]"
             for run in $(python3 .github/scripts/mutants_nightly.py earlier "$runs" "$GITHUB_RUN_ID"); do
               kept=$(gh api "repos/$REPO/actions/runs/$run/artifacts" \
-                --jq '[.artifacts[] | select(.name == "mutants-nightly" and (.expired | not))] | length')
+                --jq '[.artifacts[] | select(.name == "mutants-nightly" and (.expired | not))] | length') || continue
               ((kept > 0)) || continue
               rm -rf "$RUNNER_TEMP/earlier"
               gh run download "$run" -R "$REPO" -n mutants-nightly -D "$RUNNER_TEMP/earlier" || continue
               times="$RUNNER_TEMP/earlier/mutants-nightly-summary/outcomes.json"
+              timed=$(python3 .github/scripts/mutants_nightly.py timed "$times" || echo 0)
+              ((timed > 0)) || { times=""; continue; }
               source="$SERVER/$REPO/actions/runs/$run"
               break 2
             done
@@ -192,7 +201,7 @@ jobs:
           val() { sed -n "s/^$1=//p" <<<"$sizing"; }
           echo "run=true" >>"$GITHUB_OUTPUT"
           {
-            if [[ -n $source ]]; then
+            if [[ $(val packed) == true ]]; then
               echo "Packed $count mutants into $(val count) shards by the time each took in $source, $WIDTH at a time. The heaviest shard is planned at $(val heaviest) minutes, against $(val round_robin) for round-robin shards of the same count. $(val unmeasured) mutants that run did not grade are planned at the mean time of its mutants with the same file and mutation, or else of all its mutants."
             else
               echo "No earlier full run on \`${branches[*]}\` left a \`mutants-nightly\` artifact, so this run deals $count mutants round-robin into $(val count) shards, $WIDTH at a time, planned at 245 s a mutant. The heaviest shard is planned at $(val heaviest) minutes."
@@ -239,9 +248,9 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           MODE: ${{ needs.gate.outputs.mode }}
-          STOP: ${{ inputs.stop || '80' }}
+          LIMIT: ${{ needs.plan.outputs.stop }}
         run: |
-          .github/scripts/mutants-grade.sh "$SHARD" "$RUNNER_TEMP/plan/shards.json" "$SHARD" "$((STOP * 60))" "$MODE" "$RUNNER_TEMP/plan/pr.diff"
+          .github/scripts/mutants-grade.sh "$SHARD" "$RUNNER_TEMP/plan/shards.json" "$SHARD" "$LIMIT" "$MODE" "$RUNNER_TEMP/plan/pr.diff"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -386,19 +395,19 @@ jobs:
             lost=$ungraded
             partial=1
           fi
-          .github/scripts/mutants-summary.sh shards "$out" "nightly-$MODE" "$partial"
-          merged=$(python3 .github/scripts/mutants_nightly.py merge shards "$out/outcomes.json")
-          count() { grep -c . "$out/$1.txt" || true; }
-          caught=$(count caught) missed=$(count missed) timeout=$(count timeout) unviable=$(count unviable)
-          graded=$((caught + missed + timeout + unviable))
-          timed=$(sed -n 's/^graded=//p' <<<"$merged")
+          mkdir -p "$out"
+          merged=$(python3 .github/scripts/mutants_nightly.py merge shards "$out/outcomes.json" lists)
+          .github/scripts/mutants-summary.sh lists "$out" "nightly-$MODE" "$partial"
+          val() { sed -n "s/^$1=//p" <<<"$merged"; }
+          caught=$(val caught) missed=$(val missed) timeout=$(val timeout) unviable=$(val unviable)
+          graded=$(val total_mutants)
           {
             if [[ $MODE == diff ]]; then
               echo "Graded the lines changed in \`$BASE..$GITHUB_SHA\`."
               echo
             fi
             if ((${LEFTOVERS:-0} > 0)); then
-              echo "Stopped or lost shards among the $SHARDS left $LEFTOVERS mutants ungraded, and the finish job's ${FINISH:-0} shards graded $((LEFTOVERS - ungraded)) of them."
+              echo "Stopped or lost shards among the $SHARDS left $LEFTOVERS mutants ungraded, and the finish job's ${FINISH:-0} shards graded $(val finished) of them."
               echo
             fi
             if ((partial)); then
@@ -413,11 +422,7 @@ jobs:
                 echo
               fi
             fi
-            if ((timed < graded)); then
-              echo "$((graded - timed)) graded mutants are missing from the merged \`outcomes.json\`, so the times below leave them out."
-              echo
-            fi
-            python3 .github/scripts/mutants-timing.py shards
+            python3 .github/scripts/mutants-timing.py "$out"
           } >>"$out/summary.md"
           cat "$out/summary.md" >>"$GITHUB_STEP_SUMMARY"
           cp ungraded.txt "$out/ungraded.txt"

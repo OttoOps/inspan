@@ -284,21 +284,31 @@ class TestShardFiles(unittest.TestCase):
         self.assertEqual(mn.missing(self.root, 1), [])
         self.assertEqual(mn.missing(self.root, 2), [1])
 
-    def test_merges_every_readable_outcomes_file(self) -> None:
-        one = {"total_mutants": 3, "caught": 2, "missed": 1, "timeout": 0, "unviable": 0, "outcomes": [{"scenario": "Baseline"}, {"a": 1}]}
-        two = {"total_mutants": 2, "caught": 0, "missed": 0, "timeout": 1, "unviable": 1, "outcomes": [{"b": 2}]}
+    def test_merges_one_classified_outcome_per_mutant(self) -> None:
+        def mutant(name: str, summary: str) -> dict:
+            return {"scenario": {"Mutant": {"name": name}}, "summary": summary, "phase_results": []}
+
+        base = {"scenario": "Baseline", "summary": "Success"}
+        one = {"total_mutants": 9, "caught": 9, "outcomes": [base, mutant("a", "CaughtMutant"), mutant("b", "Failure")]}
+        two = {"outcomes": [mutant("a", "MissedMutant"), mutant("c", "Timeout"), mutant("d", "Unviable")]}
         self.shard(0, True, json.dumps(one))
+        d = self.root / "mutants-nightly-shard-finish-0"
+        d.mkdir()
+        (d / "outcomes.json").write_text(json.dumps({"outcomes": [mutant("b", "MissedMutant")]}))
         self.shard(1, False, json.dumps(two))
         self.shard(2, False, '{"truncated')
-        out = self.root / "merged.json"
-        totals = mn.merge_outcomes(self.root, out)
+        out, lists = self.root / "merged.json", self.root / "lists"
+        totals = mn.merge_outcomes(self.root, out, lists)
         self.assertEqual(
             totals,
-            {"total_mutants": 5, "caught": 2, "missed": 1, "timeout": 1, "unviable": 1, "graded": 2},
+            {"total_mutants": 4, "caught": 1, "missed": 1, "timeout": 1, "unviable": 1, "finished": 1},
         )
-        self.assertEqual(
-            json.loads(out.read_text())["outcomes"], [{"scenario": "Baseline"}, {"a": 1}, {"b": 2}]
-        )
+        merged = json.loads(out.read_text())
+        self.assertEqual(merged["outcomes"][0], base)
+        self.assertEqual([mn.mutant_name(o) for o in merged["outcomes"][1:]], ["a", "c", "d", "b"])
+        self.assertEqual((lists / "caught.txt").read_text(), "a\n")
+        self.assertEqual((lists / "missed.txt").read_text(), "b\n")
+        self.assertEqual(mn.graded(self.root), {"a", "b", "c", "d"})
 
 
 class TestCheckpoint(unittest.TestCase):
@@ -555,7 +565,7 @@ class TestEscape(unittest.TestCase):
         index: dict[str, list[str]] = {}
         for name in names:
             index.setdefault(name.split(":", 1)[0], []).append(name)
-        for name in names[::7]:
+        for name in names:
             pattern = re.compile(mn.name_regex(name))
             self.assertEqual([n for n in index[name.split(":", 1)[0]] if pattern.search(n)], [name])
 
@@ -587,6 +597,15 @@ class TestLeftovers(unittest.TestCase):
         self.shard("1", ["d"])
         self.assertEqual(mn.ungraded(self.plan, self.root), ["c", "e"])
 
+    def test_an_unclassified_failure_is_not_graded(self) -> None:
+        self.shard("0", ["a", "b"])
+        self.shard("1", ["c", "d", "e"])
+        path = self.root / "mutants-nightly-shard-1" / "outcomes.json"
+        data = json.loads(path.read_text())
+        data["outcomes"][1]["summary"] = "Failure"
+        path.write_text(json.dumps(data))
+        self.assertEqual(mn.ungraded(self.plan, self.root), ["c"])
+
     def test_a_cut_short_outcomes_file_grades_nothing(self) -> None:
         self.shard("0", ["a", "b"])
         self.shard("1", [], '{"outcomes": [')
@@ -612,7 +631,7 @@ class TestLeftovers(unittest.TestCase):
         self.shard("2", ["e"])
         self.assertEqual(
             mn.plan_outputs(mn.leftovers(self.plan, self.root, 20)),
-            {"count": "0", "shards": "[]", "mutants": "0", "heaviest": "0", "round_robin": "", "unmeasured": "0"},
+            {"count": "0", "shards": "[]", "mutants": "0", "packed": "true", "heaviest": "0", "round_robin": "", "unmeasured": "0"},
         )
 
 
@@ -638,7 +657,10 @@ class TestPlanCli(unittest.TestCase):
         plan_path = str(self.dir / "shards.json")
         out = self.run_cli("plan", str(self.dir / "mutants.json"), plan_path, "7", str(self.dir / "earlier.json"))
         self.assertIn("count=3\n", out)
+        self.assertIn("packed=true\n", out)
         self.assertIn("unmeasured=2\n", out)
+        self.assertEqual(self.run_cli("timed", str(self.dir / "earlier.json")), "1\n")
+        self.assertEqual(self.run_cli("timed", str(self.dir / "none.json")), "0\n")
         self.assertIn(f"heaviest={round((mn.FIXED_SECONDS + 2500) / 60)}\n", out)
         regexes = self.run_cli("regexes", plan_path, "0").splitlines()
         self.assertEqual(regexes, [r"^src/a\.rs:1:1: replace \|\| with \&\& in f$"])
@@ -648,4 +670,5 @@ class TestPlanCli(unittest.TestCase):
         (self.dir / "mutants.json").write_text(json.dumps([{"name": f"m{i}"} for i in range(20)]))
         out = self.run_cli("plan", str(self.dir / "mutants.json"), str(self.dir / "shards.json"), "0", "")
         self.assertIn("count=3\n", out)
+        self.assertIn("packed=false\n", out)
         self.assertIn("round_robin=\n", out)
