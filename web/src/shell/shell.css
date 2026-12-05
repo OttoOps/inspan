@@ -136,7 +136,12 @@ a.hbtn { text-decoration: none; }
 .conn-facts { display: none; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 :root[data-layout="workspace"] .conn-facts, .app[data-offline] .conn-facts { display: inline; }
 .stale { color: var(--need); font-family: var(--mono); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.02em; }
-.app[data-offline] :is(.pane-body, .pane-summary, .side-count, .vtab-n, .t-need, .t-slots, .t-wait, .t-merged, .route-btn) { filter: grayscale(1); }
+.app[data-offline] .pane { border-style: dashed; border-color: var(--fg-3); }
+.app[data-offline] :is(.pane-count, .side-count, .t-need) { background: var(--code-bg); border-color: var(--border); color: var(--code-fg); }
+.app[data-offline] .vtab-n[data-hot] { background: rgb(255 255 255 / 0.1); color: inherit; }
+:root[data-layout="workspace"] .app[data-offline] .vtab-n[data-hot] { background: var(--code-bg); color: var(--code-fg); }
+.app[data-offline] .pane-signal { background: none; border-color: var(--border); color: var(--fg-2); }
+.app[data-offline] .tele :not(.conn) > .dot { background: var(--fg-3); border: 0; border-radius: var(--r-pill); }
 
 .t-need {
   position: relative; z-index: 56;
