@@ -140,7 +140,7 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             { name: "react", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 2 },
-            { name: "dockview", test: /node_modules[\\/]dockview/, priority: 1 },
+            { name: "dockview", test: /node_modules[\\/]dockview[^\\/]*[\\/].*\.m?js$/, priority: 1 },
           ],
         },
       },

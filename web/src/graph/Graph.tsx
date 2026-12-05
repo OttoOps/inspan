@@ -1,22 +1,17 @@
 import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import type { SyncReply } from "../api/board";
 import type { GraphEdge } from "../api/generated/GraphEdge";
-import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
-import { ctxOf, graphState, graphTarget, graphTicket, isPendingNode, pendingTicket, type Ctx } from "../inspector/model";
-import type { PaneSummary } from "../layout/registry";
-import { AGE_TICK_MS, useNow } from "../panes/hooks";
+import { graphState, graphTarget, graphTicket, isPendingNode, type Ctx } from "../inspector/model";
 import { isInspected, useInspector } from "../panes/inspect";
 import { Mark } from "../panes/Mark";
 import { CardGo } from "../panes/RefChip";
 import { usePaneMemory } from "../panes/memory";
-import { age, refKey, safeUrl } from "../panes/needs";
+import { refKey, safeUrl } from "../panes/needs";
 import { edgeLabel, triageOf, triageRunning } from "../panes/queue";
 import { focusFirst } from "../panes/focusBack";
 import { TriageBox } from "../panes/Triage";
 import { titleOf } from "../panes/tickets";
-import { useDispatch } from "../panes/useDispatch";
 import { useShortcutsOn } from "../shell/shortcuts";
-import { stamp } from "../shell/time";
 import { useRowMenu, type MenuItem, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import { activeTriage } from "../store/store";
@@ -31,7 +26,6 @@ import {
   edgeTooltip,
   edgeTuple,
   epicRef,
-  graphData,
   graphNote,
   graphSig,
   LANE_WORDS,
@@ -52,6 +46,7 @@ import { GraphZoom, tileSel, xnodeSel, ZoomBar, zoomFocus } from "./GraphZoom";
 import { useOpenRun } from "./RunDialog";
 import { useTraceAsk } from "./trace";
 import { readZoomPref, saveZoomPref, zoomLead, zoomModel, zoomModeOf, zoomName, zoomTop, type ZoomPref, type ZoomState } from "./zoom";
+import { useGraphModel } from "./summary";
 import "./graph.css";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 
@@ -59,58 +54,6 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const MARKERS = ["base", "body", "git", "code", "up", "down"] as const;
 const STEP: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, Home: -1e9, End: 1e9 };
 const ZOOM0: Omit<ZoomState, "pref"> = { view: null, open: null, trace: null };
-
-function phaseOf(n: GNode): string[] {
-  const phase: string[] = [];
-  if (isPendingNode(asNode(n))) {
-    const s = n.ticket?.status || "launching";
-    if (/run|launch/.test(s)) phase.push("running");
-  }
-  if (n.ready) phase.push("ready");
-  if (n.external) phase.push("external");
-  if (n.flowList === "blocked") phase.push("blocked");
-  if (n.state === "closed") phase.push("done");
-  return phase;
-}
-
-function nodeHit(n: GNode, ctx: Ctx, filter: BoardFilter): boolean {
-  const t = graphTicket(asNode(n), ctx) ?? pendingTicket(asNode(n), ctx);
-  const extra = [n.id, n.track, n.milestone?.title ?? null];
-  if (t) return filter.ticketWith(t, [n.label, n.title, n.repo, ...extra]);
-  return filter.flowIssue({ repo: n.repo, label: n.label, title: n.title, extra }, phaseOf(n));
-}
-
-function useGraphModel() {
-  const store = useBoardStore();
-  useEffect(() => store.watchFlow(), [store]);
-  const now = useNow(AGE_TICK_MS);
-  const view = useDispatch(now);
-  const snap = useBoard((s) => s.flow);
-  const filter = useBoardFilter();
-  const failed = !!snap.error;
-  const tickets = view?.d.tickets;
-  const data = useMemo(() => graphData(snap.data, tickets ?? [], failed), [snap.data, tickets, failed]);
-  const ctx = useMemo(() => (view ? ctxOf(view.board, view.fx, view.d, now) : null), [view, now]);
-  const hits = useMemo(() => (ctx && filter.on ? new Set(data.nodes.filter((n) => nodeHit(n, ctx, filter)).map((n) => n.id)) : null), [ctx, data, filter]);
-  return { board: view?.board ?? null, snap, data, ctx, hits, filter, now };
-}
-
-function freshText(v: { stale?: boolean | null; syncedAt?: string | null } | null, failed: boolean, now: number): string {
-  if (!v || !(v.stale || failed)) return "";
-  return `GitHub sync ${v.syncedAt ? `${age(v.syncedAt, now)} ago` : "stale"}`;
-}
-
-export function useGraphSummary(): PaneSummary {
-  const { board, snap, data, hits, filter, now } = useGraphModel();
-  return useMemo(() => {
-    if (!board) return { count: null, text: "Loading", urgency: null };
-    const total = data.nodes.length;
-    const fresh = freshText(snap.data, !!snap.error, now);
-    const at = fresh ? snap.data?.syncedAt : null;
-    const title = at ? `Last GitHub sync ${stamp(at) ?? at}. Live ticket state is current.` : undefined;
-    return { count: total ? filter.count(hits ? hits.size : total, total) : null, text: fresh || (data.mode === "flow" ? "" : "Open tickets"), urgency: null, title };
-  }, [board, data, hits, filter, snap, now]);
-}
 
 function Legend({ adv, onToggle }: { adv: Advisory; onToggle: (k: keyof Advisory) => void }) {
   const key = (cls: string, w: string, text: string) => (

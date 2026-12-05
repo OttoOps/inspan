@@ -1,4 +1,5 @@
-import { GraphPane, useGraphSummary } from "../graph/Graph";
+import { GraphBody } from "../graph/lazy";
+import { useGraphSummary } from "../graph/summary";
 import { GRAPH_PANE_ID } from "../graph/trace";
 import type { PaneSpec } from "../layout/registry";
 import { Activity, useActivitySummary } from "./Activity";
@@ -63,7 +64,7 @@ export const GRAPH_PANE: PaneSpec = {
   title: "Dependency graph",
   icon: "graph",
   constraints: { minimumWidth: 240, minimumHeight: 96 },
-  Body: GraphPane,
+  Body: GraphBody,
   useSummary: useGraphSummary,
 };
 
