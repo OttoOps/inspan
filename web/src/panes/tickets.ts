@@ -241,7 +241,7 @@ function initiativeOf(t: Ticket, fx: FlowIndex, n: GraphNode | null, parents: Se
   return place ? `repo:${place}` : AD_HOC;
 }
 
-function groupInfo(id: string, fx: FlowIndex, open: readonly Ticket[], names: Map<string, string>): Pick<TicketGroup, "name" | "kind" | "sub" | "init"> {
+export function groupInfo(id: string, fx: FlowIndex, open: readonly Ticket[], names: Map<string, string>): Pick<TicketGroup, "name" | "kind" | "sub" | "init"> {
   const i = fx.rollups.get(id);
   if (i) {
     const sub: string[] = [];

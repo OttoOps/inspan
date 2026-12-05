@@ -4,7 +4,7 @@ import { activeSlotsOf, AD_HOC, healthOf, minsText, sinceMins, type Dispatch, ty
 
 export type Mark = "fail" | "need" | "pause" | "adv" | "idle";
 
-const HEALTH: Record<string, [Mark, string]> = {
+export const HEALTH: Record<string, [Mark, string]> = {
   blocked_on_operator: ["fail", "Blocked on you"],
   needs_you: ["need", "Needs you"],
   stalled: ["pause", "Stalled"],
