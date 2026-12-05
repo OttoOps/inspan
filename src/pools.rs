@@ -707,7 +707,7 @@ impl Wf {
         Ok(to_json(&self.harness().capabilities(model).await?))
     }
 
-    pub(crate) async fn pool_capabilities(&self, pool: &PoolConfig) -> Result<Value> {
+    async fn pool_capabilities(&self, pool: &PoolConfig) -> Result<Value> {
         let models: BTreeSet<&str> = pool.members.iter().map(|m| pool.model_of(m)).collect();
         let mut merged: Option<Value> = None;
         for model in models {

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::family::model_family;
 use crate::harness::to_json;
-use crate::pools;
+use crate::pools::{self, PoolConfig, PoolMember};
 use crate::slots::{self, Caller, Caps, Folders, PoolLook, Resolved, Side};
 use crate::store::InstanceFolder;
 use crate::wf::Wf;
@@ -395,28 +395,20 @@ impl Wf {
         Caps::Got(base)
     }
 
-    async fn pool_sides(&self, name: &str, caps: &Caps) -> Option<Vec<Side>> {
+    async fn pool_sides(&self, name: &str, caps: &Caps, searched: &mut Searches) -> Option<Vec<Side>> {
         let pool = self.config().pools.get(name).cloned()?;
-        let found = match caps {
-            Caps::Got(_) => self.pool_capabilities(&pool).await.ok(),
-            _ => None,
-        };
         let mut sides = Vec::new();
         for m in &pool.members {
             let unready = match caps {
-                Caps::Got(c) => match found.as_ref().unwrap_or(c)["providers"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .find(|p| p["providerInstanceId"].as_str() == Some(m.instance_id.as_str()))
-                {
-                    None => Some(format!("{} is not a T3 provider instance", m.instance_id)),
-                    Some(p) if slots::provider_disabled(p) => Some(format!("{} is disabled", m.instance_id)),
-                    Some(p) => pools::member_unready(&pool, m, p).map(|why| format!("{} {why}", m.instance_id)),
-                },
+                Caps::Got(c) => self.member_unready(&pool, m, c, searched).await,
                 _ => None,
             };
-            let driver = match pool.driver.clone().filter(|_| !pool.mixed) {
+            let held = match caps {
+                Caps::Got(c) => Some(c),
+                _ => None,
+            };
+            let listed = held.and_then(|c| slots::instance_driver(c, &m.instance_id)).filter(|d| !d.is_empty());
+            let driver = match pool.driver.clone().filter(|_| !pool.mixed).or(listed) {
                 Some(d) => Some(d),
                 None => self.driver_of(&m.instance_id).await,
             };
@@ -427,6 +419,36 @@ impl Wf {
             });
         }
         Some(sides)
+    }
+
+    async fn member_unready(
+        &self,
+        pool: &PoolConfig,
+        m: &PoolMember,
+        caps: &Value,
+        searched: &mut Searches,
+    ) -> Option<String> {
+        let id = m.instance_id.as_str();
+        let why = match provider_in(caps, id) {
+            None => return Some(format!("{id} is not a T3 provider instance")),
+            Some(p) if slots::provider_disabled(p) => return Some(format!("{id} is disabled")),
+            Some(p) => pools::member_unready(pool, m, p)?,
+        };
+        let model = pool.model_of(m).to_string();
+        if !searched.contains_key(&model) {
+            let mut found = self.harness().capabilities(Some(&model)).await;
+            if found.is_err() {
+                found = self.harness().capabilities(Some(&model)).await;
+            }
+            searched.insert(model.clone(), found.map(|c| to_json(&c)).map_err(|e| e.to_string()));
+        }
+        match &searched[&model] {
+            Ok(found) => match provider_in(found, id) {
+                Some(p) => pools::member_unready(pool, m, p).map(|why| format!("{id} {why}")),
+                None => Some(format!("{id} {why}")),
+            },
+            Err(e) => Some(format!("{id}: T3 did not answer a search for {model}: {e}")),
+        }
     }
 
     async fn choose_reviewers(&self, ctx: &Ctx, eff: &mut Value, caps: &Caps) {
@@ -440,9 +462,10 @@ impl Wf {
         let thread = Caller::thread(ctx.model.as_deref(), ctx.caller_driver.as_deref());
         let mut callers: Vec<Caller> = Vec::new();
         let mut names = BTreeSet::new();
+        let mut searched = Searches::new();
         for models in &sets {
             let worker_pool = match models["worker"]["spec"]["pool"].as_str() {
-                Some(p) => self.pool_sides(p, caps).await,
+                Some(p) => self.pool_sides(p, caps, &mut searched).await,
                 None => None,
             };
             callers.push(Caller::worker(models, caps, worker_pool.as_deref()));
@@ -761,4 +784,10 @@ fn reviewer_warnings(v: &Value) -> Vec<String> {
         warning(&p["models"]).map(|w| format!("profile {}: {w}", p["name"].as_str().unwrap_or_default()))
     });
     warning(&v["models"]).into_iter().chain(profiles).collect()
+}
+
+type Searches = BTreeMap<String, std::result::Result<Value, String>>;
+
+fn provider_in<'a>(caps: &'a Value, id: &str) -> Option<&'a Value> {
+    caps["providers"].as_array()?.iter().find(|p| p["providerInstanceId"].as_str() == Some(id))
 }
