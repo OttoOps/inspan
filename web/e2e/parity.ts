@@ -258,7 +258,7 @@ export async function overflow(page: Page): Promise<string[]> {
 
 export async function overlaps(page: Page, scope: string): Promise<string[]> {
   return page.evaluate((sel) => {
-    const boxes = [...document.querySelectorAll<HTMLElement>(`${sel} :is(button, a[href], input, select)`)]
+    const boxes = [...document.querySelectorAll<HTMLElement>(`:is(${sel}) :is(button, a[href], input, select)`)]
       .filter((el) => !el.closest("[hidden], .sr, .skips") && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden")
       .map((el) => ({ el, r: el.getBoundingClientRect() }))
       .filter(({ r }) => r.width > 0 && r.height > 0);
