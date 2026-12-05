@@ -162,8 +162,34 @@ export function readyWhy(total: number, slots: readonly Slot[]): string {
   return `${total}${why ? ` · ${why}` : ""}`;
 }
 
-export function slotsLine(v: Pick<FlowView, "free" | "maxTickets" | "launch">): string {
-  return `${v.free} of ${v.maxTickets} slot${v.maxTickets === 1 ? "" : "s"} free · launch: ${v.launch || "ask"}`;
+type SlotsSource = Pick<FlowView, "free" | "maxTickets" | "launch"> & { active?: number | undefined };
+
+export function slotsHeldBy(v: SlotsSource): "flow" | "global" | null {
+  if (typeof v.active !== "number") return null;
+  const own = Math.max(0, v.maxTickets - v.active);
+  if (v.free < own) return "global";
+  return v.free === 0 ? "flow" : null;
+}
+
+export function slotsLine(v: SlotsSource): string {
+  const held = slotsHeldBy(v);
+  const why = held === "flow" ? ` (${v.active} active)` : held === "global" ? " (global cap)" : "";
+  return `${v.free} of ${v.maxTickets} flow slot${v.maxTickets === 1 ? "" : "s"} free${why} · launch: ${v.launch || "ask"}`;
+}
+
+export function slotsTitle(v: SlotsSource): string {
+  const n = v.maxTickets;
+  const base = `Flow slots: the flow queue runs at most ${n} ticket${n === 1 ? "" : "s"} at once (flow.maxTickets). The telemetry bar counts the global caps, maxActiveWork and maxTicketsTotal, across every ticket.`;
+  const held = slotsHeldBy(v);
+  if (held === "flow") {
+    const active = v.active ?? 0;
+    return `${base} The flow limit is full: ${active} flow ticket${active === 1 ? "" : "s"} count against it, so the queue launches nothing until fewer than ${n} do, whatever room the global caps have. A paused ticket does not count.`;
+  }
+  if (held === "global") {
+    const room = Math.max(0, n - (v.active ?? 0));
+    return `${base} The flow limit leaves ${room} free, but the global caps have room for only ${v.free} more.`;
+  }
+  return base;
 }
 
 export function hotBlocked(v: FlowView, b: BlockedIssue): boolean {

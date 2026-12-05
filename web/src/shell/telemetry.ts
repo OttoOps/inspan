@@ -119,7 +119,12 @@ export function waitingOf(board: BoardState, flow: FlowView | null): WaitingView
 }
 
 const WAIT_WORD = { person: "person", dep: "dep", slot: "slot" } as const;
-const WAIT_SPOKEN = { person: "a person", dep: "a dependency", slot: "a free slot" } as const;
+const WAIT_SPOKEN = { person: "a person", dep: "a dependency in the flow queue", slot: "a flow launch" } as const;
+const WAIT_TIP = {
+  person: "person: open board cards that wait on you, flow launch offers included",
+  dep: "dep: flow queue issues held by other work (an open or unresolved blocker, a blocker list GitHub cut short, blocked: external, a stacked PR or a file conflict), not every unstarted issue in the dependency graph",
+  slot: "slot: ready flow queue issues minus the open flow launch offers, never below zero",
+} as const;
 
 export interface WaitPart {
   key: keyof typeof WAIT_WORD;
@@ -127,11 +132,15 @@ export interface WaitPart {
   word: string;
 }
 
-export function waitParts(w: WaitingView): { parts: WaitPart[]; label: string } | null {
+export function waitParts(w: WaitingView): { parts: WaitPart[]; label: string; title: string } | null {
   const parts = (["person", "dep", "slot"] as const).flatMap((key): WaitPart[] => {
     const n = w[key];
     return n === null ? [] : [{ key, n, word: WAIT_WORD[key] }];
   });
   if (!parts.some((p) => p.n > 0)) return null;
-  return { parts, label: `Waiting: ${parts.map((p) => `${p.n} on ${WAIT_SPOKEN[p.key]}`).join(", ")}` };
+  return {
+    parts,
+    label: `Waiting: ${parts.map((p) => `${p.n} on ${WAIT_SPOKEN[p.key]}`).join(", ")}`,
+    title: parts.map((p) => WAIT_TIP[p.key]).join("\n"),
+  };
 }

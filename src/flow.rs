@@ -249,6 +249,7 @@ pub struct FlowView {
     pub launch: Option<Launch>,
     pub max_tickets: usize,
     pub max_tickets_total: usize,
+    pub active: usize,
     pub free: usize,
     pub running: Vec<FlowTicket>,
     pub queue: Vec<FlowIssue>,
@@ -1877,12 +1878,14 @@ fn plan_flow(
     queue.sort_by(queue_order);
     skipped.sort_by(queue_order);
     blocked.sort_by(|a, b| queue_order(&a.issue, &b.issue));
+    let active = running.len() - paused_running + extra_running;
     let view = FlowView {
         enabled: true,
         launch: Some(cfg.launch),
         max_tickets,
         max_tickets_total: cap,
-        free: max_tickets.saturating_sub(running.len() - paused_running + extra_running).min(cap_free),
+        active,
+        free: max_tickets.saturating_sub(active).min(cap_free),
         running,
         queue,
         blocked,
@@ -3954,6 +3957,7 @@ impl Wf {
                     launch: None,
                     max_tickets: 0,
                     max_tickets_total: self.config().max_tickets_total,
+                    active: 0,
                     free: 0,
                     running: Vec::new(),
                     queue: Vec::new(),
@@ -4006,6 +4010,7 @@ impl Wf {
                 launch: None,
                 max_tickets: 0,
                 max_tickets_total: self.config().max_tickets_total,
+                active: 0,
                 free: 0,
                 running: Vec::new(),
                 queue: Vec::new(),

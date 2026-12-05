@@ -16582,6 +16582,7 @@ view = flowView({{ waitingByCause: {{ personOpenTickets: 3, personLaunchOffers: 
 emitState({{ ...full, flow: true }});
 await settle();
 const live = tele();
+const scope = [q("#t-wait").getAttribute("aria-label"), q("#t-wait").getAttribute("title")];
 view = flowView({{ stale: true, waitingByCause: {{ personOpenTickets: 3, personLaunchOffers: 1, dependency: 7, slot: 2 }} }});
 emitState({{ ...full, flow: true, rev: 2 }});
 await settle();
@@ -16600,9 +16601,19 @@ emitState({{ ...base, flow: false, cards: [], tree: [], openTickets: 0, maxTicke
   capacity: {{ slotsUsed: 0, slotsCap: 14, slotsFree: 14, activeWorkUsed: 0, activeWorkCap: 6, activeWorkFree: 6, activeRunningWorkers: 0,
     waitingPersonOpenTickets: 0, waitingPersonLaunchOffers: 0 }} }});
 const empty = {{ tele: tele(), clear: q("#p-dec").hasAttribute("data-clear"), bar: !q("#cards-empty").hidden, cards: order().length }};
-return {{ live, stale, derived, off, fallback, empty }};
+return {{ live, scope, stale, derived, off, fallback, empty }};
 }}"##
         ),
+    );
+    assert_eq!(
+        r["scope"],
+        json!([
+            "Waiting: 4 on a person, 7 on a dependency in the flow queue, 2 on a flow launch",
+            "person: open board cards that wait on you, flow launch offers included\n\
+             dep: flow queue issues held by other work (an open or unresolved blocker, a blocker list GitHub cut short, blocked: external, a stacked PR or a file conflict), not every unstarted issue in the dependency graph\n\
+             slot: ready flow queue issues minus the open flow launch offers, never below zero"
+        ]),
+        "the dep count is the flow queue's, not the graph's: {r}"
     );
     assert_eq!(
         r["live"],

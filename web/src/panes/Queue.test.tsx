@@ -84,7 +84,7 @@ describe("Flow queue pane", () => {
     expect(hot).toHaveAttribute("data-hot");
     expect(hot.querySelector('[data-part="why"]')).toHaveTextContent("blocked by #5 · priority: none");
     expect(document.querySelector('[data-key="acme/widgets#6"]')).toHaveTextContent("external");
-    expect(screen.getByTestId("summary")).toHaveTextContent("shown 3 2 of 2 slots free · launch: ask");
+    expect(screen.getByTestId("summary")).toHaveTextContent("shown 3 2 of 2 flow slots free · launch: ask");
   });
 
   it("inspects a ready issue it can find in the graph", async () => {

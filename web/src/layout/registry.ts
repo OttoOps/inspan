@@ -7,6 +7,7 @@ export interface PaneSummary {
   count: number | string | null;
   text: string;
   urgency: Urgency | null;
+  title?: string | undefined;
 }
 
 export interface PaneConstraints {
