@@ -726,7 +726,8 @@ a.cov-b:hover > .spill, button.cov-b:hover > .spill, .cov-b:focus-visible > .spi
 .scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .empty { padding: 16px; color: var(--fg-2); font-size: 13px; line-height: 18px; }
 .empty[hidden] { display: none; }
-.stale .list, .stale .rows, .stale #feed { opacity: 0.8; }
+.stale .list, .stale .rows, .stale #feed, .stale #gscroll, .stale #gz, .stale #init-body,
+.stale #tele .t-group > :not(#svc), .stale .pbn { opacity: 0.5; filter: grayscale(0.6); }
 #p-init { flex: none; }
 #p-init > .ph { min-height: 0; padding: 6px 16px; }
 #p-init .ilead { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
@@ -11152,7 +11153,7 @@ function paintService(s) {
   const dot = $("svc-dot");
   const text = $("svc-text");
   const short = $("svc-short");
-  if (!connected && !everConnected) {
+  if (!connected && !shownOffline) {
     dot.className = "dot";
     setText(text, "Connecting");
     setText(short, "Connecting");
@@ -11776,9 +11777,11 @@ function initRoutePanel() {
 
 let lastStateClock = "";
 let everConnected = false;
+let shownOffline = false;
 
 function render(s) {
   const prior = state;
+  if (s !== prior) lastStateClock = new Date().toTimeString().slice(0, 5);
   state = s;
   if (!flowNeeded(s) && flow.view) { flow.view = null; flowGraph(null); paintRuns(null); }
   const apply = syncContexts(s);
@@ -11831,14 +11834,13 @@ function render(s) {
 }
 
 function setConnected(on) {
-  if (connected === on) return;
+  if (connected === on && shownOffline === !on) return;
   connected = on;
+  shownOffline = !on;
   document.body.classList.toggle("stale", !on);
   for (const id of ["cards", "open", "done", "settled", "feed", "gscroll"]) setAttr($(id), "aria-busy", on ? null : "true");
-  if (state) {
-    for (const card of $("cards").children) if (card._card) paintSending(card);
-    paintService(state);
-  }
+  if (state) for (const card of $("cards").children) if (card._card) paintSending(card);
+  if (state || !on) paintService(state);
   if (on) sweepGone();
   else announce("Disconnected from the board. Reconnecting.", true);
 }
@@ -11859,7 +11861,7 @@ function paintNotify() {
     ? "This browser does not support direct page notifications"
     : p === "default" ? "Show a browser notification for each new decision while this tab is hidden" : null);
 }
-let es = null, backoff = 1000, reconnectTimer = null, authBlocked = false, authProbeInFlight = false;
+let es = null, backoff = 1000, reconnectTimer = null, authBlocked = false, authProbeInFlight = false, streamGen = 0;
 
 function isAuthRefusal(status, data, isMutation) {
   if (isLoopbackHost()) return false;
@@ -11979,6 +11981,7 @@ function scheduleReconnect() {
 async function probeRemoteAuth() {
   if (authBlocked || authProbeInFlight) return;
   authProbeInFlight = true;
+  const gen = streamGen;
   let abortTimer = null;
   try {
     const opts = { credentials: "same-origin", cache: "no-store" };
@@ -11993,7 +11996,8 @@ async function probeRemoteAuth() {
     if (authBlocked) return;
     let data = null;
     try { data = await r.json(); } catch (_) { data = null; }
-    if (handleAuthFailure(r.status, data, false)) return;
+    if (gen !== streamGen) data = null;
+    else if (handleAuthFailure(r.status, data, false)) return;
     if (r.ok && data) {
       try { renderLive(data); } catch (err) { console.error(err); }
     }
@@ -12001,35 +12005,72 @@ async function probeRemoteAuth() {
     if (abortTimer !== null) clearTimeout(abortTimer);
     authProbeInFlight = false;
   }
-  if (!authBlocked) scheduleReconnect();
+  if (!authBlocked && (gen === streamGen || es === null)) scheduleReconnect();
+}
+
+const STREAM_SILENCE_MS = 55000;
+let streamWatch = null, lastStreamAt = 0;
+
+function heardStream(cur) {
+  if (streamWatch !== null) clearTimeout(streamWatch);
+  lastStreamAt = Date.now();
+  streamWatch = setTimeout(() => {
+    streamWatch = null;
+    if (es === cur) dropStream(cur);
+  }, STREAM_SILENCE_MS);
+}
+
+function dropStream(cur) {
+  cur.close();
+  if (es !== cur && es !== null) return;
+  es = null;
+  if (streamWatch !== null) { clearTimeout(streamWatch); streamWatch = null; }
+  setConnected(false);
+  if (authBlocked) return;
+  if (!isLoopbackHost()) {
+    probeRemoteAuth();
+    return;
+  }
+  scheduleReconnect();
+}
+
+function reconnectNow() {
+  if (authBlocked) return;
+  if (es && connected && Date.now() - lastStreamAt < STREAM_SILENCE_MS) return;
+  if (connected) setConnected(false);
+  backoff = 1000;
+  connect();
 }
 
 function connect() {
   if (authBlocked) return;
   if (reconnectTimer !== null) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   if (es) { es.close(); es = null; }
+  streamGen++;
   const cur = new EventSource("/api/events");
   es = cur;
+  heardStream(cur);
+  cur.addEventListener("ping", () => {
+    if (!authBlocked && es === cur) heardStream(cur);
+  });
   cur.addEventListener("state", (e) => {
     if (authBlocked || es !== cur) return;
+    heardStream(cur);
     backoff = 1000;
     everConnected = true;
     setConnected(true);
-    lastStateClock = new Date().toTimeString().slice(0, 5);
     try { renderLive(JSON.parse(e.data)); } catch (err) { console.error(err); }
   });
-  cur.onerror = () => {
-    if (es === cur) es = null;
-    cur.close();
-    setConnected(false);
-    if (authBlocked) return;
-    if (!isLoopbackHost()) {
-      probeRemoteAuth();
-      return;
-    }
-    scheduleReconnect();
-  };
+  cur.onerror = () => dropStream(cur);
 }
+
+window.addEventListener("offline", () => {
+  if (es) dropStream(es);
+  else setConnected(false);
+});
+window.addEventListener("online", reconnectNow);
+window.addEventListener("pageshow", (e) => { if (e && e.persisted) reconnectNow(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) reconnectNow(); });
 
 const errFrom = new Map();
 function closeErr(id) {
