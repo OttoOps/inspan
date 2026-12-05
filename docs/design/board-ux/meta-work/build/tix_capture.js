@@ -171,10 +171,10 @@ async (page) => {
         const keys = () => [...tr.querySelectorAll(".iopen .ikey")].map(fullyInView);
         const landing = { full: fullyInView(tr), slotsFull: slotsWhole(), keys: keys() };
         const ib = document.getElementById("init-body");
-        const head = ip.querySelector("thead");
         const below = tr.getBoundingClientRect().bottom - ib.getBoundingClientRect().bottom;
         if (below > 0) ib.scrollTop += below;
-        const clear = !head || tr.getBoundingClientRect().top >= head.getBoundingClientRect().bottom - 1;
+        const head = Math.max(...[...ip.querySelectorAll("thead th")].filter(shown).map((th) => th.getBoundingClientRect().bottom), -Infinity);
+        const clear = tr.getBoundingClientRect().top >= head - 1;
         const reach = { full: clear && fullyInView(tr), slotsFull: clear && slotsWhole(), keys: keys().map((k) => clear && k) };
         ib.scrollTop = 0;
         return {
