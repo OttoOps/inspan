@@ -2242,6 +2242,219 @@ return { before, hidden, shown, again, reconnected: tombs(), order: ids() };
 }
 
 #[tokio::test]
+async fn a_stream_that_stays_open_but_goes_silent_turns_the_board_offline() {
+    let (html, st) = two_gate_page().await;
+    let r = page_scenario(
+        &html,
+        &st,
+        r##"
+const stale = () => document.body.classList.contains("stale");
+emitState(base);
+const first = eventSource;
+advance(25000);
+for (const f of first.listeners.ping) f({ data: "ping" });
+advance(30000);
+const pinged = { stale: stale(), closed: first.closed };
+advance(25000);
+const silent = {
+  stale: stale(),
+  closed: first.closed,
+  short: document.getElementById("svc-short").textContent,
+  text: document.getElementById("svc-text").textContent,
+};
+advance(1000);
+const retried = eventSources.length;
+emitState(base);
+return { pinged, silent, retried, live: !stale() };
+"##,
+    );
+    assert_eq!(r["pinged"], json!({"stale": false, "closed": false}), "a ping keeps the stream alive: {r}");
+    assert_eq!(r["silent"]["stale"], true, "{r}");
+    assert_eq!(r["silent"]["closed"], true, "{r}");
+    assert_eq!(r["silent"]["short"], "Offline, reconnecting", "{r}");
+    let text = r["silent"]["text"].as_str().unwrap();
+    assert!(text.starts_with("Disconnected. Reconnecting; showing data from "), "{r}");
+    assert_eq!(r["retried"], 2, "{r}");
+    assert_eq!(r["live"], true, "{r}");
+}
+
+#[tokio::test]
+async fn the_board_reconnects_at_once_when_the_network_or_the_tab_comes_back() {
+    let (html, st) = two_gate_page().await;
+    let r = page_scenario(
+        &html,
+        &st,
+        r##"
+const stale = () => document.body.classList.contains("stale");
+const fire = (list, ev) => { for (const f of list) f(ev || {}); };
+emitState(base);
+fire(windowListeners.offline);
+const offline = { stale: stale(), closed: eventSources[0].closed, sources: eventSources.length };
+fire(windowListeners.online);
+const online = eventSources.length;
+emitState(base);
+document.hidden = false;
+fire(document.listeners.visibilitychange);
+const healthy = eventSources.length;
+advance(55000);
+const dropped = { stale: stale(), sources: eventSources.length };
+fire(document.listeners.visibilitychange);
+const visible = eventSources.length;
+emitState(base);
+eventSource.onerror();
+fire(windowListeners.pageshow, { persisted: false });
+const fresh = eventSources.length;
+fire(windowListeners.pageshow, { persisted: true });
+const restored = eventSources.length;
+emitState(base);
+const realNow = Date.now;
+Date.now = () => realNow() + 60000;
+fire(document.listeners.visibilitychange);
+Date.now = realNow;
+const expired = { stale: stale(), sources: eventSources.length };
+emitState(base);
+return { offline, online, healthy, dropped, visible, fresh, restored, expired, live: !stale() };
+"##,
+    );
+    assert_eq!(
+        r,
+        json!({
+            "offline": {"stale": true, "closed": true, "sources": 1},
+            "online": 2,
+            "healthy": 2,
+            "dropped": {"stale": true, "sources": 2},
+            "visible": 3,
+            "fresh": 3,
+            "restored": 4,
+            "expired": {"stale": true, "sources": 5},
+            "live": true,
+        }),
+        "{r}"
+    );
+}
+
+#[tokio::test]
+async fn a_remote_probe_from_a_dropped_stream_cannot_undo_a_newer_connection() {
+    let (html, st) = two_gate_page().await;
+    let prelude = r#"globalThis.__location = { hostname: "board.acme.example", hash: "", pathname: "/", origin: "https://board.acme.example:47732", reload() {} };"#;
+    let r = run_page_async_with(
+        &html,
+        prelude,
+        &format!(
+            r##"async () => {{
+const base = {st};
+const flush = async () => {{ for (let i = 0; i < 20; i++) await Promise.resolve(); }};
+let release = null;
+fetchReply = (url) => url === "/api/state" ? new Promise((r) => {{ release = r; }}) : new Promise(() => {{}});
+emitState(base);
+eventSource.onerror();
+const probing = !!release;
+for (const f of windowListeners.online) f();
+emitState(base);
+release({{ ok: false, status: 401, json: async () => ({{}}) }});
+await flush();
+advance(2000);
+return {{
+  probing,
+  sources: eventSources.length,
+  closed: eventSources[1].closed,
+  signIn: !document.getElementById("auth-screen").hidden,
+  live: !document.body.classList.contains("stale"),
+}};
+}}"##
+        ),
+    );
+    assert_eq!(r, json!({"probing": true, "sources": 2, "closed": false, "signIn": false, "live": true}), "{r}");
+}
+
+#[tokio::test]
+async fn a_first_stream_that_never_speaks_shows_the_fallback_data_as_offline() {
+    let (html, st) = two_gate_page().await;
+    let prelude = r#"globalThis.__location = { hostname: "board.acme.example", hash: "", pathname: "/", origin: "https://board.acme.example:47732", reload() {} };"#;
+    let r = run_page_async_with(
+        &html,
+        prelude,
+        &format!(
+            r##"async () => {{
+const base = {st};
+const flush = async () => {{ for (let i = 0; i < 20; i++) await Promise.resolve(); }};
+const RealDate = Date;
+globalThis.Date = class extends RealDate {{ toTimeString() {{ return "12:34:56 GMT"; }} }};
+fetchReply = (url) => url === "/api/state" ? Promise.resolve({{ ok: true, status: 200, json: async () => base }}) : new Promise(() => {{}});
+advance(55000);
+await flush();
+globalThis.Date = RealDate;
+return {{
+  stale: document.body.classList.contains("stale"),
+  short: document.getElementById("svc-short").textContent,
+  text: document.getElementById("svc-text").textContent,
+  cards: document.getElementById("cards").children.length > 0,
+}};
+}}"##
+        ),
+    );
+    assert_eq!(
+        r,
+        json!({
+            "stale": true,
+            "short": "Offline, reconnecting",
+            "text": "Disconnected. Reconnecting; showing data from 12:34.",
+            "cards": true,
+        }),
+        "{r}"
+    );
+}
+
+#[tokio::test]
+async fn a_first_stream_that_never_speaks_says_offline_before_any_data() {
+    let (html, _) = two_gate_page().await;
+    let r = run_page(
+        &html,
+        r##"() => {
+advance(55000);
+return {
+  stale: document.body.classList.contains("stale"),
+  short: document.getElementById("svc-short").textContent,
+  text: document.getElementById("svc-text").textContent,
+  closed: eventSources[0].closed,
+};
+}"##,
+    );
+    assert_eq!(
+        r,
+        json!({"stale": true, "short": "Offline, reconnecting", "text": "Disconnected. Reconnecting.", "closed": true}),
+        "{r}"
+    );
+}
+
+#[tokio::test]
+async fn a_snapshot_the_board_turns_down_leaves_the_data_time_alone() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+const base = {st};
+const flush = async () => {{ for (let i = 0; i < 20; i++) await Promise.resolve(); }};
+const RealDate = Date;
+let now = "12:00:00 GMT";
+globalThis.Date = class extends RealDate {{ toTimeString() {{ return now; }} }};
+emitState({{ ...base, rev: 4 }});
+fetchReply = (url) => url === "/api/state" ? Promise.resolve({{ ok: true, status: 200, json: async () => ({{ ...base, rev: 5 }}) }}) : new Promise(() => {{}});
+await refreshState();
+await flush();
+now = "12:07:00 GMT";
+emitState({{ ...base, rev: 4 }});
+for (const f of windowListeners.offline) f();
+globalThis.Date = RealDate;
+return document.getElementById("svc-text").textContent;
+}}"##
+        ),
+    );
+    assert_eq!(r, "Disconnected. Reconnecting; showing data from 12:00.", "{r}");
+}
+
+#[tokio::test]
 async fn a_reply_leaves_after_three_seconds_and_undo_sends_nothing() {
     let (html, st) = two_gate_page().await;
     let r = page_scenario(
