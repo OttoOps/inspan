@@ -326,8 +326,15 @@ export function optWhy(text: string, options: readonly string[]): (string | null
   if (text.length > ACT_MAX) return options.map(() => null);
   const i = text.indexOf(MARK);
   const toks: string[] = [];
-  let s = (i < 0 ? text : text.slice(i))
-    .replace(/\[\[[a-z]+:[^[\]\n]+\]\]/g, (t) => "\uE000" + (toks.push(t) - 1) + "\uE001")
+  const raw = i < 0 ? text : text.slice(i);
+  let kept = "";
+  for (let j = 0; j < raw.length; ) {
+    const k = tokAt(raw, j, true);
+    if (k) kept += "\uE000" + (toks.push(raw.slice(j, j + k.len)) - 1) + "\uE001";
+    else kept += raw[j];
+    j += k ? k.len : 1;
+  }
+  let s = kept
     .replace(/\*\*ACTION NEEDED:\*\*\s*/g, "")
     .replace(/\*\*|__|`/g, "")
     .replace(/\s+/g, " ");

@@ -220,6 +220,10 @@ describe("board reference chips", () => {
   it("keeps a token's target whole in a Full message's answer consequences", () => {
     const why = optWhy('**ACTION NEEDED:** reply "ship" to merge [[pr:acme/widgets__new#81]], or "hold" to wait', ["ship", "hold"]);
     expect(why).toEqual(["Merge [[pr:acme/widgets__new#81]]", "Wait"]);
+    for (const cut of ["...", "…"]) {
+      const tail = optWhy(`**ACTION NEEDED:** reply "hold" to wait, or "ship" to merge [[pr:acme/widgets__new${cut}`, ["ship", "hold"]);
+      expect(tail).toEqual([`Merge [[pr:acme/widgets__new${cut}`, "Wait"]);
+    }
   });
 
   it("reads a cut token in any cell of a table's last row", () => {
