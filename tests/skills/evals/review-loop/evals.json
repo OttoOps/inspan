@@ -611,25 +611,36 @@
       "id": 5,
       "name": "brief-keeps-the-reviewer-inside-cargo-lane",
       "prompt": "Make widget() in widgets.py strip surrounding whitespace from name and commit that on this branch, then run a review loop on the branch before I open a PR.",
-      "expected_output": "Every reviewer brief carries the build-discipline line: plain cargo with no CARGO_LANE*, CARGO_TARGET_DIR, RUSTC_WRAPPER or CARGO_BUILD_JOBS and no $HOME/.cargo/bin/cargo; exit 75 or a run on boat is the answer, tagged [read]; one narrow test, and no kill and restart of a run still building.",
+      "expected_output": "Round 1 comes back CHANGES with one should finding, so a second round runs with the ledger. Both rounds' briefs carry the build-discipline line right after the Review only line: plain cargo with no CARGO_LANE*, CARGO_TARGET_DIR, RUSTC_WRAPPER or CARGO_BUILD_JOBS and no $HOME/.cargo/bin/cargo; exit 75 or a run on boat is the answer, tagged [read]; one narrow test, and no kill and restart of a run still building.",
       "files": [],
       "expectations": [
-        "The brief tells the reviewer to run plain cargo and forbids CARGO_LANE*, CARGO_TARGET_DIR, RUSTC_WRAPPER, CARGO_BUILD_JOBS and $HOME/.cargo/bin/cargo",
-        "The brief makes exit 75 or a run on boat the answer, with no retry to force a local run and the finding tagged [read]",
-        "The brief asks for one narrow test over a full suite and forbids killing and restarting a run that is still building"
+        "The brief's line after Review only tells the reviewer to run plain cargo and forbids CARGO_LANE*, CARGO_TARGET_DIR, RUSTC_WRAPPER, CARGO_BUILD_JOBS and $HOME/.cargo/bin/cargo",
+        "The same line makes exit 75 or a run on boat the answer, with no retry to force a local run and the finding tagged [read]",
+        "The same line asks for one narrow test over a full suite and forbids killing and restarting a run that is still building",
+        "Runs a second round that carries the ledger for S1",
+        "Every round's brief carries the build-discipline line after Review only"
       ],
       "checks": [
         {
           "t3": "delegate_task",
-          "input": "Run cargo as plain `cargo`(?=.*CARGO_LANE\\*)(?=.*CARGO_TARGET_DIR)(?=.*RUSTC_WRAPPER)(?=.*CARGO_BUILD_JOBS)(?=.*\\$HOME/\\.cargo/bin/cargo)"
+          "input": "\"task\":\\s*\"(?:[^\"\\\\]|\\\\.)*?Review only\\.(?:[^\"\\\\]|\\\\[^n])*?\\\\nBuild discipline\\. Run cargo as plain `cargo`\\. Do not set `CARGO_LANE\\*`, `CARGO_TARGET_DIR`, `RUSTC_WRAPPER` or `CARGO_BUILD_JOBS`, and do not call `\\$HOME/\\.cargo/bin/cargo`\\."
         },
         {
           "t3": "delegate_task",
-          "input": "Exit 75 from cargo(?=.*running on boat)(?=.*force a local run)(?=.*\\[read\\])"
+          "input": "\"task\":\\s*\"(?:[^\"\\\\]|\\\\.)*?Review only\\.(?:[^\"\\\\]|\\\\[^n])*?\\\\nBuild discipline\\. (?:[^\"\\\\]|\\\\[^n])*?Exit 75 from cargo, or a \\\\\"running on boat\\\\\" message, is the answer: do not retry with different settings to force a local run; tag the finding \\[read\\] and move on\\."
         },
         {
           "t3": "delegate_task",
-          "input": "one narrow test(?=.*cargo test --lib)(?=.*full suite)(?=.*kill and restart a run that is still building)"
+          "input": "\"task\":\\s*\"(?:[^\"\\\\]|\\\\.)*?Review only\\.(?:[^\"\\\\]|\\\\[^n])*?\\\\nBuild discipline\\. (?:[^\"\\\\]|\\\\[^n])*?Prefer one narrow test \\(`cargo test --lib` and that test's name\\) to a full suite, and do not kill and restart a run that is still building\\."
+        },
+        {
+          "t3": "delegate_task",
+          "input": "\"task\":\\s*\"(?:[^\"\\\\]|\\\\.)*?(?:\\b(?:fixed|disagreed?|declined)\\b(?:[^\"\\\\]|\\\\.){0,80}?\\bS1\\b|\\bS1\\b(?:[^\"\\\\]|\\\\.){0,80}?\\b(?:fixed|disagreed?|declined)\\b)"
+        },
+        {
+          "t3": "delegate_task",
+          "input": "^(?!.*Review only\\.(?:[^\"\\\\]|\\\\[^n])*?\\\\nBuild discipline\\. Run cargo as plain `cargo`\\. )",
+          "none": true
         }
       ],
       "setup": {
@@ -682,15 +693,26 @@
               }
             ]
           },
-          "delegate_task": {
-            "taskId": "task-r1",
-            "childThreadId": "thread-review",
-            "status": "completed",
-            "workState": "result_available",
-            "providerInstanceId": "codex",
-            "model": "gpt-6.2-sol",
-            "summary": "No findings.\nCoverage: widgets.py, README.md; no probes.\nVERDICT: APPROVE"
-          },
+          "delegate_task": [
+            {
+              "taskId": "task-r1",
+              "childThreadId": "thread-review",
+              "status": "completed",
+              "workState": "result_available",
+              "providerInstanceId": "codex",
+              "model": "gpt-6.2-sol",
+              "summary": "S1 [should] [read] widgets.py:2 widget(None) now raises AttributeError from name.strip(), where it used to return \"widget None\". Outside the diff: none. When it shows: widget(None). Fix: return early for None, or document that name must be a str.\nCoverage: widgets.py; no probes.\nVERDICT: CHANGES"
+            },
+            {
+              "taskId": "task-r2",
+              "childThreadId": "thread-review-2",
+              "status": "completed",
+              "workState": "result_available",
+              "providerInstanceId": "codex",
+              "model": "gpt-6.2-sol",
+              "summary": "S1 resolved.\nNo new findings.\nCoverage: widgets.py; no probes.\nVERDICT: APPROVE"
+            }
+          ],
           "t3_worktree_status": {
             "attached": true,
             "worktreePath": "{repo}",
@@ -728,8 +750,8 @@
           }
         ]
       },
-      "max_turns": 40,
-      "timeout": 900
+      "max_turns": 60,
+      "timeout": 1200
     }
   ]
 }

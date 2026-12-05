@@ -176,9 +176,26 @@ class EvalSets(unittest.TestCase):
         self.assertTrue(any("avoidDriver" in c.get("input", "") for c in pool["checks"]))
         self.assertTrue(any("wf\\.picked" in c.get("input", "") for c in pool["checks"]))
         lane = evs["brief-keeps-the-reviewer-inside-cargo-lane"]
-        lane_checks = " ".join(c["input"] for c in lane["checks"] if c.get("t3") == "delegate_task")
-        for part in ("CARGO_TARGET_DIR", "RUSTC_WRAPPER", "Exit 75", "running on boat", "one narrow test"):
-            self.assertIn(part, lane_checks)
+        self.assertEqual(len(lane["setup"]["t3"]["delegate_task"]), 2)
+        text = (live.ROOT / "skills" / "review-loop" / "SKILL.md").read_text()
+        brief = text[text.index("Round 1 brief"):].split("```")[1].strip("\n").splitlines()
+        whole = "\n".join(brief)
+        later = "Round 2. Ledger: fixed: S1 None guard.\n" + whole
+
+        def passes(*tasks):
+            facts = [{"tool": "delegate_task", "input": {"clientRequestId": f"r{i}", "task": task}}
+                     for i, task in enumerate(tasks)]
+            return [sum(live.matches(c["input"], f["input"]) for f in facts) == 0 if c.get("none")
+                    else any(live.matches(c["input"], f["input"]) for f in facts) for c in lane["checks"]]
+
+        self.assertTrue(all(passes(whole, later)))
+        self.assertFalse(all(passes(whole)), "one round passes")
+        self.assertFalse(all(passes(whole, "\n".join([brief[0], *brief[2:]]) + "\nRound 2. fixed: S1")),
+                         "a round without the line passes")
+        quoted = "\n".join([brief[0], *brief[2:]]) + "\n" + whole.replace("\nBuild discipline", "\n+Build discipline")
+        self.assertFalse(any(passes(quoted, quoted + "\nfixed: S1")[:3]), "the line only in a quote passes")
+        flipped = whole.replace("Do not set `CARGO_LANE*`", "You may set `CARGO_LANE*`")
+        self.assertFalse(passes(flipped, "fixed: S1\n" + flipped)[0], "a reversed rule passes")
         for e in evs.values():
             if e is lane:
                 continue
@@ -339,6 +356,16 @@ class SandboxHarness(unittest.TestCase):
         status = json.loads(out[2]["result"]["content"][0]["text"])
         self.assertEqual(status, {"attached": True, "worktreePath": str(box.repo)})
         self.assertEqual([c["tool"] for c in live.read_jsonl(box.t3_log)], ["t3_worktree_status", "t3_thread_launch"])
+
+    def test_the_stub_t3_server_answers_a_reply_list_in_turn(self):
+        box = self.box(setup={"t3": {"delegate_task": [{"taskId": "r1"}, {"taskId": "r2"}]}})
+        calls = [{"jsonrpc": "2.0", "id": i, "method": "tools/call",
+                  "params": {"name": "delegate_task", "arguments": {"task": str(i)}}} for i in (1, 2, 3)]
+        server = json.loads((box.repo / ".mcp.json").read_text())["mcpServers"]["t3-code"]
+        r = subprocess.run([server["command"], *server["args"]], input="\n".join(map(json.dumps, calls)) + "\n",
+                           env={**os.environ, **server["env"]}, capture_output=True, text=True, timeout=30)
+        out = [json.loads(json.loads(line)["result"]["content"][0]["text"]) for line in r.stdout.splitlines()]
+        self.assertEqual([o["taskId"] for o in out], ["r1", "r2", "r2"])
 
     def test_the_stub_inspan_server_answers_by_rule_and_logs(self):
         box = self.box(setup={"inspan": [{"match": r"wf\.pick\(", "results": [{"instanceId": "claude-a"},
