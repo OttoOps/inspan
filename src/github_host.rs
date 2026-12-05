@@ -40,7 +40,9 @@ reviewThreads(first: 100) { nodes { id isResolved isOutdated path line originalL
 opening: comments(first: 1) { totalCount nodes { url body author { login } } } \
 latest: comments(last: 1) { nodes { body author { login } } } } } \
 latestOpinionatedReviews(first: 100) { nodes { id state url body author { __typename login } } } } } }";
-const CLOSING_PRS: &str = "closedByPullRequestsReferences(first: 10, includeClosedPrs: false) { \
+const CLOSING_PAGE: usize = 100;
+const CLOSING_PAGES: usize = 5;
+const CLOSING_PRS: &str = "includeClosedPrs: false) { pageInfo { hasNextPage endCursor } \
 nodes { number url state repository { nameWithOwner } } }";
 const OPEN_PRS: &str = "nameWithOwner pullRequests(states: OPEN, first: 100, \
 orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { number url title author { __typename login } } }";
@@ -328,43 +330,65 @@ fn batch_read(resp: &Value, i: usize) -> Read {
     }
 }
 
-fn closing_query(chunk: &[&ChangeRef]) -> (String, Value) {
-    let mut repos: Vec<(String, Vec<usize>)> = Vec::new();
-    for (k, r) in chunk.iter().enumerate() {
-        match repos.iter_mut().find(|(key, _)| *key == r.key()) {
-            Some((_, ks)) => ks.push(k),
-            None => repos.push((r.key(), vec![k])),
+type ClosingAsk<'a> = (&'a ChangeRef, Option<String>);
+
+fn closing_query(batch: &[&ChangeRef], chunk: &[ClosingAsk]) -> (String, Value) {
+    let mut repos: Vec<(&ChangeRef, Vec<usize>)> = Vec::new();
+    for r in batch {
+        if !repos.iter().any(|(first, _)| first.key() == r.key()) {
+            repos.push((r, Vec::new()));
+        }
+    }
+    for (k, (r, _)) in chunk.iter().enumerate() {
+        if let Some((_, ks)) = repos.iter_mut().find(|(first, _)| first.key() == r.key()) {
+            ks.push(k);
         }
     }
     let mut params = Vec::new();
     let mut fields = Vec::new();
     let mut vars = serde_json::Map::new();
-    for (j, (_, ks)) in repos.iter().enumerate() {
-        let (owner, name) = owner_name(chunk[ks[0]]);
+    for (j, (first, ks)) in repos.iter().enumerate() {
+        let (owner, name) = owner_name(first);
         params.push(format!("$o{j}: String!, $r{j}: String!"));
         vars.insert(format!("o{j}"), json!(owner));
         vars.insert(format!("r{j}"), json!(name));
         let issues: Vec<String> = ks
             .iter()
             .map(|k| {
+                let (issue, after) = &chunk[*k];
                 params.push(format!("$n{k}: Int!"));
-                vars.insert(format!("n{k}"), json!(chunk[*k].number));
-                format!("i{k}: issue(number: $n{k}) {{ {CLOSING_PRS} }}")
+                vars.insert(format!("n{k}"), json!(issue.number));
+                let after = match after {
+                    Some(cursor) => {
+                        params.push(format!("$a{k}: String!"));
+                        vars.insert(format!("a{k}"), json!(cursor));
+                        format!(" after: $a{k},")
+                    }
+                    None => String::new(),
+                };
+                format!(
+                    "i{k}: issue(number: $n{k}) {{ closedByPullRequestsReferences(first: {CLOSING_PAGE},{after} {CLOSING_PRS} }}"
+                )
             })
             .collect();
-        fields.push(format!("r{j}: repository(owner: $o{j}, name: $r{j}) {{ {} }}", issues.join(" ")));
+        let issues = if issues.is_empty() { "nameWithOwner".to_string() } else { issues.join(" ") };
+        fields.push(format!("r{j}: repository(owner: $o{j}, name: $r{j}) {{ {issues} }}"));
     }
     let query = format!("query ClosingPrs({}) {{ {} }}", params.join(", "), fields.join(" "));
     (query, Value::Object(vars))
 }
 
-fn closing_found(resp: &Value, chunk: &[&ChangeRef]) -> Vec<ClosingPr> {
+/// The open pull requests one page of the closing read found, and the asks whose connection has
+/// another page, each with the cursor to read it from.
+fn closing_found<'a>(resp: &Value, chunk: &[ClosingAsk<'a>]) -> (Vec<ClosingPr>, Vec<ClosingAsk<'a>>) {
     let mut out = Vec::new();
+    let mut next = Vec::new();
     for repo in resp["data"].as_object().into_iter().flat_map(|d| d.values()) {
         for (alias, issue) in repo.as_object().into_iter().flatten() {
             let Some(at) = alias.strip_prefix('i').and_then(|k| k.parse::<usize>().ok()) else { continue };
-            let Some(asked) = chunk.get(at) else { continue };
-            for pr in issue["closedByPullRequestsReferences"]["nodes"].as_array().into_iter().flatten() {
+            let Some((asked, _)) = chunk.get(at) else { continue };
+            let found = &issue["closedByPullRequestsReferences"];
+            for pr in found["nodes"].as_array().into_iter().flatten() {
                 let (Some(name), Some(number), Some(url)) =
                     (pr["repository"]["nameWithOwner"].as_str(), pr["number"].as_u64(), pr["url"].as_str())
                 else {
@@ -375,9 +399,14 @@ fn closing_found(resp: &Value, chunk: &[&ChangeRef]) -> Vec<ClosingPr> {
                     out.push(ClosingPr { issue: (*asked).clone(), pr, url: url.to_string() });
                 }
             }
+            if found["pageInfo"]["hasNextPage"] == true
+                && let Some(cursor) = found["pageInfo"]["endCursor"].as_str()
+            {
+                next.push((*asked, Some(cursor.to_string())));
+            }
         }
     }
-    out
+    (out, next)
 }
 
 fn open_query(repos: &[(&str, &str)], names: &[(&str, &str)]) -> (String, Value) {
@@ -578,24 +607,32 @@ impl CodeHost for GithubHost {
             let mut failed = Vec::new();
             let batches = ours.chunks(BATCH).len();
             for chunk in ours.chunks(BATCH) {
-                let (query, vars) = closing_query(chunk);
-                let resp = match self.0.graphql(&query, vars).await {
-                    Ok(resp) if resp["data"].is_object() => resp,
-                    Ok(resp) => {
-                        failed.push(errors(&resp).unwrap_or_else(|| "no data".into()));
-                        continue;
+                let mut asks: Vec<ClosingAsk> = chunk.iter().map(|r| (*r, None)).collect();
+                for page in 0..CLOSING_PAGES {
+                    let resp = match self.closing_page(chunk, &asks).await {
+                        Ok(resp) => resp,
+                        Err(e) if page == 0 => {
+                            failed.push(e);
+                            break;
+                        }
+                        Err(e) => {
+                            tracing::warn!("GitHub closing pull requests query failed past the first page: {e}");
+                            break;
+                        }
+                    };
+                    let (found, next) = closing_found(&resp, &asks);
+                    out.extend(found);
+                    asks = next;
+                    if asks.is_empty() {
+                        break;
                     }
-                    Err(e) => {
-                        failed.push(format!("{e:#}"));
-                        continue;
+                    if page + 1 == CLOSING_PAGES {
+                        tracing::warn!(
+                            "GitHub closing pull requests read stopped after {} per issue",
+                            CLOSING_PAGE * CLOSING_PAGES
+                        );
                     }
-                };
-                let other = resp["errors"].as_array().into_iter().flatten().filter(|e| e["type"] != "NOT_FOUND");
-                let why: Vec<&str> = other.filter_map(|e| e["message"].as_str()).collect();
-                if !why.is_empty() {
-                    tracing::warn!("GitHub closing pull requests query read in part: {}", why.join("; "));
                 }
-                out.extend(closing_found(&resp, chunk));
             }
             if batches > 0 && failed.len() == batches {
                 bail!("GitHub closing pull requests query failed: {}", failed.join("; "));
@@ -632,6 +669,23 @@ fn open_names(resp: &Value, names: &[(&str, &str)]) -> std::collections::HashMap
 }
 
 impl GithubHost {
+    /// One page of the closing read, with a reason in place of a read that returned no data. Every
+    /// page names each repository of its batch, so later pages ask for the first page's scope.
+    async fn closing_page(&self, batch: &[&ChangeRef], asks: &[ClosingAsk<'_>]) -> std::result::Result<Value, String> {
+        let (query, vars) = closing_query(batch, asks);
+        let resp = match self.0.graphql(&query, vars).await {
+            Ok(resp) if resp["data"].is_object() => resp,
+            Ok(resp) => return Err(errors(&resp).unwrap_or_else(|| "no data".into())),
+            Err(e) => return Err(format!("{e:#}")),
+        };
+        let other = resp["errors"].as_array().into_iter().flatten().filter(|e| e["type"] != "NOT_FOUND");
+        let why: Vec<&str> = other.filter_map(|e| e["message"].as_str()).collect();
+        if !why.is_empty() {
+            tracing::warn!("GitHub closing pull requests query read in part: {}", why.join("; "));
+        }
+        Ok(resp)
+    }
+
     async fn read_open(&self, repos: &[String], names: &[String]) -> Result<OpenRead> {
         let valid = |rs: &'_ [String]| -> Vec<(String, String)> {
             rs.iter()
@@ -837,6 +891,48 @@ mod tests {
             ]
         );
         assert_eq!(found[0].url, "https://github.com/acme/widgets/pull/7");
+    }
+
+    #[tokio::test]
+    async fn closing_reads_page_only_the_issues_with_more_pull_requests() {
+        let gh = Arc::new(FakeGitHub::default());
+        let many: Vec<(&str, u64)> = (1..=230).map(|n| ("acme/widgets", n)).collect();
+        gh.set_closing("acme/widgets", 1, &many);
+        for n in 1..=50 {
+            let mut merged = github_pr(&"b".repeat(40), "CLEAN", false);
+            merged["state"] = json!("MERGED");
+            gh.set_pr("acme/widgets", n, merged);
+        }
+        gh.set_closing("acme/gadgets", 2, &[("acme/gadgets", 999)]);
+        let issues = [ChangeRef::github("acme/widgets", 1), ChangeRef::github("acme/gadgets", 2)];
+
+        let found = GithubHost::new(gh.clone()).closing_prs(&issues).await.unwrap();
+
+        assert_eq!(gh.operations(), ["closingPrs"; 3]);
+        let first: Vec<u64> = found.iter().filter(|c| c.issue.number == 1).map(|c| c.pr.number).collect();
+        assert_eq!(first, (51..=230).collect::<Vec<_>>(), "merged references fill pages but stay off the board");
+        let second: Vec<u64> = found.iter().filter(|c| c.issue.number == 2).map(|c| c.pr.number).collect();
+        assert_eq!(second, [999]);
+        let later = &gh.calls()[1];
+        assert_eq!(later["query"].as_str().unwrap().matches(": issue(").count(), 1);
+        assert_eq!(
+            later["variables"],
+            json!({"o0": "acme", "r0": "widgets", "o1": "acme", "r1": "gadgets", "n0": 1, "a0": "100"})
+        );
+        let scope = crate::github::request_scope(&later["variables"]).unwrap();
+        assert_eq!(scope.names, ["widgets", "gadgets"], "a later page asks for the first page's scope");
+    }
+
+    #[tokio::test]
+    async fn closing_reads_stop_paging_an_issue_after_five_pages() {
+        let gh = Arc::new(FakeGitHub::default());
+        let many: Vec<(&str, u64)> = (1..=600).map(|n| ("acme/widgets", n)).collect();
+        gh.set_closing("acme/widgets", 1, &many);
+
+        let found = GithubHost::new(gh.clone()).closing_prs(&[ChangeRef::github("acme/widgets", 1)]).await.unwrap();
+
+        assert_eq!(gh.operations(), ["closingPrs"; CLOSING_PAGES]);
+        assert_eq!(found.len(), CLOSING_PAGE * CLOSING_PAGES);
     }
 
     #[tokio::test]

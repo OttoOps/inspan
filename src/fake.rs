@@ -1445,21 +1445,34 @@ fn closing_prs(st: &GhState, query: &str, variables: &Value) -> Value {
         let end = query[start..].find(&format!(" r{}: repository(", j + 1)).map_or(query.len(), |e| start + e);
         let mut issues = serde_json::Map::new();
         let parts: Vec<&str> = query[start..end].split(": issue(").collect();
-        for before in &parts[..parts.len() - 1] {
+        for (at, before) in parts[..parts.len() - 1].iter().enumerate() {
             let Some(k) = before.rsplit(' ').next().and_then(|a| a.strip_prefix('i')) else { continue };
             let Some(number) = variables[format!("n{k}")].as_u64() else { continue };
-            let nodes: Vec<Value> = st
-                .closing
-                .get(&(repo.clone(), number))
-                .into_iter()
-                .flatten()
+            let field = parts[at + 1];
+            let first = field
+                .split_once("(first: ")
+                .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next())
+                .and_then(|n| n.parse::<usize>().ok())
+                .unwrap_or(usize::MAX);
+            let after = if field.contains(&format!("after: $a{k},")) {
+                variables[format!("a{k}")].as_str().and_then(|c| c.parse::<usize>().ok()).unwrap_or(0)
+            } else {
+                0
+            };
+            let all = st.closing.get(&(repo.clone(), number)).map_or(&[][..], Vec::as_slice);
+            let end = after.saturating_add(first).min(all.len());
+            let page = all.get(after..end).unwrap_or_default();
+            let info = json!({"hasNextPage": end < all.len(), "endCursor": (end > after).then(|| end.to_string())});
+            let nodes: Vec<Value> = page
+                .iter()
                 .map(|(r, n)| {
                     let state = st.prs.get(&(r.to_ascii_lowercase(), *n)).map_or(json!("OPEN"), |p| p["state"].clone());
                     json!({"number": n, "url": format!("https://github.com/{r}/pull/{n}"), "state": state,
                            "repository": {"nameWithOwner": r}})
                 })
                 .collect();
-            issues.insert(format!("i{k}"), json!({"closedByPullRequestsReferences": {"nodes": nodes}}));
+            issues
+                .insert(format!("i{k}"), json!({"closedByPullRequestsReferences": {"pageInfo": info, "nodes": nodes}}));
         }
         data.insert(format!("r{j}"), Value::Object(issues));
     }

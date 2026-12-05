@@ -476,6 +476,30 @@ async fn a_closing_pr_a_worker_already_shows_stays_off_the_loose_list() {
 }
 
 #[tokio::test]
+async fn closing_prs_past_the_first_page_reach_the_board_up_to_the_thread_cap() {
+    let h = H::new();
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#50 PR 1/1", "role": "worker"})).await;
+    h.fake.set_prs(WORKER, (1..=100).map(|n| pull_request(REPO, n, "open")).collect());
+    for n in 1..=115 {
+        h.github.set_pr(REPO, n, github_pr(HEAD, "CLEAN", false));
+    }
+    let closing: Vec<(&str, u64)> = (1..=115).map(|n| (REPO, n)).collect();
+    h.github.set_closing(REPO, 50, &closing);
+    h.tick(1).await;
+
+    board_pass(&h, 1).await;
+
+    let prs = loose(&h);
+    let mut numbers: Vec<u64> = prs.iter().map(|p| p["number"].as_u64().unwrap()).collect();
+    numbers.sort_unstable();
+    assert_eq!(numbers, (101..=110).collect::<Vec<_>>(), "{prs:?}");
+    assert!(prs.iter().all(|p| p["thread"] == TICKET && p["source"] == "closes"), "{prs:?}");
+    assert_eq!(closing_reads(&h), 4, "two pages for each of the two reconciles");
+}
+
+#[tokio::test]
 async fn no_closing_read_runs_when_the_board_knows_no_issue() {
     let h = H::new();
     report_issue(&h, SOLO).await;

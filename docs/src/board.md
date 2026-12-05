@@ -1968,11 +1968,15 @@ one too, at most once every 30 seconds.
 Before that query, each check that knows any GitHub issue, from an open
 ticket or from New issues, runs one more query. It asks the issues of one
 repository owner, up to 100 of them, taking the other owners and the rest in
-turn on later checks, for up to 10 open pull requests each
-from `closedByPullRequestsReferences`, grouped by repository, and puts those
-the board does not already show in PRs in progress. A check that knows no
-issue makes no such call.
-`docs/adr/0037-read-closing-pull-requests-on-the-reconcile.md` has the
+turn on later checks, for their open pull requests from
+`closedByPullRequestsReferences`, grouped by repository, and puts those the
+board does not already show in PRs in progress. It reads up to 100 closing
+references for each issue, then asks for the next page of each issue that has
+one, in one more query that holds only those issues, up to 500 references an
+issue. GitHub lists merged pull requests there too, so they count toward
+those limits. A check that knows no issue makes no such call.
+`docs/adr/0037-read-closing-pull-requests-on-the-reconcile.md` and
+`docs/adr/0041-page-closing-pull-requests-past-the-first-hundred.md` have the
 reasoning.
 
 Each check that has a watched repository then runs one more query for
