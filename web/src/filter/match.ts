@@ -94,7 +94,7 @@ export function knownPlaces(board: BoardState | null): Known {
       o.title = o.title || p.title;
     }
   };
-  for (const list of [board.tree, board.settled.tickets, board.cards, board.feed] as readonly (readonly unknown[])[]) for (const it of list) add(it);
+  for (const list of [board.tree, board.settled.tickets, board.cards, board.feed, board.newIssues, board.dismissedIssues] as readonly (readonly unknown[])[]) for (const it of list) add(it);
   for (const r of prRows(ticketsOf(board.tree), board.cards, loosePrs(board.loosePrs))) if (!r.t.thread) add(r.t);
   return m;
 }
