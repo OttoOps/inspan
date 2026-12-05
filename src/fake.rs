@@ -888,6 +888,8 @@ struct GhState {
     required: BTreeMap<String, Vec<String>>,
     closing: BTreeMap<(String, u64), Vec<(String, u64)>>,
     viewer: Option<String>,
+    identities: Vec<std::result::Result<Option<String>, String>>,
+    identity_reads: usize,
 }
 
 impl GhState {
@@ -1061,6 +1063,19 @@ fn ensure_repo_label_entry(st: &mut GhState, repo_lower: &str, name: &str, color
 impl FakeGitHub {
     fn st(&self) -> std::sync::MutexGuard<'_, GhState> {
         self.0.lock().unwrap()
+    }
+
+    /// Each identity resolution takes the next answer, in a cycle: `Ok(Some(token))` runs as the
+    /// App, `Ok(None)` as the user, `Err(reason)` as a failed App token mint, which falls back to
+    /// the user. Every call then records who it ran as in its `as` field.
+    pub fn set_identities(&self, script: Vec<std::result::Result<Option<String>, String>>) {
+        let mut st = self.st();
+        st.identities = script;
+        st.identity_reads = 0;
+    }
+
+    pub fn identity_reads(&self) -> usize {
+        self.st().identity_reads
     }
 
     pub fn set_pr(&self, repo: &str, number: u64, pr: Value) {
@@ -2346,9 +2361,13 @@ impl crate::github::GitHub for FakeGitHub {
             }
             tokio::task::yield_now().await;
             let op = operation(query);
+            let identity = self.identity(&variables).await;
             let (yields, hit, per_pr) = {
                 let mut st = self.st();
                 let mut call = json!({"operation": op, "query": query, "variables": variables});
+                if let Some(identity) = identity {
+                    call["as"] = json!(identity);
+                }
                 if !headers.is_empty() {
                     let hdrs: serde_json::Map<String, Value> =
                         headers.iter().map(|(k, v)| ((*k).to_string(), json!(v))).collect();
@@ -2386,6 +2405,25 @@ impl crate::github::GitHub for FakeGitHub {
 }
 
 impl FakeGitHub {
+    /// Who a call runs as, chosen the way the real transport chooses: each resolution takes the
+    /// next answer of the script set by `set_identities`, in a cycle, through the same pin.
+    async fn identity(&self, variables: &Value) -> Option<String> {
+        if self.st().identities.is_empty() {
+            return None;
+        }
+        let scope = crate::github::call_scope(variables)?;
+        let next = || -> BoxFut<'_, std::result::Result<Option<crate::github_app::Secret>, String>> {
+            Box::pin(async move {
+                let mut st = self.st();
+                let at = st.identity_reads % st.identities.len();
+                st.identity_reads += 1;
+                st.identities[at].clone().map(|t| t.map(crate::github_app::Secret::new))
+            })
+        };
+        let token = crate::github::call_token(&scope, next).await;
+        Some(token.map_or_else(|| "user".to_string(), |t| t.expose().to_string()))
+    }
+
     fn respond(
         &self,
         op: &'static str,

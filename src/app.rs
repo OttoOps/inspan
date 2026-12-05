@@ -209,7 +209,7 @@ impl App {
         clock: Arc<dyn Clock>,
         remotes: Arc<dyn Remotes>,
     ) -> Arc<App> {
-        App::with_host(config, store, t3, clock, remotes, Arc::new(GhCli), Arc::new(WindowsDesktop))
+        App::with_host(config, store, t3, clock, remotes, Arc::new(GhCli::default()), Arc::new(WindowsDesktop))
     }
 
     pub fn with_host(
@@ -279,7 +279,7 @@ impl App {
             upstreams,
             Outside {
                 remotes,
-                github: Arc::new(GhCli),
+                github: Arc::new(GhCli::default()),
                 gitlab: Arc::new(GlabCli),
                 desktop: Arc::new(WindowsDesktop),
                 tailscale: Arc::new(TailscaleCli::from_env()),

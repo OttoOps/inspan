@@ -34,6 +34,10 @@ const REDIRECTS: usize = 3;
 pub struct Secret(String);
 
 impl Secret {
+    pub fn new(token: impl Into<String>) -> Secret {
+        Secret(token.into())
+    }
+
     pub fn expose(&self) -> &str {
         &self.0
     }

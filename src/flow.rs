@@ -3478,6 +3478,10 @@ impl Wf {
     }
 
     async fn read_closed_repo(&self, repo: &str) -> std::result::Result<(String, Vec<Read>), RepoReadError> {
+        crate::github::paged(self.closed_repo_pages(repo)).await
+    }
+
+    async fn closed_repo_pages(&self, repo: &str) -> std::result::Result<(String, Vec<Read>), RepoReadError> {
         let (owner, name) =
             repo.split_once('/').ok_or_else(|| RepoReadError::Graphql(anyhow!("flow: {repo:?} is not owner/name")))?;
         let mut after: Option<String> = None;
@@ -3613,6 +3617,10 @@ impl Wf {
     }
 
     async fn read_repo_open_prs(&self, repo: &str, with_pr_files: bool) -> Result<RepoPrs> {
+        crate::github::paged(self.repo_open_pr_pages(repo, with_pr_files)).await
+    }
+
+    async fn repo_open_pr_pages(&self, repo: &str, with_pr_files: bool) -> Result<RepoPrs> {
         let (owner, name) = repo.split_once('/').ok_or_else(|| anyhow!("flow: {repo:?} is not owner/name"))?;
         let resp = self
             .github
@@ -3657,6 +3665,16 @@ impl Wf {
     }
 
     async fn read_repo(
+        &self,
+        repo: &str,
+        label: Option<&str>,
+        with_prs: bool,
+        with_pr_files: bool,
+    ) -> std::result::Result<(String, Vec<Read>, RepoPrs), RepoReadError> {
+        crate::github::paged(self.repo_pages(repo, label, with_prs, with_pr_files)).await
+    }
+
+    async fn repo_pages(
         &self,
         repo: &str,
         label: Option<&str>,

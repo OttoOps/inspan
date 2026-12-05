@@ -1605,3 +1605,96 @@ async fn a_renamed_repository_follows_github_s_redirect() {
     let app = GithubApp::new(&shouting, s.cache()).unwrap();
     assert_eq!(app.unreachable(&token, "acme", &["old-widgets"], true, now()).await.unwrap(), None);
 }
+
+struct FlipMint {
+    config: GithubAppConfig,
+    cache: PathBuf,
+    fake: Arc<Fake>,
+}
+
+impl inspan::github::CallIdentity for FlipMint {
+    fn token<'a>(
+        &'a self,
+        scope: &'a inspan::github::Scope,
+    ) -> inspan::t3::BoxFut<'a, Result<Option<github_app::Secret>, String>> {
+        Box::pin(async move {
+            let names: Vec<&str> = scope.names.iter().map(String::as_str).collect();
+            let route = github_app::route(Some(&self.config), self.cache.clone(), &scope.owner, &names, now()).await;
+            let mut fail = self.fake.fail_mint.lock().unwrap();
+            *fail = match fail.take() {
+                Some(_) => None,
+                None => Some((502, json!({"message": "Bad Gateway"}))),
+            };
+            match route {
+                github_app::Route::App(token) => Ok(Some(token.token)),
+                github_app::Route::User(None) => Ok(None),
+                github_app::Route::User(Some(reason)) => Err(reason),
+            }
+        })
+    }
+}
+
+fn closing_page(numbers: &[u64], next: Option<&str>) -> String {
+    let nodes: Vec<Value> = numbers
+        .iter()
+        .map(|n| {
+            json!({"number": n, "url": format!("https://github.com/acme/widgets/pull/{n}"), "state": "OPEN",
+                   "repository": {"nameWithOwner": "acme/widgets"}})
+        })
+        .collect();
+    let info = json!({"hasNextPage": next.is_some(), "endCursor": next});
+    json!({"data": {"r0": {"i0": {"closedByPullRequestsReferences": {"pageInfo": info, "nodes": nodes}}}}}).to_string()
+}
+
+async fn closing_read_as(failing_first: bool) -> (Vec<u64>, Vec<String>, Arc<Fake>, Vec<String>) {
+    use inspan::codehost::{ChangeRef, CodeHost};
+    let fake = Fake::new();
+    *fake.lifetime_minutes.lock().unwrap() = 4;
+    if failing_first {
+        *fake.fail_mint.lock().unwrap() = Some((502, json!({"message": "Bad Gateway"})));
+    }
+    let s = Setup::with(fake).await;
+    let dir = s.dir.path();
+    let log = dir.join("tokens");
+    std::fs::write(dir.join("page1.json"), closing_page(&[5], Some("c1"))).unwrap();
+    std::fs::write(dir.join("page2.json"), closing_page(&[6], None)).unwrap();
+    let script = format!(
+        "#!/bin/sh\ninput=$(cat)\ncase \"$GH_TOKEN\" in {app}) echo app ;; *) echo user ;; esac >> '{log}'\ncase \"$input\" in\n  *'\"a0\"'*) cat '{p2}' ;;\n  *) cat '{p1}' ;;\nesac\n",
+        app = Fake::token(1),
+        log = log.display(),
+        p1 = dir.join("page1.json").display(),
+        p2 = dir.join("page2.json").display(),
+    );
+    let gh = dir.join("gh");
+    std::fs::write(&gh, script).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let identity = Arc::new(FlipMint { config: s.config(), cache: s.cache(), fake: s.fake.clone() });
+    let host = inspan::github_host::GithubHost::new(Arc::new(inspan::github::GhCli::new(&gh, identity)));
+    let issue = [ChangeRef::github("acme/widgets", 1)];
+
+    let found = host.closing_prs(&issue).await.unwrap();
+    let read: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(String::from).collect();
+    host.closing_prs(&issue).await.unwrap();
+    let all: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(String::from).collect();
+    let next = all[read.len()..].to_vec();
+    (found.iter().map(|c| c.pr.number).collect(), read, s.fake.clone(), next)
+}
+
+#[tokio::test]
+async fn a_mint_that_fails_partway_through_a_paged_read_keeps_the_app_for_every_page() {
+    let (found, read, fake, next) = closing_read_as(false).await;
+    assert_eq!(found, [5, 6]);
+    assert_eq!(read, ["app", "app"], "page two runs as page one's App token");
+    assert_eq!(fake.mints.load(Ordering::SeqCst), 1);
+    assert_eq!(next, ["user", "user"], "the next read falls back once minting fails");
+}
+
+#[tokio::test]
+async fn a_mint_that_fails_on_the_first_page_keeps_the_user_for_every_page() {
+    let (found, read, fake, next) = closing_read_as(true).await;
+    assert_eq!(found, [5, 6]);
+    assert_eq!(read, ["user", "user"], "page two stays on the user's login");
+    assert_eq!(fake.mints.load(Ordering::SeqCst), 1, "the next read mints once minting works again");
+    assert_eq!(next, ["app", "app"]);
+}
