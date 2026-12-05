@@ -282,6 +282,29 @@ describe("Dependency graph pane", () => {
     expect(document.body).toHaveTextContent("Started flow run r9 for lane core with 2 issues.");
   });
 
+  it("previews the run again when the slot cap changes while it is open", async () => {
+    const runPreview = vi.fn(async () => ({ slots: 2, free: 1, optIn: [], start: [], wait: [], skipped: [] }));
+    const { user, emit } = await mountPane(
+      <RunProvider>
+        <GraphPane />
+      </RunProvider>,
+      flowState(),
+      { flow: graphView(), api: { runPreview } },
+    );
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Launch lane core as a flow run" }));
+    await settle();
+    const dlg = screen.getByRole("dialog", { name: "Launch lane core" });
+    expect(runPreview).toHaveBeenCalledTimes(1);
+    await emit(flowState({ maxTicketsTotal: 3, maxActiveWork: 3 }));
+    await settle();
+    expect(runPreview).toHaveBeenCalledTimes(2);
+    await emit(flowState({ maxTicketsTotal: 3, maxActiveWork: 1 }));
+    await settle();
+    expect(runPreview).toHaveBeenCalledTimes(2);
+    expect(within(dlg).getByRole("status")).toHaveTextContent("Enter a whole number of run slots, from 1 to 1, the board's execution slots.");
+  });
+
   it("closes the run dialog when the board refuses the session", async () => {
     const runPreview = vi.fn(async () => {
       throw new ApiError("auth", "Pair this device again.", 401);

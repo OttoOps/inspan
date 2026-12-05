@@ -166,6 +166,13 @@ function RunDialog({ ask, onClose, onSaid }: { ask: Ask; onClose: () => void; on
     };
   }, []);
 
+  const capWas = useRef(cap);
+  useEffect(() => {
+    if (capWas.current === cap) return;
+    capWas.current = cap;
+    run(raw);
+  }, [cap, raw, run]);
+
   const lane = t.kind === "lane";
   const node = t.kind === "epic" ? nodeById(v, t.epic) : null;
   const name = runName(t, v);
