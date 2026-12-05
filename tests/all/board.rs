@@ -7738,6 +7738,86 @@ return {{ heads: heads().map((h) => h[0]), rows: rows().map((x) => x[0]), impact
 }
 
 #[tokio::test]
+async fn an_old_slug_watcher_s_run_found_by_its_graph_node_holds_cached_and_nested_children() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{TIX}
+const node = (id, extra) => ({{ id, repo: id.split("#")[0], number: +id.split("#")[1], label: id.split("/")[1], url: "https://github.com/" + id.replace("#", "/issues/"),
+  title: "Title " + id, state: "open", tracked: true, labels: [], track: "", trackBy: "independent", parent: null, subIssues: [], blockedBy: [], unlocks: [],
+  warnings: [], ...extra }});
+const progress = (o) => ({{ done: 0, running: 0, blocked: 0, needsYou: 0, idle: 0, paused: 0, waiting: 0, ready: 0, ...o }});
+const init = (id, extra) => ({{ id, name: "Init " + id, kind: "epic_run", repo: "acme/gadgets", progress: progress({{}}), slots: {{ used: 0, activeWorkers: 0, includesWatcher: false }},
+  health: {{ state: "idle", reason: "" }}, ticketThreads: [], ...extra }});
+const show = (view, tree) => {{
+  fetchReply = async (url) => url === "/api/flow" ? {{ ok: true, status: 200, json: async () => view }} : {{ ok: true, status: 200, json: async () => ({{}}) }};
+  emitState({{ ...base, flow: true, cards: [], tree }});
+}};
+const flowView = (initiatives, nodes) => ({{ enabled: true, launch: "ask", maxTickets: 4, maxTicketsTotal: 4, free: 0, running: [], queue: [], blocked: [], skipped: [],
+  runs: [], initiatives, graph: {{ edges: [], warnings: [], nodes }} }});
+const view = flowView(
+  [init("run:run-7", {{ runId: "run-7", epicId: "acme/gadgets#540" }}), init("epic:acme/widgets#540", {{ kind: "epic", epicId: "acme/widgets#540", ticketThreads: ["t-acme/widgets#547"] }})],
+  [node("acme/gadgets#540", {{ initiativeId: "run:run-7", rootEpic: "acme/gadgets#540", subIssues: ["acme/gadgets#541"] }}),
+   node("acme/gadgets#541", {{ parent: "acme/gadgets#540", initiativeId: "run:run-7", rootEpic: "acme/gadgets#540", title: "Layouts" }})],
+);
+show(view, [
+  T("acme/gadgets#540", {{ repo: "acme/widgets", issue: "acme/gadgets#540", liveIssue: "acme/widgets#540", isEpicWatcher: true, status: "running" }}),
+  T("acme/widgets#545", {{ repo: "acme/widgets", issue: "acme/widgets#545", parentIssue: "acme/widgets#540", status: "running" }}),
+  T("acme/widgets#547", {{ repo: "acme/widgets", issue: "acme/widgets#547", parentIssue: "acme/widgets#540", status: "running" }}),
+  T("acme/widgets#548", {{ repo: "acme/widgets", issue: "acme/widgets#548", parentIssue: "acme/gadgets#541", liveParentIssue: "acme/widgets#541", status: "running" }}),
+]);
+for (let i = 0; i < 20; i++) await Promise.resolve();
+return {{ heads: heads().map((h) => h[0]), nested: [bit("acme/widgets#548", "parent"), row("acme/widgets#548").className],
+  sub: kids().filter((e) => e.classList.contains("tsub")).map((e) => e.textContent) }};
+}}"##
+        ),
+    );
+    assert_eq!(r["heads"], json!(["run:run-7"]), "{r}");
+    assert_eq!(r["nested"], json!(["of gadgets#541 → #540", "tk is-nested"]), "{r}");
+    assert_eq!(r["sub"], json!(["└─ Sub-epic gadgets#541 Layouts (of gadgets#540)"]), "{r}");
+}
+
+#[tokio::test]
+async fn a_watcher_s_unrelated_initiative_is_not_lent_to_its_epic_s_children() {
+    let (html, st) = two_gate_page().await;
+    let r = run_page_async(
+        &html,
+        &format!(
+            r##"async () => {{
+{PAGE_HELPERS}
+const base = {st};
+{ROWS}
+{TIX}
+const node = (id, extra) => ({{ id, repo: id.split("#")[0], number: +id.split("#")[1], label: id.split("/")[1], url: "https://github.com/" + id.replace("#", "/issues/"),
+  title: "Title " + id, state: "open", tracked: true, labels: [], track: "", trackBy: "independent", parent: null, subIssues: [], blockedBy: [], unlocks: [],
+  warnings: [], ...extra }});
+const progress = (o) => ({{ done: 0, running: 0, blocked: 0, needsYou: 0, idle: 0, paused: 0, waiting: 0, ready: 0, ...o }});
+const init = (id, extra) => ({{ id, name: "Init " + id, kind: "epic_run", repo: "acme/gadgets", progress: progress({{}}), slots: {{ used: 0, activeWorkers: 0, includesWatcher: false }},
+  health: {{ state: "idle", reason: "" }}, ticketThreads: [], ...extra }});
+const show = (view, tree) => {{
+  fetchReply = async (url) => url === "/api/flow" ? {{ ok: true, status: 200, json: async () => view }} : {{ ok: true, status: 200, json: async () => ({{}}) }};
+  emitState({{ ...base, flow: true, cards: [], tree }});
+}};
+const flowView = (initiatives, nodes) => ({{ enabled: true, launch: "ask", maxTickets: 4, maxTicketsTotal: 4, free: 0, running: [], queue: [], blocked: [], skipped: [],
+  runs: [], initiatives, graph: {{ edges: [], warnings: [], nodes }} }});
+show(flowView([init("track:ui", {{ kind: "track", ticketThreads: ["t-acme/w#20"] }})], []), [
+  T("acme/w#20", {{ repo: "acme/w", issue: "acme/w#20", isEpicWatcher: true }}),
+  T("acme/w#22", {{ repo: "acme/w", issue: "acme/w#22", parentIssue: "acme/w#20" }}),
+]);
+for (let i = 0; i < 20; i++) await Promise.resolve();
+return {{ heads: heads().map((h) => h[0]) }};
+}}"##
+        ),
+    );
+    assert_eq!(r["heads"], json!(["track:ui", "epic:acme/w#20"]), "the child keeps its own epic group: {r}");
+}
+
+#[tokio::test]
 async fn prs_group_by_the_ticket_initiatives_with_repo_qualified_parents() {
     let (html, st) = two_gate_page().await;
     for needle in [

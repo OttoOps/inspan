@@ -6548,6 +6548,8 @@ function bottleneckOf(cards) {
 function initiativeOf(t, fx, n, parents, rootOf, epicInit) {
   if (fx.inits.size) {
     const own = t.thread && fx.initOfThread.get(t.thread);
+    const ran = own && own.startsWith("epic:") ? epicInit.get(refKey(own.slice(5))) : null;
+    if (ran) return ran;
     if (own && own !== AD_HOC && (n || !own.startsWith("epic:") || !t.tracker || t.tracker === "github")) return own;
     if (n && fx.inits.has(n.initiativeId)) return n.initiativeId;
     const p = nodeByRefs(t.parentIssue, t.liveParentIssue);
@@ -6612,9 +6614,12 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
     return p;
   };
   const epicInit = new Map();
-  for (const t of every) {
-    const own = isWatcher(t) && t.thread && fx.initOfThread.get(t.thread);
-    if (own && own !== AD_HOC) for (const r of [t.issue, t.liveIssue]) if (r) epicInit.set(refKey(r), own);
+  for (const t of every.filter(isWatcher)) {
+    const refs = [t.issue, t.liveIssue].filter(Boolean).map(refKey);
+    const n = (t.thread && fx.byThread.get(t.thread)) || nodeByRefs(t.issue, t.liveIssue);
+    const own = [t.thread && fx.initOfThread.get(t.thread), n && n.initiativeId]
+      .find((id) => { const i = id && fx.inits.get(id); return i && i.epicId && refs.includes(refKey(i.epicId)); });
+    if (own) for (const r of refs) epicInit.set(r, own);
   }
   const rows = open.map((t, i) => {
     const cards = needs.get(t.thread) || [];
@@ -6688,14 +6693,16 @@ function tixLayout(open, needs, cardRank, every, by = tix.by) {
   return { groups, order, deco, allOpen };
 }
 
-function parentOf(r) { return (r.n && (r.n.liveParent || r.n.parent)) || parentRef(r.t); }
+function parentOf(r) {
+  return (r.n && (r.n.liveParent || r.n.parent)) || [r.t.liveParentIssue, r.t.parentIssue].find((p) => p && flow.nodes.has(refKey(p))) || parentRef(r.t);
+}
 
 function arrangeGroup(g, cmp, chainRoot, up, by) {
   const sorted = [...g.rows].sort(cmp);
   for (const r of sorted) { r.rel = null; r.chip = null; r.quiet = false; }
   if (by !== "initiative") return sorted.map((r) => ({ r }));
   const lead = sorted.filter((r) => r.watcher);
-  const epics = new Set(lead.map((r) => refKey(issueRef(r.t))));
+  const epics = new Set(lead.flatMap((r) => [r.t.issue, r.t.liveIssue]).filter(Boolean).map(refKey));
   if (g.init && g.init.epicId) epics.add(refKey(g.init.epicId));
   if (!g.init && g.id.startsWith("epic:")) epics.add(refKey(g.id.slice(5)));
   const nested = (g.init && g.init.nestedEpics) || [];

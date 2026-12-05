@@ -222,6 +222,8 @@ const nodeByRefs = (fx: FlowIndex, ...refs: (string | null | undefined)[]) => {
 function initiativeOf(t: Ticket, fx: FlowIndex, n: GraphNode | null, parents: Set<string>, rootOf: (p: string) => string, epicInit: Map<string, string>): string {
   if (fx.rollups.size) {
     const own = t.thread ? fx.initOfThread.get(t.thread) : undefined;
+    const ran = own?.startsWith("epic:") ? epicInit.get(refKey(own.slice(5))) : undefined;
+    if (ran) return ran;
     if (own && own !== AD_HOC && (n || !own.startsWith("epic:") || !t.tracker || t.tracker === "github")) return own;
     if (n?.initiativeId && fx.rollups.has(n.initiativeId)) return n.initiativeId;
     const p = nodeByRefs(fx, t.parentIssue, t.liveParentIssue);
@@ -330,9 +332,14 @@ export function dispatchOf(
     return p;
   };
   const epicInit = new Map<string, string>();
-  for (const t of every) {
-    const own = isWatcher(t) && t.thread ? fx.initOfThread.get(t.thread) : undefined;
-    if (own && own !== AD_HOC) for (const r of [t.issue, t.liveIssue]) if (r) epicInit.set(refKey(r), own);
+  for (const t of every.filter(isWatcher)) {
+    const refs = [t.issue, t.liveIssue].filter((r): r is string => !!r).map(refKey);
+    const n = (t.thread ? fx.byThread.get(t.thread) : undefined) ?? nodeByRefs(fx, t.issue, t.liveIssue);
+    const own = [t.thread ? fx.initOfThread.get(t.thread) : undefined, n?.initiativeId].find((id) => {
+      const epic = id ? fx.rollups.get(id)?.epicId : undefined;
+      return !!epic && refs.includes(refKey(epic));
+    });
+    if (own) for (const r of refs) epicInit.set(r, own);
   }
   const byId = new Map<string, TicketGroup>();
   const groupOf = new Map<string, string>();
