@@ -572,8 +572,12 @@ async fn a_joined_ticket_row_keeps_the_launch_id_it_joined_with() {
     launch(&h, json!({"issue": "o/widgets#9"})).await;
     let id = launch_id(&h, "widgets#9");
     h.wf("launch:1", "join", json!({"parent": BOARD, "label": "widgets#9", "role": "ticket", "launchId": id})).await;
+    h.wf("manual:1", "join", json!({"parent": BOARD, "label": "widgets#7", "role": "ticket"})).await;
     let s = start(h).await;
     let st = s.get("/api/state").await;
-    let row = st["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#9").unwrap().clone();
-    assert_eq!((row["thread"].clone(), row["launchId"].clone()), (json!("launch:1"), json!(id)), "{row}");
+    let row = |label: &str| st["tree"].as_array().unwrap().iter().find(|t| t["label"] == label).unwrap().clone();
+    let joined = row("widgets#9");
+    assert_eq!((joined["thread"].clone(), joined["launchId"].clone()), (json!("launch:1"), json!(id)), "{joined}");
+    let manual = row("widgets#7");
+    assert!(manual.get("launchId").is_none(), "{manual}");
 }

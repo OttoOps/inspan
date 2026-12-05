@@ -4852,9 +4852,12 @@ impl Wf {
             "issue": ln.identity.issue, "parentIssue": ln.identity.parent_issue, "part": ln.identity.part,
             "link": web_link(ln.link.clone().or_else(|| live["link"].as_str().map(String::from))),
             "pr": self.pr_view(&pr), "done": ln.closed, "closedHow": ln.closed_how, "lastUp": local_clock(&ln.last_up),
-            "upAt": ln.last_up, "lastProgressAt": ln.last_up, "launchId": ln.launch_id,
+            "upAt": ln.last_up, "lastProgressAt": ln.last_up,
         });
         let mut v = self.titled(v, &ln.label, ln.identity.issue.as_deref(), ln.identity.part.as_deref());
+        if let Some(id) = &ln.launch_id {
+            v["launchId"] = json!(id);
+        }
         let open = !ln.closed;
         let extra = [
             ("isEpicWatcher", self.watches_run(ln, watch).then_some(json!(true))),
