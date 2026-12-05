@@ -239,8 +239,7 @@ describe("ConfModel drafts kept across sign-in", () => {
     await m.refresh();
     expect(m.stale).not.toBeNull();
     const second = m.stash();
-    expect(second?.revision).toBe("r1");
-    expect(second?.edits).toEqual([{ path: ["board", "feed"], value: 120, was: 150 }]);
+    expect(second?.stale).toEqual(["board.feed"]);
     const again = await back(disk, second);
     expect(again.m.stale).not.toBeNull();
     expect(again.m.canSave()).toBe(false);
@@ -252,8 +251,22 @@ describe("ConfModel drafts kept across sign-in", () => {
     const { m } = await back(disk, first);
     expect(m.stale).not.toBeNull();
     const second = m.stash();
-    expect(second?.edits).toEqual([{ path: ["board"], value: { feed: 120 } }]);
+    expect(second?.stale).toEqual(["board"]);
     const again = await back(disk, second);
+    expect(again.m.stale).not.toBeNull();
+    expect(again.m.canSave()).toBe(false);
+  });
+
+  it("keeps a safe edit and the clash when a later edit looks like a secret", async () => {
+    const first = stashed({ board: { feed: 150 } }, (m) => m.commit(["board", "feed"], 120));
+    const disk = settingsView({ board: { feed: 130 } }, { revision: "r2" });
+    const { m } = await back(disk, first);
+    m.commit(["launch", "note"], "sk-abcdefghijklmnop");
+    const second = m.stash();
+    expect(second?.edits).toEqual([{ path: ["board", "feed"], value: 120, was: 130 }]);
+    expect(second?.held).toBe(true);
+    const again = await back(disk, second);
+    expect(again.m.draft).toEqual({ board: { feed: 120 } });
     expect(again.m.stale).not.toBeNull();
     expect(again.m.canSave()).toBe(false);
   });
