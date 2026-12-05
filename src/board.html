@@ -10627,17 +10627,16 @@ function gzSummary(m, g, compact) {
 
 function gzBanner(m, top) {
   const bn = $("gz-bn");
-  if (!top) { bn.hidden = true; bn.replaceChildren(); return; }
+  if (!top) { bn.hidden = true; bn._sig = null; bn.replaceChildren(); return; }
   const r = reachOf(top.id);
   const dset = new Set(r.direct.map(refKey));
   const home = m.owner.get(refKey(top.id));
   const cross = r.trans.find((x) => m.owner.get(refKey(x)) && m.owner.get(refKey(x)) !== home);
   const into = cross ? m.groups.find((g) => g.id === m.owner.get(refKey(cross))) : null;
   const adds = r.trans.filter((x) => !dset.has(refKey(x)));
-  const more = r.trans.length - r.direct.length;
   const text = shortRef(top.id) + " (" + gzName(m.groups.find((g) => g.id === home) || { id: home }) + ") blocks " + r.direct.length + " direct ("
     + r.direct.map(shortRef).join(", ") + ")"
-    + (adds.length && more > 0 ? " and " + more + " transitive (+" + adds.map(shortRef).join(", +") + ", " + r.trans.length + " total)" : "")
+    + (adds.length ? " and " + adds.length + " transitive (+" + adds.map(shortRef).join(", +") + ", " + r.trans.length + " total)" : "")
     + (into ? ", crossing into " + gzName(into) + " via " + shortRef(cross) : "") + ".";
   const host = state && state.cards.find((c) => { const n = cardNode(c); return n && refKey(n.id) === refKey(top.id); });
   const sig = JSON.stringify([text, host && host.id]);
