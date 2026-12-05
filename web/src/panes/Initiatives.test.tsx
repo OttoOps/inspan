@@ -170,16 +170,17 @@ describe("Initiatives pane", () => {
 
   it("finds an old-slug watcher's run by its graph node and lets it win over a cached epic row", () => {
     const flow = flowWith(
-      [rollup("run-1", { epicId: "acme/gadgets#20", ticketThreads: [] }), rollup("epic:acme/widgets#20", { kind: "epic", runId: null, epicId: "acme/widgets#20", ticketThreads: ["th-25"] })],
+      [rollup("run-1", { epicId: "acme/gadgets#20", ticketThreads: [] }), rollup("epic:acme/widgets#20", { kind: "epic", runId: null, epicId: "acme/widgets#20", ticketThreads: ["th-25", "th-30"] })],
       [node(20, "run-1", { id: "acme/gadgets#20", repo: "acme/gadgets", ticket: null })],
     );
     const tree = [
       ticket(20, { issue: "acme/gadgets#20", liveIssue: "acme/widgets#20", isEpicWatcher: true }),
       ticket(22, { parentIssue: "acme/widgets#20" }),
       ticket(25, { parentIssue: "acme/widgets#20" }),
+      ticket(30, { issue: "PROJ-2", parentIssue: "PROJ-1", tracker: "jira", repo: null, label: "PROJ-2" }),
     ];
     const d = dispatchOf(tree, [], new FlowIndex(flow), { stallThresholdMins: 240, now: NOW });
-    expect(d.groups.map((g) => [g.id, g.rows.map((r) => r.t.thread)])).toEqual([["run-1", ["th-20", "th-22", "th-25"]]]);
+    expect(Object.fromEntries(d.groups.map((g) => [g.id, g.rows.map((r) => r.t.thread)]))).toEqual({ "run-1": ["th-20", "th-22", "th-25"], "epic:proj-1": ["th-30"] });
   });
 
   it("does not lend a watcher's unrelated initiative to the children of its epic", () => {
@@ -192,7 +193,7 @@ describe("Initiatives pane", () => {
   it("nests a child under a sub-epic the cached graph knows only by its old slug", () => {
     const flow = flowWith(
       [rollup("run-1", { epicId: "acme/gadgets#20", ticketThreads: ["th-20"] })],
-      [node(20, "run-1", { id: "acme/gadgets#20", repo: "acme/gadgets", subIssues: ["acme/gadgets#21"] }), node(21, "run-1", { id: "acme/gadgets#21", repo: "acme/gadgets", parent: "acme/gadgets#20", rootEpic: "acme/gadgets#20", title: "Sub-epic", ticket: null })],
+      [node(20, "run-1", { id: "acme/gadgets#20", repo: "acme/gadgets", subIssues: ["acme/gadgets#21"] }), node(21, "run-1", { id: "acme/gadgets#21", repo: "acme/gadgets", parent: "acme/gadgets#20", rootEpic: "acme/gadgets#20", title: "Sub-epic", ticket: null }), node(21, null, { state: null, ticket: null })],
     );
     const tree = [
       ticket(20, { issue: "acme/gadgets#20", liveIssue: "acme/widgets#20", isEpicWatcher: true }),

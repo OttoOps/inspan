@@ -124,8 +124,11 @@ function runLine(g: TicketGroup, held: ReadonlySet<string>): string {
   return p.lead + (p.rest ? ` · ${p.rest}` : "");
 }
 
-const parentOf = (r: TicketRow, fx: FlowIndex): string | null | undefined =>
-  r.n?.liveParent || r.n?.parent || [r.t.liveParentIssue, r.t.parentIssue].find((p) => p && fx.nodes.has(refKey(p))) || parentRef(r.t);
+const parentOf = (r: TicketRow, fx: FlowIndex): string | null | undefined => {
+  const known = [r.t.liveParentIssue, r.t.parentIssue].filter((p): p is string => !!p && fx.nodes.has(refKey(p)));
+  const placed = known.find((p) => fx.nodes.get(refKey(p))?.parent || fx.nodes.get(refKey(p))?.rootEpic);
+  return r.n?.liveParent || r.n?.parent || placed || known[0] || parentRef(r.t);
+};
 
 function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string>, chainRoot: (p: string) => string): IssueItem[] {
   const cmp = (a: IssueRow, b: IssueRow) =>
