@@ -27,6 +27,11 @@ const store = createBoardStore({
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") store.reconnect();
 });
+window.addEventListener("online", () => store.reconnect());
+window.addEventListener("offline", () => store.networkLost());
+window.addEventListener("pageshow", (e) => {
+  if (e.persisted) store.reconnect();
+});
 store.start();
 
 const root = document.getElementById("root");

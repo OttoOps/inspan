@@ -56,6 +56,7 @@ export const EVENTS_PATH = "/api/events";
 export const BACKOFF_START_MS = 1000;
 export const BACKOFF_MAX_MS = 30000;
 export const PROBE_TIMEOUT_MS = 5000;
+export const STREAM_SILENCE_MS = 55000;
 export const ISSUE_LAND_MS = 5000;
 export const LAYOUTS_RETRY_MS = 5000;
 export const LAYOUTS_RETRIES = 4;
@@ -200,6 +201,7 @@ export interface BoardStore {
   start(): void;
   stop(): void;
   reconnect(): void;
+  networkLost(): void;
   refreshFlow(): Promise<void>;
   refreshUsage(window?: UsageWindow): Promise<void>;
   refreshModels(): Promise<void>;
@@ -270,6 +272,8 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   const listeners = new Set<() => void>();
   let state = initialState();
   let es: EventSourceLike | null = null;
+  let silence: ReturnType<typeof setTimeout> | null = null;
+  let heardAt = 0;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let backoff = BACKOFF_START_MS;
   let running = false;
@@ -380,11 +384,45 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   }
 
   function closeStream(): void {
+    clearSilence();
     if (es) {
       es.onerror = null;
       es.close();
       es = null;
     }
+  }
+
+  function clearSilence(): void {
+    if (silence !== null) {
+      clearTimeout(silence);
+      silence = null;
+    }
+  }
+
+  function heard(source: EventSourceLike): void {
+    if (!running || es !== source) return;
+    heardAt = now();
+    clearSilence();
+    silence = setTimeout(() => {
+      silence = null;
+      drop(source);
+    }, STREAM_SILENCE_MS);
+  }
+
+  function drop(source: EventSourceLike): void {
+    if (es !== source) return;
+    closeStream();
+    if (!running) return;
+    const mine = generation;
+    goOffline();
+    if (mine !== generation) return;
+    if (options.loopback) scheduleReconnect();
+    else void probe(mine);
+  }
+
+  function olderThanShown(board: BoardState): boolean {
+    const shown = state.board;
+    return shown !== null && shown.service?.modelsSession === board.service?.modelsSession && board.rev < shown.rev;
   }
 
   function stopFlowPoll(): void {
@@ -398,6 +436,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     if (retryTimer !== null) {
       clearTimeout(retryTimer);
       retryTimer = null;
+      if (state.retryAt !== null) set({ retryAt: null });
     }
   }
 
@@ -420,7 +459,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     try {
       const board = await options.api.state({ signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
       if (mine !== generation) return;
-      if (running) set({ board, boardAt: now() });
+      if (running && !olderThanShown(board)) set({ board, boardAt: now() });
     } catch (error) {
       if (mine !== generation) return;
       handleError(error);
@@ -448,6 +487,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
 
   function onState(source: EventSourceLike, event: MessageEvent<string>): void {
     if (!running || es !== source) return;
+    heard(source);
     let board: BoardState;
     try {
       board = JSON.parse(event.data) as BoardState;
@@ -457,6 +497,11 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     cancelStartup();
     backoff = BACKOFF_START_MS;
     const wasLive = state.connection === "live";
+    if (olderThanShown(board)) {
+      set({ connection: "live", offlineSince: null, retryAt: null });
+      if (!wasLive) refreshAll();
+      return;
+    }
     const revChanged = state.board?.rev !== board.rev;
     const modelsKey = `${board.service?.modelsSession ?? ""}|${board.service?.modelsRev ?? ""}|${board.service?.t3?.connected === true}`;
     const modelsMoved = modelsKey !== modelsSeen;
@@ -482,14 +527,19 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       ...(landing.size ? unbusy(landedIn(board)) : {}),
       triage: undefined,
     });
-    if (!wasLive || modelsMoved || modelsDue) void refreshModels();
+    if (wasLive && (modelsMoved || modelsDue)) void refreshModels();
     if (!wasLive) {
-      void refreshFlow();
-      void refreshUsage();
-      if (!state.layouts.loading) void refreshLayouts();
+      refreshAll();
     } else if (board.flow ? revChanged : flowWatchers > 0 && sigMoved) {
       void refreshFlow();
     }
+  }
+
+  function refreshAll(): void {
+    void refreshModels();
+    void refreshFlow();
+    void refreshUsage();
+    if (!state.layouts.loading) void refreshLayouts();
   }
 
   function connect(): void {
@@ -500,16 +550,9 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     const source = options.eventSource(EVENTS_PATH);
     es = source;
     source.addEventListener("state", (event) => onState(source, event));
-    source.onerror = () => {
-      if (es !== source) return;
-      closeStream();
-      if (!running) return;
-      const mine = generation;
-      goOffline();
-      if (mine !== generation) return;
-      if (options.loopback) scheduleReconnect();
-      else void probe(mine);
-    };
+    source.addEventListener("ping", () => heard(source));
+    source.onerror = () => drop(source);
+    heard(source);
   }
 
   async function load<K extends SnapshotKey>(key: K, fetcher: () => Promise<NonNullable<BoardStoreState[K]["data"]>>): Promise<boolean> {
@@ -738,9 +781,15 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       undo.clear();
     },
     reconnect() {
-      if (!running || state.connection === "live") return;
+      if (!running) return;
+      if (es && state.connection === "live" && now() - heardAt < STREAM_SILENCE_MS) return;
       backoff = BACKOFF_START_MS;
-      connect();
+      const mine = generation;
+      if (state.connection === "live") goOffline();
+      if (mine === generation) connect();
+    },
+    networkLost() {
+      if (es) drop(es);
     },
     refreshFlow,
     refreshUsage,
