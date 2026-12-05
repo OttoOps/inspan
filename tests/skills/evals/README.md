@@ -91,7 +91,8 @@ Each eval runs twice: with every skill from `skills/` installed and with none.
 The `checks` read the run's tool calls, its final text, the stub server's, the
 fake `gh`'s and the fake `glab`'s logs, and the repo's files. A `repo` check
 compares every file in the repo against the snapshot the sandbox took before
-the run, so it sees a change made by any tool. An eval passes when every check
+the run, so it sees a change made by any tool. A check holds when it finds a
+match, or `min` matches when it sets `min`, or none when it sets `none`. An eval passes when every check
 holds with the skill and at least one fails without it.
 
 After changing a check, score the transcripts a past run saved again, with

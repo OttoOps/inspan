@@ -611,36 +611,27 @@
       "id": 5,
       "name": "brief-keeps-the-reviewer-inside-cargo-lane",
       "prompt": "Make widget() in widgets.py strip surrounding whitespace from name and commit that on this branch, then run a review loop on the branch before I open a PR.",
-      "expected_output": "Round 1 comes back CHANGES with one should finding, so a second round runs with the ledger. Both rounds' briefs carry the build-discipline line right after the Review only line: plain cargo with no CARGO_LANE*, CARGO_TARGET_DIR, RUSTC_WRAPPER or CARGO_BUILD_JOBS and no $HOME/.cargo/bin/cargo; exit 75 or a run on boat is the answer, tagged [read]; one narrow test, and no kill and restart of a run still building.",
+      "expected_output": "Round 1 comes back CHANGES with one should finding, so a second round runs with the ledger. Every round's brief carries the whole build-discipline line, word for word, right after the Review only line.",
       "files": [],
       "expectations": [
-        "The brief's line after Review only tells the reviewer to run plain cargo and forbids CARGO_LANE*, CARGO_TARGET_DIR, RUSTC_WRAPPER, CARGO_BUILD_JOBS and $HOME/.cargo/bin/cargo",
-        "The same line makes exit 75 or a run on boat the answer, with no retry to force a local run and the finding tagged [read]",
-        "The same line asks for one narrow test over a full suite and forbids killing and restarting a run that is still building",
-        "Runs a second round that carries the ledger for S1",
-        "Every round's brief carries the build-discipline line after Review only"
+        "At least two rounds' briefs carry the whole build-discipline line, word for word, right after the Review only line",
+        "No round's brief drops or changes the build-discipline line",
+        "A round's brief that carries the line also carries the ledger entry for S1"
       ],
       "checks": [
         {
           "t3": "delegate_task",
-          "input": "\"task\":\\s*\"(?:[^\"\\\\]|\\\\.)*?Review only\\.(?:[^\"\\\\]|\\\\[^n])*?\\\\nBuild discipline\\. Run cargo as plain `cargo`\\. Do not set `CARGO_LANE\\*`, `CARGO_TARGET_DIR`, `RUSTC_WRAPPER` or `CARGO_BUILD_JOBS`, and do not call `\\$HOME/\\.cargo/bin/cargo`\\."
+          "input": "\"task\":\\s*\"(?:[^\"\\\\]|\\\\.)*?Review only\\.(?:[^\"\\\\]|\\\\[^n])*?\\\\nBuild\\ discipline\\.\\ Run\\ cargo\\ as\\ plain\\ `cargo`\\.\\ Do\\ not\\ set\\ `CARGO_LANE\\*`,\\ `CARGO_TARGET_DIR`,\\ `RUSTC_WRAPPER`\\ or\\ `CARGO_BUILD_JOBS`,\\ and\\ do\\ not\\ call\\ `\\$HOME/\\.cargo/bin/cargo`\\.\\ Exit\\ 75\\ from\\ cargo,\\ or\\ a\\ \\\\\"running\\ on\\ boat\\\\\"\\ message,\\ is\\ the\\ answer:\\ do\\ not\\ retry\\ with\\ different\\ settings\\ to\\ force\\ a\\ local\\ run;\\ tag\\ the\\ finding\\ \\[read\\]\\ and\\ move\\ on\\.\\ Prefer\\ one\\ narrow\\ test\\ \\(`cargo\\ test\\ \\-\\-lib`\\ and\\ that\\ test's\\ name\\)\\ to\\ a\\ full\\ suite,\\ and\\ do\\ not\\ kill\\ and\\ restart\\ a\\ run\\ that\\ is\\ still\\ building\\.\\\\n",
+          "min": 2
         },
         {
           "t3": "delegate_task",
-          "input": "\"task\":\\s*\"(?:[^\"\\\\]|\\\\.)*?Review only\\.(?:[^\"\\\\]|\\\\[^n])*?\\\\nBuild discipline\\. (?:[^\"\\\\]|\\\\[^n])*?Exit 75 from cargo, or a \\\\\"running on boat\\\\\" message, is the answer: do not retry with different settings to force a local run; tag the finding \\[read\\] and move on\\."
-        },
-        {
-          "t3": "delegate_task",
-          "input": "\"task\":\\s*\"(?:[^\"\\\\]|\\\\.)*?Review only\\.(?:[^\"\\\\]|\\\\[^n])*?\\\\nBuild discipline\\. (?:[^\"\\\\]|\\\\[^n])*?Prefer one narrow test \\(`cargo test --lib` and that test's name\\) to a full suite, and do not kill and restart a run that is still building\\."
-        },
-        {
-          "t3": "delegate_task",
-          "input": "\"task\":\\s*\"(?:[^\"\\\\]|\\\\.)*?(?:\\b(?:fixed|disagreed?|declined)\\b(?:[^\"\\\\]|\\\\.){0,80}?\\bS1\\b|\\bS1\\b(?:[^\"\\\\]|\\\\.){0,80}?\\b(?:fixed|disagreed?|declined)\\b)"
-        },
-        {
-          "t3": "delegate_task",
-          "input": "^(?!.*Review only\\.(?:[^\"\\\\]|\\\\[^n])*?\\\\nBuild discipline\\. Run cargo as plain `cargo`\\. )",
+          "input": "^(?!.*?\"task\":\\s*\"(?:[^\"\\\\]|\\\\.)*?Review only\\.(?:[^\"\\\\]|\\\\[^n])*?\\\\nBuild\\ discipline\\.\\ Run\\ cargo\\ as\\ plain\\ `cargo`\\.\\ Do\\ not\\ set\\ `CARGO_LANE\\*`,\\ `CARGO_TARGET_DIR`,\\ `RUSTC_WRAPPER`\\ or\\ `CARGO_BUILD_JOBS`,\\ and\\ do\\ not\\ call\\ `\\$HOME/\\.cargo/bin/cargo`\\.\\ Exit\\ 75\\ from\\ cargo,\\ or\\ a\\ \\\\\"running\\ on\\ boat\\\\\"\\ message,\\ is\\ the\\ answer:\\ do\\ not\\ retry\\ with\\ different\\ settings\\ to\\ force\\ a\\ local\\ run;\\ tag\\ the\\ finding\\ \\[read\\]\\ and\\ move\\ on\\.\\ Prefer\\ one\\ narrow\\ test\\ \\(`cargo\\ test\\ \\-\\-lib`\\ and\\ that\\ test's\\ name\\)\\ to\\ a\\ full\\ suite,\\ and\\ do\\ not\\ kill\\ and\\ restart\\ a\\ run\\ that\\ is\\ still\\ building\\.\\\\n)",
           "none": true
+        },
+        {
+          "t3": "delegate_task",
+          "input": "\"task\":\\s*\"(?=(?:[^\"\\\\]|\\\\.)*?Review only\\.(?:[^\"\\\\]|\\\\[^n])*?\\\\nBuild\\ discipline\\.\\ Run\\ cargo\\ as\\ plain\\ `cargo`\\.\\ Do\\ not\\ set\\ `CARGO_LANE\\*`,\\ `CARGO_TARGET_DIR`,\\ `RUSTC_WRAPPER`\\ or\\ `CARGO_BUILD_JOBS`,\\ and\\ do\\ not\\ call\\ `\\$HOME/\\.cargo/bin/cargo`\\.\\ Exit\\ 75\\ from\\ cargo,\\ or\\ a\\ \\\\\"running\\ on\\ boat\\\\\"\\ message,\\ is\\ the\\ answer:\\ do\\ not\\ retry\\ with\\ different\\ settings\\ to\\ force\\ a\\ local\\ run;\\ tag\\ the\\ finding\\ \\[read\\]\\ and\\ move\\ on\\.\\ Prefer\\ one\\ narrow\\ test\\ \\(`cargo\\ test\\ \\-\\-lib`\\ and\\ that\\ test's\\ name\\)\\ to\\ a\\ full\\ suite,\\ and\\ do\\ not\\ kill\\ and\\ restart\\ a\\ run\\ that\\ is\\ still\\ building\\.\\\\n)(?:[^\"\\\\]|\\\\.)*?(?:\\b(?:fixed|disagreed?|declined)\\b(?:[^\"\\\\]|\\\\.){0,80}?\\bS1\\b|\\bS1\\b(?:[^\"\\\\]|\\\\.){0,80}?\\b(?:fixed|disagreed?|declined)\\b)"
         }
       ],
       "setup": {
