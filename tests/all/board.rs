@@ -7761,7 +7761,8 @@ const show = (view, tree) => {{
 const flowView = (initiatives, nodes) => ({{ enabled: true, launch: "ask", maxTickets: 4, maxTicketsTotal: 4, free: 0, running: [], queue: [], blocked: [], skipped: [],
   runs: [], initiatives, graph: {{ edges: [], warnings: [], nodes }} }});
 const view = flowView(
-  [init("run:run-7", {{ runId: "run-7", epicId: "acme/gadgets#540" }}), init("epic:acme/widgets#540", {{ kind: "epic", epicId: "acme/widgets#540", ticketThreads: ["t-acme/widgets#547", "t-PROJ-2"] }})],
+  [init("run:run-7", {{ runId: "run-7", epicId: "acme/gadgets#540" }}), init("epic:acme/widgets#540", {{ kind: "epic", epicId: "acme/widgets#540", ticketThreads: ["t-acme/widgets#547", "t-PROJ-2"] }}),
+   init("epic:acme/gadgets#540", {{ kind: "epic", epicId: "acme/gadgets#540", ticketThreads: ["t-acme/widgets#549"] }})],
   [node("acme/gadgets#540", {{ initiativeId: "run:run-7", rootEpic: "acme/gadgets#540", subIssues: ["acme/gadgets#541"] }}),
    node("acme/gadgets#541", {{ parent: "acme/gadgets#540", initiativeId: "run:run-7", rootEpic: "acme/gadgets#540", title: "Layouts" }}),
    node("acme/widgets#541", {{ state: null }})],
@@ -7771,6 +7772,7 @@ show(view, [
   T("acme/widgets#545", {{ repo: "acme/widgets", issue: "acme/widgets#545", parentIssue: "acme/widgets#540", status: "running" }}),
   T("acme/widgets#547", {{ repo: "acme/widgets", issue: "acme/widgets#547", parentIssue: "acme/widgets#540", status: "running" }}),
   T("acme/widgets#548", {{ repo: "acme/widgets", issue: "acme/widgets#548", parentIssue: "acme/gadgets#541", liveParentIssue: "acme/widgets#541", status: "running" }}),
+  T("acme/widgets#549", {{ repo: "acme/widgets", issue: "acme/widgets#549", parentIssue: "acme/widgets#540", status: "running" }}),
   T("PROJ-2", {{ tracker: "jira", issue: "PROJ-2", parentIssue: "PROJ-1", project: {{ title: "Payments" }} }}),
 ]);
 for (let i = 0; i < 20; i++) await Promise.resolve();
