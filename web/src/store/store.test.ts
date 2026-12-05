@@ -8,8 +8,18 @@ import type { LayoutClient } from "../api/layouts";
 import { boardLayouts, boardState, card, flowView, newIssue as fixtureIssue, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { run } from "../test/flow";
-import { activeTriage, BACKOFF_MAX_MS, BACKOFF_START_MS, createBoardStore, EVENTS_PATH, FLOW_POLL_MS, isStale, MODELS_RETRY_MS, ISSUE_LAND_MS, LAYOUTS_RETRIES, LAYOUTS_RETRY_MS } from "./store";
+import { activeTriage, BACKOFF_MAX_MS, BACKOFF_START_MS, createBoardStore, EVENTS_PATH, FLOW_POLL_MS, isStale, MODELS_RETRY_MS, ISSUE_LAND_MS, LAYOUTS_RETRIES, LAYOUTS_RETRY_MS, STREAM_SILENCE_MS } from "./store";
 import { composerFakes, settingsFakes } from "../test/apiFakes";
+import type { FakeEventSource } from "../test/fakeEventSource";
+
+const KEEPALIVE_MS = 25000;
+
+async function pinging(source: FakeEventSource, ms: number): Promise<void> {
+  for (let left = ms; left > 0; left -= KEEPALIVE_MS) {
+    await vi.advanceTimersByTimeAsync(Math.min(left, KEEPALIVE_MS));
+    source.emit("ping", "ping");
+  }
+}
 
 function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
   return {
@@ -77,7 +87,7 @@ describe("board store", () => {
     sources.last().emit("state", boardState({ rev: 3 }));
     expect(store.getState().connection).toBe("live");
     expect(store.getState().board?.rev).toBe(3);
-    await vi.runOnlyPendingTimersAsync();
+    await vi.advanceTimersByTimeAsync(0);
     expect(api.flow).toHaveBeenCalledTimes(1);
     expect(api.usageStats).toHaveBeenCalledWith("24h");
     expect(layouts.list).toHaveBeenCalledTimes(1);
@@ -360,15 +370,15 @@ describe("board store", () => {
     sources.last().emit("state", boardState({ rev: 1, flow: false }));
     await vi.advanceTimersByTimeAsync(0);
     const base = vi.mocked(api.flow).mock.calls.length;
-    await vi.advanceTimersByTimeAsync(FLOW_POLL_MS);
+    await pinging(sources.last(), FLOW_POLL_MS);
     expect(api.flow).toHaveBeenCalledTimes(base);
     const unwatch = store.watchFlow();
     await vi.advanceTimersByTimeAsync(0);
     expect(api.flow).toHaveBeenCalledTimes(base + 1);
-    await vi.advanceTimersByTimeAsync(FLOW_POLL_MS);
+    await pinging(sources.last(), FLOW_POLL_MS);
     expect(api.flow).toHaveBeenCalledTimes(base + 2);
     unwatch();
-    await vi.advanceTimersByTimeAsync(FLOW_POLL_MS);
+    await pinging(sources.last(), FLOW_POLL_MS);
     expect(api.flow).toHaveBeenCalledTimes(base + 2);
   });
 
@@ -574,14 +584,14 @@ describe("board store", () => {
     sources.last().emit("state", boardState({ rev: 1, flow: true }));
     await vi.advanceTimersByTimeAsync(0);
     expect(api.flow).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(FLOW_POLL_MS);
+    await pinging(sources.last(), FLOW_POLL_MS);
     expect(api.flow).toHaveBeenCalledTimes(2);
     shown = false;
-    await vi.advanceTimersByTimeAsync(FLOW_POLL_MS);
+    await pinging(sources.last(), FLOW_POLL_MS);
     expect(api.flow).toHaveBeenCalledTimes(2);
     shown = true;
     sources.last().emit("state", boardState({ rev: 1, flow: false }));
-    await vi.advanceTimersByTimeAsync(FLOW_POLL_MS);
+    await pinging(sources.last(), FLOW_POLL_MS);
     expect(api.flow).toHaveBeenCalledTimes(2);
     store.stop();
     sources.last().emit("state", boardState({ rev: 1, flow: true }));
@@ -659,11 +669,11 @@ describe("board store", () => {
     const { store, sources, api } = setup();
     store.start();
     sources.last().emit("state", boardState());
-    await vi.runOnlyPendingTimersAsync();
+    await vi.advanceTimersByTimeAsync(0);
     sources.last().fail();
     await vi.advanceTimersByTimeAsync(BACKOFF_START_MS);
     sources.last().emit("state", boardState());
-    await vi.runOnlyPendingTimersAsync();
+    await vi.advanceTimersByTimeAsync(0);
     expect(api.flow).toHaveBeenCalledTimes(2);
     expect(api.usageStats).toHaveBeenCalledTimes(2);
   });
@@ -672,7 +682,7 @@ describe("board store", () => {
     const { store, sources } = setup({ api: { flow: vi.fn(async () => flowView({ stale: true })) } });
     store.start();
     sources.last().emit("state", boardState({ flow: true }));
-    await vi.runOnlyPendingTimersAsync();
+    await vi.advanceTimersByTimeAsync(0);
     expect(store.getState().connection).toBe("live");
     expect(isStale(store.getState())).toBe(true);
   });
@@ -786,7 +796,7 @@ describe("board store", () => {
     const { store, sources } = setup({ api: { flow } });
     store.start();
     sources.last().emit("state", boardState({ flow: true }));
-    await vi.runOnlyPendingTimersAsync();
+    await vi.advanceTimersByTimeAsync(0);
     expect(isStale(store.getState())).toBe(false);
     fail = true;
     await store.refreshFlow();
@@ -808,9 +818,156 @@ describe("board store", () => {
     store.start();
     sources.last().emit("state", boardState({ rev: 2 }));
     refuse(new ApiError("auth", "signed out", 401));
-    await vi.runOnlyPendingTimersAsync();
+    await vi.advanceTimersByTimeAsync(0);
     expect(store.getState().connection).toBe("live");
     expect(sources.last().closed).toBe(false);
+  });
+
+  describe("a stream that goes silent", () => {
+    it("goes offline with the last board and its data time once the stream says nothing", async () => {
+      const { store, sources } = setup();
+      store.start();
+      sources.last().emit("state", boardState({ rev: 4 }));
+      const boardAt = store.getState().boardAt;
+      await vi.advanceTimersByTimeAsync(STREAM_SILENCE_MS - 1);
+      expect(store.getState().connection).toBe("live");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(store.getState().connection).toBe("offline");
+      expect(sources.last().closed).toBe(true);
+      expect(store.getState().board?.rev).toBe(4);
+      expect(store.getState().boardAt).toBe(boardAt);
+      expect(isStale(store.getState())).toBe(true);
+      await vi.advanceTimersByTimeAsync(BACKOFF_START_MS);
+      expect(sources.opened).toHaveLength(2);
+      sources.last().emit("state", boardState({ rev: 5 }));
+      expect(store.getState().connection).toBe("live");
+    });
+
+    it("stays live while the server keeps pinging", async () => {
+      const { store, sources } = setup();
+      store.start();
+      sources.last().emit("state", boardState({ rev: 1 }));
+      await pinging(sources.last(), STREAM_SILENCE_MS * 4);
+      expect(store.getState().connection).toBe("live");
+      expect(sources.opened).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(STREAM_SILENCE_MS);
+      expect(store.getState().connection).toBe("offline");
+    });
+
+    it("shows offline, not connecting, when the first stream never speaks", async () => {
+      const state = vi.fn(() => new Promise<never>(() => {}));
+      const { store, sources } = setup({ api: { state } });
+      store.start();
+      expect(store.getState().connection).toBe("connecting");
+      await vi.advanceTimersByTimeAsync(STREAM_SILENCE_MS);
+      expect(store.getState().connection).toBe("offline");
+      expect(store.getState().board).toBeNull();
+      expect(sources.last().closed).toBe(true);
+    });
+
+    it("keeps the startup snapshot as offline data when the first stream never speaks", async () => {
+      const { store, sources } = setup();
+      store.start();
+      await vi.advanceTimersByTimeAsync(0);
+      const boardAt = store.getState().boardAt;
+      expect(boardAt).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(STREAM_SILENCE_MS);
+      expect(store.getState().connection).toBe("offline");
+      expect(store.getState().board?.rev).toBe(1);
+      expect(store.getState().boardAt).toBe(boardAt);
+      expect(sources.opened[0]?.closed).toBe(true);
+    });
+
+    it("reconnects at once when asked, unless the stream spoke within the threshold", async () => {
+      const { store, sources } = setup();
+      store.start();
+      sources.last().emit("state", boardState({ rev: 1 }));
+      store.reconnect();
+      expect(sources.opened).toHaveLength(1);
+      vi.setSystemTime(Date.now() + STREAM_SILENCE_MS);
+      store.reconnect();
+      expect(sources.opened).toHaveLength(2);
+      expect(sources.opened[0]?.closed).toBe(true);
+      expect(store.getState().connection).toBe("offline");
+      sources.last().emit("state", boardState({ rev: 2 }));
+      expect(store.getState().connection).toBe("live");
+    });
+
+    it("resets the backoff when asked to reconnect", async () => {
+      const { store, sources } = setup();
+      store.start();
+      for (let i = 0; i < 6; i++) {
+        sources.last().fail();
+        await vi.advanceTimersByTimeAsync(BACKOFF_MAX_MS);
+      }
+      sources.last().fail();
+      expect(store.getState().retryAt).toBe(Date.now() + BACKOFF_MAX_MS);
+      const before = sources.opened.length;
+      store.reconnect();
+      expect(sources.opened).toHaveLength(before + 1);
+      expect(store.getState().retryAt).toBeNull();
+      sources.last().fail();
+      expect(store.getState().retryAt).toBe(Date.now() + BACKOFF_START_MS);
+    });
+
+    it("goes offline at once when the network drops", async () => {
+      const { store, sources } = setup();
+      store.start();
+      sources.last().emit("state", boardState({ rev: 1 }));
+      store.networkLost();
+      expect(store.getState().connection).toBe("offline");
+      expect(sources.last().closed).toBe(true);
+      store.reconnect();
+      expect(sources.opened).toHaveLength(2);
+      sources.last().emit("state", boardState({ rev: 2 }));
+      expect(store.getState().connection).toBe("live");
+    });
+
+    it("drops a remote probe from a silent stream once a newer stream connects", async () => {
+      const replies: ((b: ReturnType<typeof boardState>) => void)[] = [];
+      const state = vi.fn(() => new Promise<ReturnType<typeof boardState>>((r) => replies.push(r)));
+      const { store, sources } = setup({ loopback: false, api: { state } });
+      store.start();
+      sources.last().emit("state", boardState({ rev: 2 }));
+      await vi.advanceTimersByTimeAsync(STREAM_SILENCE_MS);
+      expect(store.getState().connection).toBe("offline");
+      expect(state).toHaveBeenCalledTimes(2);
+      store.reconnect();
+      sources.last().emit("state", boardState({ rev: 3 }));
+      replies[1]?.(boardState({ rev: 9 }));
+      await vi.advanceTimersByTimeAsync(BACKOFF_MAX_MS);
+      expect(store.getState().board?.rev).toBe(3);
+      expect(store.getState().retryAt).toBeNull();
+      expect(sources.opened).toHaveLength(2);
+    });
+
+    it("keeps the data time when a snapshot is older than the one shown", async () => {
+      const { store, sources } = setup();
+      store.start();
+      sources.last().emit("state", boardState({ rev: 5 }));
+      const boardAt = store.getState().boardAt;
+      sources.last().fail();
+      await vi.advanceTimersByTimeAsync(BACKOFF_START_MS);
+      sources.last().emit("state", boardState({ rev: 4 }));
+      expect(store.getState().connection).toBe("live");
+      expect(store.getState().board?.rev).toBe(5);
+      expect(store.getState().boardAt).toBe(boardAt);
+      sources.last().emit("state", boardState({ rev: 3, service: { ...boardState().service, modelsSession: "restarted" } }));
+      expect(store.getState().board?.rev).toBe(3);
+      expect(store.getState().boardAt).toBe(Date.now());
+    });
+
+    it("keeps the data time when a remote probe returns an older snapshot", async () => {
+      const state = vi.fn(async () => boardState({ rev: 1 }));
+      const { store, sources } = setup({ loopback: false, api: { state } });
+      store.start();
+      sources.last().emit("state", boardState({ rev: 6 }));
+      const boardAt = store.getState().boardAt;
+      await vi.advanceTimersByTimeAsync(STREAM_SILENCE_MS);
+      expect(store.getState().connection).toBe("offline");
+      expect(store.getState().board?.rev).toBe(6);
+      expect(store.getState().boardAt).toBe(boardAt);
+    });
   });
 
   it("keeps a snapshot error beside the last good data", async () => {
@@ -822,7 +979,7 @@ describe("board store", () => {
     const { store, sources } = setup({ api: { flow } });
     store.start();
     sources.last().emit("state", boardState());
-    await vi.runOnlyPendingTimersAsync();
+    await vi.advanceTimersByTimeAsync(0);
     fail = true;
     await store.refreshFlow();
     expect(store.getState().flow.data?.free).toBe(2);
@@ -848,7 +1005,7 @@ describe("board store", () => {
       const c = card();
       s.store.start();
       s.sources.last().emit("state", boardState({ cards: [c], service: { ...boardState().service, undoSecs: 5 } }));
-      await vi.runOnlyPendingTimersAsync();
+      await vi.advanceTimersByTimeAsync(0);
       return { ...s, c };
     }
 
