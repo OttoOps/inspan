@@ -321,6 +321,21 @@ describe("Inspector drawer", () => {
     expect(latest).not.toHaveTextContent("Loading");
   });
 
+  it("renders the latest message and a card message as Markdown", async () => {
+    const tree = [ticket(12, { last: { kind: "handoff", head: "Shipped **the fix**:\n\n- one\n- two", iso: minsAgo(3), at: "10:27" } as never })];
+    const c = card({ id: "c5", ticket: "elsewhere", label: "gizmo#5", text: "Please **merge** it:\n\n1. rebase\n2. merge" });
+    const { user } = await mount({ tree, cards: [c] }, { openers: [[{ kind: "ticket", key: "th-12", worker: null }, "open"], [{ kind: "card", key: "c5" }, "card c5"]] });
+    await user.click(screen.getByRole("button", { name: "open" }));
+    const latest = within(drawer()).getByRole("region", { name: "Handoff" });
+    expect(latest.querySelector("strong")).toHaveTextContent("the fix");
+    expect(within(latest).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["one", "two"]);
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "card c5" }));
+    const msg = within(drawer()).getByRole("region", { name: "Message" });
+    expect(msg.querySelector("strong")).toHaveTextContent("merge");
+    expect(within(msg).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["rebase", "merge"]);
+  });
+
   it("splits the PR pill on requested changes and discloses each item", async () => {
     const readiness = {
       reviewDecision: "CHANGES_REQUESTED",

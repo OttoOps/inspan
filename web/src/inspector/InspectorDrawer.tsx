@@ -9,10 +9,11 @@ import { sameTarget, useInspector, type InspectTarget } from "../panes/inspect";
 import { markOf, pendingActs, stateWord, WORDS } from "../panes/issues";
 import { Mark, type MarkState } from "../panes/Mark";
 import { Markdown } from "../panes/Markdown";
+import { RefTime } from "../panes/RefChip";
 import { mdBlocks } from "../panes/markdown";
 import { actKey, coverOf, coversOf, DONE_WORD, newLabels } from "../panes/newIssues";
 import { CoverBadge } from "../panes/NewIssues";
-import { age, FlowIndex, safeUrl, shortRef, untok } from "../panes/needs";
+import { age, FlowIndex, safeUrl, shortRef } from "../panes/needs";
 import { livePr, prKey, prTitle, shortLabel } from "../panes/prs";
 import { ticketState, titleOf, workerState, type Ticket } from "../panes/tickets";
 import { useDispatch } from "../panes/useDispatch";
@@ -241,9 +242,14 @@ function CardItem({ c, inspected, env }: { c: PlacedCard; inspected: boolean; en
   );
 }
 
-function MsgBody({ head, handle, env }: { head: string; handle: string | null; env: Env }) {
+function MsgBody({ head, handle, at, env }: { head: string; handle: string | null; at: string | null | undefined; env: Env }) {
   const m = handle ? env.msg(handle) : undefined;
-  return <div className="insp-text">{untok(m?.state === "ok" ? m.body : head)}</div>;
+  const full = m?.state === "ok";
+  return (
+    <RefTime at={at}>
+      <Markdown blocks={mdBlocks(full ? m.body : head, !!handle && !full)} className="md insp-text" />
+    </RefTime>
+  );
 }
 
 function msgSaid(m: Msg | undefined): string {
@@ -421,7 +427,7 @@ function TicketBody({ t, settled, sub, env }: { t: Ticket; settled: boolean; sub
       <DownSec n={nodeOfHit({ kind: "ticket", t, settled }, ctx)} env={env} />
       {last ? (
         <Sec uid={env.uid} name="latest" title={lastWord}>
-          <MsgBody head={last.head ?? ""} handle={handle} env={env} />
+          <MsgBody head={last.head ?? ""} handle={handle} at={last.iso} env={env} />
           <Meta parts={[<Age key="a" iso={last.iso} local={last.at} now={ctx.now} />, msgSaid(handle ? env.msg(handle) : undefined)]} />
         </Sec>
       ) : null}
@@ -491,7 +497,7 @@ function CardBody({ c, env }: { c: PlacedCard; env: Env }) {
       </div>
       <DownSec n={nodeOfHit({ kind: "card", c }, env.ctx)} env={env} />
       <Sec uid={env.uid} name="note" title="Message">
-        <div className="insp-text">{untok(c.text)}</div>
+        <MsgBody head={c.text} handle={null} at={c.at} env={env} />
         <Meta parts={[<Age key="a" iso={c.at} local={c.atLocal} now={env.ctx.now} />]} />
       </Sec>
     </>
