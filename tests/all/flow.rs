@@ -11497,6 +11497,25 @@ async fn a_dispatch_rechecks_the_boards_watcher_slugs_before_it_checks_the_ticke
 }
 
 #[tokio::test]
+async fn a_launch_at_the_cap_rechecks_a_ticket_whose_slug_github_redirects_to_the_run_again() {
+    let mut h = a_run_moved_off_a_cached_redirect().await;
+    h.config = Config::from_value(json!({
+        "maxTicketsTotal": 2,
+        "flow": {"repos": [REPO, TOOLS], "optIn": {"label": FLOW}, "maxTickets": 1, "launch": "ask"},
+    }))
+    .unwrap();
+    h.reopen();
+    ticket(&h, "mcp:w10", REPO_10).await;
+    h.app.wf.board_tick().await.unwrap();
+    assert!(tree_row(&h, "mcp:w10")["isEpicWatcher"].is_null());
+    h.github.alias_repo(REPO, GIZMOS);
+    issue(&h, TOOLS, 5, &[], 5);
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/tools#5', project: 'p-widgets' })").await);
+
+    assert_eq!(r["ok"], true, "{r}");
+}
+#[tokio::test]
 async fn a_ticket_starting_through_init_on_a_recreated_slug_is_not_the_runs_watcher() {
     let h = a_run_moved_off_a_cached_redirect().await;
     h.fake.put(inspan::fake::thread("mcp:u10", "running", T0));
