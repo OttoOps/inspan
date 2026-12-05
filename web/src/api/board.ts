@@ -8,6 +8,7 @@ import type { RunEntry } from "./generated/RunEntry";
 import type { RunIssue } from "./generated/RunIssue";
 import type { RunTarget } from "./generated/RunTarget";
 import type { UsageStats } from "./generated/UsageStats";
+import type { VoiceStatus } from "./generated/VoiceStatus";
 import type { JsonValue } from "./generated/serde_json/JsonValue";
 import type { HttpClient, RequestOptions } from "./http";
 
@@ -162,11 +163,107 @@ export interface RunStartReply {
   optIn?: { status?: string }[] | null;
 }
 
+export interface ModelChoice {
+  mode?: string | null;
+  pool?: string | null;
+  mixed?: boolean | null;
+  instanceId?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  effort?: string | null;
+  source?: string | null;
+  error?: string | null;
+  status?: string | null;
+  usageLeft?: number | null;
+  reserve?: number | null;
+}
+
+export interface RepoOverride extends ModelChoice {
+  projectId: string;
+  title: string;
+  repo?: string | null;
+}
+
+export interface ProjectRemote {
+  host?: string | null;
+  path?: string | null;
+  port?: number | null;
+}
+
+export interface T3Project {
+  id: string;
+  title?: string | null;
+  remote?: ProjectRemote | null;
+}
+
+export interface Trackers {
+  jira?: Record<string, string> | null;
+  hosts?: Record<string, string> | null;
+}
+
 export interface ModelsView {
   modelsRev?: number;
   instanceLabels?: Record<string, string> | null;
   sharedInstanceNames?: string[] | null;
   capabilitiesError?: string | null;
+  ticket?: ModelChoice | null;
+  worker?: ModelChoice | null;
+  ask?: ModelChoice | null;
+  repoOverrides?: RepoOverride[] | null;
+  workerRepoOverrides?: RepoOverride[] | null;
+  projects?: T3Project[] | null;
+  projectsError?: string | null;
+  trackers?: Trackers | null;
+}
+
+export type LaunchItem = string | { issue: string; project?: string; answer?: string };
+
+export interface LaunchOption {
+  issue: string;
+  project: string;
+  title?: string | null;
+}
+
+export interface Launched {
+  ok?: boolean;
+  issue?: string;
+  label?: string | null;
+  link?: string | null;
+  error?: string | null;
+  card?: string | null;
+  model?: string | null;
+  effort?: string | null;
+  instanceId?: string | null;
+  modelSource?: string | null;
+  resolved?: string | null;
+  resolution?: string | null;
+}
+
+export interface LaunchResult extends Launched {
+  issue: string;
+  pending?: boolean;
+  resolve?: string | null;
+  slot?: number | null;
+  question?: string | null;
+  options?: LaunchOption[] | null;
+  launches?: Launched[] | null;
+}
+
+export interface LaunchResults {
+  results: LaunchResult[];
+}
+
+export interface AskReply {
+  id?: string;
+}
+
+export interface VoiceTicket {
+  ticket: string;
+  expiresAt?: string;
+}
+
+export interface VoiceText {
+  text?: string | null;
 }
 
 export interface BoardApi {
@@ -198,6 +295,13 @@ export interface BoardApi {
   newIssue(id: string, step: IssueStep): Promise<IssueReply>;
   putContext(id: string, body: ContextBody): Promise<ContextSaved>;
   deleteContext(id: string): Promise<ContextDeleted>;
+  launch(issues: LaunchItem[]): Promise<LaunchResults>;
+  launchStatus(id: string, options?: RequestOptions): Promise<LaunchResults>;
+  ask(question: string): Promise<AskReply>;
+  voiceStatus(options?: RequestOptions): Promise<VoiceStatus>;
+  voiceTicket(): Promise<VoiceTicket>;
+  voiceTranscribe(body: Uint8Array): Promise<VoiceText>;
+  voicePostProcess(body: unknown, options?: RequestOptions): Promise<VoiceText>;
 }
 
 export function createBoardApi(http: HttpClient): BoardApi {
@@ -235,5 +339,12 @@ export function createBoardApi(http: HttpClient): BoardApi {
     newIssue: (id, step) => http.request<IssueReply>("POST", `/api/new-issues/${encodeURIComponent(id)}/${step}`, { body: {} }),
     putContext: (id, body) => http.request<ContextSaved>("PUT", contextPath(id), { body }),
     deleteContext: (id) => http.request<ContextDeleted>("DELETE", contextPath(id)),
+    launch: (issues) => http.request<LaunchResults>("POST", "/api/launch", { body: { issues } }),
+    launchStatus: (id, options) => http.get<LaunchResults>(`/api/launch/${encodeURIComponent(id)}`, options),
+    ask: (question) => http.request<AskReply>("POST", "/api/ask", { body: { question } }),
+    voiceStatus: (options) => http.get<VoiceStatus>("/api/voice/status", options),
+    voiceTicket: () => http.request<VoiceTicket>("POST", "/api/voice/stream-ticket", { body: {} }),
+    voiceTranscribe: (body) => http.request<VoiceText>("POST", "/api/voice/transcribe", { bytes: body }),
+    voicePostProcess: (body, options) => http.request<VoiceText>("POST", "/api/voice/post-process", { ...options, body }),
   };
 }
