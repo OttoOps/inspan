@@ -395,6 +395,6 @@ export function dispatchOf(
       a.name.localeCompare(b.name),
   );
   const held = new Set<string>();
-  for (const t of every) for (const k of [t.issue, t.thread ? fx.byThread.get(t.thread)?.id : null]) if (k) held.add(refKey(k));
+  for (const t of every) for (const k of [t.issue, t.liveIssue, t.thread ? fx.byThread.get(t.thread)?.id : null]) if (k) held.add(refKey(k));
   return { tickets, every, open, needs, groups, groupOf, held };
 }

@@ -7728,13 +7728,14 @@ const tree = [
 const blocker = {{ ...base.cards[0], id: "a9", kind: "blocker", ticket: "t-acme/gadgets#541", label: "acme/gadgets#541" }};
 emitState({{ ...base, flow: true, cards: [blocker], tree }});
 for (let i = 0; i < 20; i++) await Promise.resolve();
-return {{ heads: heads().map((h) => h[0]), rows: rows().map((x) => x[0]), impact: cardImpact(blocker) }};
+return {{ heads: heads().map((h) => h[0]), rows: rows().map((x) => x[0]), impact: cardImpact(blocker), held: [...heldIssues()].includes("acme/widgets#546") }};
 }}"##
         ),
     );
     assert_eq!(r["heads"], json!(["run:run-7"]), "{r}");
     assert_eq!(r["rows"].as_array().map(Vec::len), Some(4), "{r}");
     assert_eq!(r["impact"], json!([2, 2]), "a blocker finds its node by the stored slug: {r}");
+    assert_eq!(r["held"], true, "an old-slug ticket holds its live ref: {r}");
 }
 
 #[tokio::test]
