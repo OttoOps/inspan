@@ -639,16 +639,20 @@ export class ConfModel {
 
   stash(): ConfStash | null {
     if (!this.dirty()) return null;
-    const out = confStash({ revision: this.revision, tab: this.tab, base: this.base, draft: this.draft, bad: this.bad, renames: this.renames, newPool: this.newPool, renaming: this.renaming, renameText: this.renameText });
     const clash = this.clash;
-    if (!out || !clash) return out;
-    const edits = out.edits.map((e) => {
-      const first = clash.edits.get(pathKey(e.path));
-      if (!first) return e;
-      const { was: _, ...rest } = e;
-      return first.was === undefined ? rest : { ...rest, was: first.was };
+    const out = confStash({
+      revision: this.revision,
+      tab: this.tab,
+      base: this.base,
+      draft: this.draft,
+      bad: this.bad,
+      renames: this.renames,
+      newPool: this.newPool,
+      renaming: this.renaming,
+      renameText: this.renameText,
+      pinned: clash ? [...clash.edits.values()] : [],
     });
-    return { ...out, revision: clash.revision, edits };
+    return out && clash ? { ...out, revision: clash.revision } : out;
   }
 
   private restore(): void {
@@ -661,8 +665,8 @@ export class ConfModel {
     this.bad = new Map(s.bad);
     this.renames = new Map(s.renames);
     this.newPool = s.newPool;
-    this.renaming = s.renaming ?? null;
-    this.renameText = s.renameText ?? "";
+    this.renaming = s.renaming && isObj(getAt(this.draft, ["pools", s.renaming])) ? s.renaming : null;
+    this.renameText = this.renaming === null ? "" : (s.renameText ?? "");
     this.tab = s.tab;
     this.said = "Your unsaved changes from before you signed in are back." + (s.held ? " Edits to upstreams and edits that may hold a secret were not kept." : "");
     if (clashes.length) {

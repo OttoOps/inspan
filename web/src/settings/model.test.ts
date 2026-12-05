@@ -246,6 +246,28 @@ describe("ConfModel drafts kept across sign-in", () => {
     expect(again.m.canSave()).toBe(false);
   });
 
+  it("keeps a whole new section in clash when the disk added the same section", async () => {
+    const first = stashed({}, (m) => m.commit(["board", "feed"], 120));
+    const disk = settingsView({ board: { remote: { mode: "pairing" } } }, { revision: "r2" });
+    const { m } = await back(disk, first);
+    expect(m.stale).not.toBeNull();
+    const second = m.stash();
+    expect(second?.edits).toEqual([{ path: ["board"], value: { feed: 120 } }]);
+    const again = await back(disk, second);
+    expect(again.m.stale).not.toBeNull();
+    expect(again.m.canSave()).toBe(false);
+  });
+
+  it("drops a typed rename whose pool is gone from the file", async () => {
+    const first = stashed({ pools: { fast: { instances: ["claude-1"] } } }, (m) => {
+      m.openRename("fast");
+      m.typeRename("quick");
+    });
+    const { m } = await back(settingsView({ pools: {} }, { revision: "r2" }), first);
+    expect(m.renaming).toBeNull();
+    expect(m.renameText).toBe("");
+  });
+
   it("waits for a readable file before it takes the draft", async () => {
     const first = stashed({ board: { feed: 150 } }, (m) => m.commit(["board", "feed"], 120));
     let view = settingsView(undefined, { file: null } as Partial<SettingsView>);

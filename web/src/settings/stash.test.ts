@@ -46,6 +46,12 @@ describe("settings stash", () => {
     expect(JSON.stringify(s)).not.toContain("sk-live");
   });
 
+  it("leaves a pool name that looks like a secret out of storage", () => {
+    const s = confStash({ revision: "r1", tab: "pools", base: BASE, draft: BASE, bad: new Map(), renames: new Map([["fast", "ghp_abcdefghijklmnop"]]), newPool: "", renaming: "slow", renameText: "sk-abcdefghijkl" });
+    expect(s).toMatchObject({ renames: [], renaming: null, renameText: "", held: true });
+    expect(JSON.stringify(s)).not.toMatch(/ghp_|sk-/);
+  });
+
   it("is empty when nothing changed and is read once", () => {
     expect(confStash({ revision: "r1", tab: "board", base: BASE, draft: BASE, bad: new Map(), renames: new Map(), newPool: "", renaming: null, renameText: "" })).toBeNull();
     stashPut("workflow", { draft: { review: "sol-loop" } });

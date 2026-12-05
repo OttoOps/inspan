@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useBoardStore } from "../store/react";
-import { copyJson, getAt, hasOwn, isObj, sameJson, setAt, within, type Json, type JsonObj, type Path, type Section } from "./conf";
+import { copyJson, getAt, hasOwn, isObj, pathKey, sameJson, setAt, within, type Json, type JsonObj, type Path, type Section } from "./conf";
 import { STASH_PREFIX as PREFIX, SECRET, secretText } from "./stashKey";
 
 export type StashPart = "dialog" | "conf" | "workflow" | `models:${string}`;
@@ -93,16 +93,25 @@ export function confStash(o: {
   newPool: string;
   renaming: string | null;
   renameText: string;
+  pinned?: readonly ConfEdit[];
 }): ConfStash | null {
   if (!o.draft) return null;
-  const all = confEdits(o.base ?? undefined, o.draft);
+  const draft = o.draft;
+  const pins = (o.pinned ?? []).map((p): ConfEdit => {
+    const v = getAt(draft, p.path);
+    return { path: p.path, ...(v === undefined ? {} : { value: copyJson(v) }), ...(p.was === undefined ? {} : { was: copyJson(p.was) }) };
+  });
+  const all = [...confEdits(o.base ?? undefined, draft).filter((e) => !pins.some((p) => within(pathKey(e.path), pathKey(p.path)))), ...pins];
   const edits = all.filter((e) => !secretEdit(e));
   const bad = [...o.bad].flatMap(([k, b]) => (b.text === undefined ? [] : [[k, { message: b.message, text: b.text }] as [string, { message: string; text: string }]]));
   const kept = bad.filter(([k, b]) => !secretBad(k, b.text));
-  const held = edits.length < all.length || kept.length < bad.length;
-  const renaming = o.renaming !== null && o.renameText.trim() !== o.renaming ? o.renaming : null;
-  if (!edits.length && !kept.length && !o.renames.size && !o.newPool.trim() && renaming === null && !held) return null;
-  return { revision: o.revision, tab: o.tab, edits, bad: kept, renames: [...o.renames], newPool: o.newPool, renaming, renameText: renaming === null ? "" : o.renameText, held };
+  const renames = [...o.renames].filter(([a, b]) => !secretText(a) && !secretText(b));
+  const newPool = secretText(o.newPool) ? "" : o.newPool;
+  const typed = o.renaming !== null && o.renameText.trim() !== o.renaming;
+  const renaming = typed && !secretText(o.renameText) ? o.renaming : null;
+  const held = edits.length < all.length || kept.length < bad.length || renames.length < o.renames.size || newPool !== o.newPool || renaming !== (typed ? o.renaming : null);
+  if (!edits.length && !kept.length && !renames.length && !newPool.trim() && renaming === null && !held) return null;
+  return { revision: o.revision, tab: o.tab, edits, bad: kept, renames, newPool, renaming, renameText: renaming === null ? "" : o.renameText, held };
 }
 
 export function applyEdits(base: JsonObj | null, edits: readonly ConfEdit[]): JsonObj {
