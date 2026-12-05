@@ -3003,6 +3003,9 @@ let connected = false;
 let zone = "";
 const drafts = new Map();
 const pending = new Map();
+const refusals = new Map();
+const lastSend = new Map();
+let sendSeq = 0;
 const goneNote = new Map();
 const seenCards = new Set();
 const answered = new Set();
@@ -4944,6 +4947,7 @@ function patchCard(card, c) {
   setAttr(part(card, "bntext"), "title", tb ? tb.text : null);
   setAttr(part(card, "bnbtn"), "aria-label", "Inspect " + (c.label || c.id) + ", the top bottleneck");
   paintSending(card);
+  paintRefusal(card);
 }
 
 function paintSending(card) {
@@ -4997,7 +5001,7 @@ function startSend(c, kind, text, raw) {
   if (pending.has(c.id)) return;
   const card = cardEl(c.id);
   const secs = undoSecs();
-  const p = { kind, text, raw: raw === undefined ? text : raw, label: c.label || c.id, inst: inst(c), at: c.at, token: c.token, sent: false, ms: secs * 1000, until: Date.now() + secs * 1000 };
+  const p = { kind, text, raw: raw === undefined ? text : raw, label: c.label || c.id, inst: inst(c), at: c.at, ticket: c.ticket || "", token: c.token, n: ++sendSeq, sent: false, ms: secs * 1000, until: Date.now() + secs * 1000 };
   p.timer = setTimeout(() => fire(c.id), p.ms);
   pending.set(c.id, p);
   if (!undoTimer) undoTimer = setTimeout(undoTick, UNDO_TICK);
@@ -5020,6 +5024,7 @@ function undo(id) {
     paintSending(card);
     const first = card.querySelector(".act button");
     if (first) first.focus();
+    paintRefusal(card);
   }
   announce("Cancelled. Nothing was sent for " + id + ".");
   if (filtering()) schedule();
@@ -5043,6 +5048,8 @@ async function fire(id) {
     return;
   }
   p.sent = true;
+  lastSend.set(id, p.n);
+  refusals.delete(id);
   const card = cardEl(id);
   if (card) {
     const had = document.activeElement === part(card, "undo");
@@ -5061,17 +5068,44 @@ async function fire(id) {
     }
     goneNote.set(id, { inst: p.inst, text: p.kind === "dismiss" ? id + " dismissed" : id + " answered: " + p.text });
   } catch (e) {
-    if (pending.get(id) !== p) return;
+    if (pending.get(id) !== p) {
+      if (!pending.has(id)) refused(id, p, e.message, id + ": " + e.message);
+      return;
+    }
     pending.delete(id);
     const c2 = cardEl(id);
-    if (c2) {
-      paintSending(c2);
-      const err = part(c2, "err");
-      err.hidden = false;
-      setText(err, e.message);
-    }
-    announce(id + ": " + e.message, true);
+    if (c2) paintSending(c2);
+    refused(id, p, e.message, id + ": " + e.message);
   }
+}
+
+function decisionOf(token) { return String(token || "").split(".")[0]; }
+
+function movedNote(id, p, now) {
+  if (!now || now.at !== p.at || (now.ticket || "") === p.ticket || decisionOf(now.token) !== decisionOf(p.token)) return "";
+  return id + " moved to another ticket before it was sent. Nothing was sent.";
+}
+
+function sentence(t) { return /[.!?]$/.test(t) ? t : t + "."; }
+
+function refused(id, p, shown, said) {
+  const reply = p.kind === "answer" ? " Your reply was " + quote(p.text) + "." : "";
+  if (!p.sent || lastSend.get(id) === p.n) {
+    refusals.set(id, { decision: decisionOf(p.token), text: sentence(shown) + reply });
+    const el = cardEl(id);
+    if (el) paintRefusal(el);
+  }
+  announce(sentence(said) + reply, true);
+}
+
+function paintRefusal(card) {
+  const c = card._card;
+  const r = c && refusals.get(c.id);
+  if (!r) return;
+  const err = part(card, "err");
+  const mine = r.decision === decisionOf(c.token) && !card.classList.contains("gone");
+  err.hidden = !mine;
+  if (mine) setText(err, r.text);
 }
 
 function cardEl(id) {
@@ -5422,6 +5456,7 @@ function syncCards(cards, all) {
   cardBn = bottleneckOf(cards);
   const refocus = [];
   let handoff = null;
+  const moved = [];
   for (const [id, p] of pending) {
     const now = all.find((c) => c.id === id);
     if (now && inst(now) === p.inst) continue;
@@ -5434,12 +5469,15 @@ function syncCards(cards, all) {
       if (el && document.activeElement === part(el, "undo")) refocus.push(el);
       clearTimeout(p.timer);
       pending.delete(id);
-      announce(id + " was already resolved. Nothing was sent.");
+      const note = movedNote(id, p, now);
+      if (note) moved.push([id, p, note]);
+      else announce(id + " was already resolved. Nothing was sent.");
     }
   }
   const next = handoff && nextCard(list, handoff, new Set(sorted.map((c) => c.id)));
   if (handoff) document.activeElement.blur();
   const held = sync(list, sorted, { key: (c) => c.id, make: makeCard, patch: patchCard, gone: goneCard, live: live || (!!handoff && isLive(p)), quiet: firstState || refiltering });
+  for (const [id, p, note] of moved) refused(id, p, note, note);
   for (const el of refocus) if (el.isConnected) el.focus();
   if (next && next.isConnected) focusItem(list, next);
   else if (handoff) { setAttr(list, "tabindex", "-1"); list.focus(); }
@@ -5454,6 +5492,8 @@ function syncCards(cards, all) {
   foldSum("dec", none && filtering() ? "none match the filter" : cards.length + " waiting" + (blocked ? " · " + blocked + (blocked === 1 ? " blocker" : " blockers") : ""));
   setAttr(list, "aria-busy", null);
   for (const k of goneNote.keys()) if (!all.some((c) => c.id === k) && !cardEl(k)) goneNote.delete(k);
+  for (const k of refusals.keys()) if (!all.some((c) => c.id === k)) refusals.delete(k);
+  for (const k of lastSend.keys()) if (!all.some((c) => c.id === k) && !pending.has(k)) lastSend.delete(k);
 }
 
 function nextCard(list, from, wanted) {

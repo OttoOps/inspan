@@ -997,6 +997,53 @@ async fn card_actions_for_an_older_decision_with_the_same_id_do_nothing() {
 }
 
 #[tokio::test]
+async fn an_answer_sent_before_wf_adopt_moved_the_card_does_nothing() {
+    let s = start(H::new()).await;
+    join_board(&s.h, TICKET, "widgets#41").await;
+    s.h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#41 PR 1/1", "role": "worker"})).await;
+    let blocker = "**ACTION NEEDED:** sign in to GitHub, then reply \"retry\", here: `gh auth login`";
+    let id =
+        s.h.wf(WORKER, "send", json!({"kind": "blocker", "body": blocker})).await["card"].as_str().unwrap().to_string();
+    let seen = cards(&s.h).into_iter().find(|c| c["id"] == id).unwrap();
+    join_board(&s.h, BOSS, "widgets#41 again").await;
+    s.h.wf(BOSS, "adopt", json!({"from": TICKET})).await;
+    let moved = cards(&s.h).into_iter().find(|c| c["id"] == id).unwrap();
+    assert_eq!(moved["ticket"], BOSS);
+    assert_eq!(moved["at"], seen["at"]);
+    assert_ne!(moved["token"], seen["token"]);
+    let path = format!("/api/cards/{id}/answer");
+    for text in ["retry", "use the other account"] {
+        let stale = json!({"text": text, "at": seen["at"], "token": seen["token"]});
+        let r = s.post(&path, stale, Some(&s.csrf()), None).await;
+        assert_eq!(r.status(), 404);
+        let msg = r.json::<Value>().await.unwrap()["error"].as_str().unwrap_or_default().to_string();
+        assert!(msg.contains("moved to another ticket"), "{msg}");
+    }
+    assert!(sent_to(&s.h, BOSS).is_empty());
+    assert!(sent_to(&s.h, WORKER).is_empty());
+    assert!(cards(&s.h).iter().any(|c| c["id"] == id));
+    let fresh = json!({"text": "retry", "at": moved["at"], "token": moved["token"]});
+    assert_eq!(s.post(&path, fresh, Some(&s.csrf()), None).await.status(), 200);
+    assert_eq!(sent_to(&s.h, WORKER).len(), 1);
+}
+
+#[tokio::test]
+async fn a_self_adopt_keeps_the_card_token() {
+    let s = start(H::new()).await;
+    join_board(&s.h, TICKET, "widgets#41").await;
+    s.h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#41 PR 1/1", "role": "worker"})).await;
+    let blocker = "**ACTION NEEDED:** sign in to GitHub, then reply \"retry\", here: `gh auth login`";
+    let id =
+        s.h.wf(WORKER, "send", json!({"kind": "blocker", "body": blocker})).await["card"].as_str().unwrap().to_string();
+    let seen = cards(&s.h).into_iter().find(|c| c["id"] == id).unwrap();
+    s.h.wf(TICKET, "adopt", json!({"from": TICKET})).await;
+    let after = cards(&s.h).into_iter().find(|c| c["id"] == id).unwrap();
+    assert_eq!(after["token"], seen["token"]);
+    let answer = json!({"text": "retry", "at": seen["at"], "token": seen["token"]});
+    assert_eq!(s.post(&format!("/api/cards/{id}/answer"), answer, Some(&s.csrf()), None).await.status(), 200);
+}
+
+#[tokio::test]
 async fn a_reply_in_flight_resolves_only_the_card_it_answered() {
     let s = start(H::new()).await;
     join_board(&s.h, TICKET, "widgets#41").await;
@@ -2583,6 +2630,147 @@ async fn a_reply_is_not_sent_to_a_new_card_that_reuses_the_id() {
 emitState(base);
 card("a1").querySelector('[data-opt="1"]').dispatch("click");
 emitState({ ...base, cards: base.cards.map((c) => c.id === "a1" ? { ...c, at: "2099-01-01T00:00:00Z" } : c) });
+advance(6000);
+return { sent: answers().length, live: document.getElementById("live").textContent };
+"##,
+    );
+    assert_eq!(r["sent"], 0, "{r}");
+    assert_eq!(r["live"], "a1 was already resolved. Nothing was sent.", "{r}");
+}
+
+#[tokio::test]
+async fn a_reply_to_a_card_moved_to_another_ticket_is_shown_with_its_text() {
+    let (html, st) = two_gate_page().await;
+    let r = page_scenario(
+        &html,
+        &st,
+        r##"
+emitState(base);
+card("a1").querySelector('[data-opt="1"]').dispatch("click");
+emitState({ ...base, cards: base.cards.map((c) => c.id === "a1" ? { ...c, ticket: "mcp:heir", label: "widgets#41 again", token: c.token + ".1" } : c) });
+advance(6000);
+const err = card("a1").querySelector('[data-part="err"]');
+return { sent: answers().length, alert: document.getElementById("alert").textContent, err: err.hidden ? null : err.textContent };
+"##,
+    );
+    assert_eq!(r["sent"], 0, "{r}");
+    let said = "a1 moved to another ticket before it was sent. Nothing was sent. Your reply was \u{201c}merge\u{201d}.";
+    assert_eq!(r["alert"], said, "{r}");
+    assert_eq!(r["err"], said, "{r}");
+}
+
+const MOVED_REFUSAL: &str = "no open board card \"a1\" as you saw it: it moved to another ticket since, so nothing was done; read it again first";
+
+fn refusal_race(html: &str, st: &Value, order: &str, next: &str) -> Value {
+    let setup = r##"
+const waiting = [];
+fetchReply = (url) => /\/answer$/.test(url) ? new Promise((resolve) => waiting.push(resolve)) : Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); advance(100); };
+emitState(base);
+card("a1").querySelector('[data-opt="1"]').dispatch("click");
+advance(6000);
+const moved = { ...base, cards: base.cards.map((c) => c.id === "a1" ? { ...c, ticket: "mcp:heir", ...next(c) } : c) };
+const refuse = async () => { waiting[0]({ ok: false, status: 404, json: async () => ({ error: refusal }) }); await settle(); };
+"##;
+    let report = r##"
+const c = card("a1");
+const err = c.querySelector('[data-part="err"]');
+return {
+  sent: answers().length,
+  alert: document.getElementById("alert").textContent,
+  err: err.hidden ? null : err.textContent,
+  draft: c.querySelector("input").value,
+};
+"##;
+    let refusal = json!(MOVED_REFUSAL);
+    run_page_async(
+        html,
+        &format!(
+            "async () => {{\n{PAGE_HELPERS}\nconst base = {st};\nconst refusal = {refusal};\nconst next = {next};\n{setup}\n{order}\n{report}\n}}"
+        ),
+    )
+}
+
+#[tokio::test]
+async fn a_refused_reply_is_shown_whichever_lands_first_the_refusal_or_the_move() {
+    let (html, st) = two_gate_page().await;
+    let shown = format!("{MOVED_REFUSAL}. Your reply was \u{201c}merge\u{201d}.");
+    let same = "(c) => ({ token: c.token + \".1\" })";
+    for order in ["await refuse(); emitState(moved);", "emitState(moved); await refuse();"] {
+        let r = refusal_race(&html, &st, order, same);
+        assert_eq!(r["sent"], 1, "{order}: {r}");
+        assert_eq!(r["err"], shown, "{order}: {r}");
+        assert_eq!(r["alert"], format!("a1: {shown}"), "{order}: {r}");
+    }
+}
+
+#[tokio::test]
+async fn a_late_refusal_leaves_a_new_draft_on_the_moved_card_alone() {
+    let (html, st) = two_gate_page().await;
+    let order = r##"emitState(moved);
+card("a1").querySelector('[data-part="replybtn"]').dispatch("click");
+typeKeys("new words");
+await refuse();"##;
+    let r = refusal_race(&html, &st, order, "(c) => ({ token: c.token + \".1\" })");
+    assert_eq!(r["draft"], "new words", "{r}");
+    assert!(r["err"].as_str().unwrap().ends_with("Your reply was \u{201c}merge\u{201d}."), "{r}");
+}
+
+#[tokio::test]
+async fn a_late_refusal_stays_off_a_new_decision_that_reused_the_id() {
+    let (html, st) = two_gate_page().await;
+    let r = refusal_race(&html, &st, "emitState(moved); await refuse();", "() => ({ token: \"999\" })");
+    assert_eq!(r["err"], Value::Null, "{r}");
+    assert_eq!(r["draft"], "", "{r}");
+    assert_eq!(r["alert"], format!("a1: {MOVED_REFUSAL}. Your reply was \u{201c}merge\u{201d}."), "{r}");
+}
+
+#[tokio::test]
+async fn an_older_refusal_does_not_replace_a_newer_sends_refusal() {
+    let (html, st) = two_gate_page().await;
+    let order = r##"emitState(moved);
+card("a1").querySelector('[data-opt="1"]').dispatch("click");
+advance(6000);
+waiting[1]({ ok: false, status: 400, json: async () => ({ error: "the newer send failed" }) });
+await settle();
+await refuse();"##;
+    let r = refusal_race(&html, &st, order, "(c) => ({ token: c.token + \".1\" })");
+    assert_eq!(r["sent"], 2, "{r}");
+    assert_eq!(r["err"], "the newer send failed. Your reply was \u{201c}merge\u{201d}.", "{r}");
+}
+
+#[tokio::test]
+async fn an_undone_second_reply_leaves_the_first_replys_refusal_on_the_card() {
+    let (html, st) = two_gate_page().await;
+    let order = r##"emitState(moved);
+card("a1").querySelector('[data-opt="1"]').dispatch("click");
+card("a1").querySelector('[data-part="undo"]').dispatch("click");
+await refuse();"##;
+    let r = refusal_race(&html, &st, order, "(c) => ({ token: c.token + \".1\" })");
+    assert_eq!(r["sent"], 1, "{r}");
+    assert_eq!(r["err"], format!("{MOVED_REFUSAL}. Your reply was \u{201c}merge\u{201d}."), "{r}");
+}
+
+#[tokio::test]
+async fn a_shown_refusal_leaves_a_new_decision_held_by_dictation() {
+    let (html, st) = two_gate_page().await;
+    let order = r##"await refuse();
+dict.session = { slot: { field: card("a1").querySelector("input") } };
+emitState({ ...base, cards: base.cards.map((c) => c.id === "a1" ? { ...c, at: "2099-01-01T00:00:00Z", token: "999" } : c) });"##;
+    let r = refusal_race(&html, &st, order, "() => ({})");
+    assert_eq!(r["err"], Value::Null, "{r}");
+}
+
+#[tokio::test]
+async fn a_new_decision_on_another_ticket_with_the_same_id_and_time_is_not_a_move() {
+    let (html, st) = two_gate_page().await;
+    let r = page_scenario(
+        &html,
+        &st,
+        r##"
+emitState(base);
+card("a1").querySelector('[data-opt="1"]').dispatch("click");
+emitState({ ...base, cards: base.cards.map((c) => c.id === "a1" ? { ...c, ticket: "mcp:other", token: "999" } : c) });
 advance(6000);
 return { sent: answers().length, live: document.getElementById("live").textContent };
 "##,

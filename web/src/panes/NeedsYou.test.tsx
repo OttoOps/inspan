@@ -623,6 +623,37 @@ describe("Needs you pane", () => {
     expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ token: "tok-2" }), { text: "merge" });
   });
 
+  it("drops a waiting reply when its card moves to another ticket and says where", async () => {
+    const { api, user, emit } = await mount(boardState({ cards: [card()] }));
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await emit(boardState({ rev: 2, cards: [card({ ticket: "th-heir", label: "widgets#12 again", token: "tok-1.1" })] }));
+    await tick(5000);
+    expect(api.answerCard).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("c1 moved to another ticket before it was sent. Nothing was sent. Your reply was “merge”.");
+  });
+
+  it("says a new decision on another ticket with the same id and time was already resolved", async () => {
+    const { api, user, emit } = await mount(boardState({ cards: [card()] }));
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await emit(boardState({ rev: 2, cards: [card({ ticket: "th-other", token: "tok-9" })] }));
+    await tick(5000);
+    expect(api.answerCard).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("c1 was already resolved. Nothing was sent.");
+  });
+
+  it("keeps the reply in the notice when the server refuses it after the card moved", async () => {
+    let refuse: (e: unknown) => void = () => {};
+    const { user, emit } = await mount(boardState({ cards: [card()] }), {
+      api: { answerCard: vi.fn<BoardApi["answerCard"]>(() => new Promise((_, reject) => (refuse = reject))) },
+    });
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await tick(5000);
+    await emit(boardState({ rev: 2, cards: [card({ ticket: "th-heir", label: "widgets#12 again", token: "tok-1.1" })] }));
+    const refusal = 'no open board card "c1" as you saw it: it moved to another ticket since, so nothing was done; read it again first';
+    await act(async () => refuse(new ApiError("http", refusal, 404)));
+    expect(screen.getByRole("alert")).toHaveTextContent(`c1: ${refusal}. Your reply was “merge”.`);
+  });
+
   it("keeps an unsent custom reply when the pane unmounts and comes back", async () => {
     const { user } = await mount(boardState({ cards: [card()] }));
     await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");

@@ -1,6 +1,7 @@
 import {
   cardInstance,
   cardKey,
+  cardMovedNote,
   type AskReply,
   type BoardApi,
   type CardContext,
@@ -343,8 +344,9 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   function dropSuperseded(board: BoardState): void {
     for (const [key, meta] of waiting) {
       if (board.cards.some((c) => cardKey(c) === key)) continue;
-      const replaced = board.cards.some((c) => c.id === meta.id);
-      undo.drop(key, replaced ? `${meta.id} was already resolved. Nothing was sent.` : `${meta.id} was resolved elsewhere. Nothing was sent.`);
+      const replaced = board.cards.find((c) => c.id === meta.id);
+      const moved = cardMovedNote(state.board?.cards.find((c) => cardKey(c) === key), replaced);
+      undo.drop(key, moved ?? (replaced ? `${meta.id} was already resolved. Nothing was sent.` : `${meta.id} was resolved elsewhere. Nothing was sent.`));
     }
   }
 
@@ -685,7 +687,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     return () => {
       if (state.connection !== "live") return `${card.id} was not sent because the board is offline. Send it again after it reconnects.`;
       const current = state.board?.cards.find((c) => c.id === card.id);
-      if (!current || cardInstance(current) !== want) return `${card.id} was already resolved. Nothing was sent.`;
+      if (!current || cardInstance(current) !== want) return cardMovedNote(card, current) ?? `${card.id} was already resolved. Nothing was sent.`;
       return null;
     };
   }
