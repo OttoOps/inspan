@@ -515,6 +515,50 @@ describe("Dependency graph pane", () => {
     ]);
   });
 
+  it("moves focus to the same action on the next pending change after Confirm or Skip", async () => {
+    const change = (id: string, n: number, status = "pending"): JsonValue => ({ id, kind: "priority", issue: `acme/widgets#${n}`, issueLabel: `widgets#${n}`, value: "high", reason: "", status });
+    const triage = (...changes: JsonValue[]): JsonValue => ({ id: "t3", status: "ready", issueCount: 3, changes });
+    const applyTriage = vi.fn(async () => ({ ok: true, applied: 1, triage: triage(change("c1", 1, "applied"), change("c2", 2), change("c3", 3)) }));
+    const dismissTriage = vi.fn(async () => ({ dismissed: false, triage: triage(change("c1", 1, "applied"), change("c2", 2, "dismissed"), change("c3", 3)) }));
+    const { user } = await mountPane(<GraphPane />, flowState({ flowTriage: triage(change("c1", 1), change("c2", 2), change("c3", 3)) }), {
+      flow: graphView(),
+      api: { applyTriage, dismissTriage },
+    });
+    await settle();
+    const act = (id: string, a: string) => document.querySelector<HTMLElement>(`[data-change-id="${id}"] [data-act="${a}"]`);
+    await user.click(act("c1", "apply")!);
+    await settle();
+    expect(act("c1", "apply")).toBeNull();
+    expect(document.activeElement).toBe(act("c2", "apply"));
+    await user.click(act("c2", "dismiss")!);
+    await settle();
+    expect(document.activeElement).toBe(act("c3", "dismiss"));
+  });
+
+  it("holds Confirm, Confirm all and Replace parent while another graph change saves", async () => {
+    let done: (v: never) => void = () => {};
+    const editEdge = vi.fn(() => new Promise<never>((r) => (done = r)));
+    const flowTriage: JsonValue = {
+      id: "t3",
+      status: "ready",
+      issueCount: 2,
+      changes: [{ id: "c1", kind: "parent", issue: "acme/widgets#4", issueLabel: "widgets#4", target: "acme/widgets#5", targetLabel: "widgets#5", reason: "", status: "pending", conflict: true }],
+    };
+    const applyTriage = vi.fn(async () => ({ ok: true }));
+    const { user, store } = await mountPane(<GraphPane />, flowState({ flowTriage }), { flow: graphView(), api: { editEdge, applyTriage } });
+    await settle();
+    const box = screen.getByRole("region", { name: "DAG triage proposals" });
+    const btn = (name: string) => within(box).getByRole("button", { name });
+    act(() => void store.editEdge({ action: "add", from: "acme/widgets#2", to: "acme/widgets#3", kind: "blockedBy" }));
+    for (const name of ["Confirm", "Confirm all (1)", "Replace parent"]) expect(btn(name)).toHaveAttribute("aria-disabled", "true");
+    expect(btn("Skip")).not.toHaveAttribute("aria-disabled");
+    await user.click(btn("Confirm"));
+    expect(applyTriage).not.toHaveBeenCalled();
+    await act(async () => done({ ok: true } as never));
+    await settle();
+    expect(btn("Confirm")).not.toHaveAttribute("aria-disabled");
+  });
+
   it("shows why triage could not start", async () => {
     const startTriage = vi.fn(async () => {
       throw new Error("a triage is already running");
