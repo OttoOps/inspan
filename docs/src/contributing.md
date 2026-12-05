@@ -426,11 +426,21 @@ the mutants round-robin at 245 seconds a mutant, into at most 254 shards
 plus 0-2 by run number.
 
 Each shard grades the mutants the plan gave it, passing cargo-mutants one
-anchored, escaped `--re` per mutant name. Each shard job has 90 minutes.
+anchored, escaped `--re` per mutant name. Before it grades, it runs `cargo
+mutants --list` with the same arguments and fails, naming them, if cargo-mutants
+would grade any mutant outside its list. Each shard job has 90 minutes.
 cargo-mutants runs in a scope that is stopped after 80 minutes, and
 `.cargo/mutants.toml`'s timeout multipliers stop any one mutant at twice the
 baseline's time. A shard stopped at 80 minutes still uploads the mutants it
 graded, and its job passes with a warning.
+
+The nightly runs cargo-mutants built from upstream commit
+`b00aff0c6ca0670bccdf4eb2ece9e15c4c35c8b9`, which makes `--re` filter "delete
+field" mutants; 27.1.0 grades every one of them in every shard (ADR 0041). The
+`build cargo-mutants` job builds it once, caches it by that SHA, and hands
+the same binary to the plan, matrix and finish jobs. `mutants-diff.yml` stays
+on 27.1.0, since it passes no `--re`. Both go back to a release once one
+carries the fix.
 
 **Finishing the leftovers.** Once every shard has ended, the `find leftovers`
 job lists the planned mutants that no shard graded, from stopped shards and
