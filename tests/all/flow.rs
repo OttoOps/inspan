@@ -11510,11 +11510,15 @@ async fn a_launch_at_the_cap_rechecks_a_ticket_whose_slug_github_redirects_to_th
     assert!(tree_row(&h, "mcp:w10")["isEpicWatcher"].is_null());
     h.github.alias_repo(REPO, GIZMOS);
     issue(&h, TOOLS, 5, &[], 5);
+    issue(&h, TOOLS, 6, &[], 6);
+    h.github.set_parent(TOOLS, 6, (TOOLS, 5));
 
     let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/tools#5', project: 'p-widgets' })").await);
 
     assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["epicRun"]["preview"]["target"]["epic"], "acme/tools#5", "the epic-preview claim rechecks too: {r}");
 }
+
 #[tokio::test]
 async fn a_ticket_starting_through_init_on_a_recreated_slug_is_not_the_runs_watcher() {
     let h = a_run_moved_off_a_cached_redirect().await;
