@@ -11497,6 +11497,77 @@ async fn a_dispatch_rechecks_the_boards_watcher_slugs_before_it_checks_the_ticke
 }
 
 #[tokio::test]
+async fn a_launch_at_the_cap_rechecks_a_ticket_whose_slug_github_redirects_to_the_run_again() {
+    let mut h = a_run_moved_off_a_cached_redirect().await;
+    h.config = Config::from_value(json!({
+        "maxTicketsTotal": 2,
+        "flow": {"repos": [REPO, TOOLS], "optIn": {"label": FLOW}, "maxTickets": 1, "launch": "ask"},
+    }))
+    .unwrap();
+    h.reopen();
+    ticket(&h, "mcp:w10", REPO_10).await;
+    h.app.wf.board_tick().await.unwrap();
+    assert!(tree_row(&h, "mcp:w10")["isEpicWatcher"].is_null());
+    h.github.alias_repo(REPO, GIZMOS);
+    issue(&h, TOOLS, 5, &[], 5);
+    issue(&h, TOOLS, 6, &[], 6);
+    h.github.set_parent(TOOLS, 6, (TOOLS, 5));
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/tools#5', project: 'p-widgets' })").await);
+
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["epicRun"]["preview"]["target"]["epic"], "acme/tools#5", "the epic-preview claim rechecks too: {r}");
+}
+
+#[tokio::test]
+async fn answering_a_launch_card_at_the_cap_rechecks_a_ticket_whose_slug_redirects_to_the_run_again() {
+    let mut h = a_run_moved_off_a_cached_redirect().await;
+    h.config = Config::from_value(json!({
+        "maxTicketsTotal": 3,
+        "flow": {"repos": [TOOLS], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
+    }))
+    .unwrap();
+    h.reopen();
+    ticket(&h, "mcp:w10", "widgets#10").await;
+    h.app.wf.board_tick().await.unwrap();
+    assert!(tree_row(&h, "mcp:w10")["isEpicWatcher"].is_null());
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-tools", "/src/tools")]);
+    h.remotes.set("/src/tools", "git@github.com:acme/tools.git");
+    issue(&h, TOOLS, 5, &[FLOW], 5);
+    let card = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+    ticket(&h, "mcp:t9", "other#9").await;
+    let u11 = join_launched(&h, 11).await;
+    h.wf(&u11, "send", json!({"kind": "handoff", "body": "done"})).await;
+    ticket(&h, "mcp:t8", "other#8").await;
+    h.github.alias_repo(REPO, GIZMOS);
+
+    let r = h.app.wf.answer(&card, "launch").await.unwrap();
+
+    assert_eq!(r["launched"]["ok"], true, "{r}");
+    assert_eq!(r["launched"]["label"], "tools#5", "{r}");
+}
+
+#[tokio::test]
+async fn a_launch_at_the_cap_with_no_epic_preview_rechecks_a_ticket_whose_slug_redirects_to_the_run_again() {
+    let mut h = a_run_moved_off_a_cached_redirect().await;
+    h.config = Config::from_value(json!({
+        "maxTicketsTotal": 2,
+        "flow": {"repos": [REPO, TOOLS], "optIn": {"label": FLOW}, "maxTickets": 1, "launch": "off"},
+    }))
+    .unwrap();
+    h.reopen();
+    ticket(&h, "mcp:w10", REPO_10).await;
+    h.app.wf.board_tick().await.unwrap();
+    assert!(tree_row(&h, "mcp:w10")["isEpicWatcher"].is_null());
+    h.github.alias_repo(REPO, GIZMOS);
+    issue(&h, TOOLS, 5, &[], 5);
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/tools#5', project: 'p-widgets' })").await);
+
+    assert_eq!(r["ok"], true, "{r}");
+}
+
+#[tokio::test]
 async fn a_ticket_starting_through_init_on_a_recreated_slug_is_not_the_runs_watcher() {
     let h = a_run_moved_off_a_cached_redirect().await;
     h.fake.put(inspan::fake::thread("mcp:u10", "running", T0));
