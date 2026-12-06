@@ -1,5 +1,3 @@
-export const V2_HOME = "/v2/";
-
 export interface AuthView {
   title: string;
   desc: string;
@@ -18,13 +16,11 @@ function obj(v: unknown): Obj | null {
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
-export function pairLink(pairingUrl: string, path: string): string {
-  const base = pairingUrl.startsWith("/") && !pairingUrl.startsWith("//") ? pairingUrl : "/pair";
-  if (!path.startsWith("/v2")) return base;
-  return `${base}${base.includes("?") ? "&" : "?"}next=${encodeURIComponent(V2_HOME)}`;
+export function pairLink(pairingUrl: string): string {
+  return pairingUrl.startsWith("/") && !pairingUrl.startsWith("//") ? pairingUrl : "/pair";
 }
 
-export function authView(status: number, data: unknown, everConnected: boolean, path: string): AuthView {
+export function authView(status: number, data: unknown, everConnected: boolean): AuthView {
   const d = obj(data);
   const auth = obj(d?.auth);
   const kind = str(auth?.kind) || (status === 403 ? "forbidden" : "pairing");
@@ -38,11 +34,9 @@ export function authView(status: number, data: unknown, everConnected: boolean, 
         ? "This browser's remote session is no longer valid. Pair this device again to continue."
         : "This browser needs a remote pairing session to open the board.",
       login: null,
-      hint: path.startsWith("/v2")
-        ? "Run on the host, then choose Open pairing page and paste the link it prints there, to come back to this board:"
-        : "Run on the host, then scan the QR code or open the pairing link:",
+      hint: "Run on the host, then scan the QR code or open the pairing link:",
       cmd: "inspan board pair",
-      pairHref: pairLink(str(auth?.pairingUrl), path),
+      pairHref: pairLink(str(auth?.pairingUrl)),
     };
   } else if (kind === "tailscale_denied") {
     const login = str(auth?.login);

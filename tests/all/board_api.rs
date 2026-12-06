@@ -1,0 +1,596 @@
+use inspan::board::BOARD;
+use inspan::config::Config;
+use inspan::config_edit::Document;
+use inspan::fake::{project, pull_request};
+use inspan::store::Pending;
+use serde_json::{Value, json};
+
+use crate::board::{Srv, install_skills, join_board, pairing_config, setup_done, snapshot, start, tailscale_config};
+use crate::common::*;
+use crate::flow::{capped, issue, labels};
+
+const REPO: &str = "acme/widgets";
+const TOOLS: &str = "acme/tools";
+const FLOW: &str = "flow";
+
+async fn closed_ask(h: &H, question: &str) {
+    let a = h.app.wf.ask(question).await.unwrap();
+    let thread = a["thread"].as_str().unwrap().to_string();
+    h.fake.update(&thread, json!({"status": "completed"}));
+    h.fake.set_items(&thread, vec![json!({"type": "assistant_message", "position": 1, "text": "all quiet"})]);
+    h.app.wf.check_asks(None).await.unwrap();
+}
+
+async fn state_and_health(s: &Srv) -> (Value, Value) {
+    let st = s.get("/api/state").await;
+    let health = s.get("/healthz").await;
+    (st, health)
+}
+
+fn skills_home(h: &H) -> std::path::PathBuf {
+    h.dir.path().join("home")
+}
+
+fn node<'a>(f: &'a Value, id: &str) -> &'a Value {
+    f["graph"]["nodes"].as_array().unwrap().iter().find(|n| n["id"] == id).unwrap_or_else(|| panic!("no {id}: {f}"))
+}
+
+async fn ticket(h: &H, thread: &str, label: &str) {
+    h.fake.put(inspan::fake::thread(thread, "running", T0));
+    join_board(h, thread, label).await;
+}
+
+fn pending(h: &H, label: &str, project: Option<&str>, issue: Option<&str>) -> Pending {
+    Pending {
+        parent: BOARD.into(),
+        label: label.into(),
+        role: "ticket".into(),
+        params: h.app.wf.config().link_params("overseer", "ticket").unwrap(),
+        at: T0.into(),
+        reported: false,
+        thread: None,
+        link: None,
+        project: project.map(Into::into),
+        identity: inspan::store::Identity { issue: issue.map(Into::into), ..Default::default() },
+        brief: None,
+        nudged: None,
+        unlinked: false,
+        launch: Default::default(),
+        launch_id: None,
+        profile: None,
+    }
+}
+
+fn settings_file(s: &Srv) -> std::path::PathBuf {
+    s.h.dir.path().join("inspan-config.json")
+}
+
+async fn save_settings(s: &Srv, file: Value) -> (u16, Value) {
+    let revision = s.get("/api/settings").await["revision"].clone();
+    let r = s
+        .http
+        .put(format!("{}/api/settings", s.base))
+        .header("X-Inspan-CSRF", s.csrf())
+        .json(&json!({"revision": revision, "file": file}))
+        .send()
+        .await
+        .unwrap();
+    (r.status().as_u16(), r.json().await.unwrap())
+}
+
+async fn remote_get(s: &Srv, route: &str, host: &str, extra: &[(&str, &str)]) -> u16 {
+    let mut req = s.http.get(format!("{}{route}", s.base)).header("Host", host).header("X-Forwarded-Proto", "https");
+    for (k, v) in extra {
+        req = req.header(*k, *v);
+    }
+    req.send().await.unwrap().status().as_u16()
+}
+
+#[tokio::test]
+async fn settle_done_reaches_a_closed_ask_behind_eight_open_ones() {
+    let s = start(H::new()).await;
+    closed_ask(&s.h, "Old?").await;
+    for n in 0..8 {
+        s.h.app.wf.ask(&format!("Open {n}?")).await.unwrap();
+    }
+    let st = snapshot(&s.h);
+    let asks = st["asks"].as_array().unwrap();
+    assert_eq!(asks.len(), 8);
+    assert!(asks.iter().all(|a| a["status"] == "running"), "{st}");
+    assert_eq!(st["counts"]["closedAsks"], 1);
+    let r = s.post("/api/settle-done", json!({}), Some(&s.csrf()), None).await;
+    assert_eq!(r.json::<Value>().await.unwrap(), json!({"tickets": 0, "asks": 1}));
+    let st = snapshot(&s.h);
+    assert_eq!(st["counts"]["closedAsks"], 0);
+    assert_eq!(st["settled"]["asks"][0]["question"], "Old?");
+}
+
+#[tokio::test]
+async fn the_state_carries_the_undo_secs_setting() {
+    let config = Config::from_value(json!({"board": {"undoSecs": 7}})).unwrap();
+    let s = start(H::build(Vec::new(), config)).await;
+    assert_eq!(s.get("/api/state").await["service"]["undoSecs"], 7);
+}
+
+#[tokio::test]
+async fn a_running_workers_open_pr_stays_tracked_beside_its_merged_side_pr() {
+    let s = start(H::new()).await;
+    join_board(&s.h, TICKET, "widgets#41").await;
+    let join =
+        json!({"parent": TICKET, "label": "#41 PR 1/1", "role": "worker", "issue": "acme/widgets#41", "part": "1/1"});
+    s.h.wf(WORKER, "join", join).await;
+    let head = "1111111111111111111111111111111111111111";
+    let mut pr = inspan::fake::github_pr(head, "BLOCKED", false);
+    pr["body"] = json!("## Summary\n\nFix the board.\n\nRefs #41\n");
+    s.h.github.set_pr("acme/widgets", 462, pr);
+    let opened = json!({"event": "opened", "repo": "acme/widgets", "pr": 462, "head": head,
+        "publishing": "Publishing: no format set by the repo; passes: none configured", "checks": "pending"});
+    s.h.wf(WORKER, "pr", opened).await;
+    s.h.fake.update(WORKER, json!({"status": "running"}));
+    s.h.fake
+        .set_prs(WORKER, vec![pull_request("acme/widgets", 462, "open"), pull_request("acme/widgets", 464, "merged")]);
+    s.h.tick(1).await;
+
+    let st = s.get("/api/state").await;
+    let t = st["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#41").unwrap();
+    let w = &t["workers"][0];
+    assert_eq!(
+        (&w["pr"]["number"], &w["pr"]["state"], &w["done"]),
+        (&json!(462), &json!("open"), &json!(false)),
+        "{w}"
+    );
+    assert_eq!(w["otherPrs"][0]["number"], 464, "{w}");
+    assert_eq!(w["prTracked"], true, "{w}");
+    assert_eq!(t["progress"], json!({"step": 1, "of": 1, "merged": 0}), "{t}");
+
+    s.h.fake.set_prs(
+        WORKER,
+        vec![pull_request("acme/widgets", 462, "merged"), pull_request("acme/widgets", 464, "merged")],
+    );
+    s.h.tick(2).await;
+    let st = s.get("/api/state").await;
+    let t = st["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#41").unwrap();
+    assert_eq!((&t["workers"][0]["pr"]["number"], &t["workers"][0]["prTracked"]), (&json!(462), &json!(true)), "{t}");
+    assert_eq!(t["progress"]["merged"], 1, "{t}");
+}
+
+#[test]
+fn the_board_layout_is_dispatch_or_workspace_and_defaults_to_dispatch() {
+    assert!(Config::from_value(json!({"board": {"layout": "grid"}})).is_err());
+    let workspace = Config::from_value(json!({"board": {"layout": "workspace"}})).unwrap();
+    assert_eq!(workspace.board.layout, inspan::config::BoardLayout::Workspace);
+    assert_eq!(Config::default().board.layout, inspan::config::BoardLayout::Dispatch);
+}
+
+#[tokio::test]
+async fn state_and_healthz_offer_a_newer_release() {
+    let s = start(H::new()).await;
+    let st = s.get("/api/state").await;
+    assert!(st["service"]["update"].is_null(), "no release is known before a check: {st}");
+    s.h.app.wf.set_release(inspan::release::Version::parse("9.9.9").unwrap());
+    let st = s.get("/api/state").await;
+    let u = &st["service"]["update"];
+    assert_eq!((u["latest"].as_str(), u["available"].as_bool()), (Some("9.9.9"), Some(true)), "{st}");
+    assert!(u["notes"].as_str().unwrap().ends_with("/releases/tag/v9.9.9"), "{u}");
+    assert_eq!(s.get("/healthz").await["update"]["latest"], "9.9.9");
+}
+
+#[tokio::test]
+async fn stale_skills_and_a_missing_rule_show_in_healthz_and_state() {
+    let s = start(H::new()).await;
+    let home = skills_home(&s.h);
+    install_skills(&home, "0.0.1");
+    setup_done(&home);
+    s.h.app.wf.refresh_skills();
+    let (st, health) = state_and_health(&s).await;
+    let k = &health["skills"];
+    assert_eq!(k, &st["service"]["skills"], "/healthz and /api/state report one view");
+    assert_eq!(
+        (k["release"].as_str(), k["installed"].as_str()),
+        (Some(env!("CARGO_PKG_VERSION")), Some("0.0.1")),
+        "{k}"
+    );
+    assert_eq!((k["present"].as_bool(), k["current"].as_bool()), (Some(true), Some(false)), "{k}");
+    assert_eq!(k["fixes"], json!(["inspan skills update"]), "{k}");
+    let missing: Vec<(&str, &str)> = k["missingSteps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| (m["id"].as_str().unwrap(), m["fix"].as_str().unwrap()))
+        .collect();
+    assert_eq!(missing, [("rule:filed-issues", "inspan skills update")], "{k}");
+}
+
+#[tokio::test]
+async fn skills_newer_than_the_service_report_the_restart_as_the_fix() {
+    let restart = inspan::platform::SERVICE.restart;
+    let s = start(H::new()).await;
+    let home = skills_home(&s.h);
+    install_skills(&home, "99.0.0");
+    setup_done(&home);
+    s.h.app.wf.refresh_skills();
+    let (st, health) = state_and_health(&s).await;
+    let k = &health["skills"];
+    assert_eq!(k, &st["service"]["skills"]);
+    assert_eq!((k["installed"].as_str(), k["serviceStale"].as_bool()), (Some("99.0.0"), Some(true)), "{k}");
+    assert_eq!(
+        (k["current"].as_bool(), &k["fix"], &k["fixes"]),
+        (Some(false), &json!(restart), &json!([restart])),
+        "{k}"
+    );
+}
+
+#[tokio::test]
+async fn the_rule_alone_missing_is_a_setup_step_and_clears_after_update() {
+    let s = start(H::new()).await;
+    let home = skills_home(&s.h);
+    install_skills(&home, env!("CARGO_PKG_VERSION"));
+    setup_done(&home);
+    let k = result(&s.h.exec("async () => wf.status()").await)["skills"].clone();
+    assert_eq!((k["fix"].is_null(), k["current"].as_bool()), (true, Some(false)), "{k}");
+    assert_eq!(k["fixes"], json!(["inspan skills update"]), "{k}");
+    let (st, health) = state_and_health(&s).await;
+    assert_eq!(health["skills"], k);
+    assert_eq!(st["service"]["skills"], k);
+    inspan::steps::apply(&inspan::steps::Env::under(&home, None), &inspan::skills::Bundle::embedded()).unwrap();
+    let (_, health) = state_and_health(&s).await;
+    assert_eq!(health["skills"]["current"], false, "a read between watcher passes is served from the cache");
+    let mut events = s.h.app.wf.subscribe();
+    let fresh = result(&s.h.exec("async () => (await wf.status()).skills").await);
+    assert_eq!((fresh["current"].as_bool(), &fresh["fixes"]), (Some(true), &json!([])), "{fresh}");
+    assert!(events.try_recv().is_ok(), "a changed report pushes a board update");
+    let (st, health) = state_and_health(&s).await;
+    assert_eq!(health["skills"], fresh);
+    assert_eq!(st["service"]["skills"], fresh);
+}
+
+#[tokio::test]
+async fn an_npx_skills_install_reports_skew_with_the_take_over_fix() {
+    let s = start(H::new()).await;
+    let home = skills_home(&s.h);
+    install_skills(&home, env!("CARGO_PKG_VERSION"));
+    std::fs::remove_file(inspan::skills::Paths::under(&home, None).manifest).unwrap();
+    let lock = json!({"version": 3, "skills": {"inspan-worker": {"source": "OttoOps/inspan", "commit": "8e179c3"}}});
+    std::fs::write(home.join(".agents").join(".skill-lock.json"), lock.to_string()).unwrap();
+    s.h.app.wf.refresh_skills();
+    let (st, health) = state_and_health(&s).await;
+    let k = &health["skills"];
+    assert_eq!(k, &st["service"]["skills"]);
+    assert_eq!(k["foreign"]["tool"], "npx skills", "{k}");
+    assert_eq!(k["installed"], Value::Null, "{k}");
+    assert_eq!(k["fixes"][0], "inspan skills install --take-over", "{k}");
+}
+
+#[tokio::test]
+async fn a_machine_without_the_skills_reports_them_absent_with_the_install_fix() {
+    let s = start(H::new()).await;
+    let (st, health) = state_and_health(&s).await;
+    let k = &health["skills"];
+    assert_eq!(k, &st["service"]["skills"]);
+    assert_eq!((k["present"].as_bool(), k["current"].as_bool()), (Some(false), Some(false)), "{k}");
+    assert_eq!(k["fixes"][0], "inspan skills install", "{k}");
+}
+
+#[tokio::test]
+async fn a_new_slot_or_a_broken_config_names_the_setup_skill() {
+    let s = start(H::new()).await;
+    let home = skills_home(&s.h);
+    install_skills(&home, env!("CARGO_PKG_VERSION"));
+    setup_done(&home);
+    let env = inspan::steps::Env::under(&home, None);
+    inspan::steps::apply(&env, &inspan::skills::Bundle::embedded()).unwrap();
+    let mut cfg: Value = serde_json::from_str(&std::fs::read_to_string(&env.config).unwrap()).unwrap();
+    cfg["steps"].as_array_mut().unwrap().retain(|id| id != "slot:models");
+    std::fs::write(&env.config, cfg.to_string()).unwrap();
+    let k = result(&s.h.exec("async () => (await wf.status()).skills").await);
+    assert_eq!(
+        (k["current"].as_bool(), &k["fixes"]),
+        (Some(true), &json!(["run inspan-setup: new slot models"])),
+        "{k}"
+    );
+    assert_eq!(s.get("/api/state").await["service"]["skills"], k);
+    std::fs::write(&env.config, "{not json").unwrap();
+    let k = result(&s.h.exec("async () => (await wf.status()).skills").await);
+    assert_eq!(k["configState"], "problem", "{k}");
+    let fix = k["fixes"][0].as_str().unwrap();
+    assert!(fix.starts_with("fix ") && fix.ends_with("workflow.json, then run inspan-setup"), "{k}");
+    assert_eq!(s.get("/api/state").await["service"]["skills"], k);
+}
+
+#[tokio::test]
+async fn the_manifest_and_icons_are_self_contained_and_sit_behind_the_remote_guards() {
+    use inspan::clock::Clock;
+    use inspan::config::RemoteOrigin;
+    use inspan::pairing;
+
+    let assets = ["/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", "/pcm-worklet.js"];
+    let off = start(H::new()).await;
+
+    let mf = off.http.get(format!("{}/manifest.webmanifest", off.base)).send().await.unwrap();
+    assert_eq!(mf.status(), 200);
+    assert!(mf.headers()["content-type"].to_str().unwrap().starts_with("application/manifest+json"));
+    assert_eq!(mf.headers()["cache-control"], "no-store");
+    assert_eq!(mf.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(mf.headers()["content-security-policy"], "default-src 'none'; frame-ancestors 'none'");
+    let mf_json: Value = mf.json().await.unwrap();
+    assert_eq!(mf_json["name"], "Inspan");
+    assert_eq!(mf_json["start_url"], "/");
+    assert_eq!(mf_json["display"], "standalone");
+    let icon_srcs: Vec<&str> =
+        mf_json["icons"].as_array().unwrap().iter().map(|i| i["src"].as_str().unwrap()).collect();
+    assert_eq!(icon_srcs, vec!["/icon.svg", "/icon-192.png", "/icon-512.png"]);
+
+    let svg = off.http.get(format!("{}/icon.svg", off.base)).send().await.unwrap();
+    assert_eq!(svg.status(), 200);
+    assert!(svg.headers()["content-type"].to_str().unwrap().starts_with("image/svg+xml"));
+    assert_eq!(svg.headers()["content-security-policy"], "default-src 'none'; frame-ancestors 'none'");
+    let svg_body = svg.text().await.unwrap();
+    let svg_no_ns = svg_body.replace(r#"xmlns="http://www.w3.org/2000/svg""#, "");
+    assert!(
+        svg_body.starts_with("<svg ")
+            && !svg_no_ns.contains("http://")
+            && !svg_no_ns.contains("https://")
+            && !svg_body.to_lowercase().contains("<script")
+    );
+
+    for png_route in ["/icon-192.png", "/icon-512.png"] {
+        let r = off.http.get(format!("{}{png_route}", off.base)).send().await.unwrap();
+        assert_eq!(r.status(), 200, "{png_route}");
+        assert_eq!(r.headers()["content-type"], "image/png");
+        let bytes = r.bytes().await.unwrap();
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "{png_route} must be a valid PNG");
+    }
+
+    for route in assets {
+        assert_eq!(remote_get(&off, route, "board.acme.example:47732", &[]).await, 403, "remote off GET {route}");
+    }
+
+    let sp = start(H::build(Vec::new(), pairing_config())).await;
+    let origin = RemoteOrigin::parse("https://board.acme.example:47732").unwrap();
+    let minted = pairing::mint_pairing_token(&sp.h.app.store, &origin, Some("Phone"), sp.h.clock.now()).unwrap();
+    let (raw_session, _) =
+        pairing::redeem_pairing_token(&sp.h.app.store, &minted.token, None, sp.h.clock.now()).unwrap().unwrap();
+    let cookie = format!("{}={raw_session}", pairing::SESSION_COOKIE);
+    for route in assets {
+        let host = "board.acme.example:47732";
+        assert_eq!(remote_get(&sp, route, host, &[]).await, 401, "pairing unauth GET {route}");
+        assert_eq!(remote_get(&sp, route, host, &[("Cookie", &cookie)]).await, 200, "pairing auth GET {route}");
+    }
+
+    let ht = H::build(Vec::new(), tailscale_config(None, false));
+    ht.tailscale.set_host_login("alice@acme.example");
+    let st = start(ht).await;
+    for route in assets {
+        let host = "box.acme.ts.net:47732";
+        assert_eq!(remote_get(&st, route, host, &[]).await, 401, "tailscale missing GET {route}");
+        let bob = [("Tailscale-User-Login", "bob@acme.example")];
+        assert_eq!(remote_get(&st, route, host, &bob).await, 403, "tailscale denied GET {route}");
+        let alice = [("Tailscale-User-Login", "alice@acme.example")];
+        assert_eq!(remote_get(&st, route, host, &alice).await, 200, "tailscale allowed GET {route}");
+    }
+}
+
+#[tokio::test]
+async fn the_pcm_worklet_is_served_same_origin_and_self_contained() {
+    let s = start(H::new()).await;
+    let r = s.http.get(format!("{}/pcm-worklet.js", s.base)).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(r.headers()["content-type"].to_str().unwrap().starts_with("text/javascript"));
+    assert_eq!(r.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    let js = r.text().await.unwrap();
+    assert!(js.contains(r#"registerProcessor("t3-pcm", PcmProcessor)"#), "{js}");
+    assert!(
+        js.contains("const OUT_RATE = 16000;") && js.contains("const CHUNK = 8000;") && js.contains("const TAPS = 63;")
+    );
+    assert!(
+        !js.contains("import ") && !js.contains("fetch(") && !js.contains("http"),
+        "the worklet must stay self-contained"
+    );
+}
+
+#[tokio::test]
+async fn the_state_counts_every_open_ticket_and_pending_launch_against_the_cap() {
+    let h = capped(3, 2, "ask");
+    ticket(&h, "mcp:t8", "gadgets#8").await;
+    ticket(&h, "mcp:t9", "other#9").await;
+    h.app.store.pending_put(&pending(&h, "tools#9", None, None)).unwrap();
+    let s = start(h).await;
+    let st = s.get("/api/state").await;
+    assert_eq!(
+        (&st["openTickets"], &st["flowMaxTickets"], &st["maxTicketsTotal"]),
+        (&json!(3), &json!(2), &json!(3)),
+        "{st}"
+    );
+}
+
+#[tokio::test]
+async fn zero_config_flow_stays_off_while_the_graph_discovers_github_projects() {
+    let h = H::new();
+    let mut tools_proj = project("p-tools", "/src/tools");
+    tools_proj["repositoryIdentity"] = json!({
+        "canonicalKey": "github.com/acme/tools", "owner": "acme", "name": "tools",
+        "locator": {"source": "git-remote", "remoteName": "origin", "remoteUrl": "https://github.com/acme/tools.git"}
+    });
+    let mut archived = project("p-old", "/src/old");
+    archived["archivedAt"] = json!("2026-10-01T00:00:00Z");
+    let gitlab = project("p-gl", "/src/gl");
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), tools_proj, archived, gitlab]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    h.remotes.set("/src/old", "git@github.com:acme/old.git");
+    h.remotes.set("/src/gl", "https://gitlab.example.com/team/app.git");
+    for n in 1..=4 {
+        issue(&h, REPO, n, &[], n as u32);
+    }
+    issue(&h, TOOLS, 10, &[], 5);
+    issue(&h, TOOLS, 11, &[], 6);
+    h.github.set_blockers(REPO, 2, &[(REPO, 1)]);
+    let lean = result(&h.exec("async () => wf.flow()").await);
+    assert_eq!((&lean["enabled"], &lean["launch"], &lean["queue"]), (&json!(false), &Value::Null, &json!([])));
+    let pick = result(&h.exec("async () => wf.flow.next()").await);
+    assert_eq!((&pick["launch"], &pick["picked"]), (&Value::Null, &json!([])));
+    assert!(h.github.calls().is_empty(), "off flow makes no GitHub reads: {:?}", h.github.calls());
+    assert!(h.fake.launched().is_empty());
+
+    let s = start(h).await;
+    let st = s.get("/api/state").await;
+    assert_eq!(st["flow"], false);
+    assert_eq!(st["flowMaxTickets"], Value::Null);
+    let view = s.get("/api/flow").await;
+    assert_eq!((&view["enabled"], &view["launch"], &view["queue"]), (&json!(false), &Value::Null, &json!([])));
+    assert_eq!(
+        view["graph"]["edges"],
+        json!([{"from": "acme/widgets#2", "to": "acme/widgets#1", "kind": "blockedBy", "source": "github"}])
+    );
+    assert_eq!(
+        view["graph"]["nodes"].as_array().unwrap().len(),
+        6,
+        "archived and GitLab projects are left out: {view}"
+    );
+    for (id, lane) in [
+        ("acme/widgets#3", "acme/widgets: Independent"),
+        ("acme/widgets#4", "acme/widgets: Independent"),
+        ("acme/tools#10", "acme/tools: Independent"),
+        ("acme/tools#11", "acme/tools: Independent"),
+    ] {
+        assert_eq!(
+            (node(&view, id)["track"].as_str(), node(&view, id)["trackBy"].as_str()),
+            (Some(lane), Some("independent")),
+            "{view}"
+        );
+    }
+    assert!(s.h.fake.launched().is_empty());
+}
+
+#[tokio::test]
+async fn the_flow_view_names_cycles_unresolved_refs_and_unlinked_blocked_labels() {
+    let h = capped(8, 4, "ask");
+    for n in 1..=8 {
+        let extra: &[&str] = if n == 5 { &[FLOW, "blocked"] } else { &[FLOW] };
+        issue(&h, REPO, n, extra, n as u32);
+    }
+    h.github.set_body(REPO, 1, "Depends on #2\n");
+    h.github.set_body(REPO, 2, "Depends on #1\n");
+    h.github.set_body(REPO, 3, "Depends on #3\n");
+    h.github.set_body(REPO, 4, "Depends on Phase 9\n");
+    h.github.set_blockers(REPO, 6, &[(REPO, 7)]);
+    h.github.set_body(REPO, 8, "Depends on #7\n");
+    let s = start(h).await;
+    let view = s.get("/api/flow").await;
+    assert_eq!(labels(&view["queue"]), ["widgets#7"], "{view}");
+    assert_eq!(
+        labels(&view["blocked"]),
+        ["widgets#1", "widgets#2", "widgets#3", "widgets#4", "widgets#5", "widgets#6", "widgets#8"]
+    );
+    let warns = view["graph"]["warnings"].as_array().unwrap();
+    assert_eq!(warns.len(), 4, "2 cycles + 1 unresolved + 1 blockedLabel: {warns:?}");
+    assert!(warns.iter().any(
+        |w| w["kind"] == "cycle" && w["message"].as_str().unwrap().contains("widgets#1 -> widgets#2 -> widgets#1")
+    ));
+    assert!(
+        warns
+            .iter()
+            .any(|w| w["kind"] == "cycle" && w["message"].as_str().unwrap().contains("widgets#3 depends on itself"))
+    );
+    assert!(warns.iter().any(|w| w["kind"] == "unresolved" && w["raw"] == "Phase 9"));
+    assert!(warns.iter().any(|w| w["kind"] == "blockedLabel" && w["nodes"] == json!(["acme/widgets#5"])));
+    let sources: Vec<&Value> = view["graph"]["edges"].as_array().unwrap().iter().map(|e| &e["source"]).collect();
+    assert!(sources.contains(&&json!("github")) && sources.contains(&&json!("body")), "{view}");
+}
+
+#[tokio::test]
+async fn a_pending_launch_carries_its_repo_and_project_into_state_and_the_flow_graph() {
+    let h = capped(8, 4, "ask");
+    issue(&h, REPO, 1, &[FLOW, "track: board"], 1);
+    issue(&h, REPO, 2, &[FLOW, "track: board"], 2);
+    h.github.set_blockers(REPO, 2, &[(REPO, 1)]);
+    h.app.store.pending_put(&pending(&h, "widgets#2", Some("p-widgets"), Some("acme/widgets#2"))).unwrap();
+    h.app.wf.board_tick().await.unwrap();
+    let s = start(h).await;
+    let st = s.get("/api/state").await;
+    let t = &st["tree"][0];
+    assert_eq!(
+        (&t["label"], &t["thread"], &t["status"]),
+        (&json!("widgets#2"), &Value::Null, &json!("launching")),
+        "{st}"
+    );
+    assert_eq!((&t["repo"], &t["project"]["id"]), (&json!("acme/widgets"), &json!("p-widgets")), "{st}");
+    let view = s.get("/api/flow").await;
+    assert_eq!(
+        node(&view, "acme/widgets#2")["ticket"],
+        json!({"thread": null, "link": null, "status": "launching"}),
+        "{view}"
+    );
+}
+
+#[tokio::test]
+async fn a_flow_settings_save_reloads_live_and_prunes_cleared_keys() {
+    let s = start(H::new()).await;
+    let want = json!({
+        "flow": {
+            "maxTickets": 3,
+            "launch": "auto",
+            "serializeFileConflicts": true,
+            "repos": ["acme/widgets", "acme/tools"],
+            "includeRepos": ["acme/extra"],
+            "excludeRepos": ["acme/archive"],
+            "optIn": {"label": "flow", "milestone": "v1.0"},
+        }
+    });
+    let (status, reply) = save_settings(&s, want.clone()).await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["restart"], json!([]), "flow settings reload with no restart");
+    assert_eq!(Document::read(&settings_file(&s)).unwrap().value().unwrap(), want);
+    let live = s.h.app.config().flow.clone().expect("flow config reloaded live");
+    assert_eq!(live.max_tickets, Some(3));
+    assert_eq!(live.launch.as_str(), "auto");
+    assert!(live.serialize_file_conflicts);
+    assert_eq!(live.repos, Some(vec!["acme/widgets".into(), "acme/tools".into()]));
+    assert_eq!(live.include_repos, vec!["acme/extra"]);
+    assert_eq!(live.exclude_repos, vec!["acme/archive"]);
+    let opt = live.opt_in.expect("optIn loaded");
+    assert_eq!((opt.label.as_deref(), opt.milestone.as_deref()), (Some("flow"), Some("v1.0")));
+
+    assert_eq!(save_settings(&s, json!({"flow": {"maxTickets": 2}})).await.0, 200);
+    let live = s.h.app.config().flow.clone().unwrap();
+    assert_eq!(live.repos, None);
+    assert!(live.opt_in.is_none());
+    assert_eq!(save_settings(&s, json!({})).await.0, 200);
+    assert!(s.h.app.config().flow.is_none());
+}
+
+#[tokio::test]
+async fn a_flow_settings_save_names_the_field_it_refuses() {
+    let s = start(H::new()).await;
+    for (file, says) in [
+        (json!({"flow": {"launch": "ask"}}), "maxTickets must be at least 1"),
+        (json!({"flow": {"repos": ["not-a-repo"]}}), "owner/name"),
+    ] {
+        let (status, body) = save_settings(&s, file.clone()).await;
+        assert_eq!(status, 422, "{file}: {body}");
+        assert!(body["errors"][0]["field"].as_str().unwrap().starts_with("flow."), "{file}: {body}");
+        assert!(body["errors"][0]["message"].as_str().unwrap().contains(says), "{file}: {body}");
+        assert!(!settings_file(&s).exists(), "{file}");
+    }
+}
+
+#[tokio::test]
+async fn settings_open_an_unsafe_integer_and_lists_where_objects_belong() {
+    let s = start(H::new()).await;
+    let file = settings_file(&s);
+    std::fs::write(&file, r#"{"maxTimeoutMs": 9007199254740993}"#).unwrap();
+    assert_eq!(s.get("/api/settings").await["errors"], json!([]), "the file is valid");
+    for before in
+        [json!({"link": [45, 3, 200]}), json!({"board": {"remote": ["pairing", "https://board.acme.example"]}})]
+    {
+        std::fs::write(&file, before.to_string()).unwrap();
+        assert_eq!(s.get("/api/settings").await["errors"], json!([]), "inspan accepts {before}");
+    }
+    let pool = json!({"mixed": true, "members": [{"instanceId": "codex", "model": "gpt-6.1"}]});
+    let before = json!({"board": {"remote": []}, "pools": {"2": pool}}).to_string();
+    std::fs::write(&file, &before).unwrap();
+    assert_eq!(s.get("/api/settings").await["errors"], json!([]), "inspan accepts the empty list");
+    let edit = json!({"board": {"remote": {"origin": "nonsense"}}, "pools": {"2": pool}});
+    assert_eq!(save_settings(&s, edit).await.0, 422, "the check sees an edit under the empty list");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+}

@@ -120,7 +120,6 @@ test("the top bar keeps every control on screen with a name", async ({ page }) =
   await open(page);
   await expect(page.getByRole("button", { name: "Update to 0.36.0" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Skills out of date/ })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Full board", exact: true })).toBeVisible();
   await fitsTopBar(page);
   await page.getByRole("button", { name: /^Layout: Dispatch/ }).click();
   await expect(page.locator("html")).toHaveAttribute("data-layout", "workspace");
@@ -137,7 +136,7 @@ test("the top bar fits at 1024 and 700 px wide", async ({ page, isMobile }) => {
 });
 
 test("the top bar fits Reload, skill drift, the bell and Settings from 360 to 1920 px", async ({ page }) => {
-  await page.route(/\/v2\/$/, async (route) => {
+  await page.route(/:\d+\/$/, async (route) => {
     const res = await route.fetch();
     await route.fulfill({ response: res, body: (await res.text()).replace("{{VERSION}}", "0.34.0") });
   });
@@ -241,7 +240,7 @@ for (const theme of THEMES) {
       page.locator(".t-wait b").first(),
       page.locator(".stale"),
     ];
-    if (!isMobile) texts.push(page.locator(".top h1"), page.locator(".top .hl").first(), page.locator(".drift-btn .hl"), page.locator(".full-board .hl"));
+    if (!isMobile) texts.push(page.locator(".top h1"), page.locator(".top .hl").first(), page.locator(".drift-btn .hl"));
     for (const t of texts) if (await t.isVisible()) expect(await contrast(t), await t.evaluate((el) => el.className)).toBeGreaterThanOrEqual(4.5);
     const btn = page.getByRole("button", { name: /^Launch routing/ });
     if (isMobile) await btn.tap();

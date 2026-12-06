@@ -5,17 +5,18 @@ import { E2E_REMOTE_HOST } from "./hosts";
 
 const port = Number(process.env.E2E_PORT ?? 4174);
 const ORIGIN = `http://${E2E_REMOTE_HOST}:${port}`;
-const REMOTE = `${ORIGIN}/v2/`;
+const REMOTE = `${ORIGIN}/`;
 const PAIR_PAGE = readFileSync(new URL("../../src/pair.html", import.meta.url), "utf8");
 
 async function servePairing(page: Page) {
   const redeemed: string[] = [];
   await page.route(/\/pair(\?.*)?$/, (route) => route.fulfill({ status: 200, contentType: "text/html", body: PAIR_PAGE }));
-  await page.route(/\/api\/pair$/, (route) => {
+  await page.route(/\/api\/pair$/, async (route) => {
     redeemed.push((route.request().postDataJSON() as { token: string }).token);
+    await page.unroute(REFUSED);
+    await serveBoard(page, boardState());
     return route.fulfill({ status: 200, json: { ok: true } });
   });
-  await page.route(`${ORIGIN}/`, (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>classic</title>" }));
   return redeemed;
 }
 
@@ -34,17 +35,19 @@ test.afterEach(async ({}, testInfo) => {
   expect(seen).toEqual([]);
 });
 
+const REFUSED = /\/api\/(state|events)/;
+
 async function refuse(page: Page, status: number, body: unknown) {
-  await page.route(/\/api\/(state|events)/, (route) => route.fulfill({ status, json: body }));
+  await page.route(REFUSED, (route) => route.fulfill({ status, json: body }));
 }
 
-test("sends an unpaired device to pairing and back to /v2", async ({ page }) => {
+test("sends an unpaired device to pairing", async ({ page }) => {
   await refuse(page, 401, { error: "pairing session required", auth: { kind: "pairing", reason: "missing", pairingUrl: "/pair" } });
   await page.goto(REMOTE);
   await expect(page.getByRole("heading", { level: 1, name: "Sign in to the Inspan board" })).toBeFocused();
   await expect(page.locator(".auth-desc")).toHaveText("This browser needs a remote pairing session to open the board.");
   await expect(page.getByText("inspan board pair", { exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Open pairing page" })).toHaveAttribute("href", "/pair?next=%2Fv2%2F");
+  await expect(page.getByRole("link", { name: "Open pairing page" })).toHaveAttribute("href", "/pair");
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   await expect(page.getByRole("tablist", { name: "Board views" })).toHaveCount(0);
   await expect(page).toHaveTitle("Sign in to the Inspan board - Inspan");
@@ -79,19 +82,23 @@ test("a paired device that may not edit the service config gets the model picker
   expect(settingsAsked).toBe(1);
 });
 
-test("pairing from the /v2 sign-in screen's link returns to /v2, and a bare pairing link to /", async ({ page }) => {
+test("pairing from the sign-in screen's link or a bare pairing link lands on the board", async ({ page }) => {
   await refuse(page, 401, { error: "pairing session required", auth: { kind: "pairing", reason: "missing", pairingUrl: "/pair" } });
   const redeemed = await servePairing(page);
   await page.goto(REMOTE);
   await page.getByRole("link", { name: "Open pairing page" }).click();
-  await expect(page).toHaveURL(`${ORIGIN}/pair?next=%2Fv2%2F`);
+  await expect(page).toHaveURL(`${ORIGIN}/pair`);
   await page.getByLabel("Pairing URL or token").fill(`${ORIGIN}/pair#tok-1`);
   await page.getByRole("button", { name: "Pair browser" }).click();
   await expect(page).toHaveURL(REMOTE);
+  await expect(page.getByText("All clear. Nothing is waiting on you.")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: /Sign in/ })).toHaveCount(0);
 
-  await page.evaluate(() => localStorage.setItem("inspan.pair.next", "/v2/"));
+  await refuse(page, 401, { error: "pairing session required", auth: { kind: "pairing", reason: "missing", pairingUrl: "/pair" } });
   await page.goto(`${ORIGIN}/pair#tok-2`);
-  await expect(page).toHaveURL(`${ORIGIN}/`);
+  await expect(page).toHaveURL(REMOTE);
+  await expect(page.getByText("All clear. Nothing is waiting on you.")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: /Sign in/ })).toHaveCount(0);
   expect(redeemed).toEqual(["tok-1", "tok-2"]);
 });
 

@@ -4,6 +4,7 @@ mod common;
 mod http_server;
 
 mod board;
+mod board_api;
 mod board_layouts;
 mod cli;
 mod config_edit;
@@ -57,6 +58,6 @@ mod upstream_client;
 mod upstream_e2e;
 mod upstream_manager;
 mod voice;
-mod web_v2;
+mod web_app;
 mod wf;
 mod workflow_paths;

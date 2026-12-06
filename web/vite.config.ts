@@ -9,11 +9,12 @@ import { E2E_READY, serveVoiceSocket } from "./e2e/voiceSocket.ts";
 
 const inspan = process.env.INSPAN_URL ?? "http://127.0.0.1:47731";
 
-const V2_CSP =
+const APP_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; " +
   "img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 const tokenSources: ReadonlyArray<readonly [string, RegExp]> = [
+  ["/", /<meta name="inspan-csrf" content="([^"{}]+)">/],
   ["/v2/", /<meta name="inspan-csrf" content="([^"{}]+)">/],
   ["/", /const CSRF = "([^"{}]+)";/],
 ];
@@ -100,7 +101,7 @@ function inspanCsrf(): Plugin {
     async transformIndexHtml(html) {
       const token = await fetchCsrf();
       if (!token) {
-        console.warn(`inspan-csrf: no CSRF token from ${inspan}; mutations will be refused`);
+        console.warn(`inspan-csrf: no CSRF token from ${inspan}/; mutations will be refused. That inspan needs the board built in: run npm run build, then rebuild and restart it`);
         return html;
       }
       return html.replace("{{CSRF}}", token);
@@ -109,7 +110,7 @@ function inspanCsrf(): Plugin {
 }
 
 export default defineConfig({
-  base: "/v2/",
+  base: "/",
   plugins: [react(), bootScript(), inspanCsrf(), serveWorklet(), e2eVoiceSocket()],
   server: {
     cors: false,
@@ -129,7 +130,7 @@ export default defineConfig({
   preview: {
     allowedHosts: [E2E_REMOTE_HOST],
     proxy: {},
-    headers: { "Content-Security-Policy": V2_CSP },
+    headers: { "Content-Security-Policy": APP_CSP },
   },
   build: {
     outDir: "dist",
