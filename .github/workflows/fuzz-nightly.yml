@@ -24,6 +24,7 @@ defaults:
 env:
   CARGO_TERM_COLOR: always
   NIGHTLY: nightly-2026-10-28
+  INSPAN_REQUIRE_WEB: "0"
 
 jobs:
   decode-ops:
