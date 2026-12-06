@@ -11,7 +11,7 @@ export default defineConfig({
   workers: process.env.CI ? undefined : 2,
   reporter: "list",
   use: {
-    baseURL: `http://127.0.0.1:${port}/v2/`,
+    baseURL: `http://127.0.0.1:${port}/`,
     trace: "retain-on-failure",
   },
   projects: [

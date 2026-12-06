@@ -95,7 +95,7 @@
 <body>
 <main>
   <h1>Pair this browser</h1>
-  <p id="status">Run <code>inspan board pair</code> on the host and open the link or paste it below.</p>
+  <p id="status">Run <code>inspan board pair</code> on the host, then scan its QR code, open its link, or paste the link below.</p>
   <div id="err" class="err" role="alert" hidden></div>
   <form id="pair-form" novalidate>
     <label for="token">Pairing URL or token</label>
@@ -113,13 +113,7 @@
   const tokenInput = document.getElementById("token");
   const labelInput = document.getElementById("label");
   const submitBtn = document.getElementById("submit");
-  const home = (() => {
-    try {
-      return new URLSearchParams(location.search).get("next") === "/v2/" ? "/v2/" : "/";
-    } catch (_) {
-      return "/";
-    }
-  })();
+  const home = "/";
 
   function extractToken(raw) {
     const s = String(raw || "").trim();

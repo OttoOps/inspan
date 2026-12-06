@@ -12,7 +12,6 @@ const THEME_ICON: Record<ThemePref, IconName> = { dark: "themeDark", light: "the
 const NEXT_SKIN: Record<Skin, Skin> = { dispatch: "workspace", workspace: "dispatch" };
 export const SKIN_WORD: Record<Skin, string> = { dispatch: "Dispatch", workspace: "Workspace" };
 const SKIN_ICON: Record<Skin, IconName> = { dispatch: "layoutDispatch", workspace: "layoutWorkspace" };
-const ELSEWHERE = "Open the classic board";
 
 export interface TopBarProps {
   prefs: Prefs;
@@ -80,10 +79,6 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
             <span className="hl">Edit layout</span>
           </button>
         ) : null}
-        <a className="hbtn full-board" href="/" title={ELSEWHERE}>
-          <Icon name="fullBoard" />
-          <span className="hl">Full board</span>
-        </a>
         <UpdateButton storage={storage} />
         <DriftButton />
         <NotifyButton />

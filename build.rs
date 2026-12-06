@@ -48,14 +48,14 @@ fn web(manifest: &Path) {
             panic!("INSPAN_REQUIRE_WEB is set but {} is missing; run `{WEB_BUILD}` first", index.display());
         }
         println!(
-            "cargo:warning=web/dist is missing, so /v2 serves a 503 placeholder; run `{WEB_BUILD}` and rebuild to embed the web app"
+            "cargo:warning=web/dist is missing, so / serves a 503 placeholder; run `{WEB_BUILD}` and rebuild to embed the board"
         );
         write_out("web.rs", format!("pub const BUILT: bool = false;\n{}", files_table(&[])));
         return;
     }
     let html = std::fs::read_to_string(&index).unwrap_or_else(|e| panic!("reading {}: {e}", index.display()));
     if !html.contains(r#"<meta name="inspan-csrf" content="{{CSRF}}">"#) {
-        panic!("{} has no inspan-csrf meta placeholder, so /v2 could not send its CSRF token", index.display());
+        panic!("{} has no inspan-csrf meta placeholder, so the board could not send its CSRF token", index.display());
     }
     let mut files = Vec::new();
     collect(&dist, &dist, &mut files);

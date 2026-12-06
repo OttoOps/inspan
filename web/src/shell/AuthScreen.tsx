@@ -4,7 +4,7 @@ import { authView } from "./auth";
 import "./auth.css";
 
 export function AuthScreen({ error, everConnected }: { error: ApiError; everConnected: boolean }) {
-  const view = authView(error.status, error.data, everConnected, window.location.pathname);
+  const view = authView(error.status, error.data, everConnected);
   const heading = useRef<HTMLHeadingElement>(null);
   const shown = `${view.title}. ${view.desc}`;
 

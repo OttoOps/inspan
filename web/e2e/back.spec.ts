@@ -33,7 +33,7 @@ test("Back closes the Launch drawer and stays on the board", async ({ page }) =>
   await expect.poll(() => depth(page)).toBe(before + 1);
   await page.goBack();
   await expect(composer(page)).toHaveCount(0);
-  await expect(page).toHaveURL(/\/v2\//);
+  await expect(page).toHaveURL(/:\d+\/(#.*)?$/);
   await expect(pane(page, "needs").locator("article.nc")).toHaveCount(1);
 });
 
@@ -46,7 +46,7 @@ test("Back closes the inspector and stays on the board", async ({ page }) => {
   await expect(d.getByRole("heading", { level: 2 })).toBeFocused();
   await page.goBack();
   await expect(d).toHaveCount(0);
-  await expect(page).toHaveURL(/\/v2\//);
+  await expect(page).toHaveURL(/:\d+\/(#.*)?$/);
   await expect(card).toBeFocused();
 });
 
@@ -63,7 +63,7 @@ test("closing a drawer with Escape drops its history entry", async ({ page }) =>
   await expect.poll(() => depth(page)).toBe(before + 1);
   await page.goBack();
   await expect(composer(page)).toHaveCount(0);
-  await expect(page).toHaveURL(/\/v2\//);
+  await expect(page).toHaveURL(/:\d+\/(#.*)?$/);
 });
 
 test("Back closes a drawer opened after a reload that left a drawer entry", async ({ page }) => {
@@ -77,12 +77,12 @@ test("Back closes a drawer opened after a reload that left a drawer entry", asyn
   await expect(composer(page)).toBeVisible();
   await page.goBack();
   await expect(composer(page)).toHaveCount(0);
-  await expect(page).toHaveURL(/\/v2\//);
+  await expect(page).toHaveURL(/:\d+\/(#.*)?$/);
 });
 
 test("a view switched while a drawer is open keeps its hash once the drawer closes", async ({ page }) => {
   await open(page);
-  await expect(page).toHaveURL(/\/v2\/$/);
+  await expect(page).toHaveURL(/:\d+\/$/);
   const card = pane(page, "needs").locator("article.nc").first();
   await card.focus();
   await page.keyboard.press(" ");
