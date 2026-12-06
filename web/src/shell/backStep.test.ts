@@ -7,7 +7,7 @@ const marked = () => !!(window.history.state as Record<string, unknown> | null)?
 describe("useBackStep", () => {
   let start: number;
   beforeEach(() => {
-    window.history.replaceState(null, "", "/v2/#dispatch");
+    window.history.replaceState(null, "", "/#dispatch");
     start = window.history.length;
   });
   afterEach(() => vi.restoreAllMocks());

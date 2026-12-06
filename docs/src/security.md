@@ -168,9 +168,11 @@ input and changes nothing.
     external requests (`manifest-src 'self'`, `img-src 'self' data:`), and the
     page fetches `/manifest.webmanifest` with `crossorigin="use-credentials"` so
     authenticated remote browsers stay behind the same guard. `script-src`
-    is `'self' 'unsafe-inline'`, and `'self'` admits only the dictation
-    AudioWorklet at `/pcm-worklet.js`, with no `blob:` URL and no other
-    origin.
+    and `style-src` are `'self'` with no `'unsafe-inline'`, so the board runs
+    only the scripts and styles the binary embeds under `/assets/` and the
+    dictation AudioWorklet at `/pcm-worklet.js`, with no `blob:` URL and no
+    other origin. Only `/pair`, which carries no board data and no CSRF
+    token, runs an inline script.
 - **Reverse-proxy trust assumption.** Because `inspan` listens on `127.0.0.1`,
   any forwarder that sends a loopback `Host` with no forwarding headers looks
   identical on the wire to a direct loopback client. Any proxy fronting the

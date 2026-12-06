@@ -31,17 +31,16 @@ use crate::pairing::{self, CookieExtract};
 use crate::server::{RequestKind, SingleHeader, classify_request, is_own_loopback_host_str, single_header};
 use crate::settings::SettingsBody;
 
-mod v2;
+mod app;
 mod voice;
 
-pub use v2::EMBEDDED as V2_EMBEDDED;
+pub use app::EMBEDDED as WEB_EMBEDDED;
 
 #[cfg(test)]
 pub(crate) use voice::VoiceStatus;
 
 pub const CSRF_HEADER: &str = "x-inspan-csrf";
 pub const LEGACY_CSRF_HEADER: &str = "x-t3cm-csrf";
-const PAGE: &str = include_str!("board.html");
 const PAIR_PAGE: &str = include_str!("pair.html");
 const ICON_SVG: &str = include_str!("icon.svg");
 const PCM_WORKLET_JS: &str = include_str!("pcm-worklet.js");
@@ -50,7 +49,7 @@ const ICON_512_PNG: &[u8] = include_bytes!("icon-512.png");
 const MANIFEST_JSON: &str = concat!(
     r##"{"name":"Inspan","short_name":"Inspan","description":"Inspan workflow board","##,
     r##""start_url":"/","scope":"/","display":"standalone","##,
-    r##""background_color":"#0f1113","theme_color":"#181b1f","##,
+    r##""background_color":"#0c1017","theme_color":"#131c2b","##,
     r##""icons":["##,
     r##"{"src":"/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"},"##,
     r##"{"src":"/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},"##,
@@ -61,7 +60,7 @@ const MAX_LAUNCH: usize = 20;
 const KEEPALIVE: Duration = Duration::from_secs(25);
 const SETTLE: Duration = Duration::from_millis(150);
 const SESSION_CHECK: Duration = Duration::from_secs(1);
-const CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; \
+const PAIR_CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; \
 img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const STATIC_CSP: &str = "default-src 'none'; frame-ancestors 'none'";
 const AUTH_PAGE_CSP: &str =
@@ -146,8 +145,7 @@ impl AuthError {
         json_ok(self.status, body)
     }
 
-    fn into_html_response(self, from_v2: bool) -> Response {
-        let (pair_href, home) = if from_v2 { ("/pair?next=/v2/", "/v2/") } else { ("/pair", "/") };
+    fn into_html_response(self) -> Response {
         let (title, lead, hint, cmd, show_pair) = match self.kind {
             AuthErrorKind::PairingRequired => (
                 "Sign in to the Inspan board",
@@ -197,13 +195,8 @@ impl AuthError {
                 false,
             ),
         };
-        let hint = if show_pair && from_v2 {
-            "Run on the host, then choose Open pairing page and paste the link it prints there, to come back to this board:"
-        } else {
-            hint
-        };
         let pair_btn = if show_pair {
-            format!(r#"<a class="btn go" href="{pair_href}">Open pairing page</a>"#)
+            r#"<a class="btn go" href="/pair">Open pairing page</a>"#.to_string()
         } else {
             String::new()
         };
@@ -314,7 +307,7 @@ impl AuthError {
   <p>{lead}</p>
   <p>{hint}</p>
   {cmd_block}
-  <div class="acts">{pair_btn}<a class="{retry_cls}" href="{home}">Try again</a></div>
+  <div class="acts">{pair_btn}<a class="{retry_cls}" href="/">Try again</a></div>
 </main>
 </body>
 </html>"#,
@@ -634,7 +627,6 @@ async fn board_guard(
 ) -> Response {
     let is_root_html =
         req.method() == Method::GET && matches!(req.uri().path(), "/" | "/v2" | "/v2/") && accepts_html(req.headers());
-    let from_v2 = req.uri().path().starts_with("/v2");
     let headers = req.headers();
     let mutating = is_mutating(req.method());
     let kind = classify_request(headers, web.port);
@@ -649,7 +641,7 @@ async fn board_guard(
             Ok(session) => session,
             Err(err) => {
                 if is_root_html && err.supports_html_screen() {
-                    return err.into_html_response(from_v2);
+                    return err.into_html_response();
                 }
                 return err.into_json_response();
             }
@@ -761,7 +753,7 @@ async fn pair_guard(State(web): State<Web>, req: axum::extract::Request, next: a
                 && let Err(err) = web.authenticate_tailscale(cfg, headers).await
             {
                 if is_pair_html && err.supports_html_screen() {
-                    return err.into_html_response(false);
+                    return err.into_html_response();
                 }
                 return err.into_json_response();
             }
@@ -792,30 +784,6 @@ fn failed(app: &App, e: anyhow::Error) -> Response {
     error(status, msg)
 }
 
-async fn page(State(web): State<Web>, Extension(kind): Extension<RequestKind>) -> Response {
-    let wf = web.app.wf.clone();
-    tokio::spawn(async move {
-        if let Err(e) = wf.reconcile_soon().await {
-            tracing::warn!("github reconcile on page load failed: {e:#}");
-        }
-    });
-    (
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-store"),
-            (header::CONTENT_SECURITY_POLICY, CSP),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::REFERRER_POLICY, "no-referrer"),
-        ],
-        PAGE.replace("{{CSRF}}", &web.app.csrf)
-            .replace("{{VERSION}}", env!("CARGO_PKG_VERSION"))
-            .replace("{{LOCAL}}", &(kind == RequestKind::Local).to_string())
-            .replace("{{LAYOUT}}", web.app.config().board.layout.as_str()),
-    )
-        .into_response()
-}
-
 async fn state(State(web): State<Web>) -> Response {
     match web.app.wf.snapshot() {
         Ok(v) => json_ok(StatusCode::OK, v),
@@ -837,7 +805,7 @@ async fn pair_page() -> Response {
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
-            (header::CONTENT_SECURITY_POLICY, CSP),
+            (header::CONTENT_SECURITY_POLICY, PAIR_CSP),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
             (header::REFERRER_POLICY, "no-referrer"),
         ],
@@ -1830,10 +1798,10 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/settings/workflow/{slot}", put(put_workflow_slot).delete(delete_workflow_slot))
         .route_layer(axum::middleware::from_fn_with_state(web.clone(), settings_guard));
     let board = Router::new()
-        .route("/", get(page))
-        .route("/v2", get(v2::index))
-        .route("/v2/", get(v2::index))
-        .route("/v2/assets/{*path}", get(v2::asset))
+        .route("/", get(app::index))
+        .route("/v2", get(app::old_home))
+        .route("/v2/", get(app::old_home))
+        .route("/assets/{*path}", get(app::asset))
         .route("/manifest.webmanifest", get(manifest))
         .route("/icon.svg", get(icon_svg))
         .route("/icon-192.png", get(icon_192))

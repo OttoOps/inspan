@@ -632,7 +632,7 @@ async fn loading_the_board_page_runs_a_check() {
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
     let count = || github.operations().iter().filter(|o| *o == "reconcile").count();
 
-    assert_eq!(http.get(format!("http://{addr}/")).send().await.unwrap().status(), 200);
+    assert_eq!(http.get(format!("http://{addr}/")).send().await.unwrap().status(), crate::board::served("/"));
     for _ in 0..100 {
         if count() > 0 {
             break;

@@ -36,26 +36,88 @@ fn write_out(name: &str, code: String) {
 
 const WEB_BUILD: &str = "npm --prefix web ci && npm --prefix web run build";
 
+fn npm(web: &Path, args: &[&str]) -> Result<(), String> {
+    let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    let status = std::process::Command::new(npm)
+        .args(args)
+        .current_dir(web)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .map_err(|e| format!("could not run npm: {e}"))?;
+    if status.success() { Ok(()) } else { Err(format!("`npm {}` failed with {status}", args.join(" "))) }
+}
+
+fn build_web(manifest: &Path) -> Result<(), String> {
+    let web = manifest.join("web");
+    npm(&web, &["ci", "--include=dev", "--no-audit", "--no-fund"])?;
+    npm(&web, &["run", "build"])
+}
+
+fn attr_paths(html: &str) -> impl Iterator<Item = &str> {
+    ["src=\"", "href=\""]
+        .into_iter()
+        .flat_map(move |attr| html.split(attr).skip(1).filter_map(|rest| rest.split_once('"').map(|(v, _)| v)))
+}
+
+fn bundle_problem(dist: &Path) -> Option<String> {
+    let Ok(html) = std::fs::read_to_string(dist.join("index.html")) else {
+        return Some("is missing".to_string());
+    };
+    for path in attr_paths(&html) {
+        if path.starts_with("/v2/") {
+            return Some("was built for /v2, before the board moved to /".to_string());
+        }
+        if let Some(asset) = path.strip_prefix('/').filter(|p| p.starts_with("assets/"))
+            && !dist.join(asset).is_file()
+        {
+            return Some(format!("names {path}, which it does not hold"));
+        }
+    }
+    None
+}
+
 fn web(manifest: &Path) {
     println!("cargo:rerun-if-env-changed=INSPAN_REQUIRE_WEB");
     let dist = manifest.join("web").join("dist");
-    let required = std::env::var_os("INSPAN_REQUIRE_WEB").is_some_and(|v| !v.is_empty() && v != "0");
+    let require = std::env::var("INSPAN_REQUIRE_WEB").ok();
+    let required = require.as_deref().is_some_and(|v| !v.is_empty() && v != "0");
+    let skip = require.as_deref() == Some("0");
+    let release = std::env::var("PROFILE").is_ok_and(|p| p == "release");
     let index = dist.join("index.html");
+    let mut problem = bundle_problem(&dist);
+    if let Some(p) = &problem
+        && release
+        && !required
+        && !skip
+        && manifest.join("web").join("package.json").is_file()
+    {
+        println!("cargo:warning=web/dist {p}, so this release build runs `{WEB_BUILD}` to embed the board");
+        if let Err(e) = build_web(manifest) {
+            panic!(
+                "{e}. A release build embeds the board from web/dist: install Node 24 and run `{WEB_BUILD}`, \
+                 or set INSPAN_REQUIRE_WEB=0 to build without the board"
+            );
+        }
+        if let Some(p) = bundle_problem(&dist) {
+            panic!("`{WEB_BUILD}` ran, but web/dist {p}; a release build embeds the board or fails");
+        }
+        problem = None;
+    }
     let watched = if dist.is_dir() || !manifest.join("web").is_dir() { "web/dist" } else { "web" };
     println!("cargo:rerun-if-changed={watched}");
-    if !index.is_file() {
+    if let Some(p) = problem {
         if required {
-            panic!("INSPAN_REQUIRE_WEB is set but {} is missing; run `{WEB_BUILD}` first", index.display());
+            panic!("INSPAN_REQUIRE_WEB is set but web/dist {p}; run `{WEB_BUILD}` first");
         }
         println!(
-            "cargo:warning=web/dist is missing, so /v2 serves a 503 placeholder; run `{WEB_BUILD}` and rebuild to embed the web app"
+            "cargo:warning=web/dist {p}, so / serves a 503 placeholder; run `{WEB_BUILD}` and rebuild to embed the board"
         );
         write_out("web.rs", format!("pub const BUILT: bool = false;\n{}", files_table(&[])));
         return;
     }
     let html = std::fs::read_to_string(&index).unwrap_or_else(|e| panic!("reading {}: {e}", index.display()));
     if !html.contains(r#"<meta name="inspan-csrf" content="{{CSRF}}">"#) {
-        panic!("{} has no inspan-csrf meta placeholder, so /v2 could not send its CSRF token", index.display());
+        panic!("{} has no inspan-csrf meta placeholder, so the board could not send its CSRF token", index.display());
     }
     let mut files = Vec::new();
     collect(&dist, &dist, &mut files);

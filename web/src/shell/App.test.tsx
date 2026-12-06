@@ -182,11 +182,6 @@ describe("App shell", () => {
     expect(screen.getByRole("checkbox", { name: "Single-key shortcuts" })).not.toBeChecked();
   });
 
-  it("links to the full board for the views not on this page yet", () => {
-    renderApp();
-    expect(screen.getByRole("link", { name: "Full board" })).toHaveAttribute("href", "/");
-  });
-
   it("marks the Workspace sidebar entry for the last pane it revealed", async () => {
     const user = userEvent.setup();
     const { sources } = renderApp(undefined, { prefs: { ...DARK, skin: "workspace" } });

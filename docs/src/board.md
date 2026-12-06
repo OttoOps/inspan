@@ -8,22 +8,27 @@ overseer thread runs, so no ticket's messages land in any model's context until
 someone asks.
 
 The page is `http://127.0.0.1:47731/` on the default port; use the port you
-gave `--port` or `INSPAN_PORT` if you changed it. It is one embedded HTML file with no
-external requests, in light and dark, and it raises a browser notification for
-each new card while the tab is hidden.
+gave `--port` or `INSPAN_PORT` if you changed it. The page is a web app built
+from `web/` and carried inside the inspan binary, so it makes no external
+requests. It comes in light and dark, and it raises a browser notification for
+each new card while the tab is hidden. Release builds and
+`deploy/install.sh --from-source` include it. A binary built without it answers
+`/` with a 503 page that says how to build it. An old `/v2` address takes you
+to `/`.
 
 ## What the page shows
 
-The page is a command bar over four views. The bar holds the view tabs, Ask, Launch, and the update,
-skills, notification, density, theme, layout, settings and shortcut buttons. Each tab
+The page is a command bar over four views. The bar holds the view tabs, Ask,
+Launch, Edit layout on Dispatch, and the update, skills, notification,
+density, theme, layout, settings and shortcut buttons. Each tab
 carries one count: Dispatch the cards waiting on you, New Issues the issues
 with no ticket, Queue & Graph the issues ready to launch, and Activity &
 Settled the finished tickets waiting to be settled. A filter never changes the
 tab counts. The tabs follow the WAI-ARIA
 tab pattern, so the arrow keys, Home and End move between them, and the page
-remembers the last view in its address and in this browser. Below 640 px the
-tabs read Dispatch, Issues, Graph and Activity, and below 820 px they move to
-their own row under the bar.
+remembers the last view in its address and in this browser. Below 1440 px the
+last two tabs read Queue and Activity, and at 1149 px and below the tabs move
+to their own row under the bar.
 
 Under the bar, one telemetry line shows the connection, the ticket count
 (click it for Queue & Graph), the pull
@@ -38,7 +43,7 @@ network route dies without closing the connection, since the service sends a
 `ping` event whenever the stream has been idle for 25 seconds. While offline, the panes, the telemetry
 counts and the section counts dim so stale numbers do not read as live. The
 board reconnects with growing waits, and at once when the browser comes back
-online or the tab becomes visible again. The board at `/v2` does the same.
+online or the tab becomes visible again.
 
 The slot count shows both budgets and reads like "3/4 active (1 free) ·
 5/8 open · 2 workers running":
@@ -67,46 +72,51 @@ every unstarted issue in the dependency graph. **slot** is the ready flow
 queue issues minus the open flow launch offers, never below zero. Its
 tooltip says the same.
 
-Dispatch, New Issues and Activity & Settled fill the window as fixed panes
-when it is wider than 1120 px and at least 600 px tall, or at least 641 px
-wide and 700 px tall, and each pane scrolls its own list under the pointer.
-Needs you takes at most 40% of the height, or 30% once the columns stack at
-1120 px and below. Initiatives takes at most 26% of the height or 240 px,
-whichever is less, and scrolls its own table under a fixed header row.
-Issues in progress and PRs in progress together keep at least 280 px, or 25%
-of the height when that is less, but never under 180 px. Needs you keeps
-every card it can show within its 40%, and Initiatives gives up height
-first, down to its column headers and one row. When the window is too short
-for all of that, or smaller than the sizes above, the view scrolls as one
-page, so every list keeps enough height to read.
+Dispatch's four panes fill the window, and each pane scrolls its own list.
+Their arrangement comes from a preset, as
+[Dispatch layouts](#dispatch-layouts) describes. The default, Stacked
+Dispatch, gives Needs you about a third of the height, puts Initiatives under
+it at 168 px, at most 320 px, and sets Issues in progress and PRs in progress
+side by side below, Issues in progress a little wider. Drag the line between
+two panes to resize them. New Issues fills the window as one pane, and Queue &
+Graph stacks its panels and scrolls as one page. Activity & Settled sets
+Activity and Finished side by side when the window is wider than 1120 px and
+at least 600 px tall. When it is at least 641 px wide and 700 px tall, they
+stack and each scrolls its own list. Otherwise the view scrolls as one page.
 
-Each Dispatch pane, Needs you, Initiatives, Issues in progress and PRs in
-progress, has a Collapse button in its header, in both layouts. A folded pane
-shrinks to one header line that keeps its live counts, such as
-`Needs you · 7 waiting · 2 blockers` or
-`PRs in progress · 4 active · 1 merge gate`, and Expand opens it again. When
-Issues in progress or PRs in progress folds, the other one takes the full
-width. The board remembers each fold across reloads, and a jump into a
-folded pane, such as Go to card, a ticket chip or a `g` key, opens it. A
-screen reader hears each fold, and each button reports its state with
-`aria-expanded`.
+Each Dispatch pane has Collapse and Maximize buttons in its header, in both
+layouts. A folded pane shrinks to its header, which keeps its title and live
+count, and its neighbors take the room. Expand opens it again. Collapse is
+off while the pane has no open neighbor to give its room to, and while you
+edit the layout. Maximize fills Dispatch with that pane, and Restore or `Esc`
+puts the others back. The board saves each fold with the layout, and a jump
+into a folded pane, such as Go to card, a ticket chip or a `g` key, opens it.
+Each Collapse button reports its state with `aria-expanded`.
 
 **Dispatch** is the first view, with three sections:
 
 - **Needs you.** Gates, blockers, reports and the watcher's escalations each
-  become a full-width card, blockers first, with an amber frame for a gate and
-  a red one for a blocker. A card opens with the ask itself. A merge gate whose
+  become a tile, blockers first. Tiles fill as many columns at least 340 px
+  wide as the pane fits, and a narrower pane shows one column at its full
+  width. Every tile sits flat in a neutral frame (ADR 0037). Its top
+  line holds the ticket number, the repository and the card's kind, and a
+  blocker's kind reads `Blocker` in red with a warning icon. The ask itself
+  comes next. A merge gate whose
   pull request belongs to a worker on the board reads as that pull request and
   its title, such as "Merge PR #283: feat: sync parsed links", with the head
   commit on the line below. A gate that asks to merge a pull request carries
   a `Merge gate` tag, the word its ticket row and pull request row use too. Then come the ticket, its issue title and how long
-  the card has waited. When nothing waits, the section shrinks to one green
-  "All clear" line, and when a filter hides every card it says so instead.
+  the card has waited. When nothing waits, the pane shows one green line,
+  "All clear. Nothing is waiting on you.", and when a filter hides every card
+  it says so instead.
   Its answers are the filled buttons, as [Reply buttons](#reply-buttons)
   describes, followed by a link to the PR or issue the message names and the
-  quieter Reply, Dismiss and full-message controls. The ticket label jumps to
-  the ticket's row.
-  An answer waits 5 seconds before it goes, with an Undo button and a bar
+  quieter Reply, Dismiss and full-message controls. A click on the card's top
+  line, with its ticket number, opens the card in
+  [the inspector](#the-inspector), and the card's [menu](#context-menus) has
+  Show in Tickets, which jumps to the ticket's row.
+  An answer waits `board.undoSecs` seconds in [the config](config.md), 3 by
+  default, before it goes, with an Undo button and a bar
   that drains as the seconds count down. The countdown changes only the bar
   and the seconds, so Undo keeps keyboard focus and a reply half typed in
   another card stays put.
@@ -336,8 +346,7 @@ covers the issue, the row says so before you launch a duplicate: Fixed by PR
 #284, PR #283 open, or Running in its worker, from `coveredBy`, and its Launch
 button reads Launch anyway. A badge opens the covering ticket in
 [the inspector](#the-inspector), or the pull request when the ticket is not on
-the board. Launch and Dismiss stay quiet until you hover or focus the row, and
-below 820 px they always show. Show dismissed, beside the heading when any are
+the board. Show dismissed, beside the heading when any are
 dismissed, swaps the list for the dismissed issues, each with Restore.
 [New issues](#new-issues) covers what each button does.
 
@@ -353,6 +362,8 @@ run top to bottom:
   order the board launches it. [The flow queue](#the-up-next-panel) covers
   what each row shows. Without a `flow` block a one-line note in its place
   reads "Flow queue is off", and Launch still starts work.
+- **Flow runs,** while there is a [flow run](#launching-a-lane-or-an-epic)
+  to show.
 - **Launch routing,** once the watcher has read the routing, collapsed until
   you open it: where ticket launches go, over a time range you pick.
   [The routing panel](#the-routing-panel) covers what it shows.
@@ -372,8 +383,8 @@ run top to bottom:
   [Settling](#settling) covers Settled.
 
 **Launch and Ask** open from the command bar, or with `l` and `a`, in a
-drawer that slides in from the right edge, 460 px wide or the full width of a
-phone. Like [the inspector](#the-inspector), it is modal: the board behind it
+drawer that slides in from the right edge, 560 px wide, or the full width of
+the window at 640 px and below. Like [the inspector](#the-inspector), it is modal: the board behind it
 dims, Tab and Shift+Tab stay inside it, and the close button, a click on the
 dimmed board, or `Esc` puts it away and returns focus to what opened it.
 Only one drawer is open at a time. Launch and Ask keep what you typed while
@@ -472,41 +483,33 @@ The page starts dark. The theme button in the command bar, or `t`, switches
 it to Light, then System, which follows your system's setting, then back to
 Dark, and this browser remembers the choice. A browser that blocks storage
 still switches, but goes back to Dark on reload. The density button, or `d`,
-switches the rows between comfortable and compact. Below 640 px the button
-hides and rows stay comfortable.
+switches the rows between comfortable and compact. At 640 px and below the
+button hides.
 
-The layout button, next to the theme button, switches between two layouts of
+The layout button, next to the theme button, switches between two looks of
 the same board, and this browser remembers the choice. A browser that never
 picked one opens in the layout `board.layout` names in
-[the config](config.md), Dispatch unless it says `workspace`. **Dispatch**
-is the command bar, telemetry line and views this page describes.
-**Workspace** is a calmer layout in a neutral palette with one accent color
-for primary actions: a left nav (Overview, Needs you, PRs, New issues, Graph
-and Activity, each with a count), and a top bar with search, the connection
-and launch-routing line, and Launch. Its Overview opens with one banner per
-card waiting on you, each with its options, Reply and Dismiss, and shows
-nothing when none wait. Issues in progress and PRs in progress follow, side by
-side above 1180 px, each row with its full title, one muted line and one
-pill, `Step n/m` for a ticket with more than one pull request. Issues in
-progress keeps the same initiative groups, parent chips and watcher rows as
-Dispatch, and PRs in progress the same groups and parents, in calmer
-chrome. Both layouts render the same state and send the same answers, with
-the same undo, so switching loses nothing. Needs you shows only the cards waiting on you, each
-with its full question and detail, and says so when none wait. PRs shows only
-the pull request list, with its Active, Merged and All filter. New issues,
-Graph and Activity show those views in the Workspace palette. Each nav view
-keeps its address (`#needs`, `#prs`), so a reload returns to it. A shortcut or
-link to a list the current view hides, such as Issues in progress from Needs
-you, goes back to the Overview. At 1180 px and below, Workspace drops the left
-nav for a row of the same six sections under the top bar, which scrolls
-sideways on a phone, so Launch, the layout button and every section stay
-reachable down to 390 px.
+[the config](config.md), Dispatch unless it says `workspace`. Both have the
+command bar, telemetry line and views this page describes. **Workspace** uses
+a calmer, neutral palette with one accent color for primary actions, and on
+Dispatch, wider than 720 px, it adds a Workspace sidebar on the left:
+Overview, then Needs you, Initiatives, Issues in progress and PRs in progress,
+each with its count, then any pane you [docked](#dispatch-layouts) there.
+Picking a pane brings it forward and opens it if it was folded. Overview puts
+back a maximized pane and scrolls to the top one. The highlight follows the
+pane you went to last. `[` or the sidebar's own button shrinks the sidebar to
+a rail of icons. Both layouts render the same state and send the same
+answers, with the same undo, so switching loses nothing.
 
-The top bar keeps every button on screen in both layouts. The view tabs use
-their short names at 1100 px and below, or at 1240 px and below while the
-update or skills button shows. The buttons drop their labels at 1023 px and
-below, or at 1080 px and below while either of those buttons shows. At 940 px
-and below the view tabs move to their own row.
+Addresses from older versions of the page still open the right place:
+`#decisions` and `#needs` open Needs you, `#prs` PRs in progress, `#tickets`
+Issues in progress, `#tickets-graph` the dependency graph, and `#tickets-done`
+and `#tickets-settled` Finished.
+
+The top bar keeps every button on screen in both layouts. Ask, Edit layout
+and the other labelled buttons drop their labels at 1279 px and below, or at
+1799 px and below while the update or skills button shows. At 640 px and below
+Launch drops its label too, and the density and shortcut buttons hide.
 
 Single-key shortcuts work while no field has focus and no modifier key is
 held: `/` focuses search, `a` opens Ask, `l` opens Launch, `t` switches the
@@ -525,26 +528,53 @@ options instead of switching views. While a drawer is open, the single-key
 shortcuts stay off, except the `g` keys, which close it first. While you
 [dictate](#dictation), they stay off and `Esc` cancels the dictation.
 
-Four skip links lead the page and show when focused: Needs you, Issues in
-progress, PRs in progress and, once the board has an Initiatives pane,
-Initiatives. A screen reader hears each group-by switch, each fold and the
-inspector opening and closing. When a live update folds a group whose row has
-focus, focus moves to that group's header.
+Skip links lead the page and show when focused. On Dispatch they go to Needs
+you, Issues in progress, PRs in progress and Initiatives, and on the other
+views to their own panes. A screen reader hears each group-by switch and each
+group you fold or open. When a live update folds a group whose row has focus,
+focus moves to that group's header.
 
-At 720 px and below, a bar of section tabs replaces the view tabs and the
-Workspace section nav in both layouts: All, Issues, PRs and Graph, then New and
-Activity. All shows Needs you, Issues in progress and PRs in progress; Issues
-and PRs show only that list, one tap from the top. The Needs you cards
-compact so all four fit on a 390x844 screen, with Reply and Dismiss as icon
-buttons, and each issue and pull request row stacks on two lines: its key and
-full title, then its parent, status and age. On a phone, a row's Pause and
-Close are in its long-press menu, and Pause is also in the inspector. Retry
-and Drop stay on the row.
+At 720 px and below, Dispatch shows one pane at a time. A row of tabs under
+the view tabs picks Needs you, Initiatives, Issues in progress or PRs in
+progress, each with its count. There is no tab that shows them all at once.
+The Workspace sidebar and Edit layout are not offered at this width. In a
+narrow pane, a ticket row moves its status and buttons to a line under its
+title. On a touch screen, a long press opens a row's
+[menu](#context-menus), which also has Pause and Close.
 
 The gear button in the header opens [Settings](#settings). What it shows
 depends on who opened the board.
 
 A `handoff` or `closed` message marks a ticket done.
+
+### Dispatch layouts
+
+On Dispatch, wider than 720 px, **Edit layout** in the top bar opens a bar
+over the panes:
+
+- **Presets** picks an arrangement. The built-in ones are Stacked Dispatch,
+  the default, which stacks Needs you, then Initiatives, then Issues in
+  progress beside PRs in progress; Classic 3-Column, with Needs you, Issues in progress and
+  PRs in progress as three columns; and Split Triage, with Needs you beside
+  Issues in progress. A pane that a preset leaves out stays hidden until you show
+  it. The presets you saved follow the built-in ones.
+- **Save preset** saves the current arrangement under a name of up to 60
+  characters. Saving under a name you already used replaces that preset.
+- **Reset** puts the current preset's arrangement back.
+- The pane buttons show or hide each Dispatch pane, and the board always
+  keeps one. **Dock** brings a pane from another view into Dispatch: New
+  issues, Activity, Finished, Dependency graph, Flow queue, Flow runs or
+  Launch routing.
+- **Done** or `Esc` ends editing.
+
+While you edit, drag a pane's tab to move it. Resizing works at any time.
+The board saves every change at once, for the width class you made it at:
+tablet up to 1120 px, desktop up to 2199 px, or ultrawide. Each class keeps its
+own preset and arrangement in the service's `store.db`, so another browser on
+the same board opens the same layout, and this browser keeps a copy to show
+before the service answers. A saved preset is offered in every class. When a
+save fails, the board shows "Layout not saved" and the reason. The
+`/api/board/layouts` routes in [HTTP routes](#http-routes) read and write them.
 
 ## Dictation
 
@@ -645,12 +675,12 @@ Tailscale user who is not a settings user, gets 403 from the
 [settings API](#settings-api), and its gear opens Settings with only the
 ticket, worker and ask model pickers, which save as usual. A 503 means the
 owner check could not read the host's Tailscale login; the board shows the
-pickers only, and `/v2` asks again the next time Settings opens. See
+pickers only, and asks again the next time Settings opens. See
 [Board settings](security.md#board-settings) for why, and for what a remote
 read returns.
 
-When the server refuses the session while Settings has unsaved edits, `/v2`
-keeps them in the tab's session storage and puts them back in Settings after
+When the server refuses the session while Settings has unsaved edits, the
+board keeps them in the tab's session storage and puts them back in Settings after
 you sign in again. Edits under `upstreams` and the raw text of the All keys
 editor are never stored. When any other part of the draft looks like a secret
 (a key name, a value or a pool name), none of the service settings are kept,
@@ -1182,23 +1212,27 @@ which close it before they move focus. Go to card closes it too.
 
 ## Context menus
 
-Right-click a Needs you card, a ticket row, a pull request row, a Ready queue
-row, or an issue, link or lane title in the dependency graph to open a menu of
-its actions. The ContextMenu key or Shift+F10 opens it on the focused item, and
-a long press opens it on a touch screen. Each menu lists only what applies to
-the item now, and each entry does exactly what the matching button or link on
-the item does:
+Right-click a Needs you card, a ticket row, a pull request row, a Done row, a
+New issues row, a flow queue row, or an issue, link or lane title in the
+dependency graph to open a menu of its actions. The ContextMenu key or
+Shift+F10 opens it on the focused item, and a long press of about half a
+second opens it on a touch screen. Each menu lists only what applies to the
+item now, and each entry does exactly what the matching button or link on the
+item does:
 
 - **Card:** its answer buttons, Reply, Dismiss, Inspect, Show in Tickets, Full
-  message, its review link and Open thread. An answer or Dismiss waits in the
+  ask and context, its review link and Open thread. The card's number is not a
+  button, so this entry is the way to the ticket's row. An answer or Dismiss waits in the
   same undo window as the buttons, and while it waits the menu offers Undo.
 - **Ticket row:** Inspect, Open thread, Open PR, Go to card, Pause or Resume,
   Close ticket on an idle, paused or failed ticket, Retry launch and Drop
-  launch on a launch that has not joined, Settle on a finished one, and the
-  worker list toggles.
+  launch on a launch that has not joined, and the worker list toggles.
 - **Pull request row:** Inspect and Open PR.
-- **Ready queue row:** Inspect, Open on GitHub, Launch for an open issue with no
-  ticket, and its linked issues.
+- **Done row:** Inspect, Open thread, Open PR and Settle.
+- **New issues row:** Inspect, Open on GitHub, Open filing thread, Launch,
+  Dismiss or Restore, and Copy reference.
+- **Flow queue row:** Inspect, Open on GitHub, Launch for an open issue with no
+  ticket, its linked issues, and Copy reference.
 - **Dependency graph issue:** Inspect, Open on GitHub, Open T3 thread, Launch,
   **Launch epic…** for an open epic, the dependency edits, Copy reference, its
   links and its lane.
@@ -1510,7 +1544,7 @@ Either way of starting the run answers the card, and the ticket then watches
 the epic while the run launches its sub-issues, as
 [An epic's own ticket](globals.md#an-epics-own-ticket) describes.
 
-The **Flow runs** panel sits above the Flow queue and lists every active or
+The **Flow runs** panel sits below the Flow queue and lists every active or
 paused run, plus the 10 most recent finished runs, from `GET /api/flow`. Each
 row shows the run's state, its lane or epic and its slots, with a bar and
 counts for its done, running, blocked, ready and waiting issues. A blocked
@@ -2434,16 +2468,18 @@ without changing direct loopback behavior:
   only the model pickers there, and the [settings API](#settings-api) refuses
   its requests with 403, reads included. The board's guard refuses an
   unauthenticated remote request with its usual 401 or 403.
-- **Add to Home Screen.** The board serves an embedded `/manifest.webmanifest`
-  and icons (`/icon.svg`, `/icon-192.png`, `/icon-512.png`) behind the same
-  authentication guards and zero-external-request CSP. On iOS Safari, open the
+- **Add to Home Screen.** The board serves one embedded
+  `/manifest.webmanifest`, which the page links and which starts the app at
+  `/`, and icons (`/icon.svg`, `/icon-192.png`, `/icon-512.png`) behind the
+  same authentication guards and zero-external-request CSP. On iOS Safari, open the
   HTTPS board URL and tap **Share** -> **Add to Home Screen**. On Android Chrome
   or desktop Chromium, use the browser's **Install app** or **Add to Home
   screen** menu.
-- **Phone layout and notifications.** Narrow viewports (under 820 px) put the
-  view tabs on their own row under the command bar, stack each view into one
-  column, and use touch-sized controls; Launch and Ask open as a band on
-  demand.
+- **Phone layout and notifications.** At 1149 px and below the view tabs
+  move to their own row under the command bar. At 720 px and below Dispatch
+  shows one pane per tab, as [What the page shows](#what-the-page-shows)
+  describes, and at 640 px and below Launch and Ask take the full width of the
+  screen. Touch screens get larger controls.
   Because the remote board runs over HTTPS, browser notifications (**Notify
   me**) work on browsers that support direct page notifications (`new
   Notification()`, such as desktop browsers). Mobile browsers that require a
@@ -2455,7 +2491,9 @@ without changing direct loopback behavior:
   causes the `/api/events` live auth recheck to close the stream), stops
   background reconnect retries and displays a sign-in or access-denied screen
   explaining whether to pair again with `inspan board pair` or check Tailscale
-  access.
+  access. When the browser needs to pair, the screen reads "Run on the host, then scan the QR
+  code or open the pairing link:" above the command, and its **Open pairing
+  page** button goes to `/pair`. Pairing always brings you back to `/`.
 
 ### Reverse-proxy examples
 
@@ -2658,8 +2696,10 @@ with another key, or a value the checks refuse is a 400 that writes nothing.
 
 | Route | Does |
 |---|---|
-| `GET /` | The page, with a per-process CSRF token embedded (unauthenticated remote browser navigations with `Accept: text/html` receive a 401/403 sign-in or access-denied page with no CSRF token) |
-| `GET /manifest.webmanifest` | Embedded web app manifest for Add to Home Screen (same board auth guards, zero external requests) |
+| `GET /` | The web app's `index.html`, with the per-process CSRF token, the served version and the `board.layout` default filled in (unauthenticated remote browser navigations with `Accept: text/html` receive a 401/403 sign-in or access-denied page with no CSRF token). A binary built without `web/dist` answers 503 with a page that says how to build it |
+| `GET /v2`, `GET /v2/` | 308 to `/`, keeping the query string, for addresses saved from older versions. Old `/v2/assets/` paths are 404 |
+| `GET /assets/{path}` | The web app's hashed scripts, styles and images, embedded at build time and cached as immutable; 404 for a file the build does not have (same board auth guards) |
+| `GET /manifest.webmanifest` | Embedded web app manifest for Add to Home Screen, with `start_url` `/` (same board auth guards, zero external requests) |
 | `GET /icon.svg`, `/icon-192.png`, `/icon-512.png` | Embedded board icons for browser tabs, notifications, and Add to Home Screen (same board auth guards) |
 | `GET /pcm-worklet.js` | The embedded AudioWorklet that [dictation](#dictation) records with: 16 kHz mono Float32 PCM in 8,000-sample chunks, a level reading, and a five-minute cap (same board auth guards) |
 | `GET /pair` | Remote browser pairing page (enabled when `board.remote.mode` is `"pairing"`, or `"tailscale"` with `requirePairing: true`); reads the token from `#<token>`, clears the fragment, and posts to `POST /api/pair` |

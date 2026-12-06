@@ -193,7 +193,7 @@ changing a board API payload, regenerate them and commit the result:
 INSPAN_WRITE_BINDINGS=1 cargo test --lib bindings
 ```
 
-**The web board (`web/`).** The board at `/v2` is a Vite, TypeScript and
+**The web board (`web/`).** The board at `/` is a Vite, TypeScript and
 React app in `web/` (ADR 0030). `build.rs` embeds `web/dist/` into the binary,
 so build the app before you build inspan, with Node 24 from `web/.nvmrc`:
 
@@ -201,19 +201,26 @@ so build the app before you build inspan, with Node 24 from `web/.nvmrc`:
 npm --prefix web ci && npm --prefix web run build && cargo build --release
 ```
 
-Without `web/dist/`, `cargo build` and `cargo test` still pass, print a
-`web/dist is missing` warning, and `/v2` answers 503 with a page that says how
-to build it. CI builds `web/dist/` once and shares it with every Rust job and
-release build, and sets `INSPAN_REQUIRE_WEB=1` so a build without it fails.
-Set that variable yourself to make a local build refuse to skip the app.
+Without `web/dist/`, a debug `cargo build` and `cargo test` still pass, print
+a `web/dist is missing` warning, and `/` answers 503 with a page that says how
+to build it. A release-profile build (`--release`, `--profile dist`, or
+`cargo install`) runs that npm build itself when `web/dist/` is missing, and
+fails if it cannot, so a release binary always carries the board; set
+`INSPAN_REQUIRE_WEB=0` to build one without it. CI builds `web/dist/` once and
+shares it with every Rust job and release build, and sets
+`INSPAN_REQUIRE_WEB=1` so a build without it fails. Set that variable yourself
+to make a local build refuse to skip the app.
 
-To work on the app, run a local inspan with `cargo run -- serve` or use your
-installed service, then start the Vite dev server:
+To work on the app, run a local inspan with the app built in, or use your
+installed service, then start the Vite dev server. The dev server reads the
+CSRF token from that inspan's board, which a build without `web/dist/` does
+not serve, so build the app once before `cargo run -- serve`:
 
 ```sh
+npm --prefix web ci && npm --prefix web run build
+cargo run -- serve                             # in its own terminal
 cd web
-npm ci
-npm run dev                                  # http://localhost:5173/v2/
+npm run dev                                    # http://localhost:5173/
 INSPAN_URL=http://127.0.0.1:47800 npm run dev  # an inspan serving on --port 47800
 ```
 

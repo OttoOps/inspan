@@ -252,7 +252,7 @@ async fn a_stopping_server_serves_the_board_until_its_tool_calls_finish() {
         tx.send(()).unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         let health: Value = s.http.get(format!("{}/healthz", s.base)).send().await.unwrap().json().await.unwrap();
-        let board = s.http.get(format!("{}/", s.base)).send().await.unwrap().status();
+        let board = s.http.get(format!("{}/api/state", s.base)).send().await.unwrap().status();
         let refused = s.call("execute", json!({"code": "async () => 1"}), None).await;
         let listed = s.rpc(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}), None).await.status();
         (health, board, refused, listed)
