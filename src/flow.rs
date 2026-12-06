@@ -4747,6 +4747,7 @@ impl Wf {
         let cfg = self.config().flow.clone().filter(|c| c.queue_enabled() && c.launch != Launch::Off);
         let fresh = match &cfg {
             Some(c) => {
+                self.recheck_watcher_slugs().await;
                 let mut reads = self.flow_reads(Some(c), false, None).await?;
                 let (closed, mut extra) = self.ticket_reads(&reads, &self.open_tickets()?, false).await?;
                 reads.aliases = self.repo_aliases_snapshot();
