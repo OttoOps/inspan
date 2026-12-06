@@ -894,7 +894,10 @@ install_release() {
 
 install_source() {
   if [ ! -f "$CRATE/Cargo.toml" ] || [ ! -f "$HERE/$UNIT" ]; then die "--from-source runs from an inspan checkout"; fi
-  (cd "$CRATE" && CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}" cargo build --profile dist --locked --bin "$BIN")
+  if [ ! -f "$CRATE/web/dist/index.html" ] && ! command -v npm >/dev/null 2>&1; then
+    die "--from-source builds the board with npm; install Node 24, or run npm --prefix web ci && npm --prefix web run build first"
+  fi
+  (cd "$CRATE" && INSPAN_REQUIRE_WEB='' CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}" cargo build --profile dist --locked --bin "$BIN")
   install_files "$CRATE/target/dist/$BIN" "$HERE"
 }
 
