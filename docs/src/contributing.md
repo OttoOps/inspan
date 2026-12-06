@@ -26,16 +26,19 @@ shellcheck deploy/*.sh              # when you change an installer
 actionlint                          # when you change a workflow
 ```
 
-The board at `/v2` is built from `web/` and embedded by `build.rs`. To embed
+The board at `/` is built from `web/` and embedded by `build.rs`. To embed
 it, build the app first with Node 24, then build inspan:
 
 ```bash
 npm --prefix web ci && npm --prefix web run build && cargo build --release
 ```
 
-Without `web/dist/` the Rust checks still pass and `/v2` answers 503 with the
-build command. For live work on the app, run a local inspan, then
-`npm ci && npm run dev` in `web/`: Vite serves `http://localhost:5173/v2/` and proxies
+Without `web/dist/` a debug build and the Rust checks still pass, and `/`
+answers 503 with the build command. A release-profile build runs the npm
+build itself when `web/dist/` is missing. For live work on the app, run a
+local inspan with the app built in, since the dev server reads its CSRF
+token from that inspan's `/`, then `npm ci && npm run dev` in `web/`: Vite serves
+`http://localhost:5173/` and proxies
 `/api` to the inspan at `INSPAN_URL`, which defaults to
 `http://127.0.0.1:47731`. The
 [contribution guide](https://github.com/OttoOps/inspan/blob/main/.github/CONTRIBUTING.md)
