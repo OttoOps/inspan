@@ -11,8 +11,9 @@
 - Claude Code or T3 Code Antigravity profiles, if you want the installer to
   register the MCP server for you.
 - `gh`, signed in, if you want the installer to check build provenance.
-- Rust 1.95 or newer, only to build from source. `oxc` is pinned to
-  `=0.146.0` because later releases need a newer compiler.
+- Rust 1.95 or newer and Node 24, only to build from source. `oxc` is pinned
+  to `=0.146.0` because later releases need a newer compiler. The source build
+  runs `npm ci` and `npm run build` in `web/` to embed the board.
 
 ## Install
 

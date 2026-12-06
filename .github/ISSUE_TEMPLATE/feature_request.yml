@@ -66,4 +66,4 @@ body:
     attributes:
       label: Affected files
       description: Repo-relative paths this work touches for `## Flow` (`Touches:`), comma-separated.
-      placeholder: "src/web.rs, src/board.html"
+      placeholder: "src/web.rs, web/src/shell/App.tsx"

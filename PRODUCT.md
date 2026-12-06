@@ -38,12 +38,12 @@ Unlike general issue trackers (Linear, Jira, GitHub Projects) or generic agent l
 
 ## Capabilities and Constraints
 
-- Zero external runtime dependencies: self-contained HTML, CSS, and vanilla JavaScript under strict CSP (`default-src 'none'`; inline script/style only; no remote scripts, styles, or fonts in production `src/board.html`).
+- Zero external runtime dependencies: a React and TypeScript app built by Vite from `web/` and embedded in the binary, under strict CSP (`default-src 'none'`; `script-src 'self'` and `style-src 'self'` with no inline code; no remote scripts, styles, or fonts).
 - Full functional scope of the board: Needs you decision cards (impact-ranked blockers first, equal-weight option buttons, custom reply, 5s undo, dismiss, full-message view), Initiatives portfolio rollup and slot allocation bar, Initiative Focus drill-down and Ticket/PR Inspector drawer, grouped active Issues in progress (with Initiative / State / Repository group-by and ADR-0021 epic containment), initiative-grouped PRs in progress (with repo-qualified parent keys and an Active / Merged / All filter), grouped New issues triage (Launch / Dismiss / Restore), Queue & Graph (collapsed initiative/track summary nodes in view on arrival, critical-path trace, Ready / Blocked / Skipped queue, Flow runs), Activity & Settled stream, Launch tickets and Ask your agent composers, Launch routing and pool health, Contexts and filters, Settings, Dispatch and Workspace layouts with structural parity, light/dark themes, and keyboard navigation (`j`/`k`, `/`, `l`, `a`, `Esc`, `?`).
 
 ## Evidence on Hand
 
-- Live board implementation: `src/board.html`, `src/board.rs`, `src/flow.rs`, `src/flow_run.rs`, `src/web.rs`.
+- Live board implementation: `web/src/`, `src/board.rs`, `src/flow.rs`, `src/flow_run.rs`, `src/web.rs`, `src/web/app.rs`.
 - Full board specification: `docs/src/board.md`, `docs/adr/0020-flow-runs.md`, `docs/adr/0021-epic-tickets-watch-their-run.md`.
 - Prior board UX critique and references: `docs/design/board-ux/critique.md`, `docs/design/board-ux/rubric.md`, `docs/design/board-ux/README.md`.
 - Multi-initiative meta-work research, anonymized `acme/*` fixture (4 repos, 13/14 slots, 5 initiatives + ad-hoc, 50 graph nodes, cross-repo bottleneck `widgets#103`, stalled epic `gizmo#20`), audit, blind judging baseline, and Iteration 1 design spec: `docs/design/board-ux/meta-work/`.
