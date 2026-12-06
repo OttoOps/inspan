@@ -1,5 +1,5 @@
 use axum::extract::{Path, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 
 use super::Web;
@@ -21,9 +21,9 @@ const NOT_BUILT: &str = r#"<!doctype html>
 <head><meta charset="utf-8"><title>Inspan web app not built</title></head>
 <body>
 <h1>The web app is not in this build</h1>
-<p>This inspan binary was built without <code>web/dist</code>, so it has no <code>/v2</code> board to serve.
-In the source tree, run <code>npm --prefix web ci &amp;&amp; npm --prefix web run build</code>, rebuild inspan, and reload.</p>
-<p>The board at <a href="/">/</a> works without it.</p>
+<p>This inspan binary was built without <code>web/dist</code>, so it has no board to serve.
+In the source tree, run <code>npm --prefix web ci &amp;&amp; npm --prefix web run build</code>, rebuild inspan, and reload.
+Release binaries and <code>deploy/install.sh --from-source</code> always include it.</p>
 </body>
 </html>
 "#;
@@ -65,15 +65,15 @@ fn respond(status: StatusCode, content_type: &'static str, cache: &'static str, 
 }
 
 pub(super) async fn index(State(web): State<Web>) -> Response {
-    let Some(html) = file(INDEX).and_then(|b| std::str::from_utf8(b).ok()) else {
-        return respond(StatusCode::SERVICE_UNAVAILABLE, "text/html; charset=utf-8", "no-store", NOT_BUILT);
-    };
     let wf = web.app.wf.clone();
     tokio::spawn(async move {
         if let Err(e) = wf.reconcile_soon().await {
-            tracing::warn!("github reconcile on /v2 load failed: {e:#}");
+            tracing::warn!("github reconcile on page load failed: {e:#}");
         }
     });
+    let Some(html) = file(INDEX).and_then(|b| std::str::from_utf8(b).ok()) else {
+        return respond(StatusCode::SERVICE_UNAVAILABLE, "text/html; charset=utf-8", "no-store", NOT_BUILT);
+    };
     let layout = web.app.config().board.layout.as_str();
     respond(StatusCode::OK, "text/html; charset=utf-8", "no-store", fill(html, &web.app.csrf, layout))
 }
@@ -92,10 +92,26 @@ fn fill(html: &str, csrf: &str, layout: &str) -> String {
         )
 }
 
+pub(super) async fn old_home(uri: Uri) -> Response {
+    let to = uri.query().map_or_else(|| "/".to_string(), |q| format!("/?{q}"));
+    match HeaderValue::from_str(&to) {
+        Ok(location) => (
+            StatusCode::PERMANENT_REDIRECT,
+            [
+                (header::LOCATION, location),
+                (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+                (header::REFERRER_POLICY, HeaderValue::from_static("no-referrer")),
+            ],
+        )
+            .into_response(),
+        Err(_) => super::error(StatusCode::BAD_REQUEST, "bad query"),
+    }
+}
+
 pub(super) async fn asset(Path(path): Path<String>) -> Response {
     match file(&format!("assets/{path}")) {
         Some(bytes) => respond(StatusCode::OK, content_type(&path), IMMUTABLE, bytes),
-        None => super::error(StatusCode::NOT_FOUND, "no such /v2 asset"),
+        None => super::error(StatusCode::NOT_FOUND, "no such asset"),
     }
 }
 
