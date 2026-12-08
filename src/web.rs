@@ -1385,14 +1385,11 @@ async fn list_new_issues(State(web): State<Web>) -> Response {
 }
 
 fn refresh_query(query: Option<&str>) -> Result<bool, String> {
-    let mut refresh = false;
-    for pair in query.unwrap_or_default().split('&').filter(|p| !p.is_empty()) {
-        match pair.split_once('=') {
-            Some(("refresh", "1")) if !refresh => refresh = true,
-            _ => return Err("the only query parameter is refresh, once, as ?refresh=1".into()),
-        }
+    match query.unwrap_or_default() {
+        "" => Ok(false),
+        "refresh=1" => Ok(true),
+        _ => Err("the only query parameter is refresh, once, as ?refresh=1".into()),
     }
-    Ok(refresh)
 }
 
 async fn get_flow(State(web): State<Web>, uri: axum::http::Uri) -> Response {

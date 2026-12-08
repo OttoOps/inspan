@@ -496,6 +496,7 @@ struct SourceControlEdges {
     analyzed_issues: HashSet<String>,
     local_repos: BTreeMap<String, LocalRepoInfo>,
     parent_of: BTreeMap<String, Vec<String>>,
+    active_links: String,
 }
 
 struct SourceControlEdgesParts {
@@ -507,6 +508,7 @@ struct SourceControlEdgesParts {
     analyzed_issues: HashSet<String>,
     local_repos: BTreeMap<String, LocalRepoInfo>,
     parent_of: BTreeMap<String, Vec<String>>,
+    active_links: String,
 }
 
 struct Built {
@@ -542,6 +544,7 @@ impl SourceControlEdges {
             analyzed_issues: parts.analyzed_issues,
             local_repos: parts.local_repos,
             parent_of: parts.parent_of,
+            active_links: parts.active_links,
         }
     }
 
@@ -3167,6 +3170,7 @@ impl Wf {
 
         let capacity_repos = reads.capacity_repos();
         let (active_parts, active_branches) = self.collect_active_source_links_for(&capacity_repos, &reads.aliases)?;
+        let active_links = format!("{:?}", (&active_parts, &active_branches));
         let open_issues: Vec<IssueFileInput<'_>> = reads
             .reads
             .iter()
@@ -3397,6 +3401,7 @@ impl Wf {
             analyzed_issues: analysis.analyzed_issues,
             local_repos,
             parent_of,
+            active_links,
         }))
     }
 
@@ -4116,13 +4121,15 @@ impl Wf {
         scope: Option<&ReadScope>,
         fresh: Fresh,
     ) -> Result<Built> {
-        let cfg = self.config().flow.clone();
+        let mut cfg = self.config().flow.clone();
         let queue_enabled = cfg.as_ref().is_some_and(FlowConfig::queue_enabled);
         if !queue_enabled && !with_graph {
             return Ok(Built { view: self.flow_off_view(), triage: None, run: None, at: self.now(), scan: 0 });
         }
         let (scan, tickets) = if with_graph && scope.is_none() {
-            self.flow_scan_shared(fresh).await?
+            let (scan, tickets, config) = self.flow_scan_shared(fresh).await?;
+            cfg = config.flow.clone();
+            (scan, tickets)
         } else {
             let tickets = self.stored_tickets()?;
             (std::sync::Arc::new(self.flow_scan(cfg.as_ref(), with_graph, scope, &tickets).await?), tickets)

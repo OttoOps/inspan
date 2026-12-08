@@ -8075,6 +8075,28 @@ async fn a_worker_part_change_drops_the_cached_scan() {
 }
 
 #[tokio::test]
+async fn a_ticket_opened_during_a_scan_scans_again() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    let one = one_scan(&h).await;
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").call(1).gate(&gate));
+    let before = scans(&h);
+    let (view, ()) = within("the scan a ticket overtook", async {
+        tokio::join!(h.app.wf.flow(true), async {
+            gate.arrived().await;
+            ticket(&h, "mcp:t1", "widgets#1").await;
+            gate.release();
+        })
+    })
+    .await;
+    let view = view.unwrap();
+    assert_eq!(labels(&view["running"]), ["widgets#1"], "{view}");
+    assert!(labels(&view["queue"]).is_empty(), "{view}");
+    assert_eq!(scans(&h) - before, 2 * one, "the read scanned again with the new ticket");
+}
+
+#[tokio::test]
 async fn the_board_flow_serves_a_recent_scan_with_fresh_cards() {
     let h = flowing(2);
     issue(&h, REPO, 1, &[FLOW], 1);
@@ -8128,7 +8150,14 @@ async fn refresh_one_on_the_board_flow_skips_the_cache() {
     let (_, after) = get("/api/flow").await;
     assert_eq!((scans(&s.h) - before, labels(&after["queue"]).len()), (0, 2), "the refreshed scan is cached");
 
-    for bad in ["/api/flow?refresh=yes", "/api/flow?refresh=0", "/api/flow?refresh=1&refresh=1", "/api/flow?x=1"] {
+    for bad in [
+        "/api/flow?refresh=yes",
+        "/api/flow?refresh=0",
+        "/api/flow?refresh=1&refresh=1",
+        "/api/flow?x=1",
+        "/api/flow?refresh=1&&",
+        "/api/flow?&&",
+    ] {
         let (st, body) = get(bad).await;
         assert_eq!(st, 400, "{bad}: {body}");
     }
